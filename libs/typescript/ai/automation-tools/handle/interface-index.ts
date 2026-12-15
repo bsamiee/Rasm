@@ -152,15 +152,12 @@ class InterfaceIndex extends Data.Class<{
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isContainer = Element.isAnyOf(['container']);
-const label = flow(Option.fromUndefinedOr<string | undefined>, Option.map(flow(String.replaceAll(/\s+/gu, ' '), String.trim, String.replace(/ ?[:：]$/u, ''))), Option.filter(String.isNonEmpty));
+const label = flow(Option.fromUndefinedOr<string | undefined>, Option.map(flow(String.replaceAll(/\s+/gv, ' '), String.trim, String.replace(/ ?[:：]$/v, ''))), Option.filter(String.isNonEmpty));
 const trace = (above: readonly string[], name: Option.Option<string>) => ({ above, name, path: Option.map(Option.liftPredicate([...above, ...Option.toArray(name)], Array.isReadonlyArrayNonEmpty), Array.join(' > ')) }) as const;
 const split = (at: string) => {
     const segments = String.split(at, '>').map(String.trim).filter(String.isNonEmpty);
     const tests = Array.dropRight(segments, 1).map((segment) => Query.default.containsWords(segment));
-    return {
-        last: Option.getOrElse(Array.last(segments), () => ''),
-        descends: (above: readonly string[]) => Array.isReadonlyArrayEmpty(above.reduce((left, held) => Option.filter(Array.head(left), (test) => test(held)).pipe(Option.match({ onNone: () => left, onSome: () => Array.drop(left, 1) })), tests)),
-    };
+    return { last: Option.getOrElse(Array.last(segments), () => ''), descends: (above: readonly string[]) => Array.isReadonlyArrayEmpty(above.reduce((left, held) => Option.filter(Array.head(left), (test) => test(held)).pipe(Option.match({ onNone: () => left, onSome: () => Array.drop(left, 1) })), tests)) };
 };
 const flatten = (elements: readonly Element[], above: readonly string[], containers: readonly Container[]): readonly Extract<Node, { readonly live: true }>[] =>
     elements.flatMap((element) => {
@@ -315,15 +312,14 @@ const reconcile = (
         children: [...version.children.filter((child) => !isContainer(child) || HashMap.has(fresh, child.ref)).map(Element.matchOrElse({ container: graft }, Function.identity)), ...Option.match(held(version.ref), { onNone: Array.empty<Element>, onSome: ({ children }) => sift(children) }), ...adopt(version.ref)],
     });
     const sift = (elements: readonly Element[]): readonly Element[] =>
-        elements.filter(isContainer).flatMap((kept) =>
-            fresh.pipe(
-                HashMap.get(kept.ref),
-                Option.match({
-                    onSome: (version) => (roots.has(version.ref) && !top.has(version.ref) ? [graft(version)] : Array.empty()),
-                    onNone: () => (gone(kept) ? sift(kept.children) : [{ ...kept, children: [...kept.children.filter(Predicate.not(isContainer)), ...sift(kept.children), ...adopt(kept.ref)] }]),
-                }),
-            ),
-        );
+        elements
+            .filter(isContainer)
+            .flatMap((kept) =>
+                fresh.pipe(
+                    HashMap.get(kept.ref),
+                    Option.match({ onSome: (version) => (roots.has(version.ref) && !top.has(version.ref) ? [graft(version)] : Array.empty()), onNone: () => (gone(kept) ? sift(kept.children) : [{ ...kept, children: [...kept.children.filter(Predicate.not(isContainer)), ...sift(kept.children), ...adopt(kept.ref)] }]) }),
+                ),
+            );
     const owned = (listed: typeof said) =>
         Map.groupBy(
             listed.filter(({ element }) => !isContainer(element)),

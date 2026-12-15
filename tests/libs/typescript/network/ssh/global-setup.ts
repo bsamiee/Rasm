@@ -47,14 +47,7 @@ const setup = async (project: TestProject) => {
             ),
         );
         const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest), Layer.build);
-        return {
-            controlUrl: HttpServer.formatAddress(Context.get(services, HttpServer.HttpServer).address),
-            files,
-            trusted,
-            signer,
-            name: container.getHostname(),
-            served,
-        };
+        return { controlUrl: HttpServer.formatAddress(Context.get(services, HttpServer.HttpServer).address), files, trusted, signer, name: container.getHostname(), served };
     }).pipe(
         Scope.provide(scope),
         Effect.provide(layer),

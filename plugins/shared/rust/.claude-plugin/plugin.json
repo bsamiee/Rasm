@@ -1,12 +1,6 @@
 {
     "name": "rust",
     "description": "Rust algebraic types, results, traits, and async effects, Cargo workspace builds, tests through rstest, proptest, insta, nextest, and cargo-mutants, and debugging",
-    "author": {
-        "name": "Bardia Samiee"
-    },
-    "interface": {
-        "displayName": "Rust",
-        "shortDescription": "Rust algebraic types, results, traits, and async effects, Cargo workspace builds, tests through rstest, proptest, insta, nextest, and cargo-mutants, and debugging",
-        "brandColor": "#090909"
-    }
+    "author": { "name": "Bardia Samiee" },
+    "interface": { "displayName": "Rust", "shortDescription": "Rust algebraic types, results, traits, and async effects, Cargo workspace builds, tests through rstest, proptest, insta, nextest, and cargo-mutants, and debugging", "brandColor": "#090909" }
 }

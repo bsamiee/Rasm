@@ -11,10 +11,7 @@ import { assert, describe, it } from 'vitest';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SIZES = Array.make(1024, 1024 * 1024);
-const KEYS = {
-    hmac: Effect.map(Scheme.generateSecret(), (secret) => ({ signing: secret, verifying: secret })),
-    ed25519: Effect.map(Scheme.generateKeyPair(), ({ privateKey, publicKey }) => ({ signing: privateKey, verifying: Redacted.make(publicKey) })),
-};
+const KEYS = { hmac: Effect.map(Scheme.generateSecret(), (secret) => ({ signing: secret, verifying: secret })), ed25519: Effect.map(Scheme.generateKeyPair(), ({ privateKey, publicKey }) => ({ signing: privateKey, verifying: Redacted.make(publicKey) })) };
 const encoder = new TextEncoder();
 
 // --- [MODELS] --------------------------------------------------------------------------

@@ -10,23 +10,11 @@ import { AtelierSession } from '#/session';
 const SEED = 42;
 const MAX_FOOTPRINT_SLOPE_BYTES = 524_288;
 const DEPTHS = { EIGHT: { max: 255, buffer: 'Uint8Array' }, SIXTEEN: { max: 32_768, buffer: 'Uint16Array' } } as const;
-const PHOTOSHOP = {
-    layers: { width: 2048, height: 2048, bits: 'EIGHT', layers: 64 },
-    imaging: { width: 4096, height: 4096, bits: 'SIXTEEN', layers: 4 },
-} as const;
-const INDESIGN = {
-    editorial10p: { pages: 10, framesPerPage: 10, tables: 8, words: 60 },
-    editorial50p: { pages: 50, framesPerPage: 10, tables: 40, words: 100 },
-} as const;
-const ILLUSTRATOR = {
-    cad500: { layers: 12, paths: 500, width: 1600, height: 1200 },
-    cad4000: { layers: 12, paths: 4000, width: 2400, height: 1800 },
-} as const;
+const PHOTOSHOP = { layers: { width: 2048, height: 2048, bits: 'EIGHT', layers: 64 }, imaging: { width: 4096, height: 4096, bits: 'SIXTEEN', layers: 4 } } as const;
+const INDESIGN = { editorial10p: { pages: 10, framesPerPage: 10, tables: 8, words: 60 }, editorial50p: { pages: 50, framesPerPage: 10, tables: 40, words: 100 } } as const;
+const ILLUSTRATOR = { cad500: { layers: 12, paths: 500, width: 1600, height: 1200 }, cad4000: { layers: 12, paths: 4000, width: 2400, height: 1800 } } as const;
 const ACROBAT = { pages: 50, rows: 10, annotations: 5, title: 'Rasm benchmark form' } as const;
-const SAVEPOINTS = {
-    fast: { undo: 'FAST_ENTIRE_SCRIPT', redraw: false },
-    redrawn: { undo: 'ENTIRE_SCRIPT', redraw: true },
-} as const;
+const SAVEPOINTS = { fast: { undo: 'FAST_ENTIRE_SCRIPT', redraw: false }, redrawn: { undo: 'ENTIRE_SCRIPT', redraw: true } } as const;
 const WORDS = ['architecture', 'editorial', 'typography', 'baseline', 'grid', 'layout', 'معماری', 'طراحی', 'صفحه‌آرایی', 'حروفچینی'];
 const PDF_X4 = '[PDF/X-4:2008]';
 const ACTION = { set: 'RasmBenchSet', action: 'RasmBenchSelectAll', event: 'ai_select_all', label: 'Select All' } as const;
@@ -51,7 +39,7 @@ frames.nonprinting = false;`,
 } as const;
 const REFLOW = `app.findGrepPreferences = NothingEnum.NOTHING;
 app.changeGrepPreferences = NothingEnum.NOTHING;
-app.findGrepPreferences.findWhat = ${Formatter.formatJson(/\b(?<term>architecture|editorial|typography)\b/u.source)};
+app.findGrepPreferences.findWhat = ${Formatter.formatJson(/\b(?<term>architecture|editorial|typography)\b/v.source)};
 app.changeGrepPreferences.changeTo = "$1";
 app.changeGrepPreferences.pointSize = 11;
 const hits = doc.findGrep();
@@ -288,11 +276,7 @@ try {
                             ({ digests }) => BenchmarkError.of({ _tag: 'Refused', detail: 'disposal cycles read unequal pixels', findings: digests }, 'photoshop'),
                         ),
                         Effect.map(({ cycles, digests, slope }) => ({
-                            metrics: {
-                                wall_ms: Number.sumAll(Array.map(cycles, ({ sample }) => sample.metrics.wall_ms ?? 0)),
-                                host_ms: Number.sumAll(Array.map(cycles, ({ sample }) => sample.metrics.host_ms ?? 0)),
-                                phys_footprint_slope_bytes: slope,
-                            },
+                            metrics: { wall_ms: Number.sumAll(Array.map(cycles, ({ sample }) => sample.metrics.wall_ms ?? 0)), host_ms: Number.sumAll(Array.map(cycles, ({ sample }) => sample.metrics.host_ms ?? 0)), phys_footprint_slope_bytes: slope },
                             digest: `cycles:${cycles.length}:${digests.join(',')}`,
                         })),
                     ),
@@ -369,11 +353,7 @@ try {
             const small = yield* open(INDESIGN.editorial10p);
             const large = yield* open(INDESIGN.editorial50p);
             return yield* session.measure([
-                ...Array.map(Record.toEntries(FRAMES), ([variant, work]) => ({
-                    name: `id 500 frames ${variant}`,
-                    probe: session.sample(inDesign(large, `${work}\nreturn "frames:" + ids.length + ":" + ids.reduce((sum, id) => (sum + id) | 0, 0);`, SAVEPOINTS.fast)),
-                    agrees: 'frames',
-                })),
+                ...Array.map(Record.toEntries(FRAMES), ([variant, work]) => ({ name: `id 500 frames ${variant}`, probe: session.sample(inDesign(large, `${work}\nreturn "frames:" + ids.length + ":" + ids.reduce((sum, id) => (sum + id) | 0, 0);`, SAVEPOINTS.fast)), agrees: 'frames' })),
                 { name: 'id 10p grep reflow without redraw', probe: session.sample(inDesign(small, REFLOW, SAVEPOINTS.fast)) },
                 { name: 'id 50p grep reflow with redraw', probe: session.sample(inDesign(large, REFLOW, SAVEPOINTS.redrawn)) },
                 {

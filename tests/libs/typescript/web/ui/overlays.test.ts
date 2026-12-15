@@ -134,7 +134,7 @@ describe('awaited overlay requests', () => {
             yield* play.expect(HtmlLocator.role('button', { name: 'A0' })).toHaveAttribute('autofocus', false);
             yield* play.expect(HtmlLocator.role('button', { name: 'A1' })).toHaveAttribute('autofocus', '');
             yield* play.expect(Locator.attr('data-overlay-choice-description')).toHaveText('Standard detail');
-            yield* play.click(HtmlLocator.role('button', { name: /^A2/u }));
+            yield* play.click(HtmlLocator.role('button', { name: /^A2/v }));
             assert.deepStrictEqual(yield* Fiber.join(result), Option.some(2));
         }, Effect.provide(runtime)),
     );

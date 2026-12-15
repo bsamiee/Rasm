@@ -122,7 +122,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         yield* TestClock.setTime(Date.parse('2024-03-01T09:08:07Z'));
         const event = yield* CloudEvent.create({ source: '/mycontext', type: 'com.example.someevent' });
-        assert.match(event.id, /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
+        assert.match(event.id, /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/v);
         assert.strictEqual(DateTime.formatIso(Option.fromUndefinedOr(event.time).pipe(Option.getOrThrow)), '2024-03-01T09:08:07.000Z');
     }, Effect.provide(SecureRandom.layerWebCrypto)),
 );
@@ -133,18 +133,12 @@ it.effect(
         function* () {
             const event = CloudEvent.make({ ...required, subject: 'order/7', extensions: { traceparent, tracestate: 'vendor=value' } });
             const link = Option.getOrThrow(event.spanLink);
-            assert.deepStrictEqual(link.attributes, {
-                'cloudevents.event_id': required.id,
-                'cloudevents.event_source': required.source,
-                'cloudevents.event_spec_version': '1.0',
-                'cloudevents.event_type': required.type,
-                'cloudevents.event_subject': 'order/7',
-            });
+            assert.deepStrictEqual(link.attributes, { 'cloudevents.event_id': required.id, 'cloudevents.event_source': required.source, 'cloudevents.event_spec_version': '1.0', 'cloudevents.event_type': required.type, 'cloudevents.event_subject': 'order/7' });
             const span = yield* event.withSpan('receive', Effect.currentSpan);
             assert.strictEqual(span.traceId, traceId);
             assert.strictEqual(Option.getOrThrow(span.parent).spanId, spanId);
             const propagated = yield* event.withSpan('forward', event.injectTraceContext());
-            assert.match(String(propagated.extensions['traceparent']), /^00-4bf92f3577b34da6a3ce929d0e0e4736-[0-9a-f]{16}-01$/u);
+            assert.match(String(propagated.extensions['traceparent']), /^00-4bf92f3577b34da6a3ce929d0e0e4736-[0-9a-f]{16}-01$/v);
             assert.strictEqual(propagated.extensions['tracestate'], 'vendor=value');
             const explicit = yield* event.withSpan('root', Effect.currentSpan, { root: true });
             assert.notStrictEqual(explicit.traceId, traceId);

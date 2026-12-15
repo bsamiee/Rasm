@@ -58,7 +58,9 @@ const tree = (sequence: number, elements: readonly Element[]) => ({ sequence, el
 
 const unexpected = () => Effect.die(new Error('unexpected host call'));
 
-const fixture: (options?: FixtureOptions) => Effect.Effect<
+const fixture: (
+    options?: FixtureOptions,
+) => Effect.Effect<
     {
         readonly run: <A, E>(task: Effect.Effect<A, E, Services>) => Effect.Effect<{ readonly value: A; readonly result: McpSchema.CallToolResult }, E | Error | McpSchema.McpErrorBase>;
         readonly running: SubscriptionRef.SubscriptionRef<readonly Instance[]>;

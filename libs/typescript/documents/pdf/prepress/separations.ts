@@ -14,23 +14,12 @@ const SAMPLE_MAX = 0xff;
 const Plate = Schema.TaggedUnion({ Process: { ink: Schema.Literals(['Cyan', 'Magenta', 'Yellow', 'Black']) }, Spot: { name: Schema.String } });
 
 const Colorant = Schema.String.pipe(
-    Schema.decodeTo(Plate, {
-        decode: SchemaGetter.transform((name) => (Schema.is(Plate.cases.Process.fields.ink)(name) ? { _tag: 'Process' as const, ink: name } : { _tag: 'Spot' as const, name })),
-        encode: SchemaGetter.transform(Plate.match({ Process: ({ ink }) => ink, Spot: ({ name }) => name })),
-    }),
+    Schema.decodeTo(Plate, { decode: SchemaGetter.transform((name) => (Schema.is(Plate.cases.Process.fields.ink)(name) ? { _tag: 'Process' as const, ink: name } : { _tag: 'Spot' as const, name })), encode: SchemaGetter.transform(Plate.match({ Process: ({ ink }) => ink, Spot: ({ name }) => name })) }),
 );
 
-const Output = {
-    Composite: Schema.TemplateLiteralParser([FILE.prefix, Schema.Int, FILE.suffix]),
-    Separation: Schema.TemplateLiteralParser([FILE.prefix, Schema.Int, '(', Colorant, `)${FILE.suffix}`]),
-};
+const Output = { Composite: Schema.TemplateLiteralParser([FILE.prefix, Schema.Int, FILE.suffix]), Separation: Schema.TemplateLiteralParser([FILE.prefix, Schema.Int, '(', Colorant, `)${FILE.suffix}`]) };
 
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({
-        resolution: Raster.Options.fields.resolution,
-        pages: Schema.optionalKey(Schema.Natural.pipe(Schema.NonEmptyArray)),
-    }),
-) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct({ resolution: Raster.Options.fields.resolution, pages: Schema.optionalKey(Schema.Natural.pipe(Schema.NonEmptyArray)) })) {}
 
 class Coverage extends Schema.Opaque<Coverage>()(Schema.Struct({ ...Options.fields, limit: Schema.optionalKey(Box.Extent) })) {}
 
@@ -54,12 +43,7 @@ const measure = (samples: Uint8ClampedArray<ArrayBuffer> | Uint16Array<ArrayBuff
 const plates = Effect.fn('Separations.plates')(function* (bytes: Uint8Array, options: Options) {
     const { resolution, pages } = yield* decodeOptions(options);
     const selected = Option.map(Option.fromUndefinedOr(pages), (indices) => Array.dedupe(Array.sort(indices, Order.Number)));
-    const { files } = yield* Ghostscript.run({
-        device: 'tiffsep',
-        input: bytes,
-        output: `${FILE.prefix}%d${FILE.suffix}`,
-        parameters: { DEVICEXRESOLUTION: resolution, DEVICEYRESOLUTION: resolution, ...Record.getSomes({ PageList: Option.map(selected, (indices) => indices.map(Number.increment).join(',')) }) },
-    });
+    const { files } = yield* Ghostscript.run({ device: 'tiffsep', input: bytes, output: `${FILE.prefix}%d${FILE.suffix}`, parameters: { DEVICEXRESOLUTION: resolution, DEVICEYRESOLUTION: resolution, ...Record.getSomes({ PageList: Option.map(selected, (indices) => indices.map(Number.increment).join(',')) }) } });
     const written = Record.toEntries(files);
     const composites = Array.sort(
         Array.flatMap(written, ([name, tiff]) =>
@@ -78,11 +62,7 @@ const plates = Effect.fn('Separations.plates')(function* (bytes: Uint8Array, opt
     );
     const indices = Option.getOrElse(selected, () => composites.map((_, index) => index));
     yield* Array.match(indices.slice(composites.length), { onEmpty: () => Effect.void, onNonEmpty: (missing) => new Cause.NoSuchElementError(`page indices ${missing.join(', ')} outside 0..${composites.length - 1}`) });
-    return Array.zipWith(composites, indices, ({ ordinal, tiff }, page) => ({
-        page,
-        composite: tiff,
-        plates: separations.flatMap((entry) => (entry.ordinal === ordinal ? [{ plate: entry.plate, tiff: entry.tiff }] : [])),
-    }));
+    return Array.zipWith(composites, indices, ({ ordinal, tiff }, page) => ({ page, composite: tiff, plates: separations.flatMap((entry) => (entry.ordinal === ordinal ? [{ plate: entry.plate, tiff: entry.tiff }] : [])) }));
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

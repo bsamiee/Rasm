@@ -61,15 +61,7 @@ it.effect(
             ['alpha', 'beta'],
             (title, index) =>
                 Effect.gen(function* () {
-                    const payload = {
-                        id: String(200 + index),
-                        channel_id: '400',
-                        application_id: '300',
-                        type: 2,
-                        token: `fixture-${title}`,
-                        user: { id: '500' },
-                        data: { type: 1, name: 'review', options: [{ type: 3, name: 'title', value: title }] },
-                    };
+                    const payload = { id: String(200 + index), channel_id: '400', application_id: '300', type: 2, token: `fixture-${title}`, user: { id: '500' }, data: { type: 1, name: 'review', options: [{ type: 3, name: 'title', value: title }] } };
                     const request = yield* sender.sign(HttpClientRequest.post('https://bot.example/interactions').pipe(HttpClientRequest.bodyJsonUnsafe(payload)), title);
                     const response = yield* handler.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromClientRequest(request)));
                     const envelope = yield* Effect.promise(() => HttpServerResponse.toWeb(response).json());

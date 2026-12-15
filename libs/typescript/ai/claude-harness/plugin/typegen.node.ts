@@ -30,12 +30,7 @@ const main = Effect.gen(function* () {
     const mod = path.join(folder, 'mod');
     const trusted = yield* encodeTrusted({ projects: { [folder]: { hasTrustDialogAccepted: true } } }).pipe(Effect.orDie);
     yield* Effect.forEach(
-        Record.toEntries({
-            [path.join(mod, Mod.manifest)]: '{ "name": "typegen" }',
-            [path.join(mod, Mod.hooks)]: '{ "modules": ["./register.js"] }',
-            [path.join(mod, path.dirname(Mod.hooks), 'register.js')]: 'export function register() {}\n',
-            [path.join(folder, '.claude.json')]: trusted,
-        }),
+        Record.toEntries({ [path.join(mod, Mod.manifest)]: '{ "name": "typegen" }', [path.join(mod, Mod.hooks)]: '{ "modules": ["./register.js"] }', [path.join(mod, path.dirname(Mod.hooks), 'register.js')]: 'export function register() {}\n', [path.join(folder, '.claude.json')]: trusted }),
         ([file, text]) => fs.makeDirectory(path.dirname(file), { recursive: true }).pipe(Effect.andThen(fs.writeFileString(file, text))),
         { discard: true },
     );
@@ -63,11 +58,7 @@ const main = Effect.gen(function* () {
             const { processes } = yield* ProcessTree.read;
             yield* Effect.forEach(
                 processes.filter(({ parent }) => parent === started.pid),
-                ({ pid, command }) =>
-                    Effect.try({
-                        try: () => process.kill(pid, 'SIGHUP'),
-                        catch: (cause) => systemError({ module: 'process', method: 'kill', pathOrDescriptor: command, cause }),
-                    }).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void)),
+                ({ pid, command }) => Effect.try({ try: () => process.kill(pid, 'SIGHUP'), catch: (cause) => systemError({ module: 'process', method: 'kill', pathOrDescriptor: command, cause }) }).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void)),
                 { discard: true },
             );
             return yield* started.exitStatus;

@@ -13,10 +13,7 @@ import { describe, expect, it } from 'vitest';
 
 const CASES: Record.ReadonlyRecord<
     string,
-    {
-        readonly valid: readonly string[];
-        readonly invalid: readonly (Pick<RuleTester.InvalidTestCase, 'code' | 'options'> & { readonly errors: readonly (readonly [messageId: string, line: number, suggestions?: RuleTester.ErrorSuggestion[] | null])[]; readonly output?: string })[];
-    }
+    { readonly valid: readonly string[]; readonly invalid: readonly (Pick<RuleTester.InvalidTestCase, 'code' | 'options'> & { readonly errors: readonly (readonly [messageId: string, line: number, suggestions?: RuleTester.ErrorSuggestion[] | null])[]; readonly output?: string })[] }
 > = {
     'no-aliased-binding': {
         valid: [
@@ -122,10 +119,7 @@ const CASES: Record.ReadonlyRecord<
                     ['singleUse', 3],
                 ],
             },
-            {
-                code: `type Box<A> = { readonly value: A };\nexport const a = (b: Box<number>) => b;`,
-                errors: [['singleUse', 1]],
-            },
+            { code: `type Box<A> = { readonly value: A };\nexport const a = (b: Box<number>) => b;`, errors: [['singleUse', 1]] },
             { code: `interface Descendant { readonly age: number }\nexport interface Root { readonly item: Descendant }`, errors: [['singleUse', 1]] },
             { code: `interface Cell<A> { readonly value: A }\nexport const read = (cell: Cell<number>) => cell.value;`, errors: [['singleUse', 1]] },
             { code: `export const use = () => {\ninterface Row { readonly key: string }\nreturn (row: Row) => row.key;\n};`, errors: [['singleUse', 2]] },
@@ -134,11 +128,7 @@ const CASES: Record.ReadonlyRecord<
             { code: `const hint = 'use strict';\nhint;\nconnect();`, errors: [['singleUse', 1, null]] },
             { code: `connect()\nconst label = 'x';\n[1].map(() => label);`, errors: [['singleUse', 2, null]] },
             { code: 'const label = `x`;\nconnect()\nlabel.trim();', errors: [['singleUse', 1, null]] },
-            {
-                code: `const __proto__ = null;\nconsume({ __proto__ });`,
-                output: `consume({ ['__proto__']: null });`,
-                errors: [['singleUse', 1]],
-            },
+            { code: `const __proto__ = null;\nconsume({ __proto__ });`, output: `consume({ ['__proto__']: null });`, errors: [['singleUse', 1]] },
             {
                 code: `import { Schema } from 'effect';\nconst KEYS = ['a', 'b'] as const;\nconst FIELDS = { a: Schema.String };\nconst TAGS = new Set(['x', 'y']);\nconst Mode = Schema.Literals(['on', 'off']);\nexport const Config = { keys: Schema.Literals(KEYS), schema: Schema.Struct(FIELDS), size: TAGS.size, isMode: Schema.is(Mode) };`,
                 errors: [
@@ -171,10 +161,7 @@ const CASES: Record.ReadonlyRecord<
         invalid: [
             { code: `const list = [1, 2]; list.filter((each, index) => list.indexOf(each) === index);`, errors: [['scan', 1, [{ messageId: 'scan', output: `const list = [1, 2]; [...new Set(list)];` }]]] },
             { code: `[x, y].filter((each, index, list) => index === list.lastIndexOf(each));`, errors: [['scan', 1]] },
-            {
-                code: `const read = (rows: Row[]) => rows.filter((row, index) => rows.findIndex((candidate) => candidate.id === row.id) === index);`,
-                errors: [['scan', 1]],
-            },
+            { code: `const read = (rows: Row[]) => rows.filter((row, index) => rows.findIndex((candidate) => candidate.id === row.id) === index);`, errors: [['scan', 1]] },
         ],
     },
     'no-growing-array-in-reduce': {
@@ -774,34 +761,14 @@ const CASES: Record.ReadonlyRecord<
                     ['forwarded', 6],
                 ],
             },
-            {
-                code: `export class Transform { readonly device = open();\nget inputChannels() { return this.device.inputChannels; } }`,
-                errors: [['forwarded', 2, null]],
-            },
+            { code: `export class Transform { readonly device = open();\nget inputChannels() { return this.device.inputChannels; } }`, errors: [['forwarded', 2, null]] },
             { code: `export class Transform { readonly device = open();\nget channels() { return this.device.inputChannels; } }`, errors: [['forwarded', 2, null]] },
             { code: `export const Transform = { device: open(),\nget channels() { return this.device.inputChannels; } };`, errors: [['forwarded', 2, null]] },
-            {
-                code: `export class Transform { constructor(readonly device: Device) {}\nget inputChannels() { return this.device.inputChannels; } }`,
-                errors: [['forwarded', 2, null]],
-            },
-            {
-                code: `const inputChannels = readChannels();\nexport const transform = { inputChannels, profile: updateProfile() };`,
-                output: `export const transform = { inputChannels: readChannels(), profile: updateProfile() };`,
-                errors: [['local', 2]],
-            },
-            {
-                code: `const /* external channel order */ inputChannels = readChannels();\nexport const transform = { inputChannels };`,
-                errors: [['local', 2, null]],
-            },
-            {
-                code: `const Transform = class {};\nexport const registry = { transform: Transform };`,
-                errors: [['local', 2, null]],
-            },
-            {
-                code: `const inputChannels = (prepare(), readChannels());\nexport const transform = { inputChannels };`,
-                output: `export const transform = { inputChannels: (prepare(), readChannels()) };`,
-                errors: [['local', 2]],
-            },
+            { code: `export class Transform { constructor(readonly device: Device) {}\nget inputChannels() { return this.device.inputChannels; } }`, errors: [['forwarded', 2, null]] },
+            { code: `const inputChannels = readChannels();\nexport const transform = { inputChannels, profile: updateProfile() };`, output: `export const transform = { inputChannels: readChannels(), profile: updateProfile() };`, errors: [['local', 2]] },
+            { code: `const /* external channel order */ inputChannels = readChannels();\nexport const transform = { inputChannels };`, errors: [['local', 2, null]] },
+            { code: `const Transform = class {};\nexport const registry = { transform: Transform };`, errors: [['local', 2, null]] },
+            { code: `const inputChannels = (prepare(), readChannels());\nexport const transform = { inputChannels };`, output: `export const transform = { inputChannels: (prepare(), readChannels()) };`, errors: [['local', 2]] },
         ],
     },
     'no-dropped-tracer-logger': {
@@ -976,14 +943,8 @@ const CASES: Record.ReadonlyRecord<
                 code: `import { acquireRelease, succeed } from 'effect/Effect';\nimport { openSync as fd } from 'node:fs';\nconst alreadyOpen = succeed(fd(path, 'r'));\nacquireRelease(alreadyOpen, close);`,
                 errors: [['eager', 3, [{ messageId: 'eager', output: `import * as Effect from 'effect/Effect';\nimport { acquireRelease } from 'effect/Effect';\nimport { openSync as fd } from 'node:fs';\nconst alreadyOpen = Effect.sync(() => fd(path, 'r'));\nacquireRelease(alreadyOpen, close);` }]]],
             },
-            {
-                code: `import { Effect } from 'effect';\nimport { Worker as Thread } from 'node:worker_threads';\nconst started = new Thread(file);\nconst held = started;\nconst acquire = Effect.succeed(held);\nconst initial = acquire;\nEffect.acquireRelease(initial, terminate);`,
-                errors: [['eager', 5]],
-            },
-            {
-                code: `import { Effect } from 'effect';\nimport { open } from 'node:fs/promises';\nconst opening = open(path);\nEffect.acquireDisposable(Effect.tryPromise({ try: () => opening, catch: wrap }));`,
-                errors: [['eager', 4]],
-            },
+            { code: `import { Effect } from 'effect';\nimport { Worker as Thread } from 'node:worker_threads';\nconst started = new Thread(file);\nconst held = started;\nconst acquire = Effect.succeed(held);\nconst initial = acquire;\nEffect.acquireRelease(initial, terminate);`, errors: [['eager', 5]] },
+            { code: `import { Effect } from 'effect';\nimport { open } from 'node:fs/promises';\nconst opening = open(path);\nEffect.acquireDisposable(Effect.tryPromise({ try: () => opening, catch: wrap }));`, errors: [['eager', 4]] },
         ],
     },
     'no-error-alias-in-failure': {
@@ -1753,10 +1714,7 @@ const CASES: Record.ReadonlyRecord<
                 output: `import { Schema } from 'effect';\nconst Row = Schema.Struct({ rows: Schema.Array(Schema.String) });\nconst read = (raw) => {\nreturn Row; };`,
                 errors: [['rebuilt', 3]],
             },
-            {
-                code: `import { pipe, Schema } from 'effect';\nconst Row = Schema.Struct({ asset: Schema.String });\nexport const encode = (later) => pipe(Row, Schema.encodeKeys({ asset: 'assetId' }), later);`,
-                errors: [['rebuilt', 3]],
-            },
+            { code: `import { pipe, Schema } from 'effect';\nconst Row = Schema.Struct({ asset: Schema.String });\nexport const encode = (later) => pipe(Row, Schema.encodeKeys({ asset: 'assetId' }), later);`, errors: [['rebuilt', 3]] },
             { code: `import { pipe, Schema } from 'effect';\nexport const read = (raw) => pipe(raw, Schema.decodeUnknownSync(Schema.Array(Schema.String)));`, errors: [['rebuilt', 2]] },
             { code: `import { Schema } from 'effect';\nexport const encode = () => Schema.encodeTo(Schema.Number)(Schema.Int);`, errors: [['rebuilt', 2]] },
             { code: `const flags = 'iu'; export const read = (text) => globalThis.RegExp('x', flags).test(text);`, errors: [['rebuilt', 1]] },
@@ -1785,14 +1743,8 @@ const CASES: Record.ReadonlyRecord<
             `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({ key: read() })) {} initialize(); export class Owner { static readonly Row = Row; }`,
         ],
         invalid: [
-            {
-                code: `import { Schema } from 'effect';\nconst Row = Schema.Struct({}).annotate({});\ntype Row = typeof Row.Type;`,
-                errors: [['paired', 3]],
-            },
-            {
-                code: `import { Schema } from 'effect';\nclass Names extends Schema.Opaque<Names>()(Schema.Struct({ key: Schema.String })) {}\nexport class Owner { static readonly Names = Names; static read(names: Names) { return names.key; } }`,
-                errors: [['forwarded', 3]],
-            },
+            { code: `import { Schema } from 'effect';\nconst Row = Schema.Struct({}).annotate({});\ntype Row = typeof Row.Type;`, errors: [['paired', 3]] },
+            { code: `import { Schema } from 'effect';\nclass Names extends Schema.Opaque<Names>()(Schema.Struct({ key: Schema.String })) {}\nexport class Owner { static readonly Names = Names; static read(names: Names) { return names.key; } }`, errors: [['forwarded', 3]] },
             {
                 code: `import { Schema } from 'effect';\nclass Owner { static readonly Row = Schema.Struct({}); }\ntype Input = typeof Owner.Row.Type;\nconst read = (row: Input) => row;`,
                 output: `import { Schema } from 'effect';\nclass Owner { static readonly Row = Schema.Struct({}); }\nconst read = (row: typeof Owner.Row.Type) => row;`,
@@ -1948,42 +1900,15 @@ const CASES: Record.ReadonlyRecord<
                     ['allocated', 8],
                 ],
             },
-            {
-                code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({\nview: (h) => {\nconst local = new Map();\nreturn local.getOrInsertComputed(h.props.locale, (tag) => new Intl.Segmenter(tag));\n} });`,
-                errors: [['allocated', 5]],
-            },
-            {
-                code: `import { Function } from 'effect'; import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => Function.memoize((opts) => new Intl.NumberFormat('en', opts))(h.props.opts) });`,
-                errors: [['allocated', 2]],
-            },
-            {
-                code: `import { Function } from 'effect'; import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => {\nconst format = Function.memoize((opts) => new Intl.NumberFormat('en', opts));\nreturn format(h.props.opts);\n} });`,
-                errors: [['allocated', 3]],
-            },
-            {
-                code: `import { Html } from 'effect/ui/html';\nconst cache = new WeakMap();\nHtml.component('a').make({ view: (h) => cache.getOrInsertComputed({ locale: h.props.locale }, ({ locale }) => new Intl.NumberFormat(locale)) });`,
-                errors: [['allocated', 3]],
-            },
-            {
-                code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => Intl.NumberFormat(h.props.locale).format(h.props.count) });`,
-                errors: [['allocated', 2]],
-            },
-            {
-                code: `import { Array } from 'effect'; import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => Array.map(h.props.values, (value) => new Intl.NumberFormat(h.props.locale).format(value)) });`,
-                errors: [['allocated', 2]],
-            },
-            {
-                code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: () => {\nconst format = (n) => new Intl.NumberFormat('en').format(n);\nreturn [0, 1].map((n) => format(n));\n} });`,
-                errors: [['allocated', 3]],
-            },
-            {
-                code: `import { Html } from 'effect/ui/html';\nconst format = (n) => new Intl.NumberFormat('en').format(n);\nHtml.component('a').make({ view: () => format(1) });`,
-                errors: [['allocated', 2]],
-            },
-            {
-                code: `import { Function } from 'effect'; import { Html } from 'effect/ui/html';\nconst format = Function.memoize((options) => new Intl.NumberFormat('en', options));\nHtml.component('a').make({ view: () => format({ style: 'percent' }) });`,
-                errors: [['allocated', 2]],
-            },
+            { code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({\nview: (h) => {\nconst local = new Map();\nreturn local.getOrInsertComputed(h.props.locale, (tag) => new Intl.Segmenter(tag));\n} });`, errors: [['allocated', 5]] },
+            { code: `import { Function } from 'effect'; import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => Function.memoize((opts) => new Intl.NumberFormat('en', opts))(h.props.opts) });`, errors: [['allocated', 2]] },
+            { code: `import { Function } from 'effect'; import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => {\nconst format = Function.memoize((opts) => new Intl.NumberFormat('en', opts));\nreturn format(h.props.opts);\n} });`, errors: [['allocated', 3]] },
+            { code: `import { Html } from 'effect/ui/html';\nconst cache = new WeakMap();\nHtml.component('a').make({ view: (h) => cache.getOrInsertComputed({ locale: h.props.locale }, ({ locale }) => new Intl.NumberFormat(locale)) });`, errors: [['allocated', 3]] },
+            { code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => Intl.NumberFormat(h.props.locale).format(h.props.count) });`, errors: [['allocated', 2]] },
+            { code: `import { Array } from 'effect'; import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => Array.map(h.props.values, (value) => new Intl.NumberFormat(h.props.locale).format(value)) });`, errors: [['allocated', 2]] },
+            { code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: () => {\nconst format = (n) => new Intl.NumberFormat('en').format(n);\nreturn [0, 1].map((n) => format(n));\n} });`, errors: [['allocated', 3]] },
+            { code: `import { Html } from 'effect/ui/html';\nconst format = (n) => new Intl.NumberFormat('en').format(n);\nHtml.component('a').make({ view: () => format(1) });`, errors: [['allocated', 2]] },
+            { code: `import { Function } from 'effect'; import { Html } from 'effect/ui/html';\nconst format = Function.memoize((options) => new Intl.NumberFormat('en', options));\nHtml.component('a').make({ view: () => format({ style: 'percent' }) });`, errors: [['allocated', 2]] },
             { code: `import { Html } from 'effect/ui/html';\nconst Format = globalThis.Intl.NumberFormat;\nconst render = (h) => h.span(new Format().format(1));\nconst spec = { view: render };\nconst builder = Html.component('a'); builder.make(spec);`, errors: [['allocated', 3]] },
             { code: `import { Html } from 'effect/ui/html';\nconst render = (values: readonly number[]) => values.map((value) => new Intl.NumberFormat('de').format(value));\nHtml.component('amounts').make({ view: render });`, errors: [['allocated', 2]] },
             { code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({ parts: (p) => ({ text: p.part((b) => b.title(new Intl.NumberFormat('en').format(1))) }) });`, errors: [['allocated', 2]] },
@@ -2020,22 +1945,10 @@ const CASES: Record.ReadonlyRecord<
                     ['unmatched', 3],
                 ],
             },
-            {
-                code: `const listen = (handler) => {\nwindow.addEventListener('focus', handler);\nreturn () => document.removeEventListener('focus', handler); };`,
-                errors: [['attached', 2]],
-            },
-            {
-                code: `const listen = (handler) => {\nwindow.addEventListener('focus', handler);\nreturn () => window.removeEventListener('blur', handler); };`,
-                errors: [['attached', 2]],
-            },
-            {
-                code: `const listen = (handler) => {\nwindow.addEventListener('focus', handler, true);\nreturn () => window.removeEventListener('focus', handler, { capture: false }); };`,
-                errors: [['attached', 2]],
-            },
-            {
-                code: `const listen = (handler) => {\nwindow.addEventListener('focus', handler);\nreturn (handler) => window.removeEventListener('focus', handler); };`,
-                errors: [['attached', 2]],
-            },
+            { code: `const listen = (handler) => {\nwindow.addEventListener('focus', handler);\nreturn () => document.removeEventListener('focus', handler); };`, errors: [['attached', 2]] },
+            { code: `const listen = (handler) => {\nwindow.addEventListener('focus', handler);\nreturn () => window.removeEventListener('blur', handler); };`, errors: [['attached', 2]] },
+            { code: `const listen = (handler) => {\nwindow.addEventListener('focus', handler, true);\nreturn () => window.removeEventListener('focus', handler, { capture: false }); };`, errors: [['attached', 2]] },
+            { code: `const listen = (handler) => {\nwindow.addEventListener('focus', handler);\nreturn (handler) => window.removeEventListener('focus', handler); };`, errors: [['attached', 2]] },
             {
                 code: `const listen = (signal) => {\nwindow.addEventListener('focus', handle, { signal: undefined, once: false });\ndocument.addEventListener('focus', handle, { signal, ...other, signal: null, once: false });\nprocess.on('exit', handle, { once: true, signal });\n};`,
                 errors: [
@@ -2051,18 +1964,9 @@ const CASES: Record.ReadonlyRecord<
                     ['attached', 4],
                 ],
             },
-            {
-                code: `import proc from 'node:process';\nconst listen = (handler) => {\nproc.prependListener('exit', handler);\nreturn () => process.removeListener('beforeExit', handler); };`,
-                errors: [['attached', 3]],
-            },
-            {
-                code: `const host = window; const options = { signal: null };\nconst listen = () => host.addEventListener('focus', handle, options);`,
-                errors: [['attached', 2]],
-            },
-            {
-                code: `const listen = () => {\nconst controller = new AbortController();\nvoid controller.abort;\nwindow.addEventListener('focus', handle, { signal: controller.signal });\n};`,
-                errors: [['attached', 4]],
-            },
+            { code: `import proc from 'node:process';\nconst listen = (handler) => {\nproc.prependListener('exit', handler);\nreturn () => process.removeListener('beforeExit', handler); };`, errors: [['attached', 3]] },
+            { code: `const host = window; const options = { signal: null };\nconst listen = () => host.addEventListener('focus', handle, options);`, errors: [['attached', 2]] },
+            { code: `const listen = () => {\nconst controller = new AbortController();\nvoid controller.abort;\nwindow.addEventListener('focus', handle, { signal: controller.signal });\n};`, errors: [['attached', 4]] },
             { code: `window.removeEventListener('blur', () => refresh());`, errors: [['unmatched', 1]] },
             { code: `const listen = () => globalThis.visualViewport?.addEventListener('resize', refresh);`, errors: [['attached', 1]] },
             { code: `import * as p from 'node:process';\nconst listen = () => p.default.prependListener('exit', stop);`, errors: [['attached', 2]] },
@@ -2117,10 +2021,7 @@ const CASES: Record.ReadonlyRecord<
                     ['shortcuts', 4],
                 ],
             },
-            {
-                code: `import { Html, HtmlKeyboard } from 'effect/ui/html';\nHtml.component('a').make({\nview: (h) => h.div.on('keydown', HtmlKeyboard.shortcuts([{ /* this */ key: 'Escape', message: Msg.Note({ text: 'this' }) }])) });`,
-                errors: [['shortcuts', 3]],
-            },
+            { code: `import { Html, HtmlKeyboard } from 'effect/ui/html';\nHtml.component('a').make({\nview: (h) => h.div.on('keydown', HtmlKeyboard.shortcuts([{ /* this */ key: 'Escape', message: Msg.Note({ text: 'this' }) }])) });`, errors: [['shortcuts', 3]] },
             {
                 code: `import { Html } from 'effect/ui/html';\nfunction read() { return globalThis.document.title; }\nconst spec = { view: () => read(), update: { Press: () => Date.now() } };\nconst builder = Html.component('a'); builder.make(spec);`,
                 errors: [
@@ -2148,10 +2049,7 @@ const tester = new RuleTester({ languageOptions: { sourceType: 'module', parserO
 Record.toEntries(CASES).forEach(([name, { valid, invalid }]) => {
     const rule = plugin.rules[name];
     ok(rule !== undefined, `Oxlint cannot load the registered Taraz rule ${name}`);
-    tester.run(name, rule, {
-        valid: [...valid],
-        invalid: invalid.map(({ errors, output = null, ...input }) => ({ ...input, output, errors: errors.map(([messageId, line, suggestions]) => ({ messageId, line, ...(suggestions !== undefined && { suggestions }) })) })),
-    });
+    tester.run(name, rule, { valid: [...valid], invalid: invalid.map(({ errors, output = null, ...input }) => ({ ...input, output, errors: errors.map(([messageId, line, suggestions]) => ({ messageId, line, ...(suggestions !== undefined && { suggestions }) })) })) });
 });
 
 it('loads the exported Oxlint config and enables every specified Taraz rule as an error', () => {

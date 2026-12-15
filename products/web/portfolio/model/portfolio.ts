@@ -9,14 +9,7 @@ import { Prose } from '#/model/prose';
 const defaulted = <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema: S, value: S['Type'] & S['Encoded']) => schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(value)), Schema.withConstructorDefault(Effect.succeed(value)));
 const Scale = Schema.Literals(['full', 'medium', 'small']);
 const Alignment = Schema.Literals(['left', 'center', 'right']);
-class Composition extends Schema.Opaque<Composition>()(
-    Schema.Struct({
-        id: Schema.String.check(Schema.isUUID()).pipe(Schema.brand('CompositionId')),
-        items: Schema.Union([Schema.Tuple([Placement]), Schema.Tuple([Placement, Placement])]),
-        scale: defaulted(Scale, 'full'),
-        align: defaulted(Alignment, 'center'),
-    }),
-) {
+class Composition extends Schema.Opaque<Composition>()(Schema.Struct({ id: Schema.String.check(Schema.isUUID()).pipe(Schema.brand('CompositionId')), items: Schema.Union([Schema.Tuple([Placement]), Schema.Tuple([Placement, Placement])]), scale: defaulted(Scale, 'full'), align: defaulted(Alignment, 'center') })) {
     static readonly Scale = Scale;
     static readonly Alignment = Alignment;
 }
@@ -40,15 +33,7 @@ const uniqueIds = Schema.makeFilter(({ entries = [] }: { readonly entries?: read
     ),
 );
 const compact = <A, E>(schema: Schema.Codec<A, E>): Schema.Codec<A, E> => schema;
-class Portfolio extends Schema.Opaque<Portfolio>()(
-    Schema.Struct({
-        name: Prose,
-        introduction: Prose,
-        email: Prose.of(Schema.String.check(Schema.makeFilter((value) => isEmail(value), { expected: 'email address' }))),
-        hero: Schema.optionalKey(Placement),
-        entries: defaulted(Schema.Array(Entry), []),
-    }).check(uniqueIds),
-) {
+class Portfolio extends Schema.Opaque<Portfolio>()(Schema.Struct({ name: Prose, introduction: Prose, email: Prose.of(Schema.String.check(Schema.makeFilter((value) => isEmail(value), { expected: 'email address' }))), hero: Schema.optionalKey(Placement), entries: defaulted(Schema.Array(Entry), []) }).check(uniqueIds)) {
     static readonly Composition = Composition;
     static readonly Entry = Entry;
     static readonly Stored = class Stored extends Schema.Opaque<Stored>()(Schema.toEncoded(Portfolio).check(uniqueIds).pipe(compact)) {};

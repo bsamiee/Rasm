@@ -9,14 +9,7 @@ import { Theme } from '#/theme';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Toast extends Schema.Opaque<Toast>()(
-    Schema.Struct({
-        id: Schema.String,
-        tone: pipe(ColorScheme.fields.seeds.fields, Struct.omit(['light', 'dark']), Struct.keys, Schema.Literals),
-        text: Schema.String,
-        duration: Schema.optionalKey(Schema.Duration),
-    }),
-) {}
+class Toast extends Schema.Opaque<Toast>()(Schema.Struct({ id: Schema.String, tone: pipe(ColorScheme.fields.seeds.fields, Struct.omit(['light', 'dark']), Struct.keys, Schema.Literals), text: Schema.String, duration: Schema.optionalKey(Schema.Duration) })) {}
 
 class Props extends Schema.Opaque<Props>()(Schema.Struct({ ground: ColorScheme.Ground, limit: Schema.Int.check(Schema.isGreaterThan(0)) })) {}
 

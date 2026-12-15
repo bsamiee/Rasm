@@ -72,12 +72,7 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
         'writes the agent socket of an agent identity, and leaves the timings a host omits at the OpenSSH defaults',
         Effect.fnUntraced(function* () {
             const { host, config } = yield* setupHost({});
-            assert.deepStrictEqual(Struct.pick(yield* resolveConfig(['-F', config, host.name]), ['identityagent', 'connecttimeout', 'serveraliveinterval', 'serveralivecountmax']), {
-                identityagent: ['/run/agent.sock'],
-                connecttimeout: ['none'],
-                serveraliveinterval: ['0'],
-                serveralivecountmax: ['3'],
-            });
+            assert.deepStrictEqual(Struct.pick(yield* resolveConfig(['-F', config, host.name]), ['identityagent', 'connecttimeout', 'serveraliveinterval', 'serveralivecountmax']), { identityagent: ['/run/agent.sock'], connecttimeout: ['none'], serveraliveinterval: ['0'], serveralivecountmax: ['3'] });
         }),
     );
 

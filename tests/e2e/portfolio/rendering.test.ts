@@ -16,9 +16,7 @@ class Site extends Context.Service<Site>()('@rasm/e2e-portfolio/rendering.test/S
     }),
 }) {}
 
-class Session extends Context.Service<Session>()('@rasm/e2e-portfolio/rendering.test/Session', {
-    make: Effect.acquireDisposable(Effect.promise(() => firefox.launch())),
-}) {}
+class Session extends Context.Service<Session>()('@rasm/e2e-portfolio/rendering.test/Session', { make: Effect.acquireDisposable(Effect.promise(() => firefox.launch())) }) {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

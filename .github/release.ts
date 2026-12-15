@@ -45,12 +45,7 @@ const output = (file: string, values: Readonly<Record<string, unknown>>) =>
     );
 
 const { PROJECTS, SPECIFIER, PREID, FIRST_RELEASE, DRY_RUN } = env;
-const selection = {
-    projects: PROJECTS?.match(/[^,\s]+/gu) ?? [],
-    ...(SPECIFIER && { specifier: SPECIFIER }),
-    ...(PREID && { preid: PREID }),
-    ...(FIRST_RELEASE === 'true' && { firstRelease: true }),
-};
+const selection = { projects: PROJECTS?.match(/[^\s,]+/gv) ?? [], ...(SPECIFIER && { specifier: SPECIFIER }), ...(PREID && { preid: PREID }), ...(FIRST_RELEASE === 'true' && { firstRelease: true }) };
 const stage = { stageChanges: true, gitCommit: false, gitTag: false, gitPush: false };
 const publishTargets = { attach: 'attach', publish: 'nx-release-publish' } as const;
 
@@ -105,12 +100,7 @@ const ensureDraft = Effect.fnUntraced(function* ({ tag, prerelease, contents }: 
     const query = 'query($owner: String!, $name: String!, $tag: String!) { repository(owner: $owner, name: $name) { release(tagName: $tag) { tagName isDraft } } }';
     const { release: existing } = readDraft(yield* command('gh', ['api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `tag=${tag}`, '-f', `query=${query}`])).data.repository;
     assert.ok(existing === null || existing.tagName === tag, `GitHub returned a different release for ${tag}`);
-    return yield* Option.fromNullishOr(existing).pipe(
-        Option.match({
-            onSome: ({ isDraft }) => Effect.succeed(isDraft),
-            onNone: () => command('gh', ['release', 'create', '--verify-tag', '--draft', `--prerelease=${prerelease}`, '--title', tag, '--notes-file=-', '--', tag], contents).pipe(Effect.as(true)),
-        }),
-    );
+    return yield* Option.fromNullishOr(existing).pipe(Option.match({ onSome: ({ isDraft }) => Effect.succeed(isDraft), onNone: () => command('gh', ['release', 'create', '--verify-tag', '--draft', `--prerelease=${prerelease}`, '--title', tag, '--notes-file=-', '--', tag], contents).pipe(Effect.as(true)) }));
 });
 
 const selectJobs = (graph: ProjectGraph, notes: readonly Note[]) => {

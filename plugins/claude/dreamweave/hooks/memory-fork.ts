@@ -31,21 +31,9 @@ const CAPTURE_AGENT_PROMPT = [
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class CandidateFact extends Schema.Opaque<CandidateFact>()(
-    Schema.Struct({
-        claim: Schema.NonEmptyString,
-        evidence: Schema.NonEmptyString,
-        expiry: Schema.NonEmptyString,
-    }),
-) {}
+class CandidateFact extends Schema.Opaque<CandidateFact>()(Schema.Struct({ claim: Schema.NonEmptyString, evidence: Schema.NonEmptyString, expiry: Schema.NonEmptyString })) {}
 
-class CaptureVerdict extends Schema.Opaque<CaptureVerdict>()(
-    Schema.TaggedStruct('Capture', {
-        epistemicTier: Schema.Literals(['owner_utterance', 'verified_external_trap']),
-        facts: Schema.NonEmptyArray(CandidateFact),
-        candidateStems: Schema.Array(Schema.String),
-    }),
-) {}
+class CaptureVerdict extends Schema.Opaque<CaptureVerdict>()(Schema.TaggedStruct('Capture', { epistemicTier: Schema.Literals(['owner_utterance', 'verified_external_trap']), facts: Schema.NonEmptyArray(CandidateFact), candidateStems: Schema.Array(Schema.String) })) {}
 
 const JudgeVerdict = Schema.Union([Schema.TaggedStruct('Skip', {}), CaptureVerdict]);
 
@@ -57,11 +45,7 @@ const runCaptureFlow = Effect.fnUntraced(function* (folder: string) {
         'fork',
         Effect.gen(function* () {
             const config = yield* settings.current;
-            const judged = yield* model.forkJson({
-                prompt: JUDGE_PROMPT,
-                ...(config.fork_effort !== 'session' && { effort: config.fork_effort }),
-                schema: JudgeVerdict,
-            });
+            const judged = yield* model.forkJson({ prompt: JUDGE_PROMPT, ...(config.fork_effort !== 'session' && { effort: config.fork_effort }), schema: JudgeVerdict });
             const capture = yield* Model.ForkParsed.$match(judged, {
                 Answered: ({ value }): Effect.Effect<Option.Option<CaptureVerdict>, HarnessError> => Effect.succeed(value._tag === 'Capture' ? Option.some(value) : Option.none()),
                 NothingToFork: () => Effect.succeedNone,

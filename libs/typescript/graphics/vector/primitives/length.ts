@@ -11,10 +11,7 @@ const GRAMMAR = new RegExp(String.raw`^[\t\n\f\r ]*([+-]?(?:\d+(?:\.\d+)?|\.\d+)
 
 const Unit = Schema.Literals(Struct.keys(PER_INCH));
 
-const Cases = Schema.TaggedUnion({
-    Absolute: { value: Schema.Finite, unit: Unit },
-    Percentage: { value: Schema.Finite },
-});
+const Cases = Schema.TaggedUnion({ Absolute: { value: Schema.Finite, unit: Unit }, Percentage: { value: Schema.Finite } });
 
 const Length = Object.assign(Cases, {
     Css: Schema.String.pipe(

@@ -217,13 +217,7 @@ describe('@rasm/vector strokes', () => {
     });
 
     it('decodes SVG stroke units and dash pattern including its offset', () => {
-        const stroke = Schema.decodeSync(Stroke.Attributes)({
-            'stroke-width': '4px',
-            'stroke-linecap': 'round',
-            'stroke-linejoin': 'bevel',
-            'stroke-dasharray': '6, 4',
-            'stroke-dashoffset': '2',
-        });
+        const stroke = Schema.decodeSync(Stroke.Attributes)({ 'stroke-width': '4px', 'stroke-linecap': 'round', 'stroke-linejoin': 'bevel', 'stroke-dasharray': '6, 4', 'stroke-dashoffset': '2' });
         assert.strictEqual(stroke.width, 4);
         assert.strictEqual(stroke.cap, 'round');
         assert.deepStrictEqual(stroke.join, Path.Join.cases.Bevel.make({}));

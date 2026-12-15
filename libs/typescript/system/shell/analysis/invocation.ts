@@ -23,12 +23,7 @@ class Invocation extends Data.Class<{
     readonly node: Option.Option<Stmt>;
     readonly assigns: readonly { readonly name: string; readonly value: CommandWord }[];
     readonly arguments: Arguments;
-    readonly redirections: readonly {
-        readonly modes: readonly ('read' | 'write' | 'append' | 'print' | 'feed' | 'duplicate')[];
-        readonly descriptor: Option.Option<string>;
-        readonly target: Option.Option<Field>;
-        readonly text: Option.Option<string>;
-    }[];
+    readonly redirections: readonly { readonly modes: readonly ('read' | 'write' | 'append' | 'print' | 'feed' | 'duplicate')[]; readonly descriptor: Option.Option<string>; readonly target: Option.Option<Field>; readonly text: Option.Option<string> }[];
     readonly opaque: boolean;
     readonly inner: readonly Invocation[];
     readonly place: Place;

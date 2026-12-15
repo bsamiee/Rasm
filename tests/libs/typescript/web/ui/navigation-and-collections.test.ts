@@ -153,14 +153,7 @@ describe('listbox, focus strip, and action menu', () => {
 
     it('arms focus strip pointer selection only after genuine movement and locks on keyboard step', () => {
         const stripItems = rows.map((id) => ({ id, value: id, label: `Tab ${id}` }));
-        const scene = HtmlScene.start(
-            Strip,
-            { items: stripItems, label: 'Open tabs', layout: stripLayout },
-            {
-                elements: Html.vocabulary,
-                view: (p, h) => p.root(h.div).children(p.items.map((entry) => p.item(h.div.key(entry.id), entry).children(entry.label))),
-            },
-        );
+        const scene = HtmlScene.start(Strip, { items: stripItems, label: 'Open tabs', layout: stripLayout }, { elements: Html.vocabulary, view: (p, h) => p.root(h.div).children(p.items.map((entry) => p.item(h.div.key(entry.id), entry).children(entry.label))) });
         const listbox = HtmlLocator.role('listbox', { name: 'Open tabs' });
         const tabB = HtmlLocator.role('option', { name: 'Tab B' });
         const tabC = HtmlLocator.role('option', { name: 'Tab C' });
@@ -291,11 +284,7 @@ describe('reordering and roving focus', () => {
         const explored = Story.explore(
             Menu,
             { label: 'Actions', items: menuItems },
-            {
-                messages: [{ _tag: 'RequestedOpen' }, { _tag: 'RequestedClose' }, { _tag: 'PickedItem', value: 26 }],
-                transition: ({ message, after }) => after.open === ({ RequestedOpen: true, RequestedClose: false, PickedItem: false } as const)[message._tag],
-                depth: 4,
-            },
+            { messages: [{ _tag: 'RequestedOpen' }, { _tag: 'RequestedClose' }, { _tag: 'PickedItem', value: 26 }], transition: ({ message, after }) => after.open === ({ RequestedOpen: true, RequestedClose: false, PickedItem: false } as const)[message._tag], depth: 4 },
         );
         assert.isTrue(explored.closed);
         assert.strictEqual(explored.states, 2);
@@ -329,10 +318,13 @@ describe('viewport, carousel and section state', () => {
     );
 
     it('renders the transformed surface and exposes keyboard zoom controls with an associated frame', () => {
-        const scene = HtmlScene.start(Viewport, viewOptions, {
-            elements: Html.vocabulary,
-            view: (p, h) => h.div(p.frame(h.div).children(p.surface(h.div)), p.toolbar(h.div).children(p.zoomIn(h.button).children('Zoom in'), p.zoomOut(h.button).children('Zoom out'), p.reset(h.button).children('Reset'))),
-        }).given({ scale: 2, x: -40, y: 15, frame: { width: 100, height: 80 }, content: { width: 200, height: 140 } });
+        const scene = HtmlScene.start(Viewport, viewOptions, { elements: Html.vocabulary, view: (p, h) => h.div(p.frame(h.div).children(p.surface(h.div)), p.toolbar(h.div).children(p.zoomIn(h.button).children('Zoom in'), p.zoomOut(h.button).children('Zoom out'), p.reset(h.button).children('Reset'))) }).given({
+            scale: 2,
+            x: -40,
+            y: 15,
+            frame: { width: 100, height: 80 },
+            content: { width: 200, height: 140 },
+        });
         scene.expect(Locator.attr('data-viewport')).toHaveAttributes({ tabindex: '0', 'data-pannable': '' });
         scene.expect(Locator.attr('data-viewport-surface')).toHaveStyle({ transform: 'translate3d(-40px, 15px, 0) scale(2)' });
         scene.expect(HtmlLocator.role('toolbar', { name: 'Zoom' })).toExist();
@@ -347,11 +339,7 @@ describe('viewport, carousel and section state', () => {
         Story.check(Viewport, viewOptions, {
             seed: 2031,
             runs: 25,
-            messages: Schema.TaggedUnion({
-                Reset: {},
-                Scale: { factor: Schema.Literals([0.25, 0.5, 2, 5]), origin: Schema.Struct({ x: Schema.Literals([0, 50]), y: Schema.Literals([0, 40]) }) },
-                Pan: { delta: Schema.Struct({ x: Schema.Literals([-100, 0, 100]), y: Schema.Literals([-100, 0, 100]) }) },
-            }),
+            messages: Schema.TaggedUnion({ Reset: {}, Scale: { factor: Schema.Literals([0.25, 0.5, 2, 5]), origin: Schema.Struct({ x: Schema.Literals([0, 50]), y: Schema.Literals([0, 40]) }) }, Pan: { delta: Schema.Struct({ x: Schema.Literals([-100, 0, 100]), y: Schema.Literals([-100, 0, 100]) }) } }),
             invariant: ({ model }) => Number.between(viewOptions.bounds)(model.scale),
         }),
     );
@@ -393,10 +381,7 @@ describe('viewport, carousel and section state', () => {
         const scene = HtmlScene.start(
             Carousel,
             { count: 3, selected: 1 },
-            {
-                elements: Html.vocabulary,
-                view: (p, h) => p.root(h.div).children(p.viewport(h.div).children([0, 1, 2].map((index) => p.slide(h.div.key(`${index}`), index).children(h.button(`Item ${index}`)))), p.status(h.output), p.previous(h.button), p.next(h.button)),
-            },
+            { elements: Html.vocabulary, view: (p, h) => p.root(h.div).children(p.viewport(h.div).children([0, 1, 2].map((index) => p.slide(h.div.key(`${index}`), index).children(h.button(`Item ${index}`)))), p.status(h.output), p.previous(h.button), p.next(h.button)) },
         ).shared(Messages.Locale, new Intl.Locale('fa'));
         scene.expect(HtmlLocator.role('button', { name: 'Item 1' })).toExist();
         scene.expect(HtmlLocator.role('button', { name: 'Item 0' })).toBeAbsent();

@@ -5,23 +5,11 @@ import { Signal } from '#/posix/signal';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class ExitError extends Schema.TaggedError<ExitError, { readonly brand: unique symbol }>()('ExitError', {
-    reason: Schema.TaggedUnion({
-        Exited: { code: Schema.Int },
-        Signaled: { signal: Signal },
-    }),
-    subject: Schema.String,
-    stdout: Schema.String,
-    stderr: Schema.String,
-    message: Schema.String,
-}) {
+class ExitError extends Schema.TaggedError<ExitError, { readonly brand: unique symbol }>()('ExitError', { reason: Schema.TaggedUnion({ Exited: { code: Schema.Int }, Signaled: { signal: Signal } }), subject: Schema.String, stdout: Schema.String, stderr: Schema.String, message: Schema.String }) {
     // --- [CONSTRUCTORS]
 
     static readonly of = (exited: Pick<ExitError, 'subject' | 'reason' | 'stdout' | 'stderr'>) =>
-        ExitError.make({
-            ...exited,
-            message: [[exited.subject, String.toLowerCase(exited.reason._tag), ...Record.values(Struct.omit(exited.reason, ['_tag']))].join(' '), ...Option.toArray(Array.findFirst([exited.stderr, exited.stdout], (output) => Option.liftPredicate(output.trim(), String.isNonEmpty)))].join(': '),
-        });
+        ExitError.make({ ...exited, message: [[exited.subject, String.toLowerCase(exited.reason._tag), ...Record.values(Struct.omit(exited.reason, ['_tag']))].join(' '), ...Option.toArray(Array.findFirst([exited.stderr, exited.stdout], (output) => Option.liftPredicate(output.trim(), String.isNonEmpty)))].join(': ') });
 
     // --- [REPORTING]
 

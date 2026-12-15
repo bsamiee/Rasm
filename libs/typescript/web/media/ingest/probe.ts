@@ -55,11 +55,7 @@ const pictured = Effect.fnUntraced(function* (source: ImageBitmap, { ladder, con
                         Option.map(({ size }): Pick<Rendition, 'width' | 'size'> => ({ width: source.width, size: ByteSize.bytes(size) })),
                         Option.toArray,
                     ),
-                    (rungs) =>
-                        Option.match(Rendition.next(ladder, source.width, rungs), {
-                            onNone: () => Effect.undefined,
-                            onSome: (width) => Effect.map(Encoder.encode(source, { ...format, width, surface, subject }), (encoded) => [encoded, Array.append(rungs, encoded.rendition)] as const),
-                        }),
+                    (rungs) => Option.match(Rendition.next(ladder, source.width, rungs), { onNone: () => Effect.undefined, onSome: (width) => Effect.map(Encoder.encode(source, { ...format, width, surface, subject }), (encoded) => [encoded, Array.append(rungs, encoded.rendition)] as const) }),
                 ),
             );
         }, Effect.scoped),
@@ -124,20 +120,7 @@ const probeByType = Match.type<string>().pipe(
                         { concurrency: 'unbounded' },
                     );
                     const { placeholder, encoded } = yield* pictured(source, { ladder, concurrency, subject: file.name, original: Option.some({ mime, size: file.size }) });
-                    return {
-                        asset: yield* Effect.mapError(
-                            MediaAsset.cases.image.makeEffect({
-                                mime,
-                                width: source.width,
-                                height: source.height,
-                                ...Record.getSomes({ dynamicRange }),
-                                placeholder,
-                                renditions: encoded.map(({ rendition }) => rendition),
-                            }),
-                            unreadable,
-                        ),
-                        encoded,
-                    };
+                    return { asset: yield* Effect.mapError(MediaAsset.cases.image.makeEffect({ mime, width: source.width, height: source.height, ...Record.getSomes({ dynamicRange }), placeholder, renditions: encoded.map(({ rendition }) => rendition) }), unreadable), encoded };
                 }),
     ),
     Match.when(
@@ -166,15 +149,7 @@ const probeByType = Match.type<string>().pipe(
                         );
                         return yield* pictured(yield* Encoder.decode(canvas, file.name), { ladder, concurrency, subject: file.name, original: Option.none() });
                     }).pipe(Effect.when(decodes));
-                    const asset = yield* Effect.mapError(
-                        MediaAsset.cases.video.makeEffect({
-                            mime,
-                            ...framed,
-                            ...fields,
-                            ...Option.match(still, { onNone: () => ({ poster: [] }), onSome: ({ placeholder, encoded }) => ({ placeholder, poster: encoded.map(({ rendition }) => rendition) }) }),
-                        }),
-                        unreadable,
-                    );
+                    const asset = yield* Effect.mapError(MediaAsset.cases.video.makeEffect({ mime, ...framed, ...fields, ...Option.match(still, { onNone: () => ({ poster: [] }), onSome: ({ placeholder, encoded }) => ({ placeholder, poster: encoded.map(({ rendition }) => rendition) }) }) }), unreadable);
                     return { asset, encoded: still.pipe(Option.map(Struct.get('encoded')), Option.getOrElse(Array.empty)) };
                 }),
     ),
@@ -216,10 +191,7 @@ const probeByType = Match.type<string>().pipe(
                         Stream.runCollect,
                         Effect.map((entries) => {
                             const levelled = new Map(entries);
-                            const peak = Array.match(entries, {
-                                onEmpty: () => 0,
-                                onNonEmpty: (items) => Number.ReducerMax.combineAll(Array.map(items, ([, level]) => level)),
-                            });
+                            const peak = Array.match(entries, { onEmpty: () => 0, onNonEmpty: (items) => Number.ReducerMax.combineAll(Array.map(items, ([, level]) => level)) });
                             return Uint8Array.from({ length: buckets }, (_, bucket) => Math.round(Option.getOrElse(Number.divide(levelled.get(bucket) ?? 0, peak), () => 0) * LOUDEST));
                         }),
                         Effect.when(decodes),

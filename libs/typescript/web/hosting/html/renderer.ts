@@ -19,13 +19,7 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
             noncePlaceholder,
             responses = ResponsePolicy.make({}),
             cacheControl,
-        }: {
-            readonly cache?: boolean | undefined;
-            readonly budget?: Duration.Input | undefined;
-            readonly noncePlaceholder?: string | undefined;
-            readonly responses?: ResponsePolicy | undefined;
-            readonly cacheControl?: CacheControl | undefined;
-        } = {},
+        }: { readonly cache?: boolean | undefined; readonly budget?: Duration.Input | undefined; readonly noncePlaceholder?: string | undefined; readonly responses?: ResponsePolicy | undefined; readonly cacheControl?: CacheControl | undefined } = {},
     ) {
         const readTemplate = Match.value(source).pipe(
             Match.when(Predicate.isFunction, (read) => read),
@@ -43,7 +37,7 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
             Match.orElse(({ root, fileSystem, path }) => {
                 const resolved = path.resolve(root);
                 return (templatePath: string) => {
-                    const stripped = String.replace(/^\/+/u, '')(templatePath);
+                    const stripped = String.replace(/^\/+/v, '')(templatePath);
                     const normalized = stripped === '' || stripped.endsWith('/') ? `${stripped}index.html` : stripped;
                     return Effect.fromOption(path.resolveWithin(resolved, normalized), HostingError.from({ _tag: 'Unavailable' }, templatePath)).pipe(Effect.flatMap(fileSystem.readFileString), Effect.catchTag('PlatformError', HostingError.from({ _tag: 'Unavailable' }, templatePath)));
                 };

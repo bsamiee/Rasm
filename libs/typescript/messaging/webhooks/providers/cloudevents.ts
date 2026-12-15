@@ -5,13 +5,7 @@ import { Scheme } from '#/signing/scheme';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const CloudEvents = Endpoint.make({
-    protocol: Scheme.bearer,
-    payload: JsonFormat.Event,
-    contentType: JsonFormat.event.mediaType,
-    deliveryId: Struct.get('id'),
-    eventType: Struct.get('type'),
-});
+const CloudEvents = Endpoint.make({ protocol: Scheme.bearer, payload: JsonFormat.Event, contentType: JsonFormat.event.mediaType, deliveryId: Struct.get('id'), eventType: Struct.get('type') });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

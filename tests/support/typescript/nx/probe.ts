@@ -27,15 +27,7 @@ const ProbeFixture = {
             Effect.map((files) => Invalidation.select(projectGraph, files, layout)),
             Effect.filterOrFail(
                 (probes) => ECOSYSTEMS.every((ecosystem) => probes.some((probe) => 'ecosystem' in probe && probe.ecosystem === ecosystem)) && SPECIAL_PROBES.every((tag) => probes.some(({ _tag }) => _tag === tag)),
-                (probes) =>
-                    NxError.of(
-                        {
-                            _tag: 'Missing',
-                            expected: 'cache invalidation probes for every ecosystem and specialized probe case',
-                            searched: probes.map((probe) => `${probe._tag}:${'ecosystem' in probe ? `${probe.ecosystem}:` : ''}${probe.file}`),
-                        },
-                        'cache:invalidation',
-                    ),
+                (probes) => NxError.of({ _tag: 'Missing', expected: 'cache invalidation probes for every ecosystem and specialized probe case', searched: probes.map((probe) => `${probe._tag}:${'ecosystem' in probe ? `${probe.ecosystem}:` : ''}${probe.file}`) }, 'cache:invalidation'),
             ),
         ),
 };

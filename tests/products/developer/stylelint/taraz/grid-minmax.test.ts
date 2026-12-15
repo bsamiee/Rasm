@@ -31,11 +31,7 @@ testRule('grid-minmax', {
 
 testRule('grid-minmax', {
     setting: [true, { axes: ['columns'], ignoreSelectors: ['.legacy'] }],
-    accept: {
-        'row track ignored when axes only includes columns': '.grid { grid-auto-rows: 1fr; }',
-        'shorthand fallback retains the row exclusion': '.grid { grid-template: var(--tracks, 1fr / minmax(0, 1fr)); }',
-        'selector matched by ignoreSelectors': '.legacy { grid-template-columns: 1fr; }',
-    },
+    accept: { 'row track ignored when axes only includes columns': '.grid { grid-auto-rows: 1fr; }', 'shorthand fallback retains the row exclusion': '.grid { grid-template: var(--tracks, 1fr / minmax(0, 1fr)); }', 'selector matched by ignoreSelectors': '.legacy { grid-template-columns: 1fr; }' },
     reject: {
         'follows the column axis inside each shorthand branch': { code: '.grid { grid-template: if(style(--dense: 1): 1fr / «2fr»; else: 3fr / «4fr»); }', fixed: '.grid { grid-template: if(style(--dense: 1): 1fr / minmax(0, 2fr); else: 3fr / minmax(0, 4fr)); }' },
         'follows the column axis inside a shorthand fallback': { code: '.grid { grid-template: var(--tracks, 1fr / «2fr»); }', fixed: '.grid { grid-template: var(--tracks, 1fr / minmax(0, 2fr)); }' },

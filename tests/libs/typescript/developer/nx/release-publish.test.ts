@@ -13,13 +13,7 @@ import { describe, expect, vi } from 'vitest';
 
 const registry = {
     '.artifacts/lib/lib-1.0.0.tgz': 'archive',
-    'lib/project.json': Formatter.formatJson({
-        name: 'lib',
-        targets: {
-            pack: { executor: 'nx:noop', outputs: ['{workspaceRoot}/.artifacts/lib'] },
-            'nx-release-publish': { executor: '@rasm/nx:release-publish', dependsOn: ['pack'], inputs: [{ dependentTasksOutputFiles: '**/*.tgz' }] },
-        },
-    }),
+    'lib/project.json': Formatter.formatJson({ name: 'lib', targets: { pack: { executor: 'nx:noop', outputs: ['{workspaceRoot}/.artifacts/lib'] }, 'nx-release-publish': { executor: '@rasm/nx:release-publish', dependsOn: ['pack'], inputs: [{ dependentTasksOutputFiles: '**/*.tgz' }] } } }),
 };
 
 const COMMAND = String.raw`printf '%s|%s|%s|%s|%s\n' push {args.file} {args.version} {args.tag} {args.distTag} >> published.txt`;
@@ -70,14 +64,7 @@ describe('release-publish executor', () => {
 
     test('substitutes and shell-quotes structured argv command templates safely', async ({ workspace, released }) => {
         const hostile = '.artifacts/lib/lib-$(touch PWNED).tgz';
-        const { graph, recorded } = released(
-            {
-                'lib/project.json': registry['lib/project.json'],
-                'tools/write.mjs': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync('published.txt', process.argv.slice(2).join('|'));\n",
-                [hostile]: 'archive',
-            },
-            ['lib@1.0.0'],
-        );
+        const { graph, recorded } = released({ 'lib/project.json': registry['lib/project.json'], 'tools/write.mjs': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync('published.txt', process.argv.slice(2).join('|'));\n", [hostile]: 'archive' }, ['lib@1.0.0']);
 
         await releasePublish({ commands: [[execPath, join(workspace.root, 'tools/write.mjs'), '--file={args.file}', '{args.version}', '{args.tag}', '{args.distTag}']], credentials: ['LIB_SECRET'] }, workspace.context({ graph, project: 'lib', target: 'nx-release-publish' }));
 
@@ -114,10 +101,7 @@ describe('release-publish executor', () => {
                 'lib/project.json': Formatter.formatJson({
                     name: 'lib',
                     release: { version: { versionActions: './tools/actions.mjs' } },
-                    targets: {
-                        pack: { executor: 'nx:noop', outputs: ['{workspaceRoot}/.artifacts/lib'] },
-                        'nx-release-publish': { executor: '@rasm/nx:release-publish', dependsOn: ['pack'], inputs: [{ dependentTasksOutputFiles: '**/*.tgz' }] },
-                    },
+                    targets: { pack: { executor: 'nx:noop', outputs: ['{workspaceRoot}/.artifacts/lib'] }, 'nx-release-publish': { executor: '@rasm/nx:release-publish', dependsOn: ['pack'], inputs: [{ dependentTasksOutputFiles: '**/*.tgz' }] } },
                 }),
             },
             ['lib@1.0.0'],

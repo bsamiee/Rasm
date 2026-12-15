@@ -4,12 +4,7 @@ import { Point } from '#/primitives/point';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Quad extends Schema.Class<Quad, { readonly brand: unique symbol }>('Quad')({
-    upperLeft: Point,
-    upperRight: Point,
-    lowerLeft: Point,
-    lowerRight: Point,
-}) {
+class Quad extends Schema.Class<Quad, { readonly brand: unique symbol }>('Quad')({ upperLeft: Point, upperRight: Point, lowerLeft: Point, lowerRight: Point }) {
     // --- [CONSTRUCTORS]
 
     static readonly fromBox = ({ minX, minY, maxX, maxY }: Box): Quad => Quad.make({ upperLeft: Point.of(minX, minY), upperRight: Point.of(maxX, minY), lowerLeft: Point.of(minX, maxY), lowerRight: Point.of(maxX, maxY) });

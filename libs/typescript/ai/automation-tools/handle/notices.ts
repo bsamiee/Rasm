@@ -9,14 +9,7 @@ import { Target } from '#/target';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Tracked = HashMap.HashMap<
-    Instance['instance'],
-    {
-        readonly name: Option.Option<string>;
-        readonly url: Option.Option<URL>;
-        readonly unresponsive: Option.Option<(typeof Event.InstanceEvent.Type)['at']>;
-    }
->;
+type Tracked = HashMap.HashMap<Instance['instance'], { readonly name: Option.Option<string>; readonly url: Option.Option<URL>; readonly unresponsive: Option.Option<(typeof Event.InstanceEvent.Type)['at']> }>;
 interface Observed {
     readonly event: typeof Event.InstanceEvent.Type;
     readonly before: Tracked;
@@ -83,10 +76,7 @@ const Notices = {
                 const narrated = HashSet.has(target.holding, instance);
                 const held = Context.get(state, InterfaceIndex.Last).pipe(Option.filter((read) => read.instance === instance));
                 const stated = (container: number, reported: number) => Option.exists(held, ({ snapshots }) => HashMap.get(snapshots, container).pipe(Option.exists((read) => reported <= read.sequence)));
-                const notify = (kept: { readonly key?: string; readonly state?: Context.Context<never> } = {}, extra: { readonly otherAgent?: boolean } = {}) => ({
-                    ...Struct.pick(kept, ['state']),
-                    notice: { event: { ...notice, ...extra }, ...Struct.pick(kept, ['key']) },
-                });
+                const notify = (kept: { readonly key?: string; readonly state?: Context.Context<never> } = {}, extra: { readonly otherAgent?: boolean } = {}) => ({ ...Struct.pick(kept, ['state']), notice: { event: { ...notice, ...extra }, ...Struct.pick(kept, ['key']) } });
                 return target.attaches({ instance, url: Option.getOrUndefined(known) })
                     ? Event.InstanceEvent.fields.change.matchOrElse(
                           change,
@@ -103,10 +93,7 @@ const Notices = {
                                       );
                                   const contended = closing.front !== undefined && Array.countBy(targets, drives) > (drives(target) ? 1 : 0);
                                   const left = {
-                                      state: Option.match(held, {
-                                          onNone: () => state,
-                                          onSome: (read) => Context.add(state, InterfaceIndex.Last, Option.some(InterfaceIndex.close(read, { sequence, ref: closing.container, facts: [closing._tag, DateTime.formatIso(at), ...Array.fromNullishOr(closing.front)] }))),
-                                      }),
+                                      state: Option.match(held, { onNone: () => state, onSome: (read) => Context.add(state, InterfaceIndex.Last, Option.some(InterfaceIndex.close(read, { sequence, ref: closing.container, facts: [closing._tag, DateTime.formatIso(at), ...Array.fromNullishOr(closing.front)] }))) }),
                                   };
                                   const shown = narrated && (WINDOWED(closing.kind) || closing.front !== undefined) && !stated(closing.container, sequence);
                                   return Option.some(shown ? notify(left, contended ? { otherAgent: true } : {}) : left);

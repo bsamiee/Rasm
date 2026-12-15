@@ -20,14 +20,7 @@ const BASE_CONFIG = {
 const { GetObject, PutObject, CompleteMultipartUpload, ListParts, AbortMultipartUpload } = Presigned.Request.cases;
 
 const REQUEST_CASES = [
-    {
-        label: 'GetObject',
-        request: GetObject.make({ key: 'photos/hero.jpg' }),
-        options: { expiresIn: Duration.minutes(5) },
-        expectedQuery: { 'X-Amz-Expires': '300' },
-        expectedHeaders: {},
-        expectedSignedHeaders: ['host'],
-    },
+    { label: 'GetObject', request: GetObject.make({ key: 'photos/hero.jpg' }), options: { expiresIn: Duration.minutes(5) }, expectedQuery: { 'X-Amz-Expires': '300' }, expectedHeaders: {}, expectedSignedHeaders: ['host'] },
     {
         label: 'PutObject with size and contentType',
         request: PutObject.make({ key: 'photos/hero.jpg' }),
@@ -36,38 +29,10 @@ const REQUEST_CASES = [
         expectedHeaders: { 'Content-Type': 'image/jpeg', 'If-None-Match': '*' },
         expectedSignedHeaders: ['content-length', 'content-type', 'host', 'if-none-match'],
     },
-    {
-        label: 'PutObject without optional headers',
-        request: PutObject.make({ key: 'photos/hero.jpg' }),
-        options: {},
-        expectedQuery: { 'X-Amz-Expires': '900' },
-        expectedHeaders: { 'If-None-Match': '*' },
-        expectedSignedHeaders: ['host', 'if-none-match'],
-    },
-    {
-        label: 'CompleteMultipartUpload',
-        request: CompleteMultipartUpload.make({ key: 'videos/reel.mp4', uploadId: 'up-7' }),
-        options: {},
-        expectedQuery: { uploadId: 'up-7', 'X-Amz-Expires': '900' },
-        expectedHeaders: { 'If-None-Match': '*' },
-        expectedSignedHeaders: ['host', 'if-none-match'],
-    },
-    {
-        label: 'ListParts with partNumberMarker',
-        request: ListParts.make({ key: 'videos/reel.mp4', uploadId: 'up-7', partNumberMarker: 12 }),
-        options: {},
-        expectedQuery: { uploadId: 'up-7', 'part-number-marker': '12', 'X-Amz-Expires': '900' },
-        expectedHeaders: {},
-        expectedSignedHeaders: ['host'],
-    },
-    {
-        label: 'AbortMultipartUpload',
-        request: AbortMultipartUpload.make({ key: 'videos/reel.mp4', uploadId: 'up-7' }),
-        options: {},
-        expectedQuery: { uploadId: 'up-7', 'X-Amz-Expires': '900' },
-        expectedHeaders: {},
-        expectedSignedHeaders: ['host'],
-    },
+    { label: 'PutObject without optional headers', request: PutObject.make({ key: 'photos/hero.jpg' }), options: {}, expectedQuery: { 'X-Amz-Expires': '900' }, expectedHeaders: { 'If-None-Match': '*' }, expectedSignedHeaders: ['host', 'if-none-match'] },
+    { label: 'CompleteMultipartUpload', request: CompleteMultipartUpload.make({ key: 'videos/reel.mp4', uploadId: 'up-7' }), options: {}, expectedQuery: { uploadId: 'up-7', 'X-Amz-Expires': '900' }, expectedHeaders: { 'If-None-Match': '*' }, expectedSignedHeaders: ['host', 'if-none-match'] },
+    { label: 'ListParts with partNumberMarker', request: ListParts.make({ key: 'videos/reel.mp4', uploadId: 'up-7', partNumberMarker: 12 }), options: {}, expectedQuery: { uploadId: 'up-7', 'part-number-marker': '12', 'X-Amz-Expires': '900' }, expectedHeaders: {}, expectedSignedHeaders: ['host'] },
+    { label: 'AbortMultipartUpload', request: AbortMultipartUpload.make({ key: 'videos/reel.mp4', uploadId: 'up-7' }), options: {}, expectedQuery: { uploadId: 'up-7', 'X-Amz-Expires': '900' }, expectedHeaders: {}, expectedSignedHeaders: ['host'] },
 ] as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -81,15 +46,10 @@ it.effect.each(REQUEST_CASES)(
         assert.strictEqual(parsed.origin, 'https://internal.s3.test');
         assert.strictEqual(parsed.pathname, `/base/rasm-media/${request.key}`);
         const { 'X-Amz-Date': date = '', 'X-Amz-Signature': signature = '', ...query } = Record.fromEntries(parsed.searchParams.entries());
-        assert.match(date, /^\d{8}T\d{6}Z$/u);
-        assert.match(signature, /^[0-9a-f]{64}$/u);
+        assert.match(date, /^\d{8}T\d{6}Z$/v);
+        assert.match(signature, /^[0-9a-f]{64}$/v);
         assert.deepStrictEqual(signed.headers, expectedHeaders);
-        assert.deepStrictEqual(query, {
-            ...expectedQuery,
-            'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
-            'X-Amz-Credential': `AKIATESTKEY/${date.slice(0, 8)}/eu-west-1/s3/aws4_request`,
-            'X-Amz-SignedHeaders': expectedSignedHeaders.join(';'),
-        });
+        assert.deepStrictEqual(query, { ...expectedQuery, 'X-Amz-Algorithm': 'AWS4-HMAC-SHA256', 'X-Amz-Credential': `AKIATESTKEY/${date.slice(0, 8)}/eu-west-1/s3/aws4_request`, 'X-Amz-SignedHeaders': expectedSignedHeaders.join(';') });
     }),
 );
 
@@ -107,11 +67,7 @@ it.effect(
 it.effect(
     'absolute public endpoint overrides internal origin and scoped session token appears in the signed query',
     Effect.fnUntraced(function* () {
-        const absoluteLayer = S3.layer({
-            ...BASE_CONFIG,
-            publicEndpoint: Option.some('https://cdn.public.test/s3/'),
-            sessionToken: Option.some(Redacted.make('session-tok-99')),
-        });
+        const absoluteLayer = S3.layer({ ...BASE_CONFIG, publicEndpoint: Option.some('https://cdn.public.test/s3/'), sessionToken: Option.some(Redacted.make('session-tok-99')) });
         const absolute = yield* ObjectStorage.use((storage) => storage.sign(GetObject.make({ key: 'a.bin' }))).pipe(Effect.provide(absoluteLayer));
         const absoluteUrl = new URL(absolute.url);
 

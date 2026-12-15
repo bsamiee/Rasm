@@ -3,13 +3,7 @@ import { ErrorReporter, type LogLevel, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SEVERITY = {
-    Refused: 'Info',
-    Unconfigured: 'Error',
-    Conflict: 'Warn',
-    InvalidReply: 'Warn',
-    Failed: 'Error',
-} as const satisfies Record<HarnessError['reason']['_tag'], LogLevel.Severity>;
+const SEVERITY = { Refused: 'Info', Unconfigured: 'Error', Conflict: 'Warn', InvalidReply: 'Warn', Failed: 'Error' } as const satisfies Record<HarnessError['reason']['_tag'], LogLevel.Severity>;
 
 // --- [ERRORS] --------------------------------------------------------------------------
 

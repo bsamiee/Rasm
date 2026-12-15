@@ -1,21 +1,6 @@
 {
     "extends": "../../../tsconfig.base.json",
-    "compilerOptions": {
-        "outDir": "${configDir}/.types",
-        "emitDeclarationOnly": true,
-        "module": "preserve",
-        "types": ["node"]
-    },
+    "compilerOptions": { "outDir": "${configDir}/.types", "emitDeclarationOnly": true, "module": "preserve", "types": ["node"] },
     "include": ["cloudflare.config.ts", "hosting.config.ts", "vite.config.ts"],
-    "references": [
-        {
-            "path": "../../../libs/typescript/web/hosting/tsconfig.lib.json"
-        },
-        {
-            "path": "../../../libs/typescript/web/hosting/tsconfig.node.json"
-        },
-        {
-            "path": "../../../libs/typescript/developer/vite"
-        }
-    ]
+    "references": [{ "path": "../../../libs/typescript/web/hosting/tsconfig.lib.json" }, { "path": "../../../libs/typescript/web/hosting/tsconfig.node.json" }, { "path": "../../../libs/typescript/developer/vite" }]
 }

@@ -163,12 +163,7 @@ describe('@rasm/vector primitives and homography', () => {
 
     it('maps a square to a trapezoid and preserves the perspective intersection of its diagonals', () => {
         const unitQuad = Quad.fromBox(Box.make({ x: 0, y: 0, width: 10, height: 10 }));
-        const trapezoid = Quad.make({
-            upperLeft: Point.of(2, 0),
-            upperRight: Point.of(8, 0),
-            lowerLeft: Point.of(0, 12),
-            lowerRight: Point.of(10, 12),
-        });
+        const trapezoid = Quad.make({ upperLeft: Point.of(2, 0), upperRight: Point.of(8, 0), lowerLeft: Point.of(0, 12), lowerRight: Point.of(10, 12) });
         const h = Option.getOrThrow(Homography.between(unitQuad, trapezoid));
         const hInv = Option.getOrThrow(h.inverse());
 
@@ -203,12 +198,7 @@ describe('@rasm/vector primitives and homography', () => {
 
     it('refuses a nonconvex homography target', () => {
         const unitQuad = Quad.fromBox(Box.make({ x: 0, y: 0, width: 10, height: 10 }));
-        const bowtie = Quad.make({
-            upperLeft: Point.of(0, 0),
-            upperRight: Point.of(10, 10),
-            lowerLeft: Point.of(0, 10),
-            lowerRight: Point.of(10, 0),
-        });
+        const bowtie = Quad.make({ upperLeft: Point.of(0, 0), upperRight: Point.of(10, 10), lowerLeft: Point.of(0, 10), lowerRight: Point.of(10, 0) });
         assert.isTrue(Option.isNone(Homography.between(unitQuad, bowtie)));
     });
 

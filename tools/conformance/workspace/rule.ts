@@ -20,24 +20,13 @@ const IMPLEMENTATION_EXTENSIONS = ['', '.ts', '.mts', '.cts', '.js', '.mjs', '.c
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PackageManifest = Schema.Struct({
-    ...Struct.Record(COLLECTION_FIELDS, Schema.optionalKey(Schema.String)),
-    keywords: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-    nx: Schema.optionalKey(Schema.Struct({ tags: Schema.String.pipe(Schema.Array, Schema.optionalKey) })),
-});
+const PackageManifest = Schema.Struct({ ...Struct.Record(COLLECTION_FIELDS, Schema.optionalKey(Schema.String)), keywords: Schema.String.pipe(Schema.Array, Schema.optionalKey), nx: Schema.optionalKey(Schema.Struct({ tags: Schema.String.pipe(Schema.Array, Schema.optionalKey) })) });
 
 const CollectionManifest = Schema.Struct(Struct.Record(COLLECTION_FIELDS, Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown))));
 
-const CollectionEntry = Schema.Struct({
-    implementation: Schema.NonEmptyString,
-    schema: Schema.NonEmptyString,
-});
+const CollectionEntry = Schema.Struct({ implementation: Schema.NonEmptyString, schema: Schema.NonEmptyString });
 
-const Metadata = Schema.Struct({
-    platforms: Schema.NonEmptyArray(NxWorkspace.Platform).check(Schema.isUnique()).pipe(Schema.optionalKey),
-    technologies: Schema.NonEmptyArray(Schema.NonEmptyString).check(Schema.isUnique()).pipe(Schema.optionalKey),
-    host: Schema.optionalKey(Schema.NonEmptyString),
-});
+const Metadata = Schema.Struct({ platforms: Schema.NonEmptyArray(NxWorkspace.Platform).check(Schema.isUnique()).pipe(Schema.optionalKey), technologies: Schema.NonEmptyArray(Schema.NonEmptyString).check(Schema.isUnique()).pipe(Schema.optionalKey), host: Schema.optionalKey(Schema.NonEmptyString) });
 
 const decodeMetadata = Schema.decodeUnknownResult(Metadata, { errors: 'all' });
 const decodeCollectionEntry = Schema.decodeUnknownResult(CollectionEntry);
@@ -61,12 +50,7 @@ const collectRuntimes = (value: unknown, at: string): readonly (readonly [at: st
             (held: unknown): held is readonly unknown[] => Array.isArray(held),
             (held) => held.flatMap((inner, index) => collectRuntimes(inner, `${at}.${index}`)),
         ),
-        Match.when(Predicate.isReadonlyObject, (held) =>
-            Option.match(decodeRuntimeInput(held), {
-                onSome: ({ runtime }) => [[at, runtime] as const],
-                onNone: () => Record.toEntries(held).flatMap(([key, inner]) => collectRuntimes(inner, `${at}.${key}`)),
-            }),
-        ),
+        Match.when(Predicate.isReadonlyObject, (held) => Option.match(decodeRuntimeInput(held), { onSome: ({ runtime }) => [[at, runtime] as const], onNone: () => Record.toEntries(held).flatMap(([key, inner]) => collectRuntimes(inner, `${at}.${key}`)) })),
         Match.orElse(Array.empty<readonly [at: string, runtime: string]>),
     );
 
@@ -90,10 +74,7 @@ const rule = createConformanceRule<{ readonly allowedTags: readonly string[] }>(
             const [release, ignoredTracked] = yield* Effect.all(
                 [
                     Result.isSuccess(read) && (nxJson.release !== undefined || releaseProjects.length > 0) && VALIDATE_NX({ release: nxJson.release })
-                        ? Effect.tryPromise({
-                              try: () => createNxReleaseConfig(projectGraph, fileMapCache.fileMap.projectFileMap, nxJson.release),
-                              catch: (cause) => (Error.isError(cause) ? cause.message : Formatter.format(cause)),
-                          }).pipe(Effect.result, Effect.asSome)
+                        ? Effect.tryPromise({ try: () => createNxReleaseConfig(projectGraph, fileMapCache.fileMap.projectFileMap, nxJson.release), catch: (cause) => (Error.isError(cause) ? cause.message : Formatter.format(cause)) }).pipe(Effect.result, Effect.asSome)
                         : Effect.succeedNone,
                     tree.exists('.git')
                         ? run(['git', 'ls-files', '-s', '-i', '--exclude-standard', '-c', '-z'], { cwd: tree.root }).pipe(
@@ -168,14 +149,11 @@ const rule = createConformanceRule<{ readonly allowedTags: readonly string[] }>(
                                                                       })
                                                                     : Result.fail('schema root must be a JSON object'),
                                                             ),
-                                                            Result.match({
-                                                                onSuccess: Array.empty<ConformanceViolation>,
-                                                                onFailure: (reason) => [{ sourceProject: name, file, message: `entry ${Formatter.formatJson(entry)} has invalid JSON Schema at ${schemaPath}, ${reason}` }],
-                                                            }),
+                                                            Result.match({ onSuccess: Array.empty<ConformanceViolation>, onFailure: (reason) => [{ sourceProject: name, file, message: `entry ${Formatter.formatJson(entry)} has invalid JSON Schema at ${schemaPath}, ${reason}` }] }),
                                                         )
                                                       : [{ sourceProject: name, file, message: `entry ${Formatter.formatJson(entry)} names missing schema ${schemaPath}` }];
                                                   const [rawPath = ''] = implementation.split('#');
-                                                  const rawStem = rawPath.replace(/^\.\//u, '');
+                                                  const rawStem = rawPath.replace(/^\.\//v, '');
                                                   const stems = rawStem.startsWith('dist/') ? [rawStem, rawStem.slice('dist/'.length)] : [rawStem];
                                                   const implementationResult = stems.some((stem) => IMPLEMENTATION_EXTENSIONS.some((ext) => tree.isFile(joinPathFragments(collectionDir, `${stem}${ext}`))))
                                                       ? []

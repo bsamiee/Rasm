@@ -20,15 +20,7 @@ const ActionMenu = {
             name: 'ActionMenu',
             props: Schema.Struct({
                 label: Schema.optional(Schema.String),
-                items: Schema.NonEmptyArray(
-                    Schema.Struct({
-                        value: item,
-                        label: Schema.String,
-                        disabled: Schema.optional(Schema.Boolean),
-                        shortcut: Schema.optional(Schema.String),
-                        tone: Schema.optional(Tone),
-                    }),
-                ),
+                items: Schema.NonEmptyArray(Schema.Struct({ value: item, label: Schema.String, disabled: Schema.optional(Schema.Boolean), shortcut: Schema.optional(Schema.String), tone: Schema.optional(Tone) })),
                 ariaLabel: Schema.optional(Schema.String),
                 disabled: Schema.optional(Schema.Boolean),
                 side: MenuProps.fields.side,
@@ -41,11 +33,7 @@ const ActionMenu = {
             slots: ['trigger'],
         }).make({
             init: () => ({ open: false }),
-            update: {
-                RequestedOpen: ($) => $.evolve({ open: $.props.disabled !== true }),
-                RequestedClose: ($) => $.evolve({ open: false }),
-                PickedItem: ($, { value }) => $.set({ open: false }).emit(Events.Picked({ value })),
-            },
+            update: { RequestedOpen: ($) => $.evolve({ open: $.props.disabled !== true }), RequestedClose: ($) => $.evolve({ open: false }), PickedItem: ($, { value }) => $.set({ open: false }).emit(Events.Picked({ value })) },
             view: (h, model) => {
                 const { props } = h;
                 const entries = Indexed.entries(props.items).map(({ key, label, disabled, shortcut, tone }) => ({ value: key, label, disabled, shortcut, tone }));

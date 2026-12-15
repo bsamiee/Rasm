@@ -17,15 +17,11 @@ type Mark = Data.TaggedEnum<{
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SUBSET = /^[A-Z]{6}\+/u;
+const SUBSET = /^[A-Z]{6}\+/v;
 const POINTS_PER_INCH = Length.to({ _tag: 'Absolute', value: 1, unit: 'in' }, 'pt');
 const UNIT: Rect = [0, 0, 1, 1];
 const PROGRAMS = [['CharProcs'], ['FontDescriptor', 'FontFile'], ['FontDescriptor', 'FontFile2'], ['FontDescriptor', 'FontFile3']] as const;
-const DEVICE = {
-    Gray: ({ DeviceGray }) => DeviceGray,
-    RGB: ({ DeviceRGB }) => DeviceRGB,
-    CMYK: ({ DeviceCMYK }) => DeviceCMYK,
-} satisfies Partial<Record<ColorSpaceType, (spaces: typeof ColorSpace) => ColorSpace>>;
+const DEVICE = { Gray: ({ DeviceGray }) => DeviceGray, RGB: ({ DeviceRGB }) => DeviceRGB, CMYK: ({ DeviceCMYK }) => DeviceCMYK } satisfies Partial<Record<ColorSpaceType, (spaces: typeof ColorSpace) => ColorSpace>>;
 const FILTERS = {
     ASCIIHexDecode: Option.none(),
     ASCII85Decode: Option.none(),
@@ -39,24 +35,7 @@ const FILTERS = {
     JPXDecode: Option.some('image/jp2'),
     Crypt: Option.none(),
 } as const satisfies Record<string, Option.Option<'image/jpeg' | 'image/jp2'>>;
-const BLENDS = {
-    Normal: true,
-    Multiply: true,
-    Screen: true,
-    Overlay: true,
-    Darken: true,
-    Lighten: true,
-    ColorDodge: true,
-    ColorBurn: true,
-    HardLight: true,
-    SoftLight: true,
-    Difference: true,
-    Exclusion: true,
-    Hue: true,
-    Saturation: true,
-    Color: true,
-    Luminosity: true,
-} as const satisfies Record<BlendMode, true>;
+const BLENDS = { Normal: true, Multiply: true, Screen: true, Overlay: true, Darken: true, Lighten: true, ColorDodge: true, ColorBurn: true, HardLight: true, SoftLight: true, Difference: true, Exclusion: true, Hue: true, Saturation: true, Color: true, Luminosity: true } as const satisfies Record<BlendMode, true>;
 const ANNOTATIONS = {
     Text: true,
     Link: true,
@@ -92,20 +71,11 @@ const ANNOTATIONS = {
 
 const Mark = Data.taggedEnum<Mark>();
 
-const Space = Schema.TaggedUnion({
-    Device: { model: Schema.Literals(Struct.keys(DEVICE)) },
-    CIEBased: { model: Schema.Literals(['Gray', 'RGB', 'CMYK', 'Lab']) },
-    Indexed: {},
-    Separation: {},
-    DeviceN: { colorants: Schema.Int },
-});
+const Space = Schema.TaggedUnion({ Device: { model: Schema.Literals(Struct.keys(DEVICE)) }, CIEBased: { model: Schema.Literals(['Gray', 'RGB', 'CMYK', 'Lab']) }, Indexed: {}, Separation: {}, DeviceN: { colorants: Schema.Int } });
 
 const StreamFilter = Schema.Literals(Struct.keys(FILTERS));
 
-const Source = Schema.TaggedUnion({
-    XObject: { object: Schema.Int, resource: Schema.String, filters: Schema.Array(StreamFilter) },
-    Inline: {},
-});
+const Source = Schema.TaggedUnion({ XObject: { object: Schema.Int, resource: Schema.String, filters: Schema.Array(StreamFilter) }, Inline: {} });
 
 const Subtype = Schema.Literals(['Type1', 'MMType1', 'TrueType', 'Type3', 'CIDFontType0', 'CIDFontType2']);
 
@@ -128,21 +98,10 @@ class PageFacts extends Schema.Opaque<PageFacts>()(
 class Inventory extends Schema.Class<Inventory, { readonly brand: unique symbol }>('Inventory')({
     ...PageFacts.fields,
     fonts: Schema.Array(Schema.Struct({ resource: Schema.String, baseFont: Schema.Option(Schema.String), subtype: Schema.Option(Subtype), embedded: Schema.Boolean, subset: Schema.Boolean, toUnicode: Schema.Boolean })),
-    images: Schema.Array(
-        Schema.Struct({
-            ...ImageFacts.fields,
-            resolution: Schema.Struct({ x: Schema.Finite.check(Schema.isGreaterThan(0)), y: Schema.Finite.check(Schema.isGreaterThan(0)) }),
-            source: Source,
-        }),
-    ),
+    images: Schema.Array(Schema.Struct({ ...ImageFacts.fields, resolution: Schema.Struct({ x: Schema.Finite.check(Schema.isGreaterThan(0)), y: Schema.Finite.check(Schema.isGreaterThan(0)) }), source: Source })),
     colorSpaces: Schema.Array(Space),
     spots: Schema.ReadonlySet(Schema.String),
-    transparency: Schema.Struct({
-        softMask: Schema.Boolean,
-        blendModes: Schema.ReadonlySet(TransparencyGroup.fields.blend),
-        alpha: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
-        groups: Schema.Array(TransparencyGroup),
-    }),
+    transparency: Schema.Struct({ softMask: Schema.Boolean, blendModes: Schema.ReadonlySet(TransparencyGroup.fields.blend), alpha: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), groups: Schema.Array(TransparencyGroup) }),
     overprint: Schema.Struct({ fill: Schema.Boolean, stroke: Schema.Boolean, modes: Schema.ReadonlySet(OverprintMode) }),
     strokes: Schema.Array(Schema.Struct({ width: Box.Extent, bounds: Box })),
     painted: Schema.Option(Box),
@@ -182,14 +141,7 @@ const family = (mupdf: Effect.Success<typeof Document.mupdf>, colorSpace: ColorS
         ),
     );
 
-const picture = (image: Image, colorSpace: Option.Option<typeof Space.Type>): ImageFacts => ({
-    width: image.getWidth(),
-    height: image.getHeight(),
-    bitsPerComponent: image.getBitsPerComponent(),
-    components: image.getNumberOfComponents(),
-    colorSpace,
-    mask: image.getImageMask(),
-});
+const picture = (image: Image, colorSpace: Option.Option<typeof Space.Type>): ImageFacts => ({ width: image.getWidth(), height: image.getHeight(), bitsPerComponent: image.getBitsPerComponent(), components: image.getNumberOfComponents(), colorSpace, mask: image.getImageMask() });
 
 const isImage = (xobject: PDFObject): boolean => xobject.isStream() && xobject.get('Subtype').asName() === 'Image';
 
@@ -229,12 +181,7 @@ const readPageFacts = (loaded: PDFPage) => {
         declared: new Set(Document.Boundary.literals.filter((boundary) => !loaded.getObject().getInheritable(boundary).isNull())),
         rotation: ((Math.round((Math.atan2(b, a) * 180) / Math.PI) % 360) + 360) % 360,
         label: loaded.getLabel(),
-        annotations: loaded.getAnnotations().map((annotation) => ({
-            type: annotation.getType(),
-            bounds: Document.box.get(annotation.getBounds()),
-            contents: Option.liftPredicate(annotation.getContents(), String.isNonEmpty),
-            author: Option.liftPredicate(annotation.getAuthor(), String.isNonEmpty),
-        })),
+        annotations: loaded.getAnnotations().map((annotation) => ({ type: annotation.getType(), bounds: Document.box.get(annotation.getBounds()), contents: Option.liftPredicate(annotation.getContents(), String.isNonEmpty), author: Option.liftPredicate(annotation.getAuthor(), String.isNonEmpty) })),
     };
 };
 
@@ -362,11 +309,7 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
                         .flatMap(colorants)
                         .filter(isSpot),
                 ),
-                overprint: {
-                    fill: states.some(({ fill }) => fill),
-                    stroke: states.some(({ stroke }) => stroke),
-                    modes: new Set(states.filter(({ fill, stroke }) => fill || stroke).flatMap(({ mode }) => Option.toArray(mode))),
-                },
+                overprint: { fill: states.some(({ fill }) => fill), stroke: states.some(({ stroke }) => stroke), modes: new Set(states.filter(({ fill, stroke }) => fill || stroke).flatMap(({ mode }) => Option.toArray(mode))) },
                 xobjects: Array.dedupeWith(
                     scopes
                         .flatMap((scope) => PdfObject.entries(scope.get('XObject')))

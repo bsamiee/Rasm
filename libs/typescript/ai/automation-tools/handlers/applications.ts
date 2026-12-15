@@ -70,10 +70,7 @@ const Applications = {
                         otherAgents: Option.match(targets, { onNone: () => 0, onSome: (held) => Math.max(0, Array.countBy(held, (each) => each.targets(live.instance)) - 1) }),
                     },
                     ...Option.match(front, { onNone: () => ({}), onSome: (activation) => ({ activation }) }),
-                    ...Result.match(read, {
-                        onFailure: (failure) => ({ unread: [failure] }),
-                        onSuccess: ({ tree }) => ({ tree: { ...tree, elements: tree.elements.filter((element) => element._tag === 'container' && element.kind !== 'menuBar' && element.kind !== 'menu') } }),
-                    }),
+                    ...Result.match(read, { onFailure: (failure) => ({ unread: [failure] }), onSuccess: ({ tree }) => ({ tree: { ...tree, elements: tree.elements.filter((element) => element._tag === 'container' && element.kind !== 'menuBar' && element.kind !== 'menu') } }) }),
                     ...(yield* Target.condition([live.instance])),
                 } satisfies Listed;
             }, Effect.scoped),
@@ -97,9 +94,7 @@ const Applications = {
                         const outcomes = yield* Effect.forEach(
                             closing,
                             ({ instance }) => server.quit({ instance, ...Struct.pick(given, ['mode']) }).pipe(Effect.timeoutOrElse({ duration: bound, orElse: () => Effect.fail(new Cause.TimeoutError(`quit unanswered in ${Duration.format(bound)}`)) }), Effect.mapError(AutomationError.normalize), Effect.result),
-                            {
-                                concurrency: 'unbounded',
-                            },
+                            { concurrency: 'unbounded' },
                         );
                         const exited = Array.zipWith(closing, outcomes, ({ instance }, outcome) => (outcome.pipe(Result.getSuccess, Option.exists(Predicate.not(Instance.isAlive))) ? [instance] : [])).flat();
                         const listed = yield* SubscriptionRef.changes(server.running).pipe(
@@ -154,13 +149,7 @@ const Applications = {
                         const top = entries.filter(({ url }) => !Array.unfold(new URL('..', url), (at) => (at.pathname === '/' ? Option.none() : Option.some([at.href, new URL('..', at)] as const))).some((href) => Record.has(bundles, href)));
                         return {
                             ...aimed(target, instances),
-                            applications: shown.map(({ row, opens, matched }) => ({
-                                name: row.name,
-                                url: row.url,
-                                instances: matched,
-                                drivenBy: row.drivenBy,
-                                ...(Array.isReadonlyArrayNonEmpty(opens) && { opens }),
-                            })),
+                            applications: shown.map(({ row, opens, matched }) => ({ name: row.name, url: row.url, instances: matched, drivenBy: row.drivenBy, ...(Array.isReadonlyArrayNonEmpty(opens) && { opens }) })),
                             ...(Array.isReadonlyArrayEmpty(documents) && {
                                 installed: installed
                                     ? top

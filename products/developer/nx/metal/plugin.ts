@@ -8,12 +8,7 @@ import { Metal } from '#/metal';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({
-        ...Struct.Record(['outputPath', 'productsDir'] as const, Schema.optionalKey(Schema.NonEmptyString)),
-        ...Struct.Record(['manifests', 'includes', 'headers', 'checks'] as const, Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey)),
-    }),
-) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct({ ...Struct.Record(['outputPath', 'productsDir'] as const, Schema.optionalKey(Schema.NonEmptyString)), ...Struct.Record(['manifests', 'includes', 'headers', 'checks'] as const, Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey)) })) {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

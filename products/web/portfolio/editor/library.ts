@@ -51,24 +51,14 @@ const Library = <Msg>(
                 h.div
                     .ref(filesRef)
                     .class('library-files')
-                    .attrs({
-                        role: 'grid',
-                        'aria-label': 'Source files',
-                        tabindex: '-1',
-                        'data-chosen': selected.pipe(Option.as(''), Option.getOrUndefined),
-                    })
+                    .attrs({ role: 'grid', 'aria-label': 'Source files', tabindex: '-1', 'data-chosen': selected.pipe(Option.as(''), Option.getOrUndefined) })
                     .children(
                         items.map((asset) => {
                             const isSelected = chosenId === asset.id;
                             return h.div
                                 .key(asset.id)
                                 .class('library-file')
-                                .attrs({
-                                    role: 'row',
-                                    'aria-label': asset.name,
-                                    'aria-selected': `${isSelected}`,
-                                    'data-selected': isSelected ? '' : undefined,
-                                })
+                                .attrs({ role: 'row', 'aria-label': asset.name, 'aria-selected': `${isSelected}`, 'data-selected': isSelected ? '' : undefined })
                                 .children(
                                     h.div.attr('role', 'gridcell').children(
                                         Button(h, { onPress: onChoose(asset.id) })
@@ -81,11 +71,7 @@ const Library = <Msg>(
                                                         Asset.match(asset, {
                                                             pdf: () => Icon(h, { key: `library-${asset.id}`, props: { icon: FileText } }),
                                                             video: () => Icon(h, { key: `library-${asset.id}`, props: { icon: Film } }),
-                                                            image: (image) =>
-                                                                MediaFigure(h, {
-                                                                    key: `lib-${image.id}`,
-                                                                    props: { active: false, placement: Array.headNonEmpty(Placement.fromAsset(image)), presentation: 'thumbnail', priority: false, renderMedia: true },
-                                                                }),
+                                                            image: (image) => MediaFigure(h, { key: `lib-${image.id}`, props: { active: false, placement: Array.headNonEmpty(Placement.fromAsset(image)), presentation: 'thumbnail', priority: false, renderMedia: true } }),
                                                         }),
                                                     ),
                                                 h.span.class('asset-name', 'caption').children(asset.name),
@@ -111,19 +97,10 @@ const Library = <Msg>(
                                 h.div
                                     .class('library-preview')
                                     .attrs({ 'data-center': '', 'data-surface': 'panel' })
-                                    .children(
-                                        MediaFigure(h, {
-                                            key: `detail-${asset.id}`,
-                                            props: { active: true, placement, presentation: 'expandable', priority: false, renderMedia: true },
-                                        }),
-                                    ),
+                                    .children(MediaFigure(h, { key: `detail-${asset.id}`, props: { active: true, placement, presentation: 'expandable', priority: false, renderMedia: true } })),
                                 h.div.attr('data-row', '').children(
                                     Array.isReadonlyArrayNonEmpty(portfolio.entries) &&
-                                        EntryMenu(h, {
-                                            key: `add-entry-${asset.id}`,
-                                            props: { label: 'Add to entry', items: Array.map(portfolio.entries, (entry) => ({ value: entry, label: Labels.entryTitle(entry) })) },
-                                            onEmit: { Picked: ({ value }) => onPlace(value.id, asset.id) },
-                                        }),
+                                        EntryMenu(h, { key: `add-entry-${asset.id}`, props: { label: 'Add to entry', items: Array.map(portfolio.entries, (entry) => ({ value: entry, label: Labels.entryTitle(entry) })) }, onEmit: { Picked: ({ value }) => onPlace(value.id, asset.id) } }),
                                     Button(h, { onPress: onUseHero(placement) })
                                         .class('button', 'button-ghost')
                                         .children('Use as hero'),

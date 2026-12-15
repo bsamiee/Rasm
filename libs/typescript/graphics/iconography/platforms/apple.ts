@@ -47,12 +47,7 @@ const Tone = Schema.Union([
             }),
         ),
     ),
-    Schema.TemplateLiteralParser([Schema.Literals(['gray', 'extended-gray']), ':', Schema.Finite, ',', Alpha]).pipe(
-        Schema.decodeTo(Schema.toType(Color), {
-            decode: SchemaGetter.transform((parts) => Color.of(SPACES.srgb, [parts[2], parts[2], parts[2]], parts[4])),
-            encode: SchemaGetter.forbiddenEncoding,
-        }),
-    ),
+    Schema.TemplateLiteralParser([Schema.Literals(['gray', 'extended-gray']), ':', Schema.Finite, ',', Alpha]).pipe(Schema.decodeTo(Schema.toType(Color), { decode: SchemaGetter.transform((parts) => Color.of(SPACES.srgb, [parts[2], parts[2], parts[2]], parts[4])), encode: SchemaGetter.forbiddenEncoding })),
 ]);
 const Appearance = Schema.Literals(['light', 'dark', 'tinted']);
 const Idiom = Schema.Literals(['square', ...Record.values(SHAPES).flat()]);
@@ -67,21 +62,8 @@ const specialized = <const Key extends string, Value extends Schema.Constraint>(
     ...Struct.Record([key], Schema.optionalKey(value)),
     ...Struct.Record([`${key}-specializations` as const], Schema.Struct({ appearance: Schema.optionalKey(Appearance), idiom: Schema.optionalKey(Idiom), value }).pipe(Schema.Array, Schema.optionalKey)),
 });
-const Compositing = {
-    ...specialized('hidden', Schema.Boolean),
-    ...specialized('opacity', Schema.Finite),
-    ...specialized('blend-mode', Schema.Literals(['normal', 'plus-lighter', 'plus-darker', 'overlay', 'multiply', 'soft-light', 'hard-light', 'darken', 'lighten', 'screen'])),
-    ...specialized('position', Position),
-};
-class Layer extends Schema.Opaque<Layer>()(
-    Schema.Struct({
-        name: Schema.optionalKey(Schema.String),
-        ...specialized('image-name', Schema.NonEmptyString),
-        ...specialized('glass', Schema.Boolean),
-        ...specialized('fill', Fill),
-        ...Compositing,
-    }),
-) {}
+const Compositing = { ...specialized('hidden', Schema.Boolean), ...specialized('opacity', Schema.Finite), ...specialized('blend-mode', Schema.Literals(['normal', 'plus-lighter', 'plus-darker', 'overlay', 'multiply', 'soft-light', 'hard-light', 'darken', 'lighten', 'screen'])), ...specialized('position', Position) };
+class Layer extends Schema.Opaque<Layer>()(Schema.Struct({ name: Schema.optionalKey(Schema.String), ...specialized('image-name', Schema.NonEmptyString), ...specialized('glass', Schema.Boolean), ...specialized('fill', Fill), ...Compositing })) {}
 const Group = Schema.Struct({
     name: Schema.optionalKey(Schema.String),
     layers: Schema.Array(Layer),
@@ -102,17 +84,9 @@ const Json = Schema.fromJsonString(Document, { space: 2 });
 const AssetPath = Schema.TemplateLiteralParser([ASSETS, Schema.NonEmptyString]);
 const isTheme = Schema.is(Theme);
 const isColor = Schema.is(Color);
-const toneEquivalence = Option.makeEquivalence(
-    Equivalence.Struct({
-        light: Equivalence.make((left: Color, right: Color) => left.equals(right)),
-        dark: Option.makeEquivalence(Equivalence.make((left: Color, right: Color) => left.equals(right))),
-    }),
-);
+const toneEquivalence = Option.makeEquivalence(Equivalence.Struct({ light: Equivalence.make((left: Color, right: Color) => left.equals(right)), dark: Option.makeEquivalence(Equivalence.make((left: Color, right: Color) => left.equals(right))) }));
 
-class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique symbol }>('IconComposer')({
-    document: Document,
-    assets: Schema.Record(Schema.NonEmptyString, Schema.Uint8Array),
-}) {
+class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique symbol }>('IconComposer')({ document: Document, assets: Schema.Record(Schema.NonEmptyString, Schema.Uint8Array) }) {
     // --- [SCHEMAS]
 
     static readonly Document = Document;
@@ -133,12 +107,7 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
         const toned = yield* Effect.forEach(weighted.layers, (layer) => {
             const role = Ink.Layer.match(layer, { Stroke: () => 'stroke' as const, Fill: () => 'fill' as const, Text: () => 'fill' as const });
             const painted = (part?: string) => Effect.succeed({ layer, tone: Option.map(schemes, ({ light, dark }): Schemed<Color> => ({ light: light.tone(role, part), dark: Option.map(dark, (scheme) => scheme.tone(role, part)) })) });
-            return Ink.Paint.match(layer.paint, {
-                Current: () => painted(),
-                Part: ({ name }) => painted(name),
-                Fixed: () => Effect.succeed({ layer, tone: Option.none<Schemed<Color>>() }),
-                Server: ({ kind }) => IconographyError.of({ _tag: 'Unsupported', format: 'icon', variant: kind }, subject),
-            });
+            return Ink.Paint.match(layer.paint, { Current: () => painted(), Part: ({ name }) => painted(name), Fixed: () => Effect.succeed({ layer, tone: Option.none<Schemed<Color>>() }), Server: ({ kind }) => IconographyError.of({ _tag: 'Unsupported', format: 'icon', variant: kind }, subject) });
         });
         const runs = Array.match(toned, { onEmpty: (): readonly Array.NonEmptyReadonlyArray<(typeof toned)[number]>[] => [], onNonEmpty: (all) => Array.groupWith(all, (left, right) => toneEquivalence(left.tone, right.tone)) });
         const translation = Option.match(weighted.filled().extent(), { onNone: () => Point.zero, onSome: ({ centroid }) => Point.scale(Point.subtract(ink.canvas.center, centroid), scale) });
@@ -158,16 +127,7 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
         return IconComposer.make({
             document: {
                 ...UndefinedOr.match(background, { onUndefined: () => ({}), onDefined: (given) => fills(schemed(given, isColor)) }),
-                groups: [
-                    {
-                        layers: Array.reverse(assets).map(({ stem, file, tone }) => ({
-                            name: stem,
-                            'image-name': file,
-                            position: { scale, 'translation-in-points': Point.toTuple(translation) },
-                            ...Option.match(tone, { onNone: () => ({}), onSome: fills }),
-                        })),
-                    },
-                ],
+                groups: [{ layers: Array.reverse(assets).map(({ stem, file, tone }) => ({ name: stem, 'image-name': file, position: { scale, 'translation-in-points': Point.toTuple(translation) }, ...Option.match(tone, { onNone: () => ({}), onSome: fills }) })) }],
             },
             assets: Record.fromIterableWith(assets, ({ file, bytes }) => [file, bytes]),
         });
@@ -201,10 +161,7 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
 
 const schemed = <A>(value: A | { readonly light: A; readonly dark: A }, single: (input: unknown) => input is A): Schemed<A> => (single(value) ? { light: value, dark: Option.none() } : { light: value.light, dark: Option.some(value.dark) });
 
-const fills = ({ light, dark }: Schemed<Color>): Pick<Layer, 'fill' | 'fill-specializations'> => ({
-    fill: { solid: light },
-    ...Option.match(dark, { onNone: () => ({}), onSome: (color) => ({ 'fill-specializations': [{ appearance: 'dark' as const, value: { solid: color } }] }) }),
-});
+const fills = ({ light, dark }: Schemed<Color>): Pick<Layer, 'fill' | 'fill-specializations'> => ({ fill: { solid: light }, ...Option.match(dark, { onNone: () => ({}), onSome: (color) => ({ 'fill-specializations': [{ appearance: 'dark' as const, value: { solid: color } }] }) }) });
 
 const decodeWeights = Schema.decodeEffect(Weights);
 const encodeMasterName = Schema.encodeEffect(MasterFile.Name);

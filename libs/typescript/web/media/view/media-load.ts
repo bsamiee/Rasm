@@ -8,31 +8,10 @@ import type { MediaAsset } from '#/asset';
 
 const messages = Messages.make(
     'en',
+    { image: 'Image failed to load', video: 'Video failed to play', audio: 'Audio failed to play', model: 'Model failed to load', retry: 'Try again', original: 'Open original file' },
     {
-        image: 'Image failed to load',
-        video: 'Video failed to play',
-        audio: 'Audio failed to play',
-        model: 'Model failed to load',
-        retry: 'Try again',
-        original: 'Open original file',
-    },
-    {
-        fa: {
-            image: 'بارگذاری تصویر انجام نشد',
-            video: 'پخش ویدیو انجام نشد',
-            audio: 'پخش صدا انجام نشد',
-            model: 'بارگذاری مدل انجام نشد',
-            retry: 'تلاش دوباره',
-            original: 'باز کردن فایل اصلی',
-        },
-        ar: {
-            image: 'تعذّر تحميل الصورة',
-            video: 'تعذّر تشغيل الفيديو',
-            audio: 'تعذّر تشغيل الصوت',
-            model: 'تعذّر تحميل النموذج',
-            retry: 'إعادة المحاولة',
-            original: 'فتح الملف الأصلي',
-        },
+        fa: { image: 'بارگذاری تصویر انجام نشد', video: 'پخش ویدیو انجام نشد', audio: 'پخش صدا انجام نشد', model: 'بارگذاری مدل انجام نشد', retry: 'تلاش دوباره', original: 'باز کردن فایل اصلی' },
+        ar: { image: 'تعذّر تحميل الصورة', video: 'تعذّر تشغيل الفيديو', audio: 'تعذّر تشغيل الصوت', model: 'تعذّر تحميل النموذج', retry: 'إعادة المحاولة', original: 'فتح الملف الأصلي' },
     },
 );
 

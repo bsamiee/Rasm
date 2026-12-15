@@ -53,26 +53,13 @@ const FLAGS = {
     LockedContents: ({ IS_LOCKED_CONTENTS }) => IS_LOCKED_CONTENTS,
 } satisfies Record<string, (statics: typeof PDFAnnotation) => number>;
 const JUSTIFICATION = { Left: 0, Center: 1, Right: 2 } as const;
-const IMAGES = {
-    None: ({ REDACT_IMAGE_NONE }) => REDACT_IMAGE_NONE,
-    Remove: ({ REDACT_IMAGE_REMOVE }) => REDACT_IMAGE_REMOVE,
-    Pixels: ({ REDACT_IMAGE_PIXELS }) => REDACT_IMAGE_PIXELS,
-    UnlessInvisible: ({ REDACT_IMAGE_UNLESS_INVISIBLE }) => REDACT_IMAGE_UNLESS_INVISIBLE,
-} satisfies Record<string, (statics: typeof PDFPage) => number>;
-const LINE_ART = {
-    None: ({ REDACT_LINE_ART_NONE }) => REDACT_LINE_ART_NONE,
-    Covered: ({ REDACT_LINE_ART_REMOVE_IF_COVERED }) => REDACT_LINE_ART_REMOVE_IF_COVERED,
-    Touched: ({ REDACT_LINE_ART_REMOVE_IF_TOUCHED }) => REDACT_LINE_ART_REMOVE_IF_TOUCHED,
-} satisfies Record<string, (statics: typeof PDFPage) => number>;
-const TEXT = {
-    Remove: ({ REDACT_TEXT_REMOVE }) => REDACT_TEXT_REMOVE,
-    None: ({ REDACT_TEXT_NONE }) => REDACT_TEXT_NONE,
-} satisfies Record<string, (statics: typeof PDFPage) => number>;
-const SPACES = {
-    1: ({ DeviceGray }) => DeviceGray,
-    3: ({ DeviceRGB }) => DeviceRGB,
-    4: ({ DeviceCMYK }) => DeviceCMYK,
-} satisfies Record<(typeof Color.Type)['length'], (spaces: typeof ColorSpace) => ColorSpace>;
+const IMAGES = { None: ({ REDACT_IMAGE_NONE }) => REDACT_IMAGE_NONE, Remove: ({ REDACT_IMAGE_REMOVE }) => REDACT_IMAGE_REMOVE, Pixels: ({ REDACT_IMAGE_PIXELS }) => REDACT_IMAGE_PIXELS, UnlessInvisible: ({ REDACT_IMAGE_UNLESS_INVISIBLE }) => REDACT_IMAGE_UNLESS_INVISIBLE } satisfies Record<
+    string,
+    (statics: typeof PDFPage) => number
+>;
+const LINE_ART = { None: ({ REDACT_LINE_ART_NONE }) => REDACT_LINE_ART_NONE, Covered: ({ REDACT_LINE_ART_REMOVE_IF_COVERED }) => REDACT_LINE_ART_REMOVE_IF_COVERED, Touched: ({ REDACT_LINE_ART_REMOVE_IF_TOUCHED }) => REDACT_LINE_ART_REMOVE_IF_TOUCHED } satisfies Record<string, (statics: typeof PDFPage) => number>;
+const TEXT = { Remove: ({ REDACT_TEXT_REMOVE }) => REDACT_TEXT_REMOVE, None: ({ REDACT_TEXT_NONE }) => REDACT_TEXT_NONE } satisfies Record<string, (statics: typeof PDFPage) => number>;
+const SPACES = { 1: ({ DeviceGray }) => DeviceGray, 3: ({ DeviceRGB }) => DeviceRGB, 4: ({ DeviceCMYK }) => DeviceCMYK } satisfies Record<(typeof Color.Type)['length'], (spaces: typeof ColorSpace) => ColorSpace>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -84,10 +71,7 @@ const Ending = Schema.Literals(Struct.keys(ENDINGS));
 
 const CalloutLine = Schema.Union([Schema.Tuple([Point, Point]), Schema.Tuple([Point, Point, Point])]);
 
-const Content = Schema.TaggedUnion({
-    Image: { bytes: Schema.Uint8Array },
-    Text: { text: Schema.NonEmptyString, font: Schema.NonEmptyString, size: Schema.Finite.check(Schema.isGreaterThan(0)), program: Schema.optionalKey(Schema.Uint8Array), color: Schema.optionalKey(Color) },
-});
+const Content = Schema.TaggedUnion({ Image: { bytes: Schema.Uint8Array }, Text: { text: Schema.NonEmptyString, font: Schema.NonEmptyString, size: Schema.Finite.check(Schema.isGreaterThan(0)), program: Schema.optionalKey(Schema.Uint8Array), color: Schema.optionalKey(Color) } });
 
 class Stamping extends Schema.Opaque<Stamping>()(Schema.Struct({ content: Content, placement: Box.NonEmpty, opacity: Schema.optionalKey(Unit) })) {}
 
@@ -109,15 +93,9 @@ const field = <S extends Schema.Top>(schema: S, access: Access<S['Type']>) => ({
 
 const FIELDS = {
     rect: field(Box, { read: (annotation) => Option.some(Document.box.get(annotation.getRect())), write: (annotation, value) => annotation.setRect(Document.box.set(value)) }),
-    line: field(Schema.Tuple([Point, Point]), {
-        read: (annotation) => pipe(annotation.getLine().map(Point.fromTuple), Option.liftPredicate(Predicate.isTupleOf(2))),
-        write: (annotation, [start, end]) => annotation.setLine(Point.toTuple(start), Point.toTuple(end)),
-    }),
+    line: field(Schema.Tuple([Point, Point]), { read: (annotation) => pipe(annotation.getLine().map(Point.fromTuple), Option.liftPredicate(Predicate.isTupleOf(2))), write: (annotation, [start, end]) => annotation.setLine(Point.toTuple(start), Point.toTuple(end)) }),
     vertices: field(Schema.Array(Point), { read: (annotation) => Option.some(annotation.getVertices().map(Point.fromTuple)), write: (annotation, value) => annotation.setVertices(value.map(Point.toTuple)) }),
-    ink: field(Point.pipe(Schema.Array, Schema.Array), {
-        read: (annotation) => Option.some(annotation.getInkList().map((stroke) => stroke.map(Point.fromTuple))),
-        write: (annotation, value) => annotation.setInkList(value.map((stroke) => stroke.map(Point.toTuple))),
-    }),
+    ink: field(Point.pipe(Schema.Array, Schema.Array), { read: (annotation) => Option.some(annotation.getInkList().map((stroke) => stroke.map(Point.fromTuple))), write: (annotation, value) => annotation.setInkList(value.map((stroke) => stroke.map(Point.toTuple))) }),
     quads: field(Schema.Array(Quad), {
         read: (annotation) => Option.some(annotation.getQuadPoints().map(([ulx, uly, urx, ury, llx, lly, lrx, lry]) => Quad.make({ upperLeft: Point.of(ulx, uly), upperRight: Point.of(urx, ury), lowerLeft: Point.of(llx, lly), lowerRight: Point.of(lrx, lry) }))),
         write: (annotation, value) => annotation.setQuadPoints(value.map(quadPoints)),
@@ -137,10 +115,7 @@ const FIELDS = {
     color: field(Color, { read: (annotation) => color(annotation.getColor()), write: (annotation, value) => annotation.setColor([...value]) }),
     interior: field(Color, { read: (annotation) => color(annotation.getInteriorColor()), write: (annotation, value) => annotation.setInteriorColor([...value]) }),
     opacity: field(Unit, { read: (annotation) => Option.some(annotation.getOpacity()), write: (annotation, value) => annotation.setOpacity(value) }),
-    popup: field(Box, {
-        read: (annotation) => (annotation.getObject().get('Popup').isNull() ? Option.none() : Option.some(Document.box.get(annotation.getPopup()))),
-        write: (annotation, value) => annotation.setPopup(Document.box.set(value)),
-    }),
+    popup: field(Box, { read: (annotation) => (annotation.getObject().get('Popup').isNull() ? Option.none() : Option.some(Document.box.get(annotation.getPopup()))), write: (annotation, value) => annotation.setPopup(Document.box.set(value)) }),
     open: field(Schema.Boolean, { read: (annotation) => Option.some(annotation.getIsOpen()), write: (annotation, value) => annotation.setIsOpen(value) }),
     icon: field(Schema.NonEmptyString, { read: (annotation) => text(annotation.getIcon()), write: (annotation, value) => annotation.setIcon(value) }),
     intent: field(Schema.Literals(Struct.keys(INTENTS)), {
@@ -373,10 +348,7 @@ const Annotations = {
                 const image = yield* Document.acquire(() => new engine.Image(bytes), 'stamp image', { _tag: 'Malformed' });
                 const natural = { width: image.getWidth() / image.getXResolution(), height: image.getHeight() / image.getYResolution() };
                 const scale = Math.min(placement.width / natural.width, placement.height / natural.height);
-                yield* Effect.try({
-                    try: () => device.fillImage(image, [natural.width * scale, 0, 0, natural.height * scale, (placement.width - natural.width * scale) / 2, (placement.height - natural.height * scale) / 2], opacity),
-                    catch: drawing,
-                });
+                yield* Effect.try({ try: () => device.fillImage(image, [natural.width * scale, 0, 0, natural.height * scale, (placement.width - natural.width * scale) / 2, (placement.height - natural.height * scale) / 2], opacity), catch: drawing });
             }),
             Text: Effect.fnUntraced(function* ({ text: shown, font, size, program, color: paint = [0] as const }) {
                 const face = yield* Document.acquire(() => (program === undefined ? new engine.Font(font) : new engine.Font(font, program)), `font ${font}`, program === undefined ? { _tag: 'Missing' } : { _tag: 'Malformed' });
@@ -402,13 +374,7 @@ const Annotations = {
         const form = yield* Effect.try({
             try: () => {
                 const owner = source.getObject();
-                return document.addStream(owner.get('Contents').readStream(), {
-                    Type: 'XObject',
-                    Subtype: 'Form',
-                    BBox: document.graftObject(owner.get('MediaBox')),
-                    Resources: document.graftObject(owner.get('Resources')),
-                    ...(group !== undefined && { OC: group }),
-                });
+                return document.addStream(owner.get('Contents').readStream(), { Type: 'XObject', Subtype: 'Form', BBox: document.graftObject(owner.get('MediaBox')), Resources: document.graftObject(owner.get('Resources')), ...(group !== undefined && { OC: group }) });
             },
             catch: PdfError.from(ENGINE, 'stamp form'),
         });

@@ -53,14 +53,7 @@ it.each(PUBLIC_ONLY_ADMITTED)('publicOnly admits %s', (url) => {
 });
 
 it('enforces leading-dot subdomain patterns, exact hosts, ports, protocols, and blockedNetworks', () => {
-    const scoped = Result.getOrThrow(
-        Schema.decodeResult(Egress)({
-            protocols: ['https:', 'wss:'],
-            ports: [443, 8443],
-            hosts: ['.bücher.example', 'exact.example', '93.184.216.34'],
-            blockedNetworks: ['93.184.216.0/24'],
-        }),
-    );
+    const scoped = Result.getOrThrow(Schema.decodeResult(Egress)({ protocols: ['https:', 'wss:'], ports: [443, 8443], hosts: ['.bücher.example', 'exact.example', '93.184.216.34'], blockedNetworks: ['93.184.216.0/24'] }));
 
     assert.isTrue(Equal.equals(Egress.make({}), Egress.publicOnly));
     assert.strictEqual(refusalTag(scoped.check(new URL('https://hooks.bücher.example/in'))), 'Admitted');
@@ -121,9 +114,7 @@ it.live(
             Effect.map(Context.get(HttpServer.HttpServer)),
         );
         const port = NetAddress.isInetAddress(served.address) ? served.address.port : 0;
-        const rebinding = Dns.make({
-            lookup: (_host, family) => Ref.update(seenFamilies, Array.append(family)).pipe(Effect.andThen(Ref.modify(answers, ([next = ['127.0.0.2'], ...rest]) => Tuple.make(next.map(NetAddress.ipFromStringUnsafe), rest)))),
-        });
+        const rebinding = Dns.make({ lookup: (_host, family) => Ref.update(seenFamilies, Array.append(family)).pipe(Effect.andThen(Ref.modify(answers, ([next = ['127.0.0.2'], ...rest]) => Tuple.make(next.map(NetAddress.ipFromStringUnsafe), rest)))) });
         const egress = Egress.make({ protocols: ['http:'], allowPrivate: true, blockedNetworks: [IpNetwork.fromStringUnsafe('127.0.0.2/32')] });
         const get = HttpClient.get(`http://rebind.example:${port}/`).pipe(Effect.provide(NodeEgress.layer(egress).pipe(Layer.provide(Layer.succeed(Dns.Dns, rebinding)))));
         const [first, second] = yield* Effect.all([get, Effect.flip(get)]);

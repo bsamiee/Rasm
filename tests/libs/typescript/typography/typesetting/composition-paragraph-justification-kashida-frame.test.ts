@@ -35,13 +35,7 @@ const PROSE = 'Typography is the art and technique of arranging type to make wri
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const makeParagraph = (text: string, face: Face, options: { readonly paragraph?: ParagraphStyle; readonly character?: CharacterStyle } = {}) =>
-    Paragraph.of(text, options.paragraph ?? ParagraphStyle.make({}), [
-        Paragraph.Styled.Text({
-            span: Span.of(text),
-            style: options.character ?? CharacterStyle.make({ size: 16, language: Option.some('en') }),
-            font: FontStack.of([face]),
-        }),
-    ]);
+    Paragraph.of(text, options.paragraph ?? ParagraphStyle.make({}), [Paragraph.Styled.Text({ span: Span.of(text), style: options.character ?? CharacterStyle.make({ size: 16, language: Option.some('en') }), font: FontStack.of([face]) })]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -122,33 +116,21 @@ describe('@rasm/typography Paragraph, Justification, Kashida, Frame, Caret, Deco
                 assert.isDefined(decimal);
                 assert.closeTo(decimal.pen.x + decimal.xOffset, 120, 1e-6);
 
-                const dropCap = yield* makeParagraph(PROSE, inter, {
-                    paragraph: ParagraphStyle.make({ initialLetter: Option.some({ size: 3, sink: Option.some(3) }) }),
-                });
+                const dropCap = yield* makeParagraph(PROSE, inter, { paragraph: ParagraphStyle.make({ initialLetter: Option.some({ size: 3, sink: Option.some(3) }) }) });
                 const dropLines = dropCap.compose(200);
                 assert.isAbove(dropLines.length, 3);
                 const [firstDrop, secondDrop] = dropLines;
                 assert.isDefined(secondDrop);
                 assert.isAbove(secondDrop.offset, firstDrop.offset);
 
-                const optical = yield* makeParagraph('"Typography," said the printer.', inter, {
-                    paragraph: ParagraphStyle.make({ margins: { _tag: 'Optical', hanging: 'all-line-edges' } }),
-                });
+                const optical = yield* makeParagraph('"Typography," said the printer.', inter, { paragraph: ParagraphStyle.make({ margins: { _tag: 'Optical', hanging: 'all-line-edges' } }) });
                 const [opticalLine] = optical.compose(400);
                 assert.isAbove(opticalLine.hang.start, 0);
 
-                const limited = yield* makeParagraph('internationalization', inter, {
-                    paragraph: ParagraphStyle.make({
-                        hyphens: 'auto',
-                        hyphenateLimitChars: { word: Option.some(25), before: Option.none(), after: Option.none() },
-                    }),
-                });
+                const limited = yield* makeParagraph('internationalization', inter, { paragraph: ParagraphStyle.make({ hyphens: 'auto', hyphenateLimitChars: { word: Option.some(25), before: Option.none(), after: Option.none() } }) });
                 assert.isFalse(limited.breaks.breaks.some((point) => point._tag === 'Hyphenation'));
 
-                const merged = yield* ParagraphStyle.merge(ParagraphStyle.make({}), {
-                    alignment: { _tag: 'Justified', last: 'center', single: 'end' },
-                    hyphens: 'auto',
-                });
+                const merged = yield* ParagraphStyle.merge(ParagraphStyle.make({}), { alignment: { _tag: 'Justified', last: 'center', single: 'end' }, hyphens: 'auto' });
                 assert.strictEqual(merged.lineAlignment({ direction: 'LTR', single: false, last: false }), 'justified');
                 assert.strictEqual(merged.lineAlignment({ direction: 'LTR', single: false, last: true }), 'center');
                 assert.strictEqual(merged.lineAlignment({ direction: 'LTR', single: true, last: false }), 'end');
@@ -160,14 +142,7 @@ describe('@rasm/typography Paragraph, Justification, Kashida, Frame, Caret, Deco
             Effect.fnUntraced(function* () {
                 const flex = yield* Face.open(Face.Source.make({ data: GOOGLE_SANS_WOFF2 }));
                 const justified = yield* makeParagraph(PROSE, flex, {
-                    paragraph: ParagraphStyle.make({
-                        alignment: { _tag: 'Justified', last: 'start', single: 'justified' },
-                        spacing: {
-                            word: { min: 0.75, desired: 1, max: 1.5 },
-                            letter: { min: -0.02, desired: 0, max: 0.05 },
-                            glyph: { min: 0.9, desired: 1, max: 1.1 },
-                        },
-                    }),
+                    paragraph: ParagraphStyle.make({ alignment: { _tag: 'Justified', last: 'start', single: 'justified' }, spacing: { word: { min: 0.75, desired: 1, max: 1.5 }, letter: { min: -0.02, desired: 0, max: 0.05 }, glyph: { min: 0.9, desired: 1, max: 1.1 } } }),
                 });
                 const [firstJustified] = justified.compose(200);
                 assert.closeTo(firstJustified.advance(), 200, 4);
@@ -190,14 +165,7 @@ describe('@rasm/typography Paragraph, Justification, Kashida, Frame, Caret, Deco
                 const { Tatweel, Stretched } = ParagraphStyle.fields.kashida.schema.cases;
                 const character = CharacterStyle.make({ size: 20, language: Option.some('ar') });
                 const paragraphs = yield* Effect.forEach([Tatweel, Stretched], ({ make }) =>
-                    makeParagraph(arabicText, arabicFace, {
-                        paragraph: ParagraphStyle.make({
-                            direction: Option.some('RTL'),
-                            alignment: { _tag: 'Justified', last: 'justified', single: 'justified' },
-                            kashida: make({ lower: 1, upper: 6 }),
-                        }),
-                        character,
-                    }),
+                    makeParagraph(arabicText, arabicFace, { paragraph: ParagraphStyle.make({ direction: Option.some('RTL'), alignment: { _tag: 'Justified', last: 'justified', single: 'justified' }, kashida: make({ lower: 1, upper: 6 }) }), character }),
                 );
                 const [natural] = paragraphs;
                 assert.isDefined(natural);
@@ -209,12 +177,8 @@ describe('@rasm/typography Paragraph, Justification, Kashida, Frame, Caret, Deco
 
                 const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
                 const frenchAutospace = { spacing: { _tag: 'Spaced', contexts: ['punctuation'], existing: 'insert' }, size: 0.125 } as const;
-                const frPara = yield* makeParagraph('bonjour; monde!', inter, {
-                    character: CharacterStyle.make({ size: 20, language: Option.some('fr'), autospace: frenchAutospace }),
-                });
-                const enPara = yield* makeParagraph('bonjour; monde!', inter, {
-                    character: CharacterStyle.make({ size: 20, language: Option.some('en'), autospace: frenchAutospace }),
-                });
+                const frPara = yield* makeParagraph('bonjour; monde!', inter, { character: CharacterStyle.make({ size: 20, language: Option.some('fr'), autospace: frenchAutospace }) });
+                const enPara = yield* makeParagraph('bonjour; monde!', inter, { character: CharacterStyle.make({ size: 20, language: Option.some('en'), autospace: frenchAutospace }) });
                 assert.isAbove(frPara.compose(400)[0].advance(), enPara.compose(400)[0].advance());
             }),
         );
@@ -223,30 +187,14 @@ describe('@rasm/typography Paragraph, Justification, Kashida, Frame, Caret, Deco
             'threads multi-column LTR/RTL Frames with Keep verdicts, overflow, balance, vertical alignment, baseline grid, and polygon exclusions',
             Effect.fnUntraced(function* () {
                 const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
-                const p1 = yield* makeParagraph(PROSE, inter, {
-                    paragraph: ParagraphStyle.make({ keep: { next: 0, lines: { _tag: 'Ends', start: 2, end: 2 }, start: 'anywhere' } }),
-                });
-                const p2 = yield* makeParagraph(PROSE, inter, {
-                    paragraph: ParagraphStyle.make({ keep: { next: 0, lines: { _tag: 'Together' }, start: 'column' }, grid: 'all' }),
-                });
+                const p1 = yield* makeParagraph(PROSE, inter, { paragraph: ParagraphStyle.make({ keep: { next: 0, lines: { _tag: 'Ends', start: 2, end: 2 }, start: 'anywhere' } }) });
+                const p2 = yield* makeParagraph(PROSE, inter, { paragraph: ParagraphStyle.make({ keep: { next: 0, lines: { _tag: 'Together' }, start: 'column' }, grid: 'all' }) });
 
                 const [firstFrame, secondFrame] = Frame.of(
                     [p1, p2],
                     [
-                        Frame.Setting.make({
-                            box: Box.make({ x: 0, y: 0, width: 320, height: 70 }),
-                            columns: 2,
-                            gap: 20,
-                            grid: Option.some({ increment: 20, start: 20 }),
-                        }),
-                        Frame.Setting.make({
-                            box: Box.make({ x: 0, y: 100, width: 320, height: 220 }),
-                            columns: 2,
-                            gap: 20,
-                            balance: true,
-                            vertical: { _tag: 'Bottom' },
-                            firstBaseline: { _tag: 'Fixed', offset: 24 },
-                        }),
+                        Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 320, height: 70 }), columns: 2, gap: 20, grid: Option.some({ increment: 20, start: 20 }) }),
+                        Frame.Setting.make({ box: Box.make({ x: 0, y: 100, width: 320, height: 220 }), columns: 2, gap: 20, balance: true, vertical: { _tag: 'Bottom' }, firstBaseline: { _tag: 'Fixed', offset: 24 } }),
                     ],
                 );
                 assert.isDefined(secondFrame);
@@ -265,17 +213,7 @@ describe('@rasm/typography Paragraph, Justification, Kashida, Frame, Caret, Deco
                 assert.isBelow(firstCol.box.x, secondCol.box.x);
 
                 const obstacle = Region.of(Path.fromShape(Path.Shape.cases.Rect.make({ x: 0, y: 0, width: 90, height: 40 })));
-                const [excludedFrame] = Frame.of(
-                    [p1],
-                    [
-                        Frame.Setting.make({
-                            box: Box.make({ x: 0, y: 0, width: 220, height: 260 }),
-                            columns: 1,
-                            gap: 0,
-                            exclusions: [obstacle],
-                        }),
-                    ],
-                );
+                const [excludedFrame] = Frame.of([p1], [Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 220, height: 260 }), columns: 1, gap: 0, exclusions: [obstacle] })]);
                 assert.isAbove(excludedFrame.columns[0].lines.length, p1.compose(220).length);
 
                 const arabicData = SyntheticFont.build({
@@ -287,9 +225,7 @@ describe('@rasm/typography Paragraph, Justification, Kashida, Frame, Caret, Deco
                     ],
                 });
                 const arabicFace = yield* Face.open(Face.Source.make({ data: arabicData }));
-                const rtlPara = yield* makeParagraph('اب اب اب اب اب اب اب اب', arabicFace, {
-                    paragraph: ParagraphStyle.make({ direction: Option.some('RTL') }),
-                });
+                const rtlPara = yield* makeParagraph('اب اب اب اب اب اب اب اب', arabicFace, { paragraph: ParagraphStyle.make({ direction: Option.some('RTL') }) });
                 const [rtlFrame] = Frame.of([rtlPara], [Frame.Setting.make({ box: Box.make({ x: 0, y: 0, width: 220, height: 120 }), columns: 2, gap: 20 })]);
                 const [rtlCol0, rtlCol1] = rtlFrame.columns;
                 assert.isDefined(rtlCol1);

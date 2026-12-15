@@ -59,7 +59,7 @@ describe('@rasm/nx-blender:install', () => {
         await workspace.zip('.artifacts/blender/marker_tools/marker_tools-1.2.3.zip', { 'blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n' });
         const graph = await workspace.graph(blender, SETTINGS);
 
-        await expect(workspace.execute(install, { graph, project: 'marker_tools', target: 'install' })).rejects.toThrow(/marker_tools-1\.2\.3\.zip: refused \(quiet noop\)$/u);
+        await expect(workspace.execute(install, { graph, project: 'marker_tools', target: 'install' })).rejects.toThrow(/marker_tools-1\.2\.3\.zip: refused \(quiet noop\)$/v);
     });
 
     it('refuses when only foreign-platform or wrong-version archives exist', async ({ workspace }) => {

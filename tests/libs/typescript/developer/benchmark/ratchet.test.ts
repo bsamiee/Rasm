@@ -23,7 +23,7 @@ describe(Ratchet, () => {
 
         const updated = await Runtime(ratchet.updateSuite(path, storedCounts(800, 1010)));
 
-        await expect(Runtime(ratchet.updateSuite(path, storedCounts(1300, 1200)))).rejects.toThrow(/floor-guard rejected loosened/u);
+        await expect(Runtime(ratchet.updateSuite(path, storedCounts(1300, 1200)))).rejects.toThrow(/floor-guard rejected loosened/v);
         await expect(Runtime(Suite.read(path))).resolves.toStrictEqual(Option.some(storedCounts(800, 1000)));
         expect(updated.retained).toStrictEqual(['hot [alloc_bytes]', 'hot [live_bytes]']);
 

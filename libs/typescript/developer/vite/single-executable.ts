@@ -9,7 +9,7 @@ import { emitFiles } from '#/emit-files';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DIRNAME_REFERENCE = /\bjoin\s*\(\s*import\.meta\.dirname\s*,\s*(?:"(?<path>[^"]+)"|'(?<path>[^']+)'|`(?<path>[^`$]+)`)\s*\)/gu;
+const DIRNAME_REFERENCE = /\bjoin\s*\(\s*import\.meta\.dirname\s*,\s*(?:"(?<path>[^"]+)"|'(?<path>[^']+)'|`(?<path>[^$`]+)`)\s*\)/gv;
 const SIGNING: Partial<Record<NodeJS.Platform, readonly (readonly [string, ...string[]])[]>> = {
     darwin: [
         ['chmod', 'u+w'],
@@ -29,15 +29,7 @@ const singleExecutable = (entry: string, name: string): Plugin => {
         api: { nx: { inputs: [{ runtime: 'node --version' }] } },
         config: () => ({
             define: { __dirname: 'import.meta.dirname', __filename: 'import.meta.filename' },
-            build: {
-                ssr: entry,
-                emitAssets: true,
-                sourcemap: true,
-                rolldownOptions: {
-                    experimental: { resolveNewUrlToAsset: true },
-                    output: { entryFileNames: files.bundle, codeSplitting: false, minify: { mangle: false } },
-                },
-            },
+            build: { ssr: entry, emitAssets: true, sourcemap: true, rolldownOptions: { experimental: { resolveNewUrlToAsset: true }, output: { entryFileNames: files.bundle, codeSplitting: false, minify: { mangle: false } } } },
             environments: { ssr: { resolve: { noExternal: true } } },
         }),
         renderChunk(_, { modules }) {

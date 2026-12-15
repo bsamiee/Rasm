@@ -84,13 +84,7 @@ it.layer(PressDeclarations.make.pipe(Layer.effect(PressDeclarations), Layer.prov
             const { catalog } = yield* PressDeclarations;
             const document = yield* catalog.definition('Document');
             assert(Declaration.guards.Class(document));
-            assert.deepStrictEqual(Struct.pick(document, ['name', 'parents', 'constructible', 'description', 'version']), {
-                name: 'Document',
-                parents: ['Base'],
-                constructible: true,
-                description: Option.some('Document held by the editor.'),
-                version: Option.some('18.0'),
-            });
+            assert.deepStrictEqual(Struct.pick(document, ['name', 'parents', 'constructible', 'description', 'version']), { name: 'Document', parents: ['Base'], constructible: true, description: Option.some('Document held by the editor.'), version: Option.some('18.0') });
         }),
     );
 
@@ -230,7 +224,7 @@ it.layer(PressDeclarations.make.pipe(Layer.effect(PressDeclarations), Layer.prov
             const { model } = yield* PressDeclarations;
             const document = yield* Effect.fromOption(Record.get(model.classes, 'Document'));
             assert.deepStrictEqual(
-                document.methods['place']?.map((column) => [...column].sort()),
+                document.methods['place']?.map((column) => column.toSorted()),
                 [['Asset', 'Page'], ['Page'], []],
             );
         }),

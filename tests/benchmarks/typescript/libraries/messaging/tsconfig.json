@@ -1,21 +1,5 @@
 {
     "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "noEmit": true,
-        "types": ["node"]
-    },
-    "references": [
-        {
-            "path": "../../../../support/typescript/bench"
-        },
-        {
-            "path": "../../../../../libs/typescript/messaging/cloudevents"
-        },
-        {
-            "path": "../../../../../libs/typescript/messaging/schema-registry"
-        },
-        {
-            "path": "../../../../../libs/typescript/messaging/webhooks"
-        }
-    ]
+    "compilerOptions": { "noEmit": true, "types": ["node"] },
+    "references": [{ "path": "../../../../support/typescript/bench" }, { "path": "../../../../../libs/typescript/messaging/cloudevents" }, { "path": "../../../../../libs/typescript/messaging/schema-registry" }, { "path": "../../../../../libs/typescript/messaging/webhooks" }]
 }

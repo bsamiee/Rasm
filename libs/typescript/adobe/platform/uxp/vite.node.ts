@@ -14,7 +14,7 @@ import { fill } from '#/manifest-theme';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const HOST_MODULE = /^adobe:/u;
+const HOST_MODULE = /^adobe:/v;
 const NODE_BUILTIN = new RegExp(
     `^(?:node:|(?:${builtinModules
         .filter((name) => !name.startsWith('node:'))
@@ -42,11 +42,7 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg'
             ssr: 'main.ts',
             sourcemap: true,
             target: Record.collect(UxpManifest.engine, (browser, version) => `${browser}${version}`),
-            rolldownOptions: {
-                platform: 'neutral',
-                transform: { inject: ENCODING_INJECT },
-                output: { format: 'cjs', entryFileNames: '[name].js', paths: String.replace(HOST_MODULE, ''), codeSplitting: false, minify: { mangle: false } },
-            },
+            rolldownOptions: { platform: 'neutral', transform: { inject: ENCODING_INJECT }, output: { format: 'cjs', entryFileNames: '[name].js', paths: String.replace(HOST_MODULE, ''), codeSplitting: false, minify: { mangle: false } } },
         },
         environments: { ssr: { resolve: { noExternal: true, builtins: [HOST_MODULE], conditions: Array.intersection(defaultServerConditions, defaultClientConditions) } } },
         plugins: [
@@ -117,17 +113,9 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg'
                                 Effect.orDie(Effect.all(Record.map(UxpManifest.grid, (stated) => Schema.decodeEffect(tools.grid.Grid)(stated)))),
                                 Effect.forEach(icons, (stated) => Effect.map(tools.icon.Icon.fromFiles(stated.drawing), (icon) => ({ ...stated, icon })), { concurrency: 'unbounded' }),
                             ]);
-                            const flagged = yield* Effect.filterMapEffect(
-                                drawn,
-                                ({ species, drawing, icon }) =>
-                                    Effect.map(renderer.ink(icon), (ink) =>
-                                        Array.match(grids[species].audit(ink), {
-                                            onEmpty: () => Result.failVoid,
-                                            onNonEmpty: (findings) => Result.succeed({ drawing, species, findings }),
-                                        }),
-                                    ),
-                                { concurrency: 'unbounded' },
-                            );
+                            const flagged = yield* Effect.filterMapEffect(drawn, ({ species, drawing, icon }) => Effect.map(renderer.ink(icon), (ink) => Array.match(grids[species].audit(ink), { onEmpty: () => Result.failVoid, onNonEmpty: (findings) => Result.succeed({ drawing, species, findings }) })), {
+                                concurrency: 'unbounded',
+                            });
                             yield* Array.isArrayNonEmpty(flagged) ? new Cause.UnknownError(flagged, flagged.map(({ drawing, species, findings }) => `${drawing} breaks the ${species} grid: ${Formatter.format(findings)}`).join('\n')) : Effect.void;
                             const files = yield* Effect.forEach(
                                 drawn,

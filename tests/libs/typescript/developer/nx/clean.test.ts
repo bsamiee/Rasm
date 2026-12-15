@@ -43,13 +43,7 @@ describe('clean executor', () => {
     });
 
     it('keeps each file a negated output excludes from a declared output', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                ...lib,
-                'lib/packed/lib.tgz.sig': 'signature',
-                'lib/project.json': Formatter.formatJson({ name: 'lib', targets: { sign: { executor: 'nx:noop', outputs: ['{projectRoot}/packed', '!{projectRoot}/packed/lib.tgz'] } } }),
-            })
-            .graph({});
+        const graph = await workspace.write({ ...lib, 'lib/packed/lib.tgz.sig': 'signature', 'lib/project.json': Formatter.formatJson({ name: 'lib', targets: { sign: { executor: 'nx:noop', outputs: ['{projectRoot}/packed', '!{projectRoot}/packed/lib.tgz'] } } }) }).graph({});
 
         await clean({}, workspace.context({ graph, project: 'lib', target: 'clean' }));
 
@@ -57,12 +51,7 @@ describe('clean executor', () => {
     });
 
     it('removes each folder under the project root a removal left empty', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                ...lib,
-                'lib/project.json': Formatter.formatJson({ name: 'lib', targets: { pack: { executor: 'nx:noop', outputs: ['{projectRoot}/packed/lib.tgz'] } } }),
-            })
-            .graph({});
+        const graph = await workspace.write({ ...lib, 'lib/project.json': Formatter.formatJson({ name: 'lib', targets: { pack: { executor: 'nx:noop', outputs: ['{projectRoot}/packed/lib.tgz'] } } }) }).graph({});
 
         await clean({}, workspace.context({ graph, project: 'lib', target: 'clean' }));
 
@@ -70,14 +59,7 @@ describe('clean executor', () => {
     });
 
     it('removes a folder under the project root a removal left empty whose name starts with two dots', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                ...lib,
-                '.gitignore': `${lib['.gitignore']}..cache\n`,
-                'lib/..cache/out/built.txt': 'built',
-                'lib/project.json': Formatter.formatJson({ name: 'lib', targets: { cache: { executor: 'nx:noop', outputs: ['{projectRoot}/..cache/out'] } } }),
-            })
-            .graph({});
+        const graph = await workspace.write({ ...lib, '.gitignore': `${lib['.gitignore']}..cache\n`, 'lib/..cache/out/built.txt': 'built', 'lib/project.json': Formatter.formatJson({ name: 'lib', targets: { cache: { executor: 'nx:noop', outputs: ['{projectRoot}/..cache/out'] } } }) }).graph({});
 
         await clean({}, workspace.context({ graph, project: 'lib', target: 'clean' }));
 
@@ -93,13 +75,7 @@ describe('clean executor', () => {
     });
 
     it('ignores targets declaring no outputs without invoking legacy fallback guesses', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                '.gitignore': 'dist\n',
-                'dist/lib/kept.txt': 'keep',
-                'lib/project.json': Formatter.formatJson({ name: 'lib', targets: { build: { executor: 'nx:noop' } } }),
-            })
-            .graph({});
+        const graph = await workspace.write({ '.gitignore': 'dist\n', 'dist/lib/kept.txt': 'keep', 'lib/project.json': Formatter.formatJson({ name: 'lib', targets: { build: { executor: 'nx:noop' } } }) }).graph({});
 
         await clean({}, workspace.context({ graph, project: 'lib', target: 'clean' }));
 
@@ -108,14 +84,7 @@ describe('clean executor', () => {
 
     it('removes each file an extglob output matches and keeps the other files of its folder', async ({ workspace }) => {
         const graph = await workspace
-            .write({
-                ...lib,
-                '.gitignore': `${lib['.gitignore']}out\n`,
-                'lib/out/a.txt': 'a',
-                'lib/out/b.txt': 'b',
-                'lib/out/c.txt': 'c',
-                'lib/project.json': Formatter.formatJson({ name: 'lib', targets: { emit: { executor: 'nx:noop', outputs: ['{projectRoot}/out/@(a|b).txt'] } } }),
-            })
+            .write({ ...lib, '.gitignore': `${lib['.gitignore']}out\n`, 'lib/out/a.txt': 'a', 'lib/out/b.txt': 'b', 'lib/out/c.txt': 'c', 'lib/project.json': Formatter.formatJson({ name: 'lib', targets: { emit: { executor: 'nx:noop', outputs: ['{projectRoot}/out/@(a|b).txt'] } } }) })
             .graph({});
 
         await clean({}, workspace.context({ graph, project: 'lib', target: 'clean' }));
@@ -132,18 +101,12 @@ describe('clean executor', () => {
             chmodSync(packed, 0o755);
         });
 
-        await expect(cleaned).rejects.toSatisfy(refused(/^.*lib\/packed\/lib\.tgz.*$/u));
+        await expect(cleaned).rejects.toSatisfy(refused(/^.*lib\/packed\/lib\.tgz.*$/v));
         expect(['lib/packed/lib.tgz', 'lib/staged/built.txt'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['lib/packed/lib.tgz']);
     });
 
     it('keeps the Nx data of the executor workspace until the post-task reset', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                'lib/project.json': Formatter.formatJson({ name: 'lib' }),
-                'nested/cache/nx/workspace-data/project-graph.json': '{}',
-                'nested/cache/tool/dump.txt': 'temporary',
-            })
-            .graph({});
+        const graph = await workspace.write({ 'lib/project.json': Formatter.formatJson({ name: 'lib' }), 'nested/cache/nx/workspace-data/project-graph.json': '{}', 'nested/cache/tool/dump.txt': 'temporary' }).graph({});
         const root = join(workspace.root, 'nested');
         vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', 'cache/nx/workspace-data');
         vi.stubEnv('CLEAN_FIXTURE_CACHE', join(root, 'cache'));
@@ -167,11 +130,7 @@ describe('clean executor', () => {
         const graph = await workspace.write({ ...lib, 'other/keep.txt': '' }).graph({});
 
         await clean(
-            {
-                commands: [[execPath, join(workspace.root, 'tools/record.mjs'), 'cleaned.txt', 'swept'], { command: [execPath, join(workspace.root, 'tools/record.mjs'), 'nested.txt', 'scoped'], cwd: 'other' }],
-                cwd: 'lib',
-                __unparsed__: ['--verbose', 'all'],
-            },
+            { commands: [[execPath, join(workspace.root, 'tools/record.mjs'), 'cleaned.txt', 'swept'], { command: [execPath, join(workspace.root, 'tools/record.mjs'), 'nested.txt', 'scoped'], cwd: 'other' }], cwd: 'lib', __unparsed__: ['--verbose', 'all'] },
             workspace.context({ graph, project: 'lib', target: 'clean' }),
         );
 
@@ -179,22 +138,9 @@ describe('clean executor', () => {
     });
 
     it('runs cacheCommands, cacheFolders, and cachePatterns only when cache is true', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                '.gitignore': 'cached.txt\n*.tmp\n',
-                'tools/record.mjs': lib['tools/record.mjs'],
-                'lib/project.json': Formatter.formatJson({ name: 'lib' }),
-                'lib/a.tmp': 'temp',
-                'ext-cache/drivers/entry.bin': 'data',
-                'ext-cache/other.bin': 'kept',
-            })
-            .graph({});
+        const graph = await workspace.write({ '.gitignore': 'cached.txt\n*.tmp\n', 'tools/record.mjs': lib['tools/record.mjs'], 'lib/project.json': Formatter.formatJson({ name: 'lib' }), 'lib/a.tmp': 'temp', 'ext-cache/drivers/entry.bin': 'data', 'ext-cache/other.bin': 'kept' }).graph({});
         vi.stubEnv('CLEAN_CACHE_DIR', join(workspace.root, 'ext-cache'));
-        const cacheOptions = {
-            cacheCommands: [[execPath, join(workspace.root, 'tools/record.mjs'), 'cached.txt', 'purged']],
-            cacheFolders: [{ variable: 'CLEAN_CACHE_DIR', directory: 'drivers' }],
-            cachePatterns: ['lib/*.tmp'],
-        };
+        const cacheOptions = { cacheCommands: [[execPath, join(workspace.root, 'tools/record.mjs'), 'cached.txt', 'purged']], cacheFolders: [{ variable: 'CLEAN_CACHE_DIR', directory: 'drivers' }], cachePatterns: ['lib/*.tmp'] };
 
         await clean({ ...cacheOptions, cache: false }, workspace.context({ graph, project: 'lib', target: 'clean' }));
 
@@ -220,7 +166,7 @@ describe('clean executor', () => {
             workspace.context({ graph, project: 'lib', target: 'clean' }),
         );
 
-        await expect(cleaned).rejects.toSatisfy(refused(/ exited 1$/u));
+        await expect(cleaned).rejects.toSatisfy(refused(/ exited 1$/v));
         expect(['lib/cleaned.txt', 'lib/packed/lib.tgz'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['lib/packed/lib.tgz']);
     });
 });

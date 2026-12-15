@@ -1,7 +1,1 @@
-{
-    "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "emitDeclarationOnly": true
-    },
-    "include": ["envelope.ts"]
-}
+{ "extends": "../../../../../tsconfig.base.json", "compilerOptions": { "emitDeclarationOnly": true }, "include": ["envelope.ts"] }

@@ -8,16 +8,11 @@ import { Oracle } from '#/oracle';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type DialectPayload = Omit<ConstructorParameters<typeof Dialect>[0], 'variables'> & {
-    readonly variables: ReadonlyMap<string, string | undefined>;
-};
+type DialectPayload = Omit<ConstructorParameters<typeof Dialect>[0], 'variables'> & { readonly variables: ReadonlyMap<string, string | undefined> };
 
 declare module 'vitest' {
     interface ProvidedContext {
-        readonly dialects: {
-            readonly named: Record<(typeof PROGRAMS)[number], DialectPayload>;
-            readonly localized: Record<keyof typeof Oracle.charsets, Record<(typeof PROGRAMS)[number], DialectPayload>>;
-        };
+        readonly dialects: { readonly named: Record<(typeof PROGRAMS)[number], DialectPayload>; readonly localized: Record<keyof typeof Oracle.charsets, Record<(typeof PROGRAMS)[number], DialectPayload>> };
     }
 }
 
@@ -39,11 +34,7 @@ const dehydrate = (dialect: Dialect): DialectPayload => ({
     variables: new Map(Array.from(dialect.variables, ([key, value]) => [key, Option.getOrUndefined(value)])),
     parameters: dialect.parameters,
 });
-const rehydrate = (payload: DialectPayload): Dialect =>
-    new Dialect({
-        ...payload,
-        variables: new Map(Array.from(payload.variables, ([key, value]) => [key, Option.fromUndefinedOr(value)])),
-    });
+const rehydrate = (payload: DialectPayload): Dialect => new Dialect({ ...payload, variables: new Map(Array.from(payload.variables, ([key, value]) => [key, Option.fromUndefinedOr(value)])) });
 
 const probe =
     (shell: Shell['Service'], oracle: Oracle['Service']) =>
@@ -58,11 +49,7 @@ class Dialects extends Context.Service<Dialects>()('@rasm/test-shell/dialects', 
     make: Effect.gen(function* () {
         const [shell, oracle] = yield* Effect.all([Shell, Oracle]);
         const snapshot = inject('dialects');
-        return {
-            probed: probe(shell, oracle),
-            named: Record.map(snapshot.named, rehydrate),
-            localized: Record.map(snapshot.localized, (group) => Record.map(group, rehydrate)),
-        };
+        return { probed: probe(shell, oracle), named: Record.map(snapshot.named, rehydrate), localized: Record.map(snapshot.localized, (group) => Record.map(group, rehydrate)) };
     }),
 }) {
     static readonly open = Effect.gen(function* () {

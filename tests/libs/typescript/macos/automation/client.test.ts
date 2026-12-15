@@ -58,13 +58,7 @@ const makePeer = Effect.gen(function* () {
         getOutputFd: () => Stream.empty,
         unref: Effect.succeed(Effect.void),
     });
-    return {
-        handle,
-        take: Queue.take(requests),
-        push: (id: string | number, ...values: readonly Schema.Json[]) => send({ jsonrpc: '2.0', id, chunk: true, result: values }),
-        finish: (id: string | number) => send({ jsonrpc: '2.0', id, result: null }),
-        close,
-    };
+    return { handle, take: Queue.take(requests), push: (id: string | number, ...values: readonly Schema.Json[]) => send({ jsonrpc: '2.0', id, chunk: true, result: values }), finish: (id: string | number) => send({ jsonrpc: '2.0', id, result: null }), close };
 });
 
 const harness = Effect.gen(function* () {
@@ -198,14 +192,7 @@ describe('AutomationClient launch stream', () => {
             yield* peer.finish(request.id);
             const result = yield* Fiber.join(launch);
 
-            expect(Struct.omit(result, ['failed'])).toStrictEqual({
-                _tag: 'launched',
-                instance: '81@300',
-                identifier: 'example.canvas',
-                created: false,
-                state: Option.some({ ...RUNNING, active: true }),
-                opened: Option.some({ shapes: 3 }),
-            });
+            expect(Struct.omit(result, ['failed'])).toStrictEqual({ _tag: 'launched', instance: '81@300', identifier: 'example.canvas', created: false, state: Option.some({ ...RUNNING, active: true }), opened: Option.some({ shapes: 3 }) });
 
             assert.deepStrictEqual(result.failed.map(Struct.get('message')), ['document not open', 'palette unchanged']);
             assert.deepStrictEqual(yield* Ref.get(notified), ['42@100', '81@300']);

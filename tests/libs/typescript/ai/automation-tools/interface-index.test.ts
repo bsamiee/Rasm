@@ -76,13 +76,7 @@ it.effect('returns the ordered live opener chain for a remembered item behind tw
 
 it.effect('rejects a circular remembered opener chain with no live starting point', () =>
     Effect.gen(function* () {
-        const held = index(
-            [],
-            mapOf({
-                a: entry('A', { openB: remembered('Open B') }, [{ container: 'b', control: 'openA' }]),
-                b: entry('B', { openA: remembered('Open A') }, [{ container: 'a', control: 'openB' }]),
-            }),
-        );
+        const held = index([], mapOf({ a: entry('A', { openB: remembered('Open B') }, [{ container: 'b', control: 'openA' }]), b: entry('B', { openA: remembered('Open A') }, [{ container: 'a', control: 'openB' }]) }));
         const wanted = yield* resolved(held, 'Open A');
         const refused = yield* InterfaceIndex.open(held, wanted).pipe(Effect.fromResult, Effect.flip);
         assert.strictEqual(refused.reason._tag, 'NotOpen');

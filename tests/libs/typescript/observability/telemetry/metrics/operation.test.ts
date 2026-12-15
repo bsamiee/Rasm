@@ -18,11 +18,7 @@ describe(OperationMetrics, () => {
 
     it.effect('records elapsed monotonic seconds with the merged attributes and one operation count', () =>
         Effect.gen(function* () {
-            const metric = OperationMetrics.make({
-                duration: { name: 'operation.duration', boundaries: [0.1, 0.5, 1] },
-                count: { name: 'operation.count' },
-                attributes: { service: 'storage', overlap: 'default' },
-            });
+            const metric = OperationMetrics.make({ duration: { name: 'operation.duration', boundaries: [0.1, 0.5, 1] }, count: { name: 'operation.count' }, attributes: { service: 'storage', overlap: 'default' } });
             const execution = yield* Effect.forkChild(metric.measure(Effect.sleep('250 millis').pipe(Effect.as('completed')), { overlap: 'call', item: 'photo' }));
             yield* TestClock.adjust('250 millis');
 

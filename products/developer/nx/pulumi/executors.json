@@ -1,10 +1,6 @@
 {
     "executors": {
-        "codegen": {
-            "implementation": "./dist/executors/codegen/executor#codegen",
-            "schema": "./executors/codegen/schema.json",
-            "description": "Generates and compiles local Pulumi Node SDKs before publishing them to the project"
-        },
+        "codegen": { "implementation": "./dist/executors/codegen/executor#codegen", "schema": "./executors/codegen/schema.json", "description": "Generates and compiles local Pulumi Node SDKs before publishing them to the project" },
         "upgrade": {
             "implementation": "./dist/executors/upgrade/executor#upgrade",
             "schema": "./executors/upgrade/schema.json",

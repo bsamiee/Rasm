@@ -23,12 +23,7 @@ const types = () => {
     register(OID.int8, (bytes, offset, size) => Result.map(fixed('int8', 8, (view) => view.getBigInt64(0))(bytes, offset, size), (value) => Option.getOrElse(BigInt.toNumber(value), () => value)));
     register(OID.timestamptz, (bytes, offset, size) =>
         Result.flatMap(fixed('timestamptz', 8, (view) => view.getBigInt64(0))(bytes, offset, size), (micros) =>
-            DateTime.make(globalThis.Number(micros / 1000n) + epoch).pipe(
-                Option.match({
-                    onNone: () => Result.fail(codecError(`Unsupported timestamptz value: ${micros}`)),
-                    onSome: Function.flow(DateTime.formatIso, Result.succeed),
-                }),
-            ),
+            DateTime.make(globalThis.Number(micros / 1000n) + epoch).pipe(Option.match({ onNone: () => Result.fail(codecError(`Unsupported timestamptz value: ${micros}`)), onSome: Function.flow(DateTime.formatIso, Result.succeed) })),
         ),
     );
     register(OID.jsonb, (bytes, offset, size) => {

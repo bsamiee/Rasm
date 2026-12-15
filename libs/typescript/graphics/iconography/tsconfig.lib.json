@@ -1,15 +1,1 @@
-{
-    "extends": "../../../../tsconfig.base.json",
-    "exclude": ["dist", "**/*.node.ts"],
-    "references": [
-        {
-            "path": "../../data/errors"
-        },
-        {
-            "path": "../color"
-        },
-        {
-            "path": "../vector"
-        }
-    ]
-}
+{ "extends": "../../../../tsconfig.base.json", "exclude": ["dist", "**/*.node.ts"], "references": [{ "path": "../../data/errors" }, { "path": "../color" }, { "path": "../vector" }] }

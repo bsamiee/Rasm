@@ -72,13 +72,7 @@ const Sqlite = {
                 yield* Catalog.reconcile(Store.declared([keyed]));
                 yield* Table.insert(keyed, [{ code: 'k1', label: 'One' }]);
                 yield* Catalog.reconcile(Store.declared([keyedWithRowid]));
-                assert.deepStrictEqual(
-                    {
-                        rows: yield* Store.stored('keyed'),
-                        info: yield* sql`SELECT name, wr AS keyed FROM pragma_table_list WHERE schema = 'main' AND name = 'keyed'`,
-                    },
-                    { rows: [{ code: 'k1', label: 'One' }], info: [{ name: 'keyed', keyed: 0 }] },
-                );
+                assert.deepStrictEqual({ rows: yield* Store.stored('keyed'), info: yield* sql`SELECT name, wr AS keyed FROM pragma_table_list WHERE schema = 'main' AND name = 'keyed'` }, { rows: [{ code: 'k1', label: 'One' }], info: [{ name: 'keyed', keyed: 0 }] });
             }),
         );
         it.effect(
@@ -145,16 +139,7 @@ const Sqlite = {
                 yield* Catalog.reconcile(Store.declared([named]));
                 yield* sql`DELETE FROM named_auto`;
                 yield* sql`INSERT INTO named_auto ("autoincrement") VALUES ('next')`;
-                assert.deepStrictEqual(
-                    {
-                        rebuilt: yield* Store.stored('named_auto'),
-                        sequenceRows: yield* sql`SELECT name FROM sqlite_schema WHERE name = 'sqlite_sequence'`,
-                    },
-                    {
-                        rebuilt: [{ id: 1, autoincrement: 'next' }],
-                        sequenceRows: [],
-                    },
-                );
+                assert.deepStrictEqual({ rebuilt: yield* Store.stored('named_auto'), sequenceRows: yield* sql`SELECT name FROM sqlite_schema WHERE name = 'sqlite_sequence'` }, { rebuilt: [{ id: 1, autoincrement: 'next' }], sequenceRows: [] });
             }),
         );
         it.effect(
@@ -182,16 +167,8 @@ const Sqlite = {
                 yield* Catalog.reconcile(Store.declared([parentV2, child]));
                 yield* Table.insert(child, [{ id: 'c2', parentId: 'p1' }]);
                 assert.deepStrictEqual(
-                    {
-                        parents: yield* Store.stored('parents'),
-                        audit: yield* sql`SELECT id FROM audit ORDER BY id`,
-                        customIndex: yield* sql`SELECT name FROM sqlite_schema WHERE type = 'index' AND name = 'custom_child_idx'`,
-                    },
-                    {
-                        parents: [{ id: 'p1', score: 1 }],
-                        audit: [{ id: 'c1' }, { id: 'c2' }],
-                        customIndex: [{ name: 'custom_child_idx' }],
-                    },
+                    { parents: yield* Store.stored('parents'), audit: yield* sql`SELECT id FROM audit ORDER BY id`, customIndex: yield* sql`SELECT name FROM sqlite_schema WHERE type = 'index' AND name = 'custom_child_idx'` },
+                    { parents: [{ id: 'p1', score: 1 }], audit: [{ id: 'c1' }, { id: 'c2' }], customIndex: [{ name: 'custom_child_idx' }] },
                 );
             }),
         );

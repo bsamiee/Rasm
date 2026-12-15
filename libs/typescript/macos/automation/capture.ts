@@ -6,27 +6,9 @@ import { Element } from '#/interface/element';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class RecognizedText extends Schema.Opaque<RecognizedText>()(
-    Schema.Struct({
-        text: Schema.String,
-        frame: Element.Frame,
-        imageFrame: Element.Frame,
-        enabled: Schema.Boolean,
-    }),
-) {}
-class RecognizedBarcode extends Schema.Opaque<RecognizedBarcode>()(
-    Schema.Struct({
-        payload: Schema.optionalKey(Schema.String),
-        symbology: Schema.String,
-        frame: Element.Frame,
-    }),
-) {}
-class RecognizedTable extends Schema.Opaque<RecognizedTable>()(
-    Schema.Struct({
-        rows: Schema.Struct({ text: Schema.String, frame: Element.Frame }).pipe(Schema.Array, Schema.Array),
-        frame: Element.Frame,
-    }),
-) {}
+class RecognizedText extends Schema.Opaque<RecognizedText>()(Schema.Struct({ text: Schema.String, frame: Element.Frame, imageFrame: Element.Frame, enabled: Schema.Boolean })) {}
+class RecognizedBarcode extends Schema.Opaque<RecognizedBarcode>()(Schema.Struct({ payload: Schema.optionalKey(Schema.String), symbology: Schema.String, frame: Element.Frame })) {}
+class RecognizedTable extends Schema.Opaque<RecognizedTable>()(Schema.Struct({ rows: Schema.Struct({ text: Schema.String, frame: Element.Frame }).pipe(Schema.Array, Schema.Array), frame: Element.Frame })) {}
 class Frame extends Schema.Opaque<Frame>()(
     Schema.Struct({
         png: Schema.Uint8Array,
@@ -51,10 +33,7 @@ class Capture extends Schema.Opaque<Capture>()(
         source: Schema.TaggedUnion({ windows: { numbers: Schema.NonEmptyArray(Element.WindowNumber) }, element: { ref: Element.Ref }, region: { frame: Element.Frame } }),
         longestSide: Schema.OptionFromOptionalKey(LongestSide),
         mode: Schema.TaggedUnion({
-            still: {
-                annotations: Schema.Array(Schema.Struct({ frame: Element.Frame, label: Schema.String })).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
-                text: Schema.optionalKey(Schema.Boolean),
-            },
+            still: { annotations: Schema.Array(Schema.Struct({ frame: Element.Frame, label: Schema.String })).pipe(Schema.withConstructorDefault(Effect.succeed([]))), text: Schema.optionalKey(Schema.Boolean) },
             recording: {
                 keyFrameLimit: Schema.Int.check(Schema.isGreaterThan(0)),
                 duration: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: Duration.toMillis(Duration.minutes(1)), exclusiveMinimum: true })).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis)),
@@ -65,12 +44,7 @@ class Capture extends Schema.Opaque<Capture>()(
 ) {
     static readonly LongestSide = LongestSide;
     static readonly Frame = Frame;
-    static readonly Outcome = class Outcome extends Schema.Opaque<Outcome>()(
-        Schema.Struct({
-            frames: Schema.Array(AutomationError.Result(Frame)),
-            restored: Schema.optionalKey(AutomationError.Stated),
-        }),
-    ) {};
+    static readonly Outcome = class Outcome extends Schema.Opaque<Outcome>()(Schema.Struct({ frames: Schema.Array(AutomationError.Result(Frame)), restored: Schema.optionalKey(AutomationError.Stated) })) {};
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

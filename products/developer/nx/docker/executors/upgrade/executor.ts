@@ -9,7 +9,7 @@ import { applyEdits, type Edit, modify } from 'jsonc-parser';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const REFERENCE = /^(?<repository>[^@]+):(?<tag>\w[\w.-]*)(?<digest>@[^@]+)?$/u;
+const REFERENCE = /^(?<repository>[^@]+):(?<tag>\w[\w\-.]*)(?<digest>@[^@]+)?$/v;
 const NUMERIC_ORDER = Order.make(flow(new Intl.Collator('en', { numeric: true }).compare, Number.sign));
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -23,9 +23,7 @@ const upgradeImages = executor(
         manifest: Schema.String.annotate({ description: 'package.json stating nx.metadata.docker.images, relative to the workspace root' }).pipe(Schema.optionalKey),
         dockerfiles: executor.defaulted(Schema.Array(Schema.String), [], 'Dockerfiles whose FROM instructions pin images, relative to the workspace root'),
         dryRun: executor.dryRun,
-    }).annotate({
-        description: 'Moves image pins in nx.metadata.docker.images and Dockerfile FROM instructions to the newest tag regctl lists in their form, moving a pinned registry digest with its tag',
-    }),
+    }).annotate({ description: 'Moves image pins in nx.metadata.docker.images and Dockerfile FROM instructions to the newest tag regctl lists in their form, moving a pinned registry digest with its tag' }),
     function* ({ manifest, dockerfiles, dryRun }, { root }) {
         const fs = yield* FileSystem.FileSystem;
         const sources = [
@@ -39,7 +37,7 @@ const upgradeImages = executor(
                     Effect.try({ try: () => parseDockerfileAst(text), catch: NxError.from({ _tag: 'Undecodable', files: [file] }, file) }).pipe(
                         Effect.map(({ instructions, escapeToken }) => {
                             const literal = new ShellLex(escapeToken, { skipUnsetEnv: false });
-                            const starts = Array.scan(text.split(/(?<=\n)/u), 0, (offset, line) => offset + line.length);
+                            const starts = Array.scan(text.split(/(?<=\n)/v), 0, (offset, line) => offset + line.length);
                             return instructions
                                 .filter(({ name }) => name === 'FROM')
                                 .flatMap(({ args, startLine, endLine }) =>
@@ -63,7 +61,7 @@ const upgradeImages = executor(
         const [moved, failures] = yield* Effect.partition(
             images,
             ({ from, repository, tag, digested }) => {
-                const newest = run(['regctl', 'tag', 'ls', repository, '--include', tag.split(/\d+/u).map(RegExp.escape).join('[0-9]+')], { cwd: root }).pipe(Effect.map(({ stdout }) => `${repository}:${Array.max([tag, ...stdout.split(/\r?\n/u).filter(String.isNonEmpty)], NUMERIC_ORDER)}`));
+                const newest = run(['regctl', 'tag', 'ls', repository, '--include', tag.split(/\d+/v).map(RegExp.escape).join('[0-9]+')], { cwd: root }).pipe(Effect.map(({ stdout }) => `${repository}:${Array.max([tag, ...stdout.split(/\r?\n/v).filter(String.isNonEmpty)], NUMERIC_ORDER)}`));
                 return (digested ? newest.pipe(Effect.flatMap((to) => Effect.map(run(['regctl', 'image', 'digest', to], { cwd: root }), ({ stdout }) => `${to}@${String.trim(stdout)}`))) : newest).pipe(Effect.map((to) => [from, to] as const));
             },
             { concurrency: 16 },

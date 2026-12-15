@@ -47,11 +47,7 @@ const visiblePane = (title: string) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const EditorForm = Form.make({
-    quantity: { label: 'Quantity', placeholder: 'Units', required: 'Quantity is required', schema: Schema.FiniteFromString },
-    token: { label: 'Token', placeholder: 'Access token', required: 'Token is required', secret: true },
-    note: { label: 'Note', placeholder: 'Optional note' },
-});
+const EditorForm = Form.make({ quantity: { label: 'Quantity', placeholder: 'Units', required: 'Quantity is required', schema: Schema.FiniteFromString }, token: { label: 'Token', placeholder: 'Access token', required: 'Token is required', secret: true }, note: { label: 'Note', placeholder: 'Optional note' } });
 
 const ShellCase = OpenTui.component({ name: 'ShellCase', props: AppShell.props, model: Schema.Null, message: AppShell.events, events: AppShell.events }).make({
     init: () => null,
@@ -326,7 +322,7 @@ describe('@rasm/tui Progress', () => {
             yield* root.expect(Locator.text('Scanning')).toExist();
             const after = root.root.all(Locator.tag('span')).map(Locator.textOf).join('');
             assert.strictEqual(after, '░░████░░');
-            assert.notMatch(root.root.text(), /\d%/u);
+            assert.notMatch(root.root.text(), /\d%/v);
         }),
     );
 });
@@ -343,7 +339,7 @@ describe('@rasm/tui KeyHints', () => {
             assert.strictEqual(before.length, 2);
             const [prefix] = before;
             assertDefined(prefix);
-            assert.match(prefix, /k$/iu);
+            assert.match(prefix, /k$/iv);
             assert.deepStrictEqual(root.root.emitted, []);
             yield* press('ctrl+s');
             yield* root.expect(Locator.text('Cancel project')).toExist();

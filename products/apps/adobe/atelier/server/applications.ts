@@ -31,11 +31,7 @@ const SHORTCUTS: Record.ReadonlyRecord<
         Effect.Error<ReturnType<typeof readPhotoshopShortcuts | typeof readIllustratorShortcuts | typeof readInDesignShortcuts>>,
         Effect.Services<ReturnType<typeof readPhotoshopShortcuts | typeof readIllustratorShortcuts | typeof readInDesignShortcuts>>
     >
-> = {
-    [UxpManifest.hosts.PS.product]: (row) => Effect.map(readPhotoshopShortcuts(row), ({ rows, toolbar }) => ({ rows, toolbar: toolbar.flat() })),
-    [UxpManifest.hosts.AI.product]: readIllustratorShortcuts,
-    [UxpManifest.hosts.ID.product]: readInDesignShortcuts,
-};
+> = { [UxpManifest.hosts.PS.product]: (row) => Effect.map(readPhotoshopShortcuts(row), ({ rows, toolbar }) => ({ rows, toolbar: toolbar.flat() })), [UxpManifest.hosts.AI.product]: readIllustratorShortcuts, [UxpManifest.hosts.ID.product]: readInDesignShortcuts };
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -73,9 +69,7 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
         };
     }),
 }) {
-    static readonly Registry = GlobalFlag.Setting('registry')({
-        flag: Flag.File('registry').pipe(Flag.withFallbackConfig(Config.String('registry')), Flag.withDefault('/Library/Application Support/Adobe/caps/hdpim.db'), Flag.withDescription('Adobe registry database of installed applications')),
-    });
+    static readonly Registry = GlobalFlag.Setting('registry')({ flag: Flag.File('registry').pipe(Flag.withFallbackConfig(Config.String('registry')), Flag.withDefault('/Library/Application Support/Adobe/caps/hdpim.db'), Flag.withDescription('Adobe registry database of installed applications')) });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

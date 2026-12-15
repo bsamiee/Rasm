@@ -12,18 +12,9 @@ import type { UxpManifest } from '#/manifest';
 const Result = Schema.Struct({ result: Schema.OptionFromOptionalKey(Schema.Json) });
 const Failure = Schema.Union([SearchError, ObjectModelError, Schema.ErrorInstance()]);
 const EvaluateGroup = RpcGroup.make(Rpc.make('evaluate', { payload: Schema.Struct({ code: Schema.String, label: Schema.String }), success: Result, error: Failure }));
-const RenderGroup = RpcGroup.make(
-    Rpc.make('render', {
-        payload: Schema.Struct({ target: Specifier.FromString }),
-        success: Schema.Struct({ image: Schema.Uint8Array, width: Schema.Int, height: Schema.Int }),
-        error: Failure,
-    }),
-);
+const RenderGroup = RpcGroup.make(Rpc.make('render', { payload: Schema.Struct({ target: Specifier.FromString }), success: Schema.Struct({ image: Schema.Uint8Array, width: Schema.Int, height: Schema.Int }), error: Failure }));
 
-class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('UxpPeer')({
-    application: Schema.Union([Schema.URLFromString.check(Schema.makeFilter(({ protocol }) => protocol === 'file:')), Schema.String]),
-    plugin: Schema.String,
-}) {
+class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('UxpPeer')({ application: Schema.Union([Schema.URLFromString.check(Schema.makeFilter(({ protocol }) => protocol === 'file:')), Schema.String]), plugin: Schema.String }) {
     // --- [CONSTANTS]
 
     static readonly path = '/link' as const;
@@ -31,11 +22,7 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
 
     // --- [SCHEMAS]
 
-    static readonly Event = Schema.Struct({
-        name: Schema.String,
-        target: Schema.OptionFromOptionalKey(Schema.String),
-        detail: Schema.OptionFromOptionalKey(Schema.Json),
-    });
+    static readonly Event = Schema.Struct({ name: Schema.String, target: Schema.OptionFromOptionalKey(Schema.String), detail: Schema.OptionFromOptionalKey(Schema.Json) });
     static readonly Failure = Failure;
 
     // --- [RPCS]
@@ -84,12 +71,7 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
         );
         return yield* Peer.dial(UxpPeer.group(group), { url: new URL(UxpPeer.path, endpoint), peer: identity, concurrency: 1 }).pipe(Layer.provide([handlers, gate, UxpPeer.Events.toLayer({ events: () => Rpc.fork(events) }), RpcSerialization.layerJson]), Layer.launch);
     });
-    static readonly listener = (origin: string = UxpPeer.origin) => ({
-        path: UxpPeer.path,
-        origin: OriginPolicy.make({ trustedOrigins: [origin] }),
-        peer: UxpPeer,
-        key: ({ application, plugin }: UxpPeer) => `${plugin} in ${Predicate.isString(application) ? application : application.href}`,
-    });
+    static readonly listener = (origin: string = UxpPeer.origin) => ({ path: UxpPeer.path, origin: OriginPolicy.make({ trustedOrigins: [origin] }), peer: UxpPeer, key: ({ application, plugin }: UxpPeer) => `${plugin} in ${Predicate.isString(application) ? application : application.href}` });
     static readonly runsIn =
         ({ url, name }: { readonly url: { readonly href: string }; readonly name: string }) =>
         ({ application }: { readonly application: { readonly href: string } | string }) =>

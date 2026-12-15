@@ -26,11 +26,7 @@ const PAGE_ENTRIES = {
     web_accessible_resources: [{ resources: ['help.html', './help.html', 'icons/*', 'guide.txt'], matches: ['https://example.test/*'] }],
 } as const;
 const MESSAGES = { title: { message: 'Drawing tools' } };
-const VIRTUAL_TOKEN: PluginOption = {
-    name: 'fixture:virtual-token',
-    resolveId: (id) => (id === 'virtual:token' ? '\0virtual:token' : undefined),
-    load: (id) => (id === '\0virtual:token' ? 'export const token = "forwarded";' : undefined),
-};
+const VIRTUAL_TOKEN: PluginOption = { name: 'fixture:virtual-token', resolveId: (id) => (id === 'virtual:token' ? '\0virtual:token' : undefined), load: (id) => (id === '\0virtual:token' ? 'export const token = "forwarded";' : undefined) };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -62,14 +58,7 @@ it.layer(layer, { excludeTestServices: true, buildPerTest: true })('Chrome exten
     suite.effect(
         'discovers normalized, distinct entrypoints for every supported MV3 page role and the module worker, but not ordinary resources',
         Effect.fnUntraced(function* () {
-            const root = yield* prepare(
-                { ...MANIFEST, ...PAGE_ENTRIES },
-                {
-                    'scripts/worker.ts': 'export {};',
-                    ...Record.fromEntries(PAGES.map((name) => [name, `<!doctype html><title>${name}</title>`])),
-                    'guide.txt': 'Help',
-                },
-            );
+            const root = yield* prepare({ ...MANIFEST, ...PAGE_ENTRIES }, { 'scripts/worker.ts': 'export {};', ...Record.fromEntries(PAGES.map((name) => [name, `<!doctype html><title>${name}</title>`])), 'guide.txt': 'Help' });
             const entries = yield* chromeExtension.entries(root);
             assert.deepStrictEqual(
                 Option.map(entries, (paths) => paths.map((path) => relative(root, path)).toSorted()),
@@ -122,13 +111,7 @@ it.layer(layer, { excludeTestServices: true, buildPerTest: true })('Chrome exten
         'builds a Chrome-targeted MV3 worker, popup, locale and manifest-declared icons',
         Effect.fnUntraced(function* () {
             const fs = yield* FileSystem.FileSystem;
-            const manifest = {
-                ...MANIFEST,
-                default_locale: 'en',
-                background: { service_worker: 'scripts/worker.js', type: 'module' },
-                action: { default_popup: 'popup.html', default_icon: { 32: 'icons/action.png' } },
-                icons: { 16: 'icons/small.png', 128: 'icons/store.png' },
-            };
+            const manifest = { ...MANIFEST, default_locale: 'en', background: { service_worker: 'scripts/worker.js', type: 'module' }, action: { default_popup: 'popup.html', default_icon: { 32: 'icons/action.png' } }, icons: { 16: 'icons/small.png', 128: 'icons/store.png' } };
             const root = yield* prepare(manifest, {
                 'package.json': yield* Schema.encodeEffect(Json)({ type: 'module', config: { brand: '#2458a4' } }),
                 'scripts/worker.ts': 'console.log("worker started");',
@@ -231,11 +214,7 @@ it.layer(layer, { excludeTestServices: true, buildPerTest: true })('Chrome exten
 
             const collisionRoot = yield* prepare(
                 { ...MANIFEST, background: { service_worker: 'worker.js', type: 'module' } },
-                {
-                    'worker.ts': 'import * as tsFile from "./dup/host.ts?script"; import * as tsxFile from "./dup/host.tsx?script"; console.log(tsFile.path, tsxFile.path);',
-                    'dup/host.ts': 'globalThis.a = 1;',
-                    'dup/host.tsx': 'globalThis.b = 2;',
-                },
+                { 'worker.ts': 'import * as tsFile from "./dup/host.ts?script"; import * as tsxFile from "./dup/host.tsx?script"; console.log(tsFile.path, tsxFile.path);', 'dup/host.ts': 'globalThis.a = 1;', 'dup/host.tsx': 'globalThis.b = 2;' },
             );
             const collisionFailure = yield* Effect.flip(ExtensionError.call(collisionRoot, () => build(config(collisionRoot))));
             assert.instanceOf(collisionFailure.cause, Error);

@@ -21,9 +21,4 @@ testRule('no-repeated-if-expression', {
     },
 });
 
-testRule('no-repeated-if-expression', {
-    setting: [true, { threshold: 2 }],
-    reject: {
-        '2 declarations with same if(media(...)) condition flagged at threshold 2': { code: '.card { «padding: if(media(width < 40rem): 8px; else: 16px);» gap: if(media(width < 40rem): 4px; else: 12px); }' },
-    },
-});
+testRule('no-repeated-if-expression', { setting: [true, { threshold: 2 }], reject: { '2 declarations with same if(media(...)) condition flagged at threshold 2': { code: '.card { «padding: if(media(width < 40rem): 8px; else: 16px);» gap: if(media(width < 40rem): 4px; else: 12px); }' } } });

@@ -23,10 +23,7 @@ type Widths = number | readonly number[] | ((line: number) => number);
 type Shaping = Parameters<typeof Justification.measure>[0];
 type Placed = { readonly span: Span; readonly source: number; readonly level: number };
 type Overhang = { readonly start: number; readonly end: number };
-type Styled = Data.TaggedEnum<{
-    Text: { readonly span: Span; readonly style: CharacterStyle; readonly font: FontStack };
-    Inline: { readonly span: Span; readonly width: number; readonly ascent: number; readonly descent: number; readonly overhang?: Overhang };
-}>;
+type Styled = Data.TaggedEnum<{ Text: { readonly span: Span; readonly style: CharacterStyle; readonly font: FontStack }; Inline: { readonly span: Span; readonly width: number; readonly ascent: number; readonly descent: number; readonly overhang?: Overhang } }>;
 type Item = Data.TaggedEnum<{
     Text: Placed & { readonly shaping: Shaping };
     Initial: Placed & { readonly shaping: Shaping; readonly drop: number; readonly sink: number };
@@ -35,12 +32,7 @@ type Item = Data.TaggedEnum<{
 }>;
 type Atom = { readonly item: ParagraphItems['items'][number]; readonly span: Span; readonly tab: Option.Option<Shaping>; readonly ascent: number; readonly descent: number };
 type Break = Breaks['breaks'][number];
-type List = {
-    readonly atoms: Array.NonEmptyReadonlyArray<Atom>;
-    readonly sums: ParagraphItems;
-    readonly cumulative: Record<'width' | 'shrink' | 'expansion' | 'first' | 'last', readonly number[]>;
-    readonly breaks: readonly { readonly at: number; readonly found: Break; readonly penalty: number }[];
-};
+type List = { readonly atoms: Array.NonEmptyReadonlyArray<Atom>; readonly sums: ParagraphItems; readonly cumulative: Record<'width' | 'shrink' | 'expansion' | 'first' | 'last', readonly number[]>; readonly breaks: readonly { readonly at: number; readonly found: Break; readonly penalty: number }[] };
 type Measure = (line: number) => { readonly width: number; readonly indent: number };
 type Reach = (start: number, at: number, line: number) => ReturnType<Measure> & { readonly natural: number; readonly shrink: number; readonly tabs: number };
 type Walk = { readonly start: number; readonly last: Option.Option<number>; readonly breaks: readonly number[] };
@@ -61,12 +53,10 @@ const UNTRIMMED: ReturnType<typeof Justification.measure>['edges'] = { start: Fu
 const UNBROKEN: Fit['result'] = { breakpoints: [], pass: 1, overfull: [], demerits: 0 };
 const EDGES: Record<keyof ProtrusionCodes, { readonly edge: 'start' | 'end'; readonly glyph: <A>(glyphs: Array.NonEmptyReadonlyArray<A>) => A }> = { l: { edge: 'start', glyph: Array.headNonEmpty }, r: { edge: 'end', glyph: Array.lastNonEmpty } };
 const WRAPS = { wrap: Function.identity, nowrap: Function.constant(INF_PENALTY) } as const satisfies Record<ParagraphStyle['whiteSpace']['wrap'], (penalty: number) => number>;
-const ALIGNMENTS = {
-    start: { fraction: 0, justified: false },
-    center: { fraction: 0.5, justified: false },
-    end: { fraction: 1, justified: false },
-    justified: { fraction: 0, justified: true },
-} as const satisfies Record<ReturnType<ParagraphStyle['lineAlignment']>, { readonly fraction: number; readonly justified: boolean }>;
+const ALIGNMENTS = { start: { fraction: 0, justified: false }, center: { fraction: 0.5, justified: false }, end: { fraction: 1, justified: false }, justified: { fraction: 0, justified: true } } as const satisfies Record<
+    ReturnType<ParagraphStyle['lineAlignment']>,
+    { readonly fraction: number; readonly justified: boolean }
+>;
 const WHITE_SPACE = {
     collapse: {
         hangs: true,
@@ -321,10 +311,7 @@ class Paragraph extends Data.Class<{
         return Array.map(fitted, ({ at, width, indent }, index) => {
             const line = Array.getUnsafe(laid, index);
             const content = Span.make({ start: Array.getUnsafe(atoms, line.start).span.start, end: Array.getUnsafe(atoms, Array.getUnsafe(cumulative.last, at)).span.end });
-            const levelled = Array.match(bidi.runs(content, content), {
-                onEmpty: () => clip(this.items, content),
-                onNonEmpty: Array.flatMap(({ span, level }) => Array.map(clip(this.items, span), (piece) => respan(piece, piece.span, level))),
-            });
+            const levelled = Array.match(bidi.runs(content, content), { onEmpty: () => clip(this.items, content), onNonEmpty: Array.flatMap(({ span, level }) => Array.map(clip(this.items, span), (piece) => respan(piece, piece.span, level))) });
             const hyphen = Option.filter(Array.findLastIndex(levelled, Item.$is('Text')), () => line.hyphenated);
             const pieces = Array.map(levelled, (piece, position): Item =>
                 Option.liftPredicate(piece, Item.$is('Text')).pipe(
@@ -411,11 +398,7 @@ const tiled = (pieces: readonly { readonly source: string; readonly text: string
     const table = [...offsets.flat(), end];
     return { text: pieces.map(Struct.get('text')).join(''), offset: (at: number) => table[at] ?? end };
 };
-const narrowed = (shaping: Shaping, span: Span, level: number): Shaping => ({
-    ...shaping,
-    script: ScriptRun.make({ ...shaping.script, span }),
-    run: { ...shaping.run, item: Option.some(span), direction: Option.some(Direction.ofLevel(level)), kerns: shaping.run.kerns.filter(({ index }) => span.contains(index - 1)) },
-});
+const narrowed = (shaping: Shaping, span: Span, level: number): Shaping => ({ ...shaping, script: ScriptRun.make({ ...shaping.script, span }), run: { ...shaping.run, item: Option.some(span), direction: Option.some(Direction.ofLevel(level)), kerns: shaping.run.kerns.filter(({ index }) => span.contains(index - 1)) } });
 const signed = (shaping: Shaping, span: Span): Shaping => {
     const sign = shaping.face.covers('\u{2010}') ? '\u{2010}' : '-';
     const { text } = shaping.run;
@@ -561,12 +544,7 @@ const list = ({ text, style, items, bidi }: Paragraph, breaks: readonly Break[])
         Array.map(atoms, Struct.get('item')),
         items.flatMap((item) => (Item.$is('Inline')(item) ? [] : [{ fontKey: item.shaping.face.name(), space: { width: advanceOf(item.shaping, 0x20), stretch: 0, shrink: 0 }, hyphenWidth: 0, ratioAtMax: 1, ratioAtMin: 1 }])),
     );
-    return {
-        atoms,
-        sums,
-        cumulative: Record.map({ width: sums.cumW, shrink: sums.cumZ, expansion: sums.cumExpZ, first: sums.firstBoxAfter, last: sums.lastBoxBefore }, (values: Iterable<number>) => Array.fromIterable(values)),
-        breaks: laid.map(Struct.pick(['at', 'found', 'penalty'])),
-    };
+    return { atoms, sums, cumulative: Record.map({ width: sums.cumW, shrink: sums.cumZ, expansion: sums.cumExpZ, first: sums.firstBoxAfter, last: sums.lastBoxBefore }, (values: Iterable<number>) => Array.fromIterable(values)), breaks: laid.map(Struct.pick(['at', 'found', 'penalty'])) };
 };
 const extent =
     ({ atoms, sums, cumulative }: List, measure: Measure, tabs: ParagraphStyle['tabs']): Reach =>

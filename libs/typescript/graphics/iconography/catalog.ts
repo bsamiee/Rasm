@@ -6,9 +6,7 @@ import { SpriteSheet } from '#/sprite/sheet';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Catalog extends Schema.Class<Catalog, { readonly brand: unique symbol }>('Catalog')({
-    icons: Schema.Record(Schema.NonEmptyString, Icon),
-}) {
+class Catalog extends Schema.Class<Catalog, { readonly brand: unique symbol }>('Catalog')({ icons: Schema.Record(Schema.NonEmptyString, Icon) }) {
     // --- [CONSTRUCTORS]
 
     static readonly fromDirectory = Effect.fn('Catalog.fromDirectory')(function* (directory: string) {
@@ -42,10 +40,7 @@ class Catalog extends Schema.Class<Catalog, { readonly brand: unique symbol }>('
 
     sprite(options?: { readonly names?: readonly string[]; readonly prefix?: string; readonly optimize?: boolean; readonly targetWidth?: number }) {
         const [selected, missing] = Array.partition(Array.dedupe(options?.names ?? this.names()), (name) => Option.match(this.resolve(name, options?.targetWidth), { onNone: () => Result.fail(name), onSome: (master) => Result.succeed([name, master] as const) }));
-        return Array.match(missing, {
-            onEmpty: () => SpriteSheet.build(Record.fromEntries(selected), options),
-            onNonEmpty: (unknown) => IconographyError.of({ _tag: 'Missing', names: unknown }, 'catalog'),
-        });
+        return Array.match(missing, { onEmpty: () => SpriteSheet.build(Record.fromEntries(selected), options), onNonEmpty: (unknown) => IconographyError.of({ _tag: 'Missing', names: unknown }, 'catalog') });
     }
 }
 

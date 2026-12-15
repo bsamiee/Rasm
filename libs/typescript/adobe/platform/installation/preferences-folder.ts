@@ -3,7 +3,7 @@ import type { ProductRegistry } from '#/product-registry';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BETA = /\bBeta\b/u;
+const BETA = /\bBeta\b/v;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

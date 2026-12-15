@@ -37,23 +37,13 @@ testRule('blink-compositor-traps', {
 
 testRule('blink-compositor-traps', {
     setting: [true, { nestedBackdropFilter: false, unboundedFieldSizing: false, startingStyleDiscrete: false, scrollStateWithoutContainer: false }],
-    accept: {
-        'disabled traps do not report': '.panel { opacity: 0.5; .chip { backdrop-filter: blur(4px); } } input { field-sizing: content; } .d { transition: display 200ms; @starting-style { opacity: 0; } } @container scroll-state(stuck: top) { .b { opacity: 1; } }',
-    },
+    accept: { 'disabled traps do not report': '.panel { opacity: 0.5; .chip { backdrop-filter: blur(4px); } } input { field-sizing: content; } .d { transition: display 200ms; @starting-style { opacity: 0; } } @container scroll-state(stuck: top) { .b { opacity: 1; } }' },
 });
 
-testRule('blink-compositor-traps', {
-    setting: [true, { allowSharedSheets: [String.raw`/shared\.css$/`] }],
-    file: '/repo/shared.css',
-    accept: {
-        'shared sheet allowed for shadow @property': ':host { display: block; } @property --tone { syntax: "<color>"; inherits: false; initial-value: black; }',
-    },
-});
+testRule('blink-compositor-traps', { setting: [true, { allowSharedSheets: [String.raw`/shared\.css$/`] }], file: '/repo/shared.css', accept: { 'shared sheet allowed for shadow @property': ':host { display: block; } @property --tone { syntax: "<color>"; inherits: false; initial-value: black; }' } });
 
 testRule('blink-compositor-traps', {
     setting: [true, { allowSharedSheets: [String.raw`/shared\.css$/`] }],
     file: '/repo/local.css',
-    reject: {
-        'non-shared shadow sheet still reports @property': { code: ':host { display: block; } «@property --tone { syntax: "<color>"; inherits: false; initial-value: black; }»', text: '@property "--tone" inside Shadow DOM (:host) stylesheet is ignored or leaks globally in Blink; move to document stylesheet' },
-    },
+    reject: { 'non-shared shadow sheet still reports @property': { code: ':host { display: block; } «@property --tone { syntax: "<color>"; inherits: false; initial-value: black; }»', text: '@property "--tone" inside Shadow DOM (:host) stylesheet is ignored or leaks globally in Blink; move to document stylesheet' } },
 });

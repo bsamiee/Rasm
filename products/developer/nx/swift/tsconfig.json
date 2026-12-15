@@ -1,23 +1,5 @@
 {
     "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "types": ["node"]
-    },
-    "references": [
-        {
-            "path": "../../../../libs/typescript/system/process"
-        },
-        {
-            "path": "../../../../libs/typescript/developer/nx"
-        },
-        {
-            "path": "../../../../libs/typescript/developer/benchmark"
-        },
-        {
-            "path": "../../../../libs/typescript/macos/darwin"
-        },
-        {
-            "path": "../../../../libs/typescript/graphics/iconography"
-        }
-    ]
+    "compilerOptions": { "types": ["node"] },
+    "references": [{ "path": "../../../../libs/typescript/system/process" }, { "path": "../../../../libs/typescript/developer/nx" }, { "path": "../../../../libs/typescript/developer/benchmark" }, { "path": "../../../../libs/typescript/macos/darwin" }, { "path": "../../../../libs/typescript/graphics/iconography" }]
 }

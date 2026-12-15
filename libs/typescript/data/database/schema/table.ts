@@ -13,13 +13,7 @@ type TableOptions<F extends Fields> = {
     readonly key?: Array.NonEmptyReadonlyArray<NonNullKey<F>>;
     readonly defaults?: { readonly [K in keyof F]?: Exclude<F[K]['Encoded'], Uint8Array | ArrayBuffer | readonly number[]> };
     readonly generated?: Partial<Record.ReadonlyRecord<keyof F & string, { readonly from: keyof F & string; readonly path: Array.NonEmptyReadonlyArray<string> } | { readonly where: Where<F> }>>;
-    readonly indexes?: readonly {
-        readonly columns: Array.NonEmptyReadonlyArray<(keyof F & string) | { readonly casefold: keyof F & string }>;
-        readonly unique?: true;
-        readonly where?: Where<F>;
-        readonly include?: readonly (keyof F & string)[];
-        readonly method?: Table['indexes'][number]['method'];
-    }[];
+    readonly indexes?: readonly { readonly columns: Array.NonEmptyReadonlyArray<(keyof F & string) | { readonly casefold: keyof F & string }>; readonly unique?: true; readonly where?: Where<F>; readonly include?: readonly (keyof F & string)[]; readonly method?: Table['indexes'][number]['method'] }[];
     readonly references?: readonly { readonly columns: Array.NonEmptyReadonlyArray<keyof F & string>; readonly table: { readonly rename: (transform: Parameters<Table['rename']>[0]) => Pick<Table, 'name' | 'key'> }; readonly onDelete?: Table['references'][number]['onDelete'] }[];
     readonly search?: { readonly columns: Array.NonEmptyReadonlyArray<keyof F & string>; readonly tokenizer: Option.Option.Value<Table['search']>['tokenizer'] };
     readonly withoutRowid?: true;
@@ -53,12 +47,7 @@ type SelectParams<F extends Fields> = { readonly order?: readonly ((keyof F & st
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const Methods = {
-    btree: { suffix: [], orders: true },
-    gin: { suffix: ['gin'], orders: false },
-    gist: { suffix: ['gist'], orders: false },
-    brin: { suffix: ['brin'], orders: false },
-} as const;
+const Methods = { btree: { suffix: [], orders: true }, gin: { suffix: ['gin'], orders: false }, gist: { suffix: ['gist'], orders: false }, brin: { suffix: ['brin'], orders: false } } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -233,13 +222,7 @@ const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, de
             return [field, Schema.optionalKey(Schema.Union([list, Schema.Struct({ not: list }), range]))];
         }),
     ).pipe(Schema.encodeKeys(Record.fromIterableWith(wired, ({ field, entry }) => [field, entry.name])));
-    const SelectRequest = Schema.Struct({
-        where: SelectionCodec,
-        order: Schema.Union([fieldName, Schema.Struct({ descending: fieldName })]).pipe(Schema.Array, Schema.optional),
-        limit: Schema.optional(Schema.Natural),
-        offset: Schema.optional(Schema.Natural),
-        per: Schema.optional(fieldName),
-    });
+    const SelectRequest = Schema.Struct({ where: SelectionCodec, order: Schema.Union([fieldName, Schema.Struct({ descending: fieldName })]).pipe(Schema.Array, Schema.optional), limit: Schema.optional(Schema.Natural), offset: Schema.optional(Schema.Natural), per: Schema.optional(fieldName) });
     const decodeRow = Schema.decodeUnknownEffect(table.schema);
     const encodeSelect = Schema.encodeEffect(SelectRequest);
     const documentCodecs = Record.filterMap(declaredDocuments, (forms, field) =>
@@ -274,10 +257,7 @@ const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, de
             per: Option.flatMap(Option.fromUndefinedOr(per), (field) => Option.map(Record.get(columns, field), Struct.get('name'))),
         });
     const upsert = SqlSchema.findAll({
-        Request: Schema.Struct({
-            rows: Schema.fromJsonString(Batch.check(Schema.makeFilter((rows) => HashSet.size(HashSet.fromIterable(rows.map(pickKey))) === rows.length, { expected: 'rows with distinct keys' }))),
-            kept: Schema.Array(Schema.String),
-        }),
+        Request: Schema.Struct({ rows: Schema.fromJsonString(Batch.check(Schema.makeFilter((rows) => HashSet.size(HashSet.fromIterable(rows.map(pickKey))) === rows.length, { expected: 'rows with distinct keys' }))), kept: Schema.Array(Schema.String) }),
         Result: Schema.Struct({ key: Key, inserted: Schema.BooleanFromBit }),
         execute: ({ rows, kept }) => {
             const held = new Set(kept);

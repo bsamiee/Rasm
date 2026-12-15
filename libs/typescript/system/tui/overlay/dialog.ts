@@ -22,10 +22,7 @@ const Alert = { body: Schema.String, accept: Schema.String, reject: Schema.Strin
 
 const Field = { label: Schema.String, submit: Schema.String, placeholder: Schema.optionalKey(Schema.String), initial: Schema.optionalKey(Schema.String) };
 
-const Check = {
-    required: Schema.optionalKey(Schema.String),
-    rules: Schema.declare((rule): rule is Validation.Rule<string> => Array.isArray(rule) && Predicate.isTupleOf(rule, 2) && Predicate.isFunction(rule[0])).pipe(Schema.Array, Schema.optionalKey),
-};
+const Check = { required: Schema.optionalKey(Schema.String), rules: Schema.declare((rule): rule is Validation.Rule<string> => Array.isArray(rule) && Predicate.isTupleOf(rule, 2) && Predicate.isFunction(rule[0])).pipe(Schema.Array, Schema.optionalKey) };
 
 const Listing = { items: Schema.NonEmptyArray(List.Item), filter: Schema.optionalKey(Schema.Struct({ placeholder: Schema.optionalKey(Schema.String) })), empty: Schema.optionalKey(Schema.String) };
 
@@ -45,14 +42,7 @@ const implement = <A, B>(open: (args: A) => Effect.Effect<B, never, Overlay>) =>
 class Confirm extends Command.Service<Confirm>()('@rasm/tui/Dialog/Confirm', { args: { ...Frame, ...Alert }, success: Schema.Boolean }) {
     static readonly #Message = UiSchema.TaggedEnum({ Focused: { value: Confirm.success }, Answered: { value: Confirm.success } });
 
-    static readonly #content = OpenTui.component({
-        name: 'Confirm',
-        props: Schema.Struct({ ...Alert, ground: ColorScheme.Ground }),
-        model: Confirm.success,
-        message: Confirm.#Message,
-        events: Confirm.#Message.cases.Answered,
-        reads: { theme: Theme.shared },
-    }).make({
+    static readonly #content = OpenTui.component({ name: 'Confirm', props: Schema.Struct({ ...Alert, ground: ColorScheme.Ground }), model: Confirm.success, message: Confirm.#Message, events: Confirm.#Message.cases.Answered, reads: { theme: Theme.shared } }).make({
         init: ($) => $.props.destructive !== true,
         update: ($, message) => Confirm.#Message.match(message, { Focused: ({ value }) => value, Answered: (answer) => $.emit(answer) }),
         subscriptions: ({ model, props }) => [
@@ -91,37 +81,25 @@ class Prompt extends Command.Service<Prompt>()('@rasm/tui/Dialog/Prompt', { args
 class Choose extends Command.Service<Choose>()('@rasm/tui/Dialog/Choose', { args: { ...Frame, ...Listing }, success: Schema.Option(List.Item) }) {
     static readonly #Message = UiSchema.TaggedEnum({ Answered: { value: Choose.success } });
 
-    static readonly #content = OpenTui.component({
-        name: 'Choose',
-        props: Schema.Struct({ ...Listing, ground: ColorScheme.Ground }),
-        model: Schema.Null,
-        message: Choose.#Message,
-        events: Choose.#Message,
-    }).make({
+    static readonly #content = OpenTui.component({ name: 'Choose', props: Schema.Struct({ ...Listing, ground: ColorScheme.Ground }), model: Schema.Null, message: Choose.#Message, events: Choose.#Message }).make({
         init: () => null,
         update: ($, answer) => $.emit(answer),
         subscriptions: () => [KeyMap.subscribe([{ on: 'dismiss', message: Choose.#Message.Answered({ value: Option.none() }) }])],
         view: (h) =>
-            h.box.style({ flexDirection: 'row' }).children(
-                h.box.style({ flexShrink: 1, flexBasis: Theme.measure }).children(
-                    List(h, {
-                        props: { ...h.props, items: AsyncResult.success(h.props.items), focused: true },
-                        onEmit: List.Event.match({ Activated: ({ item }) => Choose.#Message.Answered({ value: Option.some(item) }), Highlighted: () => undefined, Marked: () => undefined }),
-                    }),
+            h.box
+                .style({ flexDirection: 'row' })
+                .children(
+                    h.box
+                        .style({ flexShrink: 1, flexBasis: Theme.measure })
+                        .children(List(h, { props: { ...h.props, items: AsyncResult.success(h.props.items), focused: true }, onEmit: List.Event.match({ Activated: ({ item }) => Choose.#Message.Answered({ value: Option.some(item) }), Highlighted: () => undefined, Marked: () => undefined }) })),
                 ),
-            ),
     });
 
     static readonly open = ({ title, placement, ...listing }: Command.ArgsOf<typeof Frame & typeof Listing>) =>
         Overlay.use((overlay) => overlay.open({ frame: { title }, placement, result: Choose.success, content: Choose.#content, props: ({ ground }) => ({ ...listing, ground }), settle: answered, close: () => Effect.succeedSome(Option.none()) }));
 }
 
-const Dialog = {
-    Confirm,
-    Prompt,
-    Choose,
-    layer: Layer.mergeAll(Confirm.toLayer(implement(Confirm.open)), Prompt.toLayer(implement(Prompt.open)), Choose.toLayer(implement(Choose.open))),
-};
+const Dialog = { Confirm, Prompt, Choose, layer: Layer.mergeAll(Confirm.toLayer(implement(Confirm.open)), Prompt.toLayer(implement(Prompt.open)), Choose.toLayer(implement(Choose.open))) };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

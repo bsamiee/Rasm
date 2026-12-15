@@ -27,11 +27,7 @@ it.beforeEach(({ workspace }) => {
 describe('projects a Vitest configuration infers', () => {
     it.for([
         { case: 'Vite config stating test', files: { 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vite.config.ts': 'export default { test: {} };\n' }, config: 'libs/a/vite.config.ts' },
-        {
-            case: 'Vitest config beside Vite config it takes priority over',
-            files: { 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vite.config.ts': "import 'absent-vite-plugin';\n\nexport default { test: {} };\n", 'libs/a/vitest.config.ts': 'export default {};\n' },
-            config: 'libs/a/vitest.config.ts',
-        },
+        { case: 'Vitest config beside Vite config it takes priority over', files: { 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vite.config.ts': "import 'absent-vite-plugin';\n\nexport default { test: {} };\n", 'libs/a/vitest.config.ts': 'export default {};\n' }, config: 'libs/a/vitest.config.ts' },
     ])('runs vitest over config of $case', async ({ files, config }, { workspace }) => {
         const graph = await workspace.write({ ...ROOT, ...files }).graph(plugin);
 
@@ -52,7 +48,7 @@ describe('a root configuration listing projects', () => {
     it('refuses a root configuration whose inline project roots in a folder no project holds', async ({ workspace }) => {
         const graphed = workspace.write({ ...ROOT, 'vitest.config.ts': "export default { test: { projects: [{ test: { name: 'suite', root: 'tools/suite' } }] } };\n", 'tools/suite/a.test.ts': '' }).graph(plugin);
 
-        await expect(graphed).rejects.toSatisfy(refused(/^vitest\.config\.ts declares a project under tools\/suite, which no project root holds$/u));
+        await expect(graphed).rejects.toSatisfy(refused(/^vitest\.config\.ts declares a project under tools\/suite, which no project root holds$/v));
     });
 });
 
@@ -157,41 +153,20 @@ describe('benchmark inference', () => {
         { case: 'ignores files outside custom benchmark.include', files: { 'libs/a/sum.bench.ts': '' }, inferred: false },
         { case: 'omits files excluded by benchmark.exclude', files: { 'libs/a/perf/ignored.perf.ts': '' }, inferred: false },
     ])('respects config-derived benchmark.include and benchmark.exclude when it $case', async ({ files, inferred }, { workspace }) => {
-        const graph = await workspace
-            .write({
-                ...ROOT,
-                'libs/a/package.json': '{"name":"a","type":"module"}',
-                'libs/a/vitest.config.ts': "export default { test: { benchmark: { include: ['perf/**/*.perf.ts'], exclude: ['perf/ignored.perf.ts'] } } };\n",
-                ...files,
-            })
-            .graph(plugin);
+        const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': "export default { test: { benchmark: { include: ['perf/**/*.perf.ts'], exclude: ['perf/ignored.perf.ts'] } } };\n", ...files }).graph(plugin);
 
         expect('bench' in { ...graph.nodes['a']?.data.targets }).toBe(inferred);
     });
 
     it('drops benchmark.include patterns that traverse outside the workspace via internal parent segments', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                ...ROOT,
-                'libs/a/package.json': '{"name":"a","type":"module"}',
-                'libs/a/vitest.config.ts': "export default { test: { benchmark: { include: ['sub/../../../../outside/*.bench.ts', 'perf/*.bench.ts'] } } };\n",
-                'libs/a/perf/fast.bench.ts': '',
-            })
-            .graph(plugin);
+        const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': "export default { test: { benchmark: { include: ['sub/../../../../outside/*.bench.ts', 'perf/*.bench.ts'] } } };\n", 'libs/a/perf/fast.bench.ts': '' }).graph(plugin);
 
         expect(graph.nodes['a']?.data.targets?.['bench']?.inputs).toContain('{workspaceRoot}/libs/a/perf/*.bench.ts');
         expect(graph.nodes['a']?.data.targets?.['bench']?.inputs).not.toContainEqual(expect.stringContaining('outside'));
     });
 
     it('supports benchTargetName and does not duplicate test projects when benchmark.enabled is true', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                ...ROOT,
-                'libs/a/package.json': '{"name":"a","type":"module"}',
-                'libs/a/vitest.config.ts': 'export default { test: { benchmark: { enabled: true } } };\n',
-                'libs/a/a.bench.ts': '',
-            })
-            .graph(plugin, { benchTargetName: 'benchmark' });
+        const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': 'export default { test: { benchmark: { enabled: true } } };\n', 'libs/a/a.bench.ts': '' }).graph(plugin, { benchTargetName: 'benchmark' });
 
         expect(graph.nodes['a']?.data.targets?.['test']).toBeUndefined();
         expect(graph.nodes['a']?.data.targets?.['benchmark']?.options).toStrictEqual({ config: 'libs/a/vitest.config.ts', projects: [''] });
@@ -199,28 +174,14 @@ describe('benchmark inference', () => {
     });
 
     it('resolves benchmark.include relative to test.dir when configured outside the project root folder', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                ...ROOT,
-                'libs/a/package.json': '{"name":"a","type":"module"}',
-                'libs/a/vitest.config.ts': "export default { test: { dir: './perf', benchmark: { include: ['*.bench.ts'] } } };\n",
-                'libs/a/perf/fast.bench.ts': '',
-            })
-            .graph(plugin);
+        const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': "export default { test: { dir: './perf', benchmark: { include: ['*.bench.ts'] } } };\n", 'libs/a/perf/fast.bench.ts': '' }).graph(plugin);
 
         expect(graph.nodes['a']?.data.targets?.['bench']?.options).toStrictEqual({ config: 'libs/a/vitest.config.ts', projects: [''] });
         expect(graph.nodes['a']?.data.targets?.['bench']?.inputs).toContain('{workspaceRoot}/libs/a/perf/*.bench.ts');
     });
 
     it('emits batched test--vitest under an nx:noop test aggregate when a sibling playwright.config.* sits beside the project root', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                ...ROOT,
-                'libs/hybrid/package.json': '{"name":"hybrid","type":"module"}',
-                'libs/hybrid/vitest.config.ts': 'export default {};\n',
-                'libs/hybrid/playwright.config.ts': 'export default {};\n',
-            })
-            .graph(plugin);
+        const graph = await workspace.write({ ...ROOT, 'libs/hybrid/package.json': '{"name":"hybrid","type":"module"}', 'libs/hybrid/vitest.config.ts': 'export default {};\n', 'libs/hybrid/playwright.config.ts': 'export default {};\n' }).graph(plugin);
 
         expect(
             Record.keys(graph.nodes['hybrid']?.data.targets ?? {})

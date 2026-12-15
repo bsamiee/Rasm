@@ -37,11 +37,7 @@ export default serve(hosting, ({ QUEUE, TAILSCALE_WEBHOOK_SECRET }) =>
                 )
                 .pipe(Effect.timeoutOption(IDLE), Effect.repeat({ while: Option.isSome }));
             yield* Mount.schedule('drain', drain);
-            return yield* Receiver.mount(Tailscale, {
-                path: hosting.env.TAILSCALE_WEBHOOK_SECRET.path,
-                secrets: [TAILSCALE_WEBHOOK_SECRET],
-                handle: ({ id, event }) => queue.offer(event, { id }).pipe(Effect.andThen(Mount.use(({ waitUntil }) => waitUntil(drain)))),
-            });
+            return yield* Receiver.mount(Tailscale, { path: hosting.env.TAILSCALE_WEBHOOK_SECRET.path, secrets: [TAILSCALE_WEBHOOK_SECRET], handle: ({ id, event }) => queue.offer(event, { id }).pipe(Effect.andThen(Mount.use(({ waitUntil }) => waitUntil(drain)))) });
         }),
     ]).pipe(Layer.provide(QUEUE)),
 );

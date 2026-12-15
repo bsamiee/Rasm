@@ -36,10 +36,7 @@ const Reason = Schema.TaggedUnion({
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class ReconciliationError extends Schema.TaggedError<ReconciliationError, { readonly brand: unique symbol }>()('ReconciliationError', {
-    findings: Schema.NonEmptyArray(Schema.Struct({ table: Schema.String, columns: Schema.NonEmptyArray(Schema.String), reason: Reason })),
-    message: Schema.String,
-}) {
+class ReconciliationError extends Schema.TaggedError<ReconciliationError, { readonly brand: unique symbol }>()('ReconciliationError', { findings: Schema.NonEmptyArray(Schema.Struct({ table: Schema.String, columns: Schema.NonEmptyArray(Schema.String), reason: Reason })), message: Schema.String }) {
     // --- [CONSTRUCTORS]
 
     static readonly finding = (table: string, columns: readonly string[], reason: ReconciliationError['findings'][number]['reason']) => Array.match(columns, { onEmpty: Array.empty, onNonEmpty: (nonEmpty) => [{ table, columns: Array.dedupe(nonEmpty), reason }] });

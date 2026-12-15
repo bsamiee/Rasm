@@ -8,21 +8,9 @@ import type { Properties } from '#/scripting/properties';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Issue extends Schema.Opaque<Issue>()(
-    Schema.Struct({
-        label: Schema.String,
-        page: Schema.optionalKey(Schema.String),
-        info: Schema.optionalKey(Schema.String),
-        details: Schema.Record(Schema.String, Schema.String),
-        rows: Schema.Array(Schema.suspend((): Schema.Codec<Issue> => Issue)),
-    }),
-) {}
+class Issue extends Schema.Opaque<Issue>()(Schema.Struct({ label: Schema.String, page: Schema.optionalKey(Schema.String), info: Schema.optionalKey(Schema.String), details: Schema.Record(Schema.String, Schema.String), rows: Schema.Array(Schema.suspend((): Schema.Codec<Issue> => Issue)) })) {}
 class PreflightProcess extends Schema.Opaque<PreflightProcess>()(
-    Schema.TaggedStruct('PreflightProcess', {
-        targetObject: Specifier.Reference,
-        appliedProfile: Schema.OptionFromOptionalKey(Specifier.Reference),
-        aggregatedResults: Schema.Result(Schema.Array(Issue), Schema.Defect()),
-    } satisfies Properties<indesign.PreflightProcess>),
+    Schema.TaggedStruct('PreflightProcess', { targetObject: Specifier.Reference, appliedProfile: Schema.OptionFromOptionalKey(Specifier.Reference), aggregatedResults: Schema.Result(Schema.Array(Issue), Schema.Defect()) } satisfies Properties<indesign.PreflightProcess>),
 ) {
     static readonly Run = Schema.Struct({ targetObject: Specifier.Reference, appliedProfile: Specifier.Reference, aggregatedResults: Schema.Array(Issue) });
     static readonly aggregated = (process: indesign.PreflightProcess) => Result.try(() => nest(process.aggregatedResults[2]));

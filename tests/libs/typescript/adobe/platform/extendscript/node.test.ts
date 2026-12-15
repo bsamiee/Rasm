@@ -263,10 +263,7 @@ it.effect(
         const [fs, path, requested] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Ref.make<readonly (readonly string[])[]>([])]);
         const folder = yield* fs.makeTempDirectoryScoped();
         const entries = DECLARATIONS.map((member) => ZipEntry.createSync(member, Buffer.from('<dictionary/>')));
-        const archive = yield* Effect.tryPromise({
-            try: () => buffer(createZipArchive(entries)),
-            catch: (cause) => new Cause.UnknownError(cause, `${PAYLOAD} does not encode`),
-        }).pipe(Effect.orDie);
+        const archive = yield* Effect.tryPromise({ try: () => buffer(createZipArchive(entries)), catch: (cause) => new Cause.UnknownError(cause, `${PAYLOAD} does not encode`) }).pipe(Effect.orDie);
         const spawner = ChildProcessSpawner.make((command) =>
             Effect.gen(function* () {
                 const given = commandLine(command);

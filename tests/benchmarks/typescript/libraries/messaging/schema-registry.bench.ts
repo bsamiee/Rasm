@@ -54,10 +54,7 @@ describe('@rasm/schema-registry', () => {
             const payloads = Array.makeBy(count, () => Buffer.from(source.bytes(source.int(32, 256))));
             const frames = payloads.map((payload) => Result.getOrThrow(Framing.encodeConfluent(TOPIC, payload, { schemaId })).payload);
             return [
-                BenchmarkCase.sync(bench, `framing.encodeConfluent ${count} records`, {
-                    work: () => payloads.map((payload) => Result.getOrThrow(Framing.encodeConfluent(TOPIC, payload, { schemaId })).payload),
-                    validate: (encoded) => assert.deepStrictEqual(encoded, frames),
-                }),
+                BenchmarkCase.sync(bench, `framing.encodeConfluent ${count} records`, { work: () => payloads.map((payload) => Result.getOrThrow(Framing.encodeConfluent(TOPIC, payload, { schemaId })).payload), validate: (encoded) => assert.deepStrictEqual(encoded, frames) }),
                 BenchmarkCase.sync(bench, `framing.decodeConfluent ${count} records`, {
                     work: () => frames.map((frame) => Result.getOrThrow(Framing.decodeConfluent(TOPIC, frame, { schemaType: PROTOBUF_TYPE }))),
                     validate: (decoded) =>
@@ -110,19 +107,13 @@ describe('@rasm/schema-registry', () => {
                             validate: (encoded) => assert.deepStrictEqual(Array.map(encoded, Struct.get('payload')), Array.map(avroWire, Struct.get('payload'))),
                             fingerprint: (encoded) => Array.map(encoded, Struct.get('payload')),
                         }),
-                        BenchmarkCase.async(bench, `avroFormat.codec.decode ${count} records`, {
-                            work: () => run(Effect.forEach(avroWire, ({ payload, headers }) => avro.decode(`${TOPIC}-avro`, payload, headers))),
-                            validate: (decoded) => assert.deepStrictEqual(decoded, records),
-                        }),
+                        BenchmarkCase.async(bench, `avroFormat.codec.decode ${count} records`, { work: () => run(Effect.forEach(avroWire, ({ payload, headers }) => avro.decode(`${TOPIC}-avro`, payload, headers))), validate: (decoded) => assert.deepStrictEqual(decoded, records) }),
                         BenchmarkCase.async(bench, `protobufFormat.codec.encode ${count} records`, {
                             work: () => run(Effect.forEach(messages, (message) => protobuf.encode(`${TOPIC}-protobuf`, message))),
                             validate: (encoded) => assert.deepStrictEqual(Array.map(encoded, Struct.get('payload')), Array.map(protobufWire, Struct.get('payload'))),
                             fingerprint: (encoded) => Array.map(encoded, Struct.get('payload')),
                         }),
-                        BenchmarkCase.async(bench, `protobufFormat.codec.decode ${count} records`, {
-                            work: () => run(Effect.forEach(protobufWire, ({ payload, headers }) => protobuf.decode(`${TOPIC}-protobuf`, payload, headers))),
-                            validate: (decoded) => assert.deepStrictEqual(decoded, messages),
-                        }),
+                        BenchmarkCase.async(bench, `protobufFormat.codec.decode ${count} records`, { work: () => run(Effect.forEach(protobufWire, ({ payload, headers }) => protobuf.decode(`${TOPIC}-protobuf`, payload, headers))), validate: (decoded) => assert.deepStrictEqual(decoded, messages) }),
                     ];
                 }),
             );

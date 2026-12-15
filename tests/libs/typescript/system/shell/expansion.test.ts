@@ -105,10 +105,7 @@ const aligned = (fields: readonly Field[], reals: readonly string[]): boolean =>
 const related = (expansion: Expansion, records: readonly Recorded[]) =>
     expansion._tag === 'Refused'
         ? records.length === 0
-        : Option.match(Array.head(records), {
-              onNone: () => expansion.refusals.length > 0,
-              onSome: ({ args }) => (expansion.exact ? expansion.fields.length === args.length && Array.zip(expansion.fields, args).every(([field, real]) => covers(field, real)) : aligned(expansion.fields, args)),
-          });
+        : Option.match(Array.head(records), { onNone: () => expansion.refusals.length > 0, onSome: ({ args }) => (expansion.exact ? expansion.fields.length === args.length && Array.zip(expansion.fields, args).every(([field, real]) => covers(field, real)) : aligned(expansion.fields, args)) });
 const read = Effect.fnUntraced(function* (kind: Kind, source: string, at: { readonly environment?: Readonly<Record<string, string>>; readonly operands?: readonly string[]; readonly startup?: string; readonly cwd?: string }) {
     const [shell, oracle, { probed }] = yield* Effect.all([Shell, Oracle, Dialects]);
     const started = yield* UndefinedOr.match(at.startup, { onUndefined: () => Effect.succeed({}), onDefined: (lines) => (kind === 'bash' ? Effect.map(oracle.written(lines), (file) => ({ BASH_ENV: file })) : Effect.map(oracle.zshenv(lines), (home) => ({ ZDOTDIR: home }))) });
@@ -313,7 +310,7 @@ it.layer(Layer.effectContext(Dialects.open), { excludeTestServices: true })('exp
             const fields = operands.flatMap((word) => Match.valueTags(script.expand(word).expansion, { Expanded: (expansion) => expansion.fields, Refused: () => [] }));
             const { records } = yield* oracle.run(script.argv());
             assert.deepStrictEqual(
-                [fields.map((field) => [Option.isNone(field.text), field.pieces.map(Struct.get('_tag'))]), fields.some((field) => /hunter2|b c/u.test(Formatter.format(field))), records.map(({ args }) => args)],
+                [fields.map((field) => [Option.isNone(field.text), field.pieces.map(Struct.get('_tag'))]), fields.some((field) => /b c|hunter2/v.test(Formatter.format(field))), records.map(({ args }) => args)],
                 [
                     [
                         [true, ['Secret']],

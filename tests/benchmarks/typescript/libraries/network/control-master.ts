@@ -150,11 +150,7 @@ const ControlMaster = {
                         socket.destroy();
                     });
                 }),
-        ).pipe(
-            Effect.as({
-                uploaded: (path: string) => Bytes.concat(Array.sortWith(uploads.get(path) ?? [], ([offset]) => offset, Order.BigInt).map(([, bytes]) => bytes)),
-            }),
-        );
+        ).pipe(Effect.as({ uploaded: (path: string) => Bytes.concat(Array.sortWith(uploads.get(path) ?? [], ([offset]) => offset, Order.BigInt).map(([, bytes]) => bytes)) }));
     },
 };
 

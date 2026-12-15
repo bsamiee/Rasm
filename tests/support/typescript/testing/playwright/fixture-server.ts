@@ -7,15 +7,11 @@ import { Extension } from '#/playwright/extension';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const HEX = /^#[\da-f]{6}$/iu;
+const HEX = /^#[\da-f]{6}$/iv;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const boundPort = Match.typeTags<NetAddress.SocketAddress>()({
-    InetAddressV4: ({ port }) => Option.some(port),
-    InetAddressV6: ({ port }) => Option.some(port),
-    UnixPathAddress: () => Option.none<number>(),
-});
+const boundPort = Match.typeTags<NetAddress.SocketAddress>()({ InetAddressV4: ({ port }) => Option.some(port), InetAddressV6: ({ port }) => Option.some(port), UnixPathAddress: () => Option.none<number>() });
 
 const html = (title: string, body: string, { head = '', headers = {} }: { readonly head?: string; readonly headers?: Record.ReadonlyRecord<string, string> } = {}) =>
     HttpServerResponse.text(`<!doctype html><html lang="en"><meta charset="utf-8"><title>${title}</title>${head}<body>${body}</body></html>`, { contentType: 'text/html; charset=utf-8', headers });
@@ -90,9 +86,7 @@ const FixtureServer = {
             Effect.runPromise,
         );
     },
-    test: Extension.test.extend<Record.ReadonlyRecord<never, never>, { readonly fixtures: Effect.Success<typeof acquire> }>({
-        fixtures: [({}, use) => Effect.flatMap(acquire, (endpoints) => Effect.promise(() => use(endpoints))).pipe(Effect.scoped, Effect.runPromise), { scope: 'worker' }],
-    }),
+    test: Extension.test.extend<Record.ReadonlyRecord<never, never>, { readonly fixtures: Effect.Success<typeof acquire> }>({ fixtures: [({}, use) => Effect.flatMap(acquire, (endpoints) => Effect.promise(() => use(endpoints))).pipe(Effect.scoped, Effect.runPromise), { scope: 'worker' }] }),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

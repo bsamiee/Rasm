@@ -6,10 +6,7 @@ import { Scheme } from '#/signing/scheme';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Payload = Schema.Union([
-    Schema.Struct({
-        type: Schema.Literal('url_verification'),
-        challenge: Schema.NonEmptyString,
-    }),
+    Schema.Struct({ type: Schema.Literal('url_verification'), challenge: Schema.NonEmptyString }),
     Schema.Struct({
         type: Schema.Literal('event_callback'),
         api_app_id: Schema.String,
@@ -21,11 +18,7 @@ const Payload = Schema.Union([
         ...Struct.Record(['team_id', 'enterprise_id', 'context_team_id', 'context_enterprise_id'], Schema.String.pipe(Schema.NullOr, Schema.optionalKey)),
         authorizations: Schema.JsonObject.pipe(Schema.Array, Schema.optionalKey),
     }),
-    Schema.Struct({
-        type: Schema.Literal('app_rate_limited'),
-        ...Struct.Record(['team_id', 'api_app_id'], Schema.String),
-        minute_rate_limited: Scheme.EpochSeconds,
-    }),
+    Schema.Struct({ type: Schema.Literal('app_rate_limited'), ...Struct.Record(['team_id', 'api_app_id'], Schema.String), minute_rate_limited: Scheme.EpochSeconds }),
 ])
     .mapMembers(Tuple.map(Schema.fieldsAssign({ token: Schema.String })))
     .pipe(Schema.toTaggedUnion('type'));

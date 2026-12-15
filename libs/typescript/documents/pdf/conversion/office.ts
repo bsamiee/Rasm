@@ -5,17 +5,11 @@ import { PdfError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Conformance = Schema.TaggedUnion({
-    Archive: { standard: Standard.pick(['1b', '2b', '3b', '4']) },
-    Accessible: { archive: Schema.Option(Standard.pick(['1b', '2b', '3b'])) },
-});
+const Conformance = Schema.TaggedUnion({ Archive: { standard: Standard.pick(['1b', '2b', '3b', '4']) }, Accessible: { archive: Schema.Option(Standard.pick(['1b', '2b', '3b'])) } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const formats = Conformance.match({
-    Archive: ({ standard }) => ({ nativePdfa: Standard.designation(standard) }),
-    Accessible: ({ archive }) => ({ nativePdfua: Standard.designation('ua1'), ...Record.getSomes({ nativePdfa: Option.map(archive, Standard.designation) }) }),
-});
+const formats = Conformance.match({ Archive: ({ standard }) => ({ nativePdfa: Standard.designation(standard) }), Accessible: ({ archive }) => ({ nativePdfua: Standard.designation('ua1'), ...Record.getSomes({ nativePdfa: Option.map(archive, Standard.designation) }) }) });
 
 const reason = Match.type<HttpClientError.HttpClientError>().pipe(
     Match.withReturnType<PdfError['reason']>(),

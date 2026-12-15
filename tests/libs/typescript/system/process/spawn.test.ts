@@ -46,9 +46,7 @@ const captureStandard = Effect.fnUntraced(function* (execution: ReturnType<typeo
     return command;
 });
 
-const customTracer = Tracer.make({
-    span: (options) => Tracer.nativeTracer.span(options),
-});
+const customTracer = Tracer.make({ span: (options) => Tracer.nativeTracer.span(options) });
 
 const decodeTraceparent = (traceparent: string) => Option.map(HttpTraceContext.w3c(Headers.fromRecordUnsafe({ traceparent })), ({ traceId, spanId, sampled }) => ({ traceId, spanId, sampled }));
 
@@ -107,11 +105,7 @@ describe(spawn, () => {
 
     it.effect.each([
         { name: 'trace and baggage', overrides: Context.make(Tracer.ParentSpan, EXTERNAL), expected: { TRACEPARENT: EXPECTED_TRACEPARENT, BAGGAGE: 'tenant=acme' } },
-        {
-            name: 'span propagation disabled by its annotation',
-            overrides: Context.make(Tracer.ParentSpan, Tracer.externalSpan({ traceId: EXTERNAL.traceId, spanId: EXTERNAL.spanId, sampled: true, annotations: Context.make(Tracer.DisablePropagation, true) })),
-            expected: { BAGGAGE: 'tenant=acme' },
-        },
+        { name: 'span propagation disabled by its annotation', overrides: Context.make(Tracer.ParentSpan, Tracer.externalSpan({ traceId: EXTERNAL.traceId, spanId: EXTERNAL.spanId, sampled: true, annotations: Context.make(Tracer.DisablePropagation, true) })), expected: { BAGGAGE: 'tenant=acme' } },
         { name: 'tracer disabled', overrides: Context.make(Tracer.ParentSpan, EXTERNAL).pipe(Context.add(References.TracerEnabled, false)), expected: undefined },
         { name: 'fiber disables propagation', overrides: Context.make(Tracer.ParentSpan, EXTERNAL).pipe(Context.add(Tracer.DisablePropagation, true)), expected: undefined },
     ])(

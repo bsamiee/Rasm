@@ -27,24 +27,12 @@ describe('live SwiftPM build and workspace scheme test execution', () => {
 
         const declared = Workspace.outputs({ graph, project: 'Signer', target: 'build' });
 
-        expect({
-            success,
-            declared: declared.length,
-            missing: declared.filter((output) => !existsSync(join(fileWorkspace.root, output))),
-            files: sources(),
-            check: {
-                cache: graph.nodes['Signer']?.data.targets?.['check']?.cache,
-                dependsOn: graph.nodes['Signer']?.data.targets?.['check']?.dependsOn,
-            },
-        }).toStrictEqual({
+        expect({ success, declared: declared.length, missing: declared.filter((output) => !existsSync(join(fileWorkspace.root, output))), files: sources(), check: { cache: graph.nodes['Signer']?.data.targets?.['check']?.cache, dependsOn: graph.nodes['Signer']?.data.targets?.['check']?.dependsOn } }).toStrictEqual({
             success: true,
             declared: 1,
             missing: [],
             files: before,
-            check: {
-                cache: true,
-                dependsOn: ['build'],
-            },
+            check: { cache: true, dependsOn: ['build'] },
         });
     });
 

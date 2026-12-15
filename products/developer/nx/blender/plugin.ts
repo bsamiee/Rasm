@@ -70,11 +70,7 @@ const plugin = Plugin({
                 { concurrency: 'unbounded' },
             ),
         );
-        const locks = new Map(
-            yield* Effect.forEach(roots, (root) => Effect.map(NxWorkspace.decodeFile(Manifest.Lock, posix.join(root, 'uv.lock'), { root: workspaceRoot, parse: Toml.parse }), (lock) => [root, lock] as const), {
-                concurrency: 'unbounded',
-            }),
-        );
+        const locks = new Map(yield* Effect.forEach(roots, (root) => Effect.map(NxWorkspace.decodeFile(Manifest.Lock, posix.join(root, 'uv.lock'), { root: workspaceRoot, parse: Toml.parse }), (lock) => [root, lock] as const), { concurrency: 'unbounded' }));
         const owners = new Map([...locks].toReversed().flatMap(([root, lock]) => Manifest.members(root, lock).map((dir) => [dir, root] as const)));
         const ownerOf = (dir: string) => NxWorkspace.ancestorsOrSelf(dir).flatMap((each) => Array.fromNullishOr(owners.get(each)))[0];
         const nameOf = (dir: string) => decodedPyprojects.get(dir)?.project?.name;

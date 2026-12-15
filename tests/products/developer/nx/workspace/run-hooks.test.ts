@@ -10,15 +10,7 @@ const { it } = Workspace;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const ended = (workspaceRoot: string, rows: readonly TaskResult[]) => ({
-    id: 'run-7f3a',
-    workspaceRoot,
-    nxJsonConfiguration: {},
-    argv: ['node', 'nx', 'run-many', '--targets=build'],
-    startTime: 1000,
-    endTime: 61_000,
-    taskResults: Record.fromIterableWith(rows, (row) => [row.task.id, row]),
-});
+const ended = (workspaceRoot: string, rows: readonly TaskResult[]) => ({ id: 'run-7f3a', workspaceRoot, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many', '--targets=build'], startTime: 1000, endTime: 61_000, taskResults: Record.fromIterableWith(rows, (row) => [row.task.id, row]) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

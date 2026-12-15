@@ -19,11 +19,7 @@ class Inventory extends Schema.Opaque<Inventory>()(
         ciRunners: Schema.JsonObject,
         repositories: Schema.Record(
             Schema.NonEmptyString,
-            Schema.Struct({
-                doppler: Schema.Struct(Struct.Record(['project', 'config'], Schema.NonEmptyString)),
-                environments: Schema.Record(Schema.NonEmptyString, Schema.Union([Schema.Struct({ branchPattern: Schema.NonEmptyString }), Schema.Struct({ tagPattern: Schema.NonEmptyString })])),
-                ciCache: Schema.Boolean,
-            }),
+            Schema.Struct({ doppler: Schema.Struct(Struct.Record(['project', 'config'], Schema.NonEmptyString)), environments: Schema.Record(Schema.NonEmptyString, Schema.Union([Schema.Struct({ branchPattern: Schema.NonEmptyString }), Schema.Struct({ tagPattern: Schema.NonEmptyString })])), ciCache: Schema.Boolean }),
         ),
     }),
 ) {

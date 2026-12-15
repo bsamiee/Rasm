@@ -21,12 +21,7 @@ const crates = {
 
 describe('test target', () => {
     test('runs both nextest and documentation tests inside one folded test target', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                ...crates,
-                'rust/.config/nextest.toml': '[profile.default]\nfail-fast = false\n',
-            })
-            .graph(rust);
+        const graph = await workspace.write({ ...crates, 'rust/.config/nextest.toml': '[profile.default]\nfail-fast = false\n' }).graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile'], { cwd: join(workspace.root, 'rust') }));
 
         const { success } = await workspace.execute(runCargo, { graph, project: 'kit', target: 'test' });

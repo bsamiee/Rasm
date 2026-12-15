@@ -15,10 +15,7 @@ const DATE_OPTIONS: Intl.DateTimeFormatOptions = { timeZone: 'UTC', year: 'numer
 
 const BASE_INSTANT = DateTime.makeUnsafe('2026-06-15T12:00:00Z');
 
-const SCHEDULE_EXAMPLES = {
-    'en-US': ['2.5MB', '2.5 sec', '0 sheets', 'Jun 15 – 16, 2026'],
-    'ar-EG': ['٢٫٥ م.ب', '٢٫٥ ث', '٠ sheets', '١٥–١٦ يونيو ٢٠٢٦'],
-};
+const SCHEDULE_EXAMPLES = { 'en-US': ['2.5MB', '2.5 sec', '0 sheets', 'Jun 15 – 16, 2026'], 'ar-EG': ['٢٫٥ م.ب', '٢٫٥ ث', '٠ sheets', '١٥–١٦ يونيو ٢٠٢٦'] };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -35,10 +32,7 @@ describe('@rasm/format', () => {
                 const padded = new Intl.NumberFormat(locales, { useGrouping: false, minimumIntegerDigits: String(count).length });
                 const plain = new Intl.NumberFormat(locales, { useGrouping: false });
                 const expected = batch.map((value, index) => [native.format(value), padded.format(index), plain.format(index)]);
-                return BenchmarkCase.sync(bench, `format.number+numeral+digits ${locales} ${count} values`, {
-                    work: () => batch.map((value, index) => [formatter.number(value), formatter.numeral(index, count), digits.format(String(index))]),
-                    validate: (actual) => assert.deepStrictEqual(actual, expected),
-                });
+                return BenchmarkCase.sync(bench, `format.number+numeral+digits ${locales} ${count} values`, { work: () => batch.map((value, index) => [formatter.number(value), formatter.numeral(index, count), digits.format(String(index))]), validate: (actual) => assert.deepStrictEqual(actual, expected) });
             });
         });
         await Oracle.scale(bench, rows);

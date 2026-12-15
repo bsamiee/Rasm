@@ -62,19 +62,9 @@ describe(Policy, () => {
         const converted = Array.map(rounds, ([value]) => [value * 1000] as const);
         const changed = suiteOf(baseline.benchmarks.map((entry) => ({ ...entry, digest: 'second-workload' })));
         const paired = (candidate: Suite) => micro.evaluateSuite(baseline, candidate, 'paired');
-        const assertions = {
-            converted: paired(timing(converted, 'μs')).comparisons.map(({ unit, status }) => [unit, status]),
-            mismatched: paired(timing(rounds, 'ops/s')).incompatible,
-            changed: paired(changed).incompatible,
-            missingObservation: paired(timing([[1000]], 'ns')).insufficient.map(({ reason }) => reason),
-        };
+        const assertions = { converted: paired(timing(converted, 'μs')).comparisons.map(({ unit, status }) => [unit, status]), mismatched: paired(timing(rounds, 'ops/s')).incompatible, changed: paired(changed).incompatible, missingObservation: paired(timing([[1000]], 'ns')).insufficient.map(({ reason }) => reason) };
 
-        expect(assertions).toStrictEqual({
-            converted: [['ns', 'unchanged']],
-            mismatched: ['hot [wall_ns]: unit, polarity, budget, or sampling differs'],
-            changed: ['hot [wall_ns]: workload digest differs'],
-            missingObservation: ['invalid-observations'],
-        });
+        expect(assertions).toStrictEqual({ converted: [['ns', 'unchanged']], mismatched: ['hot [wall_ns]: unit, polarity, budget, or sampling differs'], changed: ['hot [wall_ns]: workload digest differs'], missingObservation: ['invalid-observations'] });
     });
 
     it('evaluates sampled counts at their own tolerance and catches one retained allocation with unchanged medians', () => {
@@ -83,11 +73,7 @@ describe(Policy, () => {
         const exact = host.evaluateSuite(first, storedCounts(1100, 1010, 1));
         const uncovered = host.evaluateSuite(first, suiteOf(first.benchmarks.slice(0, 1).map(({ metrics }) => ({ name: 'cold', metrics }))));
 
-        expect({
-            ceiling: ceiling.regressed.map(Struct.get('metric')),
-            exact: exact.regressed.map(({ metric, pValue, reason }) => [metric, pValue, reason]),
-            missing: uncovered.missing,
-        }).toStrictEqual({
+        expect({ ceiling: ceiling.regressed.map(Struct.get('metric')), exact: exact.regressed.map(({ metric, pValue, reason }) => [metric, pValue, reason]), missing: uncovered.missing }).toStrictEqual({
             ceiling: ['alloc_bytes'],
             exact: [
                 ['instructions', undefined, 'median-regression'],

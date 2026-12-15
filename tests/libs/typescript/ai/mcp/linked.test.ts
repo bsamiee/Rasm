@@ -11,13 +11,7 @@ import { Fixtures } from '#/fixtures';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Event extends Schema.Opaque<Event>()(
-    Schema.Struct({
-        name: Schema.String,
-        target: Schema.OptionFromOptionalKey(Schema.String),
-        detail: Schema.OptionFromOptionalKey(Schema.Json),
-    }),
-) {}
+class Event extends Schema.Opaque<Event>()(Schema.Struct({ name: Schema.String, target: Schema.OptionFromOptionalKey(Schema.String), detail: Schema.OptionFromOptionalKey(Schema.Json) })) {}
 const EventRpcs = RpcGroup.make(Rpc.make('events', { success: Event, error: Schema.ErrorInstance(), stream: true }));
 const Plugin = Toolkit.make(Tool.make('unique', { description: 'Plugin-only tool', parameters: Schema.Struct({ destination: Schema.optionalKey(Schema.String) }), success: Schema.String }), Tool.make('ask_peer', { description: 'Requests more input', success: Schema.String, failure: McpSchema.InputRequired }));
 const Notice = Schema.fromJsonString(Schema.Struct({ notices: Schema.Array(Schema.Struct({ upstream: Schema.String, event: Schema.String, target: Schema.String, detail: Schema.Json })) }));
@@ -49,14 +43,7 @@ const linked = Effect.fnUntraced(function* ({ silent = [], route = (offered) => 
                 ),
             ),
         );
-        const peer: Peer<RpcGroup.Rpcs<typeof PeerTools.Rpcs | typeof EventRpcs>, string> = {
-            key: `ext in ${identity}`,
-            identity,
-            requests,
-            client,
-            serves: (group) => Peer.serves(group)({ requests }),
-            disconnect: () => Effect.void,
-        };
+        const peer: Peer<RpcGroup.Rpcs<typeof PeerTools.Rpcs | typeof EventRpcs>, string> = { key: `ext in ${identity}`, identity, requests, client, serves: (group) => Peer.serves(group)({ requests }), disconnect: () => Effect.void };
         return peer;
     });
     const first = yield* connect('own');

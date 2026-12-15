@@ -50,13 +50,7 @@ const expanded = () => {
     const frame = viewer?.getBoundingClientRect();
     const stage = viewer?.querySelector('.viewer-stage')?.getBoundingClientRect();
     const margins = frame === undefined ? [] : [frame.top, frame.left, document.documentElement.clientWidth - frame.right, document.documentElement.clientHeight - frame.bottom].map(Math.round);
-    return viewer === null || frame === undefined || stage === undefined
-        ? null
-        : {
-              bleeds: margins.every((margin) => margin === 0),
-              front: document.elementFromPoint(stage.left + stage.width / 2, stage.top + stage.height / 2)?.closest('[role="dialog"]') === viewer,
-              focused: viewer.contains(document.activeElement),
-          };
+    return viewer === null || frame === undefined || stage === undefined ? null : { bleeds: margins.every((margin) => margin === 0), front: document.elementFromPoint(stage.left + stage.width / 2, stage.top + stage.height / 2)?.closest('[role="dialog"]') === viewer, focused: viewer.contains(document.activeElement) };
 };
 
 const docked = () => {
@@ -113,7 +107,7 @@ const openSheet = async (page: Page) => {
 const openSequence = (page: Page) =>
     editorDialog(page)
         .getByRole('list', { name: 'Projects and studies' })
-        .getByRole('button', { name: /^Harbour Library/u })
+        .getByRole('button', { name: /^Harbour Library/v })
         .click();
 const openFiles = (page: Page) => editorDialog(page).getByRole('tab', { name: 'Files' }).click();
 
@@ -215,14 +209,7 @@ const drawn = {
                 expected: { taller: 0, shapes: ['1.6', '0.7'] },
                 gecko: true,
             },
-            {
-                shows: 'shows only the first of ten compositions in its carousel, under the pointer at its middle, the rest clipped inside the page width',
-                width: DESKTOP,
-                act: revealCarousel,
-                read: carouselPosition,
-                expected: { selected: '1 of 10', within: ['1 of 10'], centre: '1 of 10', spill: 0 },
-                gecko: true,
-            },
+            { shows: 'shows only the first of ten compositions in its carousel, under the pointer at its middle, the rest clipped inside the page width', width: DESKTOP, act: revealCarousel, read: carouselPosition, expected: { selected: '1 of 10', within: ['1 of 10'], centre: '1 of 10', spill: 0 }, gecko: true },
             {
                 shows: 'shows only the second composition once Next slide is pressed, the rest clipped inside the page width',
                 width: DESKTOP,
@@ -251,14 +238,7 @@ const drawn = {
                     const last = [...(list?.querySelectorAll('[role="option"]') ?? [])].at(-1);
                     const close = [...(modal?.querySelectorAll('button') ?? [])].find(({ textContent }) => textContent === 'Close')?.getBoundingClientRect();
                     const reached = close === undefined ? null : document.elementFromPoint(close.left + close.width / 2, close.top + close.height / 2);
-                    return list === null || close === undefined
-                        ? null
-                        : {
-                              scrolled: list.scrollTop > 0,
-                              last: last?.getAttribute('aria-label') ?? null,
-                              close: reached?.closest('button')?.textContent ?? null,
-                              focused: list.contains(document.activeElement),
-                          };
+                    return list === null || close === undefined ? null : { scrolled: list.scrollTop > 0, last: last?.getAttribute('aria-label') ?? null, close: reached?.closest('button')?.textContent ?? null, focused: list.contains(document.activeElement) };
                 },
                 expected: { scrolled: true, last: 'Composition 10', close: 'Close', focused: true },
             },
@@ -269,12 +249,7 @@ const drawn = {
                 read: () => {
                     const scroller = document.querySelector('[role="region"][aria-label="Document"]');
                     const text = scroller?.querySelector('.textLayer span')?.getBoundingClientRect();
-                    return scroller === null || text === undefined
-                        ? null
-                        : {
-                              overflow: [scroller.scrollWidth - scroller.clientWidth, scroller.scrollHeight - scroller.clientHeight],
-                              under: document.elementFromPoint(text.left + text.width / 2, text.top + text.height / 2)?.textContent ?? null,
-                          };
+                    return scroller === null || text === undefined ? null : { overflow: [scroller.scrollWidth - scroller.clientWidth, scroller.scrollHeight - scroller.clientHeight], under: document.elementFromPoint(text.left + text.width / 2, text.top + text.height / 2)?.textContent ?? null };
                 },
                 expected: { overflow: [0, 0], under: 'Harbour section' },
                 gecko: true,
@@ -364,13 +339,7 @@ const drawn = {
                     const menu = document.querySelector('[role="menu"]');
                     const items = [...(menu?.querySelectorAll('[role="menuitem"]') ?? [])];
                     const second = items.at(1)?.getBoundingClientRect();
-                    return menu === null || second === undefined
-                        ? null
-                        : {
-                              items: items.map(({ textContent }) => textContent),
-                              front: document.elementFromPoint(second.left + second.width / 2, second.top + second.height / 2)?.textContent ?? null,
-                              focused: menu.contains(document.activeElement),
-                          };
+                    return menu === null || second === undefined ? null : { items: items.map(({ textContent }) => textContent), front: document.elementFromPoint(second.left + second.width / 2, second.top + second.height / 2)?.textContent ?? null, focused: menu.contains(document.activeElement) };
                 },
                 expected: { items: ['Harbour Library', 'Timber Joints', 'Quay Pavilion', 'Tide Archive'], front: 'Timber Joints', focused: true },
                 gecko: true,
@@ -382,7 +351,7 @@ const drawn = {
                     editorDialog(page)
                         .getByRole('list', { name: 'Projects and studies' })
                         .getByRole('listitem')
-                        .filter({ has: page.getByRole('button', { name: /^Harbour Library/u }) })
+                        .filter({ has: page.getByRole('button', { name: /^Harbour Library/v }) })
                         .getByRole('button', { name: 'Remove entry' })
                         .click(),
                 read: () => {
@@ -394,11 +363,7 @@ const drawn = {
                     const atSave = save === undefined ? null : document.elementFromPoint(save.left + save.width / 2, save.top + save.height / 2);
                     return dialog === null || keep === undefined || save === undefined
                         ? null
-                        : {
-                              focused: document.activeElement?.textContent ?? null,
-                              front: document.elementFromPoint(keep.left + keep.width / 2, keep.top + keep.height / 2)?.textContent ?? null,
-                              covered: atSave !== null && atSave !== saveButton && portal?.contains(atSave) === true,
-                          };
+                        : { focused: document.activeElement?.textContent ?? null, front: document.elementFromPoint(keep.left + keep.width / 2, keep.top + keep.height / 2)?.textContent ?? null, covered: atSave !== null && atSave !== saveButton && portal?.contains(atSave) === true };
                 },
                 expected: { focused: 'Keep', front: 'Keep', covered: true },
             },
@@ -413,17 +378,9 @@ const drawn = {
                     const list = document.querySelector('[role="combobox"][aria-expanded="true"]')?.ariaControlsElements?.at(0);
                     const options = [...(list?.querySelectorAll('[role="option"]') ?? [])];
                     const first = options.at(0)?.getBoundingClientRect();
-                    return first === undefined
-                        ? null
-                        : {
-                              options: options.map(({ textContent }) => textContent),
-                              front: document.elementFromPoint(first.left + first.width / 2, first.top + first.height / 2)?.closest('[role="option"]')?.textContent ?? null,
-                          };
+                    return first === undefined ? null : { options: options.map(({ textContent }) => textContent), front: document.elementFromPoint(first.left + first.width / 2, first.top + first.height / 2)?.closest('[role="option"]')?.textContent ?? null };
                 },
-                expected: {
-                    options: ['Library', 'Hero (one file)', 'Harbour Library · Project', 'Timber Joints · Study', 'Quay Pavilion · Project', 'Tide Archive · Project'],
-                    front: 'Library',
-                },
+                expected: { options: ['Library', 'Hero (one file)', 'Harbour Library · Project', 'Timber Joints · Study', 'Quay Pavilion · Project', 'Tide Archive · Project'], front: 'Library' },
             },
             { shows: 'sets the sequence list beside the composition it edits at desktop width', width: DESKTOP, act: openSequence, read: sequenced, expected: { list: true, toggle: false, beside: true } },
             { shows: 'hides the sequence list behind Choose at phone width', width: PHONE, act: openSequence, read: sequenced, expected: { list: false, toggle: true, beside: false } },

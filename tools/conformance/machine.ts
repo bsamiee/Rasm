@@ -1,6 +1,6 @@
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const RUNTIME = /\b(?:sw_vers|hostname|whoami)\b|\bid\s+-un\b|\buname\s+-n\b|\/(?:nix\/store|Users|opt\/homebrew)\//u;
+const RUNTIME = /\b(?:hostname|sw_vers|whoami)\b|\bid\s+-un\b|\buname\s+-n\b|\/(?:Users|nix\/store|opt\/homebrew)\//v;
 const ENV_VARS: ReadonlySet<string> = new Set([
     'HOME',
     'USER',
@@ -33,10 +33,7 @@ const ENV_VARS: ReadonlySet<string> = new Set([
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Machine = {
-    isLocalEnv: (variable: string): boolean => ENV_VARS.has(variable),
-    isLocalRuntime: (command: string): boolean => RUNTIME.test(command),
-} as const;
+const Machine = { isLocalEnv: (variable: string): boolean => ENV_VARS.has(variable), isLocalRuntime: (command: string): boolean => RUNTIME.test(command) } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

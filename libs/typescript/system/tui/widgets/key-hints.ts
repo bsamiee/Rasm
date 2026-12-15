@@ -6,13 +6,7 @@ import { Theme } from '#/theme';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const KeyHints = OpenTui.component({
-    name: 'KeyHints',
-    props: Schema.Struct({ ground: Schema.optionalKey(ColorScheme.Ground) }),
-    model: Schema.Null,
-    message: Schema.Never,
-    reads: { theme: Theme.shared, hints: KeyMap.shared },
-}).make({
+const KeyHints = OpenTui.component({ name: 'KeyHints', props: Schema.Struct({ ground: Schema.optionalKey(ColorScheme.Ground) }), model: Schema.Null, message: Schema.Never, reads: { theme: Theme.shared, hints: KeyMap.shared } }).make({
     init: () => null,
     update: ($) => $.model,
     view: (h) => {

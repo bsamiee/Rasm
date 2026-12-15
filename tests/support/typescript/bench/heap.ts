@@ -23,16 +23,7 @@ const profiled = (cycle: Parameters<typeof Sampler.repeat>[0], ops: number) =>
         const text = handle.stop();
         BenchEnvironment.collect();
         return { text, external: getHeapStatistics().external_memory - external };
-    }).pipe(
-        Effect.flatMap(({ text, external }) =>
-            Effect.map(decodeProfile(text), ({ samples }) => ({
-                bytes: Number.sumAll(samples.map(({ size }) => size)),
-                count: samples.length,
-                live: Number.sumAll(samples.filter(({ isLive }) => isLive).map(({ size }) => size)),
-                external,
-            })),
-        ),
-    );
+    }).pipe(Effect.flatMap(({ text, external }) => Effect.map(decodeProfile(text), ({ samples }) => ({ bytes: Number.sumAll(samples.map(({ size }) => size)), count: samples.length, live: Number.sumAll(samples.filter(({ isLive }) => isLive).map(({ size }) => size)), external }))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

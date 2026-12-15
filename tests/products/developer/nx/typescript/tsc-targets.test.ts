@@ -26,42 +26,17 @@ const { it } = Workspace;
 
 describe('projects nx check type-checks', () => {
     it.for([
-        {
-            case: 'beside a package.json the root workspaces cover',
-            files: { 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/tsconfig.json': CHECKED, 'libs/lib/index.ts': 'export {};' },
-            checked: ['lib:check'],
-        },
-        {
-            case: 'beside a project.json',
-            files: { 'apps/app/project.json': '{"name":"app"}', 'apps/app/tsconfig.json': CHECKED, 'apps/app/index.ts': 'export {};' },
-            checked: ['app:check'],
-        },
-        {
-            case: 'beside a package.json outside the root workspaces',
-            files: { 'tools/tool/package.json': '{"name":"tool"}', 'tools/tool/tsconfig.json': CHECKED, 'tools/tool/index.ts': 'export {};' },
-            checked: [],
-        },
-        {
-            case: 'at workspace root whose solution references programs of other projects only',
-            files: {
-                'tsconfig.json': '{"files":[],"references":[{"path":"./libs/lib"}]}',
-                'libs/lib/package.json': '{"name":"lib"}',
-                'libs/lib/tsconfig.json': CHECKED,
-                'libs/lib/index.ts': 'export {};',
-            },
-            checked: ['lib:check'],
-        },
+        { case: 'beside a package.json the root workspaces cover', files: { 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/tsconfig.json': CHECKED, 'libs/lib/index.ts': 'export {};' }, checked: ['lib:check'] },
+        { case: 'beside a project.json', files: { 'apps/app/project.json': '{"name":"app"}', 'apps/app/tsconfig.json': CHECKED, 'apps/app/index.ts': 'export {};' }, checked: ['app:check'] },
+        { case: 'beside a package.json outside the root workspaces', files: { 'tools/tool/package.json': '{"name":"tool"}', 'tools/tool/tsconfig.json': CHECKED, 'tools/tool/index.ts': 'export {};' }, checked: [] },
+        { case: 'at workspace root whose solution references programs of other projects only', files: { 'tsconfig.json': '{"files":[],"references":[{"path":"./libs/lib"}]}', 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/tsconfig.json': CHECKED, 'libs/lib/index.ts': 'export {};' }, checked: ['lib:check'] },
     ])('schedules $checked for nx check of a tsconfig.json $case', async ({ files, checked }, { workspace }) => {
         const graph = await workspace
             .install(Workspace.typescript)
             .write({ ...ROOT, ...files })
             .graph(plugin);
 
-        const { tasks } = Workspace.taskGraph({
-            graph,
-            projects: Record.keys(graph.nodes).filter((project) => 'check' in (graph.nodes[project]?.data.targets ?? {})),
-            targets: ['check'],
-        });
+        const { tasks } = Workspace.taskGraph({ graph, projects: Record.keys(graph.nodes).filter((project) => 'check' in (graph.nodes[project]?.data.targets ?? {})), targets: ['check'] });
 
         expect(Record.keys(tasks).filter((task) => task.endsWith(':check'))).toStrictEqual(checked);
     });
@@ -81,11 +56,7 @@ describe('projects nx check type-checks', () => {
             case: 'a program emitting beside its sources clears nothing',
             target: 'build--tsc',
             files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"declaration":true}}' },
-            expected: {
-                executor: '@rasm/nx-typescript:build',
-                options: { commands: [['tsc']], cwd: 'libs/lib' },
-                description: 'Emits JavaScript and declarations, type-checking every program it builds',
-            },
+            expected: { executor: '@rasm/nx-typescript:build', options: { commands: [['tsc']], cwd: 'libs/lib' }, description: 'Emits JavaScript and declarations, type-checking every program it builds' },
         },
         {
             case: 'a solution compiles each program it lists in reference order',
@@ -138,29 +109,16 @@ describe('projects nx check type-checks', () => {
             })
             .graph(plugin);
 
-        expect(targetsMatching(graph, 'hybrid', /^build/u)).toStrictEqual(['build', 'build--tsc']);
+        expect(targetsMatching(graph, 'hybrid', /^build/v)).toStrictEqual(['build', 'build--tsc']);
         expect(graph.nodes['hybrid']?.data.targets?.['build']).toMatchObject({ executor: 'nx:noop', dependsOn: [{ target: 'build--*' }] });
-        expect(graph.nodes['hybrid']?.data.targets?.['build--tsc']).toMatchObject({
-            executor: '@rasm/nx-typescript:build',
-            options: { commands: [['tsc']], cwd: 'libs/hybrid' },
-        });
-        expect(Workspace.taskGraph({ graph, projects: ['consumer'], targets: ['check'] }).dependencies).toStrictEqual({
-            'consumer:check': [{ id: 'consumer:check--tsc' }],
-            'consumer:check--tsc': [{ id: 'hybrid:build' }],
-            'hybrid:build': [{ id: 'hybrid:build--tsc' }],
-            'hybrid:build--tsc': [],
-        });
+        expect(graph.nodes['hybrid']?.data.targets?.['build--tsc']).toMatchObject({ executor: '@rasm/nx-typescript:build', options: { commands: [['tsc']], cwd: 'libs/hybrid' } });
+        expect(Workspace.taskGraph({ graph, projects: ['consumer'], targets: ['check'] }).dependencies).toStrictEqual({ 'consumer:check': [{ id: 'consumer:check--tsc' }], 'consumer:check--tsc': [{ id: 'hybrid:build' }], 'hybrid:build': [{ id: 'hybrid:build--tsc' }], 'hybrid:build--tsc': [] });
     });
 
     it('writes OS constraints to metadata.platforms and emits zero technology:* or os:* tags', async ({ workspace }) => {
         const graph = await workspace
             .install(Workspace.typescript)
-            .write({
-                ...ROOT,
-                'libs/mac/package.json': '{"name":"mac","version":"1.0.0","os":["darwin"]}',
-                'libs/mac/tsconfig.json': CHECKED,
-                'libs/mac/index.ts': 'export {};',
-            })
+            .write({ ...ROOT, 'libs/mac/package.json': '{"name":"mac","version":"1.0.0","os":["darwin"]}', 'libs/mac/tsconfig.json': CHECKED, 'libs/mac/index.ts': 'export {};' })
             .graph(plugin);
 
         const node = graph.nodes['mac']?.data;
@@ -172,12 +130,7 @@ describe('projects nx check type-checks', () => {
     it('honors target name overrides from plugin options', async ({ workspace }) => {
         const graph = await workspace
             .install(Workspace.typescript)
-            .write({
-                ...ROOT,
-                'libs/lib/package.json': '{"name":"lib","version":"1.0.0"}',
-                'libs/lib/tsconfig.json': EMITTING,
-                'libs/lib/index.ts': 'export {};',
-            })
+            .write({ ...ROOT, 'libs/lib/package.json': '{"name":"lib","version":"1.0.0"}', 'libs/lib/tsconfig.json': EMITTING, 'libs/lib/index.ts': 'export {};' })
             .graph(plugin, { buildTargetName: 'compile', packTargetName: 'tarball' });
 
         const targets = Record.keys(graph.nodes['lib']?.data.targets ?? {});
@@ -221,25 +174,14 @@ export default { plugins: [...Stylelint.plugins], rules: {} };
             .install(pathToFileURL(join(workspace.root, 'libs/stylelint-plugin/package.json')).href, pathToFileURL(join(workspace.root, 'libs/ui/package.json')).href)
             .graph(plugin, { stylelintConfig: '.config/stylelint.config.ts' });
 
-        expect({
-            ui: targetsMatching(graph, '@test/ui', /^(?:check|fix)/u),
-            stylesOnly: targetsMatching(graph, '@test/styles-only', /^(?:check|fix)/u),
-            plain: targetsMatching(graph, '@test/plain', /^(?:check|fix)/u),
-        }).toStrictEqual({
+        expect({ ui: targetsMatching(graph, '@test/ui', /^(?:check|fix)/v), stylesOnly: targetsMatching(graph, '@test/styles-only', /^(?:check|fix)/v), plain: targetsMatching(graph, '@test/plain', /^(?:check|fix)/v) }).toStrictEqual({
             ui: ['check', 'check--oxlint', 'check--publint', 'check--stylelint', 'fix', 'fix--oxlint', 'fix--stylelint'],
             stylesOnly: ['check', 'check--publint', 'check--stylelint', 'fix'],
             plain: ['check', 'check--oxlint', 'check--tsc', 'fix'],
         });
 
-        expect(graph.nodes['@test/ui']?.data.targets?.['check']).toMatchObject({
-            executor: 'nx:noop',
-            dependsOn: [{ target: 'check--*', params: 'forward' }],
-        });
-        expect(graph.nodes['@test/ui']?.data.targets?.['check--oxlint']).toMatchObject({
-            executor: '@nx/oxlint:lint',
-            cache: true,
-            metadata: { technologies: ['oxlint'] },
-        });
+        expect(graph.nodes['@test/ui']?.data.targets?.['check']).toMatchObject({ executor: 'nx:noop', dependsOn: [{ target: 'check--*', params: 'forward' }] });
+        expect(graph.nodes['@test/ui']?.data.targets?.['check--oxlint']).toMatchObject({ executor: '@nx/oxlint:lint', cache: true, metadata: { technologies: ['oxlint'] } });
         expect(graph.nodes['@test/ui']?.data.targets?.['check--publint']).toMatchObject({
             executor: 'nx:run-commands',
             cache: true,
@@ -251,35 +193,16 @@ export default { plugins: [...Stylelint.plugins], rules: {} };
         expect(graph.nodes['@test/ui']?.data.targets?.['check--stylelint']).toMatchObject({
             executor: 'nx:run-commands',
             cache: true,
-            options: {
-                cwd: 'libs/ui',
-                env: { NODE_OPTIONS: '--throw-deprecation' },
-                command: "stylelint --config ../../.config/stylelint.config.ts '**/*.css'",
-            },
+            options: { cwd: 'libs/ui', env: { NODE_OPTIONS: '--throw-deprecation' }, command: "stylelint --config ../../.config/stylelint.config.ts '**/*.css'" },
             inputs: ['{projectRoot}/**/*.css', '^{projectRoot}/**/*.css', '{workspaceRoot}/.config/stylelint.config.ts', '{workspaceRoot}/libs/stylelint-plugin/**/*.{ts,mts,cts,js,mjs,cjs,json}', '{workspaceRoot}/libs/ui/**/*.{ts,mts,cts,js,mjs,cjs,json}', { externalDependencies: ['stylelint'] }],
             metadata: { technologies: ['stylelint'] },
         });
-        expect(graph.nodes['@test/ui']?.data.targets?.['fix']).toMatchObject({
-            executor: 'nx:noop',
-            dependsOn: [{ target: 'fix--*', params: 'forward' }],
-        });
+        expect(graph.nodes['@test/ui']?.data.targets?.['fix']).toMatchObject({ executor: 'nx:noop', dependsOn: [{ target: 'fix--*', params: 'forward' }] });
         expect(graph.nodes['@test/ui']?.data.targets?.['fix--oxlint']).toMatchObject({ executor: '@nx/oxlint:lint', options: { fix: true } });
-        expect(graph.nodes['@test/ui']?.data.targets?.['fix--stylelint']).toMatchObject({
-            executor: 'nx:run-commands',
-            options: {
-                cwd: 'libs/ui',
-                env: { NODE_OPTIONS: '--throw-deprecation' },
-                command: "stylelint --config ../../.config/stylelint.config.ts --fix '**/*.css'",
-            },
-        });
-        expect(graph.nodes['@test/styles-only']?.data.targets?.['fix']).toMatchObject({
-            executor: 'nx:run-commands',
-            options: { cwd: 'libs/styles-only', command: "stylelint --config ../../.config/stylelint.config.ts --fix '**/*.css'" },
-        });
+        expect(graph.nodes['@test/ui']?.data.targets?.['fix--stylelint']).toMatchObject({ executor: 'nx:run-commands', options: { cwd: 'libs/ui', env: { NODE_OPTIONS: '--throw-deprecation' }, command: "stylelint --config ../../.config/stylelint.config.ts --fix '**/*.css'" } });
+        expect(graph.nodes['@test/styles-only']?.data.targets?.['fix']).toMatchObject({ executor: 'nx:run-commands', options: { cwd: 'libs/styles-only', command: "stylelint --config ../../.config/stylelint.config.ts --fix '**/*.css'" } });
         expect(graph.nodes['@test/app']?.data.targets?.['check--stylelint']).toMatchObject({
-            options: {
-                command: "stylelint --config ../../.config/stylelint.config.ts --ignore-pattern 'child/**' '**/*.css'",
-            },
+            options: { command: "stylelint --config ../../.config/stylelint.config.ts --ignore-pattern 'child/**' '**/*.css'" },
             inputs: [
                 '{projectRoot}/**/*.css',
                 '!{projectRoot}/child/**',
@@ -306,21 +229,13 @@ export default { plugins: [...Stylelint.plugins], rules: {} };
             })
             .graph(plugin, { stylelintConfig: '.config/stylelint.config.ts' });
 
-        expect(targetsMatching(graph, '@test/pub', /^check/u)).toStrictEqual(['check', 'check--publint', 'check--stylelint']);
-        expect(graph.nodes['@test/pub']?.data.targets?.['check']).toMatchObject({
-            executor: 'nx:noop',
-            dependsOn: [{ target: 'check--*', params: 'forward' }],
-        });
+        expect(targetsMatching(graph, '@test/pub', /^check/v)).toStrictEqual(['check', 'check--publint', 'check--stylelint']);
+        expect(graph.nodes['@test/pub']?.data.targets?.['check']).toMatchObject({ executor: 'nx:noop', dependsOn: [{ target: 'check--*', params: 'forward' }] });
     });
 
     it('refuses graph when compiler package does not resolve, naming it', async ({ workspace }) => {
-        workspace.install(Workspace.typescript).write({
-            ...ROOT,
-            'libs/lib/package.json': '{"name":"lib"}',
-            'libs/lib/tsconfig.json': '{"files":["index.ts"]}',
-            'libs/lib/index.ts': 'export {};',
-        });
+        workspace.install(Workspace.typescript).write({ ...ROOT, 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/tsconfig.json': '{"files":["index.ts"]}', 'libs/lib/index.ts': 'export {};' });
 
-        await expect(workspace.graph(plugin, { compiler: '@absent/compiler' })).rejects.toSatisfy(refused(/@absent\/compiler does not resolve/u));
+        await expect(workspace.graph(plugin, { compiler: '@absent/compiler' })).rejects.toSatisfy(refused(/@absent\/compiler does not resolve/v));
     });
 });

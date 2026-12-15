@@ -3,10 +3,7 @@ import { ErrorReporter } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class VectorError extends ReasonError.tagged<VectorError>()('VectorError', {
-    Corrupt: {},
-    Refused: {},
-}) {
+class VectorError extends ReasonError.tagged<VectorError>()('VectorError', { Corrupt: {}, Refused: {} }) {
     // --- [REPORTING]
 
     override get [ErrorReporter.severity]() {

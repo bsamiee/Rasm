@@ -4,11 +4,7 @@ import { testRule } from '#/harness';
 
 testRule('shadow-dom-units', {
     setting: [{ '/^(font|font-size|line-height)$/i': ['px'] }, { ignoreProperties: ['--host-gap'] }],
-    accept: {
-        'rem and rlh inside ::part Light DOM selector': 'x-card::part(title) { font-size: 1rem; line-height: 1.5rlh; }',
-        'px and em inside :host Shadow DOM': '@layer components { :host { font-size: 14px; padding: 0.5em; } }',
-        'ignored custom property in Shadow DOM': ':host { --host-gap: 1rem; }',
-    },
+    accept: { 'rem and rlh inside ::part Light DOM selector': 'x-card::part(title) { font-size: 1rem; line-height: 1.5rlh; }', 'px and em inside :host Shadow DOM': '@layer components { :host { font-size: 14px; padding: 0.5em; } }', 'ignored custom property in Shadow DOM': ':host { --host-gap: 1rem; }' },
     reject: {
         'px font-size in Light DOM': { code: '.title { font-size: «16px»; }', text: 'Unexpected unit "px" for property "font-size"' },
         'cap and ideograph metrics still depend on the root': {
@@ -23,7 +19,5 @@ testRule('shadow-dom-units', {
 
 testRule('shadow-dom-units', {
     setting: [{ '/^font-size$/i': ['px'] }, { isolated: { '/.*/': ['rem'] }, mode: 'merge' }],
-    reject: {
-        'both px on font-size and rem rejected in merge mode': { code: ':host { font-size: «14px»; padding: «1rem»; }', text: ['Unexpected unit "px" for property "font-size"', 'Unexpected unit "rem" for property "padding"'] },
-    },
+    reject: { 'both px on font-size and rem rejected in merge mode': { code: ':host { font-size: «14px»; padding: «1rem»; }', text: ['Unexpected unit "px" for property "font-size"', 'Unexpected unit "rem" for property "padding"'] } },
 });

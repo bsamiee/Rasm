@@ -69,17 +69,8 @@ const Uploads = <Msg>(
     });
     const selectedFile = selectedId === null ? undefined : files.find((item) => item.id === selectedId);
     return [
-        DestinationChoice(h, {
-            key: 'upload-destination',
-            props: { label: 'Destination for new files', control, value: destination, options: targets },
-            onEmit: { Changed: ({ value }) => onDestination(value) },
-        }),
-        Array.isReadonlyArrayNonEmpty(files) &&
-            UploadMenu(h, {
-                key: 'file-destinations-menu',
-                props: { label: 'File destinations', items: Array.map(files, (item) => ({ value: item, label: item.file.name })) },
-                onEmit: { Picked: ({ value }) => onSelectFile(value.id) },
-            }),
+        DestinationChoice(h, { key: 'upload-destination', props: { label: 'Destination for new files', control, value: destination, options: targets }, onEmit: { Changed: ({ value }) => onDestination(value) } }),
+        Array.isReadonlyArrayNonEmpty(files) && UploadMenu(h, { key: 'file-destinations-menu', props: { label: 'File destinations', items: Array.map(files, (item) => ({ value: item, label: item.file.name })) }, onEmit: { Picked: ({ value }) => onSelectFile(value.id) } }),
         selectedFile === undefined
             ? undefined
             : h.div(
@@ -87,12 +78,7 @@ const Uploads = <Msg>(
                   EditorState.UploadStatus.guards.Queued(selectedFile.status)
                       ? DestinationChoice(h, {
                             key: `dest-${selectedFile.id}`,
-                            props: {
-                                label: 'File destination',
-                                control,
-                                value: selectedFile.destination,
-                                options: Array.map(targets, (option) => ({ ...option, disabled: option.value._tag === 'Hero' && selectedFile.destination._tag !== 'Hero' && EditorState.isPendingHero(files, selectedFile.id) })),
-                            },
+                            props: { label: 'File destination', control, value: selectedFile.destination, options: Array.map(targets, (option) => ({ ...option, disabled: option.value._tag === 'Hero' && selectedFile.destination._tag !== 'Hero' && EditorState.isPendingHero(files, selectedFile.id) })) },
                             onEmit: { Changed: ({ value }) => onFileDestination(selectedFile.id, value) },
                         })
                       : h.p.class('hint').children(Labels.joinDetails(['Destination', labelOf(selectedFile.destination), EditorState.UploadStatus.guards.Done(selectedFile.status) ? 'Uploaded' : 'Locked after processing starts'])),
@@ -105,10 +91,7 @@ const Uploads = <Msg>(
                 FileDrop(h, {
                     key: 'portfolio-file-drop',
                     props: { accept: [...Asset.mediaTypes], multiple: true, maxSize: Asset.limit },
-                    onEmit: {
-                        Picked: ({ files: picked }) => onPicked(picked),
-                        Rejected: ({ reason, files: rejected }) => onRejected(reason, rejected),
-                    },
+                    onEmit: { Picked: ({ files: picked }) => onPicked(picked), Rejected: ({ reason, files: rejected }) => onRejected(reason, rejected) },
                     view: (drop) =>
                         drop
                             .root(h.div.class('file-drop').attrs({ 'data-stack': 'xs', 'data-surface': 'panel' }))
@@ -158,12 +141,7 @@ const Uploads = <Msg>(
                       )
                     : undefined,
                 notices.map((text) => h.p.key(text).class('hint').attr('role', 'alert').children(text)),
-                Array.isReadonlyArrayNonEmpty(documents) &&
-                    SheetsMenu(h, {
-                        key: 'choose-uploaded-sheets',
-                        props: { label: 'Choose uploaded sheets', items: documents },
-                        onEmit: { Picked: ({ value }) => onPlace(value.entry, value.asset) },
-                    }),
+                Array.isReadonlyArrayNonEmpty(documents) && SheetsMenu(h, { key: 'choose-uploaded-sheets', props: { label: 'Choose uploaded sheets', items: documents }, onEmit: { Picked: ({ value }) => onPlace(value.entry, value.asset) } }),
                 h.p.class('hint').children('Images and videos place directly. Choose PDF sheets after upload'),
                 files.some(EditorState.isPendingUpload) ? h.p.class('hint').children('Keep tab open until uploads finish. Closing editor is safe') : undefined,
                 h.p.class('hint').children('Publishing any sheet makes whole PDF public'),

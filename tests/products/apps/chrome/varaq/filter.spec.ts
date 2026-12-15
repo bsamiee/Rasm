@@ -48,7 +48,7 @@ it('filters across all 7 grammar scopes, ranks multi-field matches, and folds di
     await query.fill('/w Other Window');
     await expect(panel.locator('.empty')).toBeVisible();
     await checkScope('cafe', 'Café Espresso Guide');
-    await expect(panel.locator('.card[aria-selected="true"] mark.match')).toHaveText(/café/iu);
+    await expect(panel.locator('.card[aria-selected="true"] mark.match')).toHaveText(/café/iv);
     await checkScope('h:roast', 'Café Espresso Guide');
     await checkScope('g:product', 'Sprint Planning');
     await checkScope('/a', 'Ambient Radio');
@@ -71,12 +71,12 @@ it('shows zero-shift overflow counters and pages cleanly across more than 5 tabs
     const next = panel.locator('.overflow-chip.next');
     await expect(prev).toBeDisabled();
     await expect(next).toBeEnabled();
-    await expect(next).toHaveText(/^\d+ ›$/u);
+    await expect(next).toHaveText(/^\d+ ›$/v);
 
     const beforeRect = await panel.locator('.search-bar').boundingBox();
     await next.click();
     await expect(prev).toBeEnabled();
-    await expect(prev).toHaveText(/^‹ \d+$/u);
+    await expect(prev).toHaveText(/^‹ \d+$/v);
     const afterRect = await panel.locator('.search-bar').boundingBox();
     expect(afterRect).toEqual(beforeRect);
 });

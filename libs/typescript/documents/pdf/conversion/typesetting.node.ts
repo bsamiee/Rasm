@@ -40,10 +40,7 @@ const Typesetting = {
             Option.map((warnings) => Effect.logWarning('Typst source').pipe(Effect.annotateLogs({ warnings: compiler.fetchDiagnostics(warnings) }))),
             Effect.transposeOption,
         );
-        const document = yield* Option.match(Option.fromNullOr(compiled.takeDiagnostics()), {
-            onNone: () => Effect.orDie(Effect.fromNullishOr(compiled.result)),
-            onSome: (diagnostics) => Effect.fail(PdfError.of({ _tag: 'Malformed' }, 'Typst source', compiler.fetchDiagnostics(diagnostics))),
-        });
+        const document = yield* Option.match(Option.fromNullOr(compiled.takeDiagnostics()), { onNone: () => Effect.orDie(Effect.fromNullishOr(compiled.result)), onSome: (diagnostics) => Effect.fail(PdfError.of({ _tag: 'Malformed' }, 'Typst source', compiler.fetchDiagnostics(diagnostics))) });
         const created = yield* DateTime.now;
         return yield* Effect.try({
             try: (): Uint8Array =>

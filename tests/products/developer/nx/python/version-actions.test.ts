@@ -9,27 +9,13 @@ import { Arbitrary, Array, Effect, Record, Schema, Struct } from 'effect';
 
 const MANIFEST = 'packages/my-lib/pyproject.toml';
 const DEPENDENCY = { 'packages/dependency/pyproject.toml': '[project]\nname = "dependency"\nversion = "1.0.0"\n' };
-const GRAPH: ProjectGraph = {
-    nodes: {
-        'my-lib': { name: 'my-lib', type: 'lib', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions: { lock: 'uv.lock' } } } } },
-        dependency: { name: 'dependency', type: 'lib', data: { root: 'packages/dependency' } },
-    },
-    dependencies: {},
-};
+const GRAPH: ProjectGraph = { nodes: { 'my-lib': { name: 'my-lib', type: 'lib', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions: { lock: 'uv.lock' } } } } }, dependency: { name: 'dependency', type: 'lib', data: { root: 'packages/dependency' } } }, dependencies: {} };
 const SPELLED = { alpha: 'a', beta: 'b', rc: 'rc' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Release = Schema.Struct({
-    release: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]),
-    pre: Schema.UndefinedOr(Schema.Tuple([Schema.Literals(Struct.keys(SPELLED)), Schema.Natural])),
-});
-const RELEASES = Arbitrary.schema(Release).pipe(
-    Arbitrary.map(({ release, pre }) => ({
-        semver: [release.join('.'), ...Array.fromNullishOr(pre).map((held) => held.join('.'))].join('-'),
-        pep440: [release.join('.'), ...Array.fromNullishOr(pre).map(([id, number]) => `${SPELLED[id]}${number}`)].join(''),
-    })),
-);
+const Release = Schema.Struct({ release: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]), pre: Schema.UndefinedOr(Schema.Tuple([Schema.Literals(Struct.keys(SPELLED)), Schema.Natural])) });
+const RELEASES = Arbitrary.schema(Release).pipe(Arbitrary.map(({ release, pre }) => ({ semver: [release.join('.'), ...Array.fromNullishOr(pre).map((held) => held.join('.'))].join('-'), pep440: [release.join('.'), ...Array.fromNullishOr(pre).map(([id, number]) => `${SPELLED[id]}${number}`)].join('') })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -96,16 +82,13 @@ describe('dependency requirements', () => {
         const manifest = '[project]\nname = "my-lib"\nversion = "1.0.0"\ndependencies = ["dependency>=1.0,<2"]\n';
         const { tree, actions } = await versioned({ ...DEPENDENCY, [MANIFEST]: manifest });
 
-        await expect(actions.updateProjectDependencies(tree, GRAPH, { dependency: '2.0.0' })).rejects.toThrow(/"preserveMatchingDependencyRanges" is enabled for "dependencies"/u);
+        await expect(actions.updateProjectDependencies(tree, GRAPH, { dependency: '2.0.0' })).rejects.toThrow(/"preserveMatchingDependencyRanges" is enabled for "dependencies"/v);
         expect(tree.read(MANIFEST, 'utf-8')).toBe(manifest);
     });
 
     it('honors per-collection preserveMatchingDependencyRanges lists (O11 mapping: dependencies, optionalDependencies, devDependencies)', async () => {
         const { tree, actions } = await versioned(
-            {
-                ...DEPENDENCY,
-                [MANIFEST]: '[project]\nname = "my-lib"\nversion = "1.0.0"\ndependencies = ["dependency>=1.0.0,<3"]\n\n[project.optional-dependencies]\nfast = ["Dependency[speed]~=1.0"]\n\n[dependency-groups]\ndev = ["dependency>=1.0.0,<3"]\n',
-            },
+            { ...DEPENDENCY, [MANIFEST]: '[project]\nname = "my-lib"\nversion = "1.0.0"\ndependencies = ["dependency>=1.0.0,<3"]\n\n[project.optional-dependencies]\nfast = ["Dependency[speed]~=1.0"]\n\n[dependency-groups]\ndev = ["dependency>=1.0.0,<3"]\n' },
             { projects: ['my-lib'], projectsRelationship: 'independent', version: { preserveMatchingDependencyRanges: ['dependencies'] } },
         );
 

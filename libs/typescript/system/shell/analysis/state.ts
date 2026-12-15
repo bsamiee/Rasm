@@ -50,12 +50,7 @@ class Total<A> extends Data.Class<{ readonly listed: HashMap.HashMap<string, A>;
     }
 }
 
-class State extends Data.Class<{
-    readonly variables: Total<Variable>;
-    readonly functions: Total<HashSet.HashSet<Option.Option<{ readonly body: Stmt; readonly script: Script }>>>;
-    readonly positional: Option.Option<readonly Binding[]>;
-    readonly name: string;
-}> {
+class State extends Data.Class<{ readonly variables: Total<Variable>; readonly functions: Total<HashSet.HashSet<Option.Option<{ readonly body: Stmt; readonly script: Script }>>>; readonly positional: Option.Option<readonly Binding[]>; readonly name: string }> {
     // --- [CONSTRUCTION]
 
     static start(scope: Scope, dialect: Dialect): State {
@@ -124,32 +119,17 @@ class State extends Data.Class<{
     // --- [JOINING]
 
     join(that: State): State {
-        return new State({
-            variables: this.variables.join(that.variables, (held, other) => held.join(other)),
-            functions: this.functions.join(that.functions, HashSet.union),
-            positional: Equal.equals(this.positional, that.positional) ? this.positional : Option.none(),
-            name: this.name,
-        });
+        return new State({ variables: this.variables.join(that.variables, (held, other) => held.join(other)), functions: this.functions.join(that.functions, HashSet.union), positional: Equal.equals(this.positional, that.positional) ? this.positional : Option.none(), name: this.name });
     }
 
     widen(next: State, thresholds: ReadonlySet<string>): State {
-        const finite = Binding.$match({
-            Unset: () => true,
-            Unknown: () => false,
-            Known: ({ value }) => thresholds.has(value),
-            Listed: ({ items }) => items.length <= 16 && items.every((item) => thresholds.has(item)),
-        });
+        const finite = Binding.$match({ Unset: () => true, Unknown: () => false, Known: ({ value }) => thresholds.has(value), Listed: ({ items }) => items.length <= 16 && items.every((item) => thresholds.has(item)) });
         const functions = new Total({
             ...next.functions,
             listed: HashMap.map(next.functions.listed, (callees, name) => {
                 const prior = this.functions.get(name);
                 const seen = HashSet.fromIterable(prior.pipe(Array.fromIterable, Array.getSomes).map(functionKey));
-                return HashSet.reduce(callees, prior, (kept, callee) =>
-                    Option.match(callee, {
-                        onNone: () => HashSet.add(kept, callee),
-                        onSome: (defined) => (HashSet.has(seen, functionKey(defined)) ? kept : HashSet.add(kept, callee)),
-                    }),
-                );
+                return HashSet.reduce(callees, prior, (kept, callee) => Option.match(callee, { onNone: () => HashSet.add(kept, callee), onSome: (defined) => (HashSet.has(seen, functionKey(defined)) ? kept : HashSet.add(kept, callee)) }));
             }),
         });
         return new State({

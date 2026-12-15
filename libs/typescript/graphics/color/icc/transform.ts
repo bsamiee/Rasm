@@ -12,10 +12,7 @@ type Build = (dataFormat: keyof typeof PATHS) => Result.Result<jsColorEngine.Tra
 type Spaces = { readonly input: Option.Option<ColorSpace>; readonly output: Option.Option<ColorSpace> };
 type Marks = Pick<jsColorEngine.TransformOptions, 'lutGamutMode' | 'lutGamutLimit' | 'lutGamutMapScale' | 'lutGamutColor' | 'bakeLutGamut'>;
 
-type Alpha = Data.TaggedEnum<{
-    Added: object;
-    Flattened: { readonly background: Color };
-}>;
+type Alpha = Data.TaggedEnum<{ Added: object; Flattened: { readonly background: Color } }>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -23,11 +20,9 @@ const PATHS = { device: { buildLut: false, roundOutput: false }, int8: { buildLu
 
 const DEPTHS = { Uint8Array: 'int8', Uint8ClampedArray: 'int8', Uint16Array: 'int16' } as const satisfies Record<jsColorEngine.AlphaArray[typeof Symbol.toStringTag], keyof typeof PATHS>;
 
-const LAYOUT = {
-    Opaque: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }),
-    Straight: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }),
-    Premultiplied: Raster.Channels.cases.Premultiplied.make({ order: ['r', 'g', 'b', 'a'] }),
-} as const satisfies { readonly [K in Raster['channels']['_tag']]: Extract<Raster['channels'], { readonly _tag: K }> };
+const LAYOUT = { Opaque: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }), Straight: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), Premultiplied: Raster.Channels.cases.Premultiplied.make({ order: ['r', 'g', 'b', 'a'] }) } as const satisfies {
+    readonly [K in Raster['channels']['_tag']]: Extract<Raster['channels'], { readonly _tag: K }>;
+};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -37,12 +32,7 @@ class Device extends Schema.Opaque<Device>()(Schema.TaggedStruct('Device', { cha
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
-const GamutCheck = Schema.TaggedUnion({
-    None: {},
-    Replace: { limit: Positive, color: Color },
-    Measure: { scale: Positive },
-    Overlay: { scale: Positive, color: Color },
-});
+const GamutCheck = Schema.TaggedUnion({ None: {}, Replace: { limit: Positive, color: Color }, Measure: { scale: Positive }, Overlay: { scale: Positive, color: Color } });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

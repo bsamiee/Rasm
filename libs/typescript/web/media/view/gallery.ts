@@ -39,11 +39,7 @@ const Gallery = Html.component({
                             const ratio = still.image.width / still.image.height;
                             return navigation
                                 .item(h.div.key(`${at}`), at)
-                                .attrs({
-                                    role: 'button',
-                                    'aria-label': Alt.match(still.alt, { Decorative: () => position({ position: at + 1, count: items.length }), Described: ({ text }) => text }),
-                                    'data-media-gallery-tile': '',
-                                })
+                                .attrs({ role: 'button', 'aria-label': Alt.match(still.alt, { Decorative: () => position({ position: at + 1, count: items.length }), Described: ({ text }) => text }), 'data-media-gallery-tile': '' })
                                 .style({ '--media-ratio': `${ratio}` })
                                 .on('click', Events.Opened({ index: at }))
                                 .children(Picture(h, { key: `picture-${at}`, props: { ...still, alt: Alt.cases.Decorative.make({}), sizes: `calc(${ratio} * ${row})`, priority: 'deferred' } }));

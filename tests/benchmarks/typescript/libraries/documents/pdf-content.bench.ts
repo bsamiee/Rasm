@@ -16,14 +16,7 @@ const TAGGED_PAGES = 10;
 
 const element = (name: string, kids: readonly (typeof Structure.Node.Type)[]) => Structure.Element.make({ role: Option.none(), name, namespace: Option.none(), ...Struct.Record(['title', 'alt', 'actualText', 'expansion', 'language', 'id'], Option.none<string>()), attributes: [], kids });
 
-const outline = (forest: readonly (typeof Structure.Node.Type)[]): readonly (string | number)[] =>
-    forest.flatMap(
-        Structure.Node.match({
-            Element: ({ name, kids }) => [name, ...outline(kids)],
-            Content: ({ page, mcid }) => [page, mcid],
-            Object: ({ page, object }) => [page, object],
-        }),
-    );
+const outline = (forest: readonly (typeof Structure.Node.Type)[]): readonly (string | number)[] => forest.flatMap(Structure.Node.match({ Element: ({ name, kids }) => [name, ...outline(kids)], Content: ({ page, mcid }) => [page, mcid], Object: ({ page, object }) => [page, object] }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

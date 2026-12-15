@@ -119,11 +119,7 @@ describe('ProductRegistry.fromInstallations', () => {
 describe('ProductRegistry.VersionOrder', () => {
     it.prop(
         'satisfies total order laws across variable-length numeric dotted versions',
-        {
-            a: Version,
-            b: Version,
-            c: Version,
-        },
+        { a: Version, b: Version, c: Version },
         ({ a, b, c }) => {
             const va = a.join('.');
             const vb = b.join('.');

@@ -31,7 +31,7 @@ interface WorkspaceFixture {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const normalizeVirtual = (filePath: string): string => {
-    const cleaned = posix.normalize(filePath.replaceAll('\\', '/')).replace(/^\.\//u, '').replace(/^\/+/u, '').replace(/\/$/u, '');
+    const cleaned = posix.normalize(filePath.replaceAll('\\', '/')).replace(/^\.\//v, '').replace(/^\/+/v, '').replace(/\/$/v, '');
     return cleaned === '.' ? '' : cleaned;
 };
 
@@ -190,11 +190,7 @@ const buildGraphAndFileMap = ({ projects, files = {}, externalNodes = {} }: Work
         .map(normalizeVirtual)
         .filter((file) => !ownedFiles.has(file))
         .map((file) => ({ file, hash: `hash:${file}` }));
-    return {
-        projectGraph: { nodes, dependencies, externalNodes: { ...externalNodes } },
-        fileMapCache: { version: '6.0', nxVersion: '24.2.0', pathMappings: {}, nxJsonPlugins: [], fileMap: { projectFileMap, nonProjectFiles } },
-        allFiles,
-    };
+    return { projectGraph: { nodes, dependencies, externalNodes: { ...externalNodes } }, fileMapCache: { version: '6.0', nxVersion: '24.2.0', pathMappings: {}, nxJsonPlugins: [], fileMap: { projectFileMap, nonProjectFiles } }, allFiles };
 };
 
 const stripViolations = (result: Awaited<ReturnType<ConformanceRule<unknown>['implementation']>>) => {
@@ -202,12 +198,7 @@ const stripViolations = (result: Awaited<ReturnType<ConformanceRule<unknown>['im
         Option.liftPredicate(result.severity, (severity) => severity === 'high'),
         () => new Error(`Expected high severity, received ${result.severity}`),
     );
-    return result.details.violations.map(({ sourceProject, file, workspaceViolation, message }) => ({
-        ...(sourceProject !== undefined && { sourceProject }),
-        ...(file !== undefined && { file }),
-        ...(workspaceViolation !== undefined && { workspaceViolation }),
-        message,
-    }));
+    return result.details.violations.map(({ sourceProject, file, workspaceViolation, message }) => ({ ...(sourceProject !== undefined && { sourceProject }), ...(file !== undefined && { file }), ...(workspaceViolation !== undefined && { workspaceViolation }), message }));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -230,23 +221,10 @@ const Conformance = {
                 const writable = new MemoryTree(fixture.root ?? cwd(), allFiles, fixture.directories);
                 yield* UndefinedOr.match(rule.fixGenerator, {
                     onUndefined: () => Effect.void,
-                    onDefined: (fixGenerator) =>
-                        Effect.promise(() =>
-                            Promise.resolve(
-                                fixGenerator(writable, {
-                                    violations: result.details.violations,
-                                    ruleOptions,
-                                    ...(result.details.fixGeneratorData !== undefined && { fixGeneratorData: result.details.fixGeneratorData }),
-                                }),
-                            ),
-                        ),
+                    onDefined: (fixGenerator) => Effect.promise(() => Promise.resolve(fixGenerator(writable, { violations: result.details.violations, ruleOptions, ...(result.details.fixGeneratorData !== undefined && { fixGeneratorData: result.details.fixGeneratorData }) }))),
                 });
                 const after = yield* Effect.promise(() => rule.implementation({ tree: convertToReadOnly(writable), projectGraph, fileMapCache, ruleOptions }));
-                return {
-                    before: stripViolations(result),
-                    after: stripViolations(after),
-                    read: (file: string) => writable.read(file, 'utf-8'),
-                };
+                return { before: stripViolations(result), after: stripViolations(after), read: (file: string) => writable.read(file, 'utf-8') };
             }).pipe(Effect.runPromise),
     onDisk:
         <Options>(rule: ConformanceRule<Options>, ruleOptions: Options) =>

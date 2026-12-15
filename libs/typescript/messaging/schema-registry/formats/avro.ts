@@ -17,15 +17,7 @@ function codec(input: AvroSchemaInput, options?: AvroOptions & { readonly domain
 function codec(input: AvroSchemaInput, options: AvroOptions & { readonly domainSchema?: Schema.Top } = {}) {
     return toSchemaInfo(input, options).pipe(
         Effect.fromResult,
-        Effect.flatMap((schemaInfo) =>
-            ConfluentCodec.codec({
-                message: options.domainSchema ?? Schema.Unknown,
-                schemaInfo,
-                Serializer: AvroSerializer,
-                Deserializer: AvroDeserializer,
-                options,
-            }),
-        ),
+        Effect.flatMap((schemaInfo) => ConfluentCodec.codec({ message: options.domainSchema ?? Schema.Unknown, schemaInfo, Serializer: AvroSerializer, Deserializer: AvroDeserializer, options })),
     );
 }
 
@@ -52,13 +44,7 @@ const AvroFormat = {
                                     MutableRef.update(issues, Chunk.append(new SchemaIssue.Pointer(path, new SchemaIssue.InvalidValue({ expected: type.toString() }, invalid, parseOptions))));
                                 },
                             });
-                            return MutableRef.get(issues).pipe(
-                                Chunk.toReadonlyArray,
-                                Array.match({
-                                    onEmpty: () => Result.succeed(reader.toBuffer(value)),
-                                    onNonEmpty: (all) => Result.fail(all.length === 1 ? all[0] : new SchemaIssue.Composite(Schema.Unknown.ast, all, value, parseOptions)),
-                                }),
-                            );
+                            return MutableRef.get(issues).pipe(Chunk.toReadonlyArray, Array.match({ onEmpty: () => Result.succeed(reader.toBuffer(value)), onNonEmpty: (all) => Result.fail(all.length === 1 ? all[0] : new SchemaIssue.Composite(Schema.Unknown.ast, all, value, parseOptions)) }));
                         },
                         catch: (cause) => (Schema.isSchemaError(cause) ? cause.issue : new SchemaIssue.InvalidValue({ message: Formatter.format(cause) }, value, parseOptions)),
                     }).pipe(Effect.flatMap(Effect.fromResult));

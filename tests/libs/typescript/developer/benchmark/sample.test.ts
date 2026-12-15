@@ -46,10 +46,7 @@ describe(Sample, () => {
     });
 
     it('summarizes quantiles and MAD and adjusts p-values for the false discovery rate', () => {
-        expect({
-            summary: Record.map(Struct.pick(Sample.of([10, 20, 30, 40, 50, 60, 70, 80, 90, 100]).summary(), ['median', 'p90', 'p95', 'iqr', 'mad']), rounded),
-            adjusted: Policy.adjustPValues([0.01, 0.04, 0.03, 0.2]).map(rounded),
-        }).toStrictEqual({
+        expect({ summary: Record.map(Struct.pick(Sample.of([10, 20, 30, 40, 50, 60, 70, 80, 90, 100]).summary(), ['median', 'p90', 'p95', 'iqr', 'mad']), rounded), adjusted: Policy.adjustPValues([0.01, 0.04, 0.03, 0.2]).map(rounded) }).toStrictEqual({
             summary: { median: 55, p90: 91, p95: 95.5, iqr: 45, mad: 25 },
             adjusted: [0.04, rounded(0.16 / 3), rounded(0.16 / 3), 0.2],
         });

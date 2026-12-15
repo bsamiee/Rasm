@@ -81,11 +81,7 @@ const SectionNav = Html.component({
     reads: { locale: { provider: Messages.Locale, optional: true } },
 }).make({
     init: () => ({ current: Option.none(), requested: Option.none() }),
-    update: {
-        Placed: ($, { id }) => $.evolve({ current: id }),
-        Rested: ($, { id }) => $.evolve({ current: id }).emit(...(Equal.equals(id, $.model.current) ? [] : [Events.Navigated({ id })])),
-        Requested: ($, { id }) => $.evolve({ requested: Option.some(id) }),
-    },
+    update: { Placed: ($, { id }) => $.evolve({ current: id }), Rested: ($, { id }) => $.evolve({ current: id }).emit(...(Equal.equals(id, $.model.current) ? [] : [Events.Navigated({ id })])), Requested: ($, { id }) => $.evolve({ requested: Option.some(id) }) },
     view: (h, { current, requested }) => {
         const { sections, orientation } = h.props;
         return NavigationLinks(h, {

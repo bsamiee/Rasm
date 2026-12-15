@@ -30,10 +30,7 @@ const PALETTE = Palette.make({
                 Palette.Swatch.make({ name: 'Accent HSB', value: { _tag: 'Color', color: Color.of(spaces.HSV, [210, 80, 90]) }, kind: 'process' }),
             ],
         }),
-        Palette.Group.make({
-            name: 'Print',
-            swatches: [Palette.Swatch.make({ name: 'Process Cyan', value: { _tag: 'Cmyk', c: 0.8, m: 0.1, y: 0, k: 0.2 }, kind: 'process' }), Palette.Swatch.make({ name: 'Neutral 50', value: { _tag: 'Gray', gray: 0.5 }, kind: 'process' })],
-        }),
+        Palette.Group.make({ name: 'Print', swatches: [Palette.Swatch.make({ name: 'Process Cyan', value: { _tag: 'Cmyk', c: 0.8, m: 0.1, y: 0, k: 0.2 }, kind: 'process' }), Palette.Swatch.make({ name: 'Neutral 50', value: { _tag: 'Gray', gray: 0.5 }, kind: 'process' })] }),
     ],
     swatches: [],
 });
@@ -135,11 +132,7 @@ describe('@rasm/color palettes, scales, schemes, and terminal quantization', () 
     it.effect(
         'resolves DTCG aliases and rejects alias cycles',
         Effect.fnUntraced(function* () {
-            const aliasedJson = Formatter.formatJson({
-                $type: 'color',
-                base: { $value: { colorSpace: 'srgb', components: [0.2, 0.4, 0.8] } },
-                link: { $value: '{base}' },
-            });
+            const aliasedJson = Formatter.formatJson({ $type: 'color', base: { $value: { colorSpace: 'srgb', components: [0.2, 0.4, 0.8] } }, link: { $value: '{base}' } });
             const aliased = yield* Effect.fromResult(Palette.fromDtcg(aliasedJson));
             assert.strictEqual(aliased.swatches.length, 2);
             assert.isTrue(expectColor((yield* Effect.fromOption(Array.get(aliased.swatches, 1))).value).equals(Color.of(spaces.sRGB, [0.2, 0.4, 0.8])));
@@ -191,35 +184,19 @@ describe('@rasm/color palettes, scales, schemes, and terminal quantization', () 
     it.effect(
         'extracts dominant colors from rasters and rejects transparent pixels',
         Effect.fnUntraced(function* () {
-            const raster = Raster.make({
-                width: 2,
-                height: 2,
-                space: spaces.sRGB,
-                channels: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }),
-                data: new Uint8Array([220, 20, 20, 220, 20, 20, 220, 20, 20, 20, 40, 220]),
-            });
+            const raster = Raster.make({ width: 2, height: 2, space: spaces.sRGB, channels: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }), data: new Uint8Array([220, 20, 20, 220, 20, 20, 220, 20, 20, 20, 40, 220]) });
             const extracted = yield* Effect.fromResult(Palette.fromPixels(raster, { count: 2 }));
             assert.strictEqual(extracted.palette.swatches.length, 2);
             assert.isBelow(extracted.dominant.deltaE(Color.of(spaces.sRGB, [220 / 255, 20 / 255, 20 / 255]), 'OK'), 0.02);
 
-            const transparent = Raster.make({
-                width: 1,
-                height: 1,
-                space: spaces.sRGB,
-                channels: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }),
-                data: new Uint8Array([100, 100, 100, 0]),
-            });
+            const transparent = Raster.make({ width: 1, height: 1, space: spaces.sRGB, channels: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), data: new Uint8Array([100, 100, 100, 0]) });
             assert.strictEqual(Palette.fromPixels(transparent, { count: 2 }).pipe(Result.flip, Result.getOrThrow).reason._tag, 'Range');
         }),
     );
 
     it('solves tonal scale with each contrast target and retains gamut', () => {
         const white = Color.of(spaces.sRGB, [1, 1, 1]);
-        const scale = Scale.solve(Color.of(spaces.OKLCH, [0.6, 0.16, 250]), {
-            backdrops: [white],
-            targets: [{ WCAG21: 3 }, { WCAG21: 4.5 }, { WCAG21: 7 }],
-            shift: 10,
-        });
+        const scale = Scale.solve(Color.of(spaces.OKLCH, [0.6, 0.16, 250]), { backdrops: [white], targets: [{ WCAG21: 3 }, { WCAG21: 4.5 }, { WCAG21: 7 }], shift: 10 });
         assert.strictEqual(scale.stops.length, 3);
         [3, 4.5, 7].forEach((target) => {
             const stop = Option.getOrThrow(scale.at({ WCAG21: target }));
@@ -383,19 +360,10 @@ describe('@rasm/color palettes, scales, schemes, and terminal quantization', () 
 
     it.prop(
         'solves minimal WCAG and APCA compliant glass and scrim alphas over extreme black and white backdrops',
-        {
-            seedHue: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 })),
-            accentHue: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 })),
-            chroma: Schema.Finite.check(Schema.isBetween({ minimum: 0.05, maximum: 0.2 })),
-        },
+        { seedHue: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 })), accentHue: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 })), chroma: Schema.Finite.check(Schema.isBetween({ minimum: 0.05, maximum: 0.2 })) },
         ({ seedHue, accentHue, chroma }) => {
             const backdrops = [Color.of(spaces.sRGB, [0, 0, 0]), Color.of(spaces.sRGB, [1, 1, 1])] as const;
-            const scheme = Result.getOrThrow(
-                ColorScheme.derive({
-                    seeds: { accent: Color.of(spaces.OKLCH, [0.64, chroma, seedHue]) },
-                    variant: { _tag: 'Tonal', accent: Color.of(spaces.OKLCH, [0.62, chroma, accentHue]) },
-                }),
-            );
+            const scheme = Result.getOrThrow(ColorScheme.derive({ seeds: { accent: Color.of(spaces.OKLCH, [0.64, chroma, seedHue]) }, variant: { _tag: 'Tonal', accent: Color.of(spaces.OKLCH, [0.62, chroma, accentHue]) } }));
             const glass = Result.getOrThrow(Material.glass({ scheme, backdrops }));
             const scrim = Result.getOrThrow(Material.scrim({ scheme, backdrops }));
             const required = Option.getOrThrow(scheme.level('muted'));

@@ -82,10 +82,7 @@ describe('session of a stateful client', () => {
             const tokened = yield* call('tools/call', { name: 'test_tool_with_progress', arguments: {}, _meta: { progressToken: 'progress-1' } }, 'tokened');
             const plain = yield* call('tools/call', { name: 'test_tool_with_progress', arguments: {} }, 'plain');
             assert.deepStrictEqual(
-                {
-                    before: Array.map(tokened.slice(0, -1), (message) => Schema.decodeUnknownOption(Progress)(message)),
-                    answered: Array.map([tokened.at(-1), ...plain], (message) => Option.map(Schema.decodeUnknownOption(Answered)(message), Struct.get('id'))),
-                },
+                { before: Array.map(tokened.slice(0, -1), (message) => Schema.decodeUnknownOption(Progress)(message)), answered: Array.map([tokened.at(-1), ...plain], (message) => Option.map(Schema.decodeUnknownOption(Answered)(message), Struct.get('id'))) },
                 { before: [0, 50, 100].map((progress) => Option.some({ method: 'notifications/progress', params: { progressToken: 'progress-1', progress, total: 100 } })), answered: [Option.some('tokened'), Option.some('plain')] },
             );
         }),
@@ -99,9 +96,7 @@ describe('keep-alive progress', () => {
             const [started, resume] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
             const registrations = Layer.effectDiscard(ToolCall.register(ProgressTool)).pipe(
                 Layer.provide(
-                    ProgressTool.toLayer({
-                        calculation: () => ToolCall.use(({ progress }) => progress({ progress: 3, total: 10 }).pipe(Effect.andThen(Deferred.succeed(started, undefined)), Effect.andThen(Deferred.await(resume)), Effect.andThen(progress({ progress: 5, total: 10 })), Effect.as('complete'))),
-                    }),
+                    ProgressTool.toLayer({ calculation: () => ToolCall.use(({ progress }) => progress({ progress: 3, total: 10 }).pipe(Effect.andThen(Deferred.succeed(started, undefined)), Effect.andThen(Deferred.await(resume)), Effect.andThen(progress({ progress: 5, total: 10 })), Effect.as('complete'))) }),
                 ),
             );
             const { client } = yield* Fixtures.connected(registrations, { within: Duration.minutes(5) });

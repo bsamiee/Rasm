@@ -1,21 +1,5 @@
 {
     "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "noEmit": true,
-        "types": ["node"]
-    },
-    "references": [
-        {
-            "path": "../../../../support/typescript/nx"
-        },
-        {
-            "path": "../../../../../products/developer/nx/python"
-        },
-        {
-            "path": "../../../../../libs/typescript/developer/benchmark"
-        },
-        {
-            "path": "../../../../../libs/typescript/developer/nx"
-        }
-    ]
+    "compilerOptions": { "noEmit": true, "types": ["node"] },
+    "references": [{ "path": "../../../../support/typescript/nx" }, { "path": "../../../../../products/developer/nx/python" }, { "path": "../../../../../libs/typescript/developer/benchmark" }, { "path": "../../../../../libs/typescript/developer/nx" }]
 }

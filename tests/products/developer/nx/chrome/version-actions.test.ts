@@ -11,16 +11,7 @@ import { describe, expect, vi } from 'vitest';
 const FILE = 'clipper/manifest.json';
 const ITEM = 'jpignaibiiemhngfjkcpokkamffknabf';
 const LISTING = { category: 'Tools', description: 'Copies the tab link', purpose: 'Copy the tab link', justifications: {}, data: [] };
-const GRAPH: ProjectGraph = {
-    nodes: {
-        clipper: {
-            name: 'clipper',
-            type: 'app',
-            data: { root: 'clipper', release: { version: { versionActions: '@rasm/nx-chrome/version-actions' } } },
-        },
-    },
-    dependencies: {},
-};
+const GRAPH: ProjectGraph = { nodes: { clipper: { name: 'clipper', type: 'app', data: { root: 'clipper', release: { version: { versionActions: '@rasm/nx-chrome/version-actions' } } } } }, dependencies: {} };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -86,10 +77,7 @@ describe('@rasm/nx-chrome version actions', () => {
                     : Response.json({ error: 'unexpected' }, { status: 404 }),
             );
         });
-        const { actions, tree } = await versioned({
-            [FILE]: manifestText('0.1.0.1', '0.2.0-beta.0'),
-            'clipper/store.json': Formatter.formatJson({ item: ITEM, ...LISTING }),
-        });
+        const { actions, tree } = await versioned({ [FILE]: manifestText('0.1.0.1', '0.2.0-beta.0'), 'clipper/store.json': Formatter.formatJson({ item: ITEM, ...LISTING }) });
 
         const result = await actions.readCurrentVersionFromRegistry(tree, {});
 
@@ -98,10 +86,7 @@ describe('@rasm/nx-chrome version actions', () => {
 
     test('returns null currentVersion from registry when store.json is absent or lacks an item ID', async ({ versioned }) => {
         const withoutStore = await versioned({ [FILE]: manifestText('1.0.0') });
-        const withoutItem = await versioned({
-            [FILE]: manifestText('1.0.0'),
-            'clipper/store.json': Formatter.formatJson(LISTING),
-        });
+        const withoutItem = await versioned({ [FILE]: manifestText('1.0.0'), 'clipper/store.json': Formatter.formatJson(LISTING) });
 
         const missingStore = await withoutStore.actions.readCurrentVersionFromRegistry(withoutStore.tree, {});
         const missingItem = await withoutItem.actions.readCurrentVersionFromRegistry(withoutItem.tree, {});
@@ -112,15 +97,12 @@ describe('@rasm/nx-chrome version actions', () => {
     test('refuses a corrupt archive when reading registry status for a release file', async ({ workspace }) => {
         vi.stubEnv('CHROME_WEB_STORE_TOKEN', 'access-9');
         vi.stubEnv('CHROME_WEB_STORE_PUBLISHER', 'publisher-7');
-        workspace.write({
-            [FILE]: manifestText('1.0.0'),
-            'clipper/store.json': Formatter.formatJson({ item: ITEM, ...LISTING }),
-        });
+        workspace.write({ [FILE]: manifestText('1.0.0'), 'clipper/store.json': Formatter.formatJson({ item: ITEM, ...LISTING }) });
         await workspace.zip('out/clipper.zip', { 'manifest.json': '{ "manifest_version": 3, "version":' });
         const tree = new FsTree(workspace.root, false);
         const actions = await Workspace.versionActions(ChromeVersionActions, { tree, graph: GRAPH, project: 'clipper' });
 
-        await expect(actions.readCurrentVersionFromRegistry(tree, { file: 'out/clipper.zip' })).rejects.toThrow(/clipper\.zip\/manifest\.json: undecodable/u);
+        await expect(actions.readCurrentVersionFromRegistry(tree, { file: 'out/clipper.zip' })).rejects.toThrow(/clipper\.zip\/manifest\.json: undecodable/v);
     });
 
     test('preserves horizontal indentation when manifest.json starts with a leading blank line', async ({ versioned }) => {

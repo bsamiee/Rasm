@@ -3,10 +3,7 @@ import { ErrorReporter, Schema } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class QuranError extends ReasonError.tagged<QuranError>()('QuranError', {
-    Unreadable: {},
-    Mismatched: { expected: Schema.String, actual: Schema.String },
-}) {
+class QuranError extends ReasonError.tagged<QuranError>()('QuranError', { Unreadable: {}, Mismatched: { expected: Schema.String, actual: Schema.String } }) {
     // --- [REPORTING]
 
     override get [ErrorReporter.severity]() {

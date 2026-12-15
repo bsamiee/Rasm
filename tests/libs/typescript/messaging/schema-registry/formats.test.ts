@@ -250,16 +250,7 @@ layer(
         'json registry codec rejects wire-valid strings that cannot decode to domain numbers',
         Effect.fnUntraced(function* () {
             const { call } = yield* SchemaRegistry;
-            const id = yield* call('orders-value', (client) =>
-                client.register(
-                    'orders-value',
-                    {
-                        schemaType: JSON_TYPE,
-                        schema: '{"type":"object","properties":{"sku":{"type":"string"},"quantity":{"type":"string"}},"required":["sku","quantity"]}',
-                    },
-                    false,
-                ),
-            );
+            const id = yield* call('orders-value', (client) => client.register('orders-value', { schemaType: JSON_TYPE, schema: '{"type":"object","properties":{"sku":{"type":"string"},"quantity":{"type":"string"}},"required":["sku","quantity"]}' }, false));
             const codec = yield* JsonFormat.codec(JsonWire, { subjectNameStrategyType: SubjectNameStrategyType.TOPIC });
             const external = Buffer.concat([new SchemaId(JSON_TYPE, id).idToBytes(), Buffer.from('{"sku":"x-1","quantity":"not numeric"}')]);
             const failure = yield* codec.decode('orders', external).pipe(Effect.flip);

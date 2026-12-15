@@ -64,10 +64,7 @@ const runSanitized = Object.assign(
             Match.when('xcodebuild', () => flagTarget(resolved, base, '-derivedDataPath', '-clonedSourcePackagesDirPath', '-xctestrun')),
             Match.orElse(Option.none<string>),
         );
-        const command = yield* Option.match(lockFile, {
-            onNone: () => Effect.succeed(resolved),
-            onSome: (file) => fs.makeDirectory(dirname(file), { recursive: true }).pipe(Effect.as(['/usr/bin/lockf', '-k', file, ...resolved] as const)),
-        });
+        const command = yield* Option.match(lockFile, { onNone: () => Effect.succeed(resolved), onSome: (file) => fs.makeDirectory(dirname(file), { recursive: true }).pipe(Effect.as(['/usr/bin/lockf', '-k', file, ...resolved] as const)) });
         return yield* run(command, { ...options, env: yield* sanitizedEnv(options?.env) });
     }),
     { env: sanitizedEnv },

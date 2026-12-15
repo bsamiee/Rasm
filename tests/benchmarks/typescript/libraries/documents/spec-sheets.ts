@@ -28,7 +28,7 @@ const SpecSheets = {
         });
         return { bytes: yield* Effect.promise(() => pdf.save()), text: sheets.map((rows) => rows.flat().join(' ')) };
     }),
-    digest: (lines: readonly string[]) => hash('sha256', lines.join(' ').trim().split(/\s+/u).toSorted().join(' ')),
+    digest: (lines: readonly string[]) => hash('sha256', lines.join(' ').trim().split(/\s+/v).toSorted().join(' ')),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

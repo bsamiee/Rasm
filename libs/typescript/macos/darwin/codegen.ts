@@ -20,11 +20,7 @@ const ABI_FILES = ['darwin_exports.h', 'module.modulemap', 'ABI.md'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const CompileCommands = Schema.Struct({
-    directory: Schema.String,
-    file: Schema.String,
-    arguments: Schema.Array(Schema.String),
-}).pipe(Schema.Array, Schema.fromJsonString);
+const CompileCommands = Schema.Struct({ directory: Schema.String, file: Schema.String, arguments: Schema.Array(Schema.String) }).pipe(Schema.Array, Schema.fromJsonString);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -101,9 +97,8 @@ runMain(
             Effect.as(true),
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
         );
-        yield* Effect.all([fs.rename(sdkTs, 'sdk.ts'), fs.rename(stagedDylib, dylib), fs.rename(stagedCompileCommands, path.join(artifacts, 'compile_commands.json')), fs.rename(stagedInclude, 'include')], {
-            concurrency: 'unbounded',
-            discard: true,
-        }).pipe(Effect.onError(() => (movedInclude ? fs.rename(previousInclude, 'include').pipe(Effect.ignore) : Effect.void)));
+        yield* Effect.all([fs.rename(sdkTs, 'sdk.ts'), fs.rename(stagedDylib, dylib), fs.rename(stagedCompileCommands, path.join(artifacts, 'compile_commands.json')), fs.rename(stagedInclude, 'include')], { concurrency: 'unbounded', discard: true }).pipe(
+            Effect.onError(() => (movedInclude ? fs.rename(previousInclude, 'include').pipe(Effect.ignore) : Effect.void)),
+        );
     }).pipe(Effect.scoped, Effect.provide(layer)),
 );

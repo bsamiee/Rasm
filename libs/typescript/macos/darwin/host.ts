@@ -24,10 +24,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                 return checkErrno(call('memory', functions.sysctlbyname, name), () => functions.sysctlbyname(name, value, BigUint64Array.of(BigInt(value.byteLength)), null, 0n)).pipe(Effect.map(() => value[0] ?? 0));
             });
         const readers = {
-            memory: Effect.all({
-                pressure: sysctl('kern.memorystatus_vm_pressure_level').pipe(Effect.flatMap((level) => Ffi.decodeEnum(dispatch_source_memorypressure_flags_t, level, call('memory', functions.sysctlbyname, 'kern.memorystatus_vm_pressure_level')))),
-                freePercentage: sysctl('kern.memorystatus_level'),
-            }),
+            memory: Effect.all({ pressure: sysctl('kern.memorystatus_vm_pressure_level').pipe(Effect.flatMap((level) => Ffi.decodeEnum(dispatch_source_memorypressure_flags_t, level, call('memory', functions.sysctlbyname, 'kern.memorystatus_vm_pressure_level')))), freePercentage: sysctl('kern.memorystatus_level') }),
             thermal: Effect.scoped(
                 notifications.register(notify.kOSThermalNotificationPressureLevelName).pipe(
                     Effect.flatMap(({ state }) => state),

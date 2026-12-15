@@ -37,16 +37,7 @@ const unbounded: readonly { readonly field: keyof typeof finite; readonly refuse
 const handles = Table.make('handles', { id: Schema.String, handle: Schema.String }, { indexes: [{ columns: [{ casefold: 'handle' }], unique: true }] });
 const indexed = Table.make(
     'indexed',
-    {
-        id: Schema.String,
-        email: Schema.String,
-        title: Schema.String,
-        deletedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
-        at: Schema.DateTimeUtcFromString,
-        profile: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })),
-        plan: Schema.String,
-        live: Schema.BooleanFromBit,
-    },
+    { id: Schema.String, email: Schema.String, title: Schema.String, deletedAt: Schema.NullOr(Schema.DateTimeUtcFromString), at: Schema.DateTimeUtcFromString, profile: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })), plan: Schema.String, live: Schema.BooleanFromBit },
     {
         generated: { plan: { from: 'profile', path: ['plan'] }, live: { where: { deletedAt: null } } },
         indexes: [
@@ -261,18 +252,8 @@ Store.layer(
             const planned = yield* Store.pending(Store.declared([recomputed, sourceRetyped]));
             yield* Catalog.reconcile(Store.declared([recomputed, sourceRetyped]));
             assert.deepStrictEqual(
-                {
-                    setExpression: planned.statements.some((statement) => statement.includes('SET EXPRESSION AS')),
-                    recomputed: yield* Table.select(recomputed),
-                    retyped: yield* Table.select(sourceRetyped),
-                    pending: yield* Store.pending(Store.declared([recomputed, sourceRetyped])),
-                },
-                {
-                    setExpression: true,
-                    recomputed: [{ id: 'c', body: { first: 'one', second: 'two' }, label: 'two' }],
-                    retyped: [{ id: 's', score: 1, high: true }],
-                    pending: { statements: [], concurrent: [] },
-                },
+                { setExpression: planned.statements.some((statement) => statement.includes('SET EXPRESSION AS')), recomputed: yield* Table.select(recomputed), retyped: yield* Table.select(sourceRetyped), pending: yield* Store.pending(Store.declared([recomputed, sourceRetyped])) },
+                { setExpression: true, recomputed: [{ id: 'c', body: { first: 'one', second: 'two' }, label: 'two' }], retyped: [{ id: 's', score: 1, high: true }], pending: { statements: [], concurrent: [] } },
             );
         }),
     );
@@ -300,15 +281,7 @@ Store.layer(
             const fromConfig = yield* Effect.andThen(Catalog.reconcile(Store.declared([lookups])), Table.insert(lookups, [{ id: 'c', label: 'Cfg' }])).pipe(Effect.provide(Pglite.layerConfig(Config.all({ relaxedDurability: Config.succeed(true) }))));
             const rawContext = yield* Layer.build(PgliteClient.layer({}));
             const live = yield* SqlClient.SqlClient.use((client) => client`SELECT true AS flag, 9007199254740993::bigint AS big, '0044-03-15 12:00:00+00 BC'::timestamptz AS bc`).pipe(Effect.provide(Pglite.layer({ liveClient: Context.get(rawContext, PgliteClient.PgliteClient).pglite })));
-            assert.deepStrictEqual(
-                { bc, infinite: infinite._tag, fromConfig, live },
-                {
-                    bc: [{ at: '-000043-03-15T12:00:00.000Z' }],
-                    infinite: 'SqlError',
-                    fromConfig: [{ id: 'c', label: 'Cfg' }],
-                    live: [{ flag: 1, big: 9_007_199_254_740_993n, bc: '-000043-03-15T12:00:00.000Z' }],
-                },
-            );
+            assert.deepStrictEqual({ bc, infinite: infinite._tag, fromConfig, live }, { bc: [{ at: '-000043-03-15T12:00:00.000Z' }], infinite: 'SqlError', fromConfig: [{ id: 'c', label: 'Cfg' }], live: [{ flag: 1, big: 9_007_199_254_740_993n, bc: '-000043-03-15T12:00:00.000Z' }] });
         }),
     );
 });

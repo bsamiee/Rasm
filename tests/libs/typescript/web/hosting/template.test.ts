@@ -16,19 +16,9 @@ const SHELL = `<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="icon"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class DrawingsProps extends Schema.Opaque<DrawingsProps>()(
-    Schema.Struct({
-        title: Schema.String,
-        sheet: Schema.String,
-    }),
-) {}
+class DrawingsProps extends Schema.Opaque<DrawingsProps>()(Schema.Struct({ title: Schema.String, sheet: Schema.String })) {}
 
-const DrawingsPage = Html.component({
-    name: 'DrawingsPage',
-    props: DrawingsProps,
-    model: Schema.Struct({}),
-    message: Schema.Never,
-}).make({
+const DrawingsPage = Html.component({ name: 'DrawingsPage', props: DrawingsProps, model: Schema.Struct({}), message: Schema.Never }).make({
     init: () => ({}),
     update: ($) => $.model,
     head: ($) => [Head.title($.props.title), HtmlHead.lang('fa'), HtmlHead.meta({ name: 'description', content: 'Sections and plans' }), HtmlHead.style('.sheet{margin:0}')],
@@ -39,13 +29,7 @@ const DrawingsPage = Html.component({
 
 const renderPage = Effect.fn('renderPage')(
     function* (props: DrawingsProps, options: Parameters<typeof Renderer.render>[2] = {}) {
-        const response = HttpServerResponse.toWeb(
-            yield* Renderer.render(DrawingsPage, props, {
-                includeProps: true,
-                noncePlaceholder: NONCE_PLACEHOLDER,
-                ...options,
-            }),
-        );
+        const response = HttpServerResponse.toWeb(yield* Renderer.render(DrawingsPage, props, { includeProps: true, noncePlaceholder: NONCE_PLACEHOLDER, ...options }));
         return { headers: response.headers, html: yield* Effect.promise(() => response.text()) };
     },
     Effect.provide([Layer.effect(Renderer, Renderer.make({ fetch: HttpEffect.toWebHandler(Effect.succeed(HttpServerResponse.html(SHELL))) })), SecureRandom.layerWebCrypto]),
@@ -62,11 +46,11 @@ it.effect(
         assert.deepStrictEqual(
             {
                 type: headers.get('content-type'),
-                language: /^<!doctype html><html lang="fa"[^>]*>/iu.test(html),
+                language: /^<!doctype html><html lang="fa"[^>]*>/iv.test(html),
                 icon: head.includes('<link rel="icon" href="/favicon.ico">'),
-                titles: html.match(/<title[^>]*>/gu)?.length ?? 0,
-                title: /<title[^>]*>&lt;\/script&gt;&lt;script&gt;alert\(1\)&lt;\/script&gt;<\/title>/u.test(head),
-                description: /<meta name="description" content="Sections and plans"[^>]*>/u.test(head),
+                titles: html.match(/<title[^>]*>/gv)?.length ?? 0,
+                title: /<title[^>]*>&lt;\/script&gt;&lt;script&gt;alert\(1\)&lt;\/script&gt;<\/title>/v.test(head),
+                description: /<meta name="description" content="Sections and plans"[^>]*>/v.test(head),
                 body: html.includes('Sheet A-101'),
                 placeholderLeft: html.includes(NONCE_PLACEHOLDER),
             },
@@ -80,7 +64,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const input = { title: '</script><script>alert(1)</script>', sheet: 'Sheet A-101' };
         const { html } = yield* renderPage(input);
-        const match = /<script type="application\/json" id="state"[^>]*>(?<json>[\s\S]*?)<\/script>/u.exec(html);
+        const match = /<script type="application\/json" id="state"[^>]*>(?<json>[\s\S]*?)<\/script>/v.exec(html);
         const rawJson = yield* Effect.fromNullishOr(match?.groups?.['json']);
         const state = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))(rawJson);
         const decoded = yield* HtmlHydrate.decodeProps(DrawingsPage, state);
@@ -96,10 +80,10 @@ it.effect(
             responses: ResponsePolicy.make({ contentSecurity: ResponsePolicy.mergeContentSecurity({ 'script-src': ["'self'"], 'style-src': ["'self'"], 'style-src-attr': ["'unsafe-inline'"], 'connect-src': ["'self'"] }, { 'connect-src': ['https://bucket.example'] }), nonceStyles: true }),
         });
         const policy = yield* Effect.fromNullishOr(headers.get('content-security-policy'));
-        const nonce = yield* String.match(/'nonce-(?<nonce>[^']+)'/u)(policy).pipe(Option.flatMap(Array.get(1)), Effect.fromOption);
+        const nonce = yield* String.match(/'nonce-(?<nonce>[^']+)'/v)(policy).pipe(Option.flatMap(Array.get(1)), Effect.fromOption);
         const directives = pipe(
             String.split(policy, ';'),
-            Array.map((directive) => String.split(String.trim(directive), /\s+/u)),
+            Array.map((directive) => String.split(String.trim(directive), /\s+/v)),
             Array.map(([name, ...sources]) => [name, new Set(sources)] as const),
             Record.fromEntries,
         );
@@ -107,21 +91,9 @@ it.effect(
         const headStyleHasNonce = new RegExp(`<style[^>]*nonce="${RegExp.escape(nonce)}"[^>]*>`, 'u').test(html);
         const stateScriptHasNonce = new RegExp(`<script type="application/json" id="state" nonce="${RegExp.escape(nonce)}">`, 'u').test(html);
         assert.deepStrictEqual(
+            { directives, moduleScriptHasNonce, headStyleHasNonce, stateScriptHasNonce, userTextUntouched: html.includes(`<p>User text ${NONCE_PLACEHOLDER}</p>`) },
             {
-                directives,
-                moduleScriptHasNonce,
-                headStyleHasNonce,
-                stateScriptHasNonce,
-                userTextUntouched: html.includes(`<p>User text ${NONCE_PLACEHOLDER}</p>`),
-            },
-            {
-                directives: {
-                    'script-src': new Set(["'self'", `'nonce-${nonce}'`]),
-                    'style-src': new Set(["'self'"]),
-                    'style-src-elem': new Set(["'self'", `'nonce-${nonce}'`]),
-                    'style-src-attr': new Set(["'unsafe-inline'"]),
-                    'connect-src': new Set(["'self'", 'https://bucket.example']),
-                },
+                directives: { 'script-src': new Set(["'self'", `'nonce-${nonce}'`]), 'style-src': new Set(["'self'"]), 'style-src-elem': new Set(["'self'", `'nonce-${nonce}'`]), 'style-src-attr': new Set(["'unsafe-inline'"]), 'connect-src': new Set(["'self'", 'https://bucket.example']) },
                 moduleScriptHasNonce: true,
                 headStyleHasNonce: true,
                 stateScriptHasNonce: true,

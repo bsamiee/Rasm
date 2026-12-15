@@ -10,12 +10,7 @@ class ReturnTo extends Schema.Opaque<ReturnTo>()(Schema.Struct({ return_to: Sche
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Session = {
-    State: Schema.Literals(['signedOut', 'signedIn', 'allowed']),
-    ReturnTo,
-    paths,
-    signIn: (target?: string) => (target === undefined ? paths.signIn : `${paths.signIn}?${new URLSearchParams({ return_to: target } satisfies ReturnTo)}`),
-};
+const Session = { State: Schema.Literals(['signedOut', 'signedIn', 'allowed']), ReturnTo, paths, signIn: (target?: string) => (target === undefined ? paths.signIn : `${paths.signIn}?${new URLSearchParams({ return_to: target } satisfies ReturnTo)}`) };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

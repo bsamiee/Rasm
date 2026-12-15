@@ -182,10 +182,7 @@ it.effect(
         );
         const recognition = yield* recognizer.recognize(IMAGE, { languages: [new Intl.Locale('en-US-u-nu-latn')] });
         const encoded = yield* Schema.encodeEffect(Recognition)(recognition);
-        const expectedLine = {
-            confidence: 0.72,
-            words: [{ text: 'Cell', confidence: 0.72, quad: { upperLeft: { x: 2, y: 3 }, upperRight: { x: 15, y: 3 }, lowerLeft: { x: 2, y: 7 }, lowerRight: { x: 15, y: 7 } } }],
-        } as const;
+        const expectedLine = { confidence: 0.72, words: [{ text: 'Cell', confidence: 0.72, quad: { upperLeft: { x: 2, y: 3 }, upperRight: { x: 15, y: 3 }, lowerLeft: { x: 2, y: 7 }, lowerRight: { x: 15, y: 7 } } }] } as const;
         assert.deepStrictEqual(encoded, {
             width: 20,
             height: 10,

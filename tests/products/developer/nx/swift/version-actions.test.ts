@@ -108,7 +108,7 @@ describe(SwiftVersionActions, () => {
         tree.write('packages/my-lib/Viewer.xcodeproj/project.xcproj', manifest);
         const actions = await createVersionActions(tree, { manifest: 'Viewer.xcodeproj/project.xcproj' });
 
-        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(/^Cannot update packages\/my-lib\/Viewer\.xcodeproj\/project\.xcproj: .*rewritten/su);
+        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(/^Cannot update packages\/my-lib\/Viewer\.xcodeproj\/project\.xcproj: .*rewritten/sv);
         expect(tree.read('packages/my-lib/Viewer.xcodeproj/project.xcproj', 'utf-8')).toBe(manifest);
     });
 
@@ -117,7 +117,7 @@ describe(SwiftVersionActions, () => {
         tree.write('packages/my-lib/Viewer.xcodeproj/project.xcproj', MANIFESTS['Viewer.xcodeproj/project.xcproj'].text.replace('    "MARKETING_VERSION": "1.0.0",\n', ''));
         const actions = await createVersionActions(tree, { manifest: 'Viewer.xcodeproj/project.xcproj' });
 
-        await expect(actions.readCurrentVersionFromSourceManifest(tree)).rejects.toThrow(/^Cannot read the version of packages\/my-lib\/Viewer\.xcodeproj\/project\.xcproj: .*no MARKETING_VERSION/su);
+        await expect(actions.readCurrentVersionFromSourceManifest(tree)).rejects.toThrow(/^Cannot read the version of packages\/my-lib\/Viewer\.xcodeproj\/project\.xcproj: .*no MARKETING_VERSION/sv);
     });
 
     it('reads the highest semver version from a Sparkle appcast RSS feed, supporting both elements and enclosure attributes', async () => {

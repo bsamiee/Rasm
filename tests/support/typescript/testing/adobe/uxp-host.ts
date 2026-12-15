@@ -14,13 +14,7 @@ class HostEmitter extends EventTarget {
     readonly #events = new Set<string>();
     readonly #onAdd: ((type: string) => void) | undefined;
 
-    constructor({
-        accepts = true,
-        onAdd,
-    }: {
-        readonly accepts?: boolean | ((event: string) => boolean);
-        readonly onAdd?: (type: string) => void;
-    } = {}) {
+    constructor({ accepts = true, onAdd }: { readonly accepts?: boolean | ((event: string) => boolean); readonly onAdd?: (type: string) => void } = {}) {
         super();
         this.#accepts = typeof accepts === 'function' ? accepts : () => accepts;
         this.#onAdd = onAdd;
@@ -61,26 +55,9 @@ const stubGlobals = (entries: Record.ReadonlyRecord<string, unknown>) =>
         { discard: true },
     );
 
-const stubHostRequire = (modules: Record.ReadonlyRecord<string, unknown>, globals: Record.ReadonlyRecord<string, unknown> = {}) =>
-    stubGlobals({
-        ...globals,
-        require: (id: string) => Record.get(modules, id).pipe(Option.getOrThrowWith(() => new Error(`Cannot find module '${id}'`))),
-    });
+const stubHostRequire = (modules: Record.ReadonlyRecord<string, unknown>, globals: Record.ReadonlyRecord<string, unknown> = {}) => stubGlobals({ ...globals, require: (id: string) => Record.get(modules, id).pipe(Option.getOrThrowWith(() => new Error(`Cannot find module '${id}'`))) });
 
-const runVm = (
-    source: string,
-    {
-        sandbox = {},
-        filename = 'host-script.js',
-        es5 = false,
-        timeout = 5000,
-    }: {
-        readonly sandbox?: Record.ReadonlyRecord<string, unknown>;
-        readonly filename?: string;
-        readonly es5?: boolean;
-        readonly timeout?: number;
-    } = {},
-) =>
+const runVm = (source: string, { sandbox = {}, filename = 'host-script.js', es5 = false, timeout = 5000 }: { readonly sandbox?: Record.ReadonlyRecord<string, unknown>; readonly filename?: string; readonly es5?: boolean; readonly timeout?: number } = {}) =>
     Effect.try({
         try: () => {
             const context = createContext({ ...sandbox });
@@ -114,11 +91,7 @@ const UxpHostFixture = {
     makePeerHost: Effect.fnUntraced(function* (initialLevel: string = 'interactive') {
         const observed = yield* Ref.make<readonly string[]>([]);
         const host = { level: initialLevel };
-        return {
-            host,
-            observe: Effect.suspend(() => Ref.update(observed, Array.append(host.level)).pipe(Effect.as(host.level))),
-            seen: Ref.get(observed),
-        };
+        return { host, observe: Effect.suspend(() => Ref.update(observed, Array.append(host.level)).pipe(Effect.as(host.level))), seen: Ref.get(observed) };
     }),
 } as const;
 

@@ -15,21 +15,13 @@ const STRICT = { onExcessProperty: 'error' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const RequestEnvelope = Schema.Struct({
-    jsonrpc: Schema.Literal('2.0'),
-    id: Schema.String,
-    method: Schema.String,
-    params: Schema.Json.pipe(Schema.NullOr, Schema.optionalKey),
-});
+const RequestEnvelope = Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.String, method: Schema.String, params: Schema.Json.pipe(Schema.NullOr, Schema.optionalKey) });
 
 const ChunkFrame = Schema.TaggedStruct('Chunk', { requestId: Schema.String, values: Schema.Array(Schema.Json) });
 const WireFixture = Schema.Struct({
     requests: Schema.Array(RequestEnvelope),
     responses: Schema.Struct({
-        installations: Schema.Struct({
-            installations: Schema.NonEmptyArray(Schema.Json),
-            unreadable: Schema.Array(Schema.Json),
-        }),
+        installations: Schema.Struct({ installations: Schema.NonEmptyArray(Schema.Json), unreadable: Schema.Array(Schema.Json) }),
         pasteboard: Schema.Array(Schema.Json),
         watch: Schema.Json,
         interface: Schema.Json,
@@ -46,16 +38,7 @@ const WireFixture = Schema.Struct({
     }),
     pushes: Schema.Array(Schema.Json),
     chunks: Schema.Struct({ ndjson: Schema.String }),
-    errors: Schema.Struct({
-        actionable: Schema.Json,
-        search: Schema.NonEmptyArray(Schema.Json),
-        foreign: Schema.Struct({
-            name: Schema.String,
-            message: Schema.String,
-            recoverySuggestion: Schema.String,
-            cause: Schema.Json,
-        }),
-    }),
+    errors: Schema.Struct({ actionable: Schema.Json, search: Schema.NonEmptyArray(Schema.Json), foreign: Schema.Struct({ name: Schema.String, message: Schema.String, recoverySuggestion: Schema.String, cause: Schema.Json }) }),
 });
 
 const PUSHED_TAGS = ['installations', 'instances', 'observed', 'session', 'changed'] as const;
@@ -75,11 +58,7 @@ const roundTripStrict = <S extends Schema.Top & { readonly DecodingServices: nev
     return { decoded, encoded, redecoded };
 };
 
-const failureMessage = (attempt: Result.Result<unknown, { readonly message: string }>): string =>
-    Result.match(attempt, {
-        onSuccess: () => '',
-        onFailure: Struct.get('message'),
-    });
+const failureMessage = (attempt: Result.Result<unknown, { readonly message: string }>): string => Result.match(attempt, { onSuccess: () => '', onFailure: Struct.get('message') });
 
 const errorCause = (cause: unknown) => (Error.isError(cause) ? cause : undefined);
 
@@ -222,16 +201,7 @@ describe('automation protocol', () => {
         const classEncoded = Schema.encodeSync(AutomationError)(deepStated);
         assert.isFalse('cause' in classEncoded);
         const wireEncoded = Schema.encodeSync(statedCodec)(deepStated);
-        assert.deepStrictEqual(Schema.decodeUnknownSync(JsonObject)(wireEncoded)['cause'], {
-            name: 'Error',
-            message: 'd1',
-            recoverySuggestion: 'keep d1',
-            cause: {
-                name: 'Error',
-                message: 'd2',
-                recoverySuggestion: 'keep d2',
-            },
-        });
+        assert.deepStrictEqual(Schema.decodeUnknownSync(JsonObject)(wireEncoded)['cause'], { name: 'Error', message: 'd1', recoverySuggestion: 'keep d1', cause: { name: 'Error', message: 'd2', recoverySuggestion: 'keep d2' } });
     });
 
     it('normalizes spoofed and mutated causes and constructs ForeignError instances', () => {
@@ -252,27 +222,13 @@ describe('automation protocol', () => {
         assert.include(failureMessage(Schema.decodeResult(resultCodec, STRICT)({ $error: { message: 3 } })), '$error');
         assert.isAbove(Result.succeed({ $error: fixture.errors.actionable }).pipe(Schema.encodeResult(resultCodec), failureMessage).length, 0);
 
-        const singleKeyTransform = Schema.Struct({ $error: Schema.String }).pipe(
-            Schema.decodeTo(
-                Schema.Struct({ error: Schema.String }),
-                SchemaTransformation.transform({
-                    decode: ({ $error }) => ({ error: $error }),
-                    encode: ({ error }) => ({ $error: error }),
-                }),
-            ),
-        );
+        const singleKeyTransform = Schema.Struct({ $error: Schema.String }).pipe(Schema.decodeTo(Schema.Struct({ error: Schema.String }), SchemaTransformation.transform({ decode: ({ $error }) => ({ error: $error }), encode: ({ error }) => ({ $error: error }) })));
         const transformingResult = Schema.toCodecJson(AutomationError.Result(singleKeyTransform));
         assert.include(failureMessage(Schema.decodeResult(transformingResult, STRICT)({ $error: 'bad' })), '$error');
         assert.isAbove(Result.succeed({ error: 'bad' }).pipe(Schema.encodeResult(transformingResult), failureMessage).length, 0);
 
         const twoKeyTransform = Schema.Struct({ $error: Schema.String, note: Schema.String }).pipe(
-            Schema.decodeTo(
-                Schema.Struct({ error: Schema.String, note: Schema.String }),
-                SchemaTransformation.transform({
-                    decode: ({ $error, note }) => ({ error: $error, note }),
-                    encode: ({ error, note }) => ({ $error: error, note }),
-                }),
-            ),
+            Schema.decodeTo(Schema.Struct({ error: Schema.String, note: Schema.String }), SchemaTransformation.transform({ decode: ({ $error, note }) => ({ error: $error, note }), encode: ({ error, note }) => ({ $error: error, note }) })),
         );
         assert.deepStrictEqual(Schema.decodeSync(Schema.toCodecJson(AutomationError.Result(twoKeyTransform)), STRICT)({ $error: 'ok', note: 'extra' }), Result.succeed({ error: 'ok', note: 'extra' }));
     });
@@ -281,26 +237,8 @@ describe('automation protocol', () => {
         const statedCodec = Schema.toCodecJson(AutomationError.Stated);
         const thrownCodec = Schema.toCodecJson(AutomationError.Thrown);
         const validSearch = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(Array.headNonEmpty(fixture.errors.search));
-        const depth3 = {
-            _tag: 'AutomationError',
-            reason: 'refused',
-            values: [],
-            message: 'd0 refused',
-            cause: {
-                _tag: 'AutomationError',
-                reason: 'refused',
-                values: [],
-                message: 'd1 refused',
-                cause: { ...validSearch, cause: { name: 'Error', message: 'depth-3' } },
-            },
-        };
-        const depth1 = {
-            _tag: 'AutomationError',
-            reason: 'refused',
-            values: [],
-            message: 'd0 refused',
-            cause: { ...validSearch, cause: { name: 'Error', message: 'depth-2' } },
-        };
+        const depth3 = { _tag: 'AutomationError', reason: 'refused', values: [], message: 'd0 refused', cause: { _tag: 'AutomationError', reason: 'refused', values: [], message: 'd1 refused', cause: { ...validSearch, cause: { name: 'Error', message: 'depth-3' } } } };
+        const depth1 = { _tag: 'AutomationError', reason: 'refused', values: [], message: 'd0 refused', cause: { ...validSearch, cause: { name: 'Error', message: 'depth-2' } } };
         const malformedSearch = { _tag: 'SearchError', name: 'SearchError', message: 'No window', cause: { name: 'Error', message: 'd2' } };
 
         assert.include(failureMessage(Schema.decodeResult(statedCodec, STRICT)(depth3)), 'cause');

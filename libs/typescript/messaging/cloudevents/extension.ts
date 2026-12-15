@@ -14,12 +14,7 @@ class Extension<
 > extends Data.Class<{ readonly schema: S }> {
     // --- [SPECIFICATIONS]
 
-    static readonly DistributedTracing = new Extension({
-        schema: Schema.Struct({
-            traceparent: Schema.String.check(Schema.makeFilter((traceparent) => Option.isSome(HttpTraceContext.w3c(Headers.fromInput({ traceparent }))), { expected: 'W3C traceparent' })),
-            tracestate: Schema.optionalKey(CloudEvent.String),
-        }),
-    });
+    static readonly DistributedTracing = new Extension({ schema: Schema.Struct({ traceparent: Schema.String.check(Schema.makeFilter((traceparent) => Option.isSome(HttpTraceContext.w3c(Headers.fromInput({ traceparent }))), { expected: 'W3C traceparent' })), tracestate: Schema.optionalKey(CloudEvent.String) }) });
     static readonly Partitioning = new Extension({ schema: Schema.Struct({ partitionkey: CloudEvent.NonEmptyString }) });
     static readonly Sequence = new Extension({ schema: Schema.Struct({ sequence: CloudEvent.NonEmptyString, sequencetype: Schema.optionalKey(CloudEvent.NonEmptyString) }) });
     static readonly Sampling = new Extension({ schema: Schema.Struct({ sampledrate: CloudEvent.Integer.check(Schema.isGreaterThan(0)) }) });

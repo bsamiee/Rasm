@@ -41,10 +41,7 @@ const CurveKernel = {
                 ];
             });
             const seamed = closed && Array.isArrayNonEmpty(vertices) && Point.distance(last.point, start) === 0;
-            return {
-                segments: (seamed ? Array.modifyHeadNonEmpty(vertices, (first) => ({ ...first, handleIn: last.handleIn })) : [...vertices, { ...last, handleOut: Point.zero }]).map(({ point, handleIn, handleOut }) => [Point.toTuple(point), Point.toTuple(handleIn), Point.toTuple(handleOut)]),
-                closed,
-            };
+            return { segments: (seamed ? Array.modifyHeadNonEmpty(vertices, (first) => ({ ...first, handleIn: last.handleIn })) : [...vertices, { ...last, handleOut: Point.zero }]).map(({ point, handleIn, handleOut }) => [Point.toTuple(point), Point.toTuple(handleIn), Point.toTuple(handleOut)]), closed };
         }),
     contours,
     corner: (join?: typeof Path.Join.Type) => (join === undefined ? {} : { join: String.toLowerCase(join._tag), ...Match.valueTags(join, { Miter: ({ limit }) => ({ miterLimit: limit }), Round: () => ({}), Bevel: () => ({}) }) }),

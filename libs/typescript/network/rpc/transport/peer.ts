@@ -35,10 +35,7 @@ interface Listener<Rpcs extends Rpc.Any, Identity, Flatten extends boolean> {
     readonly peers: Effect.Effect<readonly Peer<Rpcs, Identity, Flatten>[]>;
     readonly changes: Stream.Stream<readonly Peer<Rpcs, Identity, Flatten>[]>;
     readonly get: (key: string) => Effect.Effect<Option.Option<Peer<Rpcs, Identity, Flatten>>>;
-    readonly waitFor: {
-        (match: Predicate.Predicate<Peer<Rpcs, Identity, Flatten>>): Effect.Effect<Peer<Rpcs, Identity, Flatten>>;
-        (match: Predicate.Predicate<Peer<Rpcs, Identity, Flatten>>, timeout: Duration.Input): Effect.Effect<Peer<Rpcs, Identity, Flatten>, RpcError>;
-    };
+    readonly waitFor: { (match: Predicate.Predicate<Peer<Rpcs, Identity, Flatten>>): Effect.Effect<Peer<Rpcs, Identity, Flatten>>; (match: Predicate.Predicate<Peer<Rpcs, Identity, Flatten>>, timeout: Duration.Input): Effect.Effect<Peer<Rpcs, Identity, Flatten>, RpcError> };
 }
 type RouteRequirements<Rpcs extends Rpc.Any, RD = never, EI = never, RAuth = never> = HttpRouter.HttpRouter | RpcSerialization.RpcSerialization | Rpc.MiddlewareClient<Rpcs> | RD | RAuth | HttpRouter.Request.From<'Error', HttpServerError.HttpServerError | EI>;
 
@@ -76,13 +73,7 @@ const connect = Effect.fnUntraced(
 const upgradePeer = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI, RD, EAuth, RAuth, EConnect, EDisconnect, const Flatten extends boolean>(
     group: RpcGroup.RpcGroup<Rpcs>,
     options: ListenBase<Rpcs, Identity, Flatten, EAuth, RAuth, EConnect, EDisconnect>,
-    {
-        links,
-        identify,
-    }: {
-        readonly links: TxSubscriptionRef.TxSubscriptionRef<Record.ReadonlyRecord<string, Peer<Rpcs, Identity, Flatten>>>;
-        readonly identify: Effect.Effect<{ readonly key: string; readonly identity: Identity }, EI, HttpServerRequest.ParsedSearchParams | RD>;
-    },
+    { links, identify }: { readonly links: TxSubscriptionRef.TxSubscriptionRef<Record.ReadonlyRecord<string, Peer<Rpcs, Identity, Flatten>>>; readonly identify: Effect.Effect<{ readonly key: string; readonly identity: Identity }, EI, HttpServerRequest.ParsedSearchParams | RD> },
 ) {
     const [request, { key, identity }, params, scope] = yield* Effect.all([HttpServerRequest.HttpServerRequest, identify, HttpServerRequest.ParsedSearchParams, Effect.scope]);
     const [socket, made, state, ended] = yield* Effect.all([request.upgrade, Deferred.make<Peer<Rpcs, Identity, Flatten>>(), TxRef.make<{ readonly _tag: 'Pending' } | { readonly _tag: 'Connected'; readonly peer: Peer<Rpcs, Identity, Flatten> } | { readonly _tag: 'Disconnected' }>({ _tag: 'Pending' }), Latch.make()]);
@@ -219,12 +210,7 @@ const register = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI
               )
             : Effect.timeoutOrElse(findMatch(match).pipe(Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: Function.constant(Effect.txRetry) })), Effect.tx), { duration, orElse: () => RpcError.of({ _tag: 'DeadlineExceeded', duration }, options.path) });
     }
-    return {
-        peers: links.pipe(TxSubscriptionRef.get, Effect.map(Record.values)),
-        changes: links.pipe(TxSubscriptionRef.changesStream, Stream.map(Record.values)),
-        get: (key: string) => links.pipe(TxSubscriptionRef.get, Effect.map(Record.get(key))),
-        waitFor,
-    };
+    return { peers: links.pipe(TxSubscriptionRef.get, Effect.map(Record.values)), changes: links.pipe(TxSubscriptionRef.changesStream, Stream.map(Record.values)), get: (key: string) => links.pipe(TxSubscriptionRef.get, Effect.map(Record.get(key))), waitFor };
 });
 
 function listen<Rpcs extends Rpc.Any, Identity, RD, EAuth = never, RAuth = never, const Flatten extends boolean = false, EConnect = never, EDisconnect = never>(
@@ -257,12 +243,7 @@ const Peer = {
             highWaterMark,
             disableFatalDefects = true,
             ...serverOptions
-        }: NonNullable<Parameters<typeof Socket.makeWebSocket>[1]> &
-            NonNullable<Parameters<typeof RpcServer.layer>[1]> & {
-                readonly url: URL;
-                readonly peer?: Effect.Effect<UrlParams.Input, E, R> | undefined;
-                readonly redial?: Duration.Input | Schedule.Schedule<unknown, Socket.SocketError> | undefined;
-            },
+        }: NonNullable<Parameters<typeof Socket.makeWebSocket>[1]> & NonNullable<Parameters<typeof RpcServer.layer>[1]> & { readonly url: URL; readonly peer?: Effect.Effect<UrlParams.Input, E, R> | undefined; readonly redial?: Duration.Input | Schedule.Schedule<unknown, Socket.SocketError> | undefined },
     ) => {
         const socketOptions = { openTimeout, protocols, headers, highWaterMark };
         const advertised = Array.map(Array.fromIterable(group.requests.keys()), (tag): readonly [string, string] => [REQUESTS, tag]);
@@ -320,12 +301,7 @@ const Peer = {
             Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.failCause(Cause.fromReasons<never>(cause.reasons.filter(Cause.isInterruptReason))) : Effect.logError(`${url.href}: peer ended, peer identity failed`, cause))),
             Effect.andThen(Effect.never),
         );
-        const server = Effect.map(Effect.context<R | Socket.WebSocketConstructor>(), (services) =>
-            SocketServer.SocketServer.of({
-                address: NetAddress.inetAddressUnsafe(NetAddress.ipv4Unspecified, 0),
-                run: (handler) => Effect.provide(run(handler), services),
-            }),
-        );
+        const server = Effect.map(Effect.context<R | Socket.WebSocketConstructor>(), (services) => SocketServer.SocketServer.of({ address: NetAddress.inetAddressUnsafe(NetAddress.ipv4Unspecified, 0), run: (handler) => Effect.provide(run(handler), services) }));
         return RpcServer.layer(group, { disableFatalDefects, ...serverOptions }).pipe(Layer.provide(RpcServer.layerProtocolSocketServer), Layer.provide(Layer.effect(SocketServer.SocketServer)(server)));
     },
     listen,

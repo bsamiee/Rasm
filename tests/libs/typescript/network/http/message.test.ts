@@ -16,14 +16,7 @@ const NOW_MS = 1_750_000_000_000;
 
 it('decodes RFC 9111 directive arguments and case-insensitive names', () => {
     const decoded = Schema.decodeSync(CacheControl)('PUBLIC, Max-Age=3600, s-maxage=60, stale-while-revalidate=30, immutable, no-cache="set-cookie, authorization"');
-    assert.deepStrictEqual(decoded, {
-        public: true,
-        'max-age': Duration.seconds(3600),
-        's-maxage': Duration.seconds(60),
-        'stale-while-revalidate': Duration.seconds(30),
-        immutable: true,
-        'no-cache': ['set-cookie', 'authorization'],
-    });
+    assert.deepStrictEqual(decoded, { public: true, 'max-age': Duration.seconds(3600), 's-maxage': Duration.seconds(60), 'stale-while-revalidate': Duration.seconds(30), immutable: true, 'no-cache': ['set-cookie', 'authorization'] });
 });
 
 it('encodes qualified directives and delta seconds', () => {
@@ -78,12 +71,7 @@ it.effect(
 
         const custom = Problem.blank('TooManyRequests', { detail: 'slow down' });
         assert.strictEqual(custom.status, 429);
-        assert.deepStrictEqual(yield* Effect.promise(() => HttpServerResponse.toWeb(custom).json()), {
-            type: 'about:blank',
-            status: 429,
-            title: 'Too Many Requests',
-            detail: 'slow down',
-        });
+        assert.deepStrictEqual(yield* Effect.promise(() => HttpServerResponse.toWeb(custom).json()), { type: 'about:blank', status: 429, title: 'Too Many Requests', detail: 'slow down' });
     }),
 );
 
@@ -103,10 +91,7 @@ it.effect.each([
     'rejectStale permits issued offset $issued and expires offset $expires seconds within tolerance',
     Effect.fnUntraced(function* ({ issued, expires }) {
         yield* TestClock.setTime(NOW_MS);
-        yield* HttpSecurityError.rejectStale('sig', Duration.seconds(30), {
-            issued: Option.some(DateTime.makeUnsafe(NOW_MS + issued * 1000)),
-            expires: Option.some(DateTime.makeUnsafe(NOW_MS + expires * 1000)),
-        });
+        yield* HttpSecurityError.rejectStale('sig', Duration.seconds(30), { issued: Option.some(DateTime.makeUnsafe(NOW_MS + issued * 1000)), expires: Option.some(DateTime.makeUnsafe(NOW_MS + expires * 1000)) });
     }),
 );
 
@@ -118,12 +103,7 @@ it.effect.each([
     'rejectStale refuses issued offset $issued and expires offset $expires seconds',
     Effect.fnUntraced(function* ({ issued, expires }) {
         yield* TestClock.setTime(NOW_MS);
-        const failure = yield* Effect.flip(
-            HttpSecurityError.rejectStale('sig', Duration.seconds(30), {
-                issued: Option.some(DateTime.makeUnsafe(NOW_MS + issued * 1000)),
-                expires: Option.some(DateTime.makeUnsafe(NOW_MS + expires * 1000)),
-            }),
-        );
+        const failure = yield* Effect.flip(HttpSecurityError.rejectStale('sig', Duration.seconds(30), { issued: Option.some(DateTime.makeUnsafe(NOW_MS + issued * 1000)), expires: Option.some(DateTime.makeUnsafe(NOW_MS + expires * 1000)) }));
         assert.deepStrictEqual(failure.reason, { _tag: 'Stale', skew: Duration.seconds(31) });
     }),
 );

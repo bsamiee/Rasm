@@ -32,10 +32,7 @@ describe('@rasm/indesign', () => {
                     return [
                         BenchmarkCase.async(bench, `readInDesignShortcuts ${count} entries`, {
                             work: () => run(read),
-                            validate: (shortcuts) =>
-                                assert.deepStrictEqual<unknown>(shortcuts, {
-                                    rows: Array.filterMap(entries, ({ id, letter, context }) => (context === 'DefaultContext' ? Result.succeed([String(id + 10), { shortcut: { key: letter, modifiers: ['command', 'shift'] } }]) : Result.failVoid)),
-                                }),
+                            validate: (shortcuts) => assert.deepStrictEqual<unknown>(shortcuts, { rows: Array.filterMap(entries, ({ id, letter, context }) => (context === 'DefaultContext' ? Result.succeed([String(id + 10), { shortcut: { key: letter, modifiers: ['command', 'shift'] } }]) : Result.failVoid)) }),
                         }),
                     ];
                 }),

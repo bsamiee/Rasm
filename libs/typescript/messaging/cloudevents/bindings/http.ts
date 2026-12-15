@@ -27,17 +27,12 @@ interface DecodeOptions {
 
 const structuredFormats: readonly EventFormat[] = [JsonFormat.event, ProtobufFormat.event];
 const batchedFormats: readonly EventFormat<readonly CloudEvent[]>[] = [JsonFormat.batch, ProtobufFormat.batch];
-const problemStatus = {
-    Malformed: 'BadRequest',
-    UnsupportedMediaType: 'UnsupportedMediaType',
-    UnknownEventType: 'BadRequest',
-    PayloadTooLarge: 'PayloadTooLarge',
-} as const satisfies Record<CloudEventError['reason']['_tag'], HttpStatus.Literal>;
+const problemStatus = { Malformed: 'BadRequest', UnsupportedMediaType: 'UnsupportedMediaType', UnknownEventType: 'BadRequest', PayloadTooLarge: 'PayloadTooLarge' } as const satisfies Record<CloudEventError['reason']['_tag'], HttpStatus.Literal>;
 const streamCacheControl = Schema.encodeSync(CacheControl)({ 'no-cache': true, 'no-transform': true });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const RequestRate = Schema.String.check(Schema.isPattern(/^[1-9]\d*$/u)).pipe(Schema.decodeTo(Schema.Int.check(Schema.isGreaterThan(0)), SchemaTransformation.numberFromString));
+const RequestRate = Schema.String.check(Schema.isPattern(/^[1-9]\d*$/v)).pipe(Schema.decodeTo(Schema.Int.check(Schema.isGreaterThan(0)), SchemaTransformation.numberFromString));
 const AllowedRate = Schema.Union([Schema.Literal('*'), RequestRate]);
 
 const Allow = Schema.String.pipe(Schema.decodeTo(Schema.Array(Schema.Literals([...HttpMethod.all])), SchemaTransformation.transform({ decode: (text): readonly HttpMethod.HttpMethod[] => text.split(',').map(String.trim).filter(HttpMethod.isHttpMethod), encode: (methods) => methods.join(', ') })));
@@ -49,10 +44,7 @@ const encode = <A>(...[value, format]: Message<A>): Result.Result<{ readonly hea
         format === undefined ? ProtocolBinding.http.encode(value) : Result.map(format.encode(value), (wire) => ({ headers: { 'content-type': format.mediaType }, body: Option.some(wire) })),
         ({ headers, body }: { readonly headers: Record.ReadonlyRecord<string, string>; readonly body: Option.Option<string | Uint8Array> }) => ({
             headers,
-            body: Option.match(body, {
-                onNone: () => HttpBody.empty,
-                onSome: (wire) => (Predicate.isString(wire) ? HttpBody.text(wire, headers['content-type']) : HttpBody.uint8Array(wire, headers['content-type'])),
-            }),
+            body: Option.match(body, { onNone: () => HttpBody.empty, onSome: (wire) => (Predicate.isString(wire) ? HttpBody.text(wire, headers['content-type']) : HttpBody.uint8Array(wire, headers['content-type'])) }),
         }),
     );
 
@@ -83,10 +75,7 @@ const structured = <A, E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, f
     return received.pipe(
         Option.flatMapNullishOr((type) => MIMEType.parse(type)?.essence),
         Option.flatMap((essence) => Array.findFirst(formats, (format) => format.mediaType === essence)),
-        Option.match({
-            onNone: () => Effect.fail(CloudEventError.of({ _tag: 'UnsupportedMediaType', received, expected: formats.map((format) => format.mediaType) }, 'content-type')),
-            onSome: (format) => Effect.flatMap(readBody(message, maxBodySize), (bytes) => Effect.fromResult(format.decode(bytes))),
-        }),
+        Option.match({ onNone: () => Effect.fail(CloudEventError.of({ _tag: 'UnsupportedMediaType', received, expected: formats.map((format) => format.mediaType) }, 'content-type')), onSome: (format) => Effect.flatMap(readBody(message, maxBodySize), (bytes) => Effect.fromResult(format.decode(bytes))) }),
     );
 };
 
@@ -96,11 +85,7 @@ const HttpBinding = {
     RequestRate,
     AllowedRate,
     Origin: Schema.Trim.pipe(Schema.decodeTo(Schema.DomainNameFromString), Schema.check(Schema.makeFilter((name) => name !== '.', { expected: 'domain name below the root' })), Schema.decodeTo(Schema.toType(Schema.DomainName), SchemaTransformation.transform({ decode: Host.toRelative, encode: Function.identity }))),
-    ValidationRequest: Schema.Struct({
-        'webhook-request-origin': Schema.optional(Schema.String),
-        'webhook-request-rate': Schema.optional(RequestRate.pipe(Schema.catchDecoding(() => Effect.succeedNone))),
-        'webhook-request-callback': Schema.optional(Schema.String),
-    }),
+    ValidationRequest: Schema.Struct({ 'webhook-request-origin': Schema.optional(Schema.String), 'webhook-request-rate': Schema.optional(RequestRate.pipe(Schema.catchDecoding(() => Effect.succeedNone))), 'webhook-request-callback': Schema.optional(Schema.String) }),
     ValidationResponse: Schema.Struct({ 'webhook-allowed-origin': Schema.optional(Schema.String), 'webhook-allowed-rate': Schema.optional(AllowedRate), allow: Schema.optional(Allow) }),
 
     request: <A>(request: HttpClientRequest.HttpClientRequest, ...message: Message<A>) => Result.map(encode(...message), ({ headers, body }) => request.pipe(HttpClientRequest.setBody(body), HttpClientRequest.setHeaders(headers))),

@@ -10,7 +10,7 @@ import { Relational } from '#/rows';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const failed = /(?<kind>CHECK|UNIQUE|FOREIGN KEY) constraint failed/u;
+const failed = /(?<kind>CHECK|FOREIGN KEY|UNIQUE) constraint failed/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -12,7 +12,7 @@ import { TraceEvent } from '#/trace-event';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const HEAVY = /^(?:@nx\/js|@effect\/platform-node|typescript)(?:\/|$)/u;
+const HEAVY = /^(?:@nx\/js|@effect\/platform-node|typescript)(?:\/|$)/v;
 const NX_READERS = ['plugin-cache-utils', '/daemon/client/'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -55,11 +55,7 @@ const describe = Match.type<unknown>().pipe(
 );
 const stackInfo = () => {
     const frames = getCallSites().map(({ scriptName }) => scriptName);
-    return {
-        at: frames.find((frame) => ownedBy(owners, frame)) ?? '',
-        throughNx: frames.some((frame) => ownedBy(nx, frame) && NX_READERS.some((reader) => frame.includes(reader))),
-        outsideNx: !frames.some((frame) => ownedBy(nx, frame)),
-    };
+    return { at: frames.find((frame) => ownedBy(owners, frame)) ?? '', throughNx: frames.some((frame) => ownedBy(nx, frame) && NX_READERS.some((reader) => frame.includes(reader))), outsideNx: !frames.some((frame) => ownedBy(nx, frame)) };
 };
 const logEffect = (kind: string, what: unknown) => {
     const { at, outsideNx } = stackInfo();

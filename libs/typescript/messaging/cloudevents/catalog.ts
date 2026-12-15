@@ -21,10 +21,7 @@ interface Decoded<D extends Definition> {
 }
 
 type Input<D extends Definition, Id = { readonly id: string }> = Omit<Parameters<typeof CloudEvent.of>[0], 'id' | 'source' | 'data' | 'extensions'> &
-    Id & {
-        readonly source?: string | undefined;
-        readonly extensions?: Decoded<D>['extensions'] | undefined;
-    } & (undefined extends Decoded<D>['data'] ? { readonly data?: Decoded<D>['data'] } : { readonly data: Decoded<D>['data'] });
+    Id & { readonly source?: string | undefined; readonly extensions?: Decoded<D>['extensions'] | undefined } & (undefined extends Decoded<D>['data'] ? { readonly data?: Decoded<D>['data'] } : { readonly data: Decoded<D>['data'] });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -46,10 +43,7 @@ class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Defin
                 ...input,
                 source,
                 data: Option.fromUndefinedOr(yield* Result.mapError(Schema.decodeUnknownResult(Schema.toType(data))(input.data), CloudEventError.from({ _tag: 'Malformed' }, 'data'))),
-                extensions: yield* Option.match(extensions, {
-                    onNone: () => Result.mapError(decodeExtensions(input.extensions ?? {}), CloudEventError.from({ _tag: 'Malformed' }, 'extensions')),
-                    onSome: (extension) => extension.encode(input.extensions ?? {}),
-                }),
+                extensions: yield* Option.match(extensions, { onNone: () => Result.mapError(decodeExtensions(input.extensions ?? {}), CloudEventError.from({ _tag: 'Malformed' }, 'extensions')), onSome: (extension) => extension.encode(input.extensions ?? {}) }),
             };
         });
     }
@@ -73,11 +67,7 @@ class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Defin
         return Result.gen(this, function* () {
             const { data, extensions } = yield* this.#definition(event.type);
             const value = yield* Result.mapError(Schema.decodeUnknownResult(data)(Option.getOrUndefined(event.data), options), CloudEventError.from({ _tag: 'Malformed' }, 'data'));
-            return {
-                event: yield* event.with({ data: Option.fromUndefinedOr(value) }),
-                data: value,
-                extensions: yield* Option.match(extensions, { onNone: () => Result.succeed(event.extensions), onSome: (extension) => extension.read(event) }),
-            };
+            return { event: yield* event.with({ data: Option.fromUndefinedOr(value) }), data: value, extensions: yield* Option.match(extensions, { onNone: () => Result.succeed(event.extensions), onSome: (extension) => extension.read(event) }) };
         });
     }
 

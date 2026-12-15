@@ -153,10 +153,10 @@ describe('Swift benchmark package inference and gate configurations', () => {
             .filter((line) => line.startsWith('would '))
             .map((line) =>
                 line
-                    .replace(/--scratch-path \S+\/tests\/benchmarks\/swift\/\.build(?<trait>\S*) /u, '--scratch-path <scratch>$<trait> ')
+                    .replace(/--scratch-path \S+\/tests\/benchmarks\/swift\/\.build(?<trait>\S*) /v, '--scratch-path <scratch>$<trait> ')
                     .replaceAll(`--enable-build-caching --build-cache-path ${cas} --build-cache-size-limit 4G --enable-build-cache-prefix-mapping `, '<cas> ')
                     .replaceAll(samples, '<samples>')
-                    .replace(/--path \/\S+/u, '--path <temporary>'),
+                    .replace(/--path \/\S+/v, '--path <temporary>'),
             );
         log.mockRestore();
         const exported = '--format histogramSamples --time-units nanoseconds --no-progress --quiet';
@@ -278,32 +278,32 @@ describe('@rasm/nx-swift:bench executor', () => {
         expect({
             smoke: smoke.success,
             ungated,
-            missing: refused(/committed count baseline/u)(missing),
+            missing: refused(/committed count baseline/v)(missing),
             updated: updated.success,
             steady: steady.success,
-            newCompiler: refused(/committed count baseline/u)(newCompiler),
+            newCompiler: refused(/committed count baseline/v)(newCompiler),
             metrics: Record.map(stored.benchmarks.find(({ name }) => name === 'Basic_n=16')?.metrics ?? {}, ({ samples, rounds, unit, budget }) => ({ first: samples[0], freshRounds: (rounds?.length ?? 0) > 1, unit, budget })),
-            slowCheck: refused(/wall_ns.*median-regression/u)(slowCheck),
-            countLabeledGPU: refused(/undecodable.*gpu_ns/u)(countLabeledGPU),
-            incompleteWrite: refused(/failed to write to file.*no space left on device/iu)(incompleteWrite),
-            hexadecimalCount: refused(/undecodable.*mallocCountTotal/u)(hexadecimalCount),
-            costlyUpdate: refused(/alloc_count.*median-regression/u)(costlyUpdate),
-            leakCheck: refused(/zero-tolerance/u)(leakCheck),
-            missingRound: refused(/coverage, digest, or metric metadata changed between rounds/u)(missingRound),
-            missingSuite: refused(/target disappeared from the candidate run.*PreviousBenchmarks/u)(missingSuite),
-            excessSmoke: refused(/must record one measured iteration/u)(excessSmoke),
-            scaled: refused(/undecodable/u)(scaled),
-            hostRefused: refused(/refused by its host.*host busy/u)(hostRefused),
-            failedRun: refused(/Flaky_\(n:_4\).*failed in (?:base|head)-1 run/u)(failedRun),
-            filteredUpdate: refused(/not a partial one/u)(filteredUpdate),
-            missingExecutable: refused(/executable option/u)(missingExecutable),
+            slowCheck: refused(/wall_ns.*median-regression/v)(slowCheck),
+            countLabeledGPU: refused(/undecodable.*gpu_ns/v)(countLabeledGPU),
+            incompleteWrite: refused(/failed to write to file.*no space left on device/iv)(incompleteWrite),
+            hexadecimalCount: refused(/undecodable.*mallocCountTotal/v)(hexadecimalCount),
+            costlyUpdate: refused(/alloc_count.*median-regression/v)(costlyUpdate),
+            leakCheck: refused(/zero-tolerance/v)(leakCheck),
+            missingRound: refused(/coverage, digest, or metric metadata changed between rounds/v)(missingRound),
+            missingSuite: refused(/target disappeared from the candidate run.*PreviousBenchmarks/v)(missingSuite),
+            excessSmoke: refused(/must record one measured iteration/v)(excessSmoke),
+            scaled: refused(/undecodable/v)(scaled),
+            hostRefused: refused(/refused by its host.*host busy/v)(hostRefused),
+            failedRun: refused(/Flaky_\(n:_4\).*failed in (?:base|head)-1 run/v)(failedRun),
+            filteredUpdate: refused(/not a partial one/v)(filteredUpdate),
+            missingExecutable: refused(/executable option/v)(missingExecutable),
             companion: companion.success,
             companionRanInPackage: readFileSync(argsLog, 'utf-8')
                 .trim()
                 .split('\n')
                 .at(-1)
-                ?.replace(/--scratch-path \S+ /u, '--scratch-path <scratch> ')
-                .replace(/--enable-build-caching --build-cache-path \S+ --build-cache-size-limit \S+ --enable-build-cache-prefix-mapping /u, '')
+                ?.replace(/--scratch-path \S+ /v, '--scratch-path <scratch> ')
+                .replace(/--enable-build-caching --build-cache-path \S+ --build-cache-size-limit \S+ --enable-build-cache-prefix-mapping /v, '')
                 .endsWith(`/${PACKAGE}|run --scratch-path <scratch> --force-resolved-versions -c release SmoothnessHost`),
             ledgerRecordedRejection: ledger.includes('\trevert\tmedian-regression') && ledger.includes('\trevert\tzero-tolerance'),
             baselineUntouched: readFileSync(baselinePath, 'utf-8') === recorded,

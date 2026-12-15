@@ -9,18 +9,7 @@ type CauseSchema = Schema.Codec<CauseValue, unknown>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ACTIONABLE = {
-    NotOpen: 'Info',
-    Absent: 'Info',
-    Undelivered: 'Warn',
-    NoChangeSeen: 'Info',
-    UnansweredMayHaveRun: 'Warn',
-    NoBackingStore: 'Warn',
-    FrontElsewhere: 'Warn',
-    AlreadyRunning: 'Info',
-    Cancelled: 'Info',
-    Ended: 'Error',
-} as const satisfies Record<string, LogLevel.Severity>;
+const ACTIONABLE = { NotOpen: 'Info', Absent: 'Info', Undelivered: 'Warn', NoChangeSeen: 'Info', UnansweredMayHaveRun: 'Warn', NoBackingStore: 'Warn', FrontElsewhere: 'Warn', AlreadyRunning: 'Info', Cancelled: 'Info', Ended: 'Error' } as const satisfies Record<string, LogLevel.Severity>;
 const ACTIONABLE_BY_REASON: Record<string, keyof typeof ACTIONABLE> = Record.mapEntries(ACTIONABLE, (_, tag) => [String.uncapitalize(tag), tag]);
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -74,26 +63,12 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
     static readonly #wire = (below?: CauseSchema) => {
         const cause = UndefinedOr.match(below, {
             onUndefined: () => ForeignError.fields.cause,
-            onDefined: (thrown) =>
-                Schema.optionalKey(thrown).pipe(
-                    Schema.decodeTo(Schema.optionalKey(Schema.Unknown), {
-                        decode: SchemaGetter.passthroughSubtype(),
-                        encode: SchemaGetter.transformOptional(flow(Option.filter(Predicate.isNotUndefined), Option.map(AutomationError.normalize))),
-                    }),
-                ),
+            onDefined: (thrown) => Schema.optionalKey(thrown).pipe(Schema.decodeTo(Schema.optionalKey(Schema.Unknown), { decode: SchemaGetter.passthroughSubtype(), encode: SchemaGetter.transformOptional(flow(Option.filter(Predicate.isNotUndefined), Option.map(AutomationError.normalize))) })),
         });
-        const Stated = Schema.Struct({
-            ...AutomationError.fields,
-            _tag: Schema.String.check(Schema.makeFilter((tag) => tag !== SearchError.identifier, { expected: 'non-SearchError module tag' })),
-            reason: Schema.String,
-            cause,
-        }).pipe(
+        const Stated = Schema.Struct({ ...AutomationError.fields, _tag: Schema.String.check(Schema.makeFilter((tag) => tag !== SearchError.identifier, { expected: 'non-SearchError module tag' })), reason: Schema.String, cause }).pipe(
             Schema.decodeTo(Schema.instanceOf(AutomationError), {
                 decode: SchemaGetter.transform(({ _tag, reason, ...fields }) =>
-                    AutomationError.make({
-                        ...fields,
-                        reason: _tag === AutomationError.identifier ? Option.match(Record.get(ACTIONABLE_BY_REASON, reason), { onNone: () => ({ _tag: 'Reported', code: reason }), onSome: (known) => ({ _tag: known }) }) : { _tag: 'Reported', code: reason, module: _tag },
-                    }),
+                    AutomationError.make({ ...fields, reason: _tag === AutomationError.identifier ? Option.match(Record.get(ACTIONABLE_BY_REASON, reason), { onNone: () => ({ _tag: 'Reported', code: reason }), onSome: (known) => ({ _tag: known }) }) : { _tag: 'Reported', code: reason, module: _tag } }),
                 ),
                 encode: SchemaGetter.transform((error) => ({
                     ...Struct.pick(error, ['values', 'recoverySuggestion']),
@@ -105,10 +80,7 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
         );
         const Foreign = Schema.Unknown.check(Schema.makeFilter(Predicate.not(Predicate.hasProperty('_tag')), { expected: 'foreign error without _tag' })).pipe(
             Schema.decodeTo(Schema.Struct({ ...Struct.renameKeys(ForeignError.fields, { domain: 'name' }), cause })),
-            Schema.decodeTo(Schema.instanceOf(ForeignError), {
-                decode: SchemaGetter.transform(ForeignError.of),
-                encode: SchemaGetter.transform((error) => ({ ...Struct.pick(error, ['recoverySuggestion']), name: error.domain, message: error.message, cause: error.cause })),
-            }),
+            Schema.decodeTo(Schema.instanceOf(ForeignError), { decode: SchemaGetter.transform(ForeignError.of), encode: SchemaGetter.transform((error) => ({ ...Struct.pick(error, ['recoverySuggestion']), name: error.domain, message: error.message, cause: error.cause })) }),
         );
         return { Stated, Foreign, Thrown: Schema.Union([AutomationError.#searchLeaf, Stated, Foreign]) };
     };
@@ -123,10 +95,7 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
                 Schema.Unknown.pipe(
                     Schema.refine(isErrorEnvelope, { expected: 'single-key $error envelope' }),
                     Schema.decodeTo(Schema.Struct({ $error: AutomationError.Thrown })),
-                    Schema.decodeTo(Schema.toType(Schema.Result(Schema.Never, AutomationError.Thrown)), {
-                        decode: SchemaGetter.transform(({ $error }) => Result.fail($error)),
-                        encode: SchemaGetter.transform((failed) => ({ $error: Result.merge(failed) })),
-                    }),
+                    Schema.decodeTo(Schema.toType(Schema.Result(Schema.Never, AutomationError.Thrown)), { decode: SchemaGetter.transform(({ $error }) => Result.fail($error)), encode: SchemaGetter.transform((failed) => ({ $error: Result.merge(failed) })) }),
                 ),
                 Schema.toEncoded(value).pipe(
                     Schema.refine((candidate): candidate is A['Encoded'] => !isErrorEnvelope(candidate), { expected: 'non-$error encoded value' }),

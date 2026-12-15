@@ -6,14 +6,7 @@ import { EditorState } from '#/editor/state';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const RequestAlert = <Msg>(
-    h: Html.H<Msg>,
-    options: {
-        readonly error: typeof EditorState.RequestError.Type;
-        readonly conflict?: string | undefined;
-        readonly onField?: ((path: readonly PropertyKey[]) => Msg) | undefined;
-    },
-) => {
+const RequestAlert = <Msg>(h: Html.H<Msg>, options: { readonly error: typeof EditorState.RequestError.Type; readonly conflict?: string | undefined; readonly onField?: ((path: readonly PropertyKey[]) => Msg) | undefined }) => {
     const { error, conflict, onField } = options;
     return EditorState.RequestError.guards.SchemaError(error)
         ? ErrorSummary(h, { props: { issue: Option.some(error.issue) }, onEmit: { Selected: ({ path }) => onField?.(path) } })

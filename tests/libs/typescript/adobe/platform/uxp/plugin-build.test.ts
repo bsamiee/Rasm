@@ -132,7 +132,7 @@ it.live(
         assert.deepStrictEqual(Array.dedupe(Array.map(rows, ({ species: [species], scale }) => `${species} ${scale.join(',')}`)), ['pluginList 1,2', 'toolbar 1,2']);
         assert.sameMembers(Array.flatMap(written.icons, Struct.get('theme')), Struct.keys(TONES));
         assert.sameMembers(Array.flatMap(panel.icons, Struct.get('theme')), Struct.keys(TONES));
-        const variants = Array.cartesianWith(rows, SCALES, (row, scale) => ({ file: join(out, row.path.replace(/\.png$/u, `@${scale}x.png`)), side: ADOBE[row.species[0]] * scale, tone: Array.dedupe(Array.map(row.theme, (each) => TONES[each])) }));
+        const variants = Array.cartesianWith(rows, SCALES, (row, scale) => ({ file: join(out, row.path.replace(/\.png$/v, `@${scale}x.png`)), side: ADOBE[row.species[0]] * scale, tone: Array.dedupe(Array.map(row.theme, (each) => TONES[each])) }));
         const images = yield* Effect.forEach(variants, ({ file }) => Effect.promise(() => sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true })));
         assert.deepStrictEqual(
             Array.zipWith(variants, images, ({ file }, { data, info }) => [file, info.width, info.height, Array.dedupe(Array.filterMap(Array.chunksOf(Array.fromIterable(data), 4), ([red, green, blue, alpha = 0]) => (alpha > 0 ? Result.succeed(`${red},${green},${blue}`) : Result.failVoid)))]),

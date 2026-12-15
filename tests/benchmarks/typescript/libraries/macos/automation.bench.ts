@@ -16,11 +16,7 @@ const DOCUMENT = join(USER.homedir, 'Briefs', 'brief.indd');
 const DOCUMENT_NAME = basename(DOCUMENT);
 const CONTAINER = '[{"key":{"document":{"type":"com.adobe.indesign-document"}},"role":"AXWindow"}]';
 const INITIAL_BUILD = '22.1.0.19';
-const REGIMES = {
-    cold: { build: INITIAL_BUILD, minute: 0, offset: [0, 0], suffix: '' },
-    incremental: { build: INITIAL_BUILD, minute: 5, offset: [0, 0], suffix: '' },
-    shifted: { build: '22.2.0.1', minute: 5, offset: [3, 2], suffix: ' (revised)' },
-} as const;
+const REGIMES = { cold: { build: INITIAL_BUILD, minute: 0, offset: [0, 0], suffix: '' }, incremental: { build: INITIAL_BUILD, minute: 5, offset: [0, 0], suffix: '' }, shifted: { build: '22.2.0.1', minute: 5, offset: [3, 2], suffix: ' (revised)' } } as const;
 const FIELDS = ['Alignment', 'Stroke', 'Corner', 'Spacing', 'Tracking'];
 const DECODE = Schema.decodeSync(Element.Observation);
 const ENCODE = Schema.encodeSync(InterfaceMap.Entry);

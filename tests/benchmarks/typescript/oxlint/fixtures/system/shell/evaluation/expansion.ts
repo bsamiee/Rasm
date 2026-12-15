@@ -36,10 +36,7 @@ type Chunk = Data.TaggedEnum<{
 }>;
 const Chunk = Data.taggedEnum<Chunk>();
 
-type Expansion = Data.TaggedEnum<{
-    Expanded: { readonly fields: readonly Field[]; readonly exact: boolean; readonly refusals: readonly Origin[] };
-    Refused: { readonly origin: Origin };
-}>;
+type Expansion = Data.TaggedEnum<{ Expanded: { readonly fields: readonly Field[]; readonly exact: boolean; readonly refusals: readonly Origin[] }; Refused: { readonly origin: Origin } }>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -321,10 +318,7 @@ const expandParts = (parts: readonly WordPart[], scope: Scope, frame: Frame): St
                                     literal
                                         .matchAll(/\\(?<escaped>[\s\S])|(?<plain>[^\\]+)|\\$/gu)
                                         .flatMap(({ groups: { escaped = '\\', plain } = {} }: RegExpExecArray) =>
-                                            UndefinedOr.match(plain, {
-                                                onUndefined: () => (escaped === '\n' ? Array.empty() : [quote(escaped, secret)]),
-                                                onDefined: (held) => [Chunk.Text({ text: held, quoted: false, split: frame.result && splits(frame), glob: Option.isSome(site.glob), secret })],
-                                            }),
+                                            UndefinedOr.match(plain, { onUndefined: () => (escaped === '\n' ? Array.empty() : [quote(escaped, secret)]), onDefined: (held) => [Chunk.Text({ text: held, quoted: false, split: frame.result && splits(frame), glob: Option.isSome(site.glob), secret })] }),
                                         )
                                         .toArray(),
                                 ),
@@ -347,10 +341,7 @@ const expandParts = (parts: readonly WordPart[], scope: Scope, frame: Frame): St
                                     ),
                                     Option.map(Array.join('')),
                                     Option.map((bytes) => Option.liftThrowable(decodeURIComponent)(dialect.zsh ? bytes : Option.match(String.indexOf(bytes, '%00'), { onNone: () => bytes, onSome: (nul) => bytes.slice(0, nul) }))),
-                                    Option.match({
-                                        onNone: () => Chunk.Refusal({ origin: Origin.Bytes(), certain: true }),
-                                        onSome: Option.match({ onNone: () => Chunk.Unknown({ origin: Origin.Bytes(), certain: true, many: false }), onSome: (decoded) => quote(decoded, secret) }),
-                                    }),
+                                    Option.match({ onNone: () => Chunk.Refusal({ origin: Origin.Bytes(), certain: true }), onSome: Option.match({ onNone: () => Chunk.Unknown({ origin: Origin.Bytes(), certain: true, many: false }), onSome: (decoded) => quote(decoded, secret) }) }),
                                 ),
                             ),
                             Match.orElse(() => quote(value, secret)),
@@ -439,11 +430,7 @@ const expandParts = (parts: readonly WordPart[], scope: Scope, frame: Frame): St
                 ArithmExp: ({ x }): Step =>
                     Tuple.evolve(calculate(x, from, frame), [
                         undefined,
-                        Integer.$match({
-                            Known: ({ value }) => [emit(`${value}`, frame)],
-                            Unknown: () => [Chunk.Refusal({ origin: Origin.Arithmetic(), certain: false }), obscure(Origin.Arithmetic(), frame)],
-                            Refused: () => [Chunk.Refusal({ origin: Origin.Arithmetic(), certain: true })],
-                        }),
+                        Integer.$match({ Known: ({ value }) => [emit(`${value}`, frame)], Unknown: () => [Chunk.Refusal({ origin: Origin.Arithmetic(), certain: false }), obscure(Origin.Arithmetic(), frame)], Refused: () => [Chunk.Refusal({ origin: Origin.Arithmetic(), certain: true })] }),
                     ]),
                 ExtGlob: ({ pattern }): Step => [from, [Chunk.Unknown({ origin: Origin.Glob({ text: pattern?.value ?? '' }), certain: false, many: !site.single && Option.isSome(site.glob) })]],
                 BraceExp: (): Step => [from, [Chunk.Unknown({ origin: Origin.Braces(), certain: false, many: true })]],
@@ -476,12 +463,7 @@ const end =
     (state: Splitting): Splitting =>
         Match.value({ edge: state.edge, space }).pipe(
             Match.withReturnType<Splitting>(),
-            Match.when({ edge: 'Field' }, () => ({
-                fields: [...state.fields, ...(nulls || Array.isReadonlyArrayNonEmpty(state.current.segments) ? [state.current] : Array.empty())],
-                current: blank,
-                edge: space ? 'Closed' : 'Start',
-                exact: state.exact && state.current.certain,
-            })),
+            Match.when({ edge: 'Field' }, () => ({ fields: [...state.fields, ...(nulls || Array.isReadonlyArrayNonEmpty(state.current.segments) ? [state.current] : Array.empty())], current: blank, edge: space ? 'Closed' : 'Start', exact: state.exact && state.current.certain })),
             Match.when({ space: false }, () => ({ ...state, edge: 'Start' })),
             Match.when({ edge: 'Closed' }, () => state),
             Match.orElse(() => ({ ...state, edge: 'Separated' })),
@@ -506,17 +488,7 @@ const Expansion = {
     expand: (
         word: Word,
         dialect: Dialect,
-        {
-            scope = Scope.empty(dialect),
-            braces = Option.none,
-            role = 'Argument',
-            secret = Function.constFalse,
-        }: {
-            readonly scope?: Scope;
-            readonly braces?: Braces['split'];
-            readonly role?: keyof typeof place;
-            readonly secret?: Frame['secret'];
-        } = {},
+        { scope = Scope.empty(dialect), braces = Option.none, role = 'Argument', secret = Function.constFalse }: { readonly scope?: Scope; readonly braces?: Braces['split']; readonly role?: keyof typeof place; readonly secret?: Frame['secret'] } = {},
     ): { readonly expansion: Expansion; readonly scope: Scope } => {
         const site = place[role](dialect);
         const frame: Frame = { dialect, site, quoted: Option.isSome(site.heredoc), result: false, secret };

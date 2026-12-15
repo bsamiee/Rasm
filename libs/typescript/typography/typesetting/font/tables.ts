@@ -54,21 +54,7 @@ const RECORDS = {
     },
     typo: { sTypoAscender: 'int16', sTypoDescender: 'int16' },
     post: { version: 'uint32', italicAngle: 'fixed', underlinePosition: 'int16', underlineThickness: 'int16', isFixedPitch: 'uint32' },
-    head: {
-        majorVersion: 'uint16',
-        minorVersion: 'uint16',
-        fontRevision: 'fixed',
-        checksumAdjustment: 'uint32',
-        magicNumber: 'uint32',
-        flags: 'uint16',
-        unitsPerEm: 'uint16',
-        created: 'longDateTime',
-        modified: 'longDateTime',
-        xMin: 'int16',
-        yMin: 'int16',
-        xMax: 'int16',
-        yMax: 'int16',
-    },
+    head: { majorVersion: 'uint16', minorVersion: 'uint16', fontRevision: 'fixed', checksumAdjustment: 'uint32', magicNumber: 'uint32', flags: 'uint16', unitsPerEm: 'uint16', created: 'longDateTime', modified: 'longDateTime', xMin: 'int16', yMin: 'int16', xMax: 'int16', yMax: 'int16' },
     fvar: { majorVersion: 'uint16', minorVersion: 'uint16', axesArrayOffset: 'uint16', reserved: 'uint16', axisCount: 'uint16', axisSize: 'uint16', instanceCount: 'uint16', instanceSize: 'uint16' },
     instanceRecord: { subfamilyNameID: 'uint16', flags: 'uint16' },
     coordinate: { coordinate: 'fixed' },
@@ -118,10 +104,7 @@ class NamedInstance extends Schema.Opaque<NamedInstance>()(Schema.Struct({ subfa
 class Bytes extends Schema.Opaque<Bytes>()(Schema.Struct({ data: Schema.Uint8Array })) {}
 class NameRecord extends Schema.Opaque<NameRecord>()(Schema.Struct({ ...Struct.Record(['platformId', 'encodingId', 'languageId', 'nameId'], Schema.Int), data: Schema.Uint8Array })) {}
 const decodeTable = <To extends Schema.Constraint, From extends Schema.Constraint & { readonly Type: Bytes }>(to: To, expected: string, parse: (view: DataView, input: NoInfer<From['Type']>) => To['Encoded']) =>
-    Schema.decodeTo<To, From>(to, {
-        decode: SchemaGetter.transformEffect((input) => Effect.try({ try: () => parse(new DataView(input.data.buffer, input.data.byteOffset, input.data.byteLength), input), catch: () => new SchemaIssue.InvalidValue({ expected }) })),
-        encode: SchemaGetter.forbiddenEncoding,
-    });
+    Schema.decodeTo<To, From>(to, { decode: SchemaGetter.transformEffect((input) => Effect.try({ try: () => parse(new DataView(input.data.buffer, input.data.byteOffset, input.data.byteLength), input), catch: () => new SchemaIssue.InvalidValue({ expected }) })), encode: SchemaGetter.forbiddenEncoding });
 const Os2Table = Bytes.pipe(
     decodeTable(Os2, 'OS/2 fsType inside the table', (view) => {
         const { fsType } = read(RECORDS.os2, view, 0);

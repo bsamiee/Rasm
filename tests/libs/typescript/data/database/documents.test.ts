@@ -18,12 +18,7 @@ const legacy = { version: 1, name: 'Alpha' };
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Current = Schema.Struct({ version: Schema.Literal(2), title: Schema.String, tags: Schema.Array(Schema.String) });
-const Legacy = Schema.Struct({ version: Schema.Literal(1), name: Schema.String }).pipe(
-    Schema.decodeTo(Current, {
-        decode: SchemaGetter.transform(({ name }: { readonly name: string }) => ({ version: 2 as const, title: name, tags: [] })),
-        encode: SchemaGetter.forbiddenEncoding,
-    }),
-);
+const Legacy = Schema.Struct({ version: Schema.Literal(1), name: Schema.String }).pipe(Schema.decodeTo(Current, { decode: SchemaGetter.transform(({ name }: { readonly name: string }) => ({ version: 2 as const, title: name, tags: [] })), encode: SchemaGetter.forbiddenEncoding }));
 const docs = Table.make('docs', { id: Schema.String, label: Schema.String, payload: Schema.fromJsonString(Current) }, { documents: { payload: [Legacy.pipe(Schema.fromJsonString)] } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

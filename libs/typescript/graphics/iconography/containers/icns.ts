@@ -92,7 +92,7 @@ const Entry = Schema.TaggedUnion({
     Image: { type: Type, png: Schema.Uint8Array },
     Opaque: {
         tag: Schema.String.check(
-            Schema.isPattern(/^[^Ā-\u{10FFFF}]{4}$/u),
+            Schema.isPattern(/^[^Ā-\u{10FFFF}]{4}$/v),
             Schema.makeFilter((tag: string) => !isReserved(tag)),
         ),
         bytes: Schema.Uint8Array,
@@ -101,11 +101,7 @@ const Entry = Schema.TaggedUnion({
 const chunkOf = Entry.match({ Image: ({ type, png }) => ({ tag: type, payload: png }), Opaque: ({ tag, bytes }) => ({ tag, payload: bytes }) });
 const rowOf = ({ tag, payload }: Parameters<typeof IcnsFile.encode>[0][number]) => ({ tag, payloadSize: payload.byteLength });
 
-class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')({
-    entries: Schema.NonEmptyArray(Entry),
-    toc: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(true))),
-    version: Schema.optionalKey(Schema.Finite),
-}) {
+class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')({ entries: Schema.NonEmptyArray(Entry), toc: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(true))), version: Schema.optionalKey(Schema.Finite) }) {
     // --- [FORMAT]
 
     static readonly types = types;
@@ -128,14 +124,7 @@ class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')
         );
         const version = yield* versions.length > 1 ? IconographyError.of({ _tag: 'Conflict', key: VersionTag.literal }, subject) : Effect.try({ try: () => Array.head(versions).pipe(Option.map((payload) => Version.decode(payload))), catch: malformed });
         const icns = yield* Schema.decodeUnknownEffect(Icns)({
-            entries: listed.map(({ tag, payload }) =>
-                (hasPngSignature(payload) ? decodeType(tag) : Option.none()).pipe(
-                    Option.match({
-                        onNone: () => ({ _tag: 'Opaque', tag, bytes: payload.slice() }),
-                        onSome: (type) => ({ _tag: 'Image', type, png: payload.slice() }),
-                    }),
-                ),
-            ),
+            entries: listed.map(({ tag, payload }) => (hasPngSignature(payload) ? decodeType(tag) : Option.none()).pipe(Option.match({ onNone: () => ({ _tag: 'Opaque', tag, bytes: payload.slice() }), onSome: (type) => ({ _tag: 'Image', type, png: payload.slice() }) }))),
             toc: Option.isSome(toc),
             ...version.pipe(
                 Option.map((value) => ({ version: value })),

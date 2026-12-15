@@ -122,12 +122,7 @@ const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: Reque
                               : basedOn;
                           const differing = yield* readDiffering(style, held, { base: InDesign.domObject(base) ? yield* Properties.all(base) : Record.empty<string, unknown>(), except: cases.ParagraphStyle.fields });
                           const settings = yield* Option.liftPredicate(style, InDesign.paragraphStyle).pipe(Option.map(TextSettings.read), Effect.transposeOption);
-                          return yield* Properties.pick(view, style, () => ({
-                              group: Array.filterMap(ancestors, (ancestor) => (InDesign.named(ancestor) && !InDesign.document(ancestor) ? Result.succeed(ancestor.name) : Result.failVoid)),
-                              basedOn: InDesign.ancestors(basedOn, 'basedOn'),
-                              differing,
-                              settings,
-                          }));
+                          return yield* Properties.pick(view, style, () => ({ group: Array.filterMap(ancestors, (ancestor) => (InDesign.named(ancestor) && !InDesign.document(ancestor) ? Result.succeed(ancestor.name) : Result.failVoid)), basedOn: InDesign.ancestors(basedOn, 'basedOn'), differing, settings }));
                       }),
                   ),
                   Match.when(InDesign.story, (story) => Properties.pick(cases.Story, story, () => ({ overset: story.length - Number.sumAll(Array.map(story.textContainers, (each) => each.characters.length)), styles: Array.dedupe(Array.map(story.paragraphs.everyItem().appliedParagraphStyle, Struct.get('name'))) }))),

@@ -17,13 +17,7 @@ vi.mock(import('@rasm/nx/runtime'), async (actual) => {
         const withScheduler = transport.scheduler === undefined ? withClock : Effect.provideService(withClock, Scheduler.Scheduler, transport.scheduler);
         return actualRuntime.provide(withScheduler);
     };
-    return {
-        Runtime: Object.assign(<A, E>(effect: Effect.Effect<A, E, Runtime['Services']>) => provide(effect).pipe(Effect.runPromise), {
-            layer: actualRuntime.layer,
-            provide,
-            normalizeError: actualRuntime.normalizeError,
-        }),
-    };
+    return { Runtime: Object.assign(<A, E>(effect: Effect.Effect<A, E, Runtime['Services']>) => provide(effect).pipe(Effect.runPromise), { layer: actualRuntime.layer, provide, normalizeError: actualRuntime.normalizeError }) };
 });
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -46,12 +40,7 @@ const revision = (state: string, crxVersion: string) => ({ state, distributionCh
 
 const prepareClipper = async (workspace: Workspace, stated: { readonly item?: string }, ...tags: readonly string[]) => {
     const manifest = '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }';
-    workspace.install(import.meta.resolve('@rasm/nx-chrome/package.json')).write({
-        '.gitignore': '*.zip\nnode_modules\n',
-        'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }',
-        'clipper/manifest.json': manifest,
-        'clipper/store.json': Formatter.formatJson({ ...stated, ...LISTING }),
-    });
+    workspace.install(import.meta.resolve('@rasm/nx-chrome/package.json')).write({ '.gitignore': '*.zip\nnode_modules\n', 'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }', 'clipper/manifest.json': manifest, 'clipper/store.json': Formatter.formatJson({ ...stated, ...LISTING }) });
     await workspace.zip('clipper/clipper.zip', { 'manifest.json': manifest });
     workspace.committed(...tags);
     return workspace.graph(chrome);
@@ -107,7 +96,7 @@ describe('@rasm/nx-chrome publish to Chrome Web Store', () => {
 
         await workspace.execute(publish, { graph, project: 'clipper', target: 'nx-release-publish' });
 
-        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^skipped \S+clipper\.zip for https:\/\/chrome\.google\.com\/webstore\/devconsole: \S+clipper\/store\.json states no item, which deploy creates$/u));
+        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^skipped \S+clipper\.zip for https:\/\/chrome\.google\.com\/webstore\/devconsole: \S+clipper\/store\.json states no item, which deploy creates$/v));
         expect(store.asked()).toStrictEqual([]);
     });
 
@@ -156,7 +145,7 @@ describe('@rasm/nx-chrome publish to Chrome Web Store', () => {
         store.answer(...STATUS, Response.json({ itemId: ITEM }));
         store.answer(...UPLOAD, Response.json({ itemId: ITEM, crxVersion: '1.2.3', uploadState: 'FAILED' }));
 
-        await expect(workspace.execute(publish, { graph, project: 'clipper', target: 'nx-release-publish' })).rejects.toThrow(/clipper\.zip upload: refused \(FAILED\)/u);
+        await expect(workspace.execute(publish, { graph, project: 'clipper', target: 'nx-release-publish' })).rejects.toThrow(/clipper\.zip upload: refused \(FAILED\)/v);
         expect(store.asked()).not.toContain(PUBLISH_CALL);
     });
 
@@ -171,7 +160,7 @@ describe('@rasm/nx-chrome publish to Chrome Web Store', () => {
         await workspace.execute(publish, { graph, project: 'clipper', target: 'nx-release-publish' }, { dryRun: true });
 
         expect(log).toHaveBeenCalledWith('dry-run clipper: no tag at HEAD');
-        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^would publish \S+clipper\.zip to https:\/\/chrome\.google\.com\/webstore\/devconsole: no version$/u));
+        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^would publish \S+clipper\.zip to https:\/\/chrome\.google\.com\/webstore\/devconsole: no version$/v));
         expect(store.asked()).toStrictEqual([STATUS_CALL]);
     });
 });

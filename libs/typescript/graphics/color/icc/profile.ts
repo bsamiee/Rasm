@@ -115,10 +115,7 @@ const Facts = Schema.Struct(Struct.pick(IccProfile.fields, ['header', 'version']
 
 const load = Function.memoize((source: IccProfile['source']) => {
     const subject = source._tag === 'Builtin' ? source.name : 'ICC profile';
-    return Result.try({
-        try: () => new jsColorEngine.Profile(Source.match(source, { Builtin: ({ name }) => name, Bytes: ({ bytes }) => bytes })),
-        catch: ColorError.from({ _tag: 'Profile' }, subject),
-    }).pipe(
+    return Result.try({ try: () => new jsColorEngine.Profile(Source.match(source, { Builtin: ({ name }) => name, Bytes: ({ bytes }) => bytes })), catch: ColorError.from({ _tag: 'Profile' }, subject) }).pipe(
         Result.filterOrFail(
             ({ loaded }) => loaded,
             ({ lastError }) => ColorError.of({ _tag: 'Profile' }, subject, lastError),
@@ -129,10 +126,9 @@ const load = Function.memoize((source: IccProfile['source']) => {
 const described = (source: IccProfile['source']) =>
     Result.gen(function* () {
         const engine = yield* load(source);
-        const { header, version } = yield* decodeFacts({
-            header: { profileClass: engine.header.pClass, dataSpace: engine.colorSpace, pcs: engine.pcs },
-            version: Predicate.isString(engine.header.version) ? engine.header.version : `${engine.version}.0.0`,
-        }).pipe(Result.mapError(ColorError.from({ _tag: 'Profile' }, engine.name)));
+        const { header, version } = yield* decodeFacts({ header: { profileClass: engine.header.pClass, dataSpace: engine.colorSpace, pcs: engine.pcs }, version: Predicate.isString(engine.header.version) ? engine.header.version : `${engine.version}.0.0` }).pipe(
+            Result.mapError(ColorError.from({ _tag: 'Profile' }, engine.name)),
+        );
         const measured = yield* Result.transposeMapOption(
             Option.liftPredicate(header, ({ profileClass, dataSpace }) => profileClass !== 'link' && dataSpace === 'RGB'),
             () => measure(engine, Raster.ramps),

@@ -52,11 +52,7 @@ describe(readToolCatalog, () => {
                 ['zoomTool', { label: 'Zoom Tool' }],
             ],
         },
-        {
-            label: 'Illustrator catalog while excluding sibling host catalog and non-tool triggers',
-            schemes: Option.some(['adbai', 'adobe+ilst']),
-            expected: [['Adobe Brush Tool', { label: 'Paintbrush Tool', help: 'https://helpx.adobe.com/illustrator/using/tool-techniques/paintbrush-tool.html' }]],
-        },
+        { label: 'Illustrator catalog while excluding sibling host catalog and non-tool triggers', schemes: Option.some(['adbai', 'adobe+ilst']), expected: [['Adobe Brush Tool', { label: 'Paintbrush Tool', help: 'https://helpx.adobe.com/illustrator/using/tool-techniques/paintbrush-tool.html' }]] },
     ] as const)(
         'returns exact tool_technique rows for $label',
         Effect.fnUntraced(function* ({ schemes, expected }) {

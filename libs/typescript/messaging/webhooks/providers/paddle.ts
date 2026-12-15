@@ -6,11 +6,7 @@ import { Scheme } from '#/signing/scheme';
 
 const Paddle = Endpoint.make({
     protocol: Scheme.paddle,
-    payload: Schema.Struct({
-        ...Struct.Record(['event_id', 'event_type', 'notification_id'], Schema.NonEmptyString),
-        occurred_at: Schema.DateTimeUtcFromString,
-        data: Schema.JsonObject,
-    }),
+    payload: Schema.Struct({ ...Struct.Record(['event_id', 'event_type', 'notification_id'], Schema.NonEmptyString), occurred_at: Schema.DateTimeUtcFromString, data: Schema.JsonObject }),
     tolerance: Duration.seconds(5),
     deliveryId: Struct.get('event_id'),
     eventType: Struct.get('event_type'),

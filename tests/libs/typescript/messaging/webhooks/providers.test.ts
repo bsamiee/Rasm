@@ -26,13 +26,7 @@ const { url, transport } = DeliveryFixture;
 const providerSecret = Redacted.make('provider-secret');
 const now = 1_700_000_000_000;
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
-const node = {
-    nodeID: 'nFJw3SRKTM59',
-    deviceName: 'alice-workstation1.yak-bebop.ts.net',
-    managedBy: 'alice@example.com',
-    actor: 'alice@example.com',
-    url: 'https://console.tailscale.com/admin/machines/100.12.345.67',
-};
+const node = { nodeID: 'nFJw3SRKTM59', deviceName: 'alice-workstation1.yak-bebop.ts.net', managedBy: 'alice@example.com', actor: 'alice@example.com', url: 'https://console.tailscale.com/admin/machines/100.12.345.67' };
 const envelope = { timestamp: '2022-09-21T13:59:02.949217-04:00', version: 1, tailnet: 'example.com', message: 'Documented event' };
 const samples = {
     Other: [
@@ -159,16 +153,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         yield* TestClock.setTime(now);
         const [slackSender, slackReceiver] = yield* Effect.all([Sender.make({ endpoint: Slack, secrets: [providerSecret], egress: Egress.permissive }), Receiver.make({ endpoint: Slack, secrets: [providerSecret] })]);
-        const slackCallbackBytes = yield* Slack.encode({
-            type: 'event_callback',
-            token: 'tok',
-            api_app_id: 'A1',
-            event_id: 'Ev1',
-            event_time: DateTime.makeUnsafe(now),
-            event: { type: 'app_mention', user: 'U1' },
-            team_id: null,
-            enterprise_id: 'E123',
-        });
+        const slackCallbackBytes = yield* Slack.encode({ type: 'event_callback', token: 'tok', api_app_id: 'A1', event_id: 'Ev1', event_time: DateTime.makeUnsafe(now), event: { type: 'app_mention', user: 'U1' }, team_id: null, enterprise_id: 'E123' });
         const slackRateLimitedBytes = yield* Slack.encode({ type: 'app_rate_limited', token: 'tok', team_id: 'T1', api_app_id: 'A1', minute_rate_limited: DateTime.makeUnsafe(now) });
         const [callbackSigned, rateLimitedSigned] = yield* Effect.all([slackSender.sign(Fixture.post(slackCallbackBytes, url), 'ignored'), slackSender.sign(Fixture.post(slackRateLimitedBytes, url), 'ignored')]);
         const [slackCallback, slackRateLimited] = yield* Effect.all([slackReceiver.verify(HttpServerRequest.fromClientRequest(callbackSigned)), slackReceiver.verify(HttpServerRequest.fromClientRequest(rateLimitedSigned))]);
@@ -224,18 +209,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         yield* TestClock.setTime(now);
         const [linearSender, linearReceiver] = yield* Effect.all([Sender.make({ endpoint: Linear, secrets: [providerSecret], egress: Egress.permissive }), Receiver.make({ endpoint: Linear, secrets: [providerSecret] })]);
-        const staleLinearBytes = yield* Linear.encode({
-            action: 'create',
-            type: 'Issue',
-            createdAt: DateTime.makeUnsafe(now),
-            data: { id: 'iss_1' },
-            actor: null,
-            updatedFrom: null,
-            url: null,
-            organizationId: 'org_1',
-            webhookTimestamp: DateTime.makeUnsafe(now - 120_000),
-            webhookId: 'wh_1',
-        });
+        const staleLinearBytes = yield* Linear.encode({ action: 'create', type: 'Issue', createdAt: DateTime.makeUnsafe(now), data: { id: 'iss_1' }, actor: null, updatedFrom: null, url: null, organizationId: 'org_1', webhookTimestamp: DateTime.makeUnsafe(now - 120_000), webhookId: 'wh_1' });
         assert.strictEqual(yield* Fixture.verdict(linearReceiver, yield* linearSender.sign(Fixture.post(staleLinearBytes, url), 'lin_1')), 'Stale');
     }, Effect.provide(layer)),
 );

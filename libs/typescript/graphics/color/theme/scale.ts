@@ -5,10 +5,7 @@ import { Color } from '#/color';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scale')({
-    backdrops: Schema.NonEmptyArray(Color),
-    stops: Schema.NonEmptyArray(Color),
-}) {
+class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scale')({ backdrops: Schema.NonEmptyArray(Color), stops: Schema.NonEmptyArray(Color) }) {
     // --- [CONSTRUCTORS]
 
     static readonly solve = (

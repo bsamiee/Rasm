@@ -11,19 +11,13 @@ import { PdfObject } from '#/pdf-object';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const STAMPS = {
-    'adbe.x509.rsa_sha1': undefined,
-    'adbe.pkcs7.sha1': undefined,
-    'adbe.pkcs7.detached': 'attribute',
-    'ETSI.CAdES.detached': 'attribute',
-    'ETSI.RFC3161': 'contents',
-} as const satisfies Record<string, string | undefined> & Record<SubFilter, string>;
+const STAMPS = { 'adbe.x509.rsa_sha1': undefined, 'adbe.pkcs7.sha1': undefined, 'adbe.pkcs7.detached': 'attribute', 'ETSI.CAdES.detached': 'attribute', 'ETSI.RFC3161': 'contents' } as const satisfies Record<string, string | undefined> & Record<SubFilter, string>;
 const PERMISSIONS = [1, 2, 3] as const satisfies readonly NonNullable<SignOptions['certification']>['permissions'][];
 const DOC_MDP = { method: 'DocMDP', permissions: 2 } as const;
 const SHORT_NAMES: Readonly<Record<string, string>> = { '2.5.4.3': 'CN', '2.5.4.7': 'L', '2.5.4.8': 'ST', '2.5.4.10': 'O', '2.5.4.11': 'OU', '2.5.4.6': 'C', '2.5.4.9': 'STREET', '0.9.2342.19200300.100.1.25': 'DC', '0.9.2342.19200300.100.1.1': 'UID' };
-const RESERVED = /[",+;<>\\]|^[ #]| $/gu;
-const CONTENTS = /^<[\s\dA-F]*>$/iu;
-const END_OF_FILE = /%%EOF(?:\r\n|\r|\n)?/gu;
+const RESERVED = /["+,;<>\\]|^[ #]| $/gv;
+const CONTENTS = /^<[\s\da-f]*>$/iv;
+const END_OF_FILE = /%%EOF(?:\r\n|\r|\n)?/gv;
 const MUPDF = { _tag: 'Engine', engine: 'mupdf' } as const satisfies PdfError['reason'];
 const PKIJS = { _tag: 'Engine', engine: 'pkijs' } as const satisfies PdfError['reason'];
 
@@ -31,17 +25,9 @@ const PKIJS = { _tag: 'Engine', engine: 'pkijs' } as const satisfies PdfError['r
 
 const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 
-const Dictionary = Schema.Struct({
-    subFilter: Schema.Literals(Struct.keys(STAMPS)),
-    byteRange: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural, Schema.Natural]),
-    contents: Schema.Uint8Array,
-    certification: Schema.Option(Schema.Literals(PERMISSIONS)),
-});
+const Dictionary = Schema.Struct({ subFilter: Schema.Literals(Struct.keys(STAMPS)), byteRange: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural, Schema.Natural]), contents: Schema.Uint8Array, certification: Schema.Option(Schema.Literals(PERMISSIONS)) });
 
-const Field = Schema.TaggedUnion({
-    Unsigned: { field: Schema.String },
-    Signed: { field: Schema.String, ...Struct.omit(Dictionary.fields, ['contents']), revision: Revision },
-});
+const Field = Schema.TaggedUnion({ Unsigned: { field: Schema.String }, Signed: { field: Schema.String, ...Struct.omit(Dictionary.fields, ['contents']), revision: Revision } });
 
 const History = Schema.TaggedUnion({ Valid: {}, Violated: { revision: Revision } });
 
@@ -73,10 +59,7 @@ const terminals = (node: PDFObject, parents: readonly string[] = [], seen: HashS
     const visited = node.isIndirect() ? HashSet.add(seen, node.asIndirect()) : seen;
     return Array.match(
         PdfObject.elements(node.get('Kids')).filter((kid) => (!kid.isIndirect() || !HashSet.has(visited, kid.asIndirect())) && kid.get('T').isString()),
-        {
-            onEmpty: () => [{ field: path.join('.'), node }],
-            onNonEmpty: (kids) => kids.flatMap((kid) => terminals(kid, path, visited)),
-        },
+        { onEmpty: () => [{ field: path.join('.'), node }], onNonEmpty: (kids) => kids.flatMap((kid) => terminals(kid, path, visited)) },
     );
 };
 
@@ -123,11 +106,7 @@ const listed = Effect.fnUntraced(function* (bytes: Uint8Array) {
 const examine = (engine: Effect.Success<typeof pkijs>, { cms, data, subject }: { readonly cms: SignedData; readonly data: ArrayBuffer; readonly subject: string }) =>
     Effect.tryPromise({ try: () => cms.verify({ signer: 0, data, extendedMode: true }), catch: (cause) => (cause instanceof engine.SignedDataVerifyError ? cause : PdfError.of(PKIJS, subject, cause)) }).pipe(
         Effect.catchIf((failure) => failure instanceof engine.SignedDataVerifyError, Effect.succeed),
-        Effect.map(({ signatureVerified, signerCertificate, date }) => ({
-            intact: signatureVerified === true,
-            certificate: Option.fromNullishOr(signerCertificate),
-            signedAt: signatureVerified === true ? Option.fromUndefinedOr(date) : Option.none(),
-        })),
+        Effect.map(({ signatureVerified, signerCertificate, date }) => ({ intact: signatureVerified === true, certificate: Option.fromNullishOr(signerCertificate), signedAt: signatureVerified === true ? Option.fromUndefinedOr(date) : Option.none() })),
     );
 
 const rooted = (validation: CertificateChainValidationEngine, certificate: Certificate, path: HashSet.HashSet<Certificate> = HashSet.empty()): Effect.Effect<'Untrusted' | 'Incomplete', PdfError> =>
@@ -144,10 +123,7 @@ const catalog = flow(
 
 const write = Effect.fnUntraced(function* (bytes: Uint8Array, subject: string, run: (document: PDF) => Promise<Pick<SignResult, 'bytes' | 'warnings'>>) {
     const [{ TimestampError }, document] = yield* Effect.all([Libpdf.engine, Libpdf.load(bytes)]);
-    const { bytes: written, warnings } = yield* Effect.tryPromise({
-        try: () => run(document),
-        catch: (cause) => PdfError.of(cause instanceof TimestampError ? { _tag: 'Unavailable' } : { _tag: 'Engine', engine: 'libpdf' }, subject, cause),
-    });
+    const { bytes: written, warnings } = yield* Effect.tryPromise({ try: () => run(document), catch: (cause) => PdfError.of(cause instanceof TimestampError ? { _tag: 'Unavailable' } : { _tag: 'Engine', engine: 'libpdf' }, subject, cause) });
     yield* Effect.forEach(warnings, ({ code, message }) => Effect.logWarning(message).pipe(Effect.annotateLogs({ code, subject })), { discard: true });
     return written;
 });
@@ -160,12 +136,7 @@ const Signatures = {
     Verification,
     list: Effect.fn('Signatures.list')(function* (bytes: Uint8Array) {
         const { fields } = yield* listed(bytes);
-        return fields.map(({ field, signature }) =>
-            Option.match(signature, {
-                onNone: () => Field.cases.Unsigned.make({ field }),
-                onSome: ({ contents: _, revision, ...held }) => Field.cases.Signed.make({ ...held, revision: revision.version }),
-            }),
-        );
+        return fields.map(({ field, signature }) => Option.match(signature, { onNone: () => Field.cases.Unsigned.make({ field }), onSome: ({ contents: _, revision, ...held }) => Field.cases.Signed.make({ ...held, revision: revision.version }) }));
     }, Effect.scoped),
     sign: Effect.fn('Signatures.sign')((bytes: Uint8Array, options: SignOptions) => write(bytes, 'signature', (document) => document.sign(options))),
     timestamp: Effect.fn('Signatures.timestamp')((bytes: Uint8Array, options: TimestampOptions) => write(bytes, 'document timestamp', (document) => document.addTimestamp(options))),
@@ -244,12 +215,7 @@ const Signatures = {
                     intact: signature.intact && start === 0 && CONTENTS.test(text.slice(start + first, resume)),
                     signer: signer.subject.typesAndValues
                         .toReversed()
-                        .map(({ type, value }) =>
-                            Option.match(Record.get(SHORT_NAMES, type), {
-                                onNone: () => `${type}=#${Hex.encode(new Uint8Array(value.toBER()))}`,
-                                onSome: (short) => `${short}=${value.valueBlock.value.replaceAll(RESERVED, String.raw`\$&`)}`,
-                            }),
-                        )
+                        .map(({ type, value }) => Option.match(Record.get(SHORT_NAMES, type), { onNone: () => `${type}=#${Hex.encode(new Uint8Array(value.toBER()))}`, onSome: (short) => `${short}=${value.valueBlock.value.replaceAll(RESERVED, String.raw`\$&`)}` }))
                         .join(','),
                     signedAt: Option.map(signedAt, DateTime.fromDateUnsafe),
                     chain: trusted ? ('Trusted' as const) : yield* rooted(validation, signer),

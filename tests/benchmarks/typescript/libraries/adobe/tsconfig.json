@@ -1,33 +1,14 @@
 {
     "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "noEmit": true,
-        "types": ["node"]
-    },
+    "compilerOptions": { "noEmit": true, "types": ["node"] },
     "references": [
-        {
-            "path": "../../../../support/typescript/bench"
-        },
-        {
-            "path": "../../../../../libs/typescript/adobe/applications/acrobat"
-        },
-        {
-            "path": "../../../../../libs/typescript/adobe/applications/illustrator"
-        },
-        {
-            "path": "../../../../../libs/typescript/adobe/applications/indesign"
-        },
-        {
-            "path": "../../../../../libs/typescript/adobe/applications/photoshop"
-        },
-        {
-            "path": "../../../../../libs/typescript/adobe/platform/extendscript"
-        },
-        {
-            "path": "../../../../../libs/typescript/adobe/platform/installation"
-        },
-        {
-            "path": "../../../../../libs/typescript/adobe/platform/object-model"
-        }
+        { "path": "../../../../support/typescript/bench" },
+        { "path": "../../../../../libs/typescript/adobe/applications/acrobat" },
+        { "path": "../../../../../libs/typescript/adobe/applications/illustrator" },
+        { "path": "../../../../../libs/typescript/adobe/applications/indesign" },
+        { "path": "../../../../../libs/typescript/adobe/applications/photoshop" },
+        { "path": "../../../../../libs/typescript/adobe/platform/extendscript" },
+        { "path": "../../../../../libs/typescript/adobe/platform/installation" },
+        { "path": "../../../../../libs/typescript/adobe/platform/object-model" }
     ]
 }

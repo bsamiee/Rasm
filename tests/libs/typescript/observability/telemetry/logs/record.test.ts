@@ -49,13 +49,7 @@ describe('structured log records', () => {
             const secret: Redactable.Redactable = { [Redactable.symbolRedactable]: () => '[hidden]' };
             const records = yield* capture(Effect.logWarning('blocked', secret).pipe(Effect.annotateLogs({ attempt: 3 })), { resource: { serviceName: 'ingest', serviceVersion: '2.3', attributes: { region: 'west' } } });
 
-            expect(records.at(-1)).toMatchObject({
-                timestamp: '2026-01-02T03:04:05.678000Z',
-                body: 'blocked [hidden]',
-                scope: 'ingest',
-                resource: { 'service.name': 'ingest', 'service.version': '2.3', region: 'west' },
-                attributes: { attempt: 3 },
-            });
+            expect(records.at(-1)).toMatchObject({ timestamp: '2026-01-02T03:04:05.678000Z', body: 'blocked [hidden]', scope: 'ingest', resource: { 'service.name': 'ingest', 'service.version': '2.3', region: 'west' }, attributes: { attempt: 3 } });
         }),
     );
 
@@ -141,11 +135,7 @@ describe('structured log records', () => {
 
             const records = yield* capture(Effect.logWarning('mapped').pipe(Effect.provideService(References.CurrentStackFrame, { name: 'mapped', stack: () => `Error\n    at mapped (${generated}:1:1)`, parent: undefined })));
 
-            expect(records.at(-1)).toMatchObject({
-                attributes: {
-                    'code.stacktrace': `Error\n    at mapped (${pathToFileURL(source).href}:6:3)`,
-                },
-            });
+            expect(records.at(-1)).toMatchObject({ attributes: { 'code.stacktrace': `Error\n    at mapped (${pathToFileURL(source).href}:6:3)` } });
         }).pipe(Effect.provide(layer)),
     );
 
@@ -153,12 +143,7 @@ describe('structured log records', () => {
         Effect.gen(function* () {
             const records = yield* capture(Cause.die(new TypeError('malformed message')).pipe(ErrorReporter.report));
 
-            expect(records.at(-1)).toMatchObject({
-                attributes: {
-                    'exception.type': 'TypeError',
-                    'exception.message': 'malformed message',
-                },
-            });
+            expect(records.at(-1)).toMatchObject({ attributes: { 'exception.type': 'TypeError', 'exception.message': 'malformed message' } });
 
             expect(records.at(-1)?.attributes['exception.stacktrace']).toContain('TypeError: malformed message');
         }),
@@ -207,7 +192,7 @@ describe('structured log records', () => {
                 Effect.provideService(SystemLog, { open: () => Effect.succeed((category, severity, message) => write(category, severity, message())) }),
             );
 
-            expect(write).toHaveBeenCalledExactlyOnceWith('fixture', 'Info', expect.stringMatching(/^done _=blank alpha=42 bad_key="a=b" effect\.fiberId=\d+ empty="" quote="a\\"b" z="two words"$/u));
+            expect(write).toHaveBeenCalledExactlyOnceWith('fixture', 'Info', expect.stringMatching(/^done _=blank alpha=42 bad_key="a=b" effect\.fiberId=\d+ empty="" quote="a\\"b" z="two words"$/v));
         }),
     );
 });

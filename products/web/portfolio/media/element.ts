@@ -20,22 +20,11 @@ const presentations = {
     thumbnail: { decorative: true, still: true, expanded: false, expands: false },
 } as const satisfies Record<typeof Presentation.Type, { readonly decorative: boolean; readonly still: boolean; readonly expanded: boolean; readonly expands: boolean }>;
 
-const MediaElementProps = Schema.Struct({
-    placement: Schema.toType(Placement),
-    active: Schema.Boolean,
-    priority: Schema.Boolean,
-    presentation: Presentation,
-});
+const MediaElementProps = Schema.Struct({ placement: Schema.toType(Placement), active: Schema.Boolean, priority: Schema.Boolean, presentation: Presentation });
 
-const MediaElementModel = Schema.Struct({
-    attempt: Schema.Int,
-    failed: Schema.Boolean,
-});
+const MediaElementModel = Schema.Struct({ attempt: Schema.Int, failed: Schema.Boolean });
 
-const MediaElementMessage = UiSchema.TaggedEnum({
-    FailedLoad: {},
-    ClickedRetry: {},
-});
+const MediaElementMessage = UiSchema.TaggedEnum({ FailedLoad: {}, ClickedRetry: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -67,17 +56,9 @@ const MountVideoPlayback = Mount.make('VideoPlayback', { args: Struct.pick(Media
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const MediaElement = Object.assign(
-    Html.component({
-        name: 'MediaElement',
-        props: MediaElementProps,
-        model: MediaElementModel,
-        message: MediaElementMessage,
-    }).make({
+    Html.component({ name: 'MediaElement', props: MediaElementProps, model: MediaElementModel, message: MediaElementMessage }).make({
         init: () => ({ attempt: 0, failed: false }),
-        update: {
-            FailedLoad: ($) => $.evolve({ failed: true }),
-            ClickedRetry: ($) => $.evolve({ attempt: $.model.attempt + 1, failed: false }),
-        },
+        update: { FailedLoad: ($) => $.evolve({ failed: true }), ClickedRetry: ($) => $.evolve({ attempt: $.model.attempt + 1, failed: false }) },
         view: (h, model) => {
             const { placement, active, priority, presentation } = h.props;
             const { decorative, still, expanded, expands } = presentations[presentation];
@@ -87,45 +68,16 @@ const MediaElement = Object.assign(
                 ? MediaStatus.failure(h, { asset: placement.asset, message: 'Video failed to play', onRetry: MediaElementMessage.ClickedRetry() })
                 : Match.value(placement).pipe(
                       Match.discriminatorsExhaustive('kind')({
-                          pdf: ({ asset, page }) =>
-                              LazyPdfSheet(h, {
-                                  key: `pdf-${asset.id}-${page.number}-${expanded}`,
-                                  props: { asset, page, expanded },
-                                  fallback: (result) => (result._tag === 'Failure' ? MediaStatus.failure(h, { asset, message: 'PDF viewer failed to load' }) : MediaStatus.loading(h)),
-                              }),
+                          pdf: ({ asset, page }) => LazyPdfSheet(h, { key: `pdf-${asset.id}-${page.number}-${expanded}`, props: { asset, page, expanded }, fallback: (result) => (result._tag === 'Failure' ? MediaStatus.failure(h, { asset, message: 'PDF viewer failed to load' }) : MediaStatus.loading(h)) }),
                           video: ({ poster, asset: { width, height, href } }) =>
                               still && poster !== undefined
-                                  ? Picture(h, {
-                                        key: `poster-${poster.id}`,
-                                        props: { image: poster, src: poster.href, sources: sources(poster), alt, sizes: '100vw', priority: 'deferred' },
-                                    })
+                                  ? Picture(h, { key: `poster-${poster.id}`, props: { image: poster, src: poster.href, sources: sources(poster), alt, sizes: '100vw', priority: 'deferred' } })
                                   : h.video
                                         .key(`video-${model.attempt}`)
-                                        .attrs({
-                                            ...(decorative ? { 'aria-hidden': 'true' } : { 'aria-label': label }),
-                                            controls: still ? undefined : '',
-                                            height: `${height}`,
-                                            playsinline: '',
-                                            poster: poster?.href,
-                                            preload: active || still || priority || expands ? 'metadata' : 'none',
-                                            src: href,
-                                            width: `${width}`,
-                                        })
+                                        .attrs({ ...(decorative ? { 'aria-hidden': 'true' } : { 'aria-label': label }), controls: still ? undefined : '', height: `${height}`, playsinline: '', poster: poster?.href, preload: active || still || priority || expands ? 'metadata' : 'none', src: href, width: `${width}` })
                                         .on('error', MediaElementMessage.FailedLoad())
                                         .onMount(MountVideoPlayback({ active })),
-                          image: (image) =>
-                              Picture(h, {
-                                  key: `image-${image.asset.id}`,
-                                  props: {
-                                      image: image.asset,
-                                      src: image.asset.href,
-                                      sources: expanded ? [] : sources(image.asset),
-                                      alt,
-                                      ...imageFocus(image),
-                                      sizes: '100vw',
-                                      priority: imagePriority({ priority, active, eager: expanded || expands }),
-                                  },
-                              }),
+                          image: (image) => Picture(h, { key: `image-${image.asset.id}`, props: { image: image.asset, src: image.asset.href, sources: expanded ? [] : sources(image.asset), alt, ...imageFocus(image), sizes: '100vw', priority: imagePriority({ priority, active, eager: expanded || expands }) } }),
                       }),
                   );
         },

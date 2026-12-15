@@ -13,7 +13,7 @@ type Ending = Data.TaggedEnum<{ Exited: { readonly code: number; readonly stderr
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const QUIET = { every: Duration.minutes(5), after: Duration.minutes(20) } as const;
-const ANSWER = { bytes: ByteSize.mebibytes(4), token: /^\s*(?<word>\S{1,64})\s*$/u } as const;
+const ANSWER = { bytes: ByteSize.mebibytes(4), token: /^\s*(?<word>\S{1,64})\s*$/v } as const;
 const FORMAT = new Format({});
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -43,11 +43,7 @@ class Command extends Schema.Class<Command, { readonly brand: unique symbol }>('
     }
 }
 
-class Started extends Schema.Class<Started, { readonly brand: unique symbol }>('Started')({
-    pid: Schema.Int,
-    command: Command,
-    start: Schema.DateTimeUtcFromMillis,
-}) {}
+class Started extends Schema.Class<Started, { readonly brand: unique symbol }>('Started')({ pid: Schema.Int, command: Command, start: Schema.DateTimeUtcFromMillis }) {}
 
 const StartedJson = Schema.fromJsonString(Started);
 const decodeStarted = Schema.decodeEffect(StartedJson);
@@ -59,15 +55,7 @@ const isFields = Schema.is(Fields);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Runner extends Context.Service<
-    Runner,
-    {
-        readonly runs: string;
-        readonly tool: string;
-        readonly agent: string;
-        readonly runner: (agent: Option.Option<string>) => Effect.Effect<Option.Option<string>>;
-    }
->()('@rasm/delegate/hooks/register/Runner') {}
+class Runner extends Context.Service<Runner, { readonly runs: string; readonly tool: string; readonly agent: string; readonly runner: (agent: Option.Option<string>) => Effect.Effect<Option.Option<string>> }>()('@rasm/delegate/hooks/register/Runner') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -113,10 +101,7 @@ const layer = Layer.effect(
     Effect.gen(function* () {
         const [engine, path, data] = yield* Effect.all([Engine, Path.Path, Config.String('CLAUDE_PLUGIN_DATA')]);
         const { tool, agent } = yield* Option.all({ tool: Record.get(engine.plugin.tools, 'run'), agent: Record.get(engine.plugin.agents, 'run') }).pipe(Effect.fromOption, Effect.orDie);
-        const types = yield* Cache.makeWith((id: string) => engine.agents.pipe(Effect.orElseSucceed(Record.empty), Effect.map(Record.get(id))), {
-            capacity: Number.POSITIVE_INFINITY,
-            timeToLive: (exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Duration.infinity : Duration.zero),
-        });
+        const types = yield* Cache.makeWith((id: string) => engine.agents.pipe(Effect.orElseSucceed(Record.empty), Effect.map(Record.get(id))), { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Duration.infinity : Duration.zero) });
         return {
             runs: path.join(data, 'runs'),
             tool,
@@ -138,7 +123,7 @@ function register(on: On) {
         layer,
         hooks: {
             'turn.step': {
-                match: { agentId: /./u },
+                match: { agentId: /./v },
                 run: (e, next) =>
                     Effect.gen(function* () {
                         const [engine, { runner, tool }] = yield* Effect.all([Engine, Runner]);
@@ -234,10 +219,7 @@ function register(on: On) {
                                 Exited: Effect.fnUntraced(function* ({ code, stderr }) {
                                     const since = start.pipe(DateTime.startOf('second'), DateTime.toDate);
                                     const fresh = yield* Effect.filterMapEffect(parsed.files, (file) =>
-                                        Effect.match(fs.stat(file), {
-                                            onFailure: () => Result.failVoid,
-                                            onSuccess: ({ type, mtime, size }) => (type === 'File' && Option.exists(mtime, (date) => date >= since) ? Result.succeed({ file, size }) : Result.failVoid),
-                                        }),
+                                        Effect.match(fs.stat(file), { onFailure: () => Result.failVoid, onSuccess: ({ type, mtime, size }) => (type === 'File' && Option.exists(mtime, (date) => date >= since) ? Result.succeed({ file, size }) : Result.failVoid) }),
                                     );
                                     const written = yield* Effect.forEach(
                                         fresh,
@@ -277,16 +259,7 @@ function register(on: On) {
                 }),
             },
         },
-        agents: {
-            run: {
-                description: 'Runs one outside agent command and reports its verdict',
-                prompt: 'Call run with your first message, then report its result.',
-                maxTurns: 2,
-                background: true,
-                omitClaudeMd: true,
-                isOffered: false,
-            },
-        },
+        agents: { run: { description: 'Runs one outside agent command and reports its verdict', prompt: 'Call run with your first message, then report its result.', maxTurns: 2, background: true, omitClaudeMd: true, isOffered: false } },
     });
 }
 

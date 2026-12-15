@@ -127,10 +127,7 @@ it.each([
 
 it.prop(
     'reconstructs any text through Query.segments and marks every covered code unit',
-    {
-        text: Schema.String,
-        ranges: Schema.Array(Schema.Tuple([Schema.Int, Schema.Int])),
-    },
+    { text: Schema.String, ranges: Schema.Array(Schema.Tuple([Schema.Int, Schema.Int])) },
     ({ text, ranges }) => {
         const period = text.length + 2;
         const spans = ranges.map(([start, end]) => [start % period, end % period] as const);
@@ -159,14 +156,7 @@ it('ranks multi-field items by field weight, cross-field coverage, contiguous bo
         { id: 'gapped', title: 'GitHub Open Tracking Issues', host: 'example.com', path: '/all', group: 'Work' },
         { id: 'draft', title: 'GitHub Issues Draft', host: 'github.com', path: '/draft', group: 'Work' },
     ];
-    const indexed = Query.default.fields(items, {
-        fields: {
-            title: { value: (item) => item.title, weight: 3 },
-            host: { value: (item) => item.host, weight: 2 },
-            group: { value: (item) => item.group, weight: 1.5 },
-            path: { value: (item) => item.path, weight: 1 },
-        },
-    });
+    const indexed = Query.default.fields(items, { fields: { title: { value: (item) => item.title, weight: 3 }, host: { value: (item) => item.host, weight: 2 }, group: { value: (item) => item.group, weight: 1.5 }, path: { value: (item) => item.path, weight: 1 } } });
 
     assert.deepStrictEqual(
         indexed.rank('auth').map(({ id }) => id),
@@ -177,12 +167,7 @@ it('ranks multi-field items by field weight, cross-field coverage, contiguous bo
         ['contiguous', 'gapped', 'cross-field'],
     );
     const cross = Option.getOrThrow(Array.findFirst(indexed.matches('github issues -draft'), ({ item }) => item.id === 'cross-field'));
-    assert.deepStrictEqual(cross.spans, {
-        title: [[5, 11]],
-        host: [[0, 6]],
-        group: [],
-        path: [],
-    });
+    assert.deepStrictEqual(cross.spans, { title: [[5, 11]], host: [[0, 6]], group: [], path: [] });
     assert.deepStrictEqual(
         indexed.rank('"github issues" -draft').map(({ id }) => id),
         ['contiguous'],
@@ -195,12 +180,7 @@ it('preserves deterministic prior and input-order MRU tiebreaking over alphabeti
         { id: 'mru-a', title: 'Alpha Docs', host: 'github.com', recency: 100 },
         { id: 'mru-m', title: 'Middle Docs', host: 'github.com', recency: 200 },
     ];
-    const byInput = Query.default.fields(items, {
-        fields: {
-            title: { value: (item) => item.title, weight: 3 },
-            host: { value: (item) => item.host, weight: 2 },
-        },
-    });
+    const byInput = Query.default.fields(items, { fields: { title: { value: (item) => item.title, weight: 3 }, host: { value: (item) => item.host, weight: 2 } } });
     assert.deepStrictEqual(
         byInput.rank('').map(({ id }) => id),
         ['mru-z', 'mru-a', 'mru-m'],
@@ -210,13 +190,7 @@ it('preserves deterministic prior and input-order MRU tiebreaking over alphabeti
         ['mru-z', 'mru-a', 'mru-m'],
     );
 
-    const byPrior = Query.default.fields(items, {
-        fields: {
-            title: { value: (item) => item.title, weight: 3 },
-            host: { value: (item) => item.host, weight: 2 },
-        },
-        prior: (item) => item.recency,
-    });
+    const byPrior = Query.default.fields(items, { fields: { title: { value: (item) => item.title, weight: 3 }, host: { value: (item) => item.host, weight: 2 } }, prior: (item) => item.recency });
     assert.deepStrictEqual(
         byPrior.rank('').map(({ id }) => id),
         ['mru-z', 'mru-m', 'mru-a'],
@@ -228,24 +202,12 @@ it('preserves deterministic prior and input-order MRU tiebreaking over alphabeti
 });
 
 it('evaluates parameterized Grammar scopes, negated/empty-folding filters, custom matchesFilter, and element-indexed array spans', () => {
-    const grammar = new Grammar({
-        scopes: { pinned: { prefixes: ['/p'] }, audible: { prefixes: ['/a'] } },
-        fields: { host: { aliases: ['site'] } },
-        flags: { muted: { key: 'is', values: ['muted', 'silent'] } },
-    });
+    const grammar = new Grammar({ scopes: { pinned: { prefixes: ['/p'] }, audible: { prefixes: ['/a'] } }, fields: { host: { aliases: ['site'] } }, flags: { muted: { key: 'is', values: ['muted', 'silent'] } } });
     const items = [
         { id: 'one', title: 'cafe\u0301 🚀 launch', host: 'github.com', tags: ['ﬁle', 'misc', '۴۲'], pinned: true, audible: false, muted: true },
         { id: 'two', title: 'cafe\u0301 launch', host: 'gitlab.com', tags: ['docs'], pinned: false, audible: true, muted: false },
     ];
-    const indexed = Query.default.fields(items, {
-        fields: {
-            title: { value: (item) => item.title, weight: 3 },
-            host: { value: (item) => item.host, weight: 2 },
-            tags: { value: (item) => item.tags, weight: 1 },
-        },
-        grammar,
-        matchesScope: (item, scope) => ({ pinned: item.pinned, audible: item.audible })[scope],
-    });
+    const indexed = Query.default.fields(items, { fields: { title: { value: (item) => item.title, weight: 3 }, host: { value: (item) => item.host, weight: 2 }, tags: { value: (item) => item.tags, weight: 1 } }, grammar, matchesScope: (item, scope) => ({ pinned: item.pinned, audible: item.audible })[scope] });
 
     assert.deepStrictEqual(
         indexed.rank('/p').map(({ id }) => id),
@@ -268,25 +230,13 @@ it('evaluates parameterized Grammar scopes, negated/empty-folding filters, custo
     assert.strictEqual(hits.length, 1);
     const [firstHit] = hits;
     assertDefined(firstHit);
-    assert.deepStrictEqual(firstHit.spans, {
-        title: [[0, 5]],
-        host: [[0, 6]],
-        tags: [[[0, 3]], [], [[0, 2]]],
-    });
+    assert.deepStrictEqual(firstHit.spans, { title: [[0, 5]], host: [[0, 6]], tags: [[[0, 3]], [], [[0, 2]]] });
     assert.deepStrictEqual(indexed.matches('')[0]?.spans.tags, [[], [], []]);
 
     const customFiltered = Query.default.fields(items, {
-        fields: {
-            title: { value: (item) => item.title, weight: 3 },
-            host: { value: (item) => item.host, weight: 2 },
-            tags: { value: (item) => item.tags, weight: 1 },
-        },
+        fields: { title: { value: (item) => item.title, weight: 3 }, host: { value: (item) => item.host, weight: 2 }, tags: { value: (item) => item.tags, weight: 1 } },
         grammar,
-        matchesFilter: (item, filter) =>
-            ({
-                muted: item.muted !== filter.negated,
-                host: item.host.toLowerCase().includes(filter.value.toLowerCase()) !== filter.negated,
-            })[filter.key],
+        matchesFilter: (item, filter) => ({ muted: item.muted !== filter.negated, host: item.host.toLowerCase().includes(filter.value.toLowerCase()) !== filter.negated })[filter.key],
     });
     const flagMatches = customFiltered.matches('is:silent site:github');
     assert.deepStrictEqual(
@@ -302,18 +252,9 @@ it('evaluates parameterized Grammar scopes, negated/empty-folding filters, custo
 
 it.prop(
     'maintains monotonic scores, rank parity, and valid segment-reconstructing spans for scalar and array fields',
-    {
-        items: Schema.Array(Schema.Struct({ label: Schema.String, detail: Schema.String, tags: Schema.Array(Schema.String) })),
-        query: Schema.String,
-    },
+    { items: Schema.Array(Schema.Struct({ label: Schema.String, detail: Schema.String, tags: Schema.Array(Schema.String) })), query: Schema.String },
     ({ items, query }) => {
-        const indexed = Query.default.fields(items, {
-            fields: {
-                label: { value: (item) => item.label, weight: 3 },
-                detail: { value: (item) => item.detail, weight: 1.5 },
-                tags: { value: (item) => item.tags, weight: 1 },
-            },
-        });
+        const indexed = Query.default.fields(items, { fields: { label: { value: (item) => item.label, weight: 3 }, detail: { value: (item) => item.detail, weight: 1.5 }, tags: { value: (item) => item.tags, weight: 1 } } });
         const matches = indexed.matches(query);
         assert.deepStrictEqual(
             indexed.rank(query),

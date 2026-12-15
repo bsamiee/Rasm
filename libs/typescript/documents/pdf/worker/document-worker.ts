@@ -35,16 +35,10 @@ const Bytes = Schema.instanceOf<abstract new () => Uint8Array>(Uint8Array).pipe(
 
 const Model = Schema.Union([Schema.String, Schema.instanceOf(ArrayBuffer).pipe(Transferable.schema(Array.empty))]);
 
-const Engine = Schema.TaggedUnion({
-    Paddle: { model: Schema.StructWithRest(Schema.Struct(Struct.Record(['detection', 'recognition', 'charactersDictionary', 'layout'], Model)), [Schema.Record(Schema.String, Model)]) },
-    Vision: { options: Recognizer.VisionOptions },
-});
+const Engine = Schema.TaggedUnion({ Paddle: { model: Schema.StructWithRest(Schema.Struct(Struct.Record(['detection', 'recognition', 'charactersDictionary', 'layout'], Model)), [Schema.Record(Schema.String, Model)]) }, Vision: { options: Recognizer.VisionOptions } });
 const Initial = Schema.Option(Engine);
 
-const Opening = Schema.Struct({
-    source: Schema.Union([Schema.instanceOf<abstract new () => Uint8Array>(Uint8Array).pipe(Transferable.schema(Array.empty)), Schema.instanceOf(Blob).pipe(Transferable.schema(Array.empty)), Schema.String]),
-    password: Schema.optional(Schema.String),
-});
+const Opening = Schema.Struct({ source: Schema.Union([Schema.instanceOf<abstract new () => Uint8Array>(Uint8Array).pipe(Transferable.schema(Array.empty)), Schema.instanceOf(Blob).pipe(Transferable.schema(Array.empty)), Schema.String]), password: Schema.optional(Schema.String) });
 
 class Opened extends Data.Class<{ readonly id: string; readonly opening: Option.Option<typeof Opening.Type> }> implements Equal.Equal {
     [Equal.symbol](that: Equal.Equal): boolean {
@@ -129,10 +123,7 @@ class DocumentWorker extends Context.Service<DocumentWorker>()('@rasm/pdf/worker
                         const recognizing = yield* RcRef.make({
                             acquire: Effect.fromOption(recognizer, () => PdfError.of({ _tag: 'Missing' }, 'recognizer')).pipe(
                                 Effect.flatMap((chosen) =>
-                                    Match.valueTags(chosen, {
-                                        Paddle: (settings) => Layer.build(runtime.paddle(settings)),
-                                        Vision: ({ options }) => (runtime.vision === undefined ? Effect.fail(PdfError.of({ _tag: 'Unsupported', engine: 'vision' }, 'recognizer')) : Layer.build(runtime.vision(options))),
-                                    }),
+                                    Match.valueTags(chosen, { Paddle: (settings) => Layer.build(runtime.paddle(settings)), Vision: ({ options }) => (runtime.vision === undefined ? Effect.fail(PdfError.of({ _tag: 'Unsupported', engine: 'vision' }, 'recognizer')) : Layer.build(runtime.vision(options))) }),
                                 ),
                                 Effect.map(Context.get(Recognizer)),
                             ),

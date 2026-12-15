@@ -74,26 +74,15 @@ describe('engine project', () => {
         homed(undefined, join(tmpdir(), 'cache'));
         const outside = await workspace.graph(docker);
 
-        expect({
-            atRoot: Record.values(atRoot.nodes).map((node) => [node.name, Record.keys(node.data.targets ?? {})]),
-            outside: Record.values(outside.nodes).map((node) => [node.name, Record.keys(node.data.targets ?? {})]),
-        }).toStrictEqual({ atRoot: [['workspace', ['check']]], outside: [['workspace', ['check']]] });
+        expect({ atRoot: Record.values(atRoot.nodes).map((node) => [node.name, Record.keys(node.data.targets ?? {})]), outside: Record.values(outside.nodes).map((node) => [node.name, Record.keys(node.data.targets ?? {})]) }).toStrictEqual({ atRoot: [['workspace', ['check']]], outside: [['workspace', ['check']]] });
     });
 
     it('honors custom target names and emits zero docker tags', async ({ workspace }) => {
         homed(join(workspace.root, '.cache/colima'));
-        const graph = await workspace.write({ ...HOSTED, ...SUITE('suite', { devDependencies: { testcontainers: '12.2.2' } }) }).graph(docker, {
-            serveTargetName: 'start-engine',
-            cleanTargetName: 'prune-engine',
-            upgradeTargetName: 'update-engine',
-        });
+        const graph = await workspace.write({ ...HOSTED, ...SUITE('suite', { devDependencies: { testcontainers: '12.2.2' } }) }).graph(docker, { serveTargetName: 'start-engine', cleanTargetName: 'prune-engine', upgradeTargetName: 'update-engine' });
         const { dependencies } = Workspace.taskGraph({ graph, projects: ['suite'], targets: ['test'] });
 
-        expect({
-            engineTargets: Record.keys(graph.nodes['docker']?.data.targets ?? {}).toSorted(),
-            suiteTags: (graph.nodes['suite']?.data.tags ?? []).filter((tag) => !tag.startsWith('npm:')),
-            suiteTestDeps: dependencies['suite:test'],
-        }).toStrictEqual({
+        expect({ engineTargets: Record.keys(graph.nodes['docker']?.data.targets ?? {}).toSorted(), suiteTags: (graph.nodes['suite']?.data.tags ?? []).filter((tag) => !tag.startsWith('npm:')), suiteTestDeps: dependencies['suite:test'] }).toStrictEqual({
             engineTargets: ['prune-engine', 'start-engine', 'update-engine'],
             suiteTags: [],
             suiteTestDeps: [{ id: 'docker:start-engine' }],
@@ -121,13 +110,7 @@ describe('engine edges', () => {
         const tags = Record.values(graph.nodes).flatMap(({ data }) => (data.tags ?? []).filter((tag) => !tag.startsWith('npm:')));
 
         expect([tasks.dependencies, Record.keys(graph.nodes['bare']?.data.targets ?? {}), tags, written.mock.calls]).toStrictEqual([
-            {
-                'containers:test': [{ id: 'docker:serve' }],
-                'stack:install': [{ id: 'docker:serve' }],
-                'stack:test': [{ id: 'docker:serve' }],
-                'unrelated:test': [],
-                'docker:serve': [],
-            },
+            { 'containers:test': [{ id: 'docker:serve' }], 'stack:install': [{ id: 'docker:serve' }], 'stack:test': [{ id: 'docker:serve' }], 'unrelated:test': [], 'docker:serve': [] },
             ['check'],
             [],
             [],
@@ -207,14 +190,7 @@ describe('engine edges', () => {
             infraInstallDeps: graph.nodes['infra']?.data.targets?.['install']?.dependsOn,
             helperTargets: Record.keys(graph.nodes['helper']?.data.targets ?? {}),
             devOnlyTargets: Record.keys(graph.nodes['dev-only-lib']?.data.targets ?? {}),
-        }).toStrictEqual({
-            dbTestDeps: [{ projects: ['docker'], target: 'serve' }],
-            viaHelperDeps: [{ projects: ['docker'], target: 'serve' }],
-            downstreamDeps: undefined,
-            infraInstallDeps: [{ projects: ['docker'], target: 'serve' }],
-            helperTargets: [],
-            devOnlyTargets: [],
-        });
+        }).toStrictEqual({ dbTestDeps: [{ projects: ['docker'], target: 'serve' }], viaHelperDeps: [{ projects: ['docker'], target: 'serve' }], downstreamDeps: undefined, infraInstallDeps: [{ projects: ['docker'], target: 'serve' }], helperTargets: [], devOnlyTargets: [] });
     });
 });
 

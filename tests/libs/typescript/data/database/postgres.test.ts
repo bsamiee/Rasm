@@ -93,15 +93,7 @@ Store.layer(layer, database)('postgres', (it) => {
                     indexes: yield* indexes,
                     pending: yield* Store.pending(catalog),
                 },
-                {
-                    seeded: before,
-                    planned: { statements: [], concurrent: planned },
-                    raised: [],
-                    deadlocks: [{ deadlocks: 0 }],
-                    built: [{ tag: 'CREATE INDEX', identity: 'public.lookups_label' }],
-                    indexes: [{ valid: 'true', unique: 'false' }],
-                    pending: { statements: [], concurrent: [] },
-                },
+                { seeded: before, planned: { statements: [], concurrent: planned }, raised: [], deadlocks: [{ deadlocks: 0 }], built: [{ tag: 'CREATE INDEX', identity: 'public.lookups_label' }], indexes: [{ valid: 'true', unique: 'false' }], pending: { statements: [], concurrent: [] } },
             );
         }),
     );

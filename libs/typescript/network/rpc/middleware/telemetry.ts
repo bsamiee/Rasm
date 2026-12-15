@@ -19,26 +19,21 @@ class Telemetry extends RpcMiddleware.Service<Telemetry>()('@rasm/rpc/middleware
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const metrics = Record.map(
-    {
-        server: { name: METRIC_RPC_SERVER_CALL_DURATION, description: 'Duration of inbound RPC calls in seconds' },
-        client: { name: METRIC_RPC_CLIENT_CALL_DURATION, description: 'Duration of outbound RPC calls in seconds' },
-    },
-    (duration) =>
-        OperationMetrics.make({
-            duration,
-            attributes: { [ATTR_RPC_SYSTEM_NAME]: 'effect_rpc' },
-            exitAttributes: (exit) =>
-                Exit.match(exit, {
-                    onSuccess: Record.empty,
-                    onFailure: (cause) =>
-                        Match.value(cause.pipe(Cause.findError, Result.orElse(Cause.findDefect), Result.getOrUndefined)).pipe(
-                            Match.when(isRpcError, (error) => ({ [ATTR_ERROR_TYPE]: error.reason._tag, [ATTR_RPC_STATUS_CODE]: `${error.code}` })),
-                            Match.when(hasReason, ({ reason }) => ({ [ATTR_ERROR_TYPE]: reason._tag })),
-                            Match.orElse(() => OperationMetrics.failureAttributes(exit)),
-                        ),
-                }),
-        }),
+const metrics = Record.map({ server: { name: METRIC_RPC_SERVER_CALL_DURATION, description: 'Duration of inbound RPC calls in seconds' }, client: { name: METRIC_RPC_CLIENT_CALL_DURATION, description: 'Duration of outbound RPC calls in seconds' } }, (duration) =>
+    OperationMetrics.make({
+        duration,
+        attributes: { [ATTR_RPC_SYSTEM_NAME]: 'effect_rpc' },
+        exitAttributes: (exit) =>
+            Exit.match(exit, {
+                onSuccess: Record.empty,
+                onFailure: (cause) =>
+                    Match.value(cause.pipe(Cause.findError, Result.orElse(Cause.findDefect), Result.getOrUndefined)).pipe(
+                        Match.when(isRpcError, (error) => ({ [ATTR_ERROR_TYPE]: error.reason._tag, [ATTR_RPC_STATUS_CODE]: `${error.code}` })),
+                        Match.when(hasReason, ({ reason }) => ({ [ATTR_ERROR_TYPE]: reason._tag })),
+                        Match.orElse(() => OperationMetrics.failureAttributes(exit)),
+                    ),
+            }),
+    }),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

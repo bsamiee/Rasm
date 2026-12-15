@@ -105,15 +105,7 @@ const collect = Effect.fnUntraced(function* (document: PDFDocument) {
                                 label: lead.getLabel(),
                                 widgets: group.map(({ page, widget }) => ({ page, bounds: Document.box.get(widget.getBounds()) })),
                                 ...Record.map(
-                                    {
-                                        readOnly: flag.FIELD_IS_READ_ONLY,
-                                        required: flag.FIELD_IS_REQUIRED,
-                                        multiline: flag.TX_FIELD_IS_MULTILINE,
-                                        password: flag.TX_FIELD_IS_PASSWORD,
-                                        comb: flag.TX_FIELD_IS_COMB,
-                                        editable: flag.CH_FIELD_IS_EDIT,
-                                        multiple: flag.CH_FIELD_IS_MULTI_SELECT,
-                                    },
+                                    { readOnly: flag.FIELD_IS_READ_ONLY, required: flag.FIELD_IS_REQUIRED, multiline: flag.TX_FIELD_IS_MULTILINE, password: flag.TX_FIELD_IS_PASSWORD, comb: flag.TX_FIELD_IS_COMB, editable: flag.CH_FIELD_IS_EDIT, multiple: flag.CH_FIELD_IS_MULTI_SELECT },
                                     (bit) => (lead.getFieldFlags() & bit) !== 0,
                                 ),
                                 ...KINDS[kind].read(lead, widgets),
@@ -124,14 +116,7 @@ const collect = Effect.fnUntraced(function* (document: PDFDocument) {
                 }),
         catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, 'form fields'),
     });
-    return yield* Effect.forEach(read, ({ widgets, facts }) =>
-        decodeField(facts).pipe(
-            Effect.mapBoth({
-                onSuccess: (field) => ({ field, widgets }),
-                onFailure: PdfError.from({ _tag: 'Malformed' }, `field ${facts.name}`),
-            }),
-        ),
-    );
+    return yield* Effect.forEach(read, ({ widgets, facts }) => decodeField(facts).pipe(Effect.mapBoth({ onSuccess: (field) => ({ field, widgets }), onFailure: PdfError.from({ _tag: 'Malformed' }, `field ${facts.name}`) })));
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -161,15 +146,7 @@ const Forms = {
                     return Field.matchOrElse(
                         field,
                         {
-                            Text: ({ maxLength }) =>
-                                decode(
-                                    maxLength.pipe(
-                                        Option.match({
-                                            onNone: () => Schema.String,
-                                            onSome: (length) => Schema.String.check(Schema.isMaxLength(length)),
-                                        }),
-                                    ),
-                                ).pipe(Effect.map((text) => engage(() => lead.setTextValue(text)))),
+                            Text: ({ maxLength }) => decode(maxLength.pipe(Option.match({ onNone: () => Schema.String, onSome: (length) => Schema.String.check(Schema.isMaxLength(length)) }))).pipe(Effect.map((text) => engage(() => lead.setTextValue(text)))),
                             Checkbox: ({ checked }) => decode(Schema.Boolean).pipe(Effect.map((wanted) => (wanted === checked ? Effect.void : engage(() => lead.toggle())).pipe(Effect.asVoid))),
                             Radio: ({ options, selected }) =>
                                 decode(Schema.Literals(options)).pipe(

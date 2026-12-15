@@ -14,12 +14,7 @@ const Stage = { width: 60, height: 18 };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Counter = OpenTui.component({ name: 'KeyCounter', model: Schema.Int, message: Schema.Int }).make({
-    init: () => 0,
-    update: (_, value) => value,
-    subscriptions: ({ model }) => [KeyMap.subscribe([{ on: 'next', desc: 'Advance', message: model + 1 }])],
-    view: (h, count) => h.text(`Count: ${count}`),
-});
+const Counter = OpenTui.component({ name: 'KeyCounter', model: Schema.Int, message: Schema.Int }).make({ init: () => 0, update: (_, value) => value, subscriptions: ({ model }) => [KeyMap.subscribe([{ on: 'next', desc: 'Advance', message: model + 1 }])], view: (h, count) => h.text(`Count: ${count}`) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -80,11 +75,7 @@ describe('@rasm/tui KeyMap', () => {
             const space = vi.fn<() => boolean>(() => true);
             const modified = vi.fn<() => boolean>(() => true);
             const escape = vi.fn<() => boolean>(() => true);
-            yield* register({
-                scope: Option.none(),
-                priority: 'default',
-                rows: [binding('a', printable), binding('space', space), binding('ctrl+b', modified), binding('escape', escape)],
-            });
+            yield* register({ scope: Option.none(), priority: 'default', rows: [binding('a', printable), binding('space', space), binding('ctrl+b', modified), binding('escape', escape)] });
             assert.isTrue(host.press('a').defaultPrevented);
             assert.isTrue(host.press('space').defaultPrevented);
             registry.set(typing, true);
@@ -194,11 +185,7 @@ describe('@rasm/tui KeyMap', () => {
             const enabled = vi.fn<() => boolean>(() => true);
             const disabled = vi.fn<() => boolean>(() => true);
             const hidden = vi.fn<() => boolean>(() => true);
-            yield* register({
-                scope: Option.none(),
-                priority: 'default',
-                rows: [{ keys: ['r'], command: Option.some({ id: 'root', title: 'Root action' }), run: hidden }],
-            });
+            yield* register({ scope: Option.none(), priority: 'default', rows: [{ keys: ['r'], command: Option.some({ id: 'root', title: 'Root action' }), run: hidden }] });
             yield* register({
                 scope: Option.some(9),
                 priority: 'default',

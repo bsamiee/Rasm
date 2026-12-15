@@ -21,10 +21,7 @@ describe(Suite, () => {
         const next = count([780, 784, 797, 800]);
         const combined = await Runtime(Suite.merge([first, next]));
 
-        expect({
-            rounds: combined.benchmarks[0]?.metrics['instructions']?.rounds,
-            acquisition: micro.required(first, 'stored'),
-        }).toStrictEqual({ rounds: [[781], [789], [793], [797], [780], [784], [797], [800]], acquisition: 1 });
+        expect({ rounds: combined.benchmarks[0]?.metrics['instructions']?.rounds, acquisition: micro.required(first, 'stored') }).toStrictEqual({ rounds: [[781], [789], [793], [797], [780], [784], [797], [800]], acquisition: 1 });
     });
 
     it('infers polarity from camelCase, acronym, and snake_case metric names', () => {
@@ -47,12 +44,6 @@ describe(Suite, () => {
             loaded: await Runtime(Suite.read(resolved)),
             missing: await Runtime(Suite.read(join(workspace.root, 'nonexistent.json'))),
             files: readdirSync(join(directory, 'cpp/darwin-arm64')),
-        }).toStrictEqual({
-            resolved: join(directory, 'cpp/darwin-arm64/boundary.json'),
-            gpuResolved: join(directory, 'blender/darwin-arm64-metal/darkroom.json'),
-            loaded: Option.some(payload),
-            missing: Option.none(),
-            files: ['boundary.json'],
-        });
+        }).toStrictEqual({ resolved: join(directory, 'cpp/darwin-arm64/boundary.json'), gpuResolved: join(directory, 'blender/darwin-arm64-metal/darkroom.json'), loaded: Option.some(payload), missing: Option.none(), files: ['boundary.json'] });
     });
 });

@@ -25,13 +25,7 @@ const operations = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PackageManifest = Schema.fromJsonString(
-    Schema.Struct({
-        name: Schema.NonEmptyString,
-        description: Schema.NonEmptyString,
-        repository: Schema.Struct({ url: Schema.TemplateLiteralParser(['git+https://github.com/', Schema.NonEmptyString, '/', Schema.NonEmptyString, '.git']) }),
-    }),
-);
+const PackageManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString, description: Schema.NonEmptyString, repository: Schema.Struct({ url: Schema.TemplateLiteralParser(['git+https://github.com/', Schema.NonEmptyString, '/', Schema.NonEmptyString, '.git']) }) }));
 const decodePackageManifest = Schema.decodeEffect(PackageManifest);
 const decodeSecrets = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)));
 const decodeDeployTokens = Schema.decodeUnknownEffect(Schema.Struct(Struct.Record(['DOPPLER_IAC_TOKEN', 'PULUMI_ACCESS_TOKEN'], Schema.NonEmptyString)));
@@ -52,10 +46,7 @@ const encodeStackResult = Schema.encodeEffect(
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class StackError extends ReasonError.tagged<StackError>()('StackError', {
-    DirtyCheckout: {},
-    Failed: { operation: Schema.String, step: Schema.Literals(['open', 'run']) },
-}) {}
+class StackError extends ReasonError.tagged<StackError>()('StackError', { DirtyCheckout: {}, Failed: { operation: Schema.String, step: Schema.Literals(['open', 'run']) } }) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -90,11 +81,7 @@ const localBackend = Effect.gen(function* () {
 
 const stacks = Command.make(
     'stacks',
-    {
-        action: Argument.Literals('action', ['install', 'deploy']),
-        operation: Flag.Literals('operation', Struct.keys(operations)).pipe(Flag.withDefault('up')),
-        appConfig: Flag.Path('app-config', { pathType: 'file', mustExist: true }).pipe(Flag.optional),
-    },
+    { action: Argument.Literals('action', ['install', 'deploy']), operation: Flag.Literals('operation', Struct.keys(operations)).pipe(Flag.withDefault('up')), appConfig: Flag.Path('app-config', { pathType: 'file', mustExist: true }).pipe(Flag.optional) },
     Effect.fnUntraced(function* ({ action, operation, appConfig }) {
         const isDeploy = action === 'deploy';
         yield* isDeploy && operation === 'up' ? readCheckout.pipe(Effect.filterOrFail(Struct.get('clean'), () => StackError.of({ _tag: 'DirtyCheckout' }, workspaceRoot))) : Effect.void;
@@ -124,10 +111,7 @@ const stacks = Command.make(
         const envVars = yield* isDeploy ? Effect.map(decodeDeployTokens(secrets), ({ DOPPLER_IAC_TOKEN }) => ({ ...secrets, DOPPLER_TOKEN: DOPPLER_IAC_TOKEN, GOOGLE_PROJECT: googleProject })) : localBackend;
         const services = yield* Effect.context<Effect.Services<typeof program>>().pipe(Effect.provide(ConfigProvider.layerAdd(ConfigProvider.fromUnknown(secrets), { asPrimary: true })));
         const openFailed = StackError.from({ _tag: 'Failed', operation, step: 'open' }, stackName);
-        const workspace = yield* Effect.tryPromise({
-            try: () => automation.LocalWorkspace.create({ workDir: import.meta.dirname, envVars, program: () => Effect.runPromiseWith(services)<Record.ReadonlyRecord<string, unknown>, Effect.Error<typeof program>>(program) }),
-            catch: openFailed,
-        });
+        const workspace = yield* Effect.tryPromise({ try: () => automation.LocalWorkspace.create({ workDir: import.meta.dirname, envVars, program: () => Effect.runPromiseWith(services)<Record.ReadonlyRecord<string, unknown>, Effect.Error<typeof program>>(program) }), catch: openFailed });
         const stack = yield* Effect.tryPromise({ try: () => (operation === 'up' && (!isDeploy || Option.isSome(appConfig)) ? automation.Stack.createOrSelect : automation.Stack.select)(stackName, workspace), catch: openFailed });
         const expectNoChanges = operation === 'preview' ? yield* isHeadDeployed(stack) : false;
         const summary = MutableRef.make(Option.none<automation.SummaryEvent>());

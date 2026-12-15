@@ -15,7 +15,7 @@ const ARCH_MAP = { amd64: 'x64', arm64: 'arm64' } as const;
 // --- [MODELS] --------------------------------------------------------------------------
 
 const decodePort = Schema.decodeEffect(Schema.Port.check(Schema.isGreaterThan(0)));
-const decodeChecksum = Schema.decodeEffect(Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/u)));
+const decodeChecksum = Schema.decodeEffect(Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/v)));
 const decodeVersion = Schema.decodeEffect(Schema.SemVerFromString);
 const decodeUrl = Schema.decodeEffect(Schema.URLFromString);
 const image = Schema.decodeUnknownSync(Schema.Struct({ nx: Schema.Struct({ metadata: Schema.Struct({ docker: Schema.Struct({ images: Schema.Struct({ debian: Schema.NonEmptyString }) }) }) }) }))(require('#/package.json')).nx.metadata.docker.images.debian;
@@ -33,26 +33,17 @@ const planContainer = Effect.fn('planContainer')(function* ({
     readonly environment: keyof typeof App.environments;
     readonly port: number;
     readonly bundle: string;
-    readonly runtime?: {
-        readonly version?: string;
-        readonly sourceBase?: string;
-        readonly checksums?: Readonly<Record<(typeof ARCH_MAP)[keyof typeof ARCH_MAP], `sha256:${string}`>>;
-    };
+    readonly runtime?: { readonly version?: string; readonly sourceBase?: string; readonly checksums?: Readonly<Record<(typeof ARCH_MAP)[keyof typeof ARCH_MAP], `sha256:${string}`>> };
 }) {
     yield* decodePort(port).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, 'port')));
     yield* Record.has(app.env, 'PORT') ? HostingError.of({ _tag: 'Invalid' }, 'PORT') : Effect.void;
-    const parsedVersion = yield* decodeVersion(String.replace(/^v/u, '')(runtime?.version ?? process.version)).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, 'runtime.version')));
+    const parsedVersion = yield* decodeVersion(String.replace(/^v/v, '')(runtime?.version ?? process.version)).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, 'runtime.version')));
     const version = `v${SemVer.format(parsedVersion)}`;
     yield* Effect.forEach(runtime?.checksums === undefined ? [] : Record.toEntries(runtime.checksums), ([arch, checksum]) => decodeChecksum(checksum).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, `runtime.checksums.${arch}`))), { discard: true });
     const releaseBase =
         runtime?.sourceBase === undefined
             ? new URL((version === process.version ? process.release.sourceUrl : undefined) ?? `https://nodejs.org/download/release/${version}/`)
-            : yield* decodeUrl(runtime.sourceBase).pipe(
-                  Effect.mapBoth({
-                      onSuccess: (url) => (url.pathname.endsWith('/') ? url : new URL(`${url.pathname}/${url.search}${url.hash}`, url)),
-                      onFailure: HostingError.from({ _tag: 'Invalid' }, 'runtime.sourceBase'),
-                  }),
-              );
+            : yield* decodeUrl(runtime.sourceBase).pipe(Effect.mapBoth({ onSuccess: (url) => (url.pathname.endsWith('/') ? url : new URL(`${url.pathname}/${url.search}${url.hash}`, url)), onFailure: HostingError.from({ _tag: 'Invalid' }, 'runtime.sourceBase') }));
     const { protect } = App.environments[environment];
     const bucketEntries = Record.filter(app.env, App.Binding.$is('Bucket'));
     const sqliteEntries = Record.filter(app.env, Predicate.or(App.Binding.$is('Sqlite'), App.Binding.$is('Queue')));
@@ -67,11 +58,7 @@ const planContainer = Effect.fn('planContainer')(function* ({
         ),
         { concurrency: 'unbounded' },
     );
-    const volumes = Record.collect(sqliteEntries, (variable) => ({
-        name: app.resourceName(environment, variable),
-        target: join(MOUNT, variable),
-        protect,
-    }));
+    const volumes = Record.collect(sqliteEntries, (variable) => ({ name: app.resourceName(environment, variable), target: join(MOUNT, variable), protect }));
     const release = `node-${version}-linux`;
     const archives = Record.toEntries(ARCH_MAP).flatMap(([platform, arch]) => {
         const checksum = runtime?.checksums?.[arch];
@@ -110,13 +97,7 @@ const planContainer = Effect.fn('planContainer')(function* ({
                 `const response = await fetch('http://127.0.0.1:${port}${App.probes.readiness}', { signal: AbortSignal.timeout(${Duration.toMillis(Duration.seconds(3))}) }); if (response.status !== ${HttpStatus.fromLiteral('NoContent')}) throw new Error('HTTP ' + response.status);`,
             ] as const,
         },
-        env: {
-            ...Record.map(sqliteEntries, (_, variable) => join(MOUNT, variable, 'database.sqlite')),
-            ...Record.map(bucketEntries, (_, variable) => app.resourceName(environment, variable)),
-            ...secretVariables,
-            PORT: `${port}`,
-            [App.environmentVariable]: environment,
-        },
+        env: { ...Record.map(sqliteEntries, (_, variable) => join(MOUNT, variable, 'database.sqlite')), ...Record.map(bucketEntries, (_, variable) => app.resourceName(environment, variable)), ...secretVariables, PORT: `${port}`, [App.environmentVariable]: environment },
         volumes,
         buckets: Record.mapEntries(bucketEntries, ({ abortMultipartUpload, expire = {}, cors = [] }, variable) => [app.resourceName(environment, variable), { protect, abortMultipartUpload, expire: expire[environment] ?? {}, cors }]),
     };

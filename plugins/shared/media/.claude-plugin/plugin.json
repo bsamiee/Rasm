@@ -1,12 +1,1 @@
-{
-    "name": "media",
-    "description": "Audio, image, PDF, vector, video, and generative media rules alongside Voicebox MCP",
-    "author": {
-        "name": "Bardia Samiee"
-    },
-    "interface": {
-        "displayName": "Media",
-        "shortDescription": "Media rules, generative routing, and Voicebox MCP",
-        "brandColor": "#090909"
-    }
-}
+{ "name": "media", "description": "Audio, image, PDF, vector, video, and generative media rules alongside Voicebox MCP", "author": { "name": "Bardia Samiee" }, "interface": { "displayName": "Media", "shortDescription": "Media rules, generative routing, and Voicebox MCP", "brandColor": "#090909" } }

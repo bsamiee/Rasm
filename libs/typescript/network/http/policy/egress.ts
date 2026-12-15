@@ -13,7 +13,7 @@ const globalUnicast = IpNetwork.fromStringUnsafe('2000::/3');
 
 const HostPattern = Schema.String.pipe(
     Schema.decodeTo(Schema.Struct({ host: Schema.HostFromString, subdomains: Schema.Boolean }), {
-        decode: SchemaGetter.transform((pattern: string) => ({ host: pattern.replace(/^\./u, ''), subdomains: pattern.startsWith('.') })),
+        decode: SchemaGetter.transform((pattern: string) => ({ host: pattern.replace(/^\./v, ''), subdomains: pattern.startsWith('.') })),
         encode: SchemaGetter.transform(({ host, subdomains }: { readonly host: string; readonly subdomains: boolean }) => `${subdomains ? '.' : ''}${host}`),
     }),
     Schema.check(Schema.makeFilter(({ host, subdomains }) => host !== '.' && (Host.isDomainName(host) || !subdomains), { expected: 'host, or domain with leading dot matching subdomains only' })),

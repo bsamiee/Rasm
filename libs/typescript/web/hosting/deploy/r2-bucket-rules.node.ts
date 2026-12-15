@@ -34,16 +34,7 @@ const createR2BucketRules = (
         : [
               new R2BucketCors(
                   name,
-                  {
-                      accountId,
-                      bucketName,
-                      jurisdiction,
-                      rules: cors.map(({ origins, methods, headers, exposeHeaders, maxAge }) => ({
-                          allowed: { origins: [...origins], methods: [...methods], headers: [...headers] },
-                          exposeHeaders: [...exposeHeaders],
-                          maxAgeSeconds: Math.ceil(Duration.toSeconds(maxAge)),
-                      })),
-                  },
+                  { accountId, bucketName, jurisdiction, rules: cors.map(({ origins, methods, headers, exposeHeaders, maxAge }) => ({ allowed: { origins: [...origins], methods: [...methods], headers: [...headers] }, exposeHeaders: [...exposeHeaders], maxAgeSeconds: Math.ceil(Duration.toSeconds(maxAge)) })) },
                   options,
               ),
           ]),

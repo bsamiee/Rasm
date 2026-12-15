@@ -9,10 +9,7 @@ const CAS_RETRY_SCHEDULE = Schedule.exponential(Duration.millis(10)).pipe(Schedu
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Lease = Schema.Struct({
-    owner: Schema.String,
-    expiresAtMs: Schema.Finite,
-});
+const Lease = Schema.Struct({ owner: Schema.String, expiresAtMs: Schema.Finite });
 const decodeLease = Schema.decodeUnknownOption(Lease);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -38,12 +35,7 @@ function makeStore($: EngineInterface) {
         update: <S extends Schema.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(
             key: string,
             schema: S,
-            change:
-                | ((current: Option.Option<S['Type']>) => Option.Option<S['Type']>)
-                | {
-                      readonly compute: (current: Option.Option<S['Type']>) => Option.Option<S['Type']>;
-                      readonly schedule?: Schedule.Schedule<unknown, HarnessError>;
-                  },
+            change: ((current: Option.Option<S['Type']>) => Option.Option<S['Type']>) | { readonly compute: (current: Option.Option<S['Type']>) => Option.Option<S['Type']>; readonly schedule?: Schedule.Schedule<unknown, HarnessError> },
         ): Effect.Effect<Option.Option<S['Type']>, HarnessError> => {
             const { compute, schedule } = Predicate.isFunction(change) ? { compute: change, schedule: CAS_RETRY_SCHEDULE } : { compute: change.compute, schedule: change.schedule ?? CAS_RETRY_SCHEDULE };
             return Effect.gen(function* () {

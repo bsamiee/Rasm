@@ -8,13 +8,7 @@ import { DocumentWorker } from '#/worker/document-worker';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 if (import.meta.main) {
-    runMain(
-        DocumentWorker.serve({
-            runner: layer,
-            path: DocumentFile.open,
-            paddle: Paddle.layer,
-        }),
-    );
+    runMain(DocumentWorker.serve({ runner: layer, path: DocumentFile.open, paddle: Paddle.layer }));
 }
 
 const Runner = { spawn: () => new Worker(new URL(import.meta.url)) } as const;

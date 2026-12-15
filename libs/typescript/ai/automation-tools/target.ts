@@ -14,11 +14,7 @@ import { AutomationToolsError } from '#/errors';
 type Target = State;
 type Listed = Effect.Success<ApplicationCatalog['Service']['entries']>[number];
 type Unwatched = Effect.Error<ReturnType<AutomationClient['Service']['watch']>> | AutomationToolsError;
-type Hold = Data.TaggedEnum<{
-    Using: Pick<Instance, 'instance'>;
-    Launching: Pick<Instance, 'instance'> & Pick<Listed, 'name'>;
-    Quitting: Pick<Instance, 'instance'>;
-}>;
+type Hold = Data.TaggedEnum<{ Using: Pick<Instance, 'instance'>; Launching: Pick<Instance, 'instance'> & Pick<Listed, 'name'>; Quitting: Pick<Instance, 'instance'> }>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -80,9 +76,7 @@ class State extends Data.Class<{
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const Key = Context.Reference<State>('@rasm/automation-tools/target/Target', {
-    defaultValue: () => new State({ held: Option.none(), named: Option.none(), attached: HashSet.empty(), seen: HashMap.empty(), holds: [], opened: HashSet.empty() }),
-});
+const Key = Context.Reference<State>('@rasm/automation-tools/target/Target', { defaultValue: () => new State({ held: Option.none(), named: Option.none(), attached: HashSet.empty(), seen: HashMap.empty(), holds: [], opened: HashSet.empty() }) });
 class Watches extends Context.Service<Watches, (instance: Instance['instance']) => Effect.Effect<typeof Instance.Watched.Type, Unwatched>>()('@rasm/automation-tools/target/Watches') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -105,12 +99,7 @@ const ended =
     (application: string) =>
     <E, R>(found: Stream.Stream<Option.Option<Instance>, E, R>) =>
         found.pipe(
-            Stream.filter(
-                Option.match({
-                    onNone: Function.constTrue,
-                    onSome: ({ state }) => Instance.State.matchOrElse(state, { running: ({ status, windows }) => windows.some(Struct.get('prompting')) || Instance.State.Status.isAnyOf(['unresponsive'])(status), failed: Function.constFalse }, Function.constTrue),
-                }),
-            ),
+            Stream.filter(Option.match({ onNone: Function.constTrue, onSome: ({ state }) => Instance.State.matchOrElse(state, { running: ({ status, windows }) => windows.some(Struct.get('prompting')) || Instance.State.Status.isAnyOf(['unresponsive'])(status), failed: Function.constFalse }, Function.constTrue) })),
             Stream.mapEffect((standing) => encodeEnded({ application, ...Option.match(standing, { onNone: () => ({}), onSome: Struct.pick(['state']) }) }).pipe(Effect.orDie)),
         );
 
@@ -133,13 +122,7 @@ const hold = Effect.fnUntraced(function* (taken: readonly Hold[]) {
             Stream.takeWhile((found) => !quitting || Option.exists(found, Instance.isAlive)),
             ended(name),
         );
-    const early = taken.flatMap(
-        Hold.$match({
-            Using: Array.empty<ReturnType<typeof track>>,
-            Launching: (launching) => [track(launching, false)],
-            Quitting: ({ instance }) => Option.toArray(Record.get(rows, instance)).map((each) => track({ instance, name: each.name ?? each.identifier }, true)),
-        }),
-    );
+    const early = taken.flatMap(Hold.$match({ Using: Array.empty<ReturnType<typeof track>>, Launching: (launching) => [track(launching, false)], Quitting: ({ instance }) => Option.toArray(Record.get(rows, instance)).map((each) => track({ instance, name: each.name ?? each.identifier }, true)) }));
     yield* Option.liftPredicate(early, Array.isReadonlyArrayNonEmpty).pipe(
         Option.map((streams) => returnEarly(Stream.mergeAll(streams, { concurrency: 'unbounded' }))),
         Effect.transposeOption,
@@ -194,12 +177,12 @@ const Target = Object.assign(Key, {
             },
         });
         const [plan, replies, attempts, failed, fibers] = yield* Effect.all([
-            SubscriptionRef.make<{
-                readonly connection: number;
-                readonly rows: ReturnType<typeof Instance.running>;
-                readonly modes: HashMap.HashMap<Instance['instance'], typeof Instance.ObservationMode.Type>;
-                readonly attempts: HashMap.HashMap<Instance['instance'], number>;
-            }>({ connection: 0, rows: {}, modes: HashMap.empty(), attempts: HashMap.empty() }),
+            SubscriptionRef.make<{ readonly connection: number; readonly rows: ReturnType<typeof Instance.running>; readonly modes: HashMap.HashMap<Instance['instance'], typeof Instance.ObservationMode.Type>; readonly attempts: HashMap.HashMap<Instance['instance'], number> }>({
+                connection: 0,
+                rows: {},
+                modes: HashMap.empty(),
+                attempts: HashMap.empty(),
+            }),
             SubscriptionRef.make(HashMap.empty<Instance['instance'], { readonly mode: typeof Instance.ObservationMode.Type; readonly attempt: number; readonly read: Result.Result<typeof Instance.Watched.Type, Unwatched> }>()),
             SubscriptionRef.make(HashMap.empty<Instance['instance'], number>()),
             PubSub.unbounded<{ readonly row: Instance; readonly failure: Unwatched }>(),
@@ -269,10 +252,7 @@ const Target = Object.assign(Key, {
                     })),
                     Stream.dropWhile(({ reply, listed }) => Option.isNone(reply) && !listed),
                     Stream.filterMap(({ reply, alive }): Result.Result<Result.Result<typeof Instance.Watched.Type, Unwatched>, void> =>
-                        Option.match(reply, {
-                            onSome: ({ read }) => Result.succeed(read),
-                            onNone: () => (alive ? Result.failVoid : AutomationToolsError.of({ _tag: 'WatchEnded', beforeReady: true }, instance).pipe(Result.fail, Result.succeed)),
-                        }),
+                        Option.match(reply, { onSome: ({ read }) => Result.succeed(read), onNone: () => (alive ? Result.failVoid : AutomationToolsError.of({ _tag: 'WatchEnded', beforeReady: true }, instance).pipe(Result.fail, Result.succeed)) }),
                     ),
                     Stream.runHead,
                     Effect.flatMap(Option.match({ onNone: () => Effect.fail(AutomationToolsError.of({ _tag: 'WatchEnded', beforeReady: false }, instance)), onSome: Effect.fromResult })),
@@ -292,10 +272,7 @@ const Target = Object.assign(Key, {
             const own = Record.filter(listed, ({ drivenBy }) => Option.isNone(drivenBy));
             const shown = rows.filter(({ state }) => Instance.State.matchOrElse(state, { running: ({ windows, statusItems }) => windows.some(Struct.get('presented')) || Option.fromUndefinedOr(statusItems).pipe(Option.flatMap(Result.getSuccess), Option.exists(Number.isGreaterThan(0))) }, Function.constFalse));
             const names = Array.dedupe(shown.flatMap(({ url }) => Option.toArray(Record.get(own, url.href))).map(Struct.get('name')));
-            return Option.match(last, {
-                onNone: () => AutomationToolsError.of({ _tag: 'NoTarget', next: 'applications', ...(Array.isReadonlyArrayNonEmpty(names) && { showing: names }) }, 'target'),
-                onSome: ({ name }) => AutomationToolsError.of({ _tag: 'NoTarget', next: 'applications', status: standing }, name),
-            });
+            return Option.match(last, { onNone: () => AutomationToolsError.of({ _tag: 'NoTarget', next: 'applications', ...(Array.isReadonlyArrayNonEmpty(names) && { showing: names }) }, 'target'), onSome: ({ name }) => AutomationToolsError.of({ _tag: 'NoTarget', next: 'applications', status: standing }, name) });
         });
         const live = isWatched(aimed.seen)
             ? aimed.seen
@@ -331,10 +308,7 @@ const Target = Object.assign(Key, {
         const listed = Instance.byInstance(yield* SubscriptionRef.get(running));
         const strained = troubled || instances.some((instance) => Record.get(listed, instance).pipe(Option.exists(({ state }) => Instance.State.matchOrElse(state, { running: ({ status }) => !Instance.State.Status.isAnyOf(['responding'])(status) }, Function.constTrue))));
         const [screen, strain] = yield* Effect.all([session, strained ? Effect.asSome(pressure.pipe(Effect.mapError(AutomationError.normalize), Effect.result)) : Effect.succeedNone]);
-        return {
-            ...screen.pipe(Option.filter(Predicate.not(Equal.equals(Event.cases.session.fields.read.success.make({})))), Option.match({ onNone: () => ({}), onSome: (read) => ({ session: read }) })),
-            ...Option.match(strain, { onNone: () => ({}), onSome: (read) => ({ pressure: read }) }),
-        };
+        return { ...screen.pipe(Option.filter(Predicate.not(Equal.equals(Event.cases.session.fields.read.success.make({})))), Option.match({ onNone: () => ({}), onSome: (read) => ({ session: read }) })), ...Option.match(strain, { onNone: () => ({}), onSome: (read) => ({ pressure: read }) }) };
     }),
 });
 

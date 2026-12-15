@@ -20,8 +20,8 @@ const substitute =
     (values: Record.ReadonlyRecord<string, string>) =>
     (template: typeof CommandTemplate.Type): string =>
         Predicate.isString(template)
-            ? template.replaceAll(/\{args\.\w+\}/gu, (token) => Option.match(Record.get(values, token), { onNone: () => token, onSome: quoteShellArg }))
-            : template.map((word) => quoteShellArg(word.replaceAll(/\{args\.\w+\}/gu, (token) => Option.getOrElse(Record.get(values, token), () => token)))).join(' ');
+            ? template.replaceAll(/\{args\.\w+\}/gv, (token) => Option.match(Record.get(values, token), { onNone: () => token, onSome: quoteShellArg }))
+            : template.map((word) => quoteShellArg(word.replaceAll(/\{args\.\w+\}/gv, (token) => Option.getOrElse(Record.get(values, token), () => token)))).join(' ');
 
 const readNpmVersion = Effect.fnUntraced(function* (manifest: string, version: string, configured: Record.ReadonlyRecord<string, unknown>) {
     const fs = yield* FileSystem.FileSystem;

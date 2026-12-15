@@ -23,11 +23,7 @@ const DependencyTuple = Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema
 const Setting = Schema.Struct({
     tool: Schema.String,
     condition: Schema.Struct({ config: Schema.optionalKey(Schema.String), platformNames: Strings }).pipe(Schema.optionalKey),
-    kind: Schema.Struct({
-        ...Struct.Record(['define', 'headerSearchPath', 'linkedFramework'], SettingValue),
-        unsafeFlags: Schema.Struct({ value: Strings }).pipe(Schema.encodeKeys({ value: '_0' }), Schema.optionalKey),
-        defaults: Schema.Struct({}).pipe(Schema.optionalKey),
-    }),
+    kind: Schema.Struct({ ...Struct.Record(['define', 'headerSearchPath', 'linkedFramework'], SettingValue), unsafeFlags: Schema.Struct({ value: Strings }).pipe(Schema.encodeKeys({ value: '_0' }), Schema.optionalKey), defaults: Schema.Struct({}).pipe(Schema.optionalKey) }),
 });
 const Settings = Schema.Array(Setting);
 const Dumped = Schema.Struct({
@@ -35,13 +31,7 @@ const Dumped = Schema.Struct({
     defaultSettings: Settings.pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     platforms: Schema.Array(Schema.Struct({ platformName: Schema.String, version: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     ...Struct.Record(['cLanguageStandard', 'cxxLanguageStandard'], Schema.NonEmptyString.pipe(Schema.NullOr, Schema.optionalKey)),
-    products: Schema.Array(
-        Schema.Struct({
-            name: Schema.String,
-            targets: Schema.Array(Schema.String),
-            type: Schema.Struct({ executable: Schema.optionalKey(Schema.Null), library: Schema.optionalKey(Schema.Tuple([Schema.Literals(['automatic', 'static', 'dynamic'])])) }),
-        }),
-    ),
+    products: Schema.Array(Schema.Struct({ name: Schema.String, targets: Schema.Array(Schema.String), type: Schema.Struct({ executable: Schema.optionalKey(Schema.Null), library: Schema.optionalKey(Schema.Tuple([Schema.Literals(['automatic', 'static', 'dynamic'])])) }) })),
     dependencies: Schema.Array(
         Schema.Struct({
             fileSystem: Schema.Struct({ identity: Schema.String, path: Schema.String, nameForTargetDependencyResolutionOnly: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
@@ -106,11 +96,7 @@ const toolchain = Effect.gen(function* () {
         { concurrency: 'unbounded' },
     );
     const installed = Option.match(Option.all([developer, swift]), { onNone: Array.empty<string>, onSome: ([dev, bin]) => Array.dedupe([join(dev, '..', 'version.plist'), bin, ...Option.toArray(selected)]) });
-    return {
-        developer,
-        installed,
-        stamp: hashObject([...installed.map((at) => [at, hashFile(at)]), ['compilerVersion', Option.getOrNull(compilerVersion)], ['TOOLCHAINS', Option.getOrNull(toolchains)], ['EXTERNAL_TOOLCHAINS_DIR', Option.getOrNull(externalToolchains)]]),
-    };
+    return { developer, installed, stamp: hashObject([...installed.map((at) => [at, hashFile(at)]), ['compilerVersion', Option.getOrNull(compilerVersion)], ['TOOLCHAINS', Option.getOrNull(toolchains)], ['EXTERNAL_TOOLCHAINS_DIR', Option.getOrNull(externalToolchains)]]) };
 });
 
 const SwiftPackage = {

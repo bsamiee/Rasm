@@ -7,13 +7,7 @@ import { ArrowUpRight, Minus, Plus } from 'lucide';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Panzoom = Html.component({
-    name: 'Panzoom',
-    props: Schema.Struct({ href: Schema.String }),
-    model: Schema.Null,
-    message: Schema.Never,
-    slots: ['content'] as const,
-}).make({
+const Panzoom = Html.component({ name: 'Panzoom', props: Schema.Struct({ href: Schema.String }), model: Schema.Null, message: Schema.Never, slots: ['content'] as const }).make({
     init: () => null,
     update: ($) => $.model,
     view: (h) =>

@@ -8,7 +8,7 @@ import { Extension } from '#/playwright/extension';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const FILES = 'https://files.test';
-const MESSAGE_KEY = /^__MSG_(?<key>\w+)__$/u;
+const MESSAGE_KEY = /^__MSG_(?<key>\w+)__$/v;
 const SCREENSHOT = { width: 1280, height: 800 } as const;
 const TILES = [
     { name: 'small-promo-tile', width: 440, height: 280, axis: 'column', gap: 24, mark: 120, type: 72 },
@@ -80,10 +80,7 @@ const StoreMedia = {
                     yield* Effect.promise(() => files(context));
                     yield* Effect.promise(() => page.setViewportSize({ width: SCREENSHOT.width / scale, height: SCREENSHOT.height / scale }));
                     yield* Effect.promise(() => page.emulateMedia(UndefinedOr.match(colorScheme, { onUndefined: () => ({}), onDefined: (scheme) => ({ colorScheme: scheme }) })));
-                    yield* UndefinedOr.match(body, {
-                        onUndefined: () => Effect.promise(() => page.goto(url)),
-                        onDefined: (markup) => Effect.promise(() => open(url, markup)),
-                    });
+                    yield* UndefinedOr.match(body, { onUndefined: () => Effect.promise(() => page.goto(url)), onDefined: (markup) => Effect.promise(() => open(url, markup)) });
                     yield* Effect.forEach(Array.fromNullishOr(shows), (role) => Effect.promise(() => extension.act(page).then(() => expect(page.getByRole(role)).toBeVisible())), { discard: true });
                     yield* Effect.promise(() => after({ page, extension, open }));
                     yield* waitPaint(page);

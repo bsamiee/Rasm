@@ -12,10 +12,7 @@ import { Tag } from '#/font/tag';
 
 const GLYPH_IDS = { renumber: SubsetFlag.DEFAULT, retain: SubsetFlag.RETAIN_GIDS } as const;
 const SHAPED = { substitution: ['morx', 'mort'], positioning: ['kerx', 'kern'] } as const;
-const CONTAINERS = {
-    sfnt: (sfnt: Uint8Array) => Effect.succeed(sfnt),
-    woff2: (sfnt: Uint8Array, subject: string) => Effect.try({ try: () => woff2Encode(sfnt), catch: TypographyError.from({ _tag: 'Unsupported' }, `WOFF2 encoding of ${subject}`) }),
-} as const;
+const CONTAINERS = { sfnt: (sfnt: Uint8Array) => Effect.succeed(sfnt), woff2: (sfnt: Uint8Array, subject: string) => Effect.try({ try: () => woff2Encode(sfnt), catch: TypographyError.from({ _tag: 'Unsupported' }, `WOFF2 encoding of ${subject}`) }) } as const;
 const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 const LETTERS = GeneralCategoryGroup.letter();
 const SHARED = new Set([Script.Common, Script.Inherited]);
@@ -29,9 +26,7 @@ const Features = Schema.TaggedUnion({ Default: { added: Schema.Array(Tag).pipe(S
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', {
-    make: Effect.tryPromise({ try: () => Subsetter.instantiate(subsetModule), catch: TypographyError.from({ _tag: 'Unsupported' }, 'HarfBuzz subsetter') }),
-}) {
+class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', { make: Effect.tryPromise({ try: () => Subsetter.instantiate(subsetModule), catch: TypographyError.from({ _tag: 'Unsupported' }, 'HarfBuzz subsetter') }) }) {
     static readonly Plan = Schema.Struct({
         unicodes: Unicodes,
         glyphs: Codepoints,
@@ -101,12 +96,7 @@ class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', {
                     Record.toEntries(plan.axes),
                     ([tag, axis]) =>
                         Effect.filterOrFail(
-                            Effect.sync(() =>
-                                Axis.match(axis, {
-                                    Pinned: ({ value }) => input.pinAxisLocation(source, tag, value),
-                                    Range: (range) => input.setAxisRange(source, tag, Option.getOrUndefined(range.min), Option.getOrUndefined(range.max), Option.getOrUndefined(range.default)),
-                                }),
-                            ),
+                            Effect.sync(() => Axis.match(axis, { Pinned: ({ value }) => input.pinAxisLocation(source, tag, value), Range: (range) => input.setAxisRange(source, tag, Option.getOrUndefined(range.min), Option.getOrUndefined(range.max), Option.getOrUndefined(range.default)) })),
                             Function.identity,
                             () => TypographyError.of({ _tag: 'Unsupported' }, `${String.trimEnd(tag)} axis of ${subject}`),
                         ),

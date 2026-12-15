@@ -41,10 +41,7 @@ const NodeEgress = {
                                         {
                                             onExit: Exit.match({
                                                 onFailure: (cause) => callback(new Cause.UnknownError(Cause.squash(cause), `lookup of ${hostname} ended`), []),
-                                                onSuccess: Result.match({
-                                                    onFailure: (error) => callback(error, []),
-                                                    onSuccess: (admitted) => (options.all === true ? callback(null, admitted) : callback(null, admitted[0].address, admitted[0].family)),
-                                                }),
+                                                onSuccess: Result.match({ onFailure: (error) => callback(error, []), onSuccess: (admitted) => (options.all === true ? callback(null, admitted) : callback(null, admitted[0].address, admitted[0].family)) }),
                                             }),
                                         },
                                     );

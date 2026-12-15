@@ -1,21 +1,5 @@
 {
     "extends": "../../../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "noEmit": true,
-        "types": ["node"]
-    },
-    "references": [
-        {
-            "path": "../../../../../support/typescript/testing"
-        },
-        {
-            "path": "../../../../../../libs/typescript/data/search"
-        },
-        {
-            "path": "../../../../../../libs/typescript/adobe/platform/object-model"
-        },
-        {
-            "path": "../../../../../../libs/typescript/adobe/platform/extendscript"
-        }
-    ]
+    "compilerOptions": { "noEmit": true, "types": ["node"] },
+    "references": [{ "path": "../../../../../support/typescript/testing" }, { "path": "../../../../../../libs/typescript/data/search" }, { "path": "../../../../../../libs/typescript/adobe/platform/object-model" }, { "path": "../../../../../../libs/typescript/adobe/platform/extendscript" }]
 }

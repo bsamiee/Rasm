@@ -20,11 +20,7 @@ type VerifyingProtocol<KeyInput, Key, ELoad, RLoad, EVerify> = Endpoint['protoco
     verify(keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, request: HttpServerRequest.HttpServerRequest, tolerance: Duration.Duration): Effect.Effect<Verified, EVerify>;
     readonly challengeResponse?: ((keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError>) | undefined;
 };
-type MountOptions<Payload extends Schema.Top, EH, RH, A extends AbuseProtectionOptions | undefined> = ReceiverOptions<A> &
-    NonNullable<Parameters<Receiver['route']>[2]> & {
-        readonly path: HttpRouter.PathInput;
-        readonly handle: (delivery: VerifiedDelivery<Payload['Type']>) => Effect.Effect<unknown, EH, RH>;
-    };
+type MountOptions<Payload extends Schema.Top, EH, RH, A extends AbuseProtectionOptions | undefined> = ReceiverOptions<A> & NonNullable<Parameters<Receiver['route']>[2]> & { readonly path: HttpRouter.PathInput; readonly handle: (delivery: VerifiedDelivery<Payload['Type']>) => Effect.Effect<unknown, EH, RH> };
 type Secrets<KeyInput, ESec, RSec> =
     | { readonly secrets: Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>> | Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec>; readonly resolveSecrets?: undefined }
     | { readonly secrets?: undefined; readonly resolveSecrets: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec> };
@@ -47,13 +43,7 @@ interface ReceiverConfig<E, R> {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const problemStatus = {
-    UnsupportedMediaType: 'UnsupportedMediaType',
-    DisallowedOrigin: 'Forbidden',
-    DisallowedRate: 'Forbidden',
-    DisallowedCallback: 'Forbidden',
-    DisallowedMethod: 'Forbidden',
-} as const satisfies Record<WebhookError['reason']['_tag'], HttpStatus.Literal>;
+const problemStatus = { UnsupportedMediaType: 'UnsupportedMediaType', DisallowedOrigin: 'Forbidden', DisallowedRate: 'Forbidden', DisallowedCallback: 'Forbidden', DisallowedMethod: 'Forbidden' } as const satisfies Record<WebhookError['reason']['_tag'], HttpStatus.Literal>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -73,11 +63,7 @@ const privateCacheControl = Schema.encodeSync(CacheControl)({ private: true });
 class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
     // --- [METRICS]
 
-    static readonly metrics = OperationMetrics.make({
-        duration: { name: METRIC_MESSAGING_PROCESS_DURATION },
-        count: { name: METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES },
-        attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: 'receive' },
-    });
+    static readonly metrics = OperationMetrics.make({ duration: { name: METRIC_MESSAGING_PROCESS_DURATION }, count: { name: METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES }, attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: 'receive' } });
 
     // --- [CONSTRUCTORS]
 
@@ -123,10 +109,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
 
     static mount<KeyInput, Key, ELoad, RLoad, EVerify, Payload extends Schema.Top, EH, RH, ESec = never, RSec = never, A extends AbuseProtectionOptions | undefined = undefined>(
         endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad, EVerify>, Payload>,
-        options: MountOptions<Payload, EH, RH, A> & {
-            readonly secrets: Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>> | Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec>;
-            readonly resolveSecrets?: undefined;
-        },
+        options: MountOptions<Payload, EH, RH, A> & { readonly secrets: Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>> | Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec>; readonly resolveSecrets?: undefined },
     ): Effect.Effect<MountRoute<Payload, EH, RH, EVerify, never>, ESec | ELoad | ([A] extends [undefined] ? never : Schema.SchemaError), RSec | RLoad | Digest.Digest>;
     static mount<KeyInput, Key, ELoad, RLoad, EVerify, Payload extends Schema.Top, EH, RH, ESec, RSec, A extends AbuseProtectionOptions | undefined = undefined>(
         endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad, EVerify>, Payload>,
@@ -221,10 +204,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
                       Effect.map(Option.flatten),
                       Effect.map(Option.map((headers) => HttpServerResponse.empty({ status: 204, headers }))),
                   );
-            return yield* Option.match(challengeResponse, {
-                onSome: Effect.succeed,
-                onNone: () => this.#deliver(incoming, accept),
-            });
+            return yield* Option.match(challengeResponse, { onSome: Effect.succeed, onNone: () => this.#deliver(incoming, accept) });
         }).pipe(
             Problem.respond<EAccept | E | WebhookError | HttpSecurityError | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError, Exclude<Exclude<EAccept | E, WebhookError>, HttpSecurityError> | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError>((error) =>
                 Filter.instanceOf(WebhookError)(error).pipe(
@@ -254,10 +234,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
                 Effect.fromResult,
             );
             const delivery = yield* this.verify(incoming);
-            const response = yield* Option.match(this.endpoint.handshakeOf(delivery.event), {
-                onSome: Effect.succeed,
-                onNone: () => Effect.map(accept({ id: delivery.id, event: delivery.event }), (accepted) => (HttpServerResponse.isHttpServerResponse(accepted) ? accepted : HttpServerResponse.empty())),
-            });
+            const response = yield* Option.match(this.endpoint.handshakeOf(delivery.event), { onSome: Effect.succeed, onNone: () => Effect.map(accept({ id: delivery.id, event: delivery.event }), (accepted) => (HttpServerResponse.isHttpServerResponse(accepted) ? accepted : HttpServerResponse.empty())) });
             return delivery.queryAuth && Number.between({ minimum: 200, maximum: 299 })(response.status) ? HttpServerResponse.setHeader(response, 'cache-control', privateCacheControl) : response;
         });
     }

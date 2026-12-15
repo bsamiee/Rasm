@@ -12,43 +12,22 @@ import { parse } from 'sh-syntax/sync';
 const RELEASE_PUBLISH_EXECUTORS = new Set([`${NxWorkspace.library.name}:release-publish`, '@nx/js:release-publish']);
 const CLEANER = `${NxWorkspace.library.name}:clean`;
 const NOOP_EXECUTOR = 'nx:noop';
-const BUILD_TARGET = /^build(?:--|$)/u;
-const PACK_TARGET = /^pack(?:--|$)/u;
+const BUILD_TARGET = /^build(?:--|$)/v;
+const PACK_TARGET = /^pack(?:--|$)/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const CommandBlock = Schema.Struct({
-    command: Schema.Union([Schema.String, Schema.Array(Schema.String)]).pipe(Schema.optionalKey),
-    commands: Schema.Union([Schema.String, Schema.Struct({ command: Schema.optionalKey(Schema.String) })]).pipe(Schema.Array, Schema.optionalKey),
-});
+const CommandBlock = Schema.Struct({ command: Schema.Union([Schema.String, Schema.Array(Schema.String)]).pipe(Schema.optionalKey), commands: Schema.Union([Schema.String, Schema.Struct({ command: Schema.optionalKey(Schema.String) })]).pipe(Schema.Array, Schema.optionalKey) });
 
-const TargetCommands = Schema.Union([
-    Schema.String,
-    Schema.Struct({
-        ...CommandBlock.fields,
-        options: Schema.optionalKey(CommandBlock),
-        configurations: Schema.Record(Schema.String, CommandBlock).pipe(Schema.optionalKey),
-    }),
-]);
+const TargetCommands = Schema.Union([Schema.String, Schema.Struct({ ...CommandBlock.fields, options: Schema.optionalKey(CommandBlock), configurations: Schema.Record(Schema.String, CommandBlock).pipe(Schema.optionalKey) })]);
 
-const ProjectTargets = Schema.Struct({
-    targets: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-});
+const ProjectTargets = Schema.Struct({ targets: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) });
 
-const PackageTargets = Schema.Struct({
-    nx: Schema.optionalKey(ProjectTargets),
-});
+const PackageTargets = Schema.Struct({ nx: Schema.optionalKey(ProjectTargets) });
 
-const OutputOptions = Schema.Struct({
-    outputPath: Schema.Union([Schema.NonEmptyString, Schema.NonEmptyArray(Schema.NonEmptyString)]).pipe(Schema.optionalKey),
-    outputs: Schema.Array(Schema.String).pipe(Schema.optionalKey),
-});
+const OutputOptions = Schema.Struct({ outputPath: Schema.Union([Schema.NonEmptyString, Schema.NonEmptyArray(Schema.NonEmptyString)]).pipe(Schema.optionalKey), outputs: Schema.Array(Schema.String).pipe(Schema.optionalKey) });
 
-const EmptyInputsFix = Schema.Struct({
-    kind: Schema.Literal('setEmptyInputs'),
-    file: Schema.NonEmptyString,
-    path: Schema.NonEmptyArray(Schema.NonEmptyString),
-});
+const EmptyInputsFix = Schema.Struct({ kind: Schema.Literal('setEmptyInputs'), file: Schema.NonEmptyString, path: Schema.NonEmptyArray(Schema.NonEmptyString) });
 
 const decodeTargetCommands = Schema.decodeUnknownOption(TargetCommands);
 const decodePackageTargets = Schema.decodeUnknownOption(PackageTargets);
@@ -75,14 +54,7 @@ const rule = createConformanceRule({
     category: 'consistency',
     description: 'Validates project schemas, executor options, defaultConfiguration keys, dependsOn targets, continuous/parallelism/cache legality, cached build/pack outputs, clean and aggregate inputs, caching on deterministic check targets, uncached release publishing, and single-command declared targets.',
     implementation: ({ tree, projectGraph }) => {
-        const executorContext: ExecutorContext = {
-            root: tree.root,
-            cwd: tree.root,
-            isVerbose: false,
-            projectGraph,
-            projectsConfigurations: readProjectsConfigurationFromProjectGraph(projectGraph),
-            nxJsonConfiguration: readNxJson(tree) ?? {},
-        };
+        const executorContext: ExecutorContext = { root: tree.root, cwd: tree.root, isVerbose: false, projectGraph, projectsConfigurations: readProjectsConfigurationFromProjectGraph(projectGraph), nxJsonConfiguration: readNxJson(tree) ?? {} };
         const nodes = Record.values(projectGraph.nodes);
         const targets = nodes.flatMap(({ name, data }) => Record.collect(data.targets ?? {}, (target, configuration) => ({ name, target, configuration })));
         const targetNames = Array.dedupe(targets.map(Struct.get('target')));
@@ -166,11 +138,7 @@ const rule = createConformanceRule({
                 .map(({ name, target, configuration }) => {
                     const id = createTaskId(name, target, undefined);
                     const declared = declaredByTask.get(id);
-                    return {
-                        sourceProject: name,
-                        message: `${id} uses ${configuration.executor} without inputs: [], set inputs: [] so Nx does not hash all external dependencies`,
-                        ...(declared !== undefined && { fixGeneratorData: { kind: 'setEmptyInputs', file: declared.file, path: declared.path } }),
-                    };
+                    return { sourceProject: name, message: `${id} uses ${configuration.executor} without inputs: [], set inputs: [] so Nx does not hash all external dependencies`, ...(declared !== undefined && { fixGeneratorData: { kind: 'setEmptyInputs', file: declared.file, path: declared.path } }) };
                 }),
             ...targets
                 .filter(({ configuration: { executor, dependsOn = [] } }) => executor === NOOP_EXECUTOR && dependsOn.length > 0)
@@ -190,10 +158,7 @@ const rule = createConformanceRule({
                     return Array.dedupe(
                         commands.flatMap((command) =>
                             Result.try(() => parse(command)).pipe(
-                                Result.match({
-                                    onFailure: (cause) => [`does not parse as shell, ${Error.isError(cause) ? cause.message : Formatter.format(cause)}`],
-                                    onSuccess: ({ stmts }) => (stmts.length > 1 || stmts.some(({ cmd }) => cmd?.type === 'BinaryCmd') ? ['contains a multi-command shell string'] : []),
-                                }),
+                                Result.match({ onFailure: (cause) => [`does not parse as shell, ${Error.isError(cause) ? cause.message : Formatter.format(cause)}`], onSuccess: ({ stmts }) => (stmts.length > 1 || stmts.some(({ cmd }) => cmd?.type === 'BinaryCmd') ? ['contains a multi-command shell string'] : []) }),
                             ),
                         ),
                     ).map((reason) => ({ sourceProject: name, file, message: `${prefix}.${targetName} ${reason}` }));

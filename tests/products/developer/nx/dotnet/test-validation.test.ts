@@ -30,21 +30,7 @@ const STUB_GRAPH: ProjectGraph = {
             type: 'lib',
             data: {
                 root: 'tests/application',
-                targets: {
-                    test: {
-                        executor: '@rasm/nx-dotnet:test',
-                        options: {
-                            project: PROJECT,
-                            configuration: 'Debug',
-                            frameworks: ['net11.0', 'net10.0'],
-                            resultsDirectory: 'tests/application/TestResults/application.csproj',
-                            assetsFile: ASSETS,
-                        },
-                        configurations: {
-                            release: { configuration: 'Release' },
-                        },
-                    },
-                },
+                targets: { test: { executor: '@rasm/nx-dotnet:test', options: { project: PROJECT, configuration: 'Debug', frameworks: ['net11.0', 'net10.0'], resultsDirectory: 'tests/application/TestResults/application.csproj', assetsFile: ASSETS }, configurations: { release: { configuration: 'Release' } } } },
             },
         },
     },
@@ -72,12 +58,7 @@ const trx = ({ results = PASSED, counters = COUNTERS, outcome = 'Completed', inf
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = test
-    .extend('trxWorkspace', ({ workspace }) =>
-        workspace.write({
-            'global.json': Formatter.formatJson({ test: { runner: 'Microsoft.Testing.Platform' } }),
-            [PROJECT]: '<Project Sdk="Microsoft.NET.Sdk" />',
-            [ASSETS]: '{}',
-        }))
+    .extend('trxWorkspace', ({ workspace }) => workspace.write({ 'global.json': Formatter.formatJson({ test: { runner: 'Microsoft.Testing.Platform' } }), [PROJECT]: '<Project Sdk="Microsoft.NET.Sdk" />', [ASSETS]: '{}' }))
     .extend('discovered', { scope: 'file' }, async ({ fileWorkspace }) => ({ workspace: fileWorkspace, graph: await fileWorkspace.write(DISCOVERY_FILES).graph(plugin) }));
 
 describe('TRX report validation and restore skipping', () => {
@@ -105,15 +86,15 @@ cp '${sample}' "$2/application/net11.0_arm64/test.trx"`,
     });
 
     it.for([
-        { case: 'plain text', report: 'runner did not produce XML', error: /XML/u },
-        { case: 'empty report', report: '', error: /nonempty TRX/u },
-        { case: 'document type declaration', report: `<!DOCTYPE TestRun>${trx()}`, error: /document type/u },
-        { case: 'no tests', report: trx({ results: '', counters: COUNTERS.replaceAll('="1"', '="0"') }), error: /no tests/u },
-        { case: 'skipped test', report: trx({ results: PASSED.replace('Passed', 'NotExecuted') }), error: /NotExecuted/u },
-        { case: 'warning', report: trx({ info: '<RunInfos><RunInfo outcome="Warning"><Text>adapter warning</Text></RunInfo></RunInfos>' }), error: /adapter warning/u },
-        { case: 'aborted run', report: trx({ outcome: 'Aborted' }), error: /Aborted/u },
-        { case: 'one missing framework report', report: undefined, error: /net11\.0/u },
-        { case: 'report in another project’s folder', report: trx(), projectName: 'different-project', error: /net11\.0/u },
+        { case: 'plain text', report: 'runner did not produce XML', error: /XML/v },
+        { case: 'empty report', report: '', error: /nonempty TRX/v },
+        { case: 'document type declaration', report: `<!DOCTYPE TestRun>${trx()}`, error: /document type/v },
+        { case: 'no tests', report: trx({ results: '', counters: COUNTERS.replaceAll('="1"', '="0"') }), error: /no tests/v },
+        { case: 'skipped test', report: trx({ results: PASSED.replace('Passed', 'NotExecuted') }), error: /NotExecuted/v },
+        { case: 'warning', report: trx({ info: '<RunInfos><RunInfo outcome="Warning"><Text>adapter warning</Text></RunInfo></RunInfos>' }), error: /adapter warning/v },
+        { case: 'aborted run', report: trx({ outcome: 'Aborted' }), error: /Aborted/v },
+        { case: 'one missing framework report', report: undefined, error: /net11\.0/v },
+        { case: 'report in another project’s folder', report: trx(), projectName: 'different-project', error: /net11\.0/v },
     ])('rejects $case after a successful process and a valid sibling report', async ({ report, projectName = 'application', error }, { trxWorkspace }) => {
         using fixture = mkdtempDisposableSync(join(tmpdir(), 'dotnet-reports-'));
         const first = join(fixture.path, 'first.trx');
@@ -158,7 +139,7 @@ fi`,
         });
         vi.stubEnv('DOTNET_TEST_RUNNER', 'VSTest');
 
-        await expect(trxWorkspace.execute(runTests, { graph: STUB_GRAPH, project: 'application', target: 'test', configuration: 'release' })).rejects.toThrow(/without its VSTest report for net11\.0/u);
+        await expect(trxWorkspace.execute(runTests, { graph: STUB_GRAPH, project: 'application', target: 'test', configuration: 'release' })).rejects.toThrow(/without its VSTest report for net11\.0/v);
     });
 });
 
@@ -167,13 +148,7 @@ describe('test host, benchmark, and affected discovery', () => {
         const targets = (name: string) => graph.nodes[name]?.data.targets ?? {};
         const hostMetadata: unknown = graph.nodes['Host']?.data.metadata?.['host'];
 
-        expect({
-            casesTest: targets('Cases')['test'],
-            hostHasTest: 'test' in targets('Host'),
-            hostTest: targets('Host')['test-host'],
-            hostMetadata,
-            hostTags: graph.nodes['Host']?.data.tags ?? [],
-        }).toMatchObject({
+        expect({ casesTest: targets('Cases')['test'], hostHasTest: 'test' in targets('Host'), hostTest: targets('Host')['test-host'], hostMetadata, hostTags: graph.nodes['Host']?.data.tags ?? [] }).toMatchObject({
             casesTest: { cache: true, options: { frameworks: ['net11.0'] } },
             hostHasTest: false,
             hostTest: { cache: false },
@@ -195,58 +170,31 @@ describe('test host, benchmark, and affected discovery', () => {
         const { tasks, dependencies } = Workspace.taskGraph({ graph, projects: ['Installed'], targets: ['test-host'] });
         const compile = Workspace.taskGraph({ graph, projects: ['Installed'], targets: ['check', 'fix'] });
         const affected = async (file: string) => {
-            const { affectedTaskIds } = await computeAffectedTasks({
-                projectGraph: graph,
-                nxJson: readNxJson(workspace.root),
-                targets: ['build', 'check', 'fix', 'test-host'],
-                touchedFiles: calculateFileChanges([file]),
-            });
+            const { affectedTaskIds } = await computeAffectedTasks({ projectGraph: graph, nxJson: readNxJson(workspace.root), targets: ['build', 'check', 'fix', 'test-host'], touchedFiles: calculateFileChanges([file]) });
             return new Set([...affectedTaskIds].filter((id) => id.startsWith('Installed:')));
         };
 
         expect(new Set(Record.keys(compile.tasks))).toStrictEqual(new Set(['Installed:check', 'Installed:fix', 'Installed:build', 'Core:build']));
         await expect(affected('apps/Plugin/Plugin.cs')).resolves.toStrictEqual(new Set(['Installed:test-host']));
         await expect(affected('libs/Core/Core.cs')).resolves.toStrictEqual(new Set(['Installed:build', 'Installed:check', 'Installed:fix', 'Installed:test-host']));
-        expect({ tasks: new Set(Record.keys(tasks)), hostTest: new Set(dependencies['Installed:test-host']?.map(({ id }) => id)) }).toStrictEqual({
-            tasks: new Set(['Installed:test-host', 'Installed:build', 'Core:build', 'Plugin:pack', 'Plugin:build']),
-            hostTest: new Set(['Installed:build', 'Plugin:pack']),
-        });
+        expect({ tasks: new Set(Record.keys(tasks)), hostTest: new Set(dependencies['Installed:test-host']?.map(({ id }) => id)) }).toStrictEqual({ tasks: new Set(['Installed:test-host', 'Installed:build', 'Core:build', 'Plugin:pack', 'Plugin:build']), hostTest: new Set(['Installed:build', 'Plugin:pack']) });
     });
 
     it('runs only executable benchmark projects as uncached Release benchmarks', ({ discovered: { graph } }) => {
         const benchmarks = Record.values(graph.nodes).flatMap(({ name, data }) => (data.targets?.['bench'] === undefined ? [] : [{ name, target: data.targets['bench'] }]));
 
         expect(benchmarks).toMatchObject([
-            {
-                name: 'Run',
-                target: {
-                    executor: '@rasm/nx-dotnet:bench',
-                    cache: false,
-                    parallelism: false,
-                    options: { project: 'bench/run/Run.csproj', frameworks: ['net11.0'], configuration: 'Release' },
-                    configurations: { update: { updateBaseline: true }, smoke: { profile: 'smoke' } },
-                },
-            },
+            { name: 'Run', target: { executor: '@rasm/nx-dotnet:bench', cache: false, parallelism: false, options: { project: 'bench/run/Run.csproj', frameworks: ['net11.0'], configuration: 'Release' }, configurations: { update: { updateBaseline: true }, smoke: { profile: 'smoke' } } } },
         ]);
     });
 
     it('selects tests after changes to project references or linked runtime inputs and hashes linked runtime inputs', async ({ workspace }) => {
         const discovered = await workspace.write(DISCOVERY_FILES).graph(plugin);
-        const { affectedTaskIds } = await computeAffectedTasks({
-            projectGraph: discovered,
-            nxJson: readNxJson(workspace.root),
-            targets: ['test', 'test-host'],
-            touchedFiles: calculateFileChanges(['libs/Core/Entry.cs']),
-        });
+        const { affectedTaskIds } = await computeAffectedTasks({ projectGraph: discovered, nxJson: readNxJson(workspace.root), targets: ['test', 'test-host'], touchedFiles: calculateFileChanges(['libs/Core/Entry.cs']) });
 
         expect(affectedTaskIds).toStrictEqual(new Set(['Cases:test', 'Host:test-host']));
 
-        const linked = await computeAffectedTasks({
-            projectGraph: discovered,
-            nxJson: readNxJson(workspace.root),
-            targets: ['test', 'test-host'],
-            touchedFiles: calculateFileChanges(['shared/fixture.txt']),
-        });
+        const linked = await computeAffectedTasks({ projectGraph: discovered, nxJson: readNxJson(workspace.root), targets: ['test', 'test-host'], touchedFiles: calculateFileChanges(['shared/fixture.txt']) });
 
         expect(linked.affectedTaskIds).toStrictEqual(new Set(['Cases:test']));
 

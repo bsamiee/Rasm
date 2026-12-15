@@ -32,9 +32,7 @@ const readInDesignShortcuts = Effect.fnUntraced(function* (product: Pick<Install
     const listed = yield* Effect.forEach(sets, (file) => files.stream(path.join(root, file)).pipe(Stream.pipeThroughChannel(Xml.decode()), Stream.pipeThroughChannel(Xml.elements(['shortcut-set', 'shortcut'])), Stream.runCollect));
     const fields = Array.map(Array.flatten(listed), ({ children }) => Record.fromEntries(Array.filterMap(children, (child) => (Predicate.isString(child) ? Result.failVoid : Result.succeed([child.name, child] as const)))));
     const decoded = yield* decodeShortcuts(fields);
-    return {
-        rows: Array.filterMap(decoded, ({ 'action-id': { attributes }, context, string }) => (context.children[0] === SETS.context ? Result.succeed([attributes.value, { shortcut: string.children[0] }] as const) : Result.failVoid)),
-    };
+    return { rows: Array.filterMap(decoded, ({ 'action-id': { attributes }, context, string }) => (context.children[0] === SETS.context ? Result.succeed([attributes.value, { shortcut: string.children[0] }] as const) : Result.failVoid)) };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

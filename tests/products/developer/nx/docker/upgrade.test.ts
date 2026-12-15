@@ -54,12 +54,7 @@ describe('docker upgrade', () => {
         await upgraded({ graph, project: 'stack', target: 'upgrade' });
         const steps: unknown = graph.nodes['stack']?.data.targets?.['upgrade']?.options;
 
-        expect({
-            target: graph.nodes['stack']?.data.targets?.['upgrade']?.executor,
-            steps,
-            text: readFileSync(file, 'utf-8'),
-            asked: readFileSync(recorded, 'utf-8').split('\n').slice(0, -1),
-        }).toStrictEqual({
+        expect({ target: graph.nodes['stack']?.data.targets?.['upgrade']?.executor, steps, text: readFileSync(file, 'utf-8'), asked: readFileSync(recorded, 'utf-8').split('\n').slice(0, -1) }).toStrictEqual({
             target: '@rasm/nx:upgrade',
             steps: { commands: [{ executor: '@rasm/nx-docker:upgrade', options: { manifest: 'stack/package.json', dockerfiles: [] } }] },
             text: manifest(moved),
@@ -91,7 +86,7 @@ describe('docker upgrade', () => {
         const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2', { sidecar: 'ghcr.io/acme/gone:1.0.0' }) }).graph(docker);
         Workspace.prependPath(join(workspace.root, '.bin'), { regctl: regctl(String.raw`printf '%s\n' 17.2 17.3`, { before: 'if [ "$3" = ghcr.io/acme/gone ]; then echo unauthorized >&2; exit 1; fi' }) });
 
-        await expect(upgraded({ graph, project: 'stack', target: 'upgrade' })).rejects.toThrow(/ghcr\.io\/acme\/gone .*unauthorized/u);
+        await expect(upgraded({ graph, project: 'stack', target: 'upgrade' })).rejects.toThrow(/ghcr\.io\/acme\/gone .*unauthorized/v);
 
         expect(readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8')).toBe(manifest('docker.io/library/postgres:17.3', { sidecar: 'ghcr.io/acme/gone:1.0.0' }));
     });
@@ -109,18 +104,9 @@ describe('docker upgrade', () => {
             'FROM alpine:3.24@sha256:0123456789abcdef',
             '',
         ].join('\n');
-        const graph = await workspace
-            .write({
-                'stack/package.json': manifest('docker.io/library/postgres:17.2'),
-                'stack/Dockerfile': dockerfile,
-                'docker-only/project.json': '{"name":"docker-only"}',
-                'docker-only/Dockerfile': 'FROM alpine:3.24\nRUN true\n',
-            })
-            .graph(docker);
+        const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2'), 'stack/Dockerfile': dockerfile, 'docker-only/project.json': '{"name":"docker-only"}', 'docker-only/Dockerfile': 'FROM alpine:3.24\nRUN true\n' }).graph(docker);
         const renamed = await workspace.graph(docker, { upgradeTargetName: 'bump' });
-        Workspace.prependPath(join(workspace.root, '.bin'), {
-            regctl: regctl(String.raw`if [ "$3" = alpine ]; then printf '%s\r\n' 3.24 3.25; else printf '%s\r\n' 17.2 17.3; fi`),
-        });
+        Workspace.prependPath(join(workspace.root, '.bin'), { regctl: regctl(String.raw`if [ "$3" = alpine ]; then printf '%s\r\n' 3.24 3.25; else printf '%s\r\n' 17.2 17.3; fi`) });
 
         const dry = await upgraded({ graph, project: 'stack', target: 'upgrade' }, { dryRun: true });
         const unchanged = readFileSync(join(workspace.root, 'stack/Dockerfile'), 'utf-8');

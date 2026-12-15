@@ -11,13 +11,7 @@ import { TestClock } from 'effect/testing';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const installed = (name: string, identifier: string, options: Partial<Pick<Installation, 'bundleName' | 'activationPolicy' | 'claim'>> & { readonly folder?: string } = {}) =>
-    Installation.make({
-        url: new URL(`file:///samples/${options.folder ?? 'Applications'}/${name}.app/`),
-        identifier,
-        name,
-        ...Struct.pick(options, ['bundleName', 'activationPolicy', 'claim']),
-        activationPolicy: options.activationPolicy ?? 'regular',
-    });
+    Installation.make({ url: new URL(`file:///samples/${options.folder ?? 'Applications'}/${name}.app/`), identifier, name, ...Struct.pick(options, ['bundleName', 'activationPolicy', 'claim']), activationPolicy: options.activationPolicy ?? 'regular' });
 
 const form = (installation: Installation, product = installation.identifier) => ApplicationCatalog.Application.make({ ...Struct.pick(installation, Struct.keys(Installation.fields)), product, channel: Option.none(), drivenBy: Option.none() });
 
@@ -43,11 +37,7 @@ const catalog = Effect.fnUntraced(function* (initial: typeof Installation.Listin
     return { catalog: service, offered, logs };
 });
 
-const warning = (log: Logger.Options<unknown>) => ({
-    severity: log.logLevel,
-    message: log.message,
-    failure: Cause.findErrorOption(log.cause).pipe(Option.filter(Schema.is(AutomationError)), Option.map(Struct.get('message'))),
-});
+const warning = (log: Logger.Options<unknown>) => ({ severity: log.logLevel, message: log.message, failure: Cause.findErrorOption(log.cause).pipe(Option.filter(Schema.is(AutomationError)), Option.map(Struct.get('message'))) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

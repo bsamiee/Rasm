@@ -24,24 +24,10 @@ const withGlobal = Effect.acquireRelease(
     ({ previous, registered }) => Effect.sync(() => metrics.disable()).pipe(Effect.andThen(registered ? Effect.sync(() => metrics.setGlobalMeterProvider(previous)) : Effect.void)),
 );
 
-const telemetry = () =>
-    NodeTelemetry.layer({
-        resource: { serviceName: 'ownership-fixture' },
-        sinks: [],
-        sdk: { metricReaders: [new Reader()], spanProcessors: [], logRecordProcessors: [] },
-    });
+const telemetry = () => NodeTelemetry.layer({ resource: { serviceName: 'ownership-fixture' }, sinks: [], sdk: { metricReaders: [new Reader()], spanProcessors: [], logRecordProcessors: [] } });
 
 const shuttingDown = (shutdown: LogRecordProcessor['shutdown'], timeout: Duration.Input, warn: (entry: Logger.Options<unknown>) => void) =>
-    NodeTelemetry.layer({
-        resource: { serviceName: 'shutdown-fixture' },
-        sinks: [],
-        sdk: {
-            metricReaders: [],
-            spanProcessors: [],
-            logRecordProcessors: [{ onEmit: Function.constVoid, forceFlush: () => Promise.resolve(), shutdown }],
-        },
-        shutdownTimeout: timeout,
-    }).pipe(Layer.provide(Logger.layer([Logger.make(warn)])));
+    NodeTelemetry.layer({ resource: { serviceName: 'shutdown-fixture' }, sinks: [], sdk: { metricReaders: [], spanProcessors: [], logRecordProcessors: [{ onEmit: Function.constVoid, forceFlush: () => Promise.resolve(), shutdown }] }, shutdownTimeout: timeout }).pipe(Layer.provide(Logger.layer([Logger.make(warn)])));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

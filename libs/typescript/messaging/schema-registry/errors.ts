@@ -9,20 +9,10 @@ const retriableStatuses: ReadonlySet<number> = new Set([408, 429, 500, 502, 503,
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class SchemaRegistryError extends ReasonError.tagged<SchemaRegistryError>()('SchemaRegistryError', {
-    Unavailable: { status: Schema.optionalKey(Schema.Finite) },
-    Rejected: { status: Schema.Finite, errorCode: Schema.Finite },
-    Serialization: {},
-    Configuration: {},
-}) {
+class SchemaRegistryError extends ReasonError.tagged<SchemaRegistryError>()('SchemaRegistryError', { Unavailable: { status: Schema.optionalKey(Schema.Finite) }, Rejected: { status: Schema.Finite, errorCode: Schema.Finite }, Serialization: {}, Configuration: {} }) {
     // --- [DESCRIPTORS]
 
-    static readonly #severityByReason = {
-        Unavailable: 'Warn',
-        Rejected: 'Error',
-        Serialization: 'Info',
-        Configuration: 'Error',
-    } as const satisfies Record<SchemaRegistryError['reason']['_tag'], LogLevel.Severity>;
+    static readonly #severityByReason = { Unavailable: 'Warn', Rejected: 'Error', Serialization: 'Info', Configuration: 'Error' } as const satisfies Record<SchemaRegistryError['reason']['_tag'], LogLevel.Severity>;
 
     // --- [CONSTRUCTORS]
 

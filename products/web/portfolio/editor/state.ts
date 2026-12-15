@@ -24,11 +24,7 @@ const RequestError = Schema.TaggedUnion({
 
 const Remote = <F extends Schema.Struct.Fields>(loaded: F) => UiSchema.TaggedEnum({ Loading: {}, Loaded: loaded, Failed: { error: RequestError } });
 
-const UploadDestination = Schema.TaggedUnion({
-    Library: {},
-    Hero: {},
-    Entry: { id: Portfolio.Entry.fields.id },
-});
+const UploadDestination = Schema.TaggedUnion({ Library: {}, Hero: {}, Entry: { id: Portfolio.Entry.fields.id } });
 
 const PickedFile = Schema.declare((input): input is File => input instanceof File);
 
@@ -46,33 +42,17 @@ class UploadItem extends Schema.Opaque<UploadItem>()(Schema.Struct({ id: Schema.
 const portfolioCodec: Schema.Codec<Portfolio> = Schema.toType(Portfolio);
 const assetsCodec: Schema.Codec<typeof Asset.Library.schema.Type> = Schema.toType(Asset.Library.schema);
 
-class Draft extends Schema.Opaque<Draft>()(
-    Schema.Struct({
-        portfolio: portfolioCodec,
-        saved: portfolioCodec,
-        assets: assetsCodec,
-        revision: Schema.Natural,
-    }),
-) {}
+class Draft extends Schema.Opaque<Draft>()(Schema.Struct({ portfolio: portfolioCodec, saved: portfolioCodec, assets: assetsCodec, revision: Schema.Natural })) {}
 
 const DraftLoad = Remote({ draft: Draft });
 
 const RecoveryLoad = Remote({ uploads: Schema.Array(Api.Recovery) });
 
-const SaveDraftOutcome = UiSchema.TaggedEnum({
-    Saved: { portfolio: portfolioCodec, assets: assetsCodec, revision: Schema.Natural, publish: Schema.Boolean },
-    Failed: { error: RequestError, portfolio: portfolioCodec },
-});
+const SaveDraftOutcome = UiSchema.TaggedEnum({ Saved: { portfolio: portfolioCodec, assets: assetsCodec, revision: Schema.Natural, publish: Schema.Boolean }, Failed: { error: RequestError, portfolio: portfolioCodec } });
 
-const DeleteAssetOutcome = Schema.TaggedUnion({
-    Deleted: { id: Asset.Id },
-    Failed: { error: RequestError },
-});
+const DeleteAssetOutcome = Schema.TaggedUnion({ Deleted: { id: Asset.Id }, Failed: { error: RequestError } });
 
-const DiscardUploadOutcome = Schema.TaggedUnion({
-    Discarded: { upload: Api.Recovery },
-    Failed: { upload: Api.Recovery, error: RequestError },
-});
+const DiscardUploadOutcome = Schema.TaggedUnion({ Discarded: { upload: Api.Recovery }, Failed: { upload: Api.Recovery, error: RequestError } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -107,11 +87,7 @@ const EditorState = {
     Tab: Schema.Literals(['entries', 'files', 'profile']),
     EntryField: Schema.Literals(['title', 'year', 'location', 'description', 'role', 'credits']),
     ProfileField: Schema.Literals(['name', 'introduction', 'email']),
-    Workspace: Schema.TaggedUnion({
-        Entries: { last: Schema.NullOr(Portfolio.Entry.fields.id) },
-        Entry: { entry: Portfolio.Entry.fields.id, composition: Schema.NullOr(Portfolio.Composition.fields.id) },
-        Place: { entry: Portfolio.Entry.fields.id, asset: Schema.NullOr(Asset.Id) },
-    }),
+    Workspace: Schema.TaggedUnion({ Entries: { last: Schema.NullOr(Portfolio.Entry.fields.id) }, Entry: { entry: Portfolio.Entry.fields.id, composition: Schema.NullOr(Portfolio.Composition.fields.id) }, Place: { entry: Portfolio.Entry.fields.id, asset: Schema.NullOr(Asset.Id) } }),
     RequestError,
     Draft,
     DraftLoad,

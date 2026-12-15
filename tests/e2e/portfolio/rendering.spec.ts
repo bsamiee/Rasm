@@ -14,10 +14,7 @@ const shown = portfolio.extend<object, { readonly published: void }>({
     ],
 });
 
-const viewers = {
-    visitor: shown.extend<{ readonly viewed: Page }>({ viewed: ({ page }, use) => use(page) }),
-    owner: shown.extend<{ readonly viewed: Page }>({ viewed: ({ owner }, use) => use(owner) }),
-};
+const viewers = { visitor: shown.extend<{ readonly viewed: Page }>({ viewed: ({ page }, use) => use(page) }), owner: shown.extend<{ readonly viewed: Page }>({ viewed: ({ owner }, use) => use(owner) }) };
 
 Rendering.cases.forEach((row) =>
     viewers[row.viewer](`${row.viewer} at ${row.width}: ${row.shows}`, async ({ viewed }) => {

@@ -108,15 +108,7 @@ class PathMeasure {
 
     // --- [SCHEMAS]
 
-    static readonly Sample = Schema.Struct({
-        point: Point,
-        tangent: Schema.Option(Point),
-        normal: Schema.Option(Point),
-        curvature: Schema.Option(Schema.Finite),
-        t: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
-        contour: Schema.Natural,
-        segment: Schema.Natural,
-    });
+    static readonly Sample = Schema.Struct({ point: Point, tangent: Schema.Option(Point), normal: Schema.Option(Point), curvature: Schema.Option(Schema.Finite), t: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), contour: Schema.Natural, segment: Schema.Natural });
     static readonly Closest = PathMeasure.Sample.mapFields(Struct.assign({ distance: Box.Extent, offset: Box.Extent }));
 
     // --- [CONSTRUCTORS]

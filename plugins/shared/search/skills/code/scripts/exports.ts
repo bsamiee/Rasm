@@ -14,22 +14,13 @@ import { Array, Console, Effect, FileSystem, Filter, Function, Match, Number, Op
 const Arguments = Schema.Tuple([Schema.NonEmptyString, Schema.NonEmptyString]);
 const decodePattern = Schema.decodeUnknownOption(Schema.TemplateLiteralParser([Schema.String, '*', Schema.String]));
 const Subpaths = Schema.Record(Schema.TemplateLiteral(['.', Schema.String]), Schema.Unknown);
-const Manifest = Schema.fromJsonString(
-    Schema.Struct({
-        type: Schema.Union([Schema.Literal('module').transform(ModuleKind.ESNext), Schema.Literal('commonjs').transform(ModuleKind.CommonJS)]).pipe(Schema.withDecodingDefaultKey(Effect.succeed('commonjs'))),
-        exports: Schema.optionalKey(Schema.Unknown),
-    }),
-);
+const Manifest = Schema.fromJsonString(Schema.Struct({ type: Schema.Union([Schema.Literal('module').transform(ModuleKind.ESNext), Schema.Literal('commonjs').transform(ModuleKind.CommonJS)]).pipe(Schema.withDecodingDefaultKey(Effect.succeed('commonjs'))), exports: Schema.optionalKey(Schema.Unknown) }));
 const decodeManifest = Schema.decodeEffect(Manifest);
 const decodeSubpaths = Schema.decodeUnknownOption(Subpaths);
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class ExportsError extends Schema.TaggedError<ExportsError, { readonly brand: unique symbol }>()('ExportsError', {
-    reason: Schema.TaggedUnion({ Unresolved: {}, Empty: {} }),
-    subject: Schema.String,
-    message: Schema.String,
-}) {
+class ExportsError extends Schema.TaggedError<ExportsError, { readonly brand: unique symbol }>()('ExportsError', { reason: Schema.TaggedUnion({ Unresolved: {}, Empty: {} }), subject: Schema.String, message: Schema.String }) {
     static readonly of = (reason: ExportsError['reason'], subject: string) => () => ExportsError.make({ reason, subject, message: `${subject} ${String.toLowerCase(reason._tag)}` });
 }
 
@@ -127,7 +118,7 @@ Schema.decodeUnknownEffect(Arguments)(process.argv.slice(2)).pipe(
                       const patterns = wildcards.flatMap(({ head, tail, value }) =>
                           Array.filterMap(
                               leaves(value),
-                              Filter.fromPredicateOption((leaf) => Option.map(decodePattern(leaf), ([from, , to]) => ({ head, tail, from: from.replace(/^\.\//u, ''), to }))),
+                              Filter.fromPredicateOption((leaf) => Option.map(decodePattern(leaf), ([from, , to]) => ({ head, tail, from: from.replace(/^\.\//v, ''), to }))),
                           ),
                       );
                       const globbed = yield* Effect.forEach(patterns, ({ head, tail, from, to }) =>

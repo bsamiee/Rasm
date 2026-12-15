@@ -12,28 +12,11 @@ import { Placement } from '#/model/placement';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const MediaFigureProps = Schema.Struct({
-    placement: Schema.toType(Placement),
-    active: Schema.Boolean,
-    priority: Schema.Boolean,
-    presentation: MediaElement.Presentation.pick(['expandable', 'full', 'preview', 'thumbnail']),
-    renderMedia: Schema.Boolean,
-});
+const MediaFigureProps = Schema.Struct({ placement: Schema.toType(Placement), active: Schema.Boolean, priority: Schema.Boolean, presentation: MediaElement.Presentation.pick(['expandable', 'full', 'preview', 'thumbnail']), renderMedia: Schema.Boolean });
 
-const MediaFigureModel = Schema.Struct({
-    phase: Schema.Literals(['closed', 'arming-open', 'open', 'closing']),
-    nearby: Schema.Boolean,
-    visible: Schema.Boolean,
-});
+const MediaFigureModel = Schema.Struct({ phase: Schema.Literals(['closed', 'arming-open', 'open', 'closing']), nearby: Schema.Boolean, visible: Schema.Boolean });
 
-const MediaFigureMessage = UiSchema.TaggedEnum({
-    ChangedNearby: { nearby: Schema.Boolean },
-    ChangedVisible: { visible: Schema.Boolean },
-    RequestedOpen: {},
-    ArmedOpen: {},
-    RequestedClose: {},
-    DisarmedClose: {},
-});
+const MediaFigureMessage = UiSchema.TaggedEnum({ ChangedNearby: { nearby: Schema.Boolean }, ChangedVisible: { visible: Schema.Boolean }, RequestedOpen: {}, ArmedOpen: {}, RequestedClose: {}, DisarmedClose: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -43,12 +26,7 @@ const LazyPanzoom = Component.lazy('Panzoom', () => import('#/media/panzoom').th
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const MediaFigure = Html.component({
-    name: 'MediaFigure',
-    props: MediaFigureProps,
-    model: MediaFigureModel,
-    message: MediaFigureMessage,
-}).make({
+const MediaFigure = Html.component({ name: 'MediaFigure', props: MediaFigureProps, model: MediaFigureModel, message: MediaFigureMessage }).make({
     init: () => ({ phase: 'closed' as const, nearby: false, visible: false }),
     update: {
         ChangedNearby: ($, { nearby }) => $.evolve({ nearby }),
@@ -87,14 +65,7 @@ const MediaFigure = Html.component({
                     .attr('data-center', '')
                     .style(transition(thumbnailOwnsTransition))
                     .onMount(HtmlMount.OnScreen({}).pipe(Mount.map((visible) => MediaFigureMessage.ChangedVisible({ visible }))))
-                    .children(
-                        showMedia
-                            ? MediaElement(h, {
-                                  key: placement.asset.id,
-                                  props: { active: active && model.visible, placement, presentation, priority },
-                              })
-                            : undefined,
-                    ),
+                    .children(showMedia ? MediaElement(h, { key: placement.asset.id, props: { active: active && model.visible, placement, presentation, priority } }) : undefined),
                 decorative
                     ? undefined
                     : [
@@ -122,11 +93,9 @@ const MediaFigure = Html.component({
                                     viewer === undefined
                                         ? undefined
                                         : h.div.class('viewer-trigger-host').children(
-                                              DialogTrigger(h, {
-                                                  element: h.button.class('icon-button').attrs({ 'aria-label': `Expand ${Labels.placementTitle(viewer)}`, 'data-center': '' }),
-                                                  props: { open: isOpen, popupId },
-                                                  onPress: MediaFigureMessage.RequestedOpen(),
-                                              }).children(Icon(h, { key: 'expand', props: { icon: Expand } })),
+                                              DialogTrigger(h, { element: h.button.class('icon-button').attrs({ 'aria-label': `Expand ${Labels.placementTitle(viewer)}`, 'data-center': '' }), props: { open: isOpen, popupId }, onPress: MediaFigureMessage.RequestedOpen() }).children(
+                                                  Icon(h, { key: 'expand', props: { icon: Expand } }),
+                                              ),
                                               OverlayDialog(h, {
                                                   key: 'viewer-dialog',
                                                   props: {

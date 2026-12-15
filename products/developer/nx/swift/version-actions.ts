@@ -15,10 +15,7 @@ const BUILD_ELEMENTS = new Set(['sparkle:version', 'version']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({
-    manifest: Schema.optionalKey(Schema.NonEmptyString),
-    feed: Schema.optionalKey(Schema.NonEmptyString),
-});
+const Options = Schema.Struct({ manifest: Schema.optionalKey(Schema.NonEmptyString), feed: Schema.optionalKey(Schema.NonEmptyString) });
 
 const decodeFeedMetadata = Schema.decodeUnknownOption(Schema.Struct({ feed: Schema.NonEmptyString }));
 

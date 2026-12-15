@@ -12,15 +12,7 @@ const DEFAULT_ZOOMS = [1, 1.5, 2] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const walkDom = <
-    N extends {
-        readonly children?: readonly N[];
-        readonly shadowRoots?: readonly N[];
-        readonly pseudoElements?: readonly N[];
-    },
->(
-    node: N,
-): readonly N[] => [node, ...(node.children ?? []).flatMap(walkDom), ...(node.shadowRoots ?? []).flatMap(walkDom), ...(node.pseudoElements ?? []).flatMap(walkDom)];
+const walkDom = <N extends { readonly children?: readonly N[]; readonly shadowRoots?: readonly N[]; readonly pseudoElements?: readonly N[] }>(node: N): readonly N[] => [node, ...(node.children ?? []).flatMap(walkDom), ...(node.shadowRoots ?? []).flatMap(walkDom), ...(node.pseudoElements ?? []).flatMap(walkDom)];
 
 const hasAttr = (node: { readonly attributes?: readonly string[] }, name: string): boolean => (node.attributes ?? []).some((value, index) => index % 2 === 0 && value === name);
 
@@ -45,14 +37,7 @@ const measurePage = Effect.fnUntraced(function* (page: Page, session: CDPSession
     yield* Effect.promise(() => session.send('HeapProfiler.collectGarbage'));
     const [{ usedSize }, { metrics }, nodes] = yield* Effect.all([Effect.promise(() => session.send('Runtime.getHeapUsage')), Effect.promise(() => session.send('Performance.getMetrics')), piercedDom(session)]);
     const counters = yield* Effect.all(Record.map({ nodes: 'Nodes', listeners: 'JSEventListeners' }, (name) => Option.fromUndefinedOr(metrics.find((entry) => entry.name === name)?.value).pipe(Effect.fromOption(() => new Cause.NoSuchElementError(`Chromium reported no ${name} performance metric`)))));
-    return {
-        usedSize,
-        ...counters,
-        popovers: nodes.filter((node) => hasAttr(node, 'popover')).length,
-        iframes: nodes.filter(({ nodeName }) => nodeName === 'IFRAME').length,
-        shadowHosts: nodes.filter(({ shadowRoots }) => (shadowRoots?.length ?? 0) > 0).length,
-        frames: page.frames().length,
-    };
+    return { usedSize, ...counters, popovers: nodes.filter((node) => hasAttr(node, 'popover')).length, iframes: nodes.filter(({ nodeName }) => nodeName === 'IFRAME').length, shadowHosts: nodes.filter(({ shadowRoots }) => (shadowRoots?.length ?? 0) > 0).length, frames: page.frames().length };
 });
 
 const measureAlignment = (session: CDPSession) =>
@@ -104,11 +89,7 @@ const Budgets = {
                             });
                         });
                         observer.observe({ type: 'layout-shift' });
-                        return {
-                            supported: PerformanceObserver.supportedEntryTypes.includes('layout-shift'),
-                            total: () => [...entries, ...observer.takeRecords()].reduce((sum, entry) => sum + ('value' in entry && typeof entry.value === 'number' ? entry.value : 0), 0),
-                            disconnect: () => observer.disconnect(),
-                        };
+                        return { supported: PerformanceObserver.supportedEntryTypes.includes('layout-shift'), total: () => [...entries, ...observer.takeRecords()].reduce((sum, entry) => sum + ('value' in entry && typeof entry.value === 'number' ? entry.value : 0), 0), disconnect: () => observer.disconnect() };
                     }),
                 ),
             );
@@ -148,20 +129,7 @@ const Budgets = {
             expect(violations, `non-compositor animated properties: ${violations.join(', ')}`).toStrictEqual([]);
         }).pipe(Effect.scoped, Effect.runPromise),
 
-    assertNoLeak: (
-        page: Page,
-        extension: Extension,
-        options?:
-            | number
-            | {
-                  readonly cycles?: number;
-                  readonly command?: string;
-                  readonly dismissKey?: string;
-                  readonly framePrefix?: string;
-                  readonly step?: (cycle: number) => Promise<void>;
-                  readonly maxHeapDeltaBytes?: number;
-              },
-    ) =>
+    assertNoLeak: (page: Page, extension: Extension, options?: number | { readonly cycles?: number; readonly command?: string; readonly dismissKey?: string; readonly framePrefix?: string; readonly step?: (cycle: number) => Promise<void>; readonly maxHeapDeltaBytes?: number }) =>
         Effect.gen(function* () {
             const config = typeof options === 'number' ? { cycles: options } : (options ?? {});
             const cycles = config.cycles ?? DEFAULT_CYCLES;

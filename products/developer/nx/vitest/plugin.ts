@@ -18,14 +18,7 @@ const Reply = Schema.Struct({
             attachmentsDir: Schema.String,
             ...Struct.Record(['reports', 'triggers'], Schema.Array(Schema.String)),
             listed: Schema.Boolean,
-            projects: Schema.Array(
-                Schema.Struct({
-                    ...Struct.Record(['project', 'base'], Schema.String),
-                    ...Struct.Record(['loaded', 'setup', 'written', 'providers'], Schema.Array(Schema.String)),
-                    benchmark: Schema.Struct({ ...FilePatterns.fields, provider: Schema.optionalKey(Schema.String) }),
-                    test: FilePatterns,
-                }),
-            ),
+            projects: Schema.Array(Schema.Struct({ ...Struct.Record(['project', 'base'], Schema.String), ...Struct.Record(['loaded', 'setup', 'written', 'providers'], Schema.Array(Schema.String)), benchmark: Schema.Struct({ ...FilePatterns.fields, provider: Schema.optionalKey(Schema.String) }), test: FilePatterns })),
         }),
     ),
 });

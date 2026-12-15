@@ -76,16 +76,7 @@ describe('pure TypeScript XcodeProject analyzer', () => {
         const report = await Runtime(XcodeProject.analyze(workspace.root, ['Viewer.xcodeproj/project.xcproj', 'Apps.xcworkspace/contents.xcworkspacedata']));
         const [viewer, apps] = report.containers;
 
-        expect({
-            failures: report.failures,
-            viewerInputs: viewer?.inputs,
-            viewerProjects: viewer?.projects,
-            viewerProducts: viewer?.products,
-            viewerBuildFiles: viewer?.buildFiles,
-            viewerArchive: viewer?.schemes[0]?.archive,
-            viewerPlans: viewer?.schemes[0]?.plans,
-            appsProjects: apps?.projects,
-        }).toStrictEqual({
+        expect({ failures: report.failures, viewerInputs: viewer?.inputs, viewerProjects: viewer?.projects, viewerProducts: viewer?.products, viewerBuildFiles: viewer?.buildFiles, viewerArchive: viewer?.schemes[0]?.archive, viewerPlans: viewer?.schemes[0]?.plans, appsProjects: apps?.projects }).toStrictEqual({
             failures: {},
             viewerInputs: ['Configs/Base.xcconfig', 'Configs/Shared.xcconfig', 'Debug.entitlements', 'Info.plist', 'Performance.xctestplan', 'Signing/Release.entitlements', 'Viewer.xctestplan'],
             viewerProjects: ['Core', 'Unlinked'],
@@ -111,17 +102,13 @@ describe('pure TypeScript XcodeProject analyzer', () => {
 
         const report = await Runtime(XcodeProject.analyze(workspace.root, ['MissingConfig.xcodeproj/project.xcproj', 'Unresolved.xcodeproj/project.xcproj', 'BadPlist.xcodeproj/project.xcproj', 'Broken.xcodeproj/project.xcproj']));
 
-        expect({
-            containers: report.containers,
-            missingConfig: report.failures['MissingConfig.xcodeproj'],
-            unresolved: report.failures['Unresolved.xcodeproj'],
-        }).toStrictEqual({
+        expect({ containers: report.containers, missingConfig: report.failures['MissingConfig.xcodeproj'], unresolved: report.failures['Unresolved.xcodeproj'] }).toStrictEqual({
             containers: [],
             missingConfig: 'MissingConfig.xcodeproj missing project baseConfigurationReference: Configs/Base.xcconfig',
             unresolved: 'Unresolved.xcodeproj missing target Viewer INFOPLIST_FILE resolves to nothing',
         });
-        expect(report.failures['BadPlist.xcodeproj']).toMatch(/^BadInfo\.plist undecodable /u);
-        expect(report.failures['Broken.xcodeproj']).toMatch(/^Broken\.xcodeproj undecodable /u);
+        expect(report.failures['BadPlist.xcodeproj']).toMatch(/^BadInfo\.plist undecodable /v);
+        expect(report.failures['Broken.xcodeproj']).toMatch(/^Broken\.xcodeproj undecodable /v);
     });
 
     it('respects SKIP_INSTALL[config=Release] and ArchiveAction buildConfiguration overrides', async ({ workspace }) => {
@@ -135,9 +122,6 @@ describe('pure TypeScript XcodeProject analyzer', () => {
         const report = await Runtime(XcodeProject.analyze(workspace.root, ['Skipped.xcodeproj/project.xcproj', 'DebugArchive.xcodeproj/project.xcproj']));
         const byPath = new Map(report.containers.map((container) => [container.path, container.schemes[0]?.archive] as const));
 
-        expect({ skipped: byPath.get('Skipped.xcodeproj'), debugArchive: byPath.get('DebugArchive.xcodeproj') }).toStrictEqual({
-            skipped: undefined,
-            debugArchive: { configuration: 'Debug' },
-        });
+        expect({ skipped: byPath.get('Skipped.xcodeproj'), debugArchive: byPath.get('DebugArchive.xcodeproj') }).toStrictEqual({ skipped: undefined, debugArchive: { configuration: 'Debug' } });
     });
 });

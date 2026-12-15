@@ -40,28 +40,17 @@ describe('@rasm/nx-chrome discovery', () => {
             root: node?.root,
             technologies: node?.metadata?.technologies,
             released: (node?.tags ?? []).includes('release'),
-            fabricatedTags: (node?.tags ?? []).filter((tag) => /^(?:technology|os|host):/u.test(tag)),
+            fabricatedTags: (node?.tags ?? []).filter((tag) => /^(?:host|os|technology):/v.test(tag)),
             targets: Record.keys(node?.targets ?? {}).toSorted(),
             releaseProjects: Record.values(nxReleaseConfig?.groups ?? {})
                 .flatMap(({ projects }) => projects)
                 .toSorted(),
-        }).toStrictEqual({
-            root: 'clipper',
-            technologies: ['chrome'],
-            released: true,
-            fabricatedTags: [],
-            targets: ['attach', 'clean', 'deploy', 'dry-run', 'install', 'nx-release-publish', 'pack'],
-            releaseProjects: ['clipper'],
-        });
+        }).toStrictEqual({ root: 'clipper', technologies: ['chrome'], released: true, fabricatedTags: [], targets: ['attach', 'clean', 'deploy', 'dry-run', 'install', 'nx-release-publish', 'pack'], releaseProjects: ['clipper'] });
     });
 
     it('keeps the name stated by a workspace package.json beside manifest.json', async ({ workspace }) => {
         const graph = await workspace
-            .write({
-                'package.json': '{ "name": "repo", "private": true, "workspaces": ["extensions/*"] }',
-                'extensions/clipper/package.json': '{ "name": "@scope/clipper", "private": true }',
-                'extensions/clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }',
-            })
+            .write({ 'package.json': '{ "name": "repo", "private": true, "workspaces": ["extensions/*"] }', 'extensions/clipper/package.json': '{ "name": "@scope/clipper", "private": true }', 'extensions/clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }' })
             .graph(chrome);
 
         expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['@scope/clipper']);
@@ -71,26 +60,17 @@ describe('@rasm/nx-chrome discovery', () => {
     it('refuses a malformed manifest.json or a store.json with excess properties', async ({ workspace }) => {
         const brokenManifest = workspace.write({ 'clipper/manifest.json': '{ "manifest_version": 3' }).graph(chrome);
 
-        await expect(brokenManifest).rejects.toSatisfy(refused(/^clipper\/manifest\.json: undecodable/u));
+        await expect(brokenManifest).rejects.toSatisfy(refused(/^clipper\/manifest\.json: undecodable/v));
 
         const badStore = workspace
-            .write({
-                'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }',
-                'clipper/store.json': '{"category":"Tools","description":"Copies the current tab link","purpose":"Copy the current tab link","justifications":{},"data":["Web history"],"unknownKey":true}',
-            })
+            .write({ 'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }', 'clipper/store.json': '{"category":"Tools","description":"Copies the current tab link","purpose":"Copy the current tab link","justifications":{},"data":["Web history"],"unknownKey":true}' })
             .graph(chrome);
 
-        await expect(badStore).rejects.toSatisfy(refused(/^clipper\/store\.json: undecodable/u));
+        await expect(badStore).rejects.toSatisfy(refused(/^clipper\/store\.json: undecodable/v));
     });
 
     it('supports custom target names, credential, and publisher options', async ({ workspace }) => {
-        const graph = await workspace.write({ 'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }' }).graph(chrome, {
-            packTargetName: 'zip',
-            deployTargetName: 'store-deploy',
-            dryRunTargetName: 'store-preview',
-            credential: 'CUSTOM_CWS_TOKEN',
-            publisher: 'CUSTOM_CWS_PUB',
-        });
+        const graph = await workspace.write({ 'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }' }).graph(chrome, { packTargetName: 'zip', deployTargetName: 'store-deploy', dryRunTargetName: 'store-preview', credential: 'CUSTOM_CWS_TOKEN', publisher: 'CUSTOM_CWS_PUB' });
 
         const targets = graph.nodes['clipper']?.data.targets ?? {};
 

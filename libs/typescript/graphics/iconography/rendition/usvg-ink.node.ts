@@ -10,14 +10,7 @@ import { Master } from '#/source/master';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Scope = {
-    readonly chain: readonly Transform[];
-    readonly opacity: number;
-    readonly clips: readonly Region[];
-    readonly surface: 'Fill' | 'Text';
-    readonly paint: (paint: usvg.Paint) => typeof Ink.Paint.Type;
-    readonly subject: string;
-};
+type Scope = { readonly chain: readonly Transform[]; readonly opacity: number; readonly clips: readonly Region[]; readonly surface: 'Fill' | 'Text'; readonly paint: (paint: usvg.Paint) => typeof Ink.Paint.Type; readonly subject: string };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -46,13 +39,7 @@ const strokeOf = (style: usvg.Stroke, scale: number, subject: string): Result.Re
                 width: style.width * scale,
                 cap: style.linecap,
                 join,
-                pattern: Option.fromNullOr(style.dasharray).pipe(
-                    Option.filter(Array.isArrayNonEmpty),
-                    Option.match({
-                        onNone: () => Stroke.Dash.cases.Solid.make({}),
-                        onSome: (array) => Stroke.Dash.cases.Dashed.make({ array: Array.map(array, (length) => length * scale), offset: style.dashoffset * scale }),
-                    }),
-                ),
+                pattern: Option.fromNullOr(style.dasharray).pipe(Option.filter(Array.isArrayNonEmpty), Option.match({ onNone: () => Stroke.Dash.cases.Solid.make({}), onSome: (array) => Stroke.Dash.cases.Dashed.make({ array: Array.map(array, (length) => length * scale), offset: style.dashoffset * scale }) })),
             }),
         ),
     );
@@ -84,11 +71,7 @@ const groupLayers = (group: usvg.Group, scope: Scope): Result.Result<readonly (t
                                       const local = Path.fromCommands(value.data().map(commandOf));
                                       const place = (geometry: Path): Path => chain.reduce((placed, matrix) => placed.transform(matrix), geometry);
                                       const surface = (region: Region, paint: usvg.Paint, opacity: number): typeof Ink.Layer.Type =>
-                                          Ink.Layer.cases[inner.surface].make({
-                                              region: Array.match(inner.clips, { onEmpty: () => region, onNonEmpty: (all) => region.combine(all, 'intersection') }),
-                                              paint: inner.paint(paint),
-                                              opacity: opacity * inner.opacity,
-                                          });
+                                          Ink.Layer.cases[inner.surface].make({ region: Array.match(inner.clips, { onEmpty: () => region, onNonEmpty: (all) => region.combine(all, 'intersection') }), paint: inner.paint(paint), opacity: opacity * inner.opacity });
                                       const scale = Option.all(chain.map((matrix) => Option.liftPredicate(matrix, ({ a, b, c, d }) => a * a + b * b === c * c + d * d && a * c + b * d === 0).pipe(Option.map(({ a, b }) => Math.hypot(a, b)))));
                                       const stroke = yield* Option.match(Option.fromNullOr(value.stroke()), {
                                           onNone: () => Result.succeedNone,

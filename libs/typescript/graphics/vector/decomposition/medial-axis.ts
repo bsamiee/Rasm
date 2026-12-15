@@ -22,14 +22,7 @@ const Options = Schema.Struct({
     angleIncrement: Schema.optionalKey(Schema.Finite),
 } satisfies Record<keyof MatOptions, Schema.Top>);
 
-class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbol }>('MedialAxis')({
-    region: Region,
-    options: Options,
-    skeleton: Path,
-    branches: Schema.Array(Schema.Struct({ path: Path, disks: Schema.Array(Disk) })),
-    disks: Schema.Array(Disk),
-    radius: Schema.Option(Radius),
-}) {
+class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbol }>('MedialAxis')({ region: Region, options: Options, skeleton: Path, branches: Schema.Array(Schema.Struct({ path: Path, disks: Schema.Array(Disk) })), disks: Schema.Array(Disk), radius: Schema.Option(Radius) }) {
     // --- [SCHEMAS]
 
     static readonly Disk = Disk;
@@ -58,10 +51,7 @@ class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbo
                 skeleton: Path.concat(...branches.map(Struct.get('path'))),
                 branches,
                 disks,
-                radius: Array.match(disks.map(Struct.get('radius')), {
-                    onEmpty: Option.none,
-                    onNonEmpty: (radii) => Option.some({ min: Array.min(radii, Number.Order), max: Array.max(radii, Number.Order), mean: Number.sumAll(radii) / radii.length }),
-                }),
+                radius: Array.match(disks.map(Struct.get('radius')), { onEmpty: Option.none, onNonEmpty: (radii) => Option.some({ min: Array.min(radii, Number.Order), max: Array.max(radii, Number.Order), mean: Number.sumAll(radii) / radii.length }) }),
             });
         }).pipe(Result.mapError(VectorError.from({ _tag: 'Refused' }, 'medial axis')));
 

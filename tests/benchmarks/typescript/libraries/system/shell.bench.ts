@@ -15,10 +15,7 @@ const LINES = Array.make(10, 1000);
 const WORDS = Array.make(100, 10_000);
 const ENVIRONMENT = { HOME: '/Users/bench', PATH: '/usr/bin:/bin', WORKSPACE: '/workspace/rasm' };
 const SHELL = Layer.effect(Shell, Shell.make({ processor })).pipe(Layer.provide(layer));
-const DIALECTS = {
-    POSIX: { variant: LangVariant.LangPOSIX, binary: '/bin/sh', tail: '"${artifact##*/}"', braces: false },
-    Zsh: { variant: LangVariant.LangZsh, binary: '/bin/zsh', tail: '"${artifact:t}"', braces: true },
-};
+const DIALECTS = { POSIX: { variant: LangVariant.LangPOSIX, binary: '/bin/sh', tail: '"${artifact##*/}"', braces: false }, Zsh: { variant: LangVariant.LangZsh, binary: '/bin/zsh', tail: '"${artifact:t}"', braces: true } };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -49,11 +46,7 @@ describe('@rasm/shell', () => {
                     assert.isAbove(tree.links.size, lines);
                 };
                 return [
-                    BenchmarkCase.async(bench, `shell.read ${lines} ${name} lines`, {
-                        work: () => run(shell.read(source, { dialect })),
-                        validate: assertShape,
-                        fingerprint: ({ tree }) => [tree.links.size, tree.syntax],
-                    }),
+                    BenchmarkCase.async(bench, `shell.read ${lines} ${name} lines`, { work: () => run(shell.read(source, { dialect })), validate: assertShape, fingerprint: ({ tree }) => [tree.links.size, tree.syntax] }),
                     BenchmarkCase.async(bench, `script.invocations ${lines} ${name} lines`, {
                         work: () => run(shell.read(source, { dialect }).pipe(Effect.flatMap((script) => Effect.map(script.invocations, (invocations) => ({ script, invocations: invocations.flatMap(Struct.get('leaves')) }))))),
                         validate: ({ script, invocations }) => {

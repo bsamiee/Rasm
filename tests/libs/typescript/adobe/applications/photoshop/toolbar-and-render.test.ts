@@ -10,16 +10,7 @@ import { Host } from '#/host';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const OPTIONS = {
-    _obj: 'brushOptions',
-    smoothing: true,
-    opacity: 54,
-    name: 'Architectural',
-    size: { _unit: 'pixelsUnit', _value: 19 },
-    mode: { _enum: 'blendMode', _value: 'normal' },
-    advanced: { _obj: 'dynamics', scatter: { _unit: 'percentUnit', _value: 37 }, jitter: 4 },
-    unknown: { note: 'not an ActionObject' },
-};
+const OPTIONS = { _obj: 'brushOptions', smoothing: true, opacity: 54, name: 'Architectural', size: { _unit: 'pixelsUnit', _value: 19 }, mode: { _enum: 'blendMode', _value: 'normal' }, advanced: { _obj: 'dynamics', scatter: { _unit: 'percentUnit', _value: 37 }, jitter: 4 }, unknown: { note: 'not an ActionObject' } };
 const unsupported = (): never => {
     throw new Error('the image export owns file operations');
 };

@@ -16,23 +16,13 @@ const AppearanceMessage = UiSchema.TaggedEnum({ Changed: { preference: Appearanc
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const AppearanceChoice = Html.component({
-    name: 'AppearanceChoice',
-    model: Schema.Null,
-    message: AppearanceMessage,
-    reads: { preference: Appearance.atom },
-}).make({
+const AppearanceChoice = Html.component({ name: 'AppearanceChoice', model: Schema.Null, message: AppearanceMessage, reads: { preference: Appearance.atom } }).make({
     init: () => null,
     update: { Changed: ($, { preference }) => $.run(Appearance.atom.set(preference)) },
     view: (h) =>
         Appearance.Root(h, {
             props: { preference: h.reads.preference },
-            slots: {
-                content: PreferenceChoice(h, {
-                    props: { label: 'Appearance', options: Array.map(Appearance.Preference.literals, (value) => ({ value, label: APPEARANCES[value] })), value: h.reads.preference },
-                    onEmit: { Changed: ({ value }) => AppearanceMessage.Changed({ preference: value }) },
-                }),
-            },
+            slots: { content: PreferenceChoice(h, { props: { label: 'Appearance', options: Array.map(Appearance.Preference.literals, (value) => ({ value, label: APPEARANCES[value] })), value: h.reads.preference }, onEmit: { Changed: ({ value }) => AppearanceMessage.Changed({ preference: value }) } }) },
         }),
 });
 

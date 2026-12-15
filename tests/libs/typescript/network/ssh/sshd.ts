@@ -22,20 +22,7 @@ interface SshdEndpoint {
 
 declare module 'vitest' {
     interface ProvidedContext {
-        readonly sshd: {
-            readonly controlUrl: string;
-            readonly files: {
-                readonly client: string;
-                readonly server: string;
-                readonly authority: string;
-                readonly certified: string;
-                readonly certificate: string;
-            };
-            readonly trusted: string;
-            readonly signer: string;
-            readonly name: string;
-            readonly served: SshdEndpoint;
-        };
+        readonly sshd: { readonly controlUrl: string; readonly files: { readonly client: string; readonly server: string; readonly authority: string; readonly certified: string; readonly certificate: string }; readonly trusted: string; readonly signer: string; readonly name: string; readonly served: SshdEndpoint };
     }
 }
 
@@ -169,18 +156,7 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
                 ),
         });
     static readonly readLine = (handle: ChildProcessSpawner.ChildProcessHandle, subject: string) =>
-        pipe(
-            handle.stdout,
-            Stream.decodeText,
-            Stream.splitLines,
-            Stream.runHead,
-            Effect.flatMap(
-                Option.match({
-                    onSome: Effect.succeed,
-                    onNone: () => Effect.flatMap(handle.exitCode, (code) => Effect.fail(new Cause.UnknownError(code, `${subject} exited ${code} before it printed a line`))),
-                }),
-            ),
-        );
+        pipe(handle.stdout, Stream.decodeText, Stream.splitLines, Stream.runHead, Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => Effect.flatMap(handle.exitCode, (code) => Effect.fail(new Cause.UnknownError(code, `${subject} exited ${code} before it printed a line`))) })));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -99,14 +99,7 @@ test('resolves relative paths from the package', () => {
         { flag: '--allowOnly', source: "test.only('holds', () => expect(2 + 3).toBe(5));", diagnostic: 'Unexpected .only modifier' },
         { flag: '--update', source: "test('holds', () => expect('value').toMatchSnapshot());", diagnostic: 'Snapshot `holds 1` mismatched' },
     ])('enforces the Nx test policy with $flag', async ({ flag, source, diagnostic }, { workspace }) => {
-        const graph = await workspace
-            .write({
-                ...ROOT,
-                'libs/a/package.json': '{"name":"a","type":"module"}',
-                'libs/a/vitest.config.ts': 'export default {};\n',
-                'libs/a/sum.test.ts': `import { expect, test } from 'vitest';\n\n${source}\n`,
-            })
-            .graph(plugin);
+        const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/sum.test.ts': `import { expect, test } from 'vitest';\n\n${source}\n` }).graph(plugin);
 
         const results = await workspace.batch(run, { graph, projects: ['a'], target: 'test' }, { __unparsed__: [flag] });
 
@@ -154,14 +147,7 @@ test('resolves relative paths from the package', () => {
 
     it('fails a worker that emits passing results and exits unsuccessfully', async ({ workspace }) => {
         vi.stubEnv('VITEST', 'true');
-        const graph = await workspace
-            .write({
-                ...ROOT,
-                'libs/a/package.json': '{"name":"a","type":"module"}',
-                'libs/a/vitest.config.ts': "import process from 'node:process';\n\nprocess.once('beforeExit', () => { process.exitCode = 23; });\nexport default {};\n",
-                'libs/a/sum.test.ts': passing,
-            })
-            .graph(plugin);
+        const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': "import process from 'node:process';\n\nprocess.once('beforeExit', () => { process.exitCode = 23; });\nexport default {};\n", 'libs/a/sum.test.ts': passing }).graph(plugin);
 
         const results = await workspace.batch(run, { graph, projects: ['a'], target: 'test' });
 
@@ -236,14 +222,7 @@ describe('batched test tasks', () => {
     it('fails every task of a run Vitest refuses to start, each with the reason Vitest gives', async ({ workspace }) => {
         const holds = "import { expect, test } from 'vitest';\n\ntest('holds', () => expect(1).toBe(1));\n";
         const graph = await workspace
-            .write({
-                ...ROOT,
-                'vitest.config.ts': "export default { test: { projects: ['packages/*'] } };\n",
-                'packages/a/package.json': '{"name":"a","type":"module"}',
-                'packages/a/a.test.ts': holds,
-                'packages/b/package.json': '{"name":"b","type":"module"}',
-                'packages/b/b.test.ts': holds,
-            })
+            .write({ ...ROOT, 'vitest.config.ts': "export default { test: { projects: ['packages/*'] } };\n", 'packages/a/package.json': '{"name":"a","type":"module"}', 'packages/a/a.test.ts': holds, 'packages/b/package.json': '{"name":"b","type":"module"}', 'packages/b/b.test.ts': holds })
             .graph(plugin);
 
         const results = await workspace.batch(run, { graph, projects: ['a', 'b'], target: 'test' }, { __unparsed__: ['--browser'] });

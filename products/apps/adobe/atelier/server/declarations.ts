@@ -95,10 +95,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
             description: 'Class with fields and methods, or enumeration with members, name in any case',
             schema: Declaration,
             changes: Stream.empty,
-            completion: {
-                host: () => Effect.succeed([...Host.literals]),
-                name: (_, { host }) => Option.fromUndefinedOr(host).pipe(Option.map(index), Effect.transposeOption, Effect.map(Option.match({ onNone: Array.empty, onSome: ({ classes, enumerations }) => [...classes, ...enumerations] }))),
-            },
+            completion: { host: () => Effect.succeed([...Host.literals]), name: (_, { host }) => Option.fromUndefinedOr(host).pipe(Option.map(index), Effect.transposeOption, Effect.map(Option.match({ onNone: Array.empty, onSome: ({ classes, enumerations }) => [...classes, ...enumerations] }))) },
             content: (_, host, name) => definition(host, name),
         });
     });

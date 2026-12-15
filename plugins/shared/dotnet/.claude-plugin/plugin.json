@@ -1,12 +1,6 @@
 {
     "name": "dotnet",
     "description": "C# result and effect types, LanguageExt, Mapperly, memory, Thinktecture, UI, Roslyn navigation, and debugging",
-    "author": {
-        "name": "Bardia Samiee"
-    },
-    "interface": {
-        "displayName": ".NET",
-        "shortDescription": "C# result and effect types, LanguageExt, Mapperly, memory, Thinktecture, UI, Roslyn navigation, and debugging",
-        "brandColor": "#090909"
-    }
+    "author": { "name": "Bardia Samiee" },
+    "interface": { "displayName": ".NET", "shortDescription": "C# result and effect types, LanguageExt, Mapperly, memory, Thinktecture, UI, Roslyn navigation, and debugging", "brandColor": "#090909" }
 }

@@ -22,10 +22,7 @@ class Slot extends Schema.Opaque<Slot>()(
 ) {}
 class Flag extends Schema.Opaque<Flag>()(Schema.Struct({ spellings: Schema.NonEmptyArray(Schema.String), arity: Arity })) {}
 const FlagFromTuple = Schema.TupleWithRest(Schema.Tuple([Arity, Schema.String]), [Schema.String]).pipe(
-    Schema.decodeTo(Flag, {
-        decode: SchemaGetter.transform(([arity, first, ...rest]) => ({ spellings: Array.make(first, ...rest), arity })),
-        encode: SchemaGetter.transform(({ spellings, arity }) => [arity, ...spellings] as const),
-    }),
+    Schema.decodeTo(Flag, { decode: SchemaGetter.transform(([arity, first, ...rest]) => ({ spellings: Array.make(first, ...rest), arity })), encode: SchemaGetter.transform(({ spellings, arity }) => [arity, ...spellings] as const) }),
 );
 const fields = {
     name: Schema.String,
@@ -113,14 +110,7 @@ const overlay = (base: readonly Flag[], over: readonly Flag[], absorbs: boolean)
 const index = Function.memoize((usage: Usage) => ({
     spellings: Trie.fromIterable([...usage.flags, ...usage.inherited].flatMap((flag) => Array.cartesian(flag.spellings, [flag]))),
     commands: HashMap.fromIterable(usage.commands.flatMap((command) => Array.cartesian([...command.aliases, command.name], [command]))),
-    descend: Function.memoize((child: Usage) =>
-        Usage.make({
-            ...child,
-            inherited: overlay(usage.inherited.filter(disjoint(child.flags)), child.inherited, true),
-            abbreviates: Option.firstSomeOf([child.abbreviates, usage.abbreviates]),
-            interspersed: Option.firstSomeOf([child.interspersed, usage.interspersed]),
-        }),
-    ),
+    descend: Function.memoize((child: Usage) => Usage.make({ ...child, inherited: overlay(usage.inherited.filter(disjoint(child.flags)), child.inherited, true), abbreviates: Option.firstSomeOf([child.abbreviates, usage.abbreviates]), interspersed: Option.firstSomeOf([child.interspersed, usage.interspersed]) })),
 }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------

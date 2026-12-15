@@ -16,7 +16,7 @@ const bits = 64;
 const digits = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ@_';
 const ordinals = new Map(Array.map([...digits], (digit, ordinal) => [digit, ordinal] as const));
 const caseless = digits.indexOf('A');
-const numeral = /^(?:(?<negative>-)|\+)?(?:(?<plain>0[xX][\da-fA-F]+|0|[1-9]\d*)|(?<binary>0[bB][01]+)|(?<leading>0\d+)|(?<radix>\d+)#(?<places>[\w@]+))$/u;
+const numeral = /^(?:(?<negative>-)|\+)?(?:(?<plain>0[Xx][\dA-Fa-f]+|0|[1-9]\d*)|(?<binary>0[Bb][01]+)|(?<leading>0\d+)|(?<radix>\d+)#(?<places>[\w@]+))$/v;
 const arithmetic = Binding.Unknown({ origins: HashSet.make(Origin.Arithmetic()) });
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -90,12 +90,7 @@ const read: (text: string, at: { readonly scope: Scope; readonly dialect: Dialec
         (held: string) => Scope.identifier.test(held),
         (held, _, { scope, dialect, visited }) => {
             const follow = (value: string) => (HashSet.has(visited, held) ? refused : read(value.trim(), { scope, dialect, visited: HashSet.add(visited, held) }));
-            return Binding.$match(scope.get(held), {
-                Unset: () => zero,
-                Unknown: () => unknown,
-                Known: ({ value }) => follow(value),
-                Listed: ({ items }) => (dialect.zsh ? refused : follow(items[0] ?? '')),
-            });
+            return Binding.$match(scope.get(held), { Unset: () => zero, Unknown: () => unknown, Known: ({ value }) => follow(value), Listed: ({ items }) => (dialect.zsh ? refused : follow(items[0] ?? '')) });
         },
     ),
     Match.orElse((written, _, { dialect }) => {

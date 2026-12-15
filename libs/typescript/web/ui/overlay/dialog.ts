@@ -17,14 +17,7 @@ const Events = UiSchema.TaggedEnum({ RequestedClose: { reason: DialogDismissReas
 const OverlayDialog = Object.assign(
     Html.component({
         name: 'OverlayDialog',
-        props: Schema.Struct({
-            ...DialogProps.fields,
-            title: Schema.String,
-            description: Schema.optional(Schema.String),
-            refusal: Schema.optional(Schema.String),
-            presentation: Schema.optional(Presentation),
-            surface: Schema.optional(Surface),
-        }),
+        props: Schema.Struct({ ...DialogProps.fields, title: Schema.String, description: Schema.optional(Schema.String), refusal: Schema.optional(Schema.String), presentation: Schema.optional(Presentation), surface: Schema.optional(Surface) }),
         model: Schema.Null,
         message: Events,
         events: Events,
@@ -42,26 +35,31 @@ const OverlayDialog = Object.assign(
                 onEmit: { RequestedClose: (event) => (refusal === undefined ? event : undefined), RequestedOpen: () => undefined, Settled: (event) => event },
                 view: (dialog) =>
                     h.div.children(
-                        dialog.portal(h.div)?.children(
-                            dialog.backdrop(h.div.attr('data-overlay-backdrop', '')),
-                            dialog.viewport(h.div.attrs({ 'data-overlay-viewport': '', 'data-overlay-presentation': presentation })).children(
-                                dialog.popup(h.div.attrs({ 'data-overlay-popup': '', 'data-overlay-presentation': presentation, 'data-surface': surface })).children(
-                                    dialog.title(h.h2.attr('data-overlay-title', '')).children(title),
-                                    description === undefined ? undefined : dialog.description(h.p.attr('data-overlay-description', '')).children(description),
-                                    h.slots.body,
-                                    h.div.attr('data-overlay-dismiss', '').children(
-                                        refusal === undefined ? undefined : h.output.attrs({ id: status, 'data-overlay-refusal': '' }).children(refusal),
-                                        (refusal === undefined
-                                            ? Button(h, { element: dialog.close(h.button.attr('data-overlay-close', '')) })
-                                            : Button(h, {
-                                                  element: h.button.attrs({ 'data-overlay-close': '', 'aria-describedby': status }),
-                                                  props: { disabled: true, focusableWhenDisabled: true },
-                                              })
-                                        ).children(closeLabel),
+                        dialog
+                            .portal(h.div)
+                            ?.children(
+                                dialog.backdrop(h.div.attr('data-overlay-backdrop', '')),
+                                dialog
+                                    .viewport(h.div.attrs({ 'data-overlay-viewport': '', 'data-overlay-presentation': presentation }))
+                                    .children(
+                                        dialog
+                                            .popup(h.div.attrs({ 'data-overlay-popup': '', 'data-overlay-presentation': presentation, 'data-surface': surface }))
+                                            .children(
+                                                dialog.title(h.h2.attr('data-overlay-title', '')).children(title),
+                                                description === undefined ? undefined : dialog.description(h.p.attr('data-overlay-description', '')).children(description),
+                                                h.slots.body,
+                                                h.div
+                                                    .attr('data-overlay-dismiss', '')
+                                                    .children(
+                                                        refusal === undefined ? undefined : h.output.attrs({ id: status, 'data-overlay-refusal': '' }).children(refusal),
+                                                        (refusal === undefined
+                                                            ? Button(h, { element: dialog.close(h.button.attr('data-overlay-close', '')) })
+                                                            : Button(h, { element: h.button.attrs({ 'data-overlay-close': '', 'aria-describedby': status }), props: { disabled: true, focusableWhenDisabled: true } })
+                                                        ).children(closeLabel),
+                                                    ),
+                                            ),
                                     ),
-                                ),
                             ),
-                        ),
                     ),
             });
         },

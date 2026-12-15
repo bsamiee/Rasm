@@ -74,7 +74,7 @@ describe('LocatorPath and description schema', () => {
     ] as const)('refuses a repeated $name locator', ({ containers }) => {
         assert.throws(() => {
             Schema.decodeSync(Schema.toType(InterfaceDescription))({ containers });
-        }, /one locator per container, control, and option/u);
+        }, /one locator per container, control, and option/v);
     });
 
     it.each([
@@ -89,7 +89,7 @@ describe('LocatorPath and description schema', () => {
     ] as const)('refuses $name', ({ containers }) => {
         assert.throws(() => {
             Schema.decodeSync(Schema.toType(InterfaceDescription))({ containers });
-        }, /each container after its parent/u);
+        }, /each container after its parent/v);
     });
 
     it.each([
@@ -100,7 +100,7 @@ describe('LocatorPath and description schema', () => {
     ] as const)('refuses $name for a described canvas', ({ input }) => {
         assert.throws(() => {
             Schema.decodeSync(InterfaceDescription.Operation)({ _tag: 'pointer', locator: wire(CANVAS), input });
-        }, /left press or drag/u);
+        }, /left press or drag/v);
     });
 });
 
@@ -279,7 +279,7 @@ describe('compose', () => {
             const description = InterfaceDescription.make({ containers: [{ locator: TOOLBAR, kind: 'toolbar', controls: [{ locator: CHOICE, kind: 'choice' }] }] });
             const failed = yield* Effect.flip(InterfaceDescription.compose(Element.InterfaceTree.make({ sequence: 1 }), description, () => Effect.succeed([99])));
             assert.instanceOf(failed, Cause.NoSuchElementError);
-            assert.match(failed.message, /1 references for 2 locators/u);
+            assert.match(failed.message, /1 references for 2 locators/v);
         }),
     );
 });
@@ -287,12 +287,7 @@ describe('compose', () => {
 describe('fromToolbar', () => {
     it.effect('labels the current option from the host reading, retaining other listed options and their metadata', () =>
         Effect.gen(function* () {
-            const source = InterfaceDescription.fromToolbar({
-                current: Effect.succeed({ id: 'pen', label: 'Live Pen', shortcut: { key: 'b', modifiers: ['option'] } }),
-                listed: Effect.succeed(TOOLS),
-                select: () => Effect.void,
-                pointer: Effect.succeed({ holding: HOLDING }),
-            });
+            const source = InterfaceDescription.fromToolbar({ current: Effect.succeed({ id: 'pen', label: 'Live Pen', shortcut: { key: 'b', modifiers: ['option'] } }), listed: Effect.succeed(TOOLS), select: () => Effect.void, pointer: Effect.succeed({ holding: HOLDING }) });
             const described = yield* source.describe({ within: TOOLBAR });
             assert.deepStrictEqual(described, {
                 containers: [
@@ -371,10 +366,7 @@ describe('fromToolbar', () => {
             const source = InterfaceDescription.fromToolbar({
                 current: Effect.succeed(TOOLS[1]),
                 select: () => Effect.die('unexpected selection'),
-                options: {
-                    describe: (at) => paths.pipe(Ref.update(Array.append(at)), Effect.as([setting])),
-                    operate: (tool, path, to) => Ref.update(calls, Array.append({ tool, path, to })),
-                },
+                options: { describe: (at) => paths.pipe(Ref.update(Array.append(at)), Effect.as([setting])), operate: (tool, path, to) => Ref.update(calls, Array.append({ tool, path, to })) },
             });
             const described = yield* source.describe({});
             assert.deepStrictEqual(described.containers[0]?.controls[1], setting);
@@ -405,10 +397,7 @@ describe('fromToolbar', () => {
             const source = InterfaceDescription.fromToolbar({
                 current: Effect.succeed(TOOLS[0]),
                 select: () => Effect.void,
-                canvas: {
-                    view: Effect.succeedSome({ frame, transform: [2, -1, 3, 4, 7, -9] }),
-                    apply: (input) => calls.pipe(Ref.update(Array.append(input)), Effect.as({ member: 'draw', approximated: ['pressure'] })),
-                },
+                canvas: { view: Effect.succeedSome({ frame, transform: [2, -1, 3, 4, 7, -9] }), apply: (input) => calls.pipe(Ref.update(Array.append(input)), Effect.as({ member: 'draw', approximated: ['pressure'] })) },
             });
             const described = yield* source.describe({});
             assert.deepStrictEqual(described.containers[0]?.controls[1], { locator: CANVAS, kind: 'region', label: { text: 'canvas' }, frame });
@@ -538,21 +527,7 @@ describe('applyTools', () => {
     );
 
     it('does not change a choice outside the toolbar', () => {
-        const description = InterfaceDescription.make({
-            containers: [
-                {
-                    locator: MENU,
-                    kind: 'menu',
-                    controls: [
-                        {
-                            locator: FILE,
-                            kind: 'choice',
-                            options: [{ locator: Array.append(MENU, ['item', 'pen'] as const), label: 'pen' }],
-                        },
-                    ],
-                },
-            ],
-        });
+        const description = InterfaceDescription.make({ containers: [{ locator: MENU, kind: 'menu', controls: [{ locator: FILE, kind: 'choice', options: [{ locator: Array.append(MENU, ['item', 'pen'] as const), label: 'pen' }] }] }] });
         assert.deepStrictEqual(InterfaceDescription.applyTools(description, { tools: HashMap.make(['pen', { label: 'Pencil' }]), toolbar: ['pen'] }), description);
     });
 });

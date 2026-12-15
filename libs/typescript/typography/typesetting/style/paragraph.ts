@@ -15,13 +15,7 @@ const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const Fraction = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const LineAlignment = Schema.Literals(['start', 'center', 'end', 'left', 'right', 'justified']);
-const Alignment = Schema.TaggedUnion({
-    Aligned: { side: LineAlignment.pick(['start', 'center', 'end', 'left', 'right']) },
-    Justified: {
-        last: LineAlignment.pipe(initial(Effect.succeed('start'))),
-        single: LineAlignment.pipe(initial(Effect.succeed('justified'))),
-    },
-});
+const Alignment = Schema.TaggedUnion({ Aligned: { side: LineAlignment.pick(['start', 'center', 'end', 'left', 'right']) }, Justified: { last: LineAlignment.pipe(initial(Effect.succeed('start'))), single: LineAlignment.pipe(initial(Effect.succeed('justified'))) } });
 const Spacing = Schema.Struct(
     Record.map({ word: { min: 0.8, desired: 1, max: 1.33 }, letter: { min: 0, desired: 0, max: 0 }, glyph: { min: 1, desired: 1, max: 1 } }, (range) =>
         Schema.Struct(Record.map(range, (value) => Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(value)))))
@@ -30,10 +24,7 @@ const Spacing = Schema.Struct(
     ),
 ).check(Schema.makeFilter(({ glyph }) => glyph.min > 0, { expected: 'glyph.min > 0' }));
 const Priority = Schema.Struct(Record.map({ word: 0, alternates: 1, ligatures: 2, letter: 9, glyph: 10 }, (rank) => Schema.Natural.pipe(Schema.withConstructorDefault(Effect.succeed(rank)))));
-const Groups = Schema.Struct({
-    groups: Schema.Array(Schema.String),
-    except: Schema.Boolean.pipe(initial(Effect.succeed(false))),
-});
+const Groups = Schema.Struct({ groups: Schema.Array(Schema.String), except: Schema.Boolean.pipe(initial(Effect.succeed(false))) });
 const among = (...groups: readonly string[]) => Option.some(Groups.make({ groups }));
 const Next = Schema.TaggedUnion({ End: {}, Letter: { groups: Schema.OptionFromOptionalKey(Groups).pipe(Schema.withConstructorDefault(Effect.succeedNone)) } });
 const Place = Schema.Struct({
@@ -78,32 +69,13 @@ const Kashida = Schema.TaggedUnion({ None: {}, Tatweel: Elongated, Stretched: El
     .pipe((schema) => Object.assign(schema, { elongated: schema.isAnyOf(['Tatweel', 'Stretched']) }));
 const Space = Schema.Struct(Struct.Record(['before', 'after'], NonNegative.pipe(Schema.withConstructorDefault(Effect.succeed(0)))));
 const Indent = Schema.Struct(Struct.Record(['first', 'start', 'end'], Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0)))));
-const LineBreak = Schema.Struct({
-    strictness: Schema.Literals(['Loose', 'Normal', 'Strict', 'Anywhere']).pipe(Schema.withConstructorDefault(Effect.succeed('Normal'))),
-    words: Schema.Literals(['Normal', 'BreakAll', 'KeepAll']).pipe(Schema.withConstructorDefault(Effect.succeed('Normal'))),
-});
-const Margins = Schema.TaggedUnion({
-    Flush: {},
-    Optical: {
-        hanging: Schema.Literals(['none', 'line-end-only', 'first-line-and-line-ends', 'all-line-edges']).pipe(initial(Effect.succeed('none'))),
-    },
-});
+const LineBreak = Schema.Struct({ strictness: Schema.Literals(['Loose', 'Normal', 'Strict', 'Anywhere']).pipe(Schema.withConstructorDefault(Effect.succeed('Normal'))), words: Schema.Literals(['Normal', 'BreakAll', 'KeepAll']).pipe(Schema.withConstructorDefault(Effect.succeed('Normal'))) });
+const Margins = Schema.TaggedUnion({ Flush: {}, Optical: { hanging: Schema.Literals(['none', 'line-end-only', 'first-line-and-line-ends', 'all-line-edges']).pipe(initial(Effect.succeed('none'))) } });
 const Breaking = Schema.TaggedUnion({
     FirstFit: {},
     TotalFit: {
         ...Record.map(
-            {
-                tolerance: NonNegative,
-                pretolerance: Schema.Finite,
-                linePenalty: Schema.Finite,
-                adjDemerits: Schema.Finite,
-                doubleHyphenDemerits: Schema.Finite,
-                finalHyphenDemerits: Schema.Finite,
-                hyphenPenalty: Schema.Finite,
-                exHyphenPenalty: Schema.Finite,
-                lastLineFit: Fraction,
-                lastLineMinWidth: Fraction,
-            },
+            { tolerance: NonNegative, pretolerance: Schema.Finite, linePenalty: Schema.Finite, adjDemerits: Schema.Finite, doubleHyphenDemerits: Schema.Finite, finalHyphenDemerits: Schema.Finite, hyphenPenalty: Schema.Finite, exHyphenPenalty: Schema.Finite, lastLineFit: Fraction, lastLineMinWidth: Fraction },
             (schema, parameter) => schema.pipe(initial(Effect.succeed(TEX[parameter]))),
         ),
         emergencyStretch: Schema.Union([NonNegative, Schema.Literal('auto')]).pipe(initial(Effect.succeed(TEX.emergencyStretch))),
@@ -115,36 +87,17 @@ const WhiteSpace = Schema.Struct({
     collapse: Schema.Literals(['collapse', 'discard', 'preserve', 'preserve-breaks', 'preserve-spaces', 'break-spaces']).pipe(Schema.withConstructorDefault(Effect.succeed('collapse'))),
     wrap: Schema.Literals(['wrap', 'nowrap']).pipe(Schema.withConstructorDefault(Effect.succeed('wrap'))),
 });
-const TabSize = Schema.TaggedUnion({
-    Spaces: { count: NonNegative.pipe(initial(Effect.succeed(8))) },
-    Length: { length: NonNegative },
-});
-const TabAlignment = Schema.TaggedUnion({
-    Start: {},
-    Center: {},
-    End: {},
-    Character: { character: Schema.String.check(Schema.makeFilter((text: string) => Span.graphemes(text).length === 1, { expected: 'one grapheme cluster' })) },
-});
-const Stop = Schema.Struct({
-    position: NonNegative,
-    alignment: TabAlignment.pipe(initial(Effect.succeed(TabAlignment.cases.Start.make({})))),
-    leader: Schema.OptionFromOptionalKey(Schema.NonEmptyString).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
-});
+const TabSize = Schema.TaggedUnion({ Spaces: { count: NonNegative.pipe(initial(Effect.succeed(8))) }, Length: { length: NonNegative } });
+const TabAlignment = Schema.TaggedUnion({ Start: {}, Center: {}, End: {}, Character: { character: Schema.String.check(Schema.makeFilter((text: string) => Span.graphemes(text).length === 1, { expected: 'one grapheme cluster' })) } });
+const Stop = Schema.Struct({ position: NonNegative, alignment: TabAlignment.pipe(initial(Effect.succeed(TabAlignment.cases.Start.make({})))), leader: Schema.OptionFromOptionalKey(Schema.NonEmptyString).pipe(Schema.withConstructorDefault(Effect.succeedNone)) });
 const Tabs = Schema.Struct({
     size: TabSize.pipe(Schema.withConstructorDefault(Effect.succeed(TabSize.cases.Spaces.make({})))),
     stops: Schema.Array(Stop)
         .check(Schema.makeFilter((stops) => Array.window(stops, 2).every(([before, after]) => before.position < after.position), { expected: 'stop positions ascending' }))
         .pipe(Schema.withConstructorDefault(Effect.succeed([]))),
 });
-const InitialLetter = Schema.Struct({
-    size: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1)),
-    sink: Schema.OptionFromOptionalKey(Count).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
-});
-const KeptLines = Schema.TaggedUnion({
-    Free: {},
-    Together: {},
-    Ends: Struct.Record(['start', 'end'], Count.pipe(initial(Effect.succeed(2)))),
-});
+const InitialLetter = Schema.Struct({ size: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1)), sink: Schema.OptionFromOptionalKey(Count).pipe(Schema.withConstructorDefault(Effect.succeedNone)) });
+const KeptLines = Schema.TaggedUnion({ Free: {}, Together: {}, Ends: Struct.Record(['start', 'end'], Count.pipe(initial(Effect.succeed(2)))) });
 const Keep = Schema.Struct({
     next: Schema.Natural.pipe(Schema.withConstructorDefault(Effect.succeed(0))),
     lines: KeptLines.pipe(Schema.withConstructorDefault(Effect.succeed(KeptLines.cases.Ends.make({})))),
@@ -213,10 +166,7 @@ class ParagraphStyle extends Schema.Class<ParagraphStyle, { readonly brand: uniq
         }).pipe(Effect.mapError((issue) => new Schema.SchemaError(issue)));
 
     used() {
-        return Alignment.match(this.alignment, {
-            Aligned: () => ParagraphStyle.make({ ...this, spacing: Record.map(this.spacing, ({ desired }) => ({ min: desired, desired, max: desired })), ligatures: [] }),
-            Justified: () => this,
-        });
+        return Alignment.match(this.alignment, { Aligned: () => ParagraphStyle.make({ ...this, spacing: Record.map(this.spacing, ({ desired }) => ({ min: desired, desired, max: desired })), ligatures: [] }), Justified: () => this });
     }
     lineAlignment(line: { readonly last: boolean; readonly single: boolean; readonly direction: TextDirection }) {
         const [left, right] = TextDirection.toVisual(line.direction, 'start' as const, 'end' as const);

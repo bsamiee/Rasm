@@ -17,11 +17,7 @@ import { Theme } from '#/theme';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Session = Pick<NonNullable<Parameters<typeof TuiHost.layer>[2]>, 'actions'> & {
-    readonly theme?: NonNullable<Parameters<typeof Theme.detect>[1]> | undefined;
-    readonly depth?: (typeof Terminal.Encoded)['depth'] | undefined;
-    readonly colors?: Parameters<typeof Theme.of>[0]['colors'];
-};
+type Session = Pick<NonNullable<Parameters<typeof TuiHost.layer>[2]>, 'actions'> & { readonly theme?: NonNullable<Parameters<typeof Theme.detect>[1]> | undefined; readonly depth?: (typeof Terminal.Encoded)['depth'] | undefined; readonly colors?: Parameters<typeof Theme.of>[0]['colors'] };
 
 type Stage = Session & { readonly width: number; readonly height: number } & NonNullable<Parameters<typeof TestHost.layer>[0]>;
 

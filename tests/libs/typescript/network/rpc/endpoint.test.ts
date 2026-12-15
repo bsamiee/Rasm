@@ -27,10 +27,7 @@ const ApiHandlers = ApiRpcs.toLayer({
 
 describe(Endpoint, () => {
     it('generates OpenRPC 1.3.2 spec with shared components.schemas, RpcError codes, and x-effect-stream', () => {
-        const api = Endpoint.make(ApiRpcs, {
-            info: { title: 'Catalog', version: '1.2.3', description: undefined },
-            servers: [{ name: 'local', url: 'http://localhost:3000/rpc', summary: undefined }],
-        });
+        const api = Endpoint.make(ApiRpcs, { info: { title: 'Catalog', version: '1.2.3', description: undefined }, servers: [{ name: 'local', url: 'http://localhost:3000/rpc', summary: undefined }] });
         const spec = api.openRpc();
         assert.strictEqual(spec.openrpc, '1.3.2');
         assert.deepStrictEqual(spec.info, { title: 'Catalog', version: '1.2.3', description: undefined });
@@ -66,10 +63,7 @@ describe(Endpoint, () => {
     it.live(
         'serves HTTP RPC, OpenRPC GET discovery, and rpc.discover with clientHttp',
         Effect.fnUntraced(function* () {
-            const api = Endpoint.make(ApiRpcs, {
-                info: { title: 'Catalog', version: '1.0.0', description: undefined },
-                serialization: RpcSerialization.layerNdJsonRpc(),
-            });
+            const api = Endpoint.make(ApiRpcs, { info: { title: 'Catalog', version: '1.0.0', description: undefined }, serialization: RpcSerialization.layerNdJsonRpc() });
             const routes = api.serveHttp({ path: '/rpc', discoveryPath: '/openrpc.json', discoverMethod: true }).pipe(Layer.provide(ApiHandlers));
             const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest), Layer.build);
             const origin = HttpServer.formatAddress(Context.get(services, HttpServer.HttpServer).address);

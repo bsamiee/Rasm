@@ -48,10 +48,7 @@ test('emits only matched files, retaining their relative names and original sour
 
     assert('output' in output);
 
-    expect(Record.fromEntries(output.output.filter((file) => file.type === 'asset').map(({ fileName, source }) => [fileName, bytes(source)]))).toStrictEqual({
-        'labels.txt': [105, 110, 107, 10],
-        'nested/profile.icc': [0, 255, 128, 10],
-    });
+    expect(Record.fromEntries(output.output.filter((file) => file.type === 'asset').map(({ fileName, source }) => [fileName, bytes(source)]))).toStrictEqual({ 'labels.txt': [105, 110, 107, 10], 'nested/profile.icc': [0, 255, 128, 10] });
 });
 
 test.for([

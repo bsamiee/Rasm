@@ -140,41 +140,22 @@ const second = {
     points: [],
     note: 'keep',
 };
-const metricBatch = Array.make(
-    {
-        id: '01900000-0000-7000-8000-000000000001',
-        groupName: 'a',
-        count: 1,
-        bigCount: null,
-        ratio: 0.5,
-        active: true,
-        createdAt: start,
-        updatedAt: null,
-        rawBytes: binary,
-        maybeBytes: null,
-        tags: ['x', 'y'],
-        weights: { k: 1.5 },
-        points: [{ name: 'p', score: 2 }],
-        note: null,
-    },
-    second,
-    {
-        id: '01900000-0000-7000-8000-000000000003',
-        groupName: 'b',
-        count: 3,
-        bigCount: -9_223_372_036_854_775_808n,
-        ratio: 2.5,
-        active: null,
-        createdAt: DateTime.add(start, { seconds: 20 }),
-        updatedAt: null,
-        rawBytes: Uint8Array.of(0xab),
-        maybeBytes: null,
-        tags: ['z'],
-        weights: { m: 2.5 },
-        points: [{ name: 'q', score: 3 }],
-        note: 'other',
-    },
-);
+const metricBatch = Array.make({ id: '01900000-0000-7000-8000-000000000001', groupName: 'a', count: 1, bigCount: null, ratio: 0.5, active: true, createdAt: start, updatedAt: null, rawBytes: binary, maybeBytes: null, tags: ['x', 'y'], weights: { k: 1.5 }, points: [{ name: 'p', score: 2 }], note: null }, second, {
+    id: '01900000-0000-7000-8000-000000000003',
+    groupName: 'b',
+    count: 3,
+    bigCount: -9_223_372_036_854_775_808n,
+    ratio: 2.5,
+    active: null,
+    createdAt: DateTime.add(start, { seconds: 20 }),
+    updatedAt: null,
+    rawBytes: Uint8Array.of(0xab),
+    maybeBytes: null,
+    tags: ['z'],
+    weights: { m: 2.5 },
+    points: [{ name: 'q', score: 3 }],
+    note: 'other',
+});
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -223,37 +204,31 @@ Store.layer(layer, database)('clickhouse', (it) => {
             const [sql, client] = yield* Effect.all([SqlClient.SqlClient, ClickhouseClient.ClickhouseClient]);
             yield* Catalog.reconcile(Store.declared([measures]));
             yield* client.insertQuery({ table: 'measures', values: [measured] });
-            assert.deepStrictEqual(
-                yield* Effect.all({
-                    types: sql`SELECT name, type FROM system.columns WHERE database = currentDatabase() AND table = 'measures' ORDER BY position`,
-                    stored: Store.stored('measures'),
-                }),
-                {
-                    types: [
-                        { name: 'id', type: 'UUID' },
-                        { name: 'label', type: 'String' },
-                        { name: 'count', type: 'Int64' },
-                        { name: 'amount', type: 'String' },
-                        { name: 'ratio', type: 'Float64' },
-                        { name: 'flag', type: 'Bool' },
-                        { name: 'at', type: 'DateTime64(3)' },
-                        { name: 'bytes', type: 'String' },
-                        { name: 'note', type: 'Nullable(String)' },
-                        { name: 'body', type: 'String' },
-                        { name: 'tags', type: 'Array(String)' },
-                        { name: 'weights', type: 'Map(String, Float64)' },
-                        { name: 'points', type: 'Array(Tuple(name String, score Float64))' },
-                        { name: 'uuids', type: 'Array(UUID)' },
-                        { name: 'items', type: 'String' },
-                        { name: 'maybe', type: 'String' },
-                        { name: 'tuple', type: 'String' },
-                        { name: 'open', type: 'String' },
-                        { name: 'extra', type: 'String' },
-                        { name: 'required', type: 'String' },
-                    ],
-                    stored: [measured],
-                },
-            );
+            assert.deepStrictEqual(yield* Effect.all({ types: sql`SELECT name, type FROM system.columns WHERE database = currentDatabase() AND table = 'measures' ORDER BY position`, stored: Store.stored('measures') }), {
+                types: [
+                    { name: 'id', type: 'UUID' },
+                    { name: 'label', type: 'String' },
+                    { name: 'count', type: 'Int64' },
+                    { name: 'amount', type: 'String' },
+                    { name: 'ratio', type: 'Float64' },
+                    { name: 'flag', type: 'Bool' },
+                    { name: 'at', type: 'DateTime64(3)' },
+                    { name: 'bytes', type: 'String' },
+                    { name: 'note', type: 'Nullable(String)' },
+                    { name: 'body', type: 'String' },
+                    { name: 'tags', type: 'Array(String)' },
+                    { name: 'weights', type: 'Map(String, Float64)' },
+                    { name: 'points', type: 'Array(Tuple(name String, score Float64))' },
+                    { name: 'uuids', type: 'Array(UUID)' },
+                    { name: 'items', type: 'String' },
+                    { name: 'maybe', type: 'String' },
+                    { name: 'tuple', type: 'String' },
+                    { name: 'open', type: 'String' },
+                    { name: 'extra', type: 'String' },
+                    { name: 'required', type: 'String' },
+                ],
+                stored: [measured],
+            });
         }),
     );
 
@@ -273,14 +248,7 @@ Store.layer(layer, database)('clickhouse', (it) => {
             );
             const pastLow = yield* store.command(sql`INSERT INTO narrowed ${sql.insert({ id: 'a', value: '9' })}`).pipe(Effect.flip, Effect.map(store.fault));
             const pastHigh = yield* store.command(sql`INSERT INTO narrowed ${sql.insert({ id: 'b', value: '201' })}`).pipe(Effect.flip, Effect.map(store.fault));
-            assert.deepStrictEqual(
-                { checked, pastLow, pastHigh },
-                {
-                    checked: integers.map(({ type, minimum, maximum }) => [{ type, low: minimum.toString(), high: maximum.toString(), rows: 2 }]),
-                    pastLow: store.check,
-                    pastHigh: store.check,
-                },
-            );
+            assert.deepStrictEqual({ checked, pastLow, pastHigh }, { checked: integers.map(({ type, minimum, maximum }) => [{ type, low: minimum.toString(), high: maximum.toString(), rows: 2 }]), pastLow: store.check, pastHigh: store.check });
         }),
     );
 

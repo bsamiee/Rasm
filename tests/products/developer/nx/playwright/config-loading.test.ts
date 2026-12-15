@@ -80,14 +80,7 @@ describe('inferred Playwright targets across graph passes', () => {
     });
 
     it('gives each Playwright project its own clean cache target without cross-config coupling', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                'apps/alpha/package.json': '{"name":"alpha"}',
-                'apps/alpha/playwright.config.js': 'module.exports = {};\n',
-                'apps/zeta/package.json': '{"name":"zeta"}',
-                'apps/zeta/playwright.config.js': 'module.exports = {};\n',
-            })
-            .graph(plugin);
+        const graph = await workspace.write({ 'apps/alpha/package.json': '{"name":"alpha"}', 'apps/alpha/playwright.config.js': 'module.exports = {};\n', 'apps/zeta/package.json': '{"name":"zeta"}', 'apps/zeta/playwright.config.js': 'module.exports = {};\n' }).graph(plugin);
 
         expect([graph.nodes['alpha']?.data.targets?.['clean']?.configurations?.['cache'] !== undefined, graph.nodes['zeta']?.data.targets?.['clean']?.configurations?.['cache'] !== undefined]).toStrictEqual([true, true]);
     });

@@ -51,12 +51,7 @@ const UploadFile: Command.Factory<Pick<typeof EditorState.UploadItem.Type, 'file
             Stream.make(
                 Event.cases.Failed.make({
                     message: Match.valueTags(error, {
-                        MediaError: ({ reason }) =>
-                            ({
-                                Unsupported: 'Browser cannot encode image. Add it in another browser',
-                                Unreadable: unreadableMessage(file.type),
-                                Unavailable: 'Browser cannot read file. Retry or add it again',
-                            })[reason._tag],
+                        MediaError: ({ reason }) => ({ Unsupported: 'Browser cannot encode image. Add it in another browser', Unreadable: unreadableMessage(file.type), Unavailable: 'Browser cannot read file. Retry or add it again' })[reason._tag],
                         PdfError: ({ reason }) => (PdfError.fields.reason.isAnyOf(['PasswordRequired', 'PasswordRejected'])(reason) ? 'PDF is password protected. Remove it and add unlocked export' : unreadableMessage(file.type)),
                         SchemaError: ({ message }) => `${message}. Remove it and add new export`,
                         UploadRefusedError: ({ message }: UploadRefusedError) => message,

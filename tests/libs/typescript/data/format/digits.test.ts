@@ -4,7 +4,7 @@ import { Effect, Option, Result, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DigitString = Schema.String.check(Schema.isPattern(/^\d{1,12}$/u));
+const DigitString = Schema.String.check(Schema.isPattern(/^\d{1,12}$/v));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

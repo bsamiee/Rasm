@@ -17,11 +17,7 @@ type Matched = { readonly face: Face; readonly synthesis: typeof Face.Synthesis.
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const THRESHOLDS = { weight: { min: 400, max: 500 }, width: 100, oblique: 11, bold: 600 } as const;
-const SHEARS = {
-    auto: { Normal: false, Italic: true, Oblique: true },
-    'oblique-only': { Normal: false, Italic: false, Oblique: true },
-    none: { Normal: false, Italic: false, Oblique: false },
-} as const satisfies Record<CharacterStyle['synthesis']['style'], Record<CharacterStyle['slope']['_tag'], boolean>>;
+const SHEARS = { auto: { Normal: false, Italic: true, Oblique: true }, 'oblique-only': { Normal: false, Italic: false, Oblique: true }, none: { Normal: false, Italic: false, Oblique: false } } as const satisfies Record<CharacterStyle['synthesis']['style'], Record<CharacterStyle['slope']['_tag'], boolean>>;
 const PRESENTATIONS: Record<CharacterStyle['emoji'], { readonly presented: Presentation; readonly pictographic: Option.Option<Presentation> }> = {
     normal: { presented: 'emoji', pictographic: Option.none() },
     unicode: { presented: 'emoji', pictographic: Option.some('text') },
@@ -45,10 +41,7 @@ class FontStack extends Data.Class<{ readonly families: Array.NonEmptyReadonlyAr
                 const angle = style.angle();
                 const italic = slanted('italic', 1, Option.as(slant, Math.sign(angle)));
                 const oblique = slanted('oblique', Math.sign(angle));
-                return {
-                    stages: [italic(up(1)), italic(down(1, 0, true)), oblique(up(THRESHOLDS.oblique)), oblique(down(THRESHOLDS.oblique, 0, true)), italic(down(0), false), oblique(down(0), false)],
-                    shear: Option.some(angle),
-                };
+                return { stages: [italic(up(1)), italic(down(1, 0, true)), oblique(up(THRESHOLDS.oblique)), oblique(down(THRESHOLDS.oblique, 0, true)), italic(down(0), false), oblique(down(0), false)], shear: Option.some(angle) };
             },
             Oblique: ({ angle }) => {
                 const italic = slanted('italic', angle < 0 ? -1 : 1);
@@ -93,13 +86,7 @@ class FontStack extends Data.Class<{ readonly families: Array.NonEmptyReadonlyAr
             });
             const sloped = narrow(narrow(described, widths.map(dimension('width'))).descriptors, stages);
             const { face, weight } = Array.headNonEmpty(narrow(sloped.descriptors, weights.map(dimension('weight'))).descriptors);
-            return {
-                face,
-                synthesis: Face.Synthesis.make({
-                    bold: style.synthesis.weight === 'auto' && style.weight >= THRESHOLDS.bold && weight.max < THRESHOLDS.bold,
-                    slant: !sloped.sloped && SHEARS[style.synthesis.style][style.slope._tag] ? shear : Option.none(),
-                }),
-            };
+            return { face, synthesis: Face.Synthesis.make({ bold: style.synthesis.weight === 'auto' && style.weight >= THRESHOLDS.bold && weight.max < THRESHOLDS.bold, slant: !sloped.sloped && SHEARS[style.synthesis.style][style.slope._tag] ? shear : Option.none() }) };
         });
     }
     runs(text: string, style: CharacterStyle, within: Span = Span.of(text)) {
@@ -135,11 +122,7 @@ const dimension =
     (search: Search): Stage => ({ read: (descriptor) => Option.some(descriptor[key]), search, sloped: true });
 const slanted =
     (key: 'italic' | 'oblique', sign: number, side: Option.Option<number> = Option.none()) =>
-    (search: Search, sloped = true): Stage => ({
-        read: (descriptor) => (Option.exists(side, (direction) => descriptor.lean * direction < 0) ? Option.none() : descriptor[key]).pipe(Option.map(({ min, max }) => (sign > 0 ? { min, max } : { min: -max, max: -min }))),
-        search,
-        sloped,
-    });
+    (search: Search, sloped = true): Stage => ({ read: (descriptor) => (Option.exists(side, (direction) => descriptor.lean * direction < 0) ? Option.none() : descriptor[key]).pipe(Option.map(({ min, max }) => (sign > 0 ? { min, max } : { min: -max, max: -min }))), search, sloped });
 const narrow = (descriptors: Array.NonEmptyReadonlyArray<Descriptor>, stages: readonly Stage[]) =>
     pipe(
         Array.findFirst(stages, (stage) =>

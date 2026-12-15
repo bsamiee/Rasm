@@ -8,11 +8,7 @@ import { vi } from 'vitest';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Sheet = Html.component({ name: 'Sheet', props: Schema.Struct({ title: Schema.String }), model: Schema.Null, message: Schema.Never }).make({
-    init: () => null,
-    update: ($) => $.model,
-    view: (h) => h.h1(h.props.title),
-});
+const Sheet = Html.component({ name: 'Sheet', props: Schema.Struct({ title: Schema.String }), model: Schema.Null, message: Schema.Never }).make({ init: () => null, update: ($) => $.model, view: (h) => h.h1(h.props.title) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -25,18 +25,9 @@ const MOVE_KEYS = {
     gridEnd: { key: 'End', ctrl: true },
 } as const;
 
-const MODES = {
-    item: { holder: 'item', moves: true, activates: true },
-    cell: { holder: 'item', moves: true, cross: 'enter' },
-    widget: { holder: 'widget', moves: true },
-    entered: { holder: 'widget', cross: 'exit' },
-    within: { holder: 'widget' },
-} as const;
+const MODES = { item: { holder: 'item', moves: true, activates: true }, cell: { holder: 'item', moves: true, cross: 'enter' }, widget: { holder: 'widget', moves: true }, entered: { holder: 'widget', cross: 'exit' }, within: { holder: 'widget' } } as const;
 
-const CROSSING_KEYS = {
-    enter: ['Enter', 'F2'],
-    exit: ['Escape'],
-} as const;
+const CROSSING_KEYS = { enter: ['Enter', 'F2'], exit: ['Escape'] } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -46,14 +37,7 @@ const Focus = Schema.Literals(Struct.keys(MODES));
 
 const Crossing = Schema.Literals(Struct.keys(CROSSING_KEYS));
 
-const Message = UiSchema.TaggedEnum({
-    Pressed: { move: Move },
-    Crossed: { crossing: Crossing },
-    Focused: { index: Schema.Int },
-    Rested: { index: Schema.Int, focus: Focus },
-    Placed: { index: Schema.Int },
-    Activated: {},
-});
+const Message = UiSchema.TaggedEnum({ Pressed: { move: Move }, Crossed: { crossing: Crossing }, Focused: { index: Schema.Int }, Rested: { index: Schema.Int, focus: Focus }, Placed: { index: Schema.Int }, Activated: {} });
 
 const Events = UiSchema.TaggedEnum({ Moved: { index: Schema.Int }, Activated: { index: Schema.Int } });
 
@@ -94,10 +78,7 @@ const moves = {
     gridEnd: (r: readonly Pick<Html.Rect, 'top' | 'right' | 'bottom' | 'left'>[]) => Option.some(r.length - 1),
 } as const satisfies Record<typeof Move.Type, (...args: never[]) => Option.Option<number>>;
 
-const crossings = {
-    enter: (_item: HTMLElement, widgets: readonly HTMLElement[]) => Array.head(widgets),
-    exit: (item: HTMLElement) => Option.some(item),
-} as const satisfies Record<typeof Crossing.Type, (item: HTMLElement, widgets: readonly HTMLElement[]) => Option.Option<HTMLElement>>;
+const crossings = { enter: (_item: HTMLElement, widgets: readonly HTMLElement[]) => Array.head(widgets), exit: (item: HTMLElement) => Option.some(item) } as const satisfies Record<typeof Crossing.Type, (item: HTMLElement, widgets: readonly HTMLElement[]) => Option.Option<HTMLElement>>;
 
 const keyHandlers = Record.map(MODES, (m) =>
     HtmlKeyboard.shortcuts([
@@ -157,24 +138,10 @@ const Inspect = Command.make('SpatialNavigationInspect', { args: { index: Schema
         const { redirect, focus } = yield* Html.Host.useSync((host) => {
             const widgets = Option.match(found, { onNone: () => Array.empty<HTMLElement>(), onSome: (node) => widgetsOf(host, node) });
             const lone = direct(widgets);
-            const hit = Array.findFirst(
-                Record.toEntries({
-                    within: widgets.some((el) => el.matches(':has(:focus)')),
-                    widget: Option.isSome(lone),
-                    entered: widgets.some((el) => el.matches(':focus')),
-                    item: widgets.length === 0,
-                }),
-                ([, ok]) => ok,
-            );
-            return {
-                redirect: Option.exists(found, (node) => node.matches(':focus')) ? lone : Option.none(),
-                focus: Option.match(hit, { onNone: () => 'cell' as const, onSome: ([m]) => m }),
-            };
+            const hit = Array.findFirst(Record.toEntries({ within: widgets.some((el) => el.matches(':has(:focus)')), widget: Option.isSome(lone), entered: widgets.some((el) => el.matches(':focus')), item: widgets.length === 0 }), ([, ok]) => ok);
+            return { redirect: Option.exists(found, (node) => node.matches(':focus')) ? lone : Option.none(), focus: Option.match(hit, { onNone: () => 'cell' as const, onSome: ([m]) => m }) };
         });
-        return yield* Option.match(redirect, {
-            onNone: () => Effect.succeed(Message.Rested({ index, focus })),
-            onSome: (target) => reach(target).pipe(Effect.as(Component.noop)),
-        });
+        return yield* Option.match(redirect, { onNone: () => Effect.succeed(Message.Rested({ index, focus })), onSome: (target) => reach(target).pipe(Effect.as(Component.noop)) });
     }),
 );
 

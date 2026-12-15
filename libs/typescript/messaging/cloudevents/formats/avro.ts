@@ -92,10 +92,7 @@ const AvroFormat = Object.assign(
                                 Option.filter(Predicate.isString),
                                 Option.map(CloudEvent.MediaType.of),
                                 Option.filter((mediaType) => mediaType === 'Json'),
-                                Option.match({
-                                    onNone: () => Result.succeed(Option.some<unknown>(bytes)),
-                                    onSome: (json) => Result.map(CloudEvent.decodeData(bytes, json), Option.some),
-                                }),
+                                Option.match({ onNone: () => Result.succeed(Option.some<unknown>(bytes)), onSome: (json) => Result.map(CloudEvent.decodeData(bytes, json), Option.some) }),
                             ),
                         ),
                         Match.orElse((value) => Result.succeed(Option.some(fromEntry(value)))),

@@ -30,7 +30,7 @@ const findManifest = (specifier: string, base?: string | URL) =>
         Option.getOrUndefined,
     );
 const isContained = (rel: string): boolean => rel === '' || (!isAbsolute(rel) && !posix.isAbsolute(rel) && rel !== '..' && !rel.startsWith('../') && !rel.startsWith('..\\'));
-const normalizeRoot = (root: string): string => posix.normalize(normalizePath(root)).replace(/\/$/u, '') || '.';
+const normalizeRoot = (root: string): string => posix.normalize(normalizePath(root)).replace(/\/$/v, '') || '.';
 const ancestors = (at: string): readonly string[] => Array.unfold(isAbsolute(at) ? at : normalizeRoot(at), (p) => Option.liftPredicate((isAbsolute(p) ? dirname : posix.dirname)(p), (parent) => parent !== p).pipe(Option.map((parent) => [parent, parent] as const)));
 const decode = <S extends Schema.Top, I = S['Encoded']>(schema: S, file: string, { parse = Result.succeed, options }: { readonly parse?: (input: I) => Result.Result<unknown, unknown>; readonly options?: SchemaAST.ParseOptions } = {}) => {
     const decodeValue = Schema.decodeUnknownEffect(schema);
@@ -62,7 +62,7 @@ const NxWorkspace = {
     ancestorsOrSelf: (at: string): readonly string[] => [at, ...ancestors(at)],
     fileset: (path: string, ...globs: readonly string[]): string => posix.join('{workspaceRoot}', escapeGlob(path), ...globs),
     projectAt: (root: string): string => `directory:${escapeGlob(root)}`,
-    slug: (name: string): string => name.replace(/^@/u, '').replaceAll('/', '-'),
+    slug: (name: string): string => name.replace(/^@/v, '').replaceAll('/', '-'),
     Root: Schema.NonEmptyString.pipe(Schema.decodeTo(Schema.NonEmptyString, SchemaTransformation.transform({ decode: normalizeRoot, encode: Function.identity }))),
     Platform: Schema.Literals(['darwin', 'linux', 'win32'] as const satisfies readonly NodeJS.Platform[]),
     platform: (system: string) => Record.get(PLATFORMS, system.toLowerCase()),

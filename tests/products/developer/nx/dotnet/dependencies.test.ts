@@ -70,13 +70,7 @@ describe('locked packages', () => {
         };
         const graph = await workspace.write({ 'apps/App/App.csproj': project([]), 'apps/App/packages.lock.json': Formatter.formatJson(lock) }).graph(plugin);
 
-        expect({
-            serilog: graph.externalNodes?.['nuget:Serilog@4.3.0'],
-            app: new Set(graph.dependencies['App']),
-            file: graph.dependencies['nuget:Serilog.Sinks.File@7.0.0'],
-            console: new Set(graph.dependencies['nuget:Serilog.Sinks.Console@6.1.1']),
-            leaf: graph.dependencies['nuget:Serilog@4.3.0'] ?? [],
-        }).toStrictEqual({
+        expect({ serilog: graph.externalNodes?.['nuget:Serilog@4.3.0'], app: new Set(graph.dependencies['App']), file: graph.dependencies['nuget:Serilog.Sinks.File@7.0.0'], console: new Set(graph.dependencies['nuget:Serilog.Sinks.Console@6.1.1']), leaf: graph.dependencies['nuget:Serilog@4.3.0'] ?? [] }).toStrictEqual({
             serilog: { type: 'nuget', name: 'nuget:Serilog@4.3.0', data: { version: '4.3.0', packageName: 'Serilog', hash: 'c2VyaWxvZw==' } },
             app: new Set([
                 { source: 'App', target: 'nuget:Serilog.Sinks.File@7.0.0', type: 'implicit' },

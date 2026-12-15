@@ -16,33 +16,13 @@ import { SiteState } from '#/site/state';
 
 const entrySchema: Schema.Codec<typeof Portfolio.Entry.Type> = Schema.toType(Portfolio.Entry);
 
-class ChapterProps extends Schema.Opaque<ChapterProps>()(
-    Schema.Struct({
-        entry: entrySchema,
-        selected: Schema.optional(Portfolio.Composition.fields.id),
-    }),
-) {}
+class ChapterProps extends Schema.Opaque<ChapterProps>()(Schema.Struct({ entry: entrySchema, selected: Schema.optional(Portfolio.Composition.fields.id) })) {}
 
-const ChapterModel = Schema.Struct({
-    selectedSnap: Schema.Int,
-    near: Schema.Boolean,
-    visible: Schema.Boolean,
-    overview: SiteState.DialogPhase,
-});
+const ChapterModel = Schema.Struct({ selectedSnap: Schema.Int, near: Schema.Boolean, visible: Schema.Boolean, overview: SiteState.DialogPhase });
 
-const ChapterMessage = UiSchema.TaggedEnum({
-    ChangedNear: { near: Schema.Boolean },
-    ChangedVisible: { visible: Schema.Boolean },
-    SyncedSelection: { target: Schema.Int },
-    MovedSlide: { slide: Schema.Int },
-    OpenedOverview: {},
-    ClosedOverview: {},
-    PickedOverviewSlide: { slide: Schema.Int },
-});
+const ChapterMessage = UiSchema.TaggedEnum({ ChangedNear: { near: Schema.Boolean }, ChangedVisible: { visible: Schema.Boolean }, SyncedSelection: { target: Schema.Int }, MovedSlide: { slide: Schema.Int }, OpenedOverview: {}, ClosedOverview: {}, PickedOverviewSlide: { slide: Schema.Int } });
 
-const ChapterEvents = UiSchema.TaggedEnum({
-    SelectedComposition: { project: Portfolio.Entry.fields.id, composition: Schema.optional(Portfolio.Composition.fields.id) },
-});
+const ChapterEvents = UiSchema.TaggedEnum({ SelectedComposition: { project: Portfolio.Entry.fields.id, composition: Schema.optional(Portfolio.Composition.fields.id) } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -56,13 +36,7 @@ const selection = ({ entry }: ChapterProps, from: number, to: number) => (from =
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Chapter = Html.component({
-    name: 'Chapter',
-    props: ChapterProps,
-    model: ChapterModel,
-    message: ChapterMessage,
-    events: ChapterEvents,
-}).make({
+const Chapter = Html.component({ name: 'Chapter', props: ChapterProps, model: ChapterModel, message: ChapterMessage, events: ChapterEvents }).make({
     init: ($) => ({ selectedSnap: slideOf($.props.entry, $.props.selected), near: false, visible: false, overview: 'idle' as const }),
     onPropsChange: (props, prev) => (props.selected === prev.selected && props.entry.compositions.length === prev.entry.compositions.length ? undefined : ChapterMessage.SyncedSelection({ target: slideOf(props.entry, props.selected) })),
     update: {
@@ -92,14 +66,7 @@ const Chapter = Html.component({
                         .attr('data-stack', '2xs')
                         .children(h.span.class('ordinal').children(String.capitalize(entry.kind)), String.isNonEmpty(meta) ? h.span(meta) : undefined),
                     h.h3.class('chapter-title').attrs({ id: headingId, tabindex: '-1' }).children(title),
-                    entry.cover === undefined
-                        ? undefined
-                        : h.div.class('chapter-cover').children(
-                              MediaFigure(h, {
-                                  key: `cover-${entry.cover.asset.id}`,
-                                  props: { active: false, placement: entry.cover, presentation: 'thumbnail', priority: false, renderMedia: true },
-                              }),
-                          ),
+                    entry.cover === undefined ? undefined : h.div.class('chapter-cover').children(MediaFigure(h, { key: `cover-${entry.cover.asset.id}`, props: { active: false, placement: entry.cover, presentation: 'thumbnail', priority: false, renderMedia: true } })),
                     entry.description === undefined ? undefined : h.p.class('chapter-lead', 'lead').children(entry.description),
                 ),
                 Array.match(entry.compositions, {
@@ -125,19 +92,16 @@ const Chapter = Html.component({
                                                               .root(h.div.class('carousel-toolbar'))
                                                               .attr('aria-label', `${title} composition controls`)
                                                               .children(
-                                                                  DialogTrigger(h, {
-                                                                      element: toolbar.button({ element: h.button.class('overview-trigger').key('overview'), value: 'overview' }),
-                                                                      props: { open: model.overview === 'open', popupId: overviewId },
-                                                                      onPress: ChapterMessage.OpenedOverview(),
-                                                                  }).children(Icon(h, { key: 'overview', props: { icon: Grid2x2 } }), 'Overview'),
-                                                                  Button(h, {
-                                                                      element: carousel.previous(toolbar.button({ element: h.button.class('button', 'button-ghost').key('prev'), value: 'prev' })),
-                                                                      props: { disabled: carousel.first, focusableWhenDisabled: true },
-                                                                  }).children(Icon(h, { key: 'previous', props: { icon: ArrowLeft, directional: true } })),
-                                                                  Button(h, {
-                                                                      element: carousel.next(toolbar.button({ element: h.button.class('button', 'button-ghost').key('next'), value: 'next' })),
-                                                                      props: { disabled: carousel.last, focusableWhenDisabled: true },
-                                                                  }).children(Icon(h, { key: 'next', props: { icon: ArrowRight, directional: true } })),
+                                                                  DialogTrigger(h, { element: toolbar.button({ element: h.button.class('overview-trigger').key('overview'), value: 'overview' }), props: { open: model.overview === 'open', popupId: overviewId }, onPress: ChapterMessage.OpenedOverview() }).children(
+                                                                      Icon(h, { key: 'overview', props: { icon: Grid2x2 } }),
+                                                                      'Overview',
+                                                                  ),
+                                                                  Button(h, { element: carousel.previous(toolbar.button({ element: h.button.class('button', 'button-ghost').key('prev'), value: 'prev' })), props: { disabled: carousel.first, focusableWhenDisabled: true } }).children(
+                                                                      Icon(h, { key: 'previous', props: { icon: ArrowLeft, directional: true } }),
+                                                                  ),
+                                                                  Button(h, { element: carousel.next(toolbar.button({ element: h.button.class('button', 'button-ghost').key('next'), value: 'next' })), props: { disabled: carousel.last, focusableWhenDisabled: true } }).children(
+                                                                      Icon(h, { key: 'next', props: { icon: ArrowRight, directional: true } }),
+                                                                  ),
                                                               ),
                                                   }),
                                                   model.overview === 'idle'
@@ -145,27 +109,19 @@ const Chapter = Html.component({
                                                       : LazyOverview(h, {
                                                             key: 'overview',
                                                             props: { open: model.overview === 'open', popupId: overviewId, title, compositions, selected: model.selectedSnap },
-                                                            onEmit: {
-                                                                RequestedClose: () => ChapterMessage.ClosedOverview(),
-                                                                Selected: ({ slide }) => ChapterMessage.PickedOverviewSlide({ slide }),
-                                                            },
+                                                            onEmit: { RequestedClose: () => ChapterMessage.ClosedOverview(), Selected: ({ slide }) => ChapterMessage.PickedOverviewSlide({ slide }) },
                                                             fallback: (result) => (result._tag === 'Failure' ? h.p.attr('role', 'alert').children('Contact sheet failed to load') : h.output.attr('data-visually-hidden', '').children('Opening contact sheet…')),
                                                         }),
                                                   carousel.status(h.span.attr('data-visually-hidden', '')),
                                               ]
                                             : undefined,
-                                        carousel.viewport(h.div.class('carousel-viewport')).children(
-                                            compositions.map((composition, slide) =>
-                                                carousel.slide(h.div.key(composition.id), slide).children(
-                                                    CompositionGrid(h, {
-                                                        active: model.visible && slide === model.selectedSnap,
-                                                        composition,
-                                                        presentation: 'expandable',
-                                                        renderMedia: model.near && Math.abs(slide - model.selectedSnap) <= 1,
-                                                    }),
+                                        carousel
+                                            .viewport(h.div.class('carousel-viewport'))
+                                            .children(
+                                                compositions.map((composition, slide) =>
+                                                    carousel.slide(h.div.key(composition.id), slide).children(CompositionGrid(h, { active: model.visible && slide === model.selectedSnap, composition, presentation: 'expandable', renderMedia: model.near && Math.abs(slide - model.selectedSnap) <= 1 })),
                                                 ),
                                             ),
-                                        ),
                                     ),
                         }),
                 }),

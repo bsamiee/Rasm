@@ -8,10 +8,7 @@ import type { Tools } from '#/tools';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const Script = Context.Reference<{
-    readonly description: string;
-    readonly run: (aim: Effect.Success<typeof Target.current>, code: string) => Effect.Effect<Tool.Success<typeof Tools.execute_script>, Error, AutomationClient>;
-}>('@rasm/automation-tools/handlers/execute-script/Script', {
+const Script = Context.Reference<{ readonly description: string; readonly run: (aim: Effect.Success<typeof Target.current>, code: string) => Effect.Effect<Tool.Success<typeof Tools.execute_script>, Error, AutomationClient> }>('@rasm/automation-tools/handlers/execute-script/Script', {
     defaultValue: () => ({
         description: 'code is the direct parameter of the script command in the target dictionary',
         run: Effect.fnUntraced(function* ({ row, live }, code) {

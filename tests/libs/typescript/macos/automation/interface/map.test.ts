@@ -43,20 +43,7 @@ const DOCUMENT = '[{"key":{"document":{"type":"example.synthetic.document"}},"ro
 
 const instant = (minute: number) => DateTime.formatIso(DateTime.makeUnsafe(START + minute * 60_000));
 const decodeObservation = Schema.decodeSync(Element.Observation);
-const observation = (patch: Partial<typeof Element.Observation.Encoded>) =>
-    decodeObservation({
-        container: DOCUMENT,
-        kind: 'window',
-        build: BUILDS[0],
-        opened: instant(0),
-        at: instant(0),
-        documents: [],
-        conditions: [],
-        controls: {},
-        layout: {},
-        values: {},
-        ...patch,
-    });
+const observation = (patch: Partial<typeof Element.Observation.Encoded>) => decodeObservation({ container: DOCUMENT, kind: 'window', build: BUILDS[0], opened: instant(0), at: instant(0), documents: [], conditions: [], controls: {}, layout: {}, values: {}, ...patch });
 const observedMap = (reads: readonly (typeof Element.Observation.Type)[]) => reads.reduce((map, read) => map.observe(read, OWNER)[1], InterfaceMap.empty);
 const customPointer = (tool: string, digest: string): typeof Element.Pointer.Type => ({ tool, cursor: { _tag: 'custom', digest, hotSpot: [2, 3], size: [12, 16] } });
 const storageLayer = Effect.map(
@@ -64,14 +51,7 @@ const storageLayer = Effect.map(
     (filename) => Catalog.layer(InterfaceMap.catalog, SqliteNode.layer({ filename })),
 );
 const newDocument = [
-    observation({
-        container: LAYOUT,
-        kind: 'window',
-        layer: 0,
-        size: [1440, 900],
-        conditions: [{ _tag: 'documents', held: false }, { _tag: 'modal' }],
-        controls: { [NEW]: { kind: 'item', role: 'AXMenuItem', label: { text: 'New Document…' }, shortcut: { key: 'n', modifiers: ['command'] } } },
-    }),
+    observation({ container: LAYOUT, kind: 'window', layer: 0, size: [1440, 900], conditions: [{ _tag: 'documents', held: false }, { _tag: 'modal' }], controls: { [NEW]: { kind: 'item', role: 'AXMenuItem', label: { text: 'New Document…' }, shortcut: { key: 'n', modifiers: ['command'] } } } }),
     observation({
         container: DIALOG,
         kind: 'dialog',
@@ -87,10 +67,7 @@ const newDocument = [
             { _tag: 'documents', held: false },
             { _tag: 'modal', at: DIALOG },
         ],
-        controls: {
-            [UNITS]: { kind: 'choice', role: 'AXPopUpButton', label: { text: 'Units' }, options: ['Inches', 'Millimeters', 'Points'] },
-            [WIDTH]: { kind: 'measure', role: 'AXButton', label: { text: 'Width' }, help: 'Page width', positional: true, parent: DIALOG },
-        },
+        controls: { [UNITS]: { kind: 'choice', role: 'AXPopUpButton', label: { text: 'Units' }, options: ['Inches', 'Millimeters', 'Points'] }, [WIDTH]: { kind: 'measure', role: 'AXButton', label: { text: 'Width' }, help: 'Page width', positional: true, parent: DIALOG } },
         layout: {
             [WIDTH]: [
                 [24, 96],
@@ -290,10 +267,7 @@ it('preserves the recorded identity of each positional control by the nearest ov
     );
     assert.deepStrictEqual(
         Record.map(controls, (control) => Struct.pick(control.stats, ['seen', 'first', 'since', 'verified'])),
-        {
-            renamedFirst: { seen: 3, first: DateTime.makeUnsafe(START), since: Option.some(BUILDS[0]), verified: Option.some(BUILDS[1]) },
-            renamedSecond: { seen: 2, first: DateTime.makeUnsafe(START + 60_000), since: Option.some(BUILDS[0]), verified: Option.some(BUILDS[1]) },
-        },
+        { renamedFirst: { seen: 3, first: DateTime.makeUnsafe(START), since: Option.some(BUILDS[0]), verified: Option.some(BUILDS[1]) }, renamedSecond: { seen: 2, first: DateTime.makeUnsafe(START + 60_000), since: Option.some(BUILDS[0]), verified: Option.some(BUILDS[1]) } },
     );
 });
 
@@ -361,11 +335,7 @@ it.each([
 
     const renamed = next.containers[DOCUMENT]?.controls['renamed'];
     assert.isDefined(renamed);
-    assert.deepStrictEqual(Struct.pick(renamed.stats, ['seen', 'first', 'since']), {
-        seen: 1,
-        first: DateTime.makeUnsafe(START + 60_000),
-        since: Option.some(build),
-    });
+    assert.deepStrictEqual(Struct.pick(renamed.stats, ['seen', 'first', 'since']), { seen: 1, first: DateTime.makeUnsafe(START + 60_000), since: Option.some(build) });
     const entry = next.containers[DOCUMENT];
     assert.isDefined(entry);
     assert.isTrue(Record.has(entry.controls, 'old'));
@@ -444,11 +414,7 @@ it('keeps menu metadata and the observed submenu link across an incomplete repea
     const menu = observation({
         container: MENU,
         kind: 'menu',
-        controls: {
-            [RECENT]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Recent' } },
-            [CLOSE]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close' }, separated: true },
-            [CLOSE_ALL]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close All' }, alternate: CLOSE },
-        },
+        controls: { [RECENT]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Recent' } }, [CLOSE]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close' }, separated: true }, [CLOSE_ALL]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close All' }, alternate: CLOSE } },
     });
     const submenu = observation({ container: SUBMENU, kind: 'menu', opener: { container: MENU, control: RECENT } });
     const initial = observedMap([menu, submenu]);
@@ -519,11 +485,7 @@ it.effect(
         const closed = yield* Effect.all({ layout: stored(LAYOUT), dialog: stored(DIALOG) }).pipe(Effect.provide(Layer.fresh(opened)));
         assert.deepStrictEqual(
             { first: between.first, reread: between.reread, closed },
-            {
-                first: { layout: [{ last: instant(0) }], dialog: [{ last: instant(1) }] },
-                reread: { layout: [{ last: instant(0) }], dialog: [{ last: instant(1) }] },
-                closed: { layout: [{ last: instant(0) }], dialog: [{ last: instant(3) }] },
-            },
+            { first: { layout: [{ last: instant(0) }], dialog: [{ last: instant(1) }] }, reread: { layout: [{ last: instant(0) }], dialog: [{ last: instant(1) }] }, closed: { layout: [{ last: instant(0) }], dialog: [{ last: instant(3) }] } },
             'each change reaches the store as it folds, with the map open and after its close, and a re-read showing nothing new reaches none',
         );
         assert.deepStrictEqual(between.opener?.controls[NEW]?.opens, Option.some(DIALOG), 'the opener links the dialog it opened');
@@ -607,16 +569,7 @@ it.effect(
         const unrelated = { ...first, instance: unrelatedId, identifier: 'example.synthetic.other' };
         const observed = observation({ controls: { [BUTTON]: BUTTON_SHAPE } });
         const different = observation({ container: LAYOUT, title: 'Separate language' });
-        const running = yield* SubscriptionRef.make<readonly Instance[]>(
-            [first, second, french, unrelated].map((watched) =>
-                Instance.make({
-                    ...watched,
-                    url: new URL('file:///Synthetic.app'),
-                    state: { _tag: 'running', active: false, status: { _tag: 'responding' }, windows: [] },
-                    listeningPorts: Result.succeed([]),
-                }),
-            ),
-        );
+        const running = yield* SubscriptionRef.make<readonly Instance[]>([first, second, french, unrelated].map((watched) => Instance.make({ ...watched, url: new URL('file:///Synthetic.app'), state: { _tag: 'running', active: false, status: { _tag: 'responding' }, windows: [] }, listeningPorts: Result.succeed([]) })));
         const installed = yield* SubscriptionRef.make<typeof Installation.Listing.Type>({ installations: [], unreadable: [] });
         const delivered = yield* Deferred.make<void>();
         const observations = Stream.make(Event.cases.observed.make({ instance: firstId, identifier: BUNDLE, language: 'en', observation: observed }), Event.cases.observed.make({ instance: firstId, language: 'en', observation: observation({ container: 'unidentified' }) })).pipe(
@@ -687,11 +640,7 @@ it('serves a menu level only while the item opening it read it in the current bu
         opened: instant(2),
         at: instant(2),
         opener: { container: LAYOUT, control: NEW },
-        controls: {
-            [RECENT]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Recent' } },
-            [CLOSE]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close' } },
-            [CLOSE_ALL]: { kind: 'item', role: 'AXMenuItem', label: { text: 'C1ose A11', source: 'recognized' } },
-        },
+        controls: { [RECENT]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Recent' } }, [CLOSE]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close' } }, [CLOSE_ALL]: { kind: 'item', role: 'AXMenuItem', label: { text: 'C1ose A11', source: 'recognized' } } },
     });
     const [layout] = newDocument;
     const read = observedMap([layout, menu]);

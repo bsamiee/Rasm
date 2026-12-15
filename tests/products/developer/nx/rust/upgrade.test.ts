@@ -8,12 +8,7 @@ import { test } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const plainWorkspace = {
-    'package.json': '{ "name": "repo", "private": true, "nx": {} }',
-    'Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n',
-    'crates/kit/Cargo.toml': '[package]\nname = "kit"\nversion = "0.1.0"\nedition = "2024"\n',
-    'crates/kit/src/lib.rs': 'pub fn one() -> u32 {\n    1\n}\n',
-};
+const plainWorkspace = { 'package.json': '{ "name": "repo", "private": true, "nx": {} }', 'Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n', 'crates/kit/Cargo.toml': '[package]\nname = "kit"\nversion = "0.1.0"\nedition = "2024"\n', 'crates/kit/src/lib.rs': 'pub fn one() -> u32 {\n    1\n}\n' };
 
 const lintedWorkspace = {
     ...plainWorkspace,

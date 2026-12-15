@@ -27,9 +27,9 @@ const REFERENCES = Record.values(CASES).flatMap(({ reference, round }) => [refer
 const GRID = 32;
 const SETTLE_LIMIT = 256;
 const GOLDEN = (Math.sqrt(5) - 1) / 2;
-const LETTER = /\p{L}/u;
-const UPPER = /[\p{Lu}\p{Lt}]/u;
-const PUNCTUATION = /^\p{P}$/u;
+const LETTER = /\p{L}/v;
+const UPPER = /[\p{Lt}\p{Lu}]/v;
+const PUNCTUATION = /^\p{P}$/v;
 const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -64,10 +64,7 @@ const analyze = Effect.fnUntraced(function* ({ face, synthesis, style, script }:
     const mapped = Iterator.from(face.codePoints)
         .map((codePoint) => String.fromCodePoint(codePoint))
         .toArray();
-    const candidates = {
-        main: mapped.filter((character) => LETTER.test(character) && character.normalize('NFD') === character && Option.exists(extensions, (set) => set.contains(character.codePointAt(0) ?? 0))),
-        punctuation: mapped.filter((character) => PUNCTUATION.test(character)),
-    };
+    const candidates = { main: mapped.filter((character) => LETTER.test(character) && character.normalize('NFD') === character && Option.exists(extensions, (set) => set.contains(character.codePointAt(0) ?? 0))), punctuation: mapped.filter((character) => PUNCTUATION.test(character)) };
     const tags = style.language.pipe(
         Option.map((tag) => new Intl.Locale(tag, { script }).toString()),
         Option.toArray,
@@ -186,19 +183,13 @@ const ANALYSES = new WeakMap<Face, MutableHashMap.MutableHashMap<Omit<Context, '
 
 const LetterKerning = {
     units: Span.graphemes,
-    separators: /^$/u,
+    separators: /^$/v,
     calibrate: ({ settings, face, ...subject }: Context & { readonly settings: Pick<OpticalKerning, 'prior'> }) =>
         face.monospace
             ? Effect.succeed({ fit: Option.none(), kern: () => Option.none() })
             : Effect.gen(function* () {
                   const analyses = ANALYSES.getOrInsertComputed(face, MutableHashMap.empty);
-                  const { xHeight, language, pairs, own, kern } = yield* analyses.pipe(
-                      MutableHashMap.get(subject),
-                      Option.match({
-                          onSome: Effect.succeed,
-                          onNone: () => Effect.tap(analyze({ face, ...subject }), (made) => Effect.sync(() => MutableHashMap.set(analyses, subject, made))),
-                      }),
-                  );
+                  const { xHeight, language, pairs, own, kern } = yield* analyses.pipe(MutableHashMap.get(subject), Option.match({ onSome: Effect.succeed, onNone: () => Effect.tap(analyze({ face, ...subject }), (made) => Effect.sync(() => MutableHashMap.set(analyses, subject, made))) }));
                   const solved = yield* Effect.fromOption(
                       Option.orElse(own, () => Option.map(settings.prior, (prior) => ({ ...prior, depth: prior.depth * xHeight }))),
                       () => TypographyError.of({ _tag: 'Unsupported' }, `kerned pairs of ${face.name()}`),

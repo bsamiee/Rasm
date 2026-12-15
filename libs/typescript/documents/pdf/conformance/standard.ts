@@ -92,7 +92,7 @@ const Standard = Object.assign(Literals, {
         const { properties, ...named } = identification(standard);
         const stamped = FAMILIES[facts[standard].family].modified.pipe(
             Option.toArray,
-            Record.fromIterableWith((key) => [key, DateTime.formatIso(at).replace(/\.\d+(?=Z$)/u, '')]),
+            Record.fromIterableWith((key) => [key, DateTime.formatIso(at).replace(/\.\d+(?=Z$)/v, '')]),
         );
         return { ...named, properties: { ...Record.getSomes(properties), ...stamped } };
     },

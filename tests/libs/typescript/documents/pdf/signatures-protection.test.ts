@@ -45,13 +45,7 @@ const issueCertificate = (options: { readonly serial: number; readonly subject: 
         certificate.notBefore.value = VALID_FROM;
         certificate.notAfter.value = VALID_UNTIL;
         await certificate.subjectPublicKeyInfo.importKey(options.publicKey);
-        certificate.extensions = [
-            new Extension({
-                extnID: id_BasicConstraints,
-                critical: true,
-                extnValue: new BasicConstraints({ cA: options.isCa }).toSchema().toBER(),
-            }),
-        ];
+        certificate.extensions = [new Extension({ extnID: id_BasicConstraints, critical: true, extnValue: new BasicConstraints({ cA: options.isCa }).toSchema().toBER() })];
         await certificate.sign(options.signingKey, 'SHA-256');
         return new Uint8Array(certificate.toSchema().toBER());
     });
@@ -97,12 +91,7 @@ describe('@libpdf/core DocMDP certification patch guard and Signatures verificat
                 Effect.map((doc) => {
                     const docMdp = doc.getTrailer().get('Root', 'Perms', 'DocMDP');
                     const ref = docMdp.get('Reference', 0);
-                    return {
-                        hasDocMdp: docMdp.isDictionary(),
-                        method: ref.get('TransformMethod').asName(),
-                        perm: ref.get('TransformParams', 'P').asNumber(),
-                        version: ref.get('TransformParams', 'V').asName(),
-                    };
+                    return { hasDocMdp: docMdp.isDictionary(), method: ref.get('TransformMethod').asName(), perm: ref.get('TransformParams', 'P').asNumber(), version: ref.get('TransformParams', 'V').asName() };
                 }),
                 Effect.scoped,
             );

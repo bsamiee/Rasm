@@ -6,21 +6,17 @@ import { Array, Effect, FileSystem, Record, Struct } from 'effect';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Flags = Parameters<typeof Hyperfine.measure>[1];
-type Row<E = unknown> = Pick<Flags, 'name' | 'runs' | 'setup' | 'prepare' | 'input'> & {
-    readonly argv: readonly [string, ...string[]];
-    readonly profile?: Record.ReadonlyRecord<string, string>;
-    readonly oracle: (output: string, name: string) => Effect.Effect<void, E, FileSystem.FileSystem>;
-};
+type Row<E = unknown> = Pick<Flags, 'name' | 'runs' | 'setup' | 'prepare' | 'input'> & { readonly argv: readonly [string, ...string[]]; readonly profile?: Record.ReadonlyRecord<string, string>; readonly oracle: (output: string, name: string) => Effect.Effect<void, E, FileSystem.FileSystem> };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const KEPT = /^(?:PATH|HOME|USER|LANG|LC_ALL|UV_[A-Z_]+|CARGO_HOME|RUSTUP_HOME)$/u;
+const KEPT = /^(?:HOME|LANG|LC_ALL|PATH|USER|UV_[A-Z_]+|CARGO_HOME|RUSTUP_HOME)$/v;
 const TIMED = { default: true, update: true, profile: false, smoke: false } as const;
 const WARMUP = 3;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const slug = (name: string): string => name.replaceAll(/[^\w.=-]+/gu, '-');
+const slug = (name: string): string => name.replaceAll(/[^\w\-.=]+/gv, '-');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -33,7 +33,7 @@ const evaluated = (workspace: Workspace, project: string, configuration: string)
 
 const folders = (workspace: Workspace, configuration: string) => {
     const { properties } = evaluated(workspace, 'apps/Tool/Tool.csproj', configuration);
-    return new Set([properties.OutputPath, properties.PublishDir].map((folder) => posix.join('apps/Tool', folder.replaceAll('\\', '/')).replace(/\/$/u, '')));
+    return new Set([properties.OutputPath, properties.PublishDir].map((folder) => posix.join('apps/Tool', folder.replaceAll('\\', '/')).replace(/\/$/v, '')));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

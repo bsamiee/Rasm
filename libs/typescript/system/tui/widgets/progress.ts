@@ -15,10 +15,7 @@ const BLOCK = { full: 0x25_88, eighths: 8, shade: 0x25_91 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Sample = Schema.TaggedUnion({
-    Determinate: { value: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), max: Schema.Finite.check(Schema.isGreaterThan(0)), valueText: Schema.optionalKey(Schema.String) },
-    Indeterminate: { valueText: Schema.optionalKey(Schema.String) },
-});
+const Sample = Schema.TaggedUnion({ Determinate: { value: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), max: Schema.Finite.check(Schema.isGreaterThan(0)), valueText: Schema.optionalKey(Schema.String) }, Indeterminate: { valueText: Schema.optionalKey(Schema.String) } });
 
 const Outcome = Schema.Exit(Schema.Void, Schema.Unknown, Schema.Defect());
 
@@ -83,23 +80,13 @@ const Report = Mount.make('@rasm/tui/Progress/Record', { args: { record: Program
 
 const component = OpenTui.component({
     name: 'Progress',
-    props: Schema.Struct({
-        samples: Schema.declare((value): value is Stream.Stream<(typeof Sample)['Type'], unknown> => Stream.isStream(value)),
-        label: Schema.optionalKey(Schema.String),
-        ground: Schema.optionalKey(ColorScheme.Ground),
-        record: Schema.optionalKey(ProgramRecord),
-    }),
+    props: Schema.Struct({ samples: Schema.declare((value): value is Stream.Stream<(typeof Sample)['Type'], unknown> => Stream.isStream(value)), label: Schema.optionalKey(Schema.String), ground: Schema.optionalKey(ColorScheme.Ground), record: Schema.optionalKey(ProgramRecord) }),
     model: Schema.Struct({ sample: Schema.Option(Sample), exit: Schema.Option(Outcome), tick: Schema.Int, metrics: Schema.Option(Metrics) }),
     message: Message,
     reads: { theme: Theme.shared },
 }).make({
     init: () => ({ sample: Option.none(), exit: Option.none(), tick: 0, metrics: Option.none() }),
-    update: {
-        Sampled: ($, { sample }) => $.evolve({ sample: Option.some(sample) }),
-        Ended: ($, { exit }) => $.evolve({ exit: Option.some(exit) }),
-        Ticked: ($) => $.evolve({ tick: $.model.tick + 1 }),
-        Measured: ($, { metrics }) => $.evolve({ metrics: Option.some(metrics) }),
-    },
+    update: { Sampled: ($, { sample }) => $.evolve({ sample: Option.some(sample) }), Ended: ($, { exit }) => $.evolve({ exit: Option.some(exit) }), Ticked: ($) => $.evolve({ tick: $.model.tick + 1 }), Measured: ($, { metrics }) => $.evolve({ metrics: Option.some(metrics) }) },
     subscriptions: ({ props, model }) => [
         Subscription.make(
             '@rasm/tui/Progress',
@@ -124,10 +111,7 @@ const component = OpenTui.component({
         const track = trough.equals(theme.color(ground, ground)) ? { glyph: String.fromCodePoint(BLOCK.shade), style: { fg: theme.color('muted', ground), bg: trough } } : { glyph: ' ', style: { bg: trough } };
         const pulse = Math.min(theme.space('group').x, cells);
         const travel = cells - pulse;
-        const { before, eighths } = Option.match(fraction, {
-            onNone: () => ({ before: travel - Math.abs(travel - (model.tick % Math.max(1, 2 * travel))), eighths: BLOCK.eighths * pulse }),
-            onSome: (share) => ({ before: 0, eighths: Math.round(share * BLOCK.eighths * cells) }),
-        });
+        const { before, eighths } = Option.match(fraction, { onNone: () => ({ before: travel - Math.abs(travel - (model.tick % Math.max(1, 2 * travel))), eighths: BLOCK.eighths * pulse }), onSome: (share) => ({ before: 0, eighths: Math.round(share * BLOCK.eighths * cells) }) });
         const filled = Math.ceil(eighths / BLOCK.eighths);
         const root = h.box.style(theme.stack('row', 'item')).children(
             ...Option.fromUndefinedOr(label).pipe(
@@ -136,19 +120,7 @@ const component = OpenTui.component({
             ),
             h.box
                 .style({ flexGrow: 1, flexBasis: 0 })
-                .onMount(
-                    Overlay.measure().pipe(
-                        Mount.map((node) =>
-                            Message.Measured({
-                                metrics: {
-                                    cells: node.width,
-                                    frame: Option.map(host(node), ({ targetFps }) => Duration.seconds(1 / targetFps)),
-                                    reserve: measureEditText(format.number(1, { style: 'percent' }), { widthMethod: node.ctx.widthMethod }),
-                                },
-                            }),
-                        ),
-                    ),
-                )
+                .onMount(Overlay.measure().pipe(Mount.map((node) => Message.Measured({ metrics: { cells: node.width, frame: Option.map(host(node), ({ targetFps }) => Duration.seconds(1 / targetFps)), reserve: measureEditText(format.number(1, { style: 'percent' }), { widthMethod: node.ctx.widthMethod }) } }))))
                 .children(
                     h.text
                         .style({ wrapMode: 'none' })

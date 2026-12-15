@@ -79,7 +79,7 @@ it('defers offscreen media, uses automatic sizes, hides decorative alternatives 
 it('renders recovery controls for a failed picture and remounts after a retry; replacing the URL resets loaded state', () => {
     const story = Story.start(Picture, picture).send({ _tag: 'FailedLoad' });
     const scene = HtmlScene.start(Picture, picture).given(story.current.model);
-    scene.expect(HtmlLocator.role('status')).toHaveText(/Image failed to load/u);
+    scene.expect(HtmlLocator.role('status')).toHaveText(/Image failed to load/v);
     scene.expect(HtmlLocator.role('link', { name: 'Open original file' })).toHaveAttributes({ href: '/full.jpg', target: '_blank', rel: 'noreferrer' });
     scene
         .click(HtmlLocator.role('button', { name: 'Try again' }))
@@ -166,7 +166,7 @@ it('gives gallery tiles keyboard-accessible names and opens the selected asset f
         const named = HtmlLocator.role('button', { name: 'Courtyard' });
         yield* play.expect(named).toHaveAttribute('tabindex', '0');
         yield* play.click(named);
-        const other = HtmlLocator.role('button', { name: /2.*2/u });
+        const other = HtmlLocator.role('button', { name: /2.*2/v });
         yield* play.focus(other);
         yield* play.keydown(other, 'Enter');
         return play.root.emitted;
@@ -181,7 +181,7 @@ it('gives gallery tiles keyboard-accessible names and opens the selected asset f
 it('emits a single Moved event when clicking an inactive lightbox filmstrip thumb', async () => {
     const emitted = await Effect.gen(function* () {
         const play = yield* HtmlPlay.make(Lightbox, { items, index: 0, open: true, label: 'Project details' });
-        const secondThumb = HtmlLocator.role('option', { name: /2.*2/u });
+        const secondThumb = HtmlLocator.role('option', { name: /2.*2/v });
         yield* play.click(secondThumb);
         return play.root.emitted;
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise);
@@ -200,7 +200,7 @@ it('disables navigation at lightbox endpoints and always points original-file ac
     last.expect(HtmlLocator.role('button', { name: 'Previous image' })).toBeDisabled(false);
     last.expect(HtmlLocator.role('link', { name: 'Open original' })).toHaveAttribute('href', '/detail.jpg');
 
-    expect(Locator.textOf(last.get(HtmlLocator.role('status')))).toMatch(/2.*2/u);
+    expect(Locator.textOf(last.get(HtmlLocator.role('status')))).toMatch(/2.*2/v);
 });
 
 it('classifies a missing model-viewer host without allocating an object URL', async () => {
@@ -216,11 +216,7 @@ it('exhaustively explores BitmapCanvas status transitions via Story.explore to c
     const explored = Story.explore(
         BitmapCanvas,
         { source: new Blob([new Uint8Array([1])], { type: 'image/webp' }), subject: 'thumb', alt: Alt.cases.Decorative.make({}) },
-        {
-            messages: [{ _tag: 'Loaded' }, { _tag: 'FailedLoad' }, { _tag: 'Reloaded' }],
-            transition: ({ message, after }) => after.status === ({ Loaded: 'loaded', FailedLoad: 'failed', Reloaded: 'pending' } as const)[message._tag],
-            depth: 4,
-        },
+        { messages: [{ _tag: 'Loaded' }, { _tag: 'FailedLoad' }, { _tag: 'Reloaded' }], transition: ({ message, after }) => after.status === ({ Loaded: 'loaded', FailedLoad: 'failed', Reloaded: 'pending' } as const)[message._tag], depth: 4 },
     );
 
     expect(explored.closed).toBe(true);

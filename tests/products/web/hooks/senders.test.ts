@@ -34,12 +34,7 @@ const added = Effect.fnUntraced(function* <A, E, R>(post: Effect.Effect<A, E, R>
 const receiver = Layer.unwrap(
     Effect.gen(function* () {
         const filename = join(yield* FileSystem.FileSystem.use((files) => files.makeTempDirectoryScoped()), 'hooks.sqlite');
-        const { client } = yield* Served.start({
-            product: '@rasm/hooks',
-            entry: join(App.bundle.environment, `${App.bundle.entry}.js`),
-            readiness: App.probes.readiness,
-            env: { QUEUE: filename, TAILSCALE_WEBHOOK_SECRET: sender.secret },
-        });
+        const { client } = yield* Served.start({ product: '@rasm/hooks', entry: join(App.bundle.environment, `${App.bundle.entry}.js`), readiness: App.probes.readiness, env: { QUEUE: filename, TAILSCALE_WEBHOOK_SECRET: sender.secret } });
         return client.pipe(Layer.succeed(HttpClient.HttpClient), Layer.merge(SqliteNode.layer({ filename })));
     }),
 ).pipe(Layer.provide(Served.platform));

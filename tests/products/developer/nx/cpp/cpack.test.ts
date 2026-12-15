@@ -88,6 +88,6 @@ describe('pack', () => {
         const { success } = await workspace.execute(runCmake, { graph, project: 'fixture_tool', target: 'pack' });
 
         expect([success, Workspace.outputs({ graph, project: 'fixture_tool', target: 'pack' })]).toStrictEqual([true, [folder]]);
-        expect(readdirSync(join(workspace.root, folder))).toContainEqual(expect.stringMatching(/^fixture_tool-0\.1\.0-.+\.tar\.gz$/u));
+        expect(readdirSync(join(workspace.root, folder))).toContainEqual(expect.stringMatching(/^fixture_tool-0\.1\.0-.+\.tar\.gz$/v));
     });
 });

@@ -64,11 +64,7 @@ type Identity = typeof Reconciliation.Identity.Type;
 class Reconciliation<L extends ObservedTable = ObservedTable> {
     // --- [CONSTRUCTORS]
 
-    static readonly #isPopulated = SqlSchema.findOne({
-        Request: Schema.String,
-        Result: Schema.Struct({ populated: Schema.BooleanFromBit }),
-        execute: (name) => SqlClient.SqlClient.use((sql) => sql`SELECT EXISTS (SELECT 1 FROM ${sql(name)}) AS populated`),
-    });
+    static readonly #isPopulated = SqlSchema.findOne({ Request: Schema.String, Result: Schema.Struct({ populated: Schema.BooleanFromBit }), execute: (name) => SqlClient.SqlClient.use((sql) => sql`SELECT EXISTS (SELECT 1 FROM ${sql(name)}) AS populated`) });
     static readonly Identity = class Identity extends Schema.Opaque<Identity>()(Schema.Struct({ origin: Schema.String, generation: Schema.Int, digest: Schema.optionalKey(Schema.String.pipe(Schema.catchDecoding(() => Effect.succeedNone))) })) {
         static readonly decode = Schema.decodeOption(Schema.fromJsonString(Identity));
     };
@@ -157,12 +153,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                 const foreignKeysFor = (target: (name: string) => Statement.Fragment) =>
                     declared.references.map(({ key, ...reference }) => {
                         const parts = [...reference.columns, 'fkey'];
-                        return {
-                            ...reference,
-                            name: identifier([declared.name, ...parts]),
-                            parts,
-                            text: sql.join(' ', false)(['FOREIGN KEY', sql`(${sql.csv(reference.columns.map(quoted))})`, 'REFERENCES', target(reference.target), sql`(${sql.csv(key.map(quoted))})`, `ON DELETE ${reference.onDelete}`]),
-                        };
+                        return { ...reference, name: identifier([declared.name, ...parts]), parts, text: sql.join(' ', false)(['FOREIGN KEY', sql`(${sql.csv(reference.columns.map(quoted))})`, 'REFERENCES', target(reference.target), sql`(${sql.csv(key.map(quoted))})`, `ON DELETE ${reference.onDelete}`]) };
                     });
                 const searched = Option.flatMapNullishOr(declared.search, (searchable) => engine.fulltext?.(sql, declared.name, searchable));
                 const definitions = yield* Effect.forEach(
@@ -180,17 +171,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                         const render = (marked: ReturnType<Dialect['comment']>) => sql.join(' ', false)([sql`${name}${marked.inline ?? sql.literal('')}`, ...parts, ...constrained, ...(marked.trailing ?? [])]);
                         const digest = yield* Reconciliation.digest(digestInput);
                         const comment = engine.comment(sql, entry.name, { ...identity, digest });
-                        return {
-                            column: entry,
-                            type,
-                            check,
-                            defaultSql,
-                            identity,
-                            digest,
-                            comment,
-                            written: (held: Identity) => render(engine.comment(sql, entry.name, { ...held, digest })),
-                            text: render(comment),
-                        };
+                        return { column: entry, type, check, defaultSql, identity, digest, comment, written: (held: Identity) => render(engine.comment(sql, entry.name, { ...held, digest })), text: render(comment) };
                     }),
                     { concurrency: 'unbounded' },
                 );
@@ -211,10 +192,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                                 const covering = engine.covering?.(sql, index) ?? { keys: [], clause: [] };
                                 const columns = keys.map(({ column, casefold }) => {
                                     const opclass = Option.flatMap(Option.all([Option.fromUndefinedOr(engine.opclass), Record.get(columnsByName, column)]), ([classify, { kind }]) => classify(method, kind));
-                                    return {
-                                        text: sql.join(' ', false)([casefold ? engine.casefold(sql, column) : resolveOperand(column), ...Option.toArray(opclass).map(Struct.get('name'))]),
-                                        extensions: Option.toArray(opclass).flatMap(Struct.get('extensions')),
-                                    };
+                                    return { text: sql.join(' ', false)([casefold ? engine.casefold(sql, column) : resolveOperand(column), ...Option.toArray(opclass).map(Struct.get('name'))]), extensions: Option.toArray(opclass).flatMap(Struct.get('extensions')) };
                                 });
                                 const keyList = sql.csv([...columns.map(Struct.get('text')), ...covering.keys]);
                                 const filterClause = Array.isReadonlyArrayNonEmpty(where) ? [sql`WHERE ${sql.join(' AND ', false)(where.map(formatPredicate))}`] : [];
@@ -299,10 +277,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
             readonly findings: readonly ReconciliationError['findings'][number][];
             readonly replaced: readonly string[];
             readonly populated: readonly string[];
-            readonly undeclared: {
-                readonly indexes: readonly string[];
-                readonly references: readonly { readonly table: string; readonly columns: readonly string[]; readonly target: string }[];
-            };
+            readonly undeclared: { readonly indexes: readonly string[]; readonly references: readonly { readonly table: string; readonly columns: readonly string[]; readonly target: string }[] };
             readonly drifted: (entry: MatchedTable<L>, field: MatchedTable<L>['fields'][number]) => boolean;
         },
     ) {
@@ -349,11 +324,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
             ],
             concurrent: parts.concurrent,
             concurrently: parts.concurrently,
-            undeclared: {
-                tables: this.#undeclaredTables.map(Struct.get('name')),
-                columns: this.matched.flatMap(({ declared, retained }) => retained.map(({ name }) => ({ table: declared.name, column: name }))),
-                ...parts.undeclared,
-            },
+            undeclared: { tables: this.#undeclaredTables.map(Struct.get('name')), columns: this.matched.flatMap(({ declared, retained }) => retained.map(({ name }) => ({ table: declared.name, column: name }))), ...parts.undeclared },
         };
         return Effect.as(ReconciliationError.raise(findings), planned);
     }
@@ -392,12 +363,7 @@ const matchLive = <R extends ObservedTable['columns'][number], D extends { reado
 const diffTable = <L extends ObservedTable>({ table, live, owned, identity, recorded }: { readonly table: CompiledTable; readonly live: L; readonly owned: boolean; readonly identity: Identity; readonly recorded: Option.Option<Identity> }, identifier: (parts: readonly string[]) => string) => {
     const columns: readonly L['columns'][number][] = live.columns;
     const located = matchLive(columns, { retired: table.declared.retired.columns, declared: table.definitions, nameOf: ({ column }) => column.name });
-    const fields = located.found.map(({ item, ...match }) => ({
-        ...match,
-        definition: item,
-        metadata: { ...match.identity, digest: item.digest },
-        recordedDigest: Option.flatMapNullishOr(match.recorded, Struct.get('digest')),
-    }));
+    const fields = located.found.map(({ item, ...match }) => ({ ...match, definition: item, metadata: { ...match.identity, digest: item.digest }, recordedDigest: Option.flatMapNullishOr(match.recorded, Struct.get('digest')) }));
     const renames = fields.flatMap(({ definition: { column }, found }) => Option.toArray(found).flatMap(({ name }) => (name === column.name ? [] : [{ from: name, to: column.name }])));
     const renamed = new Map(renames.map(({ from, to }) => [from, to]));
     const original = new Map(renames.map(({ from, to }) => [to, from]));

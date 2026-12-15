@@ -74,10 +74,7 @@ class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-reg
             }),
             (opened) => Effect.promise(() => Promise.resolve(opened.close())),
         );
-        return {
-            client,
-            call: <A>(subject: string, run: (client: Client) => Promise<A>) => Effect.tryPromise({ try: () => run(client), catch: SchemaRegistryError.fromForeign(subject) }),
-        };
+        return { client, call: <A>(subject: string, run: (client: Client) => Promise<A>) => Effect.tryPromise({ try: () => run(client), catch: SchemaRegistryError.fromForeign(subject) }) };
     }),
 }) {}
 

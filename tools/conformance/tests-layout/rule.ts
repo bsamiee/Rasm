@@ -9,13 +9,13 @@ import { createAncestorAwareIgnoreChecker, createIgnoreChainResolver } from 'nx/
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const MSBUILD = /\.(?:[a-z]*proj|props|targets)$/u;
+const MSBUILD = /\.(?:[a-z]*proj|props|targets)$/v;
 const BENCHMARK_TOML = new Map([
     ['Cargo.toml', 'lib'],
     ['pyproject.toml', 'build-system'],
 ]);
-const BENCHMARK_FILE = /\.bench\..+$|^bench_.*\.py$/u;
-const BENCHMARK_PACKAGE = /(?:^|;)\s*BenchmarkDotNet(?:\.[^;\s]+)?\s*(?:;|$)/iu;
+const BENCHMARK_FILE = /\.bench\..+$|^bench_.*\.py$/v;
+const BENCHMARK_PACKAGE = /(?:^|;)\s*benchmarkdotnet(?:\.[^\s;]+)?\s*(?:;|$)/iv;
 const TRIVIAL_CONDITIONS = new Set(['', 'true']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -26,21 +26,11 @@ const containsElement = (element: Xml.Element, matches: (element: Xml.Element, a
 const inMsbuildGroup = (ancestors: readonly Xml.Element[], group: string): boolean => ancestors[0]?.localName === 'Project' && ancestors.at(-1)?.localName === group && ancestors.slice(1, -1).every(({ localName }) => localName === 'Choose' || localName === 'When' || localName === 'Otherwise');
 
 const tomlViolations = (file: string, text: string, checks: readonly { readonly valid: Predicate.Predicate<Record<string, unknown>>; readonly message: string }[]): ConformanceViolation[] =>
-    Toml.parse(text).pipe(
-        Result.match({
-            onFailure: (cause) => [{ file, message: `does not parse as TOML, ${cause.message}` }],
-            onSuccess: (manifest) => checks.flatMap(({ valid, message }) => (valid(manifest) ? [] : [{ file, message }])),
-        }),
-    );
+    Toml.parse(text).pipe(Result.match({ onFailure: (cause) => [{ file, message: `does not parse as TOML, ${cause.message}` }], onSuccess: (manifest) => checks.flatMap(({ valid, message }) => (valid(manifest) ? [] : [{ file, message }])) }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const rule = createConformanceRule<{
-    readonly support: { readonly folder: string; readonly roots: readonly string[] };
-    readonly benchmarks: { readonly folder: string; readonly roots: readonly string[] };
-    readonly suites: readonly string[];
-    readonly python: { readonly folder: string; readonly namespace: string };
-}>({
+const rule = createConformanceRule<{ readonly support: { readonly folder: string; readonly roots: readonly string[] }; readonly benchmarks: { readonly folder: string; readonly roots: readonly string[] }; readonly suites: readonly string[]; readonly python: { readonly folder: string; readonly namespace: string } }>({
     name: 'tests-layout',
     category: 'consistency',
     description: 'Enforces test support and benchmark roots, benchmark isolation, and Python namespace packaging.',
@@ -88,10 +78,7 @@ const rule = createConformanceRule<{
                         Stream.pipeThroughChannel(Xml.decodeString({ namespaces: 'strict' })),
                         Stream.pipeThroughChannel(Xml.elements(['*'])),
                         Stream.runCollect,
-                        Effect.match({
-                            onFailure: (cause) => [{ file, message: `does not parse as MSBuild XML, ${cause.message}` }],
-                            onSuccess: (elements) => (elements.some((element) => containsElement(element, matches)) ? [{ file, message }] : []),
-                        }),
+                        Effect.match({ onFailure: (cause) => [{ file, message: `does not parse as MSBuild XML, ${cause.message}` }], onSuccess: (elements) => (elements.some((element) => containsElement(element, matches)) ? [{ file, message }] : []) }),
                     ),
                 { concurrency: 'unbounded' },
             );
@@ -101,7 +88,7 @@ const rule = createConformanceRule<{
                         .filter(({ name, directory }) => !directory || !roots.includes(name))
                         .map(({ file }) => ({ file, message: `${folder} must contain only ${roots.join(', ')}` })),
                 ),
-                ...benchmarkDirectories.filter(({ name }) => /^(?:support|harness)$/iu.test(name)).map(({ file }) => ({ file, message: `benchmark support and harness folders belong under ${support.folder}` })),
+                ...benchmarkDirectories.filter(({ name }) => /^(?:harness|support)$/iv.test(name)).map(({ file }) => ({ file, message: `benchmark support and harness folders belong under ${support.folder}` })),
                 ...benchmarkFiles.filter(({ file, name }) => (name === CMakeLists.filename || name.endsWith('.cmake')) && new CMakeLists({ file, text: tree.read(file, 'utf-8') ?? '' }).calls('add_library')).map(({ file }) => ({ file, message: 'benchmark manifests must not call add_library' })),
                 ...benchmarkFiles.flatMap(({ file, name }) => Array.fromNullishOr(BENCHMARK_TOML.get(name)).flatMap((section) => tomlViolations(file, tree.read(file, 'utf-8') ?? '', [{ valid: (manifest) => !(section in manifest), message: `benchmark manifests must not declare [${section}]` }]))),
                 ...Array.flatten(xml),

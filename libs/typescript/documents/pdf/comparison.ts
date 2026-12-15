@@ -20,24 +20,12 @@ class Passage extends Schema.Opaque<Passage>()(Schema.Struct({ page: Schema.Natu
 
 const Passages = Schema.NonEmptyArray(Passage);
 
-const Change = Schema.TaggedUnion({
-    Inserted: { after: Passages },
-    Deleted: { before: Passages },
-    Replaced: { before: Passages, after: Passages },
-});
+const Change = Schema.TaggedUnion({ Inserted: { after: Passages }, Deleted: { before: Passages }, Replaced: { before: Passages, after: Passages } });
 
-const PageDifference = Schema.TaggedUnion({
-    Compared: { before: Schema.Natural, after: Schema.Natural, mismatched: Schema.Natural, difference: Raster.Bitmap, regions: Schema.Array(Box) },
-    Resized: { before: Schema.Natural, after: Schema.Natural, sizes: Schema.Struct({ before: Box, after: Box }) },
-});
+const PageDifference = Schema.TaggedUnion({ Compared: { before: Schema.Natural, after: Schema.Natural, mismatched: Schema.Natural, difference: Raster.Bitmap, regions: Schema.Array(Box) }, Resized: { before: Schema.Natural, after: Schema.Natural, sizes: Schema.Struct({ before: Box, after: Box }) } });
 
 class PixelOptions extends Schema.Opaque<PixelOptions>()(
-    Schema.Struct({
-        resolution: Raster.Options.fields.resolution,
-        threshold: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
-        antialiasing: Schema.optionalKey(Schema.Boolean),
-        pages: Schema.Tuple([Schema.Natural, Schema.Natural]).pipe(Schema.Array, Schema.optionalKey),
-    }),
+    Schema.Struct({ resolution: Raster.Options.fields.resolution, threshold: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))), antialiasing: Schema.optionalKey(Schema.Boolean), pages: Schema.Tuple([Schema.Natural, Schema.Natural]).pipe(Schema.Array, Schema.optionalKey) }),
 ) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -18,17 +18,7 @@ const BASIS = { x: { x: 1, y: 0, w: 0 }, y: { x: 0, y: 1, w: 0 }, w: { x: 0, y: 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Homography extends Schema.Class<Homography, { readonly brand: unique symbol }>('Homography')({
-    a: Schema.Finite,
-    b: Schema.Finite,
-    c: Schema.Finite,
-    d: Schema.Finite,
-    e: Schema.Finite,
-    f: Schema.Finite,
-    g: Schema.Finite,
-    h: Schema.Finite,
-    i: Schema.Finite,
-}) {
+class Homography extends Schema.Class<Homography, { readonly brand: unique symbol }>('Homography')({ a: Schema.Finite, b: Schema.Finite, c: Schema.Finite, d: Schema.Finite, e: Schema.Finite, f: Schema.Finite, g: Schema.Finite, h: Schema.Finite, i: Schema.Finite }) {
     // --- [CONSTRUCTORS]
 
     static readonly between = (from: Quad, to: Quad): Option.Option<Homography> =>

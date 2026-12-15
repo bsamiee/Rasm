@@ -35,10 +35,7 @@ const ErrorSummary = Object.assign(
         reads: { locale: { provider: Messages.Locale, optional: true } },
     }).make({
         init: ($) => Option.match($.props.issue, { onNone: () => null, onSome: () => $.set(null).run(HtmlCommand.focus(Root, () => Component.noop)) }),
-        update: {
-            Shown: ($) => $.run(HtmlCommand.focus(Root, () => Component.noop)),
-            Selected: ($, { path }) => $.emit(ErrorSummaryEvents.Selected({ path })),
-        },
+        update: { Shown: ($) => $.run(HtmlCommand.focus(Root, () => Component.noop)), Selected: ($, { path }) => $.emit(ErrorSummaryEvents.Selected({ path })) },
         onPropsChange: (props, previous) => (Option.isSome(props.issue) && !Equal.equals(props.issue, previous.issue) ? ErrorSummaryMessage.Shown() : undefined),
         view: (h) => {
             const messages = Messages.builtin(h.reads.locale);

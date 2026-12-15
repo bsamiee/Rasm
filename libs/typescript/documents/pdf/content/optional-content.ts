@@ -82,10 +82,7 @@ const OptionalContent = {
     Definition,
     Entry,
     configurations: Effect.fn('OptionalContent.configurations')(function* (document: PDFDocument) {
-        return yield* Effect.try({
-            try: () => choices(document).map(({ dictionary }) => Configuration.make({ name: PdfObject.text(dictionary.get('Name')), creator: PdfObject.text(dictionary.get('Creator')) })),
-            catch: PdfError.from(ENGINE, 'optional content configurations'),
-        });
+        return yield* Effect.try({ try: () => choices(document).map(({ dictionary }) => Configuration.make({ name: PdfObject.text(dictionary.get('Name')), creator: PdfObject.text(dictionary.get('Creator')) })), catch: PdfError.from(ENGINE, 'optional content configurations') });
     }),
     select: Effect.fn('OptionalContent.select')(function* (document: PDFDocument, configuration: number) {
         const subject = `optional content configuration ${configuration}`;
@@ -96,13 +93,7 @@ const OptionalContent = {
         return yield* Effect.try({
             try: () => {
                 const groups = PdfObject.elements(read(document, 'OCGs'));
-                return groups.map((group, index) =>
-                    Group.make({
-                        index,
-                        name: group.get('Name').asString(),
-                        visible: Option.match(layer(document, groups, group), { onNone: () => true, onSome: (loaded) => document.isLayerVisible(loaded) }),
-                    }),
-                );
+                return groups.map((group, index) => Group.make({ index, name: group.get('Name').asString(), visible: Option.match(layer(document, groups, group), { onNone: () => true, onSome: (loaded) => document.isLayerVisible(loaded) }) }));
             },
             catch: PdfError.from(ENGINE, 'optional content groups'),
         });

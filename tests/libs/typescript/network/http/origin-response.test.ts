@@ -81,13 +81,7 @@ it.effect.each([
 
 it('merges CSP sources without duplicate or contradictory none sources', () => {
     const merged = ResponsePolicy.mergeContentSecurity({ 'default-src': ["'none'"], 'script-src': ["'self'", 'https://assets.example'], 'object-src': ["'self'"], sandbox: true }, { 'default-src': ["'self'"], 'script-src': ["'self'", 'https://cdn.example'], 'object-src': ["'none'"], 'upgrade-insecure-requests': true });
-    assert.deepStrictEqual(merged, {
-        'default-src': ["'self'"],
-        'script-src': ["'self'", 'https://assets.example', 'https://cdn.example'],
-        'object-src': [],
-        sandbox: true,
-        'upgrade-insecure-requests': true,
-    });
+    assert.deepStrictEqual(merged, { 'default-src': ["'self'"], 'script-src': ["'self'", 'https://assets.example', 'https://cdn.example'], 'object-src': [], sandbox: true, 'upgrade-insecure-requests': true });
 });
 
 it('emits HSTS only for HTTPS and serializes security header values', () => {
@@ -121,10 +115,7 @@ it('emits HSTS only for HTTPS and serializes security header values', () => {
 it.effect(
     'ResponsePolicy issues matching CSP nonces and leaves them absent when CSP is disabled',
     Effect.fnUntraced(function* () {
-        const policy = ResponsePolicy.make({
-            contentSecurity: { 'default-src': ["'self'"], 'script-src': ["'self'"], 'style-src-elem': ['https://styles.example'] },
-            nonceStyles: true,
-        });
+        const policy = ResponsePolicy.make({ contentSecurity: { 'default-src': ["'self'"], 'script-src': ["'self'"], 'style-src-elem': ['https://styles.example'] }, nonceStyles: true });
 
         const issued = yield* policy.issue().pipe(Effect.provide(SecureRandom.layerWebCrypto), Effect.provideService(HttpServerRequest.HttpServerRequest, makeRequest('https://app.example/')));
         const scriptNonce = Option.getOrThrow(issued.nonces.script);

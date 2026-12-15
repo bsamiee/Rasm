@@ -20,18 +20,13 @@ const SIZES = Array.make(1, 50);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const impose = (bytes: Uint8Array) =>
-    Imposition.impose(bytes, {
-        sheet: { width: 1200, height: 860 },
-        spacing: Imposition.Spacing.make({ bleed: 0, gutter: 0, margin: 0 }),
-        scheme: Imposition.Scheme.cases.Booklet.make({ creep: 0.1 }),
-    });
+const impose = (bytes: Uint8Array) => Imposition.impose(bytes, { sheet: { width: 1200, height: 860 }, spacing: Imposition.Spacing.make({ bleed: 0, gutter: 0, margin: 0 }), scheme: Imposition.Scheme.cases.Booklet.make({ creep: 0.1 }) });
 
 const describeOutput = (bytes: Uint8Array) =>
     Document.open(bytes).pipe(
         Effect.map((document) => document.countPages()),
         Effect.scoped,
-        Effect.map((pageCount) => ({ bytes, pageCount, intact: /startxref\s+\d+\s+%%EOF\s*$/u.test(new TextDecoder().decode(bytes.subarray(-512))) })),
+        Effect.map((pageCount) => ({ bytes, pageCount, intact: /startxref\s+\d+\s+%%EOF\s*$/v.test(new TextDecoder().decode(bytes.subarray(-512))) })),
     );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -66,7 +61,7 @@ describe('@rasm/pdf', () => {
                                 work: () => run(Assembly.merge([Assembly.Source.make({ bytes }), Assembly.Source.make({ bytes })], Document.WriteOptions.cases.Full.make({ linearize: true })).pipe(Effect.flatMap(describeOutput))),
                                 validate: ({ bytes: output, pageCount, intact }) => {
                                     assert.deepStrictEqual({ pageCount, intact }, { pageCount: pages * 2, intact: true });
-                                    assert.match(new TextDecoder().decode(output.subarray(0, 1024)), /\/Linearized\s+1\b/u);
+                                    assert.match(new TextDecoder().decode(output.subarray(0, 1024)), /\/Linearized\s+1\b/v);
                                 },
                                 fingerprint: ({ pageCount, intact }) => [pageCount, intact],
                             }),
@@ -149,13 +144,7 @@ describe('@rasm/pdf', () => {
             const rows = yield* Effect.forEach(Array.make(16, 128), (pages) =>
                 SpecSheets.build(pages, random).pipe(
                     Effect.flatMap(({ bytes }) => Kura.use((kura) => kura.convert(bytes, Option.some('2b')))),
-                    Effect.map(({ pdf }) => [
-                        BenchmarkCase.async(bench, `validation.validate pdfa-2b ${pages} pages`, {
-                            work: () => run(Validation.validate(pdf, '2b')),
-                            validate: ({ compliant }) => assert.isTrue(compliant),
-                            fingerprint: ({ compliant, findings }) => [compliant, findings.length],
-                        }),
-                    ]),
+                    Effect.map(({ pdf }) => [BenchmarkCase.async(bench, `validation.validate pdfa-2b ${pages} pages`, { work: () => run(Validation.validate(pdf, '2b')), validate: ({ compliant }) => assert.isTrue(compliant), fingerprint: ({ compliant, findings }) => [compliant, findings.length] })]),
                 ),
             ).pipe(Effect.provideContext(context));
             yield* Effect.promise(() => Oracle.scale(bench, rows));

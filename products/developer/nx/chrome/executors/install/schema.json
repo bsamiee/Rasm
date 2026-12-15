@@ -2,19 +2,7 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "version": 2,
     "type": "object",
-    "properties": {
-        "__unparsed__": {
-            "type": "array",
-            "$default": {
-                "$source": "unparsed"
-            },
-            "hidden": true,
-            "x-priority": "internal",
-            "items": {
-                "type": "string"
-            }
-        }
-    },
+    "properties": { "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } } },
     "additionalProperties": true,
     "description": "Loads the unpacked Chrome extension build into the running Chrome through chrome-devtools"
 }

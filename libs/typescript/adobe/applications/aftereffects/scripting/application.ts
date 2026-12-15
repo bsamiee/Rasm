@@ -12,13 +12,7 @@ const isPlaced = Schema.is(Schema.Struct({ containingComp: Identified }));
 const Project = HostObject({ items: UxpHost.Collection, itemByID: HostObject.Callable, layerByID: HostObject.Callable, toolType: Schema.mutableKey(Schema.Finite) });
 const Composition = HostObject({ ...Identified.fields, layers: UxpHost.Collection });
 const Application = HostObject({ project: Project, beginSuppressDialogs: HostObject.Callable, endSuppressDialogs: HostObject.Callable, beginUndoGroup: HostObject.Callable, endUndoGroup: HostObject.Callable });
-const Module = Schema.Struct({
-    app: Application,
-    CompItem: Class,
-    FolderItem: Class,
-    FootageItem: Class,
-    ToolType: Schema.Record(Schema.String, Schema.Finite),
-});
+const Module = Schema.Struct({ app: Application, CompItem: Class, FolderItem: Class, FootageItem: Class, ToolType: Schema.Record(Schema.String, Schema.Finite) });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

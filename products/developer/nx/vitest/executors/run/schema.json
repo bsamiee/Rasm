@@ -3,36 +3,11 @@
     "version": 2,
     "type": "object",
     "properties": {
-        "config": {
-            "type": "string",
-            "description": "Vitest configuration relative to the workspace root, its folder the working directory"
-        },
-        "projects": {
-            "type": "array",
-            "description": "Names of Vitest projects to run",
-            "items": {
-                "type": "string"
-            }
-        },
-        "attachmentsDir": {
-            "type": "string",
-            "description": "Folder of test attachments, relative to the workspace root"
-        },
-        "benchmark": {
-            "type": "boolean",
-            "description": "Runs matching benchmark files instead of test files"
-        },
-        "__unparsed__": {
-            "type": "array",
-            "$default": {
-                "$source": "unparsed"
-            },
-            "hidden": true,
-            "x-priority": "internal",
-            "items": {
-                "type": "string"
-            }
-        }
+        "config": { "type": "string", "description": "Vitest configuration relative to the workspace root, its folder the working directory" },
+        "projects": { "type": "array", "description": "Names of Vitest projects to run", "items": { "type": "string" } },
+        "attachmentsDir": { "type": "string", "description": "Folder of test attachments, relative to the workspace root" },
+        "benchmark": { "type": "boolean", "description": "Runs matching benchmark files instead of test files" },
+        "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "required": ["config", "projects"],
     "additionalProperties": true,

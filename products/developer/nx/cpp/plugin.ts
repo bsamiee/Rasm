@@ -20,11 +20,7 @@ const UNBOUNDED = { concurrency: 'unbounded' } as const;
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({
-        outputPath: Schema.optionalKey(Schema.NonEmptyString),
-        hostPackages: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString)),
-        hostLinks: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_HOST_LINKS))),
-    }),
+    Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString), hostPackages: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString)), hostLinks: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_HOST_LINKS))) }),
 ) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -149,7 +145,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
     const hostPackages: Record.ReadonlyRecord<string, string> = { ...DEFAULT_HOST_PACKAGES, ...options.hostPackages };
     const readings = Array.getSomes(yield* Effect.forEach(configures, (preset) => readPreset(preset, presets.record(preset), source, testable, hostPackages, options.hostLinks, context), UNBOUNDED));
     const [top] = cmakeLists.project;
-    const named = top === undefined || /\$(?:ENV|CACHE)?\{/u.test(top.value) ? basename(dirname(join(workspaceRoot, file))).toLowerCase() : top.value;
+    const named = top === undefined || /\$(?:CACHE|ENV)?\{/v.test(top.value) ? basename(dirname(join(workspaceRoot, file))).toLowerCase() : top.value;
     const roots = new Map([tree, ...readings.flatMap(({ members }) => members.map(Struct.get('root')))].map((r) => [r, r] as const));
     const byPreset = new Map(readings.map((r) => [r.preset, r] as const));
     const configurations = planned.flatMap((plan) =>

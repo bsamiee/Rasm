@@ -41,15 +41,7 @@ const makeGlyphFont = ({ createdTimestamp, vertices }: { readonly createdTimesta
         ]),
     });
     const glyphA = new Glyph({ name: 'A', unicode: 0x41, advanceWidth: 1000, path: polygonPath(vertices) });
-    const font = new Font({
-        familyName: 'WoffPatchProbe',
-        styleName: 'Regular',
-        unitsPerEm: 1000,
-        ascender: 800,
-        descender: -200,
-        createdTimestamp,
-        glyphs: [notdef, glyphA],
-    });
+    const font = new Font({ familyName: 'WoffPatchProbe', styleName: 'Regular', unitsPerEm: 1000, ascender: 800, descender: -200, createdTimestamp, glyphs: [notdef, glyphA] });
     return new Uint8Array(font.toArrayBuffer());
 };
 
@@ -112,14 +104,7 @@ describe('@rasm/typography Subset.file and Subset.slices', () => {
             'subsets Inter by Text, Set, and All across sfnt and woff2 containers while pinning or restricting variable axes',
             Effect.fnUntraced(function* () {
                 const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
-                const textWoff2 = yield* Subset.file(
-                    inter,
-                    Subset.Plan.make({
-                        unicodes: { _tag: 'Text', text: 'Hello' },
-                        container: 'woff2',
-                        axes: { wght: { _tag: 'Pinned', value: 700 } },
-                    }),
-                );
+                const textWoff2 = yield* Subset.file(inter, Subset.Plan.make({ unicodes: { _tag: 'Text', text: 'Hello' }, container: 'woff2', axes: { wght: { _tag: 'Pinned', value: 700 } } }));
                 assert.strictEqual(textWoff2.byteLength % 4, 0);
                 const pinnedFace = yield* Face.open(Face.Source.make({ data: textWoff2 }));
                 assert.deepStrictEqual(Array.sort(Array.fromIterable(pinnedFace.codePoints), Order.Number), [0x48, 0x65, 0x6c, 0x6f]);
@@ -128,13 +113,7 @@ describe('@rasm/typography Subset.file and Subset.slices', () => {
 
                 const rangedSfnt = yield* Subset.file(
                     inter,
-                    Subset.Plan.make({
-                        unicodes: { _tag: 'Set', codePoints: [0x41, 0x42] },
-                        glyphIds: 'retain',
-                        features: { _tag: 'Only', tags: ['kern'] },
-                        axes: { wght: { _tag: 'Range', min: Option.some(300), default: Option.some(400), max: Option.some(600) } },
-                        container: 'sfnt',
-                    }),
+                    Subset.Plan.make({ unicodes: { _tag: 'Set', codePoints: [0x41, 0x42] }, glyphIds: 'retain', features: { _tag: 'Only', tags: ['kern'] }, axes: { wght: { _tag: 'Range', min: Option.some(300), default: Option.some(400), max: Option.some(600) } }, container: 'sfnt' }),
                 );
                 const rangedFace = yield* Face.open(Face.Source.make({ data: rangedSfnt }));
                 assert.deepStrictEqual(Array.sort(Array.fromIterable(rangedFace.codePoints), Order.Number), [0x41, 0x42]);
@@ -145,16 +124,7 @@ describe('@rasm/typography Subset.file and Subset.slices', () => {
                 assert.strictEqual(Option.getOrThrow(rangedFace.glyph(0x41)), Option.getOrThrow(inter.glyph(0x41)));
                 assert.strictEqual(Option.getOrThrow(rangedFace.glyph(0x42)), Option.getOrThrow(inter.glyph(0x42)));
 
-                const badAxisError = yield* Effect.flip(
-                    Subset.file(
-                        inter,
-                        Subset.Plan.make({
-                            unicodes: { _tag: 'All' },
-                            axes: { ZZZZ: { _tag: 'Pinned', value: 100 } },
-                            container: 'sfnt',
-                        }),
-                    ),
-                );
+                const badAxisError = yield* Effect.flip(Subset.file(inter, Subset.Plan.make({ unicodes: { _tag: 'All' }, axes: { ZZZZ: { _tag: 'Pinned', value: 100 } }, container: 'sfnt' })));
                 assert.isTrue(Schema.is(TypographyError)(badAxisError));
                 assert.strictEqual(badAxisError.reason._tag, 'Unsupported');
             }),

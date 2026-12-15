@@ -28,14 +28,7 @@ it.each([
 });
 
 it('declares application and static asset bindings when static assets are configured', () => {
-    const app = App.make({
-        name: 'drawing',
-        env: {
-            DRAWING_TITLE: App.Binding.Text({ value: 'Library' }),
-            LAYOUT: App.Binding.Json({ value: { rows: 7, columns: 3 } }),
-            DRAWINGS: App.Binding.Sqlite(),
-        },
-    });
+    const app = App.make({ name: 'drawing', env: { DRAWING_TITLE: App.Binding.Text({ value: 'Library' }), LAYOUT: App.Binding.Json({ value: { rows: 7, columns: 3 } }), DRAWINGS: App.Binding.Sqlite() } });
     const { worker } = cloudflareConfig(app, { compatibilityDate: '2026-11-17', assets: { htmlHandling: 'none' } });
     assert.strictEqual(worker.name, 'drawing');
     assert.deepInclude(worker.env, {
@@ -69,13 +62,7 @@ it.effect.each([
 ])(
     'plans storage, archive sources, and readiness for $environment',
     Effect.fnUntraced(function* ({ environment, bucket, database, protect, expiry }) {
-        const app = App.make({
-            name: 'drawing',
-            env: {
-                DB: App.Binding.Sqlite(),
-                EXPORTS: App.Binding.Bucket({ abortMultipartUpload: Duration.days(7), expire: { production: { 'expired/': Duration.days(3) }, preview: { 'expired/': Duration.days(1) } } }),
-            },
-        });
+        const app = App.make({ name: 'drawing', env: { DB: App.Binding.Sqlite(), EXPORTS: App.Binding.Bucket({ abortMultipartUpload: Duration.days(7), expire: { production: { 'expired/': Duration.days(3) }, preview: { 'expired/': Duration.days(1) } } }) } });
         const plan = yield* planContainer({ app, environment, port: 8093, bundle: 'dist/build', runtime: { version: 'v27.0.0', sourceBase: 'https://releases.example/node/v27.0.0' } });
         assert.deepStrictEqual(plan.image.context, { location: 'dist/build' });
         assert.include(plan.image.dockerfile, 'ADD --unpack=true https://releases.example/node/v27.0.0/node-v27.0.0-linux-x64.tar.xz /');

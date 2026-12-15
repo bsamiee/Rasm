@@ -7,15 +7,10 @@ import { Element } from '#/interface/element';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Tool = Omit<NonNullable<Control['options']>[number], 'locator'> & {
-    readonly id: string;
-};
+type Tool = Omit<NonNullable<Control['options']>[number], 'locator'> & { readonly id: string };
 type Source<E = never, R = never, EP = never, RP = never> = {
     readonly [Request in RpcGroup.Rpcs<typeof InterfaceDescription.Rpcs> as Request['_tag']]: (payload: Rpc.Payload<Request>) => Effect.Effect<Rpc.Success<Request>, E, R>;
-} & {
-    readonly roots: Effect.Effect<readonly (typeof LocatorPath.Type)[], E, R>;
-    readonly pointer?: Stream.Stream<Pointer, EP, RP>;
-};
+} & { readonly roots: Effect.Effect<readonly (typeof LocatorPath.Type)[], E, R>; readonly pointer?: Stream.Stream<Pointer, EP, RP> };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -92,10 +87,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         readonly listed?: Effect.Effect<readonly Tool[], E, R>;
         readonly select: (id: string) => Effect.Effect<unknown, E, R>;
         readonly changes?: Stream.Stream<unknown, EC, RC>;
-        readonly options?: {
-            readonly describe: (at: typeof LocatorPath.Type) => Effect.Effect<readonly Control[], E, R>;
-            readonly operate: (tool: string, path: Array.NonEmptyReadonlyArray<string>, to: (typeof Operation.cases.press.Type)['to']) => Effect.Effect<unknown, E, R>;
-        };
+        readonly options?: { readonly describe: (at: typeof LocatorPath.Type) => Effect.Effect<readonly Control[], E, R>; readonly operate: (tool: string, path: Array.NonEmptyReadonlyArray<string>, to: (typeof Operation.cases.press.Type)['to']) => Effect.Effect<unknown, E, R> };
         readonly pointer?: Effect.Effect<Omit<Pointer, 'tool' | 'shortcut' | 'help'>, E, R>;
         readonly canvas?: {
             readonly view: Effect.Effect<Option.Option<{ readonly frame: typeof Element.Frame.Type; readonly transform: readonly [a: number, b: number, c: number, d: number, tx: number, ty: number] }>, E, R>;
@@ -231,10 +223,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                 const text = value?._tag === 'text' ? value.value : undefined;
                 const current = Option.getOrUndefined(Array.findFirst(held, ([, option]) => option.label === text));
                 const declared = Array.map(Array.dedupe([...held.keys(), ...toolbar]), (id) => ({ ...complete(id, held.get(id)), locator: toolAt(id) }));
-                const choice = {
-                    ...UndefinedOr.map(current, ([id, option]) => ({ value: { _tag: 'text' as const, value: complete(id, option).label } })),
-                    ...Array.match(declared, { onEmpty: () => ({}), onNonEmpty: (known) => ({ options: known }) }),
-                };
+                const choice = { ...UndefinedOr.map(current, ([id, option]) => ({ value: { _tag: 'text' as const, value: complete(id, option).label } })), ...Array.match(declared, { onEmpty: () => ({}), onNonEmpty: (known) => ({ options: known }) }) };
                 const read: Pointer = described.pointer ?? {};
                 return InterfaceDescription.make({
                     ...choices.modifyAll(Array.map((control) => ({ ...control, ...choice })))(described),
@@ -263,12 +252,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                 ...UndefinedOr.map(held, Struct.pick(['window', 'frame', 'layer', 'focused', 'modal', 'prompting'])),
                 children: [
                     ...Array.map(controls, ({ locator: control, opens, options = [], ...facts }: Control) =>
-                        Element.cases.control.make({
-                            ...facts,
-                            ...at(control),
-                            ...UndefinedOr.map(opens, (opened) => ({ opens: at(opened).ref })),
-                            children: Array.map(options, ({ locator: option, ...listed }) => Element.cases.option.make({ ...listed, ref: at(option).ref })),
-                        }),
+                        Element.cases.control.make({ ...facts, ...at(control), ...UndefinedOr.map(opens, (opened) => ({ opens: at(opened).ref })), children: Array.map(options, ({ locator: option, ...listed }) => Element.cases.option.make({ ...listed, ref: at(option).ref })) }),
                     ),
                     ...Array.filter(held?.children ?? [], Element.isAnyOf(['container'])),
                 ],
@@ -286,14 +270,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                     Function.identity,
                 ),
             );
-        return {
-            model: {
-                ...tree,
-                elements: graft([...tree.elements, ...(sites.get(undefined) ?? []).map(place())]),
-                ...UndefinedOr.map(overlay.combine(tree.pointer, pointer), (merged) => ({ pointer: merged })),
-            } satisfies typeof Element.InterfaceTree.Type,
-            routes: HashMap.fromIterable(Array.zip(refs, paths)),
-        };
+        return { model: { ...tree, elements: graft([...tree.elements, ...(sites.get(undefined) ?? []).map(place())]), ...UndefinedOr.map(overlay.combine(tree.pointer, pointer), (merged) => ({ pointer: merged })) } satisfies typeof Element.InterfaceTree.Type, routes: HashMap.fromIterable(Array.zip(refs, paths)) };
     });
 }
 

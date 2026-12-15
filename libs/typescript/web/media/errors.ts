@@ -3,11 +3,7 @@ import { ErrorReporter, type LogLevel } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class MediaError extends ReasonError.tagged<MediaError>()('MediaError', {
-    Unreadable: {},
-    Unsupported: {},
-    Unavailable: {},
-}) {
+class MediaError extends ReasonError.tagged<MediaError>()('MediaError', { Unreadable: {}, Unsupported: {}, Unavailable: {} }) {
     // --- [REPORTING]
 
     override get [ErrorReporter.severity](): LogLevel.Severity {

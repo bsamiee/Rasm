@@ -10,9 +10,7 @@ const WAIT = Duration.minutes(2);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Asking extends Context.Service<Asking>()('@rasm/sazandeh/skills/mod-ui/templates/ask/Asking', {
-    make: SubscriptionRef.make(Option.none<string>()),
-}) {}
+class Asking extends Context.Service<Asking>()('@rasm/sazandeh/skills/mod-ui/templates/ask/Asking', { make: SubscriptionRef.make(Option.none<string>()) }) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -62,10 +60,7 @@ function register(on: On) {
         render: {
             state: Stream.unwrap(Asking.useSync(SubscriptionRef.changes)),
             AskUserQuestion: (_e, url, next) =>
-                Option.match(url, {
-                    onNone: () => next(),
-                    onSome: (asked) => Effect.map(next(), (dialog): Element => ({ _tag: 'Box', flexDirection: 'column', children: [{ _tag: 'Text', dimColor: true, wrap: 'truncate-middle', children: `asked before the model fetches ${asked}` }, dialog] })),
-                }),
+                Option.match(url, { onNone: () => next(), onSome: (asked) => Effect.map(next(), (dialog): Element => ({ _tag: 'Box', flexDirection: 'column', children: [{ _tag: 'Text', dimColor: true, wrap: 'truncate-middle', children: `asked before the model fetches ${asked}` }, dialog] })) }),
         },
     });
 }

@@ -32,12 +32,7 @@ class Script extends Data.Class<{
     // --- [EXPANSION]
 
     expand(word: Word, scope: Scope = this.scope): { readonly expansion: Expansion; readonly scope: Scope } {
-        return Expansion.expand(word, this.dialect, {
-            scope,
-            braces: (node) => Option.fromUndefinedOr(this.braces.get(node)),
-            role: this.tree.role(word),
-            secret: (part) => this.redacted.some(({ start, end }) => this.tree.located(part.start) < end && this.tree.located(part.end) > start),
-        });
+        return Expansion.expand(word, this.dialect, { scope, braces: (node) => Option.fromUndefinedOr(this.braces.get(node)), role: this.tree.role(word), secret: (part) => this.redacted.some(({ start, end }) => this.tree.located(part.start) < end && this.tree.located(part.end) > start) });
     }
 
     text(word: Word): Option.Option<string> {

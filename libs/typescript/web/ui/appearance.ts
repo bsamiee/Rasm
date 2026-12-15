@@ -39,12 +39,7 @@ const cookies = Layer.effect(
                         ),
                     set: (key, value) =>
                         Effect.all([Cookies.makeCookie(key, value, { path: '/', maxAge: MAX_AGE, sameSite: 'lax' }).pipe(Effect.fromResult, Effect.mapError(failed({ method: 'set', key }))), Clock.currentTimeMillis]).pipe(
-                            Effect.flatMap(([cookie, now]) =>
-                                Effect.tryPromise({
-                                    try: () => store.set({ name: cookie.name, value: cookie.valueEncoded, path: '/', expires: now + Duration.toMillis(MAX_AGE), sameSite: 'lax' }),
-                                    catch: failed({ method: 'set', key }),
-                                }),
-                            ),
+                            Effect.flatMap(([cookie, now]) => Effect.tryPromise({ try: () => store.set({ name: cookie.name, value: cookie.valueEncoded, path: '/', expires: now + Duration.toMillis(MAX_AGE), sameSite: 'lax' }), catch: failed({ method: 'set', key }) })),
                         ),
                     remove,
                     clear: Effect.flatMap(keys, (names) => Effect.forEach(names, remove, { discard: true })),
@@ -56,13 +51,7 @@ const cookies = Layer.effect(
                     const jar = (method: string) => Effect.try({ try: () => Cookies.parseHeader(document.cookie), catch: failed({ method }) });
                     const keys = Effect.map(jar('keys'), Record.keys);
                     const unavailable = (method: string, key?: string) => Effect.fail(failed({ method, ...(key !== undefined && { key }) })('CookieStore unavailable in this context'));
-                    return make({
-                        get: (key) => Effect.map(jar('get'), (held) => Option.getOrUndefined(Record.get(held, key))),
-                        set: (key) => unavailable('set', key),
-                        remove: (key) => unavailable('remove', key),
-                        clear: unavailable('clear'),
-                        keys,
-                    });
+                    return make({ get: (key) => Effect.map(jar('get'), (held) => Option.getOrUndefined(Record.get(held, key))), set: (key) => unavailable('set', key), remove: (key) => unavailable('remove', key), clear: unavailable('clear'), keys });
                 }),
             ),
             Effect.fromOption,
@@ -81,13 +70,7 @@ const fromCookies = ({ cookies: held }: Pick<HttpServerRequest.HttpServerRequest
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Root = Html.component({
-    name: NAME,
-    props: Schema.Struct({ preference: Preference }),
-    model: Schema.Null,
-    message: Schema.Never,
-    slots: ['content'],
-}).make({
+const Root = Html.component({ name: NAME, props: Schema.Struct({ preference: Preference }), model: Schema.Null, message: Schema.Never, slots: ['content'] }).make({
     init: () => null,
     update: ($) => $.model,
     head: ({ props }) => [HtmlHead.style(`:root { color-scheme: ${props.preference}; }`, { key: NAME })],
@@ -96,24 +79,12 @@ const Root = Html.component({
 
 const fromStore = <E>(store: Layer.Layer<KeyValueStore.KeyValueStore, E>) => {
     const atom = UiAtom.share(Atom.kvs({ runtime: Atom.runtime(store), key: NAME, schema: Preference, defaultValue: () => SYSTEM }), { name: NAME, schema: Preference });
-    return {
-        atom,
-        initial: (preference: typeof Preference.Type = SYSTEM) => Atom.initialValue(atom.atom, preference),
-        Root,
-    } as const;
+    return { atom, initial: (preference: typeof Preference.Type = SYSTEM) => Atom.initialValue(atom.atom, preference), Root } as const;
 };
 
 const { atom, initial } = fromStore(cookies);
 
-const Appearance = {
-    Preference,
-    cookies,
-    fromCookies,
-    fromStore,
-    atom,
-    initial: (request: Pick<HttpServerRequest.HttpServerRequest, 'cookies'>) => initial(fromCookies(request)),
-    Root,
-} as const;
+const Appearance = { Preference, cookies, fromCookies, fromStore, atom, initial: (request: Pick<HttpServerRequest.HttpServerRequest, 'cookies'>) => initial(fromCookies(request)), Root } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

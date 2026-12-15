@@ -151,10 +151,7 @@ it.effect('carries non-manual nonzero kerning backward until a manual gap', () =
     const writes = insertions.map((point) => {
         const written = vi.fn<(value: number) => void>();
         const original = point.kerningValue;
-        Object.defineProperty(point, 'kerningValue', {
-            get: () => written.mock.lastCall?.[0] ?? original,
-            set: written,
-        });
+        Object.defineProperty(point, 'kerningValue', { get: () => written.mock.lastCall?.[0] ?? original, set: written });
         return written;
     });
     return hosted(

@@ -4,7 +4,5 @@
     "displayName": "TypeScript",
     "version": "0.1.0",
     "description": "TypeScript design with Effect, Schema, and algebraic data types, Effect domain families, Node runtime and packaging, HTTP/RPC/GraphQL/socket transport, UI and reactivity, Vitest and Playwright testing, and runtime and compiler debugging",
-    "author": {
-        "name": "Bardia Samiee"
-    }
+    "author": { "name": "Bardia Samiee" }
 }

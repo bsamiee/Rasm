@@ -25,10 +25,7 @@ const handle = Effect.fnUntraced(function* ({ entry, pluginName }: { readonly en
             retryOnRequireEsmRace(() =>
                 require('vitest/node').resolveConfig(
                     { config: entry, configLoader: 'native', watch: false },
-                    {
-                        logLevel: 'silent',
-                        plugins: [{ name: pluginName, enforce: 'pre', config: { order: 'pre', handler: (config) => ({ root: resolve(folder, config.root ?? '.'), ...(config.test?.root !== undefined && { test: { root: resolve(folder, config.test.root) } }) }) } }],
-                    },
+                    { logLevel: 'silent', plugins: [{ name: pluginName, enforce: 'pre', config: { order: 'pre', handler: (config) => ({ root: resolve(folder, config.root ?? '.'), ...(config.test?.root !== undefined && { test: { root: resolve(folder, config.test.root) } }) }) } }] },
                 ),
             ),
         catch: (cause) => new Cause.UnknownError(cause, 'could not be resolved with vitest'),

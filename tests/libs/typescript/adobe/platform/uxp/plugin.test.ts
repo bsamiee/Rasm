@@ -133,28 +133,13 @@ const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) =
     }).pipe(Effect.forkScoped);
     yield* Deferred.await(created).pipe(Effect.timeout('20 seconds'));
     yield* links.changes.pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead, Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError(`suite plugin linked to no listener on port ${address.port} within 20 seconds`) }));
-    return {
-        links,
-        host,
-        seen,
-    };
+    return { links, host, seen };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-vi.mock<unknown>(import('adobe:uxp'), () => ({
-    default: {
-        host: { applicationPath: native.applicationPath },
-        storage: { localFileSystem: { getTemporaryFolder: () => Promise.resolve({ nativePath: '/fixture/temp', createFile: native.create }) } },
-    },
-    entrypoints: { setup: native.setup },
-}));
-vi.mock<unknown>(import('adobe:fs'), () => ({
-    default: {
-        lstatSync: native.stat,
-        readFileSync: (path: string, encoding?: string) => (encoding === undefined ? native.read(path) : native.manifest()),
-    },
-}));
+vi.mock<unknown>(import('adobe:uxp'), () => ({ default: { host: { applicationPath: native.applicationPath }, storage: { localFileSystem: { getTemporaryFolder: () => Promise.resolve({ nativePath: '/fixture/temp', createFile: native.create }) } } }, entrypoints: { setup: native.setup } }));
+vi.mock<unknown>(import('adobe:fs'), () => ({ default: { lstatSync: native.stat, readFileSync: (path: string, encoding?: string) => (encoding === undefined ? native.read(path) : native.manifest()) } }));
 
 it.effect('names the body line an error was built on when the body read its stack before throwing', () =>
     Effect.gen(function* () {
@@ -337,7 +322,7 @@ it.live(
         );
         const rendered = yield* UxpHost.renderFile((file) =>
             Effect.sync(() => {
-                assert.match(file.nativePath, /^\/fixture\/temp\/render-.+\.png$/u);
+                assert.match(file.nativePath, /^\/fixture\/temp\/render-.+\.png$/v);
                 files.set(file.nativePath, image);
             }),
         ).pipe(Effect.provide(hostLayer));

@@ -38,11 +38,7 @@ const withReadFile =
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect('nests preflight errors by sibling boundaries and always removes the temporary process', () => {
-    const target = dom('Document', '/document[@id=7]', {
-        createTOC: () => undefined,
-        preflightOptions: { preflightOff: false, preflightWorkingProfile: profile },
-        preflightProfiles: collection([]),
-    });
+    const target = dom('Document', '/document[@id=7]', { createTOC: () => undefined, preflightOptions: { preflightOff: false, preflightWorkingProfile: profile }, preflightProfiles: collection([]) });
     const remove = vi.fn<() => void>();
     const add = vi.fn<(...args: readonly unknown[]) => unknown>(() => ({
         aggregatedResults: [
@@ -169,20 +165,7 @@ it.effect.each([
     { length: 0, expected: { tag: 'ObjectModelError', reason: 'Refused', subject: 'PNG export of /document[0]/page[4]' } },
     { length: 13, expected: { tag: 'Success' } },
 ])('exports a page using its document offset, verifies $length bytes, and restores preferences', ({ length, expected }) => {
-    const pngExportPreferences = {
-        pngColorSpace: 'CMYK',
-        pngQuality: 'LOW',
-        transparentBackground: true,
-        antiAlias: false,
-        useDocumentBleeds: true,
-        simulateOverprint: true,
-        pngExportRange: 'ALL',
-        pngSuffix: 'old',
-        exportingHiddenSpread: false,
-        exportResolution: 300,
-        pageString: '10',
-        exportingSpread: true,
-    };
+    const pngExportPreferences = { pngColorSpace: 'CMYK', pngQuality: 'LOW', transparentBackground: true, antiAlias: false, useDocumentBleeds: true, simulateOverprint: true, pngExportRange: 'ALL', pngSuffix: 'old', exportingHiddenSpread: false, exportResolution: 300, pageString: '10', exportingSpread: true };
     const prior = { ...pngExportPreferences };
     const path = '/tmp/page.png';
     const exportFile = vi.fn<(format: unknown, destination: unknown) => void>(() => {

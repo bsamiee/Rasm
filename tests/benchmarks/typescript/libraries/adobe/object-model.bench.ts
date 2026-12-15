@@ -47,11 +47,7 @@ const layerTree = (nodes: number, random: RandomSource) => {
         }),
         targets: Array.flatMap(documents, (document) =>
             Array.flatMap(document.layers, (group) =>
-                Array.map(group.layers, (target) => ({
-                    target,
-                    specifier: `/document[@name=${quote(document.name)}]/layer[@name=${quote(group.name)}]/layer[@name=${quote(target.name)}]`,
-                    descendant: `/document[@name=${quote(document.name)}]//layer[@name=${quote(target.name)}]`,
-                })),
+                Array.map(group.layers, (target) => ({ target, specifier: `/document[@name=${quote(document.name)}]/layer[@name=${quote(group.name)}]/layer[@name=${quote(target.name)}]`, descendant: `/document[@name=${quote(document.name)}]//layer[@name=${quote(target.name)}]` })),
             ),
         ),
         encoded: {
@@ -59,12 +55,7 @@ const layerTree = (nodes: number, random: RandomSource) => {
                 ...document,
                 layers: Array.map(document.layers, (group) => ({
                     ...group,
-                    layers: Array.map(group.layers, ({ style, opacity, bounds, ...leaf }) => ({
-                        ...leaf,
-                        opacity: Number.isNaN(opacity) ? null : opacity,
-                        bounds: Array.map(bounds, (value) => (Number.isFinite(value) ? value : null)),
-                        ...(style !== undefined && { style }),
-                    })),
+                    layers: Array.map(group.layers, ({ style, opacity, bounds, ...leaf }) => ({ ...leaf, opacity: Number.isNaN(opacity) ? null : opacity, bounds: Array.map(bounds, (value) => (Number.isFinite(value) ? value : null)), ...(style !== undefined && { style }) })),
                 })),
             })),
         },

@@ -5,25 +5,12 @@ import { HostCall } from '#/host/call';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type ReplyMeta = {
-    readonly model: Option.Option<string>;
-    readonly effort: Option.Option<ModelEffort>;
-    readonly usage: ModelUsage;
-};
-type Unanswered = {
-    ApiError: ReplyMeta & { readonly status: Option.Option<number>; readonly error: ModelApiError };
-    EmptyReply: ReplyMeta;
-    Aborted: ReplyMeta;
-};
+type ReplyMeta = { readonly model: Option.Option<string>; readonly effort: Option.Option<ModelEffort>; readonly usage: ModelUsage };
+type Unanswered = { ApiError: ReplyMeta & { readonly status: Option.Option<number>; readonly error: ModelApiError }; EmptyReply: ReplyMeta; Aborted: ReplyMeta };
 type Unforked = Data.TaggedEnum<{ NothingToFork: object }>;
 type Reply = Data.TaggedEnum<Unanswered & { Answered: ReplyMeta & { readonly text: string; readonly isSchemaApplied: Option.Option<boolean> } }>;
 type ForkReply = Reply | Unforked;
-type Parsed<A> = Data.TaggedEnum<
-    Unanswered & {
-        Answered: ReplyMeta & { readonly value: A; readonly isSchemaApplied: Option.Option<boolean> };
-        InvalidJson: ReplyMeta & { readonly detail: string; readonly rawText: string };
-    }
->;
+type Parsed<A> = Data.TaggedEnum<Unanswered & { Answered: ReplyMeta & { readonly value: A; readonly isSchemaApplied: Option.Option<boolean> }; InvalidJson: ReplyMeta & { readonly detail: string; readonly rawText: string } }>;
 interface ParsedEnum extends Data.TaggedEnum.WithGenerics<1> {
     readonly taggedEnum: Parsed<this['A']>;
 }
@@ -31,14 +18,11 @@ type ForkParsed<A> = Parsed<A> | Unforked;
 interface ForkParsedEnum extends Data.TaggedEnum.WithGenerics<1> {
     readonly taggedEnum: ForkParsed<this['A']>;
 }
-type StreamEvent = Data.TaggedEnum<{
-    Chunk: { readonly text: string };
-    Done: { readonly reply: Reply };
-}>;
+type StreamEvent = Data.TaggedEnum<{ Chunk: { readonly text: string }; Done: { readonly reply: Reply } }>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const JSON_FENCE = /```(?:json)?[ \t]*\r?\n/u;
+const JSON_FENCE = /```(?:json)?[\t ]*\r?\n/v;
 const SCHEMA_MAP_KEYS: ReadonlySet<string> = new Set(['properties', '$defs', 'definitions', 'patternProperties', 'dependentSchemas']);
 const SCHEMA_LIST_KEYS: ReadonlySet<string> = new Set(['anyOf', 'oneOf', 'allOf', 'prefixItems']);
 const SCHEMA_CHILD_KEYS: ReadonlySet<string> = new Set(['items', 'additionalProperties', 'not', 'if', 'then', 'else', 'contains', 'propertyNames', 'unevaluatedProperties', 'unevaluatedItems']);
@@ -97,10 +81,7 @@ const parse = <S extends Schema.Top & { readonly DecodingServices: never }>(sche
                     const extracted = closing === -1 ? undefined : input.slice(start, closing).trim();
                     return extracted !== undefined && extracted !== unwrapped ? decode(extracted).pipe(Effect.mapError(() => firstError)) : Effect.fail(firstError);
                 }),
-                Effect.match({
-                    onSuccess: (value) => Parsed.Answered<S['Type']>({ value, model, effort, usage, isSchemaApplied }),
-                    onFailure: (err) => Parsed.InvalidJson<S['Type']>({ detail: Formatter.format(err), rawText: text, model, effort, usage }),
-                }),
+                Effect.match({ onSuccess: (value) => Parsed.Answered<S['Type']>({ value, model, effort, usage, isSchemaApplied }), onFailure: (err) => Parsed.InvalidJson<S['Type']>({ detail: Formatter.format(err), rawText: text, model, effort, usage }) }),
             );
         },
         ApiError: ({ status, error, model, effort, usage }) => Effect.succeed(Parsed.ApiError<S['Type']>({ status, error, model, effort, usage })),

@@ -145,7 +145,7 @@ it("paints the toast background and foreground of chrome://theme in the browser'
         const [fill = '', text = ''] = await toast.evaluate(hexes, FILL);
         const [ring = ''] = await button.evaluate(hexes, RING);
         expect(await button.evaluate((element) => getComputedStyle(element, '::before').outlineStyle)).not.toBe('none');
-        expect(fill, 'an opaque fill').toMatch(/^#[\da-f]{6}ff$/u);
+        expect(fill, 'an opaque fill').toMatch(/^#[\da-f]{6}ff$/v);
         expect(contrast(text, fill), `text ${text} on fill ${fill}`).toBeGreaterThanOrEqual(Color.levels.text.WCAG21);
         expect(contrast(ring, fill), `ring ${ring} on fill ${fill}`).toBeGreaterThanOrEqual(Color.levels.ui.WCAG21);
     }),

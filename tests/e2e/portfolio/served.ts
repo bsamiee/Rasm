@@ -80,15 +80,7 @@ const Published = {
             product: '@rasm/portfolio',
             entry: join(App.bundle.environment, `${App.bundle.entry}.js`),
             readiness: App.probes.readiness,
-            env: {
-                DB: database,
-                BUCKET: STORAGE.bucket,
-                AWS_ENDPOINT_URL_S3: new URL(CorePaths.R2_S3, stored).href,
-                AWS_REGION: 'auto',
-                AWS_ACCESS_KEY_ID: STORAGE.accessKeyId,
-                AWS_SECRET_ACCESS_KEY: STORAGE.secretAccessKey,
-                ...identityEnv,
-            },
+            env: { DB: database, BUCKET: STORAGE.bucket, AWS_ENDPOINT_URL_S3: new URL(CorePaths.R2_S3, stored).href, AWS_REGION: 'auto', AWS_ACCESS_KEY_ID: STORAGE.accessKeyId, AWS_SECRET_ACCESS_KEY: STORAGE.secretAccessKey, ...identityEnv },
             timeout: '20 seconds',
         });
         const reset = Effect.gen(function* () {

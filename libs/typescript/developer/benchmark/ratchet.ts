@@ -22,10 +22,7 @@ class Ratchet extends Schema.Class<Ratchet, { readonly brand: unique symbol }>('
                 const retained = evaluation.comparisons.filter(({ status }) => status === 'unchanged');
                 const series = Record.map(Array.groupBy(retained, Struct.get('benchmark')), (rows) => new Set(rows.map(Struct.get('metric'))));
                 return Result.succeed({
-                    suite: new Suite({
-                        ...updated,
-                        benchmarks: updated.benchmarks.map((entry) => ({ ...entry, metrics: Record.map(entry.metrics, (value, metric) => (series[entry.name]?.has(metric) === true ? (previous[entry.name]?.[metric] ?? value) : value)) })),
-                    }),
+                    suite: new Suite({ ...updated, benchmarks: updated.benchmarks.map((entry) => ({ ...entry, metrics: Record.map(entry.metrics, (value, metric) => (series[entry.name]?.has(metric) === true ? (previous[entry.name]?.[metric] ?? value) : value)) })) }),
                     retained: retained.map(({ benchmark, metric }) => `${benchmark} [${metric}]`),
                 });
             },

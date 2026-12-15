@@ -3,9 +3,7 @@ import { testRule } from '#/harness';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 testRule('no-nested-calc', {
-    accept: {
-        'sums that already stand alone': ['.a{width: calc(1px + (2px * 3));}', '.a{width: min((var(--terms)), 10px);}', '.a{width: calc(var(--width, calc(3px)));}', '.a{width: calc-size(auto, size + 1px);}'],
-    },
+    accept: { 'sums that already stand alone': ['.a{width: calc(1px + (2px * 3));}', '.a{width: min((var(--terms)), 10px);}', '.a{width: calc(var(--width, calc(3px)));}', '.a{width: calc-size(auto, size + 1px);}'] },
     reject: {
         'a substitution keeps its group': { code: '.a{width: min(«calc(var(--terms))», 10px);}', text: 'Unexpected calc() inside min(); math functions take calc sums directly', fixed: '.a{width: min((var(--terms)), 10px);}' },
         'nested wrappers around a comment': {

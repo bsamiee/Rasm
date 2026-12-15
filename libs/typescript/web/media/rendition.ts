@@ -10,12 +10,7 @@ const Widths = Schema.TaggedUnion({
     Bytes: { minimum: extent, step: Schema.ByteSize.check(Schema.makeFilter((step) => !ByteSize.isZero(step), { expected: 'byte step above zero' })), limit: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)) },
 });
 
-class Rendition extends Schema.Class<Rendition, { readonly brand: unique symbol }>('Rendition')({
-    width: extent,
-    height: extent,
-    mime: Schema.TemplateLiteral(['image/', Schema.String]),
-    size: Schema.ByteSize,
-}) {
+class Rendition extends Schema.Class<Rendition, { readonly brand: unique symbol }>('Rendition')({ width: extent, height: extent, mime: Schema.TemplateLiteral(['image/', Schema.String]), size: Schema.ByteSize }) {
     // --- [TARGETS]
 
     static readonly Format = Schema.Literals(['image/jxl', 'image/avif', 'image/webp', 'image/jpeg', 'image/png']);

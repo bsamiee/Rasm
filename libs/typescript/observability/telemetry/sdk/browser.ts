@@ -9,12 +9,7 @@ import { OtelRuntime } from '#/sdk/otel-runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Lifecycle = Data.TaggedEnum<{
-    readonly Disabled: object;
-    readonly Starting: object;
-    readonly Enabled: object;
-    readonly Closed: object;
-}>;
+type Lifecycle = Data.TaggedEnum<{ readonly Disabled: object; readonly Starting: object; readonly Enabled: object; readonly Closed: object }>;
 
 type InstrumentationConfigs = { readonly [K in keyof typeof INSTRUMENTATIONS]?: Parameters<(typeof INSTRUMENTATIONS)[K]['start']>[0] };
 
@@ -91,25 +86,14 @@ const acquireSdk = <Provider>(signal: keyof typeof CLAIMS, start: () => { readon
         Effect.suspend(() => {
             const { sdk, release } = OtelRuntime.claim(CLAIMS[signal], start);
             const stop = OtelRuntime.shutdown(sdk, shutdownTimeout, `browser ${signal} telemetry`).pipe(Effect.ensuring(Effect.sync(release)));
-            return Option.match(sdk.provider, {
-                onNone: () => Effect.logWarning(`browser ${signal} SDK started no provider, ${signal} export disabled`).pipe(Effect.andThen(stop), Effect.as(Effect.void)),
-                onSome: () => Effect.succeed(stop),
-            }).pipe(Effect.map((held) => ({ provider: sdk.provider, stop: held })));
+            return Option.match(sdk.provider, { onNone: () => Effect.logWarning(`browser ${signal} SDK started no provider, ${signal} export disabled`).pipe(Effect.andThen(stop), Effect.as(Effect.void)), onSome: () => Effect.succeed(stop) }).pipe(Effect.map((held) => ({ provider: sdk.provider, stop: held })));
         }),
         Struct.get('stop'),
     ).pipe(Effect.map(Struct.get('provider')));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class BrowserTelemetry extends Context.Service<
-    BrowserTelemetry,
-    {
-        readonly enable: Effect.Effect<void>;
-        readonly disable: Effect.Effect<void>;
-        readonly flush: Effect.Effect<void>;
-        readonly sessionId: Effect.Effect<Option.Option<string>>;
-    }
->()('@rasm/telemetry/sdk/browser/BrowserTelemetry') {
+class BrowserTelemetry extends Context.Service<BrowserTelemetry, { readonly enable: Effect.Effect<void>; readonly disable: Effect.Effect<void>; readonly flush: Effect.Effect<void>; readonly sessionId: Effect.Effect<Option.Option<string>> }>()('@rasm/telemetry/sdk/browser/BrowserTelemetry') {
     static readonly install = Effect.fnUntraced(function* (
         options: Pick<RootConfig, 'setGlobals' | 'logLevel' | 'batchProcessorConfig' | 'resourceDetectors'> &
             Partial<Parameters<typeof LogRecord.layer>[1]> & {
@@ -141,7 +125,7 @@ class BrowserTelemetry extends Context.Service<
                     Match.value(config).pipe(
                         Match.when(false, () => Effect.succeedNone),
                         Match.when({ url: Match.string }, ({ url }) => parseUrl(url, page.baseURI, 'signal url').pipe(Effect.map(Option.map(({ origin, pathname, search }) => `${origin}${pathname}${search}`)), Effect.annotateLogs({ signal }))),
-                        Match.orElse(() => Effect.succeed(base.pipe(Option.map(({ origin, pathname, search }) => `${origin}${pathname.replace(/(?<!\/)\/+$/u, '')}/v1/${signal}${search}`)))),
+                        Match.orElse(() => Effect.succeed(base.pipe(Option.map(({ origin, pathname, search }) => `${origin}${pathname.replace(/(?<!\/)\/+$/v, '')}/v1/${signal}${search}`)))),
                     ),
                 ),
             );
@@ -206,9 +190,7 @@ class BrowserTelemetry extends Context.Service<
                     sessionStore: config?.store ?? mod.createLocalStorageSessionStore(),
                     ...Record.map(Record.getSomes({ maxDuration: durationIn(config?.maxDuration), inactivityTimeout: durationIn(config?.inactivityTimeout) }), Duration.toSeconds),
                 });
-                const provider = {
-                    getSessionId: () => (state.pipe(MutableRef.get, Lifecycle.$is('Enabled')) ? (manager.getSessionId() ?? null) : null),
-                };
+                const provider = { getSessionId: () => (state.pipe(MutableRef.get, Lifecycle.$is('Enabled')) ? (manager.getSessionId() ?? null) : null) };
                 const pending = MutableRef.make(Option.none<Promise<void>>());
                 return {
                     start: Effect.tryPromise({
@@ -306,13 +288,7 @@ class BrowserTelemetry extends Context.Service<
                             Option.map(([{ PeriodicExportingMetricReader }, { OTLPMetricExporter }]) => {
                                 const interval = durationIn(config.interval);
                                 const timeout = durationIn(config.timeout).pipe(Option.map(Duration.min(Option.getOrElse(interval, Function.constant(Duration.infinity)))));
-                                return {
-                                    config,
-                                    reader: new PeriodicExportingMetricReader({
-                                        exporter: new OTLPMetricExporter({ url, headers: { ...options.headers, ...config.headers } }),
-                                        ...Record.map(Record.getSomes({ exportIntervalMillis: interval, exportTimeoutMillis: timeout }), Duration.toMillis),
-                                    }),
-                                };
+                                return { config, reader: new PeriodicExportingMetricReader({ exporter: new OTLPMetricExporter({ url, headers: { ...options.headers, ...config.headers } }), ...Record.map(Record.getSomes({ exportIntervalMillis: interval, exportTimeoutMillis: timeout }), Duration.toMillis) }) };
                             }),
                         ),
                     ),

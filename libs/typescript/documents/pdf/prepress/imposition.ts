@@ -18,10 +18,7 @@ type Placement = { readonly page: number; readonly clip: Box; readonly matrix: T
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CENTIMETERS_PER_METER = 100;
-const AXES = {
-    Vertical: { position: 'x', extent: 'width', flip: 'mirrored' },
-    Horizontal: { position: 'y', extent: 'height', flip: 'inverted' },
-} as const;
+const AXES = { Vertical: { position: 'x', extent: 'width', flip: 'mirrored' }, Horizontal: { position: 'y', extent: 'height', flip: 'inverted' } } as const;
 const LARGEST = Struct.makeReducer<typeof Box.Size.Type>({ width: Number.ReducerMax, height: Number.ReducerMax });
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -41,11 +38,7 @@ class Cell extends Schema.Opaque<Cell>()(Schema.Struct({ page: Schema.Option(Sch
 
 class Plan extends Schema.Opaque<Plan>()(Schema.Struct({ signatures: Count, perSignature: Count, blanks: Schema.Int, order: Cell.pipe(Schema.Array, Schema.Array) })) {}
 
-const Scheme = Schema.TaggedUnion({
-    StepAndRepeat: { page: Schema.Natural, layout: Fit },
-    NUp: { layout: Fit, folding: Folding },
-    Booklet: { creep: Box.Extent },
-});
+const Scheme = Schema.TaggedUnion({ StepAndRepeat: { page: Schema.Natural, layout: Fit }, NUp: { layout: Fit, folding: Folding }, Booklet: { creep: Box.Extent } });
 
 class Job extends Schema.Opaque<Job>()(Schema.Struct({ sheet: Box.Size, scheme: Scheme, spacing: Spacing })) {}
 
@@ -117,12 +110,7 @@ const plan = (pages: number, layout: Fit, folding: typeof Folding.Type): Result.
         Result.map(([count, slots]) => {
             const signatures = Math.ceil(count / slots.length);
             const ordered = Array.sort(slots, Order.Struct({ side: Order.mapInput(Order.Number, (side: typeof Side.Type) => Side.literals.indexOf(side)), row: Order.Number, column: Order.Number }));
-            return {
-                signatures,
-                perSignature: slots.length,
-                blanks: signatures * slots.length - count,
-                order: Array.makeBy(signatures, (signature) => ordered.map(({ offset, ...slot }) => ({ ...slot, page: Option.liftPredicate(signature * slots.length + offset, (page) => page < count) }))),
-            };
+            return { signatures, perSignature: slots.length, blanks: signatures * slots.length - count, order: Array.makeBy(signatures, (signature) => ordered.map(({ offset, ...slot }) => ({ ...slot, page: Option.liftPredicate(signature * slots.length + offset, (page) => page < count) }))) };
         }),
     );
 
@@ -244,11 +232,7 @@ const Imposition = {
     } as const,
     cover: (request: ({ readonly _tag: 'Service'; readonly service: ServiceId } & Omit<GetDimensionsArgs, 'numbers'>) | ({ readonly _tag: 'Custom' } & Omit<GetCustomDimensionsArgs, 'numbers'>)): Result.Result<GetDimensionsResult<number>, PdfError> =>
         Result.try({
-            try: () =>
-                Match.valueTags(request, {
-                    Service: ({ service, ...book }) => get_service(service).get_dimensions({ ...book, numbers: 'number' }),
-                    Custom: (book) => get_custom_dimensions({ ...book, numbers: 'number' }),
-                }),
+            try: () => Match.valueTags(request, { Service: ({ service, ...book }) => get_service(service).get_dimensions({ ...book, numbers: 'number' }), Custom: (book) => get_custom_dimensions({ ...book, numbers: 'number' }) }),
             catch: PdfError.from({ _tag: 'Engine', engine: 'printing-services' }, 'book cover'),
         }),
     services: (service: ServiceId, query: Omit<GetSizesArgs, 'numbers'> & GetBindingTypesArgs & GetPaperTypesArgs & GetInkTypesArgs = {}) => {

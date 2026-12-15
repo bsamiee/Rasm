@@ -27,19 +27,7 @@ describe('Darwin ffi', () => {
             double: { offset: 34, type: 'f64' },
             text: { offset: 42, type: 'cstring', size: 5 },
         })(bytes.subarray(2));
-        assert.deepStrictEqual(decoded, {
-            signedByte: -128,
-            unsignedByte: 254,
-            signedShort: -300,
-            unsignedShort: 60_000,
-            signedInt: 305_419_896,
-            unsignedInt: 2_309_737_967,
-            signedLong: -305_419_896n,
-            unsignedLong: 18_364_758_544_493_064_720n,
-            single: -1.5,
-            double: 4.5,
-            text: 'hé',
-        });
+        assert.deepStrictEqual(decoded, { signedByte: -128, unsignedByte: 254, signedShort: -300, unsignedShort: 60_000, signedInt: 305_419_896, unsignedInt: 2_309_737_967, signedLong: -305_419_896n, unsignedLong: 18_364_758_544_493_064_720n, single: -1.5, double: 4.5, text: 'hé' });
     });
 
     it('does not consume the next field when a C string has no terminator', () => {
@@ -51,7 +39,7 @@ describe('Darwin ffi', () => {
         Effect.gen(function* () {
             const failure = yield* Effect.flip(Ffi.decodeEnum({ Idle: 1, Running: 7 }, 0, CALL));
             assert.include(failure.reason, { _tag: 'InvalidData', ...CALL });
-            assert.match(failure.reason.message, /0 matches none of Idle or Running/u);
+            assert.match(failure.reason.message, /0 matches none of Idle or Running/v);
         }),
     );
 

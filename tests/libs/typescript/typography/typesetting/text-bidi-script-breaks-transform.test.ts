@@ -57,7 +57,7 @@ describe('@rasm/typography BidiInfo, Direction, and Span', () => {
 
     it.prop(
         'preserves exact UTF-16 length and permutation bijectivity in BidiInfo.visual',
-        { text: Schema.String.check(Schema.isPattern(/^[a-z \u{0627}-\u{064A}0-9]{1,24}$/u)) },
+        { text: Schema.String.check(Schema.isPattern(/^[ 0-9a-z\u{0627}-\u{064A}]{1,24}$/v)) },
         ({ text }) => {
             const info = BidiInfo.of(text, Option.none());
             const visual = info.visual(Span.of(text));
@@ -161,13 +161,7 @@ describe('@rasm/typography ScriptRun, Words, Breaks, and locale text transforms'
             'transforms $label and maintains source offsets',
             Effect.fnUntraced(function* ({ text, language, transform, expected }) {
                 const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
-                const paragraph = yield* Paragraph.of(text, ParagraphStyle.make({}), [
-                    Paragraph.Styled.Text({
-                        span: Span.of(text),
-                        style: CharacterStyle.make({ language: Option.some(language), transform }),
-                        font: FontStack.of([inter]),
-                    }),
-                ]);
+                const paragraph = yield* Paragraph.of(text, ParagraphStyle.make({}), [Paragraph.Styled.Text({ span: Span.of(text), style: CharacterStyle.make({ language: Option.some(language), transform }), font: FontStack.of([inter]) })]);
                 assert.strictEqual(paragraph.text, expected);
                 assert.strictEqual(paragraph.offset(0), 0);
                 assert.strictEqual(paragraph.offset(text.length), expected.length);
@@ -178,13 +172,7 @@ describe('@rasm/typography ScriptRun, Words, Breaks, and locale text transforms'
             'shifts post-expansion source offsets accurately for German eszett',
             Effect.fnUntraced(function* () {
                 const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
-                const paragraph = yield* Paragraph.of('straße!', ParagraphStyle.make({}), [
-                    Paragraph.Styled.Text({
-                        span: Span.of('straße!'),
-                        style: CharacterStyle.make({ language: Option.some('de'), transform: { case: 'uppercase', fullWidth: false, fullSizeKana: false } }),
-                        font: FontStack.of([inter]),
-                    }),
-                ]);
+                const paragraph = yield* Paragraph.of('straße!', ParagraphStyle.make({}), [Paragraph.Styled.Text({ span: Span.of('straße!'), style: CharacterStyle.make({ language: Option.some('de'), transform: { case: 'uppercase', fullWidth: false, fullSizeKana: false } }), font: FontStack.of([inter]) })]);
                 assert.strictEqual(paragraph.text, 'STRASSE!');
                 assert.strictEqual(paragraph.offset(5), 6);
                 assert.strictEqual(paragraph.offset(7), 8);

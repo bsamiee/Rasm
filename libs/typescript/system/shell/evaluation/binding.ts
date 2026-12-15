@@ -7,12 +7,7 @@ const literal = HashSet.make(Origin.Literal());
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-type Binding = Data.TaggedEnum<{
-    Unset: object;
-    Known: { readonly value: string };
-    Listed: { readonly items: readonly string[] };
-    Unknown: { readonly origins: HashSet.HashSet<Origin> };
-}>;
+type Binding = Data.TaggedEnum<{ Unset: object; Known: { readonly value: string }; Listed: { readonly items: readonly string[] }; Unknown: { readonly origins: HashSet.HashSet<Origin> } }>;
 const { Unset, Known, Listed, Unknown, $is, $match } = Data.taggedEnum<Binding>();
 const Binding = {
     Unset,
@@ -22,10 +17,7 @@ const Binding = {
     $is,
     $match,
     from: (text: Option.Option<string>, origins?: Iterable<Origin>): Binding =>
-        Option.match(text, {
-            onNone: () => Binding.Unknown({ origins: UndefinedOr.match(origins, { onUndefined: HashSet.empty, onDefined: (given) => (HashSet.isHashSet(given) ? given : HashSet.fromIterable(given)) }) }),
-            onSome: (value) => Binding.Known({ value }),
-        }),
+        Option.match(text, { onNone: () => Binding.Unknown({ origins: UndefinedOr.match(origins, { onUndefined: HashSet.empty, onDefined: (given) => (HashSet.isHashSet(given) ? given : HashSet.fromIterable(given)) }) }), onSome: (value) => Binding.Known({ value }) }),
     known: (held: Binding): Option.Option<string> => (held._tag === 'Known' ? Option.some(held.value) : Option.none()),
     origins: (held: Binding): HashSet.HashSet<Origin> => (held._tag === 'Unknown' ? held.origins : literal),
 };

@@ -23,9 +23,7 @@ const actioned = (tree: Tree, project = 'my-lib', versionConfig?: NonNullable<Nx
         tree,
         graph: { nodes: { [project]: { name: project, type: 'lib', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions: { workspace: 'Cargo.toml', lock: 'Cargo.lock' } } } } } }, dependencies: {} },
         project,
-        release: {
-            groups: { crates: { projects: [project], projectsRelationship: 'independent', ...(versionConfig !== undefined && { version: versionConfig }) } },
-        },
+        release: { groups: { crates: { projects: [project], projectsRelationship: 'independent', ...(versionConfig !== undefined && { version: versionConfig }) } } },
     });
 
 const written = (files: Readonly<Record<string, string>>) => {
@@ -42,7 +40,7 @@ describe('requirement edits', () => {
 
     effect.prop(
         'moves only version literal of each requirement on released crate, whatever spacing and comments',
-        { padding: Schema.Literals([' ', '  ', '    ']), comment: Schema.Union([Schema.Literal(''), Schema.String.check(Schema.isPattern(/^ # [a-z ]{0,12}$/u))]) },
+        { padding: Schema.Literals([' ', '  ', '    ']), comment: Schema.Union([Schema.Literal(''), Schema.String.check(Schema.isPattern(/^ # [ a-z]{0,12}$/v))]) },
         Effect.fnUntraced(function* ({ padding, comment }) {
             const before = [
                 '[package]',
@@ -78,12 +76,7 @@ describe('requirement edits', () => {
     test('includes a renamed inherited crate in release and updates the workspace row selected by its alias', async ({ workspace }) => {
         const member = '[package]\nname = "my-lib"\nversion = "1.0.0"\nedition = "2024"\n\n[package.metadata.nx]\nimplicitDependencies = ["unrelated"]\n\n[target.\'cfg(unix)\'.dependencies]\nchosen.workspace = true\n';
         const shared = '[workspace]\nmembers = ["packages/*"]\nresolver = "3"\n\n[workspace.dependencies]\nunused = { package = "dependency", path = "packages/dependency", version = "~1.0.0" }\nchosen = { package = "dependency", path = "packages/dependency", version = "^1.0.0" }\n';
-        const manifests = {
-            'Cargo.toml': shared,
-            [MANIFEST]: member,
-            'packages/dependency/Cargo.toml': '[package]\nname = "dependency"\nversion = "1.0.0"\nedition = "2024"\n',
-            'packages/unrelated/Cargo.toml': '[package]\nname = "unrelated"\nversion = "1.0.0"\nedition = "2024"\n',
-        };
+        const manifests = { 'Cargo.toml': shared, [MANIFEST]: member, 'packages/dependency/Cargo.toml': '[package]\nname = "dependency"\nversion = "1.0.0"\nedition = "2024"\n', 'packages/unrelated/Cargo.toml': '[package]\nname = "unrelated"\nversion = "1.0.0"\nedition = "2024"\n' };
         const inferred = await workspace.write({ ...manifests, 'packages/my-lib/src/lib.rs': '', 'packages/dependency/src/lib.rs': '', 'packages/unrelated/src/lib.rs': '' }).graph(rust);
         const tree = written(manifests);
         const actions = await actioned(tree, 'my_lib', { preserveMatchingDependencyRanges: false });
@@ -101,17 +94,13 @@ describe('requirement edits', () => {
 describe('preserveMatchingDependencyRanges', () => {
     test('preserves satisfied bare and caret ranges, throws on excluded ranges, and always rewrites exact requirements', async () => {
         const manifestText = ['[package]', 'name = "my-lib"', 'version = "1.0.0"', '', '[dependencies]', 'dependency = { path = "../dependency", version = "1.0.0" }', 'pinned = { package = "dependency", path = "../dependency", version = "=1.0.0" }', ''].join('\n');
-        const tree = written({
-            'Cargo.toml': '[workspace]\nmembers = ["packages/*"]\n',
-            'packages/dependency/Cargo.toml': '[package]\nname = "dependency"\nversion = "1.0.0"\n',
-            [MANIFEST]: manifestText,
-        });
+        const tree = written({ 'Cargo.toml': '[workspace]\nmembers = ["packages/*"]\n', 'packages/dependency/Cargo.toml': '[package]\nname = "dependency"\nversion = "1.0.0"\n', [MANIFEST]: manifestText });
         const actions = await actioned(tree, 'my-lib', { preserveMatchingDependencyRanges: true });
 
         await actions.updateProjectDependencies(tree, graph, { dependency: '1.2.0' });
 
         expect(tree.read(MANIFEST, 'utf-8')).toBe(manifestText.replace('"=1.0.0"', '"1.2.0"'));
-        await expect(actions.updateProjectDependencies(tree, graph, { dependency: '2.0.0' })).rejects.toThrow(/preserveMatchingDependencyRanges.*outside the current range/u);
+        await expect(actions.updateProjectDependencies(tree, graph, { dependency: '2.0.0' })).rejects.toThrow(/preserveMatchingDependencyRanges.*outside the current range/v);
     });
 
     test('honors the array form across dependencies, devDependencies, optionalDependencies, and inherited workspace dependencies', async () => {
@@ -129,18 +118,14 @@ describe('preserveMatchingDependencyRanges', () => {
             '',
         ].join('\n');
         const rootManifest = '[workspace]\nmembers = ["packages/*"]\n\n[workspace.dependencies]\nshared_dev = { package = "dependency", path = "packages/dependency", version = "^1.0.0" }\n';
-        const tree = written({
-            'Cargo.toml': rootManifest,
-            'packages/dependency/Cargo.toml': '[package]\nname = "dependency"\nversion = "1.0.0"\n',
-            [MANIFEST]: member,
-        });
+        const tree = written({ 'Cargo.toml': rootManifest, 'packages/dependency/Cargo.toml': '[package]\nname = "dependency"\nversion = "1.0.0"\n', [MANIFEST]: member });
         const actions = await actioned(tree, 'my-lib', { preserveMatchingDependencyRanges: ['dependencies', 'devDependencies'] });
 
         await actions.updateProjectDependencies(tree, graph, { dependency: '1.5.0' });
 
         expect(tree.read(MANIFEST, 'utf-8')).toBe(member.replace('version = "1.0.0", optional = true', 'version = "1.5.0", optional = true'));
         expect(tree.read('Cargo.toml', 'utf-8')).toBe(rootManifest);
-        await expect(actions.updateProjectDependencies(tree, graph, { dependency: '2.0.0' })).rejects.toThrow(/preserveMatchingDependencyRanges/u);
+        await expect(actions.updateProjectDependencies(tree, graph, { dependency: '2.0.0' })).rejects.toThrow(/preserveMatchingDependencyRanges/v);
     });
 
     test('keeps [workspace.dependencies] ranges intact during updateProjectVersion so dependent checks honor preserveMatchingDependencyRanges', async () => {
@@ -152,9 +137,7 @@ describe('preserveMatchingDependencyRanges', () => {
             tree,
             graph: { nodes: { dependency: { name: 'dependency', type: 'lib', data: { root: 'packages/dependency', release: { version: { versionActionsOptions: { workspace: 'Cargo.toml', lock: 'Cargo.lock' } } } } } }, dependencies: {} },
             project: 'dependency',
-            release: {
-                groups: { crates: { projects: ['dependency'], projectsRelationship: 'independent', version: { preserveMatchingDependencyRanges: true } } },
-            },
+            release: { groups: { crates: { projects: ['dependency'], projectsRelationship: 'independent', version: { preserveMatchingDependencyRanges: true } } } },
         });
         const appActions = await actioned(tree, 'my-lib', { preserveMatchingDependencyRanges: true });
 
@@ -166,7 +149,7 @@ describe('preserveMatchingDependencyRanges', () => {
 
         await depActions.updateProjectVersion(tree, '2.0.0');
 
-        await expect(appActions.updateProjectDependencies(tree, graph, { dependency: '2.0.0' })).rejects.toThrow(/preserveMatchingDependencyRanges.*outside the current range/u);
+        await expect(appActions.updateProjectDependencies(tree, graph, { dependency: '2.0.0' })).rejects.toThrow(/preserveMatchingDependencyRanges.*outside the current range/v);
     });
 });
 
@@ -176,7 +159,7 @@ describe('package versions', () => {
 
     effect.prop(
         'writes any version, prerelease included, into package table only and reads that version back',
-        { parts: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]), prerelease: Arbitrary.array(Arbitrary.schema(Schema.String.check(Schema.isPattern(/^[a-z][a-z\d]{0,7}$/u))), { maxLength: 2 }) },
+        { parts: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]), prerelease: Arbitrary.array(Arbitrary.schema(Schema.String.check(Schema.isPattern(/^[a-z][\da-z]{0,7}$/v))), { maxLength: 2 }) },
         Effect.fnUntraced(function* ({ parts, prerelease }) {
             const version = [parts.join('.'), ...(prerelease.length === 0 ? [] : [prerelease.join('.')])].join('-');
             propTree.write(MANIFEST, '# kept\n[package]\nname = "my-lib"\nversion = "1.0.0"\n\n[dependencies]\nserde = "1.0.0"\n');

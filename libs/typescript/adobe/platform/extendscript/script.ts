@@ -11,8 +11,8 @@ const HEADER = ['(function (self) {'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Line = Schema.String.check(Schema.isPattern(/^[^\n]+$/u));
-const decodeDiagnostic = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['  x ', Line, '\n', Schema.String.check(Schema.isPattern(/^ +$/u)), ',-[', Line, ':', Schema.Int, ':', Schema.Int, ']', Schema.String]));
+const Line = Schema.String.check(Schema.isPattern(/^[^\n]+$/v));
+const decodeDiagnostic = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['  x ', Line, '\n', Schema.String.check(Schema.isPattern(/^ +$/v)), ',-[', Line, ':', Schema.Int, ':', Schema.Int, ']', Schema.String]));
 const decodeMapping = Schema.decodeEffect(
     Schema.fromJsonString(
         Schema.Struct({

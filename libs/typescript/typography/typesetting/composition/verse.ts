@@ -11,14 +11,8 @@ const SIDES = { start: 0, center: 0.5, end: 1 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Verse extends Schema.Class<Verse, { readonly brand: unique symbol }>('Verse')({
-    width: Box.Extent,
-    hemistichs: Schema.NonEmptyArray(Schema.Struct({ line: Line, row: Schema.Natural, indents: Schema.Struct(Struct.Record(['start', 'end'], Schema.Finite)) })),
-}) {
-    static readonly Setting = Schema.TaggedUnion({
-        Columns: { gap: Box.Extent },
-        Staggered: { indent: Box.Extent, sides: Schema.NonEmptyArray(Schema.Literals(Struct.keys(SIDES))).pipe(Schema.withConstructorDefault(Effect.succeed(['start', 'end'] as const))) },
-    });
+class Verse extends Schema.Class<Verse, { readonly brand: unique symbol }>('Verse')({ width: Box.Extent, hemistichs: Schema.NonEmptyArray(Schema.Struct({ line: Line, row: Schema.Natural, indents: Schema.Struct(Struct.Record(['start', 'end'], Schema.Finite)) })) }) {
+    static readonly Setting = Schema.TaggedUnion({ Columns: { gap: Box.Extent }, Staggered: { indent: Box.Extent, sides: Schema.NonEmptyArray(Schema.Literals(Struct.keys(SIDES))).pipe(Schema.withConstructorDefault(Effect.succeed(['start', 'end'] as const))) } });
     static readonly of = (hemistichs: Array.NonEmptyReadonlyArray<Paragraph>, measure: number, settings: Array.NonEmptyReadonlyArray<typeof Verse.Setting.Type>) => {
         const widest = Array.max(
             Array.map(hemistichs, (hemistich) => hemistich.measure(Infinity).width),

@@ -65,17 +65,7 @@ const publishEditable = Effect.fnUntraced(function* (cwd: string) {
 
 const evaluate = Effect.fnUntraced(function* (workspaceRoot: string, files: readonly string[]) {
     const fs = yield* FileSystem.FileSystem;
-    const [dotnet, packaged, editable] = yield* Effect.all(
-        [
-            Effect.tryPromise({
-                try: () => which('dotnet', { nothrow: true }),
-                catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate dotnet on PATH'),
-            }),
-            fs.exists(PACKAGED),
-            fs.exists(PROJECT),
-        ],
-        { concurrency: 'unbounded' },
-    );
+    const [dotnet, packaged, editable] = yield* Effect.all([Effect.tryPromise({ try: () => which('dotnet', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate dotnet on PATH') }), fs.exists(PACKAGED), fs.exists(PROJECT)], { concurrency: 'unbounded' });
     const folder = NxWorkspace.relativize(workspaceRoot, dirname(PROJECT));
     const contained = editable && NxWorkspace.isContained(folder);
     return yield* Result.fromNullishOr(dotnet, () => 'dotnet absent').pipe(
@@ -90,18 +80,10 @@ const evaluate = Effect.fnUntraced(function* (workspaceRoot: string, files: read
                     concurrency: 'unbounded',
                 });
                 const limit = yield* Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_DOTNET_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
-                const { stdout } = yield* run(['dotnet', analyzer, workspaceRoot], {
-                    cwd: workspaceRoot,
-                    env: ENVIRONMENT,
-                    stdin: Stream.encodeText(Stream.make(files.join('\n'))),
-                    within: limit,
-                }).pipe(Effect.catchTag('TimeoutError', (error) => new Cause.UnknownError(error, `${error.message}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds`)));
-                return Result.succeed({
-                    analyzer,
-                    stdout,
-                    installed: [real, ...(editable ? [] : [analyzer]), ...owned(outside).map((file) => resolve(dirname(PROJECT), file))],
-                    sources: contained ? [posix.join(escapeGlob(folder), SOURCES)] : [],
-                });
+                const { stdout } = yield* run(['dotnet', analyzer, workspaceRoot], { cwd: workspaceRoot, env: ENVIRONMENT, stdin: Stream.encodeText(Stream.make(files.join('\n'))), within: limit }).pipe(
+                    Effect.catchTag('TimeoutError', (error) => new Cause.UnknownError(error, `${error.message}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds`)),
+                );
+                return Result.succeed({ analyzer, stdout, installed: [real, ...(editable ? [] : [analyzer]), ...owned(outside).map((file) => resolve(dirname(PROJECT), file))], sources: contained ? [posix.join(escapeGlob(folder), SOURCES)] : [] });
             }),
         }),
     );
@@ -109,12 +91,7 @@ const evaluate = Effect.fnUntraced(function* (workspaceRoot: string, files: read
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Analyzer = Object.assign((cwd: string) => FileSystem.FileSystem.use((fs) => fs.exists(PROJECT)).pipe(Effect.flatMap((editable) => (editable ? publishEditable(cwd) : Effect.succeed(PACKAGED)))), {
-    packaged: PACKAGED,
-    settings: SETTINGS,
-    environment: ENVIRONMENT,
-    evaluate,
-});
+const Analyzer = Object.assign((cwd: string) => FileSystem.FileSystem.use((fs) => fs.exists(PROJECT)).pipe(Effect.flatMap((editable) => (editable ? publishEditable(cwd) : Effect.succeed(PACKAGED)))), { packaged: PACKAGED, settings: SETTINGS, environment: ENVIRONMENT, evaluate });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

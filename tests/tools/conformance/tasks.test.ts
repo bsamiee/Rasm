@@ -24,10 +24,7 @@ const checkedOnDisk = Conformance.onDisk(tasksRule, undefined);
 
 describe('tasks', () => {
     it('treats an exclusion-only output list as a workspace-wide write', async () => {
-        const violations = await checked({
-            files: IGNORED,
-            projects: { lib: { targets: { bundle: run({ cache: true, outputs: ['!{workspaceRoot}/.artifacts/**'] }) } } },
-        });
+        const violations = await checked({ files: IGNORED, projects: { lib: { targets: { bundle: run({ cache: true, outputs: ['!{workspaceRoot}/.artifacts/**'] }) } } } });
 
         expect(violations).toHaveLength(1);
         expect(violations[0]?.sourceProject).toBe('lib');
@@ -37,20 +34,7 @@ describe('tasks', () => {
     it('rejects gitignored files hashed from a nondefault configuration output', async () => {
         const violations = await checkedOnDisk({
             files: { ...IGNORED, 'libs/lib/dist/stale.js': '' },
-            projects: {
-                lib: {
-                    targets: {
-                        bundle: run({
-                            cache: true,
-                            inputs: [{ fileset: '{projectRoot}/**/*', includeIgnored: true }],
-                            outputs: ['{projectRoot}/{options.out}'],
-                            options: { out: '.artifacts/base' },
-                            configurations: { release: { out: 'dist' } },
-                        }),
-                    },
-                    projectFiles: ['entry.ts'],
-                },
-            },
+            projects: { lib: { targets: { bundle: run({ cache: true, inputs: [{ fileset: '{projectRoot}/**/*', includeIgnored: true }], outputs: ['{projectRoot}/{options.out}'], options: { out: '.artifacts/base' }, configurations: { release: { out: 'dist' } } }) }, projectFiles: ['entry.ts'] } },
         });
 
         expect(violations).toStrictEqual([{ sourceProject: 'lib', message: 'lib:bundle:release hashes libs/lib/dist/stale.js inside its own output libs/lib/dist, exclude outputs from its inputs' }]);
@@ -79,10 +63,7 @@ describe('tasks', () => {
     });
 
     it('detects .nxignore re-including a gitignored output folder', async () => {
-        const violations = await checked({
-            files: { '.gitignore': '.artifacts/\ndist/\n', '.nxignore': '!dist/\n' },
-            projects: { lib: { targets: { build: run({ cache: true, outputs: ['{projectRoot}/dist'] }) } } },
-        });
+        const violations = await checked({ files: { '.gitignore': '.artifacts/\ndist/\n', '.nxignore': '!dist/\n' }, projects: { lib: { targets: { build: run({ cache: true, outputs: ['{projectRoot}/dist'] }) } } } });
 
         expect(violations).toHaveLength(1);
         expect(violations[0]?.sourceProject).toBe('lib');
@@ -127,13 +108,7 @@ describe('tasks', () => {
     });
 
     it('reports cached clean tasks and cached tasks depending on clean', async () => {
-        const violations = await checked({
-            files: IGNORED,
-            projects: {
-                lib: { targets: cleaned({ build: run({ cache: true, outputs: [], dependsOn: ['clean'] }) }) },
-                cache: { targets: { clean: { executor: '@rasm/nx:clean', cache: true } } },
-            },
-        });
+        const violations = await checked({ files: IGNORED, projects: { lib: { targets: cleaned({ build: run({ cache: true, outputs: [], dependsOn: ['clean'] }) }) }, cache: { targets: { clean: { executor: '@rasm/nx:clean', cache: true } } } } });
 
         expect(violations.flatMap(({ sourceProject }) => Array.fromNullishOr(sourceProject)).toSorted(Order.String)).toStrictEqual(['cache', 'lib']);
     });

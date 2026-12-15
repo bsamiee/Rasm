@@ -17,9 +17,7 @@ const LIBRARY = '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <Targ
 const counted = (workspace: Workspace, folder: string) => {
     const dotnet = execFileSync(...workspace.spawned('sh', ['-c', 'command -v dotnet'], { encoding: 'utf-8' })).trim();
     const stdinLog = join(folder, 'stdin.log');
-    Workspace.prependPath(folder, {
-        dotnet: `case "$1" in *MsbuildAnalyzer.dll) echo analyzed >> ${folder}/analyses.log; body=$(cat); printf '%s\\n---\\n' "$body" >> ${stdinLog}; printf '%s' "$body" | ${dotnet} "$@"; exit $? ;; esac\nexec ${dotnet} "$@"`,
-    });
+    Workspace.prependPath(folder, { dotnet: `case "$1" in *MsbuildAnalyzer.dll) echo analyzed >> ${folder}/analyses.log; body=$(cat); printf '%s\\n---\\n' "$body" >> ${stdinLog}; printf '%s' "$body" | ${dotnet} "$@"; exit $? ;; esac\nexec ${dotnet} "$@"` });
     return {
         folder,
         analyses: () => (existsSync(join(folder, 'analyses.log')) ? readFileSync(join(folder, 'analyses.log'), 'utf-8').trim().split('\n').length : 0),
@@ -42,7 +40,7 @@ describe('analysis cache', () => {
 
         const graph = workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph(plugin);
 
-        await expect(graph).rejects.toSatisfy(refused(/no MSBuild project: dotnet absent/u));
+        await expect(graph).rejects.toSatisfy(refused(/no MSBuild project: dotnet absent/v));
     });
 
     test('honors missed files by evaluating only the modified project instead of unrelated cached projects', async ({ workspace, scratch }) => {
@@ -123,8 +121,8 @@ describe('analysis cache', () => {
         const shim = counted(workspace, scratch('dotnet-counted-'));
         workspace.write({ 'apps/App/App.csproj': LIBRARY, 'apps/Bad/Bad.csproj': '<Project Sdk="Microsoft.NET.Sdk">\n' });
 
-        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(/^The project file could not be loaded\. /u));
-        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(/^The project file could not be loaded\. /u));
+        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(/^The project file could not be loaded\. /v));
+        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(/^The project file could not be loaded\. /v));
 
         expect(shim.analyses()).toBe(2);
     });
@@ -147,13 +145,13 @@ describe('analyzer process', () => {
 
         const graph = workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph(plugin);
 
-        await expect(graph).rejects.toSatisfy(refused(/ran past 1s, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds$/u));
+        await expect(graph).rejects.toSatisfy(refused(/ran past 1s, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds$/v));
         await expect(graph).rejects.toHaveProperty(['cause', 'errors', 0, 'errors', 0, 0], null);
     });
 
     test('refuses a report it cannot decode, naming the analyzer', async ({ workspace, scratch }) => {
         Workspace.replacePath(scratch('dotnet-garbled-'), { dotnet: '[ "$1" = build ] && exec /bin/echo MsbuildAnalyzer.dll\necho Unhandled exception. System.IO.FileNotFoundException' });
 
-        await expect(workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph(plugin)).rejects.toSatisfy(refused(/MsbuildAnalyzer\.dll report unreadable: /u));
+        await expect(workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph(plugin)).rejects.toSatisfy(refused(/MsbuildAnalyzer\.dll report unreadable: /v));
     });
 });

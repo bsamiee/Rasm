@@ -42,13 +42,7 @@ const IndexRow = Schema.TaggedUnion({
 });
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Schema.fromJsonString(IndexRow)));
 const decodeMemoryDirectory = Schema.decodeUnknownOption(Schema.NonEmptyString);
-const lineOf = IndexRow.match({
-    Finding: ({ severity, path, line, message }) => [`${severity}: ${path}:${line}: ${message}`],
-    Refusal: ({ message }) => [message],
-    Change: Function.constant([]),
-    Head: Function.constant([]),
-    Reverted: Function.constant([]),
-});
+const lineOf = IndexRow.match({ Finding: ({ severity, path, line, message }) => [`${severity}: ${path}:${line}: ${message}`], Refusal: ({ message }) => [message], Change: Function.constant([]), Head: Function.constant([]), Reverted: Function.constant([]) });
 const joined = (parts: readonly string[], separator: string) => Array.match(parts, { onEmpty: Option.none<string>, onNonEmpty: (held) => Option.some(held.join(separator)) });
 
 class IndexStamp extends Schema.Opaque<IndexStamp>()(Schema.Struct({ entries: Schema.Record(Schema.String, Schema.String), script: Schema.String, head: Schema.optionalKey(Schema.String) })) {}
@@ -264,10 +258,7 @@ const make = Effect.gen(function* () {
             const [entries, script, stamp] = yield* Effect.all([listSnapshot(folder), scriptStamp, store.get(`index:${folder}`, IndexStamp).pipe(Effect.orElseSucceed(Option.none<IndexStamp>))], { concurrency: 'unbounded' });
             return yield* stamp.pipe(
                 Option.filter((held) => held.script === script && SAME_SNAPSHOT(entries, held.entries)),
-                Option.match({
-                    onSome: ({ head }) => Ref.set(snapshotRef, Option.some({ folder, entries, head: Option.fromUndefinedOr(head) })).pipe(Effect.as<IndexOutcome>({ failed: false, rows: [] })),
-                    onNone: () => reindex(folder, { source: 'manual' }),
-                }),
+                Option.match({ onSome: ({ head }) => Ref.set(snapshotRef, Option.some({ folder, entries, head: Option.fromUndefinedOr(head) })).pipe(Effect.as<IndexOutcome>({ failed: false, rows: [] })), onNone: () => reindex(folder, { source: 'manual' }) }),
             );
         }),
         head: (folder: string) =>
@@ -406,7 +397,7 @@ const make = Effect.gen(function* () {
 
 class Memories extends Context.Service<Memories>()('@rasm/dreamweave/hooks/state/memories', { make }) {
     static readonly indexName = INDEX_NAME;
-    static readonly validStem = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+    static readonly validStem = /^[0-9a-z]+(?:-[0-9a-z]+)*$/v;
     static readonly isTopicFile = isTopicFile;
     static readonly report = ({ rows }: IndexOutcome): Option.Option<string> => joined(rows.flatMap(lineOf), '\n');
     static readonly describe = describe;

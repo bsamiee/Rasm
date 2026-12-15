@@ -12,17 +12,10 @@ const ingest: PluginOption = [
         name: '@rasm/web-media/ingest/vite.node',
         enforce: 'pre',
         applyToEnvironment: ({ config: { consumer } }) => consumer === 'client',
-        resolveId: { filter: { id: /^node:/u }, handler: (id, importer) => (importer === fileURLToPath(import.meta.resolve('@6over3/zeroperl-ts')) ? { id, external: true } : undefined) },
+        resolveId: { filter: { id: /^node:/v }, handler: (id, importer) => (importer === fileURLToPath(import.meta.resolve('@6over3/zeroperl-ts')) ? { id, external: true } : undefined) },
         config: () => ({
             optimizeDeps: {
-                rolldownOptions: {
-                    plugins: [
-                        {
-                            name: '@rasm/web-media/ingest/vite.node:scan',
-                            transform: { filter: { id: new RegExp(`^${RegExp.escape(fileURLToPath(import.meta.resolve('#/ingest/worker')))}$`, 'u') }, handler: (code) => `${code}\nimport ${Codegen.literal('#/ingest/runner.worker')};` },
-                        },
-                    ],
-                },
+                rolldownOptions: { plugins: [{ name: '@rasm/web-media/ingest/vite.node:scan', transform: { filter: { id: new RegExp(`^${RegExp.escape(fileURLToPath(import.meta.resolve('#/ingest/worker')))}$`, 'u') }, handler: (code) => `${code}\nimport ${Codegen.literal('#/ingest/runner.worker')};` } }] },
             },
         }),
     },

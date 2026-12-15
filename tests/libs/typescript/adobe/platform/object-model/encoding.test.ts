@@ -60,7 +60,7 @@ describe(encode, () => {
                 encode(cyclic);
             },
             TypeError,
-            /circular structure/iu,
+            /circular structure/iv,
         );
     });
 

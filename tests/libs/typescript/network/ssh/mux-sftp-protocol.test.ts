@@ -90,13 +90,7 @@ const readerOf = (data: Uint8Array) => {
         const start = take(length);
         return data.subarray(start, start + length);
     };
-    return {
-        u8: () => view.getUint8(take(1)),
-        u32: readU32,
-        u64: () => view.getBigUint64(take(8)),
-        bytes: readBytes,
-        text: () => decoder.decode(readBytes()),
-    };
+    return { u8: () => view.getUint8(take(1)), u32: readU32, u64: () => view.getBigUint64(take(8)), bytes: readBytes, text: () => decoder.decode(readBytes()) };
 };
 
 const drainFrames = (current: Uint8Array, acc: readonly Uint8Array[] = []): { readonly frames: readonly Uint8Array[]; readonly rest: Uint8Array } => {

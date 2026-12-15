@@ -98,9 +98,7 @@ const launch = Effect.fnUntraced(function* <E, R>(folder: string, app: Layer.Lay
 const connect = Effect.fnUntraced(function* (url: string) {
     const client = yield* McpClient.make({ name: 'fixture', version: '1.0.0' }).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ url, protocol: McpProtocol.v2026_07_28 })), Effect.provide([FetchHttpClient.layer, layerSecureRandom]));
     const tools = yield* client.listTools();
-    return {
-        call: (name: string, given: Record<string, Schema.Json>, requestState?: string) => Effect.fromOption(Array.findFirst(tools, (tool) => tool.name === name)).pipe(Effect.flatMap((tool) => client.callTool({ tool, arguments: given, requestState }))),
-    };
+    return { call: (name: string, given: Record<string, Schema.Json>, requestState?: string) => Effect.fromOption(Array.findFirst(tools, (tool) => tool.name === name)).pipe(Effect.flatMap((tool) => client.callTool({ tool, arguments: given, requestState }))) };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

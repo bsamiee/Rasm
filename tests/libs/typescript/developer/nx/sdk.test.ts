@@ -30,51 +30,25 @@ const utc = (iso: string) => DateTime.makeUnsafe(iso);
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('executor.batch', () => {
-    const batched = executor.batch(
-        Schema.Struct({
-            label: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed('default'))),
-        }),
-        (tasks) =>
-            Stream.fromIterable(
-                tasks.map(({ id, options, project }) => ({
-                    task: id,
-                    result: { success: true, terminalOutput: `${project.name}:${options.label}` },
-                })),
-            ),
-    );
+    const batched = executor.batch(Schema.Struct({ label: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed('default'))) }), (tasks) => Stream.fromIterable(tasks.map(({ id, options, project }) => ({ task: id, result: { success: true, terminalOutput: `${project.name}:${options.label}` } }))));
 
     it('runs both single-task calls and Nx batch TaskGraph calls through one stream implementation', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                'a/project.json': Formatter.formatJson({ name: 'a', targets: { check: { executor: 'nx:noop', options: { label: 'alpha' } } } }),
-                'b/project.json': Formatter.formatJson({ name: 'b', targets: { check: { executor: 'nx:noop', options: { label: 'beta' } } } }),
-            })
-            .graph({});
+        const graph = await workspace.write({ 'a/project.json': Formatter.formatJson({ name: 'a', targets: { check: { executor: 'nx:noop', options: { label: 'alpha' } } } }), 'b/project.json': Formatter.formatJson({ name: 'b', targets: { check: { executor: 'nx:noop', options: { label: 'beta' } } } }) }).graph({});
 
         const single = await workspace.execute(batched, { graph, project: 'a', target: 'check' });
         const batchResults = await workspace.batch(batched, { graph, projects: ['a', 'b'], target: 'check' });
 
         expect(single).toMatchObject({ success: true, task: 'a:check', result: { success: true, terminalOutput: 'a:alpha' } });
-        expect(batchResults).toStrictEqual({
-            'a:check': { success: true, terminalOutput: 'a:alpha' },
-            'b:check': { success: true, terminalOutput: 'b:beta' },
-        });
+        expect(batchResults).toStrictEqual({ 'a:check': { success: true, terminalOutput: 'a:alpha' }, 'b:check': { success: true, terminalOutput: 'b:beta' } });
     });
 
     it('strips declared optionalKey and dryRun flags from __unparsed__ via static schema AST inspection while keeping unknown args', async ({ workspace }) => {
         const seen = MutableRef.make<readonly string[]>([]);
-        const probed = executor(
-            Schema.Struct({
-                dryRun: executor.dryRun,
-                outputMode: Schema.optionalKey(Schema.String),
-                strictMode: Schema.optionalKey(Schema.Boolean),
-            }),
-            function* ({ __unparsed__ }) {
-                yield* Effect.sync(() => {
-                    MutableRef.set(seen, __unparsed__);
-                });
-            },
-        );
+        const probed = executor(Schema.Struct({ dryRun: executor.dryRun, outputMode: Schema.optionalKey(Schema.String), strictMode: Schema.optionalKey(Schema.Boolean) }), function* ({ __unparsed__ }) {
+            yield* Effect.sync(() => {
+                MutableRef.set(seen, __unparsed__);
+            });
+        });
         const graph = await workspace.write({ 'a/project.json': '{ "name": "a", "targets": { "check": { "executor": "nx:noop" } } }' }).graph({});
 
         await probed({ __unparsed__: ['--dry-run', '--output-mode', 'json', '--strict-mode=true', '--keep-me', 'extra'] }, workspace.context({ graph, project: 'a', target: 'check' }));
@@ -85,21 +59,10 @@ describe('executor.batch', () => {
 
 describe('run executor', () => {
     it('runs commands serially or in parallel with per-command cwd, env, and argument forwarding', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                'package.json': '{ "name": "repo", "nx": {} }',
-                'sub/keep.txt': '',
-                'tools/record.mjs': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync(process.argv[2], `${process.env.TAG ?? ''}|${process.argv.slice(3).join(',')}`);\n",
-            })
-            .graph({});
+        const graph = await workspace.write({ 'package.json': '{ "name": "repo", "nx": {} }', 'sub/keep.txt': '', 'tools/record.mjs': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync(process.argv[2], `${process.env.TAG ?? ''}|${process.argv.slice(3).join(',')}`);\n" }).graph({});
 
         await runCommands(
-            {
-                commands: [[execPath, join(workspace.root, 'tools/record.mjs'), 'first.txt', 'one'], { command: [execPath, join(workspace.root, 'tools/record.mjs'), 'second.txt', 'two'], cwd: 'sub', env: { TAG: 'scoped' }, forwardAllArgs: false }],
-                env: { TAG: 'base' },
-                parallel: true,
-                __unparsed__: ['--flag'],
-            },
+            { commands: [[execPath, join(workspace.root, 'tools/record.mjs'), 'first.txt', 'one'], { command: [execPath, join(workspace.root, 'tools/record.mjs'), 'second.txt', 'two'], cwd: 'sub', env: { TAG: 'scoped' }, forwardAllArgs: false }], env: { TAG: 'base' }, parallel: true, __unparsed__: ['--flag'] },
             workspace.context({ graph, project: 'repo', target: 'run' }),
         );
 
@@ -109,11 +72,7 @@ describe('run executor', () => {
 
 describe('install helper', () => {
     it('stages new files and atomically swaps existing destinations while preserving permissions', async ({ workspace }) => {
-        workspace.write({
-            'src/new.txt': 'fresh',
-            'src/tool.sh': '#!/bin/sh\necho v2\n',
-            'dest/tool.sh': '#!/bin/sh\necho v1\n',
-        });
+        workspace.write({ 'src/new.txt': 'fresh', 'src/tool.sh': '#!/bin/sh\necho v2\n', 'dest/tool.sh': '#!/bin/sh\necho v1\n' });
         chmodSync(join(workspace.root, 'src/tool.sh'), 0o755);
 
         await Runtime(
@@ -133,15 +92,12 @@ describe('install helper', () => {
         const content = await Runtime(ZipArchive.read(archive, 'nested/info.txt'));
 
         expect(new TextDecoder().decode(content)).toBe('hello-zip');
-        await expect(Runtime(ZipArchive.read(archive, 'missing.txt'))).rejects.toThrow(/missing\.txt/u);
+        await expect(Runtime(ZipArchive.read(archive, 'missing.txt'))).rejects.toThrow(/missing\.txt/v);
     });
 });
 
 describe('worker evaluate pool', () => {
-    const Reply = Schema.Struct({
-        label: Schema.String,
-        value: Schema.Int,
-    });
+    const Reply = Schema.Struct({ label: Schema.String, value: Schema.Int });
 
     it('reuses workers across evaluations without bleeding dynamic JSON imports between configs', async ({ workspace }) => {
         workspace.write({
@@ -202,10 +158,7 @@ describe('worker evaluate pool', () => {
     });
 
     it('isolates module-level worker state across evaluations when fresh is true', async ({ workspace }) => {
-        workspace.write({
-            'stateful-worker.mjs': ['let count = 0;', 'export function handle() {', '    count += 1;', '    return { label: `call:${count}`, value: count };', '}'].join('\n'),
-            'a/config.mjs': 'export default {};\n',
-        });
+        workspace.write({ 'stateful-worker.mjs': ['let count = 0;', 'export function handle() {', '    count += 1;', '    return { label: `call:${count}`, value: count };', '}'].join('\n'), 'a/config.mjs': 'export default {};\n' });
         const worker = pathToFileURL(join(workspace.root, 'stateful-worker.mjs')).href;
 
         const firstFresh = await Effect.runPromise(evaluate({ worker, reply: Reply, source: { workspaceRoot: workspace.root, file: 'a/config.mjs' }, fresh: true }));
@@ -224,14 +177,7 @@ describe('worker evaluate pool', () => {
             'extra/helper.ts': 'export const h = 1;\n',
         });
 
-        const plan = Plugin.configInputs({
-            workspaceRoot: workspace.root,
-            root: 'app',
-            input: 'default',
-            loaded: ['app/vite.config.ts', 'app/sub/index.ts', 'extra/helper.ts'],
-            packages: ['vite'],
-            codegen: 'codegen',
-        });
+        const plan = Plugin.configInputs({ workspaceRoot: workspace.root, root: 'app', input: 'default', loaded: ['app/vite.config.ts', 'app/sub/index.ts', 'extra/helper.ts'], packages: ['vite'], codegen: 'codegen' });
 
         expect(plan.dependsOn).toStrictEqual(['codegen', '^codegen']);
         expect(plan.inputs).toContain('{workspaceRoot}/extra/helper.ts');
@@ -243,12 +189,7 @@ describe('worker evaluate pool', () => {
 
 describe(versionActions.updateLocks, () => {
     it('updates matching lockfiles and returns only those whose content changed, honoring dryRun and skipLockFileUpdate', async ({ workspace }) => {
-        workspace.write({
-            'nx.json': '{}',
-            'a/tool.lock': 'v1',
-            'b/tool.lock': 'v2',
-            'tools/bump.mjs': "import { readFileSync, writeFileSync } from 'node:fs';\n\nif (readFileSync('tool.lock', 'utf-8') === 'v1') { writeFileSync('tool.lock', 'v2'); }\n",
-        });
+        workspace.write({ 'nx.json': '{}', 'a/tool.lock': 'v1', 'b/tool.lock': 'v2', 'tools/bump.mjs': "import { readFileSync, writeFileSync } from 'node:fs';\n\nif (readFileSync('tool.lock', 'utf-8') === 'v1') { writeFileSync('tool.lock', 'v2'); }\n" });
         const hook = versionActions.updateLocks('tool.lock', [execPath, join(workspace.root, 'tools/bump.mjs')]);
 
         const dry = await hook(workspace.root, { dryRun: true });
@@ -280,22 +221,15 @@ describe(versionActions, () => {
     const Manifest = Schema.fromJsonString(Schema.Struct({ version: Schema.NonEmptyString }));
     const Options = Schema.Struct({ file: Schema.optionalKey(Schema.NonEmptyString) });
 
-    const CustomActions = versionActions({
-        options: Options,
-        manifests: (_actions, { file = 'manifest.json' }) => [file],
-        decode: ({ text }) => Schema.decodeEffect(Manifest)(text),
-    })({
+    const CustomActions = versionActions({ options: Options, manifests: (_actions, { file = 'manifest.json' }) => [file], decode: ({ text }) => Schema.decodeEffect(Manifest)(text) })({
         readVersion: ({ manifest }) => Effect.succeed(manifest.version),
-        writeVersion: ({ text, file }, next) => versionActions.requireStableSemver(next, file).pipe(Effect.map((stable) => text.replace(/"version":\s*"[^"]+"/u, `"version": "${stable}"`))),
+        writeVersion: ({ text, file }, next) => versionActions.requireStableSemver(next, file).pipe(Effect.map((stable) => text.replace(/"version":\s*"[^"]+"/v, `"version": "${stable}"`))),
     });
 
     it('reads and updates source manifests with typed options, stable semver validation, and safe defaults', async ({ workspace }) => {
         workspace.write({ 'pkg/custom.json': '{\n  "version": "1.0.0"\n}\n' });
         const tree = new FsTree(workspace.root, false);
-        const graph = {
-            nodes: { pkg: { name: 'pkg', type: 'lib' as const, data: { root: 'pkg', release: { version: { versionActionsOptions: { file: 'custom.json' } } } } } },
-            dependencies: {},
-        };
+        const graph = { nodes: { pkg: { name: 'pkg', type: 'lib' as const, data: { root: 'pkg', release: { version: { versionActionsOptions: { file: 'custom.json' } } } } } }, dependencies: {} };
         const actions = await Workspace.versionActions(CustomActions, { tree, graph, project: 'pkg' });
 
         const source = await actions.readCurrentVersionFromSourceManifest(tree);
@@ -312,7 +246,7 @@ describe(versionActions, () => {
             written: '{\n  "version": "1.2.0"\n}\n',
         });
         expect(defaults).toStrictEqual([null, [], { currentVersion: null, dependencyCollection: null }, []]);
-        await expect(actions.updateProjectVersion(tree, '1.2.1-beta.1')).rejects.toThrow(/major\.minor\.patch/u);
+        await expect(actions.updateProjectVersion(tree, '1.2.1-beta.1')).rejects.toThrow(/major\.minor\.patch/v);
     });
 
     it('resolves preserved dependency collections and checks workspace path containment', () => {
@@ -324,31 +258,20 @@ describe(versionActions, () => {
         workspace.write({ 'pkg/second.json': '{ "version": "2.0.0" }\n' });
         const tree = new FsTree(workspace.root, false);
         const graph = { nodes: { pkg: { name: 'pkg', type: 'lib' as const, data: { root: 'pkg' } } }, dependencies: {} };
-        const MultiActions = versionActions({
-            options: Schema.Struct({}),
-            manifests: ['first.json', 'second.json'],
-            decode: ({ text }) => Schema.decodeEffect(Manifest)(text),
-        })({ readVersion: ({ manifest }) => Effect.succeed(manifest.version) });
-        const EmptyActions = versionActions({
-            options: Schema.Struct({}),
-            manifests: null,
-            decode: ({ text }) => Schema.decodeEffect(Manifest)(text),
-        })({ readVersion: ({ manifest }) => Effect.succeed(manifest.version) });
+        const MultiActions = versionActions({ options: Schema.Struct({}), manifests: ['first.json', 'second.json'], decode: ({ text }) => Schema.decodeEffect(Manifest)(text) })({ readVersion: ({ manifest }) => Effect.succeed(manifest.version) });
+        const EmptyActions = versionActions({ options: Schema.Struct({}), manifests: null, decode: ({ text }) => Schema.decodeEffect(Manifest)(text) })({ readVersion: ({ manifest }) => Effect.succeed(manifest.version) });
         const empty = await Workspace.versionActions(EmptyActions, { tree, graph, project: 'pkg' });
         const multi = new MultiActions(empty.releaseGroup, graph.nodes.pkg, empty.finalConfigForProject);
 
         await expect(multi.readCurrentVersionFromSourceManifest(tree)).resolves.toStrictEqual({ currentVersion: '2.0.0', manifestPath: 'pkg/second.json' });
-        await expect(empty.readCurrentVersionFromSourceManifest(tree)).rejects.toThrow(/No manifest configured for pkg/u);
+        await expect(empty.readCurrentVersionFromSourceManifest(tree)).rejects.toThrow(/No manifest configured for pkg/v);
     });
 
     it('delegates omitted readDependencies to super, supports writeVersion without readVersion, and decodes versionActionsOptions once per instance', async ({ workspace }) => {
         workspace.write({ 'pkg/manifest.json': '{ "version": "1.0.0" }\n', 'dep/manifest.json': '{ "version": "1.0.0" }\n' });
         const tree = new FsTree(workspace.root, false);
         const graph = {
-            nodes: {
-                pkg: { name: 'pkg', type: 'lib' as const, data: { root: 'pkg', release: { version: { versionActionsOptions: { file: 'manifest.json' } } } } },
-                dep: { name: 'dep', type: 'lib' as const, data: { root: 'dep' } },
-            },
+            nodes: { pkg: { name: 'pkg', type: 'lib' as const, data: { root: 'pkg', release: { version: { versionActionsOptions: { file: 'manifest.json' } } } } }, dep: { name: 'dep', type: 'lib' as const, data: { root: 'dep' } } },
             dependencies: { pkg: [{ source: 'pkg', target: 'dep', type: DependencyType.static }], dep: [] },
         };
         const decodes = MutableRef.make(0);
@@ -364,12 +287,8 @@ describe(versionActions, () => {
                 }),
             ),
         );
-        const WriteOnlyActions = versionActions({
-            options: Schema.Struct({ file: Schema.optionalKey(CountedFile) }),
-            manifests: (_actions, { file = 'manifest.json' }) => [file],
-            decode: ({ text }) => Schema.decodeEffect(Manifest)(text),
-        })({
-            writeVersion: ({ text }, next) => Effect.succeed(text.replace(/"version":\s*"[^"]+"/u, `"version": "${next}"`)),
+        const WriteOnlyActions = versionActions({ options: Schema.Struct({ file: Schema.optionalKey(CountedFile) }), manifests: (_actions, { file = 'manifest.json' }) => [file], decode: ({ text }) => Schema.decodeEffect(Manifest)(text) })({
+            writeVersion: ({ text }, next) => Effect.succeed(text.replace(/"version":\s*"[^"]+"/v, `"version": "${next}"`)),
         });
         const actions = await Workspace.versionActions(WriteOnlyActions, { tree, graph, project: 'pkg' });
 

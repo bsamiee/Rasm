@@ -40,15 +40,8 @@ describe('@rasm/ssh', () => {
                 return { sftp: yield* ssh.sftp(host), master: served };
             }).pipe(Effect.provide(context));
             const rows = Array.map(files, ({ size, path, upload, source }) => [
-                BenchmarkCase.async(bench, `sftp.readFile ${size / 1024} KiB`, {
-                    work: () => run(sftp.readFile(path)),
-                    validate: (read) => assert.strictEqual(Buffer.compare(read, source), 0),
-                    fingerprint: (read) => hash('sha256', read),
-                }),
-                BenchmarkCase.async(bench, `sftp.writeFile ${size / 1024} KiB`, {
-                    work: () => run(sftp.writeFile(upload, source).pipe(Effect.as(upload))),
-                    validate: (written) => assert.strictEqual(Buffer.compare(master.uploaded(written), source), 0),
-                }),
+                BenchmarkCase.async(bench, `sftp.readFile ${size / 1024} KiB`, { work: () => run(sftp.readFile(path)), validate: (read) => assert.strictEqual(Buffer.compare(read, source), 0), fingerprint: (read) => hash('sha256', read) }),
+                BenchmarkCase.async(bench, `sftp.writeFile ${size / 1024} KiB`, { work: () => run(sftp.writeFile(upload, source).pipe(Effect.as(upload))), validate: (written) => assert.strictEqual(Buffer.compare(master.uploaded(written), source), 0) }),
             ]);
             yield* Effect.promise(() => Oracle.scale(bench, rows));
         }).pipe(Effect.scoped, Effect.runPromise));

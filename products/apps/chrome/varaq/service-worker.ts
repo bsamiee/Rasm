@@ -81,10 +81,7 @@ const main = Effect.gen(function* () {
         SynchronizedRef.modifyEffect(active, (state) =>
             state.pipe(
                 Option.filter((s) => s.key === key),
-                Option.match({
-                    onNone: () => Effect.succeed([false, state] as const),
-                    onSome: (s) => onMatch(s).pipe(Effect.map((next) => [true, Option.some(next)] as const)),
-                }),
+                Option.match({ onNone: () => Effect.succeed([false, state] as const), onSome: (s) => onMatch(s).pipe(Effect.map((next) => [true, Option.some(next)] as const)) }),
             ),
         );
     const sendVar = (name: '--page-zoom' | '--panel-block', value: string, owns: (session: Session) => boolean) =>

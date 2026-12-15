@@ -1,13 +1,1 @@
-{
-    "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "noEmit": true,
-        "types": ["node"]
-    },
-    "include": ["vite.config.ts"],
-    "references": [
-        {
-            "path": "../../../../libs/typescript/web/extension"
-        }
-    ]
-}
+{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "noEmit": true, "types": ["node"] }, "include": ["vite.config.ts"], "references": [{ "path": "../../../../libs/typescript/web/extension" }] }

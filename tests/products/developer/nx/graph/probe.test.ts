@@ -137,12 +137,7 @@ it('enforces BenchOnlyEdit, TestOnlyEdit, and SharedFile invalidation rules', as
         '@rasm/color': { root: 'libs/typescript/graphics/color', technology: 'typescript', files: ['color.ts'], targets: { build: { inputs: ['production'] } } },
         '@rasm/consumer': { root: 'libs/consumer', technology: 'typescript', files: ['index.ts'], uses: ['@rasm/color'], targets: { check: { inputs: ['default', '^production'] } } },
         '@rasm/unrelated': { root: 'libs/unrelated', technology: 'typescript', files: ['other.ts'], targets: { build: { inputs: ['default', '{workspaceRoot}/libs/typescript/graphics/color/**/*'] } } },
-        'tests-suite': {
-            root: 'tests/suite',
-            technology: 'vitest',
-            files: ['suite.bench.ts', 'suite.test.ts'],
-            targets: { build: { inputs: ['default'] }, test: { inputs: ['default'] }, check: { inputs: ['default'] }, bench: { inputs: ['default'] } },
-        },
+        'tests-suite': { root: 'tests/suite', technology: 'vitest', files: ['suite.bench.ts', 'suite.test.ts'], targets: { build: { inputs: ['default'] }, test: { inputs: ['default'] }, check: { inputs: ['default'] }, bench: { inputs: ['default'] } } },
         'tests-leaker': { root: 'tests/leaker', technology: 'vitest', files: ['leaker.test.ts'], targets: { 'test--vitest': { inputs: ['{workspaceRoot}/tests/suite/**/*'] } } },
     });
     workspace.write(written);

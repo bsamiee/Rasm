@@ -9,10 +9,7 @@ const ACCENT = '#9580FF';
 
 const Defaults = {
     colors: { seed: SEED, accent: ACCENT },
-    Colors: Schema.Struct({
-        seed: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(SEED))),
-        accent: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(ACCENT))),
-    }),
+    Colors: Schema.Struct({ seed: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(SEED))), accent: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(ACCENT))) }),
     storage: { material: 'material', visits: 'visits' } as const,
     ports: { host: 'varaq-host', switcher: 'varaq-switcher', popup: 'varaq-popup' } as const,
     panelBlock: 209,

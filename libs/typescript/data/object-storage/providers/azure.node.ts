@@ -56,17 +56,17 @@ const Azure = Provider.layers(
                         return {
                             getProperties: (options) => client.getProperties(options),
                             download: (offset, count, options) =>
-                                client.download(offset, count, options).then((response): AzureBlobDownloadResponse => ({
-                                    ...UndefinedOr.map(response.readableStreamBody, (body) => ({
-                                        readableStreamBody: body instanceof Readable ? body : Readable.from(body),
+                                client
+                                    .download(offset, count, options)
+                                    .then((response): AzureBlobDownloadResponse => ({
+                                        ...UndefinedOr.map(response.readableStreamBody, (body) => ({ readableStreamBody: body instanceof Readable ? body : Readable.from(body) })),
+                                        ...UndefinedOr.map(response.blobBody, (blobBody) => ({ blobBody })),
+                                        ...UndefinedOr.map(response.contentLength, (contentLength) => ({ contentLength })),
+                                        ...UndefinedOr.map(response.contentRange, (contentRange) => ({ contentRange })),
+                                        ...UndefinedOr.map(response.etag, (etag) => ({ etag })),
+                                        ...UndefinedOr.map(response.lastModified, (lastModified) => ({ lastModified })),
+                                        ...UndefinedOr.map(response.contentEncoding, (contentEncoding) => ({ contentEncoding })),
                                     })),
-                                    ...UndefinedOr.map(response.blobBody, (blobBody) => ({ blobBody })),
-                                    ...UndefinedOr.map(response.contentLength, (contentLength) => ({ contentLength })),
-                                    ...UndefinedOr.map(response.contentRange, (contentRange) => ({ contentRange })),
-                                    ...UndefinedOr.map(response.etag, (etag) => ({ etag })),
-                                    ...UndefinedOr.map(response.lastModified, (lastModified) => ({ lastModified })),
-                                    ...UndefinedOr.map(response.contentEncoding, (contentEncoding) => ({ contentEncoding })),
-                                })),
                             generateSasUrl: (options) => client.generateSasUrl({ ...options, permissions: BlobSASPermissions.parse(options.permissions.toString()) }),
                         };
                     },
@@ -100,16 +100,18 @@ const Azure = Provider.layers(
                 const readable = yield* toReadable(stream).pipe(Effect.acquireDisposable);
                 yield* Effect.tryPromise({
                     try: (abortSignal) =>
-                        containerClient.getBlockBlobClient(key).uploadStream(readable, undefined, undefined, {
-                            blobHTTPHeaders: {
-                                ...UndefinedOr.map(options.contentType, (blobContentType) => ({ blobContentType })),
-                                ...UndefinedOr.map(options.contentEncoding, (blobContentEncoding) => ({ blobContentEncoding })),
-                                ...UndefinedOr.map(options.cacheControl, (blobCacheControl) => ({ blobCacheControl })),
-                            },
-                            metadata: { ...options.metadata },
-                            conditions: { ...UndefinedOr.map(options.ifNoneMatch, (ifNoneMatch) => ({ ifNoneMatch })), ...UndefinedOr.map(options.ifMatch, (ifMatch) => ({ ifMatch })) },
-                            abortSignal,
-                        }),
+                        containerClient
+                            .getBlockBlobClient(key)
+                            .uploadStream(readable, undefined, undefined, {
+                                blobHTTPHeaders: {
+                                    ...UndefinedOr.map(options.contentType, (blobContentType) => ({ blobContentType })),
+                                    ...UndefinedOr.map(options.contentEncoding, (blobContentEncoding) => ({ blobContentEncoding })),
+                                    ...UndefinedOr.map(options.cacheControl, (blobCacheControl) => ({ blobCacheControl })),
+                                },
+                                metadata: { ...options.metadata },
+                                conditions: { ...UndefinedOr.map(options.ifNoneMatch, (ifNoneMatch) => ({ ifNoneMatch })), ...UndefinedOr.map(options.ifMatch, (ifMatch) => ({ ifMatch })) },
+                                abortSignal,
+                            }),
                     catch: fail('put', key),
                 });
                 return yield* head(key).pipe(Effect.flatMap(Effect.fromOption(ObjectStorageError.of({ _tag: 'Unavailable' }, 'put', key))));
@@ -128,13 +130,15 @@ const Azure = Provider.layers(
                     'getToken' in credential ? yield* Effect.tryPromise({ try: (abortSignal) => credential.getToken(StorageOAuthScopes, { abortSignal }), catch: fail('copy', sourceKey) }).pipe(Effect.map((token) => (token === null ? {} : { sourceAuthorization: { scheme: 'Bearer', value: token.token } }))) : {};
                 yield* Effect.tryPromise({
                     try: (abortSignal) =>
-                        containerClient.getBlockBlobClient(destinationKey).syncUploadFromURL(sourceUrl, {
-                            ...UndefinedOr.map(options.ifNoneMatch, (ifNoneMatch) => ({ conditions: { ifNoneMatch } })),
-                            ...UndefinedOr.map(options.contentType, (blobContentType) => ({ blobHTTPHeaders: { blobContentType } })),
-                            ...UndefinedOr.map(options.metadata, (metadata) => ({ metadata: { ...metadata } })),
-                            ...authorization,
-                            abortSignal,
-                        }),
+                        containerClient
+                            .getBlockBlobClient(destinationKey)
+                            .syncUploadFromURL(sourceUrl, {
+                                ...UndefinedOr.map(options.ifNoneMatch, (ifNoneMatch) => ({ conditions: { ifNoneMatch } })),
+                                ...UndefinedOr.map(options.contentType, (blobContentType) => ({ blobHTTPHeaders: { blobContentType } })),
+                                ...UndefinedOr.map(options.metadata, (metadata) => ({ metadata: { ...metadata } })),
+                                ...authorization,
+                                abortSignal,
+                            }),
                     catch: fail('copy', destinationKey),
                 });
             }),

@@ -53,13 +53,7 @@ const FILLED_CELLS_SCHEMA = Schema.Array(
         lines: Schema.Struct({ kind: Schema.Literal('text'), text: Schema.String, box: RECT_SCHEMA, confidence: Schema.Finite }).pipe(Schema.Array, Schema.Array),
     }),
 );
-const MOVED_TABLE_SCHEMA = Schema.Struct({
-    type: Schema.Literal('table'),
-    cells: Schema.Struct({
-        box: RECT_SCHEMA,
-        lines: Schema.Struct({ box: RECT_SCHEMA }).pipe(Schema.Array, Schema.Array),
-    }).pipe(Schema.Array),
-});
+const MOVED_TABLE_SCHEMA = Schema.Struct({ type: Schema.Literal('table'), cells: Schema.Struct({ box: RECT_SCHEMA, lines: Schema.Struct({ box: RECT_SCHEMA }).pipe(Schema.Array, Schema.Array) }).pipe(Schema.Array) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -156,25 +150,14 @@ describe('Imposition fitting, folding bijections, schemes, and paper lookup', ()
             ]);
             const spacing = Imposition.Spacing.make({ bleed: 0, gutter: 0, margin: 0 });
 
-            const repeated = yield* Imposition.impose(fourPages, {
-                sheet: { width: 500, height: 700 },
-                spacing,
-                scheme: Imposition.Scheme.cases.StepAndRepeat.make({
-                    page: 0,
-                    layout: Imposition.Fit.make({ columns: 2, rows: 2, rotated: false, waste: 0 }),
-                }),
-            });
+            const repeated = yield* Imposition.impose(fourPages, { sheet: { width: 500, height: 700 }, spacing, scheme: Imposition.Scheme.cases.StepAndRepeat.make({ page: 0, layout: Imposition.Fit.make({ columns: 2, rows: 2, rotated: false, waste: 0 }) }) });
             const repeatText = yield* Document.open(repeated).pipe(
                 Effect.flatMap((doc) => Text.extract({ document: doc, index: 0 }).pipe(Effect.map((layout) => ({ pages: doc.countPages(), hits: layout.search('PageOne').length })))),
                 Effect.scoped,
             );
             assert.deepStrictEqual(repeatText, { pages: 1, hits: 4 });
 
-            const booklet = yield* Imposition.impose(fourPages, {
-                sheet: { width: 500, height: 400 },
-                spacing,
-                scheme: Imposition.Scheme.cases.Booklet.make({ creep: 1.5 }),
-            });
+            const booklet = yield* Imposition.impose(fourPages, { sheet: { width: 500, height: 400 }, spacing, scheme: Imposition.Scheme.cases.Booklet.make({ creep: 1.5 }) });
             const bookletSheets = yield* Document.open(booklet).pipe(
                 Effect.flatMap((doc) => Effect.forEach(Document.indices(doc), (index) => Text.extract({ document: doc, index }).pipe(Effect.map((layout) => layout.text())))),
                 Effect.scoped,
@@ -221,13 +204,7 @@ describe('Marks registration color space and Artifact tagging', () => {
                     const csReg = page.get('Resources', 'ColorSpace', 'CSReg');
                     const contents = page.get('Contents');
                     const opsText = Array.makeBy(contents.length, (index) => DECODER.decode(contents.get(index).readStream().asUint8Array())).join('\n');
-                    return {
-                        hasTrim: !page.get('TrimBox').isNull(),
-                        hasBleed: !page.get('BleedBox').isNull(),
-                        csMethod: csReg.get(0).asName(),
-                        csColorant: csReg.get(1).asName(),
-                        opsText,
-                    };
+                    return { hasTrim: !page.get('TrimBox').isNull(), hasBleed: !page.get('BleedBox').isNull(), csMethod: csReg.get(0).asName(), csColorant: csReg.get(1).asName(), opsText };
                 }),
                 Effect.scoped,
             );
@@ -351,22 +328,7 @@ describe('Recognition graphemes, TextLayer >256 Type 3 pagination, Paddle, and p
                 width: 600,
                 height: 600,
                 rotation: 0,
-                blocks: [
-                    Recognition.Block.cases.Paragraph.make({
-                        lines: chunks.map((wordText, row) =>
-                            Recognition.Line.make({
-                                confidence: 0.99,
-                                words: [
-                                    Recognition.Word.make({
-                                        text: wordText,
-                                        quad: Quad.fromBox(Box.make({ x: 20, y: 20 + row * 28, width: 520, height: 16 })),
-                                        confidence: 0.99,
-                                    }),
-                                ],
-                            }),
-                        ),
-                    }),
-                ],
+                blocks: [Recognition.Block.cases.Paragraph.make({ lines: chunks.map((wordText, row) => Recognition.Line.make({ confidence: 0.99, words: [Recognition.Word.make({ text: wordText, quad: Quad.fromBox(Box.make({ x: 20, y: 20 + row * 28, width: 520, height: 16 })), confidence: 0.99 })] })) })],
             });
 
             const outcome = yield* Document.open(blank).pipe(
@@ -402,7 +364,7 @@ describe('Recognition graphemes, TextLayer >256 Type 3 pagination, Paddle, and p
 
             assert.strictEqual(outcome.words, chunks.length);
             assert.deepStrictEqual(Array.sort(outcome.glyphCounts, Order.Number), [7, 256]);
-            assert.match(outcome.content, /(?:^|\s)3 Tr(?:\s|$)/u);
+            assert.match(outcome.content, /(?:^|\s)3 Tr(?:\s|$)/v);
             assert.isTrue(outcome.hasFirstGlyph);
             assert.isTrue(outcome.hasOverflowGlyph);
             assert.isTrue(outcome.hasAstralGlyph);
@@ -432,40 +394,15 @@ describe('Recognition graphemes, TextLayer >256 Type 3 pagination, Paddle, and p
             assert.deepStrictEqual(movedTable.cells[0]?.lines[0]?.[0]?.box, { x: 115, y: 225, width: 60, height: 18 });
 
             const box = { x: 0, y: 0, width: 200, height: 24 };
-            const defaultReading: RecognitionResult = {
-                text: 'aaaa 123 bbbb',
-                box,
-                confidence: 0.85,
-                positions: [0.05, 0.1, 0.15, 0.2, 0.3, 0.42, 0.5, 0.58, 0.68, 0.78, 0.84, 0.9, 0.95],
-            };
-            const arabicReader = {
-                characters: ['ا', 'ل', 'ع', 'د', 'ك', 'ب', 'ي', 'ر', '1', '2', '3', 'a', 'b'],
-                read: (): Promise<RecognitionResult[]> =>
-                    Promise.resolve([
-                        {
-                            text: 'ريبك 1 ددعلا',
-                            box,
-                            confidence: 0.94,
-                            positions: [0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 0.68, 0.74, 0.8, 0.86, 0.91, 0.96],
-                        },
-                    ]),
-            };
-            const merged = yield* Effect.promise(() =>
-                readWithScripts({
-                    items: [defaultReading],
-                    readers: [arabicReader],
-                    dictionary: ['a', 'b', '1', '2', '3', ' '],
-                }),
-            ).pipe(Effect.flatMap(Schema.decodeUnknownEffect(RECOGNITION_LIST_SCHEMA)));
+            const defaultReading: RecognitionResult = { text: 'aaaa 123 bbbb', box, confidence: 0.85, positions: [0.05, 0.1, 0.15, 0.2, 0.3, 0.42, 0.5, 0.58, 0.68, 0.78, 0.84, 0.9, 0.95] };
+            const arabicReader = { characters: ['ا', 'ل', 'ع', 'د', 'ك', 'ب', 'ي', 'ر', '1', '2', '3', 'a', 'b'], read: (): Promise<RecognitionResult[]> => Promise.resolve([{ text: 'ريبك 1 ددعلا', box, confidence: 0.94, positions: [0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 0.68, 0.74, 0.8, 0.86, 0.91, 0.96] }]) };
+            const merged = yield* Effect.promise(() => readWithScripts({ items: [defaultReading], readers: [arabicReader], dictionary: ['a', 'b', '1', '2', '3', ' '] })).pipe(Effect.flatMap(Schema.decodeUnknownEffect(RECOGNITION_LIST_SCHEMA)));
             assert.strictEqual(merged.length, 1);
             assert.strictEqual(merged[0]?.text, 'العدد 123 كبير');
 
             const pureLatinBox = { x: 0, y: 40, width: 120, height: 24 };
             const pureLatinDefault: RecognitionResult = { text: 'Hello 42', box: pureLatinBox, confidence: 0.98 };
-            const noisyScriptReader = {
-                characters: ['ا', 'x', 'y', 'z'],
-                read: (): Promise<RecognitionResult[]> => Promise.resolve([{ text: 'xyz', box: pureLatinBox, confidence: 0.99 }]),
-            };
+            const noisyScriptReader = { characters: ['ا', 'x', 'y', 'z'], read: (): Promise<RecognitionResult[]> => Promise.resolve([{ text: 'xyz', box: pureLatinBox, confidence: 0.99 }]) };
             const preservedLatin = yield* Effect.promise(() => readWithScripts({ items: [pureLatinDefault], readers: [noisyScriptReader], dictionary: ['H', 'e', 'l', 'o', 'x', 'y', 'z', '4', '2', ' '] })).pipe(Effect.flatMap(Schema.decodeUnknownEffect(RECOGNITION_LIST_SCHEMA)));
             assert.strictEqual(preservedLatin[0]?.text, 'Hello 42');
         }),
@@ -489,18 +426,7 @@ describe('Recognition graphemes, TextLayer >256 Type 3 pagination, Paddle, and p
                         text: 'Cell',
                         html: '<table></table>',
                         confidence: 0.92,
-                        cells: [
-                            {
-                                row: 0,
-                                column: 0,
-                                rowSpan: 1,
-                                columnSpan: 1,
-                                header: true,
-                                box: { x: 10, y: 40, width: 120, height: 60 },
-                                text: 'Total 99',
-                                lines: [[{ kind: 'text', text: 'Total 99', box: { x: 12, y: 45, width: 80, height: 18 }, confidence: 0.95 }]],
-                            },
-                        ],
+                        cells: [{ row: 0, column: 0, rowSpan: 1, columnSpan: 1, header: true, box: { x: 10, y: 40, width: 120, height: 60 }, text: 'Total 99', lines: [[{ kind: 'text', text: 'Total 99', box: { x: 12, y: 45, width: 80, height: 18 }, confidence: 0.95 }]] }],
                     },
                 ],
                 markdown: '',
@@ -508,9 +434,7 @@ describe('Recognition graphemes, TextLayer >256 Type 3 pagination, Paddle, and p
                 textSource: 'ocr',
             });
 
-            const paddleLayer = Paddle.layer({
-                model: { detection: '', recognition: '', charactersDictionary: '', layout: '' },
-            });
+            const paddleLayer = Paddle.layer({ model: { detection: '', recognition: '', charactersDictionary: '', layout: '' } });
             const bitmap = Raster.Bitmap.make({ data: new Uint8ClampedArray(200 * 200 * 4), width: 200, height: 200, resolution: { x: 72, y: 72 } });
             const recognition = yield* Recognizer.use((rec) => rec.recognize(bitmap, { languages: [new Intl.Locale('ar')] })).pipe(Effect.provide(paddleLayer));
 

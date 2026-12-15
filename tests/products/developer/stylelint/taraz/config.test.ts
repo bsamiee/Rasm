@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CUSTOM_PROPERTY = /--[a-z]+/u;
+const CUSTOM_PROPERTY = /--[a-z]+/v;
 const WORKSPACE_CONFIG = fileURLToPath(new URL('../../../../../.config/stylelint.config.ts', import.meta.url));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -45,26 +45,14 @@ describe('stylelint-taraz config', () => {
     it.for([
         { description: 'one report for each raw color', code: '@layer a { .card { --hex: #ffffff; --named: rebeccapurple; --oklch: oklch(50% 0.1 200deg); } }', rules: ['color-named', 'color-no-hex', 'taraz/no-raw-token-literals'] },
         { description: 'one report for an invalid registration', code: '@property --gap { syntax: "<length> <percentage>"; inherits: false; initial-value: 0px; }', rules: ['syntax-string-no-invalid'] },
-        {
-            description: 'colors in curly arguments, which native rules skip',
-            code: '@function --pass(--arg) { result: var(--arg); } @layer a { .card { --fg: --pass({red}); --bg: --pass({#abc}); } }',
-            rules: ['taraz/no-raw-token-literals', 'taraz/no-raw-token-literals'],
-        },
+        { description: 'colors in curly arguments, which native rules skip', code: '@function --pass(--arg) { result: var(--arg); } @layer a { .card { --fg: --pass({red}); --bg: --pass({#abc}); } }', rules: ['taraz/no-raw-token-literals', 'taraz/no-raw-token-literals'] },
     ])('gives $description', async ({ code, rules }) => {
         await expect(rulesOf(code, { extends: [taraz] })).resolves.toStrictEqual(rules);
     });
 
     it.for([
-        {
-            description: 'valid custom functions',
-            code: '@function --step(--n <number>, --pct <percentage>) returns <length> {\n    result: calc(var(--n) * 0.5rem);\n}\n\n@layer a {\n    .card {\n        padding: --step(2, 50%);\n    }\n}',
-            rules: [],
-        },
-        {
-            description: 'an invalid prelude and value',
-            code: '@function --tint(--base <color> --pct <percentage>) returns <color> {\n    result: var(--base);\n}\n\n@layer a {\n    .card {\n        width: bogus-value;\n    }\n}',
-            rules: ['at-rule-prelude-no-invalid', 'declaration-property-value-no-unknown'],
-        },
+        { description: 'valid custom functions', code: '@function --step(--n <number>, --pct <percentage>) returns <length> {\n    result: calc(var(--n) * 0.5rem);\n}\n\n@layer a {\n    .card {\n        padding: --step(2, 50%);\n    }\n}', rules: [] },
+        { description: 'an invalid prelude and value', code: '@function --tint(--base <color> --pct <percentage>) returns <color> {\n    result: var(--base);\n}\n\n@layer a {\n    .card {\n        width: bogus-value;\n    }\n}', rules: ['at-rule-prelude-no-invalid', 'declaration-property-value-no-unknown'] },
     ])('extends the syntax of native rules to $description', async ({ code, rules }) => {
         await expect(rulesOf(code, { extends: ['stylelint-config-standard', taraz] })).resolves.toStrictEqual(rules);
     });

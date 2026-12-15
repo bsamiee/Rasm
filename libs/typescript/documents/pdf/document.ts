@@ -6,12 +6,7 @@ import { Qpdf } from '#/qpdf';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const MUPDF = {
-    streams: { compressed: { compress: true }, decompressed: { decompress: true } },
-    garbage: { collect: 'yes', compact: 'compact', deduplicate: 'deduplicate' },
-    appearance: { missing: 'yes', all: 'all' },
-    encryption: { keep: 'keep', remove: 'none' },
-} as const;
+const MUPDF = { streams: { compressed: { compress: true }, decompressed: { decompress: true } }, garbage: { collect: 'yes', compact: 'compact', deduplicate: 'deduplicate' }, appearance: { missing: 'yes', all: 'all' }, encryption: { keep: 'keep', remove: 'none' } } as const;
 const ENGINE = { _tag: 'Engine', engine: 'mupdf' } as const satisfies PdfError['reason'];
 const BOXES = { MediaBox: true, CropBox: true, BleedBox: true, TrimBox: true, ArtBox: true } as const satisfies Record<PageBox, true>;
 

@@ -17,9 +17,7 @@ import { Mount } from '#/mount';
 
 const Listen = Config.schema(
     Schema.Struct({ HOST: Schema.optionalKey(Schema.NonEmptyString), PORT: Schema.Port }).check(
-        Schema.makeFilter(({ HOST, PORT }) => PORT !== 0 || (HOST !== undefined && Result.match(NetAddress.ipFromString(HOST), { onSuccess: NetAddress.isLoopback, onFailure: Function.constFalse })), {
-            expected: 'a nonzero port or port 0 with an explicit loopback IP address',
-        }),
+        Schema.makeFilter(({ HOST, PORT }) => PORT !== 0 || (HOST !== undefined && Result.match(NetAddress.ipFromString(HOST), { onSuccess: NetAddress.isLoopback, onFailure: Function.constFalse })), { expected: 'a nonzero port or port 0 with an explicit loopback IP address' }),
     ),
 );
 

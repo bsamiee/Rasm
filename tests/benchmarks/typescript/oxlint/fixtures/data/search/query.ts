@@ -21,23 +21,7 @@ const WORD_CHAR = /[\p{L}\p{Nd}]/u;
 const COMBINING_MARKS = /\p{M}/gu;
 const LEADING_DASHES = /(?<=^|\s)-+/gu;
 const SPAN_ORDER = Order.Tuple([Number.Order, Number.Order]);
-const SCORES = {
-    base: 10,
-    substringBase: 24,
-    exact: 20,
-    prefix: 12,
-    wholeTerm: 8,
-    leftBoundary: 6,
-    leftSubBoundary: 3,
-    rightBoundary: 4,
-    rightSubBoundary: 2,
-    contiguous: 6,
-    maxIntraPenalty: 5,
-    proximityBase: 10,
-    proximityCeiling: 16,
-    proximityStep: 2,
-    inOrder: 4,
-} as const;
+const SCORES = { base: 10, substringBase: 24, exact: 20, prefix: 12, wholeTerm: 8, leftBoundary: 6, leftSubBoundary: 3, rightBoundary: 4, rightSubBoundary: 2, contiguous: 6, maxIntraPenalty: 5, proximityBase: 10, proximityCeiling: 16, proximityStep: 2, inOrder: 4 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -232,10 +216,7 @@ const mergeRanges = (spans: readonly (readonly [start: number, end: number])[]):
             merged.pipe(
                 Chunk.last,
                 Option.filter(([, last]) => start <= last),
-                Option.match({
-                    onNone: () => merged.pipe(Chunk.append([start, end] as const)),
-                    onSome: ([first, last]) => merged.pipe(Chunk.dropRight(1), Chunk.append([first, Number.max(last, end)] as const)),
-                }),
+                Option.match({ onNone: () => merged.pipe(Chunk.append([start, end] as const)), onSome: ([first, last]) => merged.pipe(Chunk.dropRight(1), Chunk.append([first, Number.max(last, end)] as const)) }),
             ),
         ),
     );
@@ -286,10 +267,7 @@ const narrow = <H, T>(states: readonly { readonly owner: number; readonly score:
             onNonEmpty: (current) => {
                 const byOwner = Map.groupBy(match(input, current), Struct.get('owner'));
                 return current.flatMap((state) =>
-                    UndefinedOr.match(byOwner.get(state.owner), {
-                        onUndefined: Array.empty,
-                        onDefined: (matched) => [{ owner: state.owner, score: state.score + Number.ReducerMax.combineAll(Array.map(matched, Struct.get('score'))), hits: [...state.hits, ...Array.map(matched, Struct.get('hit'))] }],
-                    }),
+                    UndefinedOr.match(byOwner.get(state.owner), { onUndefined: Array.empty, onDefined: (matched) => [{ owner: state.owner, score: state.score + Number.ReducerMax.combineAll(Array.map(matched, Struct.get('score'))), hits: [...state.hits, ...Array.map(matched, Struct.get('hit'))] }] }),
                 );
             },
         }),

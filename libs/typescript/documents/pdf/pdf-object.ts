@@ -30,13 +30,7 @@ const numberTree = (node: PDFObject, seen: HashSet.HashSet<number> = HashSet.emp
 
 const PdfObject = {
     elements,
-    items: (value: PDFObject): readonly PDFObject[] =>
-        present(value).pipe(
-            Option.match({
-                onNone: Array.empty,
-                onSome: (held) => (held.isArray() ? elements(held) : [held]),
-            }),
-        ),
+    items: (value: PDFObject): readonly PDFObject[] => present(value).pipe(Option.match({ onNone: Array.empty, onSome: (held) => (held.isArray() ? elements(held) : [held]) })),
     pairs,
     entries: (container: PDFObject): readonly (readonly [string, PDFObject])[] => pairs(container).map(([key, value]) => [`${key}`, value] as const),
     names: (array: PDFObject): readonly string[] => elements(array).map((item) => item.asName()),

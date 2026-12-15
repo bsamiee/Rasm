@@ -14,9 +14,7 @@ const CHROME = { store: { size: 128, artwork: 96 }, unsized: 512 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class ChromeIcons extends Schema.Class<ChromeIcons, { readonly brand: unique symbol }>('ChromeIcons')({
-    files: Schema.Record(Schema.NonEmptyString, Schema.Uint8Array),
-}) {
+class ChromeIcons extends Schema.Class<ChromeIcons, { readonly brand: unique symbol }>('ChromeIcons')({ files: Schema.Record(Schema.NonEmptyString, Schema.Uint8Array) }) {
     static readonly build = Effect.fn('ChromeIcons.build')(function* (icon: Icon, { theme, icons, action = {} }: { readonly theme: Theme; readonly icons: Sizes; readonly action?: string | Sizes | undefined }) {
         const renderer = yield* Renderer;
         const [listed, shown] = yield* Effect.all([decode(icons), decode(Predicate.isString(action) ? { [CHROME.unsized]: action } : action)]);

@@ -21,15 +21,7 @@ type Mechanism = typeof Mechanism.Type;
 type Class = typeof CharacterClass.Type;
 type Positions = Extract<CharacterStyle['spacingTrim'], { readonly _tag: 'Positions' }>;
 type Spaced = Extract<CharacterStyle['autospace']['spacing'], { readonly _tag: 'Spaced' }>;
-type Item = {
-    readonly face: Face;
-    readonly font: ReturnType<typeof Variations.font>;
-    readonly synthesis: typeof Face.Synthesis.Type;
-    readonly run: typeof ShapedText.Run.Type;
-    readonly style: CharacterStyle;
-    readonly script: ScriptRun;
-    readonly words: Words;
-};
+type Item = { readonly face: Face; readonly font: ReturnType<typeof Variations.font>; readonly synthesis: typeof Face.Synthesis.Type; readonly run: typeof ShapedText.Run.Type; readonly style: CharacterStyle; readonly script: ScriptRun; readonly words: Words };
 type Unit = { readonly span: Span; readonly codePoint: number; readonly kind: Class; readonly size: number; readonly level: number };
 type Lever = { readonly mechanism: Mechanism; readonly capacity: number; readonly take: (state: Justification, amount: number) => Justification };
 
@@ -62,11 +54,7 @@ const FRENCH: Record<'before' | 'after', ReadonlyMap<number, readonly number[]>>
     after: new Map([[0xab, [0xa0, 0x20]]]),
 };
 const EXISTING = { insert: [], replace: [0x20] } as const satisfies Record<Spaced['existing'], readonly number[]>;
-const EXTENTS = {
-    word: (base) => base.word,
-    letter: (base) => base.slots.size * base.space,
-    glyph: (base) => base.glyph,
-} as const satisfies Record<keyof ParagraphStyle['spacing'], (base: Justification['base']) => number>;
+const EXTENTS = { word: (base) => base.word, letter: (base) => base.slots.size * base.space, glyph: (base) => base.glyph } as const satisfies Record<keyof ParagraphStyle['spacing'], (base: Justification['base']) => number>;
 const CATEGORIES: Record<ScriptRun['spacing'], { readonly spaces: (paragraph: ParagraphStyle) => Record<'word' | 'letter', readonly number[]>; readonly kashida?: typeof Kashida }> = {
     block: { spaces: ({ priority: { word, letter } }) => ({ word: [Math.max(word, letter)], letter: [Math.min(word, letter)] }) },
     clustered: { spaces: ({ priority: { word, letter } }) => ({ word: [Math.min(word, letter)], letter: [Math.max(word, letter)] }) },
@@ -163,10 +151,7 @@ class Justification extends Data.Class<
                   }, unjustified)
                 : unjustified;
         const finished = Array.map(fitted, (state) => state.finish());
-        return {
-            runs: Array.map(finished, Struct.pick(['shaped', 'face', 'font', 'ratios'])),
-            addedWidths: Record.map(Struct.Record(Mechanism.literals, 0), (_, mechanism) => Math.sumPrecise(finished.map(({ added }) => added[mechanism]))),
-        };
+        return { runs: Array.map(finished, Struct.pick(['shaped', 'face', 'font', 'ratios'])), addedWidths: Record.map(Struct.Record(Mechanism.literals, 0), (_, mechanism) => Math.sumPrecise(finished.map(({ added }) => added[mechanism]))) };
     };
 
     reshape(change: Partial<Pick<Justification, 'run' | 'words' | 'scales' | 'font'>>): Justification {
@@ -460,17 +445,7 @@ const spacing = (item: Item, { line, bounds }: { readonly line: Array.NonEmptyRe
     };
 };
 const prepare = (item: Item, paragraph: ParagraphStyle, { features, kerns, lead }: Pick<ReturnType<typeof spacing>, 'features' | 'kerns' | 'lead'>): Justification => {
-    const placed = {
-        ...item,
-        paragraph,
-        run: {
-            ...item.run,
-            features: [...alternate(item.style).pipe(Option.as(new Feature(Layout.justificationAlternates, 0)), Option.toArray), ...item.run.features, ...features],
-            kerns: [...kerns, ...item.run.kerns],
-        },
-        scales: new Map<number, number>(),
-        lead: lead * item.style.size,
-    };
+    const placed = { ...item, paragraph, run: { ...item.run, features: [...alternate(item.style).pipe(Option.as(new Feature(Layout.justificationAlternates, 0)), Option.toArray), ...item.run.features, ...features], kerns: [...kerns, ...item.run.kerns] }, scales: new Map<number, number>(), lead: lead * item.style.size };
     const shaped = shapedOf(placed);
     const state = new Justification({ ...placed, shaped, base: bases(placed, shaped), added: Struct.Record(Mechanism.literals, 0) });
     return CATEGORIES[item.script.spacing].kashida?.prepare(state) ?? state;

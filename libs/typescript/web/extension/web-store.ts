@@ -8,13 +8,7 @@ import { Manifest } from '#/manifest';
 const Revision = Schema.optionalKey(Schema.Struct({ state: Schema.String, distributionChannels: Schema.Array(Schema.Struct({ crxVersion: Manifest.fields.version })) }));
 const Flag = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)));
 
-class Status extends Schema.Class<Status, { readonly brand: unique symbol }>('Status')({
-    publishedItemRevisionStatus: Revision,
-    submittedItemRevisionStatus: Revision,
-    takenDown: Flag,
-    warned: Flag,
-    lastAsyncUploadState: Schema.optionalKey(Schema.String),
-}) {
+class Status extends Schema.Class<Status, { readonly brand: unique symbol }>('Status')({ publishedItemRevisionStatus: Revision, submittedItemRevisionStatus: Revision, takenDown: Flag, warned: Flag, lastAsyncUploadState: Schema.optionalKey(Schema.String) }) {
     get revisions() {
         return [this.publishedItemRevisionStatus, this.submittedItemRevisionStatus].filter(Predicate.isNotUndefined);
     }

@@ -37,11 +37,7 @@ const theme = {
             { size: 40, em: -0.02 },
         ],
     }),
-    fonts: {
-        body: { families: [String.raw`A"pec\Lab`, 'sans-serif'], fallback: FontFallback.make({ local: ['Test"Font'], sizeAdjust: 1.05, ascentOverride: 0.8, descentOverride: 0.2, lineGapOverride: 0 }) },
-        heading: { families: ['Heading\nFont', 'serif'] },
-        code: { families: ['ui-monospace', 'Mono'] },
-    },
+    fonts: { body: { families: [String.raw`A"pec\Lab`, 'sans-serif'], fallback: FontFallback.make({ local: ['Test"Font'], sizeAdjust: 1.05, ascentOverride: 0.8, descentOverride: 0.2, lineGapOverride: 0 }) }, heading: { families: ['Heading\nFont', 'serif'] }, code: { families: ['ui-monospace', 'Mono'] } },
     space: { ratio: 2, steps: { negative: 3, positive: 2 }, pairs: [[-3, 2]] },
     radius: 0.5,
     motion: { base: Duration.millis(200), ratio: 2, steps: 3, bounce: 0.4 },
@@ -52,10 +48,7 @@ const theme = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const form = Schema.Struct({
-    contact: Schema.Struct({ email: Schema.String.check(Schema.isPattern(/@/u, { expected: 'email contains @' })) }),
-    guests: Schema.Array(Schema.Struct({ age: Schema.Int.check(Schema.isGreaterThanOrEqualTo(18, { expected: 'adult age' })) })),
-});
+const form = Schema.Struct({ contact: Schema.Struct({ email: Schema.String.check(Schema.isPattern(/@/v, { expected: 'email contains @' })) }), guests: Schema.Array(Schema.Struct({ age: Schema.Int.check(Schema.isGreaterThanOrEqualTo(18, { expected: 'adult age' })) })) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -122,17 +115,13 @@ describe('theme contract', () => {
         });
         assert.strictEqual(tokens['--space-s'], 'clamp(1rem, 0.9167rem + 0.4167vw, 1.25rem)');
         assert.strictEqual(tokens['--space-3xs-l'], 'clamp(0.125rem, -1.5rem + 8.125vw, 5rem)');
-        assert.match(token(tokens, '--text-0'), /^clamp\(/u);
+        assert.match(token(tokens, '--text-0'), /^clamp\(/v);
         assert.deepStrictEqual(built.mediaQueries(), ['--columns-2 (width >= 84ch)', '--columns-3 (width >= 126ch)', '--columns-4 (width >= 168ch)']);
         assert.deepStrictEqual(
             rules(css.nodes, 'custom-media').map(({ params }) => params),
             built.mediaQueries(),
         );
-        assert.deepStrictEqual(declarations(atRuleNodes(css.nodes, 'property', '--radius')), {
-            syntax: "'<length>'",
-            inherits: 'true',
-            'initial-value': '0px',
-        });
+        assert.deepStrictEqual(declarations(atRuleNodes(css.nodes, 'property', '--radius')), { syntax: "'<length>'", inherits: 'true', 'initial-value': '0px' });
         assert.strictEqual(declarations(atRuleNodes(css.nodes, 'font-face', ''))['src'], String.raw`local("Test\22 Font")`);
     });
 
@@ -142,13 +131,8 @@ describe('theme contract', () => {
             @custom-media --columns-2 (width > 93ch);
             @media (--columns-2) { main { display: grid; } }
             @media (--columns-3) { nav { display: flex; } }`;
-        const filter = { id: /^layout\.css$/u };
-        const output = await build({
-            configFile: false,
-            logLevel: 'silent',
-            plugins: [ThemePlugin(Theme.make(theme)), { name: 'fixture:layout', resolveId: { filter, handler: (id) => id }, load: { filter, handler: () => css } }],
-            build: { write: false, cssMinify: false, rolldownOptions: { input: 'layout.css' } },
-        });
+        const filter = { id: /^layout\.css$/v };
+        const output = await build({ configFile: false, logLevel: 'silent', plugins: [ThemePlugin(Theme.make(theme)), { name: 'fixture:layout', resolveId: { filter, handler: (id) => id }, load: { filter, handler: () => css } }], build: { write: false, cssMinify: false, rolldownOptions: { input: 'layout.css' } } });
         assert('output' in output);
         const asset = output.output.find((file) => file.fileName.endsWith('.css'));
         assert(asset?.type === 'asset');
@@ -167,12 +151,7 @@ describe('theme contract', () => {
     it('emits shadow-safe CSS without @property rules, supports static scales, and emits optional glass tokens', () => {
         const staticTheme = Theme.make({
             ...theme,
-            type: TypeScale.make({
-                progression: { _tag: 'Static', size: 16, ratio: 1.25 },
-                range: { negative: 1, positive: 2 },
-                leading: [{ size: 16, ratio: 1.4 }],
-                tracking: [{ size: 16, em: 0 }],
-            }),
+            type: TypeScale.make({ progression: { _tag: 'Static', size: 16, ratio: 1.25 }, range: { negative: 1, positive: 2 }, leading: [{ size: 16, ratio: 1.4 }], tracking: [{ size: 16, em: 0 }] }),
             material: { backdrops: [Schema.decodeSync(Color.FromInput)('#000000'), Schema.decodeSync(Color.FromInput)('#ffffff')] },
         });
         const shadowCss = staticTheme.toShadowCss().pipe(Result.getOrThrow, parse);
@@ -181,8 +160,8 @@ describe('theme contract', () => {
         const shadowTokens = rootTokens(tokenNodes(shadowCss.nodes), ':host, :host > [popover]');
         assert.strictEqual(shadowTokens['--space-s'], '1rem');
         assert.notInclude(token(shadowTokens, '--space-3xs'), 'NaN');
-        assert.match(token(shadowTokens, '--glass-start'), /^light-dark\(/u);
-        assert.match(token(shadowTokens, '--glass-hairline'), /^light-dark\(/u);
+        assert.match(token(shadowTokens, '--glass-start'), /^light-dark\(/v);
+        assert.match(token(shadowTokens, '--glass-hairline'), /^light-dark\(/v);
         assert.strictEqual(shadowTokens['--glass-saturate'], '1.75');
 
         const unlayered = staticTheme.toCss({ declarations: 'inline', layer: null }).pipe(Result.getOrThrow, parse);
@@ -197,7 +176,7 @@ describe('theme contract', () => {
         const root = parse(surfaceCss);
         const directDecls = new Set<Declaration>();
         const allDecls = new Set<Declaration>();
-        root.walkRules(/data-surface=['"]glass['"]/u, (rule) => {
+        root.walkRules(/data-surface=["']glass["']/v, (rule) => {
             rule.nodes
                 .filter((node): node is Declaration => node.type === 'decl')
                 .forEach((decl) => {
@@ -226,8 +205,8 @@ describe('theme contract', () => {
         const sheet = Theme.make(theme).toCss().pipe(Result.getOrThrow, parse);
         const nodes = tokenNodes(sheet.nodes);
         const tokens = rootTokens(nodes);
-        assert.match(token(tokens, '--ease-effects'), /^linear\(/u);
-        assert.match(token(tokens, '--ease-spatial'), /^linear\(/u);
+        assert.match(token(tokens, '--ease-effects'), /^linear\(/v);
+        assert.match(token(tokens, '--ease-spatial'), /^linear\(/v);
         assert.notStrictEqual(tokens['--ease-effects'], tokens['--ease-spatial']);
         const errors = ['effects', 'spatial'].map((family) => {
             const duration = (step: number) => Number.parseFloat(token(tokens, `--duration-${family}-${step}`));
@@ -237,21 +216,12 @@ describe('theme contract', () => {
             { positive: true, secondMatchesRatio: true, thirdMatchesRatio: true },
             { positive: true, secondMatchesRatio: true, thirdMatchesRatio: true },
         ]);
-        assert.deepStrictEqual(rootTokens(atRuleNodes(nodes, 'media', '(prefers-reduced-motion: reduce)')), {
-            '--duration-spatial-1': '0s',
-            '--duration-spatial-2': '0s',
-            '--duration-spatial-3': '0s',
-        });
+        assert.deepStrictEqual(rootTokens(atRuleNodes(nodes, 'media', '(prefers-reduced-motion: reduce)')), { '--duration-spatial-1': '0s', '--duration-spatial-2': '0s', '--duration-spatial-3': '0s' });
     });
 
     it.effect.prop(
         'preserves cascade and shadow-CSS invariants across arbitrary theme geometry parameters',
-        {
-            radius: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4 })),
-            focusRing: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 6 })),
-            measure: Schema.Int.check(Schema.isBetween({ minimum: 30, maximum: 90 })),
-            columns: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 5 })),
-        },
+        { radius: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4 })), focusRing: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 6 })), measure: Schema.Int.check(Schema.isBetween({ minimum: 30, maximum: 90 })), columns: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 5 })) },
         Effect.fnUntraced(function* ({ radius, focusRing, measure, columns }) {
             const built = yield* Theme.makeEffect({ ...theme, radius, focusRing, containers: { measure, columns } });
             const pageCss = built.toCss().pipe(Result.getOrThrow, parse);
@@ -270,11 +240,7 @@ describe('localization and appearance', () => {
     const messages = Messages.make(
         'en',
         { heading: 'Default', items: { one: (count: string) => `${count} file`, other: (count: string) => `${count} files` }, summary: ({ list }: { readonly list: string }) => list },
-        {
-            'zh-Hant': { heading: 'Traditional', items: { other: (count) => count }, summary: ({ list }) => list },
-            'zh-TW': { heading: 'Taiwan', items: { other: (count) => count }, summary: ({ list }) => list },
-            zh: { heading: 'Chinese', items: { other: (count) => count }, summary: ({ list }) => list },
-        },
+        { 'zh-Hant': { heading: 'Traditional', items: { other: (count) => count }, summary: ({ list }) => list }, 'zh-TW': { heading: 'Taiwan', items: { other: (count) => count }, summary: ({ list }) => list }, zh: { heading: 'Chinese', items: { other: (count) => count }, summary: ({ list }) => list } },
     );
 
     it.each([
@@ -580,11 +546,7 @@ describe('keyboard session fsm and layout service', () => {
 
     it.prop(
         'preserves tap-commit, latch-retention, and active-cancellation invariants across arbitrary timings',
-        {
-            delayMs: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 400 })),
-            startAt: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_000 })),
-            text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(8)),
-        },
+        { delayMs: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 400 })), startAt: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_000 })), text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(8)) },
         ({ delayMs, startAt, text }) => {
             const opts = KeyboardSession.Options.make({ armDelay: Duration.millis(delayMs) });
             const armed = KeyboardSession.transition(KeyboardSession.initial, KeyboardSession.Event.cases.Invoked.make({ at: startAt }), opts);

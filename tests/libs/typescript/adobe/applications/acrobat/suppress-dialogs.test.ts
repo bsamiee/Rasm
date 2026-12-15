@@ -52,18 +52,11 @@ const positional = (index: number, value: unknown): unknown[] => Array.makeBy(in
 
 const makeTrackedHost = (methods: readonly string[], extra: Record<string, unknown> = {}) => {
     const call = vi.fn<(method: string, ...args: readonly unknown[]) => { readonly called: string; readonly count: number }>((method, ...args) => ({ called: method, count: args.length }));
-    const target: Record<string, unknown> = {
-        ...extra,
-        ...Record.fromEntries(methods.map((method) => [method, (...args: readonly unknown[]) => call(method, ...args)])),
-    };
+    const target: Record<string, unknown> = { ...extra, ...Record.fromEntries(methods.map((method) => [method, (...args: readonly unknown[]) => call(method, ...args)])) };
     return { target, calls: () => call.mock.calls.map(([method]) => method) };
 };
 
-const catchRefusal = (run: () => unknown) =>
-    Result.match(Result.try({ try: run, catch: Schema.decodeUnknownSync(Completion.cases.IllegalArgument) }), {
-        onSuccess: () => assert.fail('expected refusal'),
-        onFailure: (error) => error,
-    });
+const catchRefusal = (run: () => unknown) => Result.match(Result.try({ try: run, catch: Schema.decodeUnknownSync(Completion.cases.IllegalArgument) }), { onSuccess: () => assert.fail('expected refusal'), onFailure: (error) => error });
 
 const invokeMethod = (receiver: unknown, method: string, args: readonly unknown[]): unknown => {
     const fn = prop(receiver, method);
@@ -154,10 +147,7 @@ it('object.importTextData and object.exportDataObject enforce composed rules', (
 
     assert.include(catchRefusal(() => invokeMethod(wrappedDoc, 'exportDataObject', ['a', '/tmp/a', true])).message, 'bAllowAuth');
     assert.isUndefined(invokeMethod(wrappedDoc, 'exportDataObject', [{ cName: 'a', bAllowAuth: false }]));
-    assert.deepStrictEqual(invokeMethod(wrappedDoc, 'exportDataObject', [{ cName: 'a', cDIPath: '/tmp/a', bAllowAuth: false }]), {
-        called: 'exportDataObject',
-        count: 1,
-    });
+    assert.deepStrictEqual(invokeMethod(wrappedDoc, 'exportDataObject', [{ cName: 'a', cDIPath: '/tmp/a', bAllowAuth: false }]), { called: 'exportDataObject', count: 1 });
     assert.deepStrictEqual(tracked.calls(), ['importTextData', 'exportDataObject']);
 });
 
@@ -248,12 +238,7 @@ it('preserves membrane identity, unwraps setters and cyclic plain objects, bridg
             this.title = title;
         }
     }
-    const doc: { value: unknown; readonly accept: (payload: unknown) => unknown; readonly runCallback: (cb: (arg: unknown) => unknown) => unknown; readonly list: () => readonly unknown[] } = {
-        value: undefined,
-        accept,
-        runCallback: (cb: (arg: unknown) => unknown) => cb(doc),
-        list: () => [doc],
-    };
+    const doc: { value: unknown; readonly accept: (payload: unknown) => unknown; readonly runCallback: (cb: (arg: unknown) => unknown) => unknown; readonly list: () => readonly unknown[] } = { value: undefined, accept, runCallback: (cb: (arg: unknown) => unknown) => cb(doc), list: () => [doc] };
     const { root, wrap, unwrap } = suppressDialogs({ app: {}, doc, Report });
     const wrappedDoc = prop(root, 'doc');
     const wrappedReport = prop(root, 'Report');

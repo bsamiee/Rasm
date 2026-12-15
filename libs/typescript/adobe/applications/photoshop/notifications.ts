@@ -7,13 +7,7 @@ import type { Photoshop } from '#/scripting/application';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const decodeDocumentEvent = Schema.decodeUnknownOption(Schema.Struct({ documentID: Schema.Int }));
-const decodeModalState = Schema.decodeUnknownOption(
-    Schema.Struct({
-        level: Schema.Int,
-        kind: Schema.optionalKey(Schema.Struct({ _enum: Schema.String, value: Schema.String }).pipe(Schema.encodeKeys({ value: '_value' }))),
-        title: Schema.optionalKey(Schema.String),
-    }),
-);
+const decodeModalState = Schema.decodeUnknownOption(Schema.Struct({ level: Schema.Int, kind: Schema.optionalKey(Schema.Struct({ _enum: Schema.String, value: Schema.String }).pipe(Schema.encodeKeys({ value: '_value' }))), title: Schema.optionalKey(Schema.String) }));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -25,14 +19,7 @@ class Notifications extends Context.Service<Notifications>()('@rasm/photoshop/no
                 Option.flatMap(({ level, kind, title }) => Option.map(Option.fromUndefinedOr(kind?.value ?? title), (operation) => ({ level, operation }))),
                 Option.match({ onNone: () => Effect.succeed(Result.failVoid), onSome: ({ level, operation }) => entered.pipe(SubscriptionRef.update(level > 0 ? Record.set(name, operation) : Record.remove(name)), Effect.as(Result.failVoid)) }),
             );
-        const handlers: Record.ReadonlyRecord<string, typeof toEvent> = {
-            open: toEvent,
-            save: toEvent,
-            close: toEvent,
-            select: () => Effect.succeed(Result.failVoid),
-            toolModalStateChanged: track,
-            modalStateChanged: track,
-        };
+        const handlers: Record.ReadonlyRecord<string, typeof toEvent> = { open: toEvent, save: toEvent, close: toEvent, select: () => Effect.succeed(Result.failVoid), toolModalStateChanged: track, modalStateChanged: track };
         const names = Record.keys(handlers);
         const changes = yield* UxpHost.listen<readonly [string, unknown]>(`notifications ${names.join(', ')}`, { add: (listener) => action.addNotificationListener(names, listener), remove: (listener) => action.removeNotificationListener(names, listener) }).pipe(
             Stream.mapEffect(([name, descriptor]) => Option.match(Record.get(handlers, name), { onNone: () => Effect.succeed(Result.failVoid), onSome: (handle) => handle(name, descriptor) })),

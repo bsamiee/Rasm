@@ -14,13 +14,7 @@ const ARCHIVE_DIGEST = `sha256:${hash('sha256', Buffer.from(ARCHIVE_CONTENT))}`;
 
 const rhino = {
     'rhino/marker-1.2.4-rh8-any.yak': ARCHIVE_CONTENT,
-    'rhino/project.json': Formatter.formatJson({
-        name: 'marker',
-        targets: {
-            pack: { executor: 'nx:noop', outputs: ['{projectRoot}/*.yak'] },
-            attach: { executor: '@rasm/nx:attach', dependsOn: ['pack'], inputs: [{ dependentTasksOutputFiles: '**/*' }] },
-        },
-    }),
+    'rhino/project.json': Formatter.formatJson({ name: 'marker', targets: { pack: { executor: 'nx:noop', outputs: ['{projectRoot}/*.yak'] }, attach: { executor: '@rasm/nx:attach', dependsOn: ['pack'], inputs: [{ dependentTasksOutputFiles: '**/*' }] } } }),
 };
 
 const releaseJson = (tag: string, pages: readonly (readonly { readonly name: string; readonly digest: string | null }[])[] = [[]]) => Formatter.formatJson(pages.map((nodes) => ({ data: { repository: { release: { tagName: tag, releaseAssets: { nodes } } } } })));
@@ -53,12 +47,7 @@ describe('attach executor', () => {
             release: { groups: { tools: { projects: ['*'], projectsRelationship: 'independent', releaseTag: { pattern: '{releaseGroupName}/{projectName}@{version}' } } } },
             uploaded: ['release', 'upload', 'tools/marker@1.2.4', 'rhino/marker-1.2.4-rh8-any.yak'],
         },
-        {
-            case: 'prerelease only under release tag stating strictPreid false',
-            tags: ['marker@1.2.4-beta.1'],
-            release: { projects: ['*'], projectsRelationship: 'independent', releaseTag: { strictPreid: false } },
-            uploaded: ['release', 'upload', 'marker@1.2.4-beta.1', 'rhino/marker-1.2.4-rh8-any.yak'],
-        },
+        { case: 'prerelease only under release tag stating strictPreid false', tags: ['marker@1.2.4-beta.1'], release: { projects: ['*'], projectsRelationship: 'independent', releaseTag: { strictPreid: false } }, uploaded: ['release', 'upload', 'marker@1.2.4-beta.1', 'rhino/marker-1.2.4-rh8-any.yak'] },
         { case: 'prerelease only under default strict preid reading stable tags only', tags: ['marker@1.2.4-beta.1'], release: undefined, uploaded: [] },
     ])('uploads absent packed files without --clobber where HEAD holds $case: $uploaded', async ({ tags, release, uploaded }, { workspace, released }) => {
         const { graph, recorded } = released(rhino, tags, { release, lookup: `printf '%s\\n' '${releaseJson(tags.at(-1) ?? '')}'` });
@@ -105,7 +94,7 @@ describe('attach executor', () => {
     ])('fails without uploading when an existing release asset holds $case', async ({ digest }, { workspace, released }) => {
         const { graph, recorded } = released(rhino, ['marker@1.2.4'], { lookup: `printf '%s\\n' '${releaseJson('marker@1.2.4', [[{ name: 'marker-1.2.4-rh8-any.yak', digest }]])}'` });
 
-        await expect(attach({}, workspace.context({ graph, project: 'marker', target: 'attach' }))).rejects.toThrow(/^Expected "sha256:\w+"\n {2}at \["marker-1\.2\.4-rh8-any\.yak"\]$/u);
+        await expect(attach({}, workspace.context({ graph, project: 'marker', target: 'attach' }))).rejects.toThrow(/^Expected "sha256:\w+"\n {2}at \["marker-1\.2\.4-rh8-any\.yak"\]$/v);
         expect(recorded('gh.txt')).toStrictEqual([]);
     });
 
@@ -122,7 +111,7 @@ describe('attach executor', () => {
 
         const attached = attach({}, workspace.context({ graph, project: 'marker', target: 'attach' }));
 
-        await expect(attached).rejects.toThrow(/^gh api graphql .+ exited 1: HTTP 401: Bad credentials \(https:\/\/api\.github\.com\/graphql\)$/u);
+        await expect(attached).rejects.toThrow(/^gh api graphql .+ exited 1: HTTP 401: Bad credentials \(https:\/\/api\.github\.com\/graphql\)$/v);
         expect(recorded('gh.txt')).toStrictEqual([]);
     });
 
@@ -140,7 +129,7 @@ describe('attach executor', () => {
 
         await attach({ dryRun: true, __unparsed__: ['--dry-run=true', '--repo', 'owner/marker'] }, workspace.context({ graph, project: 'marker', target: 'attach' }));
 
-        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^would run: gh release upload .+ rhino\/marker-1\.2\.4-rh8-any\.yak --repo owner\/marker\n.+: gh release create .+ --verify-tag rhino\/marker-1\.2\.4-rh8-any\.yak --repo owner\/marker$/u));
+        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^would run: gh release upload .+ rhino\/marker-1\.2\.4-rh8-any\.yak --repo owner\/marker\n.+: gh release create .+ --verify-tag rhino\/marker-1\.2\.4-rh8-any\.yak --repo owner\/marker$/v));
         expect(recorded('gh.txt')).toStrictEqual([]);
     });
 

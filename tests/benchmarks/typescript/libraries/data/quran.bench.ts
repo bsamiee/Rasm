@@ -39,13 +39,7 @@ describe('@rasm/quran', () => {
                 surahs: Array.join([`${COLUMNS.surahs.number},${COLUMNS.surahs.name}`, ...Array.map(surahs, ({ number, names }) => `${number},${quoted(Array.headNonEmpty(names))}`)], SEPARATOR),
                 ayahs: Array.join([`${COLUMNS.ayahs.surah},${COLUMNS.ayahs.number},${COLUMNS.ayahs.text}`, ...Array.flatMap(surahs, ({ number, ayahs }) => Array.map(ayahs, (ayah) => `${number},${ayah.number},${quoted(ayah.text)}`))], SEPARATOR),
             });
-            return [
-                BenchmarkCase.async(bench, `corpus.decode ${count} ayahs`, {
-                    work: () => Effect.runPromise(Corpus.decode(source)),
-                    validate: (corpus) => assert.deepStrictEqual(outline(corpus.surahs), outline(surahs)),
-                    fingerprint: (corpus) => outline(corpus.surahs),
-                }),
-            ];
+            return [BenchmarkCase.async(bench, `corpus.decode ${count} ayahs`, { work: () => Effect.runPromise(Corpus.decode(source)), validate: (corpus) => assert.deepStrictEqual(outline(corpus.surahs), outline(surahs)), fingerprint: (corpus) => outline(corpus.surahs) })];
         });
         await Oracle.scale(bench, rows);
     });
@@ -59,12 +53,7 @@ describe('@rasm/quran', () => {
             const expected = Array.flatMap(surahs, ({ ayahs }) => Array.flatMap(ayahs, (ayah) => [...Option.toArray(ayah.basmalah), `${ayah.text}\u{A0}${ayah.marks(Option.none())[0]}`]))
                 .map((line) => `${line}${SEPARATOR}`)
                 .join('');
-            return [
-                BenchmarkCase.sync(bench, `corpus.text ${count} ayahs`, {
-                    work: () => Effect.runSync(Effect.forEach(selections, (selection) => hafs.text(selection, options))).join(''),
-                    validate: (text) => assert.strictEqual(text, expected),
-                }),
-            ];
+            return [BenchmarkCase.sync(bench, `corpus.text ${count} ayahs`, { work: () => Effect.runSync(Effect.forEach(selections, (selection) => hafs.text(selection, options))).join(''), validate: (text) => assert.strictEqual(text, expected) })];
         });
         await Oracle.scale(bench, rows);
     });

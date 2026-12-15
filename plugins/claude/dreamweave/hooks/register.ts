@@ -20,23 +20,14 @@ function register(on: On, options?: PluginOptions) {
             layer: Layer.mergeAll(Layer.effect(Memories, Memories.make), Layer.effect(Activity, Activity.make), Layer.effect(Settings, Settings.make), Layer.effect(RecallIndex, RecallIndex.make)),
             tools: indexGuard.tools,
             commands: dreamPass.commands,
-            render: {
-                state: Activity.pipe(Effect.map(Struct.get('stream')), Stream.unwrap),
-                SessionMode: (e, active, next) => next({ modes: [...e.props.modes, ...active] }),
-            },
+            render: { state: Activity.pipe(Effect.map(Struct.get('stream')), Stream.unwrap), SessionMode: (e, active, next) => next({ modes: [...e.props.modes, ...active] }) },
             hooks: {
                 ...indexGuard.hooks,
                 ...dreamPass.hooks,
-                'config.set': {
-                    match: { key: /^dreamweave\./u },
-                    run: (e, next) => Effect.tap(next(e), (answer) => (answer.deny === undefined ? Settings.use((settings) => settings.apply(e.key, answer.value)) : Effect.void)),
-                },
-                'agent.offer': {
-                    match: { agent: /^dreamweave:(?:capture|dream)$/u },
-                    run: () => Effect.succeed({ isOffered: false }),
-                },
+                'config.set': { match: { key: /^dreamweave\./v }, run: (e, next) => Effect.tap(next(e), (answer) => (answer.deny === undefined ? Settings.use((settings) => settings.apply(e.key, answer.value)) : Effect.void)) },
+                'agent.offer': { match: { agent: /^dreamweave:(?:capture|dream)$/v }, run: () => Effect.succeed({ isOffered: false }) },
                 'agent.spawn': {
-                    match: { subagentType: /^dreamweave:(?:capture|dream)$/u },
+                    match: { subagentType: /^dreamweave:(?:capture|dream)$/v },
                     run: (e, next) =>
                         Effect.tap(next(e), (result) =>
                             Option.fromUndefinedOr(result.agentId).pipe(
@@ -45,10 +36,7 @@ function register(on: On, options?: PluginOptions) {
                             ),
                         ),
                 },
-                'agent.report': {
-                    match: { subagentType: /^dreamweave:(?:capture|dream)$/u },
-                    run: (e) => Memories.use((memories) => memories.unregisterAgent(e.agentId)).pipe(Effect.as({ consumed: 'dreamweave' })),
-                },
+                'agent.report': { match: { subagentType: /^dreamweave:(?:capture|dream)$/v }, run: (e) => Memories.use((memories) => memories.unregisterAgent(e.agentId)).pipe(Effect.as({ consumed: 'dreamweave' })) },
                 'turn.complete': Effect.fnUntraced(function* (e, next) {
                     const answer = yield* next(e);
                     const answered = Effect.gen(function* () {

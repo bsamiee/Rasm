@@ -36,22 +36,14 @@ const toPrimitiveAttribute = (value: unknown): Option.Option<AttributePrimitive>
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique symbol }>('ReasonError')({
-    reason: Schema.Struct({ _tag: Schema.String }),
-    subject: Schema.String,
-    cause: Schema.optionalKey(Schema.Defect()),
-    message: Schema.String,
-}) {
+class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique symbol }>('ReasonError')({ reason: Schema.Struct({ _tag: Schema.String }), subject: Schema.String, cause: Schema.optionalKey(Schema.Defect()), message: Schema.String }) {
     // --- [CONSTRUCTORS]
 
     static tagged<Self>() {
         return <const Tag extends string, const Cases extends Record.ReadonlyRecord<string, Schema.Struct.Fields>>(tag: Tag, cases: Cases) =>
             ReasonError.extend<
                 Self,
-                Pick<typeof ReasonError, 'describe'> & {
-                    readonly of: (reason: ReturnType<typeof Schema.TaggedUnion<Cases>>['Type'], subject: string, cause?: unknown) => Self;
-                    readonly from: (reason: ReturnType<typeof Schema.TaggedUnion<Cases>>['Type'], subject: string) => (cause?: unknown) => Self;
-                }
+                Pick<typeof ReasonError, 'describe'> & { readonly of: (reason: ReturnType<typeof Schema.TaggedUnion<Cases>>['Type'], subject: string, cause?: unknown) => Self; readonly from: (reason: ReturnType<typeof Schema.TaggedUnion<Cases>>['Type'], subject: string) => (cause?: unknown) => Self }
             >(tag)({ _tag: Schema.tag(tag), reason: Schema.TaggedUnion(cases) });
     }
 
@@ -77,10 +69,7 @@ class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique sym
                 Result.fromOption(Function.constVoid),
             ),
         );
-        return Array.matchLeft(entries, {
-            onEmpty: () => summary,
-            onNonEmpty: ([, first], rest) => (Array.isReadonlyArrayEmpty(rest) ? `${summary} (${first})` : `${summary} (${entries.map(([field, text]) => `${String.noCase(field)} ${text}`).join(', ')})`),
-        });
+        return Array.matchLeft(entries, { onEmpty: () => summary, onNonEmpty: ([, first], rest) => (Array.isReadonlyArrayEmpty(rest) ? `${summary} (${first})` : `${summary} (${entries.map(([field, text]) => `${String.noCase(field)} ${text}`).join(', ')})`) });
     }
 
     // --- [REPORTING]

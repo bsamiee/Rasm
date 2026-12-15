@@ -22,7 +22,7 @@ const PERCENT = 100;
 const DIGITS = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 5 });
 const SPACE = ' ';
 const RESOURCE = 'GlyphLess';
-const COMPONENT = /^(?:uni(?<sequence>(?:[\dA-F]{4})+)|u(?<single>[\dA-F]{4,6}))$/u;
+const COMPONENT = /^(?:uni(?<sequence>(?:[\dA-F]{4})+)|u(?<single>[\dA-F]{4,6}))$/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -35,7 +35,7 @@ const GlyphName = Schema.String.check(Schema.makeFilter((name) => name.split('_'
                     .split('_')
                     .flatMap((part) => {
                         const { sequence, single } = COMPONENT.exec(part)?.groups ?? {};
-                        return [...(sequence?.match(/[\dA-F]{4}/gu) ?? []), ...Option.toArray(Option.fromUndefinedOr(single))];
+                        return [...(sequence?.match(/[\dA-F]{4}/gv) ?? []), ...Option.toArray(Option.fromUndefinedOr(single))];
                     })
                     .map((hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
                     .join(''),
@@ -89,10 +89,7 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
                 const { bounds } = Quad.make(corners);
                 return found.some((other) => Option.exists(bounds.intersect(other), ({ area }) => area > 0)) || bounds.isEmpty
                     ? []
-                    : Array.match(Array.sortWith(Recognition.graphemes(text), Struct.get('slot'), Order.Number).map(Struct.get('text')), {
-                          onEmpty: () => [],
-                          onNonEmpty: (glyphs) => [{ glyphs, corners: Record.map(corners, ({ x, y }) => Point.of(a * x + c * y + e, b * x + d * y + f)) }],
-                      });
+                    : Array.match(Array.sortWith(Recognition.graphemes(text), Struct.get('slot'), Order.Number).map(Struct.get('text')), { onEmpty: () => [], onNonEmpty: (glyphs) => [{ glyphs, corners: Record.map(corners, ({ x, y }) => Point.of(a * x + c * y + e, b * x + d * y + f)) }] });
             }),
         )
         .filter(Array.isReadonlyArrayNonEmpty);

@@ -46,10 +46,7 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
     const currentRepository = yield* requireValue(Record.get(repositories, name), `Repository row of ${name}`);
     const releaseEnvironment = yield* requireValue(Record.get(currentRepository.environments, 'release'), `Release environment of ${name}`);
     const deployEnvironment = yield* requireValue(Record.get(currentRepository.environments, 'deploy'), `Deploy environment of ${name}`);
-    const configs = {
-        release: doppler.createEnvironment(currentRepository.project, currentRepository.dopplerProject, 'release'),
-        deploy: doppler.createEnvironment(currentRepository.project, currentRepository.dopplerProject, 'deploy'),
-    };
+    const configs = { release: doppler.createEnvironment(currentRepository.project, currentRepository.dopplerProject, 'release'), deploy: doppler.createEnvironment(currentRepository.project, currentRepository.dopplerProject, 'deploy') };
 
     // --- [ACCOUNTS]
 
@@ -60,10 +57,7 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
         repositoryName: name,
         repoId: currentRepository.repoId,
         repository: currentRepository.repository,
-        environments: {
-            release: { environment: releaseEnvironment, variables: { CHROME_WEB_STORE_PUBLISHER: inventory.chromeWebStore.publisherId, SPARKLE_FEED_BUCKET: updatesBucket.name, RCLONE_S3_ENDPOINT: updatesCredentials.endpoint.origin } },
-            deploy: { environment: deployEnvironment, variables: {} },
-        },
+        environments: { release: { environment: releaseEnvironment, variables: { CHROME_WEB_STORE_PUBLISHER: inventory.chromeWebStore.publisherId, SPARKLE_FEED_BUCKET: updatesBucket.name, RCLONE_S3_ENDPOINT: updatesCredentials.endpoint.origin } }, deploy: { environment: deployEnvironment, variables: {} } },
     });
     const organization = getZeroTrustOrganizationOutput({ accountId });
     const vault = getVaultOutput({ name: inventory.onePasswordVault }).uuid;

@@ -12,15 +12,7 @@ import { CST, Parser } from 'yaml';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const KINDS: Record.ReadonlyRecord<string, 'catalog' | 'dependency' | 'override' | 'patch' | 'include'> = {
-    catalog: 'catalog',
-    dependencies: 'dependency',
-    devDependencies: 'dependency',
-    optionalDependencies: 'dependency',
-    overrides: 'override',
-    patchedDependencies: 'patch',
-    include: 'include',
-};
+const KINDS: Record.ReadonlyRecord<string, 'catalog' | 'dependency' | 'override' | 'patch' | 'include'> = { catalog: 'catalog', dependencies: 'dependency', devDependencies: 'dependency', optionalDependencies: 'dependency', overrides: 'override', patchedDependencies: 'patch', include: 'include' };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -134,7 +126,7 @@ const upgrade = executor(
         const primary = (yield* Effect.forEach(files, (file) => open(file, false), { concurrency: 'unbounded' })).flat();
         const included = yield* present(
             Array.difference(
-                primary.flatMap(({ file, name, kind }) => (kind === 'include' && /^\.\.?\//u.test(name) ? [posix.join(posix.dirname(file), name)] : [])),
+                primary.flatMap(({ file, name, kind }) => (kind === 'include' && /^\.\.?\//v.test(name) ? [posix.join(posix.dirname(file), name)] : [])),
                 files,
             ),
         );

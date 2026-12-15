@@ -28,14 +28,7 @@ it.beforeEach(({ workspace }) => {
 
 describe('benchmark runs', () => {
     it('runs a real Vitest 5 benchmark file cleanly for a standalone project without unapproved tags', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                ...ROOT,
-                'libs/a/package.json': '{"name":"a","type":"module"}',
-                'libs/a/vitest.config.ts': 'export default {};\n',
-                'libs/a/sum.bench.ts': BENCHMARK_FILE,
-            })
-            .graph(plugin);
+        const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/sum.bench.ts': BENCHMARK_FILE }).graph(plugin);
 
         expect(graph.nodes['a']?.data.tags ?? []).toStrictEqual([]);
         expect(graph.nodes['a']?.data.targets?.['test']).toBeUndefined();
@@ -100,18 +93,11 @@ describe('benchmark runs', () => {
             })
             .graph(plugin);
 
-        await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench' })).rejects.toSatisfy(refused(/boom/u));
+        await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench' })).rejects.toSatisfy(refused(/boom/v));
     });
 
     it('runs a standalone benchmark located under a custom test.dir cleanly', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                ...ROOT,
-                'libs/a/package.json': '{"name":"a","type":"module"}',
-                'libs/a/vitest.config.ts': "export default { test: { dir: './perf', benchmark: { include: ['*.bench.ts'] } } };\n",
-                'libs/a/perf/sum.bench.ts': BENCHMARK_FILE,
-            })
-            .graph(plugin);
+        const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': "export default { test: { dir: './perf', benchmark: { include: ['*.bench.ts'] } } };\n", 'libs/a/perf/sum.bench.ts': BENCHMARK_FILE }).graph(plugin);
 
         await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench' })).resolves.toMatchObject({ success: true });
     });
@@ -139,7 +125,7 @@ describe('benchmark runs', () => {
         expect(graph.nodes['adobe-suite']?.data.tags ?? []).toStrictEqual([]);
         expect(graph.nodes['adobe-suite']?.data.targets?.['bench']?.options).toMatchObject({ ecosystem: 'adobe' });
         await expect(workspace.execute(bench, { ...task, configuration: 'smoke' })).resolves.toMatchObject({ success: true });
-        await expect(workspace.execute(bench, task, { rounds: 1 })).rejects.toSatisfy(refused(/committed count baseline, run -c update/u));
+        await expect(workspace.execute(bench, task, { rounds: 1 })).rejects.toSatisfy(refused(/committed count baseline, run -c update/v));
 
         expect(existsSync(baselineHost)).toBe(false);
         await expect(workspace.execute(bench, { ...task, configuration: 'update' }, { rounds: 1 })).resolves.toMatchObject({ success: true });
@@ -154,18 +140,12 @@ describe('benchmark runs', () => {
 
         vi.stubEnv('FIXTURE_ALLOC', '1');
 
-        await expect(workspace.execute(bench, task, { rounds: 1 })).rejects.toSatisfy(refused(/zero-tolerance/u));
+        await expect(workspace.execute(bench, task, { rounds: 1 })).rejects.toSatisfy(refused(/zero-tolerance/v));
 
-        const loosenedDisk = new Suite({
-            ...committed,
-            benchmarks: committed.benchmarks.map((entry) => ({
-                ...entry,
-                metrics: { ...entry.metrics, leaked_handles: { samples: [1], polarity: 'lower', budget: 'zero-tolerance' } },
-            })),
-        }).encode();
+        const loosenedDisk = new Suite({ ...committed, benchmarks: committed.benchmarks.map((entry) => ({ ...entry, metrics: { ...entry.metrics, leaked_handles: { samples: [1], polarity: 'lower', budget: 'zero-tolerance' } } })) }).encode();
         workspace.write({ [relative(workspace.root, baselineFile)]: loosenedDisk });
 
-        await expect(workspace.execute(bench, { ...task, configuration: 'update' }, { rounds: 1 })).rejects.toSatisfy(refused(/floor-guard rejected loosened benchmark baseline/u));
+        await expect(workspace.execute(bench, { ...task, configuration: 'update' }, { rounds: 1 })).rejects.toSatisfy(refused(/floor-guard rejected loosened benchmark baseline/v));
 
         const ledger = await Stream.make(readFileSync(join(workspace.root, 'benchmarks/ledger/decision.tsv'), 'utf-8')).pipe(Stream.pipeThroughChannel(Csv.decodeString({ delimiter: '\t', headers: true })), Stream.runCollect, Effect.runPromise);
 
@@ -211,6 +191,6 @@ describe('benchmark runs', () => {
 
         vi.unstubAllEnvs();
 
-        expect(missing).toSatisfy(refused(/do not cover the measured/u));
+        expect(missing).toSatisfy(refused(/do not cover the measured/v));
     });
 });

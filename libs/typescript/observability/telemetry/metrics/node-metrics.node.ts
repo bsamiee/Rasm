@@ -234,18 +234,20 @@ const NodeMetrics = {
                                                 Tuple.make('memoryUsage', bytes, { [ATTR_SYSTEM_MEMORY_STATE]: state }),
                                                 ...Option.toArray(capacity).map((total) => Tuple.make('memoryUtilization', bytes / total, { [ATTR_SYSTEM_MEMORY_STATE]: state })),
                                             ]),
-                                            ...memory.pipe(Option.flatMapNullishOr(Struct.get('paging')), Option.toArray).flatMap((paging) => [
-                                                Tuple.make('pagingFaults', paging.faults),
-                                                ...Record.collect(
-                                                    {
-                                                        pageins: { [ATTR_SYSTEM_PAGING_DIRECTION]: SYSTEM_PAGING_DIRECTION_VALUE_IN, [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR },
-                                                        pageouts: { [ATTR_SYSTEM_PAGING_DIRECTION]: SYSTEM_PAGING_DIRECTION_VALUE_OUT, [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR },
-                                                        swapins: { [ATTR_SYSTEM_PAGING_DIRECTION]: SYSTEM_PAGING_DIRECTION_VALUE_IN, [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR },
-                                                        swapouts: { [ATTR_SYSTEM_PAGING_DIRECTION]: SYSTEM_PAGING_DIRECTION_VALUE_OUT, [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR },
-                                                    },
-                                                    (field, attributes) => Tuple.make('pagingOperations', paging[field], attributes),
-                                                ),
-                                            ]),
+                                            ...memory
+                                                .pipe(Option.flatMapNullishOr(Struct.get('paging')), Option.toArray)
+                                                .flatMap((paging) => [
+                                                    Tuple.make('pagingFaults', paging.faults),
+                                                    ...Record.collect(
+                                                        {
+                                                            pageins: { [ATTR_SYSTEM_PAGING_DIRECTION]: SYSTEM_PAGING_DIRECTION_VALUE_IN, [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR },
+                                                            pageouts: { [ATTR_SYSTEM_PAGING_DIRECTION]: SYSTEM_PAGING_DIRECTION_VALUE_OUT, [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR },
+                                                            swapins: { [ATTR_SYSTEM_PAGING_DIRECTION]: SYSTEM_PAGING_DIRECTION_VALUE_IN, [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR },
+                                                            swapouts: { [ATTR_SYSTEM_PAGING_DIRECTION]: SYSTEM_PAGING_DIRECTION_VALUE_OUT, [ATTR_SYSTEM_PAGING_FAULT_TYPE]: SYSTEM_PAGING_FAULT_TYPE_VALUE_MAJOR },
+                                                        },
+                                                        (field, attributes) => Tuple.make('pagingOperations', paging[field], attributes),
+                                                    ),
+                                                ]),
                                             ...Option.getOrElse(interfaces, Array.empty).flatMap(({ name, traffic }) =>
                                                 Record.collect(traffic, (direction, counters) => {
                                                     const attributes = { [ATTR_NETWORK_INTERFACE_NAME]: name, [ATTR_NETWORK_IO_DIRECTION]: direction };

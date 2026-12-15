@@ -33,21 +33,13 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('keys', (method
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const [dir, ca, subject] = yield* Effect.all([fs.makeTempDirectoryScoped(), SshKey.generate('ed25519'), SshKey.generate('ed25519')], { concurrency: 'unbounded' });
             const issuedAt = yield* DateTime.now;
-            const cert = yield* SshKey.issueCertificate({
-                publicKey: subject.publicKey,
-                caPrivateKey: ca.privateKey,
-                keyId: 'fp-cert',
-                principals: ['root'],
-                type: 'user',
-                validAfter: issuedAt,
-                validFor: Duration.hours(1),
-            });
+            const cert = yield* SshKey.issueCertificate({ publicKey: subject.publicKey, caPrivateKey: ca.privateKey, keyId: 'fp-cert', principals: ['root'], type: 'user', validAfter: issuedAt, validFor: Duration.hours(1) });
             const pubFile = path.join(dir, 'subject.pub');
             const certFile = path.join(dir, 'subject-cert.pub');
             yield* Effect.all([fs.writeFileString(pubFile, `${subject.publicKey}\n`), fs.writeFileString(certFile, `${cert}\n`)]);
             const [keyOutput, certOutput] = yield* Effect.all([run(['ssh-keygen', '-lf', pubFile, '-E', 'sha256']), run(['ssh-keygen', '-lf', certFile, '-E', 'sha256'])], { concurrency: 'unbounded' });
-            const [, expectedKey] = keyOutput.stdout.trim().split(/\s+/u);
-            const [, expectedCert] = certOutput.stdout.trim().split(/\s+/u);
+            const [, expectedKey] = keyOutput.stdout.trim().split(/\s+/v);
+            const [, expectedCert] = certOutput.stdout.trim().split(/\s+/v);
             const [, keyBody] = subject.publicKey.split(' ');
             assertTrue(typeof keyBody === 'string');
             const expectedSha512 = `SHA512:${hash('sha512', Buffer.from(keyBody, 'base64'), 'buffer').toBase64({ omitPadding: true })}`;
@@ -109,15 +101,7 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('keys', (method
             const issuedAt = DateTime.makeUnsafe('2026-01-02T03:04:05Z');
             const midpoint = DateTime.makeUnsafe('2026-01-02T03:34:05Z');
             const validBefore = DateTime.makeUnsafe('2026-01-02T04:04:05Z');
-            const hostCert = yield* SshKey.issueCertificate({
-                publicKey: subject.publicKey,
-                caPrivateKey: ca.privateKey,
-                keyId: 'edge-host',
-                principals: ['web.example.internal', 'api.example.internal'],
-                type: 'host',
-                validAfter: issuedAt,
-                validBefore,
-            });
+            const hostCert = yield* SshKey.issueCertificate({ publicKey: subject.publicKey, caPrivateKey: ca.privateKey, keyId: 'edge-host', principals: ['web.example.internal', 'api.example.internal'], type: 'host', validAfter: issuedAt, validBefore });
             const parsedHost = yield* SshKey.parseCertificate(hostCert);
             assert.strictEqual(parsedHost.type, 'host');
             assert.deepStrictEqual(parsedHost.principals, ['web.example.internal', 'api.example.internal']);
@@ -134,17 +118,7 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('keys', (method
         Effect.fnUntraced(function* () {
             const [ca, subject] = yield* Effect.all([SshKey.generate('ed25519'), SshKey.generate('ed25519')], { concurrency: 'unbounded' });
             const issuedAt = DateTime.makeUnsafe('2026-01-02T03:04:05Z');
-            const conflictingBounds = yield* Effect.flip(
-                SshKey.issueCertificate({
-                    publicKey: subject.publicKey,
-                    caPrivateKey: ca.privateKey,
-                    keyId: 'conflict',
-                    principals: ['root'],
-                    validAfter: issuedAt,
-                    validBefore: DateTime.addDuration(issuedAt, Duration.hours(1)),
-                    validFor: Duration.hours(1),
-                }),
-            );
+            const conflictingBounds = yield* Effect.flip(SshKey.issueCertificate({ publicKey: subject.publicKey, caPrivateKey: ca.privateKey, keyId: 'conflict', principals: ['root'], validAfter: issuedAt, validBefore: DateTime.addDuration(issuedAt, Duration.hours(1)), validFor: Duration.hours(1) }));
             assert.strictEqual(conflictingBounds.reason._tag, 'Protocol');
         }),
     );

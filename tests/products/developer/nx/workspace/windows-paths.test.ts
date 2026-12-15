@@ -12,9 +12,7 @@ vi.mock(import('node:path'), async (actual) => {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const files = {
-    'package.json': '{ "name": "repo" }',
-};
+const files = { 'package.json': '{ "name": "repo" }' };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

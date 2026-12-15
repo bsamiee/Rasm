@@ -129,15 +129,7 @@ describe('Node telemetry SDK', () => {
                 yield* Effect.promise(() => provider.forceFlush());
 
                 expect(records.getFinishedLogRecords().map(({ body }) => body)).toContain('application log');
-            }).pipe(
-                Effect.provide(
-                    NodeTelemetry.layer({
-                        resource: { serviceName: 'diagnostic-fixture' },
-                        sinks,
-                        sdk: { logLevel: 'WARN', spanProcessors: [], metricReaders: [], logRecordProcessors: [new SimpleLogRecordProcessor({ exporter: records })] },
-                    }),
-                ),
-            );
+            }).pipe(Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'diagnostic-fixture' }, sinks, sdk: { logLevel: 'WARN', spanProcessors: [], metricReaders: [], logRecordProcessors: [new SimpleLogRecordProcessor({ exporter: records })] } })));
 
             expect(emit.mock.calls.filter(([entry]) => Array.ensure(entry.message)[0] === 'repeated').map(([entry]) => entry.logLevel)).toStrictEqual(['Warn', 'Error', 'Warn']);
             expect(process.report.filename).toBe(previousReport);
@@ -175,15 +167,7 @@ describe('Node telemetry SDK', () => {
                 yield* Effect.logInfo('local remains');
 
                 expect(exporter.getFinishedLogRecords()).toStrictEqual([]);
-            }).pipe(
-                Effect.provide(
-                    NodeTelemetry.layer({
-                        resource: { serviceName: 'declarative' },
-                        sinks,
-                        sdk: { logRecordProcessors: [new SimpleLogRecordProcessor({ exporter })] },
-                    }),
-                ),
-            );
+            }).pipe(Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'declarative' }, sinks, sdk: { logRecordProcessors: [new SimpleLogRecordProcessor({ exporter })] } })));
 
             expect(emit.mock.calls.flatMap(([entry]) => Array.ensure(entry.message).filter(Predicate.isString))).toContain('local remains');
             expect(logs.getLoggerProvider()).toBe(before);
@@ -289,19 +273,7 @@ describe('browser telemetry SDK', () => {
                 }).pipe(
                     Effect.provide(
                         Layer.effectContext(
-                            BrowserTelemetry.install({
-                                resource: { serviceName: 'browser' },
-                                enabled: false,
-                                setGlobals: false,
-                                session: false,
-                                document: false,
-                                instrumentations: false,
-                                logs: { processors: [processor] },
-                                traces: false,
-                                metrics: false,
-                                extraInstrumentations: [instrumentation],
-                                sinks: [],
-                            }),
+                            BrowserTelemetry.install({ resource: { serviceName: 'browser' }, enabled: false, setGlobals: false, session: false, document: false, instrumentations: false, logs: { processors: [processor] }, traces: false, metrics: false, extraInstrumentations: [instrumentation], sinks: [] }),
                         ),
                     ),
                 ),

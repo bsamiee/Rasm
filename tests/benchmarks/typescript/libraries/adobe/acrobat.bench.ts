@@ -12,18 +12,7 @@ const SIZES = Array.make(10, 500);
 // --- [MODELS] --------------------------------------------------------------------------
 
 const decodeCount = Schema.decodeUnknownSync(Schema.Int);
-const decodeReply = Schema.decodeSync(
-    Schema.fromJsonString(
-        Schema.TaggedStruct('Value', {
-            value: Schema.Struct({
-                result: Schema.Struct({
-                    alert: Schema.Int,
-                    fields: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String, readonly: Schema.Boolean, rect: Schema.Array(Schema.Finite) })),
-                }),
-            }),
-        }),
-    ),
-);
+const decodeReply = Schema.decodeSync(Schema.fromJsonString(Schema.TaggedStruct('Value', { value: Schema.Struct({ result: Schema.Struct({ alert: Schema.Int, fields: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String, readonly: Schema.Boolean, rect: Schema.Array(Schema.Finite) })) }) }) })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,22 +21,9 @@ const dialog = () => {
 };
 
 const form = (count: number, random: RandomSource) => {
-    const fields = Array.makeBy(count, (index) => ({
-        name: `Page${Math.floor(index / 10) + 1}.Field${index}`,
-        value: `Lot ${random.int(1000, 9999)} — Étage ${index + 1}`,
-        readonly: index % 5 === 0,
-        rect: [72, 700 - (index % 10) * 28, 280, 718 - (index % 10) * 28],
-    }));
+    const fields = Array.makeBy(count, (index) => ({ name: `Page${Math.floor(index / 10) + 1}.Field${index}`, value: `Lot ${random.int(1000, 9999)} — Étage ${index + 1}`, readonly: index % 5 === 0, rect: [72, 700 - (index % 10) * 28, 280, 718 - (index % 10) * 28] }));
     const byName = new Map(fields.map((field) => [field.name, field] as const));
-    const doc = {
-        path: '/specs/form.pdf',
-        dirty: false,
-        numPages: Math.ceil(count / 10),
-        numFields: count,
-        getNthFieldName: (index: number) => fields[index]?.name,
-        getField: (name: string) => byName.get(name),
-        saveAs: dialog,
-    };
+    const doc = { path: '/specs/form.pdf', dirty: false, numPages: Math.ceil(count / 10), numFields: count, getNthFieldName: (index: number) => fields[index]?.name, getField: (name: string) => byName.get(name), saveAs: dialog };
     return { root: { app: { alert: dialog, execMenuItem: dialog, activeDocs: [doc] }, event: {}, security: {}, spell: {}, util: {}, Report: {} }, doc, fields };
 };
 
@@ -77,10 +53,7 @@ describe('@rasm/acrobat', () => {
                     },
                     validate: (reply) => assert.deepStrictEqual(decodeReply(decodeURIComponent(reply)), { _tag: 'Value', value: { result: { alert: 3, fields: fixture.fields } } }),
                 }),
-                BenchmarkCase.sync(bench, `suppressDialogs.wrap warm read ${count} fields`, {
-                    work: () => Array.map(warm, (field) => member(field, 'value')),
-                    validate: (values) => assert.deepStrictEqual(values, Array.map(fixture.fields, Struct.get('value'))),
-                }),
+                BenchmarkCase.sync(bench, `suppressDialogs.wrap warm read ${count} fields`, { work: () => Array.map(warm, (field) => member(field, 'value')), validate: (values) => assert.deepStrictEqual(values, Array.map(fixture.fields, Struct.get('value'))) }),
             ];
         });
         await Oracle.scale(bench, rows);

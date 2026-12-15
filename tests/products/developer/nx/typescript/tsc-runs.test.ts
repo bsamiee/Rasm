@@ -14,12 +14,7 @@ const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LIB = {
-    'package.json': '{"name":"root","workspaces":["libs/*"]}',
-    'package-lock.json': '',
-    'libs/lib/package.json': '{"name":"lib"}',
-    'libs/lib/index.ts': 'export const value = 1;',
-};
+const LIB = { 'package.json': '{"name":"root","workspaces":["libs/*"]}', 'package-lock.json': '', 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/index.ts': 'export const value = 1;' };
 const OXLINT_PLUGIN_MANIFEST = NxWorkspace.findManifest('@nx/oxlint', join(workspaceRoot, 'package.json'));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -47,40 +42,10 @@ const oxlintExecutor = (workspace: Workspace) => {
 
 describe('running the tsc targets', () => {
     it.for([
-        {
-            case: 'outDir holds declarations and source maps',
-            target: 'build--tsc',
-            files: {
-                'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist","declaration":true,"declarationMap":true,"sourceMap":true}}',
-            },
-            emitted: 'libs/lib/dist/index.js',
-        },
-        {
-            case: 'no outDir places output beside its source',
-            target: 'build--tsc',
-            files: {
-                'libs/lib/tsconfig.json': '{"files":["src/index.ts"],"compilerOptions":{"declaration":true}}',
-                'libs/lib/src/index.ts': 'export {};',
-            },
-            emitted: 'libs/lib/src/index.js',
-        },
-        {
-            case: 'composite program roots at src beside outDir',
-            target: 'build--tsc',
-            files: {
-                'libs/lib/tsconfig.json': '{"include":["src"],"compilerOptions":{"composite":true,"rootDir":"src","outDir":"dist"}}',
-                'libs/lib/src/index.ts': 'export {};',
-            },
-            emitted: 'libs/lib/dist/index.js',
-        },
-        {
-            case: 'declarationDir sits apart from outDir',
-            target: 'build--tsc',
-            files: {
-                'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist","declaration":true,"declarationDir":"types"}}',
-            },
-            emitted: 'libs/lib/types/index.d.ts',
-        },
+        { case: 'outDir holds declarations and source maps', target: 'build--tsc', files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist","declaration":true,"declarationMap":true,"sourceMap":true}}' }, emitted: 'libs/lib/dist/index.js' },
+        { case: 'no outDir places output beside its source', target: 'build--tsc', files: { 'libs/lib/tsconfig.json': '{"files":["src/index.ts"],"compilerOptions":{"declaration":true}}', 'libs/lib/src/index.ts': 'export {};' }, emitted: 'libs/lib/src/index.js' },
+        { case: 'composite program roots at src beside outDir', target: 'build--tsc', files: { 'libs/lib/tsconfig.json': '{"include":["src"],"compilerOptions":{"composite":true,"rootDir":"src","outDir":"dist"}}', 'libs/lib/src/index.ts': 'export {};' }, emitted: 'libs/lib/dist/index.js' },
+        { case: 'declarationDir sits apart from outDir', target: 'build--tsc', files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist","declaration":true,"declarationDir":"types"}}' }, emitted: 'libs/lib/types/index.d.ts' },
         {
             case: 'nodenext program imports json module implies',
             target: 'build--tsc',
@@ -95,11 +60,7 @@ describe('running the tsc targets', () => {
         {
             case: 'solution tsconfig references program in subfolder holding no manifest',
             target: 'build--tsc',
-            files: {
-                'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./src"}]}',
-                'libs/lib/src/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"composite":true,"outDir":"dist"}}',
-                'libs/lib/src/index.ts': 'export {};',
-            },
+            files: { 'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./src"}]}', 'libs/lib/src/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"composite":true,"outDir":"dist"}}', 'libs/lib/src/index.ts': 'export {};' },
             emitted: 'libs/lib/src/dist/index.js',
         },
         {
@@ -122,12 +83,7 @@ describe('running the tsc targets', () => {
             },
             emitted: 'libs/lib/dist/core/core.js',
         },
-        {
-            case: 'noEmit program checks incrementally',
-            target: 'check--tsc',
-            files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true,"incremental":true}}' },
-            emitted: 'libs/lib/tsconfig.tsbuildinfo',
-        },
+        { case: 'noEmit program checks incrementally', target: 'check--tsc', files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true,"incremental":true}}' }, emitted: 'libs/lib/tsconfig.tsbuildinfo' },
     ])('declares every file $target writes when $case', async ({ files, target, emitted }, { workspace }) => {
         workspace.install(Workspace.typescript).write({ ...LIB, ...files });
         const graph = await workspace.graph(plugin);
@@ -145,12 +101,7 @@ describe('running the tsc targets', () => {
     });
 
     it('removes from its outDir the outputs of a source deleted since the last build, keeping files tsc does not write', async ({ workspace }) => {
-        workspace.install(Workspace.typescript).write({
-            ...LIB,
-            'libs/lib/tsconfig.json': '{"include":["*.ts"],"compilerOptions":{"composite":true,"outDir":"dist","sourceMap":true}}',
-            'libs/lib/retired.ts': 'export {};',
-            'libs/lib/dist/native.node': '',
-        });
+        workspace.install(Workspace.typescript).write({ ...LIB, 'libs/lib/tsconfig.json': '{"include":["*.ts"],"compilerOptions":{"composite":true,"outDir":"dist","sourceMap":true}}', 'libs/lib/retired.ts': 'export {};', 'libs/lib/dist/native.node': '' });
         const built = await workspace.execute(build, { graph: await workspace.graph(plugin), project: 'lib', target: 'build--tsc' });
         workspace.remove('libs/lib/retired.ts');
 
@@ -160,10 +111,7 @@ describe('running the tsc targets', () => {
     });
 
     it('checks a program its tsconfig sets noEmit for without writing a file or inferring a build', async ({ workspace }) => {
-        workspace.install(Workspace.typescript).write({
-            ...LIB,
-            'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist","declaration":true,"noEmit":true}}',
-        });
+        workspace.install(Workspace.typescript).write({ ...LIB, 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist","declaration":true,"noEmit":true}}' });
         const graph = await workspace.graph(plugin);
 
         expect(graph.nodes['lib']?.data.targets?.['build']).toBeUndefined();
@@ -177,14 +125,16 @@ describe('running the tsc targets', () => {
     });
 
     it('checks the program a workspace root solution references beside it, and no program of another project', async ({ workspace }) => {
-        workspace.install(Workspace.typescript, import.meta.resolve('@rasm/nx-typescript/package.json')).write({
-            ...LIB,
-            'tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig.node.json"},{"path":"./libs/lib"}]}',
-            'tsconfig.node.json': '{"files":["tool.ts"],"compilerOptions":{"composite":true,"noEmit":true}}',
-            'tool.ts': 'export {};',
-            'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"composite":true,"outDir":"dist"}}',
-            'libs/lib/index.ts': "export const value: number = 'text';",
-        });
+        workspace
+            .install(Workspace.typescript, import.meta.resolve('@rasm/nx-typescript/package.json'))
+            .write({
+                ...LIB,
+                'tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig.node.json"},{"path":"./libs/lib"}]}',
+                'tsconfig.node.json': '{"files":["tool.ts"],"compilerOptions":{"composite":true,"noEmit":true}}',
+                'tool.ts': 'export {};',
+                'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"composite":true,"outDir":"dist"}}',
+                'libs/lib/index.ts': "export const value: number = 'text';",
+            });
         const graph = await workspace.graph(plugin);
         const before = workspace.files('node_modules', 'tmp');
 
@@ -195,11 +145,7 @@ describe('running the tsc targets', () => {
     });
 
     it('runs a referenced tsconfig whose name holds shell syntax as that file', async ({ workspace }) => {
-        workspace.install(Workspace.typescript).write({
-            ...LIB,
-            'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig $(touch pwned).json"}]}',
-            'libs/lib/tsconfig $(touch pwned).json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}',
-        });
+        workspace.install(Workspace.typescript).write({ ...LIB, 'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig $(touch pwned).json"}]}', 'libs/lib/tsconfig $(touch pwned).json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}' });
         const graph = await workspace.graph(plugin);
 
         const { success } = await workspace.execute(build, { graph, project: 'lib', target: 'check--tsc' });
@@ -214,12 +160,9 @@ describe('running native @nx/oxlint:lint check--oxlint', () => {
         { options: {}, success: true },
         { options: { denyWarnings: true }, success: false },
     ])('fails on a warning the oxlint configuration raises only where its options deny warnings ($options)', async ({ options, success }, { workspace }) => {
-        workspace.install(Workspace.typescript, import.meta.resolve('oxlint/package.json'), oxlintPlugin()).write({
-            ...LIB,
-            'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}',
-            'libs/lib/index.ts': 'debugger;\nexport const value = 1;',
-            '.oxlintrc.json': Formatter.formatJson({ rules: { 'no-debugger': 'warn' }, options }),
-        });
+        workspace
+            .install(Workspace.typescript, import.meta.resolve('oxlint/package.json'), oxlintPlugin())
+            .write({ ...LIB, 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}', 'libs/lib/index.ts': 'debugger;\nexport const value = 1;', '.oxlintrc.json': Formatter.formatJson({ rules: { 'no-debugger': 'warn' }, options }) });
         const graph = await workspace.graph(plugin);
 
         await expect(workspace.execute(oxlintExecutor(workspace).single, { graph, project: 'lib', target: 'check--oxlint' })).resolves.toMatchObject({ success });
@@ -240,45 +183,36 @@ describe('running native @nx/oxlint:lint check--oxlint', () => {
             .graph(plugin);
 
         expect(graph.nodes['a']?.data.targets?.['check--oxlint']?.options).toMatchObject({ denyWarnings: true });
-        await expect(workspace.execute(oxlintExecutor(workspace).single, { graph, project: 'a', target: 'check--oxlint' })).resolves.toMatchObject({
-            success: false,
-        });
+        await expect(workspace.execute(oxlintExecutor(workspace).single, { graph, project: 'a', target: 'check--oxlint' })).resolves.toMatchObject({ success: false });
     });
 
     it('runs Oxlint across multiple projects in one native batch alongside isolated check--tsc tasks and forwards explicit oxlintConfig', async ({ workspace }) => {
-        workspace.install(Workspace.typescript, import.meta.resolve('oxlint/package.json'), oxlintPlugin()).write({
-            'package.json': '{"name":"root","workspaces":["libs/*"]}',
-            'package-lock.json': '',
-            '.config/oxlintrc.json': Formatter.formatJson({ rules: { 'no-debugger': 'error' }, options: { denyWarnings: true } }),
-            'libs/clean/package.json': '{"name":"clean"}',
-            'libs/clean/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}',
-            'libs/clean/index.ts': 'export const ok: number = 1;\n',
-            'libs/lint-bad/package.json': '{"name":"lint-bad"}',
-            'libs/lint-bad/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}',
-            'libs/lint-bad/index.ts': 'debugger;\nexport const value = 1;\n',
-            'libs/type-bad/package.json': '{"name":"type-bad"}',
-            'libs/type-bad/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}',
-            'libs/type-bad/index.ts': "export const value: number = 'bad';\n",
-        });
+        workspace
+            .install(Workspace.typescript, import.meta.resolve('oxlint/package.json'), oxlintPlugin())
+            .write({
+                'package.json': '{"name":"root","workspaces":["libs/*"]}',
+                'package-lock.json': '',
+                '.config/oxlintrc.json': Formatter.formatJson({ rules: { 'no-debugger': 'error' }, options: { denyWarnings: true } }),
+                'libs/clean/package.json': '{"name":"clean"}',
+                'libs/clean/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}',
+                'libs/clean/index.ts': 'export const ok: number = 1;\n',
+                'libs/lint-bad/package.json': '{"name":"lint-bad"}',
+                'libs/lint-bad/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}',
+                'libs/lint-bad/index.ts': 'debugger;\nexport const value = 1;\n',
+                'libs/type-bad/package.json': '{"name":"type-bad"}',
+                'libs/type-bad/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}',
+                'libs/type-bad/index.ts': "export const value: number = 'bad';\n",
+            });
         const graph = await workspace.graph(plugin, { oxlintConfig: '.config/oxlintrc.json' });
 
-        const lintResults = await workspace.batch(oxlintExecutor(workspace).batch, {
-            graph,
-            projects: ['clean', 'lint-bad', 'type-bad'],
-            target: 'check--oxlint',
-        });
+        const lintResults = await workspace.batch(oxlintExecutor(workspace).batch, { graph, projects: ['clean', 'lint-bad', 'type-bad'], target: 'check--oxlint' });
 
-        expect({
-            clean: lintResults['clean:check--oxlint']?.success,
-            lintBad: lintResults['lint-bad:check--oxlint']?.success,
-            typeBadLint: lintResults['type-bad:check--oxlint']?.success,
-            cleanTargets: Record.keys(graph.nodes['clean']?.data.targets ?? {}).toSorted(),
-        }).toStrictEqual({
+        expect({ clean: lintResults['clean:check--oxlint']?.success, lintBad: lintResults['lint-bad:check--oxlint']?.success, typeBadLint: lintResults['type-bad:check--oxlint']?.success, cleanTargets: Record.keys(graph.nodes['clean']?.data.targets ?? {}).toSorted() }).toStrictEqual({
             clean: true,
             lintBad: false,
             typeBadLint: true,
             cleanTargets: ['check', 'check--oxlint', 'check--tsc', 'fix'],
         });
-        await expect(workspace.execute(build, { graph, project: 'type-bad', target: 'check--tsc' })).rejects.toThrow(/tsc exited/u);
+        await expect(workspace.execute(build, { graph, project: 'type-bad', target: 'check--tsc' })).rejects.toThrow(/tsc exited/v);
     });
 });

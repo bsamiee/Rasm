@@ -11,17 +11,7 @@ const decodeState = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Sche
 
 const hydrate = Effect.fn('hydrate')(function* <Name extends string, Props, EProps, Model, Msg, Events, R, V extends View.Elements, L = unknown, RF = never, RP = never, EP = never>(
     component: Component.Members<Name, Props, Model, Msg, Events, R, V, L> & BrowserHost.HtmlRoot<V> & { readonly props: Schema.Codec<Props, EProps> },
-    {
-        container = '#app',
-        stateId = 'state',
-        props,
-        mount,
-    }: {
-        readonly container?: Element | string | undefined;
-        readonly stateId?: string | undefined;
-        readonly props?: Component.PropsInput<Props, EP, RP> | undefined;
-        readonly mount?: Omit<BrowserHost.MountOptions<V, RF, Events>, 'key'> | undefined;
-    } = {},
+    { container = '#app', stateId = 'state', props, mount }: { readonly container?: Element | string | undefined; readonly stateId?: string | undefined; readonly props?: Component.PropsInput<Props, EP, RP> | undefined; readonly mount?: Omit<BrowserHost.MountOptions<V, RF, Events>, 'key'> | undefined } = {},
 ) {
     const stateNode = `#${stateId}`;
     const [root, state] = yield* Effect.all([

@@ -16,13 +16,7 @@ vi.mock(import('node:process'), async (actual) => {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const MARKER = {
-    FileVersion: 3,
-    Version: 1,
-    VersionName: '1.2.3',
-    FabURL: 'https://www.fab.com/listings/00000000-0000-0000-0000-000000000000',
-    Modules: [{ Name: 'Marker', Type: 'Runtime', PlatformAllowList: ['Mac', 'Linux'] }],
-};
+const MARKER = { FileVersion: 3, Version: 1, VersionName: '1.2.3', FabURL: 'https://www.fab.com/listings/00000000-0000-0000-0000-000000000000', Modules: [{ Name: 'Marker', Type: 'Runtime', PlatformAllowList: ['Mac', 'Linux'] }] };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -37,13 +31,7 @@ const listed = (workspace: Workspace, archive: string) => {
 
 describe('@rasm/nx-unreal build, check, pack, and install', () => {
     it('caches binaries written in AdditionalPluginDirectories beside its own Binaries folder', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                'games/Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "AdditionalPluginDirectories": ["../Shared"] }',
-                'games/Game/Binaries/Mac/Game.dylib': 'library',
-                'games/Shared/Lights/Binaries/Mac/Lights.dylib': 'library',
-            })
-            .graph(plugin);
+        const graph = await workspace.write({ 'games/Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "AdditionalPluginDirectories": ["../Shared"] }', 'games/Game/Binaries/Mac/Game.dylib': 'library', 'games/Shared/Lights/Binaries/Mac/Lights.dylib': 'library' }).graph(plugin);
 
         expect([...workspace.cached({ graph, project: 'Game', target: 'build' })].toSorted()).toStrictEqual(['games/Game/Binaries/Mac/Game.dylib', 'games/Shared/Lights/Binaries/Mac/Lights.dylib']);
     });
@@ -51,9 +39,7 @@ describe('@rasm/nx-unreal build, check, pack, and install', () => {
     it('builds nx.packages via cmake CLI without nested nx, runs Fab checks, packs a per-engine zip with EngineVersion rewritten, and installs to external hosts', async ({ workspace }) => {
         const log = join(workspace.root, 'commands.log');
         vi.stubEnv('FIXTURE_LOG', log);
-        Workspace.prependPath(join(workspace.root, '.bin'), {
-            cmake: [String.raw`printf "cmake %s\n" "$*" >> "$FIXTURE_LOG"`, 'case "$1" in', '  --install) shift; shift; shift; mkdir -p "$1/lib" && printf "lib" > "$1/lib/native.a" ;;', 'esac'].join('\n'),
-        });
+        Workspace.prependPath(join(workspace.root, '.bin'), { cmake: [String.raw`printf "cmake %s\n" "$*" >> "$FIXTURE_LOG"`, 'case "$1" in', '  --install) shift; shift; shift; mkdir -p "$1/lib" && printf "lib" > "$1/lib/native.a" ;;', 'esac'].join('\n') });
         workspace.write({
             '.gitignore': '.artifacts\n.bin\n*.log\n',
             'CMakePresets.json': '{ "version": 8 }',
@@ -97,7 +83,7 @@ describe('@rasm/nx-unreal build, check, pack, and install', () => {
         });
         const graph = await workspace.graph(plugin, { outputPath: '.artifacts/unreal/{projectName}' });
 
-        await expect(workspace.execute(unreal, { graph, project: 'Bad', target: 'check' })).rejects.toThrow(/^Game\/Plugins\/Bad\/Bad\.uplugin: refused/u);
+        await expect(workspace.execute(unreal, { graph, project: 'Bad', target: 'check' })).rejects.toThrow(/^Game\/Plugins\/Bad\/Bad\.uplugin: refused/v);
     });
 
     it('installs into available enabling hosts when another enabling host engine is absent and excludes generated ThirdParty .gitignore from Fab archives', async ({ workspace }) => {

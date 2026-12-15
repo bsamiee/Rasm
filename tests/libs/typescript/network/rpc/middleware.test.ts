@@ -156,19 +156,13 @@ describe('Middleware', () => {
                 UserAuth.bearer(
                     Effect.fnUntraced(function* (candidate, context) {
                         const tokens = yield* TokenStore;
-                        return yield* Option.match(yield* tokens.lookup(candidate), {
-                            onNone: () => RpcError.of({ _tag: 'Unauthorized', detail: 'unknown token' }, context.rpc._tag),
-                            onSome: (id) => Effect.succeed({ id }),
-                        });
+                        return yield* Option.match(yield* tokens.lookup(candidate), { onNone: () => RpcError.of({ _tag: 'Unauthorized', detail: 'unknown token' }, context.rpc._tag), onSome: (id) => Effect.succeed({ id }) });
                     }),
                 ),
             ).pipe(Layer.provide(store));
             const handlers = AuthRpcs.toLayer({ whoami: () => CurrentUser.use((user) => Effect.succeed(user.id)) });
             const client = yield* RpcTest.makeClient(AuthRpcs).pipe(Effect.provide([handlers, serverAuth, RpcMiddleware.layerClient(UserAuth, UserAuth.client(token, options))]));
-            const actual = yield* Effect.match(client.whoami(), {
-                onSuccess: (value) => ({ _tag: 'Success', value }),
-                onFailure: (error) => error.reason,
-            });
+            const actual = yield* Effect.match(client.whoami(), { onSuccess: (value) => ({ _tag: 'Success', value }), onFailure: (error) => error.reason });
             assert.deepStrictEqual(actual, expected);
         }, Effect.scoped),
     );

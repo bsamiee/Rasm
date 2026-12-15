@@ -35,10 +35,7 @@ const Depth = Schema.TaggedUnion({ Indexed: { bits: Schema.Literals([4, 8]) }, D
 
 class Terminal extends Schema.Class<Terminal, { readonly brand: unique symbol }>('Terminal')({
     depth: Schema.Union([Depth.cases.Indexed.fields.bits, Depth.cases.Direct.fields.bits]).pipe(
-        Schema.decodeTo(Depth, {
-            decode: SchemaGetter.transform((bits) => (Schema.is(Depth.cases.Direct.fields.bits)(bits) ? Depth.cases.Direct.make({ bits }) : Depth.cases.Indexed.make({ bits }))),
-            encode: SchemaGetter.transform(({ bits }) => bits),
-        }),
+        Schema.decodeTo(Depth, { decode: SchemaGetter.transform((bits) => (Schema.is(Depth.cases.Direct.fields.bits)(bits) ? Depth.cases.Direct.make({ bits }) : Depth.cases.Indexed.make({ bits }))), encode: SchemaGetter.transform(({ bits }) => bits) }),
     ),
     reported: Color.Css.pipe(Schema.OptionFromNullOr, Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
 }) {
@@ -74,10 +71,7 @@ class Terminal extends Schema.Class<Terminal, { readonly brand: unique symbol }>
         const shown = color.compositeOver(background).toGamut({ space: spaces.sRGB });
         const direct = Option.fromUndefinedOr(background).pipe(
             Option.filter((backdrop) => shown.margin([backdrop], level) < 1),
-            Option.match({
-                onNone: () => shown,
-                onSome: (backdrop) => shown.withContrast([backdrop], { level }).toGamut({ space: spaces.sRGB }),
-            }),
+            Option.match({ onNone: () => shown, onSome: (backdrop) => shown.withContrast([backdrop], { level }).toGamut({ space: spaces.sRGB }) }),
         );
         return Depth.match(this.depth, {
             Indexed: ({ bits }) => {

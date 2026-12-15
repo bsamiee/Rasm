@@ -16,9 +16,9 @@ const region = 'us-east-1';
 const port = 9000;
 const mime = 'video/mp4';
 const encoder = new TextEncoder();
-const uploaded = /<UploadId>(?<id>[^<]+)<\/UploadId>/u;
-const listed = /<PartNumber>(?<part>\d+)<\/PartNumber>/gu;
-const failure = /<Code>(?<code>[^<]+)<\/Code>/u;
+const uploaded = /<UploadId>(?<id>[^<]+)<\/UploadId>/v;
+const listed = /<PartNumber>(?<part>\d+)<\/PartNumber>/gv;
+const failure = /<Code>(?<code>[^<]+)<\/Code>/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -63,11 +63,7 @@ layer(served, { excludeTestServices: true })('presigned requests to S3', (it) =>
             const first = { method: 'PUT', key: 'media/first.mp4' } as const;
             const second = { method: 'PUT', key: 'media/second.mp4' } as const;
             const bytes = body(21);
-            const outcomes = {
-                accepted: yield* sent(first, bytes.byteLength, bytes),
-                repeated: yield* sent(first, bytes.byteLength, bytes.toReversed()),
-                resized: yield* sent(second, bytes.byteLength, body(22)),
-            };
+            const outcomes = { accepted: yield* sent(first, bytes.byteLength, bytes), repeated: yield* sent(first, bytes.byteLength, bytes.toReversed()), resized: yield* sent(second, bytes.byteLength, body(22)) };
             const storage = yield* ObjectStorage;
             const firstObject = yield* storage.get(first.key);
             assert.deepStrictEqual(

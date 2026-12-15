@@ -134,11 +134,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
             ([held]) => held,
         );
         const label = Option.getOrElse(name, () => code);
-        return PlatformError.systemError({
-            ...call,
-            _tag: Option.flatMap(name, (held) => Record.get(TAGS, held)).pipe(Option.getOrElse(() => 'Unknown' as const)),
-            description: UndefinedOr.match(description, { onUndefined: () => `${label}`, onDefined: (text) => `${text} (${label})` }),
-        });
+        return PlatformError.systemError({ ...call, _tag: Option.flatMap(name, (held) => Record.get(TAGS, held)).pipe(Option.getOrElse(() => 'Unknown' as const)), description: UndefinedOr.match(description, { onUndefined: () => `${label}`, onDefined: (text) => `${text} (${label})` }) });
     };
 }
 

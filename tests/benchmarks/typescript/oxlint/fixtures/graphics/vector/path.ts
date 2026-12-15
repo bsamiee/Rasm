@@ -21,11 +21,7 @@ const ROUND_TRIP_DIGITS = Math.ceil(1 + Math.log10(2 / Number.Number.EPSILON));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Segment = Schema.TaggedUnion({
-    Line: { to: Point },
-    Quad: { control: Point, to: Point },
-    Cubic: { control1: Point, control2: Point, to: Point },
-});
+const Segment = Schema.TaggedUnion({ Line: { to: Point }, Quad: { control: Point, to: Point }, Cubic: { control1: Point, control2: Point, to: Point } });
 
 const Command = Data.taggedEnum<Command>();
 
@@ -42,19 +38,13 @@ const Tolerance = Object.assign(Schema.Finite.check(Schema.isGreaterThan(0)), { 
 
 class Contour extends Schema.Opaque<Contour>()(Schema.Struct({ start: Point, segments: Schema.Array(Segment), closed: Schema.Boolean })) {}
 
-class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')({
-    contours: Schema.Array(Contour),
-}) {
+class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')({ contours: Schema.Array(Contour) }) {
     // --- [SCHEMAS]
 
     static readonly Segment = Segment;
     static readonly Shape = Shape;
     static readonly FillRule = Schema.Literals(['nonzero', 'evenodd']);
-    static readonly Join = Schema.TaggedUnion({
-        Miter: { limit: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1)) },
-        Round: {},
-        Bevel: {},
-    });
+    static readonly Join = Schema.TaggedUnion({ Miter: { limit: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1)) }, Round: {}, Bevel: {} });
     static readonly Cap = Schema.Literals(['butt', 'round', 'square']);
     static readonly Tolerance = Tolerance;
     static readonly Angle = Object.assign(
@@ -138,9 +128,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     static readonly fromPolygons = (rings: readonly (readonly Point[])[], closed = true): Path => Path.make({ contours: rings.filter(Array.isReadonlyArrayNonEmpty).map((ring) => ({ start: Array.headNonEmpty(ring), segments: Array.tailNonEmpty(ring).map((to) => Command.Line({ to })), closed })) });
 
     static readonly fromBeziers = (contours: readonly (readonly (readonly (readonly number[])[])[])[], closed = true): Path =>
-        Path.make({
-            contours: contours.filter(Array.isReadonlyArrayNonEmpty).map((curves) => ({ start: Point.fromTuple(Array.headNonEmpty(curves)[0] ?? []), segments: curves.map((curve) => curveToSegment(curve.slice(1).map(Point.fromTuple))), closed })),
-        });
+        Path.make({ contours: contours.filter(Array.isReadonlyArrayNonEmpty).map((curves) => ({ start: Point.fromTuple(Array.headNonEmpty(curves)[0] ?? []), segments: curves.map((curve) => curveToSegment(curve.slice(1).map(Point.fromTuple))), closed })) });
 
     static readonly fromShape = Shape.match({
         Rect: (rect) => outline(rect.width > 0 && rect.height > 0 && shapeToPathArray({ ...rect, type: String.toLowerCase(rect._tag) })),
@@ -171,12 +159,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
                           Segment.match(left, {
                               Line: () => Command.Line({ to: lerp(left.to, right.to) }),
                               Quad: ({ control }) => Command.Quad({ control: lerp(control, right._tag === 'Quad' ? right.control : right.to), to: lerp(left.to, right.to) }),
-                              Cubic: ({ control1, control2 }) =>
-                                  Command.Cubic({
-                                      control1: lerp(control1, right._tag === 'Cubic' ? right.control1 : right.to),
-                                      control2: lerp(control2, right._tag === 'Cubic' ? right.control2 : right.to),
-                                      to: lerp(left.to, right.to),
-                                  }),
+                              Cubic: ({ control1, control2 }) => Command.Cubic({ control1: lerp(control1, right._tag === 'Cubic' ? right.control1 : right.to), control2: lerp(control2, right._tag === 'Cubic' ? right.control2 : right.to), to: lerp(left.to, right.to) }),
                           }),
                       ),
                       closed: from.closed,
@@ -211,11 +194,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     // --- [TRANSFORMS]
 
     map(f: (point: Point) => Point): Path {
-        const mapSegment = Segment.match({
-            Line: ({ to }) => Command.Line({ to: f(to) }),
-            Quad: ({ control, to }) => Command.Quad({ control: f(control), to: f(to) }),
-            Cubic: ({ control1, control2, to }) => Command.Cubic({ control1: f(control1), control2: f(control2), to: f(to) }),
-        });
+        const mapSegment = Segment.match({ Line: ({ to }) => Command.Line({ to: f(to) }), Quad: ({ control, to }) => Command.Quad({ control: f(control), to: f(to) }), Cubic: ({ control1, control2, to }) => Command.Cubic({ control1: f(control1), control2: f(control2), to: f(to) }) });
         return Path.make({ contours: this.contours.map(({ start, segments, closed }) => ({ start: f(start), segments: segments.map(mapSegment), closed })) });
     }
     transform(matrix: Transform): Path {
@@ -229,11 +208,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     }
     flatten(tolerance: typeof Tolerance.Type): Path {
         return Path.make({
-            contours: this.contours.map(({ start, segments, closed }) => ({
-                start,
-                segments: Array.mapAccum(segments, start, (from, segment) => [segment.to, segment._tag === 'Line' ? [segment] : samples(segmentCurve(from, segment), tolerance).map(({ point }) => Command.Line({ to: point }))])[1].flat(),
-                closed,
-            })),
+            contours: this.contours.map(({ start, segments, closed }) => ({ start, segments: Array.mapAccum(segments, start, (from, segment) => [segment.to, segment._tag === 'Line' ? [segment] : samples(segmentCurve(from, segment), tolerance).map(({ point }) => Command.Line({ to: point }))])[1].flat(), closed })),
         });
     }
     simplify(tolerance: typeof Tolerance.Type): Path {
@@ -253,10 +228,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
                 );
                 const cuts = [0, ...Array.window(sequence, 3).flatMap((triple, index) => (turning(triple, half).corner ? [index + 1] : [])), sequence.length - 1];
                 const cycle = [...curves, ...curves];
-                return Option.match(Array.head(sequence), {
-                    onNone: () => contour,
-                    onSome: ({ point }) => ({ start: point, segments: Array.window(cuts, 2).flatMap(([first, last]) => fitted(sequence.slice(first, last + 1), cycle, half)), closed: contour.closed }),
-                });
+                return Option.match(Array.head(sequence), { onNone: () => contour, onSome: ({ point }) => ({ start: point, segments: Array.window(cuts, 2).flatMap(([first, last]) => fitted(sequence.slice(first, last + 1), cycle, half)), closed: contour.closed }) });
             }),
         });
     }
@@ -399,13 +371,7 @@ const fitted = (run: readonly { readonly point: Point; readonly index: number; r
 const toPathArray = (path: Pick<Path, 'contours'>): PathArray => {
     const [first, ...rest] = path.contours.flatMap(({ start, segments, closed }): PathSegment[] => [
         ['M', start.x, start.y],
-        ...segments.map(
-            Segment.match({
-                Line: ({ to }): PathSegment => ['L', to.x, to.y],
-                Quad: ({ control, to }): PathSegment => ['Q', control.x, control.y, to.x, to.y],
-                Cubic: ({ control1, control2, to }): PathSegment => ['C', control1.x, control1.y, control2.x, control2.y, to.x, to.y],
-            }),
-        ),
+        ...segments.map(Segment.match({ Line: ({ to }): PathSegment => ['L', to.x, to.y], Quad: ({ control, to }): PathSegment => ['Q', control.x, control.y, to.x, to.y], Cubic: ({ control1, control2, to }): PathSegment => ['C', control1.x, control1.y, control2.x, control2.y, to.x, to.y] })),
         ...(closed ? [['Z'] satisfies PathSegment] : []),
     ]);
     return first?.[0] === 'M' ? [first, ...rest] : parsePathString('');

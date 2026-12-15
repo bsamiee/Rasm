@@ -39,10 +39,7 @@ const Inspect = {
         );
         const first = yield* InterfaceIndex.read(target).pipe(Effect.withSpan('Inspect.read', { attributes: { application: row.identifier } }));
         const shouldWait = Option.match(before, { onNone: () => true, onSome: ({ tree }) => first.tree.sequence <= tree.sequence });
-        const event: Option.Option<typeof Event.InstanceEvent.Type> = yield* Option.match(next, {
-            onNone: () => Effect.succeedNone,
-            onSome: (fiber) => (shouldWait ? Fiber.join(fiber) : fiber.pipe(Fiber.interrupt, Effect.as(Option.none()))),
-        });
+        const event: Option.Option<typeof Event.InstanceEvent.Type> = yield* Option.match(next, { onNone: () => Effect.succeedNone, onSome: (fiber) => (shouldWait ? Fiber.join(fiber) : fiber.pipe(Fiber.interrupt, Effect.as(Option.none()))) });
         const read = Option.isSome(event) ? yield* InterfaceIndex.read(target) : first;
         const scope = yield* Effect.fromResult(Option.fromUndefinedOr(within).pipe(Result.transposeMapOption((given) => InterfaceIndex.resolve(read, given))));
         const rememberedContainer = scope.pipe(

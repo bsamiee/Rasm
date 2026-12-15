@@ -15,27 +15,11 @@ const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 const Opacity = Ink.Layer.cases.Fill.fields.opacity;
 const Ends = Schema.Struct({ cap: Path.Cap, join: Path.Join });
 
-const Paint = Schema.TaggedUnion({
-    Outline: {},
-    Silhouette: { secondaryOpacity: Schema.OptionFromOptionalKey(Opacity) },
-});
+const Paint = Schema.TaggedUnion({ Outline: {}, Silhouette: { secondaryOpacity: Schema.OptionFromOptionalKey(Opacity) } });
 
-const Keyline = Schema.TaggedUnion({
-    Circle: { center: Point, radius: Positive },
-    Rect: { box: Box, radius: Box.Extent },
-});
+const Keyline = Schema.TaggedUnion({ Circle: { center: Point, radius: Positive }, Rect: { box: Box, radius: Box.Extent } });
 
-const Finding = Schema.TaggedUnion({
-    Canvas: { received: Box.Size },
-    SafeArea: { ink: Box },
-    StrokeWidth: { received: Schema.Finite },
-    StrokeEnds: Ends.fields,
-    OffSubdivision: { coordinate: Schema.Finite },
-    Fill: {},
-    Opacity: { received: Opacity },
-    Text: {},
-    Keyline: { overflow: Box.Extent },
-});
+const Finding = Schema.TaggedUnion({ Canvas: { received: Box.Size }, SafeArea: { ink: Box }, StrokeWidth: { received: Schema.Finite }, StrokeEnds: Ends.fields, OffSubdivision: { coordinate: Schema.Finite }, Fill: {}, Opacity: { received: Opacity }, Text: {}, Keyline: { overflow: Box.Extent } });
 
 class Grid extends Schema.Class<Grid, { readonly brand: unique symbol }>('Grid')({
     canvas: Box.Size,
@@ -105,12 +89,7 @@ const sameFinding = Schema.toEquivalence(Finding);
 
 const regionOf = (keyline: typeof Keyline.Type, grown: number): Region =>
     Region.of(
-        Path.fromShape(
-            Keyline.match(keyline, {
-                Circle: ({ center, radius }) => Path.Shape.cases.Circle.make({ cx: center.x, cy: center.y, r: radius + grown }),
-                Rect: ({ box, radius }) => Path.Shape.cases.Rect.make({ ...Struct.pick(box.pad(grown), Struct.keys(Box.fields)), rx: radius + grown, ry: radius + grown }),
-            }),
-        ),
+        Path.fromShape(Keyline.match(keyline, { Circle: ({ center, radius }) => Path.Shape.cases.Circle.make({ cx: center.x, cy: center.y, r: radius + grown }), Rect: ({ box, radius }) => Path.Shape.cases.Rect.make({ ...Struct.pick(box.pad(grown), Struct.keys(Box.fields)), rx: radius + grown, ry: radius + grown }) })),
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -3,84 +3,18 @@
     "version": 2,
     "type": "object",
     "properties": {
-        "dryRun": {
-            "type": "boolean",
-            "description": "Default from NX_DRY_RUN"
-        },
-        "lock": {
-            "type": "array",
-            "description": "Commands run in order from the workspace root once a pin moves",
-            "items": {
-                "type": "array",
-                "minItems": 1,
-                "items": [
-                    {
-                        "type": "string"
-                    }
-                ],
-                "additionalItems": {
-                    "type": "string"
-                }
-            }
-        },
+        "dryRun": { "type": "boolean", "description": "Default from NX_DRY_RUN" },
+        "lock": { "type": "array", "description": "Commands run in order from the workspace root once a pin moves", "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } },
         "supported": {
             "type": "object",
-            "properties": {
-                "package": {
-                    "type": "string",
-                    "minLength": 1
-                },
-                "file": {
-                    "type": "string",
-                    "minLength": 1
-                },
-                "path": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                }
-            },
+            "properties": { "package": { "type": "string", "minLength": 1 }, "file": { "type": "string", "minLength": 1 }, "path": { "type": "array", "items": { "type": "string" } } },
             "required": ["package", "file", "path"],
             "additionalProperties": true,
             "description": "JSON file of an installed package, or of its optional dependency, whose object at path keys registry names to objects keyed by the versions each name is limited to"
         },
-        "unscripted": {
-            "type": "array",
-            "description": "Flags each lock command takes to install without lifecycle scripts",
-            "default": [],
-            "items": {
-                "type": "string"
-            }
-        },
-        "pending": {
-            "type": "array",
-            "description": "Commands run in order from the workspace root after the lock commands to build what an install without lifecycle scripts skipped",
-            "default": [],
-            "items": {
-                "type": "array",
-                "minItems": 1,
-                "items": [
-                    {
-                        "type": "string"
-                    }
-                ],
-                "additionalItems": {
-                    "type": "string"
-                }
-            }
-        },
-        "__unparsed__": {
-            "type": "array",
-            "$default": {
-                "$source": "unparsed"
-            },
-            "hidden": true,
-            "x-priority": "internal",
-            "items": {
-                "type": "string"
-            }
-        }
+        "unscripted": { "type": "array", "description": "Flags each lock command takes to install without lifecycle scripts", "default": [], "items": { "type": "string" } },
+        "pending": { "type": "array", "description": "Commands run in order from the workspace root after the lock commands to build what an install without lifecycle scripts skipped", "default": [], "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } },
+        "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "required": ["lock"],
     "additionalProperties": true,

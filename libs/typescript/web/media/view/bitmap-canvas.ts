@@ -42,31 +42,13 @@ const Rendering = Mount.makeStream('BitmapCanvasRendering', { args: { source: So
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const BitmapCanvas = Html.component({
-    name: 'BitmapCanvas',
-    props: Schema.Struct({ source: Source, subject: Schema.NonEmptyString, alt: Alt }),
-    model: Schema.Struct({ status: Schema.Literals(['pending', 'loaded', 'failed']) }),
-    message: Message,
-}).make({
+const BitmapCanvas = Html.component({ name: 'BitmapCanvas', props: Schema.Struct({ source: Source, subject: Schema.NonEmptyString, alt: Alt }), model: Schema.Struct({ status: Schema.Literals(['pending', 'loaded', 'failed']) }), message: Message }).make({
     init: () => ({ status: 'pending' as const }),
     onPropsChange: (props, previous) => (props.subject === previous.subject && props.source === previous.source ? undefined : Message.Reloaded()),
-    update: {
-        Loaded: ($) => $.evolve({ status: 'loaded' }),
-        FailedLoad: ($) => $.evolve({ status: 'failed' }),
-        Reloaded: ($) => $.evolve({ status: 'pending' }),
-    },
+    update: { Loaded: ($) => $.evolve({ status: 'loaded' }), FailedLoad: ($) => $.evolve({ status: 'failed' }), Reloaded: ($) => $.evolve({ status: 'pending' }) },
     view: (h, { status }) => {
         const { source, subject, alt } = h.props;
-        return h.canvas
-            .attrs({
-                'data-bitmap-canvas': '',
-                'data-status': status,
-                ...Alt.match(alt, {
-                    Decorative: (): Html.Attributes => ({ 'aria-hidden': 'true' }),
-                    Described: ({ text }): Html.Attributes => ({ role: 'img', 'aria-label': text }),
-                }),
-            })
-            .onMount(Rendering({ source, subject }));
+        return h.canvas.attrs({ 'data-bitmap-canvas': '', 'data-status': status, ...Alt.match(alt, { Decorative: (): Html.Attributes => ({ 'aria-hidden': 'true' }), Described: ({ text }): Html.Attributes => ({ role: 'img', 'aria-label': text }) }) }).onMount(Rendering({ source, subject }));
     },
 });
 

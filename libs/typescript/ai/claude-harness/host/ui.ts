@@ -51,12 +51,7 @@ type ThemeEntry = { readonly plugin: string; readonly attributes: Frozen<ThemeSe
 type ThemeObservation = readonly [revision: number, held: Option.Option<ThemeEntry>];
 type ThemeState = { readonly revision: number; readonly over: Option.Option<ThemeEntry>; readonly previews: readonly ThemeEntry[] };
 type Choice<L extends string> = { readonly label: L; readonly description?: string; readonly preview?: string };
-type Answer<L> = Data.TaggedEnum<{
-    Picked: { readonly labels: Array.NonEmptyReadonlyArray<L>; readonly other: Option.Option<string>; readonly notes: Option.Option<string> };
-    Other: { readonly text: string; readonly notes: Option.Option<string> };
-    Noted: { readonly notes: string };
-    Declined: object;
-}>;
+type Answer<L> = Data.TaggedEnum<{ Picked: { readonly labels: Array.NonEmptyReadonlyArray<L>; readonly other: Option.Option<string>; readonly notes: Option.Option<string> }; Other: { readonly text: string; readonly notes: Option.Option<string> }; Noted: { readonly notes: string }; Declined: object }>;
 interface Answers extends Data.TaggedEnum.WithGenerics<1> {
     readonly taggedEnum: Answer<this['A']>;
 }
@@ -77,17 +72,12 @@ interface makeUi<S = never, R = never> {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PARTS = /(?<=^|, )(?:"(?:[^"\\]|\\.)*"(?=, |$)|(?:(?!, )[\s\S])*)/gu;
+const PARTS = /(?<=^|, )(?:"(?:[^"\\]|\\.)*"(?=, |$)|(?:(?!, )[\s\S])*)/gv;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Answer = Data.taggedEnum<Answers>();
-class Answered extends Schema.Opaque<Answered>()(
-    Schema.Struct({
-        answers: Schema.Record(Schema.String, Schema.String),
-        annotations: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ notes: Schema.optional(Schema.String), unanswered: Schema.optional(Schema.String) }))),
-    }),
-) {}
+class Answered extends Schema.Opaque<Answered>()(Schema.Struct({ answers: Schema.Record(Schema.String, Schema.String), annotations: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ notes: Schema.optional(Schema.String), unanswered: Schema.optional(Schema.String) }))) })) {}
 const decodeQuoted = Schema.decodeOption(Schema.fromJsonString(Schema.String));
 const decodeAnswered = Schema.decodeUnknownOption(Answered);
 
@@ -119,10 +109,7 @@ const lowerElement = <R>(table: Partial<Record.ReadonlyRecord<ElementName, { mak
                   Match.tags({
                       Button: ({ onPress }) => ({ onPress: (e: UiPressArgument) => runHandler(run, e, onPress(e)) }),
                       Markdown: ({ onLinkPress }) => (onLinkPress === undefined ? {} : { onLinkPress: (link: PressedLink, e: UiPressArgument) => runHandler(run, e, onLinkPress(link, e)) }),
-                      Input: ({ onInput, onSubmit }) => ({
-                          ...(onInput !== undefined && { onInput: (value: string, e: UiInputArgument) => fire(e, onInput(value, e)) }),
-                          onSubmit: (value: string, e: UiInputArgument) => fire(e, onSubmit(value, e)),
-                      }),
+                      Input: ({ onInput, onSubmit }) => ({ ...(onInput !== undefined && { onInput: (value: string, e: UiInputArgument) => fire(e, onInput(value, e)) }), onSubmit: (value: string, e: UiInputArgument) => fire(e, onSubmit(value, e)) }),
                       Select: ({ onSelect }) => ({ onSelect: (value: string, e: UiSelectArgument) => fire(e, onSelect(value, e)) }),
                   }),
                   Match.orElse(() => ({})),
@@ -165,11 +152,7 @@ function makeUi<S, R>($: EngineInterface, options: UiOptions<S, R>) {
         });
         const withTheme = <A>(runTheme: (synced: ThemeState) => Effect.Effect<readonly [A, ThemeState], HarnessError>) => Effect.flatMap(syncTheme(), (synced) => Effect.flatMap(runTheme(synced), ([result, next]) => themeState.pipe(Ref.set(next), Effect.as(result)))).pipe(Effect.uninterruptible, themeLock);
         const ask = Effect.fnUntraced(function* <const L extends string>(
-            question: Required<Pick<AskOptions, 'header'>> &
-                Pick<AskOptions, 'multiSelect'> & {
-                    readonly question: string;
-                    readonly options: readonly [Choice<L>, Choice<L>] | readonly [Choice<L>, Choice<L>, Choice<L>] | readonly [Choice<L>, Choice<L>, Choice<L>, Choice<L>];
-                },
+            question: Required<Pick<AskOptions, 'header'>> & Pick<AskOptions, 'multiSelect'> & { readonly question: string; readonly options: readonly [Choice<L>, Choice<L>] | readonly [Choice<L>, Choice<L>, Choice<L>] | readonly [Choice<L>, Choice<L>, Choice<L>, Choice<L>] },
         ) {
             const input = { questions: [{ ...question, multiSelect: question.multiSelect ?? false, options: question.options.map((choice) => ({ description: '', ...choice })) }] };
             const called = yield* HostCall.engine('agent.call', 'AskUserQuestion', (signal) => $.agent.call({ tool: 'AskUserQuestion', input }, { signal }));
@@ -194,11 +177,7 @@ function makeUi<S, R>($: EngineInterface, options: UiOptions<S, R>) {
                     return Effect.succeed(
                         Array.match(picked, {
                             onNonEmpty: (matched) => Answer.Picked({ labels: matched, other: Option.map(Option.liftPredicate(typed, Array.isReadonlyArrayNonEmpty), Array.join(', ')), notes }),
-                            onEmpty: () =>
-                                Array.match(typed, {
-                                    onNonEmpty: (other) => Answer.Other({ text: Array.join(other, ', '), notes }),
-                                    onEmpty: () => Option.match(notes, { onSome: (noted) => Answer.Noted({ notes: noted }), onNone: () => Answer.Declined() }),
-                                }),
+                            onEmpty: () => Array.match(typed, { onNonEmpty: (other) => Answer.Other({ text: Array.join(other, ', '), notes }), onEmpty: () => Option.match(notes, { onSome: (noted) => Answer.Noted({ notes: noted }), onNone: () => Answer.Declined() }) }),
                         }),
                     );
                 }),
@@ -341,10 +320,7 @@ function makeUi<S, R>($: EngineInterface, options: UiOptions<S, R>) {
                                   );
                         };
                         return Match.value(e).pipe(
-                            Match.discriminators('component')({
-                                Backdrop: (drawing) => drawRow(held.Backdrop?.[drawing.props.scene]?.draw, drawing, next),
-                                Pane: (drawing) => drawRow(held.Pane?.[drawing.requestId]?.draw, drawing, next),
-                            }),
+                            Match.discriminators('component')({ Backdrop: (drawing) => drawRow(held.Backdrop?.[drawing.props.scene]?.draw, drawing, next), Pane: (drawing) => drawRow(held.Pane?.[drawing.requestId]?.draw, drawing, next) }),
                             Match.orElse((drawing) => drawRow(held[drawing.component], drawing, next)),
                         );
                     },

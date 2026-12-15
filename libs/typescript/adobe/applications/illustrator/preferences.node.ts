@@ -6,14 +6,7 @@ import { Dictionary } from '#/dictionary.node';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Prefs = Dictionary.pipe(
-    Schema.decodeTo(
-        Schema.Struct({
-            plugin: Schema.Struct({
-                KBSCShortcutFile: Schema.optionalKey(Schema.Struct({ IsPreset: Schema.Literals(['1', '0']).transform([true, false]), FileName: Schema.StringFromHex })),
-                AIMCPServer: Schema.optionalKey(Schema.Struct({ AuthToken: Schema.StringFromHex })),
-            }),
-        }),
-    ),
+    Schema.decodeTo(Schema.Struct({ plugin: Schema.Struct({ KBSCShortcutFile: Schema.optionalKey(Schema.Struct({ IsPreset: Schema.Literals(['1', '0']).transform([true, false]), FileName: Schema.StringFromHex })), AIMCPServer: Schema.optionalKey(Schema.Struct({ AuthToken: Schema.StringFromHex })) }) })),
 );
 const decodeRunConfig = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
 

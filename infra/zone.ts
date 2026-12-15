@@ -30,13 +30,7 @@ const configureZone = ({ domain, hosts, cloudflare: { accountId } }: Pick<Invent
         dnsToken: new AccountToken(`${domain}-dns`, {
             accountId,
             name: `${domain} DNS edit`,
-            policies: [
-                {
-                    effect: 'allow',
-                    permissionGroups: ['DNS Write', 'Zone Read'].map((groupName) => permissionGroups.apply((available) => decodePermissionGroup(available.find(({ name }) => name === groupName)))),
-                    resources: jsonStringify(zoneId.apply((id) => ({ [`${ZONE_SCOPE}.${id}`]: '*' }))),
-                },
-            ],
+            policies: [{ effect: 'allow', permissionGroups: ['DNS Write', 'Zone Read'].map((groupName) => permissionGroups.apply((available) => decodePermissionGroup(available.find(({ name }) => name === groupName)))), resources: jsonStringify(zoneId.apply((id) => ({ [`${ZONE_SCOPE}.${id}`]: '*' }))) }],
         }),
     };
 };

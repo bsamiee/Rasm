@@ -14,20 +14,9 @@ import { Element } from '#/interface/element';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const { instance } = Instance.fields;
-const Launched = Schema.TaggedUnion({
-    launched: { instance, identifier: Schema.String, created: Schema.Boolean, replacedOnDisk: Schema.optionalKey(Schema.Boolean) },
-    state: { state: Instance.State },
-    opened: { reply: Schema.Json },
-    failed: { failure: AutomationError.Stated },
-});
+const Launched = Schema.TaggedUnion({ launched: { instance, identifier: Schema.String, created: Schema.Boolean, replacedOnDisk: Schema.optionalKey(Schema.Boolean) }, state: { state: Instance.State }, opened: { reply: Schema.Json }, failed: { failure: AutomationError.Stated } });
 class DiagnosticsOutcome extends Schema.Opaque<DiagnosticsOutcome>()(
-    Schema.Struct({
-        reports: Schema.Array(Instance.Report),
-        samples: Schema.Array(Schema.URL),
-        logs: Schema.Array(Schema.Struct({ file: Schema.String, text: Schema.String })),
-        unified: Action.LogEntry.pipe(Schema.Array, AutomationError.Result),
-        unreadable: Schema.Array(AutomationError.Stated),
-    }),
+    Schema.Struct({ reports: Schema.Array(Instance.Report), samples: Schema.Array(Schema.URL), logs: Schema.Array(Schema.Struct({ file: Schema.String, text: Schema.String })), unified: Action.LogEntry.pipe(Schema.Array, AutomationError.Result), unreadable: Schema.Array(AutomationError.Stated) }),
 ) {}
 class QuitOutcome extends Schema.Opaque<QuitOutcome>()(Schema.Struct({ state: Instance.State, released: Schema.optionalKey(AutomationError.Stated) })) {}
 class ExecuteOutcome extends Schema.Opaque<ExecuteOutcome>()(Schema.Struct({ reply: Schema.Json, written: Action.Written, released: Schema.optionalKey(AutomationError.Stated) })) {}
@@ -54,11 +43,7 @@ const ApplicationRpcs = RpcGroup.make(
     Rpc.make('pasteboard', { payload: { content: Schema.Boolean }, success: Action.Pasteboard, error: AutomationError.Thrown }),
     Rpc.make('watch', { payload: { instance, mode: Instance.ObservationMode }, success: Instance.Watched, error: AutomationError.Thrown }),
     Rpc.make('release', { payload: { instance } }),
-    Rpc.make('interface', {
-        payload: { instance, scope: Element.ReadScope, known: Schema.optionalKey(Schema.Struct({ build: Schema.OptionFromOptionalKey(Schema.String), containers: Schema.Array(Element.Locator), labels: Schema.Array(Schema.String) })) },
-        success: Element.InterfaceTree,
-        error: AutomationError.Thrown,
-    }),
+    Rpc.make('interface', { payload: { instance, scope: Element.ReadScope, known: Schema.optionalKey(Schema.Struct({ build: Schema.OptionFromOptionalKey(Schema.String), containers: Schema.Array(Element.Locator), labels: Schema.Array(Schema.String) })) }, success: Element.InterfaceTree, error: AutomationError.Thrown }),
     Rpc.make('intern', { payload: { instance, locators: Schema.Array(Element.Locator) }, success: Schema.Array(Element.Ref), error: AutomationError.Thrown }),
     Rpc.make('installationsOpening', { payload: { document: Schema.URL }, success: Installation.Listing, error: AutomationError.Thrown }),
     Rpc.make('launch', {
@@ -77,17 +62,9 @@ const ApplicationRpcs = RpcGroup.make(
 );
 const InteractionRpcs = RpcGroup.make(
     Rpc.make('activate', { payload: { instance }, success: Instance.ActivationState, error: AutomationError.Thrown }),
-    Rpc.make('quit', {
-        payload: { instance, mode: Instance.QuitMode.pipe(Schema.withConstructorDefault(Effect.succeed('asking'))) },
-        success: QuitOutcome,
-        error: AutomationError.Thrown,
-    }),
+    Rpc.make('quit', { payload: { instance, mode: Instance.QuitMode.pipe(Schema.withConstructorDefault(Effect.succeed('asking'))) }, success: QuitOutcome, error: AutomationError.Thrown }),
     Rpc.make('dictionary', { payload: { url: Schema.URL }, success: Installation.Dictionary, error: AutomationError.Thrown }),
-    Rpc.make('execute', {
-        payload: { instance, arguments: Schema.Record(Schema.String, Schema.Json).pipe(Schema.withConstructorDefault(Effect.succeed({}))) },
-        success: ExecuteOutcome,
-        error: AutomationError.Thrown,
-    }),
+    Rpc.make('execute', { payload: { instance, arguments: Schema.Record(Schema.String, Schema.Json).pipe(Schema.withConstructorDefault(Effect.succeed({}))) }, success: ExecuteOutcome, error: AutomationError.Thrown }),
 );
 const CaptureRequest = Schema.Struct({ instance, ...Capture.fields });
 const ScreenRequest = Schema.Struct(Struct.pick(Capture.fields, ['longestSide']));
@@ -131,10 +108,7 @@ const firstRef = Effect.fnUntraced(function* <A>() {
     const ready = yield* Deferred.make<SubscriptionRef.SubscriptionRef<A>>();
     return {
         set: Effect.fnUntraced(function* (value: A) {
-            yield* Option.match(yield* Deferred.poll(ready), {
-                onNone: () => Effect.flatMap(SubscriptionRef.make(value), (created) => Deferred.succeed(ready, created)),
-                onSome: (read) => Effect.flatMap(read, (ref) => SubscriptionRef.set(ref, value)),
-            });
+            yield* Option.match(yield* Deferred.poll(ready), { onNone: () => Effect.flatMap(SubscriptionRef.make(value), (created) => Deferred.succeed(ready, created)), onSome: (read) => Effect.flatMap(read, (ref) => SubscriptionRef.set(ref, value)) });
         }),
         ready: Deferred.await(ready),
     };
@@ -143,10 +117,7 @@ const firstRef = Effect.fnUntraced(function* <A>() {
 const onResult =
     <A, E>(subject: string, onSuccess: (value: A) => Effect.Effect<void>) =>
     ({ read }: { readonly read: Result.Result<A, E> }): Effect.Effect<void> =>
-        Result.match(read, {
-            onSuccess,
-            onFailure: (failure) => Effect.logWarning(`${subject} read failed`, failure),
-        });
+        Result.match(read, { onSuccess, onFailure: (failure) => Effect.logWarning(`${subject} read failed`, failure) });
 
 const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof Rpcs, RpcClientError.RpcClientError>, connections: SubscriptionRef.SubscriptionRef<number>) {
     const [listings, snapshots, sessionRef, changes, observations] = yield* Effect.all([
@@ -191,12 +162,7 @@ const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof Rpc
                                     onEmpty: () => head,
                                     onNonEmpty: (following) => {
                                         const messages = following.map(Struct.get('message'));
-                                        return AutomationError.make({
-                                            reason: head.reason,
-                                            values: [...head.values, ...messages],
-                                            message: [head.message, ...messages].join('\n'),
-                                            ...Struct.pick(head, ['recoverySuggestion', 'cause']),
-                                        });
+                                        return AutomationError.make({ reason: head.reason, values: [...head.values, ...messages], message: [head.message, ...messages].join('\n'), ...Struct.pick(head, ['recoverySuggestion', 'cause']) });
                                     },
                                 }),
                         }),

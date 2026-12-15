@@ -136,9 +136,9 @@ describe('benchmark inference and execution', () => {
             updatedCounters: updatedCounters.success,
             steady: steady.success,
             decoded: decoded.benchmarks,
-            leaked: refused(/zero-tolerance/u)(leaked),
-            loosened: refused(/floor-guard rejected loosened benchmark baseline/u)(loosened),
-            counterRegression: refused(/instructions/u)(counterRegression),
+            leaked: refused(/zero-tolerance/v)(leaked),
+            loosened: refused(/floor-guard rejected loosened benchmark baseline/v)(loosened),
+            counterRegression: refused(/instructions/v)(counterRegression),
             unchanged: readFileSync(alloc, 'utf-8') === prior,
             recorded: readFileSync(join(workspace.root, 'benchmarks/ledger/decision.tsv'), 'utf-8').includes('zero-tolerance'),
         }).toStrictEqual({
@@ -167,17 +167,11 @@ describe('benchmark inference and execution', () => {
         vi.stubEnv('FIXTURE_PAIRED', '1500');
         const regressed = await workspace.execute(bench, task, { baseRef: 'main' }).catch((error: unknown) => error);
 
-        expect({ steady: steady.success, regressed: refused(/regression/u)(regressed) }).toStrictEqual({ steady: true, regressed: true });
+        expect({ steady: steady.success, regressed: refused(/regression/v)(regressed) }).toStrictEqual({ steady: true, regressed: true });
     });
 
     test('keeps ordinary unmanaged Cargo bench targets on the Cargo runner', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                'Cargo.toml': '[package]\nname = "legacy"\nedition = "2024"\npublish = false\n[[bench]]\nname = "kernel"\n',
-                'src/lib.rs': '',
-                'benches/kernel.rs': '',
-            })
-            .graph(rust);
+        const graph = await workspace.write({ 'Cargo.toml': '[package]\nname = "legacy"\nedition = "2024"\npublish = false\n[[bench]]\nname = "kernel"\n', 'src/lib.rs': '', 'benches/kernel.rs': '' }).graph(rust);
 
         expect(graph.nodes['legacy']?.data).toMatchObject({ tags: [], targets: { bench: { executor: '@rasm/nx-rust:cargo', options: { commands: [{ args: ['bench', '--locked', '--benches'] }] } } } });
     });

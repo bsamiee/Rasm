@@ -36,13 +36,7 @@ const readDocuments = (rows: string) =>
                     constructible: false,
                     fields,
                     methods: Array.map(methods, (each) =>
-                        Declaration.Method.make({
-                            name: each.name,
-                            description: each.description,
-                            type: each.returns,
-                            version: each.since,
-                            parameters: Array.map(each.parameters, (argument) => Declaration.Parameter.make({ name: argument.Name, description: argument.Description, type: argument.Type })),
-                        }),
+                        Declaration.Method.make({ name: each.name, description: each.description, type: each.returns, version: each.since, parameters: Array.map(each.parameters, (argument) => Declaration.Parameter.make({ name: argument.Name, description: argument.Description, type: argument.Type })) }),
                     ),
                 }),
             ] as const;

@@ -36,12 +36,7 @@ describe('Store', () => {
                 });
             }
             const store = makeStore(HarnessFixture.host({ store: { ...backing.noun, set } }));
-            const update = yield* Effect.forkChild(
-                store.update('total', Schema.Int, {
-                    compute: (current) => Option.map(current, (total) => total + 5),
-                    schedule: Schedule.spaced('100 millis'),
-                }),
-            );
+            const update = yield* Effect.forkChild(store.update('total', Schema.Int, { compute: (current) => Option.map(current, (total) => total + 5), schedule: Schedule.spaced('100 millis') }));
             yield* TestClock.adjust('100 millis');
 
             expect(yield* Fiber.join(update)).toStrictEqual(Option.some(24));

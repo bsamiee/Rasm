@@ -54,11 +54,7 @@ const Side = Schema.Literals(['top', 'bottom', 'left', 'right']);
 
 const Kind = Schema.TaggedUnion({ Modal: {}, Popover: {}, Notification: {} });
 
-const Placement = Schema.TaggedUnion({
-    Center: {},
-    Edge: { side: Side, align: Align },
-    Anchored: { anchor: Rect, align: Align },
-});
+const Placement = Schema.TaggedUnion({ Center: {}, Edge: { side: Side, align: Align }, Anchored: { anchor: Rect, align: Align } });
 
 const Outcome = Schema.TaggedUnion({ Answered: { id: Schema.Int, value: Schema.Unknown }, Dismissed: { id: Schema.Int } });
 
@@ -191,17 +187,7 @@ const make = Effect.fnUntraced(function* ({ size, focused }: { readonly size: (t
                 Effect.flatMap((current) =>
                     current.pipe(
                         Option.flatMap(({ close }) => close),
-                        Option.match({
-                            onNone: () => Effect.succeed(false),
-                            onSome: (request) =>
-                                Effect.flatMap(
-                                    request(),
-                                    Option.match({
-                                        onNone: () => Effect.succeed(false),
-                                        onSome: (value) => Effect.as(finish(id, value), true),
-                                    }),
-                                ),
-                        }),
+                        Option.match({ onNone: () => Effect.succeed(false), onSome: (request) => Effect.flatMap(request(), Option.match({ onNone: () => Effect.succeed(false), onSome: (value) => Effect.as(finish(id, value), true) })) }),
                     ),
                 ),
             ),
@@ -310,23 +296,14 @@ class Overlay extends Context.Service<Overlay>()('@rasm/tui/overlay', { make }) 
             Anchored: ({ anchor, align }) => {
                 const below = viewport.height - anchor.y - anchor.height;
                 const opens = below >= size.height || below >= anchor.y;
-                return {
-                    left: Number.clamp(along({ start: anchor.x, extent: anchor.width, room: size.width, align }), { minimum: 0, maximum: Math.max(0, viewport.width - size.width) }),
-                    top: opens ? anchor.y + anchor.height : Math.max(0, anchor.y - size.height),
-                    maxHeight: Math.max(below, anchor.y),
-                };
+                return { left: Number.clamp(along({ start: anchor.x, extent: anchor.width, room: size.width, align }), { minimum: 0, maximum: Math.max(0, viewport.width - size.width) }), top: opens ? anchor.y + anchor.height : Math.max(0, anchor.y - size.height), maxHeight: Math.max(below, anchor.y) };
             },
         });
 
     // --- [COMPOSITION]
 
     static readonly Host = Component.provide(
-        OpenTui.component({
-            name: 'Overlay',
-            model: Schema.Struct({ sizes: Schema.Record(Schema.String, Size) }),
-            message: Message,
-            reads: { theme: Theme.shared, layers: Overlay.shared.layers, viewport: Overlay.shared.viewport, insets: Overlay.#insets },
-        }).make({
+        OpenTui.component({ name: 'Overlay', model: Schema.Struct({ sizes: Schema.Record(Schema.String, Size) }), message: Message, reads: { theme: Theme.shared, layers: Overlay.shared.layers, viewport: Overlay.shared.viewport, insets: Overlay.#insets } }).make({
             init: () => ({ sizes: {} }),
             update: ($, message) =>
                 Message.match(message, {
@@ -346,19 +323,12 @@ class Overlay extends Context.Service<Overlay>()('@rasm/tui/overlay', { make }) 
                             return layers.map((entry, index) => {
                                 const ground = Theme.elevation(index + 1);
                                 const frame = h.box
-                                    .style({
-                                        ...UndefinedOr.match(entry.frame, { onUndefined: () => ({}), onDefined: (spec) => ({ ...theme.frame({ ...spec, ground, focused: Kind.guards.Modal(entry.kind) }), ...theme.inset('inset') }) }),
-                                        ...theme.bounds(area),
-                                        flexDirection: 'column',
-                                    })
+                                    .style({ ...UndefinedOr.match(entry.frame, { onUndefined: () => ({}), onDefined: (spec) => ({ ...theme.frame({ ...spec, ground, focused: Kind.guards.Modal(entry.kind) }), ...theme.inset('inset') }) }), ...theme.bounds(area), flexDirection: 'column' })
                                     .children(entry.draw(h, ground));
                                 const placed = h.box
                                     .key(String(entry.id))
                                     .onMount(Overlay.measure().pipe(Mount.map(({ width, height }) => Message.Measured({ id: entry.id, size: { width, height } }))))
-                                    .style({
-                                        position: 'absolute',
-                                        ...Overlay.#place({ placement: entry.placement, viewport: bounds, area, size: Option.getOrElse(Record.get(model.sizes, String(entry.id)), () => ({ width: 0, height: 0 })), edge }),
-                                    })
+                                    .style({ position: 'absolute', ...Overlay.#place({ placement: entry.placement, viewport: bounds, area, size: Option.getOrElse(Record.get(model.sizes, String(entry.id)), () => ({ width: 0, height: 0 })), edge }) })
                                     .children(frame);
                                 const backdrop = (paint: boolean) =>
                                     h.box
@@ -380,18 +350,7 @@ class Overlay extends Context.Service<Overlay>()('@rasm/tui/overlay', { make }) 
                                         h.box
                                             .key(String(entry.id))
                                             .onMount(Overlay.#trap({ id: entry.id }))
-                                            .style({
-                                                position: 'absolute',
-                                                top: 0,
-                                                left: 0,
-                                                ...bounds,
-                                                flexDirection: 'column',
-                                                paddingLeft: edge.x + insets.left,
-                                                paddingRight: edge.x + insets.right,
-                                                paddingTop: edge.y + insets.top,
-                                                paddingBottom: edge.y + insets.bottom,
-                                                ...flow(entry.placement),
-                                            })
+                                            .style({ position: 'absolute', top: 0, left: 0, ...bounds, flexDirection: 'column', paddingLeft: edge.x + insets.left, paddingRight: edge.x + insets.right, paddingTop: edge.y + insets.top, paddingBottom: edge.y + insets.bottom, ...flow(entry.placement) })
                                             .children(backdrop(true), Placement.match(entry.placement, { Center: () => frame, Edge: () => frame, Anchored: () => placed })),
                                     Popover: () =>
                                         h.box
@@ -410,10 +369,7 @@ class Overlay extends Context.Service<Overlay>()('@rasm/tui/overlay', { make }) 
             Overlay.useSync(
                 (overlay) =>
                     ({ outcome }) =>
-                        Outcome.match(outcome, {
-                            Answered: ({ id, value }) => overlay.settle(id, value),
-                            Dismissed: ({ id }) => Effect.asVoid(overlay.close(id)),
-                        }),
+                        Outcome.match(outcome, { Answered: ({ id, value }) => overlay.settle(id, value), Dismissed: ({ id }) => Effect.asVoid(overlay.close(id)) }),
             ),
         ),
     );

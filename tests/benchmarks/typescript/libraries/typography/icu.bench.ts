@@ -17,11 +17,7 @@ const { TypographyCorpus } = await import('#/corpus');
 
 describe('@rasm/icu', () => {
     it('loads the ICU4X WASM module graph in a fresh worker', async ({ bench }) => {
-        await BenchmarkCase.async(bench, 'icu.load cold', {
-            work: () => Effect.runPromise(Wasm.cold('icu')),
-            validate: ({ proof }) => assert.strictEqual(proof, '0,2,3,4,5,6,7'),
-            fingerprint: Struct.get('proof'),
-        }).run();
+        await BenchmarkCase.async(bench, 'icu.load cold', { work: () => Effect.runPromise(Wasm.cold('icu')), validate: ({ proof }) => assert.strictEqual(proof, '0,2,3,4,5,6,7'), fingerprint: Struct.get('proof') }).run();
     });
 
     it('segments, reorders, and case-maps mixed-script paragraphs over baked data', async ({ bench }) => {
@@ -39,13 +35,7 @@ describe('@rasm/icu', () => {
             const segment = () => {
                 const info = bidi.forText(text, Bidi.levelLtr());
                 const levels = Array.makeBy(info.size, (index) => info.levelAt(index));
-                return {
-                    lines: [...line.segment(text)],
-                    words: [...word.segment(text)],
-                    graphemes: [...grapheme.segment(text)],
-                    levels,
-                    visual: bidi.reorderVisual(levels).asSlice,
-                };
+                return { lines: [...line.segment(text)], words: [...word.segment(text)], graphemes: [...grapheme.segment(text)], levels, visual: bidi.reorderVisual(levels).asSlice };
             };
             const uppercase = () => CaseMapper.uppercaseWithCompiledData(turkishText, turkish);
             return [

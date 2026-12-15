@@ -14,14 +14,7 @@ const UploadAttempt = Schema.Struct({ id: Schema.String, discard: Schema.Boolean
 const assets = Table.make(
     'assets',
     { id: Asset.Id, body: Schema.fromJsonString(Schema.Unknown), objectKey: Schema.OptionFromNullOr(Schema.String), removing: Schema.NullOr(Schema.BooleanFromBit), uploads: UploadAttempt.pipe(Schema.Array, Schema.fromJsonString, Schema.OptionFromNullOr), available: Schema.BooleanFromBit },
-    {
-        generated: {
-            objectKey: { from: 'body', path: ['objectKey'] },
-            removing: { from: 'body', path: ['removing'] },
-            uploads: { from: 'body', path: ['uploads'] },
-            available: { where: { objectKey: { not: null }, removing: { not: [1] } } },
-        },
-    },
+    { generated: { objectKey: { from: 'body', path: ['objectKey'] }, removing: { from: 'body', path: ['removing'] }, uploads: { from: 'body', path: ['uploads'] }, available: { where: { objectKey: { not: null }, removing: { not: [1] } } } } },
 );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -14,16 +14,7 @@ const CurrentToolCall = Context.Reference<{
     readonly returnEarly: (ends: Stream.Stream<Schema.Json>) => Effect.Effect<void>;
     readonly awaitRunning: Effect.Effect<void>;
     readonly call: number;
-}>('@rasm/mcp/protocol/tool-call/ToolCall', {
-    defaultValue: () => ({
-        add: () => Effect.void,
-        progress: () => Effect.void,
-        input: () => McpSchema.InternalError.make({ message: 'client input: unsupported outside a tool call' }),
-        returnEarly: () => Effect.void,
-        awaitRunning: Effect.void,
-        call: 0,
-    }),
-});
+}>('@rasm/mcp/protocol/tool-call/ToolCall', { defaultValue: () => ({ add: () => Effect.void, progress: () => Effect.void, input: () => McpSchema.InternalError.make({ message: 'client input: unsupported outside a tool call' }), returnEarly: () => Effect.void, awaitRunning: Effect.void, call: 0 }) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

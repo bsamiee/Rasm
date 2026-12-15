@@ -56,14 +56,7 @@ const formatted = (value: number) => globalThis.Number(value.toPrecision(6)).toS
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-class Report extends Data.Class<{
-    readonly suite: Suite;
-    readonly classes: typeof Classes.Type;
-    readonly sites: Record.ReadonlyRecord<string, readonly (typeof CallSite.Type)[]>;
-    readonly conditions: readonly string[];
-    readonly environment: Record.ReadonlyRecord<string, string>;
-    readonly counting?: 'true' | 'false';
-}> {
+class Report extends Data.Class<{ readonly suite: Suite; readonly classes: typeof Classes.Type; readonly sites: Record.ReadonlyRecord<string, readonly (typeof CallSite.Type)[]>; readonly conditions: readonly string[]; readonly environment: Record.ReadonlyRecord<string, string>; readonly counting?: 'true' | 'false' }> {
     static readonly decode = Effect.fnUntraced(function* (text: string, suiteName: string, subject: string, inherited?: typeof Classes.Type) {
         const { benchmarks, context = {} } = yield* BenchmarkError.decode(GoogleBenchmarkJson, subject)(text);
         const { counting_environment: environment = {}, ...report } = context;

@@ -18,26 +18,17 @@ import { NxSession } from '#/session';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Context = Parameters<typeof NxSession.open>[1] & {
-    readonly paired: boolean;
-    readonly nxJson: NxJsonConfiguration;
-    readonly loadGraph: Effect.Effect<{ readonly graph: ProjectGraph; readonly probes: ReturnType<typeof Invalidation.select> }, NxError>;
-};
+type Context = Parameters<typeof NxSession.open>[1] & { readonly paired: boolean; readonly nxJson: NxJsonConfiguration; readonly loadGraph: Effect.Effect<{ readonly graph: ProjectGraph; readonly probes: ReturnType<typeof Invalidation.select> }, NxError> };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SHOW = ['show', 'projects', '--json'];
 const TARGETS = '--targets=build,check,test';
-const CACHED = /instead of running the command for (?<count>\d+) out of \k<count> tasks/u;
+const CACHED = /instead of running the command for (?<count>\d+) out of \k<count> tasks/v;
 const EDIT_SCRIPT = 'fs.writeFileSync(process.argv[1], `${fs.readFileSync(process.argv[2], "utf8")}\n${process.argv[3].replace("{nonce}", `${Date.now()}-${process.pid}`)}\n`)';
 const RM_SCRIPT = 'fs.rmSync(process.argv[1], { recursive: true, force: true })';
 const REMOTE_RTT_MS = 40;
-const BATCHED = {
-    '@rasm/nx-typescript:check': { target: 'check', limit: 20 },
-    '@rasm/nx-rust:cargo': { target: 'check', limit: 20 },
-    '@rasm/nx-dotnet:build': { target: 'build', limit: 20 },
-    '@rasm/nx-vitest:test': { target: 'test', limit: 12 },
-} as const;
+const BATCHED = { '@rasm/nx-typescript:check': { target: 'check', limit: 20 }, '@rasm/nx-rust:cargo': { target: 'check', limit: 20 }, '@rasm/nx-dotnet:build': { target: 'build', limit: 20 }, '@rasm/nx-vitest:test': { target: 'test', limit: 12 } } as const;
 const EDIT_PROBES = [
     { ext: 'md', ecosystem: undefined, comment: '<!-- bench-edit:{nonce} -->' },
     { ext: 'ts', ecosystem: 'typescript', comment: '// bench-edit:{nonce}' },
@@ -59,20 +50,7 @@ const Projects = Schema.NonEmptyString.pipe(Schema.Array, Schema.fromJsonString)
 const Platforms = Schema.Array(Schema.String);
 const Plan = Schema.fromJsonString(Schema.Struct({ tasks: Schema.Struct({ tasks: Schema.Record(Schema.String, Schema.Struct({ target: Schema.Struct({ project: Schema.String }) })) }) }));
 const FileMap = Schema.fromJsonString(Schema.Struct({ fileMap: Schema.Struct({ projectFileMap: Schema.Record(Schema.String, Schema.Array(Schema.Struct({ file: Schema.NonEmptyString, hash: Schema.NonEmptyString }))) }) }));
-const HkRun = Schema.fromJsonString(
-    Schema.Struct({
-        status: Schema.Literals(['passed', 'failed']),
-        duration_ms: Schema.Finite,
-        steps: Schema.Array(
-            Schema.Struct({
-                name: Schema.NonEmptyString,
-                status: Schema.String,
-                duration_ms: Schema.Finite,
-                diagnostics: Schema.Array(Schema.Unknown),
-            }),
-        ),
-    }),
-);
+const HkRun = Schema.fromJsonString(Schema.Struct({ status: Schema.Literals(['passed', 'failed']), duration_ms: Schema.Finite, steps: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, status: Schema.String, duration_ms: Schema.Finite, diagnostics: Schema.Array(Schema.Unknown) })) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -103,7 +81,7 @@ const verifySingleDaemon = <A>(daemon: 'true' | 'false', states: readonly { read
 };
 
 const firstCacheableTarget = (graph: ProjectGraph, project: string, subject: string) =>
-    Array.findFirst(Record.toEntries(graph.nodes[project]?.data.targets ?? {}).toSorted(Order.mapInput(Order.String, ([key]) => key)), ([key, { cache, executor }]) => cache === true && executor !== 'nx:noop' && /^(?:check|build)(?:--|$)/u.test(key)).pipe(
+    Array.findFirst(Record.toEntries(graph.nodes[project]?.data.targets ?? {}).toSorted(Order.mapInput(Order.String, ([key]) => key)), ([key, { cache, executor }]) => cache === true && executor !== 'nx:noop' && /^(?:build|check)(?:--|$)/v.test(key)).pipe(
         Effect.fromOption(() => NxError.of({ _tag: 'Missing', expected: `cacheable build or check of ${project}` }, subject)),
     );
 
@@ -133,15 +111,7 @@ const seedSyntheticWorkspace = Effect.fnUntraced(function* (workspace: string, c
             yield* fs.writeFileString(
                 join(dir, 'project.json'),
                 Formatter.formatJson(
-                    {
-                        name,
-                        projectType: 'library',
-                        sourceRoot: `libs/${name}`,
-                        targets: {
-                            build: { executor: 'nx:noop', cache: true, dependsOn: ['^build'], inputs: ['production', '^production'] },
-                            check: { executor: 'nx:noop', cache: true, dependsOn: ['^build'], inputs: ['default', '^production'] },
-                        },
-                    },
+                    { name, projectType: 'library', sourceRoot: `libs/${name}`, targets: { build: { executor: 'nx:noop', cache: true, dependsOn: ['^build'], inputs: ['production', '^production'] }, check: { executor: 'nx:noop', cache: true, dependsOn: ['^build'], inputs: ['default', '^production'] } } },
                     { space: 2 },
                 ),
             );
@@ -282,10 +252,7 @@ const suites = {
         yield* session.run(SHOW);
         const cold = yield* session.measure({ name: 'sync:cold', args: ['sync:check'], runs: 3, variables: { NX_CACHE_PROJECT_GRAPH: 'false' } });
         const warm = yield* session.measure({ name: 'sync:warm', args: ['sync:check'], runs: 5 });
-        return [cold.benchmark, warm.benchmark].map((entry) => ({
-            ...entry,
-            metrics: { ...entry.metrics, out_of_sync: { samples: [0] as const, unit: 'count', sampling: 'exact' as const, budget: 'zero-tolerance' as const } },
-        }));
+        return [cold.benchmark, warm.benchmark].map((entry) => ({ ...entry, metrics: { ...entry.metrics, out_of_sync: { samples: [0] as const, unit: 'count', sampling: 'exact' as const, budget: 'zero-tolerance' as const } } }));
     }, Effect.scoped),
 
     conformance: Effect.fnUntraced(function* (context: Context) {
@@ -306,18 +273,14 @@ const suites = {
             ...(yield* Effect.forEach(
                 rules,
                 Effect.fnUntraced(function* (rule) {
-                    const evaluate = Effect.tryPromise({
-                        try: () => conformanceRulesRunner({ tree, projectGraph: graph, fileMapCache, loadedRules: [rule], applyFixGenerators: false }),
-                        catch: NxError.from({ _tag: 'Refused', detail: 'conformance rule threw' }, rule.ruleModule.name),
-                    }).pipe(Effect.flatMap(({ ruleResults: [result] }) => Effect.fromNullishOr(result)));
+                    const evaluate = Effect.tryPromise({ try: () => conformanceRulesRunner({ tree, projectGraph: graph, fileMapCache, loadedRules: [rule], applyFixGenerators: false }), catch: NxError.from({ _tag: 'Refused', detail: 'conformance rule threw' }, rule.ruleModule.name) }).pipe(
+                        Effect.flatMap(({ ruleResults: [result] }) => Effect.fromNullishOr(result)),
+                    );
                     yield* evaluate;
                     const results = yield* Effect.all(Array.makeBy(context.mode === 'smoke' ? 1 : 5, () => evaluate));
                     return {
                         name: `conformance:${rule.ruleModule.name}`,
-                        metrics: {
-                            wall_ns: { samples: Array.map(results, ({ runnerData }) => runnerData.executionTimeMs * 1e6), unit: 'ns', budget: 'latency' as const },
-                            violations: { samples: Array.map(results, ({ details }) => details.violations.length), unit: 'count', budget: 'zero-tolerance' as const },
-                        },
+                        metrics: { wall_ns: { samples: Array.map(results, ({ runnerData }) => runnerData.executionTimeMs * 1e6), unit: 'ns', budget: 'latency' as const }, violations: { samples: Array.map(results, ({ details }) => details.violations.length), unit: 'count', budget: 'zero-tolerance' as const } },
                     };
                 }),
             )),
@@ -452,7 +415,7 @@ const suites = {
                 const hkArgv = ['hk', 'check', '--cd', context.workspace, '--format=json', '--no-progress', ...flags, ...files] as const;
                 const clearCache = yield* Effect.fromResult(CommandLine.join([execPath, '--eval', RM_SCRIPT, cacheDir]));
                 const measureHk = Effect.fnUntraced(function* (name: string, { prepare, runs }: { readonly prepare?: string; readonly runs: number }) {
-                    const output = join(scratch, `${name.replaceAll(/[^\w.-]+/gu, '-')}.json`);
+                    const output = join(scratch, `${name.replaceAll(/[^\w\-.]+/gv, '-')}.json`);
                     const processed = yield* Hyperfine.measure(hkArgv, { name, runs: context.mode === 'smoke' || context.mode === 'profile' ? 1 : runs, output, prepare, cwd: context.workspace, env: laneEnv });
                     const parsed = yield* fs.readFileString(output).pipe(Effect.flatMap(Schema.decodeEffect(HkRun)));
                     const ran = parsed.steps.filter(({ status }) => status !== 'skipped');

@@ -16,10 +16,7 @@ import { ToolCall } from '#/protocol/tool-call';
 
 type CallOutcome = McpSchema.CallToolResult | McpSchema.InputRequired;
 type CallExit = Exit.Exit<CallOutcome, McpSchema.InternalError | Cause.NoSuchElementError>;
-type RunningCall = HandleRecord['running'][number] & {
-    readonly fiber: Fiber.Fiber<CallOutcome, McpSchema.InternalError | Cause.NoSuchElementError>;
-    readonly ends: Stream.Stream<Schema.Json>;
-};
+type RunningCall = HandleRecord['running'][number] & { readonly fiber: Fiber.Fiber<CallOutcome, McpSchema.InternalError | Cause.NoSuchElementError>; readonly ends: Stream.Stream<Schema.Json> };
 type HandleState = Pick<HandleRecord, (typeof COPIED_FIELDS)[number]> & {
     readonly state: Context.Context<never>;
     readonly pending: Record.ReadonlyRecord<string, Schema.Json>;
@@ -38,15 +35,7 @@ type ServerState = Effect.Success<ReturnType<typeof openServerState>>;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 class Notice extends Schema.Opaque<Notice>()(Schema.Struct({ sequence: Schema.Natural, event: Schema.Json, key: Schema.OptionFromOptionalKey(Schema.String) })) {}
-class HandleRecord extends Schema.Opaque<HandleRecord>()(
-    Schema.Struct({
-        state: Schema.Record(Schema.String, Schema.Json),
-        dropped: Schema.Natural,
-        notices: Schema.Array(Notice),
-        calls: Schema.Natural,
-        running: Schema.Array(Schema.Struct({ call: Schema.Natural, tool: Schema.String })),
-    }),
-) {}
+class HandleRecord extends Schema.Opaque<HandleRecord>()(Schema.Struct({ state: Schema.Record(Schema.String, Schema.Json), dropped: Schema.Natural, notices: Schema.Array(Notice), calls: Schema.Natural, running: Schema.Array(Schema.Struct({ call: Schema.Natural, tool: Schema.String })) })) {}
 const EMPTY_HANDLE: HandleState = { state: Context.empty(), pending: {}, dropped: 0, held: [], notices: [], blocks: [], calls: 0, inProgress: 0, running: [] };
 const STORED_FIELDS = [...Struct.keys(HandleRecord.fields), 'pending'] as const;
 const COPIED_FIELDS = Struct.keys(Struct.omit(HandleRecord.fields, ['state', 'running']));
@@ -97,7 +86,10 @@ class Handle extends Context.Service<Handle, typeof handleState>()('@rasm/mcp/se
 class HandleStore extends Context.Service<
     HandleStore,
     {
-        readonly open: (options: { readonly scheme: string; readonly folder: string | undefined }) => Effect.Effect<
+        readonly open: (options: {
+            readonly scheme: string;
+            readonly folder: string | undefined;
+        }) => Effect.Effect<
             {
                 readonly secret: Redacted.Redacted<Jwk.SecretJwk>;
                 readonly sequence: number;
@@ -188,11 +180,7 @@ class Server extends Context.Service<
                 );
                 yield* Effect.all(
                     Record.collect(Record.intersection(rows, decoded, Tuple.make), (_, [row, value]) =>
-                        TxSubscriptionRef.update(row, (slot): HandleState => ({
-                            ...slot,
-                            pending: Record.remove(slot.pending, stored),
-                            state: Option.match(value, { onNone: () => slot.state, onSome: (parsed) => Context.add(slot.state, reference, parsed) }),
-                        })),
+                        TxSubscriptionRef.update(row, (slot): HandleState => ({ ...slot, pending: Record.remove(slot.pending, stored), state: Option.match(value, { onNone: () => slot.state, onSome: (parsed) => Context.add(slot.state, reference, parsed) }) })),
                     ),
                     { concurrency: 'unbounded', discard: true },
                 );
@@ -277,15 +265,10 @@ class Server extends Context.Service<
 // --- [MIDDLEWARE]
 
 const operationMetrics = OperationMetrics.make({
-    duration: {
-        name: METRIC_MCP_SERVER_OPERATION_DURATION,
-        description: 'MCP request or notification duration as observed on the receiver from the time it was received until the result or ack is sent.',
-    },
+    duration: { name: METRIC_MCP_SERVER_OPERATION_DURATION, description: 'MCP request or notification duration as observed on the receiver from the time it was received until the result or ack is sent.' },
     exitAttributes: Exit.match({
         onSuccess: (value) => (isErrorResult(value) ? { [ATTR_ERROR_TYPE]: ERROR_TYPE_VALUE_OTHER } : {}),
-        onFailure: (cause) => ({
-            [ATTR_ERROR_TYPE]: cause.pipe(Cause.findErrorOption, Option.filter(isCodedError), Option.match({ onNone: () => OperationMetrics.errorType(cause), onSome: ({ code }) => `${code}` })),
-        }),
+        onFailure: (cause) => ({ [ATTR_ERROR_TYPE]: cause.pipe(Cause.findErrorOption, Option.filter(isCodedError), Option.match({ onNone: () => OperationMetrics.errorType(cause), onSome: ({ code }) => `${code}` })) }),
     }),
 });
 const operations: Readonly<Partial<Record<McpServer.MiddlewareMethod, (target: string) => Readonly<Record<string, string>>>>> = {
@@ -295,14 +278,7 @@ const operations: Readonly<Partial<Record<McpServer.MiddlewareMethod, (target: s
     'completion/complete': () => ({}),
 };
 const handleMiddleware = McpServer.middleware<{ provides: Handle }>()((effect) => Effect.provideService(effect, Handle, handleState));
-const metricsMiddleware = McpServer.middleware(
-    (effect, { method, target }) =>
-        UndefinedOr.match(operations[method], {
-            onUndefined: () => effect,
-            onDefined: (attributing) => operationMetrics.measure(effect, { [ATTR_MCP_METHOD_NAME]: method, ...attributing(target) }),
-        }),
-    { global: true },
-);
+const metricsMiddleware = McpServer.middleware((effect, { method, target }) => UndefinedOr.match(operations[method], { onUndefined: () => effect, onDefined: (attributing) => operationMetrics.measure(effect, { [ATTR_MCP_METHOD_NAME]: method, ...attributing(target) }) }), { global: true });
 const rankCompletions =
     <C, R>(complete: (input: string, context: C) => Effect.Effect<McpSchema.CompleteResult, McpSchema.InternalError, R>) =>
     (input: string, context: C) =>
@@ -549,19 +525,7 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
         const returned = yield* Fiber.await(fiber).pipe(Effect.as(Option.none<Option.Option<Schema.Json>>()), Effect.raceFirst(Effect.filterOrElse(ended, Option.isSome, () => Effect.never)), Effect.interruptible);
         yield* returned.pipe(Option.as(detach), Effect.transposeOption);
         const outcome = yield* Option.match(returned, {
-            onNone: () =>
-                Fiber.join(fiber).pipe(
-                    Effect.tapError((error) =>
-                        Cause.isNoSuchElementError(error)
-                            ? wanted.pipe(
-                                  Option.match({
-                                      onNone: () => RcMap.invalidate(state.handles, id),
-                                      onSome: () => TxSubscriptionRef.update(row, (slot) => ({ ...slot, calls: Math.max(slot.calls - 1, 0) })),
-                                  }),
-                              )
-                            : Effect.void,
-                    ),
-                ),
+            onNone: () => Fiber.join(fiber).pipe(Effect.tapError((error) => (Cause.isNoSuchElementError(error) ? wanted.pipe(Option.match({ onNone: () => RcMap.invalidate(state.handles, id), onSome: () => TxSubscriptionRef.update(row, (slot) => ({ ...slot, calls: Math.max(slot.calls - 1, 0) })) })) : Effect.void))),
             onSome: () => Effect.succeed(McpSchema.CallToolResult.make({ content: [], structuredContent: {} })),
         });
         return yield* Match.value(outcome).pipe(

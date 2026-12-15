@@ -12,10 +12,7 @@ import { assert, describe, it } from 'vitest';
 const SIZES = Array.make(100, 10_000);
 const START = Temporal.Instant.from('2026-12-01T10:00:00Z').epochMilliseconds;
 const FIELDS = ['Alignment', 'Stroke', 'Corner', 'Spacing', 'Tracking'];
-const CONTAINERS = {
-    live: { locator: '["AXFloatingWindow","Object inspector"]', title: 'Object inspector' },
-    remembered: { locator: '["AXDialog","Document properties"]', title: 'Document properties' },
-};
+const CONTAINERS = { live: { locator: '["AXFloatingWindow","Object inspector"]', title: 'Object inspector' }, remembered: { locator: '["AXDialog","Document properties"]', title: 'Document properties' } };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

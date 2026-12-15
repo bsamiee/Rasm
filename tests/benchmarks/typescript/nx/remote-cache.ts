@@ -6,23 +6,12 @@ import type { NetAddress } from 'effect/net';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CACHE_ROUTE = /^\/v1\/cache\/(?<hash>[A-Za-z0-9._-]+)$/u;
-const INITIAL_STATE = {
-    objects: HashMap.empty<string, Uint8Array>(),
-    puts: 0,
-    hits: 0,
-    misses: 0,
-    bytesStored: 0,
-    bytesServed: 0,
-};
+const CACHE_ROUTE = /^\/v1\/cache\/(?<hash>[\w\-.]+)$/v;
+const INITIAL_STATE = { objects: HashMap.empty<string, Uint8Array>(), puts: 0, hits: 0, misses: 0, bytesStored: 0, bytesServed: 0 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const boundPort = Match.typeTags<NetAddress.SocketAddress>()({
-    InetAddressV4: ({ port }) => Option.some(port),
-    InetAddressV6: ({ port }) => Option.some(port),
-    UnixPathAddress: () => Option.none<number>(),
-});
+const boundPort = Match.typeTags<NetAddress.SocketAddress>()({ InetAddressV4: ({ port }) => Option.some(port), InetAddressV6: ({ port }) => Option.some(port), UnixPathAddress: () => Option.none<number>() });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -51,27 +40,14 @@ const RemoteCacheProxy = {
                                 Match.when('PUT', () =>
                                     request.arrayBuffer.pipe(
                                         Effect.map((buffer) => new Uint8Array(buffer)),
-                                        Effect.tap((bytes) =>
-                                            Ref.update(state, (current) => ({
-                                                ...current,
-                                                objects: HashMap.set(current.objects, key, bytes),
-                                                puts: current.puts + 1,
-                                                bytesStored: current.bytesStored + bytes.byteLength,
-                                            })),
-                                        ),
+                                        Effect.tap((bytes) => Ref.update(state, (current) => ({ ...current, objects: HashMap.set(current.objects, key, bytes), puts: current.puts + 1, bytesStored: current.bytesStored + bytes.byteLength }))),
                                         Effect.as(HttpServerResponse.empty({ status: 200 })),
                                     ),
                                 ),
                                 Match.when('HEAD', () =>
                                     Ref.get(state).pipe(
                                         Effect.map(({ objects }) =>
-                                            objects.pipe(
-                                                HashMap.get(key),
-                                                Option.match({
-                                                    onNone: () => HttpServerResponse.empty({ status: 404 }),
-                                                    onSome: (bytes) => HttpServerResponse.empty({ status: 200, headers: { 'content-type': 'application/octet-stream', 'content-length': `${bytes.byteLength}` } }),
-                                                }),
-                                            ),
+                                            objects.pipe(HashMap.get(key), Option.match({ onNone: () => HttpServerResponse.empty({ status: 404 }), onSome: (bytes) => HttpServerResponse.empty({ status: 200, headers: { 'content-type': 'application/octet-stream', 'content-length': `${bytes.byteLength}` } }) })),
                                         ),
                                     ),
                                 ),
@@ -79,19 +55,9 @@ const RemoteCacheProxy = {
                                     Ref.modify(state, (current) =>
                                         current.objects.pipe(
                                             HashMap.get(key),
-                                            Option.match({
-                                                onNone: () => [Option.none<Uint8Array>(), { ...current, misses: current.misses + 1 }] as const,
-                                                onSome: (bytes) => [Option.some(bytes), { ...current, hits: current.hits + 1, bytesServed: current.bytesServed + bytes.byteLength }] as const,
-                                            }),
+                                            Option.match({ onNone: () => [Option.none<Uint8Array>(), { ...current, misses: current.misses + 1 }] as const, onSome: (bytes) => [Option.some(bytes), { ...current, hits: current.hits + 1, bytesServed: current.bytesServed + bytes.byteLength }] as const }),
                                         ),
-                                    ).pipe(
-                                        Effect.map(
-                                            Option.match({
-                                                onNone: () => HttpServerResponse.empty({ status: 404 }),
-                                                onSome: (bytes) => HttpServerResponse.uint8Array(bytes, { status: 200, contentType: 'application/octet-stream', headers: { 'content-length': `${bytes.byteLength}` } }),
-                                            }),
-                                        ),
-                                    ),
+                                    ).pipe(Effect.map(Option.match({ onNone: () => HttpServerResponse.empty({ status: 404 }), onSome: (bytes) => HttpServerResponse.uint8Array(bytes, { status: 200, contentType: 'application/octet-stream', headers: { 'content-length': `${bytes.byteLength}` } }) }))),
                                 ),
                                 Match.orElse(() => Effect.succeed(HttpServerResponse.empty({ status: 405 }))),
                             ),
@@ -101,16 +67,7 @@ const RemoteCacheProxy = {
                 );
             }),
         );
-        return {
-            url: origin,
-            rttMs,
-            env: {
-                NX_SELF_HOSTED_REMOTE_CACHE_SERVER: origin,
-                NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: token,
-            } as const,
-            stats: Ref.get(state).pipe(Effect.map(({ objects, ...counts }) => ({ ...counts, entries: HashMap.size(objects) }))),
-            clear: Ref.set(state, INITIAL_STATE),
-        };
+        return { url: origin, rttMs, env: { NX_SELF_HOSTED_REMOTE_CACHE_SERVER: origin, NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: token } as const, stats: Ref.get(state).pipe(Effect.map(({ objects, ...counts }) => ({ ...counts, entries: HashMap.size(objects) }))), clear: Ref.set(state, INITIAL_STATE) };
     }),
 };
 

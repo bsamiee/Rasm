@@ -23,12 +23,7 @@ const createWorkloadIdentityFederation = (
         repoId,
         repository,
         environments,
-    }: {
-        readonly repositoryName: string;
-        readonly repoId: Input<number>;
-        readonly repository: Input<string>;
-        readonly environments: Readonly<Record<keyof typeof serviceAccounts, { readonly environment: Input<string>; readonly variables: Record.ReadonlyRecord<string, Input<string>> }>>;
-    },
+    }: { readonly repositoryName: string; readonly repoId: Input<number>; readonly repository: Input<string>; readonly environments: Readonly<Record<keyof typeof serviceAccounts, { readonly environment: Input<string>; readonly variables: Record.ReadonlyRecord<string, Input<string>> }>> },
 ) => {
     const dependsOn = ['serviceusage', 'cloudresourcemanager', 'iam', 'iamcredentials', 'sts', 'chromewebstore'].map((api) => new projects.Service(`${project}-${api}`, { project, service: `${api}.googleapis.com`, disableOnDestroy: false }));
     const pool = new iam.WorkloadIdentityPool(`${project}-github`, { project, workloadIdentityPoolId: 'github', displayName: 'GitHub Actions' }, { dependsOn });

@@ -25,12 +25,7 @@ const test = Fixtures.withConfigured(configured);
 
 describe('inferred projects', () => {
     test('infers project for each project() call owning target cmake builds, named and rooted as codemodel states, with links list files state and zero technology tags', ({ configured: { graph } }) => {
-        expect({
-            roots: Record.map(graph.nodes, ({ data }) => data.root),
-            links: graph.dependencies['fixture_tool'],
-            tags: Record.map(graph.nodes, ({ data }) => data.tags),
-            technologies: Record.map(graph.nodes, ({ data }) => data.metadata?.technologies),
-        }).toStrictEqual({
+        expect({ roots: Record.map(graph.nodes, ({ data }) => data.root), links: graph.dependencies['fixture_tool'], tags: Record.map(graph.nodes, ({ data }) => data.tags), technologies: Record.map(graph.nodes, ({ data }) => data.metadata?.technologies) }).toStrictEqual({
             roots: { Fixture: '.', fixture_core: 'libs/core', fixture_examples: 'examples', fixture_tool: 'libs/tool' },
             links: [{ source: 'fixture_tool', target: 'fixture_core', type: 'static' }],
             tags: { Fixture: [], fixture_core: [], fixture_examples: [], fixture_tool: [] },
@@ -65,18 +60,8 @@ describe('inferred projects', () => {
         const lineage: unknown = configure?.metadata?.['lineage'];
 
         expect({ configurations: configure?.configurations, lineage }).toStrictEqual({
-            configurations: {
-                alpha: { presets: [{ configure: 'alpha' }] },
-                'alpha-debug': { presets: [{ configure: 'alpha-debug' }] },
-                'alpha-release': { presets: [{ configure: 'alpha-release' }] },
-                beta: { presets: [{ configure: 'beta' }] },
-            },
-            lineage: {
-                alpha: ['alpha', 'base'],
-                'alpha-debug': ['alpha-debug', 'alpha', 'base'],
-                'alpha-release': ['alpha-release', 'alpha', 'base'],
-                beta: ['beta', 'only-beta', 'base'],
-            },
+            configurations: { alpha: { presets: [{ configure: 'alpha' }] }, 'alpha-debug': { presets: [{ configure: 'alpha-debug' }] }, 'alpha-release': { presets: [{ configure: 'alpha-release' }] }, beta: { presets: [{ configure: 'beta' }] } },
+            lineage: { alpha: ['alpha', 'base'], 'alpha-debug': ['alpha-debug', 'alpha', 'base'], 'alpha-release': ['alpha-release', 'alpha', 'base'], beta: ['beta', 'only-beta', 'base'] },
         });
 
         await workspace.execute(runCmake, { graph, project: 'Fixture', target: 'configure', configuration: 'alpha' });
@@ -85,7 +70,7 @@ describe('inferred projects', () => {
     });
 
     it('derives metadata.platforms from preset hostSystemName conditions while leaving portable projects unconstrained', async ({ workspace }) => {
-        const host = type().replace(/^Windows_NT$/u, 'Windows');
+        const host = type().replace(/^Windows_NT$/v, 'Windows');
         const conditioned = Formatter.formatJson({
             version: 10,
             configurePresets: [
@@ -99,7 +84,7 @@ describe('inferred projects', () => {
     });
 
     it('leaves tree project unconstrained while host-conditioned tree only holds reply, as configure target runs every preset', async ({ workspace }) => {
-        const host = type().replace(/^Windows_NT$/u, 'Windows');
+        const host = type().replace(/^Windows_NT$/v, 'Windows');
         const conditioned = Formatter.formatJson({
             version: 10,
             configurePresets: [
@@ -156,7 +141,7 @@ describe('inferred projects', () => {
     });
 
     it('fails configure only where cmake refuses configure, graph keeping tree project that runs it', async ({ workspace }) => {
-        await expect(configuredGraph(workspace.write({ ...configured, 'libs/tool/CMakeLists.txt': 'message(FATAL_ERROR "fixture refusal")\n' }))).rejects.toSatisfy(refused(/^cmake --preset default .*exited/u));
+        await expect(configuredGraph(workspace.write({ ...configured, 'libs/tool/CMakeLists.txt': 'message(FATAL_ERROR "fixture refusal")\n' }))).rejects.toSatisfy(refused(/^cmake --preset default .*exited/v));
 
         const kept = await workspace.graph(cpp);
 
@@ -172,7 +157,7 @@ describe('inferred projects', () => {
     it('fails with the refusal of cmake where presets files include each other', async ({ workspace }) => {
         workspace.write({ ...tree, 'CMakePresets.json': Formatter.formatJson({ version: 10, include: ['other.json'] }), 'other.json': Formatter.formatJson({ version: 10, include: ['CMakePresets.json'] }) });
 
-        await expect(workspace.graph(cpp)).rejects.toSatisfy(refused(/Cyclic include among presets files/u));
+        await expect(workspace.graph(cpp)).rejects.toSatisfy(refused(/Cyclic include among presets files/v));
     });
 
     it('infers nothing from a CMakePresets.json with no CMakeLists.txt beside it', async ({ workspace }) => {

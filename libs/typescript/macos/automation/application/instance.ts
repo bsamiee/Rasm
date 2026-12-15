@@ -59,14 +59,7 @@ const Report = Schema.Struct({
     event: Schema.optionalKey(Schema.String),
     exception: Schema.optionalKey(Schema.Struct({ type: Schema.String, signal: Schema.optionalKey(Schema.String), subtype: Schema.optionalKey(Schema.String), message: Schema.optionalKey(Schema.String), rawCodes: Schema.Finite.pipe(Schema.Array, Schema.optionalKey) })),
     termination: Schema.optionalKey(
-        Schema.Struct({
-            namespace: Schema.String,
-            code: Schema.optionalKey(Schema.Finite),
-            indicator: Schema.optionalKey(Schema.String),
-            byProc: Schema.optionalKey(Schema.String),
-            reasons: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-            details: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-        }),
+        Schema.Struct({ namespace: Schema.String, code: Schema.optionalKey(Schema.Finite), indicator: Schema.optionalKey(Schema.String), byProc: Schema.optionalKey(Schema.String), reasons: Schema.String.pipe(Schema.Array, Schema.optionalKey), details: Schema.String.pipe(Schema.Array, Schema.optionalKey) }),
     ),
     applicationSpecificInformation: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
     virtualMemoryRegionInfo: Schema.optionalKey(Schema.String),
@@ -85,22 +78,12 @@ const Window = Schema.Struct({
     prompting: omitDefault(Schema.Boolean, false),
     presented: Schema.Boolean,
 });
-const ended = {
-    detail: Schema.Literals(['memory', 'codeSigning', 'decryption']).pipe(Schema.Array, Schema.optionalKey),
-    reportPending: Schema.optionalKey(Schema.Boolean),
-    report: Schema.optionalKey(AutomationError.Result(Report)),
-};
+const ended = { detail: Schema.Literals(['memory', 'codeSigning', 'decryption']).pipe(Schema.Array, Schema.optionalKey), reportPending: Schema.optionalKey(Schema.Boolean), report: Schema.optionalKey(AutomationError.Result(Report)) };
 const Termination = Schema.TaggedUnion({ status: { status: Schema.Int, ...ended }, signal: { signal: Schema.Int, ...ended }, unread: { failure: AutomationError.Stated, ...ended } });
 const Status = Schema.TaggedUnion({ launching: {}, responding: {}, unresponsive: { thread: Schema.Literals(['running', 'runnable', 'throttled', 'uninterruptible', 'sleeping', 'stopped', 'traced']) } });
 const State = Object.assign(
     Schema.TaggedUnion({
-        running: {
-            active: Schema.Boolean,
-            status: Status,
-            usage: Schema.optionalKey(AutomationError.Result(UsageInterval)),
-            windows: Schema.Array(Window),
-            statusItems: Schema.optionalKey(AutomationError.Result(Schema.Natural)),
-        },
+        running: { active: Schema.Boolean, status: Status, usage: Schema.optionalKey(AutomationError.Result(UsageInterval)), windows: Schema.Array(Window), statusItems: Schema.optionalKey(AutomationError.Result(Schema.Natural)) },
         failed: { failure: AutomationError.Stated },
         exited: { termination: Termination },
     }),
@@ -108,7 +91,7 @@ const State = Object.assign(
 );
 class Instance extends Schema.Opaque<Instance>()(
     Schema.Struct({
-        instance: Schema.String.check(Schema.isPattern(/^\d+@\d+$/u)).pipe(Schema.brand('ProcessInstance')),
+        instance: Schema.String.check(Schema.isPattern(/^\d+@\d+$/v)).pipe(Schema.brand('ProcessInstance')),
         identifier: Schema.String,
         name: Schema.optionalKey(Schema.String),
         url: Schema.URL,

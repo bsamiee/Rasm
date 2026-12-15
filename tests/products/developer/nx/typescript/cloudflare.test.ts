@@ -56,13 +56,15 @@ describe('Worker binding type generation', () => {
     });
 
     it('hashes typegen of project holding another project again after edit to module it imports from inside folder of project nested in its own', async ({ workspace }) => {
-        workspace.install(CONFIG_MANIFEST).write({
-            ...EDGE,
-            'apps/edge/cloudflare.config.ts':
-                "import { defineConfig, defineWorker } from '@cloudflare/config/public';\nimport { compatibilityDate } from '../../shared/dates.ts';\nimport { name } from './name.ts';\nimport { entrypoint } from './sub/entry.ts';\n\nexport default defineConfig({ worker: defineWorker({ name, entrypoint, compatibilityDate }) });\n",
-            'apps/edge/sub/project.json': '{"name":"sub"}',
-            'apps/edge/sub/entry.ts': "export const entrypoint = './worker.ts';\n",
-        });
+        workspace
+            .install(CONFIG_MANIFEST)
+            .write({
+                ...EDGE,
+                'apps/edge/cloudflare.config.ts':
+                    "import { defineConfig, defineWorker } from '@cloudflare/config/public';\nimport { compatibilityDate } from '../../shared/dates.ts';\nimport { name } from './name.ts';\nimport { entrypoint } from './sub/entry.ts';\n\nexport default defineConfig({ worker: defineWorker({ name, entrypoint, compatibilityDate }) });\n",
+                'apps/edge/sub/project.json': '{"name":"sub"}',
+                'apps/edge/sub/entry.ts': "export const entrypoint = './worker.ts';\n",
+            });
         const before = await workspace.hashed({ graph: { ...(await workspace.graph(plugin)), externalNodes: EXTERNALS }, project: 'edge', target: 'typegen' });
 
         const after = await workspace.hashed({ graph: { ...(await workspace.write({ 'apps/edge/sub/entry.ts': "export const entrypoint = './worker.ts';\nexport const unused = 1;\n" }).graph(plugin)), externalNodes: EXTERNALS }, project: 'edge', target: 'typegen' });
@@ -73,7 +75,7 @@ describe('Worker binding type generation', () => {
     it('refuses the graph naming a cloudflare.config.ts that fails to load', async ({ workspace }) => {
         workspace.write({ 'package.json': EDGE['package.json'], 'package-lock.json': '', 'apps/broken/package.json': '{"name":"broken","type":"module"}', 'apps/broken/cloudflare.config.ts': "throw new Error('broken on load');\n" });
 
-        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(/^apps\/broken\/cloudflare\.config\.ts does not load as a Cloudflare config$/u));
+        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(/^apps\/broken\/cloudflare\.config\.ts does not load as a Cloudflare config$/v));
     });
 
     it.for([false, true])('generates SDK declarations with runtime types set to %s and leaves identical output in place', async (includeRuntime, { workspace }) => {

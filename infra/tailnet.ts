@@ -9,10 +9,7 @@ import type { Inventory } from '#/inventory';
 
 const configureTailnet = Effect.fnUntraced(function* ({ serverTags, repository, webhookUrl }: Pick<Inventory, 'serverTags'> & Readonly<Record<'repository' | 'webhookUrl', string>>) {
     const serverTagSet = new Set(serverTags);
-    const { devices = [] } = yield* Effect.tryPromise({
-        try: () => getDevices({ filters: [{ name: 'tags', values: [...serverTags] }] }),
-        catch: (cause) => new Cause.UnknownError(cause, 'Tailnet devices are unreadable'),
-    });
+    const { devices = [] } = yield* Effect.tryPromise({ try: () => getDevices({ filters: [{ name: 'tags', values: [...serverTags] }] }), catch: (cause) => new Cause.UnknownError(cause, 'Tailnet devices are unreadable') });
     const ownerLogins = getUsersOutput({ role: 'owner' }).apply(({ users = [] }) => users.map(Struct.get('loginName')));
     return {
         policy: new Acl('tailnet', {

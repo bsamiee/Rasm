@@ -1,12 +1,6 @@
 {
     "name": "design",
     "description": "Visual wireframing, system diagrams, and interface design across Excalidraw and Figma",
-    "author": {
-        "name": "Bardia Samiee"
-    },
-    "interface": {
-        "displayName": "Design",
-        "shortDescription": "Visual wireframing, system diagrams, and interface design across Excalidraw and Figma",
-        "brandColor": "#090909"
-    }
+    "author": { "name": "Bardia Samiee" },
+    "interface": { "displayName": "Design", "shortDescription": "Visual wireframing, system diagrams, and interface design across Excalidraw and Figma", "brandColor": "#090909" }
 }

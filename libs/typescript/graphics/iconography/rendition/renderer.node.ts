@@ -111,19 +111,12 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
         );
         const art = yield* viewport.placement.pipe(
             Option.flatMap(({ fit, ...placement }) => Option.liftPredicate(fit, Frame.Fit.guards.Snapped).pipe(Option.map(({ minimum }) => PixelFit.make({ ...placement, minimum })))),
-            Option.match({
-                onNone: () => Effect.succeed(nested(master.root, canvas.viewBox)),
-                onSome: (fitting) => Effect.map(inked(master, fonts), (ink) => nested(fitting.apply(ink).toSvg(), ink.canvas)),
-            }),
+            Option.match({ onNone: () => Effect.succeed(nested(master.root, canvas.viewBox)), onSome: (fitting) => Effect.map(inked(master, fonts), (ink) => nested(fitting.apply(ink).toSvg(), ink.canvas)) }),
         );
         const document = yield* Stream.fromIterable(
             Xml.toEvents({
                 name: 'svg',
-                attributes: {
-                    ...UndefinedOr.map(master.root.namespace, (xmlns) => ({ xmlns })),
-                    ...Record.map(viewport.size, String),
-                    viewBox: viewport.viewBox.toViewBox(),
-                },
+                attributes: { ...UndefinedOr.map(master.root.namespace, (xmlns) => ({ xmlns })), ...Record.map(viewport.size, String), viewBox: viewport.viewBox.toViewBox() },
                 children: [
                     ...viewport.background.pipe(
                         Option.filter(({ alpha }) => alpha !== 0),
@@ -197,11 +190,7 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
     } as const;
 });
 
-const ResvgRenderer = {
-    Fonts,
-    layer: Layer.effect(Renderer, make()),
-    layerWith: (config: { readonly fonts?: Fonts }) => Layer.effect(Renderer, make(config)),
-} as const;
+const ResvgRenderer = { Fonts, layer: Layer.effect(Renderer, make()), layerWith: (config: { readonly fonts?: Fonts }) => Layer.effect(Renderer, make(config)) } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -236,16 +225,18 @@ const keyOf = ({ red, green, blue }: usvg.Color): number => (((red << BYTE) | gr
 const colorOf = (key: number): Color => Color.of(Color.gamuts.sRGB.space, [(key >>> (2 * BYTE)) / U8_MAX, ((key >>> BYTE) & U8_MAX) / U8_MAX, (key & U8_MAX) / U8_MAX]);
 
 const solids = (group: usvg.Group): readonly number[] =>
-    group.children().flatMap((node) =>
-        Match.value(node).pipe(
-            Match.discriminatorsExhaustive('kind')({
-                group: ({ value }) => solids(value),
-                image: () => [],
-                path: ({ value }) => Array.filterMap([value.fill(), value.stroke()], (style) => Result.fromOption(Option.fromNullOr(style).pipe(Option.flatMap(({ paint }) => (paint.type === 'color' ? Option.some(keyOf(paint.value)) : Option.none()))), Function.constVoid)),
-                text: ({ value }) => solids(value.flattened()),
-            }),
-        ),
-    );
+    group
+        .children()
+        .flatMap((node) =>
+            Match.value(node).pipe(
+                Match.discriminatorsExhaustive('kind')({
+                    group: ({ value }) => solids(value),
+                    image: () => [],
+                    path: ({ value }) => Array.filterMap([value.fill(), value.stroke()], (style) => Result.fromOption(Option.fromNullOr(style).pipe(Option.flatMap(({ paint }) => (paint.type === 'color' ? Option.some(keyOf(paint.value)) : Option.none()))), Function.constVoid)),
+                    text: ({ value }) => solids(value.flattened()),
+                }),
+            ),
+        );
 
 const measure = (master: Master, options: ParseOptions) => {
     const subject = Master.subject(master);

@@ -5,10 +5,7 @@ import { Span } from '#/text/span';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Word = Data.TaggedEnum<{
-    Letter: { readonly span: Span };
-    Number: { readonly span: Span };
-}>;
+type Word = Data.TaggedEnum<{ Letter: { readonly span: Span }; Number: { readonly span: Span } }>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

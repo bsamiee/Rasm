@@ -120,11 +120,7 @@ const siteAssets = ({
                                 built.pipe(
                                     Effect.matchCause({
                                         onFailure: (cause) => next(Cause.squash(cause)),
-                                        onSuccess: ({ assets }) =>
-                                            Option.match(Record.get(assets, pathname), {
-                                                onNone: () => next(),
-                                                onSome: ({ type, bytes }) => response.setHeader('Content-Type', type).setHeader('Content-Length', bytes.byteLength).setHeader('Cache-Control', cacheControl).end(body(bytes)),
-                                            }),
+                                        onSuccess: ({ assets }) => Option.match(Record.get(assets, pathname), { onNone: () => next(), onSome: ({ type, bytes }) => response.setHeader('Content-Type', type).setHeader('Content-Length', bytes.byteLength).setHeader('Cache-Control', cacheControl).end(body(bytes)) }),
                                     }),
                                 ),
                         }),

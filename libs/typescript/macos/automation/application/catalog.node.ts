@@ -86,12 +86,7 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>(
     yield* SubscriptionRef.changes(server.installed).pipe(
         Stream.dropWhile((current) => current === initial),
         Stream.mapEffect(({ installations: updated }) => Effect.result(list(updated))),
-        Stream.runForEach(
-            Result.match({
-                onFailure: (error) => Effect.logError('application listing failed, last listing stands', error),
-                onSuccess: (rows) => SubscriptionRef.update(state, ({ kept }) => snapshot(rows, kept)),
-            }),
-        ),
+        Stream.runForEach(Result.match({ onFailure: (error) => Effect.logError('application listing failed, last listing stands', error), onSuccess: (rows) => SubscriptionRef.update(state, ({ kept }) => snapshot(rows, kept)) })),
         Effect.forkScoped,
     );
     yield* SubscriptionRef.changes(server.installed).pipe(
@@ -143,10 +138,7 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>(
         find,
         resolve: Effect.fnUntraced(function* (given: string, prefer?: HashSet.HashSet<string>) {
             const row = yield* find(given, prefer);
-            return yield* Option.match(row.drivenBy, {
-                onNone: () => Effect.succeed(row),
-                onSome: (owner) => Effect.fail(new Cause.IllegalArgumentError(`${row.name}: driven by MCP server ${owner.server} (${owner.scope})`)),
-            });
+            return yield* Option.match(row.drivenBy, { onNone: () => Effect.succeed(row), onSome: (owner) => Effect.fail(new Cause.IllegalArgumentError(`${row.name}: driven by MCP server ${owner.server} (${owner.scope})`)) });
         }),
     };
 });

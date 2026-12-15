@@ -61,7 +61,7 @@ describe('@rasm/nx-uxp discovery and hashing', () => {
     it('refuses a malformed UXP manifest naming the file', async ({ workspace }) => {
         const broken = workspace.write({ 'panel/manifest.json': '{ "manifestVersion": 5, "host": {} }' }).graph(uxp);
 
-        await expect(broken).rejects.toSatisfy(refused(/^panel\/manifest\.json: undecodable/u));
+        await expect(broken).rejects.toSatisfy(refused(/^panel\/manifest\.json: undecodable/v));
     });
 
     it.for([

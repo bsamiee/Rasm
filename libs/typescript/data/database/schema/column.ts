@@ -9,12 +9,7 @@ type Generated = Data.TaggedEnum<{
     Path: { readonly from: string; readonly path: Array.NonEmptyReadonlyArray<string>; readonly jsonPath: string };
     Where: { readonly where: readonly { readonly column: string; readonly negated: boolean; readonly values: Option.Option<Array.NonEmptyReadonlyArray<string | number>> }[] };
 }>;
-type Collection = Data.TaggedEnum<{
-    Scalar: { readonly kind: keyof typeof kinds };
-    Array: { readonly element: Collection };
-    Map: { readonly value: Collection };
-    Structs: { readonly members: Record.ReadonlyRecord<string, Collection> };
-}>;
+type Collection = Data.TaggedEnum<{ Scalar: { readonly kind: keyof typeof kinds }; Array: { readonly element: Collection }; Map: { readonly value: Collection }; Structs: { readonly members: Record.ReadonlyRecord<string, Collection> } }>;
 type Limit = number | bigint | Date;
 type Range = Pick<SchemaRepresentation.FilterReviver<Partial<Record.ReadonlyRecord<'minimum' | 'maximum' | 'minCodePoints' | 'maxCodePoints' | 'minLength' | 'maxLength', Limit | undefined> & Record.ReadonlyRecord<'exclusiveMinimum' | 'exclusiveMaximum', Limit | true | undefined>>>, 'id' | 'payloadSchema'>;
 
@@ -56,11 +51,7 @@ class Column extends Data.Class<{
     readonly refusals: readonly Parameters<typeof ReconciliationError.unsupported>[1][];
     readonly nullable: boolean;
     readonly literals: readonly (string | number)[];
-    readonly bounds: readonly Data.TaggedEnum<{
-        Compare: { readonly op: '>' | '>=' | '<' | '<='; readonly value: Limit; readonly subject: 'value' | 'codePoints' };
-        MultipleOf: { readonly divisor: number };
-        Cased: { readonly case: keyof typeof casing };
-    }>[];
+    readonly bounds: readonly Data.TaggedEnum<{ Compare: { readonly op: '>' | '>=' | '<' | '<='; readonly value: Limit; readonly subject: 'value' | 'codePoints' }; MultipleOf: { readonly divisor: number }; Cased: { readonly case: keyof typeof casing } }>[];
     readonly default: Option.Option<string | number>;
     readonly generated: Option.Option<Generated>;
     readonly renamedFrom: Option.Option<string>;

@@ -8,8 +8,8 @@ import { runSanitized } from '#/run-sanitized';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const INLINE_TEST_SELECTOR = /^-(?:only|skip)-testing(?=:)/u;
-const BUILD_SETTING = /^[A-Za-z_]\w*=/u;
+const INLINE_TEST_SELECTOR = /^-(?:only|skip)-testing(?=:)/v;
+const BUILD_SETTING = /^[A-Z_a-z]\w*=/v;
 const BUILD_INVARIANT_BOTH = new Set(['-only-testing', '-skip-testing', '-quiet', '-verbose', '-destination-timeout', '-resultBundleVersion']);
 const XCODE_OPTIONS = new Map<string, readonly ['build' | 'both' | 'native', boolean]>([
     ...[

@@ -17,14 +17,7 @@ const SOLID_24 = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fi
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const solidPng = (width: number, height = width, rgba: readonly [number, number, number, number] = [0x11, 0x22, 0x33, 0xff]) =>
-    encode({
-        width,
-        height,
-        depth: 8,
-        channels: 4,
-        data: Uint8Array.from(Array.makeBy(width * height, () => rgba).flat()),
-    });
+const solidPng = (width: number, height = width, rgba: readonly [number, number, number, number] = [0x11, 0x22, 0x33, 0xff]) => encode({ width, height, depth: 8, channels: 4, data: Uint8Array.from(Array.makeBy(width * height, () => rgba).flat()) });
 
 const bmpIco = ({ width, height, bpp, dibPayload }: { readonly width: number; readonly height: number; readonly bpp: number; readonly dibPayload: Uint8Array }) => {
     const header = new Uint8Array(22);
@@ -173,11 +166,7 @@ it.layer(RENDERER_LAYER, { excludeTestServices: true })('ICNS container', (suite
             );
             assert.deepStrictEqual(yield* decoded.encode(), rendered);
 
-            const custom = Icns.make({
-                entries: [Icns.Entry.cases.Image.make({ type: 'icp4', png: solidPng(16) }), Icns.Entry.cases.Opaque.make({ tag: 'info', bytes: Uint8Array.from([1, 2, 3, 4]) })],
-                toc: false,
-                version: 10.75,
-            });
+            const custom = Icns.make({ entries: [Icns.Entry.cases.Image.make({ type: 'icp4', png: solidPng(16) }), Icns.Entry.cases.Opaque.make({ tag: 'info', bytes: Uint8Array.from([1, 2, 3, 4]) })], toc: false, version: 10.75 });
             const customBytes = yield* custom.encode();
             const customDecoded = yield* Icns.decode(customBytes);
             assert.isFalse(customDecoded.toc);

@@ -9,13 +9,7 @@ const LIMITS = { nearest: 8, candidates: 100 } as const;
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class SearchError extends Schema.TaggedError<SearchError, { readonly brand: unique symbol }>()('SearchError', {
-    reason: Schema.TaggedUnion({ Missing: {}, Ambiguous: {} }),
-    subject: Schema.String,
-    query: Schema.OptionFromOptionalKey(Schema.String),
-    candidates: Schema.Array(Schema.String),
-    message: Schema.String,
-}) {
+class SearchError extends Schema.TaggedError<SearchError, { readonly brand: unique symbol }>()('SearchError', { reason: Schema.TaggedUnion({ Missing: {}, Ambiguous: {} }), subject: Schema.String, query: Schema.OptionFromOptionalKey(Schema.String), candidates: Schema.Array(Schema.String), message: Schema.String }) {
     // --- [CONSTRUCTORS]
 
     static readonly #format = new Format({ locales: 'en' });
@@ -59,10 +53,7 @@ class SearchError extends Schema.TaggedError<SearchError, { readonly brand: uniq
             SearchError.of({
                 subject,
                 query,
-                ...Array.match(matched, {
-                    onEmpty: () => ({ reason: { _tag: 'Missing' } as const, candidates: Array.dedupe(all.map(flow(names, Array.headNonEmpty))) }),
-                    onNonEmpty: (found) => ({ reason: { _tag: 'Ambiguous' } as const, candidates: found.map(flow(names, Array.headNonEmpty)) }),
-                }),
+                ...Array.match(matched, { onEmpty: () => ({ reason: { _tag: 'Missing' } as const, candidates: Array.dedupe(all.map(flow(names, Array.headNonEmpty))) }), onNonEmpty: (found) => ({ reason: { _tag: 'Ambiguous' } as const, candidates: found.map(flow(names, Array.headNonEmpty)) }) }),
             }),
         );
     };

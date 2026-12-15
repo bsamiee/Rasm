@@ -50,16 +50,7 @@ describe('test dependencies on webServer tasks', () => {
             )
             .graph(plugin);
 
-        expect(waits(graph)).toStrictEqual({
-            npx: ['app1:serve:ready'],
-            bare: ['api:dev:ready'],
-            pnpm: ['app1:serve:ready'],
-            bunx: ['app1:serve:ready'],
-            bunx2: ['app1:serve:ready'],
-            yarn: ['api:dev:ready'],
-            emptyEnv: ['app1:serve:ready'],
-            emptyWait: ['app1:serve:ready'],
-        });
+        expect(waits(graph)).toStrictEqual({ npx: ['app1:serve:ready'], bare: ['api:dev:ready'], pnpm: ['app1:serve:ready'], bunx: ['app1:serve:ready'], bunx2: ['app1:serve:ready'], yarn: ['api:dev:ready'], emptyEnv: ['app1:serve:ready'], emptyWait: ['app1:serve:ready'] });
     });
 
     it('leaves to Playwright each webServer row it launches itself', async ({ workspace }) => {
@@ -120,9 +111,9 @@ describe('test dependencies on webServer tasks', () => {
 
         expect(waits(graph)).toStrictEqual({ flagged: [], versioned: [], configured: [], foreign: [] });
         expect(warn.mock.calls.flat().toSorted(Order.String)).toStrictEqual([
-            expect.stringMatching(/^apps\/configured\/playwright\.config\.js: webServer command "npx nx run app1:serve:production"/u),
-            expect.stringMatching(/^apps\/flagged\/playwright\.config\.js: webServer command "npx nx run app1:serve --port=4200"/u),
-            expect.stringMatching(/^apps\/versioned\/playwright\.config\.js: webServer command "npx nx@latest serve app1"/u),
+            expect.stringMatching(/^apps\/configured\/playwright\.config\.js: webServer command "npx nx run app1:serve:production"/v),
+            expect.stringMatching(/^apps\/flagged\/playwright\.config\.js: webServer command "npx nx run app1:serve --port=4200"/v),
+            expect.stringMatching(/^apps\/versioned\/playwright\.config\.js: webServer command "npx nx@latest serve app1"/v),
         ]);
     });
 });

@@ -6,13 +6,13 @@ import type { Region } from '#/region';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LINE_BREAK = /\r\n|[\n\r]/u;
+const LINE_BREAK = /\r\n|[\n\r]/v;
 
-const LEADING_ZERO = /^(?<sign>-?)0(?=\.)/u;
+const LEADING_ZERO = /^(?<sign>-?)0(?=\.)/v;
 
-const NAME = /^(?!.*,)\S(?:.*\S)?$/u;
+const NAME = /^(?!.*,)\S(?:.*\S)?$/v;
 
-const TEXT = /^\S(?:.*\S)?$/u;
+const TEXT = /^\S(?:.*\S)?$/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -30,10 +30,7 @@ const Numeral = Schema.NonEmptyString.pipe(Schema.decodeTo(Schema.Finite, Schema
 const Line = Schema.String.pipe(
     Schema.decodeTo(
         Schema.Array(Schema.String),
-        SchemaTransformation.transform({
-            decode: (line): readonly string[] => String.split(line, ',').map(String.trim),
-            encode: (fields) => [fields.slice(0, 1), fields.slice(1, 3), fields.slice(3, 5), fields.slice(5)].flatMap((group) => (group.length === 0 ? [] : [group.join(',')])).join(', '),
-        }),
+        SchemaTransformation.transform({ decode: (line): readonly string[] => String.split(line, ',').map(String.trim), encode: (fields) => [fields.slice(0, 1), fields.slice(1, 3), fields.slice(3, 5), fields.slice(5)].flatMap((group) => (group.length === 0 ? [] : [group.join(',')])).join(', ') }),
     ),
     Schema.decodeTo(Schema.TupleWithRest(Schema.Tuple([Numeral.pipe(Schema.decodeTo(Path.Angle)), Numeral, Numeral, Numeral, Numeral]), [Numeral]), SchemaTransformation.passthroughSupertype()),
     Schema.decodeTo(
@@ -47,10 +44,7 @@ const Line = Schema.String.pipe(
 
 const Pattern = Schema.Struct({ families: Schema.Array(Line), description: Schema.optionalKey(Schema.String.check(Schema.isPattern(TEXT))) });
 
-class Hatch extends Schema.Class<Hatch, { readonly brand: unique symbol }>('Hatch')({
-    families: Schema.NonEmptyArray(Family),
-    description: Schema.optionalKey(Schema.String),
-}) {
+class Hatch extends Schema.Class<Hatch, { readonly brand: unique symbol }>('Hatch')({ families: Schema.NonEmptyArray(Family), description: Schema.optionalKey(Schema.String) }) {
     // --- [SCHEMAS]
 
     static readonly Family = Family;

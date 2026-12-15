@@ -87,10 +87,7 @@ const open = Effect.fn('Pdfjs.open')(function* (source: DocumentInitParameters, 
         Effect.sync(() => getDocument({ ...Record.map(PdfjsAssets.folders, (folder) => `${import.meta.env.BASE_URL}${PdfjsAssets.base}/${folder}/`), ...source, worker: pool })),
         (loading) => Effect.promise(() => loading.destroy()),
     );
-    return yield* Effect.tryPromise({
-        try: () => task.promise,
-        catch: (cause) => PdfError.from(classifyOpenError(cause), subject)(cause),
-    });
+    return yield* Effect.tryPromise({ try: () => task.promise, catch: (cause) => PdfError.from(classifyOpenError(cause), subject)(cause) });
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -148,15 +145,7 @@ const Pdfjs = {
         const eventBus = new components.EventBus();
         const linkService = new components.PDFLinkService({ eventBus });
         const signal = yield* Effect.abortSignal;
-        const settings: PDFViewerOptions & { readonly abortSignal: AbortSignal } = {
-            container,
-            eventBus,
-            linkService,
-            findController: new components.PDFFindController({ eventBus, linkService }),
-            ...viewerOptions,
-            textLayerMode: UndefinedOr.map(text, (mode) => TEXT_LAYER[mode]),
-            abortSignal: signal,
-        };
+        const settings: PDFViewerOptions & { readonly abortSignal: AbortSignal } = { container, eventBus, linkService, findController: new components.PDFFindController({ eventBus, linkService }), ...viewerOptions, textLayerMode: UndefinedOr.map(text, (mode) => TEXT_LAYER[mode]), abortSignal: signal };
         const viewer = yield* Effect.acquireRelease(
             Effect.sync(() => new components.PDFViewer(settings)),
             (created) => Effect.sync(() => created.setDocument(null)),

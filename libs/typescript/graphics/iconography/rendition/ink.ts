@@ -16,23 +16,11 @@ const CURRENT_COLOR = 'currentColor';
 
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
-const Paint = Schema.TaggedUnion({
-    Current: {},
-    Part: { name: Theme.Finding.cases.Contrast.fields.part.value },
-    Fixed: { color: Color },
-    Server: { kind: Schema.Literals(['linearGradient', 'radialGradient', 'pattern']) },
-});
+const Paint = Schema.TaggedUnion({ Current: {}, Part: { name: Theme.Finding.cases.Contrast.fields.part.value }, Fixed: { color: Color }, Server: { kind: Schema.Literals(['linearGradient', 'radialGradient', 'pattern']) } });
 
-const Layer = Schema.TaggedUnion({
-    Fill: { region: Region, paint: Paint, opacity: Unit },
-    Stroke: { path: Path, stroke: Stroke, paint: Paint, opacity: Unit },
-    Text: { region: Region, paint: Paint, opacity: Unit },
-});
+const Layer = Schema.TaggedUnion({ Fill: { region: Region, paint: Paint, opacity: Unit }, Stroke: { path: Path, stroke: Stroke, paint: Paint, opacity: Unit }, Text: { region: Region, paint: Paint, opacity: Unit } });
 
-class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({
-    canvas: Box.check(Schema.makeFilter((box) => !box.isEmpty, { expected: 'canvas of positive width and height' })),
-    layers: Schema.Array(Layer),
-}) {
+class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ canvas: Box.check(Schema.makeFilter((box) => !box.isEmpty, { expected: 'canvas of positive width and height' })), layers: Schema.Array(Layer) }) {
     // --- [SCHEMAS]
 
     static readonly Paint = Paint;

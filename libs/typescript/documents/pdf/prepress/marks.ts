@@ -73,10 +73,7 @@ const Marks = {
                     Effect.when(Effect.sync(() => object.getInheritable('TrimBox').isNull())),
                 );
                 const trim = Option.match(derived, { onNone: () => read('TrimBox'), onSome: Struct.get('TrimBox') });
-                const operators = yield* Effect.try({
-                    try: () => buildPrinterMarksOps([trim.minX - media.minX, trim.minY - media.minY, trim.maxX - media.minX, trim.maxY - media.minY], media.width, media.height, options, registration, artifact),
-                    catch: PdfError.from({ _tag: 'Engine', engine: 'pdfnative' }, subject),
-                });
+                const operators = yield* Effect.try({ try: () => buildPrinterMarksOps([trim.minX - media.minX, trim.minY - media.minY, trim.maxX - media.minX, trim.maxY - media.minY], media.width, media.height, options, registration, artifact), catch: PdfError.from({ _tag: 'Engine', engine: 'pdfnative' }, subject) });
                 yield* Effect.try({
                     try: () => {
                         const resources = object.getInheritable('Resources');

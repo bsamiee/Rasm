@@ -16,7 +16,7 @@ const BASE = {
     ],
 } as const;
 
-const REM_PATTERN = /^-?\d+(?:\.\d+)?rem$/u;
+const REM_PATTERN = /^-?\d+(?:\.\d+)?rem$/v;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

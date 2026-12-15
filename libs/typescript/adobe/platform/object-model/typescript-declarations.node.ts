@@ -169,13 +169,7 @@ class DeclarationReader {
                         ? Array.zipWith(params, this.#checker.getTypeOfSymbol(params), (parameter, value) => {
                               const description = this.#description(parameter);
                               const node = parameter.valueDeclaration?.resolve();
-                              return Declaration.Parameter.make({
-                                  name: parameter.name,
-                                  description,
-                                  ...readBounds(description),
-                                  type: Option.some(this.#formatType(value)),
-                                  optional: node !== undefined && isParameterDeclaration(node) && (node.questionToken ?? node.initializer ?? node.dotDotDotToken) !== undefined,
-                              });
+                              return Declaration.Parameter.make({ name: parameter.name, description, ...readBounds(description), type: Option.some(this.#formatType(value)), optional: node !== undefined && isParameterDeclaration(node) && (node.questionToken ?? node.initializer ?? node.dotDotDotToken) !== undefined });
                           })
                         : [],
                 });
@@ -211,10 +205,7 @@ class TypeScriptDeclarations {
     static readonly open = (modules: string, compiler: Option.Option<{ readonly executable: string; readonly library: string }> = Option.none()) => {
         const resolved = resolve(modules);
         const mounts = { '/node_modules': { target: resolved, host: true } };
-        const libraries: CreateFileSystemWithLibOptions = Option.match(compiler, {
-            onNone: () => ({ symlinks: mounts }),
-            onSome: ({ executable, library }) => ({ defaultLibraryPath: dirname(executable), symlinks: { ...mounts, [dirname(executable)]: { target: library, host: true } } }),
-        });
+        const libraries: CreateFileSystemWithLibOptions = Option.match(compiler, { onNone: () => ({ symlinks: mounts }), onSome: ({ executable, library }) => ({ defaultLibraryPath: dirname(executable), symlinks: { ...mounts, [dirname(executable)]: { target: library, host: true } } }) });
         return Effect.acquireDisposable(
             Effect.sync(
                 () =>

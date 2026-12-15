@@ -12,10 +12,7 @@ const STUB = {
     unshareable: 'navigator.canShare = () => true; delete Navigator.prototype.share;',
 } as const;
 
-const SETTLE = {
-    resolved: 'globalThis.pending.at(-1).resolve()',
-    rejected: "globalThis.pending.at(-1).reject(new DOMException('Share canceled', 'AbortError'))",
-} as const;
+const SETTLE = { resolved: 'globalThis.pending.at(-1).resolve()', rejected: "globalThis.pending.at(-1).reject(new DOMException('Share canceled', 'AbortError'))" } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,11 +26,7 @@ const it = Extension.test.extend<{
     readonly copied: () => Promise<string>;
     readonly toast: Locator;
     readonly button: Locator;
-    readonly hold: {
-        readonly state: () => Promise<readonly { readonly state: AnimationPlayState; readonly at: number }[]>;
-        readonly freeze: () => Promise<void>;
-        readonly seek: (progress: number) => Promise<void>;
-    };
+    readonly hold: { readonly state: () => Promise<readonly { readonly state: AnimationPlayState; readonly at: number }[]>; readonly freeze: () => Promise<void>; readonly seek: (progress: number) => Promise<void> };
     readonly settled: (target?: Locator) => Promise<void>;
     readonly isolated: (expression: string) => Promise<void>;
     readonly armed: (stub: keyof typeof STUB) => Promise<void>;

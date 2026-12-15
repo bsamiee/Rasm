@@ -16,13 +16,7 @@ const MediaStatus = {
                 h.a
                     .class('quiet-link')
                     .attrs({ href: asset.href, rel: 'noreferrer', target: '_blank' })
-                    .children(
-                        Asset.match(asset, {
-                            image: () => 'Open original image',
-                            video: () => 'Open original video',
-                            pdf: () => 'Open original PDF',
-                        }),
-                    ),
+                    .children(Asset.match(asset, { image: () => 'Open original image', video: () => 'Open original video', pdf: () => 'Open original PDF' })),
             ),
 } as const;
 

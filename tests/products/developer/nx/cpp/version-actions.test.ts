@@ -21,16 +21,8 @@ const manifested = async (text: string) => {
 
 describe('project(VERSION) in CMakeLists.txt', () => {
     it.for([
-        {
-            case: 'multi-line call after another command taking VERSION',
-            text: 'cmake_minimum_required(VERSION 4.5)\nproject(my_lib\n    VERSION 1.0.0\n    LANGUAGES CXX) # the library\n',
-            written: 'cmake_minimum_required(VERSION 4.5)\nproject(my_lib\n    VERSION 1.1.0\n    LANGUAGES CXX) # the library\n',
-        },
-        {
-            case: 'bracket arguments containing command-looking text and shorter closing brackets',
-            text: 'message([==[\n]=]\n) project(decoy VERSION 9.9.9)\n]==])\nPROJECT(my_lib VERSION [=[\n1.0.0]=])',
-            written: 'message([==[\n]=]\n) project(decoy VERSION 9.9.9)\n]==])\nPROJECT(my_lib VERSION [=[\n1.1.0]=])',
-        },
+        { case: 'multi-line call after another command taking VERSION', text: 'cmake_minimum_required(VERSION 4.5)\nproject(my_lib\n    VERSION 1.0.0\n    LANGUAGES CXX) # the library\n', written: 'cmake_minimum_required(VERSION 4.5)\nproject(my_lib\n    VERSION 1.1.0\n    LANGUAGES CXX) # the library\n' },
+        { case: 'bracket arguments containing command-looking text and shorter closing brackets', text: 'message([==[\n]=]\n) project(decoy VERSION 9.9.9)\n]==])\nPROJECT(my_lib VERSION [=[\n1.0.0]=])', written: 'message([==[\n]=]\n) project(decoy VERSION 9.9.9)\n]==])\nPROJECT(my_lib VERSION [=[\n1.1.0]=])' },
         { case: 'a UTF-8 marker, tabs, and CRLF line endings', text: '\uFEFFproject(my_lib\r\n\tVERSION 1.0.0\r\n\tLANGUAGES CXX)\r\n', written: '\uFEFFproject(my_lib\r\n\tVERSION 1.1.0\r\n\tLANGUAGES CXX)\r\n' },
         {
             case: 'quoted argument after comments naming VERSION',

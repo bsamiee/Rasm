@@ -35,11 +35,7 @@ const CLASSES = {
                 ))),
     numeral: ({ category, width }) => category === GeneralCategory.DecimalNumber && !FIXED.has(width),
 } as const satisfies Record<string, (point: { readonly codePoint: number; readonly category: GeneralCategory; readonly width: EastAsianWidth; readonly script: Script; readonly fullwidth: boolean; readonly language: Option.Option<string> }) => boolean>;
-const DRAWN = {
-    closing: ({ advance, right }) => right <= advance / 2,
-    opening: ({ advance, left }) => left >= advance / 2,
-    'middle-dot': ({ advance, left, right }) => right - left <= advance / 2 && left >= advance / 4,
-} as const satisfies Partial<Record<keyof typeof CLASSES, (ink: Ink) => boolean>>;
+const DRAWN = { closing: ({ advance, right }) => right <= advance / 2, opening: ({ advance, left }) => left >= advance / 2, 'middle-dot': ({ advance, left, right }) => right - left <= advance / 2 && left >= advance / 4 } as const satisfies Partial<Record<keyof typeof CLASSES, (ink: Ink) => boolean>>;
 const INKED: Partial<Record<keyof typeof CLASSES | 'other', { readonly kept: readonly (keyof typeof DRAWN)[]; readonly otherwise: keyof typeof CLASSES | 'other' }>> = {
     opening: { kept: ['opening'], otherwise: 'narrow-opening' },
     closing: { kept: ['closing'], otherwise: 'narrow-closing' },
@@ -56,10 +52,7 @@ const CharacterClass = Schema.Literals([...Struct.keys(CLASSES), 'other']).pipe(
             const width = EastAsianWidth.forChar(codePoint);
             const point = { codePoint, category: GeneralCategory.forChar(codePoint), width, script: Script.forChar(codePoint), fullwidth: width === EastAsianWidth.Fullwidth || Block.forChar(codePoint) === Block.CjkSymbolsAndPunctuation, language };
             const unicode = Iterator.from(cluster).some((character) => GeneralCategory.forChar(character.codePointAt(0) ?? 0) === GeneralCategory.EnclosingMark) ? 'other' : (Record.keys(CLASSES).find((kind) => CLASSES[kind](point)) ?? 'other');
-            return Option.match(Option.all([Option.fromUndefinedOr(INKED[unicode]), ink]), {
-                onNone: () => unicode,
-                onSome: ([{ kept, otherwise }, drawn]) => kept.find((kind) => DRAWN[kind](drawn)) ?? otherwise,
-            });
+            return Option.match(Option.all([Option.fromUndefinedOr(INKED[unicode]), ink]), { onNone: () => unicode, onSome: ([{ kept, otherwise }, drawn]) => kept.find((kind) => DRAWN[kind](drawn)) ?? otherwise });
         },
     }),
 );

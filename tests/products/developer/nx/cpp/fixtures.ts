@@ -37,10 +37,7 @@ const Fixtures = {
         }),
     configuredGraph,
     withConfigured: (files: Readonly<Record<string, string>>, options?: Parameters<NonNullable<typeof cpp.createNodes>[1]>[1], configureTarget = 'configure') =>
-        Workspace.it.extend('configured', { scope: 'file' }, async ({ fileWorkspace }) => ({
-            workspace: fileWorkspace,
-            graph: await configuredGraph(fileWorkspace.write(files), options, configureTarget),
-        })),
+        Workspace.it.extend('configured', { scope: 'file' }, async ({ fileWorkspace }) => ({ workspace: fileWorkspace, graph: await configuredGraph(fileWorkspace.write(files), options, configureTarget) })),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

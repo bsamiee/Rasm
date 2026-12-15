@@ -54,26 +54,17 @@ const Environment = Schema.Struct({
     migrator: Schema.String,
     path: Schema.String,
     absent: Schema.Array(Schema.String),
-    configurations: Schema.Struct({
-        name: Schema.String,
-        configuration: Schema.String,
-        configured: Schema.Boolean,
-        drift: Schema.Array(Schema.Struct({ tokens: Schema.NonEmptyArray(Schema.String), dictionaries: Schema.String.pipe(Schema.NonEmptyArray, Schema.OptionFromNullOr) })),
-    }).pipe(Schema.Array, Schema.fromJsonString),
+    configurations: Schema.Struct({ name: Schema.String, configuration: Schema.String, configured: Schema.Boolean, drift: Schema.Array(Schema.Struct({ tokens: Schema.NonEmptyArray(Schema.String), dictionaries: Schema.String.pipe(Schema.NonEmptyArray, Schema.OptionFromNullOr) })) }).pipe(
+        Schema.Array,
+        Schema.fromJsonString,
+    ),
 });
 class PgObject extends Schema.Class<PgObject, { readonly brand: unique symbol }>('PgObject')({ name: Schema.String, comment: Schema.OptionFromNullOr(Schema.String) }) {
     get identity() {
         return Option.flatMap(this.comment, Reconciliation.Identity.decode);
     }
 }
-class PgAttribute extends PgObject.extend<PgAttribute>('PgAttribute')({
-    type: Schema.String,
-    textual: Schema.Boolean,
-    expression: Schema.OptionFromNullOr(Schema.String),
-    generated: Schema.OptionFromNullOr(Schema.Literals(['STORED', 'VIRTUAL'])),
-    required: Schema.Boolean,
-    sources: Schema.Array(Schema.String),
-}) {
+class PgAttribute extends PgObject.extend<PgAttribute>('PgAttribute')({ type: Schema.String, textual: Schema.Boolean, expression: Schema.OptionFromNullOr(Schema.String), generated: Schema.OptionFromNullOr(Schema.Literals(['STORED', 'VIRTUAL'])), required: Schema.Boolean, sources: Schema.Array(Schema.String) }) {
     bothGenerated(wants: PgAttribute) {
         return Option.isSome(this.generated) && Option.isSome(wants.generated);
     }
@@ -132,10 +123,7 @@ class PgTable extends PgObject.extend<PgTable>('PgTable')({
         return Option.exists(Record.get(this.named, definition.column.name), (wants) => !now.bothGenerated(wants) && (!now.hasSameShape(wants) || !Equal.equals(now.expression, wants.expression)));
     }
     hasCheckDrift(live: PgTable, now: PgAttribute, { definition, recordedDigest }: MatchedPgTable['fields'][number]) {
-        return Option.match(recordedDigest, {
-            onSome: (digest) => digest !== definition.digest,
-            onNone: () => !Equal.equals(live.columnChecks(now.name), this.columnChecks(definition.column.name)),
-        });
+        return Option.match(recordedDigest, { onSome: (digest) => digest !== definition.digest, onNone: () => !Equal.equals(live.columnChecks(now.name), this.columnChecks(definition.column.name)) });
     }
 }
 const ObservedPg = Schema.Struct({ observed: Schema.fromJsonString(Schema.Struct({ tables: Schema.Array(PgTable), staged: Schema.Array(PgTable) })) });
@@ -199,11 +187,7 @@ const alignNamed =
 
 // --- [QUERIES]
 
-const readRole = SqlSchema.findOne({
-    Request: Schema.Void,
-    Result: Schema.Struct({ role: Schema.String }),
-    execute: () => SqlClient.SqlClient.use((sql) => sql`SELECT current_user AS role`),
-});
+const readRole = SqlSchema.findOne({ Request: Schema.Void, Result: Schema.Struct({ role: Schema.String }), execute: () => SqlClient.SqlClient.use((sql) => sql`SELECT current_user AS role`) });
 const trigramNamespace = SqlSchema.findOne({
     Request: Schema.Void,
     Result: Schema.Struct({ namespace: Schema.String }),
@@ -239,16 +223,9 @@ const pgDdl: Omit<Engine['Service'], 'transformQueryNames' | 'plan' | 'rows'> = 
         const body = textSearchDocument(sql, search);
         const { key, extensions, configuration } = Table.Tokenizer.$match(search.tokenizer, {
             Trigram: () => ({ key: sql`(${body}) ${sql.literal(trigram.classes.gin)}`, extensions: [trigram.extension], configuration: Option.none() }),
-            Words: ({ configuration: base, filters }) => ({
-                key: body,
-                extensions: Array.empty<string>(),
-                configuration: Array.isReadonlyArrayNonEmpty(filters) ? Option.some({ name: textSearchConfig({ configuration: base, filters }), configuration: base, filters }) : Option.none(),
-            }),
+            Words: ({ configuration: base, filters }) => ({ key: body, extensions: Array.empty<string>(), configuration: Array.isReadonlyArrayNonEmpty(filters) ? Option.some({ name: textSearchConfig({ configuration: base, filters }), configuration: base, filters }) : Option.none() }),
         });
-        return {
-            indexes: [{ name, parts: ['search'], extensions, configuration, text: (modifiers, target) => sql`CREATE INDEX ${sql.join(' ', false)([...modifiers, sql`${sql(name)}`])} ON ${target === undefined ? sql`${sql(tableName)}` : target(tableName)} USING gin (${key})` }],
-            virtual: Option.none(),
-        };
+        return { indexes: [{ name, parts: ['search'], extensions, configuration, text: (modifiers, target) => sql`CREATE INDEX ${sql.join(' ', false)([...modifiers, sql`${sql(name)}`])} ON ${target === undefined ? sql`${sql(tableName)}` : target(tableName)} USING gin (${key})` }], virtual: Option.none() };
     },
     policy: (sql, tableName, { column, setting }) => {
         const policy = identifier([tableName, 'tenant']);
@@ -495,10 +472,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                                 ...added.flatMap(({ definition }) => definition.comment.statements?.(table, Option.some(definition.column.name)) ?? []),
                             ],
                             concurrent: [
-                                ...[...indexed.placed.flatMap(Struct.get('dropped')), ...retired].map(({ name, oid, valid }) => ({
-                                    statement: sql`DROP INDEX CONCURRENTLY IF EXISTS ${sql(name)}`,
-                                    observed: [sql`SELECT 1 FROM pg_index x WHERE x.indexrelid = ${oid}::oid AND x.indisvalid = ${sql.literal(`${valid}`)}`],
-                                })),
+                                ...[...indexed.placed.flatMap(Struct.get('dropped')), ...retired].map(({ name, oid, valid }) => ({ statement: sql`DROP INDEX CONCURRENTLY IF EXISTS ${sql(name)}`, observed: [sql`SELECT 1 FROM pg_index x WHERE x.indexrelid = ${oid}::oid AND x.indisvalid = ${sql.literal(`${valid}`)}`] })),
                                 ...[
                                     ...indexed.placed.filter(Struct.get('missing')).map(({ item }) => item.text(['CONCURRENTLY', 'IF NOT EXISTS'])),
                                     ...indexed.placed.filter(({ item, missing }) => !missing && Option.exists(item.configuration, ({ name }) => drifted.has(name))).map(({ item }) => sql`REINDEX INDEX CONCURRENTLY ${sql(item.name)}`),
@@ -509,10 +483,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                                     ...validated.map((name) => sql`ALTER TABLE ${table} VALIDATE CONSTRAINT ${sql(name)}`),
                                 ].map((statement) => ({ statement, observed: [] })),
                             ],
-                            undeclared: {
-                                indexes: undeclared.map(Struct.get('name')),
-                                references: links.foreign.map(({ columns, target }) => ({ table: declared.name, columns: Array.map(columns, entry.renamed), target: resolved.resolveTarget(target).name })),
-                            },
+                            undeclared: { indexes: undeclared.map(Struct.get('name')), references: links.foreign.map(({ columns, target }) => ({ table: declared.name, columns: Array.map(columns, entry.renamed), target: resolved.resolveTarget(target).name })) },
                         };
                     }),
                 ),
@@ -593,10 +564,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                     },
                 });
                 const score = yield* plan.score;
-                const marked = Option.match(marks, {
-                    onNone: () => sql.literal('NULL'),
-                    onSome: ({ open, close }) => sql`jsonb_build_object(${sql.csv(searchable.columns.flatMap((entry) => [Reconciliation.literal(entry.name), plan.mark(entry.name, open, close)]))})`,
-                });
+                const marked = Option.match(marks, { onNone: () => sql.literal('NULL'), onSome: ({ open, close }) => sql`jsonb_build_object(${sql.csv(searchable.columns.flatMap((entry) => [Reconciliation.literal(entry.name), plan.mark(entry.name, open, close)]))})` });
                 return yield* sql`SELECT ${projection()}, ${score} AS ${aliases.rank}, ${marked} AS ${aliases.highlight} FROM ${plan.source} WHERE ${plan.filter} ORDER BY ${aliases.rank} DESC, ${keys(prefix)} LIMIT ${limit}`;
             }),
         ),

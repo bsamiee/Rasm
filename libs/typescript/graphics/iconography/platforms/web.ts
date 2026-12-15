@@ -23,15 +23,7 @@ class WebIcons extends Schema.Class<WebIcons, { readonly brand: unique symbol }>
     links: Schema.Array(Schema.Struct({ rel: Schema.Literals(['icon', 'apple-touch-icon']), href: Schema.String, type: Schema.Option(Schema.NonEmptyString), sizes: Schema.Option(Schema.NonEmptyString) })),
     manifest: Schema.Array(Schema.Struct({ src: Schema.String, sizes: Schema.NonEmptyString, type: Schema.NonEmptyString, purpose: Purpose })),
 }) {
-    static readonly build = Effect.fn('WebIcons.build')(function* (
-        icon: Icon,
-        request: {
-            readonly theme: Theme | typeof Theme.Schemes.Type;
-            readonly background: Color;
-            readonly sizes: typeof Sizes.Encoded;
-            readonly base: string;
-        },
-    ) {
+    static readonly build = Effect.fn('WebIcons.build')(function* (icon: Icon, request: { readonly theme: Theme | typeof Theme.Schemes.Type; readonly background: Color; readonly sizes: typeof Sizes.Encoded; readonly base: string }) {
         const renderer = yield* Renderer;
         const sizes = yield* decodeSizes(request.sizes);
         const { theme, background, base } = request;

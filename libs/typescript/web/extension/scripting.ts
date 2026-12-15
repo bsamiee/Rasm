@@ -23,18 +23,7 @@ const Scripting = {
                 injection: ({ func, args }) =>
                     Predicate.isFunction(args)
                         ? Effect.flatMap(zoom, (factor) => Effect.map(execute({ ...base, func, args: args(factor) }), (results) => ({ zoom: factor, results })))
-                        : Effect.all(
-                              {
-                                  zoom,
-                                  results: execute(
-                                      UndefinedOr.match(args, {
-                                          onUndefined: () => ({ ...base, func }),
-                                          onDefined: (resolved) => ({ ...base, func, args: resolved }),
-                                      }),
-                                  ),
-                              },
-                              { concurrency: 'unbounded' },
-                          ),
+                        : Effect.all({ zoom, results: execute(UndefinedOr.match(args, { onUndefined: () => ({ ...base, func }), onDefined: (resolved) => ({ ...base, func, args: resolved }) })) }, { concurrency: 'unbounded' }),
             }),
         );
     }),
@@ -43,26 +32,10 @@ const Scripting = {
             browser.tabs.sendMessage(tabId, { pageZoom: newZoomFactor }).catch(Function.constVoid);
         }),
     port: Effect.fn('Scripting.port')(function* <
-        P extends {
-            readonly name: string;
-            readonly onMessage: Parameters<typeof ExtensionEvents.listen<[message: unknown]>>[0];
-            readonly onDisconnect: Parameters<typeof ExtensionEvents.listen<[]>>[0];
-            readonly postMessage: (message: unknown) => void;
-            readonly disconnect: () => void;
-        },
+        P extends { readonly name: string; readonly onMessage: Parameters<typeof ExtensionEvents.listen<[message: unknown]>>[0]; readonly onDisconnect: Parameters<typeof ExtensionEvents.listen<[]>>[0]; readonly postMessage: (message: unknown) => void; readonly disconnect: () => void },
         Incoming extends Schema.Top,
         Outgoing extends Schema.Top = Incoming,
-    >(
-        port: P,
-        incoming: Incoming,
-        {
-            outgoing,
-            onDecodeError,
-        }: {
-            readonly outgoing?: Outgoing;
-            readonly onDecodeError?: (message: unknown, cause: Schema.SchemaError) => void;
-        } = {},
-    ) {
+    >(port: P, incoming: Incoming, { outgoing, onDecodeError }: { readonly outgoing?: Outgoing; readonly onDecodeError?: (message: unknown, cause: Schema.SchemaError) => void } = {}) {
         const queue = yield* Queue.unbounded<unknown, Cause.Done>();
         yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
@@ -93,12 +66,7 @@ const Scripting = {
             messages: Stream.filterMapEffect(Stream.fromQueue(queue), (message) =>
                 decode(message).pipe(
                     Effect.map(Result.succeed),
-                    Effect.catch((error) =>
-                        UndefinedOr.match(onDecodeError, {
-                            onUndefined: () => Effect.logWarning('Dropped malformed port message').pipe(Effect.annotateLogs({ port: port.name, error })),
-                            onDefined: (report) => Effect.sync(() => report(message, error)),
-                        }).pipe(Effect.as(Result.failVoid)),
-                    ),
+                    Effect.catch((error) => UndefinedOr.match(onDecodeError, { onUndefined: () => Effect.logWarning('Dropped malformed port message').pipe(Effect.annotateLogs({ port: port.name, error })), onDefined: (report) => Effect.sync(() => report(message, error)) }).pipe(Effect.as(Result.failVoid))),
                 ),
             ),
             send,

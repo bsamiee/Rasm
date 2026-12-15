@@ -22,10 +22,7 @@ class IconographyError extends ReasonError.tagged<IconographyError>()('Iconograp
 
     static readonly range = (format: typeof Format.Type, subject: string) => (cause: unknown) =>
         IconographyError.of(
-            Option.match(decodeCodecRange(cause), {
-                onNone: () => ({ _tag: 'Malformed', format }) as const,
-                onSome: ({ context: { codecDescription, min, max, value } }) => ({ _tag: 'Bounds', quantity: codecDescription, received: Number(value), minimum: Number(min), maximum: Number(max) }) as const,
-            }),
+            Option.match(decodeCodecRange(cause), { onNone: () => ({ _tag: 'Malformed', format }) as const, onSome: ({ context: { codecDescription, min, max, value } }) => ({ _tag: 'Bounds', quantity: codecDescription, received: Number(value), minimum: Number(min), maximum: Number(max) }) as const }),
             subject,
             cause,
         );

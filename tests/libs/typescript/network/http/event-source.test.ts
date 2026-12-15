@@ -39,12 +39,7 @@ it.effect.each([
                 Effect.provideService(FetchHttpClient.Fetch, (input, init) => {
                     const request = new Request(input, init);
                     return seen.pipe(
-                        Ref.updateAndGet(
-                            Array.append({
-                                accept: request.headers.get('accept'),
-                                lastEventId: request.headers.get('last-event-id'),
-                            }),
-                        ),
+                        Ref.updateAndGet(Array.append({ accept: request.headers.get('accept'), lastEventId: request.headers.get('last-event-id') })),
                         Effect.map(({ length }) =>
                             Match.value(length).pipe(
                                 Match.when(1, () => sseResponse(`retry: ${retry}\nid: 10\ndata: first\n\ndata: second\n\n`)),

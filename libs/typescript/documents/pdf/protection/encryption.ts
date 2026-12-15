@@ -13,10 +13,7 @@ const Encryption = {
     }),
     unprotect: Effect.fn('Encryption.unprotect')(function* (bytes: Uint8Array, password: string, options?: RemoveProtectionOptions) {
         const [{ PermissionDeniedError }, document] = yield* Effect.all([Libpdf.engine, Libpdf.load(bytes, 'document', password)]);
-        yield* Effect.try({
-            try: () => document.removeProtection(options),
-            catch: (cause) => PdfError.of(cause instanceof PermissionDeniedError ? { _tag: 'PasswordRequired' } : { _tag: 'Engine', engine: 'libpdf' }, 'owner password', cause),
-        });
+        yield* Effect.try({ try: () => document.removeProtection(options), catch: (cause) => PdfError.of(cause instanceof PermissionDeniedError ? { _tag: 'PasswordRequired' } : { _tag: 'Engine', engine: 'libpdf' }, 'owner password', cause) });
         return yield* Libpdf.save(document);
     }),
 } as const;

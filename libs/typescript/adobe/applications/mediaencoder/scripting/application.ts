@@ -49,10 +49,7 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/s
                     is: isCategory,
                 }),
                 progressItem: Containment.kind({ items: (category: typeof Category.Type) => Option.getOrUndefined(Option.liftPredicate(category.getProgressItems(), isCollection)), is: isItem }),
-                preset: Containment.kind({
-                    items: () => Array.flatMap(Option.getOrElse(Option.liftPredicate(PresetManager.getFormatNameList(), isFormats), Array.empty), (format) => Option.getOrElse(Option.liftPredicate(PresetManager.getPresetsForFormat(format), isListed), Array.empty)),
-                    is: isPreset,
-                }),
+                preset: Containment.kind({ items: () => Array.flatMap(Option.getOrElse(Option.liftPredicate(PresetManager.getFormatNameList(), isFormats), Array.empty), (format) => Option.getOrElse(Option.liftPredicate(PresetManager.getPresetsForFormat(format), isListed), Array.empty)), is: isPreset }),
             }),
         };
     }),

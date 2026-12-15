@@ -26,14 +26,7 @@ const OpenerRef = Html.ref('EditorOpener', 'button');
 const focusOpener = HtmlCommand.Focus.make({ ref: OpenerRef, options: { preventScroll: true } }).pipe(Command.asNoop);
 
 class SiteModel extends Schema.Opaque<SiteModel>()(
-    Schema.Struct({
-        editor: SiteState.DialogPhase,
-        revised: Schema.NullOr(Portfolio.Data),
-        preview: Schema.NullOr(Portfolio.Data),
-        activeEntry: Schema.NullOr(Portfolio.Entry.fields.id),
-        selections: Schema.Record(Portfolio.Entry.fields.id, Portfolio.Composition.fields.id),
-        reducedMotion: Schema.Boolean,
-    }),
+    Schema.Struct({ editor: SiteState.DialogPhase, revised: Schema.NullOr(Portfolio.Data), preview: Schema.NullOr(Portfolio.Data), activeEntry: Schema.NullOr(Portfolio.Entry.fields.id), selections: Schema.Record(Portfolio.Entry.fields.id, Portfolio.Composition.fields.id), reducedMotion: Schema.Boolean }),
 ) {}
 
 const SiteMessage = UiSchema.TaggedEnum({
@@ -60,20 +53,8 @@ const LazyAppearanceChoice = Component.lazy('AppearanceChoice', () => import('#/
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Site = Html.component({
-    name: 'Site',
-    props: SiteState.Bootstrap,
-    model: SiteModel,
-    message: SiteMessage,
-}).make({
-    init: () => ({
-        editor: 'idle' as const,
-        revised: null,
-        preview: null,
-        activeEntry: null,
-        selections: {},
-        reducedMotion: false,
-    }),
+const Site = Html.component({ name: 'Site', props: SiteState.Bootstrap, model: SiteModel, message: SiteMessage }).make({
+    init: () => ({ editor: 'idle' as const, revised: null, preview: null, activeEntry: null, selections: {}, reducedMotion: false }),
     head: ({ model, props }) => {
         const { portfolio } = activeDocument(model, props);
         return [Head.title(Labels.joinDetails([portfolio.name ?? Labels.siteName, 'Architecture'])), HtmlHead.meta({ name: 'description', content: portfolio.introduction ?? 'Selected architectural projects and studies' })];
@@ -88,18 +69,10 @@ const Site = Html.component({
         ReceivedNavigation: ($, { event }) =>
             SiteNavigation.Event.match(event, {
                 EditRequested: () => ($.props.session === 'allowed' ? $.evolve({ editor: 'open' as const }).run(focusOpener) : $.model),
-                HashChanged: ({ project, composition }) =>
-                    $.evolve({
-                        activeEntry: project,
-                        ...(project !== null && composition !== undefined && { selections: { ...$.model.selections, [project]: composition } }),
-                    }),
+                HashChanged: ({ project, composition }) => $.evolve({ activeEntry: project, ...(project !== null && composition !== undefined && { selections: { ...$.model.selections, [project]: composition } }) }),
             }),
         JumpedToEntry: ($, { project, composition }) => $.run(SiteNavigation.Visit.make({ action: { _tag: 'Jump', project, composition } })),
-        SelectedComposition: ($, { project, composition }) =>
-            $.evolve({
-                activeEntry: project,
-                ...(composition !== undefined && { selections: { ...$.model.selections, [project]: composition } }),
-            }).run(SiteNavigation.Visit.make({ action: { _tag: 'Select', project, composition } })),
+        SelectedComposition: ($, { project, composition }) => $.evolve({ activeEntry: project, ...(composition !== undefined && { selections: { ...$.model.selections, [project]: composition } }) }).run(SiteNavigation.Visit.make({ action: { _tag: 'Select', project, composition } })),
         RestedEntry: ($, { project }) =>
             $.model.editor === 'open'
                 ? $.model
@@ -124,16 +97,8 @@ const Site = Html.component({
         const populated = portfolio.entries.length > 0;
         return SiteState.Provider(h, {
             key: 'site-provider',
-            props: {
-                published: model.revised ?? h.props.published,
-                session,
-                reducedMotion: model.reducedMotion,
-            },
-            onEmit: {
-                PublishedRevised: ({ published }) => SiteMessage.PublishedRevised({ published }),
-                SetPreview: ({ preview }) => SiteMessage.SetPreview({ preview }),
-                ClosedEditor: () => SiteMessage.ClosedEditor(),
-            },
+            props: { published: model.revised ?? h.props.published, session, reducedMotion: model.reducedMotion },
+            onEmit: { PublishedRevised: ({ published }) => SiteMessage.PublishedRevised({ published }), SetPreview: ({ preview }) => SiteMessage.SetPreview({ preview }), ClosedEditor: () => SiteMessage.ClosedEditor() },
             view: () =>
                 h.div.onMount(SiteNavigation({ entryIds: portfolio.entries.map(({ id }) => id) }).pipe(Mount.map((event) => SiteMessage.ReceivedNavigation({ event })))).children(
                     SkipLink(h, { key: 'skip', props: { target: SiteNavigation.workAnchor.id } }),
@@ -148,11 +113,7 @@ const Site = Html.component({
                             (
                                 {
                                     allowed: () => [
-                                        DialogTrigger(h, {
-                                            element: h.button.ref(OpenerRef).class('quiet-link'),
-                                            props: { open: model.editor === 'open', popupId: EDITOR_POPUP_ID },
-                                            onPress: model.editor === 'open' ? SiteMessage.ClosedEditor() : SiteMessage.OpenedEditor(),
-                                        }).children('Edit portfolio'),
+                                        DialogTrigger(h, { element: h.button.ref(OpenerRef).class('quiet-link'), props: { open: model.editor === 'open', popupId: EDITOR_POPUP_ID }, onPress: model.editor === 'open' ? SiteMessage.ClosedEditor() : SiteMessage.OpenedEditor() }).children('Edit portfolio'),
                                         model.editor === 'idle'
                                             ? undefined
                                             : LazyEditor(h, {
@@ -221,30 +182,14 @@ const Site = Html.component({
                                     : h.div
                                           .class('hero-media')
                                           .attr('data-center', '')
-                                          .children(
-                                              MediaFigure(h, {
-                                                  key: `hero-${portfolio.hero.asset.id}`,
-                                                  props: { active: true, placement: portfolio.hero, presentation: 'expandable', priority: true, renderMedia: true },
-                                              }),
-                                          ),
+                                          .children(MediaFigure(h, { key: `hero-${portfolio.hero.asset.id}`, props: { active: true, placement: portfolio.hero, presentation: 'expandable', priority: true, renderMedia: true } })),
                             ),
                             h.section
                                 .class('site-work')
                                 .attrs({ 'data-populated': populated ? '' : undefined, id: SiteNavigation.workAnchor.id, tabindex: '-1' })
                                 .children(
                                     h.div(h.h2.class(populated ? 'caption' : 'work-title').children('Projects and studies')),
-                                    portfolio.entries.map((entry) =>
-                                        Chapter(h, {
-                                            key: entry.id,
-                                            props: {
-                                                entry,
-                                                selected: model.selections[entry.id],
-                                            },
-                                            onEmit: {
-                                                SelectedComposition: ({ project, composition }) => SiteMessage.SelectedComposition({ project, composition }),
-                                            },
-                                        }),
-                                    ),
+                                    portfolio.entries.map((entry) => Chapter(h, { key: entry.id, props: { entry, selected: model.selections[entry.id] }, onEmit: { SelectedComposition: ({ project, composition }) => SiteMessage.SelectedComposition({ project, composition }) } })),
                                     populated ? undefined : h.div.class('work-empty').children(h.h3('No work published yet')),
                                 ),
                         ),

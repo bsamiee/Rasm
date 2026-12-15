@@ -7,7 +7,7 @@ const DEFAULTS = { size: ByteSize.mebibytes(8), age: Duration.days(1), backups: 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PositiveIntString = Schema.String.check(Schema.isPattern(/^[1-9]\d*$/u));
+const PositiveIntString = Schema.String.check(Schema.isPattern(/^[1-9]\d*$/v));
 const PositiveIntFromString = PositiveIntString.pipe(Schema.decodeTo(Schema.FiniteFromString.check(Schema.isInt())));
 const PositiveByteSize = Schema.ByteSize.check(Schema.makeIsGreaterThan({ order: ByteSize.Order })(ByteSize.zero));
 const PositiveDuration = Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMinimum: true, exclusiveMaximum: true }));
@@ -26,16 +26,7 @@ const RotatingFile = {
     Size: Schema.Trim.pipe(Schema.decodeTo(Schema.Union([Schema.ByteSizeFromString, PositiveIntString.pipe(Schema.decodeTo(Schema.BigIntFromString), Schema.decodeTo(Schema.ByteSizeFromBigInt))])), Schema.decodeTo(PositiveByteSize)),
     Age: Schema.Trim.pipe(Schema.decodeTo(Schema.Union([Schema.DurationFromString, Schema.DurationFromIsoString, PositiveIntFromString.pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.transform({ decode: Duration.seconds, encode: Duration.toSeconds })))])), Schema.decodeTo(PositiveDuration)),
     Backups: Schema.Trim.pipe(Schema.decodeTo(PositiveIntFromString)),
-    toLogger: Effect.fnUntraced(function* <Message>(
-        self: Logger.Logger<Message, string>,
-        file: string,
-        options?: {
-            readonly size?: ByteSize.ByteSize | undefined;
-            readonly age?: Duration.Duration | undefined;
-            readonly backups?: number | undefined;
-            readonly batchWindow?: Duration.Input | undefined;
-        },
-    ) {
+    toLogger: Effect.fnUntraced(function* <Message>(self: Logger.Logger<Message, string>, file: string, options?: { readonly size?: ByteSize.ByteSize | undefined; readonly age?: Duration.Duration | undefined; readonly backups?: number | undefined; readonly batchWindow?: Duration.Input | undefined }) {
         const [policy, files, path] = yield* Effect.all([decodePolicy({ size: options?.size ?? DEFAULTS.size, age: options?.age ?? DEFAULTS.age, backups: options?.backups ?? DEFAULTS.backups }).pipe(Effect.orDie), FileSystem.FileSystem, Path.Path]);
         const handle = yield* ScopedRef.make(Option.none<{ readonly writer: FileSystem.File; readonly info: FileSystem.File.Info }>);
         const failed = Ref.makeUnsafe(false);

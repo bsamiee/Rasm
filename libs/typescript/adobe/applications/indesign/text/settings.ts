@@ -116,12 +116,7 @@ const kashida = Schema.Struct({ kashidas: Schema.Literals(['DEFAULT_KASHIDAS', '
     }),
 );
 const marks = Schema.Struct(Struct.Record(['x', 'y'], thousandths)).pipe(Schema.encodeKeys({ x: 'xOffsetDiacritic', y: 'yOffsetDiacritic' } as const satisfies Record<'x' | 'y', keyof TextDefault>));
-const features = Schema.Struct({
-    otfStylisticSets: Schema.Int,
-    ...Record.map(FEATURE_FLAGS, () => Schema.Boolean),
-    ...Record.map(FEATURE_MEMBERS, (table) => Schema.Literals(Record.keys(table))),
-    opentypeFeatures: Schema.Tuple([Schema.String, Schema.Finite]).pipe(Schema.Array, Schema.optionalKey),
-}).pipe(
+const features = Schema.Struct({ otfStylisticSets: Schema.Int, ...Record.map(FEATURE_FLAGS, () => Schema.Boolean), ...Record.map(FEATURE_MEMBERS, (table) => Schema.Literals(Record.keys(table))), opentypeFeatures: Schema.Tuple([Schema.String, Schema.Finite]).pipe(Schema.Array, Schema.optionalKey) }).pipe(
     Schema.decodeTo(Schema.toType(CharacterStyle.fields.features), {
         decode: SchemaGetter.transform(({ otfStylisticSets, opentypeFeatures = [], ...held }) => ({
             ...Record.fromIterableWith([...InDesign.stylisticSets.filter((_, bit) => Math.floor(otfStylisticSets / 2 ** bit) % 2 === 1), ...Record.collect(FEATURE_MEMBERS, (name, table) => table[held[name]] ?? []).flat()], (tag) => [tag, 1]),
@@ -204,10 +199,7 @@ class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique s
     static readonly read: (target: Placed) => Effect.Effect<TextSettings, ObjectModelError, InDesign> = (target) => Effect.map(readSettings(target), Struct.get('settings'));
     static readonly write: (
         target: Text | TextDefault,
-        change: {
-            readonly paragraph?: Pick<typeof ParagraphStyle.Partial.Type, keyof TextSettings['paragraph']>;
-            readonly character?: Pick<typeof CharacterStyle.Partial.Type, keyof TextSettings['character']>;
-        },
+        change: { readonly paragraph?: Pick<typeof ParagraphStyle.Partial.Type, keyof TextSettings['paragraph']>; readonly character?: Pick<typeof CharacterStyle.Partial.Type, keyof TextSettings['character']> },
     ) => Effect.Effect<readonly string[], ObjectModelError | Schema.SchemaError | SearchError, InDesign> = Effect.fnUntraced(function* (target, { paragraph = {}, character = {} }) {
         const { placed, held, settings } = yield* readSettings(target);
         const merged = yield* Effect.all({ paragraph: ParagraphStyle.merge(ParagraphStyle.make(settings.paragraph), paragraph), character: CharacterStyle.merge(CharacterStyle.make(settings.character), character) });
@@ -256,12 +248,7 @@ const sections = ({ paragraphDirection, side = 'SINGLE_SIDED' }: typeof Placemen
     const [spine, fore] = TextDirection.toVisual(SPINE_TO_FORE[side], left, right);
     const sided = { left, center: 'center', right, justified: 'justified', spine, fore } as const;
     const justifications = Record.map(ALIGNMENTS, ({ _tag, edge }) => ({ _tag, side: sided[edge] }));
-    const meanings: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, unknown>> = {
-        digitsType: NUMBERING,
-        paragraphJustification: JUSTIFICATIONS,
-        justification: justifications,
-        ...FEATURE_MEMBERS,
-    };
+    const meanings: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, unknown>> = { digitsType: NUMBERING, paragraphJustification: JUSTIFICATIONS, justification: justifications, ...FEATURE_MEMBERS };
     const alignment = alignmentMembers.pipe(
         Schema.decodeTo(Schema.toType(ParagraphStyle.fields.alignment), {
             decode: SchemaGetter.transform(({ justification, singleWordJustification = 'FULLY_JUSTIFIED' }) => {
@@ -272,10 +259,7 @@ const sections = ({ paragraphDirection, side = 'SINGLE_SIDED' }: typeof Placemen
                 ParagraphStyle.fields.alignment.schema.match({
                     Aligned: (aligned) => Effect.all({ justification: inverse(justifications, Equal.equals(aligned), `No justification member for ${aligned._tag} ${aligned.side}`) }),
                     Justified: ({ _tag, last, single }) =>
-                        Effect.all({
-                            justification: inverse(justifications, Equal.equals({ _tag, side: last }), `No justification member for ${_tag} ${last}`),
-                            singleWordJustification: inverse(SINGLE_WORDS, (word) => sided[word] === single, `No singleWordJustification member for ${single}`),
-                        }),
+                        Effect.all({ justification: inverse(justifications, Equal.equals({ _tag, side: last }), `No justification member for ${_tag} ${last}`), singleWordJustification: inverse(SINGLE_WORDS, (word) => sided[word] === single, `No singleWordJustification member for ${single}`) }),
                 }),
             ),
         }),

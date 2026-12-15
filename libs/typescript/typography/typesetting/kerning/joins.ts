@@ -14,26 +14,17 @@ import { Span } from '#/text/span';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Subject = { readonly synthesis: typeof Face.Synthesis.Type; readonly style: CharacterStyle; readonly script: ScriptRun['code'] };
-type Pair = {
-    readonly text: string;
-    readonly preceding: { readonly span: Span; readonly face: Pick<Face, 'metrics'> };
-    readonly following: { readonly span: Span };
-    readonly left: Profile;
-    readonly right: Profile;
-    readonly side: 'left' | 'right';
-    readonly stated: number;
-    readonly scale: number;
-};
+type Pair = { readonly text: string; readonly preceding: { readonly span: Span; readonly face: Pick<Face, 'metrics'> }; readonly following: { readonly span: Span }; readonly left: Profile; readonly right: Profile; readonly side: 'left' | 'right'; readonly stated: number; readonly scale: number };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LONE_PUNCTUATION = /^\p{P}$/u;
+const LONE_PUNCTUATION = /^\p{P}$/v;
 const ZWJ = '\u{200D}';
 const BY_FIT = Order.mapInput(Order.Tuple([Order.Number, Order.flip(Order.Number)]), ({ gap, rise }: { readonly gap: number; readonly rise: number }) => [gap - Math.abs(rise), Math.abs(rise)] as const);
-const BEARINGS = {
-    left: { facing: 'right', of: ({ left }: Profile) => Number.ReducerMin.combineAll(left.values()) },
-    right: { facing: 'left', of: ({ right, advance }: Profile) => advance - Number.ReducerMax.combineAll(right.values()) },
-} as const satisfies Record<Pair['side'], { readonly facing: Pair['side']; readonly of: (profile: Profile) => number }>;
+const BEARINGS = { left: { facing: 'right', of: ({ left }: Profile) => Number.ReducerMin.combineAll(left.values()) }, right: { facing: 'left', of: ({ right, advance }: Profile) => advance - Number.ReducerMax.combineAll(right.values()) } } as const satisfies Record<
+    Pair['side'],
+    { readonly facing: Pair['side']; readonly of: (profile: Profile) => number }
+>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -60,7 +51,7 @@ class JoinKerning extends Schema.Class<JoinKerning, { readonly brand: unique sym
             Array.window([word.start, ...Joining.joins(text, word).flatMap((join) => [join.start, join.end]), word.end], 2)
                 .map(([start, end]) => Span.make({ start, end }))
                 .filter((span, at) => at % 2 === 1 || LONE_PUNCTUATION.test(span.slice(text))),
-        separators: /^\p{Zs}?$/u,
+        separators: /^\p{Zs}?$/v,
         calibrate: ({ face, settings: { joins }, ...subject }: Subject & { readonly face: Face; readonly settings: Pick<OpticalKerning, 'joins'> }) => {
             const spacings = SPACINGS.getOrInsertComputed(face, MutableHashMap.empty);
             const { joined, floor } = spacings.pipe(

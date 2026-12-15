@@ -3,12 +3,7 @@ import { ErrorReporter, Function, type LogLevel, Schema, String } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class SshError extends ReasonError.tagged<SshError>()('SshError', {
-    Unreachable: { output: Schema.optionalKey(Schema.NonEmptyString.check(Schema.isTrimmed())) },
-    Refused: { detail: Schema.String },
-    Protocol: { detail: Schema.String },
-    Sftp: { code: Schema.Natural, detail: Schema.String },
-}) {
+class SshError extends ReasonError.tagged<SshError>()('SshError', { Unreachable: { output: Schema.optionalKey(Schema.NonEmptyString.check(Schema.isTrimmed())) }, Refused: { detail: Schema.String }, Protocol: { detail: Schema.String }, Sftp: { code: Schema.Natural, detail: Schema.String } }) {
     // --- [CONSTRUCTORS]
 
     static override readonly of = (reason: SshError['reason'], subject: string, cause?: unknown) =>

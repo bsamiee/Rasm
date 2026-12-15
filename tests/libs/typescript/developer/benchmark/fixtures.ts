@@ -11,11 +11,7 @@ type Probe = (typeof Suite.Encoded)['benchmarks'][number]['metrics'][string];
 
 const suiteOf = (benchmarks: (typeof Suite.Encoded)['benchmarks']): Suite => Schema.decodeSync(Suite)({ ecosystem: 'cpp', suite: 'unit', benchmarks });
 
-const observed = (rounds: NonNullable<Probe['rounds']>, metadata: Omit<Probe, 'samples' | 'rounds'> = {}): Probe => ({
-    ...metadata,
-    samples: Array.flatten(rounds),
-    rounds,
-});
+const observed = (rounds: NonNullable<Probe['rounds']>, metadata: Omit<Probe, 'samples' | 'rounds'> = {}): Probe => ({ ...metadata, samples: Array.flatten(rounds), rounds });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

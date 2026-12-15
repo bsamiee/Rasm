@@ -88,7 +88,7 @@ const runBench = executor(
         yield* Effect.forEach(
             executables,
             Effect.fnUntraced(function* (executable) {
-                const suite = basename(executable).replace(/\.exe$/iu, '');
+                const suite = basename(executable).replace(/\.exe$/iv, '');
                 const partial = words.length > 0 && !gating.updateBaseline;
                 const invoke = Effect.fnUntraced(function* (at: string, label: string, flags: readonly string[], counting: Record.ReadonlyRecord<string, string>, classes?: Report['classes']) {
                     const outFile = join(outFolder, `${suite}.${label}.json`);

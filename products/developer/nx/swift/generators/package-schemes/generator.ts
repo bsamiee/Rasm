@@ -16,20 +16,11 @@ const ALL_YES_FLAGS = { buildForTesting: 'YES', buildForRunning: 'YES', buildFor
 
 const ContainerPath = Schema.TemplateLiteralParser(['container:', Schema.String]);
 const TargetDependencyTuple = Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.Unknown]), [Schema.Unknown]);
-const TargetDependency = Schema.Struct({
-    byName: Schema.optionalKey(TargetDependencyTuple),
-    target: Schema.optionalKey(TargetDependencyTuple),
-});
+const TargetDependency = Schema.Struct({ byName: Schema.optionalKey(TargetDependencyTuple), target: Schema.optionalKey(TargetDependencyTuple) });
 class PackageDump extends Schema.Opaque<PackageDump>()(
     Schema.Struct({
         products: Schema.Array(Schema.Struct({ targets: Schema.Array(Schema.String) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        targets: Schema.Array(
-            Schema.Struct({
-                name: Schema.String,
-                type: Schema.String,
-                dependencies: Schema.Array(TargetDependency).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-            }),
-        ),
+        targets: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String, dependencies: Schema.Array(TargetDependency).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) })),
     }),
 ) {}
 const decodePackageDump = Schema.decodeEffect(Schema.fromJsonString(PackageDump));
@@ -66,15 +57,7 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, dumped: (folder: string
               const [head] = members;
               const packages = yield* Effect.forEach(Record.values(Array.groupBy(members, Struct.get('folder'))), ([first]) => Effect.map(dumped(first.folder), ({ products, targets }) => ({ ...first, products, targets })));
               const exportedIds = new Set(packages.flatMap(({ folder, products }) => products.flatMap(({ targets }) => targets.map((name) => join(folder, name)))));
-              const declared = packages.flatMap(({ container, folder, targets }) =>
-                  targets.map(({ name, type, dependencies }) => ({
-                      name,
-                      type,
-                      container,
-                      id: join(folder, name),
-                      deps: dependencies.flatMap(({ byName, target }) => Array.fromNullishOr(byName?.[0] ?? target?.[0]).map((dep) => join(folder, dep))),
-                  })),
-              );
+              const declared = packages.flatMap(({ container, folder, targets }) => targets.map(({ name, type, dependencies }) => ({ name, type, container, id: join(folder, name), deps: dependencies.flatMap(({ byName, target }) => Array.fromNullishOr(byName?.[0] ?? target?.[0]).map((dep) => join(folder, dep))) })));
               const dependentsById = Record.map(
                   Array.groupBy(
                       declared.flatMap(({ id, deps }) => deps.map((dep) => ({ id, dep }))),

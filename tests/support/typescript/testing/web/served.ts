@@ -30,12 +30,7 @@ const Served = {
         const boot = Effect.gen(function* () {
             const tail = yield* Ref.make<readonly string[]>([]);
             const listening = yield* Deferred.make<number>();
-            const server = yield* ChildProcess.make(execPath, [join(bundle, entry)], {
-                env: { HOST: '127.0.0.1', PORT: '0', ...env },
-                extendEnv: true,
-                stdout: 'pipe',
-                stderr: 'pipe',
-            });
+            const server = yield* ChildProcess.make(execPath, [join(bundle, entry)], { env: { HOST: '127.0.0.1', PORT: '0', ...env }, extendEnv: true, stdout: 'pipe', stderr: 'pipe' });
             const observe = (stream: Stream.Stream<Uint8Array, unknown>) =>
                 stream.pipe(
                     Stream.decodeText,
@@ -43,7 +38,7 @@ const Served = {
                     Stream.runForEach((line) =>
                         Ref.update(tail, (lines) => Array.append(lines, line).slice(-40)).pipe(
                             Effect.andThen(
-                                Option.fromNullishOr(/Listening on https?:\/\/[^\s"'\\]+:(?<port>\d+)/u.exec(line)?.groups?.['port']).pipe(
+                                Option.fromNullishOr(/Listening on https?:\/\/[^\s"'\\]+:(?<port>\d+)/v.exec(line)?.groups?.['port']).pipe(
                                     Option.flatMap(Schema.decodeUnknownOption(Port)),
                                     Option.map((port) => Deferred.succeed(listening, port)),
                                     Effect.transposeOption,

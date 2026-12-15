@@ -33,13 +33,7 @@ const pointed = Schema.makeFilter(
     { expected: 'coordinates within 32 bits, by of 1 or more, path without by or count, pen data on every point of a left press without by' },
 );
 const modifiers = Schema.Array(Element.Modifier).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([])));
-const Timing = {
-    hold: Schema.optionalKey(Span),
-    count: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Duration.toMillis(DEADLINE) }))),
-    every: Schema.optionalKey(Span),
-    jitter: Schema.optionalKey(Span),
-    edge: Schema.optionalKey(Schema.Literals(['down', 'up'])),
-};
+const Timing = { hold: Schema.optionalKey(Span), count: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Duration.toMillis(DEADLINE) }))), every: Schema.optionalKey(Span), jitter: Schema.optionalKey(Span), edge: Schema.optionalKey(Schema.Literals(['down', 'up'])) };
 const input = <Position extends Schema.Top>(position: Position) =>
     Schema.Struct({
         pointer: position,
@@ -82,28 +76,12 @@ class Pasteboard extends Schema.Opaque<Pasteboard>()(
     }),
 ) {}
 class LogEntry extends Schema.Opaque<LogEntry>()(
-    Schema.Struct({
-        date: Schema.DateTimeUtcFromString,
-        level: Schema.optionalKey(Schema.Literals(['debug', 'info', 'notice', 'error', 'fault'])),
-        processIdentifier: Schema.Int,
-        process: Schema.String,
-        sender: Schema.String,
-        subsystem: Schema.String,
-        category: Schema.String,
-        composedMessage: Schema.String,
-    }),
+    Schema.Struct({ date: Schema.DateTimeUtcFromString, level: Schema.optionalKey(Schema.Literals(['debug', 'info', 'notice', 'error', 'fault'])), processIdentifier: Schema.Int, process: Schema.String, sender: Schema.String, subsystem: Schema.String, category: Schema.String, composedMessage: Schema.String }),
 ) {}
 const Fields = Schema.Record(Schema.String, Schema.Finite);
 class SystemLoad extends Schema.Opaque<SystemLoad>()(Schema.Struct({ vmStatistics: Fields, swapUsage: Fields, memoryFreePercentage: Schema.Int, loadAverage: Schema.Array(Schema.Finite) })) {}
 class Load extends Schema.Opaque<Load>()(Schema.Struct({ processorIdle: Schema.optionalKey(Schema.Finite), processorsIdle: Schema.Finite.pipe(Schema.NullOr, Schema.Array), vmStatistics: Fields, end: SystemLoad })) {}
-class Diagnosis extends Schema.Opaque<Diagnosis>()(
-    Schema.Struct({
-        usage: AutomationError.Result(Instance.UsageInterval),
-        powerAssertions: Instance.fields.powerAssertions.schema,
-        load: AutomationError.Result(Load),
-        faults: Schema.Array(LogEntry).pipe(AutomationError.Result),
-    }),
-) {}
+class Diagnosis extends Schema.Opaque<Diagnosis>()(Schema.Struct({ usage: AutomationError.Result(Instance.UsageInterval), powerAssertions: Instance.fields.powerAssertions.schema, load: AutomationError.Result(Load), faults: Schema.Array(LogEntry).pipe(AutomationError.Result) })) {}
 const Written = AutomationError.Result(Schema.Array(Schema.URL));
 class PointerInput extends Schema.Opaque<PointerInput>()(Sample.pipe(input)) {}
 class Recording extends Schema.Opaque<Recording>()(Schema.Struct({ ...Struct.pick(Capture.fields, ['source', 'longestSide']), ...Struct.pick(Capture.fields.mode.cases.recording.fields, ['keyFrameLimit']) })) {}
@@ -116,14 +94,7 @@ const Action = {
         batch: Schema.optionalKey(Schema.Literals(['sequential', 'independent'])),
     }),
     Step: Schema.Union([
-        Schema.TaggedStruct('key', {
-            key: Schema.optionalKey(Element.Shortcut.fields.key),
-            text: Schema.optionalKey(Schema.NonEmptyString),
-            modifiers,
-            at: Schema.optionalKey(Element.Ref),
-            ...Timing,
-            from,
-        }).check(
+        Schema.TaggedStruct('key', { key: Schema.optionalKey(Element.Shortcut.fields.key), text: Schema.optionalKey(Schema.NonEmptyString), modifiers, at: Schema.optionalKey(Element.Ref), ...Timing, from }).check(
             paced,
             Schema.makeFilter(
                 ({ key, text, modifiers: held = [], hold = Duration.zero, edge }: { readonly key?: unknown; readonly text?: string; readonly modifiers?: readonly (typeof Element.Modifier.Type)[]; readonly hold?: Duration.Duration; readonly edge?: string }) =>
@@ -132,16 +103,8 @@ const Action = {
             ),
         ),
         input(Schema.Union([Element.Ref, Sample])).mapFields((fields) => ({ _tag: Schema.tag('pointer'), ...fields, windows: Element.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from }), { unsafePreserveChecks: true }),
-        Schema.TaggedStruct('press', {
-            at: Element.Ref,
-            action: Schema.optionalKey(Schema.String),
-            to: Schema.optionalKey(Schema.Union([Element.Value, Element.Frame])),
-            range: Schema.optionalKey(Schema.Union([Element.TextRange, Schema.String])),
-            from,
-        }).check(
-            Schema.makeFilter(({ action, to, range }) => action !== 'AXRaise' && (range === undefined || to === undefined || Predicate.isString(to)), {
-                expected: 'action other than AXRaise, and to as text beside range',
-            }),
+        Schema.TaggedStruct('press', { at: Element.Ref, action: Schema.optionalKey(Schema.String), to: Schema.optionalKey(Schema.Union([Element.Value, Element.Frame])), range: Schema.optionalKey(Schema.Union([Element.TextRange, Schema.String])), from }).check(
+            Schema.makeFilter(({ action, to, range }) => action !== 'AXRaise' && (range === undefined || to === undefined || Predicate.isString(to)), { expected: 'action other than AXRaise, and to as text beside range' }),
         ),
         Schema.TaggedStruct('hold', { modifiers: Schema.NonEmptyArray(Element.Modifier), hold: Span }),
     ]).pipe(Schema.toTaggedUnion('_tag')),

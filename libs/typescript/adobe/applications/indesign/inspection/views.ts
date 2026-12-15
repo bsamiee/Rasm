@@ -10,23 +10,8 @@ import { TextSettings } from '#/text/settings';
 
 // --- [DOCUMENT]
 
-const Layer = Schema.TaggedStruct('Layer', {
-    index: Schema.Int,
-    ...Struct.Record(['visible', 'locked', 'printable', 'ignoreWrap'] satisfies readonly (keyof indesign.Layer)[], Schema.Boolean),
-    layerColor: Schema.Json,
-    pageItems: Collection,
-} satisfies Properties<indesign.Layer>);
-const Link = Schema.TaggedStruct('Link', {
-    status: Schema.String,
-    filePath: Schema.String,
-    linkResourceURI: Schema.String,
-    linkType: Schema.String,
-    needed: Schema.Boolean,
-    edited: Schema.Boolean,
-    size: Schema.Finite,
-    date: Schema.String,
-    parent: Specifier.Reference,
-} satisfies Properties<indesign.Link>);
+const Layer = Schema.TaggedStruct('Layer', { index: Schema.Int, ...Struct.Record(['visible', 'locked', 'printable', 'ignoreWrap'] satisfies readonly (keyof indesign.Layer)[], Schema.Boolean), layerColor: Schema.Json, pageItems: Collection } satisfies Properties<indesign.Layer>);
+const Link = Schema.TaggedStruct('Link', { status: Schema.String, filePath: Schema.String, linkResourceURI: Schema.String, linkType: Schema.String, needed: Schema.Boolean, edited: Schema.Boolean, size: Schema.Finite, date: Schema.String, parent: Specifier.Reference } satisfies Properties<indesign.Link>);
 const Page = Schema.TaggedStruct('Page', {
     documentOffset: Schema.Int,
     side: Schema.String,
@@ -38,13 +23,9 @@ const Page = Schema.TaggedStruct('Page', {
     pageItems: Collection,
     masterPageItems: Collection.Count,
 } satisfies Properties<indesign.Page, 'extent'>);
-const spreadFields = {
-    index: Schema.Int,
-    showMasterItems: Schema.Boolean,
-    appliedMaster: Schema.OptionFromOptionalKey(Specifier.Reference),
-    pages: Schema.Array(Specifier.Reference.mapFields(Struct.assign(Struct.pick(Page.fields, ['side', 'extent'])))),
-    pageItems: Collection,
-} satisfies Properties<indesign.Spread | indesign.MasterSpread>;
+const spreadFields = { index: Schema.Int, showMasterItems: Schema.Boolean, appliedMaster: Schema.OptionFromOptionalKey(Specifier.Reference), pages: Schema.Array(Specifier.Reference.mapFields(Struct.assign(Struct.pick(Page.fields, ['side', 'extent'])))), pageItems: Collection } satisfies Properties<
+    indesign.Spread | indesign.MasterSpread
+>;
 const Spread = Schema.TaggedStruct('Spread', { ...spreadFields, allowPageShuffle: Schema.Boolean } satisfies Properties<indesign.Spread>);
 const MasterSpread = Schema.TaggedStruct('MasterSpread', { ...spreadFields, namePrefix: Schema.String, baseName: Schema.String } satisfies Properties<indesign.MasterSpread>);
 const ParagraphAttributes = {
@@ -92,21 +73,13 @@ const swatchFields = { parentColorGroup: Schema.OptionFromOptionalKey(Specifier.
 const Swatch = Schema.TaggedStruct('Swatch', swatchFields);
 const Color = Schema.TaggedStruct('Color', { ...swatchFields, model: Schema.String, space: Schema.String, colorValue: Schema.Array(Schema.Finite) } satisfies Properties<indesign.Color>);
 const Tint = Schema.TaggedStruct('Tint', { ...swatchFields, baseColor: Specifier.Reference, tintValue: Schema.Finite } satisfies Properties<indesign.Tint>);
-const Gradient = Schema.TaggedStruct('Gradient', {
-    ...swatchFields,
-    type: Schema.String,
-    gradientStops: Schema.Array(Schema.Struct({ stopColor: Specifier.Reference, location: Schema.Finite, midpoint: Schema.Finite } satisfies Properties<indesign.GradientStop>)),
-} satisfies Properties<indesign.Gradient>);
+const Gradient = Schema.TaggedStruct('Gradient', { ...swatchFields, type: Schema.String, gradientStops: Schema.Array(Schema.Struct({ stopColor: Specifier.Reference, location: Schema.Finite, midpoint: Schema.Finite } satisfies Properties<indesign.GradientStop>)) } satisfies Properties<indesign.Gradient>);
 const MixedInk = Schema.TaggedStruct('MixedInk', { ...swatchFields, baseColor: Specifier.Reference, inkPercentages: Schema.Array(Schema.Finite) } satisfies Properties<indesign.MixedInk>);
 const MixedInkGroup = Schema.TaggedStruct('MixedInkGroup', swatchFields);
 
 // --- [STYLES]
 
-const styleFields = {
-    group: Schema.Array(Schema.String),
-    basedOn: Schema.Array(Specifier.Reference),
-    differing: Schema.JsonObject,
-} satisfies Properties<indesign.ParagraphStyle | indesign.CharacterStyle | indesign.ObjectStyle | indesign.TableStyle | indesign.CellStyle, 'group' | 'differing'>;
+const styleFields = { group: Schema.Array(Schema.String), basedOn: Schema.Array(Specifier.Reference), differing: Schema.JsonObject } satisfies Properties<indesign.ParagraphStyle | indesign.CharacterStyle | indesign.ObjectStyle | indesign.TableStyle | indesign.CellStyle, 'group' | 'differing'>;
 const ParagraphStyle = Schema.TaggedStruct('ParagraphStyle', { ...styleFields, nextStyle: Specifier.Reference, ...ParagraphAttributes } satisfies Properties<indesign.ParagraphStyle, 'group' | 'differing'>);
 const CharacterStyle = Schema.TaggedStruct('CharacterStyle', styleFields);
 const ObjectStyle = Schema.TaggedStruct('ObjectStyle', styleFields);

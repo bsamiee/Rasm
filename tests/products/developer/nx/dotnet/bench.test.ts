@@ -35,15 +35,7 @@ const bdnReport = ({
     configuration = 'RELEASE',
     debuggerAttached = false,
     launchCount = 1,
-}: {
-    readonly name?: string;
-    readonly ns?: number;
-    readonly alloc?: number;
-    readonly exceptions?: number;
-    readonly configuration?: string;
-    readonly debuggerAttached?: boolean;
-    readonly launchCount?: number;
-} = {}) =>
+}: { readonly name?: string; readonly ns?: number; readonly alloc?: number; readonly exceptions?: number; readonly configuration?: string; readonly debuggerAttached?: boolean; readonly launchCount?: number } = {}) =>
     Formatter.formatJson({
         HostEnvironmentInfo: { HasAttachedDebugger: debuggerAttached, Configuration: configuration, PhysicalCoreCount: 16 },
         Benchmarks: [
@@ -89,60 +81,22 @@ describe('@rasm/nx-dotnet bench inference', () => {
         ]);
 
         expect({
-            core: {
-                tags: graph.nodes['Core']?.data.tags,
-                host: hostOf('Core'),
-                executor: graph.nodes['Core']?.data.targets?.['bench']?.executor,
-                options: coreOptions,
-                configs: Record.keys(graph.nodes['Core']?.data.targets?.['bench']?.configurations ?? {}).toSorted(),
-            },
-            metal: {
-                tags: graph.nodes['Metal']?.data.tags,
-                host: hostOf('Metal'),
-                options: metalOptions,
-                configs: Record.keys(graph.nodes['Metal']?.data.targets?.['bench']?.configurations ?? {}).toSorted(),
-            },
-            rhino: {
-                tags: graph.nodes['Rhino']?.data.tags,
-                host: hostOf('Rhino'),
-                options: rhinoOptions,
-                configs: Record.keys(graph.nodes['Rhino']?.data.targets?.['bench']?.configurations ?? {}).toSorted(),
-            },
+            core: { tags: graph.nodes['Core']?.data.tags, host: hostOf('Core'), executor: graph.nodes['Core']?.data.targets?.['bench']?.executor, options: coreOptions, configs: Record.keys(graph.nodes['Core']?.data.targets?.['bench']?.configurations ?? {}).toSorted() },
+            metal: { tags: graph.nodes['Metal']?.data.tags, host: hostOf('Metal'), options: metalOptions, configs: Record.keys(graph.nodes['Metal']?.data.targets?.['bench']?.configurations ?? {}).toSorted() },
+            rhino: { tags: graph.nodes['Rhino']?.data.tags, host: hostOf('Rhino'), options: rhinoOptions, configs: Record.keys(graph.nodes['Rhino']?.data.targets?.['bench']?.configurations ?? {}).toSorted() },
         }).toMatchObject({
             core: {
                 tags: [],
                 host: undefined,
                 executor: '@rasm/nx-dotnet:bench',
-                options: {
-                    project: 'benchmarks/Core/Core.csproj',
-                    configuration: 'Release',
-                    frameworks: ['net10.0'],
-                    outputDir: '.artifacts/dotnet/bench/Core',
-                },
+                options: { project: 'benchmarks/Core/Core.csproj', configuration: 'Release', frameworks: ['net10.0'], outputDir: '.artifacts/dotnet/bench/Core' },
                 configs: ['analysis', 'paired', 'proxy', 'release', 'simd', 'smoke', 'trace', 'update', 'update-force'],
             },
-            metal: {
-                tags: [],
-                host: 'metal',
-                options: {
-                    project: 'benchmarks/Metal/Metal.csproj',
-                    frameworks: ['net10.0'],
-                    outputDir: '.artifacts/dotnet/bench/Metal',
-                    benchHost: 'metal',
-                },
-                configs: ['analysis', 'paired', 'proxy', 'release', 'smoke', 'trace', 'update', 'update-force'],
-            },
+            metal: { tags: [], host: 'metal', options: { project: 'benchmarks/Metal/Metal.csproj', frameworks: ['net10.0'], outputDir: '.artifacts/dotnet/bench/Metal', benchHost: 'metal' }, configs: ['analysis', 'paired', 'proxy', 'release', 'smoke', 'trace', 'update', 'update-force'] },
             rhino: {
                 tags: [],
                 host: 'rhino',
-                options: {
-                    project: 'benchmarks/Rhino/Rhino.csproj',
-                    configuration: 'Headless',
-                    suite: 'Rhino',
-                    frameworks: ['net10.0'],
-                    outputDir: '.artifacts/dotnet/bench/Rhino',
-                    benchHost: 'rhino',
-                },
+                options: { project: 'benchmarks/Rhino/Rhino.csproj', configuration: 'Headless', suite: 'Rhino', frameworks: ['net10.0'], outputDir: '.artifacts/dotnet/bench/Rhino', benchHost: 'rhino' },
                 configs: ['analysis', 'headless', 'interface', 'paired', 'proxy', 'smoke', 'trace', 'update', 'update-force'],
             },
         });
@@ -164,16 +118,7 @@ describe('BDN full JSON decoder', () => {
             excBudget: suite.benchmarks[0]?.metrics['exceptions']?.budget,
             debugTag: debugErr.reason._tag,
             debuggerTag: debuggerErr.reason._tag,
-        }).toStrictEqual({
-            identity: KERNEL,
-            wallCount: 10,
-            wallFirst: 1000,
-            alloc: { samples: [0], unit: 'bytes', budget: 'ceiling', polarity: 'lower', sampling: 'sampled' },
-            duplicateAllocation: undefined,
-            excBudget: 'zero-tolerance',
-            debugTag: 'Refused',
-            debuggerTag: 'Refused',
-        });
+        }).toStrictEqual({ identity: KERNEL, wallCount: 10, wallFirst: 1000, alloc: { samples: [0], unit: 'bytes', budget: 'ceiling', polarity: 'lower', sampling: 'sampled' }, duplicateAllocation: undefined, excBudget: 'zero-tolerance', debugTag: 'Refused', debuggerTag: 'Refused' });
     });
 
     test('joins iteration files and keeps companions aligned across interleaved launches', async () => {
@@ -215,10 +160,10 @@ describe('BDN full JSON decoder', () => {
     });
 
     test.each([
-        ['unknown case', { moved: { series: { cycles: [1] }, host: {} } }, /no corresponding benchmark/u],
-        ['incomplete series', { [KERNEL]: { series: { cycles: [1] }, host: {} } }, /expected 10 actual workload samples/u],
-        ['exporter error', { [KERNEL]: { series: {}, host: {}, error: 'counter samples did not align' } }, /counter samples did not align/u],
-        ['colliding metric', { [KERNEL]: { series: { wall_ns: Array.replicate(42, 10) }, host: {} } }, /metric ids repeat: wall_ns/u],
+        ['unknown case', { moved: { series: { cycles: [1] }, host: {} } }, /no corresponding benchmark/v],
+        ['incomplete series', { [KERNEL]: { series: { cycles: [1] }, host: {} } }, /expected 10 actual workload samples/v],
+        ['exporter error', { [KERNEL]: { series: {}, host: {}, error: 'counter samples did not align' } }, /counter samples did not align/v],
+        ['colliding metric', { [KERNEL]: { series: { wall_ns: Array.replicate(42, 10) }, host: {} } }, /metric ids repeat: wall_ns/v],
     ] as const)('refuses a companion with %s', async (_, raw, detail) => {
         const companions = [{ file: 'result-samples-CpuCounterDiagnoser.json', text: Formatter.formatJson(raw) }];
         const decoded = decodeBdnFullJson([{ file: 'result-report-full.json', text: bdnReport(), companions }], { ecosystem: 'rhino', suiteName: 'Rhino' });
@@ -228,7 +173,7 @@ describe('BDN full JSON decoder', () => {
 
     test.each(['Headless', 'Interface'])('accepts the RELEASE report BenchmarkDotNet writes for an optimized %s assembly and refuses one labeled by the MSBuild configuration', async (configuration) => {
         await expect(Effect.runPromise(decodeBdnFullJson([{ file: 'report-full.json', text: bdnReport() }], { ecosystem: 'rhino', suiteName: 'Rhino' }))).resolves.toMatchObject({ ecosystem: 'rhino', suite: 'Rhino' });
-        await expect(Effect.runPromise(decodeBdnFullJson([{ file: 'report-full.json', text: bdnReport({ configuration }) }], { ecosystem: 'rhino', suiteName: 'Rhino' }))).rejects.toSatisfy(refused(/optimized assembly/u));
+        await expect(Effect.runPromise(decodeBdnFullJson([{ file: 'report-full.json', text: bdnReport({ configuration }) }], { ecosystem: 'rhino', suiteName: 'Rhino' }))).rejects.toSatisfy(refused(/optimized assembly/v));
     });
 });
 
@@ -238,14 +183,7 @@ describe('@rasm/nx-dotnet:bench executor', () => {
         const runReport = `${folder}/report.json`;
         const series = Record.fromIterableWith(['alloc_count', 'gc_pause_ns', 'jit_ns', 'jit_methods', 'live_bytes', 'footprint_bytes', 'footprint_growth_bytes', 'instructions', 'cycles'], (metric) => [metric, Array.makeBy(10, () => 1)]);
         const processOrder = join(workspace.root, 'order.txt');
-        const graph = await workspace
-            .write({
-                [`${folder}/Rhino.csproj`]: '<Project />',
-                [runReport]: bdnReport({ alloc: 128 }),
-                [`${folder}/samples.json`]: Formatter.formatJson({ [KERNEL]: { series, host: {} } }),
-                ...report({ [`${folder}/Rhino.csproj`]: RHINO }),
-            })
-            .graph(plugin);
+        const graph = await workspace.write({ [`${folder}/Rhino.csproj`]: '<Project />', [runReport]: bdnReport({ alloc: 128 }), [`${folder}/samples.json`]: Formatter.formatJson({ [KERNEL]: { series, host: {} } }), ...report({ [`${folder}/Rhino.csproj`]: RHINO }) }).graph(plugin);
         Workspace.prependPath(join(workspace.root, '.bin'), {
             dotnet: [
                 'if [ "$1" = "build" ]; then exit 0; fi',
@@ -293,12 +231,12 @@ describe('@rasm/nx-dotnet:bench executor', () => {
             smoke: smoke.success,
             proxy: proxy.success,
             writtenByDiagnostics,
-            missing: refused(/committed count baseline/u)(missing),
+            missing: refused(/committed count baseline/v)(missing),
             updated: updated.success,
             timingChange: timingChange.success,
-            allocation: refused(/alloc_bytes/u)(allocation),
-            loosened: refused(/floor-guard rejected loosened benchmark baseline/u)(loosened),
-            exception: refused(/zero-tolerance/u)(exception),
+            allocation: refused(/alloc_bytes/v)(allocation),
+            loosened: refused(/floor-guard rejected loosened benchmark baseline/v)(loosened),
+            exception: refused(/zero-tolerance/v)(exception),
         }).toStrictEqual({ smoke: true, proxy: true, writtenByDiagnostics: false, missing: true, updated: true, timingChange: true, allocation: true, loosened: true, exception: true });
         expect(readFileSync(baseline, 'utf-8')).toBe(saved);
         expect(readFileSync(ledger, 'utf-8')).toContain('median-regression');
@@ -311,11 +249,11 @@ describe('@rasm/nx-dotnet:bench executor', () => {
         const order = readFileSync(processOrder, 'utf-8').trim().split('\n');
 
         expect(order.length).toBeGreaterThan(2);
-        expect({
-            regression: refused(/wall_ns/u)(rejected),
-            order,
-            wroteBaseline: existsSync(baseline),
-            recorded: readFileSync(ledger, 'utf-8').includes('paired'),
-        }).toStrictEqual({ regression: true, order: Array.makeBy(order.length / 2, (index) => (index % 2 === 0 ? ['base', 'head'] : ['head', 'base'])).flat(), wroteBaseline: false, recorded: true });
+        expect({ regression: refused(/wall_ns/v)(rejected), order, wroteBaseline: existsSync(baseline), recorded: readFileSync(ledger, 'utf-8').includes('paired') }).toStrictEqual({
+            regression: true,
+            order: Array.makeBy(order.length / 2, (index) => (index % 2 === 0 ? ['base', 'head'] : ['head', 'base'])).flat(),
+            wroteBaseline: false,
+            recorded: true,
+        });
     });
 });

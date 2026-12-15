@@ -82,10 +82,7 @@ describe('package-schemes sync generator', () => {
 
         await generate(tree);
 
-        expect({ listed: readJson<{ readonly testTargets: readonly object[] }>(tree, DEFAULT).testTargets, benchmarks: read(tree, BENCHMARKS) }).toStrictEqual({
-            listed: [{ parallelizable: false, ...TARGET('CoreTests') }, TARGET('MiddleTests')],
-            benchmarks,
-        });
+        expect({ listed: readJson<{ readonly testTargets: readonly object[] }>(tree, DEFAULT).testTargets, benchmarks: read(tree, BENCHMARKS) }).toStrictEqual({ listed: [{ parallelizable: false, ...TARGET('CoreTests') }, TARGET('MiddleTests')], benchmarks });
     });
 
     test('leaves a scheme building a target outside any package as written', async ({ tree }) => {
@@ -139,31 +136,12 @@ describe('package-schemes sync generator', () => {
         .testTarget(name: "CoreTests", dependencies: ["Core", "TestSupport", "SupportMid", "Shared"]),
     ]
 )\n`;
-        workspace.write({
-            'Package.swift': packageWithHelpers,
-            [SCHEME]: BUILT([ENTRY('Core'), ENTRY('SupportLeaf'), ENTRY('Shared', 'container:', TEST_ONLY_FLAGS)]),
-            [DEFAULT]: TESTED([TARGET('CoreTests')]),
-        });
+        workspace.write({ 'Package.swift': packageWithHelpers, [SCHEME]: BUILT([ENTRY('Core'), ENTRY('SupportLeaf'), ENTRY('Shared', 'container:', TEST_ONLY_FLAGS)]), [DEFAULT]: TESTED([TARGET('CoreTests')]) });
 
         const { outOfSyncDetails } = await generate(tree);
         const byName = flagsByTarget(await entries(read(tree, SCHEME)));
 
-        expect({
-            outOfSyncDetails,
-            byName,
-        }).toStrictEqual({
-            outOfSyncDetails: [SCHEME],
-            byName: {
-                Core: FLAGS,
-                Loose: FLAGS,
-                TestSupport: FLAGS,
-                SupportLeaf: TEST_ONLY_FLAGS,
-                SupportMid: TEST_ONLY_FLAGS,
-                Shared: FLAGS,
-                App: FLAGS,
-                Tool: FLAGS,
-            },
-        });
+        expect({ outOfSyncDetails, byName }).toStrictEqual({ outOfSyncDetails: [SCHEME], byName: { Core: FLAGS, Loose: FLAGS, TestSupport: FLAGS, SupportLeaf: TEST_ONLY_FLAGS, SupportMid: TEST_ONLY_FLAGS, Shared: FLAGS, App: FLAGS, Tool: FLAGS } });
     });
 
     test('falls back to all-YES flags for non-test-only targets when every existing scheme entry is test-only', async ({ workspace, tree, entries }) => {

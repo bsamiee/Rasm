@@ -12,15 +12,14 @@ type Unit = { readonly text: string; readonly span: Span; readonly locale: Local
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CONTEXT = /^[\p{Cased}\p{Case_Ignorable}]+$/u;
-const LETTER = /^[\p{L}\p{N}]/u;
-const LOWERCASE = /^\p{Lowercase}/u;
+const CONTEXT = /^[\p{Case_Ignorable}\p{Cased}]+$/v;
+const LETTER = /^[\p{L}\p{N}]/v;
+const LOWERCASE = /^\p{Lowercase}/v;
 const TITLECASE = { leadingAdjustment: LeadingAdjustment.None, trailingCase: TrailingCase.Unchanged };
 const EAST_ASIAN_WIDTHS = CodePointMapData8.createEastAsianWidth();
-const WIDTHS = {
-    Fullwidth: (variant: string, decomposition: string) => [decomposition, variant] as const,
-    Halfwidth: (variant: string, decomposition: string) => [variant, decomposition] as const,
-} as const satisfies Partial<Record<keyof typeof EastAsianWidth, (variant: string, decomposition: string) => readonly [string, string]>>;
+const WIDTHS = { Fullwidth: (variant: string, decomposition: string) => [decomposition, variant] as const, Halfwidth: (variant: string, decomposition: string) => [variant, decomposition] as const } as const satisfies Partial<
+    Record<keyof typeof EastAsianWidth, (variant: string, decomposition: string) => readonly [string, string]>
+>;
 const KANA = new Map(
     Array.chunksOf(Array.fromIterable('ぁあぃいぅうぇえぉおゕかゖけ𛄲こっつゃやゅゆょよゎわ𛅐ゐ𛅑ゑ𛅒をァアィイゥウェエォオヵカㇰクヶケ𛅕コㇱシㇲスッツㇳトㇴヌㇵハㇶヒㇷフㇸヘㇹホㇺムャヤュユョヨㇻラㇼリㇽルㇾレㇿロヮワ𛅤ヰ𛅥ヱ𛅦ヲ𛅧ンｧｱｨｲｩｳｪｴｫｵｯﾂｬﾔｭﾕｮﾖ'), 2).map(
         (pair) => [Array.headNonEmpty(pair), Array.lastNonEmpty(pair)] as const,
@@ -32,14 +31,8 @@ const KANA = new Map(
 class TextTransform extends Data.Class<{ readonly text: string; readonly offset: (at: number) => number }> {
     static readonly of = (text: string, runs: readonly { readonly span: Span; readonly style: Pick<CharacterStyle, 'transform' | 'language'> }[]): TextTransform => {
         const units = Array.match(
-            runs.map((run, index) => ({
-                ...run,
-                joins: Option.exists(Array.get(runs, index - 1), (previous) => previous.span.end === run.span.start && CASES[run.style.transform.case].merges && Equal.equals(Struct.pick(previous.style, ['transform', 'language']), Struct.pick(run.style, ['transform', 'language']))),
-            })),
-            {
-                onEmpty: Array.empty,
-                onNonEmpty: Array.groupWith((next) => next.joins),
-            },
+            runs.map((run, index) => ({ ...run, joins: Option.exists(Array.get(runs, index - 1), (previous) => previous.span.end === run.span.start && CASES[run.style.transform.case].merges && Equal.equals(Struct.pick(previous.style, ['transform', 'language']), Struct.pick(run.style, ['transform', 'language']))) })),
+            { onEmpty: Array.empty, onNonEmpty: Array.groupWith((next) => next.joins) },
         ).map((group) => ({ span: Span.make({ start: Array.headNonEmpty(group).span.start, end: Array.lastNonEmpty(group).span.end }), style: Array.headNonEmpty(group).style }));
         const capitals = units.some(({ style: { transform } }) => CASES[transform.case].words)
             ? Words.of(
@@ -100,10 +93,7 @@ const tile = (text: string, span: Span, pieces: readonly Piece[]): readonly Piec
     return [...placed.flat(), sliced(text, Span.make({ start: end, end: span.end }))].filter(({ source }) => source.length > 0);
 };
 const aligned = ({ text, span, locale }: Unit, map: (part: string, locale: Locale) => string): readonly Piece[] =>
-    Array.match(Span.graphemes(text, span), {
-        onEmpty: Array.empty,
-        onNonEmpty: Array.groupWith((next, head) => CONTEXT.test(next.slice(text)) && CONTEXT.test(head.slice(text))),
-    }).flatMap((group) => {
+    Array.match(Span.graphemes(text, span), { onEmpty: Array.empty, onNonEmpty: Array.groupWith((next, head) => CONTEXT.test(next.slice(text)) && CONTEXT.test(head.slice(text))) }).flatMap((group) => {
         const source = Span.make({ start: Array.headNonEmpty(group).start, end: Array.lastNonEmpty(group).end });
         const whole = map(source.slice(text), locale);
         const lengths = group.length === 1 ? [whole.length] : group.map((grapheme) => map(grapheme.slice(text), locale).length);
@@ -159,10 +149,7 @@ const CASES = {
     },
     'math-auto': { merges: false, words: false, pieces: ({ text, span }) => [{ source: span, text: ItalicMappings.get(span.slice(text)) ?? span.slice(text) }] },
 } as const satisfies Record<CharacterStyle['transform']['case'], { readonly merges: boolean; readonly words: boolean; pieces(unit: Unit): readonly Piece[] }>;
-const POINTS = {
-    fullWidth: () => widths(EAST_ASIAN_WIDTHS),
-    fullSizeKana: () => KANA,
-} as const satisfies Record<Exclude<keyof CharacterStyle['transform'], 'case'>, () => ReadonlyMap<string, string>>;
+const POINTS = { fullWidth: () => widths(EAST_ASIAN_WIDTHS), fullSizeKana: () => KANA } as const satisfies Record<Exclude<keyof CharacterStyle['transform'], 'case'>, () => ReadonlyMap<string, string>>;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

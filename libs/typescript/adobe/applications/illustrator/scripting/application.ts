@@ -5,14 +5,7 @@ import { Context, Effect, Path, Predicate, Schema, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Application = HostObject({
-    name: Schema.NonEmptyString,
-    path: Schema.NonEmptyString,
-    userInteractionLevel: Schema.String,
-    documents: UxpHost.Collection,
-    getSelectedToolName: HostObject.Callable,
-    selectTool: HostObject.Callable,
-});
+const Application = HostObject({ name: Schema.NonEmptyString, path: Schema.NonEmptyString, userInteractionLevel: Schema.String, documents: UxpHost.Collection, getSelectedToolName: HostObject.Callable, selectTool: HostObject.Callable });
 const Module = Schema.Struct({ app: Application });
 const Filed = Schema.Struct({ fullName: Schema.Unknown });
 const Document = HostObject({ ...Filed.fields, artboards: UxpHost.Collection, layers: UxpHost.Collection, pageItems: UxpHost.Collection, getPageItemFromUuid: HostObject.Callable, imageCapture: HostObject.Callable });

@@ -12,10 +12,7 @@ import { Mod } from '#/plugin/mod';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const NAME = '@rasm/claude-harness/plugin/vite.node';
-const SHELL: Record.ReadonlyRecord<string, { readonly file: string; readonly parser: boolean }> = {
-    'sh-syntax': { file: 'lib/common.js', parser: false },
-    'sh-syntax/sync': { file: 'lib/sync/processor.js', parser: true },
-};
+const SHELL: Record.ReadonlyRecord<string, { readonly file: string; readonly parser: boolean }> = { 'sh-syntax': { file: 'lib/common.js', parser: false }, 'sh-syntax/sync': { file: 'lib/sync/processor.js', parser: true } };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -37,14 +34,7 @@ const modules = (root: string) => {
     const file = join(root, Mod.hooks);
     return Effect.tryPromise({
         try: (): Promise<unknown> => import(pathToFileURL(file).href, { with: { type: 'json' } }),
-        catch: (cause) =>
-            systemError({
-                module: 'FileSystem',
-                method: 'import',
-                pathOrDescriptor: file,
-                cause,
-                ...(Predicate.hasProperty(cause, 'code') && (cause.code === 'ERR_MODULE_NOT_FOUND' || cause.code === 'MODULE_NOT_FOUND' || cause.code === 'ENOENT') && { code: 'ENOENT' as const }),
-            }),
+        catch: (cause) => systemError({ module: 'FileSystem', method: 'import', pathOrDescriptor: file, cause, ...(Predicate.hasProperty(cause, 'code') && (cause.code === 'ERR_MODULE_NOT_FOUND' || cause.code === 'MODULE_NOT_FOUND' || cause.code === 'ENOENT') && { code: 'ENOENT' as const }) }),
     }).pipe(
         Effect.flatMap(decodeHooksImport),
         Effect.map(({ default: manifest }) => Record.fromIterableWith(manifest.modules, (module) => [stem(module), join(root, posix.dirname(Mod.hooks), module)])),
@@ -86,7 +76,7 @@ const claudeCodePlugin = Object.assign(
                                                                 const query = id.indexOf('?');
                                                                 return posix.basename(id.slice(0, query === -1 ? undefined : query));
                                                             },
-                                                            test: /\.json(?:\?|$)/u,
+                                                            test: /\.json(?:\?|$)/v,
                                                             priority: 1,
                                                         },
                                                         { name: 'library', test: new RegExp(`^(?!${RegExp.escape(join(resolve(root), sep))})`, 'u') },
@@ -118,11 +108,7 @@ const claudeCodePlugin = Object.assign(
                                 Effect.map((source) => [posix.normalize(declared), source] as const),
                             ),
                         );
-                        const assets = {
-                            [Mod.hooks]: yield* encodeHooksManifest({ ...hooks, modules: Array.map(hooks.modules, (module) => `./${stem(module)}.js`) }),
-                            [Mod.manifest]: manifest,
-                            ...Record.fromEntries(contract),
-                        };
+                        const assets = { [Mod.hooks]: yield* encodeHooksManifest({ ...hooks, modules: Array.map(hooks.modules, (module) => `./${stem(module)}.js`) }), [Mod.manifest]: manifest, ...Record.fromEntries(contract) };
                         Record.toEntries(assets).forEach(([fileName, source]) => {
                             this.emitFile({ type: 'asset', fileName, source });
                         });
@@ -134,10 +120,7 @@ const claudeCodePlugin = Object.assign(
                     order: 'pre',
                     filter: { id: new RegExp(`^(?:${Record.keys(SHELL).map(RegExp.escape).join('|')})$`, 'u') },
                     handler(source, importer) {
-                        return Option.match(Record.get(SHELL, source), {
-                            onNone: () => null,
-                            onSome: ({ file, parser }) => this.resolve('sh-syntax/main.wasm', importer).then((wasm) => wasm && { id: join(dirname(wasm.id), file), meta: parser ? { [NAME]: wasm.id } : {} }),
-                        });
+                        return Option.match(Record.get(SHELL, source), { onNone: () => null, onSome: ({ file, parser }) => this.resolve('sh-syntax/main.wasm', importer).then((wasm) => wasm && { id: join(dirname(wasm.id), file), meta: parser ? { [NAME]: wasm.id } : {} }) });
                     },
                 },
                 generateBundle(_, bundle) {

@@ -113,13 +113,7 @@ const HarnessFixture = {
         const noun = { get, set, delete: remove, keys: () => Promise.resolve([...entries.keys()]) } satisfies EngineInterface['store'];
         return { read, put, noun };
     },
-    answer: (text: string, isSchemaApplied = false): ModelCompleteResult => ({
-        isAnswered: true,
-        text,
-        isSchemaApplied,
-        model: 'sample-model',
-        usage: { input_tokens: 3, output_tokens: 7, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
-    }),
+    answer: (text: string, isSchemaApplied = false): ModelCompleteResult => ({ isAnswered: true, text, isSchemaApplied, model: 'sample-model', usage: { input_tokens: 3, output_tokens: 7, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }),
     engine: Effect.fnUntraced(function* ($: EngineInterface, agentCompletions?: Parameters<typeof makeEngine>[1]['agentCompletions']) {
         const turns = yield* SubscriptionRef.make(HashSet.empty<Option.Option<string>>());
         const band = yield* Ref.make<Readonly<Record<string, Readonly<Record<string, string>>>>>({});

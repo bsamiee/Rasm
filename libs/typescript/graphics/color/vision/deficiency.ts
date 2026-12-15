@@ -14,11 +14,10 @@ type Cone = keyof typeof CONES;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CONES = {
-    L: { anchors: [475, 575], machado: Option.some(filterDeficiencyProt) },
-    M: { anchors: [475, 575], machado: Option.some(filterDeficiencyDeuter) },
-    S: { anchors: [485, 660], machado: Option.none() },
-} as const satisfies Record<string, { readonly anchors: Array.NonEmptyReadonlyArray<number>; readonly machado: Option.Option<typeof filterDeficiencyProt> }>;
+const CONES = { L: { anchors: [475, 575], machado: Option.some(filterDeficiencyProt) }, M: { anchors: [475, 575], machado: Option.some(filterDeficiencyDeuter) }, S: { anchors: [485, 660], machado: Option.none() } } as const satisfies Record<
+    string,
+    { readonly anchors: Array.NonEmptyReadonlyArray<number>; readonly machado: Option.Option<typeof filterDeficiencyProt> }
+>;
 
 const REDISTRIBUTION = [
     [0, 0, 0],
@@ -54,11 +53,7 @@ const Cone = Schema.Literals(Struct.keys(CONES));
 
 const Severity = Schema.Literals([0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]);
 
-const Condition = Schema.TaggedUnion({
-    Dichromacy: { cone: Cone },
-    Anomaly: { cone: Cone, severity: Severity },
-    Monochromacy: {},
-});
+const Condition = Schema.TaggedUnion({ Dichromacy: { cone: Cone }, Anomaly: { cone: Cone, severity: Severity }, Monochromacy: {} });
 
 const Deficiency = Object.assign(Condition, {
     Severity,

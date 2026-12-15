@@ -46,10 +46,7 @@ const HeroHeadingRef = Html.ref('EditorHeroHeading', 'h3');
 const FilesRef = Html.ref('EditorFiles', 'div');
 const FileDetailRef = Html.ref('EditorFileDetail', 'h4');
 
-const EditorProps = Schema.Struct({
-    open: Schema.Boolean,
-    popupId: Schema.String,
-});
+const EditorProps = Schema.Struct({ open: Schema.Boolean, popupId: Schema.String });
 
 class EditorModel extends Schema.Opaque<EditorModel>()(
     Schema.Struct({
@@ -181,13 +178,7 @@ const draftStatus = Match.type<{ readonly busy: EditorModel['busy']; readonly di
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Panel = Html.component({
-    name: 'Editor',
-    props: EditorProps,
-    model: EditorModel,
-    message: EditorMessage,
-    reads: { site: SiteState.key },
-}).make({
+const Panel = Html.component({ name: 'Editor', props: EditorProps, model: EditorModel, message: EditorMessage, reads: { site: SiteState.key } }).make({
     init: ($) =>
         $.set({
             document: EditorState.DraftLoad.Loading(),
@@ -217,14 +208,7 @@ const Panel = Html.component({
         RetriedLoad: ($) => $.evolve({ document: EditorState.DraftLoad.Loading() }).run(loadDraftCommand()),
         CompletedLoadDraft: ($, { outcome }) => $.evolve({ document: outcome }),
         CompletedReloadDraft: ($, { outcome }) =>
-            EditorState.DraftLoad.matchOrElse(
-                outcome,
-                {
-                    Loaded: () => $.evolve({ busy: null, reloadError: null, saveError: null, saveResult: null, document: outcome }).run(focusControl(SaveRef)),
-                    Failed: ({ error }) => $.evolve({ busy: null, reloadError: error }),
-                },
-                () => $.model,
-            ),
+            EditorState.DraftLoad.matchOrElse(outcome, { Loaded: () => $.evolve({ busy: null, reloadError: null, saveError: null, saveResult: null, document: outcome }).run(focusControl(SaveRef)), Failed: ({ error }) => $.evolve({ busy: null, reloadError: error }) }, () => $.model),
         ArmedSubmit: ($, { publish }) => $.evolve({ pendingPublish: publish }),
         SubmittedForm: ($) =>
             EditorState.DraftLoad.guards.Loaded($.model.document) && $.model.busy === null
@@ -329,10 +313,7 @@ const Panel = Html.component({
         RetriedUpload: ($, { id }) =>
             Option.match(
                 Array.findFirst($.model.uploads, (candidate) => candidate.id === id),
-                {
-                    onNone: () => $.model,
-                    onSome: (item) => $.evolve({ uploads: Array.map((candidate) => (candidate.id === id ? { ...candidate, status: EditorState.UploadStatus.cases.Reading.make({}) } : candidate)) }).run(uploadFileCommand(item)),
-                },
+                { onNone: () => $.model, onSome: (item) => $.evolve({ uploads: Array.map((candidate) => (candidate.id === id ? { ...candidate, status: EditorState.UploadStatus.cases.Reading.make({}) } : candidate)) }).run(uploadFileCommand(item)) },
             ),
         RemovedUpload: ($, { id }) => {
             const next = $.evolve({ uploads: Array.filter((candidate) => candidate.id !== id), selectedUploadId: (selected) => (selected === id ? null : selected) });
@@ -437,11 +418,7 @@ const Panel = Html.component({
                 presentation: 'sheet',
                 surface: 'glass',
                 ...(model.busy !== null && { refusal: ({ saving: 'Close once the draft saves', reloading: 'Close once the latest draft loads', deleting: 'Close once the file is deleted' } satisfies Record<NonNullable<EditorModel['busy']>, string>)[model.busy] }),
-                ...EditorState.DraftLoad.match(model.document, {
-                    Loading: () => ({ description: 'Loading draft…' }),
-                    Failed: () => ({ description: 'Draft failed to load' }),
-                    Loaded: () => ({}),
-                }),
+                ...EditorState.DraftLoad.match(model.document, { Loading: () => ({ description: 'Loading draft…' }), Failed: () => ({ description: 'Draft failed to load' }), Loaded: () => ({}) }),
             },
             onEmit: { RequestedClose: () => EditorMessage.RequestedClose(), Settled: () => undefined },
             slots: {
@@ -486,12 +463,7 @@ const Panel = Html.component({
                                                         .children('Preview draft'),
                                                     toolbar
                                                         .button({ element: h.button.class('button'), value: 'publish' })
-                                                        .attrs({
-                                                            'aria-describedby': pendingCount > 0 ? UPLOADS_HINT_ID : undefined,
-                                                            form: FORM_ID,
-                                                            type: 'submit',
-                                                            disabled: working || pendingCount > 0 ? '' : undefined,
-                                                        })
+                                                        .attrs({ 'aria-describedby': pendingCount > 0 ? UPLOADS_HINT_ID : undefined, form: FORM_ID, type: 'submit', disabled: working || pendingCount > 0 ? '' : undefined })
                                                         .on('click', EditorMessage.ArmedSubmit({ publish: true }))
                                                         .children('Publish'),
                                                 ),
@@ -578,10 +550,7 @@ const Panel = Html.component({
                                                                         PlaceFile(h, {
                                                                             key: `place-${entry.id}-${place.asset ?? 'none'}`,
                                                                             props: { assets: draft.assets, assetId: place.asset },
-                                                                            onEmit: {
-                                                                                SelectedAsset: ({ assetId }) => EditorMessage.ChangedPlaceAsset({ asset: assetId }),
-                                                                                AddedCompositions: ({ compositions }) => EditorMessage.AddedPlacedCompositions({ entry: entry.id, compositions }),
-                                                                            },
+                                                                            onEmit: { SelectedAsset: ({ assetId }) => EditorMessage.ChangedPlaceAsset({ asset: assetId }), AddedCompositions: ({ compositions }) => EditorMessage.AddedPlacedCompositions({ entry: entry.id, compositions }) },
                                                                         }),
                                                                     ],
                                                                 },
@@ -635,64 +604,70 @@ const Panel = Html.component({
                                                             ),
                                                     }),
                                                 ),
-                                                tabs.panel({ element: h.div.attr('data-stack', ''), value: 'files' })?.children(
-                                                    Uploads(h, {
-                                                        assets: draft.assets,
-                                                        entries: draft.portfolio.entries,
-                                                        destination: model.uploadDestination,
-                                                        files: model.uploads,
-                                                        notices: model.uploadNotices,
-                                                        selectedId: model.selectedUploadId,
-                                                        onDestination: (destination) => EditorMessage.SetUploadDestination({ destination }),
-                                                        onSelectFile: (id) => EditorMessage.SelectedUploadItem({ id }),
-                                                        onFileDestination: (id, destination) => EditorMessage.SetFileDestination({ id, destination }),
-                                                        onPicked: (files) => EditorMessage.PickedUploadFiles({ files }),
-                                                        onRejected: (reason, files) => EditorMessage.RejectedUploadFiles({ reason, names: files.map(Struct.get('name')) }),
-                                                        onStartAll: EditorMessage.StartedAllUploads(),
-                                                        onRetry: (id) => EditorMessage.RetriedUpload({ id }),
-                                                        onRemove: (id) => EditorMessage.RemovedUpload({ id }),
-                                                        onClearDone: EditorMessage.ClearedCompletedUploads(),
-                                                        onPlace: (entry, asset) => EditorMessage.OpenedPlace({ entry, asset }),
-                                                    }),
-                                                    UploadRecovery(h, {
-                                                        recovery: model.recovery,
-                                                        discarding: model.discarding,
-                                                        discardError: model.discardError,
-                                                        queued: model.uploads,
-                                                        onRefresh: EditorMessage.RefreshedRecovery(),
-                                                        onDiscard: (prompt, upload) => EditorMessage.Confirming({ prompt, action: Confirmed.ConfirmedDiscardUpload({ upload }) }),
-                                                    }),
-                                                    Library(h, {
-                                                        assets: draft.assets,
-                                                        portfolio: draft.portfolio,
-                                                        published: h.reads.site.published.portfolio,
-                                                        chosenId: model.chosenAsset,
-                                                        filesRef: FilesRef,
-                                                        detailRef: FileDetailRef,
-                                                        onChoose: (id) => EditorMessage.ChoseLibraryAsset({ id }),
-                                                        onPlace: (entry, asset) => EditorMessage.OpenedPlace({ entry, asset }),
-                                                        onUseHero: (placement) => EditorMessage.SetHero({ placement }),
-                                                        onDelete: (prompt, id) => EditorMessage.Confirming({ prompt, action: Confirmed.ConfirmedDeleteAsset({ id }) }),
-                                                    }),
-                                                ),
-                                                tabs.panel({ element: h.div.attr('data-stack', ''), value: 'profile' })?.children(
-                                                    Form(h, {
-                                                        key: 'draft-form',
-                                                        onEmit: { Submitted: () => EditorMessage.SubmittedForm() },
-                                                        view: (form) =>
-                                                            form.root(h.form.ref(FormRef).attrs({ 'data-stack': '', id: FORM_ID })).children(
-                                                                ...Profile(h, {
-                                                                    portfolio: draft.portfolio,
-                                                                    assets: draft.assets,
-                                                                    issue: Option.fromNullOr(model.saveError).pipe(Option.map(Struct.get('error')), Option.filter(EditorState.RequestError.guards.SchemaError), Option.map(Struct.get('issue'))),
-                                                                    heroHeadingRef: HeroHeadingRef,
-                                                                    onField: (name, value) => EditorMessage.UpdatedProfileField({ name, value }),
-                                                                    onHero: (placement) => EditorMessage.SetHero({ placement: placement ?? null }),
-                                                                    onChooseHero: EditorMessage.RequestedChooseHero(),
-                                                                }),
-                                                            ),
-                                                    }),
-                                                ),
+                                                tabs
+                                                    .panel({ element: h.div.attr('data-stack', ''), value: 'files' })
+                                                    ?.children(
+                                                        Uploads(h, {
+                                                            assets: draft.assets,
+                                                            entries: draft.portfolio.entries,
+                                                            destination: model.uploadDestination,
+                                                            files: model.uploads,
+                                                            notices: model.uploadNotices,
+                                                            selectedId: model.selectedUploadId,
+                                                            onDestination: (destination) => EditorMessage.SetUploadDestination({ destination }),
+                                                            onSelectFile: (id) => EditorMessage.SelectedUploadItem({ id }),
+                                                            onFileDestination: (id, destination) => EditorMessage.SetFileDestination({ id, destination }),
+                                                            onPicked: (files) => EditorMessage.PickedUploadFiles({ files }),
+                                                            onRejected: (reason, files) => EditorMessage.RejectedUploadFiles({ reason, names: files.map(Struct.get('name')) }),
+                                                            onStartAll: EditorMessage.StartedAllUploads(),
+                                                            onRetry: (id) => EditorMessage.RetriedUpload({ id }),
+                                                            onRemove: (id) => EditorMessage.RemovedUpload({ id }),
+                                                            onClearDone: EditorMessage.ClearedCompletedUploads(),
+                                                            onPlace: (entry, asset) => EditorMessage.OpenedPlace({ entry, asset }),
+                                                        }),
+                                                        UploadRecovery(h, {
+                                                            recovery: model.recovery,
+                                                            discarding: model.discarding,
+                                                            discardError: model.discardError,
+                                                            queued: model.uploads,
+                                                            onRefresh: EditorMessage.RefreshedRecovery(),
+                                                            onDiscard: (prompt, upload) => EditorMessage.Confirming({ prompt, action: Confirmed.ConfirmedDiscardUpload({ upload }) }),
+                                                        }),
+                                                        Library(h, {
+                                                            assets: draft.assets,
+                                                            portfolio: draft.portfolio,
+                                                            published: h.reads.site.published.portfolio,
+                                                            chosenId: model.chosenAsset,
+                                                            filesRef: FilesRef,
+                                                            detailRef: FileDetailRef,
+                                                            onChoose: (id) => EditorMessage.ChoseLibraryAsset({ id }),
+                                                            onPlace: (entry, asset) => EditorMessage.OpenedPlace({ entry, asset }),
+                                                            onUseHero: (placement) => EditorMessage.SetHero({ placement }),
+                                                            onDelete: (prompt, id) => EditorMessage.Confirming({ prompt, action: Confirmed.ConfirmedDeleteAsset({ id }) }),
+                                                        }),
+                                                    ),
+                                                tabs
+                                                    .panel({ element: h.div.attr('data-stack', ''), value: 'profile' })
+                                                    ?.children(
+                                                        Form(h, {
+                                                            key: 'draft-form',
+                                                            onEmit: { Submitted: () => EditorMessage.SubmittedForm() },
+                                                            view: (form) =>
+                                                                form
+                                                                    .root(h.form.ref(FormRef).attrs({ 'data-stack': '', id: FORM_ID }))
+                                                                    .children(
+                                                                        ...Profile(h, {
+                                                                            portfolio: draft.portfolio,
+                                                                            assets: draft.assets,
+                                                                            issue: Option.fromNullOr(model.saveError).pipe(Option.map(Struct.get('error')), Option.filter(EditorState.RequestError.guards.SchemaError), Option.map(Struct.get('issue'))),
+                                                                            heroHeadingRef: HeroHeadingRef,
+                                                                            onField: (name, value) => EditorMessage.UpdatedProfileField({ name, value }),
+                                                                            onHero: (placement) => EditorMessage.SetHero({ placement: placement ?? null }),
+                                                                            onChooseHero: EditorMessage.RequestedChooseHero(),
+                                                                        }),
+                                                                    ),
+                                                        }),
+                                                    ),
                                             ),
                                     }),
                                 ),

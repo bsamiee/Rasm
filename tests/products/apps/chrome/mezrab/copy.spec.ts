@@ -16,16 +16,9 @@ interface Reached {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BEFORE = 'https://page.test/before';
-const messages = Schema.decodeSync(
-    Schema.fromJsonString(
-        Schema.Struct({
-            action: Schema.Struct({ message: Schema.String }),
-            unreadable: Schema.Struct({ message: Schema.String }),
-            uncopied: Schema.Struct({ message: Schema.String }),
-            unconfirmed: Schema.Struct({ message: Schema.String }),
-        }),
-    ),
-)(readFileSync(join(import.meta.dirname, '../../../../../products/apps/chrome/mezrab/_locales/en/messages.json'), 'utf-8'));
+const messages = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ action: Schema.Struct({ message: Schema.String }), unreadable: Schema.Struct({ message: Schema.String }), uncopied: Schema.Struct({ message: Schema.String }), unconfirmed: Schema.Struct({ message: Schema.String }) })))(
+    readFileSync(join(import.meta.dirname, '../../../../../products/apps/chrome/mezrab/_locales/en/messages.json'), 'utf-8'),
+);
 const CLEARED = { badge: '', title: messages.action.message } as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

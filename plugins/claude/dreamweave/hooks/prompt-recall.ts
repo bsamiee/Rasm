@@ -11,8 +11,8 @@ type NextOf<N extends 'prompt.submit' | 'tool.call' | 'session.compact'> = (inpu
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LIMITS = { cues: 3, contextChars: 1024 } as const;
-const SHELL = /^\s*<bash-input>(?<command>[\s\S]*?)<\/bash-input>/u;
-const MARKUP = /<pasted_content\b[\s\S]*?<\/pasted_content[^>]*>|<!--[\s\S]*?-->|^[ \t]*>.*$/gmu;
+const SHELL = /^\s*<bash-input>(?<command>[\s\S]*?)<\/bash-input>/v;
+const MARKUP = /<pasted_content\b[\s\S]*?<\/pasted_content[^>]*>|<!--[\s\S]*?-->|^[\t ]*>.*$/gmv;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -56,7 +56,7 @@ const promptRecall = {
                       }),
         },
         'tool.call': {
-            match: { tool: ['Read', 'Write', 'Edit'] as const, file_path: /\.md$/u },
+            match: { tool: ['Read', 'Write', 'Edit'] as const, file_path: /\.md$/v },
             run: (e: Frozen<Args<'tool.call'>>, next: NextOf<'tool.call'>) =>
                 Match.value(e).pipe(
                     Match.when({ tool: Match.is('Read', 'Write', 'Edit') }, ({ tool, file_path, agentId }) =>

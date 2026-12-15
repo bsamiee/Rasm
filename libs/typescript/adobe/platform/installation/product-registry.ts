@@ -22,25 +22,12 @@ class ProductRegistry extends Context.Service<ProductRegistry, string>()('@rasm/
             Effect.fnUntraced(function* (installation) {
                 const executable = yield* installation.executable.pipe(Option.map(path.fromFileUrl), Effect.transposeOption);
                 const row = Option.flatMap(executable, (key) => Record.get(registered, key));
-                return {
-                    ...installation,
-                    product: Option.match(row, { onNone: () => installation.identifier, onSome: Struct.get('product') }),
-                    channel: Option.map(row, Struct.get('channel')),
-                    build: Option.flatMap(row, Struct.get('build')).pipe(Option.orElse(() => installation.build)),
-                };
+                return { ...installation, product: Option.match(row, { onNone: () => installation.identifier, onSome: Struct.get('product') }), channel: Option.map(row, Struct.get('channel')), build: Option.flatMap(row, Struct.get('build')).pipe(Option.orElse(() => installation.build)) };
             }),
         );
         return pipe(
             listed,
-            Array.sort(
-                Order.flip(
-                    Order.Struct({
-                        channel: Order.mapInput(Order.Boolean, Option.contains('beta')),
-                        version: Option.makeOrder(ProductRegistry.VersionOrder),
-                        build: Option.makeOrder(ProductRegistry.VersionOrder),
-                    }),
-                ),
-            ),
+            Array.sort(Order.flip(Order.Struct({ channel: Order.mapInput(Order.Boolean, Option.contains('beta')), version: Option.makeOrder(ProductRegistry.VersionOrder), build: Option.makeOrder(ProductRegistry.VersionOrder) }))),
             Array.groupBy(Struct.get('product')),
             Record.values,
             Array.sortWith((forms) => Array.headNonEmpty(forms).name, Order.String),

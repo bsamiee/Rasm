@@ -137,13 +137,7 @@ describe('nx-release-publish', () => {
         const custom = '[package]\nname = "app"\nversion = "0.2.0"\nedition = "2024"\ndescription = "Prints"\nlicense = "MIT"\nrepository = "https://example.com/fixture"\npublish = ["private"]\n\n[dependencies]\nkit = { path = "../kit", version = "0.1.0" }\n';
         workspace
             .install(import.meta.resolve('nx/package.json'))
-            .write({
-                ...crates,
-                '.gitignore': '.bin\n*.txt\nnode_modules\n',
-                'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }',
-                'rust/.cargo/config.toml': '[registries.private]\nindex = "sparse+https://registry.example.com/api/index"\n',
-                'rust/crates/app/Cargo.toml': custom,
-            })
+            .write({ ...crates, '.gitignore': '.bin\n*.txt\nnode_modules\n', 'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }', 'rust/.cargo/config.toml': '[registries.private]\nindex = "sparse+https://registry.example.com/api/index"\n', 'rust/crates/app/Cargo.toml': custom })
             .committed('app@0.2.0');
         const graph = await workspace.graph(rust);
         const receiver = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected registry request')).mockResolvedValueOnce(new Response('{"name":"app","vers":"0.2.0","yanked":false}\n'));

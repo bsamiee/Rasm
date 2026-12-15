@@ -5,24 +5,13 @@ import { SchemaRegistryError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const apicurioIds = {
-    4: { read: (view: DataView) => BigInt(view.getInt32(0)), write: (view: DataView, id: bigint) => view.setInt32(0, Number(id)) },
-    8: { read: (view: DataView) => view.getBigInt64(0), write: (view: DataView, id: bigint) => view.setBigInt64(0, id) },
-};
+const apicurioIds = { 4: { read: (view: DataView) => BigInt(view.getInt32(0)), write: (view: DataView, id: bigint) => view.setInt32(0, Number(id)) }, 8: { read: (view: DataView) => view.getBigInt64(0), write: (view: DataView, id: bigint) => view.setBigInt64(0, id) } };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ConfluentId = Schema.Struct({
-    id: Schema.optional(Schema.Natural.check(Schema.isInt32())),
-    guid: Schema.optional(Schema.String.check(Schema.isGUID())),
-    messageIndexes: Schema.optional(Schema.Natural.pipe(Schema.Array)),
-});
+const ConfluentId = Schema.Struct({ id: Schema.optional(Schema.Natural.check(Schema.isInt32())), guid: Schema.optional(Schema.String.check(Schema.isGUID())), messageIndexes: Schema.optional(Schema.Natural.pipe(Schema.Array)) });
 
-const ApicurioFrame = Schema.Struct({
-    idKind: Schema.optionalKey(Schema.Literals(['globalId', 'contentId'])),
-    id: Schema.Union([Schema.BigInt, Schema.BigIntFromString]).pipe(Schema.decodeTo(SchemaBinary.int64.check(Schema.isGreaterThanOrEqualToBigInt(0n)))),
-    payload: Schema.Uint8Array,
-});
+const ApicurioFrame = Schema.Struct({ idKind: Schema.optionalKey(Schema.Literals(['globalId', 'contentId'])), id: Schema.Union([Schema.BigInt, Schema.BigIntFromString]).pipe(Schema.decodeTo(SchemaBinary.int64.check(Schema.isGreaterThanOrEqualToBigInt(0n)))), payload: Schema.Uint8Array });
 
 const decodeConfluentId = Schema.decodeResult(ConfluentId);
 const decodeApicurioFrame = Schema.decodeUnknownResult(ApicurioFrame);

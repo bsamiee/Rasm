@@ -10,10 +10,7 @@ const switches: ReadonlySet<string> = new Set(['bool', 'boolfunc', 'boolSlice', 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Pflag = Schema.Struct({
-    ...Struct.Record(['Longhand', 'Shorthand', 'NoOptDefVal'], Schema.optionalKey(Schema.String)),
-    Type: Schema.String,
-}).pipe(
+const Pflag = Schema.Struct({ ...Struct.Record(['Longhand', 'Shorthand', 'NoOptDefVal'], Schema.optionalKey(Schema.String)), Type: Schema.String }).pipe(
     Schema.decodeTo(Usage.Flag, {
         decode: SchemaGetter.transformEffect((declared, options) => {
             const valued = declared.NoOptDefVal === undefined ? ('one' as const) : ('optional' as const);
@@ -28,22 +25,11 @@ const Command: Schema.Codec<Usage, unknown> = Schema.Struct({
     Aliases: Schema.String.pipe(Schema.Array, Schema.optionalKey),
     ...Struct.Record(['LocalFlags', 'PersistentFlags'], Pflag.pipe(Schema.Array, Schema.optionalKey)),
     Commands: Schema.suspend(() => Command).pipe(Schema.Array, Schema.optionalKey),
-}).pipe(
-    Schema.decodeTo(Schema.toType(Usage), {
-        decode: SchemaGetter.transform(flow(Struct.renameKeys({ Name: 'name', Aliases: 'aliases', LocalFlags: 'flags', PersistentFlags: 'inherited', Commands: 'commands' }), Usage.from)),
-        encode: SchemaGetter.forbiddenEncoding,
-    }),
-);
+}).pipe(Schema.decodeTo(Schema.toType(Usage), { decode: SchemaGetter.transform(flow(Struct.renameKeys({ Name: 'name', Aliases: 'aliases', LocalFlags: 'flags', PersistentFlags: 'inherited', Commands: 'commands' }), Usage.from)), encode: SchemaGetter.forbiddenEncoding }));
 const decodeListing = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Array(Schema.Struct({ group: Schema.String })))));
 const decodeExport = Schema.decodeEffect(Schema.fromJsonString(Command));
 
-class Carapace extends Schema.Opaque<Carapace>()(
-    Schema.Struct({
-        version: Schema.String,
-        groups: Schema.Array(Schema.String),
-        programs: Schema.Record(Schema.String, Usage),
-    }),
-) {
+class Carapace extends Schema.Opaque<Carapace>()(Schema.Struct({ version: Schema.String, groups: Schema.Array(Schema.String), programs: Schema.Record(Schema.String, Usage) })) {
     static readonly #run = (...args: readonly string[]) => Effect.map(run(['carapace', ...args], { env: { CARAPACE_BRIDGES: '' } }), Struct.get('stdout'));
 
     static readonly #hostError = (program: string) => ShellError.from({ _tag: 'Host' }, CommandLine.display(['carapace', program, 'export']));
@@ -54,11 +40,7 @@ class Carapace extends Schema.Opaque<Carapace>()(
 
     static readonly release = Effect.gen(function* () {
         const [version, completers] = yield* Effect.all([Carapace.#run('--version'), Effect.flatMap(Carapace.#run('--list'), decodeListing)], { concurrency: 'unbounded' });
-        return {
-            version: version.trim(),
-            groups: pipe(Record.values(completers).flatMap(Array.map(Struct.get('group'))), Array.dedupe, Array.sort(Order.String)),
-            completers,
-        };
+        return { version: version.trim(), groups: pipe(Record.values(completers).flatMap(Array.map(Struct.get('group'))), Array.dedupe, Array.sort(Order.String)), completers };
     }).pipe(
         Effect.asSome,
         Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),

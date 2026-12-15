@@ -7,16 +7,9 @@ import { HttpClient } from 'effect/http';
 
 const decodeEgress = Schema.decodeEffect(Egress);
 const egressOf = ({ connectorUrl, openIdMetadataUrl, loginUrl, connectorHosts, redirectHosts, fileHostSuffixes }: TeamsChat.Cloud) =>
-    decodeEgress({
-        hosts: [...[connectorUrl, openIdMetadataUrl, loginUrl].map((url) => new URL(url).hostname), ...connectorHosts, ...redirectHosts, ...fileHostSuffixes.map((suffix) => suffix.replace(/^\./u, '')).flatMap((domain) => [domain, `.${domain}`])],
-    });
+    decodeEgress({ hosts: [...[connectorUrl, openIdMetadataUrl, loginUrl].map((url) => new URL(url).hostname), ...connectorHosts, ...redirectHosts, ...fileHostSuffixes.map((suffix) => suffix.replace(/^\./v, '')).flatMap((domain) => [domain, `.${domain}`])] });
 
-const loadConfig = (prefix = 'teams') =>
-    Config.all({
-        appId: Config.String('appId'),
-        tenantId: Config.String('tenantId'),
-        clientSecret: Config.Redacted('clientSecret'),
-    }).pipe(Config.nested(prefix));
+const loadConfig = (prefix = 'teams') => Config.all({ appId: Config.String('appId'), tenantId: Config.String('tenantId'), clientSecret: Config.Redacted('clientSecret') }).pipe(Config.nested(prefix));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -14,15 +14,7 @@ const VIEWS = { Details: 'D', Tile: 'T', Hidden: 'H' } as const;
 const Relationship = Schema.Literals(['Source', 'Data', 'Alternative', 'Supplement', 'EncryptedPayload', 'FormData', 'Schema', 'Unspecified']);
 
 class Attachment extends Schema.Opaque<Attachment>()(
-    Schema.Struct({
-        name: Schema.String,
-        media: Schema.Option(Schema.instanceOf(MIMEType)),
-        size: Schema.ByteSize,
-        created: Schema.Option(Schema.DateTimeUtc),
-        modified: Schema.Option(Schema.DateTimeUtc),
-        description: Schema.Option(Schema.String),
-        relationship: Schema.Option(Relationship),
-    }),
+    Schema.Struct({ name: Schema.String, media: Schema.Option(Schema.instanceOf(MIMEType)), size: Schema.ByteSize, created: Schema.Option(Schema.DateTimeUtc), modified: Schema.Option(Schema.DateTimeUtc), description: Schema.Option(Schema.String), relationship: Schema.Option(Relationship) }),
 ) {}
 
 class Source extends Schema.Opaque<Source>()(
@@ -109,12 +101,7 @@ const Attachments = {
             try: () => {
                 Option.toArray(Record.get(document.getEmbeddedFiles(), name)).forEach((replaced) => withdraw(document, replaced, name));
                 const specification = document.addEmbeddedFile(name, media.essence, bytes, undated(created), undated(modified), checksum);
-                Record.toEntries(
-                    Record.getSomes({
-                        Desc: Option.fromUndefinedOr(description).pipe(Option.map((text) => document.newString(text))),
-                        AFRelationship: Option.fromUndefinedOr(relationship).pipe(Option.map((relation) => document.newName(relation))),
-                    }),
-                ).forEach(([key, value]) => {
+                Record.toEntries(Record.getSomes({ Desc: Option.fromUndefinedOr(description).pipe(Option.map((text) => document.newString(text))), AFRelationship: Option.fromUndefinedOr(relationship).pipe(Option.map((relation) => document.newName(relation))) })).forEach(([key, value]) => {
                     specification.put(key, value);
                 });
                 Array.fromNullishOr(relationship).forEach(() => {

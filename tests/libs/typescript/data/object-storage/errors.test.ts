@@ -4,23 +4,11 @@ import { DateTime, Duration, ErrorReporter, Option, Schema } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ForeignError = Schema.Struct({
-    status: Schema.optionalKey(Schema.Finite),
-    code: Schema.optionalKey(Schema.String),
-    retryAfter: Schema.optionalKey(Schema.String),
-});
+const ForeignError = Schema.Struct({ status: Schema.optionalKey(Schema.Finite), code: Schema.optionalKey(Schema.String), retryAfter: Schema.optionalKey(Schema.String) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readForeign = (cause: unknown) =>
-    Option.match(Schema.decodeUnknownOption(ForeignError)(cause), {
-        onNone: () => ({ status: 500 }),
-        onSome: ({ status, code, retryAfter }) => ({
-            status,
-            code,
-            headers: retryAfter === undefined ? undefined : { 'retry-after': retryAfter },
-        }),
-    });
+const readForeign = (cause: unknown) => Option.match(Schema.decodeUnknownOption(ForeignError)(cause), { onNone: () => ({ status: 500 }), onSome: ({ status, code, retryAfter }) => ({ status, code, headers: retryAfter === undefined ? undefined : { 'retry-after': retryAfter } }) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -62,10 +50,7 @@ it('classify parses numeric and HTTP-date Retry-After headers only for Throttled
     assert.deepStrictEqual(seconds.reason, { _tag: 'Throttled', retryAfter: Option.some({ _tag: 'Duration' as const, duration: Duration.seconds(120) }) });
 
     const dated = classify('put', 'k')({ status: 503, retryAfter: 'Wed, 21 Oct 2026 07:28:00 GMT' });
-    assert.deepStrictEqual(dated.reason, {
-        _tag: 'Throttled',
-        retryAfter: Option.some({ _tag: 'DateTime' as const, dateTime: DateTime.makeUnsafe('2026-10-21T07:28:00.000Z') }),
-    });
+    assert.deepStrictEqual(dated.reason, { _tag: 'Throttled', retryAfter: Option.some({ _tag: 'DateTime' as const, dateTime: DateTime.makeUnsafe('2026-10-21T07:28:00.000Z') }) });
 
     const invalid = classify('put', 'k')({ status: 429, retryAfter: 'not-a-delay' });
     assert.deepStrictEqual(invalid.reason, { _tag: 'Throttled', retryAfter: Option.none() });

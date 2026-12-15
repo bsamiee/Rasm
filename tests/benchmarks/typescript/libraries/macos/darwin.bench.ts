@@ -32,12 +32,7 @@ describe('@rasm/darwin', () => {
             const write = run(SystemLog.use((log) => log.open('com.rasm.bench')));
             const rows = Array.map(RECORDS, (count) => {
                 const lines = Array.makeBy(count, (index) => `record ${index} of ${count}`);
-                return [
-                    BenchmarkCase.sync(bench, `unifiedLog.write ${count} records`, {
-                        work: () => lines.map((line) => write('bench', 'Warn', () => line)).length,
-                        validate: (written) => assert.strictEqual(written, count),
-                    }),
-                ];
+                return [BenchmarkCase.sync(bench, `unifiedLog.write ${count} records`, { work: () => lines.map((line) => write('bench', 'Warn', () => line)).length, validate: (written) => assert.strictEqual(written, count) })];
             });
             yield* Effect.promise(() => Oracle.scale(bench, rows));
         }).pipe(Effect.scoped, Effect.runPromise));
@@ -46,15 +41,7 @@ describe('@rasm/darwin', () => {
         Effect.gen(function* () {
             const run = Effect.runPromiseWith(yield* Layer.build(processes.pipe(Layer.provide(ffi))));
             const snapshot = Processes.use(({ list, resourceUsage }) => list.pipe(Effect.flatMap((listed) => Effect.forEach(listed, (process) => Effect.option(resourceUsage(process))))));
-            yield* Effect.promise(() =>
-                bench.compare(
-                    BenchmarkCase.async(bench, 'processes.snapshot all pids', {
-                        work: () => run(snapshot),
-                        validate: (usages) => assert.isAbove(Array.getSomes(usages).length, 0),
-                        fingerprint: Struct.get('length'),
-                    }),
-                ),
-            );
+            yield* Effect.promise(() => bench.compare(BenchmarkCase.async(bench, 'processes.snapshot all pids', { work: () => run(snapshot), validate: (usages) => assert.isAbove(Array.getSomes(usages).length, 0), fingerprint: Struct.get('length') })));
         }).pipe(Effect.scoped, Effect.runPromise));
 
     it('kernel statistics through sysctl ifmib and host_statistics64', ({ bench }) =>
@@ -80,12 +67,7 @@ describe('@rasm/darwin', () => {
             const run = Effect.runPromiseWith(yield* Layer.build(Vision.make.pipe(Layer.effect(Vision), Layer.provide([coreFoundation, Layer.effect(Notifications, Notifications.make), SecureRandom.layerWebCrypto]), Layer.provide(ffi))));
             const rows = Array.map(FRAMES, ({ width, height }) => {
                 const image = { width, height, data: new Uint8ClampedArray(width * height * 4).fill(255) };
-                return [
-                    BenchmarkCase.async(bench, `vision.recognizeText ${width}x${height} rgba`, {
-                        work: () => run(Vision.use((vision) => vision.recognizeText(image, { languages: LANGUAGES, words: [], level: 'Fast' }))),
-                        validate: (lines) => assert.deepStrictEqual(lines, []),
-                    }),
-                ];
+                return [BenchmarkCase.async(bench, `vision.recognizeText ${width}x${height} rgba`, { work: () => run(Vision.use((vision) => vision.recognizeText(image, { languages: LANGUAGES, words: [], level: 'Fast' }))), validate: (lines) => assert.deepStrictEqual(lines, []) })];
             });
             yield* Effect.promise(() => Oracle.scale(bench, rows));
         }).pipe(Effect.scoped, Effect.runPromise));

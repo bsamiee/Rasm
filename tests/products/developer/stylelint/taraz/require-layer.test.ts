@@ -2,12 +2,7 @@ import { testRule } from '#/harness';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-testRule('require-layer', {
-    setting: [true, { noFragmentedLayers: false }],
-    accept: {
-        'a repeated block': '@layer components; @layer components { .tab { opacity: 1; } } @layer components { .label { overflow: clip; } }',
-    },
-});
+testRule('require-layer', { setting: [true, { noFragmentedLayers: false }], accept: { 'a repeated block': '@layer components; @layer components { .tab { opacity: 1; } } @layer components { .label { overflow: clip; } }' } });
 
 testRule('require-layer', {
     accept: {

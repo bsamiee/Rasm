@@ -48,22 +48,8 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
         config: ({ build, environments }): UserConfig => ({
             builder: {},
             environments: {
-                client: {
-                    build: {
-                        outDir: environments?.['client']?.build?.outDir ?? join(build?.outDir ?? 'dist', 'client'),
-                    },
-                },
-                [App.bundle.environment]: {
-                    consumer: 'server',
-                    resolve: { noExternal: true },
-                    build: {
-                        outDir: environments?.[App.bundle.environment]?.build?.outDir ?? join(build?.outDir ?? 'dist', App.bundle.environment),
-                        assetsDir: App.bundle.chunks,
-                        copyPublicDir: false,
-                        sourcemap: true,
-                        target: 'esnext',
-                    },
-                },
+                client: { build: { outDir: environments?.['client']?.build?.outDir ?? join(build?.outDir ?? 'dist', 'client') } },
+                [App.bundle.environment]: { consumer: 'server', resolve: { noExternal: true }, build: { outDir: environments?.[App.bundle.environment]?.build?.outDir ?? join(build?.outDir ?? 'dist', App.bundle.environment), assetsDir: App.bundle.chunks, copyPublicDir: false, sourcemap: true, target: 'esnext' } },
             },
         }),
         configEnvironment(name, config, env) {
@@ -75,12 +61,7 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
                 [App.bundle.environment]: {
                     conditions: defaultServerConditions,
                     options: {
-                        define: {
-                            'process.env.NODE_ENV': nodeEnv,
-                            'global.process.env.NODE_ENV': nodeEnv,
-                            'globalThis.process.env.NODE_ENV': nodeEnv,
-                            ...config.define,
-                        },
+                        define: { 'process.env.NODE_ENV': nodeEnv, 'global.process.env.NODE_ENV': nodeEnv, 'globalThis.process.env.NODE_ENV': nodeEnv, ...config.define },
                         build: {
                             rolldownOptions: {
                                 input: { [App.bundle.entry]: VIRTUAL_ENTRY_ID },
@@ -118,13 +99,7 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
                 },
                 client: { name: '@rasm/web-hosting/vite/node-server.node:client-stage', sharedDuringBuild: true, closeBundle: watchStageCloseBundle },
             };
-            return (
-                plugins[environment.name] ??
-                (environment.config.consumer === 'server' && {
-                    name: '@rasm/web-hosting/vite/node-server.node:worker',
-                    outputOptions: (outputOptions) => ({ ...outputOptions, chunkFileNames: posix.join(environment.config.build.assetsDir, '[name].js') }),
-                })
-            );
+            return plugins[environment.name] ?? (environment.config.consumer === 'server' && { name: '@rasm/web-hosting/vite/node-server.node:worker', outputOptions: (outputOptions) => ({ ...outputOptions, chunkFileNames: posix.join(environment.config.build.assetsDir, '[name].js') }) });
         },
         buildApp: {
             order: 'post',

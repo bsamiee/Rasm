@@ -66,9 +66,7 @@ Effect.gen(function* () {
                 const applications = yield* Applications;
                 yield* Upstream.serve(
                     [Upstream.fromPeers(links.changes, { label: ({ identity }: Connected) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : parse(fileURLToPath(identity.application)).name}`, events: ({ client }) => client.events() }), AppServers.upstreams],
-                    {
-                        route: applications.route,
-                    },
+                    { route: applications.route },
                 );
                 yield* Declarations.resources;
                 const matching =

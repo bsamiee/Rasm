@@ -12,21 +12,10 @@ type ExecutorOptions = Schema.Decoder<object> & { readonly fields: object };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Run extends Schema.Opaque<Run>()(
-    Schema.Struct({
-        dryRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false), Effect.orDie))),
-        __unparsed__: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
-    }),
-) {}
+class Run extends Schema.Opaque<Run>()(Schema.Struct({ dryRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false), Effect.orDie))), __unparsed__: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) })) {}
 
 class Command extends Schema.Opaque<Command>()(
-    Schema.Struct({
-        command: Schema.NonEmptyArray(Schema.String),
-        cwd: Schema.optionalKey(Schema.String),
-        env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-        forwardAllArgs: Schema.optionalKey(Schema.Boolean),
-        when: Schema.String.pipe(Schema.NonEmptyArray, Schema.optionalKey),
-    }),
+    Schema.Struct({ command: Schema.NonEmptyArray(Schema.String), cwd: Schema.optionalKey(Schema.String), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)), forwardAllArgs: Schema.optionalKey(Schema.Boolean), when: Schema.String.pipe(Schema.NonEmptyArray, Schema.optionalKey) }),
 ) {
     static readonly Entry = Schema.Union([Schema.NonEmptyArray(Schema.String), Command]).pipe(Schema.decodeTo(Command, SchemaTransformation.transform({ decode: (entry) => (Predicate.hasProperty(entry, 'command') ? entry : { command: entry }), encode: Function.identity })));
     static readonly run = (stated: Command, options: { readonly root: string; readonly cwd: string; readonly env?: Record.ReadonlyRecord<string, string> | undefined; readonly dryRun: boolean; readonly __unparsed__: readonly string[] }) => {
@@ -47,13 +36,7 @@ class Command extends Schema.Opaque<Command>()(
 
 const Options = Schema.Record(Schema.String, Schema.Unknown);
 
-class Step extends Schema.Opaque<Step>()(
-    Schema.Struct({
-        executor: Schema.NonEmptyString,
-        options: Options.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-        forwardAllArgs: Schema.optionalKey(Schema.Boolean),
-    }),
-) {
+class Step extends Schema.Opaque<Step>()(Schema.Struct({ executor: Schema.NonEmptyString, options: Options.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))), forwardAllArgs: Schema.optionalKey(Schema.Boolean) })) {
     static readonly run = Effect.fnUntraced(function* (stated: Step, { context, dryRun, __unparsed__ }: { readonly context: ExecutorContext; readonly dryRun: boolean; readonly __unparsed__: readonly string[] }) {
         const [{ parseExecutor }, { getExecutorInformation }, { combineOptionsForExecutor }] = yield* Effect.promise(() => Promise.all([import('@nx/devkit/internal'), import('nx/src/command-line/run/executor-utils'), import('nx/src/utils/params')]));
         const [provider, name] = parseExecutor(stated.executor);

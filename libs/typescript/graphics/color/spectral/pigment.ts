@@ -38,20 +38,11 @@ class Pigment extends Schema.Class<Pigment, { readonly brand: unique symbol }>('
             const tint = ratio(Array.getUnsafe(tinted, band));
             return ((1 - concentration) * (Array.getUnsafe(absorption, band) - tint * Array.getUnsafe(scattering, band))) / (concentration * (tint - ratio(value)));
         });
-        return Result.mapError(
-            Schema.decodeResult(Pigment)({
-                absorption: { ...masstone, values: Array.zipWith(masstone.values, scatter, (value, side) => ratio(value) * side) },
-                scattering: { ...masstone, values: scatter },
-            }),
-            ColorError.from({ _tag: 'Domain' }, 'pigment'),
-        );
+        return Result.mapError(Schema.decodeResult(Pigment)({ absorption: { ...masstone, values: Array.zipWith(masstone.values, scatter, (value, side) => ratio(value) * side) }, scattering: { ...masstone, values: scatter } }), ColorError.from({ _tag: 'Domain' }, 'pigment'));
     };
 
     static readonly #scattered = (reflectance: Spectrum, scattering: number): Pigment =>
-        Pigment.make({
-            absorption: Spectrum.make({ ...reflectance, values: Array.map(reflectance.values, (value) => ratio(value) * scattering) }),
-            scattering: Spectrum.make({ ...reflectance, values: Array.map(reflectance.values, Function.constant(scattering)) }),
-        });
+        Pigment.make({ absorption: Spectrum.make({ ...reflectance, values: Array.map(reflectance.values, (value) => ratio(value) * scattering) }), scattering: Spectrum.make({ ...reflectance, values: Array.map(reflectance.values, Function.constant(scattering)) }) });
 
     // --- [MIXING]
 

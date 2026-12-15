@@ -42,21 +42,13 @@ class Options extends Schema.Opaque<Options>()(
     }),
 ) {}
 
-const Action = UiSchema.TaggedEnum({
-    Pan: { delta: Point },
-    Scale: { factor: Schema.Finite, origin: Point },
-    Reset: {},
-    Measured: { box: Schema.Literals(['frame', 'content']), size: Resize.Size },
-});
+const Action = UiSchema.TaggedEnum({ Pan: { delta: Point }, Scale: { factor: Schema.Finite, origin: Point }, Reset: {}, Measured: { box: Schema.Literals(['frame', 'content']), size: Resize.Size } });
 
 const Events = UiSchema.TaggedEnum({ Changed: { scale: Schema.Finite, x: Schema.Finite, y: Schema.Finite } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const room = ({ scale, content, frame }: State) => ({
-    x: Number.max(0, scale * content.width - frame.width) / 2,
-    y: Number.max(0, scale * content.height - frame.height) / 2,
-});
+const room = ({ scale, content, frame }: State) => ({ x: Number.max(0, scale * content.width - frame.width) / 2, y: Number.max(0, scale * content.height - frame.height) / 2 });
 
 const clamp = (s: State, l = room(s)) => State.make({ ...s, x: Number.clamp(s.x, { minimum: -l.x, maximum: l.x }), y: Number.clamp(s.y, { minimum: -l.y, maximum: l.y }) });
 
@@ -65,14 +57,7 @@ const apply = (m: State, action: typeof Action.Type, bounds: Options['bounds']):
         Pan: ({ delta }) => clamp(State.make({ ...m, x: m.x + delta.x, y: m.y + delta.y })),
         Scale: ({ factor, origin }) => {
             const scale = Number.clamp(m.scale * factor, bounds);
-            return clamp(
-                State.make({
-                    ...m,
-                    scale,
-                    x: origin.x - m.frame.width / 2 - (scale / m.scale) * (origin.x - m.frame.width / 2 - m.x),
-                    y: origin.y - m.frame.height / 2 - (scale / m.scale) * (origin.y - m.frame.height / 2 - m.y),
-                }),
-            );
+            return clamp(State.make({ ...m, scale, x: origin.x - m.frame.width / 2 - (scale / m.scale) * (origin.x - m.frame.width / 2 - m.x), y: origin.y - m.frame.height / 2 - (scale / m.scale) * (origin.y - m.frame.height / 2 - m.y) }));
         },
         Reset: () => clamp(State.make({ ...m, scale: Number.clamp(1, bounds), x: 0, y: 0 })),
         Measured: ({ box, size }) => clamp(State.make({ ...m, [box]: size })),
@@ -103,10 +88,7 @@ const gestures = (node: HTMLElement, { wheel, onPreview }: Pick<Options, 'wheel'
             );
             yield* Effect.addFinalizer(() => cancelPan);
             const view = Option.fromNullishOr(node.ownerDocument.defaultView);
-            const pointerReleases = Option.match(view, {
-                onNone: () => Stream.empty,
-                onSome: (win) => Stream.merge(Stream.fromEventListener<PointerEvent>(win, 'pointerup'), Stream.fromEventListener<PointerEvent>(win, 'pointercancel')).pipe(Stream.map(({ pointerId }) => RawGesture.PointerReleased({ pointerId }))),
-            });
+            const pointerReleases = Option.match(view, { onNone: () => Stream.empty, onSome: (win) => Stream.merge(Stream.fromEventListener<PointerEvent>(win, 'pointerup'), Stream.fromEventListener<PointerEvent>(win, 'pointercancel')).pipe(Stream.map(({ pointerId }) => RawGesture.PointerReleased({ pointerId }))) });
             const incoming = Stream.mergeAll(
                 [
                     Stream.callback<RawGesture>((queue) =>

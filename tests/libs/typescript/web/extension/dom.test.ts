@@ -42,16 +42,7 @@ declare global {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const HOST = 'https://extension-fixture.test/';
-const MANIFEST = {
-    manifest_version: 3,
-    name: 'Content UI fixture',
-    version: '1.0.0',
-    default_locale: 'en',
-    background: { service_worker: 'worker.js', type: 'module' },
-    permissions: ['scripting', 'storage', 'tabs'],
-    host_permissions: [`${HOST}*`],
-    content_scripts: [{ matches: [`${HOST}*`], js: ['content.js'] }],
-};
+const MANIFEST = { manifest_version: 3, name: 'Content UI fixture', version: '1.0.0', default_locale: 'en', background: { service_worker: 'worker.js', type: 'module' }, permissions: ['scripting', 'storage', 'tabs'], host_permissions: [`${HOST}*`], content_scripts: [{ matches: [`${HOST}*`], js: ['content.js'] }] };
 const MESSAGES = { title: { message: 'Choose a drawing' }, query: { message: 'Filter drawings' } };
 const SOURCES = {
     'fixture.ts': `import { ContentUi } from '@rasm/web-extension/content-ui';
@@ -241,10 +232,7 @@ it('updates zoom and stylesheets on repeat ContentUi.open without leaving an ope
         return { before, after };
     }, OPTIONS);
 
-    expect(result).toStrictEqual({
-        before: { zoom: '1.25', scheme: 'dark', inert: false, opened: true },
-        after: { sameSurface: true, sameSignal: true, reusedBase: true, zoom: '2', scheme: 'light', inert: false, opened: true },
-    });
+    expect(result).toStrictEqual({ before: { zoom: '1.25', scheme: 'dark', inert: false, opened: true }, after: { sameSurface: true, sameSignal: true, reusedBase: true, zoom: '2', scheme: 'light', inert: false, opened: true } });
 });
 
 it('returns Option.none() without throwing on non-HTML image/svg+xml documents', async ({ extension: { context } }) => {
@@ -287,10 +275,7 @@ it('retains the host during animated transition and keyframe closes until animat
         return { transition, keyframe };
     }, OPTIONS);
 
-    expect(result).toStrictEqual({
-        transition: { opacityBefore: '1', retained: true, animated: true, disconnected: true, aborted: true },
-        keyframe: { opacityBefore: '1', retained: true, animated: true, disconnected: true, aborted: true },
-    });
+    expect(result).toStrictEqual({ transition: { opacityBefore: '1', retained: true, animated: true, disconnected: true, aborted: true }, keyframe: { opacityBefore: '1', retained: true, animated: true, disconnected: true, aborted: true } });
 });
 
 it('executes script files, 0-arg, static-arg, and zoom-callback injections via Scripting.inject', async ({ extension: { context }, page }) => {

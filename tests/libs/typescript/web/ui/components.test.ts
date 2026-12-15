@@ -18,22 +18,13 @@ import { describe } from 'vitest';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const LocalizedAvatar = Html.component({
-    name: 'LocalizedAvatar',
-    props: Schema.Struct({ name: Schema.String, locale: Schema.String }),
-    model: Schema.Null,
-    message: Schema.Never,
-}).make({
+const LocalizedAvatar = Html.component({ name: 'LocalizedAvatar', props: Schema.Struct({ name: Schema.String, locale: Schema.String }), model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
     update: ($) => $.model,
     view: (h) => Messages.Locale(h, { props: { locale: new Intl.Locale(h.props.locale) }, view: (locale) => h.div.attrs(locale).children(DisplayAvatar(h, { props: { name: h.props.name } })) }),
 });
 
-const Shell = Html.component({ name: 'Shell', model: Schema.Null, message: Schema.Never }).make({
-    init: () => null,
-    update: ($) => $.model,
-    view: (h) => AppShell(h, { props: {}, slots: { header: h.h1('Project'), main: h.p('Drawing contents'), footer: h.p('Copyright') } }),
-});
+const Shell = Html.component({ name: 'Shell', model: Schema.Null, message: Schema.Never }).make({ init: () => null, update: ($) => $.model, view: (h) => AppShell(h, { props: {}, slots: { header: h.h1('Project'), main: h.p('Drawing contents'), footer: h.p('Copyright') } }) });
 
 const CustomField = Html.component({ name: 'CustomField', model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
@@ -147,8 +138,8 @@ describe('accessible form controls', () => {
         Effect.fnUntraced(function* () {
             const play = yield* HtmlPlay.make(Material, { label: 'Material', path: ['surface', 'material'], required: true, options, value: { id: 4, finish: 'matt' } });
             yield* play.expect(HtmlLocator.role('group', { name: 'Material' })).toExist();
-            yield* play.expect(HtmlLocator.role('radio', { name: /Limestone/u })).toBeChecked();
-            yield* play.expect(HtmlLocator.role('radio', { name: /Limestone/u })).toHaveAttribute('data-field-path', '["surface","material"]');
+            yield* play.expect(HtmlLocator.role('radio', { name: /Limestone/v })).toBeChecked();
+            yield* play.expect(HtmlLocator.role('radio', { name: /Limestone/v })).toHaveAttribute('data-field-path', '["surface","material"]');
             yield* play.expect(Locator.attr('data-choice-description')).toHaveText('Honed matte finish');
             yield* play.expect(HtmlLocator.role('radio', { name: 'Marble' })).toBeDisabled();
             yield* play.expect(HtmlLocator.role('radio', { name: 'Steel' })).toBeChecked(false);
@@ -182,7 +173,7 @@ describe('accessible form controls', () => {
             yield* play.expect(select).toHaveAttributes({ 'aria-required': 'true', 'aria-invalid': 'true', 'aria-expanded': 'false' });
             yield* play.click(select);
             yield* play.expect(select).toHaveAttribute('aria-expanded', 'true');
-            const limestone = HtmlLocator.role('option', { name: /Limestone/u });
+            const limestone = HtmlLocator.role('option', { name: /Limestone/v });
             const description = Locator.attr('data-choice-description');
             yield* play.expect(description).toHaveText('Honed matte finish');
             yield* play.expect(limestone).toHaveAttribute('aria-describedby', attribute(play.root.get(description), 'id'));
@@ -200,7 +191,7 @@ describe('accessible form controls', () => {
             const alert = HtmlLocator.role('alert');
             yield* play.expect(alert).toBeFocused();
             yield* play.expect(HtmlLocator.role('heading', { name: 'Correct your reservation' })).toExist();
-            yield* play.click(HtmlLocator.role('button', { name: /^guest › age · /u }));
+            yield* play.click(HtmlLocator.role('button', { name: /^guest › age · /v }));
             assert.deepStrictEqual(play.root.emitted, [{ _tag: 'Selected', path: ['guest', 'age'] }]);
             play.root.setProps({ issue: Option.none() });
             yield* play.expect(alert).toBeAbsent();

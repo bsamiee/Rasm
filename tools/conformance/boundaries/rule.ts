@@ -13,17 +13,14 @@ type DepConstraint = NonNullable<Parameters<typeof boundaries.default.implementa
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const EPHEMERAL_TAG = /^(?:layer|scope):/u;
+const EPHEMERAL_TAG = /^(?:layer|scope):/v;
 const UNCONSTRAINED_TAG = 'layer:';
 const PUBLIC_PRIVATE_CONSTRAINT: DepConstraint = { sourceTag: 'npm:public', notDependOnProjectsWithTags: ['npm:private'] };
 const isCompilerDependencies = Schema.is(Schema.Array(Schema.String));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const DepConstraintFields = {
-    onlyDependOnProjectsWithTags: Schema.Array(Schema.String).pipe(Schema.optionalKey),
-    notDependOnProjectsWithTags: Schema.Array(Schema.String).pipe(Schema.optionalKey),
-};
+const DepConstraintFields = { onlyDependOnProjectsWithTags: Schema.Array(Schema.String).pipe(Schema.optionalKey), notDependOnProjectsWithTags: Schema.Array(Schema.String).pipe(Schema.optionalKey) };
 const DepConstraintSchema = Schema.Union([Schema.Struct({ sourceTag: Schema.String, ...DepConstraintFields }), Schema.Struct({ allSourceTags: Schema.Array(Schema.String), ...DepConstraintFields })]);
 const sameDepConstraint = Schema.toEquivalence(DepConstraintSchema);
 
@@ -34,18 +31,7 @@ const ENFORCE_BOUNDARIES = requireBoundaries('@nx/conformance/enforce-project-bo
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const rule = createConformanceRule<{
-    readonly layers: Record.ReadonlyRecord<
-        string,
-        {
-            readonly dependsOn: readonly string[];
-            readonly notDependsOn?: readonly string[];
-            readonly scoped?: boolean;
-            readonly allowApps?: boolean;
-        }
-    >;
-    readonly depConstraints?: readonly DepConstraint[];
-}>({
+const rule = createConformanceRule<{ readonly layers: Record.ReadonlyRecord<string, { readonly dependsOn: readonly string[]; readonly notDependsOn?: readonly string[]; readonly scoped?: boolean; readonly allowApps?: boolean }>; readonly depConstraints?: readonly DepConstraint[] }>({
     name: 'boundaries',
     category: 'consistency',
     description: 'Enforces folder-based layer, sub-layer deny, scoped project, visibility, compiler dependency existence, and workspace-wide circular dependency boundaries.',
@@ -72,25 +58,14 @@ const rule = createConformanceRule<{
                 Option.map(({ folder, dependsOn, notDependsOn, scoped, allowApps }) => {
                     const sourceTag = scoped ? `scope:${chain.findLast((at) => projectRoots.has(at) && NxWorkspace.isContained(posix.relative(folder, at))) ?? root}` : `layer:${folder}`;
                     const denied = Array.dedupe(notDependsOn.flatMap(expandLayer));
-                    return {
-                        allowApps,
-                        constraint: {
-                            sourceTag,
-                            onlyDependOnProjectsWithTags: Array.dedupe([...dependsOn.flatMap(expandLayer), ...(scoped ? [sourceTag] : [])]),
-                            ...(denied.length > 0 && { notDependOnProjectsWithTags: denied }),
-                        },
-                    };
+                    return { allowApps, constraint: { sourceTag, onlyDependOnProjectsWithTags: Array.dedupe([...dependsOn.flatMap(expandLayer), ...(scoped ? [sourceTag] : [])]), ...(denied.length > 0 && { notDependOnProjectsWithTags: denied }) } };
                 }),
             );
             const constraint = Option.map(entry, Struct.get('constraint'));
             const preservedTags = (node.data.tags ?? []).filter((tag) => !EPHEMERAL_TAG.test(tag));
             const ephemeralTags = [...Option.toArray(layer).map((found) => `layer:${found}`), Option.match(constraint, { onNone: () => UNCONSTRAINED_TAG, onSome: Struct.get('sourceTag') })];
             const tags = Array.dedupe([...preservedTags, ...ephemeralTags]);
-            return {
-                node: { ...node, data: { ...node.data, tags } },
-                constraint,
-                allowApps: Option.match(entry, { onNone: Function.constTrue, onSome: Struct.get('allowApps') }),
-            };
+            return { node: { ...node, data: { ...node.data, tags } }, constraint, allowApps: Option.match(entry, { onNone: Function.constTrue, onSome: Struct.get('allowApps') }) };
         });
         const uniqueLayerConstraints = Record.values(Record.fromIterableWith(Record.values(Record.getSomes(Record.map(classified, Struct.get('constraint')))), (constraint) => [constraint.sourceTag, constraint] as const));
         const depConstraints: DepConstraint[] = Array.dedupeWith([...uniqueLayerConstraints, { sourceTag: UNCONSTRAINED_TAG, onlyDependOnProjectsWithTags: ['*'] }, PUBLIC_PRIVATE_CONSTRAINT, ...(context.ruleOptions.depConstraints ?? [])], sameDepConstraint);
@@ -137,15 +112,9 @@ const rule = createConformanceRule<{
                         }),
                 ),
         ).flat();
-        return ENFORCE_BOUNDARIES.implementation({
-            ...context,
-            projectGraph: {
-                ...context.projectGraph,
-                nodes: Record.map(classified, ({ node }) => (node.type === 'app' ? { ...node, type: 'lib' } : node)),
-                dependencies: Record.map(dependenciesByRole, ([, edges]) => edges),
-            },
-            ruleOptions: { depConstraints },
-        }).then(({ details }) => ({ severity: 'high', details: { ...details, violations: [...missingCompilerDependencies, ...appViolations, ...compilerCycles, ...details.violations] } }));
+        return ENFORCE_BOUNDARIES.implementation({ ...context, projectGraph: { ...context.projectGraph, nodes: Record.map(classified, ({ node }) => (node.type === 'app' ? { ...node, type: 'lib' } : node)), dependencies: Record.map(dependenciesByRole, ([, edges]) => edges) }, ruleOptions: { depConstraints } }).then(
+            ({ details }) => ({ severity: 'high', details: { ...details, violations: [...missingCompilerDependencies, ...appViolations, ...compilerCycles, ...details.violations] } }),
+        );
     },
 });
 

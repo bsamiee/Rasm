@@ -23,22 +23,12 @@ const RECORDING = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Defaults = Schema.Struct({
-    enabled: omitDefault(Schema.Boolean, true),
-    labels: omitDefault.list(Schema.String),
-    count: omitDefault(Schema.Int, 3),
-});
+const Defaults = Schema.Struct({ enabled: omitDefault(Schema.Boolean, true), labels: omitDefault.list(Schema.String), count: omitDefault(Schema.Int, 3) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const instance = (pid: string, url: string, options: Partial<Pick<Instance, 'state' | 'identifier'>> = {}) =>
-    Instance.make({
-        instance: Schema.decodeSync(Instance.fields.instance)(pid),
-        identifier: options.identifier ?? 'example.canvas',
-        url: new URL(url),
-        state: options.state ?? { _tag: 'running', active: false, status: { _tag: 'responding' }, windows: [] },
-        listeningPorts: Result.succeed([]),
-    });
+    Instance.make({ instance: Schema.decodeSync(Instance.fields.instance)(pid), identifier: options.identifier ?? 'example.canvas', url: new URL(url), state: options.state ?? { _tag: 'running', active: false, status: { _tag: 'responding' }, windows: [] }, listeningPorts: Result.succeed([]) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

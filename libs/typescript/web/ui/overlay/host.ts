@@ -9,20 +9,9 @@ import { Messages } from '#/messages';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Spec<A, P, E> = {
-    readonly kind: (typeof Kind)['Type'];
-    readonly result: Schema.Codec<A, unknown>;
-    readonly content: Component.Mountable<P, E, AtomRegistry.AtomRegistry>;
-    readonly props: P;
-    readonly resolve: (event: E) => Option.Option<A>;
-};
+type Spec<A, P, E> = { readonly kind: (typeof Kind)['Type']; readonly result: Schema.Codec<A, unknown>; readonly content: Component.Mountable<P, E, AtomRegistry.AtomRegistry>; readonly props: P; readonly resolve: (event: E) => Option.Option<A> };
 
-type LayerEntry = Pick<Spec<unknown, unknown, unknown>, 'kind'> & {
-    readonly id: number;
-    readonly open: boolean;
-    readonly done: Deferred.Deferred<Option.Option<unknown>>;
-    readonly draw: (h: Html.H<(typeof Outcome)['Type']>) => View.Child<(typeof Outcome)['Type'], AtomRegistry.AtomRegistry>;
-};
+type LayerEntry = Pick<Spec<unknown, unknown, unknown>, 'kind'> & { readonly id: number; readonly open: boolean; readonly done: Deferred.Deferred<Option.Option<unknown>>; readonly draw: (h: Html.H<(typeof Outcome)['Type']>) => View.Child<(typeof Outcome)['Type'], AtomRegistry.AtomRegistry> };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -36,28 +25,13 @@ const LengthRule = Schema.optionalKey(Schema.Struct({ length: Schema.Int.check(S
 
 const Titled = { title: Schema.String, description: OptStr };
 
-const Kind = Schema.TaggedUnion({
-    Dialog: Titled,
-    Alert: Titled,
-    Drawer: { ...Titled, edge: DrawerSwipeDirection },
-    Popover: { anchor: PopoverProps.fields.anchor.schema, side: PopoverProps.fields.side.schema, align: PopoverProps.fields.align.schema, sideOffset: PopoverProps.fields.sideOffset },
-});
+const Kind = Schema.TaggedUnion({ Dialog: Titled, Alert: Titled, Drawer: { ...Titled, edge: DrawerSwipeDirection }, Popover: { anchor: PopoverProps.fields.anchor.schema, side: PopoverProps.fields.side.schema, align: PopoverProps.fields.align.schema, sideOffset: PopoverProps.fields.sideOffset } });
 
 const Outcome = UiSchema.TaggedEnum({ Answered: { id: Schema.Int, value: Schema.Unknown }, Dismissed: { id: Schema.Int }, Closed: { id: Schema.Int } });
 
 const ConfirmProps = Schema.Struct({ body: OptStr, accept: Schema.String, reject: Schema.String, destructive: Schema.optionalKey(Schema.Boolean) });
 
-const PromptProps = Schema.Struct({
-    label: Schema.String,
-    submit: Schema.String,
-    reject: Schema.String,
-    placeholder: OptStr,
-    initial: OptStr,
-    required: OptStr,
-    minLength: LengthRule,
-    maxLength: LengthRule,
-    pattern: Schema.optionalKey(Schema.Struct({ source: Schema.String, flags: OptStr, message: OptStr })),
-});
+const PromptProps = Schema.Struct({ label: Schema.String, submit: Schema.String, reject: Schema.String, placeholder: OptStr, initial: OptStr, required: OptStr, minLength: LengthRule, maxLength: LengthRule, pattern: Schema.optionalKey(Schema.Struct({ source: Schema.String, flags: OptStr, message: OptStr })) });
 
 const ChooseProps = Schema.Struct({ items: Schema.NonEmptyArray(Schema.Struct({ label: Schema.String, description: OptStr, disabled: Schema.optionalKey(Schema.Boolean) })) });
 
@@ -81,13 +55,7 @@ class Confirm extends Command.Service<Confirm>()('@rasm/web-ui/overlay/host/Conf
     });
     static readonly open = (args: Command.ArgsOf<typeof ConfirmArgs>): Effect.Effect<boolean, never, Overlay> =>
         overlayCommand({
-            spec: ({ title, ...a }: Command.ArgsOf<typeof ConfirmArgs>) => ({
-                kind: Kind.cases.Alert.make({ title, ...(a.body !== undefined && { description: a.body }) }),
-                result: Confirm.success,
-                content: Confirm.#content,
-                props: a,
-                resolve: ({ value }) => Option.some(value),
-            }),
+            spec: ({ title, ...a }: Command.ArgsOf<typeof ConfirmArgs>) => ({ kind: Kind.cases.Alert.make({ title, ...(a.body !== undefined && { description: a.body }) }), result: Confirm.success, content: Confirm.#content, props: a, resolve: ({ value }) => Option.some(value) }),
             finish: Option.getOrElse(() => false),
         })(args);
 }
@@ -114,25 +82,28 @@ class Prompt extends Command.Service<Prompt>()('@rasm/web-ui/overlay/host/Prompt
             return Form(h, {
                 onEmit: { Submitted: () => Prompt.#Message.Submitted() },
                 view: (form) =>
-                    form.root(h.form).children(
-                        FormField.Parts(h, {
-                            key: 'value',
-                            props: { label, filled: fieldValidationProps(field).filled, errors: Predicate.isTagged(field, 'Invalid') ? field.errors : [] },
-                            view: (p) =>
-                                p
-                                    .root(h.div)
-                                    .children(p.label(h.label), p.error(h.div)?.children(p.errors.map((e) => h.p.key(e).children(e))), Input(h, { element: p.control(h.input).attrs({ type: 'text', placeholder, autofocus: '' }), props: { value: field.value, disabled: p.disabled }, onUpdate: Prompt.#Message.Edited })),
-                        }),
-                        actionsRow(h, { reject, onReject: Prompt.#Message.Answered({ value: Option.none() }), accept: submit }),
-                    ),
+                    form
+                        .root(h.form)
+                        .children(
+                            FormField.Parts(h, {
+                                key: 'value',
+                                props: { label, filled: fieldValidationProps(field).filled, errors: Predicate.isTagged(field, 'Invalid') ? field.errors : [] },
+                                view: (p) =>
+                                    p
+                                        .root(h.div)
+                                        .children(
+                                            p.label(h.label),
+                                            p.error(h.div)?.children(p.errors.map((e) => h.p.key(e).children(e))),
+                                            Input(h, { element: p.control(h.input).attrs({ type: 'text', placeholder, autofocus: '' }), props: { value: field.value, disabled: p.disabled }, onUpdate: Prompt.#Message.Edited }),
+                                        ),
+                            }),
+                            actionsRow(h, { reject, onReject: Prompt.#Message.Answered({ value: Option.none() }), accept: submit }),
+                        ),
             });
         },
     });
     static readonly open = (args: Command.ArgsOf<typeof PromptArgs>): Effect.Effect<Option.Option<string>, never, Overlay> =>
-        overlayCommand({
-            spec: ({ title, ...field }: Command.ArgsOf<typeof PromptArgs>) => ({ kind: Kind.cases.Dialog.make({ title }), result: Schema.String, content: Prompt.#content, props: field, resolve: ({ value }) => value }),
-            finish: Function.identity,
-        })(args);
+        overlayCommand({ spec: ({ title, ...field }: Command.ArgsOf<typeof PromptArgs>) => ({ kind: Kind.cases.Dialog.make({ title }), result: Schema.String, content: Prompt.#content, props: field, resolve: ({ value }) => value }), finish: Function.identity })(args);
 }
 
 class Choose extends Command.Service<Choose>()('@rasm/web-ui/overlay/host/Choose', { args: ChooseArgs, success: Schema.Option(Schema.Int) }) {
@@ -155,10 +126,7 @@ class Choose extends Command.Service<Choose>()('@rasm/web-ui/overlay/host/Choose
         },
     });
     static readonly open = (args: Command.ArgsOf<typeof ChooseArgs>): Effect.Effect<Option.Option<number>, never, Overlay> =>
-        overlayCommand({
-            spec: ({ title, ...listing }: Command.ArgsOf<typeof ChooseArgs>) => ({ kind: Kind.cases.Dialog.make({ title }), result: Schema.Int, content: Choose.#content, props: listing, resolve: ({ value }) => Option.some(value) }),
-            finish: Function.identity,
-        })(args);
+        overlayCommand({ spec: ({ title, ...listing }: Command.ArgsOf<typeof ChooseArgs>) => ({ kind: Kind.cases.Dialog.make({ title }), result: Schema.Int, content: Choose.#content, props: listing, resolve: ({ value }) => Option.some(value) }), finish: Function.identity })(args);
 }
 
 class Overlay extends Context.Service<Overlay, { readonly open: <A, P, E>(spec: Spec<A, P, E>) => Effect.Effect<Option.Option<A>>; readonly resolve: (outcome: (typeof Outcome)['Type']) => Effect.Effect<void> }>()('@rasm/web-ui/overlay/host/Overlay') {

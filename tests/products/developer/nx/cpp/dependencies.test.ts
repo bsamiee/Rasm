@@ -81,7 +81,7 @@ describe('link edges', () => {
 
     it('infers no project and no edge from list files the workspace ignores, which no task can hash', async ({ workspace }) => {
         const ignored = { ...members, 'CMakeLists.txt': root.replaceAll('add_subdirectory(', 'add_subdirectory(.cache/') };
-        const graph = await configuredGraph(workspace.write({ '.gitignore': '.cache\n', ...Record.mapKeys(ignored, (file) => (/^(?:clients|core|fuzz|headers)\//u.test(file) ? posix.join('.cache', file) : file)) }));
+        const graph = await configuredGraph(workspace.write({ '.gitignore': '.cache\n', ...Record.mapKeys(ignored, (file) => (/^(?:clients|core|fuzz|headers)\//v.test(file) ? posix.join('.cache', file) : file)) }));
 
         expect([Record.keys(graph.nodes), graph.dependencies]).toStrictEqual([['Fixture'], { Fixture: [] }]);
     });

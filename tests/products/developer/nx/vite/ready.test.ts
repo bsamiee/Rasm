@@ -57,11 +57,6 @@ describe('readiness of the Vite servers', () => {
             overridden: workspace.ready({ graph, project: 'web', target: 'serve' }, { port: 4999 }),
             customHost: workspace.ready({ graph, project: 'web', target: 'preview' }),
             hostOverride: workspace.ready({ graph, project: 'web', target: 'preview' }, { host: 'localhost', port: 4411 }),
-        }).toMatchObject({
-            ephemeral: null,
-            overridden: { kind: 'port', port: 4999 },
-            customHost: { kind: 'port', port: 4410, host: '127.0.0.1' },
-            hostOverride: { kind: 'port', port: 4411, host: 'localhost' },
-        });
+        }).toMatchObject({ ephemeral: null, overridden: { kind: 'port', port: 4999 }, customHost: { kind: 'port', port: 4410, host: '127.0.0.1' }, hostOverride: { kind: 'port', port: 4411, host: 'localhost' } });
     });
 });

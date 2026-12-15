@@ -11,7 +11,7 @@ type AuthId<I, Name extends string> = RpcMiddleware.ServiceClass<never, Name, I,
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BEARER_PATTERN = /^[ \t]*Bearer[ \t]+(?<token>[\u0021-\u007E]+)[ \t]*$/iu;
+const BEARER_PATTERN = /^[\t ]*bearer[\t ]+(?<token>[\u{21}-\u{7E}]+)[\t ]*$/iv;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

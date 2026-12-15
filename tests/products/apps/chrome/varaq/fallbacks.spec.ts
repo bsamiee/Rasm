@@ -67,7 +67,7 @@ it('invokes browser.action.openPopup synchronously on tick 0 for restricted chro
     expect(tickZero, 'browser.action.openPopup must be invoked synchronously on tick 0 inside commands.onCommand').toBe(true);
     const tickPopup = await syncPopup;
     await tickPopup.waitForLoadState('load');
-    expect(tickPopup.url()).toMatch(/\/popup\.html$/u);
+    expect(tickPopup.url()).toMatch(/\/popup\.html$/v);
     await tickPopup.close();
 
     const expectedPopup = `chrome-extension://${extension.id}/popup.html`;

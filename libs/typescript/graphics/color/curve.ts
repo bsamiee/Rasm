@@ -4,11 +4,7 @@ import { Color } from '#/color';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type CoordinatesInput = {
-    readonly space?: (typeof Color.fields.space)['Type'] | undefined;
-    readonly hue?: NonNullable<RangeOptions['hue']> | undefined;
-    readonly premultiplied?: boolean | undefined;
-};
+type CoordinatesInput = { readonly space?: (typeof Color.fields.space)['Type'] | undefined; readonly hue?: NonNullable<RangeOptions['hue']> | undefined; readonly premultiplied?: boolean | undefined };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -22,21 +18,13 @@ const segments = <A, B>(stops: Array.NonEmptyReadonlyArray<A>, segment: (from: A
     return built;
 };
 
-const ranges = (stops: Array.NonEmptyReadonlyArray<Color>, { space = spaces.OKLab, hue = 'shorter', premultiplied = true }: CoordinatesInput = {}) => ({
-    space,
-    hue,
-    premultiplied,
-    parts: segments(stops, (from, into) => (t: number) => from.mix(into, { space, hue, premultiplied, ratio: t })),
-});
+const ranges = (stops: Array.NonEmptyReadonlyArray<Color>, { space = spaces.OKLab, hue = 'shorter', premultiplied = true }: CoordinatesInput = {}) => ({ space, hue, premultiplied, parts: segments(stops, (from, into) => (t: number) => from.mix(into, { space, hue, premultiplied, ratio: t })) });
 
 const piecewise =
     (parts: Array.NonEmptyReadonlyArray<(t: number) => Color>) =>
     (t: number): Color => {
         const position = t * parts.length;
-        return Option.match(Array.get(parts, Math.floor(position)), {
-            onSome: (part) => part(position % 1),
-            onNone: () => Array.lastNonEmpty(parts)(1),
-        });
+        return Option.match(Array.get(parts, Math.floor(position)), { onSome: (part) => part(position % 1), onNone: () => Array.lastNonEmpty(parts)(1) });
     };
 
 const linear = (stops: Array.NonEmptyReadonlyArray<Color>, coordinates?: CoordinatesInput, progression: (t: number) => number = Function.identity): ((t: number) => Color) => {
@@ -47,11 +35,7 @@ const linear = (stops: Array.NonEmptyReadonlyArray<Color>, coordinates?: Coordin
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Curve = {
-    Coordinates: {
-        space: Schema.optionalKey(Color.fields.space),
-        hue: Schema.optionalKey(Schema.Literals(HUES)),
-        premultiplied: Schema.optionalKey(Schema.Boolean),
-    },
+    Coordinates: { space: Schema.optionalKey(Color.fields.space), hue: Schema.optionalKey(Schema.Literals(HUES)), premultiplied: Schema.optionalKey(Schema.Boolean) },
     segments,
     ranges,
     piecewise,

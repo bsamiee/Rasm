@@ -9,9 +9,7 @@ const CANONICAL = Order.Struct({ size: Order.Struct({ width: Order.Number, heigh
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')({
-    masters: Schema.NonEmptyArray(Master).check(Schema.makeFilter((masters) => Array.window(masters, 2).every(([left, right]) => CANONICAL(left, right) <= 0), { expected: 'masters in canonical ascending size order' })),
-}) {
+class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')({ masters: Schema.NonEmptyArray(Master).check(Schema.makeFilter((masters) => Array.window(masters, 2).every(([left, right]) => CANONICAL(left, right) <= 0), { expected: 'masters in canonical ascending size order' })) }) {
     // --- [CONSTRUCTORS]
 
     static readonly of = (...masters: Array.NonEmptyReadonlyArray<Master>): Icon => Icon.make({ masters: Array.sort(masters, CANONICAL) });

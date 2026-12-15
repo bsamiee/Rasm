@@ -1,9 +1,1 @@
-{
-    "mcpServers": {
-        "atelier": {
-            "type": "http",
-            "url": "http://localhost:7490/",
-            "default_tools_approval_mode": "approve"
-        }
-    }
-}
+{ "mcpServers": { "atelier": { "type": "http", "url": "http://localhost:7490/", "default_tools_approval_mode": "approve" } } }

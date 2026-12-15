@@ -34,10 +34,7 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
     extents() {
         return Box.unionAll(
             this.placed().flatMap(({ run, left, right }) =>
-                Run.match(run, {
-                    Shaped: ({ shaped }) => Option.toArray(shaped.extents()).map((box) => Box.make({ ...box, x: box.x + left })),
-                    Inline: ({ ascent, descent }) => [Box.fromBounds({ minX: left, maxX: right, minY: -descent, maxY: ascent })],
-                }).filter((box) => !box.isEmpty),
+                Run.match(run, { Shaped: ({ shaped }) => Option.toArray(shaped.extents()).map((box) => Box.make({ ...box, x: box.x + left })), Inline: ({ ascent, descent }) => [Box.fromBounds({ minX: left, maxX: right, minY: -descent, maxY: ascent })] }).filter((box) => !box.isEmpty),
             ),
         );
     }

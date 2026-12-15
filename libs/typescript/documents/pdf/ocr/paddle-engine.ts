@@ -11,8 +11,8 @@ import { Recognizer } from '#/ocr/recognizer';
 const ENGINE = { _tag: 'Engine', engine: 'paddle' } as const satisfies PdfError['reason'];
 const FURNITURE: ReadonlySet<LayoutLabel | 'unassigned'> = new Set(['header', 'header_image', 'footer', 'footer_image', 'number'] satisfies readonly LayoutLabel[]);
 const SCRIPTS = new Intl.DisplayNames('en', { type: 'script' });
-const VERSION = /^v(?<version>\d+)-/u;
-const SPACE = /^\s+$/u;
+const VERSION = /^v(?<version>\d+)-/v;
+const SPACE = /^\s+$/v;
 const DEGREES = Math.PI / 180;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -44,11 +44,7 @@ const decodeLines = (held: readonly (readonly Pick<DocumentItem, 'text' | 'box' 
                       .map((group) => {
                           const start = Array.min(Array.map(group, Struct.get('slot')), Order.Number) / graphemes.length;
                           const end = (Array.max(Array.map(group, Struct.get('slot')), Order.Number) + 1) / graphemes.length;
-                          return {
-                              text: group.map(Struct.get('text')).join(''),
-                              quad: { upperLeft: Point.lerp(upperLeft, upperRight, start), upperRight: Point.lerp(upperLeft, upperRight, end), lowerLeft: Point.lerp(lowerLeft, lowerRight, start), lowerRight: Point.lerp(lowerLeft, lowerRight, end) },
-                              confidence,
-                          };
+                          return { text: group.map(Struct.get('text')).join(''), quad: { upperLeft: Point.lerp(upperLeft, upperRight, start), upperRight: Point.lerp(upperLeft, upperRight, end), lowerLeft: Point.lerp(lowerLeft, lowerRight, start), lowerRight: Point.lerp(lowerLeft, lowerRight, end) }, confidence };
                       })
                 : [];
         });

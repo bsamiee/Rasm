@@ -34,9 +34,7 @@ const pack = executor(
         exportOptions: Schema.String.annotate({ description: 'Path to ExportOptions.plist relative to the workspace root, Developer ID export options written when absent' }).pipe(Schema.optionalKey),
         outputs: executor.outputs,
         dryRun: executor.dryRun,
-    }).annotate({
-        description: 'Packages Xcode apps and SwiftPM executables using ditto (.zip by default, Developer ID .dmg under release) and runs codesign, notarytool, stapler, and syspolicy_check when ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID are set',
-    }),
+    }).annotate({ description: 'Packages Xcode apps and SwiftPM executables using ditto (.zip by default, Developer ID .dmg under release) and runs codesign, notarytool, stapler, and syspolicy_check when ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID are set' }),
     function* ({ exports, products, release, exportOptions, dryRun, __unparsed__: words }, { root }) {
         const fs = yield* FileSystem.FileSystem;
         const credentials = yield* Config.all({ ASC_API_KEY_P8: Config.option(Config.NonEmptyString('ASC_API_KEY_P8')), ASC_API_KEY_ID: Config.option(Config.NonEmptyString('ASC_API_KEY_ID')), ASC_API_ISSUER_ID: Config.option(Config.NonEmptyString('ASC_API_ISSUER_ID')) });

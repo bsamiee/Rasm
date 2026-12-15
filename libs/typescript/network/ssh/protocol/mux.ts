@@ -20,15 +20,7 @@ type SessionOptions<E, R> = {
     readonly closeSignal?: boolean | undefined;
 };
 
-type MuxReply = Data.TaggedEnum<{
-    readonly Ok: object;
-    readonly Refused: { readonly detail: string };
-    readonly Alive: { readonly pid: number };
-    readonly RemotePort: { readonly port: number };
-    readonly ExtInfo: { readonly message: string };
-    readonly Proxy: object;
-    readonly Closed: object;
-}>;
+type MuxReply = Data.TaggedEnum<{ readonly Ok: object; readonly Refused: { readonly detail: string }; readonly Alive: { readonly pid: number }; readonly RemotePort: { readonly port: number }; readonly ExtInfo: { readonly message: string }; readonly Proxy: object; readonly Closed: object }>;
 
 type ChannelMessage = Data.TaggedEnum<{
     readonly OpenConfirmation: { readonly remote: number; readonly window: number; readonly packet: number };
@@ -76,12 +68,7 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
 
     static readonly toPlatformError = (error: SshError, { onSftp, ...target }: Pick<Parameters<typeof PlatformError.systemError>[0], 'module' | 'method' | 'pathOrDescriptor'> & { readonly onSftp?: (code: number) => PlatformError.PlatformError }): PlatformError.PlatformError => {
         const system = (_tag: PlatformError.SystemErrorTag) => PlatformError.systemError({ ...target, _tag, description: error.message, cause: error });
-        return SshError.fields.reason.match(error.reason, {
-            Unreachable: () => system(unreachableSystemTag(error.cause)),
-            Refused: () => system('PermissionDenied'),
-            Protocol: () => system('InvalidData'),
-            Sftp: ({ code }) => onSftp?.(code) ?? system('Unknown'),
-        });
+        return SshError.fields.reason.match(error.reason, { Unreachable: () => system(unreachableSystemTag(error.cause)), Refused: () => system('PermissionDenied'), Protocol: () => system('InvalidData'), Sftp: ({ code }) => onSftp?.(code) ?? system('Unknown') });
     };
 
     // --- [WIRE]
@@ -90,10 +77,7 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
 
     private readonly reject = (reply: MuxReply) =>
         Match.value(reply).pipe(
-            Match.tags({
-                Refused: ({ detail }) => SshError.of({ _tag: 'Refused', detail }, this.subject),
-                Closed: () => SshError.of({ _tag: 'Unreachable' }, this.subject),
-            }),
+            Match.tags({ Refused: ({ detail }) => SshError.of({ _tag: 'Refused', detail }, this.subject), Closed: () => SshError.of({ _tag: 'Unreachable' }, this.subject) }),
             Match.orElse(({ _tag }) => SshError.of({ _tag: 'Protocol', detail: `reply ${_tag}` }, this.subject)),
         );
 
@@ -187,13 +171,7 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
             );
             const { remote, packet } = yield* Effect.fromResult(opened);
             const status = Deferred.makeUnsafe<ChildProcessSpawner.ExitStatus, SshError>();
-            const state = TxRef.makeUnsafe({
-                windowBytes: Result.map(opened, Struct.get('window')),
-                windowDelta: 0,
-                closeSent: false,
-                remoteClosed: false,
-                pendingReply: Option.none<Deferred.Deferred<boolean, SshError>>(),
-            });
+            const state = TxRef.makeUnsafe({ windowBytes: Result.map(opened, Struct.get('window')), windowDelta: 0, closeSent: false, remoteClosed: false, pendingReply: Option.none<Deferred.Deferred<boolean, SshError>>() });
             const writeLock = Semaphore.makeUnsafe(1);
             const frameLock = Semaphore.makeUnsafe(1);
             const [data, extended] = yield* Effect.all([Queue.unbounded<Uint8Array, SshError | Cause.Done>(), Queue.unbounded<Uint8Array, SshError | Cause.Done>()]);
@@ -305,7 +283,7 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
                     request,
                 ],
             );
-            const signal = (name: ChildProcess.Signal) => channel.request('signal', name.replace(/^SIG/u, ''));
+            const signal = (name: ChildProcess.Signal) => channel.request('signal', name.replace(/^SIG/v, ''));
             yield* Effect.addFinalizer(() => (options?.closeSignal !== false && !Deferred.isDoneUnsafe(channel.status) ? signal('SIGTERM') : Effect.void).pipe(Effect.ignore));
             const stdinFailure = Deferred.makeUnsafe<never, E>();
             yield* Match.value(options?.stdin).pipe(
@@ -397,10 +375,7 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
     readonly dial = Effect.fn('Mux.dial')(
         { self: this },
         function* (this: Mux, target: Host.HostPort | NetAddress.UnixPathAddress) {
-            const channel = yield* Match.valueTags(target, {
-                HostPort: ({ host, port }) => this.channel('direct-tcpip', [Host.formatHost(host), port, '127.0.0.1', 65_535]),
-                UnixPathAddress: ({ path }) => this.channel('direct-streamlocal@openssh.com', [path, '', 0]),
-            });
+            const channel = yield* Match.valueTags(target, { HostPort: ({ host, port }) => this.channel('direct-tcpip', [Host.formatHost(host), port, '127.0.0.1', 65_535]), UnixPathAddress: ({ path }) => this.channel('direct-streamlocal@openssh.com', [path, '', 0]) });
             yield* Stream.runDrain(channel.stderr).pipe(Effect.ignore, Effect.forkScoped);
             return Socket.make({
                 reader: channel.stdout.pipe(
@@ -483,11 +458,7 @@ const unreachableSystemTag = Match.type<unknown>().pipe(
     Match.orElse(() => 'Unknown'),
 );
 
-const encodeEndpoint = (endpoint: Host.HostPort | NetAddress.UnixPathAddress) =>
-    Match.valueTags(endpoint, {
-        HostPort: ({ host, port }) => [Host.formatHost(host), port] as const,
-        UnixPathAddress: ({ path }) => [path, wire.streamlocal] as const,
-    });
+const encodeEndpoint = (endpoint: Host.HostPort | NetAddress.UnixPathAddress) => Match.valueTags(endpoint, { HostPort: ({ host, port }) => [Host.formatHost(host), port] as const, UnixPathAddress: ({ path }) => [path, wire.streamlocal] as const });
 const encodeForward = (forward: Forward) => [wire.forward[forward._tag], ...encodeEndpoint(forward.bind), ...Forward.matchOrElse(forward, { Dynamic: () => ['socks', 0] as const }, ({ connect }) => encodeEndpoint(connect))];
 
 const refusal = (reader: SshReader) => MuxReply.Refused({ detail: reader.readString() });

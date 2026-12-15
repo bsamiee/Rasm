@@ -9,34 +9,21 @@ const unknown = Binding.Unknown({ origins: HashSet.empty() });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Scope extends Data.Class<{
-    readonly variables: HashMap.HashMap<string, Binding>;
-    readonly unlisted: Binding;
-    readonly positional: Option.Option<readonly Binding[]>;
-    readonly name: string;
-    readonly substitutions: HashMap.HashMap<Node, readonly string[]>;
-}> {
+class Scope extends Data.Class<{ readonly variables: HashMap.HashMap<string, Binding>; readonly unlisted: Binding; readonly positional: Option.Option<readonly Binding[]>; readonly name: string; readonly substitutions: HashMap.HashMap<Node, readonly string[]> }> {
     // --- [READING]
 
-    static readonly identifier = /^[A-Za-z_]\w*$/u;
-    static readonly assignment = /^[A-Za-z_]\w*=/u;
+    static readonly identifier = /^[A-Z_a-z]\w*$/v;
+    static readonly assignment = /^[A-Z_a-z]\w*=/v;
 
     get(name: string): Binding {
         return Match.value(name).pipe(
             Match.when('0', () => Binding.Known({ value: this.name })),
             Match.when('#', () => Binding.from(Option.map(this.positional, (given) => `${given.length}`))),
             Match.when(Match.is('@', '*'), () =>
-                Option.match(this.positional, {
-                    onNone: () => unknown,
-                    onSome: (given) =>
-                        Option.match(Option.all(given.map(Binding.known)), {
-                            onNone: () => Binding.Unknown({ origins: HashSet.fromIterable(Iterable.flatMap(given, Binding.origins)) }),
-                            onSome: (items) => Binding.Listed({ items }),
-                        }),
-                }),
+                Option.match(this.positional, { onNone: () => unknown, onSome: (given) => Option.match(Option.all(given.map(Binding.known)), { onNone: () => Binding.Unknown({ origins: HashSet.fromIterable(Iterable.flatMap(given, Binding.origins)) }), onSome: (items) => Binding.Listed({ items }) }) }),
             ),
             Match.when(
-                (held: string) => /^[1-9]\d*$/u.test(held),
+                (held: string) => /^[1-9]\d*$/v.test(held),
                 (place) => Option.match(this.positional, { onNone: () => unknown, onSome: (given) => given[Number(place) - 1] ?? Binding.Unset() }),
             ),
             Match.orElse(() => HashMap.get(this.variables, name).pipe(Option.getOrElse(() => this.unlisted))),

@@ -12,11 +12,7 @@ const Listing = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.St
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const BlenderVersionActions: versionActions['Class'] = versionActions({
-    options: Schema.Struct({ storeUrl: Manifest.store, platforms: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) }),
-    manifests: [Manifest.file],
-    decode: ({ text, file }) => NxWorkspace.decode(Manifest, file, Manifest.decoding)(text),
-})({
+const BlenderVersionActions: versionActions['Class'] = versionActions({ options: Schema.Struct({ storeUrl: Manifest.store, platforms: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) }), manifests: [Manifest.file], decode: ({ text, file }) => NxWorkspace.decode(Manifest, file, Manifest.decoding)(text) })({
     readVersion: ({ manifest }) => Effect.succeed(manifest.version),
     writeVersion: ({ text, manifest: { document } }, version) => Effect.succeed(patch(text, { ...document, version })),
     readRegistry: Effect.fnUntraced(function* ({ tree, options, read }, { file }) {

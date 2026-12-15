@@ -39,14 +39,7 @@ describe('stylelint-taraz/theme-loader', () => {
             config: {
                 plugins: [...taraz.plugins],
                 referenceFiles: [reference],
-                rules: {
-                    'no-unknown-custom-media': true,
-                    'no-unknown-custom-properties': true,
-                    'value-type-custom-property-required-list': [['color', 'easing-function']],
-                    'declaration-property-value-no-unknown': true,
-                    'taraz/no-unknown-references': true,
-                    'taraz/require-typed-property': true,
-                },
+                rules: { 'no-unknown-custom-media': true, 'no-unknown-custom-properties': true, 'value-type-custom-property-required-list': [['color', 'easing-function']], 'declaration-property-value-no-unknown': true, 'taraz/no-unknown-references': true, 'taraz/require-typed-property': true },
             },
         });
 
@@ -60,11 +53,7 @@ describe('stylelint-taraz/theme-loader', () => {
 
         const result = await stylelint.lint({
             code: '@layer components { @media (--wide) { .card { color: var(--brand); z-index: --double(2); opacity: var(--unavailable); } } }',
-            config: {
-                plugins: [...taraz.plugins],
-                referenceFiles: [themeReference(join(scratch.path, '*.theme'), (file) => readFile(file, 'utf-8'))],
-                rules: { 'taraz/no-unknown-references': true },
-            },
+            config: { plugins: [...taraz.plugins], referenceFiles: [themeReference(join(scratch.path, '*.theme'), (file) => readFile(file, 'utf-8'))], rules: { 'taraz/no-unknown-references': true } },
         });
 
         expect(result.results[0]?.warnings.map(({ text }) => text)).toStrictEqual(['Unexpected unknown custom property "--unavailable" (taraz/no-unknown-references)']);
@@ -75,10 +64,7 @@ describe('stylelint-taraz/theme-loader', () => {
         const sheet = join(scratch.path, 'function.css');
         writeFileSync(sheet, '@function --step(--length <length>) { result: var(--length); } .a { width: --step(red); }', 'utf-8');
 
-        const result = await stylelint.lint({
-            files: [sheet],
-            config: { plugins: [...taraz.plugins], referenceFiles: [sheet], rules: { 'taraz/no-unknown-references': true } },
-        });
+        const result = await stylelint.lint({ files: [sheet], config: { plugins: [...taraz.plugins], referenceFiles: [sheet], rules: { 'taraz/no-unknown-references': true } } });
 
         expect(result.results[0]?.warnings.map(({ text }) => text)).toStrictEqual(['Argument "--length" in "--step()" does not match "<length>" (taraz/no-unknown-references)']);
     });
@@ -88,10 +74,7 @@ describe('stylelint-taraz/theme-loader', () => {
         const reference = join(scratch.path, 'media.css');
         writeFileSync(reference, '@custom-media --b (--a); @custom-media --c (--d); @custom-media --d (--c);', 'utf-8');
 
-        const result = await stylelint.lint({
-            code: '@custom-media --a (--b); @custom-media --c true;',
-            config: { plugins: [...taraz.plugins], referenceFiles: [reference], rules: { 'taraz/no-unknown-references': true } },
-        });
+        const result = await stylelint.lint({ code: '@custom-media --a (--b); @custom-media --c true;', config: { plugins: [...taraz.plugins], referenceFiles: [reference], rules: { 'taraz/no-unknown-references': true } } });
 
         expect(result.results[0]?.warnings.map(({ text }) => text)).toStrictEqual(['Custom media query "--a" participates in a circular definition (taraz/no-unknown-references)']);
     });
@@ -103,15 +86,6 @@ describe('stylelint-taraz/theme-loader', () => {
 
         const reference = themeReference(brokenTheme, () => Promise.reject(new Error('theme render failed')));
 
-        await expect(
-            stylelint.lint({
-                code: '@layer components { .card { color: currentcolor; } }',
-                config: {
-                    plugins: [...taraz.plugins],
-                    referenceFiles: [reference],
-                    rules: { 'taraz/no-unknown-references': true },
-                },
-            }),
-        ).rejects.toThrow('theme render failed');
+        await expect(stylelint.lint({ code: '@layer components { .card { color: currentcolor; } }', config: { plugins: [...taraz.plugins], referenceFiles: [reference], rules: { 'taraz/no-unknown-references': true } } })).rejects.toThrow('theme render failed');
     });
 });

@@ -1,8 +1,1 @@
-{
-    "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "noEmit": true,
-        "types": ["node"]
-    },
-    "include": ["codegen.ts"]
-}
+{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "noEmit": true, "types": ["node"] }, "include": ["codegen.ts"] }

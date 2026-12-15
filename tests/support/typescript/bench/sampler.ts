@@ -28,27 +28,16 @@ interface Reading {
 
 const BATCH_MS = { hrtimeNow: 0.1, performanceNow: 1 };
 const MAX_BATCH = 100_000;
-const PROFILES = {
-    measured: { time: 250, iterations: 25, warmup: true, warmupIterations: 8, warmupTime: 100 },
-    smoke: { time: 0, iterations: 1, warmup: false, warmupIterations: 0, warmupTime: 0 },
-} as const;
+const PROFILES = { measured: { time: 250, iterations: 25, warmup: true, warmupIterations: 8, warmupTime: 100 }, smoke: { time: 0, iterations: 1, warmup: false, warmupIterations: 0, warmupTime: 0 } } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const isOverridden = Schema.is(Schema.Struct({ overriddenDuration: Schema.Finite.check(Schema.isGreaterThan(0)) }));
-const decodeMeta = Schema.decodeUnknownEffect(
-    Schema.Struct({
-        host: Schema.optionalKey(Schema.Struct({ pCoreRatio: Schema.optionalKey(Schema.Finite) })),
-        benchmarks: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ digest: Schema.String, metrics: Schema.Record(Schema.String, Schema.Unknown) }))),
-    }),
-);
+const decodeMeta = Schema.decodeUnknownEffect(Schema.Struct({ host: Schema.optionalKey(Schema.Struct({ pCoreRatio: Schema.optionalKey(Schema.Finite) })), benchmarks: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ digest: Schema.String, metrics: Schema.Record(Schema.String, Schema.Unknown) }))) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const spent = (elapsed: number, batch: number, last: unknown): FnReturnedObject => ({
-    overriddenDuration: batch === 1 && isOverridden(last) ? last.overriddenDuration : elapsed / batch,
-    overriddenIterationCost: elapsed,
-});
+const spent = (elapsed: number, batch: number, last: unknown): FnReturnedObject => ({ overriddenDuration: batch === 1 && isOverridden(last) ? last.overriddenDuration : elapsed / batch, overriddenIterationCost: elapsed });
 
 const hash = async (fingerprint: string): Promise<string> => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(fingerprint))).toHex();
 
@@ -81,10 +70,7 @@ const MODES = {
     },
 };
 
-const EMPTY: { readonly [M in keyof typeof MODES]: Subject['cycle'] } = {
-    sync: { mode: 'sync', run: () => undefined },
-    async: { mode: 'async', run: () => Promise.resolve() },
-};
+const EMPTY: { readonly [M in keyof typeof MODES]: Subject['cycle'] } = { sync: { mode: 'sync', run: () => undefined }, async: { mode: 'async', run: () => Promise.resolve() } };
 
 const bare = <A, E, R>(timing: Effect.Effect<A, E, R>): Effect.Effect<readonly [A, Reading], E, R> => Effect.map(timing, (value) => [value, { host: {}, metrics: {} }] as const);
 
@@ -147,14 +133,7 @@ const Sampler = {
                 const batch = smoke || cold || isolated ? 1 : (batches[key] ?? 10 ** Math.max(0, Math.ceil(Math.log10(target / Number.max(elapsed, target / MAX_BATCH)))));
                 bench.add(name, MODES[mode].timed(fn, batch, bench.now), { ...hooks, async: mode === 'async' });
                 const timed = yield* Effect.fromNullishOr(bench.getTask(name)).pipe(Effect.mapError(failure('lost its task')));
-                const subject: Subject = {
-                    name,
-                    cycle: { mode, run: fn },
-                    batch,
-                    cold,
-                    phase: (effect) => phase(timed, effect),
-                    ...(isolated && { iteration: (effect) => iteration(timed, effect) }),
-                };
+                const subject: Subject = { name, cycle: { mode, run: fn }, batch, cold, phase: (effect) => phase(timed, effect), ...(isolated && { iteration: (effect) => iteration(timed, effect) }) };
                 const [[result, fingerprint], reading] = yield* attempt('timing', () => bench.run()).pipe(
                     Effect.flatMap(([task]) =>
                         Match.value(task?.result).pipe(
@@ -185,10 +164,7 @@ const Sampler = {
         decodeMeta(group.test.meta).pipe(
             Effect.map((held) => {
                 const ratios = [...Array.fromNullishOr(held.host?.pCoreRatio), ...pCoreRatio];
-                return Object.assign(group.test.meta, {
-                    host: { ...host, ...Array.match(ratios, { onEmpty: () => ({}), onNonEmpty: (all) => ({ pCoreRatio: Number.ReducerMin.combineAll(all) }) }) },
-                    benchmarks: { ...held.benchmarks, ...entries },
-                });
+                return Object.assign(group.test.meta, { host: { ...host, ...Array.match(ratios, { onEmpty: () => ({}), onNonEmpty: (all) => ({ pCoreRatio: Number.ReducerMin.combineAll(all) }) }) }, benchmarks: { ...held.benchmarks, ...entries } });
             }),
         ),
 };

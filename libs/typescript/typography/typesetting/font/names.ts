@@ -7,8 +7,8 @@ import { Tag } from '#/font/tag';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LEADING_ZERO = /^(?<sign>-?)0\./u;
-const NON_ALPHANUMERIC = /[^A-Za-z0-9]/gu;
+const LEADING_ZERO = /^(?<sign>-?)0\./v;
+const NON_ALPHANUMERIC = /[^0-9A-Za-z]/gv;
 const UTF8_ENCODER = new TextEncoder();
 const FIXED = 2 ** 16;
 const POSTSCRIPT_LIMIT = 127;
@@ -57,7 +57,7 @@ class Names extends Data.Class<{ readonly strings: ReadonlyMap<number, ReadonlyM
         Tag,
     ]);
     static readonly Generated = Schema.TemplateLiteralParser([
-        Schema.String.check(Schema.isPattern(/^[^_]+$/u)),
+        Schema.String.check(Schema.isPattern(/^[^_]+$/v)),
         '_',
         Schema.String.pipe(Schema.decodeTo(Schema.Array(Names.#Descriptor).check(Schema.isMinLength(1)), { decode: SchemaGetter.split({ separator: '_' }), encode: SchemaGetter.transform(Array.join('_')) })),
     ]).pipe(
@@ -125,10 +125,7 @@ class Names extends Data.Class<{ readonly strings: ReadonlyMap<number, ReadonlyM
             const style = this.findById(subfamilyNameId);
             const stated = Option.flatMap(postscriptNameId, (id) => this.findById(id));
             const postscriptName = yield* Option.match(stated, { onSome: () => Effect.succeed(stated), onNone: () => Option.match(style, { onNone: () => Effect.succeedNone, onSome: (given) => this.generated(given) }) });
-            return {
-                names: { postscriptName, fullName: Option.map(Option.all([this.find('family'), style]), Array.join(' ')), style },
-                keys: Array.getSomes([postscriptName, Option.map(Option.all([this.find('postscriptName'), Option.map(style, (given) => given.replaceAll(' ', '-'))]), Array.join('_'))]),
-            };
+            return { names: { postscriptName, fullName: Option.map(Option.all([this.find('family'), style]), Array.join(' ')), style }, keys: Array.getSomes([postscriptName, Option.map(Option.all([this.find('postscriptName'), Option.map(style, (given) => given.replaceAll(' ', '-'))]), Array.join('_'))]) };
         });
     }
     generated(style: string | Record.ReadonlyRecord<string, number>) {
@@ -155,10 +152,7 @@ const MAC = Record.map(MacEncodings, ({ characters, leads }, script) => {
     const pairs = Option.fromUndefinedOr(PAIRS.get(script));
     return (data: Uint8Array) =>
         Array.mapAccum(data, Option.none<number>(), (lead, byte) =>
-            Option.match(Option.all({ pairs, lead }), {
-                onSome: ({ pairs: decoder, lead: first }) => [Option.none(), decoder.decode(Uint8Array.of(first, byte))] as const,
-                onNone: () => (leads.has(byte) ? ([Option.some(byte), ''] as const) : ([Option.none(), characters.charAt(byte)] as const)),
-            }),
+            Option.match(Option.all({ pairs, lead }), { onSome: ({ pairs: decoder, lead: first }) => [Option.none(), decoder.decode(Uint8Array.of(first, byte))] as const, onNone: () => (leads.has(byte) ? ([Option.some(byte), ''] as const) : ([Option.none(), characters.charAt(byte)] as const)) }),
         )[1].join('');
 });
 const PLATFORMS = new Map<number, (record: typeof Tables.NameRecord.Type) => Option.Option<(data: Uint8Array) => string>>([

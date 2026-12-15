@@ -37,9 +37,7 @@ const placements = Schema.Union([
             encode: SchemaGetter.transform((placement) => ({ ...placement, page: placement.page.number })),
         }),
     ),
-    placed('video', {
-        poster: Schema.optionalKey(Schema.Struct({ assetId: reference('image') }).pipe(Schema.decodeTo(Schema.toType(Asset.cases.image), SchemaTransformation.transform({ decode: ({ assetId }) => assetId, encode: (assetId) => ({ assetId }) })))),
-    }),
+    placed('video', { poster: Schema.optionalKey(Schema.Struct({ assetId: reference('image') }).pipe(Schema.decodeTo(Schema.toType(Asset.cases.image), SchemaTransformation.transform({ decode: ({ assetId }) => assetId, encode: (assetId) => ({ assetId }) })))) }),
 ]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -59,11 +57,7 @@ const Placement: Schema.Codec<typeof placements.Type, typeof placements.Encoded,
 } = Object.assign(placements, {
     focus,
     fromAsset: (asset: (typeof placements.Type)['asset']): Array.NonEmptyReadonlyArray<typeof placements.Type> =>
-        Asset.match(asset, {
-            pdf: (document: PdfAsset) => Array.map(document.sheets, (page) => ({ kind: 'pdf', asset: document, page }) as const),
-            video: (video: VideoAsset) => [{ kind: 'video', asset: video }] as const,
-            image: (image: ImageAsset) => [{ kind: 'image', asset: image, role: 'drawing' }] as const,
-        }),
+        Asset.match(asset, { pdf: (document: PdfAsset) => Array.map(document.sheets, (page) => ({ kind: 'pdf', asset: document, page }) as const), video: (video: VideoAsset) => [{ kind: 'video', asset: video }] as const, image: (image: ImageAsset) => [{ kind: 'image', asset: image, role: 'drawing' }] as const }),
     ratio: (placement: typeof placements.Type) => {
         const { width, height } = dimensions(placement);
         return width / height;

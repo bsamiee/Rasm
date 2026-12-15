@@ -78,14 +78,14 @@ describe('@rasm/nx-unreal projects and metadata', () => {
         expect(first.nodes['Marker']?.data.targets?.['build']?.outputs).toStrictEqual([String.raw`{workspaceRoot}/games\[1\]/Plugins/Marker/Saved/package`]);
         expect(first.nodes['Marker']?.data.targets?.['build']?.inputs).not.toContain(String.raw`{workspaceRoot}/games\[1\]/Plugins/Marker/**/*`);
         expect(second.nodes['Marker']?.data.targets?.['install']?.options).toMatchObject({ users: ['games[1]/Game/Game.uproject', 'games[2]/Other/Other.uproject'] });
-        await expect(workspace.graph(plugin, { outputPath: '' })).rejects.toSatisfy(refused(/outputPath/u));
-        await expect(workspace.graph(plugin, { buildTargetName: '' })).rejects.toSatisfy(refused(/buildTargetName/u));
+        await expect(workspace.graph(plugin, { outputPath: '' })).rejects.toSatisfy(refused(/outputPath/v));
+        await expect(workspace.graph(plugin, { buildTargetName: '' })).rejects.toSatisfy(refused(/buildTargetName/v));
     });
 
     it('refuses a malformed descriptor, naming the file', async ({ workspace }) => {
         const pending = workspace.write({ 'Broken/Broken.uplugin': '{ bad' }).graph(plugin);
 
-        await expect(pending).rejects.toSatisfy(refused(/^Broken\/Broken\.uplugin: undecodable/u));
+        await expect(pending).rejects.toSatisfy(refused(/^Broken\/Broken\.uplugin: undecodable/v));
     });
 
     it('handles {workspaceRoot} outputPath without double-prefixing, empty platforms for Windows-only plugins, and non-releasable empty VersionName', async ({ workspace }) => {

@@ -30,11 +30,7 @@ const showToast = ({ text, zoom, share }: { readonly text: string; readonly zoom
                     }),
                 ),
             );
-            Object.assign(surface, {
-                ariaLive: 'off',
-                onanimationend: hide,
-                onkeydown: ({ key }): void => (key === 'Escape' ? hide() : undefined),
-            } satisfies Partial<HTMLOutputElement>);
+            Object.assign(surface, { ariaLive: 'off', onanimationend: hide, onkeydown: ({ key }): void => (key === 'Escape' ? hide() : undefined) } satisfies Partial<HTMLOutputElement>);
             surface
                 .getAnimations()
                 .filter((animation) => animation instanceof CSSAnimation)

@@ -17,13 +17,7 @@ const segmentersFor = BoundedCache.make(SEGMENTER_CACHE_LIMIT, (tag: string) => 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const DisplayAvatar = Html.component({
-    name: 'DisplayAvatar',
-    props: Schema.Struct({ ...AvatarProps.fields, name: Schema.String }),
-    model: Schema.Null,
-    message: Schema.Never,
-    reads: { locale: { provider: Messages.Locale, optional: true } },
-}).make({
+const DisplayAvatar = Html.component({ name: 'DisplayAvatar', props: Schema.Struct({ ...AvatarProps.fields, name: Schema.String }), model: Schema.Null, message: Schema.Never, reads: { locale: { provider: Messages.Locale, optional: true } } }).make({
     init: () => null,
     update: ($) => $.model,
     view: (h) => {

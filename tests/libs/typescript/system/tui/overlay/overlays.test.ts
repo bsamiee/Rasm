@@ -71,11 +71,7 @@ const PaletteCase = OpenTui.component({ name: 'PaletteCase', model: Schema.Null,
 });
 
 const ToastCase = Component.provide(
-    OpenTui.component({ name: 'ToastCase', model: Schema.Null, message: ToastMessage }).make({
-        init: () => null,
-        update: ($, action) => $.run(ChangeToast.make({ action })),
-        view: (h) => h.box.children(Toaster(h, { props: { limit: 2, ground: 'panel' } })),
-    }),
+    OpenTui.component({ name: 'ToastCase', model: Schema.Null, message: ToastMessage }).make({ init: () => null, update: ($, action) => $.run(ChangeToast.make({ action })), view: (h) => h.box.children(Toaster(h, { props: { limit: 2, ground: 'panel' } })) }),
     ChangeToast.toLayer(
         Effect.map(
             Effect.context<AtomRegistry.AtomRegistry>(),

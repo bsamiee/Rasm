@@ -17,20 +17,12 @@ const { TypographyCorpus } = await import('#/corpus');
 
 describe('@rasm/harfbuzz', () => {
     it('loads the HarfBuzz WASM module graph in a fresh worker', async ({ bench }) => {
-        await BenchmarkCase.async(bench, 'harfbuzz.load cold', {
-            work: () => Effect.runPromise(Wasm.cold('harfbuzzjs')),
-            validate: ({ proof }) => assert.match(proof, /^\d+\.\d+\.\d+/u),
-            fingerprint: Struct.get('proof'),
-        }).run();
+        await BenchmarkCase.async(bench, 'harfbuzz.load cold', { work: () => Effect.runPromise(Wasm.cold('harfbuzzjs')), validate: ({ proof }) => assert.match(proof, /^\d+\.\d+\.\d+/v), fingerprint: Struct.get('proof') }).run();
     });
 
     it('shapes Latin, Naskh and Nastaliq in warm buffers', async ({ bench, onTestFinished }) => {
         const fonts = await Effect.runPromise(TypographyCorpus.read.pipe(Effect.flatMap(TypographyCorpus.open)));
-        const sources = {
-            latin: { face: fonts.inter, corpus: TypographyCorpus.latin },
-            naskh: { face: fonts.naskh, corpus: TypographyCorpus.persian },
-            nastaliq: { face: fonts.nastaliq, corpus: TypographyCorpus.persian },
-        };
+        const sources = { latin: { face: fonts.inter, corpus: TypographyCorpus.latin }, naskh: { face: fonts.naskh, corpus: TypographyCorpus.persian }, nastaliq: { face: fonts.nastaliq, corpus: TypographyCorpus.persian } };
         const resources = new Map(
             Record.collect(sources, (script, { face: { sfnt } }) => {
                 const blob = new harfbuzz.module.Blob(sfnt.data);

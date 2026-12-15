@@ -7,11 +7,7 @@ const optional = <S extends Schema.Constraint>(schema: S) => Schema.OptionFromOp
 const namedCode = { name: Schema.String, code: Schema.String };
 const Term = Schema.Struct({ ...namedCode, respondsTo: Schema.String.pipe(Schema.Array, Schema.optionalKey) });
 const typedValue = { types: Schema.Array(Schema.String), list: Schema.Boolean };
-const Command = Schema.Struct({
-    ...namedCode,
-    parameters: Schema.Array(Schema.Struct({ ...namedCode, ...typedValue, enumerators: Schema.Array(Term) })),
-    result: Schema.optionalKey(Schema.Struct(typedValue)),
-});
+const Command = Schema.Struct({ ...namedCode, parameters: Schema.Array(Schema.Struct({ ...namedCode, ...typedValue, enumerators: Schema.Array(Term) })), result: Schema.optionalKey(Schema.Struct(typedValue)) });
 const Kind = Schema.Literals(['suite', 'command', 'class', 'record-type', 'value-type', 'enumeration']);
 class Installation extends Schema.Opaque<Installation>()(
     Schema.Struct({
@@ -27,20 +23,9 @@ class Installation extends Schema.Opaque<Installation>()(
         documentTypes: Schema.Struct({ role: Schema.optionalKey(Schema.String), extensions: Schema.Array(Schema.String) }).pipe(Schema.Array, optional),
         urlSchemes: Schema.String.pipe(Schema.Array, optional),
         multipleInstancesProhibited: optional(Schema.Boolean),
-        quarantine: optional(
-            Schema.Struct({
-                type: Schema.optionalKey(Schema.String),
-                agentName: Schema.optionalKey(Schema.String),
-                timeStamp: Schema.optionalKey(Schema.DateTimeUtcFromString),
-            }),
-        ),
+        quarantine: optional(Schema.Struct({ type: Schema.optionalKey(Schema.String), agentName: Schema.optionalKey(Schema.String), timeStamp: Schema.optionalKey(Schema.DateTimeUtcFromString) })),
         claim: optional(Schema.Struct({ prefixes: Schema.Array(Schema.String), server: Schema.String, scope: Schema.String })),
-        appIntents: Schema.Struct({
-            identifier: Schema.String,
-            title: Schema.optionalKey(Schema.String),
-            openAppWhenRun: Schema.Boolean,
-            parameters: Schema.Array(Schema.Struct({ name: Schema.String, isOptional: Schema.Boolean })),
-        }).pipe(Schema.Array, optional),
+        appIntents: Schema.Struct({ identifier: Schema.String, title: Schema.optionalKey(Schema.String), openAppWhenRun: Schema.Boolean, parameters: Schema.Array(Schema.Struct({ name: Schema.String, isOptional: Schema.Boolean })) }).pipe(Schema.Array, optional),
         unread: AutomationError.Stated.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
     }),
 ) {

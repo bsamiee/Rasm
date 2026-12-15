@@ -17,11 +17,7 @@ const rowidAliases: ReadonlySet<string> = new Set(['rowid', 'oid', '_rowid_']);
 
 // --- [QUERIES]
 
-const readAutoVacuum = SqlSchema.findOne({
-    Request: Schema.Void,
-    Result: Schema.Struct({ stale: Schema.BooleanFromBit }),
-    execute: () => SqlClient.SqlClient.use((sql) => sql`SELECT auto_vacuum <> 2 AS stale FROM pragma_auto_vacuum`),
-});
+const readAutoVacuum = SqlSchema.findOne({ Request: Schema.Void, Result: Schema.Struct({ stale: Schema.BooleanFromBit }), execute: () => SqlClient.SqlClient.use((sql) => sql`SELECT auto_vacuum <> 2 AS stale FROM pragma_auto_vacuum`) });
 const observeSchema = SqlSchema.findOne({
     Request: Schema.Array(Schema.String),
     Result: Schema.Struct({
@@ -66,10 +62,7 @@ const unpreservedForeignKey = ({ clause, deferClause }: Pick<ForeignKeyTableCons
 const unpreservedColumnConstraint = Match.type<ColumnConstraint>().pipe(
     Match.discriminator('type')('DefaultColumnConstraint', 'GeneratedColumnConstraint', Function.constFalse),
     Match.discriminator('type')('PrimaryKeyColumnConstraint', 'UniqueColumnConstraint', 'CheckColumnConstraint', 'CollateColumnConstraint', 'DeferColumnConstraint', Function.constTrue),
-    Match.discriminatorsExhaustive('type')({
-        NotNullColumnConstraint: ({ conflictClause }) => conflictClause !== undefined,
-        ForeignKeyColumnConstraint: unpreservedForeignKey,
-    }),
+    Match.discriminatorsExhaustive('type')({ NotNullColumnConstraint: ({ conflictClause }) => conflictClause !== undefined, ForeignKeyColumnConstraint: unpreservedForeignKey }),
 );
 
 // --- [DIALECT]
@@ -77,10 +70,7 @@ const unpreservedColumnConstraint = Match.type<ColumnConstraint>().pipe(
 const inlineComment = ((sql, _, identity) => ({ inline: sql.literal(` /* ${Formatter.formatJson(identity).replaceAll('*/', String.raw`*\/`)} */`) }) as const) satisfies Engine['Service']['comment'];
 const decodeHighlights = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.NullOr(Schema.String))));
 const valueSource: Engine['Service']['rows']['valueSource'] = (sql, body) => sql`json_each(${body}) e`;
-const domainChecks: Partial<Record.ReadonlyRecord<Column['kind'], (sql: SqlClient.SqlClient, subject: Statement.Fragment) => Statement.Fragment>> = {
-    boolean: (sql, subject) => sql`${subject} IN (0, 1)`,
-    json: (sql, subject) => sql`json_valid(${subject})`,
-};
+const domainChecks: Partial<Record.ReadonlyRecord<Column['kind'], (sql: SqlClient.SqlClient, subject: Statement.Fragment) => Statement.Fragment>> = { boolean: (sql, subject) => sql`${subject} IN (0, 1)`, json: (sql, subject) => sql`json_valid(${subject})` };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -99,7 +89,7 @@ const sqliteDialect = <const F extends boolean = true>(
                 (uri) =>
                     Option.exists(
                         Option.fromNullOr(URL.parse(uri)),
-                        ({ pathname, searchParams }) => pathname !== '/' && pathname !== '/:memory:' && searchParams.get('vfs') !== 'memdb' && !/^(?:ro|memory)$/u.test(searchParams.get('mode') ?? '') && !/^(?:[1-9]|true$|yes$|on$)/iu.test(searchParams.get('immutable') ?? ''),
+                        ({ pathname, searchParams }) => pathname !== '/' && pathname !== '/:memory:' && searchParams.get('vfs') !== 'memdb' && !/^(?:memory|ro)$/v.test(searchParams.get('mode') ?? '') && !/^(?:[1-9]|on$|true$|yes$)/iv.test(searchParams.get('immutable') ?? ''),
                     ),
             ),
             Match.orElse(Function.constTrue),
@@ -385,10 +375,7 @@ const sqliteDialect = <const F extends boolean = true>(
                     ...rebuilding.map(Struct.get('create')),
                     ...Array.match(
                         rebuilding.filter(({ live }) => live.autoincrement),
-                        {
-                            onEmpty: Array.empty,
-                            onNonEmpty: (counted) => [sql`INSERT INTO sqlite_sequence (name, seq) SELECT m.value, s.seq FROM sqlite_sequence s JOIN json_each(${Formatter.formatJson(Record.fromIterableWith(counted, ({ declared: { name }, staging }) => [name, staging]))}) m ON m.key = s.name`],
-                        },
+                        { onEmpty: Array.empty, onNonEmpty: (counted) => [sql`INSERT INTO sqlite_sequence (name, seq) SELECT m.value, s.seq FROM sqlite_sequence s JOIN json_each(${Formatter.formatJson(Record.fromIterableWith(counted, ({ declared: { name }, staging }) => [name, staging]))}) m ON m.key = s.name`] },
                     ),
                     ...rebuilding.map(Struct.get('copy')),
                     ...rebuilding.map(({ table }) => sql`DROP TABLE ${table}`),
@@ -397,10 +384,7 @@ const sqliteDialect = <const F extends boolean = true>(
                     ...(needsOptimize ? [sql`PRAGMA optimize`] : []),
                 ],
                 concurrent: [],
-                undeclared: {
-                    indexes: tables.flatMap(({ undeclared }) => undeclared.map(Struct.get('name'))),
-                    references: tables.flatMap(({ declared, undeclaredReferences }) => undeclaredReferences.map(({ columns, target }) => ({ table: declared.name, columns, target }))),
-                },
+                undeclared: { indexes: tables.flatMap(({ undeclared }) => undeclared.map(Struct.get('name'))), references: tables.flatMap(({ declared, undeclaredReferences }) => undeclaredReferences.map(({ columns, target }) => ({ table: declared.name, columns, target }))) },
             });
         }),
     }).pipe(Context.add(Engine.Writes, writes));
@@ -408,15 +392,9 @@ const sqliteDialect = <const F extends boolean = true>(
         const virtual = sql(`${name}_fts`);
         const { filter, rank, order, mark, unmarked } =
             Table.Tokenizer.$is('Trigram')(searchable.tokenizer) && Iterator.from(text).drop(2).next().done === true
-                ? {
-                      filter: sql.or(searchable.columns.map((entry) => sql`${virtual}.${sql(entry.name)} LIKE ${pattern} ESCAPE '\\'`)),
-                      rank: sql.literal('0'),
-                      order: keys(prefix),
-                      mark: (column: string) => sql`${virtual}.${sql(column)}`,
-                      unmarked: marks,
-                  }
+                ? { filter: sql.or(searchable.columns.map((entry) => sql`${virtual}.${sql(entry.name)} LIKE ${pattern} ESCAPE '\\'`)), rank: sql.literal('0'), order: keys(prefix), mark: (column: string) => sql`${virtual}.${sql(column)}`, unmarked: marks }
                 : {
-                      filter: sql`${virtual} MATCH ${Table.Tokenizer.$match(searchable.tokenizer, { Trigram: () => [text], Words: () => text.trim().split(/\s+/u) })
+                      filter: sql`${virtual} MATCH ${Table.Tokenizer.$match(searchable.tokenizer, { Trigram: () => [text], Words: () => text.trim().split(/\s+/v) })
                           .map((term) => `"${term.replaceAll('"', '""')}"`)
                           .join(' ')}`,
                       rank: sql`-${virtual}."rank"`,
@@ -424,10 +402,7 @@ const sqliteDialect = <const F extends boolean = true>(
                       mark: (_: string, index: number, { open, close }: Option.Option.Value<typeof marks>) => sql`highlight(${virtual}, ${sql.literal(index.toString())}, ${open}, ${close})`,
                       unmarked: Option.none(),
                   };
-        const marked = Option.match(marks, {
-            onNone: () => sql.literal('NULL'),
-            onSome: (pair) => sql`json_object(${sql.csv(searchable.columns.flatMap((entry, index) => [Reconciliation.literal(entry.name), mark(entry.name, index, pair)]))})`,
-        });
+        const marked = Option.match(marks, { onNone: () => sql.literal('NULL'), onSome: (pair) => sql`json_object(${sql.csv(searchable.columns.flatMap((entry, index) => [Reconciliation.literal(entry.name), mark(entry.name, index, pair)]))})` });
         const statement = sql`SELECT ${projection(prefix)}, ${rank} AS ${aliases.rank}, ${marked} AS ${aliases.highlight} FROM ${virtual} JOIN ${table} ON ${table}."rowid" = ${virtual}."rowid" WHERE ${filter} ORDER BY ${order} LIMIT ${limit}`;
         return Option.match(unmarked, {
             onNone: () => statement,
@@ -436,12 +411,7 @@ const sqliteDialect = <const F extends boolean = true>(
                 const matcher = new RegExp(RegExp.escape(text), 'giu');
                 return Effect.map(
                     statement,
-                    Array.map((row) =>
-                        Option.match(decodeHighlights(row[alias]), {
-                            onNone: () => row,
-                            onSome: (decoded) => ({ ...row, [alias]: Formatter.formatJson(Record.map(decoded, (value) => value?.replaceAll(matcher, (found) => `${open}${found}${close}`) ?? null)) }),
-                        }),
-                    ),
+                    Array.map((row) => Option.match(decodeHighlights(row[alias]), { onNone: () => row, onSome: (decoded) => ({ ...row, [alias]: Formatter.formatJson(Record.map(decoded, (value) => value?.replaceAll(matcher, (found) => `${open}${found}${close}`) ?? null)) }) })),
                 );
             },
         });

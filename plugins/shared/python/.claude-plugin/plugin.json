@@ -1,12 +1,6 @@
 {
     "name": "python",
     "description": "Python result and record types, cyclopts, expression, msgspec, pydantic, telemetry, docstrings, and debugging",
-    "author": {
-        "name": "Bardia Samiee"
-    },
-    "interface": {
-        "displayName": "Python",
-        "shortDescription": "Python result and record types, cyclopts, expression, msgspec, pydantic, telemetry, docstrings, and debugging",
-        "brandColor": "#090909"
-    }
+    "author": { "name": "Bardia Samiee" },
+    "interface": { "displayName": "Python", "shortDescription": "Python result and record types, cyclopts, expression, msgspec, pydantic, telemetry, docstrings, and debugging", "brandColor": "#090909" }
 }

@@ -45,17 +45,7 @@ const listening = Effect.fnUntraced(function* <A, R>(listener: Effect.Effect<A, 
     assertTrue(NetAddress.isInetAddress(address), 'the peer listener must bind to an IP address');
     return { links: yield* Deferred.await(ready), port: address.port };
 });
-const dialing = Effect.fnUntraced(function* (
-    port: number,
-    instance: string,
-    {
-        identity = Effect.succeed({ name: 'extension', instance }),
-        host = '127.0.0.1',
-    }: {
-        readonly identity?: Effect.Effect<Identity, Cause.UnknownError>;
-        readonly host?: string;
-    } = {},
-) {
+const dialing = Effect.fnUntraced(function* (port: number, instance: string, { identity = Effect.succeed({ name: 'extension', instance }), host = '127.0.0.1' }: { readonly identity?: Effect.Effect<Identity, Cause.UnknownError>; readonly host?: string } = {}) {
     const dials = yield* Ref.make(0);
     const read = yield* Deferred.make<void>();
     const opened = yield* Deferred.make<void>();

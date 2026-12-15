@@ -18,13 +18,7 @@ const ServerRpcs = RpcGroup.make(Rpc.make('greet', { payload: { name: Schema.Str
 const queueSocket = (incoming: Queue.Queue<Uint8Array | string, Cause.Done>, outgoing: Queue.Queue<Uint8Array | string, Cause.Done>): Socket.Socket => {
     const pull = Queue.takeAll(incoming).pipe(Effect.mapError(() => Socket.SocketError.make({ reason: Socket.SocketCloseError.make({ code: 1000 }) })));
     const write = (chunk: Uint8Array | string | Socket.CloseEvent) => (Socket.isCloseEvent(chunk) ? Queue.end(outgoing).pipe(Effect.asVoid) : Queue.offer(outgoing, chunk).pipe(Effect.asVoid));
-    return Socket.make({
-        reader: Effect.succeed({ pull, upgrade: Socket.SocketUpgradeError.unsupported }),
-        writer: Effect.succeed({
-            write,
-            writeAll: (chunks) => Effect.forEach(chunks, write, { discard: true }),
-        }),
-    });
+    return Socket.make({ reader: Effect.succeed({ pull, upgrade: Socket.SocketUpgradeError.unsupported }), writer: Effect.succeed({ write, writeAll: (chunks) => Effect.forEach(chunks, write, { discard: true }) }) });
 };
 
 const makeSocketPair = Effect.fnUntraced(function* () {
@@ -62,9 +56,7 @@ describe(Duplex.connect, () => {
             const [leftSocket, rightSocket] = yield* makeSocketPair();
             const [entered, release] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
             const local = ClientRpcs.toLayer({ notify: ({ text }) => Effect.succeed(text) });
-            const remote = ServerRpcs.toLayer({
-                greet: ({ name }) => (name === 'first' ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as('first done')) : Effect.succeed('second done')),
-            });
+            const remote = ServerRpcs.toLayer({ greet: ({ name }) => (name === 'first' ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as('first done')) : Effect.succeed('second done')) });
             const left = yield* Duplex.connect(leftSocket, { local: ClientRpcs, remote: ServerRpcs }).pipe(Effect.provide([local, RpcSerialization.layerNdjson]));
             yield* Duplex.connect(rightSocket, { local: ServerRpcs, remote: ClientRpcs }).pipe(Effect.provide([remote, RpcSerialization.layerNdjson]));
             const first = yield* Effect.forkChild(left.client.greet({ name: 'first' }));
@@ -83,10 +75,7 @@ describe(Duplex.connect, () => {
             const finalized = yield* Deferred.make<void>();
             const feed = RpcGroup.make(Rpc.make('events', { success: Schema.String, stream: true }), Rpc.make('ping', { success: Schema.String }));
             const local = ClientRpcs.toLayer({ notify: ({ text }) => Effect.succeed(text) });
-            const remote = feed.toLayer({
-                events: () => Stream.concat(Stream.make('first'), Stream.never).pipe(Stream.ensuring(Deferred.succeed(finalized, undefined))),
-                ping: () => Effect.succeed('pong'),
-            });
+            const remote = feed.toLayer({ events: () => Stream.concat(Stream.make('first'), Stream.never).pipe(Stream.ensuring(Deferred.succeed(finalized, undefined))), ping: () => Effect.succeed('pong') });
             const serialization = RpcSerialization.layerNdJsonRpc({ controlMessages: true });
             const left = yield* Duplex.connect(leftSocket, { local: ClientRpcs, remote: feed }).pipe(Effect.provide([local, serialization]));
             yield* Duplex.connect(rightSocket, { local: feed, remote: ClientRpcs }).pipe(Effect.provide([remote, serialization]));
@@ -102,13 +91,7 @@ describe(Duplex.connect, () => {
             const [leftSocket] = yield* makeSocketPair();
             const timedOut = yield* Ref.make(false);
             const leftHandlers = ClientRpcs.toLayer({ notify: ({ text }) => Effect.succeed(text) });
-            const connection = yield* Duplex.connect(leftSocket, {
-                local: ClientRpcs,
-                remote: ServerRpcs,
-                pingInterval: Duration.seconds(1),
-                pingTimeout: Duration.seconds(2),
-                onPingTimeout: Ref.set(timedOut, true),
-            }).pipe(Effect.provide([leftHandlers, RpcSerialization.layerNdjson]));
+            const connection = yield* Duplex.connect(leftSocket, { local: ClientRpcs, remote: ServerRpcs, pingInterval: Duration.seconds(1), pingTimeout: Duration.seconds(2), onPingTimeout: Ref.set(timedOut, true) }).pipe(Effect.provide([leftHandlers, RpcSerialization.layerNdjson]));
 
             const callFiber = yield* connection.client.greet({ name: 'silent' }).pipe(Effect.exit, Effect.forkChild);
             yield* TestClock.adjust(Duration.seconds(1));

@@ -54,13 +54,7 @@ it('encodes reference objects and native collections, preserving validity but no
             ]),
             tags: new Set(['a', 'b']),
         }),
-        {
-            page: { type: 'Page', specifier: '/document[0]/page[@id=4]', name: '4', valid: true },
-            stale: { type: 'Page', specifier: '/document[0]/page[@id=9]', valid: false },
-            pages: { type: 'Pages', specifier: '/document[0]/page', length: 2 },
-            sizes: { w: 12, h: 18 },
-            tags: ['a', 'b'],
-        },
+        { page: { type: 'Page', specifier: '/document[0]/page[@id=4]', name: '4', valid: true }, stale: { type: 'Page', specifier: '/document[0]/page[@id=9]', valid: false }, pages: { type: 'Pages', specifier: '/document[0]/page', length: 2 }, sizes: { w: 12, h: 18 }, tags: ['a', 'b'] },
     );
 });
 

@@ -39,12 +39,7 @@ const layoutProof = (lines: readonly Line[]) =>
         line.hang.start,
         line.hang.end,
         Record.toEntries(line.addedWidths),
-        line.runs.map(
-            Line.Run.match({
-                Shaped: ({ shaped, span }) => [span.start, span.end, shaped.glyphs.map(({ glyph, cluster, xAdvance, yAdvance, xOffset, yOffset, scale }) => [glyph, cluster, xAdvance, yAdvance, xOffset, yOffset, scale.x, scale.y])],
-                Inline: ({ span, width }) => [span.start, span.end, width],
-            }),
-        ),
+        line.runs.map(Line.Run.match({ Shaped: ({ shaped, span }) => [span.start, span.end, shaped.glyphs.map(({ glyph, cluster, xAdvance, yAdvance, xOffset, yOffset, scale }) => [glyph, cluster, xAdvance, yAdvance, xOffset, yOffset, scale.x, scale.y])], Inline: ({ span, width }) => [span.start, span.end, width] })),
     ]);
 
 const buildDocument = (stack: FontStack, breaking: ParagraphStyle['breaking'], count: number) =>
@@ -52,14 +47,7 @@ const buildDocument = (stack: FontStack, breaking: ParagraphStyle['breaking'], c
         Array.makeBy(count, (index) => index),
         (index) => {
             const text = TypographyCorpus.text(Array.getUnsafe([TypographyCorpus.latin, TypographyCorpus.persian, TypographyCorpus.mixed], index % 3), 480 + (index % 5) * 15).trim();
-            const style = ParagraphStyle.make({
-                alignment: TYPOGRAPHY.alignment.schema.cases.Justified.make({}),
-                breaking,
-                margins: MARGINS,
-                kashida: KASHIDA,
-                priority: { word: 9 },
-                spacing: { word: { min: 0.8, desired: 1, max: 1.5 } },
-            });
+            const style = ParagraphStyle.make({ alignment: TYPOGRAPHY.alignment.schema.cases.Justified.make({}), breaking, margins: MARGINS, kashida: KASHIDA, priority: { word: 9 }, spacing: { word: { min: 0.8, desired: 1, max: 1.5 } } });
             return Paragraph.of(text, style, [Paragraph.Styled.Text({ span: Span.of(text), style: BODY_STYLE, font: stack })]);
         },
     );
@@ -141,12 +129,7 @@ describe('@rasm/typography', () => {
             const heading = TypographyCorpus.text('AVATAR WAVE TYPOGRAPHY ARCHITECTURAL DRAFTING — OFFICE FLOOR PLAN AND EDITORIAL SPACING ', pairs + 1);
             const mixed = TypographyCorpus.text(TypographyCorpus.mixed, pairs + 1);
             const runs = Array.prepend(
-                Array.makeBy(Math.ceil(pairs / 4), (index) => ({
-                    span: Span.make({ start: 1 + index * 4, end: Math.min(heading.length, 5 + index * 4) }),
-                    face: fonts.serif,
-                    synthesis: Face.Synthesis.make({}),
-                    style: Array.getUnsafe(styles, (index + 1) % styles.length),
-                })),
+                Array.makeBy(Math.ceil(pairs / 4), (index) => ({ span: Span.make({ start: 1 + index * 4, end: Math.min(heading.length, 5 + index * 4) }), face: fonts.serif, synthesis: Face.Synthesis.make({}), style: Array.getUnsafe(styles, (index + 1) % styles.length) })),
                 { span: Span.make({ start: 0, end: 1 }), face: fonts.serif, synthesis: Face.Synthesis.make({}), style: Array.getUnsafe(styles, 0) },
             );
             const bidi = BidiInfo.of(heading, Option.some('LTR'));
@@ -189,12 +172,7 @@ describe('@rasm/typography', () => {
                 { face: fonts.serif, data: data.serif, text: TypographyCorpus.latin },
                 { face: fonts.naskh, data: data.naskh, text: TypographyCorpus.persian },
                 { face: fonts.nastaliq, data: data.nastaliq, text: TypographyCorpus.persian },
-            ].map(({ face, data: bytes, text }) => ({
-                face,
-                text,
-                source: Face.Source.make({ data: bytes }),
-                plan: Subset.Plan.make({ unicodes: { _tag: 'Text', text }, axes: { wght: { _tag: 'Pinned', value: 600 } }, container: 'woff2', glyphIds: 'retain' }),
-            }));
+            ].map(({ face, data: bytes, text }) => ({ face, text, source: Face.Source.make({ data: bytes }), plan: Subset.Plan.make({ unicodes: { _tag: 'Text', text }, axes: { wght: { _tag: 'Pinned', value: 600 } }, container: 'woff2', glyphIds: 'retain' }) }));
             yield* Effect.forEach(
                 plans,
                 Effect.fnUntraced(function* ({ face, text, plan }) {

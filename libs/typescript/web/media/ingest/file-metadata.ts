@@ -9,10 +9,7 @@ const tag = Schema.optionalKey(Schema.String).pipe(Schema.decodeTo(Schema.option
 const stamp = Schema.optionalKey(Schema.String).pipe(
     Schema.decodeTo(
         Schema.optionalKey(Schema.String),
-        SchemaTransformation.transformOptional({
-            decode: Option.flatMap((value) => Option.map(DateTime.makeZonedFromString(value.replace(/^(?<year>\d{4}):(?<month>\d{2}):(?<day>\d{2}) /u, '$<year>-$<month>-$<day>T').replace(/Z$/u, '+00:00')), DateTime.formatIsoZoned)),
-            encode: Function.identity,
-        }),
+        SchemaTransformation.transformOptional({ decode: Option.flatMap((value) => Option.map(DateTime.makeZonedFromString(value.replace(/^(?<year>\d{4}):(?<month>\d{2}):(?<day>\d{2}) /v, '$<year>-$<month>-$<day>T').replace(/Z$/v, '+00:00')), DateTime.formatIsoZoned)), encode: Function.identity }),
     ),
 );
 const Tags = Schema.Struct({ DateTimeOriginal: stamp, CreateDate: stamp, Creator: tag, Copyright: tag, Make: tag, Model: tag, LensModel: tag, ProfileDescription: tag });

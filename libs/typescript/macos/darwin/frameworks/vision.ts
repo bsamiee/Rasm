@@ -48,13 +48,7 @@ const Line = Schema.Struct({
     shouldWrapToNextLine: Schema.optionalKey(Schema.Boolean),
 });
 
-const Text = Schema.Struct({
-    transcript: Schema.String,
-    bounds: Schema.optionalKey(Bounds),
-    alignment: Schema.optionalKey(Schema.String),
-    lines: Schema.Array(Line),
-    words: Word.pipe(Schema.Array, Schema.optionalKey),
-});
+const Text = Schema.Struct({ transcript: Schema.String, bounds: Schema.optionalKey(Bounds), alignment: Schema.optionalKey(Schema.String), lines: Schema.Array(Line), words: Word.pipe(Schema.Array, Schema.optionalKey) });
 
 const Child = Schema.suspend((): Schema.Codec<DocumentContainer, unknown> => DocumentContainer);
 const Span = Schema.Tuple([Schema.Natural, Schema.Natural]);
@@ -66,29 +60,13 @@ class DocumentContainer extends Schema.Opaque<DocumentContainer>()(
         title: Schema.optionalKey(Text),
         paragraphs: Schema.Array(Text),
         barcodes: Schema.Array(Schema.Struct({ symbology: Schema.String, payloadText: Schema.optionalKey(Schema.String), payloadData: Schema.optionalKey(Schema.String), quad: Geometry.quad })),
-        lists: Schema.Array(
-            Schema.Struct({
-                bounds: Schema.optionalKey(Bounds),
-                items: Schema.Array(Schema.Struct({ marker: Schema.String, markerType: Schema.optionalKey(Schema.String), transcript: Schema.String, content: Child })),
-            }),
-        ),
-        tables: Schema.Array(
-            Schema.Struct({
-                bounds: Schema.optionalKey(Bounds),
-                cells: Schema.Array(Schema.Struct({ rows: Span, columns: Span, content: Child })),
-            }),
-        ),
+        lists: Schema.Array(Schema.Struct({ bounds: Schema.optionalKey(Bounds), items: Schema.Array(Schema.Struct({ marker: Schema.String, markerType: Schema.optionalKey(Schema.String), transcript: Schema.String, content: Child })) })),
+        tables: Schema.Array(Schema.Struct({ bounds: Schema.optionalKey(Bounds), cells: Schema.Array(Schema.Struct({ rows: Span, columns: Span, content: Child })) })),
     }),
 ) {}
 
 const Failure = Schema.Struct({
-    $error: Schema.TaggedStruct('DarwinExportsError', {
-        reason: Schema.Literals(['malformed', 'unsupported', 'cancelled', 'vision', 'encoding']),
-        values: Schema.Array(Schema.String),
-        message: Schema.String,
-        recoverySuggestion: Schema.optionalKey(Schema.String),
-        cause: Schema.optionalKey(Schema.Unknown),
-    }),
+    $error: Schema.TaggedStruct('DarwinExportsError', { reason: Schema.Literals(['malformed', 'unsupported', 'cancelled', 'vision', 'encoding']), values: Schema.Array(Schema.String), message: Schema.String, recoverySuggestion: Schema.optionalKey(Schema.String), cause: Schema.optionalKey(Schema.Unknown) }),
 });
 
 const decodeVisionReply = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -99,17 +77,7 @@ const TextSuccess = Schema.Array(Line);
 const decodeLocale = Schema.decodeEffect(Schema.toCodecJson(Locale));
 
 const RequestFields = {
-    languages: Schema.Array(
-        Schema.String.pipe(
-            Schema.decodeTo(
-                Locale,
-                SchemaTransformation.transformEffect({
-                    decode: (tag) => decodeLocale(tag).pipe(Effect.mapError(({ issue }) => issue)),
-                    encode: ({ baseName }) => Effect.succeed(baseName),
-                }),
-            ),
-        ),
-    ),
+    languages: Schema.Array(Schema.String.pipe(Schema.decodeTo(Locale, SchemaTransformation.transformEffect({ decode: (tag) => decodeLocale(tag).pipe(Effect.mapError(({ issue }) => issue)), encode: ({ baseName }) => Effect.succeed(baseName) })))),
     words: Schema.Array(Schema.String),
     automaticallyDetectsLanguage: Schema.optionalKey(Schema.Boolean),
     usesLanguageCorrection: Schema.optionalKey(Schema.Boolean),
@@ -117,14 +85,7 @@ const RequestFields = {
     orientation: Schema.optionalKey(Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8])),
 };
 
-const DocumentRequest = Schema.fromJsonString(
-    Schema.Struct({
-        ...RequestFields,
-        minimumTextHeightFraction: Unit.pipe(Schema.NullOr, Schema.optionalKey),
-        maximumCandidateCount: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-        detectsBarcodes: Schema.optionalKey(Schema.Boolean),
-    }),
-);
+const DocumentRequest = Schema.fromJsonString(Schema.Struct({ ...RequestFields, minimumTextHeightFraction: Unit.pipe(Schema.NullOr, Schema.optionalKey), maximumCandidateCount: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))), detectsBarcodes: Schema.optionalKey(Schema.Boolean) }));
 
 const TextRequest = Schema.fromJsonString(Schema.Struct({ ...RequestFields, minimumTextHeightFraction: Schema.optionalKey(Unit), level: Schema.Literals(['Accurate', 'Fast']) }));
 

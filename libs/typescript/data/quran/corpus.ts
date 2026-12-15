@@ -23,13 +23,7 @@ class SurahRow extends Schema.Opaque<SurahRow>()(Schema.Struct({ number: Digits.
 const Ordinal = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 const Riwayah = Schema.Literals(['Bazzi', 'Douri', 'Hafs', 'Qalun', 'Qunbul', 'Shuba', 'Sousi', 'Warsh'] as const satisfies readonly RiwayaName[]);
 class Bounds extends Schema.Opaque<Bounds>()(Schema.Struct({ from: Schema.OptionFromOptionalKey(Ordinal), to: Schema.OptionFromOptionalKey(Ordinal) })) {}
-class Annotations extends Schema.Opaque<Annotations>()(
-    Schema.Struct({
-        edition: Schema.Struct({ sha256: Schema.String }),
-        ruleIds: Schema.Array(Schema.String),
-        spans: Schema.Record(Schema.String, Schema.Array(Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]))),
-    }),
-) {}
+class Annotations extends Schema.Opaque<Annotations>()(Schema.Struct({ edition: Schema.Struct({ sha256: Schema.String }), ruleIds: Schema.Array(Schema.String), spans: Schema.Record(Schema.String, Schema.Array(Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]))) })) {}
 class Ayah extends Schema.Class<Ayah, { readonly brand: unique symbol }>('Ayah')({ number: Schema.Int, text: Schema.String, basmalah: Schema.OptionFromOptionalKey(Schema.String) }) {
     marks(digits: Option.Option<Digits>) {
         const mark = Option.match(digits, { onNone: () => ayahMark(this.number), onSome: (system) => system.format(ayahMark(this.number)) });
@@ -47,11 +41,7 @@ class Surah extends Schema.Class<Surah, { readonly brand: unique symbol }>('Sura
 const decodeAnnotations = Schema.decodeUnknownEffect(Annotations);
 
 class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Corpus')(
-    Schema.Struct({
-        riwayah: Schema.OptionFromOptionalKey(Riwayah),
-        surahs: Schema.Array(Surah),
-        pages: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array),
-    }).check(
+    Schema.Struct({ riwayah: Schema.OptionFromOptionalKey(Riwayah), surahs: Schema.Array(Surah), pages: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array) }).check(
         Schema.makeFilter(({ riwayah, surahs }) =>
             Option.match(riwayah, {
                 onNone: () => true,
@@ -68,14 +58,8 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
 
     static readonly Columns = Schema.Struct({ ayahs: headers(AyahRow), surahs: headers(SurahRow) });
     static readonly Selection = Schema.TaggedUnion({ Surah: { surah: Schema.String, ...Bounds.fields }, Part: { part: Schema.Literals([...partNames, 'hizb']), number: Ordinal, ...Bounds.fields } });
-    static readonly Render = Schema.Struct({
-        marks: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Literals(['waqf', 'division', 'sajdah', 'sajdah_line', 'sah', 'raised_dot'] as const satisfies readonly MarkKind[]).pipe(Schema.Array, Schema.mutable)])),
-        lines: Schema.optionalKey(Schema.Boolean),
-    });
-    static readonly Source = Schema.TaggedUnion({
-        Csv: { ayahs: Schema.String, surahs: Schema.String, columns: Corpus.Columns, riwayah: Corpus.fields.riwayah },
-        Mushaf: { json: Schema.OptionFromOptionalKey(Schema.String), render: Schema.optionalKey(Corpus.Render) },
-    });
+    static readonly Render = Schema.Struct({ marks: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Literals(['waqf', 'division', 'sajdah', 'sajdah_line', 'sah', 'raised_dot'] as const satisfies readonly MarkKind[]).pipe(Schema.Array, Schema.mutable)])), lines: Schema.optionalKey(Schema.Boolean) });
+    static readonly Source = Schema.TaggedUnion({ Csv: { ayahs: Schema.String, surahs: Schema.String, columns: Corpus.Columns, riwayah: Corpus.fields.riwayah }, Mushaf: { json: Schema.OptionFromOptionalKey(Schema.String), render: Schema.optionalKey(Corpus.Render) } });
 
     // --- [DECODING]
 
@@ -89,11 +73,7 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
             yield* Effect.fromResult(Result.liftPredicate(Array.difference(ayahsBySurah.keys(), numbers), Array.isReadonlyArrayEmpty, (orphans) => SearchError.of({ subject: 'surah', query: Option.some(orphans.join(', ')), candidates: numbers.map(String) })));
             return yield* Schema.decodeEffect(Corpus)({
                 ...Record.getSomes({ riwayah: csv.riwayah }),
-                surahs: Array.sortWith(named, Struct.get('number'), Order.Number).map(({ number, name }) => ({
-                    number,
-                    names: titled(number, [name]),
-                    ayahs: Array.dedupeAdjacentWith(Array.sortWith(Array.map(ayahsBySurah.get(number) ?? [], Struct.omit(['surah'])), Struct.get('number'), Order.Number), sameNumber),
-                })),
+                surahs: Array.sortWith(named, Struct.get('number'), Order.Number).map(({ number, name }) => ({ number, names: titled(number, [name]), ayahs: Array.dedupeAdjacentWith(Array.sortWith(Array.map(ayahsBySurah.get(number) ?? [], Struct.omit(['surah'])), Struct.get('number'), Order.Number), sameNumber) })),
                 pages: [],
             });
         }),
@@ -146,10 +126,7 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
 
     page(number: number) {
         return Effect.fromOption(Array.get(this.pages, number - 1), () => SearchError.of({ subject: 'page', query: Option.some(String(number)), candidates: this.pages.map((_, index) => String(index + 1)) })).pipe(
-            Effect.map((lines) => ({
-                text: lines.join(SEPARATOR.line),
-                lines: Array.mapAccum(lines, 0, (start, text) => [start + text.length + SEPARATOR.line.length, { text, start, end: start + text.length }] as const)[1],
-            })),
+            Effect.map((lines) => ({ text: lines.join(SEPARATOR.line), lines: Array.mapAccum(lines, 0, (start, text) => [start + text.length + SEPARATOR.line.length, { text, start, end: start + text.length }] as const)[1] })),
         );
     }
 

@@ -23,16 +23,9 @@ const Counted = Schema.Struct({ count: Schema.Int });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const tenantSecrets: Readonly<Record<string, readonly [Redacted.Redacted<string>]>> = {
-    t1: [Redacted.make(Fixture.vectors.standard.secret)],
-    t2: [Redacted.make(Fixture.vectors.standard.foreign)],
-};
+const tenantSecrets: Readonly<Record<string, readonly [Redacted.Redacted<string>]>> = { t1: [Redacted.make(Fixture.vectors.standard.secret)], t2: [Redacted.make(Fixture.vectors.standard.foreign)] };
 
-const deliveryOutcome = <E>(result: Result.Result<HttpClientResponse.HttpClientResponse, E>) =>
-    Result.match(result, {
-        onSuccess: ({ status }) => ['Delivered', status],
-        onFailure: (error) => (HttpClientError.isHttpClientError(error) ? [error.reason._tag, error.response?.status] : error),
-    });
+const deliveryOutcome = <E>(result: Result.Result<HttpClientResponse.HttpClientResponse, E>) => Result.match(result, { onSuccess: ({ status }) => ['Delivered', status], onFailure: (error) => (HttpClientError.isHttpClientError(error) ? [error.reason._tag, error.response?.status] : error) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

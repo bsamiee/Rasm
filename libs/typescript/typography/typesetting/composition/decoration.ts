@@ -15,28 +15,20 @@ import { ScriptRun } from '#/text/script';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Kind = Data.TaggedEnum<{
-    Underline: { readonly position: keyof typeof UNDERLINES; readonly offset: number };
-    Overline: { readonly offset: number };
-    LineThrough: { readonly offset: number };
-}>;
+type Kind = Data.TaggedEnum<{ Underline: { readonly position: keyof typeof UNDERLINES; readonly offset: number }; Overline: { readonly offset: number }; LineThrough: { readonly offset: number } }>;
 type Row = { readonly anchor: number; readonly stroke: number; readonly weight: number };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MARK = 0.5;
-const UNMARKED = /^[\p{Z}\p{P}\p{Cc}\p{Cf}\p{Cn}]$/u;
+const UNMARKED = /^[\p{Cc}\p{Cf}\p{Cn}\p{P}\p{Z}]$/v;
 const SYMBOLS = new Set('#%‰‱٪؉؊&⁊@§¶⁋⁓〽');
 const CJK = new Set([Script.Han, Script.Hiragana, Script.Katakana, Script.Bopomofo, Script.Hangul].map((script) => script.shortName()));
-const INKED = {
-    auto: (shaped: ShapedText) => ScriptRun.of(shaped.text, shaped.span).some(({ code }) => !CJK.has(code)),
-    all: Function.constTrue,
-    none: Function.constFalse,
-} as const satisfies Record<string, (shaped: ShapedText) => boolean>;
-const PLACEMENTS = {
-    over: (metrics) => Math.min(metrics.extents.horizontal.ascender, metrics.emBox().ascender) - metrics.emBox().descender * MARK,
-    under: (metrics) => Math.max(metrics.extents.horizontal.descender, metrics.emBox().descender) - metrics.emBox().ascender * MARK,
-} as const satisfies Record<string, (metrics: Metrics) => number>;
+const INKED = { auto: (shaped: ShapedText) => ScriptRun.of(shaped.text, shaped.span).some(({ code }) => !CJK.has(code)), all: Function.constTrue, none: Function.constFalse } as const satisfies Record<string, (shaped: ShapedText) => boolean>;
+const PLACEMENTS = { over: (metrics) => Math.min(metrics.extents.horizontal.ascender, metrics.emBox().ascender) - metrics.emBox().descender * MARK, under: (metrics) => Math.max(metrics.extents.horizontal.descender, metrics.emBox().descender) - metrics.emBox().ascender * MARK } as const satisfies Record<
+    string,
+    (metrics: Metrics) => number
+>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

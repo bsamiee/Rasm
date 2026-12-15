@@ -115,14 +115,7 @@ const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Sho
         Schema.makeFilter(({ of, id, annotations = false, text = false, duration, into }: { readonly of?: unknown; readonly id?: string; readonly annotations?: boolean; readonly text?: boolean; readonly duration?: unknown; readonly into?: URL }) => [
             ...(duration !== undefined && (annotations || text || of === 'object') ? [{ path: ['duration'], issue: `not taken with ${EITHER.format(['annotations', 'text', ...(objects ? ['of:"object"'] : [])])}` }] : []),
             ...(into !== undefined && duration === undefined ? [{ path: ['into'], issue: 'takes duration' }] : []),
-            ...(id === undefined && (of === 'document' || of === 'object')
-                ? [
-                      {
-                          path: ['id'],
-                          issue: `required with ${EITHER.format(named.map((each) => `of:"${each}"`))}`,
-                      },
-                  ]
-                : []),
+            ...(id === undefined && (of === 'document' || of === 'object') ? [{ path: ['id'], issue: `required with ${EITHER.format(named.map((each) => `of:"${each}"`))}` }] : []),
         ]),
     );
 };
@@ -212,9 +205,7 @@ const Tools = {
         parameters: Schema.Struct({
             steps: Schema.Array(Step).check(Schema.isMinLength(1)),
             record: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Returns key frames of the run' })),
-            observe: Action.Policy.fields.observe.annotate({
-                description: 'Requests diagnostics on failed or stalled runs, files written, foreground fallback, pixel change, or pasteboard metadata. Choose pasteboardText to also request readable text.',
-            }),
+            observe: Action.Policy.fields.observe.annotate({ description: 'Requests diagnostics on failed or stalled runs, files written, foreground fallback, pixel change, or pasteboard metadata. Choose pasteboardText to also request readable text.' }),
         }),
         success: Schema.Struct({
             steps: Schema.Array(Schema.Struct({ index: Schema.Natural, opener: omitDefault(Schema.Boolean, false), outcome: Action.Outcome.fields.outcomes.value })),
@@ -258,11 +249,7 @@ const Tools = {
             limit: AutomationClient.Diagnostics.payloadSchema.fields.limit.annotate({ description: 'Maximum entries of each kind' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(50))),
             find: AutomationClient.Diagnostics.payloadSchema.fields.find.annotate({ description: 'Text in log lines and entries, ignoring case' }),
         }),
-        success: AutomationClient.Diagnostics.successSchema.mapFields(
-            Struct.evolve({
-                logs: (logs) => Schema.Array(logs.value.mapFields(({ file }) => ({ file, entry: Schema.Union([LogRecord, Schema.String]) }))),
-            }),
-        ),
+        success: AutomationClient.Diagnostics.successSchema.mapFields(Struct.evolve({ logs: (logs) => Schema.Array(logs.value.mapFields(({ file }) => ({ file, entry: Schema.Union([LogRecord, Schema.String]) }))) })),
         failure: Schema.ErrorInstance(),
         dependencies: [Server.Handle],
     }).annotate(Tool.Readonly, true),

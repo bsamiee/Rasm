@@ -101,12 +101,7 @@ describe(Grid, () => {
         const violatingInk = Ink.make({
             canvas: Box.make({ x: 0, y: 0, width: 32, height: 32 }),
             layers: [
-                Ink.Layer.cases.Stroke.make({
-                    path: Path.fromCommands([Path.Command.Move({ to: Point.of(0.3, 12) }), Path.Command.Line({ to: Point.of(23.7, 12) })]),
-                    stroke: Stroke.make({ width: 1.5, cap: 'butt', join: Path.Join.cases.Bevel.make({}) }),
-                    paint: Ink.Paint.cases.Current.make({}),
-                    opacity: 1,
-                }),
+                Ink.Layer.cases.Stroke.make({ path: Path.fromCommands([Path.Command.Move({ to: Point.of(0.3, 12) }), Path.Command.Line({ to: Point.of(23.7, 12) })]), stroke: Stroke.make({ width: 1.5, cap: 'butt', join: Path.Join.cases.Bevel.make({}) }), paint: Ink.Paint.cases.Current.make({}), opacity: 1 }),
                 Ink.Layer.cases.Fill.make({ region: Region.of(Path.fromShape(Path.Shape.cases.Rect.make({ x: 5, y: 5, width: 4, height: 4 }))), paint: Ink.Paint.cases.Fixed.make({ color: Color.of(Color.gamuts.sRGB.space, [0, 0, 0]) }), opacity: 1 }),
                 Ink.Layer.cases.Text.make({ region: Region.of(Path.fromShape(Path.Shape.cases.Rect.make({ x: 10, y: 10, width: 2, height: 2 }))), paint: Ink.Paint.cases.Current.make({}), opacity: 1 }),
             ],
@@ -114,18 +109,8 @@ describe(Grid, () => {
         const outlineTags = new Set(outlineGrid.audit(violatingInk).map(({ _tag }) => _tag));
         assert.deepStrictEqual(outlineTags, new Set(['Canvas', 'SafeArea', 'StrokeWidth', 'StrokeEnds', 'OffSubdivision', 'Fill', 'Text', 'Keyline']));
 
-        const silhouetteGrid = Grid.make({
-            canvas: { width: 24, height: 24 },
-            padding: 0,
-            stroke: Option.none(),
-            subdivision: Option.none(),
-            paint: Grid.Paint.cases.Silhouette.make({ secondaryOpacity: Option.some(0.4) }),
-            keylines: [Grid.Keyline.cases.Circle.make({ center: Point.of(12, 12), radius: 10 })],
-        });
-        const badOpacityInk = Ink.make({
-            canvas: CANVAS_24,
-            layers: [Ink.Layer.cases.Fill.make({ region: Region.of(Path.fromShape(Path.Shape.cases.Rect.make({ x: 6, y: 6, width: 12, height: 12 }))), paint: Ink.Paint.cases.Current.make({}), opacity: 0.7 })],
-        });
+        const silhouetteGrid = Grid.make({ canvas: { width: 24, height: 24 }, padding: 0, stroke: Option.none(), subdivision: Option.none(), paint: Grid.Paint.cases.Silhouette.make({ secondaryOpacity: Option.some(0.4) }), keylines: [Grid.Keyline.cases.Circle.make({ center: Point.of(12, 12), radius: 10 })] });
+        const badOpacityInk = Ink.make({ canvas: CANVAS_24, layers: [Ink.Layer.cases.Fill.make({ region: Region.of(Path.fromShape(Path.Shape.cases.Rect.make({ x: 6, y: 6, width: 12, height: 12 }))), paint: Ink.Paint.cases.Current.make({}), opacity: 0.7 })] });
         assert.deepStrictEqual(silhouetteGrid.audit(badOpacityInk), [Grid.Finding.cases.Opacity.make({ received: 0.7 })]);
     });
 });
@@ -133,10 +118,7 @@ describe(Grid, () => {
 describe(PixelFit, () => {
     it('measures crispness and snaps fractional stems and strokes onto the pixel grid', () => {
         const fitter = PixelFit.make({ scale: 1, origin: Point.zero, minimum: 1 });
-        const crispInk = Ink.make({
-            canvas: CANVAS_24,
-            layers: [Ink.Layer.cases.Fill.make({ region: Region.of(Path.fromShape(Path.Shape.cases.Rect.make({ x: 4, y: 4, width: 16, height: 16 }))), paint: Ink.Paint.cases.Current.make({}), opacity: 1 })],
-        });
+        const crispInk = Ink.make({ canvas: CANVAS_24, layers: [Ink.Layer.cases.Fill.make({ region: Region.of(Path.fromShape(Path.Shape.cases.Rect.make({ x: 4, y: 4, width: 16, height: 16 }))), paint: Ink.Paint.cases.Current.make({}), opacity: 1 })] });
         const crisp = fitter.crispness(crispInk);
         assert.closeTo(crisp.edges, 0, 1e-6);
         assert.closeTo(crisp.stems, 0, 1e-6);
@@ -151,11 +133,7 @@ describe(PixelFit, () => {
                     paint: Ink.Paint.cases.Current.make({}),
                     opacity: 1,
                 }),
-                Ink.Layer.cases.Fill.make({
-                    region: Region.of(Path.fromShape(Path.Shape.cases.Rect.make({ x: 4.35, y: 12.4, width: 14.3, height: 3.4 }))),
-                    paint: Ink.Paint.cases.Current.make({}),
-                    opacity: 1,
-                }),
+                Ink.Layer.cases.Fill.make({ region: Region.of(Path.fromShape(Path.Shape.cases.Rect.make({ x: 4.35, y: 12.4, width: 14.3, height: 3.4 }))), paint: Ink.Paint.cases.Current.make({}), opacity: 1 }),
             ],
         });
         const before = fitter.crispness(blurryInk);

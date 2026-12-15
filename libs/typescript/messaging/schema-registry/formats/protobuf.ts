@@ -69,33 +69,18 @@ const ProtobufFormat = {
     message,
     schema: <Desc extends DescMessage>(descMessage: Desc, options: ProtobufOptions = {}): Schema.Codec<MessageShape<Desc>, Uint8Array> =>
         Schema.Uint8Array.pipe(
-            Schema.decodeTo(message(descMessage, options), {
-                decode: ConfluentCodec.tryTransform((bytes: Uint8Array) => fromBinary(descMessage, bytes, options.binaryReadOptions)),
-                encode: ConfluentCodec.tryTransform((value: MessageShape<Desc>) => toBinary(descMessage, value, options.binaryWriteOptions)),
-            }),
+            Schema.decodeTo(message(descMessage, options), { decode: ConfluentCodec.tryTransform((bytes: Uint8Array) => fromBinary(descMessage, bytes, options.binaryReadOptions)), encode: ConfluentCodec.tryTransform((value: MessageShape<Desc>) => toBinary(descMessage, value, options.binaryWriteOptions)) }),
         ),
     json: <Desc extends DescMessage>(descMessage: Desc, options: ProtobufOptions = {}): Schema.Codec<MessageShape<Desc>, Schema.MutableJson> => {
         const read = { ...options.jsonReadOptions, registry: registryOf(descMessage, options, options.jsonReadOptions?.registry) };
         const write = { ...options.jsonWriteOptions, registry: registryOf(descMessage, options, options.jsonWriteOptions?.registry) };
-        return Schema.MutableJson.pipe(
-            Schema.decodeTo(message(descMessage, options), {
-                decode: ConfluentCodec.tryTransform((raw: Schema.MutableJson) => fromJson(descMessage, raw, read)),
-                encode: ConfluentCodec.tryTransform((value: MessageShape<Desc>): Schema.MutableJson => toJson(descMessage, value, write)),
-            }),
-        );
+        return Schema.MutableJson.pipe(Schema.decodeTo(message(descMessage, options), { decode: ConfluentCodec.tryTransform((raw: Schema.MutableJson) => fromJson(descMessage, raw, read)), encode: ConfluentCodec.tryTransform((value: MessageShape<Desc>): Schema.MutableJson => toJson(descMessage, value, write)) }));
     },
     fileRegistry,
     toSchemaInfo: (file: DescFile, options: ProtobufOptions = {}) => ConfluentCodec.toSchemaInfo(PROTOBUF_TYPE, Schema.Uint8ArrayFromBase64)(toBinary(FileDescriptorProtoSchema, file.proto), options),
     codec: <Desc extends DescMessage>(descMessage: Desc, options: ProtobufOptions = {}) =>
         Effect.try({ try: () => message(descMessage, options), catch: SchemaRegistryError.from({ _tag: 'Configuration' }, descMessage.typeName) }).pipe(
-            Effect.flatMap((validated) =>
-                ConfluentCodec.codec({
-                    message: validated,
-                    Serializer: ProtobufSerializer,
-                    Deserializer: ProtobufDeserializer,
-                    options: { ...options, registry: registryOf(descMessage, options) },
-                }),
-            ),
+            Effect.flatMap((validated) => ConfluentCodec.codec({ message: validated, Serializer: ProtobufSerializer, Deserializer: ProtobufDeserializer, options: { ...options, registry: registryOf(descMessage, options) } })),
         ),
 };
 

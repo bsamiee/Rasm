@@ -17,13 +17,10 @@ import { TextTransform } from '#/text/transform';
 
 const UNSTYLED = CharacterStyle.make({});
 const BUFFER = new Buffer();
-const INVISIBLE = /^\p{Cf}+$/u;
+const INVISIBLE = /^\p{Cf}+$/v;
 const IGNORABLE = CodePointSetData.createDefaultIgnorableCodePoint();
 const BLANK = CodePointSetData.createWhiteSpace();
-const LETTERS = {
-    lower: { points: CodePointSetData.createChangesWhenUppercased(), folding: 'uppercase' },
-    upper: { points: CodePointSetData.createChangesWhenLowercased(), folding: 'lowercase' },
-} as const;
+const LETTERS = { lower: { points: CodePointSetData.createChangesWhenUppercased(), folding: 'uppercase' }, upper: { points: CodePointSetData.createChangesWhenLowercased(), folding: 'lowercase' } } as const;
 const CAPITALS = Record.map(
     {
         normal: { letters: [], fallback: [] },
@@ -53,11 +50,8 @@ const CLASSIFIED = Function.memoize((face: Font['face']) => Option.exists(Option
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const FeatureString = Schema.String.check(Schema.isPattern(/^[\u{20}-\u{7E}]+$/u)).pipe(
-    Schema.decodeTo(Schema.instanceOf(Feature), {
-        decode: SchemaGetter.transformEffect((given, options) => Effect.fromOption(Option.fromUndefinedOr(Feature.fromString(given)), () => new SchemaIssue.InvalidValue({ expected: 'HarfBuzz feature string' }, given, options))),
-        encode: SchemaGetter.String(),
-    }),
+const FeatureString = Schema.String.check(Schema.isPattern(/^[\u{20}-\u{7E}]+$/v)).pipe(
+    Schema.decodeTo(Schema.instanceOf(Feature), { decode: SchemaGetter.transformEffect((given, options) => Effect.fromOption(Option.fromUndefinedOr(Feature.fromString(given)), () => new SchemaIssue.InvalidValue({ expected: 'HarfBuzz feature string' }, given, options))), encode: SchemaGetter.String() }),
 );
 const optional = <S extends Schema.Top>(schema: S) => Schema.OptionFromOptionalKey(schema).pipe(Schema.withConstructorDefault(Effect.succeedNone));
 
@@ -218,10 +212,7 @@ const position = ({ font, layout, metrics }: Pick<Face, 'font' | 'layout' | 'met
         const { letters, candidates } = CAPITALS[style.caps];
         const { caps, folded, scale } = Option.match(
             Array.findFirst(candidates, (candidate) => CAPITALS[candidate.caps].tags.every((tag) => layout.supports(tag, owner.code))),
-            {
-                onNone: () => ({ caps: 'normal' as const, ...{ auto: { folded: Option.some('lower' as const), scale: style.smallCapScale }, none: { folded: Option.none(), scale: 1 } }[style.synthesis.smallCaps] }),
-                onSome: (candidate) => ({ ...candidate, scale: 1 }),
-            },
+            { onNone: () => ({ caps: 'normal' as const, ...{ auto: { folded: Option.some('lower' as const), scale: style.smallCapScale }, none: { folded: Option.none(), scale: 1 } }[style.synthesis.smallCaps] }), onSome: (candidate) => ({ ...candidate, scale: 1 }) },
         );
         const transform = Option.map(folded, (letter) => TextTransform.of(text, [{ span: owner.span, style: { transform: { ...UNSTYLED.transform, case: LETTERS[letter].folding }, language: style.language } }]));
         return Span.graphemes(text, owner.span).map((unit) => {
@@ -229,14 +220,7 @@ const position = ({ font, layout, metrics }: Pick<Face, 'font' | 'layout' | 'met
             const letter = Array.findFirst(Struct.keys(LETTERS), (key) => LETTERS[key].points.contains(source.codePointAt(0) ?? 0));
             const own = Option.exists(letter, (key) => Array.contains(letters, key));
             const piece = own && Equal.equals(letter, folded) ? Option.match(transform, { onNone: () => source, onSome: (cased) => cased.text.slice(cased.offset(unit.start), cased.offset(unit.end)) }) : source;
-            return {
-                unit,
-                owner,
-                caps: own || Option.isNone(folded) ? caps : ('normal' as const),
-                scale: own ? scale : 1,
-                piece,
-                mapped: piece !== source,
-            };
+            return { unit, owner, caps: own || Option.isNone(folded) ? caps : ('normal' as const), scale: own ? scale : 1, piece, mapped: piece !== source };
         });
     });
     const segments = Array.match(units, {

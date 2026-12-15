@@ -12,10 +12,7 @@ const Stripe = Endpoint.make({
         api_version: Schema.NullOr(Schema.String),
         created: Scheme.EpochSeconds,
         pending_webhooks: Schema.Natural,
-        data: Schema.Struct({
-            object: Schema.JsonObject,
-            previous_attributes: Schema.JsonObject.pipe(Schema.NullOr, Schema.optionalKey),
-        }),
+        data: Schema.Struct({ object: Schema.JsonObject, previous_attributes: Schema.JsonObject.pipe(Schema.NullOr, Schema.optionalKey) }),
         livemode: Schema.Boolean,
         request: Schema.NullOr(Schema.Struct(Struct.Record(['id', 'idempotency_key'], Schema.NullOr(Schema.String)))),
         ...Struct.Record(['account', 'context'], Schema.String.pipe(Schema.NullOr, Schema.optionalKey)),

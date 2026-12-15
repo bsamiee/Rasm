@@ -4,7 +4,7 @@ import { describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const MARKS = /[«»]/gu;
+const MARKS = /[«»]/gv;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -30,13 +30,7 @@ const testRule = (
         rules,
         accept = {},
         reject = {},
-    }: {
-        readonly setting?: unknown;
-        readonly file?: string;
-        readonly rules?: Config['rules'];
-        readonly accept?: Readonly<Record<string, string | readonly string[]>>;
-        readonly reject?: Readonly<Record<string, { readonly code: string; readonly text?: string | readonly string[]; readonly fixed?: string }>>;
-    },
+    }: { readonly setting?: unknown; readonly file?: string; readonly rules?: Config['rules']; readonly accept?: Readonly<Record<string, string | readonly string[]>>; readonly reject?: Readonly<Record<string, { readonly code: string; readonly text?: string | readonly string[]; readonly fixed?: string }>> },
 ): void => {
     const ruleName = `taraz/${name}`;
     const lint = async (code: string, fix = false) => {

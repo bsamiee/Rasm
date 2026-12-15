@@ -95,13 +95,7 @@ const bulk = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>) => {
 };
 const concurrentReconciles = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>) => {
     it.effect.each([
-        {
-            label: 'extend and retype a column to another storage type',
-            extended: Array.make(parents, annotated),
-            retyped: Array.make(parents, ranked),
-            findings: [{ table: 'children', columns: ['rank'], reason: { _tag: 'Retype' } }],
-            settled: [Array.make(parents, ranked)],
-        },
+        { label: 'extend and retype a column to another storage type', extended: Array.make(parents, annotated), retyped: Array.make(parents, ranked), findings: [{ table: 'children', columns: ['rank'], reason: { _tag: 'Retype' } }], settled: [Array.make(parents, ranked)] },
         {
             label: 'extend and change only a column check',
             extended: Array.make(annotatedParent, children),
@@ -119,13 +113,7 @@ const concurrentReconciles = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlCl
             yield* Effect.all([extend, Catalog.reconcile(Store.declared(retyped))], { concurrency: 'unbounded' });
             const plans = yield* Effect.forEach(settled, (tables) => Effect.result(Store.pending(Store.declared(tables))));
             assert.deepInclude(plans, Result.succeed({ statements: [], concurrent: [] }));
-            assert.deepStrictEqual(
-                {
-                    parents: (yield* Store.stored('parents')).map(Struct.pick(['id', 'label'])),
-                    children: (yield* Store.stored('children')).map(Struct.pick(['id', 'parentId', 'rank'])),
-                },
-                { parents: [{ id: 'p', label: 'Parent' }], children: [{ id: 'a', parentId: 'p', rank: 1 }] },
-            );
+            assert.deepStrictEqual({ parents: (yield* Store.stored('parents')).map(Struct.pick(['id', 'label'])), children: (yield* Store.stored('children')).map(Struct.pick(['id', 'parentId', 'rank'])) }, { parents: [{ id: 'p', label: 'Parent' }], children: [{ id: 'a', parentId: 'p', rank: 1 }] });
         }),
     );
 };
@@ -340,15 +328,7 @@ const Relational = {
                         skipped: yield* named(Table.select(events, {}, { order: ['id'], offset: 3 })),
                         streamed: (yield* Stream.runCollect(Table.stream(events, {}, { order: ['id'], limit: 3 }))).map(Struct.get('id')),
                     },
-                    {
-                        emptyRange: 'SchemaError',
-                        gt: ['d', 'e'],
-                        between: ['b', 'c', 'd'],
-                        bounded: ['c', 'd'],
-                        paged: ['b', 'c'],
-                        skipped: ['d', 'e'],
-                        streamed: ['a', 'b', 'c'],
-                    },
+                    { emptyRange: 'SchemaError', gt: ['d', 'e'], between: ['b', 'c', 'd'], bounded: ['c', 'd'], paged: ['b', 'c'], skipped: ['d', 'e'], streamed: ['a', 'b', 'c'] },
                 );
             }),
         );
@@ -433,10 +413,7 @@ const Relational = {
                 yield* Catalog.reconcile(Store.declared([notes, fragments]));
                 yield* Table.insert(notes, written);
                 yield* Table.insert(fragments, written);
-                const highlights = yield* Effect.all({
-                    words: Effect.map(Table.search(notes, { text: 'cafe CREME', limit: written.length, marks }), Array.map(Struct.get('highlight'))),
-                    fragments: Effect.map(Table.search(fragments, { text: 'lulam', limit: written.length, marks }), Array.map(Struct.get('highlight'))),
-                });
+                const highlights = yield* Effect.all({ words: Effect.map(Table.search(notes, { text: 'cafe CREME', limit: written.length, marks }), Array.map(Struct.get('highlight'))), fragments: Effect.map(Table.search(fragments, { text: 'lulam', limit: written.length, marks }), Array.map(Struct.get('highlight'))) });
                 yield* sql`UPDATE notes SET body = 'Steel cables' WHERE id = 1`;
                 const followed = yield* Effect.forEach(['vaults', 'steel'], (text) => Table.search(notes, { text, limit: written.length }).pipe(Effect.map(Array.map(({ row }) => row.title))));
                 assert.deepStrictEqual({ highlights, followed }, { highlights: { words: [Option.some({ title: '[Café] [crème]', body: 'Voûte mince' })], fragments: [Option.some({ title: 'Timber frame', body: 'G[lulam] beams' })] }, followed: [[], ['Concrete shell']] });
@@ -455,13 +432,7 @@ const Relational = {
                     emptyTrigram: Table.search(fragments, { text: '', limit: written.length, marks }),
                     blankTrigram: Table.search(fragments, { text: '   ', limit: written.length, marks }),
                 });
-                assert.deepStrictEqual(results, {
-                    shortMarked: [Option.some({ title: 'Timber fr[am]e', body: 'Glul[am] be[am]s' })],
-                    emptyWords: [],
-                    blankWords: [],
-                    emptyTrigram: [],
-                    blankTrigram: [],
-                });
+                assert.deepStrictEqual(results, { shortMarked: [Option.some({ title: 'Timber fr[am]e', body: 'Glul[am] be[am]s' })], emptyWords: [], blankWords: [], emptyTrigram: [], blankTrigram: [] });
             }),
         );
     },

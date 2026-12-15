@@ -91,10 +91,7 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
             const dirs = UserDirectories.make();
             return Effect.all({
                 cache: Option.match(output, { onNone: () => withHomeFallback(dirs.cache(identifier)), onSome: Effect.succeed }),
-                logs: Option.match(output, {
-                    onNone: () => withHomeFallback(process.platform === 'darwin' ? Effect.map(dirs.home, (home) => join(home, 'Library', 'Logs', identifier)) : dirs.state(identifier)),
-                    onSome: (root) => Effect.succeed(join(root, name, 'logs')),
-                }),
+                logs: Option.match(output, { onNone: () => withHomeFallback(process.platform === 'darwin' ? Effect.map(dirs.home, (home) => join(home, 'Library', 'Logs', identifier)) : dirs.state(identifier)), onSome: (root) => Effect.succeed(join(root, name, 'logs')) }),
                 state: Option.match(state, { onNone: () => withHomeFallback(dirs.data(identifier)), onSome: Effect.succeed }),
             }).pipe(Effect.map(Struct.evolve({ cache: (root: string) => (owner: string, kind: string) => (Option.isSome(output) ? join(root, owner, kind) : join(root, kind)) })));
         });

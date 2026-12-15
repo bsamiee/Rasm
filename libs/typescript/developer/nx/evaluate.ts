@@ -119,10 +119,7 @@ const runWorker = Effect.fnUntraced(function* () {
                 }),
             });
             const answered = yield* Effect.suspend((): Effect.Effect<Reply, typeof EvaluateError.Type> =>
-                Result.match(Result.try({ try: () => handle({ ...source, ...task }, edges), catch: toEvaluateError }), {
-                    onFailure: Effect.fail,
-                    onSuccess: (out) => (Effect.isEffect(out) ? Effect.mapError(out, toEvaluateError) : Effect.tryPromise({ try: () => Promise.resolve(out), catch: toEvaluateError })),
-                }),
+                Result.match(Result.try({ try: () => handle({ ...source, ...task }, edges), catch: toEvaluateError }), { onFailure: Effect.fail, onSuccess: (out) => (Effect.isEffect(out) ? Effect.mapError(out, toEvaluateError) : Effect.tryPromise({ try: () => Promise.resolve(out), catch: toEvaluateError })) }),
             ).pipe(
                 Effect.catchDefect((defect) => Effect.fail(toEvaluateError(defect))),
                 Effect.ensuring(

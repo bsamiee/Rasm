@@ -27,9 +27,7 @@ interface EndpointFields<P extends Protocol, S extends Schema.Top> {
     readonly handshake: ((event: S['Type']) => HttpServerResponse.HttpServerResponse | undefined) | undefined;
 }
 
-type EndpointOptions<S extends Schema.Top> = { readonly [K in Exclude<keyof EndpointFields<Protocol, S>, 'protocol' | 'payload' | 'maxBodySize'>]?: EndpointFields<Protocol, S>[K] | undefined } & {
-    readonly maxBodySize?: ByteSize.Input | undefined;
-};
+type EndpointOptions<S extends Schema.Top> = { readonly [K in Exclude<keyof EndpointFields<Protocol, S>, 'protocol' | 'payload' | 'maxBodySize'>]?: EndpointFields<Protocol, S>[K] | undefined } & { readonly maxBodySize?: ByteSize.Input | undefined };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -38,10 +36,7 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Settings = Schema.Struct({
-    tolerance: Schema.Duration.check(Schema.makeIsGreaterThanOrEqualTo({ order: Duration.Order })(Duration.zero)),
-    contentType: Schema.String.check(Schema.makeFilter((value) => MIMEType.parse(value) !== null, { expected: 'RFC 9110 media type' })),
-});
+const Settings = Schema.Struct({ tolerance: Schema.Duration.check(Schema.makeIsGreaterThanOrEqualTo({ order: Duration.Order })(Duration.zero)), contentType: Schema.String.check(Schema.makeFilter((value) => MIMEType.parse(value) !== null, { expected: 'RFC 9110 media type' })) });
 const decodeSettings = Schema.decodeResult(Settings);
 
 class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.Top> extends Data.Class<EndpointFields<P, S>> {
@@ -49,20 +44,7 @@ class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.
 
     static readonly make = <Proto extends Protocol, Payload extends Schema.Top>({ tolerance = Duration.minutes(5), maxBodySize = ByteSize.mebibytes(1), contentType = 'application/json', idPrefix = 'msg_', ...fields }: EndpointOptions<Payload> & Pick<EndpointFields<Proto, Payload>, 'protocol' | 'payload'>) =>
         decodeSettings({ tolerance, contentType }).pipe(
-            Result.map(
-                (checked) =>
-                    new Endpoint<Proto, Payload>({
-                        eventType: undefined,
-                        deliveryId: undefined,
-                        timestamp: undefined,
-                        handshake: undefined,
-                        ...fields,
-                        tolerance: checked.tolerance,
-                        maxBodySize: ByteSize.fromInputUnsafe(maxBodySize),
-                        contentType: checked.contentType,
-                        idPrefix,
-                    }),
-            ),
+            Result.map((checked) => new Endpoint<Proto, Payload>({ eventType: undefined, deliveryId: undefined, timestamp: undefined, handshake: undefined, ...fields, tolerance: checked.tolerance, maxBodySize: ByteSize.fromInputUnsafe(maxBodySize), contentType: checked.contentType, idPrefix })),
             Result.getOrThrow,
         );
 
@@ -120,10 +102,7 @@ class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.
 }
 
 const utf8 = Schema.Uint8Array.pipe(
-    Schema.decodeTo(Schema.String, {
-        decode: SchemaGetter.transformEffect((bytes, options) => Effect.try({ try: () => decoder.decode(bytes), catch: () => new SchemaIssue.InvalidValue({ expected: 'UTF-8 byte sequence' }, bytes, options) })),
-        encode: SchemaGetter.transform((text) => encoder.encode(text)),
-    }),
+    Schema.decodeTo(Schema.String, { decode: SchemaGetter.transformEffect((bytes, options) => Effect.try({ try: () => decoder.decode(bytes), catch: () => new SchemaIssue.InvalidValue({ expected: 'UTF-8 byte sequence' }, bytes, options) })), encode: SchemaGetter.transform((text) => encoder.encode(text)) }),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

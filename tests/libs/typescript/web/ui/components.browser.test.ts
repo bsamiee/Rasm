@@ -26,21 +26,9 @@ import { page, userEvent } from 'vitest/browser';
 
 const STRIP_ITEMS = ['A', 'B', 'C', 'D', 'E'].map((id) => ({ id, value: id, label: `Tab ${id}` }));
 
-const STRIP_LAYOUT = FocusStrip.Layout.make({
-    heroWidth: 160,
-    neighborScale: 0.8,
-    heroGap: 12,
-    outerGap: 8,
-    mode: 'spatial-anchor',
-    slots: 3,
-});
+const STRIP_LAYOUT = FocusStrip.Layout.make({ heroWidth: 160, neighborScale: 0.8, heroGap: 12, outerGap: 8, mode: 'spatial-anchor', slots: 3 });
 
-const VIEWPORT_OPTIONS = Viewport.Options.make({
-    step: 2,
-    wheel: 0.02,
-    bounds: { minimum: 0.5, maximum: 4 },
-    keys: true,
-});
+const VIEWPORT_OPTIONS = Viewport.Options.make({ step: 2, wheel: 0.02, bounds: { minimum: 0.5, maximum: 4 }, keys: true });
 
 const LIMESTONE_MATERIAL = { id: 4, finish: 'matt' } as const;
 
@@ -64,15 +52,7 @@ const FormScopeRef = Html.ref('BrowserFormScope', 'div');
 
 const NotesRef = Html.ref('BrowserNotesTextarea', 'textarea');
 
-const StripHost = Html.component({
-    name: 'StripHost',
-    props: Schema.Struct({
-        locale: Schema.String,
-        orientation: Schema.Literals(['horizontal', 'vertical']),
-    }),
-    model: Schema.Null,
-    message: Schema.Never,
-}).make({
+const StripHost = Html.component({ name: 'StripHost', props: Schema.Struct({ locale: Schema.String, orientation: Schema.Literals(['horizontal', 'vertical']) }), model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
     update: ($) => $.model,
     view: (h) => {
@@ -81,31 +61,28 @@ const StripHost = Html.component({
         return Messages.Locale(h, {
             props: { locale: new Intl.Locale(locale) },
             view: (localeAttrs) =>
-                h.div.attrs(localeAttrs).children(
-                    Strip(h, {
-                        props: { items: STRIP_ITEMS, label: 'Open tabs', layout: STRIP_LAYOUT, orientation },
-                        view: (p) =>
-                            h.div
-                                .style({ display: 'flex', alignItems: 'center', gap: '8px' })
-                                .children(
-                                    p.overflowStart(h.button).children('Previous'),
-                                    h.div
-                                        .style(horizontal ? { display: 'grid', inlineSize: '640px', blockSize: '140px', flexShrink: '0' } : { display: 'grid', inlineSize: '240px', blockSize: '180px', flexShrink: '0' })
-                                        .children(p.root(h.div).children(p.items.map((entry) => p.item(h.div.key(entry.id), entry).children(h.div.style(horizontal ? { width: `${STRIP_LAYOUT.heroWidth}px`, height: '96px' } : { height: '40px' }).children(entry.label))))),
-                                    p.overflowEnd(h.button).children('Next'),
-                                ),
-                    }),
-                ),
+                h.div
+                    .attrs(localeAttrs)
+                    .children(
+                        Strip(h, {
+                            props: { items: STRIP_ITEMS, label: 'Open tabs', layout: STRIP_LAYOUT, orientation },
+                            view: (p) =>
+                                h.div
+                                    .style({ display: 'flex', alignItems: 'center', gap: '8px' })
+                                    .children(
+                                        p.overflowStart(h.button).children('Previous'),
+                                        h.div
+                                            .style(horizontal ? { display: 'grid', inlineSize: '640px', blockSize: '140px', flexShrink: '0' } : { display: 'grid', inlineSize: '240px', blockSize: '180px', flexShrink: '0' })
+                                            .children(p.root(h.div).children(p.items.map((entry) => p.item(h.div.key(entry.id), entry).children(h.div.style(horizontal ? { width: `${STRIP_LAYOUT.heroWidth}px`, height: '96px' } : { height: '40px' }).children(entry.label))))),
+                                        p.overflowEnd(h.button).children('Next'),
+                                    ),
+                        }),
+                    ),
         });
     },
 });
 
-const ViewportHost = Html.component({
-    name: 'ViewportHost',
-    model: Schema.Null,
-    message: Viewport.Events,
-    events: Viewport.Events,
-}).make({
+const ViewportHost = Html.component({ name: 'ViewportHost', model: Schema.Null, message: Viewport.Events, events: Viewport.Events }).make({
     init: () => null,
     update: ($, event) => $.emit(event),
     view: (h) =>
@@ -120,97 +97,38 @@ const ViewportHost = Html.component({
         }),
 });
 
-const FormMessage = UiSchema.TaggedEnum({
-    EditedNotes: { value: Schema.String },
-    ChangedRadio: { value: MaterialValue },
-});
+const FormMessage = UiSchema.TaggedEnum({ EditedNotes: { value: Schema.String }, ChangedRadio: { value: MaterialValue } });
 
-const SelectMessage = UiSchema.TaggedEnum({
-    ChangedSelect: { value: MaterialValue },
-});
+const SelectMessage = UiSchema.TaggedEnum({ ChangedSelect: { value: MaterialValue } });
 
-const ShellSurface = Html.component({ name: 'ShellSurface', model: Schema.Null, message: Schema.Never }).make({
-    init: () => null,
-    update: ($) => $.model,
-    view: (h) => AppShell(h, { props: {}, slots: { header: h.h1('Project'), main: h.p('Drawing contents'), footer: h.p('Copyright') } }),
-});
+const ShellSurface = Html.component({ name: 'ShellSurface', model: Schema.Null, message: Schema.Never }).make({ init: () => null, update: ($) => $.model, view: (h) => AppShell(h, { props: {}, slots: { header: h.h1('Project'), main: h.p('Drawing contents'), footer: h.p('Copyright') } }) });
 
-const FormSurface = Html.component({
-    name: 'FormSurface',
-    model: Schema.Struct({
-        notes: Schema.String,
-        radioMaterial: Schema.NullOr(MaterialValue),
-    }),
-    message: FormMessage,
-}).make({
+const FormSurface = Html.component({ name: 'FormSurface', model: Schema.Struct({ notes: Schema.String, radioMaterial: Schema.NullOr(MaterialValue) }), message: FormMessage }).make({
     init: ($) => $.set({ notes: 'Initial', radioMaterial: LIMESTONE_MATERIAL }).run(FormField.Focus.make({ ref: FormScopeRef, path: ['notes'] })),
-    update: {
-        EditedNotes: ($, { value }) => $.evolve({ notes: value }),
-        ChangedRadio: ($, { value }) => $.evolve({ radioMaterial: value }),
-    },
+    update: { EditedNotes: ($, { value }) => $.evolve({ notes: value }), ChangedRadio: ($, { value }) => $.evolve({ radioMaterial: value }) },
     view: (h, model) =>
-        h.div.ref(FormScopeRef).children(
-            FormField(h, {
-                props: {
-                    label: 'Project notes',
-                    description: 'Shown on sheet header',
-                    path: ['notes'],
-                    required: true,
-                    type: 'textarea',
-                    ref: NotesRef,
-                    value: model.notes,
-                },
-                onEmit: { Edited: ({ value }) => FormMessage.EditedNotes({ value }), Left: () => undefined },
-            }),
-            MaterialChoice(h, {
-                key: 'radio-material',
-                props: {
-                    label: 'Secondary finish',
-                    description: 'Backup specification',
-                    required: true,
-                    control: 'radios',
-                    options: MATERIAL_OPTIONS,
-                    value: model.radioMaterial,
-                },
-                onEmit: { Changed: ({ value }) => FormMessage.ChangedRadio({ value }) },
-            }),
-        ),
+        h.div
+            .ref(FormScopeRef)
+            .children(
+                FormField(h, { props: { label: 'Project notes', description: 'Shown on sheet header', path: ['notes'], required: true, type: 'textarea', ref: NotesRef, value: model.notes }, onEmit: { Edited: ({ value }) => FormMessage.EditedNotes({ value }), Left: () => undefined } }),
+                MaterialChoice(h, { key: 'radio-material', props: { label: 'Secondary finish', description: 'Backup specification', required: true, control: 'radios', options: MATERIAL_OPTIONS, value: model.radioMaterial }, onEmit: { Changed: ({ value }) => FormMessage.ChangedRadio({ value }) } }),
+            ),
 });
 
-const SelectSurface = Html.component({
-    name: 'SelectSurface',
-    model: Schema.Struct({
-        selectMaterial: Schema.NullOr(MaterialValue),
-    }),
-    message: SelectMessage,
-}).make({
+const SelectSurface = Html.component({ name: 'SelectSurface', model: Schema.Struct({ selectMaterial: Schema.NullOr(MaterialValue) }), message: SelectMessage }).make({
     init: () => ({ selectMaterial: null }),
-    update: {
-        ChangedSelect: ($, { value }) => $.evolve({ selectMaterial: value }),
-    },
+    update: { ChangedSelect: ($, { value }) => $.evolve({ selectMaterial: value }) },
     view: (h, model) =>
         MaterialChoice(h, {
             key: 'select-material',
-            props: {
-                label: 'Material',
-                description: 'Choose surface finish',
-                required: true,
-                control: 'select',
-                options: MATERIAL_OPTIONS,
-                value: model.selectMaterial,
-                errors: model.selectMaterial === null ? ['Selection required'] : [],
-            },
+            props: { label: 'Material', description: 'Choose surface finish', required: true, control: 'select', options: MATERIAL_OPTIONS, value: model.selectMaterial, errors: model.selectMaterial === null ? ['Selection required'] : [] },
             onEmit: { Changed: ({ value }) => SelectMessage.ChangedSelect({ value }) },
         }),
 });
 
 const DialogMessage = UiSchema.TaggedEnum({ SetOpen: { open: Schema.Boolean } });
 
-const OverlaySurface = Html.component({
-    name: 'OverlaySurface',
-    model: Schema.Struct({ open: Schema.Boolean }),
-    message: DialogMessage,
-}).make({
+const OverlaySurface = Html.component({ name: 'OverlaySurface', model: Schema.Struct({ open: Schema.Boolean }), message: DialogMessage }).make({
     init: () => ({ open: false }),
     update: { SetOpen: ($, { open }) => $.evolve({ open }) },
     view: (h, model) =>
@@ -219,11 +137,7 @@ const OverlaySurface = Html.component({
                 .attrs({ type: 'button' })
                 .on('click', DialogMessage.SetOpen({ open: true }))
                 .children('Open export'),
-            OverlayDialog(h, {
-                props: { open: model.open, title: 'Export drawing', description: 'Choose output format' },
-                onEmit: { RequestedClose: () => DialogMessage.SetOpen({ open: false }), Settled: () => undefined },
-                slots: { body: h.p('PDF and SVG packages') },
-            }),
+            OverlayDialog(h, { props: { open: model.open, title: 'Export drawing', description: 'Choose output format' }, onEmit: { RequestedClose: () => DialogMessage.SetOpen({ open: false }), Settled: () => undefined }, slots: { body: h.p('PDF and SVG packages') } }),
             Overlay.Host(h, {}),
         ),
 });
@@ -480,15 +394,7 @@ describe('viewport', () => {
             yield* Effect.promise(() => expect.poll(() => surface.style.transform).toContain('scale(1)'));
 
             yield* Queue.clear(emitted);
-            const wheelEvent = new WheelEvent('wheel', {
-                ctrlKey: true,
-                deltaY: -20,
-                deltaMode: 0,
-                clientX: frameRect.left + 160,
-                clientY: frameRect.top + 120,
-                cancelable: true,
-                bubbles: true,
-            });
+            const wheelEvent = new WheelEvent('wheel', { ctrlKey: true, deltaY: -20, deltaMode: 0, clientX: frameRect.left + 160, clientY: frameRect.top + 120, cancelable: true, bubbles: true });
             yield* Effect.sync(() => {
                 frame.dispatchEvent(wheelEvent);
             });
@@ -517,10 +423,7 @@ describe('viewport', () => {
             const preview = yield* Ref.make(Option.none<typeof Viewport.Action.Type>());
             const emitted = yield* Effect.acquireRelease(Queue.make<typeof Viewport.Action.Type>(), Queue.shutdown);
             using listeners = vi.spyOn(node, 'addEventListener');
-            const fiber = yield* Viewport.gestures(node, {
-                wheel: 0.02,
-                onPreview: (action) => Ref.set(preview, action),
-            }).pipe(
+            const fiber = yield* Viewport.gestures(node, { wheel: 0.02, onPreview: (action) => Ref.set(preview, action) }).pipe(
                 Stream.runForEach((action) => Queue.offer(emitted, action)),
                 Effect.forkScoped,
             );
@@ -551,7 +454,7 @@ describe('overlays and forms', () => {
             yield* Effect.promise(() => userEvent.type(page.getByRole('textbox', { name: 'Project notes' }), ' updated'));
             yield* Effect.promise(() => expect.poll(() => formContainer.querySelector('textarea')?.value).toBe('Initial updated'));
 
-            const radioLimestone = page.getByRole('radio', { name: /Limestone/u });
+            const radioLimestone = page.getByRole('radio', { name: /Limestone/v });
             const radioSteel = page.getByRole('radio', { name: 'Steel' });
             assert.strictEqual(radioLimestone.element().getAttribute('aria-checked'), 'true');
             assert.isTrue(page.getByRole('radio', { name: 'Marble' }).element().hasAttribute('disabled'));
@@ -570,7 +473,7 @@ describe('overlays and forms', () => {
             yield* Effect.promise(() => expect.poll(() => combobox.element().getAttribute('aria-expanded')).toBe('true'));
 
             const description = yield* queryHtml(selectContainer, '[role="listbox"] [data-choice-description]');
-            const limestone = page.getByRole('option', { name: /Limestone/u });
+            const limestone = page.getByRole('option', { name: /Limestone/v });
             assert.strictEqual(description.textContent, 'Honed matte finish');
             assert.strictEqual(limestone.element().getAttribute('aria-describedby'), description.id);
             assert.strictEqual(page.getByRole('option', { name: 'Marble' }).element().getAttribute('aria-disabled'), 'true');
@@ -606,15 +509,7 @@ describe('overlays and forms', () => {
                 yield* Effect.promise(() => expect.element(dialog).not.toBeInTheDocument());
                 yield* Effect.promise(() => expect.poll(() => document.activeElement === trigger.element()).toBe(true));
 
-                const confirmed = yield* Effect.forkChild(
-                    Overlay.Confirm.open({
-                        title: 'Remove sheet?',
-                        body: 'This cannot be undone',
-                        accept: 'Delete',
-                        reject: 'Keep',
-                        destructive: true,
-                    }),
-                );
+                const confirmed = yield* Effect.forkChild(Overlay.Confirm.open({ title: 'Remove sheet?', body: 'This cannot be undone', accept: 'Delete', reject: 'Keep', destructive: true }));
 
                 const alertDialog = page.getByRole('alertdialog', { name: 'Remove sheet?' });
                 yield* Effect.promise(() => expect.element(alertDialog).toBeVisible());

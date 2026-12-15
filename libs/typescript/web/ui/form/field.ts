@@ -24,13 +24,7 @@ const SharedProps = {
     errors: Schema.String.pipe(Schema.Array, Schema.optional),
 };
 
-const ControlProps = {
-    ...SharedProps,
-    placeholder: Schema.optional(Schema.String),
-    name: Schema.optional(Schema.String),
-    autofocus: Schema.optional(Schema.Boolean),
-    value: Schema.String,
-};
+const ControlProps = { ...SharedProps, placeholder: Schema.optional(Schema.String), name: Schema.optional(Schema.String), autofocus: Schema.optional(Schema.Boolean), value: Schema.String };
 
 const FieldProps = Schema.Union([
     Schema.Struct({ ...ControlProps, type: Schema.Literal('textarea'), ref: Schema.optional(refSchema<HTMLTextAreaElement>()) }),
@@ -71,13 +65,7 @@ const Parts = Html.component({ name: 'FormFieldParts', props: Schema.Struct(Shar
 });
 
 const FormField = Object.assign(
-    Html.component({
-        name: 'FormField',
-        props: FieldProps,
-        model: Schema.Null,
-        message: FieldEvents,
-        events: FieldEvents,
-    }).make({
+    Html.component({ name: 'FormField', props: FieldProps, model: Schema.Null, message: FieldEvents, events: FieldEvents }).make({
         init: () => null,
         update: ($, message) => $.emit(message),
         view: (h) => {

@@ -15,10 +15,7 @@ const build = executor(
     function* ({ commands, stale, cwd, __unparsed__ }, { root }) {
         const fs = yield* FileSystem.FileSystem;
         const workingDir = resolve(root, cwd);
-        yield* Array.match(stale, {
-            onEmpty: () => Effect.void,
-            onNonEmpty: (patterns) => fs.glob(PathFilter.select(patterns), { root: workingDir }).pipe(Effect.flatMap((files) => Effect.forEach(files, (file) => fs.remove(join(workingDir, file), { force: true }), { concurrency: 'unbounded', discard: true }))),
-        });
+        yield* Array.match(stale, { onEmpty: () => Effect.void, onNonEmpty: (patterns) => fs.glob(PathFilter.select(patterns), { root: workingDir }).pipe(Effect.flatMap((files) => Effect.forEach(files, (file) => fs.remove(join(workingDir, file), { force: true }), { concurrency: 'unbounded', discard: true }))) });
         yield* Effect.forEach(commands, (command) => run(Array.appendAll(command, __unparsed__), { cwd: workingDir, env: npmRunPathEnv({ cwd: workingDir }), stdout: 'inherit', stderr: 'inherit' }), { discard: true });
     },
 );

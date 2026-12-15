@@ -40,11 +40,7 @@ const Listbox = {
         const Events = UiSchema.TaggedEnum({ Activated: { value: item } });
         return Html.component({
             name: 'Listbox',
-            props: Schema.Struct({
-                label: Schema.String,
-                orientation: Schema.optional(ListNavigation.Orientation),
-                items: Schema.NonEmptyArray(Schema.Struct({ value: item, label: Schema.String, description: Schema.optional(Schema.String), disabled: Schema.optional(Schema.Boolean) })),
-            }),
+            props: Schema.Struct({ label: Schema.String, orientation: Schema.optional(ListNavigation.Orientation), items: Schema.NonEmptyArray(Schema.Struct({ value: item, label: Schema.String, description: Schema.optional(Schema.String), disabled: Schema.optional(Schema.Boolean) })) }),
             model: Model,
             message: Message,
             events: Events,
@@ -63,11 +59,7 @@ const Listbox = {
                         Option.match({ onNone: () => $.model, onSome: ({ value }) => $.evolve({ active: Option.some(position) }).emit(Events.Activated({ value })) }),
                     );
                 return Message.match(message, {
-                    Focused: () =>
-                        Option.match($.model.active, {
-                            onNone: () => Option.match(Array.head(open), { onNone: () => $.model, onSome: shown }),
-                            onSome: () => $.model,
-                        }),
+                    Focused: () => Option.match($.model.active, { onNone: () => Option.match(Array.head(open), { onNone: () => $.model, onSome: shown }), onSome: () => $.model }),
                     Navigated: ({ key }) =>
                         pipe(
                             Option.fromUndefinedOr(ListNavigation.target(key, { at: Option.match($.model.active, { onNone: () => -1, onSome: (active) => open.indexOf(active) }), last: open.length - 1, orientation, rtl, loop: 'none' })),
@@ -92,14 +84,7 @@ const Listbox = {
             view: (h, model) => {
                 const orientation = h.props.orientation ?? 'vertical';
                 return h.div
-                    .attrs({
-                        role: 'listbox',
-                        tabindex: '0',
-                        'data-surface': 'elevated',
-                        'aria-label': h.props.label,
-                        'aria-orientation': h.props.orientation,
-                        'aria-activedescendant': Option.match(model.active, { onNone: () => undefined, onSome: (active) => h.id('option', active) }),
-                    })
+                    .attrs({ role: 'listbox', tabindex: '0', 'data-surface': 'elevated', 'aria-label': h.props.label, 'aria-orientation': h.props.orientation, 'aria-activedescendant': Option.match(model.active, { onNone: () => undefined, onSome: (active) => h.id('option', active) }) })
                     .on('focus', Message.Focused())
                     .on('keydown', (event) => matchKeydown({ event, orientation, typing: Typeahead.isTyping(model.typeahead) }), { preventDefault: true })
                     .children(

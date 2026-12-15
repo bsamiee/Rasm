@@ -17,7 +17,7 @@ const COMMANDS = 'products/cli/foundry/_cli.py';
 const FOUNDRY = { binary: '.venv/bin/foundry', distribution: 'rasm-foundry' } as const;
 const DERANG = { crate: 'derang', profile: 'dist' } as const;
 const RUNS = 30;
-const COMMAND_ROW = /^[^\S\r\n\u2028\u2029]+\("(?<command>\w+)", "/gmu;
+const COMMAND_ROW = /^[^\S\n\r\u{2028}\u{2029}]+\("(?<command>\w+)", "/gmv;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -116,13 +116,7 @@ const suites = {
                         Effect.asVoid,
                     ),
             },
-            {
-                name: 'derang/tools-list',
-                argv: [binary, '--folder', session.scratch],
-                input: join(INPUTS, 'tools-list.jsonl'),
-                runs: RUNS,
-                oracle: (output, name) => Effect.asVoid(answered(output, { id: 2, schema: Listed, name })),
-            },
+            { name: 'derang/tools-list', argv: [binary, '--folder', session.scratch], input: join(INPUTS, 'tools-list.jsonl'), runs: RUNS, oracle: (output, name) => Effect.asVoid(answered(output, { id: 2, schema: Listed, name })) },
             { name: 'orchestrate-guard/pre-invocation/runner=uv', argv: ['uv', 'run', '--quiet', '--locked', '--script', guard, 'pre-invocation'], ...guarded },
             { name: 'orchestrate-guard/pre-invocation/runner=python', argv: [interpreter, '-I', guard, 'pre-invocation'], ...guarded },
         ]);

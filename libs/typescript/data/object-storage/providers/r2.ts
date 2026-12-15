@@ -56,11 +56,7 @@ const R2 = Provider.layers(
             createMultipartUpload(
                 key: string,
                 options?: { readonly httpMetadata?: Headers; readonly customMetadata?: Record<string, string> },
-            ): Promise<{
-                uploadPart(partNumber: number, value: Uint8Array): Promise<{ readonly partNumber: number; readonly etag: string }>;
-                abort(): Promise<void>;
-                complete(uploadedParts: { partNumber: number; etag: string }[]): Promise<BucketObject>;
-            }>;
+            ): Promise<{ uploadPart(partNumber: number, value: Uint8Array): Promise<{ readonly partNumber: number; readonly etag: string }>; abort(): Promise<void>; complete(uploadedParts: { partNumber: number; etag: string }[]): Promise<BucketObject> }>;
             resumeMultipartUpload(key: string, uploadId: string): { abort(): Promise<void> };
             delete(keys: string | string[]): Promise<void>;
             list(options?: {
@@ -140,10 +136,9 @@ const R2 = Provider.layers(
             deleteMany: (keys) => Effect.forEach(Array.chunksOf(keys, MAX_KEYS), (chunk) => Effect.tryPromise({ try: () => bucket.delete([...chunk]), catch: fail('delete') }), { discard: true }),
             list: ({ prefix, delimiter, limit }) =>
                 Stream.paginate(undefined, (cursor: string | undefined) =>
-                    Effect.tryPromise({
-                        try: () => bucket.list({ include: ['httpMetadata', 'customMetadata'], limit: Math.min(limit, MAX_KEYS), ...Record.filter({ prefix, delimiter, cursor }, Predicate.isString) }),
-                        catch: fail('list', prefix),
-                    }).pipe(Effect.map((page) => [[...page.objects.map(toObjectInfo), ...page.delimitedPrefixes], page.truncated ? Option.some(page.cursor) : Option.none()] as const)),
+                    Effect.tryPromise({ try: () => bucket.list({ include: ['httpMetadata', 'customMetadata'], limit: Math.min(limit, MAX_KEYS), ...Record.filter({ prefix, delimiter, cursor }, Predicate.isString) }), catch: fail('list', prefix) }).pipe(
+                        Effect.map((page) => [[...page.objects.map(toObjectInfo), ...page.delimitedPrefixes], page.truncated ? Option.some(page.cursor) : Option.none()] as const),
+                    ),
                 ),
             abortUpload: (key, uploadId) => Effect.tryPromise({ try: () => bucket.resumeMultipartUpload(key, uploadId).abort(), catch: fail('abort', key) }).pipe(Effect.catchReason('ObjectStorageError', 'NotFound', () => Effect.void)),
         }),

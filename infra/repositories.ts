@@ -44,17 +44,7 @@ const createRepositories = Effect.fnUntraced(function* ({
         const descriptionArgs = isCurrent ? { description } : {};
         const repository = new github.Repository(
             key,
-            {
-                name: key,
-                ...descriptionArgs,
-                visibility: 'public',
-                hasIssues: true,
-                allowUpdateBranch: true,
-                squashMergeCommitTitle: 'PR_TITLE',
-                squashMergeCommitMessage: 'PR_BODY',
-                ...mergeSettings,
-                securityAndAnalysis: { secretScanning: { status: 'disabled' }, secretScanningPushProtection: { status: 'disabled' } },
-            },
+            { name: key, ...descriptionArgs, visibility: 'public', hasIssues: true, allowUpdateBranch: true, squashMergeCommitTitle: 'PR_TITLE', squashMergeCommitMessage: 'PR_BODY', ...mergeSettings, securityAndAnalysis: { secretScanning: { status: 'disabled' }, secretScanningPushProtection: { status: 'disabled' } } },
             options,
         );
         const dopplerProject = new doppler.sdk.Project(project, { name: project, ...descriptionArgs }, options).name;

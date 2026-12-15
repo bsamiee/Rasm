@@ -15,12 +15,7 @@ import { Fixture } from '#/fixtures';
 
 const second = Duration.toMillis('1 second');
 const bodyDigest = 'ae858931f67887e8150d6f96c9fe03062c1df36b4464c4ddc8e002c084d5d198';
-const clocks = {
-    early: -Duration.toMillis(Fixture.tolerance) - second,
-    soon: -Duration.toMillis(Fixture.tolerance),
-    edge: Duration.toMillis(Fixture.tolerance),
-    late: Duration.toMillis(Fixture.tolerance) + second,
-};
+const clocks = { early: -Duration.toMillis(Fixture.tolerance) - second, soon: -Duration.toMillis(Fixture.tolerance), edge: Duration.toMillis(Fixture.tolerance), late: Duration.toMillis(Fixture.tolerance) + second };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

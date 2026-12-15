@@ -51,13 +51,7 @@ const SiteCases = Case.make(Site, {
     signedIn: { props: SiteState.Bootstrap.make({ ...baseProps, session: 'signedIn' }), layer },
     empty: { props: SiteState.Bootstrap.make({ session: 'signedOut', published: { assets: {}, portfolio: Portfolio.make({}) } }), layer },
     storedBlanks: {
-        props: Schema.decodeSync(SiteState.Bootstrap)({
-            session: 'signedOut',
-            published: {
-                assets: {},
-                portfolio: { name: '', introduction: '   ', entries: [{ id: library, kind: 'project', title: '', year: ' 2025 ', location: '', description: '', role: '', credits: 'Structure by Rasm Engineering  ' }] },
-            },
-        }),
+        props: Schema.decodeSync(SiteState.Bootstrap)({ session: 'signedOut', published: { assets: {}, portfolio: { name: '', introduction: '   ', entries: [{ id: library, kind: 'project', title: '', year: ' 2025 ', location: '', description: '', role: '', credits: 'Structure by Rasm Engineering  ' }] } } }),
         layer,
     },
     storedPlacements: {
@@ -96,32 +90,13 @@ const SiteCases = Case.make(Site, {
             session: 'signedOut',
             published: {
                 assets: { [missing.id]: missing },
-                portfolio: Portfolio.make({
-                    name: 'Studio Rasm',
-                    entries: [
-                        Portfolio.Entry.make({
-                            id: library,
-                            kind: 'project',
-                            title: 'Harbour Library',
-                            compositions: sheets.map((id) => ({ id, scale: 'full', align: 'center', items: [{ kind: 'image', asset: missing, role: 'drawing' }] })),
-                        }),
-                    ],
-                }),
+                portfolio: Portfolio.make({ name: 'Studio Rasm', entries: [Portfolio.Entry.make({ id: library, kind: 'project', title: 'Harbour Library', compositions: sheets.map((id) => ({ id, scale: 'full', align: 'center', items: [{ kind: 'image', asset: missing, role: 'drawing' }] })) })] }),
             },
         }),
         layer,
     },
     unavailableCover: {
-        props: SiteState.Bootstrap.make({
-            session: 'signedOut',
-            published: {
-                assets: { [missing.id]: missing },
-                portfolio: Portfolio.make({
-                    name: 'Studio Rasm',
-                    entries: [Portfolio.Entry.make({ id: library, kind: 'project', title: 'Harbour Library', cover: { kind: 'image', asset: missing, role: 'drawing' } })],
-                }),
-            },
-        }),
+        props: SiteState.Bootstrap.make({ session: 'signedOut', published: { assets: { [missing.id]: missing }, portfolio: Portfolio.make({ name: 'Studio Rasm', entries: [Portfolio.Entry.make({ id: library, kind: 'project', title: 'Harbour Library', cover: { kind: 'image', asset: missing, role: 'drawing' } })] }) } }),
         layer,
     },
 });

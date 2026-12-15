@@ -28,12 +28,7 @@ const built = ({
     readonly sourcemap?: boolean | 'hidden';
 }) => {
     const logged = { warn: new Array<string | undefined>(), info: new Array<string | undefined>(), debug: new Array<string | undefined>() };
-    const sources: Plugin = {
-        name: 'sources',
-        enforce: 'pre',
-        resolveId: (id) => (Record.has(modules, id) ? id : undefined),
-        load: (id) => modules[id],
-    };
+    const sources: Plugin = { name: 'sources', enforce: 'pre', resolveId: (id) => (Record.has(modules, id) ? id : undefined), load: (id) => modules[id] };
     const seen: Plugin = {
         name: 'seen',
         onLog(level, log) {
@@ -44,10 +39,7 @@ const built = ({
     return { result, logged: logged.warn };
 };
 
-const cycle = (entry: string, peer: string, head = '1') => ({
-    [entry]: `import { peer } from ${Formatter.formatJson(peer)}; export const head = ${head}; console.log(peer);`,
-    [peer]: `import { head } from ${Formatter.formatJson(entry)}; export const peer = head + 1;`,
-});
+const cycle = (entry: string, peer: string, head = '1') => ({ [entry]: `import { peer } from ${Formatter.formatJson(peer)}; export const head = ${head}; console.log(peer);`, [peer]: `import { head } from ${Formatter.formatJson(entry)}; export const peer = head + 1;` });
 
 const firstChunk = (output: Awaited<ReturnType<typeof build>>) => ('output' in output ? output.output[0] : undefined);
 
@@ -55,9 +47,7 @@ const firstChunk = (output: Awaited<ReturnType<typeof build>>) => ('output' in o
 
 describe('rolldown warnings refused by checks', () => {
     it('fails the build on warnings that a plain build survives', async () => {
-        const spec = {
-            modules: { entry: "import * as ns from 'a';\nconsole.log(ns.c);\n", a: 'export const b = 1;\n' },
-        } as const;
+        const spec = { modules: { entry: "import * as ns from 'a';\nconsole.log(ns.c);\n", a: 'export const b = 1;\n' } } as const;
         const plain = built(spec);
 
         await plain.result;
@@ -86,12 +76,7 @@ describe('rolldown warnings refused by checks', () => {
         { location: 'local', peer: LOCAL_PEER, expected: { status: 'rejected', reason: { errors: [{ code: 'MODULE_LEVEL_DIRECTIVE' }] } } },
         { location: 'vendor', peer: VENDOR_PEER, expected: { status: 'fulfilled', value: { output: [{ type: 'chunk' }] } } },
     ])('checks module-level directives by the location of the offending $location module', async ({ expected, peer }) => {
-        const spec = {
-            modules: {
-                [LOCAL_ENTRY]: `import { mark } from ${Formatter.formatJson(peer)}; console.log(mark);`,
-                [peer]: "'use client'; export const mark = 'verified';",
-            },
-        } as const;
+        const spec = { modules: { [LOCAL_ENTRY]: `import { mark } from ${Formatter.formatJson(peer)}; console.log(mark);`, [peer]: "'use client'; export const mark = 'verified';" } } as const;
         const plain = built(spec);
         await plain.result;
 
@@ -107,7 +92,7 @@ describe('rolldown warnings refused by checks', () => {
         const plugin = checks();
         const emitted = await built({ modules: { [LOCAL_ENTRY]: 'console.log(1);\n' }, plugins: [plugin], sourcemap: true }).result;
 
-        await expect(built({ modules: { [LOCAL_ENTRY]: 'export const value = 1;\n' }, plugins: [plugin], sourcemap: 'hidden' }).result).rejects.toThrow(/unsupported sourcemap hidden/u);
+        await expect(built({ modules: { [LOCAL_ENTRY]: 'export const value = 1;\n' }, plugins: [plugin], sourcemap: 'hidden' }).result).rejects.toThrow(/unsupported sourcemap hidden/v);
         expect(firstChunk(emitted)?.map?.sourcesContent).toBeUndefined();
         expect(firstChunk(emitted)?.map?.sources).toStrictEqual(['tests/libs/typescript/developer/vite/__checks-entry__.js']);
     });

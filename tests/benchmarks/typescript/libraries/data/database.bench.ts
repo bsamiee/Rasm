@@ -21,14 +21,8 @@ const MIN_AREA = 90_000;
 const CATEGORIES = ['wall', 'slab', 'column', 'window', 'door', 'beam', 'roof', 'stair'];
 
 const ENGINES: Record.ReadonlyRecord<string, { readonly engine: Layer.Layer<Engine | SqlClient.SqlClient, SqlError.SqlError>; readonly operations: (base: Catalog) => number }> = {
-    sqlite: {
-        engine: SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)),
-        operations: (base: Catalog) => base.tables.length + 1,
-    },
-    pglite: {
-        engine: Pglite.layer({}),
-        operations: (base: Catalog) => base.tables.length + Number.sumAll(Array.map(base.tables, ({ columns }) => Record.keys(columns).length)),
-    },
+    sqlite: { engine: SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), operations: (base: Catalog) => base.tables.length + 1 },
+    pglite: { engine: Pglite.layer({}), operations: (base: Catalog) => base.tables.length + Number.sumAll(Array.map(base.tables, ({ columns }) => Record.keys(columns).length)) },
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -48,17 +42,10 @@ describe('@rasm/database', () => {
                 Array.map(SIZES.tables, (count) =>
                     Effect.gen(function* () {
                         const context = yield* Layer.build(engine);
-                        const tables = Array.makeBy(count, (index) =>
-                            Table.make(`sheet_${count}_${index}`, {
-                                id: Schema.Int,
-                                code: Schema.String,
-                                revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-                                area: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-                            }),
-                        );
+                        const tables = Array.makeBy(count, (index) => Table.make(`sheet_${count}_${index}`, { id: Schema.Int, code: Schema.String, revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), area: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)) }));
                         const base = Catalog.make({ tables });
                         yield* Effect.gen(function* () {
-                            const ddl = Array.filter(pending(yield* Catalog.plan(base)), (statement) => /^CREATE TABLE\b/iu.test(statement));
+                            const ddl = Array.filter(pending(yield* Catalog.plan(base)), (statement) => /^create table\b/iv.test(statement));
                             assert.strictEqual(ddl.length, count);
                             yield* SqlClient.SqlClient.use((sql) => sql.withTransaction(Effect.forEach(ddl, (statement) => sql.unsafe(statement), { discard: true })));
                         }).pipe(Effect.provideContext(context));
@@ -70,8 +57,8 @@ describe('@rasm/database', () => {
                 BenchmarkCase.async(bench, `catalog.plan ${dialect} ${count} tables`, {
                     work: () => Effect.runPromiseWith(context)(Catalog.plan(evolved).pipe(Effect.map(pending))),
                     validate: (statements) => {
-                        const indexes = Array.filter(statements, (statement) => /^CREATE (?:UNIQUE )?INDEX\b/iu.test(statement));
-                        const indexed = new Set(Array.map(indexes, (statement) => /\bON "(?<table>[^"]+)"/u.exec(statement)?.groups?.['table']));
+                        const indexes = Array.filter(statements, (statement) => /^create (?:unique )?index\b/iv.test(statement));
+                        const indexed = new Set(Array.map(indexes, (statement) => /\bON "(?<table>[^"]+)"/v.exec(statement)?.groups?.['table']));
                         assert.strictEqual(statements.length, operations(base));
                         assert.strictEqual(indexes.length, count);
                         assert.isTrue(evolved.tables.every(({ name }) => indexed.has(name)));

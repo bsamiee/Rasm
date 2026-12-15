@@ -14,10 +14,7 @@ import { Properties } from '#/scripting/properties';
 
 const roots = InDesign.useSync(({ app }): readonly [typeof InterfaceDescription.LocatorPath.Type, typeof InterfaceDescription.LocatorPath.Type] => [[[app.menuActions.constructorName, app.constructorName]], [[app.panels.constructorName, app.constructorName]]]);
 const rendered = (node: DefaultTreeAdapterMap['childNode']): string =>
-    Option.match(Option.liftPredicate(node, defaultTreeAdapter.isElementNode), {
-        onNone: () => (defaultTreeAdapter.isTextNode(node) ? node.value : ''),
-        onSome: ({ tagName, childNodes }) => (html.getTagID(tagName) === html.TAG_ID.BR ? '\n' : childNodes.map(rendered).join('')),
-    });
+    Option.match(Option.liftPredicate(node, defaultTreeAdapter.isElementNode), { onNone: () => (defaultTreeAdapter.isTextNode(node) ? node.value : ''), onSome: ({ tagName, childNodes }) => (html.getTagID(tagName) === html.TAG_ID.BR ? '\n' : childNodes.map(rendered).join('')) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -42,19 +39,10 @@ const Controls = {
                                             Array.makeBy(panels.length, (index) => Option.fromUndefinedOr(panels.item(index))),
                                             Array.getSomes,
                                             Array.filter(({ name }) => name.length > 0),
-                                            Array.map(({ constructorName, name, visible }): InterfaceDescription['containers'][number]['controls'][number] => ({
-                                                locator: Array.append(panelRoot, [constructorName, name] as const),
-                                                kind: 'toggle',
-                                                label: { text: name },
-                                                value: { _tag: 'bool', value: visible },
-                                            })),
+                                            Array.map(({ constructorName, name, visible }): InterfaceDescription['containers'][number]['controls'][number] => ({ locator: Array.append(panelRoot, [constructorName, name] as const), kind: 'toggle', label: { text: name }, value: { _tag: 'bool', value: visible } })),
                                         ),
                                     },
-                                    {
-                                        locator: menuRoot,
-                                        kind: 'menuBar',
-                                        controls: Array.map(Array.dedupe(menuActions.everyItem().area), (area): InterfaceDescription['containers'][number]['controls'][number] => ({ locator: areaAt(area), kind: 'item', label: { text: area }, opens: levelAt(area) })),
-                                    },
+                                    { locator: menuRoot, kind: 'menuBar', controls: Array.map(Array.dedupe(menuActions.everyItem().area), (area): InterfaceDescription['containers'][number]['controls'][number] => ({ locator: areaAt(area), kind: 'item', label: { text: area }, opens: levelAt(area) })) },
                                 ],
                             }),
                         catch: ObjectModelError.refused('panels and menu areas'),
@@ -98,10 +86,7 @@ const Controls = {
             const { panels, menuActions } = app;
             const text = Formatter.format(payload.locator);
             const refused = ObjectModelError.refused(text);
-            const { locator, to } = yield* Match.valueTags(payload, {
-                press: (press) => Effect.succeed(press),
-                pointer: () => SearchError.of({ subject: 'canvas of the workspace', query: Option.some(text) }),
-            });
+            const { locator, to } = yield* Match.valueTags(payload, { press: (press) => Effect.succeed(press), pointer: () => SearchError.of({ subject: 'canvas of the workspace', query: Option.some(text) }) });
             yield* Match.value([Array.headNonEmpty(locator)[0], ...Array.map(Array.tailNonEmpty(locator), ([, identifier]) => identifier)]).pipe(
                 Match.when([panels.constructorName, Match.string], ([, name]) =>
                     Effect.try({ try: () => panels.itemByName(name), catch: refused }).pipe(
@@ -136,7 +121,7 @@ const Controls = {
                             .childNodes.map(rendered)
                             .join('')
                             .split('\n')
-                            .map((line) => line.replaceAll(/\s+/gu, ' ').trim())
+                            .map((line) => line.replaceAll(/\s+/gv, ' ').trim())
                             .join('\n'),
                     );
                     return { id: toolBoxTools.currentTool.toString(), label: toolBoxTools.currentToolName, ...(String.isNonEmpty(help) && { help }) };

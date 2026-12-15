@@ -131,11 +131,7 @@ esac`,
                     '',
                     ...Array.dedupe(['IFS', 'OLDPWD', ...Record.keys(at.environment).filter((name) => Scope.identifier.test(name))]),
                 ],
-                {
-                    env: at.environment,
-                    extendEnv: false,
-                    within: at.timeout,
-                },
+                { env: at.environment, extendEnv: false, within: at.timeout },
             ).pipe(
                 Effect.flatMap(({ stdout }) =>
                     String.lastIndexOf(stdout, sentinel.text).pipe(
@@ -156,10 +152,7 @@ esac`,
             const plain = new Dialect({ ...Dialect.posix(at.shell, at.environment), variant: shells[shell].variant, features: new Set(measured) });
             const listed = yield* Effect.forEach(records, ([kind, name, value]) => {
                 const fallback: readonly Pair[] = name === '' ? [] : [[name, value]];
-                return Option.match(name === '' && value !== '' ? Record.get(listings, kind) : Option.none(), {
-                    onNone: () => Effect.succeed(fallback),
-                    onSome: (listing) => Effect.map(parse(value, plain), (file) => file.stmts.flatMap(({ cmd }) => (cmd?.type === 'CallExpr' ? listing(cmd, plain) : []))),
-                });
+                return Option.match(name === '' && value !== '' ? Record.get(listings, kind) : Option.none(), { onNone: () => Effect.succeed(fallback), onSome: (listing) => Effect.map(parse(value, plain), (file) => file.stmts.flatMap(({ cmd }) => (cmd?.type === 'CallExpr' ? listing(cmd, plain) : []))) });
             });
             const {
                 option = [],

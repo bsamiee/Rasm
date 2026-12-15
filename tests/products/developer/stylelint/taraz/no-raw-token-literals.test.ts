@@ -4,12 +4,8 @@ import { testRule } from '#/harness';
 
 testRule('no-raw-token-literals', {
     setting: [true, { types: ['string'] }],
-    accept: {
-        'an unconfigured reference': '@layer components { .label { --title: var(--title-token); } }',
-    },
-    reject: {
-        'reports the quoted fallback at its own source range': { code: '@layer components { .label { --title: var(--title-token, «"Unavailable"»); } }', text: 'Unexpected raw token literal ""Unavailable"" in custom property "--title" outside token layers' },
-    },
+    accept: { 'an unconfigured reference': '@layer components { .label { --title: var(--title-token); } }' },
+    reject: { 'reports the quoted fallback at its own source range': { code: '@layer components { .label { --title: var(--title-token, «"Unavailable"»); } }', text: 'Unexpected raw token literal ""Unavailable"" in custom property "--title" outside token layers' } },
 });
 
 testRule('no-raw-token-literals', {
@@ -37,33 +33,18 @@ testRule('no-raw-token-literals', {
 
 testRule('no-raw-token-literals', {
     setting: [true, { allowRelativeColors: false }],
-    accept: {
-        'custom function with an argument named from': '.card{--v:--custom(from var(--v));}',
-    },
-    reject: {
-        'rejects relative color over var() when allowRelativeColors is false': { code: '@layer components { .card { --tint: «oklch(from var(--accent) l c h / 0.5)»; } }' },
-    },
+    accept: { 'custom function with an argument named from': '.card{--v:--custom(from var(--v));}' },
+    reject: { 'rejects relative color over var() when allowRelativeColors is false': { code: '@layer components { .card { --tint: «oklch(from var(--accent) l c h / 0.5)»; } }' } },
 });
 
 testRule('no-raw-token-literals', {
     setting: [true, { ignoreColorSyntaxes: ['hex', 'named'] }],
-    accept: {
-        'hex ignored when delegated to color-no-hex': '@layer components { .card { --tint: #ffffff; } }',
-        'named color ignored when delegated to color-named': '@layer components { .card { --tint: rebeccapurple; } }',
-        'environment names are not color values': '.card { --tint: env(red, var(--accent)); }',
-    },
+    accept: { 'hex ignored when delegated to color-no-hex': '@layer components { .card { --tint: #ffffff; } }', 'named color ignored when delegated to color-named': '@layer components { .card { --tint: rebeccapurple; } }', 'environment names are not color values': '.card { --tint: env(red, var(--accent)); }' },
     reject: {},
 });
 
 testRule('no-raw-token-literals', {
-    reject: {
-        'hex and named colors when the native rules are off': { code: '.card{--fg:«#abc»;--bg:«red»;}', text: ['Unexpected raw token literal "#abc" in custom property "--fg" outside token layers', 'Unexpected raw token literal "red" in custom property "--bg" outside token layers'] },
-    },
+    reject: { 'hex and named colors when the native rules are off': { code: '.card{--fg:«#abc»;--bg:«red»;}', text: ['Unexpected raw token literal "#abc" in custom property "--fg" outside token layers', 'Unexpected raw token literal "red" in custom property "--bg" outside token layers'] } },
 });
 
-testRule('no-raw-token-literals', {
-    rules: { 'color-no-hex': true, 'color-named': 'never' },
-    reject: {
-        'an escaped name the native rule misses': { code: String.raw`.card{--fg:«r\65 d»;--bg:#abc;}` },
-    },
-});
+testRule('no-raw-token-literals', { rules: { 'color-no-hex': true, 'color-named': 'never' }, reject: { 'an escaped name the native rule misses': { code: String.raw`.card{--fg:«r\65 d»;--bg:#abc;}` } } });

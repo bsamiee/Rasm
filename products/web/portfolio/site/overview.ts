@@ -9,38 +9,17 @@ import { Portfolio } from '#/model/portfolio';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const OverviewProps = Schema.Struct({
-    open: Schema.Boolean,
-    popupId: Schema.String,
-    title: Schema.String,
-    compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array),
-    selected: Schema.Int,
-});
+const OverviewProps = Schema.Struct({ open: Schema.Boolean, popupId: Schema.String, title: Schema.String, compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array), selected: Schema.Int });
 
-const OverviewMessage = UiSchema.TaggedEnum({
-    RequestedClose: {},
-    PickedSlide: { slide: Schema.Int },
-});
+const OverviewMessage = UiSchema.TaggedEnum({ RequestedClose: {}, PickedSlide: { slide: Schema.Int } });
 
-const OverviewEvents = UiSchema.TaggedEnum({
-    RequestedClose: {},
-    Selected: { slide: Schema.Int },
-});
+const OverviewEvents = UiSchema.TaggedEnum({ RequestedClose: {}, Selected: { slide: Schema.Int } });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Overview = Html.component({
-    name: 'Overview',
-    props: OverviewProps,
-    model: Schema.Null,
-    message: OverviewMessage,
-    events: OverviewEvents,
-}).make({
+const Overview = Html.component({ name: 'Overview', props: OverviewProps, model: Schema.Null, message: OverviewMessage, events: OverviewEvents }).make({
     init: () => null,
-    update: {
-        RequestedClose: ($) => $.set($.model).emit(OverviewEvents.RequestedClose()),
-        PickedSlide: ($, { slide }) => $.set($.model).emit(OverviewEvents.Selected({ slide })),
-    },
+    update: { RequestedClose: ($) => $.set($.model).emit(OverviewEvents.RequestedClose()), PickedSlide: ($, { slide }) => $.set($.model).emit(OverviewEvents.Selected({ slide })) },
     view: (h) => {
         const { props } = h;
         return OverlayDialog(h, {
@@ -62,26 +41,14 @@ const Overview = Html.component({
                                     const caption = Labels.compositionCaption(composition);
                                     return navigation
                                         .item(h.div.key(composition.id).class('overview-tile'), slide)
-                                        .attrs({
-                                            role: 'option',
-                                            'aria-selected': `${slide === props.selected}`,
-                                            'aria-label': Option.getOrElse(caption, () => ordinal),
-                                            'data-selected': slide === props.selected ? '' : undefined,
-                                            autofocus: slide === props.selected ? '' : undefined,
-                                        })
+                                        .attrs({ role: 'option', 'aria-selected': `${slide === props.selected}`, 'aria-label': Option.getOrElse(caption, () => ordinal), 'data-selected': slide === props.selected ? '' : undefined, autofocus: slide === props.selected ? '' : undefined })
                                         .on('click', OverviewMessage.PickedSlide({ slide }))
                                         .children(
                                             CompositionGrid(h, { active: false, composition, presentation: 'thumbnail', renderMedia: true }),
                                             h.div
                                                 .class('overview-label', 'caption')
                                                 .attr('data-stack', '2xs')
-                                                .children(
-                                                    h.span.class('eyebrow', 'meta').children(ordinal),
-                                                    Option.match(caption, {
-                                                        onNone: () => undefined,
-                                                        onSome: (text) => h.span(text),
-                                                    }),
-                                                ),
+                                                .children(h.span.class('eyebrow', 'meta').children(ordinal), Option.match(caption, { onNone: () => undefined, onSome: (text) => h.span(text) })),
                                         );
                                 }),
                             ),

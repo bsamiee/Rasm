@@ -1,7 +1,1 @@
-{
-    "mcpServers": {
-        "atelier": {
-            "url": "http://localhost:7490/"
-        }
-    }
-}
+{ "mcpServers": { "atelier": { "url": "http://localhost:7490/" } } }

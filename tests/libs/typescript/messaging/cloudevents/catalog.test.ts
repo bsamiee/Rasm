@@ -7,12 +7,7 @@ import { Effect, Option, Result, Schema } from 'effect';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Order = Schema.Struct({ quantity: Schema.NumberFromString.check(Schema.isInt()), sku: Schema.NonEmptyString });
-const catalog = new EventCatalog({
-    definitions: {
-        'order.placed': { source: '/orders', datacontenttype: 'application/json', dataschema: 'https://example.org/order.json', data: Order, extensions: Extension.Partitioning },
-        'order.cancelled': { data: Schema.Struct({ reason: Schema.NonEmptyString }) },
-    },
-});
+const catalog = new EventCatalog({ definitions: { 'order.placed': { source: '/orders', datacontenttype: 'application/json', dataschema: 'https://example.org/order.json', data: Order, extensions: Extension.Partitioning }, 'order.cancelled': { data: Schema.Struct({ reason: Schema.NonEmptyString }) } } });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -21,15 +16,7 @@ it.prop(
     { quantity: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 })) },
     ({ quantity }) => {
         const event = Result.getOrThrow(catalog.make({ type: 'order.placed', id: 'order-17', data: { quantity, sku: 'SKU-39' }, extensions: { partitionkey: 'region-7' } }));
-        assert.deepStrictEqual(event.attributes, {
-            specversion: '1.0',
-            type: 'order.placed',
-            id: 'order-17',
-            source: '/orders',
-            datacontenttype: 'application/json',
-            dataschema: 'https://example.org/order.json',
-            partitionkey: 'region-7',
-        });
+        assert.deepStrictEqual(event.attributes, { specversion: '1.0', type: 'order.placed', id: 'order-17', source: '/orders', datacontenttype: 'application/json', dataschema: 'https://example.org/order.json', partitionkey: 'region-7' });
         assert.deepStrictEqual(event.data, Option.some({ quantity, sku: 'SKU-39' }));
         assert.strictEqual(catalog.is(event), true);
         const wire = Result.getOrThrow(catalog.encode(event));
@@ -86,10 +73,7 @@ it.each([
 it.effect(
     'routes a decoded order to its event-specific handler, not the sibling handler',
     Effect.fnUntraced(function* () {
-        const handle = catalog.handle({
-            'order.placed': ({ data, extensions }) => Effect.succeed(`${extensions.partitionkey}:${data.sku}:${data.quantity + 2}`),
-            'order.cancelled': ({ data }) => Effect.succeed(`cancelled:${data.reason}`),
-        });
+        const handle = catalog.handle({ 'order.placed': ({ data, extensions }) => Effect.succeed(`${extensions.partitionkey}:${data.sku}:${data.quantity + 2}`), 'order.cancelled': ({ data }) => Effect.succeed(`cancelled:${data.reason}`) });
         const placed = CloudEvent.make({ type: 'order.placed', id: 'order-17', source: '/orders', data: Option.some({ quantity: '3', sku: 'SKU-39' }), extensions: { partitionkey: 'region-7' } });
         const cancelled = CloudEvent.make({ type: 'order.cancelled', id: 'order-18', source: '/orders', data: Option.some({ reason: 'out of stock' }) });
         assert.strictEqual(yield* handle(placed), 'region-7:SKU-39:5');

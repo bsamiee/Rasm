@@ -30,13 +30,7 @@ const inspectFile = Effect.fn('inspectFile')(function* (file: File, id: string) 
           );
     return {
         original,
-        asset: yield* decodeAsset({
-            ...asset,
-            id,
-            name: file.name,
-            size: original.size,
-            ...(Array.isReadonlyArrayNonEmpty(encoded) && { renditions: encoded.map(({ rendition, blob }) => ({ width: rendition.width, size: blob.size, mime: rendition.mime })) }),
-        }),
+        asset: yield* decodeAsset({ ...asset, id, name: file.name, size: original.size, ...(Array.isReadonlyArrayNonEmpty(encoded) && { renditions: encoded.map(({ rendition, blob }) => ({ width: rendition.width, size: blob.size, mime: rendition.mime })) }) }),
         renditions: encoded.map(({ blob }) => blob),
     };
 });

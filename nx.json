@@ -9,13 +9,7 @@
         "@rasm/nx-workspace",
         {
             "plugin": "@rasm/nx-python",
-            "options": {
-                "typeCheckFiles": { "libs/python/blender": ["tests/support/python/testing/ocio.py"] },
-                "hostedManifests": ["blender_manifest.toml"],
-                "outputPath": ".artifacts/uv/{projectName}",
-                "environmentPath": ".cache/uv/envs",
-                "benchmarkPath": ".artifacts/pytest-benchmark/{projectName}"
-            }
+            "options": { "typeCheckFiles": { "libs/python/blender": ["tests/support/python/testing/ocio.py"] }, "hostedManifests": ["blender_manifest.toml"], "outputPath": ".artifacts/uv/{projectName}", "environmentPath": ".cache/uv/envs", "benchmarkPath": ".artifacts/pytest-benchmark/{projectName}" }
         },
         {
             "plugin": "@rasm/nx-blender",
@@ -29,60 +23,16 @@
                 }
             }
         },
-        {
-            "plugin": "@rasm/nx-swift",
-            "options": {
-                "outputPath": ".artifacts/swift/{projectName}",
-                "targetInputs": { "libs/cpp/graphics/denoising": [".config/cmake/digest.cmake"] }
-            }
-        },
-        {
-            "plugin": "@rasm/nx-metal",
-            "options": {
-                "includes": ["libs/cpp"],
-                "headers": ["{libs/cpp/graphics/{effects,imaging,shading,vector},tests/libs/cpp/graphics,tests/support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,tpp}"],
-                "checks": ["**/*.metal"]
-            }
-        },
+        { "plugin": "@rasm/nx-swift", "options": { "outputPath": ".artifacts/swift/{projectName}", "targetInputs": { "libs/cpp/graphics/denoising": [".config/cmake/digest.cmake"] } } },
+        { "plugin": "@rasm/nx-metal", "options": { "includes": ["libs/cpp"], "headers": ["{libs/cpp/graphics/{effects,imaging,shading,vector},tests/libs/cpp/graphics,tests/support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,tpp}"], "checks": ["**/*.metal"] } },
         "@rasm/nx-rust",
-        {
-            "plugin": "@rasm/nx-cpp",
-            "options": {
-                "outputPath": ".artifacts/cmake/projects/{projectName}",
-                "hostPackages": { "rhino_sdk_cpp": "rhino" }
-            }
-        },
+        { "plugin": "@rasm/nx-cpp", "options": { "outputPath": ".artifacts/cmake/projects/{projectName}", "hostPackages": { "rhino_sdk_cpp": "rhino" } } },
         "@rasm/nx-dotnet",
-        {
-            "plugin": "@rasm/nx-rhino",
-            "options": {
-                "outputPath": ".artifacts/dotnet/package/{projectName}/{version}"
-            }
-        },
-        {
-            "plugin": "@rasm/nx-chrome",
-            "options": {
-                "outputPath": ".artifacts/chrome/{projectName}"
-            }
-        },
-        {
-            "plugin": "@rasm/nx-claude-code",
-            "options": {
-                "outputPath": ".artifacts/claude-plugins/{projectName}"
-            }
-        },
-        {
-            "plugin": "@rasm/nx-unreal",
-            "options": {
-                "outputPath": ".artifacts/unreal/{projectName}"
-            }
-        },
-        {
-            "plugin": "@rasm/nx-uxp",
-            "options": {
-                "outputPath": ".artifacts/uxp/{projectName}"
-            }
-        },
+        { "plugin": "@rasm/nx-rhino", "options": { "outputPath": ".artifacts/dotnet/package/{projectName}/{version}" } },
+        { "plugin": "@rasm/nx-chrome", "options": { "outputPath": ".artifacts/chrome/{projectName}" } },
+        { "plugin": "@rasm/nx-claude-code", "options": { "outputPath": ".artifacts/claude-plugins/{projectName}" } },
+        { "plugin": "@rasm/nx-unreal", "options": { "outputPath": ".artifacts/unreal/{projectName}" } },
+        { "plugin": "@rasm/nx-uxp", "options": { "outputPath": ".artifacts/uxp/{projectName}" } },
         "@rasm/nx-pulumi",
         {
             "plugin": "@rasm/nx-typescript",
@@ -96,33 +46,12 @@
                 "supported": { "package": "@effect/tsgo", "file": "lib/upstream.json", "path": ["components"] }
             }
         },
-        {
-            "plugin": "@rasm/nx-vite",
-            "options": {
-                "outputPath": ".artifacts/vite/{projectName}"
-            }
-        },
-        {
-            "plugin": "@rasm/nx-vitest",
-            "include": ["**/vitest.config.*"],
-            "options": {
-                "outputPath": ".artifacts/vitest/{projectName}"
-            }
-        },
-        {
-            "plugin": "@rasm/nx-playwright",
-            "options": {
-                "outputPath": ".artifacts/playwright/{projectName}"
-            }
-        },
+        { "plugin": "@rasm/nx-vite", "options": { "outputPath": ".artifacts/vite/{projectName}" } },
+        { "plugin": "@rasm/nx-vitest", "include": ["**/vitest.config.*"], "options": { "outputPath": ".artifacts/vitest/{projectName}" } },
+        { "plugin": "@rasm/nx-playwright", "options": { "outputPath": ".artifacts/playwright/{projectName}" } },
         "@rasm/nx-docker"
     ],
-    "pluginsConfig": {
-        "@nx/js": {
-            "analyzeSourceFiles": false,
-            "projectsAffectedByDependencyUpdates": "auto"
-        }
-    },
+    "pluginsConfig": { "@nx/js": { "analyzeSourceFiles": false, "projectsAffectedByDependencyUpdates": "auto" } },
     "namedInputs": {
         "default": ["{projectRoot}/**/*", "!{projectRoot}/**/*.md"],
         "production": ["default", "!{projectRoot}/**/*.{spec,test,bench,media}.*", "!{projectRoot}/**/__snapshots__/**"],
@@ -133,55 +62,20 @@
         "xcode": [{ "runtime": "xcodebuild -version" }, { "runtime": "xcrun --sdk macosx --show-sdk-build-version" }]
     },
     "targetDefaults": {
-        "@rasm/nx-typescript:pack": {
-            "inputs": ["...", "{workspaceRoot}/.config/pnpmfile.mjs", "{workspaceRoot}/LICENSE", { "json": "{workspaceRoot}/package.json", "fields": ["license", "repository"] }, "{projectRoot}/**/*.md"]
-        },
-        "@nx/js:release-publish": {
-            "executor": "@rasm/nx:release-publish",
-            "dependsOn": ["..."]
-        },
-        "build": [
-            {
-                "filter": { "plugin": "@rasm/nx-cpp", "projects": ["tag:release"] },
-                "outputs": ["...", "{options.outputs.0}.dSYM"]
-            }
-        ],
-        "upgrade": [
-            {
-                "filter": { "projects": ["rasm"] },
-                "dependsOn": ["...", { "projects": "*", "target": "upgrade", "params": "forward" }]
-            }
-        ]
+        "@rasm/nx-typescript:pack": { "inputs": ["...", "{workspaceRoot}/.config/pnpmfile.mjs", "{workspaceRoot}/LICENSE", { "json": "{workspaceRoot}/package.json", "fields": ["license", "repository"] }, "{projectRoot}/**/*.md"] },
+        "@nx/js:release-publish": { "executor": "@rasm/nx:release-publish", "dependsOn": ["..."] },
+        "build": [{ "filter": { "plugin": "@rasm/nx-cpp", "projects": ["tag:release"] }, "outputs": ["...", "{options.outputs.0}.dSYM"] }],
+        "upgrade": [{ "filter": { "projects": ["rasm"] }, "dependsOn": ["...", { "projects": "*", "target": "upgrade", "params": "forward" }] }]
     },
-    "sync": {
-        "applyChanges": true,
-        "globalGenerators": ["@rasm/nx:executor-schemas", "@rasm/nx-claude-code:marketplaces", "@rasm/nx-swift:package-schemes"]
-    },
+    "sync": { "applyChanges": true, "globalGenerators": ["@rasm/nx:executor-schemas", "@rasm/nx-claude-code:marketplaces", "@rasm/nx-swift:package-schemes"] },
     "release": {
-        "groups": {
-            "rhino": { "projects": ["Rasm.RhinoCommon", "Rasm.Rhino.Rui"], "projectsRelationship": "fixed", "releaseTag": { "pattern": "{projectName}@{version}" } },
-            "packages": { "projects": ["tag:release", "!Rasm.RhinoCommon", "!Rasm.Rhino.Rui"] }
-        },
+        "groups": { "rhino": { "projects": ["Rasm.RhinoCommon", "Rasm.Rhino.Rui"], "projectsRelationship": "fixed", "releaseTag": { "pattern": "{projectName}@{version}" } }, "packages": { "projects": ["tag:release", "!Rasm.RhinoCommon", "!Rasm.Rhino.Rui"] } },
         "projectsRelationship": "independent",
         "releaseTag": { "strictPreid": false },
         "conventionalCommits": { "useCommitScope": false },
-        "version": {
-            "conventionalCommits": true,
-            "fallbackCurrentVersionResolver": "disk",
-            "applyPreidToDependents": true,
-            "releaseBoundaryCheck": "error"
-        },
-        "changelog": {
-            "automaticFromRef": true,
-            "projectChangelogs": {
-                "createRelease": "github",
-                "file": false,
-                "renderOptions": { "authors": false }
-            }
-        },
-        "git": {
-            "commitMessage": "chore: publish"
-        }
+        "version": { "conventionalCommits": true, "fallbackCurrentVersionResolver": "disk", "applyPreidToDependents": true, "releaseBoundaryCheck": "error" },
+        "changelog": { "automaticFromRef": true, "projectChangelogs": { "createRelease": "github", "file": false, "renderOptions": { "authors": false } } },
+        "git": { "commitMessage": "chore: publish" }
     },
     "conformance": {
         "outputPath": false,
@@ -192,12 +86,7 @@
                 "options": {
                     "libraries": ["libs/typescript"],
                     "names": { "libs/typescript/web": "@rasm/web-" },
-                    "alignedGroups": {
-                        "effect": ["effect", "@effect/platform-*", "@effect/chat-*", "@effect/sql-*", "@effect/ui-*", "@effect/opentelemetry", "@effect/vitest"],
-                        "nx": ["nx", "@nx/*"],
-                        "oxlint": ["oxlint", "@oxlint/*"],
-                        "vitest": ["vitest", "@vitest/*"]
-                    }
+                    "alignedGroups": { "effect": ["effect", "@effect/platform-*", "@effect/chat-*", "@effect/sql-*", "@effect/ui-*", "@effect/opentelemetry", "@effect/vitest"], "nx": ["nx", "@nx/*"], "oxlint": ["oxlint", "@oxlint/*"], "vitest": ["vitest", "@vitest/*"] }
                 }
             },
             { "rule": "./tools/conformance/targets/rule.ts" },

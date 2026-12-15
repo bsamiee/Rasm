@@ -14,11 +14,10 @@ import type { Portfolio } from '#/model/portfolio';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const profileFields = {
-    name: { label: 'Display name', placeholder: 'Name or studio' },
-    introduction: { label: 'Introduction', placeholder: 'Optional', type: 'textarea' },
-    email: { label: 'Public contact email', placeholder: 'Optional', type: 'email' },
-} as const satisfies Record.ReadonlyRecord<typeof EditorState.ProfileField.Type, { readonly label: string; readonly placeholder: string; readonly type?: string }>;
+const profileFields = { name: { label: 'Display name', placeholder: 'Name or studio' }, introduction: { label: 'Introduction', placeholder: 'Optional', type: 'textarea' }, email: { label: 'Public contact email', placeholder: 'Optional', type: 'email' } } as const satisfies Record.ReadonlyRecord<
+    typeof EditorState.ProfileField.Type,
+    { readonly label: string; readonly placeholder: string; readonly type?: string }
+>;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -38,11 +37,7 @@ const Profile = <Msg>(
     return [
         ...Record.collect(profileFields, (name, row) => {
             const path = [name];
-            return FormField(h, {
-                key: `profile-${name}`,
-                props: { ...row, name, path, value: portfolio[name] ?? '', errors: Option.match(issue, { onNone: () => [], onSome: (current) => ErrorSummary.at(current, path) }) },
-                onEmit: { Edited: ({ value }) => onField(name, value), Left: () => undefined },
-            });
+            return FormField(h, { key: `profile-${name}`, props: { ...row, name, path, value: portfolio[name] ?? '', errors: Option.match(issue, { onNone: () => [], onSome: (current) => ErrorSummary.at(current, path) }) }, onEmit: { Edited: ({ value }) => onField(name, value), Left: () => undefined } });
         }),
         h.h3.ref(heroHeadingRef).attr('tabindex', '-1').children('Hero'),
         portfolio.hero === undefined
@@ -51,12 +46,7 @@ const Profile = <Msg>(
                   h.div
                       .class('profile-hero')
                       .attr('data-center', '')
-                      .children(
-                          MediaFigure(h, {
-                              key: `profile-hero-${portfolio.hero.asset.id}`,
-                              props: { active: true, placement: portfolio.hero, presentation: 'full', priority: false, renderMedia: true },
-                          }),
-                      ),
+                      .children(MediaFigure(h, { key: `profile-hero-${portfolio.hero.asset.id}`, props: { active: true, placement: portfolio.hero, presentation: 'full', priority: false, renderMedia: true } })),
                   PlacementFields(h, {
                       prefix: 'hero',
                       assets,

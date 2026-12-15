@@ -36,7 +36,7 @@ const acquireSubset = <A extends { readonly destroy: () => void }>(create: () =>
 describe('@rasm/harfbuzz tag encoding', () => {
     it.prop(
         'round-trips every printable ASCII tag of up to 4 characters with trailing space padding',
-        { raw: Schema.String.check(Schema.isPattern(/^[\u{20}-\u{7E}]{0,4}$/u)) },
+        { raw: Schema.String.check(Schema.isPattern(/^[\u{20}-\u{7E}]{0,4}$/v)) },
         ({ raw }) => {
             const padded = raw.padEnd(4, ' ');
             const tag = tagFromString(raw);
@@ -67,11 +67,7 @@ describe('@rasm/harfbuzz restored tables, custom C++ bindings, and memory safety
         const feat = concat([u32(0x00_01_00_00), u16(3), u16(0), u32(0), u16(1), u16(1), u32(48), u16(0), u16(260), u16(3), u16(1), u32(52), u16(0x80_00), u16(261), u16(17), u16(1), u32(56), u16(0), u16(262), u16(2), u16(270), u16(3), u16(271), u16(1), u16(272)]);
         const opened = openFace(SyntheticFont.withTables(PROBE, new Map([['feat', feat]])));
         assert.deepStrictEqual(
-            opened.face.aatFeatures().map(({ type, defaultIndex, selectors }) => ({
-                type,
-                defaultIndex,
-                selectors: selectors.map(({ enable, featureTags }) => ({ enable, featureTags })),
-            })),
+            opened.face.aatFeatures().map(({ type, defaultIndex, selectors }) => ({ type, defaultIndex, selectors: selectors.map(({ enable, featureTags }) => ({ enable, featureTags })) })),
             [
                 { type: 1, defaultIndex: undefined, selectors: [{ enable: 2, featureTags: ['liga'] }] },
                 { type: 3, defaultIndex: 0, selectors: [{ enable: 3, featureTags: ['smcp'] }] },

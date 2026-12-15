@@ -16,14 +16,7 @@ const CompositionGrid = <Msg>(h: Html.H<Msg>, { composition, active, presentatio
             h.div
                 .class('composition-items')
                 .style({ '--ratio-max': `${Array.max(ratios, Number.Order)}`, '--ratio-sum': `${Number.sumAll(ratios)}` })
-                .children(
-                    composition.items.map((placement, index) =>
-                        MediaFigure(h, {
-                            key: `${presentation}-${composition.id}-${index}-${placement.asset.id}`,
-                            props: { active, placement, presentation, priority: false, renderMedia },
-                        }),
-                    ),
-                ),
+                .children(composition.items.map((placement, index) => MediaFigure(h, { key: `${presentation}-${composition.id}-${index}-${placement.asset.id}`, props: { active, placement, presentation, priority: false, renderMedia } }))),
         );
 };
 

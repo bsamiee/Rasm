@@ -35,14 +35,7 @@ const fields = { title: Schema.optionalKey(Schema.String), target: Schema.option
 
 class Item extends Schema.Opaque<Item>()(Schema.Struct({ ...fields, children: Schema.Array(Schema.suspend((): Schema.Codec<Item, Encoded> => Item)) })) {}
 
-class Range extends Schema.Opaque<Range>()(
-    Schema.Struct({
-        start: Schema.Natural,
-        style: Schema.Literals(Struct.keys(STYLES)).pipe(Schema.optionalKey),
-        prefix: Schema.optionalKey(Schema.String),
-        first: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).pipe(Schema.optionalKey),
-    }),
-) {}
+class Range extends Schema.Opaque<Range>()(Schema.Struct({ start: Schema.Natural, style: Schema.Literals(Struct.keys(STYLES)).pipe(Schema.optionalKey), prefix: Schema.optionalKey(Schema.String), first: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).pipe(Schema.optionalKey) })) {}
 
 const Ranges = Schema.Array(Range).check(Schema.makeFilter((ranges) => new Set(ranges.map(({ start }) => start)).size === ranges.length || 'page label ranges starting on distinct pages'));
 
@@ -67,10 +60,7 @@ const coordinates = View.match({
 });
 
 const uri = (document: PDFDocument, target: typeof Target.Type): string =>
-    Target.match(target, {
-        External: ({ uri: { href } }) => href,
-        Internal: ({ page, view }): string => document.formatLinkURI({ type: view._tag, chapter: 0, page, x: Number.Number.NaN, y: Number.Number.NaN, width: Number.Number.NaN, height: Number.Number.NaN, zoom: Number.Number.NaN, ...coordinates(view) }),
-    });
+    Target.match(target, { External: ({ uri: { href } }) => href, Internal: ({ page, view }): string => document.formatLinkURI({ type: view._tag, chapter: 0, page, x: Number.Number.NaN, y: Number.Number.NaN, width: Number.Number.NaN, height: Number.Number.NaN, zoom: Number.Number.NaN, ...coordinates(view) }) });
 
 const destination = (document: PDFDocument, link: string): Option.Option<typeof Target.Type> =>
     Option.match(Option.fromNullOr(URL.parse(link)), {
@@ -123,11 +113,7 @@ const targets = (items: readonly Item[]): readonly (typeof Target.Type)[] => ite
 
 const place = (document: PDFDocument, iterator: OutlineIterator, items: readonly Item[]): void => {
     items.forEach(({ title, target, open, children }) => {
-        const entry = {
-            title,
-            uri: UndefinedOr.map(target, (destined) => uri(document, destined)),
-            open,
-        };
+        const entry = { title, uri: UndefinedOr.map(target, (destined) => uri(document, destined)), open };
         iterator.insert(entry);
         iterator.prev();
         iterator.down();
@@ -207,10 +193,7 @@ const Navigation = {
     }),
     links: Effect.fn('Navigation.links')(function* (document: PDFDocument, index: number) {
         const page = yield* Document.page(document, index);
-        return yield* Effect.try({
-            try: () => page.getLinks().map((link) => Link.make({ bounds: Document.box.get(link.getBounds()), target: destination(document, link.getURI()) })),
-            catch: PdfError.from(ENGINE, `page ${index + 1} links`),
-        });
+        return yield* Effect.try({ try: () => page.getLinks().map((link) => Link.make({ bounds: Document.box.get(link.getBounds()), target: destination(document, link.getURI()) })), catch: PdfError.from(ENGINE, `page ${index + 1} links`) });
     }, Effect.scoped),
     link: Effect.fn('Navigation.link')(function* (document: PDFDocument, index: number, { bounds, target }: { readonly bounds: Box; readonly target: typeof Target.Type }) {
         yield* Document.ensurePages(document, pages(target));

@@ -24,11 +24,7 @@ const flattenCss = (nodes: readonly ChildNode[]): readonly ChildNode[] => nodes.
 
 const inspectCss = (css: string) => {
     const all = flattenCss(parse(css).nodes);
-    return {
-        selectors: all.flatMap((node) => (node.type === 'rule' ? [node.selector] : [])),
-        mediaParams: all.flatMap((node) => (node.type === 'atrule' && node.name === 'media' ? [node.params] : [])),
-        declarations: all.flatMap((node) => (node.type === 'decl' ? [`${node.prop}:${node.value}`] : [])),
-    } as const;
+    return { selectors: all.flatMap((node) => (node.type === 'rule' ? [node.selector] : [])), mediaParams: all.flatMap((node) => (node.type === 'atrule' && node.name === 'media' ? [node.params] : [])), declarations: all.flatMap((node) => (node.type === 'decl' ? [`${node.prop}:${node.value}`] : [])) } as const;
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -36,13 +32,7 @@ const inspectCss = (css: string) => {
 describe(Theme, () => {
     it.effect('decodes color inputs, resolves part tone with opacity multiplication, and verifies contrast', () =>
         Effect.gen(function* () {
-            const light = yield* Schema.decodeEffect(Theme)({
-                color: '#111111',
-                parts: {
-                    accent: { fill: '#2266cc', stroke: '#003388', opacity: 0.5, fillOpacity: 0.5, strokeOpacity: 0.8 },
-                    faint: { fill: '#f2f2f2' },
-                },
-            });
+            const light = yield* Schema.decodeEffect(Theme)({ color: '#111111', parts: { accent: { fill: '#2266cc', stroke: '#003388', opacity: 0.5, fillOpacity: 0.5, strokeOpacity: 0.8 }, faint: { fill: '#f2f2f2' } } });
             const fillTone = light.tone('fill', 'accent');
             const strokeTone = light.tone('stroke', 'accent');
             const fallbackTone = light.tone('fill', 'unknown');

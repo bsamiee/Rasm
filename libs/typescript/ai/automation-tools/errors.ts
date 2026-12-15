@@ -3,14 +3,7 @@ import { ErrorReporter, type LogLevel, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SEVERITY = {
-    NoTarget: 'Info',
-    TargetPreempted: 'Info',
-    StaleImage: 'Info',
-    WatchEnded: 'Warn',
-    NotInterned: 'Warn',
-    Unsupported: 'Info',
-} as const satisfies Record<AutomationToolsError['reason']['_tag'], LogLevel.Severity>;
+const SEVERITY = { NoTarget: 'Info', TargetPreempted: 'Info', StaleImage: 'Info', WatchEnded: 'Warn', NotInterned: 'Warn', Unsupported: 'Info' } as const satisfies Record<AutomationToolsError['reason']['_tag'], LogLevel.Severity>;
 
 // --- [ERRORS] --------------------------------------------------------------------------
 

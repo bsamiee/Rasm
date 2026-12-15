@@ -23,12 +23,7 @@ const decodeNetwork = Schema.decodeUnknownPromise(Schema.NonEmptyString);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class DockerHost extends Data.Class<{
-    readonly domain: string;
-    readonly provider: Provider;
-    readonly buildProvider: dockerBuild.Provider;
-    readonly network: Input<string>;
-}> {
+class DockerHost extends Data.Class<{ readonly domain: string; readonly provider: Provider; readonly buildProvider: dockerBuild.Provider; readonly network: Input<string> }> {
     // --- [CONSTRUCTION]
 
     static readonly stackName = (domain: string) => `local.${domain}`;
@@ -52,13 +47,7 @@ class DockerHost extends Data.Class<{
 
     route(service: string, port: number, extraLabels: Readonly<Record<string, string>> = {}) {
         const hostname = `${service}.${this.domain}`;
-        const traefikLabels = {
-            'traefik.enable': 'true',
-            [`traefik.http.routers.${service}.rule`]: `Host(\`${hostname}\`)`,
-            [`traefik.http.routers.${service}.entrypoints`]: 'websecure' satisfies keyof typeof ENTRYPOINTS,
-            [`traefik.http.services.${service}.loadbalancer.server.port`]: `${port}`,
-            ...extraLabels,
-        };
+        const traefikLabels = { 'traefik.enable': 'true', [`traefik.http.routers.${service}.rule`]: `Host(\`${hostname}\`)`, [`traefik.http.routers.${service}.entrypoints`]: 'websecure' satisfies keyof typeof ENTRYPOINTS, [`traefik.http.services.${service}.loadbalancer.server.port`]: `${port}`, ...extraLabels };
         return { hostname, labels: Record.collect(traefikLabels, (label, value) => ({ label, value })) };
     }
 

@@ -104,10 +104,7 @@ const Host = {
                 return Promise.resolve();
             }),
         };
-        const core = {
-            getActiveTool: vi.fn<() => Promise<unknown>>(() => Promise.resolve({ classId: 'marqueeRectTool', key: 'rect', title: 'Rectangular Marquee' })),
-            executeAsModal: vi.fn((body: (held: typeof context) => Promise<unknown>, _options: { readonly commandName: string }) => body(context)),
-        };
+        const core = { getActiveTool: vi.fn<() => Promise<unknown>>(() => Promise.resolve({ classId: 'marqueeRectTool', key: 'rect', title: 'Rectangular Marquee' })), executeAsModal: vi.fn((body: (held: typeof context) => Promise<unknown>, _options: { readonly commandName: string }) => body(context)) };
         const module = { app, action, core };
         yield* UxpHostFixture.stubHostRequire({ photoshop: module });
         return { ...module, doc, context, ready, cancelled, listeners, emit: (event: string, descriptor: unknown) => listeners.forEach((listen) => listen(event, descriptor)) };
@@ -116,13 +113,7 @@ const Host = {
     Document,
     Layer,
     module: {
-        constants: {
-            DialogModes: { ALL: 'display', ERROR: 'silent' },
-            SelectionType: { REPLACE: 'set', EXTEND: 'addTo', DIMINISH: 'subtractFrom', INTERSECT: 'intersectWith' },
-            ToolType: { BRUSH: 'paintbrushTool', PENCIL: 'pencilTool' },
-            ShapeOperation: { SHAPEXOR: 'xor' },
-            PointKind: { CORNERPOINT: 'cornerPoint' },
-        },
+        constants: { DialogModes: { ALL: 'display', ERROR: 'silent' }, SelectionType: { REPLACE: 'set', EXTEND: 'addTo', DIMINISH: 'subtractFrom', INTERSECT: 'intersectWith' }, ToolType: { BRUSH: 'paintbrushTool', PENCIL: 'pencilTool' }, ShapeOperation: { SHAPEXOR: 'xor' }, PointKind: { CORNERPOINT: 'cornerPoint' } },
         app: forward('app'),
         action: forward('action'),
         core: forward('core'),

@@ -118,13 +118,7 @@ const veil = (white: Color, ratio: number) => {
     return (color: Color): Color =>
         (color.alpha ?? 1) < 1 || !whiteOpaque
             ? color.mix(white, { ratio, space: spaces.XYZ_D65 })
-            : pipe(color.to(spaces.XYZ_D65), ({ coords: [x, y, z] }) =>
-                  Color.fromPlain({
-                      space: spaces.XYZ_D65,
-                      coords: [(x ?? 0) * (1 - ratio) + (wx ?? 1) * ratio, (y ?? 0) * (1 - ratio) + (wy ?? 1) * ratio, (z ?? 0) * (1 - ratio) + (wz ?? 1) * ratio],
-                      alpha: 1,
-                  }),
-              );
+            : pipe(color.to(spaces.XYZ_D65), ({ coords: [x, y, z] }) => Color.fromPlain({ space: spaces.XYZ_D65, coords: [(x ?? 0) * (1 - ratio) + (wx ?? 1) * ratio, (y ?? 0) * (1 - ratio) + (wy ?? 1) * ratio, (z ?? 0) * (1 - ratio) + (wz ?? 1) * ratio], alpha: 1 }));
 };
 
 const optics = Function.memoize(({ white, glare }: ViewingConditions): { readonly seen: (color: Color) => Color; readonly unseen: (color: Color) => Color; readonly view: (color: Color) => Color } => {

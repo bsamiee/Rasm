@@ -156,11 +156,7 @@ const elongate = (state: Justification, elongation: Elongation, { unit, clusters
 
 const Kashida = {
     isSupported: (item: Pick<Justification, 'face' | 'font' | 'style' | 'script'>) => item.script.spacing !== 'cursive' || Option.isSome(extender(item)),
-    prepare: (state: Justification) =>
-        Option.match(Option.all([elongationOf(state.paragraph), extender(state)]), {
-            onNone: () => state,
-            onSome: ([elongation, unit]) => elongate(state, elongation, { unit, clusters: eligible(state, elongation, { unit, stretched: false, rank: Option.none() }), room: Option.none() }),
-        }),
+    prepare: (state: Justification) => Option.match(Option.all([elongationOf(state.paragraph), extender(state)]), { onNone: () => state, onSome: ([elongation, unit]) => elongate(state, elongation, { unit, clusters: eligible(state, elongation, { unit, stretched: false, rank: Option.none() }), room: Option.none() }) }),
     ranks: (paragraph: Pick<ParagraphStyle, 'kashida'>) => Option.match(elongationOf(paragraph), { onNone: Array.empty<number>, onSome: ({ places }) => places.filter((row) => row.stage === 'line').map(Struct.get('rank')) }),
     mechanisms: (state: Justification, rank: number) =>
         Option.match(Option.all([elongationOf(state.paragraph), extender(state)]), {
@@ -196,11 +192,7 @@ const Kashida = {
                             return elongate(
                                 alternated,
                                 { ...elongation, limit: Option.none() },
-                                {
-                                    unit,
-                                    clusters: [...Option.match(elongation.limit, { onNone: () => fresh, onSome: (cap) => fresh.slice(0, cap - applied.size) }), ...extending.filter((cluster) => applied.has(cluster))],
-                                    room: Option.some(Math.max(0, amount - added(alternated))),
-                                },
+                                { unit, clusters: [...Option.match(elongation.limit, { onNone: () => fresh, onSome: (cap) => fresh.slice(0, cap - applied.size) }), ...extending.filter((cluster) => applied.has(cluster))], room: Option.some(Math.max(0, amount - added(alternated))) },
                             );
                         },
                     },

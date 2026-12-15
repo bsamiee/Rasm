@@ -147,15 +147,7 @@ Sshd.describe('login', (methods) => {
             const [sshd, fs, path] = yield* Effect.all([Sshd, FileSystem.FileSystem, Path.Path]);
             const [{ ssh }, dir, userKey, caPem] = yield* Effect.all([sshd.client, fs.makeTempDirectoryScoped(), SshKey.generate('ed25519'), fs.readFileString(sshd.files.authority)]);
             const validAfter = DateTime.subtractDuration(yield* DateTime.now, Duration.minutes(5));
-            const cert = yield* SshKey.issueCertificate({
-                publicKey: userKey.publicKey,
-                caPrivateKey: Redacted.make(caPem),
-                keyId: 'live-sshd-user',
-                principals: ['root'],
-                type: 'user',
-                validAfter,
-                validFor: Duration.hours(1),
-            });
+            const cert = yield* SshKey.issueCertificate({ publicKey: userKey.publicKey, caPrivateKey: Redacted.make(caPem), keyId: 'live-sshd-user', principals: ['root'], type: 'user', validAfter, validFor: Duration.hours(1) });
             const keyPath = path.join(dir, 'user_ed25519');
             const certPath = path.join(dir, 'user_ed25519-cert.pub');
             yield* Effect.all([fs.writeFileString(keyPath, Redacted.value(userKey.privateKey), { mode: 0o600 }), fs.writeFileString(certPath, `${cert}\n`, { mode: 0o644 })]);

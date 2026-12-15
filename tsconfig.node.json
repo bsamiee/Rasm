@@ -1,36 +1,15 @@
 {
     "extends": "./tsconfig.base.json",
-    "compilerOptions": {
-        "noEmit": true,
-        "checkJs": true,
-        "types": ["node"],
-        "tsBuildInfoFile": ".cache/tsc/tsconfig.node.tsbuildinfo"
-    },
+    "compilerOptions": { "noEmit": true, "checkJs": true, "types": ["node"], "tsBuildInfoFile": ".cache/tsc/tsconfig.node.tsbuildinfo" },
     "include": ["*.ts", "package.json", ".config/*.ts", ".config/*.mjs", ".github/*.ts", "plugins/shared/*/skills/*/scripts/*.ts", "tests/benchmarks/typescript/vitest.config.ts", "tests/products/ai/derang/fixtures/javascript/*.ts"],
     "references": [
-        {
-            "path": "./libs/typescript/ai/claude-harness/tsconfig.node.json"
-        },
-        {
-            "path": "./libs/typescript/system/process"
-        },
-        {
-            "path": "./libs/typescript/web/extension/tsconfig.node.json"
-        },
-        {
-            "path": "./libs/typescript/web/ui"
-        },
-        {
-            "path": "./tests/support/typescript/bench"
-        },
-        {
-            "path": "./tests/support/typescript/testing"
-        },
-        {
-            "path": "./products/developer/oxlint/taraz"
-        },
-        {
-            "path": "./products/developer/stylelint/taraz"
-        }
+        { "path": "./libs/typescript/ai/claude-harness/tsconfig.node.json" },
+        { "path": "./libs/typescript/system/process" },
+        { "path": "./libs/typescript/web/extension/tsconfig.node.json" },
+        { "path": "./libs/typescript/web/ui" },
+        { "path": "./tests/support/typescript/bench" },
+        { "path": "./tests/support/typescript/testing" },
+        { "path": "./products/developer/oxlint/taraz" },
+        { "path": "./products/developer/stylelint/taraz" }
     ]
 }

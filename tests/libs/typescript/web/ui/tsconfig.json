@@ -1,29 +1,13 @@
 {
-    "compilerOptions": {
-        "composite": true
-    },
+    "compilerOptions": { "composite": true },
     "files": [],
     "references": [
-        {
-            "path": "../../../../../libs/typescript/graphics/color"
-        },
-        {
-            "path": "../../../../../libs/typescript/graphics/iconography"
-        },
-        {
-            "path": "../../../../../libs/typescript/typography/typesetting"
-        },
-        {
-            "path": "../../../../../libs/typescript/web/ui"
-        },
-        {
-            "path": "../../../../support/typescript/testing"
-        },
-        {
-            "path": "./tsconfig.node.json"
-        },
-        {
-            "path": "./tsconfig.browser.json"
-        }
+        { "path": "../../../../../libs/typescript/graphics/color" },
+        { "path": "../../../../../libs/typescript/graphics/iconography" },
+        { "path": "../../../../../libs/typescript/typography/typesetting" },
+        { "path": "../../../../../libs/typescript/web/ui" },
+        { "path": "../../../../support/typescript/testing" },
+        { "path": "./tsconfig.node.json" },
+        { "path": "./tsconfig.browser.json" }
     ]
 }

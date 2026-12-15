@@ -52,16 +52,7 @@ const sourced = ({ image, src, sources }: Still) => {
         })),
     );
     const groups = Rendition.sources(Option.match(own, { onNone: () => sources, onSome: () => [...sources, original] })).map(({ mime, renditions }) => ({ media: undefined, mime, srcset: srcset(renditions) }));
-    return {
-        sources: [...Option.toArray(hdr), ...groups],
-        preloads: [
-            ...Option.toArray(hdr),
-            {
-                ...Option.getOrElse(Array.head(groups), () => ({ mime: image.mime, srcset: undefined })),
-                media: hdr.pipe(Option.as(`not all and ${high}`), Option.getOrUndefined),
-            },
-        ],
-    };
+    return { sources: [...Option.toArray(hdr), ...groups], preloads: [...Option.toArray(hdr), { ...Option.getOrElse(Array.head(groups), () => ({ mime: image.mime, srcset: undefined })), media: hdr.pipe(Option.as(`not all and ${high}`), Option.getOrUndefined) }] };
 };
 
 const Ready = Mount.make('PictureReady', {}, (node: HTMLImageElement) =>
@@ -76,13 +67,7 @@ const Ready = Mount.make('PictureReady', {}, (node: HTMLImageElement) =>
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Picture = Object.assign(
-    Html.component({
-        name: 'MediaPicture',
-        props: Schema.Struct({ ...Still.fields, sizes: Schema.NonEmptyString, priority: Priority }),
-        model: Load,
-        message: Load.Message,
-        reads: { locale: { provider: Messages.Locale, optional: true } },
-    }).make({
+    Html.component({ name: 'MediaPicture', props: Schema.Struct({ ...Still.fields, sizes: Schema.NonEmptyString, priority: Priority }), model: Load, message: Load.Message, reads: { locale: { provider: Messages.Locale, optional: true } } }).make({
         init: () => Load.initial,
         onPropsChange: Load.reload(Struct.get('src')),
         update: Load.update,
@@ -105,20 +90,8 @@ const Picture = Object.assign(
                       .children(
                           ...sourced(h.props).sources.map(({ media, mime, srcset }) => h.source.attrs({ media, type: mime, srcset, sizes: sized })),
                           h.img
-                              .attrs({
-                                  src,
-                                  alt: Alt.match(alt, { Decorative: () => '', Described: ({ text }) => text }),
-                                  width: `${image.width}`,
-                                  height: `${image.height}`,
-                                  loading: lazy ? 'lazy' : undefined,
-                                  fetchpriority,
-                                  decoding,
-                              })
-                              .style({
-                                  '--media-focus': focus === undefined ? undefined : `${focus.x * 100}% ${focus.y * 100}%`,
-                                  '--media-color': pending ? image.color : undefined,
-                                  '--media-placeholder': pending && image.placeholder !== undefined ? `url("${image.placeholder.dataUrl()}")` : undefined,
-                              })
+                              .attrs({ src, alt: Alt.match(alt, { Decorative: () => '', Described: ({ text }) => text }), width: `${image.width}`, height: `${image.height}`, loading: lazy ? 'lazy' : undefined, fetchpriority, decoding })
+                              .style({ '--media-focus': focus === undefined ? undefined : `${focus.x * 100}% ${focus.y * 100}%`, '--media-color': pending ? image.color : undefined, '--media-placeholder': pending && image.placeholder !== undefined ? `url("${image.placeholder.dataUrl()}")` : undefined })
                               .onMount(Ready()),
                       );
         },

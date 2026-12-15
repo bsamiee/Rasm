@@ -118,18 +118,12 @@ describe('uv workspace members', () => {
 
         expect(graph.dependencies['application']?.map(({ target }) => target)).toStrictEqual(['renamed']);
         expect(application?.targets?.['install']).toMatchObject({ executor: 'nx:run-commands', options: { cwd: '.' } });
-        expect(Schema.decodeUnknownSync(Schema.Struct({ command: Schema.String }))(application?.targets?.['install']?.options).command).toMatch(/^uv --color never export --locked --package application .* \| uv tool install --with-requirements - --reinstall-package library .* proj\/application$/u);
-        expect(application?.targets?.['nx-release-publish']?.options).toMatchObject({
-            commands: [['uv', '--project', '.', 'publish', '{args.file}']],
-            preview: [['uv', '--project', '.', 'publish', '--dry-run', '{args.file}']],
-        });
+        expect(Schema.decodeUnknownSync(Schema.Struct({ command: Schema.String }))(application?.targets?.['install']?.options).command).toMatch(/^uv --color never export --locked --package application .* \| uv tool install --with-requirements - --reinstall-package library .* proj\/application$/v);
+        expect(application?.targets?.['nx-release-publish']?.options).toMatchObject({ commands: [['uv', '--project', '.', 'publish', '{args.file}']], preview: [['uv', '--project', '.', 'publish', '--dry-run', '{args.file}']] });
     });
 
     test('reads and links the literal member folder when its name is also a glob', async ({ workspace }) => {
-        uv.lock(workspace, {
-            ...Record.mapKeys(MEMBERS, (file) => file.replace('proj/library/', 'proj/[infra]/')),
-            'proj/i/pyproject.toml': '[project]\nname = "unrelated"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n',
-        });
+        uv.lock(workspace, { ...Record.mapKeys(MEMBERS, (file) => file.replace('proj/library/', 'proj/[infra]/')), 'proj/i/pyproject.toml': '[project]\nname = "unrelated"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n' });
 
         const graph = await workspace.graph(python);
 

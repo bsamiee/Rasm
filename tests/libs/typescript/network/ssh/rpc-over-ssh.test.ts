@@ -15,38 +15,11 @@ import { Sshd } from '#/sshd';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ServerRpcs = RpcGroup.make(
-    Rpc.make('echo', {
-        payload: { message: Schema.String },
-        success: Schema.String,
-        error: RpcError,
-    }),
-    Rpc.make('count', {
-        payload: { upTo: Schema.Int },
-        success: Schema.Int,
-        stream: true,
-    }),
-    Rpc.make('fail', {
-        payload: { reason: Schema.String },
-        success: Schema.Void,
-        error: RpcError,
-    }),
-);
-const ClientRpcs = RpcGroup.make(
-    Rpc.make('ping', {
-        payload: { nonce: Schema.String },
-        success: Schema.String,
-    }),
-);
+const ServerRpcs = RpcGroup.make(Rpc.make('echo', { payload: { message: Schema.String }, success: Schema.String, error: RpcError }), Rpc.make('count', { payload: { upTo: Schema.Int }, success: Schema.Int, stream: true }), Rpc.make('fail', { payload: { reason: Schema.String }, success: Schema.Void, error: RpcError }));
+const ClientRpcs = RpcGroup.make(Rpc.make('ping', { payload: { nonce: Schema.String }, success: Schema.String }));
 const serverEndpoint = Endpoint.make(ServerRpcs);
-const serverHandlers = ServerRpcs.toLayer({
-    echo: ({ message }) => Effect.succeed(`echo:${message}`),
-    count: ({ upTo }) => Stream.range(1, upTo),
-    fail: ({ reason }) => RpcError.of({ _tag: 'NotFound', resource: reason }, 'item'),
-});
-const clientHandlers = ClientRpcs.toLayer({
-    ping: ({ nonce }) => Effect.succeed(`pong:${nonce}`),
-});
+const serverHandlers = ServerRpcs.toLayer({ echo: ({ message }) => Effect.succeed(`echo:${message}`), count: ({ upTo }) => Stream.range(1, upTo), fail: ({ reason }) => RpcError.of({ _tag: 'NotFound', resource: reason }, 'item') });
+const clientHandlers = ClientRpcs.toLayer({ ping: ({ nonce }) => Effect.succeed(`pong:${nonce}`) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -88,11 +61,10 @@ Sshd.describe('RPC over SSH', (methods) => {
             const duplexServer = yield* make({ host: '127.0.0.1', port: 0 });
             assertTrue(NetAddress.isInetAddress(duplexServer.address), 'the duplex socket must bind to an IP address');
             const serverCalledClient = yield* Deferred.make<string>();
-            yield* Duplex.listen({
-                local: ServerRpcs,
-                remote: ClientRpcs,
-                onPeer: (conn) => Effect.flatMap(conn.client.ping({ nonce: 'from-server' }), (reply) => Deferred.succeed(serverCalledClient, reply)),
-            }).pipe(Effect.provide([serverHandlers, RpcSerialization.layerNdjson, Layer.succeed(SocketServer.SocketServer, duplexServer)]), Effect.forkScoped);
+            yield* Duplex.listen({ local: ServerRpcs, remote: ClientRpcs, onPeer: (conn) => Effect.flatMap(conn.client.ping({ nonce: 'from-server' }), (reply) => Deferred.succeed(serverCalledClient, reply)) }).pipe(
+                Effect.provide([serverHandlers, RpcSerialization.layerNdjson, Layer.succeed(SocketServer.SocketServer, duplexServer)]),
+                Effect.forkScoped,
+            );
             const duplexForward = yield* ssh.forward(host, yield* Forward.remote('127.0.0.1:0', `127.0.0.1:${duplexServer.address.port}`));
             assert.strictEqual(duplexForward._tag, 'Remote');
             const duplexSocket = yield* ssh.dial(host, duplexForward.bind);

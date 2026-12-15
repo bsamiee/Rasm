@@ -24,7 +24,7 @@ const TWO = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const editing = (owner: Page) => owner.getByRole('dialog', { name: /Portfolio editor/u });
+const editing = (owner: Page) => owner.getByRole('dialog', { name: /Portfolio editor/v });
 
 const entries = (owner: Page) => editing(owner).getByRole('list', { name: 'Projects and studies' });
 
@@ -54,13 +54,7 @@ blank('opens the editor for the owner who follows the sign-in link a visitor is 
 blank('answers the draft only to the owner, and refuses the owner a write another site sends', async ({ request }) => {
     const read = (identity: Record<string, string>) => request.get('/api/draft', { headers: identity }).then((response) => response.status());
     const written = (fetchSite: Record<string, string>) => request.put('/api/draft', { headers: { ...Published.OWNER, ...UNREVISED, ...fetchSite }, data: {} }).then((response) => response.status());
-    expect({ visitor: await read({}), guest: await read(Published.GUEST), owner: await read(Published.OWNER), crossSite: await written({ 'sec-fetch-site': 'cross-site' }), sameOrigin: await written(Published.SAME_ORIGIN) }).toStrictEqual({
-        visitor: 401,
-        guest: 403,
-        owner: 200,
-        crossSite: 403,
-        sameOrigin: 204,
-    });
+    expect({ visitor: await read({}), guest: await read(Published.GUEST), owner: await read(Published.OWNER), crossSite: await written({ 'sec-fetch-site': 'cross-site' }), sameOrigin: await written(Published.SAME_ORIGIN) }).toStrictEqual({ visitor: 401, guest: 403, owner: 200, crossSite: 403, sameOrigin: 204 });
 });
 
 blank('keeps a saved draft with the owner across a reload while visitors see no work', async ({ page, owner }) => {
@@ -72,7 +66,7 @@ blank('keeps a saved draft with the owner across a reload while visitors see no 
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'No work published yet' })).toBeVisible();
     await owner.reload();
-    await expect(entries(owner).getByRole('button', { name: /^Harbour Library/u })).toBeVisible();
+    await expect(entries(owner).getByRole('button', { name: /^Harbour Library/v })).toBeVisible();
 });
 
 blank('saves an untitled entry as a draft, refuses to publish it, and moves to its title from the issue it names', async ({ page, owner }) => {
@@ -84,7 +78,7 @@ blank('saves an untitled entry as a draft, refuses to publish it, and moves to i
     await editing(owner).getByRole('button', { name: 'Publish', exact: true }).click();
     const issue = editing(owner)
         .getByRole('alert')
-        .getByRole('button', { name: /Title required to publish/u });
+        .getByRole('button', { name: /Title required to publish/v });
     await expect(issue).toBeVisible();
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'No work published yet' })).toBeVisible();

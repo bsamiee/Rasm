@@ -21,25 +21,15 @@ const { suiteOf, timing, storedCounts } = Fixtures;
 describe('benchmark gate', () => {
     it('requires an explicit update, stores only counts, and logs each comparison before refusing a regression', async ({ workspace }) => {
         const measured = (instructions: number, duration: number) => suiteOf([...storedCounts(instructions, 1000).benchmarks, { name: 'timer', metrics: { wall_ns: { samples: [duration], unit: 'ns' } } }]);
-        const check = (candidate: Suite, updateBaseline = false) =>
-            Runtime(
-                BenchGate.open({
-                    root: workspace.root,
-                    project: 'benchmarks/unit',
-                    ecosystem: 'cpp',
-                    suite: 'unit',
-                    artifact: join(workspace.root, 'suite.json'),
-                    updateBaseline,
-                }).pipe(Effect.flatMap((gate) => gate.check(candidate))),
-            );
+        const check = (candidate: Suite, updateBaseline = false) => Runtime(BenchGate.open({ root: workspace.root, project: 'benchmarks/unit', ecosystem: 'cpp', suite: 'unit', artifact: join(workspace.root, 'suite.json'), updateBaseline }).pipe(Effect.flatMap((gate) => gate.check(candidate))));
         const path = Suite.resolvePath({ directory: join(workspace.root, 'benchmarks/baselines'), ecosystem: 'cpp', suite: 'unit', cpuCores: availableParallelism() });
 
-        await expect(check(measured(1000, 750))).rejects.toThrow(/run -c update/u);
+        await expect(check(measured(1000, 750))).rejects.toThrow(/run -c update/v);
 
         await check(measured(1000, 750), true);
         await check(measured(800, 100_000));
 
-        await expect(check(measured(1300, 100))).rejects.toThrow(/regressed:median-regression/u);
+        await expect(check(measured(1300, 100))).rejects.toThrow(/regressed:median-regression/v);
 
         const ledger = readFileSync(join(workspace.root, 'benchmarks/ledger/decision.tsv'), 'utf-8');
         const decisions = await Runtime(Stream.make(ledger).pipe(Stream.pipeThroughChannel(Csv.decodeString({ delimiter: '\t', headers: true })), Stream.runCollect));
@@ -63,31 +53,26 @@ describe('benchmark gate', () => {
         const plain = await Runtime(BenchGate.base(options));
         const install = [execPath, '-e', 'require("node:fs").writeFileSync("prepared", "ready")'] as const;
 
-        await expect(Runtime(BenchGate.base({ ...options, install: [execPath, '-e', 'process.exit(1)'] }))).rejects.toThrow(/exited 1/u);
+        await expect(Runtime(BenchGate.base({ ...options, install: [execPath, '-e', 'process.exit(1)'] }))).rejects.toThrow(/exited 1/v);
 
         const prepared = await Runtime(BenchGate.base({ ...options, install }));
 
-        expect({ sha: prepared.sha, archive: readFileSync(join(prepared.tree, 'package.txt'), 'utf-8'), prepared: readFileSync(join(prepared.tree, 'prepared'), 'utf-8'), plain: existsSync(join(plain.tree, 'prepared')) }).toStrictEqual({
-            sha: plain.sha,
-            archive: 'committed input',
-            prepared: 'ready',
-            plain: false,
-        });
+        expect({ sha: prepared.sha, archive: readFileSync(join(prepared.tree, 'package.txt'), 'utf-8'), prepared: readFileSync(join(prepared.tree, 'prepared'), 'utf-8'), plain: existsSync(join(plain.tree, 'prepared')) }).toStrictEqual({ sha: plain.sha, archive: 'committed input', prepared: 'ready', plain: false });
         expect(readdirSync(join(plain.tree, '..')).toSorted(Order.String)).toStrictEqual([plain.tree, prepared.tree].map((tree) => basename(tree)).toSorted(Order.String));
     });
 
     it.for([
-        { run: 'a partial run', options: { words: ['--filter=hot'] }, pattern: /not a partial one/u },
-        { run: 'an update from a diagnostic run', options: { diagnostic: true, updateBaseline: true }, pattern: /diagnostic benchmark run/u },
-        { run: 'an update outside a benchmarks folder', options: { project: 'unit', updateBaseline: true }, pattern: /benchmarks folder holding the project/u },
+        { run: 'a partial run', options: { words: ['--filter=hot'] }, pattern: /not a partial one/v },
+        { run: 'an update from a diagnostic run', options: { diagnostic: true, updateBaseline: true }, pattern: /diagnostic benchmark run/v },
+        { run: 'an update outside a benchmarks folder', options: { project: 'unit', updateBaseline: true }, pattern: /benchmarks folder holding the project/v },
     ])('refuses $run before measuring', async ({ options, pattern }, { workspace }) => {
         await expect(Runtime(BenchGate.open({ root: workspace.root, project: 'benchmarks/unit', ecosystem: 'cpp', suite: 'unit', alpha: 0.05, ...options }))).rejects.toThrow(pattern);
     });
 
     it.for([
-        { run: 'an errored benchmark', benchmarks: [{ name: 'bad', metrics: {}, error: 'boom' }], pattern: /bad: boom/u },
-        { run: 'a skipped benchmark', benchmarks: [{ name: 'idle', metrics: {}, skipped: true }], pattern: /idle: benchmark was skipped/u },
-        { run: 'no benchmark', benchmarks: [], pattern: /benchmark entries/u },
+        { run: 'an errored benchmark', benchmarks: [{ name: 'bad', metrics: {}, error: 'boom' }], pattern: /bad: boom/v },
+        { run: 'a skipped benchmark', benchmarks: [{ name: 'idle', metrics: {}, skipped: true }], pattern: /idle: benchmark was skipped/v },
+        { run: 'no benchmark', benchmarks: [], pattern: /benchmark entries/v },
     ])('refuses a run with $run and records no baseline, a forced reset included', async ({ benchmarks, pattern }, { workspace }) => {
         const opened = BenchGate.open({ root: workspace.root, project: 'benchmarks/unit', ecosystem: 'cpp', suite: 'unit', updateBaseline: true, forceBaselineReset: true, alpha: 0.05 }).pipe(Effect.flatMap(({ check }) => check(suiteOf(benchmarks))));
 
@@ -117,6 +102,6 @@ describe('benchmark gate', () => {
             );
 
         await expect(runPaired(1000)).resolves.toBeUndefined();
-        await expect(runPaired(1200)).rejects.toThrow(/regressed:median-regression/u);
+        await expect(runPaired(1200)).rejects.toThrow(/regressed:median-regression/v);
     });
 });

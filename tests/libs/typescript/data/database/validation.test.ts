@@ -48,11 +48,7 @@ const planRefusal = (tables: Catalog['tables']) => Effect.flip(Catalog.plan(Cata
 describe('static catalog validation (zero DB)', () => {
     it.layer(zeroDb(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer))), { excludeTestServices: true })('shared and SQLite refusals', (methods) => {
         methods.effect.each([
-            {
-                label: 'duplicate table name',
-                tables: Array.make(people, Table.make('people', { code: Schema.String }, { key: ['code'] })),
-                findings: [{ table: 'people', columns: ['id', 'code'], reason: { _tag: 'Unsupported', refusal: 'duplicateTable' } }],
-            },
+            { label: 'duplicate table name', tables: Array.make(people, Table.make('people', { code: Schema.String }, { key: ['code'] })), findings: [{ table: 'people', columns: ['id', 'code'], reason: { _tag: 'Unsupported', refusal: 'duplicateTable' } }] },
             {
                 label: 'colliding column names and rename targets',
                 tables: Array.make(Table.make('colliding', { id: Schema.String, userId: Schema.String, user_id: Schema.String, first: Schema.String, second: Schema.String }, { renamed: { first: 'oldName', second: 'old_name' } })),
@@ -68,56 +64,28 @@ describe('static catalog validation (zero DB)', () => {
                 tables: Array.make(people, Table.make('mismatched', { id: Schema.String, first: Schema.String, second: Schema.String }, { references: [{ columns: ['first', 'second'], table: people }] })),
                 findings: [{ table: 'mismatched', columns: ['first', 'second'], reason: { _tag: 'Unsupported', refusal: 'referenceArity' } }],
             },
-            {
-                label: 'column union storing both text and numbers',
-                tables: Array.make(Table.make('either', { id: Schema.String, value: Schema.Union([Schema.String, Schema.Finite]) })),
-                findings: [{ table: 'either', columns: ['value'], reason: { _tag: 'Unsupported', refusal: 'mixed' } }],
-            },
-            {
-                label: 'default value refused by column schema',
-                tables: Array.make(Table.make('preset', { id: Schema.String, rank: Schema.Int }, { defaults: { rank: 1.5 } })),
-                findings: [{ table: 'preset', columns: ['rank'], reason: { _tag: 'Unsupported', refusal: 'invalid' } }],
-            },
-            {
-                label: 'non-finite default value',
-                tables: Array.make(Table.make('nan', { id: Schema.String, rank: Schema.Int }, { defaults: { rank: Number.NaN } })),
-                findings: [{ table: 'nan', columns: ['rank'], reason: { _tag: 'Unsupported', refusal: 'invalid' } }],
-            },
+            { label: 'column union storing both text and numbers', tables: Array.make(Table.make('either', { id: Schema.String, value: Schema.Union([Schema.String, Schema.Finite]) })), findings: [{ table: 'either', columns: ['value'], reason: { _tag: 'Unsupported', refusal: 'mixed' } }] },
+            { label: 'default value refused by column schema', tables: Array.make(Table.make('preset', { id: Schema.String, rank: Schema.Int }, { defaults: { rank: 1.5 } })), findings: [{ table: 'preset', columns: ['rank'], reason: { _tag: 'Unsupported', refusal: 'invalid' } }] },
+            { label: 'non-finite default value', tables: Array.make(Table.make('nan', { id: Schema.String, rank: Schema.Int }, { defaults: { rank: Number.NaN } })), findings: [{ table: 'nan', columns: ['rank'], reason: { _tag: 'Unsupported', refusal: 'invalid' } }] },
             {
                 label: 'numeric union containing unbounded number',
                 tables: Array.make(Table.make('unbounded', { id: Schema.String, rank: Schema.Union([Schema.Literal(1), Schema.make<Schema.Codec<number, number>>(SchemaAST.number)]) })),
                 findings: [{ table: 'unbounded', columns: ['rank'], reason: { _tag: 'Unsupported', refusal: 'unbounded' } }],
             },
-            {
-                label: 'primary key column computed from another column',
-                tables: Array.make(slugs),
-                findings: [{ table: 'slugs', columns: ['slug'], reason: { _tag: 'Unsupported', refusal: 'generatedKey' } }],
-            },
-            {
-                label: 'SQLite rowid alias column',
-                tables: Array.make(Table.make('reserved', { id: Schema.String, rowid: Schema.Int })),
-                findings: [{ table: 'reserved', columns: ['rowid'], reason: { _tag: 'Unsupported', refusal: 'reserved' } }],
-            },
+            { label: 'primary key column computed from another column', tables: Array.make(slugs), findings: [{ table: 'slugs', columns: ['slug'], reason: { _tag: 'Unsupported', refusal: 'generatedKey' } }] },
+            { label: 'SQLite rowid alias column', tables: Array.make(Table.make('reserved', { id: Schema.String, rowid: Schema.Int })), findings: [{ table: 'reserved', columns: ['rowid'], reason: { _tag: 'Unsupported', refusal: 'reserved' } }] },
             {
                 label: 'SQLite text search over non-integer key',
                 tables: Array.make(Table.make('notes', { id: Column.Uuid, title: Schema.String }, { search: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } })),
                 findings: [{ table: 'notes', columns: ['id'], reason: { _tag: 'Unsupported', refusal: 'search' } }],
             },
-            {
-                label: 'SQLite tenant scope',
-                tables: Array.make(Table.make('ledgers', { id: Schema.String, tenant: Schema.String }, { tenant: { column: 'tenant', setting: 'app.tenant' } })),
-                findings: [{ table: 'ledgers', columns: ['tenant'], reason: { _tag: 'Unsupported', refusal: 'tenant' } }],
-            },
+            { label: 'SQLite tenant scope', tables: Array.make(Table.make('ledgers', { id: Schema.String, tenant: Schema.String }, { tenant: { column: 'tenant', setting: 'app.tenant' } })), findings: [{ table: 'ledgers', columns: ['tenant'], reason: { _tag: 'Unsupported', refusal: 'tenant' } }] },
             {
                 label: 'SQLite casefold over non-ASCII text',
                 tables: Array.make(Table.make('handles', { id: Schema.String, handle: Schema.String }, { indexes: [{ columns: [{ casefold: 'handle' }], unique: true }] })),
                 findings: [{ table: 'handles', columns: ['handle'], reason: { _tag: 'Unsupported', refusal: 'casefold' } }],
             },
-            {
-                label: 'SQLite MergeTree options',
-                tables: Array.make(Table.make('events', { id: Schema.String, at: Schema.DateTimeUtcFromString }, { mergeTree: { expires: { column: 'at', after: '1 day' } } })),
-                findings: [{ table: 'events', columns: ['at'], reason: { _tag: 'Unsupported', refusal: 'mergeTree' } }],
-            },
+            { label: 'SQLite MergeTree options', tables: Array.make(Table.make('events', { id: Schema.String, at: Schema.DateTimeUtcFromString }, { mergeTree: { expires: { column: 'at', after: '1 day' } } })), findings: [{ table: 'events', columns: ['at'], reason: { _tag: 'Unsupported', refusal: 'mergeTree' } }] },
         ] as const)(
             'refuses $label without running SQL',
             Effect.fnUntraced(function* ({ tables, findings }) {
@@ -128,21 +96,9 @@ describe('static catalog validation (zero DB)', () => {
 
     it.layer(zeroDb(Pg.layer({ url: Redacted.make('postgres://127.0.0.1:1/unused') })), { excludeTestServices: true })('PostgreSQL refusals', (methods) => {
         methods.effect.each([
-            {
-                label: 'GIN index on integer column lacking opclass',
-                tables: Array.make(Table.make('scores', { id: Schema.String, score: Schema.Int }, { indexes: [{ columns: ['score'], method: 'gin' }] })),
-                findings: [{ table: 'scores', columns: ['score'], reason: { _tag: 'Unsupported', refusal: 'opclass' } }],
-            },
-            {
-                label: 'MergeTree options on PostgreSQL',
-                tables: Array.make(Table.make('events', { id: Schema.String, at: Schema.DateTimeUtcFromString }, { mergeTree: { version: 'at' } })),
-                findings: [{ table: 'events', columns: ['at'], reason: { _tag: 'Unsupported', refusal: 'mergeTree' } }],
-            },
-            {
-                label: 'declared identifier longer than 63 UTF-8 bytes',
-                tables: Array.make(Table.make('é'.repeat(32), { id: Schema.String })),
-                findings: [{ table: 'é'.repeat(32), columns: ['é'.repeat(32)], reason: { _tag: 'Unsupported', refusal: 'identifier' } }],
-            },
+            { label: 'GIN index on integer column lacking opclass', tables: Array.make(Table.make('scores', { id: Schema.String, score: Schema.Int }, { indexes: [{ columns: ['score'], method: 'gin' }] })), findings: [{ table: 'scores', columns: ['score'], reason: { _tag: 'Unsupported', refusal: 'opclass' } }] },
+            { label: 'MergeTree options on PostgreSQL', tables: Array.make(Table.make('events', { id: Schema.String, at: Schema.DateTimeUtcFromString }, { mergeTree: { version: 'at' } })), findings: [{ table: 'events', columns: ['at'], reason: { _tag: 'Unsupported', refusal: 'mergeTree' } }] },
+            { label: 'declared identifier longer than 63 UTF-8 bytes', tables: Array.make(Table.make('é'.repeat(32), { id: Schema.String })), findings: [{ table: 'é'.repeat(32), columns: ['é'.repeat(32)], reason: { _tag: 'Unsupported', refusal: 'identifier' } }] },
         ] as const)(
             'refuses $label without connecting to PostgreSQL',
             Effect.fnUntraced(function* ({ tables, findings }) {
@@ -153,46 +109,14 @@ describe('static catalog validation (zero DB)', () => {
 
     it.layer(zeroDb(Clickhouse.layer({ url: 'http://127.0.0.1:1', disableInitialPing: true })), { excludeTestServices: true })('ClickHouse refusals', (methods) => {
         methods.effect.each([
-            {
-                label: 'foreign key reference',
-                tables: Array.make(people, Table.make('linked', { id: Schema.String, personId: Schema.String }, { references: [{ columns: ['personId'], table: people }] })),
-                findings: [{ table: 'linked', columns: ['person_id'], reason: { _tag: 'Unsupported', refusal: 'reference' } }],
-            },
-            {
-                label: 'unique index',
-                tables: Array.make(Table.make('single', { id: Schema.String, email: Schema.String }, { indexes: [{ columns: ['email'], unique: true }] })),
-                findings: [{ table: 'single', columns: ['email'], reason: { _tag: 'Unsupported', refusal: 'index' } }],
-            },
-            {
-                label: 'partial index',
-                tables: Array.make(Table.make('partial', { id: Schema.String, email: Schema.NullOr(Schema.String) }, { indexes: [{ columns: ['id'], where: { email: null } }] })),
-                findings: [{ table: 'partial', columns: ['id'], reason: { _tag: 'Unsupported', refusal: 'index' } }],
-            },
-            {
-                label: 'GiST index',
-                tables: Array.make(Table.make('nearby', { id: Schema.String, email: Schema.String }, { indexes: [{ columns: ['email'], method: 'gist' }] })),
-                findings: [{ table: 'nearby', columns: ['email'], reason: { _tag: 'Unsupported', refusal: 'index' } }],
-            },
-            {
-                label: 'declared text search',
-                tables: Array.make(Table.make('worded', { id: Schema.String, title: Schema.String }, { search: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } })),
-                findings: [{ table: 'worded', columns: ['title'], reason: { _tag: 'Unsupported', refusal: 'fulltext' } }],
-            },
-            {
-                label: 'tenant scope',
-                tables: Array.make(Table.make('rented', { id: Schema.String, tenant: Schema.String }, { tenant: { column: 'tenant', setting: 'app.tenant' } })),
-                findings: [{ table: 'rented', columns: ['tenant'], reason: { _tag: 'Unsupported', refusal: 'tenant' } }],
-            },
-            {
-                label: 'nullable collection',
-                tables: Array.make(Table.make('listed', { id: Schema.String, tags: Schema.String.pipe(Schema.Array, Schema.fromJsonString, Schema.NullOr) })),
-                findings: [{ table: 'listed', columns: ['tags'], reason: { _tag: 'Unsupported', refusal: 'collection' } }],
-            },
-            {
-                label: 'expiry over non-instant column',
-                tables: Array.make(Table.make('aged', { id: Schema.String, at: Schema.String }, { mergeTree: { expires: { column: 'at', after: '1 day' } } })),
-                findings: [{ table: 'aged', columns: ['at'], reason: { _tag: 'Unsupported', refusal: 'mergeTreeColumn' } }],
-            },
+            { label: 'foreign key reference', tables: Array.make(people, Table.make('linked', { id: Schema.String, personId: Schema.String }, { references: [{ columns: ['personId'], table: people }] })), findings: [{ table: 'linked', columns: ['person_id'], reason: { _tag: 'Unsupported', refusal: 'reference' } }] },
+            { label: 'unique index', tables: Array.make(Table.make('single', { id: Schema.String, email: Schema.String }, { indexes: [{ columns: ['email'], unique: true }] })), findings: [{ table: 'single', columns: ['email'], reason: { _tag: 'Unsupported', refusal: 'index' } }] },
+            { label: 'partial index', tables: Array.make(Table.make('partial', { id: Schema.String, email: Schema.NullOr(Schema.String) }, { indexes: [{ columns: ['id'], where: { email: null } }] })), findings: [{ table: 'partial', columns: ['id'], reason: { _tag: 'Unsupported', refusal: 'index' } }] },
+            { label: 'GiST index', tables: Array.make(Table.make('nearby', { id: Schema.String, email: Schema.String }, { indexes: [{ columns: ['email'], method: 'gist' }] })), findings: [{ table: 'nearby', columns: ['email'], reason: { _tag: 'Unsupported', refusal: 'index' } }] },
+            { label: 'declared text search', tables: Array.make(Table.make('worded', { id: Schema.String, title: Schema.String }, { search: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } })), findings: [{ table: 'worded', columns: ['title'], reason: { _tag: 'Unsupported', refusal: 'fulltext' } }] },
+            { label: 'tenant scope', tables: Array.make(Table.make('rented', { id: Schema.String, tenant: Schema.String }, { tenant: { column: 'tenant', setting: 'app.tenant' } })), findings: [{ table: 'rented', columns: ['tenant'], reason: { _tag: 'Unsupported', refusal: 'tenant' } }] },
+            { label: 'nullable collection', tables: Array.make(Table.make('listed', { id: Schema.String, tags: Schema.String.pipe(Schema.Array, Schema.fromJsonString, Schema.NullOr) })), findings: [{ table: 'listed', columns: ['tags'], reason: { _tag: 'Unsupported', refusal: 'collection' } }] },
+            { label: 'expiry over non-instant column', tables: Array.make(Table.make('aged', { id: Schema.String, at: Schema.String }, { mergeTree: { expires: { column: 'at', after: '1 day' } } })), findings: [{ table: 'aged', columns: ['at'], reason: { _tag: 'Unsupported', refusal: 'mergeTreeColumn' } }] },
             {
                 label: 'version column that is neither integer nor instant',
                 tables: Array.make(Table.make('revised', { id: Schema.String, version: Schema.String }, { mergeTree: { version: 'version' } })),
@@ -222,12 +146,7 @@ describe('Table, Catalog.digest, and ReconciliationError contracts', () => {
         const original = Table.make(
             'userProfiles',
             { id: Schema.String, body: Schema.fromJsonString(Schema.Struct({ plan: Schema.String, nested: Schema.Struct({ tier: Schema.String }) })), planName: Schema.String, tierName: Schema.String },
-            {
-                generated: {
-                    planName: { from: 'body', path: ['plan'] },
-                    tierName: { from: 'body', path: ['nested', 'tier'] },
-                },
-            },
+            { generated: { planName: { from: 'body', path: ['plan'] }, tierName: { from: 'body', path: ['nested', 'tier'] } } },
         );
         const snaked = original.rename(String.camelToSnake);
         assert.isTrue(Equal.equals(original.rename(Function.identity), original));

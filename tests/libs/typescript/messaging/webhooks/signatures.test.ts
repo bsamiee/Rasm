@@ -15,8 +15,8 @@ import { Fixture } from '#/fixtures';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const standardwebhooks = await import('standardwebhooks');
-const label = /\bv1a?\b|sha256/u;
-const tail = /.{4}$/u;
+const label = /sha256|\bv1a?\b/v;
+const tail = /.{4}$/v;
 const providerBody = '{"fixture": "café", "count": 17}\n';
 const providerAt = 1_731_705_121;
 const providerId = 'fixture-message-17';
@@ -93,27 +93,9 @@ it.effect(
 );
 
 it.effect.each([
-    {
-        provider: 'Shopify',
-        source: 'https://shopify.dev/docs/apps/build/webhooks/verify-deliveries',
-        scheme: Scheme.shopify,
-        secret: 'shopify-fixture-secret',
-        headers: { 'x-shopify-hmac-sha256': 'Wwdzc0FbYx/va83gNIp16P/cfL2n9ruTgHTrEbNAdKs=', 'x-shopify-webhook-id': providerId },
-    },
-    {
-        provider: 'Linear',
-        source: 'https://linear.app/developers/webhooks',
-        scheme: Scheme.linear,
-        secret: 'linear-fixture-secret',
-        headers: { 'linear-signature': '2f8daf4f1019f6950247011e4042d7fc60f80d0032a30d46e6b7d40965874066', 'linear-delivery': providerId },
-    },
-    {
-        provider: 'Paddle',
-        source: 'https://developer.paddle.com/webhooks/about/signature-verification/',
-        scheme: Scheme.paddle,
-        secret: 'paddle-fixture-secret',
-        headers: { 'paddle-signature': 'ts=1731705121;h1=cc331b159f8aff5d45336ba410d251837eb9f306dcc21e4fac21f436380cc5f0' },
-    },
+    { provider: 'Shopify', source: 'https://shopify.dev/docs/apps/build/webhooks/verify-deliveries', scheme: Scheme.shopify, secret: 'shopify-fixture-secret', headers: { 'x-shopify-hmac-sha256': 'Wwdzc0FbYx/va83gNIp16P/cfL2n9ruTgHTrEbNAdKs=', 'x-shopify-webhook-id': providerId } },
+    { provider: 'Linear', source: 'https://linear.app/developers/webhooks', scheme: Scheme.linear, secret: 'linear-fixture-secret', headers: { 'linear-signature': '2f8daf4f1019f6950247011e4042d7fc60f80d0032a30d46e6b7d40965874066', 'linear-delivery': providerId } },
+    { provider: 'Paddle', source: 'https://developer.paddle.com/webhooks/about/signature-verification/', scheme: Scheme.paddle, secret: 'paddle-fixture-secret', headers: { 'paddle-signature': 'ts=1731705121;h1=cc331b159f8aff5d45336ba410d251837eb9f306dcc21e4fac21f436380cc5f0' } },
     {
         provider: 'Cloudflare Stream',
         source: 'https://developers.cloudflare.com/stream/manage-video-library/using-webhooks/',
@@ -121,27 +103,9 @@ it.effect.each([
         secret: 'cloudflareStream-fixture-secret',
         headers: { 'webhook-signature': 'time=1731705121,sig1=df286776d26b3697ca9f41371b0858403682fea7840e1fea32bc1838682a3da0' },
     },
-    {
-        provider: 'Doppler',
-        source: 'https://docs.doppler.com/docs/webhooks',
-        scheme: Scheme.doppler,
-        secret: 'doppler-fixture-secret',
-        headers: { 'x-doppler-signature': 'sha256=a56fc3e00a5a207a108917f779d4c90bed82ecdf71d983b37b755e72fdaabb03' },
-    },
-    {
-        provider: 'Pulumi',
-        source: 'https://www.pulumi.com/docs/deployments/concepts/webhooks/',
-        scheme: Scheme.pulumi,
-        secret: 'pulumi-fixture-secret',
-        headers: { 'pulumi-webhook-signature': 'ed561bc80ac06f67637f5c8992742e0b94333bd79af59de7932090f4eebfc668', 'pulumi-webhook-id': providerId },
-    },
-    {
-        provider: 'Vercel',
-        source: 'https://vercel.com/docs/webhooks/webhooks-api',
-        scheme: Scheme.vercel,
-        secret: 'vercel-fixture-secret',
-        headers: { 'x-vercel-signature': '2c0ef393d6f40b68b82438971371e365de0de505' },
-    },
+    { provider: 'Doppler', source: 'https://docs.doppler.com/docs/webhooks', scheme: Scheme.doppler, secret: 'doppler-fixture-secret', headers: { 'x-doppler-signature': 'sha256=a56fc3e00a5a207a108917f779d4c90bed82ecdf71d983b37b755e72fdaabb03' } },
+    { provider: 'Pulumi', source: 'https://www.pulumi.com/docs/deployments/concepts/webhooks/', scheme: Scheme.pulumi, secret: 'pulumi-fixture-secret', headers: { 'pulumi-webhook-signature': 'ed561bc80ac06f67637f5c8992742e0b94333bd79af59de7932090f4eebfc668', 'pulumi-webhook-id': providerId } },
+    { provider: 'Vercel', source: 'https://vercel.com/docs/webhooks/webhooks-api', scheme: Scheme.vercel, secret: 'vercel-fixture-secret', headers: { 'x-vercel-signature': '2c0ef393d6f40b68b82438971371e365de0de505' } },
 ])(
     '$provider matches a constructed Python hmac known answer ($source)',
     Effect.fnUntraced(function* ({ scheme, secret, headers }) {
@@ -191,10 +155,7 @@ it.effect(
         const endpoint = Fixture.makeEndpoint(scheme);
         const [sender, receiver] = yield* Effect.all([Sender.make({ endpoint, secrets: [privateKey], egress: Egress.permissive }), Receiver.make({ endpoint, secrets: [Redacted.make('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a')] })]);
         const body = Fixture.post(Fixture.encoder.encode(providerBody));
-        const headers = {
-            'x-signature-timestamp': '1731705121',
-            'x-signature-ed25519': '092b307f9717926a51d2761ac77b9ccca8c1bbf9f8784e1c06b180de3919c19df9447a2cb484452aeb8614dad1b8d2eb716190e94f886cc9f5510c255186b30f',
-        };
+        const headers = { 'x-signature-timestamp': '1731705121', 'x-signature-ed25519': '092b307f9717926a51d2761ac77b9ccca8c1bbf9f8784e1c06b180de3919c19df9447a2cb484452aeb8614dad1b8d2eb716190e94f886cc9f5510c255186b30f' };
         assert.include((yield* sender.sign(body, providerId)).headers, headers);
         const reference = HttpClientRequest.setHeaders(body, headers);
         assert.strictEqual(yield* Fixture.verdict(receiver, reference), 'verified');
@@ -256,24 +217,8 @@ it.effect.each([
         canonical: 'CallSid=CA1234567890ABCDE&Caller=%2B14158675310&Digits=1234&From=%2B14158675310&To=%2B18005551212',
         signature: 'L/OH5YylLD5NRKLltdqwSvS0BnU=',
     },
-    {
-        vector: 'constructed Python hmac form with sorted unique repeated values',
-        source: 'https://github.com/twilio/twilio-node/blob/main/src/webhooks/webhooks.ts',
-        secret: twilioSecret,
-        url: twilioUrl,
-        body: 'b=2&a=3&a=1&a=3',
-        canonical: 'a=1&a=3&b=2',
-        signature: 'HD9XlNXNHotGT3tLiDo9Ra7+tK8=',
-    },
-    {
-        vector: 'constructed Python hmac form with question mark in first field name',
-        source: 'https://url.spec.whatwg.org/#concept-urlencoded-parser',
-        secret: twilioSecret,
-        url: `${twilioUrl}?a=1`,
-        body: '?alpha=13&z=2',
-        canonical: '%3Falpha=13&z=2',
-        signature: 'Tx/NDTnhmxoxuIuxe3Ha9FClAyY=',
-    },
+    { vector: 'constructed Python hmac form with sorted unique repeated values', source: 'https://github.com/twilio/twilio-node/blob/main/src/webhooks/webhooks.ts', secret: twilioSecret, url: twilioUrl, body: 'b=2&a=3&a=1&a=3', canonical: 'a=1&a=3&b=2', signature: 'HD9XlNXNHotGT3tLiDo9Ra7+tK8=' },
+    { vector: 'constructed Python hmac form with question mark in first field name', source: 'https://url.spec.whatwg.org/#concept-urlencoded-parser', secret: twilioSecret, url: `${twilioUrl}?a=1`, body: '?alpha=13&z=2', canonical: '%3Falpha=13&z=2', signature: 'Tx/NDTnhmxoxuIuxe3Ha9FClAyY=' },
 ])(
     'Twilio matches the $vector vector ($source)',
     Effect.fnUntraced(function* ({ secret, url, body, canonical, signature }) {

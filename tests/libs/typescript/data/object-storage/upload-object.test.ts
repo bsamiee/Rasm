@@ -21,11 +21,7 @@ const fakeSign = (request: typeof Presigned.UploadRequest.Type) =>
             CreateMultipartUpload: ({ key }) => Presigned.make({ url: `https://s3.example.test/${key}?uploads=`, headers: { 'x-op': 'create' } }),
             UploadPart: ({ key, uploadId, partNumber }) => Presigned.make({ url: `https://s3.example.test/${key}?uploadId=${uploadId}&partNumber=${partNumber}`, headers: { 'x-op': 'part' } }),
             CompleteMultipartUpload: ({ key, uploadId }) => Presigned.make({ url: `https://s3.example.test/${key}?uploadId=${uploadId}`, headers: { 'x-op': 'complete' } }),
-            ListParts: ({ key, uploadId, partNumberMarker }) =>
-                Presigned.make({
-                    url: `https://s3.example.test/${key}?uploadId=${uploadId}${partNumberMarker === undefined ? '' : `&marker=${partNumberMarker}`}`,
-                    headers: { 'x-op': 'list' },
-                }),
+            ListParts: ({ key, uploadId, partNumberMarker }) => Presigned.make({ url: `https://s3.example.test/${key}?uploadId=${uploadId}${partNumberMarker === undefined ? '' : `&marker=${partNumberMarker}`}`, headers: { 'x-op': 'list' } }),
             AbortMultipartUpload: ({ key, uploadId }) => Presigned.make({ url: `https://s3.example.test/${key}?uploadId=${uploadId}`, headers: { 'x-op': 'abort' } }),
         }),
     );
@@ -53,12 +49,7 @@ it.effect.each([
     Effect.fnUntraced(function* ({ size }) {
         const calls = yield* Ref.make<readonly string[]>([]);
         const body = new Uint8Array(size).fill(23);
-        const progress = yield* uploadObject({
-            key: 'single.bin',
-            file: new Blob([body]),
-            sign: fakeSign,
-            retry: Schedule.recurs(0),
-        }).pipe(
+        const progress = yield* uploadObject({ key: 'single.bin', file: new Blob([body]), sign: fakeSign, retry: Schedule.recurs(0) }).pipe(
             Stream.runCollect,
             Effect.provideService(
                 HttpClient.HttpClient,
@@ -89,13 +80,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const calls = yield* Ref.make<readonly string[]>([]);
         const completedBodies = yield* Ref.make<readonly string[]>([]);
-        const progress = yield* uploadObject({
-            key: 'video.mp4',
-            file: new Blob(PARTS),
-            sign: fakeSign,
-            concurrency: 2,
-            retry: Schedule.recurs(0),
-        }).pipe(
+        const progress = yield* uploadObject({ key: 'video.mp4', file: new Blob(PARTS), sign: fakeSign, concurrency: 2, retry: Schedule.recurs(0) }).pipe(
             Stream.runCollect,
             Effect.provideService(
                 HttpClient.HttpClient,
@@ -163,13 +148,7 @@ it.effect(
         const uploadedParts = yield* Ref.make<readonly number[]>([]);
         const completedBodies = yield* Ref.make<readonly string[]>([]);
 
-        const progress = yield* uploadObject({
-            key: 'resume.bin',
-            file: new Blob(PARTS),
-            sign: fakeSign,
-            resume: 'up-42',
-            retry: Schedule.recurs(0),
-        }).pipe(
+        const progress = yield* uploadObject({ key: 'resume.bin', file: new Blob(PARTS), sign: fakeSign, resume: 'up-42', retry: Schedule.recurs(0) }).pipe(
             Stream.runCollect,
             Effect.provideService(
                 HttpClient.HttpClient,
@@ -220,14 +199,7 @@ it.effect.each([
     'missing ETag fails put and applies abort policy: $label',
     Effect.fnUntraced(function* ({ resume, abortOnError, expected }) {
         const aborts = yield* Ref.make<readonly string[]>([]);
-        const failure = yield* uploadObject({
-            key: 'a.bin',
-            file: new Blob(PARTS),
-            sign: fakeSign,
-            resume,
-            abortOnError,
-            retry: Schedule.recurs(0),
-        }).pipe(
+        const failure = yield* uploadObject({ key: 'a.bin', file: new Blob(PARTS), sign: fakeSign, resume, abortOnError, retry: Schedule.recurs(0) }).pipe(
             Stream.runCollect,
             Effect.provideService(
                 HttpClient.HttpClient,
@@ -255,12 +227,7 @@ it.effect.each(['<Broken><NoUploadId/></Broken>', '<InitiateMultipartUploadResul
     'rejects malformed or incomplete create response %s before any part is sent',
     Effect.fnUntraced(function* (body) {
         const calls = yield* Ref.make<readonly string[]>([]);
-        const failure = yield* uploadObject({
-            key: 'bad.bin',
-            file: new Blob(PARTS),
-            sign: fakeSign,
-            retry: Schedule.recurs(0),
-        }).pipe(
+        const failure = yield* uploadObject({ key: 'bad.bin', file: new Blob(PARTS), sign: fakeSign, retry: Schedule.recurs(0) }).pipe(
             Stream.runCollect,
             Effect.provideService(
                 HttpClient.HttpClient,
@@ -279,12 +246,7 @@ it.effect(
     'retries a transient single-PUT 503 exactly once with the original request',
     Effect.fnUntraced(function* () {
         const attempts = yield* Ref.make<readonly string[]>([]);
-        const result = yield* uploadObject({
-            key: 'retry.bin',
-            file: new Blob(['retry body']),
-            sign: fakeSign,
-            retry: Schedule.recurs(1),
-        }).pipe(
+        const result = yield* uploadObject({ key: 'retry.bin', file: new Blob(['retry body']), sign: fakeSign, retry: Schedule.recurs(1) }).pipe(
             Stream.runCollect,
             Effect.provideService(
                 HttpClient.HttpClient,

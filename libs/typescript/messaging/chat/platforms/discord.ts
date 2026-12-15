@@ -21,11 +21,7 @@ const deferredUpdate = HttpServerResponse.jsonUnsafe({ type: InteractionCallback
 
 class PersistedShardState extends Schema.Opaque<PersistedShardState>()(Schema.Struct({ resumeUrl: Schema.String, sequence: Schema.NullOr(Schema.Finite), sessionId: Schema.String })) {}
 
-const interactionEndpoint = Endpoint.make({
-    protocol: Scheme.discord,
-    payload: Schema.StructWithRest(Schema.Struct({ type: Schema.Finite }), [Schema.JsonObject]),
-    handshake: (payload) => (payload.type === InteractionTypes.PING ? HttpServerResponse.jsonUnsafe({ type: InteractionCallbackTypes.PONG }) : undefined),
-});
+const interactionEndpoint = Endpoint.make({ protocol: Scheme.discord, payload: Schema.StructWithRest(Schema.Struct({ type: Schema.Finite }), [Schema.JsonObject]), handshake: (payload) => (payload.type === InteractionTypes.PING ? HttpServerResponse.jsonUnsafe({ type: InteractionCallbackTypes.PONG }) : undefined) });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -109,11 +105,7 @@ const Discord = {
                 ShardStateStore.of({
                     forShard: ([id, count]) => {
                         const key = `shard/${id}/${count}`;
-                        return {
-                            get: store.get(key).pipe(warnStoreFailure('read', Option.none<ShardState>())),
-                            set: (state) => store.set(key, state).pipe(warnStoreFailure<void>('write', undefined)),
-                            clear: store.remove(key).pipe(warnStoreFailure<void>('clear', undefined)),
-                        };
+                        return { get: store.get(key).pipe(warnStoreFailure('read', Option.none<ShardState>())), set: (state) => store.set(key, state).pipe(warnStoreFailure<void>('write', undefined)), clear: store.remove(key).pipe(warnStoreFailure<void>('clear', undefined)) };
                     },
                 }),
             ),

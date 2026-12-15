@@ -11,7 +11,7 @@ import { Yaml } from 'effect/encoding';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LOCKFILE = 'pnpm-lock.yaml';
-const CONTAINERFILE = /^(?:Dockerfile|Containerfile)$/u;
+const CONTAINERFILE = /^(?:Containerfile|Dockerfile)$/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -22,11 +22,7 @@ const Snapshots = Schema.Record(Schema.String, Schema.Struct({ dependencies: Str
 class PackageManifest extends Schema.Opaque<PackageManifest>()(Schema.Struct({ ...NxWorkspace.Dependencies.fields, nx: Schema.optionalKey(Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ docker: Schema.optionalKey(Schema.Struct({ images: Strings })) })) })) })) {}
 
 const decodeLockfile = Schema.decodeUnknownOption(
-    Schema.Struct({
-        importers: Schema.Record(Schema.String, Schema.Struct({ dependencies: Versioned, devDependencies: Versioned, optionalDependencies: Versioned })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-        snapshots: Schema.optionalKey(Snapshots),
-        packages: Schema.optionalKey(Snapshots),
-    }),
+    Schema.Struct({ importers: Schema.Record(Schema.String, Schema.Struct({ dependencies: Versioned, devDependencies: Versioned, optionalDependencies: Versioned })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))), snapshots: Schema.optionalKey(Snapshots), packages: Schema.optionalKey(Snapshots) }),
 );
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -71,10 +67,7 @@ const plugin = Plugin({
                         } satisfies Plugin['CleanContribution'],
                     },
                 },
-                {
-                    at: Option.map(context.env('CACHE_DIR'), (at) => join(at, 'docker')),
-                    project: { targets: [engineTarget({ verb: 'serve', command: ['docker', 'version'], description: 'Confirms the Docker Engine at DOCKER_HOST or the default socket answers, with docker version' })] },
-                },
+                { at: Option.map(context.env('CACHE_DIR'), (at) => join(at, 'docker')), project: { targets: [engineTarget({ verb: 'serve', command: ['docker', 'version'], description: 'Confirms the Docker Engine at DOCKER_HOST or the default socket answers, with docker version' })] } },
             ],
             ({ at, project }) =>
                 at.pipe(

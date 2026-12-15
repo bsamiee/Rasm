@@ -22,11 +22,7 @@ class Palettes extends Schema.Class<Palettes, { readonly brand: unique symbol }>
     static readonly of = (handle: Face, names: Names) => {
         const palettes = handle.getColorPalettes();
         return Palettes.make({
-            palettes: palettes.map(({ nameId, colors, flags }) => ({
-                name: names.findById(nameId),
-                colors: colors.map(({ red, green, blue, alpha }) => Color.of(Color.gamuts.sRGB.space, [red / CHANNEL, green / CHANNEL, blue / CHANNEL], alpha / CHANNEL)),
-                usable: Record.map(USABLE, (flag) => (flags & flag) !== 0),
-            })),
+            palettes: palettes.map(({ nameId, colors, flags }) => ({ name: names.findById(nameId), colors: colors.map(({ red, green, blue, alpha }) => Color.of(Color.gamuts.sRGB.space, [red / CHANNEL, green / CHANNEL, blue / CHANNEL], alpha / CHANNEL)), usable: Record.map(USABLE, (flag) => (flags & flag) !== 0) })),
             entries: palettes.slice(0, 1).flatMap(({ colors }) => colors.map(({ nameId }) => ({ name: names.findById(nameId) }))),
         });
     };

@@ -52,14 +52,7 @@ describe('Pulumi programs and the packages running them', () => {
             })
             .graph(pulumi);
 
-        expect(Record.mapEntries(graph.nodes, ({ data: { root, targets = {} } }) => [root, 'deploy' in targets])).toStrictEqual({
-            'packages/infra': true,
-            'packages/site': true,
-            'packages/nested': false,
-            'packages/dependent': false,
-            'packages/silent': true,
-            'tools/marked': true,
-        });
+        expect(Record.mapEntries(graph.nodes, ({ data: { root, targets = {} } }) => [root, 'deploy' in targets])).toStrictEqual({ 'packages/infra': true, 'packages/site': true, 'packages/nested': false, 'packages/dependent': false, 'packages/silent': true, 'tools/marked': true });
     });
 
     it('deploys hosted package after codegen target of program and its build target, and selects deployment when that build needs new output', async ({ workspace }) => {
@@ -68,23 +61,12 @@ describe('Pulumi programs and the packages running them', () => {
         const graph = await workspace
             .write({
                 ...WORKSPACES,
-                'packages/infra/package.json': Formatter.formatJson({
-                    ...PROGRAM,
-                    nx: {
-                        metadata: { pulumi: { appConfig: 'hosting.config.ts' } },
-                        targets: { codegen: { inputs: [] } },
-                    },
-                }),
+                'packages/infra/package.json': Formatter.formatJson({ ...PROGRAM, nx: { metadata: { pulumi: { appConfig: 'hosting.config.ts' } }, targets: { codegen: { inputs: [] } } } }),
                 'packages/infra/Pulumi.json': Formatter.formatJson({ name: 'infra', runtime: 'nodejs', packages: { provider: { source: 'terraform-provider', version: '1.0.0' } } }),
                 'packages/infra/stacks.mjs': 'export {};',
                 'packages/site/package.json': Formatter.formatJson({
                     name: 'site',
-                    nx: {
-                        targets: {
-                            build: { command: 'true', cache: true, inputs: [`{workspaceRoot}/${runtime}`], outputs: ['{projectRoot}/worker'] },
-                            'build-storybook': { command: 'true', cache: true, inputs: [`{workspaceRoot}/${stories}`], outputs: ['{projectRoot}/stories'] },
-                        },
-                    },
+                    nx: { targets: { build: { command: 'true', cache: true, inputs: [`{workspaceRoot}/${runtime}`], outputs: ['{projectRoot}/worker'] }, 'build-storybook': { command: 'true', cache: true, inputs: [`{workspaceRoot}/${stories}`], outputs: ['{projectRoot}/stories'] } } },
                 }),
                 'packages/site/hosting.config.ts': 'export default {};',
                 [runtime]: '{}',
@@ -99,13 +81,7 @@ describe('Pulumi programs and the packages running them', () => {
         };
         const [runtimeChange, storyChange] = await Promise.all([affected(runtime), affected(stories)]);
 
-        expect({
-            install: dependencies['site:install']?.map(({ id }) => id).toSorted(),
-            deploy: dependencies['site:deploy']?.map(({ id }) => id).toSorted(),
-            preview: dependencies['site:dry-run']?.map(({ id }) => id).toSorted(),
-            runtimeChange,
-            storyChange,
-        }).toStrictEqual({
+        expect({ install: dependencies['site:install']?.map(({ id }) => id).toSorted(), deploy: dependencies['site:deploy']?.map(({ id }) => id).toSorted(), preview: dependencies['site:dry-run']?.map(({ id }) => id).toSorted(), runtimeChange, storyChange }).toStrictEqual({
             install: ['infra:codegen', 'infra:install', 'site:build'],
             deploy: ['infra:codegen', 'site:build'],
             preview: ['infra:codegen'],
@@ -133,21 +109,14 @@ describe('Pulumi programs and the packages running them', () => {
         const { dependencies } = Workspace.taskGraph({ graph, projects: ['site'], targets: ['install'] });
         const { files } = await workspace.planned({ graph, project: 'site', target: 'install' });
 
-        expect({ dependencies: dependencies['site:install']?.map(({ id }) => id).toSorted(), hashesProgram: files.includes(entry), hashesUnrelated: files.includes(unrelated) }).toStrictEqual({
-            dependencies: ['site:build', 'stacks:install'],
-            hashesProgram: true,
-            hashesUnrelated: false,
-        });
+        expect({ dependencies: dependencies['site:install']?.map(({ id }) => id).toSorted(), hashesProgram: files.includes(entry), hashesUnrelated: files.includes(unrelated) }).toStrictEqual({ dependencies: ['site:build', 'stacks:install'], hashesProgram: true, hashesUnrelated: false });
     });
 
     it('derives the codegen compiler from the dependency whose installed manifest provides tsc and honors *TargetName overrides with zero fabricated tags', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 ...WORKSPACES,
-                'packages/infra/package.json': Formatter.formatJson({
-                    ...PROGRAM,
-                    devDependencies: { '@typescript/native': '*' },
-                }),
+                'packages/infra/package.json': Formatter.formatJson({ ...PROGRAM, devDependencies: { '@typescript/native': '*' } }),
                 'packages/infra/Pulumi.json': Formatter.formatJson({ name: 'infra', runtime: 'nodejs', packages: { provider: { source: 'terraform-provider', version: '1.0.0' } } }),
                 'packages/infra/stacks.mjs': 'export {};',
                 'packages/infra/node_modules/@typescript/native/package.json': '{"name":"typescript","version":"7.0.0","exports":"./index.js","bin":{"tsc":"./bin/tsc"}}',
@@ -165,21 +134,10 @@ describe('Pulumi programs and the packages running them', () => {
     });
 
     it('resolves sibling project.json program names and invalidates cached hosts when a hosting program is added later', async ({ workspace }) => {
-        await workspace
-            .write({
-                ...WORKSPACES,
-                'packages/site/package.json': Formatter.formatJson({ name: 'site', nx: { targets: { build: { command: 'true' } } } }),
-                'packages/site/hosting.config.ts': 'export default {};\n',
-            })
-            .graph(pulumi);
+        await workspace.write({ ...WORKSPACES, 'packages/site/package.json': Formatter.formatJson({ name: 'site', nx: { targets: { build: { command: 'true' } } } }), 'packages/site/hosting.config.ts': 'export default {};\n' }).graph(pulumi);
 
         const graph = await workspace
-            .write({
-                'tools/cloud/project.json': '{"name":"cloud-infra"}',
-                'tools/cloud/package.json': Formatter.formatJson({ ...PROGRAM, name: '@scope/infra', nx: { metadata: { pulumi: { appConfig: 'hosting.config.ts' } } } }),
-                'tools/cloud/stacks.mjs': 'export {};\n',
-                'tools/cloud/Pulumi.json': PROJECT,
-            })
+            .write({ 'tools/cloud/project.json': '{"name":"cloud-infra"}', 'tools/cloud/package.json': Formatter.formatJson({ ...PROGRAM, name: '@scope/infra', nx: { metadata: { pulumi: { appConfig: 'hosting.config.ts' } } } }), 'tools/cloud/stacks.mjs': 'export {};\n', 'tools/cloud/Pulumi.json': PROJECT })
             .graph(pulumi);
         const { dependencies } = Workspace.taskGraph({ graph, projects: ['site'], targets: ['install'] });
 
@@ -196,12 +154,7 @@ describe('Pulumi programs and the packages running them', () => {
                 'packages/infra/Pulumi.json': PROJECT,
                 'packages/site/package.json': Formatter.formatJson({
                     name: 'site',
-                    nx: {
-                        targets: {
-                            build: { executor: 'nx:noop', dependsOn: [{ target: 'build--*' }], inputs: ['default', { externalDependencies: [] }] },
-                            'build--vite': { command: 'true', cache: true, inputs: [`{workspaceRoot}/${runtime}`], outputs: ['{projectRoot}/dist'] },
-                        },
-                    },
+                    nx: { targets: { build: { executor: 'nx:noop', dependsOn: [{ target: 'build--*' }], inputs: ['default', { externalDependencies: [] }] }, 'build--vite': { command: 'true', cache: true, inputs: [`{workspaceRoot}/${runtime}`], outputs: ['{projectRoot}/dist'] } } },
                 }),
                 'packages/site/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist"}}',
                 'packages/site/vite.config.ts': 'export default {};\n',

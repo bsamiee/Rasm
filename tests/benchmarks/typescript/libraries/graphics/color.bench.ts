@@ -33,10 +33,7 @@ const ICC_PROBES = [
     { rgb: [26, 179, 77], proof: [218, 0, 250, 0, 63, 160, 80] },
     { rgb: [51, 153, 204], proof: [205, 36, 9, 22, 52, 152, 200] },
 ];
-const CODECS = {
-    Ase: { encode: (palette: Palette) => palette.toAse(), decode: Palette.fromAse, tolerance: 1e-6, kept: true },
-    Aco: { encode: (palette: Palette) => palette.toAco(), decode: Palette.fromAco, tolerance: 1e-4, kept: false },
-};
+const CODECS = { Ase: { encode: (palette: Palette) => palette.toAse(), decode: Palette.fromAse, tolerance: 1e-6, kept: true }, Aco: { encode: (palette: Palette) => palette.toAco(), decode: Palette.fromAco, tolerance: 1e-4, kept: false } };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -68,12 +65,7 @@ const assertMap = (source: Raster, output: Raster, { transform, tolerance }: { r
 
 const alphaOf = (color: Color): number => color.alpha ?? 1;
 
-const swatchChannels = ({ value }: Palette['swatches'][number]) =>
-    Match.valueTags(value, {
-        Color: ({ color }) => color.coords.map((coord) => coord ?? 0),
-        Cmyk: ({ c, m, y, k }) => [c, m, y, k],
-        Gray: ({ gray }) => [gray],
-    });
+const swatchChannels = ({ value }: Palette['swatches'][number]) => Match.valueTags(value, { Color: ({ color }) => color.coords.map((coord) => coord ?? 0), Cmyk: ({ c, m, y, k }) => [c, m, y, k], Gray: ({ gray }) => [gray] });
 
 const assertPalette = (decoded: Palette, source: Palette, { tolerance, kept }: (typeof CODECS)[keyof typeof CODECS]) => {
     const read = decoded.allSwatches;
@@ -113,13 +105,7 @@ describe('@rasm/color', () => {
     it('raster color space conversion', { timeout: 900_000 }, async ({ bench, random }) => {
         const rows = Array.map(SIZES.pixels, (side) => {
             const input = raster(random, side);
-            return [
-                BenchmarkCase.sync(bench, `raster.map ${side}² pixels`, {
-                    work: () => input.map(spaces.P3, (plain) => to(plain, spaces.P3)),
-                    validate: (output) => assertMap(input, output, { transform: (color) => color.to(spaces.P3), tolerance: 1 }),
-                    fingerprint: Struct.get('data'),
-                }),
-            ];
+            return [BenchmarkCase.sync(bench, `raster.map ${side}² pixels`, { work: () => input.map(spaces.P3, (plain) => to(plain, spaces.P3)), validate: (output) => assertMap(input, output, { transform: (color) => color.to(spaces.P3), tolerance: 1 }), fingerprint: Struct.get('data') })];
         });
         await Oracle.scale(bench, rows);
     });
@@ -128,13 +114,7 @@ describe('@rasm/color', () => {
         const lut = Result.getOrThrow(Lut.of(gradeP3, { input: spaces.sRGB, output: spaces.P3, size: 33 }));
         const rows = Array.map(SIZES.pixels, (side) => {
             const input = raster(random, side);
-            return [
-                BenchmarkCase.sync(bench, `lut.apply ${side}² pixels`, {
-                    work: () => lut.apply(input),
-                    validate: (output) => assertMap(input, output, { transform: gradeP3, tolerance: 3 }),
-                    fingerprint: Struct.get('data'),
-                }),
-            ];
+            return [BenchmarkCase.sync(bench, `lut.apply ${side}² pixels`, { work: () => lut.apply(input), validate: (output) => assertMap(input, output, { transform: gradeP3, tolerance: 3 }), fingerprint: Struct.get('data') })];
         });
         await Oracle.scale(bench, rows);
     });
@@ -181,10 +161,7 @@ describe('@rasm/color', () => {
                                 const at = (index: number) =>
                                     Option.match(
                                         Array.findFirst(Array.window(Array.getUnsafe(gamut.hues, index % gamut.hues.length).boundary, 2), ([[low], [high]]) => Number.between(lightness, { minimum: low, maximum: high })),
-                                        {
-                                            onNone: () => 0,
-                                            onSome: ([[low, a], [high, b]]) => (high === low ? a : a + ((lightness - low) / (high - low)) * (b - a)),
-                                        },
+                                        { onNone: () => 0, onSome: ([[low, a], [high, b]]) => (high === low ? a : a + ((lightness - low) / (high - low)) * (b - a)) },
                                     );
                                 return value >= 0 && Math.abs(value - (at(lower) * (1 - position + lower) + at(lower + 1) * (position - lower))) < 1e-8;
                             }).every(Boolean),
@@ -206,12 +183,7 @@ describe('@rasm/color', () => {
         using display = Result.getOrThrow(IccTransform.of([cmyk, p3]));
         assert.deepStrictEqual([press.inputChannels, press.outputChannels, display.inputChannels, display.outputChannels], [3, 4, 4, 3]);
         assert.isAbove(press.convertChannels([0, 0, 0]).pipe(Result.getOrThrow, Number.sumAll), press.convertChannels([1, 1, 1]).pipe(Result.getOrThrow, Number.sumAll) + 0.5);
-        const swatches = Array.makeBy(Array.lastNonEmpty(SIZES.colors), (index) =>
-            Option.match(proofProbe(index), {
-                onNone: () => [random.float(), random.float(), random.float()],
-                onSome: ({ rgb }) => rgb.map((channel) => channel / 255),
-            }),
-        );
+        const swatches = Array.makeBy(Array.lastNonEmpty(SIZES.colors), (index) => Option.match(proofProbe(index), { onNone: () => [random.float(), random.float(), random.float()], onSome: ({ rgb }) => rgb.map((channel) => channel / 255) }));
         const decodeRows = Array.map(profiles, ({ header, bytes }) => [
             BenchmarkCase.sync(bench, `IccProfile.decode ${bytes.byteLength} bytes`, {
                 work: () => Result.getOrThrow(IccProfile.decode(bytes)),
@@ -244,14 +216,7 @@ describe('@rasm/color', () => {
                     validate: (proofs) => {
                         assert.strictEqual(proofs.length, count);
                         assert.isTrue(proofs.every((channels) => channels.length === 7 && channels.every((channel) => Number.between(channel, { minimum: 0, maximum: 1 }))));
-                        assert.isTrue(
-                            proofs.every((channels, index) =>
-                                Option.match(proofProbe(index), {
-                                    onNone: () => true,
-                                    onSome: ({ proof }) => channels.every((value, offset) => Math.abs(value * 255 - Array.getUnsafe(proof, offset)) <= 3),
-                                }),
-                            ),
-                        );
+                        assert.isTrue(proofs.every((channels, index) => Option.match(proofProbe(index), { onNone: () => true, onSome: ({ proof }) => channels.every((value, offset) => Math.abs(value * 255 - Array.getUnsafe(proof, offset)) <= 3) })));
                     },
                 }),
             ];
@@ -352,10 +317,7 @@ describe('@rasm/color', () => {
             return Record.toEntries(CODECS).flatMap(([format, codec]) => {
                 const bytes = Result.getOrThrow(codec.encode(source));
                 return [
-                    BenchmarkCase.sync(bench, `palette.to${format} ${count} swatches`, {
-                        work: () => Result.getOrThrow(codec.encode(source)),
-                        validate: (encoded) => assertPalette(Result.getOrThrow(codec.decode(encoded)), source, codec),
-                    }),
+                    BenchmarkCase.sync(bench, `palette.to${format} ${count} swatches`, { work: () => Result.getOrThrow(codec.encode(source)), validate: (encoded) => assertPalette(Result.getOrThrow(codec.decode(encoded)), source, codec) }),
                     BenchmarkCase.sync(bench, `Palette.from${format} ${count} swatches`, {
                         work: () => Result.getOrThrow(codec.decode(bytes)),
                         validate: (decoded) => assertPalette(decoded, source, codec),

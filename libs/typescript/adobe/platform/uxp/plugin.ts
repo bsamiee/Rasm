@@ -30,18 +30,8 @@ const decodeIdentity = Schema.decodeEffect(UxpManifest.Identity);
 
 const host = Layer.mergeAll(
     Effect.map(Clock.Clock, (base) => {
-        const nanos = {
-            currentTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(base.currentTimeMillisUnsafe()),
-            monotonicTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(performance.now()),
-        };
-        return {
-            ...nanos,
-            currentTimeMillisUnsafe: base.currentTimeMillisUnsafe.bind(base),
-            currentTimeMillis: base.currentTimeMillis,
-            sleep: base.sleep.bind(base),
-            currentTimeNanos: Effect.sync(nanos.currentTimeNanosUnsafe),
-            monotonicTimeNanos: Effect.sync(nanos.monotonicTimeNanosUnsafe),
-        };
+        const nanos = { currentTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(base.currentTimeMillisUnsafe()), monotonicTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(performance.now()) };
+        return { ...nanos, currentTimeMillisUnsafe: base.currentTimeMillisUnsafe.bind(base), currentTimeMillis: base.currentTimeMillis, sleep: base.sleep.bind(base), currentTimeNanos: Effect.sync(nanos.currentTimeNanosUnsafe), monotonicTimeNanos: Effect.sync(nanos.monotonicTimeNanosUnsafe) };
     }).pipe(Layer.effect(Clock.Clock)),
     Layer.succeed(UxpHost, { uxp, fs }),
     Layer.succeed(Logger.LogToStderr, true),
@@ -54,21 +44,13 @@ const logFailure = <A, X, R>(effect: Effect.Effect<A, X, R>) => effect.pipe(Effe
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class UxpPlugin extends Context.Service<UxpPlugin>()('@rasm/uxp/plugin/UxpPlugin', {
-    make: UxpHost.use(({ fs: files }) =>
-        Effect.try({
-            try: () => files.readFileSync(MANIFEST, 'utf-8'),
-            catch: (cause) => PlatformError.systemError({ _tag: 'Unknown', module: 'FileSystem', method: 'readFileString', pathOrDescriptor: MANIFEST, cause }),
-        }).pipe(Effect.flatMap(decodeIdentity)),
-    ),
+    make: UxpHost.use(({ fs: files }) => Effect.try({ try: () => files.readFileSync(MANIFEST, 'utf-8'), catch: (cause) => PlatformError.systemError({ _tag: 'Unknown', module: 'FileSystem', method: 'readFileString', pathOrDescriptor: MANIFEST, cause }) }).pipe(Effect.flatMap(decodeIdentity))),
 }) {
     static readonly theme = Stream.unwrap(
         Effect.gen(function* () {
             const { theme } = yield* decodeThemeDocument(document);
             const current = Effect.try({ try: (): unknown => theme.getCurrent(), catch: ObjectModelError.refused('current theme') });
-            const updates = UxpHost.listen<readonly [unknown]>('theme updates', {
-                add: theme.onUpdated.addListener.bind(theme.onUpdated),
-                remove: theme.onUpdated.removeListener.bind(theme.onUpdated),
-            }).pipe(Stream.map(Array.headNonEmpty));
+            const updates = UxpHost.listen<readonly [unknown]>('theme updates', { add: theme.onUpdated.addListener.bind(theme.onUpdated), remove: theme.onUpdated.removeListener.bind(theme.onUpdated) }).pipe(Stream.map(Array.headNonEmpty));
             return current.pipe(Stream.fromEffect, Stream.concat(updates));
         }),
     ).pipe(Stream.mapEffect((theme) => decodeTheme(theme)));

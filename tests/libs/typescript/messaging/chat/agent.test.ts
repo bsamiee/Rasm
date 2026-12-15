@@ -32,13 +32,7 @@ it.effect.each([
     'preserves supported content with $capabilities and $limit action slots',
     Effect.fnUntraced(function* ({ capabilities, limit, selected, lost, text, quote, files }) {
         const descriptor = yield* Chat.Chat.use((chat) => chat.descriptor('test')).pipe(Effect.provide(ChatTest.layer({ capabilities, limits: { actionsPerMessage: limit } })));
-        assert.deepStrictEqual(Agent.degradeContent(descriptor, { markdown: 'Summary', replyTo: { messageId: 'old' }, files: [report], actions }), {
-            markdown: text,
-            replyTo: quote,
-            files,
-            actions: [...selected],
-            degraded: [...lost],
-        });
+        assert.deepStrictEqual(Agent.degradeContent(descriptor, { markdown: 'Summary', replyTo: { messageId: 'old' }, files: [report], actions }), { markdown: text, replyTo: quote, files, actions: [...selected], degraded: [...lost] });
     }),
 );
 

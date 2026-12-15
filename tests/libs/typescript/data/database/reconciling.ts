@@ -83,13 +83,7 @@ const transitions: readonly { readonly label: string; readonly steps: Array.NonE
         },
         undeclared: quiet,
     },
-    {
-        label: 'keeps and reports a column and a table the catalog no longer declares',
-        steps: [seeded, { declared: [unranked] }],
-        tables: ['people', 'pets'],
-        stored: seeded.written,
-        undeclared: { ...quiet, tables: ['pets'], columns: [{ table: 'people', column: 'rank' }] },
-    },
+    { label: 'keeps and reports a column and a table the catalog no longer declares', steps: [seeded, { declared: [unranked] }], tables: ['people', 'pets'], stored: seeded.written, undeclared: { ...quiet, tables: ['pets'], columns: [{ table: 'people', column: 'rank' }] } },
     {
         label: 'adds a nullable column as null and a required column as its declared default',
         steps: [seeded, { declared: [stated, pets] }],
@@ -109,13 +103,7 @@ const transitions: readonly { readonly label: string; readonly steps: Array.NonE
         stored: { people: [{ id: 'p', label: 'Parent', rank: 1, owner: 'o' }] },
         undeclared: quiet,
     },
-    {
-        label: 'retypes a column declared for retype keeping its values',
-        steps: [seeded, { declared: [measured, pets], written: { people: [{ id: 'r', label: 'Third', rank: 2.5 }] } }],
-        tables: ['people', 'pets'],
-        stored: { people: [...seeded.written.people, { id: 'r', label: 'Third', rank: 2.5 }] },
-        undeclared: quiet,
-    },
+    { label: 'retypes a column declared for retype keeping its values', steps: [seeded, { declared: [measured, pets], written: { people: [{ id: 'r', label: 'Third', rank: 2.5 }] } }], tables: ['people', 'pets'], stored: { people: [...seeded.written.people, { id: 'r', label: 'Third', rank: 2.5 }] }, undeclared: quiet },
     {
         label: 'keeps an undeclared column and its values while it retypes another column',
         steps: [{ declared: [noted], written: { people: [{ id: 'p', label: 'Parent', rank: 1, note: 'kept' }] } }, { declared: [measured] }],

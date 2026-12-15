@@ -6,8 +6,8 @@ import { Array, Effect, Option, Order, Record, Result, Schema, Struct, Undefined
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const NX_RUN = /^(?:(?:npx|yarn|bunx?|bun x|pnpm(?: exec)?|pnpx) )?nx (?:run (?<project>[^\s:]+):(?<target>[^\s:]+)|(?<target>\S+) (?<project>[^\s:]+))$/u;
-const NX_COMMAND = /(?:^|\s)nx(?:@\S+)?\s/u;
+const NX_RUN = /^(?:(?:npx|yarn|bunx?|bun x|pnpm(?: exec)?|pnpx) )?nx (?:run (?<project>[^\s:]+):(?<target>[^\s:]+)|(?<target>\S+) (?<project>[^\s:]+))$/v;
+const NX_COMMAND = /(?:^|\s)nx(?:@\S+)?\s/v;
 const OUTPUT_DIR = 'PLAYWRIGHT_OUTPUT_DIR';
 
 // --- [MODELS] --------------------------------------------------------------------------

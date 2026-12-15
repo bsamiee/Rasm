@@ -69,18 +69,9 @@ const benchTree = {
 
 describe('bench inference', () => {
     it('infers bench strictly for Release presets of executable targets linked against imported benchmark::benchmark', async ({ workspace }) => {
-        const graph = await configuredGraph(
-            workspace.write({
-                ...benchTree,
-                'CMakePresets.json': presets({
-                    debug: { CMAKE_BUILD_TYPE: 'Debug' },
-                    relwithdebinfo: { CMAKE_BUILD_TYPE: 'RelWithDebInfo' },
-                    release: { CMAKE_BUILD_TYPE: 'Release' },
-                    'release-alt': { CMAKE_BUILD_TYPE: 'Release' },
-                }),
-            }),
-            { outputPath: '.artifacts/cmake/{projectName}' },
-        );
+        const graph = await configuredGraph(workspace.write({ ...benchTree, 'CMakePresets.json': presets({ debug: { CMAKE_BUILD_TYPE: 'Debug' }, relwithdebinfo: { CMAKE_BUILD_TYPE: 'RelWithDebInfo' }, release: { CMAKE_BUILD_TYPE: 'Release' }, 'release-alt': { CMAKE_BUILD_TYPE: 'Release' } }) }), {
+            outputPath: '.artifacts/cmake/{projectName}',
+        });
 
         const benchTarget = graph.nodes['kernel_bench']?.data.targets?.['bench'];
         const plainBench = graph.nodes['plain_app']?.data.targets?.['bench'];
@@ -95,16 +86,7 @@ describe('bench inference', () => {
             parallelism: benchTarget?.parallelism,
             defaultConfiguration: benchTarget?.defaultConfiguration,
             configurations: Record.keys(benchTarget?.configurations ?? {}).toSorted(),
-        }).toStrictEqual({
-            plainBench: undefined,
-            tags: [],
-            host: undefined,
-            executor: '@rasm/nx-cpp:bench',
-            cache: undefined,
-            parallelism: false,
-            defaultConfiguration: 'release',
-            configurations: ['paired', 'release', 'release-alt', 'smoke', 'update', 'update-force'],
-        });
+        }).toStrictEqual({ plainBench: undefined, tags: [], host: undefined, executor: '@rasm/nx-cpp:bench', cache: undefined, parallelism: false, defaultConfiguration: 'release', configurations: ['paired', 'release', 'release-alt', 'smoke', 'update', 'update-force'] });
 
         const release = await Workspace.targetOptions(runBench.options, { graph, project: 'kernel_bench', target: 'bench', configuration: 'release' });
 
@@ -127,10 +109,7 @@ describe('bench inference', () => {
             forceBaselineReset: false,
             smoke: false,
         });
-        await expect(Workspace.targetOptions(runBench.options, { graph, project: 'kernel_bench', target: 'bench', configuration: 'update' })).resolves.toMatchObject({
-            executables: ['build/release/benchmarks/kernel/kernel_bench'],
-            updateBaseline: true,
-        });
+        await expect(Workspace.targetOptions(runBench.options, { graph, project: 'kernel_bench', target: 'bench', configuration: 'update' })).resolves.toMatchObject({ executables: ['build/release/benchmarks/kernel/kernel_bench'], updateBaseline: true });
         await expect(Workspace.targetOptions(runBench.options, { graph, project: 'kernel_bench', target: 'bench', configuration: 'smoke' })).resolves.toMatchObject({ smoke: true });
     });
 
@@ -155,17 +134,9 @@ describe('bench inference', () => {
     });
 
     it('falls back to member directory bench folder when options omit outputPath', async ({ workspace }) => {
-        const graph = await configuredGraph(
-            workspace.write({
-                ...benchTree,
-                'CMakePresets.json': presets({ release: { CMAKE_BUILD_TYPE: 'Release' } }),
-            }),
-        );
+        const graph = await configuredGraph(workspace.write({ ...benchTree, 'CMakePresets.json': presets({ release: { CMAKE_BUILD_TYPE: 'Release' } }) }));
 
-        await expect(Workspace.targetOptions(runBench.options, { graph, project: 'kernel_bench', target: 'bench' })).resolves.toMatchObject({
-            outputDir: 'build/release/benchmarks/kernel/bench',
-            executables: ['build/release/benchmarks/kernel/kernel_bench'],
-        });
+        await expect(Workspace.targetOptions(runBench.options, { graph, project: 'kernel_bench', target: 'bench' })).resolves.toMatchObject({ outputDir: 'build/release/benchmarks/kernel/bench', executables: ['build/release/benchmarks/kernel/kernel_bench'] });
     });
 });
 
@@ -191,12 +162,7 @@ describe('google benchmark decoder', () => {
 
         const { suite } = await Effect.runPromise(Report.decode(raw, 'kernel_bench', 'out.json'));
 
-        expect({
-            ecosystem: suite.ecosystem,
-            host: suite.host,
-            opMetrics: suite.benchmarks[0]?.metrics,
-            errored: suite.erroredEntries(),
-        }).toStrictEqual({
+        expect({ ecosystem: suite.ecosystem, host: suite.host, opMetrics: suite.benchmarks[0]?.metrics, errored: suite.erroredEntries() }).toStrictEqual({
             ecosystem: 'cpp',
             host: { platform, arch, pCoreRatio: 0.99, capturedAt: '2026-12-10T00:00:00Z', cpuCores: 16 },
             opMetrics: {
@@ -270,31 +236,26 @@ describe('bench executor', () => {
 
         vi.stubEnv('FIXTURE_BENCH_INSTRUCTIONS', '10300');
 
-        await expect(check()).rejects.toSatisfy(refused(/instructions.*median-regression/u));
-        await expect(check('update')).rejects.toSatisfy(refused(/floor-guard rejected loosened benchmark baseline/u));
+        await expect(check()).rejects.toSatisfy(refused(/instructions.*median-regression/v));
+        await expect(check('update')).rejects.toSatisfy(refused(/floor-guard rejected loosened benchmark baseline/v));
 
         vi.stubEnv('FIXTURE_BENCH_INSTRUCTIONS', '10000');
         vi.stubEnv('FIXTURE_BENCH_ALLOCS', '1');
 
-        await expect(check()).rejects.toSatisfy(refused(/zero-tolerance/u));
+        await expect(check()).rejects.toSatisfy(refused(/zero-tolerance/v));
 
         const columns = recorded.benchmarks[0]?.metrics ?? {};
 
-        expect({
-            series: Record.keys(columns).toSorted(Order.String),
-            rounds: columns['instructions']?.rounds?.map(({ length }) => length),
-            held: readFileSync(baselinePath, 'utf-8'),
-            reversions: readFileSync(ledger, 'utf-8').match(/\trevert\t/gu)?.length,
-        }).toStrictEqual({ series: ['alloc_count', 'instructions'], rounds: [1, 1, 1, 1], held: stored, reversions: 2 });
+        expect({ series: Record.keys(columns).toSorted(Order.String), rounds: columns['instructions']?.rounds?.map(({ length }) => length), held: readFileSync(baselinePath, 'utf-8'), reversions: readFileSync(ledger, 'utf-8').match(/\trevert\t/gv)?.length }).toStrictEqual({
+            series: ['alloc_count', 'instructions'],
+            rounds: [1, 1, 1, 1],
+            held: stored,
+            reversions: 2,
+        });
     });
 
     it('compares with the parent commit without a stored baseline and rejects errored or empty benchmark suites', async ({ workspace }) => {
-        const graph = await configuredGraph(
-            workspace.write({
-                ...benchTree,
-                'CMakePresets.json': presets({ release: { CMAKE_BUILD_TYPE: 'Release' } }),
-            }),
-        );
+        const graph = await configuredGraph(workspace.write({ ...benchTree, 'CMakePresets.json': presets({ release: { CMAKE_BUILD_TYPE: 'Release' } }) }));
         workspace.committed();
         workspace.write({ 'benchmarks/kernel/edited.cpp': '' });
 
@@ -312,6 +273,6 @@ describe('bench executor', () => {
         const metalDiagnostic = await workspace.execute(runBench, { graph, project: 'kernel_bench', target: 'bench' }).catch((error: unknown) => error);
         vi.unstubAllEnvs();
 
-        expect([result.success, existsSync(join(workspace.root, 'build/release/benchmarks/kernel/bench/kernel_bench.suite.json')), refused(/synthetic kernel failure/u)(errored), refused(/benchmark entries/u)(empty), refused(/Metal validation/u)(metalDiagnostic)]).toStrictEqual([true, true, true, true, true]);
+        expect([result.success, existsSync(join(workspace.root, 'build/release/benchmarks/kernel/bench/kernel_bench.suite.json')), refused(/synthetic kernel failure/v)(errored), refused(/benchmark entries/v)(empty), refused(/Metal validation/v)(metalDiagnostic)]).toStrictEqual([true, true, true, true, true]);
     });
 });

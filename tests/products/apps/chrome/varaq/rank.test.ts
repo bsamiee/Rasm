@@ -58,19 +58,7 @@ const uniqueById = (specs: readonly TabSpec[]) => Array.dedupeWith(specs, (left,
 
 const buildTabs = (specs: readonly TabSpec[]) =>
     uniqueById(specs).map((spec, index) =>
-        makeTab(spec.id, {
-            windowId: spec.windowId,
-            index,
-            title: spec.title,
-            url: spec.url,
-            pinned: spec.pinned,
-            audible: spec.audible,
-            muted: spec.muted,
-            asleep: spec.asleep,
-            groupId: spec.grouped ? 7 : Rank.TAB_GROUP_ID_NONE,
-            groupTitle: spec.grouped ? 'Work' : '',
-            lastAccessed: spec.lastAccessed,
-        }),
+        makeTab(spec.id, { windowId: spec.windowId, index, title: spec.title, url: spec.url, pinned: spec.pinned, audible: spec.audible, muted: spec.muted, asleep: spec.asleep, groupId: spec.grouped ? 7 : Rank.TAB_GROUP_ID_NONE, groupTitle: spec.grouped ? 'Work' : '', lastAccessed: spec.lastAccessed }),
     );
 
 const expectedOpenIds = (tabs: readonly (typeof Rank.Tab.Type)[], hostWindowId: number, predicate: (entry: typeof Rank.Entry.cases.Open.Type) => boolean) =>

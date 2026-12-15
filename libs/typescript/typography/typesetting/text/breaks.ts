@@ -9,26 +9,15 @@ import { Words } from '#/text/words';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Break = Data.TaggedEnum<{
-    Mandatory: { readonly offset: number };
-    Opportunity: { readonly offset: number };
-    Hyphenation: { readonly offset: number; readonly explicit: boolean };
-}>;
+type Break = Data.TaggedEnum<{ Mandatory: { readonly offset: number }; Opportunity: { readonly offset: number }; Hyphenation: { readonly offset: number; readonly explicit: boolean } }>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SOFT_HYPHEN = '\u{AD}';
 const MANDATORY = new Set([LineBreak.MandatoryBreak, LineBreak.CarriageReturn, LineBreak.LineFeed, LineBreak.NextLine]);
 const FALLBACK = new LocaleFallbacker().forConfig({ priority: LocaleFallbackPriority.Language });
-const APPLIED = {
-    strictness: { Loose: true, Normal: true, Strict: true, Anywhere: false },
-    words: { Normal: true, BreakAll: false, KeepAll: true },
-} as const satisfies { readonly [K in keyof ParagraphStyle['lineBreak']]: Record<ParagraphStyle['lineBreak'][K], boolean> };
-const HYPHENS = {
-    none: { soft: false, patterns: false },
-    manual: { soft: true, patterns: false },
-    auto: { soft: true, patterns: true },
-} as const satisfies Record<ParagraphStyle['hyphens'], { readonly soft: boolean; readonly patterns: boolean }>;
+const APPLIED = { strictness: { Loose: true, Normal: true, Strict: true, Anywhere: false }, words: { Normal: true, BreakAll: false, KeepAll: true } } as const satisfies { readonly [K in keyof ParagraphStyle['lineBreak']]: Record<ParagraphStyle['lineBreak'][K], boolean> };
+const HYPHENS = { none: { soft: false, patterns: false }, manual: { soft: true, patterns: false }, auto: { soft: true, patterns: true } } as const satisfies Record<ParagraphStyle['hyphens'], { readonly soft: boolean; readonly patterns: boolean }>;
 const HYPHENATES = { block: false, clustered: false, cursive: false, other: true } as const satisfies Record<ScriptRun['spacing'], boolean>;
 const HYPHENATOR = Function.memoize(createHyphenator);
 
@@ -45,18 +34,10 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
         const dictionaries = yield* UndefinedOr.match(style.dictionaries, { onUndefined: () => Words.dictionaries(text), onDefined: Effect.succeed });
         const opportunities = Array.dedupeWith([Option.none<string>(), ...spans.map(Struct.get('language'))], Equal.equals).flatMap((language) => {
             const locale = language.pipe(Option.map(Locale.fromString), Option.getOrNull);
-            return Array.fromIterable(
-                Option.match(dictionaries, {
-                    onNone: () => LineSegmenter.dictionaryWithOptions(locale, options),
-                    onSome: (provider) => LineSegmenter.dictionaryWithOptionsAndProvider(provider, locale, options),
-                }).segment(text),
-            )
+            return Array.fromIterable(Option.match(dictionaries, { onNone: () => LineSegmenter.dictionaryWithOptions(locale, options), onSome: (provider) => LineSegmenter.dictionaryWithOptionsAndProvider(provider, locale, options) }).segment(text))
                 .filter((offset) => offset > 0 && Equal.equals(Array.findFirst(spans, ({ span }) => span.contains(offset - 1)).pipe(Option.flatMap(Struct.get('language'))), language))
                 .flatMap((offset): readonly Break[] =>
-                    Match.value({
-                        mandatory: offset === text.length || MANDATORY.has(LineBreak.forChar(text.charCodeAt(offset - 1))),
-                        soft: applied && text[offset - 1] === SOFT_HYPHEN,
-                    }).pipe(
+                    Match.value({ mandatory: offset === text.length || MANDATORY.has(LineBreak.forChar(text.charCodeAt(offset - 1))), soft: applied && text[offset - 1] === SOFT_HYPHEN }).pipe(
                         Match.when({ mandatory: true }, () => [Break.Mandatory({ offset })]),
                         Match.when({ soft: true }, () => (HYPHENS[style.hyphens].soft ? [Break.Hyphenation({ offset, explicit: true })] : [])),
                         Match.orElse(() => [Break.Opportunity({ offset })]),

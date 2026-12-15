@@ -8,10 +8,7 @@ import { vi } from 'vitest';
 
 const FRAME = { width: 1920, height: 1080 } as const;
 
-const Constants = {
-    ProjectEvent: { OPENED: 'projectOpened', ACTIVATED: 'projectActivated', CLOSED: 'projectClosed' },
-    SequenceEvent: { ACTIVATED: 'sequenceActivated', CLOSED: 'sequenceClosed' },
-} as const;
+const Constants = { ProjectEvent: { OPENED: 'projectOpened', ACTIVATED: 'projectActivated', CLOSED: 'projectClosed' }, SequenceEvent: { ACTIVATED: 'sequenceActivated', CLOSED: 'sequenceClosed' } } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -68,10 +65,7 @@ const Fixture = {
         options: {
             readonly activeProject?: () => Promise<unknown>;
             readonly beforeListen?: (name: string | number) => void;
-            readonly constants?: {
-                readonly ProjectEvent: Record<keyof typeof Constants.ProjectEvent, string | number>;
-                readonly SequenceEvent: Record<keyof typeof Constants.SequenceEvent, string | number>;
-            };
+            readonly constants?: { readonly ProjectEvent: Record<keyof typeof Constants.ProjectEvent, string | number>; readonly SequenceEvent: Record<keyof typeof Constants.SequenceEvent, string | number> };
         } = {},
     ) => {
         const sequences = [new Sequence('Assembly', 'a1', 2), new Sequence('Final', 'b2', 5)] as const;

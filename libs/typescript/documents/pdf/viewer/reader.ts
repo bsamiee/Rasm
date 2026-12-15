@@ -22,16 +22,7 @@ const tools = { Highlight: Highlighter, Text: Type, Drawing: PenLine } as const 
 
 const steps = { ArrowUp: 1, ArrowDown: -1, PageUp: 10, PageDown: -10 } as const;
 
-const preview = {
-    disableStream: true,
-    disableAutoFetch: true,
-    removePageBorders: true,
-    annotationEditorMode: AnnotationEditorType.DISABLE,
-    annotationMode: AnnotationMode.ENABLE,
-    text: 'Off',
-    scrollMode: ScrollMode.PAGE,
-    spreadMode: SpreadMode.NONE,
-} as const;
+const preview = { disableStream: true, disableAutoFetch: true, removePageBorders: true, annotationEditorMode: AnnotationEditorType.DISABLE, annotationMode: AnnotationMode.ENABLE, text: 'Off', scrollMode: ScrollMode.PAGE, spreadMode: SpreadMode.NONE } as const;
 
 const messages = Messages.make(
     'en',
@@ -115,14 +106,7 @@ const messages = Messages.make(
             previousMatch: 'التطابق السابق',
             nextMatch: 'التطابق التالي',
             match: ({ current, total }) => `التطابق ${current} من ${total}`,
-            matches: {
-                zero: () => 'لا توجد تطابقات',
-                one: () => 'تطابق واحد',
-                two: () => 'تطابقان',
-                few: (count) => `${count} تطابقات`,
-                many: (count) => `${count} تطابقًا`,
-                other: (count) => `${count} تطابق`,
-            },
+            matches: { zero: () => 'لا توجد تطابقات', one: () => 'تطابق واحد', two: () => 'تطابقان', few: (count) => `${count} تطابقات`, many: (count) => `${count} تطابقًا`, other: (count) => `${count} تطابق` },
             document: 'المستند',
             locked: 'كلمة المرور مطلوبة',
             unlock: 'أدخل كلمة المرور لفتح هذا المستند.',
@@ -145,21 +129,8 @@ const Order = Schema.Union([Pdfjs.Action, Schema.TaggedStruct('Save', {})]);
 const Secret = Schema.String.pipe(Schema.Redacted);
 class Request extends Schema.Opaque<Request>()(Schema.Struct({ seq: Schema.Int, order: Order })) {}
 class Finding extends Schema.Opaque<Finding>()(Schema.Struct({ query: Schema.String, matches: Pdfjs.MatchesCount })) {}
-const State = Schema.TaggedUnion({
-    Opening: {},
-    Locked: { failure: Pdfjs.Event.cases.Failed, draft: Secret },
-    Unlocking: { failure: Pdfjs.Event.cases.Failed },
-    Showing: { pageLabels: Pdfjs.Event.cases.Ready.fields.pageLabels, snapshot: Pdfjs.Snapshot },
-});
-const Model = Schema.Struct({
-    attempt: Schema.Int,
-    password: Schema.Option(Secret),
-    state: State,
-    pageText: Schema.Option(Schema.String),
-    pan: Schema.Boolean,
-    find: Schema.Option(Finding),
-    request: Schema.Option(Request),
-});
+const State = Schema.TaggedUnion({ Opening: {}, Locked: { failure: Pdfjs.Event.cases.Failed, draft: Secret }, Unlocking: { failure: Pdfjs.Event.cases.Failed }, Showing: { pageLabels: Pdfjs.Event.cases.Ready.fields.pageLabels, snapshot: Pdfjs.Snapshot } });
+const Model = Schema.Struct({ attempt: Schema.Int, password: Schema.Option(Secret), state: State, pageText: Schema.Option(Schema.String), pan: Schema.Boolean, find: Schema.Option(Finding), request: Schema.Option(Request) });
 const Message = UiSchema.TaggedEnum({
     Received: { event: Emitted },
     Ordered: { order: Order },
@@ -210,13 +181,7 @@ const FindScope = Mount.makeStream('PdfReaderFind', {}, (node: HTMLElement) =>
 const Viewing = Mount.makeStream('PdfReader', { args: { source: Source, page: Schema.Int, mode: Mode, password: Model.fields.password, request: Model.fields.request } }, (container: HTMLDivElement, { source, page, mode, password, request }, changes) =>
     Stream.unwrap(
         Effect.gen(function* () {
-            const handle = yield* Pdfjs.mount(container, {
-                ...source,
-                initialPage: page,
-                initialScale: 'page-fit',
-                password: password.pipe(Option.map(Redacted.value), Option.getOrUndefined),
-                ...Mode.match(mode, { Preview: () => preview, Full: ({ gestures }) => ({ gestures }) }),
-            });
+            const handle = yield* Pdfjs.mount(container, { ...source, initialPage: page, initialScale: 'page-fit', password: password.pipe(Option.map(Redacted.value), Option.getOrUndefined), ...Mode.match(mode, { Preview: () => preview, Full: ({ gestures }) => ({ gestures }) }) });
             const outcomes = yield* Effect.acquireRelease(Queue.unbounded<typeof Emitted.Type>(), Queue.shutdown);
             const seen = Option.match(request, { onNone: () => 0, onSome: ({ seq }) => seq });
             yield* changes.pipe(
@@ -247,15 +212,7 @@ const findShortcuts = HtmlKeyboard.shortcuts([
 ]);
 
 const Reader = Object.assign(
-    Html.component({
-        name: 'PdfReader',
-        props: Schema.Struct({ source: Source, page: Schema.Int, mode: Mode }),
-        model: Model,
-        message: Message,
-        events: Emitted,
-        slots: ['actions'],
-        reads: { locale: { provider: Messages.Locale, optional: true } },
-    }).make({
+    Html.component({ name: 'PdfReader', props: Schema.Struct({ source: Source, page: Schema.Int, mode: Mode }), model: Model, message: Message, events: Emitted, slots: ['actions'], reads: { locale: { provider: Messages.Locale, optional: true } } }).make({
         init: () => ({ attempt: 0, password: Option.none(), state: State.cases.Opening.make({}), pageText: Option.none(), pan: false, find: Option.none(), request: Option.none() }),
         update: {
             Received: ($, { event }) =>
@@ -271,22 +228,10 @@ const Reader = Object.assign(
             Panned: ($, { pan }) => $.evolve({ pan, request: ordered($.model.request, Pdfjs.Action.cases.SetPan.make({ pan })) }),
             PageTyped: ($, { text }) => $.evolve({ pageText: Option.some(text) }),
             PageLeft: ($) => $.evolve({ pageText: Option.none() }),
-            PageCommitted: ($, { page }) =>
-                $.evolve({
-                    pageText: Option.none(),
-                    request: Option.match(page, { onNone: () => $.model.request, onSome: (target) => ordered($.model.request, Pdfjs.Action.cases.GoToPage.make({ page: target })) }),
-                }),
+            PageCommitted: ($, { page }) => $.evolve({ pageText: Option.none(), request: Option.match(page, { onNone: () => $.model.request, onSome: (target) => ordered($.model.request, Pdfjs.Action.cases.GoToPage.make({ page: target })) }) }),
             FindToggled: ($, { open }) => (open ? $.evolve({ find: (find) => Option.orElse(find, () => Option.some(Finding.make({ query: '', matches: Pdfjs.MatchesCount.make({ current: 0, total: 0 }) }))) }) : $.evolve({ find: Option.none(), request: ordered($.model.request, Pdfjs.Action.cases.CloseFind.make({})) })),
-            QueryEdited: ($, { query }) =>
-                $.evolve({
-                    find: Option.map((finding) => Finding.make({ query, matches: finding.matches })),
-                    request: ordered($.model.request, Pdfjs.Action.cases.Find.make({ query, kind: 'Find' })),
-                }),
-            FindStepped: ($, { previous }) =>
-                Option.match($.model.find, {
-                    onNone: () => $.model,
-                    onSome: ({ query }) => $.evolve({ request: ordered($.model.request, Pdfjs.Action.cases.Find.make({ query, kind: 'Again', previous })) }),
-                }),
+            QueryEdited: ($, { query }) => $.evolve({ find: Option.map((finding) => Finding.make({ query, matches: finding.matches })), request: ordered($.model.request, Pdfjs.Action.cases.Find.make({ query, kind: 'Find' })) }),
+            FindStepped: ($, { previous }) => Option.match($.model.find, { onNone: () => $.model, onSome: ({ query }) => $.evolve({ request: ordered($.model.request, Pdfjs.Action.cases.Find.make({ query, kind: 'Again', previous })) }) }),
             PasswordEdited: ($, { draft }) => $.evolve({ state: (state) => (State.guards.Locked(state) ? State.cases.Locked.make({ failure: state.failure, draft: Redacted.make(draft) }) : state) }),
             PasswordSubmitted: ($) => State.matchOrElse($.model.state, { Locked: ({ failure, draft }) => $.evolve({ attempt: $.model.attempt + 1, password: Option.some(draft), state: State.cases.Unlocking.make({ failure }) }) }, () => $.model),
             PasswordDismissed: ($) => (prompting($.model.state) ? $.evolve({ state: State.cases.Opening.make({}) }).emit($.model.state.failure) : $.model),
@@ -373,17 +318,19 @@ const Reader = Object.assign(
                                                               h.span(text.page),
                                                               Input(h, {
                                                                   element: toolbar.input({
-                                                                      element: h.input.key('page').attrs({
-                                                                          'data-field-control': '',
-                                                                          role: 'spinbutton',
-                                                                          'aria-valuenow': `${current}`,
-                                                                          'aria-valuemin': '1',
-                                                                          'aria-valuemax': `${count}`,
-                                                                          'aria-valuetext': shown,
-                                                                          size: `${Array.max(Array.map(pageLabels, String.length), Number.Order)}`,
-                                                                          autocomplete: 'off',
-                                                                          enterkeyhint: 'go',
-                                                                      }),
+                                                                      element: h.input
+                                                                          .key('page')
+                                                                          .attrs({
+                                                                              'data-field-control': '',
+                                                                              role: 'spinbutton',
+                                                                              'aria-valuenow': `${current}`,
+                                                                              'aria-valuemin': '1',
+                                                                              'aria-valuemax': `${count}`,
+                                                                              'aria-valuetext': shown,
+                                                                              size: `${Array.max(Array.map(pageLabels, String.length), Number.Order)}`,
+                                                                              autocomplete: 'off',
+                                                                              enterkeyhint: 'go',
+                                                                          }),
                                                                       value: 'page',
                                                                   }),
                                                                   props: { value: typed },
@@ -465,14 +412,16 @@ const Reader = Object.assign(
                           props: { open: Option.isSome(locked), title: text.locked, description: text.unlock },
                           onEmit: { RequestedClose: () => Message.PasswordDismissed(), Settled: () => undefined },
                           slots: {
-                              body: h.form.on('submit', Message.PasswordSubmitted(), { preventDefault: true }).children(
-                                  FormField(h, {
-                                      key: 'password',
-                                      props: { label: text.password, type: 'password', required: true, value: Option.match(locked, { onNone: () => '', onSome: ({ draft }) => draft }), errors: Option.exists(locked, ({ rejected }) => rejected) ? [text.rejected] : [] },
-                                      onEmit: { Edited: ({ value }) => Message.PasswordEdited({ draft: value }), Left: () => undefined },
-                                  }),
-                                  h.div.attr('data-overlay-actions', '').children(h.button.attrs({ type: 'submit', 'data-overlay-accept': '' }).children(text.open)),
-                              ),
+                              body: h.form
+                                  .on('submit', Message.PasswordSubmitted(), { preventDefault: true })
+                                  .children(
+                                      FormField(h, {
+                                          key: 'password',
+                                          props: { label: text.password, type: 'password', required: true, value: Option.match(locked, { onNone: () => '', onSome: ({ draft }) => draft }), errors: Option.exists(locked, ({ rejected }) => rejected) ? [text.rejected] : [] },
+                                          onEmit: { Edited: ({ value }) => Message.PasswordEdited({ draft: value }), Left: () => undefined },
+                                      }),
+                                      h.div.attr('data-overlay-actions', '').children(h.button.attrs({ type: 'submit', 'data-overlay-accept': '' }).children(text.open)),
+                                  ),
                           },
                       })
                     : undefined,

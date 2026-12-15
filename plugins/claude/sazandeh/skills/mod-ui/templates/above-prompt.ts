@@ -21,9 +21,7 @@ const layer = Layer.effect(Ledger, Ledger.make);
 function register(on: On) {
     mount(on, {
         layer,
-        hooks: {
-            'tool.call': (e, next) => Ledger.use((ledger) => ledger.track(e, next(e))),
-        },
+        hooks: { 'tool.call': (e, next) => Ledger.use((ledger) => ledger.track(e, next(e))) },
         render: {
             state: Stream.unwrap(Ledger.useSync(({ uses }) => SubscriptionRef.changes(uses))).pipe(
                 Stream.map((uses) =>

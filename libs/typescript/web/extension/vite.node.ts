@@ -12,29 +12,19 @@ import { ExtensionError } from '#/errors';
 const NAME = '@rasm/web-extension/vite.node';
 const INJECTED = 'injected';
 const LAYOUT = { manifest: 'manifest.json', locales: '_locales', messages: 'messages.json', icons: 'icons', mark: 'mark', package: 'package.json' } as const;
-const LEADING_SLASHES = /^\/+/u;
-const HTML_RESOURCE = /^[^*]+\.html$/u;
-const SCRIPT_QUERY = /\?(?:injection|script)$/u;
-const VIRTUAL_SCRIPT = /^\0.*\?(?:injection|script)$/u;
-const SOURCE_EXT = /\.[cm]?[jt]sx?$/u;
+const LEADING_SLASHES = /^\/+/v;
+const HTML_RESOURCE = /^[^*]+\.html$/v;
+const SCRIPT_QUERY = /\?(?:injection|script)$/v;
+const VIRTUAL_SCRIPT = /^\0.*\?(?:injection|script)$/v;
+const SOURCE_EXT = /\.[cm]?[jt]sx?$/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const ManifestPath = Schema.NonEmptyString.pipe(Schema.decode({ decode: SchemaGetter.transform((path) => posix.normalize(path.replace(LEADING_SLASHES, ''))), encode: SchemaGetter.passthrough() }));
 const Chunk = Schema.Struct({ id: Schema.NonEmptyString });
 const Page = ManifestPath.pipe(Schema.decodeTo(Chunk, { decode: SchemaGetter.transform((id) => ({ id })), encode: SchemaGetter.transform(({ id }) => id) }));
-const Worker = ManifestPath.pipe(
-    Schema.decodeTo(Schema.Struct({ ...Chunk.fields, fileName: Schema.NonEmptyString }), {
-        decode: SchemaGetter.transform((fileName) => ({ id: posix.join(posix.dirname(fileName), posix.parse(fileName).name), fileName })),
-        encode: SchemaGetter.transform(({ fileName }) => fileName),
-    }),
-);
-const Resource = ManifestPath.pipe(
-    Schema.decodeTo(Schema.Option(Chunk), {
-        decode: SchemaGetter.transform((resource) => Option.liftPredicate({ id: resource }, ({ id }) => HTML_RESOURCE.test(id))),
-        encode: SchemaGetter.forbiddenEncoding,
-    }),
-);
+const Worker = ManifestPath.pipe(Schema.decodeTo(Schema.Struct({ ...Chunk.fields, fileName: Schema.NonEmptyString }), { decode: SchemaGetter.transform((fileName) => ({ id: posix.join(posix.dirname(fileName), posix.parse(fileName).name), fileName })), encode: SchemaGetter.transform(({ fileName }) => fileName) }));
+const Resource = ManifestPath.pipe(Schema.decodeTo(Schema.Option(Chunk), { decode: SchemaGetter.transform((resource) => Option.liftPredicate({ id: resource }, ({ id }) => HTML_RESOURCE.test(id))), encode: SchemaGetter.forbiddenEncoding }));
 const Icons = Schema.Record(Schema.String, ManifestPath).check(Schema.isMinProperties(1));
 const PackageBrand = Schema.fromJsonString(Schema.Struct({ config: Schema.Struct({ brand: Schema.NonEmptyString }) }));
 const decodePackageBrand = Schema.decodeEffect(PackageBrand);
@@ -115,16 +105,13 @@ const compileIife = (
             ({ output }) => context.error(`${name ?? 'script'} ${entry} built ${output.map(Struct.get('fileName')).join(', ')}, where it takes one output`),
         ),
         Effect.map(({ output }) => output[0]),
-        Effect.tap(({ moduleIds }) => Effect.sync(() => moduleIds.filter((module) => !module.startsWith('\0')).forEach((module) => context.addWatchFile(module.replace(/\?.*/u, ''))))),
+        Effect.tap(({ moduleIds }) => Effect.sync(() => moduleIds.filter((module) => !module.startsWith('\0')).forEach((module) => context.addWatchFile(module.replace(/\?.*/v, ''))))),
     );
 
 const SCRIPT_MODES = {
     injection: (context: Parameters<typeof compileIife>[0], { entry, plugins }: { readonly id: string; readonly entry: string; readonly plugins: readonly PluginOption[]; readonly scripts: Map<string, { readonly fileName: string; readonly entry: string; readonly code: string }> }) =>
         compileIife(context, { entry, plugins, name: INJECTED, exports: 'named' }).pipe(
-            Effect.map(({ code, exports }) => ({
-                code: exports.map((name) => `${name === 'default' ? 'export default function' : `export const ${name} = function`} (...args) { ${code}; return ${INJECTED}.${name}(...args); }`).join('\n'),
-                moduleType: 'js' as const,
-            })),
+            Effect.map(({ code, exports }) => ({ code: exports.map((name) => `${name === 'default' ? 'export default function' : `export const ${name} = function`} (...args) { ${code}; return ${INJECTED}.${name}(...args); }`).join('\n'), moduleType: 'js' as const })),
             Effect.runPromise,
         ),
     script: (context: Parameters<typeof compileIife>[0], { id, entry, plugins, scripts }: { readonly id: string; readonly entry: string; readonly plugins: readonly PluginOption[]; readonly scripts: Map<string, { readonly fileName: string; readonly entry: string; readonly code: string }> }) => {

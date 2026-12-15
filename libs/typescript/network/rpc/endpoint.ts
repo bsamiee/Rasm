@@ -13,18 +13,13 @@ interface EndpointOptions {
     readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> | undefined;
     readonly onInvalidRequest?: ((invalid: RpcServer.InvalidRequest) => Effect.Effect<void>) | undefined;
 }
-type BaseServerOptions = NonNullable<Parameters<typeof RpcServer.layer>[1]> & {
-    readonly discoverMethod?: boolean | undefined;
-};
+type BaseServerOptions = NonNullable<Parameters<typeof RpcServer.layer>[1]> & { readonly discoverMethod?: boolean | undefined };
 type ClientMakeOptions = Omit<NonNullable<Parameters<typeof RpcClient.make>[1]>, 'flatten'>;
 type SocketClientOptions = ClientMakeOptions & NonNullable<Parameters<typeof RpcClient.layerProtocolSocket>[0]>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const DISCOVER_RPC = Rpc.make('rpc.discover', {
-    payload: Schema.Union([Schema.Tuple([]), Schema.Record(Schema.String, Schema.Never), Schema.Void]),
-    success: Schema.Json,
-});
+const DISCOVER_RPC = Rpc.make('rpc.discover', { payload: Schema.Union([Schema.Tuple([]), Schema.Record(Schema.String, Schema.Never), Schema.Void]), success: Schema.Json });
 const DISCOVER_GROUP = RpcGroup.make(DISCOVER_RPC);
 const decodeOpenRpc = Schema.decodeUnknownEffect(Schema.Json);
 
@@ -108,12 +103,7 @@ class Endpoint<Rpcs extends Rpc.Any> {
         return discoverMethod && this.group.requests.has(DISCOVER_RPC._tag) ? Effect.fail(new Cause.IllegalArgumentError(`RpcGroup already defines ${DISCOVER_RPC._tag}`)).pipe(Layer.effectDiscard) : Layer.provide(serverLayer, protocolLayer);
     }
 
-    serveHttp(
-        serverOptions: Omit<Parameters<typeof RpcServer.layerHttp>[0], 'group'> & {
-            readonly discoveryPath?: HttpRouter.PathInput | undefined;
-            readonly discoverMethod?: boolean | undefined;
-        },
-    ) {
+    serveHttp(serverOptions: Omit<Parameters<typeof RpcServer.layerHttp>[0], 'group'> & { readonly discoveryPath?: HttpRouter.PathInput | undefined; readonly discoverMethod?: boolean | undefined }) {
         const { path, protocol = 'http', streamBufferSize, discoveryPath, ...rest } = serverOptions;
         const transport = protocol === 'websocket' ? RpcServer.layerProtocolWebsocket({ path }) : RpcServer.layerProtocolHttp({ path, streamBufferSize });
         const rpcLayer = this.#serveWithProtocol(transport, rest);

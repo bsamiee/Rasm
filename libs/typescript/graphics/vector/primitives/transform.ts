@@ -14,19 +14,9 @@ const ATTRIBUTE = new RegExp(String.raw`^\s*(?:defer\s+)?(?:none|x(${Struct.keys
 
 const Align = Schema.Literals(Struct.keys(ALIGN));
 
-const Alignment = Schema.TaggedUnion({
-    None: {},
-    Uniform: { x: Align, y: Align, fit: Schema.Literals(Struct.keys(FIT)) },
-});
+const Alignment = Schema.TaggedUnion({ None: {}, Uniform: { x: Align, y: Align, fit: Schema.Literals(Struct.keys(FIT)) } });
 
-class Transform extends Schema.Class<Transform, { readonly brand: unique symbol }>('Transform')({
-    a: Schema.Finite,
-    b: Schema.Finite,
-    c: Schema.Finite,
-    d: Schema.Finite,
-    e: Schema.Finite,
-    f: Schema.Finite,
-}) {
+class Transform extends Schema.Class<Transform, { readonly brand: unique symbol }>('Transform')({ a: Schema.Finite, b: Schema.Finite, c: Schema.Finite, d: Schema.Finite, e: Schema.Finite, f: Schema.Finite }) {
     // --- [SCHEMAS]
 
     static readonly Alignment = Alignment;
@@ -60,10 +50,7 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
             Option.map((box) => {
                 const target = Box.make({ x: 0, y: 0, ...viewport });
                 const stretch = Point.of(target.width / box.width, target.height / box.height);
-                const { factor, anchor } = Alignment.match(alignment, {
-                    None: () => ({ factor: stretch, anchor: Point.zero }),
-                    Uniform: ({ x, y, fit }) => ({ factor: Point.of(FIT[fit](stretch.x, stretch.y), FIT[fit](stretch.x, stretch.y)), anchor: Point.of(ALIGN[x], ALIGN[y]) }),
-                });
+                const { factor, anchor } = Alignment.match(alignment, { None: () => ({ factor: stretch, anchor: Point.zero }), Uniform: ({ x, y, fit }) => ({ factor: Point.of(FIT[fit](stretch.x, stretch.y), FIT[fit](stretch.x, stretch.y)), anchor: Point.of(ALIGN[x], ALIGN[y]) }) });
                 return Transform.make(compose(translate(target.x + (target.width - box.width * factor.x) * anchor.x, target.y + (target.height - box.height * factor.y) * anchor.y), scale(factor.x, factor.y), translate(-box.x, -box.y)));
             }),
         );

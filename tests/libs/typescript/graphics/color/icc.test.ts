@@ -122,12 +122,7 @@ describe('@rasm/color ICC profiles, transforms, and gamut boundaries', () => {
             const proofed = yield* Effect.fromResult(proof.convertChannels([1, 0, 0]));
             assertSamples(proofed, [0.9175, 0.2003, 0.1386], { tolerance: 0.005, label: 'soft proof' });
 
-            using gamutMarked = yield* Effect.fromResult(
-                IccTransform.of([p3, srgb], {
-                    intent: 'relative',
-                    gamut: IccTransform.GamutCheck.cases.Replace.make({ limit: 2, color: Color.of(spaces.sRGB, [0, 1, 1]) }),
-                }),
-            );
+            using gamutMarked = yield* Effect.fromResult(IccTransform.of([p3, srgb], { intent: 'relative', gamut: IccTransform.GamutCheck.cases.Replace.make({ limit: 2, color: Color.of(spaces.sRGB, [0, 1, 1]) }) }));
             const markedOut = yield* Effect.fromOption(Option.liftPredicate(yield* Effect.fromResult(gamutMarked.convertBuffer(Raster.make({ width: 1, height: 1, space: spaces.P3, channels: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }), data: new Uint8Array([255, 0, 0]) }))), Schema.is(Raster)));
             assertSamples(markedOut.data, [0, 255, 255], { tolerance: 15, label: 'out-of-gamut P3 red replaced with cyan marker' });
         }),

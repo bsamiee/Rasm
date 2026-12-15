@@ -27,11 +27,11 @@ const MANIFEST = 'package.json';
 const TSCONFIG = 'tsconfig.json';
 const SCRIPTS = '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}';
 const WORKSPACE_SOURCES = '**/*.{ts,mts,cts,js,mjs,cjs,json}';
-const KNIP_COVERED = /\.(?:[cm]?[jt]sx?|json[c5]?|\{[cm]?[jt]sx?(?:,[cm]?[jt]sx?|,json[c5]?)*\})$/u;
+const KNIP_COVERED = /\.(?:[cm]?[jt]sx?|json[5c]?|\{[cm]?[jt]sx?(?:,[cm]?[jt]sx?|,json[5c]?)*\})$/v;
 const STYLESHEETS = '**/*.css';
 const THEME_CONFIG = 'theme.config.ts';
 const OXLINT_GLOB = '**/{.oxlintrc.json,.oxlintrc.jsonc,oxlint.config.ts,oxlint.config.mts}';
-const DARWIN_RUNTIME = /\b(?:xcrun|xcodebuild|swift|sw_vers)\b/u;
+const DARWIN_RUNTIME = /\b(?:sw_vers|swift|xcodebuild|xcrun)\b/v;
 const MANAGER_ROWS = {
     pnpm: { lock: [['dedupe']], pending: [], prune: ['store', 'prune'] },
     npm: { lock: [['install'], ['dedupe']], pending: [['rebuild']], prune: ['cache', 'verify'] },
@@ -219,7 +219,7 @@ const plugin = Plugin({
             Effect.gen(function* () {
                 const { node, loaded } =
                     inline === undefined
-                        ? yield* /\.jsonc?$/u.test(config)
+                        ? yield* /\.jsonc?$/v.test(config)
                               ? Effect.try({ try: (): unknown => readJsonFile(join(workspaceRoot, config)), catch: (cause) => new Cause.UnknownError(cause, `${config} does not parse as an oxlint configuration`) }).pipe(
                                     Effect.flatMap(decodeOxlintJson),
                                     Effect.map(({ jsPlugins, overrides = [], extends: bases = [], options }) => ({
@@ -656,19 +656,20 @@ const plugin = Plugin({
                         Option.map(({ target }) => ({ verb: 'typegen', technology: 'cloudflare', target })),
                         Option.toArray,
                     ),
-                    ...harness.pipe(Option.filter((entry) => existsSync(join(workspaceRoot, root, entry))), Option.toArray).map((entry) =>
-                        Plugin.bench(context, {
-                            executor: 'nx:run-commands',
-                            description: `Measures the suites of benchmark harness ${entry} against the committed baseline`,
-                            help: `node ${entry} --help`,
-                            options: { command: ['node', entry], cwd: root },
-                            configurations: {
-                                ...Record.fromIterableWith(['update', 'smoke'], (mode) => [mode, { args: [`--mode=${mode}`] }]),
-                                'update-force': { args: ['--mode=update', '--forceBaselineReset'] },
-                                paired: { args: [`--base-ref=${getBaseRef(context.nxJsonConfiguration)}`] },
-                            },
-                        }),
-                    ),
+                    ...harness
+                        .pipe(
+                            Option.filter((entry) => existsSync(join(workspaceRoot, root, entry))),
+                            Option.toArray,
+                        )
+                        .map((entry) =>
+                            Plugin.bench(context, {
+                                executor: 'nx:run-commands',
+                                description: `Measures the suites of benchmark harness ${entry} against the committed baseline`,
+                                help: `node ${entry} --help`,
+                                options: { command: ['node', entry], cwd: root },
+                                configurations: { ...Record.fromIterableWith(['update', 'smoke'], (mode) => [mode, { args: [`--mode=${mode}`] }]), 'update-force': { args: ['--mode=update', '--forceBaselineReset'] }, paired: { args: [`--base-ref=${getBaseRef(context.nxJsonConfiguration)}`] } },
+                            }),
+                        ),
                 ];
                 const technologies = [...(hasTs && manifest !== undefined ? ['typescript'] : []), ...(publishable ? ['npm'] : []), ...worker.pipe(Option.as('cloudflare'), Option.toArray)];
                 return {

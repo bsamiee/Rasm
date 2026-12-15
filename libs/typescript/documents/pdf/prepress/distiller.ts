@@ -9,33 +9,17 @@ import { Ghostscript } from '#/prepress/ghostscript';
 
 const OUTPUT = 'distilled.pdf';
 const LEVELS = ['1b', '2b', '3b', 'x1a', 'x3', 'x4'] as const satisfies readonly Standard[];
-const FAMILIES: Partial<Record<(typeof Standard.facts)[Standard]['family'], { readonly device: string; readonly subtype: string; readonly info: typeof Metadata.Info.Type }>> = {
-    A: { device: 'PDFA', subtype: 'GTS_PDFA1', info: {} },
-    X: { device: 'PDFX', subtype: 'GTS_PDFX', info: { Trapped: 'False' } },
-};
+const FAMILIES: Partial<Record<(typeof Standard.facts)[Standard]['family'], { readonly device: string; readonly subtype: string; readonly info: typeof Metadata.Info.Type }>> = { A: { device: 'PDFA', subtype: 'GTS_PDFA1', info: {} }, X: { device: 'PDFX', subtype: 'GTS_PDFX', info: { Trapped: 'False' } } };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Name = <const L extends readonly [string, ...string[]]>(literals: L) =>
-    Schema.Literals(literals).pipe(
-        Schema.decodeTo(Schema.Struct({ name: Schema.Literals(literals) }), {
-            decode: SchemaGetter.transform((name) => ({ name })),
-            encode: SchemaGetter.transform(({ name }) => name),
-        }),
-    );
+const Name = <const L extends readonly [string, ...string[]]>(literals: L) => Schema.Literals(literals).pipe(Schema.decodeTo(Schema.Struct({ name: Schema.Literals(literals) }), { decode: SchemaGetter.transform((name) => ({ name })), encode: SchemaGetter.transform(({ name }) => name) }));
 const Downsample = Name(['Subsample', 'Average', 'Bicubic']);
 const ImageFilter = Name(['DCTEncode', 'FlateEncode']);
 const Resolution = Schema.Int.check(Schema.isGreaterThan(0));
 
 class OutputIntent extends Schema.Opaque<OutputIntent>()(
-    Schema.Struct({
-        standard: Schema.Literals(LEVELS),
-        DestOutputProfile: Schema.Uint8Array,
-        OutputConditionIdentifier: Schema.String,
-        OutputCondition: Schema.optionalKey(Schema.String),
-        RegistryName: Schema.optionalKey(Schema.String),
-        Info: Schema.optionalKey(Schema.String),
-    }),
+    Schema.Struct({ standard: Schema.Literals(LEVELS), DestOutputProfile: Schema.Uint8Array, OutputConditionIdentifier: Schema.String, OutputCondition: Schema.optionalKey(Schema.String), RegistryName: Schema.optionalKey(Schema.String), Info: Schema.optionalKey(Schema.String) }),
 ) {}
 
 class Parameters extends Schema.Opaque<Parameters>()(
@@ -44,14 +28,7 @@ class Parameters extends Schema.Opaque<Parameters>()(
         CompatibilityLevel: Schema.optionalKey(Schema.Literals([1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 2])),
         ColorConversionStrategy: Schema.optionalKey(Name(['LeaveColorUnchanged', 'Gray', 'RGB', 'CMYK', 'UseDeviceIndependentColor'])),
         ProcessColorModel: Schema.optionalKey(Name(['DeviceGray', 'DeviceRGB', 'DeviceCMYK'])),
-        OutputICCProfile: Schema.optionalKey(
-            Schema.Uint8Array.pipe(
-                Schema.decodeTo(Schema.Struct({ file: Schema.Uint8Array }), {
-                    decode: SchemaGetter.transform((file) => ({ file })),
-                    encode: SchemaGetter.transform(({ file }) => file),
-                }),
-            ),
-        ),
+        OutputICCProfile: Schema.optionalKey(Schema.Uint8Array.pipe(Schema.decodeTo(Schema.Struct({ file: Schema.Uint8Array }), { decode: SchemaGetter.transform((file) => ({ file })), encode: SchemaGetter.transform(({ file }) => file) }))),
         OutputIntent: Schema.optionalKey(OutputIntent),
         PDFACompatibilityPolicy: Schema.optionalKey(Schema.Literals([0, 1, 2])),
         EmbedAllFonts: Schema.optionalKey(Schema.Boolean),
@@ -98,12 +75,7 @@ const Distiller = {
             }),
             Effect.transposeOption,
         );
-        const { files } = yield* Ghostscript.run({
-            device: 'pdfwrite',
-            input: bytes,
-            output: OUTPUT,
-            parameters: { ...distiller, ...Option.match(target, { onNone: () => ({}), onSome: ({ device, part, wanted }) => ({ [device]: part, OutputICCProfile: { file: wanted.DestOutputProfile } }) }) },
-        });
+        const { files } = yield* Ghostscript.run({ device: 'pdfwrite', input: bytes, output: OUTPUT, parameters: { ...distiller, ...Option.match(target, { onNone: () => ({}), onSome: ({ device, part, wanted }) => ({ [device]: part, OutputICCProfile: { file: wanted.DestOutputProfile } }) }) } });
         const written = yield* Effect.fromOption(Record.get(files, OUTPUT), () => PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, 'distilled document'));
         return yield* Option.match(target, {
             onNone: () => Effect.succeed(written),

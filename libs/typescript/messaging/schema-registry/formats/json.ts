@@ -9,10 +9,7 @@ type JsonOptions = ConfluentCodec & JsonSerdeConfig & Schema.ToJsonSchemaOptions
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const dialects = {
-    'draft-2020-12': { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_2020_12, definitions: '$defs', convert: identity<JsonSchema.Document<'draft-2020-12'>> },
-    'draft-07': { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_07, definitions: 'definitions', convert: JsonSchema.toDocumentDraft07 },
-};
+const dialects = { 'draft-2020-12': { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_2020_12, definitions: '$defs', convert: identity<JsonSchema.Document<'draft-2020-12'>> }, 'draft-07': { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_07, definitions: 'definitions', convert: JsonSchema.toDocumentDraft07 } };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -36,15 +33,7 @@ const JsonFormat = {
     codec: <S extends Schema.Top>(schema: S, options: JsonOptions = {}) =>
         toSchemaInfo(schema, options).pipe(
             Effect.fromResult,
-            Effect.flatMap((schemaInfo) =>
-                ConfluentCodec.codec({
-                    message: Schema.toCodecJson(schema),
-                    schemaInfo,
-                    Serializer: JsonSerializer,
-                    Deserializer: JsonDeserializer,
-                    options: { keywords: ['confluent:rules'], ...options },
-                }),
-            ),
+            Effect.flatMap((schemaInfo) => ConfluentCodec.codec({ message: Schema.toCodecJson(schema), schemaInfo, Serializer: JsonSerializer, Deserializer: JsonDeserializer, options: { keywords: ['confluent:rules'], ...options } })),
         ),
 };
 

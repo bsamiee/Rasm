@@ -92,8 +92,8 @@ describe('upstream session', () => {
     );
 
     it.live.each([
-        { label: 'allowed pattern', filter: { allow: [/^ec/u] } },
-        { label: 'denied pattern over allowed name', filter: { allow: ['echo', 'secret'], deny: [/^s/u] } },
+        { label: 'allowed pattern', filter: { allow: [/^ec/v] } },
+        { label: 'denied pattern over allowed name', filter: { allow: ['echo', 'secret'], deny: [/^s/v] } },
     ] as const)(
         'lists only the upstream tools its filter admits under $label, and refuses a call to another',
         Effect.fnUntraced(function* ({ filter }) {

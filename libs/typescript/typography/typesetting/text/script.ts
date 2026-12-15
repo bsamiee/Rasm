@@ -8,19 +8,11 @@ const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 const LETTERS = CodePointSetData.createGeneralCategoryGroup(GeneralCategoryGroup.letter());
 const UNRESOLVED = new Set([Script.Common, Script.Inherited, Script.Unknown]);
 const WIDE = new Set([EastAsianWidth.Wide, EastAsianWidth.Fullwidth]);
-const SPACINGS = {
-    block: [CodePointMapData8.createEastAsianWidth(), EastAsianWidth.Wide],
-    clustered: [CodePointMapData8.createLineBreak(), LineBreak.ComplexContext],
-    cursive: [CodePointMapData8.createJoiningType(), JoiningType.DualJoining],
-} as const;
+const SPACINGS = { block: [CodePointMapData8.createEastAsianWidth(), EastAsianWidth.Wide], clustered: [CodePointMapData8.createLineBreak(), LineBreak.ComplexContext], cursive: [CodePointMapData8.createJoiningType(), JoiningType.DualJoining] } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class ScriptRun extends Schema.Class<ScriptRun, { readonly brand: unique symbol }>('ScriptRun')({
-    span: Span,
-    code: Schema.String.check(Schema.isPattern(/^[A-Z][a-z]{3}$/u)),
-    spacing: Schema.Literals([...Struct.keys(SPACINGS), 'other']),
-}) {
+class ScriptRun extends Schema.Class<ScriptRun, { readonly brand: unique symbol }>('ScriptRun')({ span: Span, code: Schema.String.check(Schema.isPattern(/^[A-Z][a-z]{3}$/v)), spacing: Schema.Literals([...Struct.keys(SPACINGS), 'other']) }) {
     static readonly #spacing = Function.memoize((script: Script) =>
         pipe(
             SPACINGS,

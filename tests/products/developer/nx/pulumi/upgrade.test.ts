@@ -75,12 +75,7 @@ const test = it
 
 describe('pulumi upgrade', () => {
     test.for([
-        {
-            case: 'Pulumi plugin past draft and prerelease published before pinned release, to release of later page',
-            pinned: { project: project('{ "random": { "source": "random", "version": "4.16.0" } }') },
-            served: RANDOM,
-            moved: { project: project('{ "random": { "source": "random", "version": "4.18.0" } }') },
-        },
+        { case: 'Pulumi plugin past draft and prerelease published before pinned release, to release of later page', pinned: { project: project('{ "random": { "source": "random", "version": "4.16.0" } }') }, served: RANDOM, moved: { project: project('{ "random": { "source": "random", "version": "4.18.0" } }') } },
         {
             case: 'Terraform provider whose address names no host, from registry.opentofu.org',
             pinned: { project: project('{ "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.23"] } }') },
@@ -103,12 +98,7 @@ describe('pulumi upgrade', () => {
             served: {
                 'repos/nxcite/nx-cache-server/releases': [
                     [
-                        {
-                            tag_name: 'v1.7.0',
-                            draft: false,
-                            published_at: '2026-09-01T10:00:00Z',
-                            assets: [{ name: 'nx-cache-aws-v1.7.0-linux-arm64', browser_download_url: 'https://github.com/nxcite/nx-cache-server/releases/download/v1.7.0/nx-cache-aws-v1.7.0-linux-arm64', digest: null }],
-                        },
+                        { tag_name: 'v1.7.0', draft: false, published_at: '2026-09-01T10:00:00Z', assets: [{ name: 'nx-cache-aws-v1.7.0-linux-arm64', browser_download_url: 'https://github.com/nxcite/nx-cache-server/releases/download/v1.7.0/nx-cache-aws-v1.7.0-linux-arm64', digest: null }] },
                         {
                             tag_name: 'v1.6.0',
                             draft: false,
@@ -152,11 +142,7 @@ describe('pulumi upgrade', () => {
 
         const message: unknown = expect.stringContaining('pulumi/pulumi-random/releases');
 
-        expect(result).toMatchObject({
-            status: 'rejected',
-            reason: { message },
-            written: { project: project('{ "random": { "source": "random", "version": "4.16.0" }, "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.25"] } }') },
-        });
+        expect(result).toMatchObject({ status: 'rejected', reason: { message }, written: { project: project('{ "random": { "source": "random", "version": "4.16.0" }, "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.25"] } }') } });
     });
 
     test('keeps what another upgrade writes to Pulumi.json while gh lists releases', async ({ upgraded, workspace }) => {
@@ -194,10 +180,7 @@ describe('pulumi upgrade', () => {
                     ],
                 ],
             });
-        Workspace.prependPath(join(workspace.root, '.bin'), {
-            gh: `exec jq --compact-output "$4" '${workspace.root}'/"\${5%\\?per_page=100}"`,
-            regctl: String.raw`printf '%s\n' v3.8.0 v3.9.0`,
-        });
+        Workspace.prependPath(join(workspace.root, '.bin'), { gh: `exec jq --compact-output "$4" '${workspace.root}'/"\${5%\\?per_page=100}"`, regctl: String.raw`printf '%s\n' v3.8.0 v3.9.0` });
 
         const merged = graph.nodes['infra']?.data.targets?.['upgrade'];
         const { commands } = Schema.decodeUnknownSync(Merged)(merged?.options);
@@ -209,13 +192,7 @@ describe('pulumi upgrade', () => {
         const succeeded = await Effect.runPromise(Effect.forEach(commands, ({ executor, options }) => Effect.promise(() => Promise.resolve(executors.get(executor)?.(options, context))).pipe(Effect.map((ran) => ran?.success))));
         const [updatedProject, updated] = ['Pulumi.json', 'package.json'].map((file) => readFileSync(join(workspace.root, 'packages/infra', file), 'utf-8'));
 
-        expect({
-            succeeded,
-            executor: merged?.executor,
-            parallelism: merged?.parallelism,
-            commands,
-            dependencies: Workspace.taskGraph({ graph, projects: ['infra'], targets: ['upgrade'] }).dependencies['infra:upgrade'],
-        }).toStrictEqual({
+        expect({ succeeded, executor: merged?.executor, parallelism: merged?.parallelism, commands, dependencies: Workspace.taskGraph({ graph, projects: ['infra'], targets: ['upgrade'] }).dependencies['infra:upgrade'] }).toStrictEqual({
             succeeded: [true, true],
             executor: '@rasm/nx:upgrade',
             parallelism: false,

@@ -302,9 +302,7 @@ const Fixtures = {
                         ...Record.getSomes({ onCall: Option.fromUndefinedOr(onCall) }),
                     }),
                 ],
-                {
-                    route: (peers) => Effect.succeed(Array.headNonEmpty(peers)),
-                },
+                { route: (peers) => Effect.succeed(Array.headNonEmpty(peers)) },
             ),
         ).pipe(
             Layer.provide([

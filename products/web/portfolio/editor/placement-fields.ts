@@ -38,13 +38,7 @@ const FramingChoice = Choice.of(Schema.Literals(Array.map(framings, Struct.get('
 
 const PlacementFields = <Msg, R = never>(
     h: Html.H<Msg>,
-    options: {
-        readonly prefix: string;
-        readonly value: (typeof Portfolio.Composition)['Type']['items'][number];
-        readonly assets: typeof Asset.Library.Service;
-        readonly onChange: (value: (typeof Portfolio.Composition)['Type']['items'][number]) => Msg;
-        readonly children?: View.Content<Msg, R>;
-    },
+    options: { readonly prefix: string; readonly value: (typeof Portfolio.Composition)['Type']['items'][number]; readonly assets: typeof Asset.Library.Service; readonly onChange: (value: (typeof Portfolio.Composition)['Type']['items'][number]) => Msg; readonly children?: View.Content<Msg, R> },
 ) => {
     const { prefix, value, assets, onChange, children } = options;
     const specific = Match.value(value).pipe(
@@ -52,11 +46,7 @@ const PlacementFields = <Msg, R = never>(
             pdf: (pdf) =>
                 SheetMenu(h, {
                     key: `${prefix}-sheet`,
-                    props: {
-                        label: Labels.sheetLabel(pdf.page, pdf.asset.pages.length),
-                        ariaLabel: 'Sheet',
-                        items: Array.map(pdf.asset.sheets, (page) => ({ value: page, label: Labels.sheetLabel(page, pdf.asset.pages.length) })),
-                    },
+                    props: { label: Labels.sheetLabel(pdf.page, pdf.asset.pages.length), ariaLabel: 'Sheet', items: Array.map(pdf.asset.sheets, (page) => ({ value: page, label: Labels.sheetLabel(page, pdf.asset.pages.length) })) },
                     onEmit: { Picked: ({ value: page }) => onChange({ ...pdf, page }) },
                 }),
             image: (image) => {
@@ -65,13 +55,7 @@ const PlacementFields = <Msg, R = never>(
                     RoleChoice(h, {
                         key: `${prefix}-role`,
                         props: { label: 'Image use', value: image.role, options: roles },
-                        onEmit: {
-                            Changed: (picked) =>
-                                onChange({
-                                    ...Struct.pick(image, ['kind', 'asset', 'caption', 'alt', 'description']),
-                                    ...(picked.value === 'photograph' ? { role: picked.value, framing: { mode: 'contain' as const } } : { role: picked.value }),
-                                }),
-                        },
+                        onEmit: { Changed: (picked) => onChange({ ...Struct.pick(image, ['kind', 'asset', 'caption', 'alt', 'description']), ...(picked.value === 'photograph' ? { role: picked.value, framing: { mode: 'contain' as const } } : { role: picked.value }) }) },
                     }),
                     ...(image.role === 'photograph'
                         ? [
@@ -89,26 +73,28 @@ const PlacementFields = <Msg, R = never>(
                               ...(cover === undefined
                                   ? []
                                   : [
-                                        h.div.class('field-pair').children(
-                                            Record.collect({ x: 'Horizontal', y: 'Vertical' } as const, (axis, direction) =>
-                                                Slider(h, {
-                                                    key: `${prefix}-focus-${axis}`,
-                                                    props: { value: cover[axis], min: Placement.focus.minimum, max: Placement.focus.maximum },
-                                                    onEmit: {
-                                                        Moved: ({ value: position }) => (typeof position === 'number' ? onChange({ ...image, framing: { ...cover, [axis]: position } }) : undefined),
-                                                        Committed: ({ value: position }) => (typeof position === 'number' ? onChange({ ...image, framing: { ...cover, [axis]: position } }) : undefined),
-                                                    },
-                                                    view: (slider) =>
-                                                        slider
-                                                            .root(h.div.class('slider'))
-                                                            .children(
-                                                                h.span.attr('data-field-label', '').children(`${direction} focal point`),
-                                                                slider.value(h.output).children(`${cover[axis]}`),
-                                                                slider.control(slider.track(h.div.class('slider-track'))).children(slider.thumb({ element: h.div.class('slider-thumb'), input: h.input.attr('aria-label', `${direction} focal point`) })),
-                                                            ),
-                                                }),
+                                        h.div
+                                            .class('field-pair')
+                                            .children(
+                                                Record.collect({ x: 'Horizontal', y: 'Vertical' } as const, (axis, direction) =>
+                                                    Slider(h, {
+                                                        key: `${prefix}-focus-${axis}`,
+                                                        props: { value: cover[axis], min: Placement.focus.minimum, max: Placement.focus.maximum },
+                                                        onEmit: {
+                                                            Moved: ({ value: position }) => (typeof position === 'number' ? onChange({ ...image, framing: { ...cover, [axis]: position } }) : undefined),
+                                                            Committed: ({ value: position }) => (typeof position === 'number' ? onChange({ ...image, framing: { ...cover, [axis]: position } }) : undefined),
+                                                        },
+                                                        view: (slider) =>
+                                                            slider
+                                                                .root(h.div.class('slider'))
+                                                                .children(
+                                                                    h.span.attr('data-field-label', '').children(`${direction} focal point`),
+                                                                    slider.value(h.output).children(`${cover[axis]}`),
+                                                                    slider.control(slider.track(h.div.class('slider-track'))).children(slider.thumb({ element: h.div.class('slider-thumb'), input: h.input.attr('aria-label', `${direction} focal point`) })),
+                                                                ),
+                                                    }),
+                                                ),
                                             ),
-                                        ),
                                     ]),
                           ]
                         : []),
@@ -123,11 +109,7 @@ const PlacementFields = <Msg, R = never>(
                         Array.isReadonlyArrayNonEmpty(images) &&
                             PosterMenu(h, {
                                 key: `${prefix}-poster`,
-                                props: {
-                                    label: video.poster === undefined ? 'Choose poster image' : Labels.joinDetails(['Poster', video.poster.name]),
-                                    ariaLabel: 'Video poster',
-                                    items: Array.map(images, (asset) => ({ value: asset, label: asset.name })),
-                                },
+                                props: { label: video.poster === undefined ? 'Choose poster image' : Labels.joinDetails(['Poster', video.poster.name]), ariaLabel: 'Video poster', items: Array.map(images, (asset) => ({ value: asset, label: asset.name })) },
                                 onEmit: { Picked: ({ value: poster }) => onChange({ ...video, poster }) },
                             }),
                         video.poster === undefined

@@ -249,11 +249,7 @@ describe('Assembly invariants', () => {
                         const offGroup = doc.addObject({ Type: 'OCG', Name: doc.newString('LayerA_Off') });
                         doc.getTrailer()
                             .get('Root')
-                            .put('OCProperties', {
-                                OCGs: [onGroup, offGroup],
-                                D: { Name: doc.newString('Default'), BaseState: doc.newName('OFF'), ON: [onGroup], Order: [onGroup, offGroup] },
-                                Configs: [{ Name: doc.newString('AltA'), BaseState: doc.newName('OFF'), ON: [offGroup] }],
-                            });
+                            .put('OCProperties', { OCGs: [onGroup, offGroup], D: { Name: doc.newString('Default'), BaseState: doc.newName('OFF'), ON: [onGroup], Order: [onGroup, offGroup] }, Configs: [{ Name: doc.newString('AltA'), BaseState: doc.newName('OFF'), ON: [offGroup] }] });
                     }),
                 ),
                 Effect.flatMap((doc) => Document.save(doc)),
@@ -267,10 +263,7 @@ describe('Assembly invariants', () => {
                         const offGroup = doc.addObject({ Type: 'OCG', Name: doc.newString('LayerB_Off') });
                         doc.getTrailer()
                             .get('Root')
-                            .put('OCProperties', {
-                                OCGs: [onGroup, offGroup],
-                                D: { Name: doc.newString('Default'), BaseState: doc.newName('ON'), OFF: [offGroup], Order: [onGroup, offGroup] },
-                            });
+                            .put('OCProperties', { OCGs: [onGroup, offGroup], D: { Name: doc.newString('Default'), BaseState: doc.newName('ON'), OFF: [offGroup], Order: [onGroup, offGroup] } });
                     }),
                 ),
                 Effect.flatMap((doc) => Document.save(doc)),

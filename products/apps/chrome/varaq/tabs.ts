@@ -36,15 +36,7 @@ const updateTab = (tabId: number, label: string, patch: (tab: chrome.tabs.Tab) =
 const editVisits = (fn: (visits: Record.ReadonlyRecord<string, number>, now: number) => Record.ReadonlyRecord<string, number>) =>
     visitLock.withPermits(1)(Effect.all([readVisits, Clock.currentTimeMillis], { concurrency: 'unbounded' }).pipe(Effect.flatMap(([visits, now]) => Storage.set('session', { [VISITS_KEY]: fn(visits, now) }))));
 
-const replaceVisit = (addedTabId: number, removedTabId: number) =>
-    editVisits((visits) =>
-        Record.get(visits, `${removedTabId}`).pipe(
-            Option.match({
-                onNone: () => Record.remove(visits, `${removedTabId}`),
-                onSome: (visitedAt) => ({ ...Record.remove(visits, `${removedTabId}`), [`${addedTabId}`]: visitedAt }),
-            }),
-        ),
-    );
+const replaceVisit = (addedTabId: number, removedTabId: number) => editVisits((visits) => Record.get(visits, `${removedTabId}`).pipe(Option.match({ onNone: () => Record.remove(visits, `${removedTabId}`), onSome: (visitedAt) => ({ ...Record.remove(visits, `${removedTabId}`), [`${addedTabId}`]: visitedAt }) })));
 
 const ACTION_HANDLERS = {
     close: (tabId: number) => ExtensionError.call('close tab', () => browser.tabs.remove(tabId)),

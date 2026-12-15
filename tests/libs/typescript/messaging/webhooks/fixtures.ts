@@ -26,37 +26,18 @@ const standard = {
     late: 'Stale',
     crowded: (signed: string) => `v1,AAAA v9,BBBB ${signed} v1,CCCC`,
 } as const;
-const pair = {
-    private: 'whsk_nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A=',
-    public: 'whpk_11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=',
-    foreign: 'whsk_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
-} as const;
+const pair = { private: 'whsk_nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A=', public: 'whpk_11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=', foreign: 'whsk_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const makeEndpoint = <P extends Endpoint['protocol']>(protocol: P) => Endpoint.make({ protocol, payload: Schema.Json, tolerance });
 
-const makeReceiver = <ESecret, R, L extends Effect.Success<ReturnType<Scheme['loadKey']>>>(scheme: Scheme<ESecret, R, Redacted.Redacted<string>, L>, ...secrets: Array.NonEmptyReadonlyArray<string>) =>
-    Receiver.make({
-        endpoint: makeEndpoint(scheme),
-        secrets: Array.map(secrets, (secret) => Redacted.make(secret)),
-    });
+const makeReceiver = <ESecret, R, L extends Effect.Success<ReturnType<Scheme['loadKey']>>>(scheme: Scheme<ESecret, R, Redacted.Redacted<string>, L>, ...secrets: Array.NonEmptyReadonlyArray<string>) => Receiver.make({ endpoint: makeEndpoint(scheme), secrets: Array.map(secrets, (secret) => Redacted.make(secret)) });
 
 const makeSender = <ESecret, R, L extends Effect.Success<ReturnType<Scheme['loadKey']>>>(scheme: Scheme<ESecret, R, Redacted.Redacted<string>, L>, ...secrets: Array.NonEmptyReadonlyArray<string>) =>
-    Sender.make({
-        endpoint: makeEndpoint(scheme),
-        secrets: Array.map(secrets, (secret) => Redacted.make(secret)),
-        egress: Egress.permissive,
-    });
+    Sender.make({ endpoint: makeEndpoint(scheme), secrets: Array.map(secrets, (secret) => Redacted.make(secret)), egress: Egress.permissive });
 
-const outcome = <A, R>(effect: Effect.Effect<A, HttpSecurityError | Schema.SchemaError | CryptoError.CryptoError | HttpServerError.HttpServerError, R>) =>
-    effect.pipe(
-        Effect.unwrapReason('HttpSecurityError'),
-        Effect.match({
-            onSuccess: Function.constant('verified'),
-            onFailure: ({ _tag }) => _tag,
-        }),
-    );
+const outcome = <A, R>(effect: Effect.Effect<A, HttpSecurityError | Schema.SchemaError | CryptoError.CryptoError | HttpServerError.HttpServerError, R>) => effect.pipe(Effect.unwrapReason('HttpSecurityError'), Effect.match({ onSuccess: Function.constant('verified'), onFailure: ({ _tag }) => _tag }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -75,15 +56,7 @@ const Fixture = {
         standard: { ...standard, bytes: encoder.encode(standard.body), signed: 'v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=' },
         binary: { ...standard, bytes: Uint8Array.from({ length: 256 }, (_, index) => index), signed: 'v1,sEcZ042G8Crqgxbybb3y0eDxQR3TcfYsk11I1XULhSI=', accepted: 'SchemaError' },
         ed25519: { ...standard, secret: pair.private, public: pair.public, foreign: pair.foreign, bytes: encoder.encode(standard.body), signed: 'v1a,fldxM4gAKugP6nnt1hdz3sgGfZ6d99nzrMFnZOELIxbzEHoVmAb2ADpkJK7zgPePmPsle0zV9jSeGlHFG2NVAw==' },
-        svix: {
-            ...standard,
-            scheme: Scheme.svix,
-            secret: 'whsec_plJ3nmyCDGBKInavdOK15jsl',
-            id: 'msg_loFOjxBNrRLzqYUf',
-            at: 1_731_705_121,
-            bytes: encoder.encode('{"event_type":"ping","data":{"success":true}}'),
-            signed: 'v1,rAvfW3dJ/X/qxhsaXPOyyCGmRKsaKWcsNccKXlIktD0=',
-        },
+        svix: { ...standard, scheme: Scheme.svix, secret: 'whsec_plJ3nmyCDGBKInavdOK15jsl', id: 'msg_loFOjxBNrRLzqYUf', at: 1_731_705_121, bytes: encoder.encode('{"event_type":"ping","data":{"success":true}}'), signed: 'v1,rAvfW3dJ/X/qxhsaXPOyyCGmRKsaKWcsNccKXlIktD0=' },
         github: {
             ...standard,
             scheme: Scheme.github,
@@ -103,15 +76,7 @@ const Fixture = {
             signed: 't=1663781880,v1=1d3b2cdcad5c8c64af84284e332b174a087ebf35d68a417c46371ec97574d3f5',
             crowded: crowdKeyed,
         },
-        stripe: {
-            ...standard,
-            scheme: Scheme.stripe,
-            secret: 'whsec_stripeexamplesecret',
-            at: 1_492_774_577,
-            bytes: encoder.encode('{"id":"evt_1","object":"event"}'),
-            signed: 't=1492774577,v1=3c9d0dd9cf25b86ddd4ce4a4d6adbf58ea11e924b829fd7d28481310f7411b9e',
-            crowded: crowdKeyed,
-        },
+        stripe: { ...standard, scheme: Scheme.stripe, secret: 'whsec_stripeexamplesecret', at: 1_492_774_577, bytes: encoder.encode('{"id":"evt_1","object":"event"}'), signed: 't=1492774577,v1=3c9d0dd9cf25b86ddd4ce4a4d6adbf58ea11e924b829fd7d28481310f7411b9e', crowded: crowdKeyed },
     } as const,
     verdict: <S extends Schema.Top, E extends HttpSecurityError | Schema.SchemaError | CryptoError.CryptoError | HttpServerError.HttpServerError, R>(receiver: Receiver<S, E, R>, request: HttpClientRequest.HttpClientRequest) => outcome(receiver.verify(HttpServerRequest.fromClientRequest(request))),
 };

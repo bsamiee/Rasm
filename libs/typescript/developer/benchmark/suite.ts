@@ -51,7 +51,7 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
         return !tokens.some((token) => FAULT_TOKENS.has(token)) && (tokens.some((token) => HIGHER_TOKENS.has(token)) || Array.window(tokens, 2).some(([left, right]) => HIGHER_TOKENS.has(`${left}${right}`) || (left === 'per' && (right === 'second' || right === 'sec')))) ? 'higher' : 'lower';
     };
 
-    static readonly isTiming = (metric: string, series: Pick<Suite['benchmarks'][number]['metrics'][string], 'unit'>): boolean => Option.isSome(scaleOf(series)) || /(?:^|_)(?:ns|cycles|energy_nj)$/u.test(metric);
+    static readonly isTiming = (metric: string, series: Pick<Suite['benchmarks'][number]['metrics'][string], 'unit'>): boolean => Option.isSome(scaleOf(series)) || /(?:^|_)(?:cycles|energy_nj|ns)$/v.test(metric);
     static readonly Json = Schema.fromJsonString(Suite);
     static readonly read = (file: string) => BenchmarkError.readOptional(Suite.Json, file);
 
@@ -84,7 +84,7 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
         return new Suite({
             ...this,
             benchmarks: this.benchmarks.flatMap((entry) => {
-                const metrics = Record.filter(entry.metrics, (series, metric) => series.sampling !== 'context' && Suite.isTiming(metric, series) === (mode === 'paired') && !/(?:^|_)(?:throughput|(?:per_)?second|per_sec|ratio)$/u.test(metric) && !/\/(?:s|sec|second)$/u.test(series.unit ?? ''));
+                const metrics = Record.filter(entry.metrics, (series, metric) => series.sampling !== 'context' && Suite.isTiming(metric, series) === (mode === 'paired') && !/(?:^|_)(?:(?:per_)?second|per_sec|ratio|throughput)$/v.test(metric) && !/\/(?:s|sec|second)$/v.test(series.unit ?? ''));
                 return Record.isEmptyReadonlyRecord(metrics) ? [] : [{ ...entry, metrics }];
             }),
         });

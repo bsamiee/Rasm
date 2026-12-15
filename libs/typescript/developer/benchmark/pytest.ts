@@ -42,7 +42,7 @@ const Pytest = {
                         name: fullname ?? name,
                         metrics: {
                             ...Record.filterMap(extra_info, (value, metric) =>
-                                Result.map(finiteMetric(value), (numeric) => ({ samples: Array.make(numeric), polarity: Suite.inferPolarity(metric), budget: /(?:^|_)(?:live_bytes|leaked_objects|retain_release_delta)$/u.test(metric) ? ('zero-tolerance' as const) : ('ceiling' as const), sampling: 'sampled' as const })),
+                                Result.map(finiteMetric(value), (numeric) => ({ samples: Array.make(numeric), polarity: Suite.inferPolarity(metric), budget: /(?:^|_)(?:leaked_objects|live_bytes|retain_release_delta)$/v.test(metric) ? ('zero-tolerance' as const) : ('ceiling' as const), sampling: 'sampled' as const })),
                             ),
                             wall_ns: { samples: Array.map(data, (seconds) => seconds * 1e9), unit: 'ns', polarity: 'lower' as const, budget: 'latency' as const },
                         },

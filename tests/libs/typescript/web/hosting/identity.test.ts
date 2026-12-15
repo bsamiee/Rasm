@@ -92,13 +92,7 @@ const makeWebApp = (options: { readonly allowedEmails: readonly [string, ...stri
 
 const requestWithIdentity = <A, E>(
     effect: Effect.Effect<A, E, Identity | HttpServerRequest.HttpServerRequest>,
-    options: {
-        readonly request: Request;
-        readonly allowedEmails: readonly [string, ...string[]];
-        readonly config?: Record<string, string>;
-        readonly development?: boolean;
-        readonly fetchImpl?: typeof fetch;
-    },
+    options: { readonly request: Request; readonly allowedEmails: readonly [string, ...string[]]; readonly config?: Record<string, string>; readonly development?: boolean; readonly fetchImpl?: typeof fetch },
 ) => {
     const identityLayer = Layer.effect(Identity, Identity.make({ allowedEmails: options.allowedEmails }, options.development === undefined ? undefined : { development: options.development })).pipe(Layer.provide(baseEnvLayer(options.config ?? {}, options.fetchImpl)));
     return effect.pipe(Effect.provide(Layer.merge(identityLayer, Layer.succeed(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(options.request)))));
@@ -155,19 +149,13 @@ it.effect(
         const config = yield* Identity.encodeEnv({ _tag: 'ForwardAuth', id: 'X-Auth-Id', email: 'X-Auth-Email', name: 'X-Auth-Name', logout: 'https://sso.example/logout' }, ['owner@example.com']);
         const { handler } = yield* makeWebApp({ allowedEmails: ['fallback@example.com'], config });
 
-        const allowedReq = new Request('https://app.example/api/allowed', {
-            method: 'POST',
-            headers: { 'sec-fetch-site': 'same-origin', 'x-auth-id': 'u-1', 'x-auth-email': 'OWNER@Example.COM', 'x-auth-name': 'Owner' },
-        });
+        const allowedReq = new Request('https://app.example/api/allowed', { method: 'POST', headers: { 'sec-fetch-site': 'same-origin', 'x-auth-id': 'u-1', 'x-auth-email': 'OWNER@Example.COM', 'x-auth-name': 'Owner' } });
         const allowedRes = yield* Effect.promise(() => handler(allowedReq));
         assert.strictEqual(allowedRes.status, 200);
         assert.strictEqual(allowedRes.headers.get('cache-control'), 'private, no-store');
         assert.deepStrictEqual(yield* Effect.promise(() => allowedRes.json()), { id: 'u-1', email: 'OWNER@Example.COM', name: 'Owner' });
 
-        const signedInOnlyReq = new Request('https://app.example/api/allowed', {
-            method: 'POST',
-            headers: { 'sec-fetch-site': 'same-origin', 'x-auth-id': 'u-2', 'x-auth-email': 'fallback@example.com' },
-        });
+        const signedInOnlyReq = new Request('https://app.example/api/allowed', { method: 'POST', headers: { 'sec-fetch-site': 'same-origin', 'x-auth-id': 'u-2', 'x-auth-email': 'fallback@example.com' } });
         assert.strictEqual((yield* Effect.promise(() => handler(signedInOnlyReq))).status, 403);
 
         const signedInEndpoint = yield* Effect.promise(() => handler(new Request('https://app.example/api/signed-in', { headers: { 'x-auth-id': 'u-2', 'x-auth-email': 'guest@example.com', 'x-auth-name': '' } })));
@@ -177,14 +165,7 @@ it.effect(
         const missingId = yield* Effect.promise(() => handler(new Request('https://app.example/api/signed-in', { headers: { 'x-auth-email': 'owner@example.com' } })));
         assert.strictEqual(missingId.status, 401);
 
-        const crossOriginPost = yield* Effect.promise(() =>
-            handler(
-                new Request('https://app.example/api/allowed', {
-                    method: 'POST',
-                    headers: { 'sec-fetch-site': 'cross-site', 'x-auth-id': 'u-1', 'x-auth-email': 'owner@example.com' },
-                }),
-            ),
-        );
+        const crossOriginPost = yield* Effect.promise(() => handler(new Request('https://app.example/api/allowed', { method: 'POST', headers: { 'sec-fetch-site': 'cross-site', 'x-auth-id': 'u-1', 'x-auth-email': 'owner@example.com' } })));
         assert.strictEqual(crossOriginPost.status, 403);
 
         const redacted = yield* Effect.promise(() => handler(new Request('https://app.example/probe/redacted')).then((response) => response.json())).pipe(Effect.flatMap(Schema.decodeUnknownEffect(STRING_ARRAY)));
@@ -239,33 +220,18 @@ it.effect(
         const headerToken = signRs256({ iss: TEAM_DOMAIN, aud: [AUDIENCE], sub: 'sub-1', email: 'Alice@Example.com', name: 'Alice', exp: NOW_SECONDS + 300 });
         const cookieToken = signRs256({ iss: TEAM_DOMAIN, aud: [AUDIENCE], common_name: 'service-token-1', exp: NOW_SECONDS + 300 });
 
-        const fromHeader = yield* requestWithIdentity(Identity.user, {
-            request: new Request('https://app.example/', { headers: { 'cf-access-jwt-assertion': headerToken, cookie: `CF_Authorization=${cookieToken}` } }),
-            allowedEmails: ['alice@example.com'],
-            config,
-            fetchImpl,
-        });
+        const fromHeader = yield* requestWithIdentity(Identity.user, { request: new Request('https://app.example/', { headers: { 'cf-access-jwt-assertion': headerToken, cookie: `CF_Authorization=${cookieToken}` } }), allowedEmails: ['alice@example.com'], config, fetchImpl });
         assertSome(fromHeader, { id: 'sub-1', email: Option.some('Alice@Example.com'), name: Option.some('Alice') });
         assert.deepStrictEqual(
             fetchImpl.mock.calls.map(([input]) => new Request(input).url),
             [`${TEAM_DOMAIN}/cdn-cgi/access/certs`],
         );
 
-        const fromCookie = yield* requestWithIdentity(Identity.user, {
-            request: new Request('https://app.example/', { headers: { cookie: `CF_Authorization=${cookieToken}` } }),
-            allowedEmails: ['alice@example.com'],
-            config,
-            fetchImpl,
-        });
+        const fromCookie = yield* requestWithIdentity(Identity.user, { request: new Request('https://app.example/', { headers: { cookie: `CF_Authorization=${cookieToken}` } }), allowedEmails: ['alice@example.com'], config, fetchImpl });
         assertSome(fromCookie, { id: 'service-token-1', email: Option.none(), name: Option.none() });
 
         const withinClockTolerance = signRs256({ iss: TEAM_DOMAIN, aud: [AUDIENCE], sub: 'sub-skew', exp: NOW_SECONDS - 15 });
-        const skewed = yield* requestWithIdentity(Identity.user, {
-            request: new Request('https://app.example/', { headers: { 'cf-access-jwt-assertion': withinClockTolerance } }),
-            allowedEmails: ['alice@example.com'],
-            config,
-            fetchImpl,
-        });
+        const skewed = yield* requestWithIdentity(Identity.user, { request: new Request('https://app.example/', { headers: { 'cf-access-jwt-assertion': withinClockTolerance } }), allowedEmails: ['alice@example.com'], config, fetchImpl });
         assertSome(skewed, { id: 'sub-skew', email: Option.none(), name: Option.none() });
     }),
 );
@@ -283,11 +249,7 @@ it.effect.each([
     Effect.fnUntraced(function* ({ token }) {
         yield* TestClock.setTime(NOW_SECONDS * 1000);
         const config = yield* Identity.encodeEnv({ _tag: 'CloudflareAccess', teamDomain: TEAM_DOMAIN, audience: AUDIENCE }, ['alice@example.com']);
-        const user = yield* requestWithIdentity(Identity.user, {
-            request: new Request('https://app.example/', { headers: { 'cf-access-jwt-assertion': token() } }),
-            allowedEmails: ['alice@example.com'],
-            config,
-        });
+        const user = yield* requestWithIdentity(Identity.user, { request: new Request('https://app.example/', { headers: { 'cf-access-jwt-assertion': token() } }), allowedEmails: ['alice@example.com'], config });
         assertNone(user);
     }),
 );
@@ -299,21 +261,11 @@ it.effect(
         const config = yield* Identity.encodeEnv({ _tag: 'CloudflareAccess', teamDomain: TEAM_DOMAIN, audience: AUDIENCE }, ['alice@example.com']);
         const token = signRs256({ iss: TEAM_DOMAIN, aud: [AUDIENCE], sub: 'sub-1', exp: NOW_SECONDS + 300 });
 
-        const outage = yield* requestWithIdentity(Effect.flip(Identity.user), {
-            request: new Request('https://app.example/', { headers: { 'cf-access-jwt-assertion': token } }),
-            allowedEmails: ['alice@example.com'],
-            config,
-            fetchImpl: () => Promise.resolve(new Response('down', { status: 503 })),
-        });
+        const outage = yield* requestWithIdentity(Effect.flip(Identity.user), { request: new Request('https://app.example/', { headers: { 'cf-access-jwt-assertion': token } }), allowedEmails: ['alice@example.com'], config, fetchImpl: () => Promise.resolve(new Response('down', { status: 503 })) });
         assert.strictEqual(outage._tag, 'ServiceUnavailable');
 
         const redirectFetch = vi.fn<typeof fetch>(() => Promise.resolve(new Response(null, { status: 302, headers: { location: 'https://sso.example/certs' } })));
-        const redirected = yield* requestWithIdentity(Effect.flip(Identity.user), {
-            request: new Request('https://app.example/', { headers: { 'cf-access-jwt-assertion': token } }),
-            allowedEmails: ['alice@example.com'],
-            config,
-            fetchImpl: redirectFetch,
-        });
+        const redirected = yield* requestWithIdentity(Effect.flip(Identity.user), { request: new Request('https://app.example/', { headers: { 'cf-access-jwt-assertion': token } }), allowedEmails: ['alice@example.com'], config, fetchImpl: redirectFetch });
         assert.strictEqual(redirected._tag, 'ServiceUnavailable');
         assert.deepStrictEqual(
             redirectFetch.mock.calls.map(([input]) => new Request(input).url),
@@ -332,41 +284,17 @@ it.effect(
         assert.strictEqual(form.headers.get('cache-control'), 'private, no-store');
         assert.include(yield* Effect.promise(() => form.text()), 'dev@example.com');
 
-        const csrfBlocked = yield* Effect.promise(() =>
-            handler(
-                new Request('https://app.example/signin', {
-                    method: 'POST',
-                    headers: { 'content-type': 'application/x-www-form-urlencoded', 'sec-fetch-site': 'cross-site' },
-                    body: 'email=dev%40example.com',
-                }),
-            ),
-        );
+        const csrfBlocked = yield* Effect.promise(() => handler(new Request('https://app.example/signin', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'sec-fetch-site': 'cross-site' }, body: 'email=dev%40example.com' })));
         assert.isAtLeast(csrfBlocked.status, 400);
         assert.isNull(csrfBlocked.headers.get('set-cookie'));
         assert.isNull(csrfBlocked.headers.get('location'));
 
-        const blankEmail = yield* Effect.promise(() =>
-            handler(
-                new Request('https://app.example/signin', {
-                    method: 'POST',
-                    headers: { 'content-type': 'application/x-www-form-urlencoded', 'sec-fetch-site': 'same-origin' },
-                    body: 'email=%20%20',
-                }),
-            ),
-        );
+        const blankEmail = yield* Effect.promise(() => handler(new Request('https://app.example/signin', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'sec-fetch-site': 'same-origin' }, body: 'email=%20%20' })));
         assert.strictEqual(blankEmail.status, 400);
         assert.isNull(blankEmail.headers.get('set-cookie'));
         assert.isNull(blankEmail.headers.get('location'));
 
-        const signedIn = yield* Effect.promise(() =>
-            handler(
-                new Request(`https://app.example${Session.signIn('/studio?view=grid')}`, {
-                    method: 'POST',
-                    headers: { 'content-type': 'application/x-www-form-urlencoded', 'sec-fetch-site': 'same-origin' },
-                    body: 'email=dev%40example.com',
-                }),
-            ),
-        );
+        const signedIn = yield* Effect.promise(() => handler(new Request(`https://app.example${Session.signIn('/studio?view=grid')}`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'sec-fetch-site': 'same-origin' }, body: 'email=dev%40example.com' })));
         assert.strictEqual(signedIn.status, 302);
         assert.strictEqual(signedIn.headers.get('location'), '/studio?view=grid');
         const setCookie = yield* Effect.fromNullishOr(signedIn.headers.get('set-cookie'));

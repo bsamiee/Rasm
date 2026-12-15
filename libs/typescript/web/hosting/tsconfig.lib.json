@@ -1,30 +1,14 @@
 {
     "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "lib": ["esnext", "dom"]
-    },
+    "compilerOptions": { "lib": ["esnext", "dom"] },
     "exclude": ["dist", "**/*.node.ts", "**/*.worker.ts", "cloudflare/cluster.ts", "cloudflare/worker.ts", "cloudflare/workers-kv.ts", "server/node.ts", "server/worker.ts"],
     "references": [
-        {
-            "path": "../../data/errors"
-        },
-        {
-            "path": "../../network/http/tsconfig.lib.json"
-        },
-        {
-            "path": "../../observability/telemetry/tsconfig.lib.json"
-        },
-        {
-            "path": "../../data/object-storage/tsconfig.lib.json"
-        },
-        {
-            "path": "../../graphics/iconography/tsconfig.lib.json"
-        },
-        {
-            "path": "../../data/database"
-        },
-        {
-            "path": "../../graphics/color"
-        }
+        { "path": "../../data/errors" },
+        { "path": "../../network/http/tsconfig.lib.json" },
+        { "path": "../../observability/telemetry/tsconfig.lib.json" },
+        { "path": "../../data/object-storage/tsconfig.lib.json" },
+        { "path": "../../graphics/iconography/tsconfig.lib.json" },
+        { "path": "../../data/database" },
+        { "path": "../../graphics/color" }
     ]
 }

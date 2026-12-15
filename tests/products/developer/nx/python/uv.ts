@@ -7,10 +7,7 @@ import { Formatter, type Record } from 'effect';
 
 const built = `\n[build-system]\nrequires = ["uv_build==${execFileSync('uv', ['self', 'version', '--short', '--color', 'never'], { encoding: 'utf-8' }).trim()}"]\nbuild-backend = "uv_build"\n`;
 
-const library = {
-    'proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${built}`,
-    'proj/library/src/library/__init__.py': 'def one() -> int:\n    return 1\n',
-};
+const library = { 'proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${built}`, 'proj/library/src/library/__init__.py': 'def one() -> int:\n    return 1\n' };
 
 // --- [MODELS] --------------------------------------------------------------------------
 

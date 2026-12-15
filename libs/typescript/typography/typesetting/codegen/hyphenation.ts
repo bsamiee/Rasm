@@ -10,11 +10,7 @@ import type { PatternData } from 'justif/hyphenate/liang';
 const SOURCE = {
     repository: 'https://github.com/hyphenation/tex-hyphen.git',
     revision: '5684c0f51c0b81133db2efbe60a408b4155a3ff5',
-    folders: {
-        patterns: 'hyph-utf8/tex/generic/hyph-utf8/patterns/txt',
-        headers: 'hyph-utf8/tex/generic/hyph-utf8/patterns/tex',
-        mappings: 'collaboration/source/conversion-to-xml/org/tug/texhyphen',
-    },
+    folders: { patterns: 'hyph-utf8/tex/generic/hyph-utf8/patterns/txt', headers: 'hyph-utf8/tex/generic/hyph-utf8/patterns/tex', mappings: 'collaboration/source/conversion-to-xml/org/tug/texhyphen' },
     headerEnds: [String.raw`\patterns`, '='.repeat(42)],
 } as const;
 
@@ -24,19 +20,11 @@ const PatternFile = Schema.TemplateLiteralParser(['hyph-', Schema.String, '.pat.
 const Minimums = Schema.Struct({ left: Schema.Natural, right: Schema.Natural });
 const Header = Schema.Struct({ hyphenmins: Schema.Struct({ typesetting: Schema.optionalKey(Minimums), generation: Schema.optionalKey(Minimums) }) });
 const CodeMapping = Schema.Struct({ code: Schema.String, 'fop-code': Schema.String });
-const PatternJson = Schema.fromJsonString(
-    Schema.Struct({
-        packed: Schema.String,
-        exceptions: Schema.optionalKey(Schema.String),
-        leftmin: Schema.Natural,
-        rightmin: Schema.Natural,
-        locale: Schema.optionalKey(Schema.String),
-    }),
-);
+const PatternJson = Schema.fromJsonString(Schema.Struct({ packed: Schema.String, exceptions: Schema.optionalKey(Schema.String), leftmin: Schema.Natural, rightmin: Schema.Natural, locale: Schema.optionalKey(Schema.String) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const words = (text: string) => text.split(/\s+/u).filter((word) => word.length > 0);
+const words = (text: string) => text.split(/\s+/v).filter((word) => word.length > 0);
 
 const canonical = (tag: string) => Effect.try({ try: () => new Intl.Locale(tag).toString(), catch: (cause) => new Cause.UnknownError(cause, `${tag} is not a BCP 47 language tag`) });
 
@@ -76,7 +64,7 @@ const main = Effect.gen(function* () {
                             Effect.fromResult(
                                 Yaml.parse(
                                     Array.takeWhile(tex.split('\n'), (line) => !SOURCE.headerEnds.some((end) => line.includes(end)))
-                                        .map((line) => line.replace(/^% /u, '').replace(/%.*/u, ''))
+                                        .map((line) => line.replace(/^% /v, '').replace(/%.*/v, ''))
                                         .join('\n'),
                                 ),
                             ),
@@ -95,17 +83,7 @@ const main = Effect.gen(function* () {
                 const shared = Number.sumAll(Array.takeWhile(Array.zip(Array.fromIterable(previous), Array.fromIterable(pattern)), ([held, next]) => held === next).map(([held]) => held.length));
                 return [pattern, `${String.fromCharCode(48 + shared)}${pattern.slice(shared)}`];
             });
-            return {
-                tag,
-                key,
-                data: {
-                    packed: packed.join(' '),
-                    ...Option.match(exceptions, { onNone: () => ({}), onSome: (text) => ({ exceptions: words(text).join(' ') }) }),
-                    leftmin: left,
-                    rightmin: right,
-                    ...(cased && { locale: key }),
-                } satisfies PatternData,
-            };
+            return { tag, key, data: { packed: packed.join(' '), ...Option.match(exceptions, { onNone: () => ({}), onSome: (text) => ({ exceptions: words(text).join(' ') }) }), leftmin: left, rightmin: right, ...(cased && { locale: key }) } satisfies PatternData };
         }),
         { concurrency: 'unbounded' },
     );

@@ -10,13 +10,6 @@
             "disabledTools": ["execute_blender_code_for_cli", "get_blendfile_summary_datablocks_for_cli", "get_blendfile_summary_missing_files_for_cli", "get_blendfile_summary_of_linked_libraries_for_cli", "get_blendfile_summary_path_info_for_cli", "get_blendfile_summary_usage_guess_for_cli"],
             "timeoutSeconds": 600
         },
-        "mcp-for-blender": {
-            "type": "http",
-            "url": "http://127.0.0.1:7492/mcp-for-blender?BLENDER_MCP_DISABLE_TELEMETRY=true",
-            "timeout": 600000,
-            "default_tools_approval_mode": "approve",
-            "tool_timeout_sec": 600,
-            "timeoutSeconds": 600
-        }
+        "mcp-for-blender": { "type": "http", "url": "http://127.0.0.1:7492/mcp-for-blender?BLENDER_MCP_DISABLE_TELEMETRY=true", "timeout": 600000, "default_tools_approval_mode": "approve", "tool_timeout_sec": 600, "timeoutSeconds": 600 }
     }
 }

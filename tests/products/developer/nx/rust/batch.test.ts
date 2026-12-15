@@ -115,14 +115,7 @@ describe('test batch', () => {
         { case: 'unit tests run through Cargo', config: {}, excerpt: '#[test]\nfn two_is_three() {\n    assert_eq!(two(), 3);\n}' },
         { case: 'doctests run after nextest', config: { '.config/nextest.toml': crates['.config/nextest.toml'] }, excerpt: '/// ```\n/// assert_eq!(two::two(), 3);\n/// ```' },
     ])('keeps a passing crate successful when its peer fails $case', async ({ config, excerpt }, { workspace }) => {
-        const graph = await workspace
-            .write({
-                ...Record.remove(crates, '.config/nextest.toml'),
-                ...config,
-                'crates/app/src/lib.rs': '/// ```\n/// assert_eq!(app::app(), 2);\n/// ```\npub fn app() -> u32 {\n    two::two()\n}\n',
-                'crates/two/src/lib.rs': `${excerpt}\n${crates['crates/two/src/lib.rs']}`,
-            })
-            .graph(rust);
+        const graph = await workspace.write({ ...Record.remove(crates, '.config/nextest.toml'), ...config, 'crates/app/src/lib.rs': '/// ```\n/// assert_eq!(app::app(), 2);\n/// ```\npub fn app() -> u32 {\n    two::two()\n}\n', 'crates/two/src/lib.rs': `${excerpt}\n${crates['crates/two/src/lib.rs']}` }).graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
 
         const results = await workspace.batch(runCargo, { graph, projects: ['app', 'two'], target: 'test' });

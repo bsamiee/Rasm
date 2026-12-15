@@ -5,10 +5,7 @@ import { Socket } from 'effect/socket';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Handle = Pick<ChildProcessSpawner.ChildProcessHandle, 'stdin' | 'stdout'> & {
-    readonly stderr?: ChildProcessSpawner.ChildProcessHandle['stderr'] | undefined;
-    readonly exitCode?: ChildProcessSpawner.ChildProcessHandle['exitCode'] | undefined;
-};
+type Handle = Pick<ChildProcessSpawner.ChildProcessHandle, 'stdin' | 'stdout'> & { readonly stderr?: ChildProcessSpawner.ChildProcessHandle['stderr'] | undefined; readonly exitCode?: ChildProcessSpawner.ChildProcessHandle['exitCode'] | undefined };
 interface SocketOptions {
     readonly onStderr?: ((chunk: Uint8Array) => Effect.Effect<void>) | undefined;
     readonly stderrTailBytes?: number | undefined;
@@ -60,7 +57,7 @@ const openProcess = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Hand
                         label,
                         new TextDecoder()
                             .decode(bytes)
-                            .replace(/^\uFFFD+/u, '')
+                            .replace(/^\u{FFFD}+/v, '')
                             .trim(),
                     ]
                         .filter(String.isNonEmpty)
@@ -84,14 +81,7 @@ const openProcess = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Hand
                 Option.match({
                     onSome: (cause) => cause.pipe(Cause.squash, Effect.succeed<unknown>),
                     onNone: () =>
-                        Deferred.poll(closed).pipe(
-                            Effect.flatMap(
-                                Option.match({
-                                    onSome: Effect.flip,
-                                    onNone: () => Effect.succeed<unknown>(PlatformError.systemError({ _tag: 'WriteZero', module: 'ChildProcessSpawner', method: 'stdin', syscall: 'write', description: 'broken pipe: subprocess stdin closed' })),
-                                }),
-                            ),
-                        ),
+                        Deferred.poll(closed).pipe(Effect.flatMap(Option.match({ onSome: Effect.flip, onNone: () => Effect.succeed<unknown>(PlatformError.systemError({ _tag: 'WriteZero', module: 'ChildProcessSpawner', method: 'stdin', syscall: 'write', description: 'broken pipe: subprocess stdin closed' })) }))),
                 }),
             ),
             Effect.flatMap((cause) => Socket.SocketError.make({ reason: Socket.SocketWriteError.make({ cause }) })),
@@ -109,10 +99,7 @@ const openProcess = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Hand
                             onNone: () =>
                                 cause.pipe(
                                     Cause.findError,
-                                    Result.match({
-                                        onFailure: Effect.failCause,
-                                        onSuccess: (error) => (Cause.isDone(error) ? Effect.raceFirst(exited.pipe(Fiber.join, Effect.flatten), Deferred.await(closed)) : Socket.SocketError.make({ reason: Socket.SocketReadError.make({ cause: error }) })),
-                                    }),
+                                    Result.match({ onFailure: Effect.failCause, onSuccess: (error) => (Cause.isDone(error) ? Effect.raceFirst(exited.pipe(Fiber.join, Effect.flatten), Deferred.await(closed)) : Socket.SocketError.make({ reason: Socket.SocketReadError.make({ cause: error }) })) }),
                                 ),
                         }),
                     ),
@@ -191,12 +178,7 @@ const makeProtocol = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Han
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Subprocess = {
-    socket,
-    stdio: Stdio.Stdio.use((io) => socket(Effect.succeed({ stdin: io.stdout(), stdout: io.stdin }))),
-    makeProtocol,
-    layerProtocol: <E, R>(spawn: Effect.Effect<Handle, E, R | Scope.Scope>, options?: ProtocolOptions) => Layer.effect(RpcClient.Protocol, makeProtocol(spawn, options)),
-} as const;
+const Subprocess = { socket, stdio: Stdio.Stdio.use((io) => socket(Effect.succeed({ stdin: io.stdout(), stdout: io.stdin }))), makeProtocol, layerProtocol: <E, R>(spawn: Effect.Effect<Handle, E, R | Scope.Scope>, options?: ProtocolOptions) => Layer.effect(RpcClient.Protocol, makeProtocol(spawn, options)) } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

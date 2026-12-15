@@ -75,17 +75,10 @@ const project = ({ text, title, paragraphs, lists, tables }: Effect.Success<Retu
     const tabulated = tables.flatMap(({ bounds, cells }): readonly Located[] => {
         const contents = cells.map(({ content, rows: [row, last], columns: [column, end] }) => {
             const blocks = project(content);
-            return {
-                blocks,
-                cell: { row, column, rowSpan: last - row + 1, columnSpan: end - column + 1, header: false, bounds: content.bounds, lines: blocks.flatMap(({ block }) => blockLines(block)) },
-            };
+            return { blocks, cell: { row, column, rowSpan: last - row + 1, columnSpan: end - column + 1, header: false, bounds: content.bounds, lines: blocks.flatMap(({ block }) => blockLines(block)) } };
         });
         return [
-            {
-                block: { _tag: 'Table', cells: contents.flatMap(({ cell }) => (cell.bounds === undefined ? [] : [{ ...cell, bounds: cell.bounds }])) },
-                bounds,
-                words: contents.flatMap(({ blocks }) => blocks.flatMap(({ words }) => words)),
-            },
+            { block: { _tag: 'Table', cells: contents.flatMap(({ cell }) => (cell.bounds === undefined ? [] : [{ ...cell, bounds: cell.bounds }])) }, bounds, words: contents.flatMap(({ blocks }) => blocks.flatMap(({ words }) => words)) },
             ...contents.flatMap(({ cell, blocks }) => (cell.bounds === undefined ? blocks : [])),
         ];
     });

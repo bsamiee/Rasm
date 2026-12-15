@@ -13,43 +13,19 @@ const messages = Messages.make('en', { motion: 'Background motion' }, { fa: { mo
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Playback = Schema.TaggedUnion({
-    Inline: { label: Schema.NonEmptyString, controls: Schema.Literals(['native', 'branded']) },
-    Ambient: {},
-});
+const Playback = Schema.TaggedUnion({ Inline: { label: Schema.NonEmptyString, controls: Schema.Literals(['native', 'branded']) }, Ambient: {} });
 
-const Source = Schema.TaggedUnion({
-    Progressive: { src: Schema.String },
-    Hls: { src: Schema.String },
-});
+const Source = Schema.TaggedUnion({ Progressive: { src: Schema.String }, Hls: { src: Schema.String } });
 
-const Track = Schema.Struct({
-    kind: Schema.Literals(['captions', 'subtitles', 'descriptions']),
-    src: Schema.String,
-    srclang: Schema.NonEmptyString,
-    label: Schema.NonEmptyString,
-});
+const Track = Schema.Struct({ kind: Schema.Literals(['captions', 'subtitles', 'descriptions']), src: Schema.String, srclang: Schema.NonEmptyString, label: Schema.NonEmptyString });
 
-const Tree = Schema.TaggedUnion({
-    Native: { label: Schema.NonEmptyString },
-    Pending: { label: Schema.NonEmptyString },
-    Branded: { label: Schema.NonEmptyString },
-    Ambient: {},
-});
+const Tree = Schema.TaggedUnion({ Native: { label: Schema.NonEmptyString }, Pending: { label: Schema.NonEmptyString }, Branded: { label: Schema.NonEmptyString }, Ambient: {} });
 
 const Extent = Schema.Struct({ width: Schema.Finite, density: Schema.Finite });
 
 const Skin = Schema.Literals(['pending', 'loaded', 'declined']);
 
-const Message = UiSchema.TaggedEnum({
-    ...Load.cases,
-    Revealed: { extent: Extent },
-    LoadedSkin: {},
-    DeclinedSkin: {},
-    Blocked: {},
-    PreferredMotion: { reduced: Schema.Boolean },
-    ToggledMotion: {},
-});
+const Message = UiSchema.TaggedEnum({ ...Load.cases, Revealed: { extent: Extent }, LoadedSkin: {}, DeclinedSkin: {}, Blocked: {}, PreferredMotion: { reduced: Schema.Boolean }, ToggledMotion: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -119,14 +95,7 @@ const Playing = Mount.makeStream('VideoPlaying', { args: { source: Source, skin:
                     revealed.pipe(Stream.map(() => Message.Revealed({ extent: { width: node.getBoundingClientRect().width, density: devicePixelRatio } }))),
                     revealed.pipe(Stream.flatMap(() => attached)),
                     skin ? revealed.pipe(Stream.mapEffect(() => skinned)) : Stream.empty,
-                    Stream.zipLatest(seen, changes).pipe(
-                        Stream.mapEffect(([visible, { active, playback, motion }]) =>
-                            Playback.match(playback, {
-                                Inline: () => (visible && active ? hold : pause),
-                                Ambient: () => (visible && active && motion ? play : pause),
-                            }),
-                        ),
-                    ),
+                    Stream.zipLatest(seen, changes).pipe(Stream.mapEffect(([visible, { active, playback, motion }]) => Playback.match(playback, { Inline: () => (visible && active ? hold : pause), Ambient: () => (visible && active && motion ? play : pause) }))),
                     Stream.fromEventListener(node, 'error', { capture: true }).pipe(Stream.take(1), Stream.as(Message.FailedLoad())),
                 ],
                 { concurrency: 'unbounded' },
@@ -140,20 +109,8 @@ const Playing = Mount.makeStream('VideoPlaying', { args: { source: Source, skin:
 const VideoPlayer = Object.assign(
     Html.component({
         name: 'VideoPlayer',
-        props: Schema.Struct({
-            video: MediaAsset.cases.video,
-            source: Source,
-            poster: Schema.optionalKey(Picture.Still),
-            playback: Playback,
-            active: Schema.Boolean,
-            tracks: Schema.Array(Track),
-        }),
-        model: Schema.Struct({
-            ...Load.fields,
-            revealed: Schema.Option(Extent),
-            skin: Skin,
-            motion: Schema.Boolean,
-        }),
+        props: Schema.Struct({ video: MediaAsset.cases.video, source: Source, poster: Schema.optionalKey(Picture.Still), playback: Playback, active: Schema.Boolean, tracks: Schema.Array(Track) }),
+        model: Schema.Struct({ ...Load.fields, revealed: Schema.Option(Extent), skin: Skin, motion: Schema.Boolean }),
         message: Message,
         reads: { locale: { provider: Messages.Locale, optional: true } },
     }).make({
@@ -171,10 +128,7 @@ const VideoPlayer = Object.assign(
         subscriptions: ({ props }) => [Playback.guards.Ambient(props.playback) && HtmlSubscription.onMediaQuery('(prefers-reduced-motion: reduce)', (reduced) => Message.PreferredMotion({ reduced }))],
         view: (h, model) => {
             const { video, source, poster, playback, active, tracks } = h.props;
-            const tree = Playback.match(playback, {
-                Inline: ({ label, controls }) => resolveInlineTree({ label, controls, skin: model.skin }),
-                Ambient: () => Tree.cases.Ambient.make({}),
-            });
+            const tree = Playback.match(playback, { Inline: ({ label, controls }) => resolveInlineTree({ label, controls, skin: model.skin }), Ambient: () => Tree.cases.Ambient.make({}) });
             const shown = Option.all({ extent: model.revealed, still: Option.fromUndefinedOr(poster) });
             const still = shown.pipe(
                 Option.map(({ extent: { width, density }, still: { image, src, sources } }) => {
@@ -200,10 +154,7 @@ const VideoPlayer = Object.assign(
                     .style({ '--media-color': video.color, '--media-placeholder': video.placeholder === undefined ? undefined : `url("${video.placeholder.dataUrl()}")` })
                     .onMount(Playing({ source, skin: Tree.guards.Pending(tree), active, playback, motion: model.motion }))
                     .children(
-                        ...Source.match(source, {
-                            Progressive: ({ src }) => [h.source.attrs({ src, type: video.codecs.length === 0 ? video.mime : `${video.mime}; codecs="${video.codecs.join(', ')}"` })],
-                            Hls: () => [],
-                        }),
+                        ...Source.match(source, { Progressive: ({ src }) => [h.source.attrs({ src, type: video.codecs.length === 0 ? video.mime : `${video.mime}; codecs="${video.codecs.join(', ')}"` })], Hls: () => [] }),
                         ...tracks.map(({ kind, src, srclang, label }) => h.track.attrs({ kind, src, srclang, label })),
                     );
             const native = ({ label }: { readonly label: string }) => h.div.attr('data-video-player', 'native').children(element({ 'aria-label': label, controls: '', preload: preload('metadata'), poster: still }));

@@ -28,9 +28,7 @@ class Held extends Data.Class<{ readonly calls: readonly Call[]; readonly forget
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Calls extends Context.Service<Calls>()('@rasm/sazandeh/skills/mod-ui/templates/pane/Calls', {
-    make: SubscriptionRef.make(new Held({ calls: [], forgets: 'ended', tool: Option.none() })),
-}) {}
+class Calls extends Context.Service<Calls>()('@rasm/sazandeh/skills/mod-ui/templates/pane/Calls', { make: SubscriptionRef.make(new Held({ calls: [], forgets: 'ended', tool: Option.none() })) }) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

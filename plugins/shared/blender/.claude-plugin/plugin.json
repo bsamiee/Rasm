@@ -1,12 +1,6 @@
 {
     "name": "blender",
     "description": "Blender sessions, bpy for data, extensions, interfaces, node trees, and rendering, and debugging inside Blender",
-    "author": {
-        "name": "Bardia Samiee"
-    },
-    "interface": {
-        "displayName": "Blender",
-        "shortDescription": "Blender sessions, bpy for data, extensions, interfaces, node trees, and rendering, and debugging inside Blender",
-        "brandColor": "#090909"
-    }
+    "author": { "name": "Bardia Samiee" },
+    "interface": { "displayName": "Blender", "shortDescription": "Blender sessions, bpy for data, extensions, interfaces, node trees, and rendering, and debugging inside Blender", "brandColor": "#090909" }
 }

@@ -67,12 +67,7 @@ describe('@rasm/nx-metal static analysis and AIR recursion checks', () => {
 )\n`,
         });
 
-        const graph = await workspace.graph(metalPlugin, {
-            includes: ['libs/cpp'],
-            headers: ['libs/cpp/graphics/shading/**/*.h'],
-            checks: ['tests/**/*.metal', 'libs/swift/**/*.metal'],
-            productsDir: '.cache/swiftpm/Release',
-        });
+        const graph = await workspace.graph(metalPlugin, { includes: ['libs/cpp'], headers: ['libs/cpp/graphics/shading/**/*.h'], checks: ['tests/**/*.metal', 'libs/swift/**/*.metal'], productsDir: '.cache/swiftpm/Release' });
 
         const [effectsOptions, rootOptions, benchOptions] = await Promise.all([
             Workspace.targetOptions(analyze.options, { graph, project: 'Effects', target: 'check--metal' }),
@@ -88,7 +83,7 @@ describe('@rasm/nx-metal static analysis and AIR recursion checks', () => {
         const matchedEffectsInputs = filterUsingGlobPatterns(
             'libs/swift/ui/Effects',
             candidateFiles,
-            (graph.nodes['Effects']?.data.targets?.['check--metal']?.inputs ?? []).flatMap((input) => (Predicate.isString(input) ? [input.replace(/^(?<negation>!?)\{workspaceRoot\}\//u, '$<negation>')] : [])),
+            (graph.nodes['Effects']?.data.targets?.['check--metal']?.inputs ?? []).flatMap((input) => (Predicate.isString(input) ? [input.replace(/^(?<negation>!?)\{workspaceRoot\}\//v, '$<negation>')] : [])),
         ).map(({ file }) => file);
 
         expect({
@@ -111,11 +106,7 @@ describe('@rasm/nx-metal static analysis and AIR recursion checks', () => {
     it('executes @rasm/nx-metal:analyze directly over valid shaders', async ({ workspace }) => {
         const graph = await workspace
             .install(...INSTALLED)
-            .write({
-                'package.json': Formatter.formatJson({ name: 'shader-pkg' }),
-                '.config/metal.cfg': '-ffp-contract=off\n-Werror\n',
-                'shaders/add.metal': '#include <metal_stdlib>\n[[kernel]] void add(device float* out [[buffer(0)]], uint id [[thread_position_in_grid]]) { out[id] = 1.0F; }\n',
-            })
+            .write({ 'package.json': Formatter.formatJson({ name: 'shader-pkg' }), '.config/metal.cfg': '-ffp-contract=off\n-Werror\n', 'shaders/add.metal': '#include <metal_stdlib>\n[[kernel]] void add(device float* out [[buffer(0)]], uint id [[thread_position_in_grid]]) { out[id] = 1.0F; }\n' })
             .graph(metalPlugin, { manifests: [], checks: ['shaders/**/*.metal'] });
 
         const result = await workspace.execute(analyze, { graph, project: 'shader-pkg', target: 'check--metal' });

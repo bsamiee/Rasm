@@ -25,15 +25,7 @@ const versionFile = (at: string) => join(at, 'Engine', 'Build', 'Build.version')
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Engine extends Data.Class<{
-    readonly project: string;
-    readonly root: string;
-    readonly version: string;
-    readonly identity: string;
-    readonly host: string;
-    readonly saved: string;
-    readonly stampFiles: readonly string[];
-}> {
+class Engine extends Data.Class<{ readonly project: string; readonly root: string; readonly version: string; readonly identity: string; readonly host: string; readonly saved: string; readonly stampFiles: readonly string[] }> {
     // --- [DERIVED]
 
     get digest() {
@@ -96,7 +88,7 @@ class Engine extends Data.Class<{
         const { located, searched } = yield* Match.value(association).pipe(
             Match.when('', () => Effect.findFirst(chain, (at) => fs.exists(versionFile(at))).pipe(Effect.map((found) => ({ located: found, searched: chain.map(versionFile) })))),
             Match.when(Predicate.or(String.includes('/'), String.includes('\\')), (value) => Effect.succeed({ located: Option.some(resolve(dirname(project), value)), searched: [] })),
-            Match.orElse((value) => Effect.map(registry, (installations) => ({ located: Array.findFirst([value, `UE_${value}`, value.replace(/^UE_/u, '')], (key) => Record.get(installations, key)), searched: [ini, launcher] }))),
+            Match.orElse((value) => Effect.map(registry, (installations) => ({ located: Array.findFirst([value, `UE_${value}`, value.replace(/^UE_/v, '')], (key) => Record.get(installations, key)), searched: [ini, launcher] }))),
         );
         const root = yield* Effect.fromOption(located, () => NxError.of({ _tag: 'Missing', searched }, project));
         const missing = NxError.from({ _tag: 'Missing', searched: Array.dedupe([...searched, versionFile(root)]) }, project);
@@ -117,10 +109,7 @@ class Engine extends Data.Class<{
     static readonly probe = (project: string, association: string) =>
         Engine.#locate(project, association).pipe(
             Effect.map((engine) => ({ engine: Option.some(engine), stampFiles: engine.stampFiles })),
-            Effect.catchReasons('NxError', {
-                Missing: ({ searched }) => Effect.succeed({ engine: Option.none<Engine>(), stampFiles: searched ?? [] }),
-                Unsupported: () => Effect.succeed({ engine: Option.none<Engine>(), stampFiles: [] }),
-            }),
+            Effect.catchReasons('NxError', { Missing: ({ searched }) => Effect.succeed({ engine: Option.none<Engine>(), stampFiles: searched ?? [] }), Unsupported: () => Effect.succeed({ engine: Option.none<Engine>(), stampFiles: [] }) }),
         );
 
     static readonly find = Effect.fnUntraced(function* (project: string) {

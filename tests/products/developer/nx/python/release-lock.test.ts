@@ -11,11 +11,7 @@ import { uv } from '#/uv';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const WORKSPACE = {
-    'pyproject.toml': '[tool.uv.workspace]\nmembers = ["packages/my-lib"]\n',
-    'packages/my-lib/pyproject.toml': `[project]\nname = "My_Lib"\nversion = "1.0.0"\nrequires-python = ">=3.13"\n${uv.built}`,
-    'packages/my-lib/src/my_lib/__init__.py': '',
-};
+const WORKSPACE = { 'pyproject.toml': '[tool.uv.workspace]\nmembers = ["packages/my-lib"]\n', 'packages/my-lib/pyproject.toml': `[project]\nname = "My_Lib"\nversion = "1.0.0"\nrequires-python = ">=3.13"\n${uv.built}`, 'packages/my-lib/src/my_lib/__init__.py': '' };
 const LINKED = {
     'pyproject.toml': '[tool.uv.workspace]\nmembers = ["packages/*"]\n',
     'packages/library/pyproject.toml': `[project]\nname = "library"\nversion = "1.0.0"\nrequires-python = ">=3.13"\n${uv.built}`,

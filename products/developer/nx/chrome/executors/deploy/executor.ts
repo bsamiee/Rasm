@@ -26,8 +26,8 @@ const pixels = Effect.fnUntraced(function* <E, R>(bytes: Effect.Effect<ArrayBuff
 
 const resolveUrls = Effect.fnUntraced(function* (cwd: string) {
     const privacy = String.trim((yield* run(['gh', 'browse', '--no-browser', 'PRIVACY.md'], { cwd })).stdout);
-    const homepage = new URL('.', privacy).href.replace(/\/$/u, '');
-    const repository = privacy.split(/\/(?:tree|blob)\//u, 1)[0] ?? homepage;
+    const homepage = new URL('.', privacy).href.replace(/\/$/v, '');
+    const repository = privacy.split(/\/(?:blob|tree)\//v, 1)[0] ?? homepage;
     return { repository, homepage, privacy };
 });
 

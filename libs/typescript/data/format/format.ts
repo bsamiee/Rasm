@@ -36,15 +36,7 @@ const cached = <Options, Formatter>(Make: new (locales: Intl.LocalesArgument, op
             }),
         );
 };
-const FORMATTERS = {
-    number: cached(Intl.NumberFormat),
-    plural: cached(Intl.PluralRules),
-    list: cached(Intl.ListFormat),
-    duration: cached(Intl.DurationFormat),
-    relativeTime: cached(Intl.RelativeTimeFormat),
-    dateTime: cached(Intl.DateTimeFormat),
-    displayNames: cached(Intl.DisplayNames),
-};
+const FORMATTERS = { number: cached(Intl.NumberFormat), plural: cached(Intl.PluralRules), list: cached(Intl.ListFormat), duration: cached(Intl.DurationFormat), relativeTime: cached(Intl.RelativeTimeFormat), dateTime: cached(Intl.DateTimeFormat), displayNames: cached(Intl.DisplayNames) };
 
 // --- [MODELS] --------------------------------------------------------------------------
 

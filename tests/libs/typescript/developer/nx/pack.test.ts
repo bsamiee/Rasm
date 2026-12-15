@@ -15,21 +15,12 @@ const { it } = Workspace;
 const PLUGIN = Plugin({
     name: 'pack-fixture',
     glob: '**/manifest.json',
-    options: Schema.Struct({
-        outputPath: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('{projectRoot}'))),
-    }),
+    options: Schema.Struct({ outputPath: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('{projectRoot}'))) }),
     nodes: (_missed, context) => (file) => {
         const root = file.slice(0, -'/manifest.json'.length);
         const name = context.readProjectName(root);
         const outputPath = context.resolveOutput(context.options.outputPath, root, name);
-        return {
-            projects: {
-                [root]: {
-                    name,
-                    targets: [context.pack(root, { name: `${name}.zip`, outputPath, dependsOn: [context.targetName('build')], metadata: { description: 'Writes deterministic archive' } })],
-                },
-            },
-        };
+        return { projects: { [root]: { name, targets: [context.pack(root, { name: `${name}.zip`, outputPath, dependsOn: [context.targetName('build')], metadata: { description: 'Writes deterministic archive' } })] } } };
     },
 });
 
@@ -48,15 +39,7 @@ const listed = (workspace: Workspace, archive: string) =>
 
 describe('packageArchive and Plugin.pack', () => {
     it('writes a deterministic zip preserving Unix executable mode, excluding .map and earlier archives', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                'app/project.json': '{ "name": "app" }',
-                'app/dist/bin.sh': '#!/bin/sh\necho hi\n',
-                'app/dist/index.js': 'export const a = 1;\n',
-                'app/dist/index.js.map': '{}',
-                'out/stale.zip': 'old',
-            })
-            .graph({});
+        const graph = await workspace.write({ 'app/project.json': '{ "name": "app" }', 'app/dist/bin.sh': '#!/bin/sh\necho hi\n', 'app/dist/index.js': 'export const a = 1;\n', 'app/dist/index.js.map': '{}', 'out/stale.zip': 'old' }).graph({});
         chmodSync(join(workspace.root, 'app/dist/bin.sh'), 0o755);
 
         await packageArchive({ source: 'app/dist', outputPath: 'out/app.zip' }, workspace.context({ graph, project: 'app', target: 'package' }));
@@ -66,7 +49,7 @@ describe('packageArchive and Plugin.pack', () => {
 
         expect([existsSync(join(workspace.root, 'out/stale.zip')), existsSync(join(workspace.root, 'out/app.zip'))]).toStrictEqual([false, true]);
         expect(entries).toStrictEqual(['bin.sh', 'index.js']);
-        expect(modes).toMatch(/rwxr-xr-x.*bin\.sh/u);
+        expect(modes).toMatch(/rwxr-xr-x.*bin\.sh/v);
     });
 
     it('packs upstream build outputs instead of source, strips source maps, and replaces earlier archives while keeping unrelated files', async ({ workspace }) => {
@@ -93,13 +76,7 @@ describe('packageArchive and Plugin.pack', () => {
 
     it('packs only files owned by the project when no build target writes outputs and another project is nested inside it', async ({ workspace }) => {
         const graph = await workspace
-            .write({
-                '.gitignore': '.artifacts\n',
-                'ext/manifest.json': '{ "name": "ext" }',
-                'ext/scripts/main.js': 'export const main = 1;\n',
-                'ext/nested/manifest.json': '{ "name": "nested" }',
-                'ext/nested/index.html': '<!doctype html>\n',
-            })
+            .write({ '.gitignore': '.artifacts\n', 'ext/manifest.json': '{ "name": "ext" }', 'ext/scripts/main.js': 'export const main = 1;\n', 'ext/nested/manifest.json': '{ "name": "nested" }', 'ext/nested/index.html': '<!doctype html>\n' })
             .graph(PLUGIN, { outputPath: '.artifacts/pack/{projectName}' });
 
         await workspace.execute(packageArchive, { graph, project: 'ext', target: 'pack' });

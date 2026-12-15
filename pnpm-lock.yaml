@@ -1032,7 +1032,7 @@ overrides:
   vitest@~5.1.2>@vitest/browser-playwright:peer: '-'
   vitest@~5.1.2>@vitest/ui:peer: '-'
 
-pnpmfileChecksum: sha256-ogZW8J0Sj7YJN1tjbqVT6JqB7aJtasMlexe7PzrQ7TI=
+pnpmfileChecksum: sha256-sp6FpKA/dcQ+4NMtqxtxf8h9CYRX/akqEkVhb45R2JY=
 
 patchedDependencies:
   '@cloudflare/vite-plugin@2.0.3': 537632df1448399c4c7e56ca2690804247c5fe7149db65318df023e0645f6f61

@@ -10,10 +10,7 @@ import { Font, Glyph, Path } from '#opentype';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Entry = Data.TaggedEnum<{
-    Part: { readonly name: string; readonly role: keyof Pick<typeof Theme.Part.Type, 'fill' | 'stroke'>; readonly opacity: number };
-    Fixed: { readonly color: Color; readonly opacity: number };
-}>;
+type Entry = Data.TaggedEnum<{ Part: { readonly name: string; readonly role: keyof Pick<typeof Theme.Part.Type, 'fill' | 'stroke'>; readonly opacity: number }; Fixed: { readonly color: Color; readonly opacity: number } }>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -24,13 +21,9 @@ const COMPONENTS = 64;
 
 const Entry = Data.taggedEnum<Entry>();
 const Name = Theme.Finding.cases.Contrast.fields.part.value;
-const Codepoint = Schema.Int.check(Schema.makeFilter((point: number) => Option.exists(Option.liftThrowable(String.fromCodePoint)(point), (text) => /^\p{Co}$/u.test(text)), { expected: 'Private Use Area code point' }));
+const Codepoint = Schema.Int.check(Schema.makeFilter((point: number) => Option.exists(Option.liftThrowable(String.fromCodePoint)(point), (text) => /^\p{Co}$/v.test(text)), { expected: 'Private Use Area code point' }));
 
-class IconFont extends Schema.Class<IconFont, { readonly brand: unique symbol }>('IconFont')({
-    bytes: Schema.Uint8Array,
-    glyphs: Schema.Record(Name, Schema.Option(Codepoint)),
-    palettes: Schema.Array(Schema.Literals(Struct.keys(Theme.Schemes.fields))),
-}) {
+class IconFont extends Schema.Class<IconFont, { readonly brand: unique symbol }>('IconFont')({ bytes: Schema.Uint8Array, glyphs: Schema.Record(Name, Schema.Option(Codepoint)), palettes: Schema.Array(Schema.Literals(Struct.keys(Theme.Schemes.fields))) }) {
     // --- [CONSTRUCTORS]
 
     static readonly build = Effect.fn('IconFont.build')(function* (glyphs: Record.ReadonlyRecord<string, Ink>, { family, theme, codepoints = {} }: { readonly family: string; readonly theme: Theme | typeof Theme.Schemes.Type; readonly codepoints?: Record.ReadonlyRecord<string, number> }) {
@@ -46,11 +39,7 @@ class IconFont extends Schema.Class<IconFont, { readonly brand: unique symbol }>
                     Effect.transposeOption,
                 );
                 const drawn = yield* Effect.forEach(ink.layers, (layer) => {
-                    const { region, role } = Ink.Layer.match(layer, {
-                        Fill: (fill) => ({ region: fill.region, role: 'fill' as const }),
-                        Text: (text) => ({ region: text.region, role: 'fill' as const }),
-                        Stroke: ({ path, stroke }) => ({ region: stroke.outline(path), role: 'stroke' as const }),
-                    });
+                    const { region, role } = Ink.Layer.match(layer, { Fill: (fill) => ({ region: fill.region, role: 'fill' as const }), Text: (text) => ({ region: text.region, role: 'fill' as const }), Stroke: ({ path, stroke }) => ({ region: stroke.outline(path), role: 'stroke' as const }) });
                     return Ink.Paint.match(layer.paint, {
                         Current: () => (layer.opacity < 1 ? IconographyError.of({ _tag: 'Unsupported', format: 'otf', variant: 'opacity' }, name) : Effect.void).pipe(Effect.as({ key: Option.none<Entry>(), region })),
                         Part: (part) => Effect.succeed({ key: Option.some(Entry.Part({ name: part.name, role, opacity: layer.opacity })), region }),
@@ -73,10 +62,7 @@ class IconFont extends Schema.Class<IconFont, { readonly brand: unique symbol }>
         const base = 1 + characters.length;
         const [count, placed] = Array.mapAccum(icons, base + icons.length, (next, icon, index) => {
             const own = Predicate.isTupleOf(icon.groups, 1) ? [] : icon.groups;
-            const layers = icon.groups.map(({ key }, layer) => ({
-                glyph: Array.isReadonlyArrayEmpty(own) ? base + index : next + layer,
-                paletteIndex: Option.match(key, { onNone: () => 0xff_ff, onSome: (entry) => entries.findIndex((held) => Equal.equals(held, entry)) }),
-            }));
+            const layers = icon.groups.map(({ key }, layer) => ({ glyph: Array.isReadonlyArrayEmpty(own) ? base + index : next + layer, paletteIndex: Option.match(key, { onNone: () => 0xff_ff, onSome: (entry) => entries.findIndex((held) => Equal.equals(held, entry)) }) }));
             return [next + own.length, { ...icon, glyph: base + index, own, layers }] as const;
         });
         yield* count > GLYPHS ? IconographyError.of({ _tag: 'Bounds', quantity: 'glyphs', received: count, minimum: 1, maximum: GLYPHS }, family) : Effect.void;

@@ -32,7 +32,7 @@ describe('executor-schemas sync generator', () => {
         expect(combineOptionsForExecutor({}, '', { options: {} }, schema, 'plugin', null)).toStrictEqual({ cwd: '.', __unparsed__: [] });
         expect(() => {
             combineOptionsForExecutor({ cwd: 3 }, '', { options: {} }, schema, 'plugin', null);
-        }).toThrow(/cwd/u);
+        }).toThrow(/cwd/v);
     });
 
     test('writes the description the options schema declares into executors.json', async ({ tree }) => {
@@ -44,7 +44,7 @@ describe('executor-schemas sync generator', () => {
     test('refuses a row whose implementation exports no options schema, naming the row', async ({ workspace, tree }) => {
         workspace.write({ 'packages/plugin/executor.js': 'const execute = () => Promise.resolve({ success: true });\nexport { execute };\n' });
 
-        await expect(generate(tree)).rejects.toThrow(/^packages\/plugin\/executors\.json run: /u);
+        await expect(generate(tree)).rejects.toThrow(/^packages\/plugin\/executors\.json run: /v);
     });
 
     test('names each missing or stale file in the details Nx prints', async ({ tree }) => {

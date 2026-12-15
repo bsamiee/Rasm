@@ -4,16 +4,7 @@ import { Config, ConfigProvider, Context, Effect, Option, Ref, Schema, Struct } 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const EffortOption = Schema.Literals(
-    Struct.keys({
-        session: true,
-        low: true,
-        medium: true,
-        high: true,
-        xhigh: true,
-        max: true,
-    } as const satisfies Record<'session' | ModelEffort, true>),
-);
+const EffortOption = Schema.Literals(Struct.keys({ session: true, low: true, medium: true, high: true, xhigh: true, max: true } as const satisfies Record<'session' | ModelEffort, true>));
 
 class Values extends Schema.Opaque<Values>()(
     Schema.Struct({

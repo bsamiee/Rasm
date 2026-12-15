@@ -7,13 +7,4 @@ import { Effect, Layer } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-UxpPlugin.serve({
-    layer: Layer.effect(MediaEncoder, MediaEncoder.make),
-    connect: (manifest) =>
-        UxpPeer.connect(manifest, {
-            application: UxpHost.application,
-            group: UxpPeer.Evaluate,
-            handlers: UxpPeer.Evaluate.layer(MediaEncoder.execute),
-            events,
-        }),
-}).pipe(Effect.runFork);
+UxpPlugin.serve({ layer: Layer.effect(MediaEncoder, MediaEncoder.make), connect: (manifest) => UxpPeer.connect(manifest, { application: UxpHost.application, group: UxpPeer.Evaluate, handlers: UxpPeer.Evaluate.layer(MediaEncoder.execute), events }) }).pipe(Effect.runFork);

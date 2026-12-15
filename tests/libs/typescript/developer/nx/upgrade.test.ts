@@ -27,11 +27,7 @@ describe('upgrade commands', () => {
         const graph = await workspace.write({ ...repository, 'tools/record.mjs': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync(process.argv[2], process.argv[3] ?? 'ran');\n" }).graph({});
 
         await upgrade(
-            {
-                cwd: '.',
-                dryRun: true,
-                commands: [{ apply: [execPath, join(workspace.root, 'tools/record.mjs'), 'moved.txt', 'apply'] }, { apply: [execPath, join(workspace.root, 'tools/record.mjs'), 'applied.txt', 'apply'], preview: [execPath, join(workspace.root, 'tools/record.mjs'), 'previewed.txt', 'preview'] }],
-            },
+            { cwd: '.', dryRun: true, commands: [{ apply: [execPath, join(workspace.root, 'tools/record.mjs'), 'moved.txt', 'apply'] }, { apply: [execPath, join(workspace.root, 'tools/record.mjs'), 'applied.txt', 'apply'], preview: [execPath, join(workspace.root, 'tools/record.mjs'), 'previewed.txt', 'preview'] }] },
             workspace.context({ graph, project: 'repo', target: 'upgrade' }),
         );
 

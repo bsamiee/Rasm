@@ -43,17 +43,7 @@ type Element = Data.TaggedEnum<{
 }>;
 type Operator = Entry & { readonly axis: Axis };
 type Stretch = { readonly axis: 'vertical'; readonly ascent: number; readonly descent: number } | { readonly axis: 'horizontal'; readonly size: number };
-type Scope = {
-    readonly table: MathTable;
-    readonly style: CharacterStyle;
-    readonly direction: TextDirection;
-    readonly size: number;
-    readonly depth: number;
-    readonly mathStyle: keyof typeof STYLES;
-    readonly mathShift: keyof typeof STYLES;
-    readonly form: Form;
-    readonly stretch: Option.Option<Stretch>;
-};
+type Scope = { readonly table: MathTable; readonly style: CharacterStyle; readonly direction: TextDirection; readonly size: number; readonly depth: number; readonly mathStyle: keyof typeof STYLES; readonly mathShift: keyof typeof STYLES; readonly form: Form; readonly stretch: Option.Option<Stretch> };
 type Laid = Record<'width' | 'ascent' | 'descent' | 'italic' | 'accent', number> & { readonly operator: Option.Option<Operator>; readonly glyphs: readonly (Point & { readonly glyph: number; readonly size: number })[]; readonly rules: readonly Box[]; readonly missing: readonly string[] };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -119,10 +109,7 @@ class Formula extends Data.Class<Pick<Laid, 'width' | 'ascent' | 'descent' | 'gl
         const scope: Scope = { table, style, direction: Option.getOrElse(style.direction, () => 'LTR' as const), size: style.size, depth: 0, mathStyle: ({ block: 'normal', inline: 'compact' } as const)[display], mathShift: 'normal', form: 'infix', stretch: Option.none() };
         const inner = row(scope, [element]);
         const laid = Option.match(inner.operator, { onNone: () => inner, onSome: ({ lspace, rspace }) => assemble(scope, [{ laid: inner, x: lspace, y: 0 }], { width: lspace + inner.width + rspace }) });
-        return yield* Array.match(Array.dedupe(laid.missing), {
-            onEmpty: () => Effect.succeed(new Formula(Struct.pick(laid, ['width', 'ascent', 'descent', 'glyphs', 'rules']))),
-            onNonEmpty: (characters) => TypographyError.of({ _tag: 'Unmapped', characters }, `formula in ${table.face.name()}`),
-        });
+        return yield* Array.match(Array.dedupe(laid.missing), { onEmpty: () => Effect.succeed(new Formula(Struct.pick(laid, ['width', 'ascent', 'descent', 'glyphs', 'rules']))), onNonEmpty: (characters) => TypographyError.of({ _tag: 'Unmapped', characters }, `formula in ${table.face.name()}`) });
     });
 
     inline(at: number) {
@@ -173,24 +160,11 @@ const token = (scope: Scope, text: string, transform = scope.style.transform) =>
     const shaped = ShapedText.of(scope.table.face, ShapedText.Run.make({ text: mapped, direction: [...mapped].length === 1 ? Option.some(scope.direction) : Option.none() }), CharacterStyle.make({ ...scope.style, size: scope.size, direction: Option.none() }));
     const glyphs = shaped.placed(Point.zero).map(({ glyph, pen, xOffset, yOffset }) => ({ glyph, x: pen.x + xOffset, y: pen.y + yOffset, size: scope.size }));
     const ink = Option.getOrElse(shaped.extents(), () => Box.zero);
-    return blank({
-        width: shaped.advance(),
-        ascent: ink.maxY,
-        descent: -ink.minY,
-        ...Option.match(lone(glyphs), { onNone: () => ({}), onSome: (glyph) => ({ italic: scope.table.italicCorrection(glyph) * scope.size, accent: scope.table.topAccent(glyph) * scope.size }) }),
-        glyphs,
-        missing: shaped.missing,
-    });
+    return blank({ width: shaped.advance(), ascent: ink.maxY, descent: -ink.minY, ...Option.match(lone(glyphs), { onNone: () => ({}), onSome: (glyph) => ({ italic: scope.table.italicCorrection(glyph) * scope.size, accent: scope.table.topAccent(glyph) * scope.size }) }), glyphs, missing: shaped.missing });
 };
 const stretched = (scope: Scope, glyph: number, { axis, size }: { readonly axis: Axis; readonly size: number }) => {
     const { glyphs, advance, ascent, descent, italicCorrection } = scope.table.stretch(glyph, axis, size / scope.size);
-    return blank({
-        width: advance * scope.size,
-        ascent: ascent * scope.size,
-        descent: descent * scope.size,
-        italic: italicCorrection * scope.size,
-        glyphs: glyphs.map((part) => ({ glyph: part.glyph, size: scope.size, x: 0, y: 0, [AXES[axis]]: part.offset * scope.size })),
-    });
+    return blank({ width: advance * scope.size, ascent: ascent * scope.size, descent: descent * scope.size, italic: italicCorrection * scope.size, glyphs: glyphs.map((part) => ({ glyph: part.glyph, size: scope.size, x: 0, y: 0, [AXES[axis]]: part.offset * scope.size })) });
 };
 const row = (scope: Scope, elements: readonly Element[]): Laid => {
     const solid = elements.flatMap((element, index) => (spaceLike(element) ? [] : [index]));
@@ -207,10 +181,7 @@ const row = (scope: Scope, elements: readonly Element[]): Laid => {
     const target = Option.orElse(scope.stretch, () => {
         const measured = Array.match(
             loose.filter((laid) => !stretchable(laid, 'vertical')),
-            {
-                onEmpty: () => children.map((child) => child(Option.some({ axis: 'vertical', ascent: 0, descent: 0 }))),
-                onNonEmpty: Function.identity,
-            },
+            { onEmpty: () => children.map((child) => child(Option.some({ axis: 'vertical', ascent: 0, descent: 0 }))), onNonEmpty: Function.identity },
         );
         return Option.some<Stretch>({ axis: 'vertical', ascent: largest(measured.map(Struct.get('ascent'))), descent: largest(measured.map(Struct.get('descent'))) });
     });
@@ -358,10 +329,7 @@ const lay = (element: Element, scope: Scope): Laid =>
             const content = text.length === 2 && OVERLAYS.has(text.charAt(1)) ? text.charAt(0) : text;
             const entry = Array.findFirst(UndefinedOr.match(form, { onUndefined: () => [scope.form, 'infix', 'postfix', 'prefix'] as const, onDefined: Array.of }), (key) => Option.fromUndefinedOr(OperatorDictionary.entries[content]?.[key]));
             const single = Predicate.isTupleOf(Array.fromIterable(text), 1);
-            const operator: Operator = {
-                ...Struct.evolve({ ...Option.getOrElse(entry, () => OperatorDictionary.fallback), ...stated }, { lspace: Number.multiply(scope.size), rspace: Number.multiply(scope.size) }),
-                axis: single && OperatorDictionary.inline.has(text.codePointAt(0) ?? 0) ? 'horizontal' : 'vertical',
-            };
+            const operator: Operator = { ...Struct.evolve({ ...Option.getOrElse(entry, () => OperatorDictionary.fallback), ...stated }, { lspace: Number.multiply(scope.size), rspace: Number.multiply(scope.size) }), axis: single && OperatorDictionary.inline.has(text.codePointAt(0) ?? 0) ? 'horizontal' : 'vertical' };
             const plain = token(scope, text);
             const axisHeight = read(scope, 'AXIS_HEIGHT');
             const laid = (single ? lone(plain.glyphs) : Option.none()).pipe(
@@ -492,11 +460,7 @@ const lay = (element: Element, scope: Scope): Laid =>
                 scope,
                 [
                     { laid: blank({ width, ascent, descent: height - ascent }), x: 0, y: 0 },
-                    ...cells.map((cell) => ({
-                        laid: cell.content,
-                        x: Array.getUnsafe(lefts, cell.column) + (Number.sumAll(widths.slice(cell.column, cell.column + cell.columns)) - cell.content.width) / 2,
-                        y: ascent - Array.getUnsafe(tops, cell.line) - Array.getUnsafe(measured, cell.line).baseline,
-                    })),
+                    ...cells.map((cell) => ({ laid: cell.content, x: Array.getUnsafe(lefts, cell.column) + (Number.sumAll(widths.slice(cell.column, cell.column + cell.columns)) - cell.content.width) / 2, y: ascent - Array.getUnsafe(tops, cell.line) - Array.getUnsafe(measured, cell.line).baseline })),
                 ],
                 { width },
             );

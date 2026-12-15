@@ -27,12 +27,7 @@ const Request = Schema.Struct({ root: Schema.String, words: Schema.Array(Schema.
 const Outcome = Schema.Union([
     Schema.Struct({
         ok: Schema.Literal(true),
-        results: Schema.Array(
-            Schema.Struct({
-                task: Schema.String,
-                result: Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, ...Struct.Record(['startTime', 'endTime'], Schema.optionalKey(Schema.Finite)), benchmarks: Entry.pipe(Schema.Array, Schema.optionalKey), host: Suite.fields.host }),
-            }),
-        ),
+        results: Schema.Array(Schema.Struct({ task: Schema.String, result: Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, ...Struct.Record(['startTime', 'endTime'], Schema.optionalKey(Schema.Finite)), benchmarks: Entry.pipe(Schema.Array, Schema.optionalKey), host: Suite.fields.host }) })),
     }),
     Schema.Struct({ ok: Schema.Literal(false), error: Schema.String }),
 ]);

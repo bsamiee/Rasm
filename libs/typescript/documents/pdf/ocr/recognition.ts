@@ -30,12 +30,7 @@ const Block = Schema.TaggedUnion({
 
 const passages = Block.matchOrElse({ List: ({ items }): readonly (readonly Line[])[] => items, Table: ({ cells }) => cells.map(Struct.get('lines')) }, ({ lines }) => [lines]);
 
-class Recognition extends Schema.Class<Recognition, { readonly brand: unique symbol }>('Recognition')({
-    width: Raster.Bitmap.fields.width,
-    height: Raster.Bitmap.fields.height,
-    rotation: Schema.Literals([0, 90, 180, 270]),
-    blocks: Schema.Array(Block),
-}) {
+class Recognition extends Schema.Class<Recognition, { readonly brand: unique symbol }>('Recognition')({ width: Raster.Bitmap.fields.width, height: Raster.Bitmap.fields.height, rotation: Schema.Literals([0, 90, 180, 270]), blocks: Schema.Array(Block) }) {
     // --- [SCHEMAS]
 
     static readonly Word = Word;

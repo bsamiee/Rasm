@@ -107,10 +107,7 @@ const plugin = Plugin({
                     const hasPackages = !Record.isEmptyRecord(packages);
                     const programFiles = [manifestFile, file, ...inspected.loaded].map((at) => NxWorkspace.fileset(at));
                     const programProject: Plugin['ProjectDefinition'] = {
-                        clean: {
-                            cacheCommands: [['pulumi', 'plugin', 'rm', '--all', '--yes'] as const],
-                            metadata: { description: 'Under configuration cache, removes every plugin the Pulumi CLI downloaded, keeping local stacks, backups, and history', help: Plugin.help('pulumi plugin rm --help') },
-                        },
+                        clean: { cacheCommands: [['pulumi', 'plugin', 'rm', '--all', '--yes'] as const], metadata: { description: 'Under configuration cache, removes every plugin the Pulumi CLI downloaded, keeping local stacks, backups, and history', help: Plugin.help('pulumi plugin rm --help') } },
                         targets: [
                             ...(hasPackages
                                 ? [

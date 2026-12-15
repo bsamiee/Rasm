@@ -38,10 +38,7 @@ const main = Effect.gen(function* () {
         const next = ByteSize.isGreaterThan(sum, limit) ? { chunk: held.chunk + 1, bytes: ByteSize.sum(overhead, bytes) } : { chunk: held.chunk, bytes: sum };
         return [next, { file: `chunk${next.chunk}`, name, entry }];
     });
-    const chunks = Record.toEntries(Array.groupBy(placed, Struct.get('file'))).map(([file, held]) => ({
-        file,
-        text: `{${held.map(Struct.get('entry')).join(',')}}`,
-    }));
+    const chunks = Record.toEntries(Array.groupBy(placed, Struct.get('file'))).map(([file, held]) => ({ file, text: `{${held.map(Struct.get('entry')).join(',')}}` }));
     const manifest = [
         ...chunks.map(({ file }) => `import ${file} from ${Codegen.literal(`#/programs/catalog/${file}.json`)} with { type: 'json' };`),
         '',
@@ -58,12 +55,7 @@ const main = Effect.gen(function* () {
     yield* fs.remove(catalog, { recursive: true, force: true });
     yield* fs.makeDirectory(catalog, { recursive: true });
     yield* Effect.forEach([...chunks.map(({ file, text }) => [`${file}.json`, text] as const), ['manifest.ts', manifest] as const], ([file, text]) => fs.writeFileString(path.join(catalog, file), text), { concurrency: 'unbounded', discard: true });
-    yield* Effect.annotateLogs(Effect.logInfo('wrote carapace usage chunks'), {
-        version,
-        groups,
-        completers: rows.length,
-        chunks: Record.fromIterableWith(chunks, ({ file, text }) => [file, ByteSize.format(ByteSize.bytes(Buffer.byteLength(text)))]),
-    });
+    yield* Effect.annotateLogs(Effect.logInfo('wrote carapace usage chunks'), { version, groups, completers: rows.length, chunks: Record.fromIterableWith(chunks, ({ file, text }) => [file, ByteSize.format(ByteSize.bytes(Buffer.byteLength(text)))]) });
 });
 
 runMain(main.pipe(Effect.provide(layer)));

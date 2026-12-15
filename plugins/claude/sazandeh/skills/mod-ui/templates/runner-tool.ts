@@ -18,9 +18,7 @@ const decodeLaunched = Schema.decodeUnknownOption(Launched);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Runs extends Context.Service<Runs>()('@rasm/sazandeh/skills/mod-ui/templates/runner-tool/Runs', {
-    make: SubscriptionRef.make<Record.ReadonlyRecord<string, { readonly agent: string; readonly status: 'running' | AgentReportInput['status'] }>>({}),
-}) {}
+class Runs extends Context.Service<Runs>()('@rasm/sazandeh/skills/mod-ui/templates/runner-tool/Runs', { make: SubscriptionRef.make<Record.ReadonlyRecord<string, { readonly agent: string; readonly status: 'running' | AgentReportInput['status'] }>>({}) }) {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -69,10 +67,7 @@ function register(on: On) {
             ToolUse: (e, runs, next) =>
                 e.props.isExpanded === true
                     ? next()
-                    : Option.match(Record.get(runs, e.props.tool_use_id), {
-                          onNone: next,
-                          onSome: ({ agent, status }) => Effect.map(next(), (row): Element => ({ _tag: 'Box', flexDirection: 'column', children: [row, { _tag: 'Text', dimColor: true, children: `  ⎿ ${NAMES.agent} ${agent} ${status}` }] })),
-                      }),
+                    : Option.match(Record.get(runs, e.props.tool_use_id), { onNone: next, onSome: ({ agent, status }) => Effect.map(next(), (row): Element => ({ _tag: 'Box', flexDirection: 'column', children: [row, { _tag: 'Text', dimColor: true, children: `  ⎿ ${NAMES.agent} ${agent} ${status}` }] })) }),
         },
     });
 }

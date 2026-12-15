@@ -34,18 +34,11 @@ const Report = Schema.fromJsonString(
             Schema.Struct({
                 ...Struct.Record(['DisplayInfo', 'FullName'], Schema.NonEmptyString),
                 Statistics: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
-                Measurements: Schema.Array(
-                    Schema.Struct({
-                        ...Struct.Record(['IterationMode', 'IterationStage'], Schema.String),
-                        ...Struct.Record(['LaunchIndex', 'IterationIndex', 'Operations'], Schema.Int),
-                        Nanoseconds: Schema.Finite,
-                    }),
+                Measurements: Schema.Array(Schema.Struct({ ...Struct.Record(['IterationMode', 'IterationStage'], Schema.String), ...Struct.Record(['LaunchIndex', 'IterationIndex', 'Operations'], Schema.Int), Nanoseconds: Schema.Finite })),
+                Memory: Schema.Struct({ ...Struct.Record(GENERATIONS, Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))), TotalOperations: Schema.Int.check(Schema.isGreaterThan(0)), BytesAllocatedPerOperation: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.NullOr) }).pipe(
+                    Schema.NullOr,
+                    Schema.optionalKey,
                 ),
-                Memory: Schema.Struct({
-                    ...Struct.Record(GENERATIONS, Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-                    TotalOperations: Schema.Int.check(Schema.isGreaterThan(0)),
-                    BytesAllocatedPerOperation: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.NullOr),
-                }).pipe(Schema.NullOr, Schema.optionalKey),
                 Metrics: Schema.Struct({ Value: Schema.Finite, Descriptor: Schema.Struct({ Id: Schema.NonEmptyString, Unit: Schema.NonEmptyString, TheGreaterTheBetter: Schema.Boolean }) }).pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
             }),
         ),
@@ -53,14 +46,7 @@ const Report = Schema.fromJsonString(
 );
 
 const Companion = Schema.fromJsonString(
-    Schema.Record(
-        Schema.NonEmptyString,
-        Schema.Struct({
-            series: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.Finite)),
-            host: Schema.Struct({ p_core_ratio: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))) }),
-            error: Schema.optionalKey(Schema.NonEmptyString),
-        }),
-    ),
+    Schema.Record(Schema.NonEmptyString, Schema.Struct({ series: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.Finite)), host: Schema.Struct({ p_core_ratio: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))) }), error: Schema.optionalKey(Schema.NonEmptyString) })),
 );
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -138,14 +124,7 @@ const decodeBdnFullJson = (
                     const missing = required.filter((metric) => !present.has(metric));
                     yield* Array.isArrayNonEmpty(missing) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `${name}: incomplete diagnoser readings`, findings: missing }, file)) : Effect.void;
                     return Array.isArrayNonEmpty(wall) && Statistics !== null
-                        ? {
-                              name,
-                              metrics: {
-                                  wall_ns: { ...rounds(wall), unit: 'ns' },
-                                  throughput: { ...rounds(Array.map(wall, (ns) => 1e9 / ns)), unit: 'ops/s', polarity: 'higher', sampling: 'context' } as const,
-                                  ...Record.fromEntries(entries),
-                              },
-                          }
+                        ? { name, metrics: { wall_ns: { ...rounds(wall), unit: 'ns' }, throughput: { ...rounds(Array.map(wall, (ns) => 1e9 / ns)), unit: 'ops/s', polarity: 'higher', sampling: 'context' } as const, ...Record.fromEntries(entries) } }
                         : { name, metrics: {}, error: 'BenchmarkDotNet produced no successful Actual Workload measurements' };
                 }),
             );

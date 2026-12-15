@@ -84,20 +84,12 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', 
         });
         return {
             shell: Effect.fnUntraced(function* (agent: Option.Option<string>) {
-                const cwd = yield* Option.match(agent, {
-                    onNone: () => engine.cwd,
-                    onSome: (id) => Effect.flatMap(engine.agents, (agents) => Option.match(Record.get(agents, id), { onNone: () => engine.cwd, onSome: (info) => Effect.succeed(info.cwd) })),
-                });
+                const cwd = yield* Option.match(agent, { onNone: () => engine.cwd, onSome: (id) => Effect.flatMap(engine.agents, (agents) => Option.match(Record.get(agents, id), { onNone: () => engine.cwd, onSome: (info) => Effect.succeed(info.cwd) })) });
                 const environment = Effect.map(probed, ({ dialect }) => ({ dialect, cwd }));
                 return {
                     environment,
                     read: (source: string) => Effect.flatMap(environment, (at) => shell.read(source, at)),
-                    path: Path.make({
-                        ...path,
-                        resolve: (...segments) => path.resolve(cwd, ...segments),
-                        relative: (from, to) => path.relative(path.resolve(cwd, from), path.resolve(cwd, to)),
-                        toFileUrl: (file) => path.toFileUrl(path.isAbsolute(file) ? file : path.join(cwd, file)),
-                    }),
+                    path: Path.make({ ...path, resolve: (...segments) => path.resolve(cwd, ...segments), relative: (from, to) => path.relative(path.resolve(cwd, from), path.resolve(cwd, to)), toFileUrl: (file) => path.toFileUrl(path.isAbsolute(file) ? file : path.join(cwd, file)) }),
                     exec: Effect.fnUntraced(function* (script: Script) {
                         const { stmts } = script.tree.syntax;
                         const stmt = yield* Effect.fromOption(

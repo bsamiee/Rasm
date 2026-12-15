@@ -103,12 +103,7 @@ const Ico = {
                                   () => malformedBmp(),
                               ),
                           );
-                          const bits = yield* (compression === 0 ? channelWidth(bpp) : Option.none()).pipe(
-                              Option.match({
-                                  onNone: () => IconographyError.of({ _tag: 'Unsupported', format: 'bmp', variant: compression === 0 ? `${bpp} bpp` : `compression ${compression}` }, subject),
-                                  onSome: Effect.succeed,
-                              }),
-                          );
+                          const bits = yield* (compression === 0 ? channelWidth(bpp) : Option.none()).pipe(Option.match({ onNone: () => IconographyError.of({ _tag: 'Unsupported', format: 'bmp', variant: compression === 0 ? `${bpp} bpp` : `compression ${compression}` }, subject), onSome: Effect.succeed }));
                           const indexed = bpp <= 8;
                           const palette = colorsUsed > 0 || !indexed ? colorsUsed : 2 ** bpp;
                           const xorBase = headerSize + palette * Dword.fixedSize;

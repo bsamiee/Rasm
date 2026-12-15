@@ -5,12 +5,7 @@ import { it } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PAGE = {
-    path: '/articles/ledger?sort=desc#totals',
-    url: 'https://page.test/articles/ledger?sort=desc#totals',
-    title: 'Page',
-    fields: '<input aria-label="Other"><input aria-label="Draft">',
-} as const;
+const PAGE = { path: '/articles/ledger?sort=desc#totals', url: 'https://page.test/articles/ledger?sort=desc#totals', title: 'Page', fields: '<input aria-label="Other"><input aria-label="Draft">' } as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

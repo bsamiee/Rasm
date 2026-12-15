@@ -11,16 +11,7 @@ const INK = ['.query-input', '.telemetry-host', '.telemetry-count', '.kbd-chip',
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const decodeAxeViolations = Schema.decodeUnknownSync(
-    Schema.Struct({
-        violations: Schema.Array(
-            Schema.Struct({
-                id: Schema.String,
-                nodes: Schema.Array(Schema.Struct({ target: Schema.Array(Schema.Unknown) })),
-            }),
-        ),
-    }),
-);
+const decodeAxeViolations = Schema.decodeUnknownSync(Schema.Struct({ violations: Schema.Array(Schema.Struct({ id: Schema.String, nodes: Schema.Array(Schema.Struct({ target: Schema.Array(Schema.Unknown) })) })) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -70,7 +61,7 @@ const auditOverlayAndFrame = async (page: Page, frame: Frame, translucent: reado
         await page.bringToFront();
 
         const panel = await openOverlay(page, 'action');
-        expect(await monolith(page).then(Struct.get('backdropFilter'))).toMatch(/\bblur\(/u);
+        expect(await monolith(page).then(Struct.get('backdropFilter'))).toMatch(/\bblur\(/v);
         await auditOverlayAndFrame(page, panel);
         await it.step('checks rendered search and selected-card text contrast', async () => {
             const surface = panel.locator('.monolith');

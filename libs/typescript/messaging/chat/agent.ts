@@ -4,13 +4,7 @@ import { Chat, type ChatAdapter, ChatInteraction, ChatMarkdown, type ChatMessage
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Decision extends Schema.Opaque<Decision>()(
-    Schema.Struct({
-        approvalId: Schema.NonEmptyString,
-        ...Struct.pick(Prompt.ToolApprovalResponsePart.fields, ['approved', 'reason']),
-        ...Struct.pick(ChatInteraction.ButtonClicked.fields, ['userId', 'thread', 'messageId']),
-    }),
-) {}
+class Decision extends Schema.Opaque<Decision>()(Schema.Struct({ approvalId: Schema.NonEmptyString, ...Struct.pick(Prompt.ToolApprovalResponsePart.fields, ['approved', 'reason']), ...Struct.pick(ChatInteraction.ButtonClicked.fields, ['userId', 'thread', 'messageId']) })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -35,13 +29,7 @@ const degradeContent = ({ capabilities, limits, platform }: ChatAdapter.Descript
         return [Result.match(placement, { onSuccess: () => left - 1, onFailure: () => left }), placement];
     });
     const refused = Array.getFailures([reply, attached, ...placed]);
-    return {
-        markdown: [markdown, refused.flatMap(({ notes }) => notes).join('\n')].filter(String.isNonEmpty).join('\n\n'),
-        replyTo: Result.getOrUndefined(reply),
-        files: Result.getOrElse(attached, () => []),
-        actions: Array.getSuccesses(placed),
-        degraded: Array.dedupe(refused.map(({ capability }) => capability)),
-    };
+    return { markdown: [markdown, refused.flatMap(({ notes }) => notes).join('\n')].filter(String.isNonEmpty).join('\n\n'), replyTo: Result.getOrUndefined(reply), files: Result.getOrElse(attached, () => []), actions: Array.getSuccesses(placed), degraded: Array.dedupe(refused.map(({ capability }) => capability)) };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -72,10 +60,7 @@ const Agent = {
             const subject = UndefinedOr.match(request.toolName, { onUndefined: () => `Tool call \`${request.toolCallId}\``, onDefined: (name) => `Tool \`${name}\` (\`${request.toolCallId}\`)` });
             const edit = descriptor.capabilities.has('edit') ? request.edit : undefined;
             const { degraded, ...rendered } = degradeContent(descriptor, { markdown: [...Array.fromNullishOr(edit?.markdownPrefix), `${subject} requires approval.`, ...Array.fromNullishOr(request.summary)].join('\n\n'), actions: actions(request.approvalId, request.labels) });
-            const messageId = yield* UndefinedOr.match(edit, {
-                onUndefined: () => Effect.map(chat.post(thread, rendered), ({ id }) => id),
-                onDefined: ({ messageId: id }) => Effect.as(chat.edit(thread, id, rendered), id),
-            });
+            const messageId = yield* UndefinedOr.match(edit, { onUndefined: () => Effect.map(chat.post(thread, rendered), ({ id }) => id), onDefined: ({ messageId: id }) => Effect.as(chat.edit(thread, id, rendered), id) });
             return { messageId, degraded };
         }),
         group: <R = never>(onDecision: (decision: Decision) => Effect.Effect<ChatInteraction.ClickReply, never, R>) => {
@@ -114,10 +99,7 @@ const Agent = {
                         Match.when({ attachment: { size: Number.isGreaterThan(maxBytes) } }, () => Effect.fail({ _tag: 'TooLarge' as const })),
                         Match.orElse(() => Ref.getAndUpdate(budget, Number.decrement).pipe(Effect.filterOrFail(Number.isGreaterThan(0), () => ({ _tag: 'OverLimit' as const })))),
                         Effect.andThen(() => Stream.mkUint8Array(chat.download(thread, attachment, { maxBytes })).pipe(Effect.mapError((error) => ({ _tag: 'Failed' as const, error })))),
-                        Effect.mapBoth({
-                            onSuccess: (data) => Prompt.filePart({ mediaType: attachment.contentType ?? 'application/octet-stream', fileName: attachment.name, data }),
-                            onFailure: (reason) => ({ attachment, reason }),
-                        }),
+                        Effect.mapBoth({ onSuccess: (data) => Prompt.filePart({ mediaType: attachment.contentType ?? 'application/octet-stream', fileName: attachment.name, data }), onFailure: (reason) => ({ attachment, reason }) }),
                     ),
                 ),
         });
@@ -129,12 +111,7 @@ const Agent = {
             ),
         );
         const [turns, skipped] = Array.unzip(hydrated);
-        return {
-            prompt: Prompt.fromMessages([...Array.fromNullishOr(system).map((content) => Prompt.systemMessage({ content })), ...turns]),
-            messages,
-            source,
-            skippedAttachments: skipped.flat(),
-        };
+        return { prompt: Prompt.fromMessages([...Array.fromNullishOr(system).map((content) => Prompt.systemMessage({ content })), ...turns]), messages, source, skippedAttachments: skipped.flat() };
     }),
     streamReply: Effect.fnUntraced(function* <Tools extends Record<string, Tool.Any>, Mode extends Response.ToolParametersMode = 'decoded', E = never, R = never, RPart = never>(
         thread: ChatThread.ChatThread,
@@ -145,12 +122,7 @@ const Agent = {
         const deltas = Stream.filterMapEffect(parts, (part) => (part.type === 'text-delta' ? Effect.succeed(Result.succeed(part.delta)) : Ref.update(recorded, Chunk.append(part)).pipe(Effect.as(Result.failVoid))));
         const markdown = yield* ChatMarkdown.stream(thread, UndefinedOr.match(stopSignal, { onUndefined: () => deltas, onDefined: (signal) => Stream.interruptWhen(deltas, signal) }), options);
         const seen = Chunk.toReadonlyArray(yield* Ref.get(recorded));
-        return {
-            markdown,
-            approvalRequests: seen.filter((part) => part.type === 'tool-approval-request'),
-            toolCalls: seen.filter((part) => part.type === 'tool-call'),
-            finishReason: Array.findLast(seen, (part) => part.type === 'finish').pipe(Option.map(({ reason }) => reason)),
-        };
+        return { markdown, approvalRequests: seen.filter((part) => part.type === 'tool-approval-request'), toolCalls: seen.filter((part) => part.type === 'tool-call'), finishReason: Array.findLast(seen, (part) => part.type === 'finish').pipe(Option.map(({ reason }) => reason)) };
     }),
 };
 

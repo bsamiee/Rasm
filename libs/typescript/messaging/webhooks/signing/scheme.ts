@@ -12,15 +12,8 @@ interface ByteEncoding {
     readonly encode: (bytes: Uint8Array) => string;
     readonly decode: (text: string) => Result.Result<Uint8Array, EncodingError.EncodingError>;
 }
-type Verifier = {
-    readonly label: string;
-    readonly verify: (signature: Uint8Array, content: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>;
-    readonly challenge: ((label: string, value: string) => Effect.Effect<string, CryptoError.CryptoError>) | undefined;
-};
-type Key = Data.TaggedEnum<{
-    Signing: Verifier & { readonly sign: (content: Uint8Array) => Effect.Effect<Uint8Array, CryptoError.CryptoError> };
-    Verifying: Verifier;
-}>;
+type Verifier = { readonly label: string; readonly verify: (signature: Uint8Array, content: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>; readonly challenge: ((label: string, value: string) => Effect.Effect<string, CryptoError.CryptoError>) | undefined };
+type Key = Data.TaggedEnum<{ Signing: Verifier & { readonly sign: (content: Uint8Array) => Effect.Effect<Uint8Array, CryptoError.CryptoError> }; Verifying: Verifier }>;
 const Key = Data.taggedEnum<Key>();
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -68,9 +61,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
     readonly encoding: ByteEncoding;
     readonly challenge?: string | undefined;
     readonly queryParam?: string | undefined;
-    readonly loader: {
-        readonly load: (input: K) => Effect.Effect<L, ESecret | CryptoError.CryptoError, R>;
-    };
+    readonly loader: { readonly load: (input: K) => Effect.Effect<L, ESecret | CryptoError.CryptoError, R> };
 }> {
     // --- [CONSTRUCTORS]
 
@@ -115,17 +106,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
             Result.getOrThrow,
         );
 
-    static readonly keyed = (
-        signatureHeader: string,
-        label: string,
-        options: {
-            readonly timestamp?: string | undefined;
-            readonly idHeader?: string | undefined;
-            readonly algorithm?: Mac.Algorithm | undefined;
-            readonly separator?: string | undefined;
-            readonly contentSeparator?: string | undefined;
-        } = {},
-    ) =>
+    static readonly keyed = (signatureHeader: string, label: string, options: { readonly timestamp?: string | undefined; readonly idHeader?: string | undefined; readonly algorithm?: Mac.Algorithm | undefined; readonly separator?: string | undefined; readonly contentSeparator?: string | undefined } = {}) =>
         new Scheme<never, Mac.Mac, Redacted.Redacted<string> | Mac.Key, Data.TaggedEnum.Value<Key, 'Signing'>>({
             signatureHeader,
             inputFormat: Scheme.InputFormat.Entries({ separator: options.separator ?? ',', valueSeparator: '=' }),
@@ -170,11 +151,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
     static readonly linear = Scheme.raw('linear-signature', { idHeader: 'linear-delivery' });
     static readonly pulumi = Scheme.raw('pulumi-webhook-signature', { idHeader: 'pulumi-webhook-id' });
     static readonly vercel = Scheme.raw('x-vercel-signature', { algorithm: Mac.hmacSha1 });
-    static readonly slack = new Scheme<never, Mac.Mac, Redacted.Redacted<string> | Mac.Key, Data.TaggedEnum.Value<Key, 'Signing'>>({
-        ...Scheme.keyed('x-slack-signature', 'v0'),
-        timestamp: Scheme.Timestamp.Header({ name: 'x-slack-request-timestamp' }),
-        content: { separator: ':', prefix: 'v0' },
-    });
+    static readonly slack = new Scheme<never, Mac.Mac, Redacted.Redacted<string> | Mac.Key, Data.TaggedEnum.Value<Key, 'Signing'>>({ ...Scheme.keyed('x-slack-signature', 'v0'), timestamp: Scheme.Timestamp.Header({ name: 'x-slack-request-timestamp' }), content: { separator: ':', prefix: 'v0' } });
     static readonly discord = new Scheme({
         ...Scheme.raw('x-signature-ed25519'),
         timestamp: Scheme.Timestamp.Header({ name: 'x-signature-timestamp' }),
@@ -246,10 +223,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
                         ),
                     );
                     const stamp = yield* Result.transposeMapOption(Option.fromUndefinedOr(this.timestamp), (field) => {
-                        const { subject, value } = Scheme.Timestamp.$match(field, {
-                            Header: ({ name }) => ({ subject: name, value: Headers.get(headers, name) }),
-                            Entry: ({ name }) => ({ subject: this.signatureHeader, value: Option.fromUndefinedOr(entries.findLast(({ label }) => label === name)?.value) }),
-                        });
+                        const { subject, value } = Scheme.Timestamp.$match(field, { Header: ({ name }) => ({ subject: name, value: Headers.get(headers, name) }), Entry: ({ name }) => ({ subject: this.signatureHeader, value: Option.fromUndefinedOr(entries.findLast(({ label }) => label === name)?.value) }) });
                         return value.pipe(
                             Result.fromOption(() => HttpSecurityError.of({ _tag: 'Unsigned' }, subject)),
                             Result.flatMap((raw) => Result.mapBoth(decodeEpochSeconds(raw), { onSuccess: (at) => ({ raw, at }), onFailure: () => HttpSecurityError.of({ _tag: 'Unsigned' }, subject) })),
@@ -310,10 +284,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
     verifyChallengeKeys(keys: Array.NonEmptyReadonlyArray<Key>, challenge: string): Effect.Effect<(response: Headers.Headers) => Effect.Effect<void, HttpSecurityError>, CryptoError.CryptoError | Cause.IllegalArgumentError> {
         return Effect.gen({ self: this }, function* () {
             const label = yield* Effect.fromOption(Option.fromUndefinedOr(this.challenge), () => unsupportedChallenge(this.signatureHeader));
-            const challengers = yield* Array.match(keys.map(Struct.get('challenge')).filter(Predicate.isNotUndefined), {
-                onEmpty: () => missingChallenger(this.signatureHeader),
-                onNonEmpty: Effect.succeed,
-            });
+            const challengers = yield* Array.match(keys.map(Struct.get('challenge')).filter(Predicate.isNotUndefined), { onEmpty: () => missingChallenger(this.signatureHeader), onNonEmpty: Effect.succeed });
             const expected = yield* Effect.forEach(challengers, (derive) => derive(label, challenge));
             return (response: Headers.Headers) =>
                 Headers.get(response, 'webhook-challenge-response').pipe(
@@ -367,7 +338,7 @@ class PrehashedEd25519Key extends Data.Class<{ readonly endpointId: string }> {
 
 const unsupportedChallenge = (signatureHeader: string) => new Cause.IllegalArgumentError(`${signatureHeader}: scheme does not define an endpoint verification challenge`);
 
-const decodeEpochSeconds = Schema.decodeResult(Schema.String.check(Schema.isPattern(/^\d+$/u)).pipe(Schema.decodeTo(Schema.FiniteFromString), Schema.decodeTo(Scheme.EpochSeconds)));
+const decodeEpochSeconds = Schema.decodeResult(Schema.String.check(Schema.isPattern(/^\d+$/v)).pipe(Schema.decodeTo(Schema.FiniteFromString), Schema.decodeTo(Scheme.EpochSeconds)));
 
 const decodeStandardKey = (text: string) => {
     const [kind, prefix] = Option.getOrElse(
@@ -400,12 +371,7 @@ const loadMacKey = Effect.fnUntraced(function* <EKey = never>(label: string, alg
         (held) => new CryptoError.CryptoError({ module: 'Mac', method: 'key', reason: new CryptoError.InvalidKey({ description: `expected ${algorithm.name} key, received ${held.algorithm.name}` }) }),
     );
     const [mac, bytes] = yield* Effect.all([Mac.Mac, readExtractable(Mac.toBytes(key))]);
-    return Key.Signing({
-        label,
-        sign: (content) => mac.sign(key, content),
-        verify: (signature, content) => mac.verify(key, signature, content),
-        challenge: bytes.pipe(Option.map(makeChallenge(mac)), Option.getOrUndefined),
-    });
+    return Key.Signing({ label, sign: (content) => mac.sign(key, content), verify: (signature, content) => mac.verify(key, signature, content), challenge: bytes.pipe(Option.map(makeChallenge(mac)), Option.getOrUndefined) });
 });
 
 const loadEd25519Key = Effect.fnUntraced(function* <EKey = never, RHash = never>({

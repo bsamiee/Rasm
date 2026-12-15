@@ -38,10 +38,7 @@ const PRIORITY = ['fallback', 'default', 'override'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Hints = Schema.Struct({
-    active: Schema.Array(Schema.Struct({ keys: Schema.String, label: Schema.String, continues: Schema.Boolean })),
-    pending: Schema.Array(Schema.String),
-});
+const Hints = Schema.Struct({ active: Schema.Array(Schema.Struct({ keys: Schema.String, label: Schema.String, continues: Schema.Boolean })), pending: Schema.Array(Schema.String) });
 
 class Command extends Schema.Opaque<Command>()(Schema.Struct({ id: Schema.String, title: Schema.String, category: Schema.optionalKey(Schema.String), keys: Schema.optionalKey(Schema.String), enabled: Schema.Boolean })) {}
 const decodeCommand = Schema.decodeUnknownOption(Command);
@@ -53,13 +50,7 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
     const stack = Atom.make<readonly { readonly scope: number; readonly blocks: boolean }[]>([]).pipe(Atom.keepAlive);
     const holds = (scope: unknown) => {
         const held = registry.get(stack);
-        return (
-            Option.isOption(scope) &&
-            Option.match(scope, {
-                onNone: () => !held.some(({ blocks }) => blocks),
-                onSome: (id) => typeof id === 'number' && held.findLast(({ blocks, scope: layer }) => blocks || layer === id)?.scope === id,
-            })
-        );
+        return Option.isOption(scope) && Option.match(scope, { onNone: () => !held.some(({ blocks }) => blocks), onSome: (id) => typeof id === 'number' && held.findLast(({ blocks, scope: layer }) => blocks || layer === id)?.scope === id });
     };
     const publish = () =>
         registry.set(KeyMap.hints, {
@@ -112,12 +103,7 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
         }: {
             readonly scope: Option.Option<number>;
             readonly priority: (typeof PRIORITY)[number];
-            readonly rows: readonly {
-                readonly keys: readonly string[];
-                readonly desc?: string | undefined;
-                readonly command: Option.Option<Pick<Command, 'id' | 'title'> & { readonly category?: Command['category'] | undefined; readonly enabled?: Command['enabled'] | undefined }>;
-                readonly run: () => boolean;
-            }[];
+            readonly rows: readonly { readonly keys: readonly string[]; readonly desc?: string | undefined; readonly command: Option.Option<Pick<Command, 'id' | 'title'> & { readonly category?: Command['category'] | undefined; readonly enabled?: Command['enabled'] | undefined }>; readonly run: () => boolean }[];
         }) =>
             keymap.registerLayer({
                 scope,
@@ -149,16 +135,9 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
         commands: () => {
             const runnable = new Set(keymap.getCommands({ visibility: 'reachable' }).map(({ name }) => name));
             return Array.dedupeWith(
-                keymap.getCommandEntries({ visibility: 'registered', filter: { scope: holds } }).flatMap(({ command, bindings }) =>
-                    Option.toArray(
-                        decodeCommand({
-                            ...command,
-                            id: command.name,
-                            enabled: runnable.has(command.name),
-                            ...Option.match(Array.head(bindings), { onNone: () => ({}), onSome: ({ sequence }) => ({ keys: sequence.map(({ display }) => display).join(' ') }) }),
-                        }),
-                    ),
-                ),
+                keymap
+                    .getCommandEntries({ visibility: 'registered', filter: { scope: holds } })
+                    .flatMap(({ command, bindings }) => Option.toArray(decodeCommand({ ...command, id: command.name, enabled: runnable.has(command.name), ...Option.match(Array.head(bindings), { onNone: () => ({}), onSome: ({ sequence }) => ({ keys: sequence.map(({ display }) => display).join(' ') }) }) }))),
                 (held, other) => held.id === other.id,
             );
         },

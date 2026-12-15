@@ -3,25 +3,13 @@ import { ErrorReporter, type LogLevel, Option, Record, Schema, Struct } from 'ef
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SEVERITY = {
-    Invalid: 'Info',
-    Refused: 'Info',
-    Unavailable: 'Warn',
-    Cancelled: 'Info',
-    Thrown: 'Info',
-} as const satisfies Record<ObjectModelError['reason']['_tag'], LogLevel.Severity>;
+const SEVERITY = { Invalid: 'Info', Refused: 'Info', Unavailable: 'Warn', Cancelled: 'Info', Thrown: 'Info' } as const satisfies Record<ObjectModelError['reason']['_tag'], LogLevel.Severity>;
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
 class ObjectModelError extends ReasonError.extend<ObjectModelError>('ObjectModelError')({
     _tag: Schema.tag('ObjectModelError'),
-    reason: Schema.TaggedUnion({
-        Invalid: {},
-        Refused: {},
-        Unavailable: {},
-        Cancelled: {},
-        Thrown: { line: Schema.OptionFromOptionalKey(Schema.Int) },
-    }),
+    reason: Schema.TaggedUnion({ Invalid: {}, Refused: {}, Unavailable: {}, Cancelled: {}, Thrown: { line: Schema.OptionFromOptionalKey(Schema.Int) } }),
     number: Schema.OptionFromOptionalKey(Schema.Int),
 }) {
     // --- [CONSTRUCTORS]

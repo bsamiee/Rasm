@@ -29,16 +29,7 @@ const matching = Effect.fnUntraced(function* (query: Plist, response: Plist, sta
         },
         { pointer: 0n },
     );
-    const fake = {
-        ...native,
-        functions: {
-            ...native.functions,
-            SecItemCopyMatching: Object.assign(copyMatching, { pointer: 0n }),
-            SecItemAdd: forbidden,
-            SecItemUpdate: forbidden,
-            SecItemDelete: forbidden,
-        },
-    };
+    const fake = { ...native, functions: { ...native.functions, SecItemCopyMatching: Object.assign(copyMatching, { pointer: 0n }), SecItemAdd: forbidden, SecItemUpdate: forbidden, SecItemDelete: forbidden } };
     const service = yield* Keychain.make.pipe(Effect.provideService(Ffi, fake), Effect.provideService(CoreFoundation, cf));
     return { service, copyMatching };
 });
@@ -46,26 +37,14 @@ const matching = Effect.fnUntraced(function* (query: Plist, response: Plist, sta
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect.each([
-    {
-        label: 'generic password class retains four-character numeric type even when it equals a known key type',
-        raw: { class: 'genp', type: 42, labl: 'synthetic metadata', unmapped: false },
-        expected: { kSecClass: 'kSecClassGenericPassword', kSecAttrType: 42, kSecAttrLabel: 'synthetic metadata', unmapped: false },
-    },
+    { label: 'generic password class retains four-character numeric type even when it equals a known key type', raw: { class: 'genp', type: 42, labl: 'synthetic metadata', unmapped: false }, expected: { kSecClass: 'kSecClassGenericPassword', kSecAttrType: 42, kSecAttrLabel: 'synthetic metadata', unmapped: false } },
     {
         label: 'key class resolves the same numeric type as an algorithm',
         raw: { class: 'keys', type: '42', kcls: 0, labl: 'synthetic public metadata' },
         expected: { kSecClass: 'kSecClassKey', kSecAttrKeyType: 'kSecAttrKeyTypeRSA', kSecAttrKeyClass: 'kSecAttrKeyClassPublic', kSecAttrLabel: 'synthetic public metadata' },
     },
-    {
-        label: 'key class attribute identifies an unclassified record with an unrecognized algorithm',
-        raw: { type: '987', kcls: '0' },
-        expected: { kSecAttrKeyType: '987', kSecAttrKeyClass: 'kSecAttrKeyClassPublic' },
-    },
-    {
-        label: 'ordinary unclassified numeric type is not interpreted as a key algorithm',
-        raw: { type: 987 },
-        expected: { kSecAttrType: 987 },
-    },
+    { label: 'key class attribute identifies an unclassified record with an unrecognized algorithm', raw: { type: '987', kcls: '0' }, expected: { kSecAttrKeyType: '987', kSecAttrKeyClass: 'kSecAttrKeyClassPublic' } },
+    { label: 'ordinary unclassified numeric type is not interpreted as a key algorithm', raw: { type: 987 }, expected: { kSecAttrType: 987 } },
 ] as const)(
     '$label',
     Effect.fnUntraced(function* ({ raw, expected }) {

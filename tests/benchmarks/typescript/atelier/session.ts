@@ -10,11 +10,7 @@ type Benchmark = (typeof Suite.Encoded)['benchmarks'][number];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const METRICS = {
-    wall_ms: { part: '', name: 'wall_ns', scale: 1e6 },
-    host_ms: { part: ' > host', name: 'wall_ns', scale: 1e6 },
-    phys_footprint_slope_bytes: { part: '', name: 'footprint_growth_bytes', scale: 1 },
-} as const;
+const METRICS = { wall_ms: { part: '', name: 'wall_ns', scale: 1e6 }, host_ms: { part: ' > host', name: 'wall_ns', scale: 1e6 }, phys_footprint_slope_bytes: { part: '', name: 'footprint_growth_bytes', scale: 1 } } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -58,10 +54,9 @@ class AtelierSession extends Context.Service<AtelierSession>()('@rasm/bench-atel
                         ([, result]) => new McpClientError.McpClientError({ reason: new McpClientError.ToolError({ result }) }),
                     ),
                     Effect.flatMap(([wall, result]) =>
-                        Effect.all({
-                            rendered: Schema.decodeUnknownEffect(Rendered)(result.structuredContent),
-                            image: Array.findFirst(result.content, Schema.is(McpSchema.ImageContent)).pipe(Effect.fromOption(() => unreported(`view of ${specifier} returned no image`))),
-                        }).pipe(Effect.map(({ rendered: { object }, image }): Probe => ({ metrics: { wall_ms: Duration.toMillis(wall) }, digest: `render:${object.width}x${object.height}:${hash('sha256', image.data)}` }))),
+                        Effect.all({ rendered: Schema.decodeUnknownEffect(Rendered)(result.structuredContent), image: Array.findFirst(result.content, Schema.is(McpSchema.ImageContent)).pipe(Effect.fromOption(() => unreported(`view of ${specifier} returned no image`))) }).pipe(
+                            Effect.map(({ rendered: { object }, image }): Probe => ({ metrics: { wall_ms: Duration.toMillis(wall) }, digest: `render:${object.width}x${object.height}:${hash('sha256', image.data)}` })),
+                        ),
                     ),
                 ),
             measure: (rows: readonly { readonly name: string; readonly probe: Effect.Effect<Probe, Cause.YieldableError>; readonly before?: Effect.Effect<unknown, Cause.YieldableError>; readonly after?: Effect.Effect<unknown, Cause.YieldableError>; readonly agrees?: string }[]) =>

@@ -23,13 +23,7 @@ import { Declarations } from '#/declarations';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type EvaluationPeer = Peer<RpcGroup.Rpcs<typeof UxpPeer.Evaluate>, UxpPeer>;
-type Route = Data.TaggedEnum<{
-    Linked: { readonly peer: EvaluationPeer };
-    Unlinked: object;
-    Uxp: { readonly parameter: string; readonly script: typeof DoScriptEnvelope };
-    Acrobat: object;
-    Script: { readonly around: Option.Option<string> };
-}>;
+type Route = Data.TaggedEnum<{ Linked: { readonly peer: EvaluationPeer }; Unlinked: object; Uxp: { readonly parameter: string; readonly script: typeof DoScriptEnvelope }; Acrobat: object; Script: { readonly around: Option.Option<string> } }>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

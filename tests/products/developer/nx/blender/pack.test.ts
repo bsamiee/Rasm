@@ -48,12 +48,7 @@ describe('@rasm/nx-blender:pack', () => {
         Workspace.prependPath(join(workspace.root, '.bin'), { uv });
         const graph = await workspace
             .install(PLUGIN_MANIFEST)
-            .write({
-                '.gitignore': 'node_modules\n.bin\n.artifacts\n*.log\n',
-                'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n',
-                'tools/marker_tools-1.2.2.zip': 'stale archive',
-                'tools/notes.txt': 'kept',
-            })
+            .write({ '.gitignore': 'node_modules\n.bin\n.artifacts\n*.log\n', 'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n', 'tools/marker_tools-1.2.2.zip': 'stale archive', 'tools/notes.txt': 'kept' })
             .graph(blender);
 
         await workspace.execute(pack, { graph, project: 'marker_tools', target: 'pack' });
@@ -67,15 +62,10 @@ describe('@rasm/nx-blender:pack', () => {
         Workspace.prependPath(join(workspace.root, '.bin'), { uv });
         const graph = await workspace
             .install(PLUGIN_MANIFEST)
-            .write({
-                '.gitignore': 'node_modules\n.bin\n.artifacts\n',
-                'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n',
-                'tools/pyproject.toml': '[project]\nname = "marker-tools"\n',
-                'tools/uv.lock': 'version = 1\n',
-            })
+            .write({ '.gitignore': 'node_modules\n.bin\n.artifacts\n', 'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n', 'tools/pyproject.toml': '[project]\nname = "marker-tools"\n', 'tools/uv.lock': 'version = 1\n' })
             .graph(blender, SETTINGS);
 
-        await expect(workspace.execute(pack, { graph, project: 'marker-tools', target: 'pack' })).rejects.toThrow(/single Python minor/u);
+        await expect(workspace.execute(pack, { graph, project: 'marker-tools', target: 'pack' })).rejects.toThrow(/single Python minor/v);
     });
 
     it('verifies lock-derived split-platform wheels by SHA-256 in one build and repacks a single platform without touching other archives', async ({ workspace }) => {
@@ -168,7 +158,7 @@ describe('@rasm/nx-blender:pack', () => {
         await workspace.execute(pack, task);
         await workspace.execute(pack, { ...task, configuration });
 
-        await expect(workspace.execute(pack, task, { platform: 'windows-x64' })).rejects.toThrow(/one of linux-x64, macos-arm64/u);
+        await expect(workspace.execute(pack, task, { platform: 'windows-x64' })).rejects.toThrow(/one of linux-x64, macos-arm64/v);
 
         const log = readFileSync(calls, 'utf-8');
         const environment = `${join(workspace.root, 'environment')}: `;
@@ -181,12 +171,8 @@ describe('@rasm/nx-blender:pack', () => {
             exports: log
                 .split('\n')
                 .filter((line) => line.includes(' export '))
-                .map((line) => ({
-                    owned: line.startsWith(environment) && line.includes('--package marker-tools'),
-                    registry: line.includes('--no-emit-local'),
-                    omitted: line.includes('--no-emit-package host-library') && !line.includes('--no-emit-package demo'),
-                })),
-            platforms: { linux: log.match(/--python-platform x86_64-manylinux_2_28/gu)?.length, macos: log.match(/--python-platform aarch64-apple-darwin/gu)?.length },
+                .map((line) => ({ owned: line.startsWith(environment) && line.includes('--package marker-tools'), registry: line.includes('--no-emit-local'), omitted: line.includes('--no-emit-package host-library') && !line.includes('--no-emit-package demo') })),
+            platforms: { linux: log.match(/--python-platform x86_64-manylinux_2_28/gv)?.length, macos: log.match(/--python-platform aarch64-apple-darwin/gv)?.length },
             builds: log
                 .split('\n')
                 .filter((line) => line.includes(' --source-dir '))
@@ -240,14 +226,7 @@ describe('@rasm/nx-blender:pack', () => {
         await workspace.execute(pack, { graph, project: 'marker-tools', target: 'pack' });
 
         const log = readFileSync(calls, 'utf-8');
-        const logged = {
-            'build libs/prebuilt': false,
-            'build libs/fresh --no-sources --wheel': true,
-            'vendored.py': true,
-            '"namespaces":["demo"]': true,
-            'prebuilt_lib-0.1.0-py3-none-any.whl': true,
-            'fresh_lib-0.1.0-py3-none-any.whl': true,
-        };
+        const logged = { 'build libs/prebuilt': false, 'build libs/fresh --no-sources --wheel': true, 'vendored.py': true, '"namespaces":["demo"]': true, 'prebuilt_lib-0.1.0-py3-none-any.whl': true, 'fresh_lib-0.1.0-py3-none-any.whl': true };
 
         expect(Record.map(logged, (_, fragment) => log.includes(fragment))).toStrictEqual(logged);
     });

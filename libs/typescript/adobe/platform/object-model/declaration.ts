@@ -6,43 +6,21 @@ import { Array, Effect, type Function, Option, Order, Predicate, Record, Schema,
 const OptionalFlag = Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false)));
 const OptionalText = Schema.String.pipe(Schema.OptionFromOptionalKey, Schema.withConstructorDefault(Effect.succeedNone));
 const Named = { name: Schema.String, description: OptionalText };
-const Typed = {
-    ...Named,
-    type: OptionalText,
-    ...Struct.Record(['minimum', 'maximum'], Schema.Finite.pipe(Schema.OptionFromOptionalKey, Schema.withConstructorDefault(Effect.succeedNone))),
-};
+const Typed = { ...Named, type: OptionalText, ...Struct.Record(['minimum', 'maximum'], Schema.Finite.pipe(Schema.OptionFromOptionalKey, Schema.withConstructorDefault(Effect.succeedNone))) };
 const Member = { version: OptionalText, static: OptionalFlag, async: OptionalFlag };
 const Parameter = Schema.Struct({ ...Typed, optional: OptionalFlag });
 const Field = Schema.Struct({ ...Typed, ...Member, readonly: Schema.Boolean, optional: OptionalFlag });
 const Method = Schema.Struct({ ...Typed, ...Member, parameters: Schema.Array(Parameter) });
 const Declared = Schema.TaggedUnion({
     Index: Struct.Record(['classes', 'enumerations'], Schema.Array(Schema.String)),
-    Class: {
-        ...Named,
-        version: OptionalText,
-        parents: Schema.Array(Schema.String),
-        constructible: Schema.Boolean,
-        fields: Schema.Array(Field),
-        methods: Schema.Array(Method),
-    },
-    Enumeration: {
-        ...Named,
-        version: OptionalText,
-        members: Schema.Struct({ ...Named, value: Schema.Union([Schema.String, Schema.Finite]).pipe(Schema.OptionFromOptionalKey) }).pipe(Schema.Array),
-    },
+    Class: { ...Named, version: OptionalText, parents: Schema.Array(Schema.String), constructible: Schema.Boolean, fields: Schema.Array(Field), methods: Schema.Array(Method) },
+    Enumeration: { ...Named, version: OptionalText, members: Schema.Struct({ ...Named, value: Schema.Union([Schema.String, Schema.Finite]).pipe(Schema.OptionFromOptionalKey) }).pipe(Schema.Array) },
 });
 const Model = Schema.Struct({
     classes: Schema.Record(
         Schema.String,
         Schema.Struct({
-            fields: Schema.Record(
-                Schema.String,
-                Schema.Struct({
-                    settable: Schema.Boolean,
-                    ...Struct.Record(['collection', 'array'], Schema.OptionFromOptionalKey(Schema.String)),
-                    classes: Schema.Array(Schema.String),
-                }),
-            ),
+            fields: Schema.Record(Schema.String, Schema.Struct({ settable: Schema.Boolean, ...Struct.Record(['collection', 'array'], Schema.OptionFromOptionalKey(Schema.String)), classes: Schema.Array(Schema.String) })),
             methods: Schema.Record(Schema.String, Schema.String.pipe(Schema.Array, Schema.Array)),
         }),
     ),

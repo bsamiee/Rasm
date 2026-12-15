@@ -7,7 +7,7 @@ import type { IconNode } from 'lucide';
 
 const LUCIDE = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' } as const;
 
-const ESCAPE_CSS_URL = /["\\\n\r\f]/gu;
+const ESCAPE_CSS_URL = /[\n\f\r"\\]/gv;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -36,23 +36,12 @@ const renderIcon = Match.type<IconNode | SpriteSymbol | Mask>().pipe(
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Icon = Object.assign(
-    Html.component({
-        name: 'Icon',
-        props: Schema.Struct({ icon: Schema.Union([Nodes, SpriteSymbol, Mask]), label: Schema.optional(Schema.String), directional: Schema.optional(Schema.Boolean) }),
-        model: Schema.Null,
-        message: Schema.Never,
-    }).make({
+    Html.component({ name: 'Icon', props: Schema.Struct({ icon: Schema.Union([Nodes, SpriteSymbol, Mask]), label: Schema.optional(Schema.String), directional: Schema.optional(Schema.Boolean) }), model: Schema.Null, message: Schema.Never }).make({
         init: () => null,
         update: ($) => $.model,
         view: (h) => {
             const { icon, label, directional } = h.props;
-            return renderIcon(icon)(h, {
-                'data-icon': '',
-                'data-directional': directional === true ? '' : undefined,
-                'aria-hidden': label === undefined ? 'true' : undefined,
-                role: label === undefined ? undefined : 'img',
-                'aria-label': label,
-            });
+            return renderIcon(icon)(h, { 'data-icon': '', 'data-directional': directional === true ? '' : undefined, 'aria-hidden': label === undefined ? 'true' : undefined, role: label === undefined ? undefined : 'img', 'aria-label': label });
         },
     }),
     { Mask },

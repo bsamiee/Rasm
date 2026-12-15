@@ -156,7 +156,7 @@ it.effect.prop(
                     .reverse()
                     .flatMap((enabled, index) => (enabled === '1' ? [[`ss${String(index + 1).padStart(2, '0')}`, 1]] : []));
                 assert.sameDeepMembers(
-                    Record.toEntries(character.features).filter(([tag]) => /^ss\d\d$/u.test(tag)),
+                    Record.toEntries(character.features).filter(([tag]) => /^ss\d\d$/v.test(tag)),
                     expected,
                 );
             }),

@@ -30,7 +30,7 @@ const generate = (tree: Tree) =>
                 Effect.fnUntraced(function* ({ name, collection, folder, executor, row }) {
                     const [moduleSpec = '', exportName] = row.implementation.split('#');
                     const modulePath = resolveImplementation(moduleSpec, path.join(tree.root, folder), name, projects);
-                    const loaded: unknown = /\.[cm]?ts$/u.test(modulePath) ? loadTsFile(modulePath) : requireWithTsconfigFallback(modulePath);
+                    const loaded: unknown = /\.[cm]?ts$/v.test(modulePath) ? loadTsFile(modulePath) : requireWithTsconfigFallback(modulePath);
                     const impl = Predicate.isObject(loaded) ? UndefinedOr.match(exportName, { onUndefined: () => ('default' in loaded ? loaded['default'] : loaded), onDefined: (key) => loaded[key] }) : loaded;
                     const options = Option.liftPredicate(impl, Predicate.hasProperty('options')).pipe(Option.map(Struct.get('options')), Option.filter(Schema.isSchema));
                     const found = yield* Effect.fromOption(options, () => new Cause.NoSuchElementError(`${collection} ${executor}: ${row.implementation} exports no function holding an options schema`));

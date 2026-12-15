@@ -9,11 +9,7 @@ import { Picture } from '#/view/picture';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({
-    ...Load.cases,
-    Revealed: { width: Schema.Finite },
-    PreferredMotion: { reduced: Schema.Boolean },
-});
+const Message = UiSchema.TaggedEnum({ ...Load.cases, Revealed: { width: Schema.Finite }, PreferredMotion: { reduced: Schema.Boolean } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -50,11 +46,7 @@ const ModelViewer = Html.component({
 }).make({
     init: () => ({ ...Load.initial, revealed: Option.none(), reduced: true }),
     onPropsChange: Load.reload(Struct.get('src')),
-    update: {
-        ...Load.update,
-        Revealed: ($, { width }) => $.evolve({ revealed: Option.some(width) }),
-        PreferredMotion: ($, { reduced }) => $.evolve({ reduced }),
-    },
+    update: { ...Load.update, Revealed: ($, { width }) => $.evolve({ revealed: Option.some(width) }), PreferredMotion: ($, { reduced }) => $.evolve({ reduced }) },
     subscriptions: () => [HtmlSubscription.onMediaQuery('(prefers-reduced-motion: reduce)', (reduced) => Message.PreferredMotion({ reduced }))],
     view: (h, state) => {
         const { model, src, poster, alt, ar } = h.props;

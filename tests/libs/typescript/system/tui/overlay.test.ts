@@ -25,13 +25,7 @@ const Kind = Overlay.Kind.cases;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Panel = OpenTui.component({
-    name: 'SamplePanel',
-    props: Schema.Struct({ title: Schema.String }),
-    message: Schema.String,
-    events: Schema.String,
-    model: Schema.Null,
-}).make({
+const Panel = OpenTui.component({ name: 'SamplePanel', props: Schema.Struct({ title: Schema.String }), message: Schema.String, events: Schema.String, model: Schema.Null }).make({
     init: () => null,
     update: ($, answer) => $.emit(answer),
     subscriptions: () => [KeyMap.subscribe([{ on: 'accept', message: 'accepted' }])],
@@ -65,12 +59,7 @@ const Sidebar = OpenTui.component({ name: 'Sidebar', props: Schema.Struct({ widt
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const spec = (title: string) => ({
-    result: Schema.String,
-    content: Panel,
-    props: () => ({ title }),
-    settle: (answer: string) => Option.some(answer),
-});
+const spec = (title: string) => ({ result: Schema.String, content: Panel, props: () => ({ title }), settle: (answer: string) => Option.some(answer) });
 
 const setup = Effect.fnUntraced(function* () {
     const { keymap } = yield* Effect.acquireRelease(
@@ -80,12 +69,7 @@ const setup = Effect.fnUntraced(function* () {
     const context = yield* Layer.build(
         Overlay.make({ size: Stage, focused: Function.constNull }).pipe(Layer.effect(Overlay), Layer.provideMerge(Layer.effect(KeyMap, KeyMap.make({ keymap, typing: { get: Function.constFalse, subscribe: () => Function.constVoid } }))), Layer.provideMerge([AtomRegistry.layer, TestOpenTuiEvents.layer])),
     );
-    return {
-        overlay: Context.get(context, Overlay),
-        registry: Context.get(context, AtomRegistry.AtomRegistry),
-        keys: Context.get(context, KeyMap),
-        events: Context.get(context, TestOpenTuiEvents.TestOpenTuiEvents),
-    };
+    return { overlay: Context.get(context, Overlay), registry: Context.get(context, AtomRegistry.AtomRegistry), keys: Context.get(context, KeyMap), events: Context.get(context, TestOpenTuiEvents.TestOpenTuiEvents) };
 });
 
 const visibleIds = (registry: AtomRegistry.AtomRegistry) => registry.get(Overlay.stack).map(({ id }) => id);
@@ -96,13 +80,7 @@ const native = Effect.fnUntraced(function* () {
         (opened) => Effect.promise(() => opened.dispose()),
     );
     const context = yield* Layer.build(TuiHost.layer(session.renderer, Effect.fromResult(Theme.of({ terminal: Option.none() }))));
-    return {
-        ...session,
-        context,
-        overlay: Context.get(context, Overlay),
-        registry: Context.get(context, AtomRegistry.AtomRegistry),
-        settle: Effect.promise(() => session.flush()),
-    };
+    return { ...session, context, overlay: Context.get(context, Overlay), registry: Context.get(context, AtomRegistry.AtomRegistry), settle: Effect.promise(() => session.flush()) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -279,15 +257,7 @@ describe('@rasm/tui Overlay', () => {
             yield* Renderer.mount(Overlay.Host, {}, renderer.root).pipe(Effect.provideContext(context));
             yield* settle;
             const opener = Option.getOrThrow(Option.fromNullishOr(renderer.currentFocusedRenderable));
-            const answer = yield* overlay
-                .open({
-                    result: Schema.String,
-                    content: Input,
-                    props: () => ({}),
-                    settle: () => Option.none(),
-                    close: () => Effect.succeedSome('closed'),
-                })
-                .pipe(Effect.forkChild);
+            const answer = yield* overlay.open({ result: Schema.String, content: Input, props: () => ({}), settle: () => Option.none(), close: () => Effect.succeedSome('closed') }).pipe(Effect.forkChild);
             yield* Effect.yieldNow;
             yield* settle;
             const modal = Option.getOrThrow(Option.fromNullishOr(renderer.currentFocusedRenderable));

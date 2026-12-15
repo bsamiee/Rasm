@@ -16,10 +16,7 @@ type Canvas = Pick<Viewport, 'viewBox' | 'size'>;
 
 const Pixels = Schema.Int.check(Schema.isGreaterThan(0));
 const Padding = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThan(1 / 2));
-const Fit = Schema.TaggedUnion({
-    Exact: {},
-    Snapped: { minimum: Pixels.pipe(Schema.withDecodingDefaultKey(Effect.succeed(1)), Schema.withConstructorDefault(Effect.succeed(1))) },
-});
+const Fit = Schema.TaggedUnion({ Exact: {}, Snapped: { minimum: Pixels.pipe(Schema.withDecodingDefaultKey(Effect.succeed(1)), Schema.withConstructorDefault(Effect.succeed(1))) } });
 const EXACT = Fit.cases.Exact.make({});
 const Raster = { width: Pixels, background: Schema.optionalKey(Color.FromInput), fit: Fit.pipe(Schema.withDecodingDefaultKey(Effect.succeed(EXACT)), Schema.withConstructorDefault(Effect.succeed(EXACT))) };
 const FrameUnion = Schema.TaggedUnion({

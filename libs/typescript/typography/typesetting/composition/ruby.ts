@@ -18,11 +18,8 @@ type Laid = { readonly paragraph: Paragraph; readonly line: Line };
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BOPOMOFO = Script.Bopomofo.shortName();
-const UNHUNG = /[\p{Cc}\p{Zl}\p{Zp}\u{FFFC}]/u;
-const SIDES = {
-    over: { sign: 1, near: 'descent', far: 'ascent', opposite: 'under' },
-    under: { sign: -1, near: 'ascent', far: 'descent', opposite: 'over' },
-} as const;
+const UNHUNG = /[\p{Cc}\p{Zl}\p{Zp}\u{FFFC}]/v;
+const SIDES = { over: { sign: 1, near: 'descent', far: 'ascent', opposite: 'under' }, under: { sign: -1, near: 'ascent', far: 'descent', opposite: 'over' } } as const;
 const ALIGNS = {
     start: { hangs: { start: false, end: true }, place: () => ({ lead: 0, gap: 0 }) },
     center: { hangs: { start: true, end: true }, place: (extra) => ({ lead: extra / 2, gap: 0 }) },
@@ -73,10 +70,7 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
                             ...held,
                             shaped: Option.match(
                                 Array.findFirst(paragraph.items.filter(Paragraph.Item.$is('Text')), ({ span }) => span.contains(held.shaped.span.start)),
-                                {
-                                    onNone: () => held.shaped,
-                                    onSome: ({ shaping }) => ShapedText.of(shaping.font, { ...shaping.run, item: Option.some(held.shaped.span), vertical: true }, shaping.style),
-                                },
+                                { onNone: () => held.shaped, onSome: ({ shaping }) => ShapedText.of(shaping.font, { ...shaping.run, item: Option.some(held.shaped.span), vertical: true }, shaping.style) },
                             ),
                         }),
                     });
@@ -182,18 +176,7 @@ const distribute = (pieces: Array.NonEmptyReadonlyArray<Laid>, { width, align, c
     const gaps = inner.flat().length + joints.filter(Function.identity).length;
     const extra = width - Math.sumPrecise(pieces.map(({ line }) => line.advance()));
     const { lead, gap } = ALIGNS[align].place(extra, gaps, cap);
-    const widened = Array.zipWith(pieces, inner, ({ line }, boundaries) =>
-        Line.make({
-            ...line,
-            runs: Array.map(
-                line.runs,
-                Line.Run.match({
-                    Inline: (inline) => inline,
-                    Shaped: (held) => ({ ...held, shaped: held.shaped.space(boundaries.map((boundary) => [boundary, gap] as const)) }),
-                }),
-            ),
-        }),
-    );
+    const widened = Array.zipWith(pieces, inner, ({ line }, boundaries) => Line.make({ ...line, runs: Array.map(line.runs, Line.Run.match({ Inline: (inline) => inline, Shaped: (held) => ({ ...held, shaped: held.shaped.space(boundaries.map((boundary) => [boundary, gap] as const)) }) })) }));
     const [, starts] = Array.mapAccum(widened, lead, (offset, line, index) => [offset + line.advance() + (joints[index] === true ? gap : 0), offset] as const);
     const [left, right] = TextDirection.toVisual(direction, lead, extra - lead - gap * gaps);
     return { left, right, placed: Array.zipWith(widened, starts, (line, start) => ({ line, x: TextDirection.toVisual(direction, start, width - start - line.advance())[0] })) };

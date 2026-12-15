@@ -141,11 +141,7 @@ it.layer(RENDERER_LAYER, { excludeTestServices: true })('Platform icon builders 
     suite.effect('builds Chrome extension icons with OpticalPad 96/128 store padding and path deduplication', () =>
         Effect.gen(function* () {
             const fullBleed = Icon.of(yield* Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="0" y="0" width="24" height="24"/></svg>'));
-            const built = yield* ChromeIcons.build(fullBleed, {
-                theme: SCHEMES.light,
-                icons: { '16': 'icons/16.png', '48': 'icons/shared.png', '128': 'icons/128.png' },
-                action: { '32': 'icons/shared.png' },
-            });
+            const built = yield* ChromeIcons.build(fullBleed, { theme: SCHEMES.light, icons: { '16': 'icons/16.png', '48': 'icons/shared.png', '128': 'icons/128.png' }, action: { '32': 'icons/shared.png' } });
             assert.deepStrictEqual(Record.keys(built.files).sort(), ['icons/128.png', 'icons/16.png', 'icons/shared.png']);
             const shared = pixelAt(Option.getOrThrow(Record.get(built.files, 'icons/shared.png')), 0, 0);
             const storeCorner = pixelAt(Option.getOrThrow(Record.get(built.files, 'icons/128.png')), 0, 0);
@@ -162,12 +158,7 @@ it.layer(RENDERER_LAYER, { excludeTestServices: true })('Platform icon builders 
     suite.effect('builds WebIcons with favicon.ico, adaptive icon.svg, apple-touch-icon, and maskable manifest PNGs', () =>
         Effect.gen(function* () {
             const icon = Icon.of(yield* Master.parse(MARK_SVG));
-            const web = yield* WebIcons.build(icon, {
-                theme: SCHEMES,
-                background: WHITE,
-                sizes: { favicon: [16, 32], touch: 180, any: [192], maskable: [512], monochrome: [192] },
-                base: '/static/',
-            });
+            const web = yield* WebIcons.build(icon, { theme: SCHEMES, background: WHITE, sizes: { favicon: [16, 32], touch: 180, any: [192], maskable: [512], monochrome: [192] }, base: '/static/' });
             assert.deepStrictEqual(Record.keys(web.files).sort(), ['apple-touch-icon.png', 'favicon.ico', 'icon-192.png', 'icon-maskable-512.png', 'icon.svg']);
             assert.strictEqual(Option.getOrThrow(Record.get(web.files, 'favicon.ico')).type, 'image/x-icon');
             assert.strictEqual(Option.getOrThrow(Record.get(web.files, 'icon.svg')).type, 'image/svg+xml');

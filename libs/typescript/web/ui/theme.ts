@@ -16,7 +16,7 @@ const GENERIC_FAMILIES = new Set(['serif', 'sans-serif', 'cursive', 'fantasy', '
 
 const SPACE_LABELS = ['xs', 's', 'm', 'l', 'xl'] as const;
 
-const ESCAPE_CSS_STRING = /["\\\n\r\f]/gu;
+const ESCAPE_CSS_STRING = /[\n\f\r"\\]/gv;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -70,12 +70,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
         .pipe(Schema.withConstructorDefault(Effect.succeed([...STACKING]))),
     containers: Schema.Struct({ measure: Count(1), columns: Count(2) }).pipe(Schema.withConstructorDefault(Effect.succeed({ measure: 65, columns: 3 }))),
     material: Schema.optionalKey(
-        Schema.Struct({
-            backdrops: Schema.NonEmptyArray(Color.FromInput),
-            level: Schema.optionalKey(Color.Contrast),
-            tintStops: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite])),
-            saturate: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.withConstructorDefault(Effect.succeed(1.75))),
-        }),
+        Schema.Struct({ backdrops: Schema.NonEmptyArray(Color.FromInput), level: Schema.optionalKey(Color.Contrast), tintStops: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite])), saturate: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.withConstructorDefault(Effect.succeed(1.75))) }),
     ),
 }) {
     static readonly #defaultCss = Function.memoize((self: Theme) => self.#renderCss({ selector: ':root', declarations: 'registered', layer: 'tokens' }));
@@ -185,7 +180,7 @@ const spaceLabel = (step: number): string => SPACE_LABELS[step + 1] ?? (step < -
 
 const formatDecl = ({ prop, value }: { readonly prop: string; readonly value: string }): string => `${prop}: ${value};`;
 
-const cssBlock = (header: string, lines: readonly string[]): string => `${header} {\n${lines.map((line) => line.replaceAll(/^/gmu, '  ')).join('\n')}\n}`;
+const cssBlock = (header: string, lines: readonly string[]): string => `${header} {\n${lines.map((line) => line.replaceAll(/^/gmv, '  ')).join('\n')}\n}`;
 
 const register =
     (syntax: string, initial: string) =>

@@ -13,26 +13,13 @@ import { Reader } from '#/reader';
 const missing = (path: string, kind: 'NotFound' | 'PermissionDenied' | 'Unknown' = 'NotFound') => PlatformError.systemError({ _tag: kind, module: 'FileSystem', method: 'readFileString', pathOrDescriptor: path });
 
 const proc = (files: Readonly<Record<string, string>>, descriptors: readonly string[] = []) =>
-    Layer.effect(OsCounters, OsCounters.make).pipe(
-        Layer.provide(
-            Layer.succeed(
-                FileSystem.FileSystem,
-                FileSystem.makeNoop({
-                    readFileString: (path) => Effect.fromNullishOr(files[path]).pipe(Effect.mapError(() => missing(path))),
-                    readDirectory: () => Effect.succeed([...descriptors]),
-                }),
-            ),
-        ),
-    );
+    Layer.effect(OsCounters, OsCounters.make).pipe(Layer.provide(Layer.succeed(FileSystem.FileSystem, FileSystem.makeNoop({ readFileString: (path) => Effect.fromNullishOr(files[path]).pipe(Effect.mapError(() => missing(path))), readDirectory: () => Effect.succeed([...descriptors]) }))));
 
 const meter = (selected: NonNullable<Parameters<typeof NodeTelemetry.layer>[0]['metrics']>['collect']) => {
     const reader = new Reader();
     const telemetry = NodeTelemetry.layer({ resource: { serviceName: 'metric-fixture' }, sinks: [], sdk: { spanProcessors: [], logRecordProcessors: [], metricReaders: [reader] }, metrics: { collect: selected } });
     const collect = Effect.promise(() => reader.collect()).pipe(
-        Effect.map(({ errors, resourceMetrics }) => ({
-            errors,
-            records: resourceMetrics.scopeMetrics.flatMap(({ metrics }) => metrics.map(({ descriptor, dataPoints }) => ({ name: descriptor.name, points: dataPoints.map(({ attributes, value }) => ({ attributes, value })) }))),
-        })),
+        Effect.map(({ errors, resourceMetrics }) => ({ errors, records: resourceMetrics.scopeMetrics.flatMap(({ metrics }) => metrics.map(({ descriptor, dataPoints }) => ({ name: descriptor.name, points: dataPoints.map(({ attributes, value }) => ({ attributes, value })) }))) })),
     );
     return { telemetry, collect };
 };
@@ -53,24 +40,8 @@ describe('Linux procfs counters', () => {
             const counters = yield* OsCounters;
 
             expect(yield* counters.memory ?? Effect.die('memory probe missing')).toStrictEqual({ paging: { faults: 101, pageins: 22, pageouts: 33, swapins: 44, swapouts: 55 } });
-            expect(yield* counters.process ?? Effect.die('process probe missing')).toStrictEqual({
-                threads: 17,
-                virtual: ByteSize.bytes(8192),
-                descriptors: 2,
-                disk: { read: ByteSize.bytes(12_345), write: ByteSize.bytes(98_765) },
-            });
-        }).pipe(
-            Effect.provide(
-                proc(
-                    {
-                        '/proc/vmstat': 'pgfault 101\npgpgin 22\npgpgout 33\npswpin 44\npswpout 55\nextra 66\n',
-                        '/proc/self/status': 'Name: fixture\nThreads:\t17\nVmSize:\t8 kB\n',
-                        '/proc/self/io': 'read_bytes: 12345\nwrite_bytes: 98765\n',
-                    },
-                    ['0', '1', '2'],
-                ),
-            ),
-        ),
+            expect(yield* counters.process ?? Effect.die('process probe missing')).toStrictEqual({ threads: 17, virtual: ByteSize.bytes(8192), descriptors: 2, disk: { read: ByteSize.bytes(12_345), write: ByteSize.bytes(98_765) } });
+        }).pipe(Effect.provide(proc({ '/proc/vmstat': 'pgfault 101\npgpgin 22\npgpgout 33\npswpin 44\npswpout 55\nextra 66\n', '/proc/self/status': 'Name: fixture\nThreads:\t17\nVmSize:\t8 kB\n', '/proc/self/io': 'read_bytes: 12345\nwrite_bytes: 98765\n' }, ['0', '1', '2']))),
     );
 
     it.effect('returns missing data rather than fabricated zeros for absent optional proc files', () =>
@@ -150,12 +121,7 @@ describe('Node metric collection', () => {
             );
 
             expect(records.find(({ name }) => name === 'system.network.io')).toBeUndefined();
-        }).pipe(
-            Effect.provideService(OsCounters, {
-                memory: Effect.succeed({ used: ByteSize.bytes(BigInt(totalmem()) + 1024n) }),
-                interfaces: Effect.fail(missing('/proc/net/dev', 'Unknown')),
-            }),
-        ),
+        }).pipe(Effect.provideService(OsCounters, { memory: Effect.succeed({ used: ByteSize.bytes(BigInt(totalmem()) + 1024n) }), interfaces: Effect.fail(missing('/proc/net/dev', 'Unknown')) })),
     );
 
     it.effect('emits directional network counters even when the memory probe fails', () =>

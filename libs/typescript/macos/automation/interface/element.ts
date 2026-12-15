@@ -148,11 +148,7 @@ class Pointer extends Schema.Opaque<Pointer>()(
         draggingFrame: Schema.optionalKey(Frame),
     }),
 ) {}
-const Condition = Schema.TaggedUnion({
-    value: { at: Locator, value: Value },
-    documents: { held: Schema.Boolean },
-    modal: { at: Schema.optionalKey(Locator) },
-});
+const Condition = Schema.TaggedUnion({ value: { at: Locator, value: Value }, documents: { held: Schema.Boolean }, modal: { at: Schema.optionalKey(Locator) } });
 class Opener extends Schema.Opaque<Opener>()(Schema.Struct({ container: Locator, control: Locator })) {}
 const ControlDescriptor = Schema.Struct({
     ...Struct.pick(control, ['kind', 'positional']),
@@ -199,14 +195,7 @@ const Element = Object.assign(Schema.TaggedUnion({ container: { ...container, ch
     KeyName,
     Shortcut,
     Pointer,
-    ReadScope: Schema.TaggedUnion({
-        application: {},
-        container: { ref: Ref },
-        menu: { ref: Ref },
-        rows: { ref: Ref, from: Schema.Natural, count: Schema.Int.check(Schema.isGreaterThan(0)) },
-        text: { ref: Ref },
-        menus: {},
-    }),
+    ReadScope: Schema.TaggedUnion({ application: {}, container: { ref: Ref }, menu: { ref: Ref }, rows: { ref: Ref, from: Schema.Natural, count: Schema.Int.check(Schema.isGreaterThan(0)) }, text: { ref: Ref }, menus: {} }),
     Condition,
     Opener,
     ControlDescriptor,

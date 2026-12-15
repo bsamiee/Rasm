@@ -90,11 +90,7 @@ const decodeOrigin = Schema.decodeOption(HttpBinding.Origin);
 class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never, RLoad = never, ESign = never, ERetry = never, RRetry = never, EBreaker = never> {
     // --- [METRICS]
 
-    static readonly metrics = OperationMetrics.make({
-        duration: { name: METRIC_MESSAGING_CLIENT_OPERATION_DURATION },
-        count: { name: METRIC_MESSAGING_CLIENT_SENT_MESSAGES },
-        attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: 'send' },
-    });
+    static readonly metrics = OperationMetrics.make({ duration: { name: METRIC_MESSAGING_CLIENT_OPERATION_DURATION }, count: { name: METRIC_MESSAGING_CLIENT_SENT_MESSAGES }, attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: 'send' } });
 
     // --- [CONSTRUCTORS]
 

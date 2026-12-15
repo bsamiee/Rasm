@@ -4,7 +4,5 @@
     "displayName": "Tool",
     "version": "0.1.0",
     "description": "Runtime debugging in JavaScript, TypeScript, Python, .NET, C, C++, Rust, and Swift, Ghidra analysis, host inspection, storage cleaning and transfers, process and litter reaping, network tuning, LAN inventory, tailnet, VPS, and VM networking, Mac applications through Rasad, signed-in Chrome, the paired iPhone, Raycast, Parallels Desktop, Superhuman Mail, Airtable, AWS, and Google services",
-    "author": {
-        "name": "Bardia Samiee"
-    }
+    "author": { "name": "Bardia Samiee" }
 }

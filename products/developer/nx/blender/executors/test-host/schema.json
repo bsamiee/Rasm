@@ -3,122 +3,28 @@
     "version": 2,
     "type": "object",
     "properties": {
-        "manifest": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Workspace-relative path to blender_manifest.toml of the extension under test"
-        },
-        "workspace": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Workspace-relative path to the owning uv.lock workspace root of the pytest harness"
-        },
-        "mode": {
-            "type": "string",
-            "enum": ["headless", "ui", "bench", "viewport"],
-            "description": "Runs headless tests, visible UI tests, background benchmarks, or non-focused viewport benchmarks"
-        },
-        "testSupport": {
-            "type": "string",
-            "minLength": 1
-        },
-        "testDependencies": {
-            "type": "boolean",
-            "description": "Expose harness dependencies before enabling a test probe extension"
-        },
-        "suitePackage": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Owning uv workspace package of a host suite, whose dependencies include the support package"
-        },
-        "blenderBin": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Path or executable name for Blender, defaulting to BLENDER_BIN or blender on PATH"
-        },
-        "artifactsPath": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Directory for test artifacts, defaulting to BLENDER_TEST_ARTIFACTS or system temp"
-        },
-        "gpuBackend": {
-            "type": "string",
-            "enum": ["auto", "metal", "vulkan", "opengl"],
-            "description": "Explicit GPU backend passed to Blender via --gpu-backend (auto resolves metal on macOS and vulkan on Linux)"
-        },
-        "timeout": {
-            "type": "integer",
-            "maximum": 9007199254740991,
-            "exclusiveMinimum": 0,
-            "description": "Session timeout in seconds passed to the script of the support package"
-        },
-        "debugCycles": {
-            "type": "boolean",
-            "description": "Pass --debug-cycles to Blender for Cycles timing and memory metrics"
-        },
-        "smoke": {
-            "type": "boolean",
-            "description": "Disable benchmark sampling iterations (--benchmark-disable) for fast bit-rot verification"
-        },
-        "updateBaseline": {
-            "type": "boolean",
-            "description": "Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected",
-            "default": false
-        },
-        "forceBaselineReset": {
-            "type": "boolean",
-            "description": "Overrides ratchet validation during baseline updates",
-            "default": false
-        },
-        "alpha": {
-            "type": "number",
-            "exclusiveMinimum": 0,
-            "exclusiveMaximum": 1,
-            "description": "Two-sided significance level after Benjamini-Hochberg adjustment"
-        },
-        "minDeltaRatio": {
-            "type": "number",
-            "minimum": 0,
-            "description": "Minimum relative regression in paired timing"
-        },
-        "noiseFloorNs": {
-            "type": "number",
-            "minimum": 0,
-            "description": "Absolute nanosecond noise floor for paired time metrics"
-        },
-        "tailRatio": {
-            "type": "number",
-            "minimum": 0,
-            "description": "Maximum tolerated relative rise in paired P90"
-        },
-        "allocToleranceBytes": {
-            "type": "number",
-            "minimum": 0,
-            "description": "Additional absolute tolerance for sampled byte counts"
-        },
-        "instructionMinDeltaRatio": {
-            "type": "number",
-            "minimum": 0,
-            "description": "Maximum tolerated relative rise in retired instructions",
-            "default": 0.01
-        },
-        "allocTolerance": {
-            "type": "number",
-            "minimum": 0,
-            "description": "Relative tolerance for sampled counts",
-            "default": 0.05
-        },
-        "__unparsed__": {
-            "type": "array",
-            "$default": {
-                "$source": "unparsed"
-            },
-            "hidden": true,
-            "x-priority": "internal",
-            "items": {
-                "type": "string"
-            }
-        }
+        "manifest": { "type": "string", "minLength": 1, "description": "Workspace-relative path to blender_manifest.toml of the extension under test" },
+        "workspace": { "type": "string", "minLength": 1, "description": "Workspace-relative path to the owning uv.lock workspace root of the pytest harness" },
+        "mode": { "type": "string", "enum": ["headless", "ui", "bench", "viewport"], "description": "Runs headless tests, visible UI tests, background benchmarks, or non-focused viewport benchmarks" },
+        "testSupport": { "type": "string", "minLength": 1 },
+        "testDependencies": { "type": "boolean", "description": "Expose harness dependencies before enabling a test probe extension" },
+        "suitePackage": { "type": "string", "minLength": 1, "description": "Owning uv workspace package of a host suite, whose dependencies include the support package" },
+        "blenderBin": { "type": "string", "minLength": 1, "description": "Path or executable name for Blender, defaulting to BLENDER_BIN or blender on PATH" },
+        "artifactsPath": { "type": "string", "minLength": 1, "description": "Directory for test artifacts, defaulting to BLENDER_TEST_ARTIFACTS or system temp" },
+        "gpuBackend": { "type": "string", "enum": ["auto", "metal", "vulkan", "opengl"], "description": "Explicit GPU backend passed to Blender via --gpu-backend (auto resolves metal on macOS and vulkan on Linux)" },
+        "timeout": { "type": "integer", "maximum": 9007199254740991, "exclusiveMinimum": 0, "description": "Session timeout in seconds passed to the script of the support package" },
+        "debugCycles": { "type": "boolean", "description": "Pass --debug-cycles to Blender for Cycles timing and memory metrics" },
+        "smoke": { "type": "boolean", "description": "Disable benchmark sampling iterations (--benchmark-disable) for fast bit-rot verification" },
+        "updateBaseline": { "type": "boolean", "description": "Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected", "default": false },
+        "forceBaselineReset": { "type": "boolean", "description": "Overrides ratchet validation during baseline updates", "default": false },
+        "alpha": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1, "description": "Two-sided significance level after Benjamini-Hochberg adjustment" },
+        "minDeltaRatio": { "type": "number", "minimum": 0, "description": "Minimum relative regression in paired timing" },
+        "noiseFloorNs": { "type": "number", "minimum": 0, "description": "Absolute nanosecond noise floor for paired time metrics" },
+        "tailRatio": { "type": "number", "minimum": 0, "description": "Maximum tolerated relative rise in paired P90" },
+        "allocToleranceBytes": { "type": "number", "minimum": 0, "description": "Additional absolute tolerance for sampled byte counts" },
+        "instructionMinDeltaRatio": { "type": "number", "minimum": 0, "description": "Maximum tolerated relative rise in retired instructions", "default": 0.01 },
+        "allocTolerance": { "type": "number", "minimum": 0, "description": "Relative tolerance for sampled counts", "default": 0.05 },
+        "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "required": ["manifest", "workspace", "mode", "testSupport"],
     "additionalProperties": true,

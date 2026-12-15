@@ -65,27 +65,14 @@ const hosted = () => {
     const footage = new FootageItem();
     const items = [comp, other, folder, footage];
     const app = {
-        project: {
-            typename: 'Project',
-            items: { 1: comp, 2: other, 3: folder, 4: footage, length: items.length },
-            itemByID: (id: number) => items.find((item) => item.id === id),
-            layerByID: (id: number) => [comp.layers[1], other.layers[1]].find((item) => item.id === id),
-            toolType: 7,
-        },
+        project: { typename: 'Project', items: { 1: comp, 2: other, 3: folder, 4: footage, length: items.length }, itemByID: (id: number) => items.find((item) => item.id === id), layerByID: (id: number) => [comp.layers[1], other.layers[1]].find((item) => item.id === id), toolType: 7 },
         beginSuppressDialogs: vi.fn<() => void>(),
         endSuppressDialogs: vi.fn<(alert: boolean) => void>(),
         beginUndoGroup: vi.fn<(label: string) => void>(),
         endUndoGroup: vi.fn<() => void>(),
     };
     const module = { app, CompItem, FolderItem, FootageItem, ToolType: { Tool_Pen: 7, Tool_Arrow: 13 } };
-    return {
-        app,
-        comp,
-        other,
-        folder,
-        footage,
-        run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provideServiceEffect(AfterEffects, AfterEffects.make), UxpHostFixture.withHostRequire({ aftereffects: module })),
-    };
+    return { app, comp, other, folder, footage, run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provideServiceEffect(AfterEffects, AfterEffects.make), UxpHostFixture.withHostRequire({ aftereffects: module })) };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

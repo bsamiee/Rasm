@@ -6,11 +6,7 @@ import { ExitError } from '#/errors';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const display = (command: ChildProcess.Command): string =>
-    Match.valueTags(command, {
-        StandardCommand: (stage) => CommandLine.display([stage.command, ...stage.args]),
-        PipedCommand: (piped) => `${display(piped.left)} | ${display(piped.right)}`,
-    });
+const display = (command: ChildProcess.Command): string => Match.valueTags(command, { StandardCommand: (stage) => CommandLine.display([stage.command, ...stage.args]), PipedCommand: (piped) => `${display(piped.left)} | ${display(piped.right)}` });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

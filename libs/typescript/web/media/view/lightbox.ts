@@ -14,27 +14,14 @@ import { Picture } from '#/view/picture';
 
 const zoom = Viewport.Options.make({ step: Math.exp(0.3), wheel: 0.01, bounds: { minimum: 1, maximum: 4 }, keys: true });
 
-const filmstripLayout = FocusStrip.Layout.make({
-    heroWidth: 72,
-    neighborScale: 0.85,
-    heroGap: 8,
-    outerGap: 6,
-    mode: 'center-locked',
-    slots: 7,
-});
+const filmstripLayout = FocusStrip.Layout.make({ heroWidth: 72, neighborScale: 0.85, heroGap: 8, outerGap: 6, mode: 'center-locked', slots: 7 });
 
-const arrows = {
-    ltr: { ArrowLeft: -1, ArrowRight: 1 },
-    rtl: { ArrowLeft: 1, ArrowRight: -1 },
-} as const satisfies Record<'ltr' | 'rtl', Record<'ArrowLeft' | 'ArrowRight', 1 | -1>>;
+const arrows = { ltr: { ArrowLeft: -1, ArrowRight: 1 }, rtl: { ArrowLeft: 1, ArrowRight: -1 } } as const satisfies Record<'ltr' | 'rtl', Record<'ArrowLeft' | 'ArrowRight', 1 | -1>>;
 
 const messages = Messages.make(
     'en',
     { fit: 'Fit to screen', previous: 'Previous image', next: 'Next image', original: 'Open original', filmstrip: 'Filmstrip' },
-    {
-        fa: { fit: 'اندازهٔ صفحه', previous: 'تصویر قبلی', next: 'تصویر بعدی', original: 'باز کردن نسخهٔ اصلی', filmstrip: 'نوار تصاویر' },
-        ar: { fit: 'ملاءمة الشاشة', previous: 'الصورة السابقة', next: 'الصورة التالية', original: 'فتح الأصل', filmstrip: 'شريط الصور' },
-    },
+    { fa: { fit: 'اندازهٔ صفحه', previous: 'تصویر قبلی', next: 'تصویر بعدی', original: 'باز کردن نسخهٔ اصلی', filmstrip: 'نوار تصاویر' }, ar: { fit: 'ملاءمة الشاشة', previous: 'الصورة السابقة', next: 'الصورة التالية', original: 'فتح الأصل', filmstrip: 'شريط الصور' } },
 );
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -110,21 +97,13 @@ const Lightbox = Html.component({
                                     ? Filmstrip(h, {
                                           key: 'filmstrip',
                                           props: {
-                                              items: items.map((still, at) => ({
-                                                  id: `${at}`,
-                                                  value: still,
-                                                  label: Alt.match(still.alt, { Decorative: () => builtin.position({ position: at + 1, count: items.length }), Described: ({ text: altText }) => altText }),
-                                              })),
+                                              items: items.map((still, at) => ({ id: `${at}`, value: still, label: Alt.match(still.alt, { Decorative: () => builtin.position({ position: at + 1, count: items.length }), Described: ({ text: altText }) => altText }) })),
                                               activeId: `${index}`,
                                               label: text.filmstrip,
                                               layout: filmstripLayout,
                                               wrap: false,
                                           },
-                                          onEmit: {
-                                              Activated: ({ index: at }) => (at === index ? undefined : Message.Moved({ index: at })),
-                                              SelectionChanged: () => undefined,
-                                              WindowChanged: () => undefined,
-                                          },
+                                          onEmit: { Activated: ({ index: at }) => (at === index ? undefined : Message.Moved({ index: at })), SelectionChanged: () => undefined, WindowChanged: () => undefined },
                                           view: (strip) =>
                                               strip
                                                   .root(h.div.attr('data-media-lightbox-filmstrip', '').style({ '--hero-width': `${filmstripLayout.heroWidth}px` }))

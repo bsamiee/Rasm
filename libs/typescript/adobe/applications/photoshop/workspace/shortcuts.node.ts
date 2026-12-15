@@ -7,12 +7,7 @@ import { Xml } from 'effect/encoding';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const CharId = Schema.Int.pipe(
-    Schema.decodeTo(Schema.String, {
-        decode: SchemaGetter.transform((code: number) => `$${String.fromCodePoint(...Array.map([24, 16, 8, 0], (shift) => (code >>> shift) & 0xff))}`),
-        encode: SchemaGetter.forbiddenEncoding,
-    }),
-);
+const CharId = Schema.Int.pipe(Schema.decodeTo(Schema.String, { decode: SchemaGetter.transform((code: number) => `$${String.fromCodePoint(...Array.map([24, 16, 8, 0], (shift) => (code >>> shift) & 0xff))}`), encode: SchemaGetter.forbiddenEncoding }));
 const decodeShortcuts = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ attributes: Schema.Struct({ name: Schema.String, key: Schema.FiniteFromString.pipe(Schema.decodeTo(CharId)) }), children: Schema.Array(ShortcutNotation) })));
 const Toolbar = Schema.Uint8Array.pipe(
     Schema.decodeTo(Schema.Unknown, {

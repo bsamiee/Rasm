@@ -100,13 +100,7 @@ describe('what test hashes', () => {
     });
 
     it('hashes external packages imported by globalSetup scripts', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                'node_modules/setup-dep/package.json': '{"name":"setup-dep","main":"index.js"}',
-                'node_modules/setup-dep/index.js': 'module.exports = {};\n',
-                'tools/pw/setup.js': "require('setup-dep');\nmodule.exports = async () => {};\n",
-            })
-            .graph(plugin);
+        const graph = await workspace.write({ 'node_modules/setup-dep/package.json': '{"name":"setup-dep","main":"index.js"}', 'node_modules/setup-dep/index.js': 'module.exports = {};\n', 'tools/pw/setup.js': "require('setup-dep');\nmodule.exports = async () => {};\n" }).graph(plugin);
 
         const [before, after] = await Promise.all([hashed(workspace, graph, { versions: { ...INSTALLED, 'setup-dep': '1.0.0' } }), hashed(workspace, graph, { versions: { ...INSTALLED, 'setup-dep': '2.0.0' } })]);
 

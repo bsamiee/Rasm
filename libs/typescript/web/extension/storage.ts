@@ -8,12 +8,7 @@ import { ExtensionEvents } from '#/events';
 const Storage = {
     get: <S extends Schema.Top>(area: chrome.storage.AreaName, key: string, schema: S): Effect.Effect<Option.Option<S['Type']>, ExtensionError, S['DecodingServices']> =>
         ExtensionError.call(`storage.${area} get ${key}`, () => browser.storage[area].get<Record.ReadonlyRecord<string, unknown>>(key), { _tag: 'Unreadable' }).pipe(
-            Effect.flatMap((items) =>
-                Option.match(Record.get(items, key), {
-                    onNone: () => Effect.succeed(Option.none<S['Type']>()),
-                    onSome: (value) => Effect.option(Schema.decodeUnknownEffect(schema)(value)),
-                }),
-            ),
+            Effect.flatMap((items) => Option.match(Record.get(items, key), { onNone: () => Effect.succeed(Option.none<S['Type']>()), onSome: (value) => Effect.option(Schema.decodeUnknownEffect(schema)(value)) })),
         ),
     getMany: <S extends Schema.Top>(area: chrome.storage.AreaName, defaults: S['Type'] & Record.ReadonlyRecord<string, unknown>, schema: S): Effect.Effect<S['Type'], ExtensionError, S['DecodingServices']> =>
         ExtensionError.call<unknown>(`storage.${area} getMany`, () => browser.storage[area].get(defaults), { _tag: 'Unreadable' }).pipe(Effect.flatMap((items) => Schema.decodeUnknownEffect(schema)(items).pipe(Effect.orElseSucceed(() => defaults)))),
@@ -24,16 +19,7 @@ const Storage = {
         Layer.sync(KeyValueStore.KeyValueStore, () => {
             const storage = browser.storage[area];
             const call = <A>(method: string, run: () => Promise<A>, key?: string) =>
-                Effect.tryPromise({
-                    try: run,
-                    catch: (cause) =>
-                        new KeyValueStore.KeyValueStoreError({
-                            method,
-                            ...UndefinedOr.map(key, (value) => ({ key: value })),
-                            message: `storage.${area} ${method}${UndefinedOr.match(key, { onUndefined: () => '', onDefined: (value) => ` ${value}` })} failed`,
-                            cause,
-                        }),
-                });
+                Effect.tryPromise({ try: run, catch: (cause) => new KeyValueStore.KeyValueStoreError({ method, ...UndefinedOr.map(key, (value) => ({ key: value })), message: `storage.${area} ${method}${UndefinedOr.match(key, { onUndefined: () => '', onDefined: (value) => ` ${value}` })} failed`, cause }) });
             return KeyValueStore.makeStringOnly({
                 get: (key) => call('get', () => storage.get<Record.ReadonlyRecord<string, unknown>>(key), key).pipe(Effect.map((items) => (Predicate.isString(items[key]) ? items[key] : undefined))),
                 set: (key, value) => call('set', () => storage.set({ [key]: value }), key),
@@ -57,26 +43,13 @@ const Storage = {
                 ),
             });
         }),
-    changes: <S extends Schema.Top>(
-        area: chrome.storage.AreaName,
-        schema: S,
-        {
-            onDecodeError,
-        }: {
-            readonly onDecodeError?: (changes: Record.ReadonlyRecord<string, chrome.storage.StorageChange>, cause: Schema.SchemaError) => void;
-        } = {},
-    ): Stream.Stream<S['Type'], never, S['DecodingServices']> => {
+    changes: <S extends Schema.Top>(area: chrome.storage.AreaName, schema: S, { onDecodeError }: { readonly onDecodeError?: (changes: Record.ReadonlyRecord<string, chrome.storage.StorageChange>, cause: Schema.SchemaError) => void } = {}): Stream.Stream<S['Type'], never, S['DecodingServices']> => {
         const decode = Schema.decodeUnknownEffect(schema);
         return ExtensionEvents.stream(browser.storage[area].onChanged).pipe(
             Stream.filterMapEffect(([changes]) =>
                 decode(changes).pipe(
                     Effect.map(Result.succeed),
-                    Effect.catch((error) =>
-                        UndefinedOr.match(onDecodeError, {
-                            onUndefined: () => Effect.logWarning('Dropped malformed storage change').pipe(Effect.annotateLogs({ area, error })),
-                            onDefined: (report) => Effect.sync(() => report(changes, error)),
-                        }).pipe(Effect.as(Result.failVoid)),
-                    ),
+                    Effect.catch((error) => UndefinedOr.match(onDecodeError, { onUndefined: () => Effect.logWarning('Dropped malformed storage change').pipe(Effect.annotateLogs({ area, error })), onDefined: (report) => Effect.sync(() => report(changes, error)) }).pipe(Effect.as(Result.failVoid))),
                 ),
             ),
         );

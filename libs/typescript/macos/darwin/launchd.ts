@@ -11,10 +11,7 @@ import { sdk } from '#/sdk';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Info = Schema.Struct({
-    identifier: Schema.String,
-    version: Schema.String,
-}).pipe(Schema.encodeKeys({ identifier: sdk.strings.CFBundle.kCFBundleIdentifierKey, version: 'CFBundleShortVersionString' }));
+const Info = Schema.Struct({ identifier: Schema.String, version: Schema.String }).pipe(Schema.encodeKeys({ identifier: sdk.strings.CFBundle.kCFBundleIdentifierKey, version: 'CFBundleShortVersionString' }));
 class Agent extends Schema.Opaque<Agent>()(
     Schema.Struct({
         label: Schema.OptionFromOptionalKey(Schema.String),
@@ -26,11 +23,9 @@ class Agent extends Schema.Opaque<Agent>()(
             Schema.Record(
                 Schema.String,
                 Schema.ArrayEnsure(
-                    Schema.Struct({
-                        host: Schema.OptionFromOptionalKey(Schema.String),
-                        port: Schema.OptionFromOptionalKey(Schema.Union([Schema.Int, Schema.String])),
-                        path: Schema.OptionFromOptionalKey(Schema.String),
-                    }).pipe(Schema.encodeKeys({ host: sdk.strings.launchd.LAUNCH_JOBSOCKETKEY_NODENAME, port: sdk.strings.launchd.LAUNCH_JOBSOCKETKEY_SERVICENAME, path: sdk.strings.launchd.LAUNCH_JOBSOCKETKEY_PATHNAME })),
+                    Schema.Struct({ host: Schema.OptionFromOptionalKey(Schema.String), port: Schema.OptionFromOptionalKey(Schema.Union([Schema.Int, Schema.String])), path: Schema.OptionFromOptionalKey(Schema.String) }).pipe(
+                        Schema.encodeKeys({ host: sdk.strings.launchd.LAUNCH_JOBSOCKETKEY_NODENAME, port: sdk.strings.launchd.LAUNCH_JOBSOCKETKEY_SERVICENAME, path: sdk.strings.launchd.LAUNCH_JOBSOCKETKEY_PATHNAME }),
+                    ),
                 ),
             ),
         ),
@@ -136,7 +131,7 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
             ...info,
             label: agent.label,
             executable: yield* Effect.fromOption(contents.executable, () => failNotFound('make', bundle, `${bundle}: no bundle executable`)),
-            address: yield* Array.findFirst(sockets, (entry) => Option.all({ host: entry.host, port: Option.filter(entry.port, (port) => Predicate.isNumber(port) || /^(?:0|[1-9]\d*)$/u.test(port)).pipe(Option.map(Number)) })).pipe(
+            address: yield* Array.findFirst(sockets, (entry) => Option.all({ host: entry.host, port: Option.filter(entry.port, (port) => Predicate.isNumber(port) || /^(?:0|[1-9]\d*)$/v.test(port)).pipe(Option.map(Number)) })).pipe(
                 Option.map((input) => Effect.fromResult(Host.hostPortFromInput(input)).pipe(Effect.mapError((cause) => failInvalid({ method: 'make', pathOrDescriptor: bundle, description: cause.message, cause })))),
                 Effect.transposeOption,
             ),

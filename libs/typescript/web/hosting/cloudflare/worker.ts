@@ -134,13 +134,7 @@ class Worker extends Context.Service<Worker, ExecutionContext>()('@rasm/web-host
                     invoke(
                         execution,
                         Effect.suspend(() => scheduled(controller)).pipe(
-                            Effect.withSpan(`scheduled ${controller.cron}`, {
-                                attributes: {
-                                    [ATTR_FAAS_TRIGGER]: FAAS_TRIGGER_VALUE_TIMER,
-                                    [ATTR_FAAS_CRON]: controller.cron,
-                                    [ATTR_FAAS_INVOCATION_START_TIME]: DateTime.formatIso(DateTime.makeUnsafe(controller.scheduledTime)),
-                                },
-                            }),
+                            Effect.withSpan(`scheduled ${controller.cron}`, { attributes: { [ATTR_FAAS_TRIGGER]: FAAS_TRIGGER_VALUE_TIMER, [ATTR_FAAS_CRON]: controller.cron, [ATTR_FAAS_INVOCATION_START_TIME]: DateTime.formatIso(DateTime.makeUnsafe(controller.scheduledTime)) } }),
                             Effect.asVoid,
                         ),
                     ),
@@ -160,12 +154,7 @@ class Worker extends Context.Service<Worker, ExecutionContext>()('@rasm/web-host
                                     Effect.catchCause((cause) => Effect.logError(cause).pipe(Effect.andThen(Effect.sync(() => message.retry())))),
                                     Effect.withSpan(`process ${batch.queue}`, {
                                         kind: 'consumer',
-                                        attributes: {
-                                            [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS,
-                                            [ATTR_MESSAGING_DESTINATION_NAME]: batch.queue,
-                                            [ATTR_MESSAGING_MESSAGE_ID]: message.id,
-                                            'cloudflare.queue.attempts': message.attempts,
-                                        },
+                                        attributes: { [ATTR_MESSAGING_OPERATION_TYPE]: MESSAGING_OPERATION_TYPE_VALUE_PROCESS, [ATTR_MESSAGING_DESTINATION_NAME]: batch.queue, [ATTR_MESSAGING_MESSAGE_ID]: message.id, 'cloudflare.queue.attempts': message.attempts },
                                     }),
                                 ),
                             { concurrency: queue.concurrency ?? 4, discard: true },

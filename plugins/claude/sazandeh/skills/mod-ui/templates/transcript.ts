@@ -9,9 +9,7 @@ class Seen extends Data.Class<{ readonly tools: Record.ReadonlyRecord<string, nu
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Calls extends Context.Service<Calls>()('@rasm/sazandeh/skills/mod-ui/templates/transcript/Calls', {
-    make: SubscriptionRef.make(new Seen({ tools: {}, turn: { calls: 0, refused: 0 } })),
-}) {}
+class Calls extends Context.Service<Calls>()('@rasm/sazandeh/skills/mod-ui/templates/transcript/Calls', { make: SubscriptionRef.make(new Seen({ tools: {}, turn: { calls: 0, refused: 0 } })) }) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,16 +30,7 @@ function register(on: On) {
                           next(e),
                       )
                     : next(e),
-            'tool.call': (e, next) =>
-                Effect.tap(next(e), (result) =>
-                    change(
-                        (seen) =>
-                            new Seen({
-                                tools: Record.set(seen.tools, e.tool, (seen.tools[e.tool] ?? 0) + 1),
-                                turn: { calls: seen.turn.calls + 1, refused: seen.turn.refused + (result.deny === undefined ? 0 : 1) },
-                            }),
-                    ),
-                ),
+            'tool.call': (e, next) => Effect.tap(next(e), (result) => change((seen) => new Seen({ tools: Record.set(seen.tools, e.tool, (seen.tools[e.tool] ?? 0) + 1), turn: { calls: seen.turn.calls + 1, refused: seen.turn.refused + (result.deny === undefined ? 0 : 1) } }))),
         },
         render: {
             state: Stream.unwrap(Calls.useSync(SubscriptionRef.changes)),
@@ -50,7 +39,7 @@ function register(on: On) {
             CodeBlock: (e, _seen, next) =>
                 e.props.language === 'report' && e.props.isClosed
                     ? Effect.sync((): Element => {
-                          const rows = e.props.source.matchAll(/^(?<label>.*?): (?<value>.*)$/gmu).toArray();
+                          const rows = e.props.source.matchAll(/^(?<label>.*?): (?<value>.*)$/gmv).toArray();
                           const width = rows.reduce((longest, [, label = '']) => Math.max(longest, label.length), 0);
                           return { _tag: 'Box', flexDirection: 'column', children: rows.map(([, label = '', value = '']) => ({ _tag: 'Text', children: [{ _tag: 'Text', dimColor: true, children: label.padEnd(width + 2) }, value] })) };
                       })

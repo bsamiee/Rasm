@@ -3,27 +3,8 @@
     "version": 2,
     "type": "object",
     "properties": {
-        "runs": {
-            "type": "array",
-            "description": "xcodebuild archive and build invocations without their -archivePath",
-            "default": [],
-            "items": {
-                "type": "array",
-                "minItems": 1,
-                "items": [
-                    {
-                        "type": "string"
-                    }
-                ],
-                "additionalItems": {
-                    "type": "string"
-                }
-            }
-        },
-        "symbols": {
-            "type": "string",
-            "description": "Folder each archived dSYM of an installed application is copied into, replacing the one there"
-        },
+        "runs": { "type": "array", "description": "xcodebuild archive and build invocations without their -archivePath", "default": [], "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } },
+        "symbols": { "type": "string", "description": "Folder each archived dSYM of an installed application is copied into, replacing the one there" },
         "products": {
             "type": "array",
             "description": "SwiftPM executable products built, signed under Apple Development, and atomically installed into ~/.local/bin/<product>",
@@ -31,60 +12,17 @@
             "items": {
                 "type": "object",
                 "properties": {
-                    "run": {
-                        "type": "array",
-                        "minItems": 1,
-                        "description": "swift build invocation writing the product",
-                        "items": [
-                            {
-                                "type": "string"
-                            }
-                        ],
-                        "additionalItems": {
-                            "type": "string"
-                        }
-                    },
-                    "sign": {
-                        "type": "array",
-                        "minItems": 1,
-                        "description": "codesign invocation without its --sign <identity> and file",
-                        "items": [
-                            {
-                                "type": "string"
-                            }
-                        ],
-                        "additionalItems": {
-                            "type": "string"
-                        }
-                    },
-                    "product": {
-                        "type": "string",
-                        "description": "Executable product to install"
-                    },
-                    "executable": {
-                        "type": "string",
-                        "description": "Built executable path relative to the workspace root"
-                    }
+                    "run": { "type": "array", "minItems": 1, "description": "swift build invocation writing the product", "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
+                    "sign": { "type": "array", "minItems": 1, "description": "codesign invocation without its --sign <identity> and file", "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
+                    "product": { "type": "string", "description": "Executable product to install" },
+                    "executable": { "type": "string", "description": "Built executable path relative to the workspace root" }
                 },
                 "required": ["run", "sign", "product", "executable"],
                 "additionalProperties": true
             }
         },
-        "dryRun": {
-            "type": "boolean",
-            "description": "Default from NX_DRY_RUN"
-        },
-        "__unparsed__": {
-            "type": "array",
-            "$default": {
-                "$source": "unparsed"
-            },
-            "hidden": true,
-            "x-priority": "internal",
-            "items": {
-                "type": "string"
-            }
-        }
+        "dryRun": { "type": "boolean", "description": "Default from NX_DRY_RUN" },
+        "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "additionalProperties": true,
     "description": "Installs signed SwiftPM executables and Xcode applications with their matching debug symbols, refreshes bundled LaunchAgents, and reports applications awaiting relaunch"

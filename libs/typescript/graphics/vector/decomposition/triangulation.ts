@@ -22,18 +22,10 @@ const BY_DEPTH = Order.Struct({ depth: Number.Order });
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Quality extends Schema.Opaque<Quality, { readonly brand: unique symbol }>()(
-    Schema.Struct({
-        minAngle: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: RUPPERT })).pipe(Schema.withDecodingDefaultKey(Effect.succeed(RUPPERT)), Schema.withConstructorDefault(Effect.succeed(RUPPERT))),
-        maxArea: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
-    }),
+    Schema.Struct({ minAngle: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: RUPPERT })).pipe(Schema.withDecodingDefaultKey(Effect.succeed(RUPPERT)), Schema.withConstructorDefault(Effect.succeed(RUPPERT))), maxArea: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))) }),
 ) {}
 
-class Triangulation extends Schema.Class<Triangulation, { readonly brand: unique symbol }>('Triangulation')({
-    vertices: Schema.Array(Point),
-    indices: Schema.Array(Schema.Int),
-    constraints: Schema.Int.pipe(Schema.Array, Schema.Array),
-    deviation: Schema.Finite,
-}) {
+class Triangulation extends Schema.Class<Triangulation, { readonly brand: unique symbol }>('Triangulation')({ vertices: Schema.Array(Point), indices: Schema.Array(Schema.Int), constraints: Schema.Int.pipe(Schema.Array, Schema.Array), deviation: Schema.Finite }) {
     // --- [SCHEMAS]
 
     static readonly Quality = Quality;
@@ -102,13 +94,9 @@ const conform = (mesh: Mesh): Mesh => {
     const long = Array.fromIterable(edges.values()).filter(({ from, to }) => !edges.has(key(to, from)) && !constrained.has(key(from, to)));
     const loose = [...long.map(({ from, to }) => [from, to] as const), ...mesh.constraints.flatMap(sides).filter(([from, to]) => !edges.has(key(from, to)) && !edges.has(key(to, from)))];
     const seams = new Map(
-        Graph.connectedComponents(
-            Graph.fromSnapshot({
-                type: 'undirected',
-                nodes: Array.sort(Array.dedupe(loose.flat()), Number.Order).map((index) => ({ index, data: undefined })),
-                edges: loose.map(([source, target], index) => ({ index, source, target, data: undefined })),
-            }),
-        ).flatMap((members) => members.map((vertex) => [vertex, members] as const)),
+        Graph.connectedComponents(Graph.fromSnapshot({ type: 'undirected', nodes: Array.sort(Array.dedupe(loose.flat()), Number.Order).map((index) => ({ index, data: undefined })), edges: loose.map(([source, target], index) => ({ index, source, target, data: undefined })) })).flatMap((members) =>
+            members.map((vertex) => [vertex, members] as const),
+        ),
     );
     const fans = new Map(
         long.flatMap(({ from, to, apex, at }) => {
@@ -157,10 +145,7 @@ const ruppert = (mesh: Mesh, quality: Quality): Mesh => {
         return exit.depth >= 0
             ? Option.match(
                   Array.findFirst(turns(face), ([u, w]) => collinear(point(u), point(w), at)),
-                  {
-                      onNone: () => ({ at, cuts: [], faces: [index] }),
-                      onSome: ([u, w]) => ({ at, cuts: [key(u, w), key(w, u)], faces: [index, ...Array.fromNullishOr(across.get(key(w, u))?.index)] }),
-                  },
+                  { onNone: () => ({ at, cuts: [], faces: [index] }), onSome: ([u, w]) => ({ at, cuts: [key(u, w), key(w, u)], faces: [index, ...Array.fromNullishOr(across.get(key(w, u))?.index)] }) },
               )
             : UndefinedOr.match(across.get(key(exit.w, exit.u)), { onUndefined: () => boundary.get(key(exit.u, exit.w)), onDefined: (next) => locate(next.index, at) });
     };
@@ -203,11 +188,7 @@ const ruppert = (mesh: Mesh, quality: Quality): Mesh => {
                         indices: triangles.flatMap((face, index) =>
                             UndefinedOr.match(owner.get(index), {
                                 onUndefined: () => face,
-                                onDefined: ({ cuts, vertex }) =>
-                                    Array.match(cuts, {
-                                        onEmpty: () => turns(face).flatMap(([u, w]) => [u, w, vertex]),
-                                        onNonEmpty: () => turns(face).flatMap(([u, w, apex]) => (inserted.get(key(u, w)) === vertex ? [u, vertex, apex, vertex, w, apex] : [])),
-                                    }),
+                                onDefined: ({ cuts, vertex }) => Array.match(cuts, { onEmpty: () => turns(face).flatMap(([u, w]) => [u, w, vertex]), onNonEmpty: () => turns(face).flatMap(([u, w, apex]) => (inserted.get(key(u, w)) === vertex ? [u, vertex, apex, vertex, w, apex] : [])) }),
                             }),
                         ),
                         constraints: mesh.constraints.map((ring) => sides(ring).flatMap(([a, b]) => [a, ...Array.fromNullishOr(inserted.get(key(a, b)))])),

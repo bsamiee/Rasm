@@ -41,10 +41,7 @@ describe('Yak and Rhino target inference', () => {
     ])('derives Yak --platform ($expected) and metadata.platforms from MSBuild SupportedPlatform', async ({ platforms, expected, metadataPlatforms }, { workspace }) => {
         host.platform = 'darwin';
         const graph = await workspace
-            .write({
-                'apps/Arches/Arches.csproj': CSPROJ({ version: '0.1.0', extra: platforms }),
-                'libs/Plain/Plain.csproj': '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>\n',
-            })
+            .write({ 'apps/Arches/Arches.csproj': CSPROJ({ version: '0.1.0', extra: platforms }), 'libs/Plain/Plain.csproj': '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>\n' })
             .graph(plugin, { outputPath: 'out/package', source: 'out/publish' });
         const target = graph.nodes['Arches']?.data.targets;
         const packOptions = Schema.decodeUnknownSync(packYak.options)(target?.['pack']?.options);
@@ -84,31 +81,19 @@ describe('Yak and Rhino target inference', () => {
                 'products/apps/rhino/Directory.Build.props': '<Project><PropertyGroup><RhinoHost>true</RhinoHost><TargetExt>.rhp</TargetExt><IsPublishable>true</IsPublishable></PropertyGroup></Project>\n',
                 'products/apps/rhino/Arches/Arches.csproj': '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><Version>0.1.0</Version></PropertyGroup><ItemGroup><SupportedPlatform Remove="Windows" /></ItemGroup></Project>\n',
             })
-            .graph(plugin, {
-                packTargetName: 'bundle',
-                installTargetName: 'deploy-local',
-                outputPath: '.artifacts/yak/{projectName}/{version}',
-                source: 'out/publish',
-                yakCredential: 'RHINO_PACKAGE_TOKEN',
-                yakSource: 'https://yak.example.test',
-            });
+            .graph(plugin, { packTargetName: 'bundle', installTargetName: 'deploy-local', outputPath: '.artifacts/yak/{projectName}/{version}', source: 'out/publish', yakCredential: 'RHINO_PACKAGE_TOKEN', yakSource: 'https://yak.example.test' });
         const targets = graph.nodes['Arches']?.data.targets ?? {};
         const pack = Schema.decodeUnknownSync(packYak.options)(targets['bundle']?.options);
         const publish = Schema.decodeUnknownSync(PublishOptions)(targets['nx-release-publish']?.options);
 
-        expect({
-            pack,
-            installDeps: targets['deploy-local']?.dependsOn,
-            publish,
-            versionOptions: graph.nodes['Arches']?.data.release?.version?.versionActionsOptions,
-        }).toStrictEqual({
+        expect({ pack, installDeps: targets['deploy-local']?.dependsOn, publish, versionOptions: graph.nodes['Arches']?.data.release?.version?.versionActionsOptions }).toStrictEqual({
             pack: { source: 'out/publish', outputPath: '.artifacts/yak/Arches/0.1.0', platform: 'mac', outputs: ['.artifacts/yak/Arches/0.1.0/*.yak'] },
             installDeps: ['bundle'],
             publish: { commands: ['YAK_TOKEN="$RHINO_PACKAGE_TOKEN" yak push {args.file} --source https://yak.example.test'], credentials: ['RHINO_PACKAGE_TOKEN'] },
             versionOptions: { manifests: ['Arches.csproj'], source: 'https://yak.example.test' },
         });
 
-        await expect(workspace.graph(plugin, { yakCredential: 'BAD NAME' })).rejects.toSatisfy(refused(Schema.TaggedStruct('SchemaError', { stack: Schema.String.check(Schema.isPattern(/yakCredential/u)) })));
+        await expect(workspace.graph(plugin, { yakCredential: 'BAD NAME' })).rejects.toSatisfy(refused(Schema.TaggedStruct('SchemaError', { stack: Schema.String.check(Schema.isPattern(/yakCredential/v)) })));
     });
 
     it('matches the YAK_TOKEN credential configured in the release workflow', async ({ workspace }) => {
@@ -116,7 +101,7 @@ describe('Yak and Rhino target inference', () => {
         const {
             jobs: { packages },
         } = await workflow.pipe(Effect.flatMap(Schema.decodeUnknownEffect(Workflow)), Effect.runPromise);
-        const publishing = packages.steps.filter(({ run }) => run !== undefined && /\bnx run-many --targets=nx-release-publish\b/u.test(run));
+        const publishing = packages.steps.filter(({ run }) => run !== undefined && /\bnx run-many --targets=nx-release-publish\b/v.test(run));
         const graph = await workspace.write({ 'apps/Arches/Arches.csproj': CSPROJ({ version: '0.1.0' }) }).graph(plugin);
         const { credentials } = Schema.decodeUnknownSync(PublishOptions)(graph.nodes['Arches']?.data.targets?.['nx-release-publish']?.options);
 
@@ -130,9 +115,7 @@ describe('pack and install executors', () => {
     it('stages publish files excluding earlier .yak archives, forwards --platform, and replaces earlier archives in outputPath', async ({ workspace }) => {
         host.platform = 'darwin';
         const log = join(workspace.root, 'yak.log');
-        Workspace.prependPath(join(workspace.root, '.bin'), {
-            yak: `printf '%s\\n' "$@" > '${log}'\ncontents=$(find . -type f | sort)\nprintf '%s\\n' "$contents" > arches-0.1.0-rh9_0-mac.yak`,
-        });
+        Workspace.prependPath(join(workspace.root, '.bin'), { yak: `printf '%s\\n' "$@" > '${log}'\ncontents=$(find . -type f | sort)\nprintf '%s\\n' "$contents" > arches-0.1.0-rh9_0-mac.yak` });
         const graph = await workspace
             .install(import.meta.resolve('@rasm/nx-rhino/package.json'))
             .write({
@@ -153,19 +136,12 @@ describe('pack and install executors', () => {
             staged: readFileSync(join(workspace.root, 'out/package/arches-0.1.0-rh9_0-mac.yak'), 'utf-8').trim().split('\n').toSorted(),
             notes: readFileSync(join(workspace.root, 'out/package/notes.txt'), 'utf-8'),
             remaining: [...workspace.files()].filter((file) => file.startsWith('out/package/')).toSorted(),
-        }).toStrictEqual({
-            args: ['build', '--platform', 'mac'],
-            staged: ['./Arches.rhp', './manifest.yml'],
-            notes: 'kept sibling',
-            remaining: ['out/package/arches-0.1.0-rh9_0-mac.yak', 'out/package/arches-studio-0.1.0-rh9_0-mac.yak', 'out/package/notes.txt'],
-        });
+        }).toStrictEqual({ args: ['build', '--platform', 'mac'], staged: ['./Arches.rhp', './manifest.yml'], notes: 'kept sibling', remaining: ['out/package/arches-0.1.0-rh9_0-mac.yak', 'out/package/arches-studio-0.1.0-rh9_0-mac.yak', 'out/package/notes.txt'] });
     });
 
     it('infers publish directory from build dependentTasksOutputFiles when source is omitted', async ({ workspace }) => {
         host.platform = 'darwin';
-        Workspace.prependPath(join(workspace.root, '.bin'), {
-            yak: 'contents=$(find . -type f | sort)\nprintf "%s\\n" "$contents" > marker-1.2.3-any-any.yak',
-        });
+        Workspace.prependPath(join(workspace.root, '.bin'), { yak: 'contents=$(find . -type f | sort)\nprintf "%s\\n" "$contents" > marker-1.2.3-any-any.yak' });
         const graph = await workspace
             .install(import.meta.resolve('@rasm/nx-rhino/package.json'))
             .write({
@@ -193,10 +169,7 @@ describe('pack and install executors', () => {
         Workspace.prependPath(join(workspace.root, '.bin'), {
             yak: `set -e\nprintf '%s\\n' "$PWD" "$*" >> '${log}'\ntest "$HOME" = "$CFFIXED_USER_HOME"\ntest -d "$HOME/${support}"\npackage="$HOME/${support}/packages/Arch-Tools"\nmkdir -p "$package/0.1.0"\nprintf '0.1.0\\n' > "$package/manifest.txt"\nprintf '%s' '${manifest}' > "$package/0.1.0/manifest.yml"`,
         });
-        workspace.install(import.meta.resolve('@rasm/nx-rhino/package.json')).write({
-            'apps/Arches/Arches.csproj': CSPROJ({ version: '0.1.0' }),
-            [`${packageRoot}0.1.0/old.rhp`]: 'obsolete',
-        });
+        workspace.install(import.meta.resolve('@rasm/nx-rhino/package.json')).write({ 'apps/Arches/Arches.csproj': CSPROJ({ version: '0.1.0' }), [`${packageRoot}0.1.0/old.rhp`]: 'obsolete' });
         await workspace.zip(archive, { 'manifest.yml': manifest });
         const graph = await workspace.graph(plugin, { outputPath: 'out/package', source: 'out/publish' });
 
@@ -206,7 +179,7 @@ describe('pack and install executors', () => {
 
         host.platform = 'linux';
 
-        await expect(workspace.execute(installYak, { graph, project: 'Arches', target: 'install' })).rejects.toThrow(/darwin or win32, not linux/u);
+        await expect(workspace.execute(installYak, { graph, project: 'Arches', target: 'install' })).rejects.toThrow(/darwin or win32, not linux/v);
     });
 });
 
@@ -234,12 +207,7 @@ describe(RhinoVersionActions, () => {
         await once(server, 'listening');
         const { port } = await Schema.decodeUnknownPromise(Schema.Struct({ port: Schema.Int }))(server.address());
         const source = `http://127.0.0.1:${port}`;
-        const graph = await workspace
-            .write({
-                'apps/Arches/Arches.csproj': `\uFEFF${CSPROJ({ version: '0.2.0-alpha.2' })}`,
-                'apps/Missing/Missing.csproj': CSPROJ({ version: '0.1.0' }),
-            })
-            .graph(plugin, { yakSource: `${source}///` });
+        const graph = await workspace.write({ 'apps/Arches/Arches.csproj': `\uFEFF${CSPROJ({ version: '0.2.0-alpha.2' })}`, 'apps/Missing/Missing.csproj': CSPROJ({ version: '0.1.0' }) }).graph(plugin, { yakSource: `${source}///` });
         const tree = new FsTree(workspace.root, false);
         const arches = await Workspace.versionActions(RhinoVersionActions, { tree, graph, project: 'Arches' });
         const missing = await Workspace.versionActions(RhinoVersionActions, { tree, graph, project: 'Missing' });
@@ -253,14 +221,7 @@ describe(RhinoVersionActions, () => {
         await arches.updateProjectVersion(tree, '0.3.0');
         flushChanges(workspace.root, tree.listChanges());
 
-        expect({
-            disk: disk?.currentVersion,
-            written: readFileSync(join(workspace.root, 'apps/Arches/Arches.csproj'), 'utf-8').includes('<Version>0.3.0</Version>'),
-            latest: latest?.currentVersion,
-            matchedFile: matchedFile?.currentVersion,
-            unmatchedFile,
-            notFound,
-        }).toStrictEqual({
+        expect({ disk: disk?.currentVersion, written: readFileSync(join(workspace.root, 'apps/Arches/Arches.csproj'), 'utf-8').includes('<Version>0.3.0</Version>'), latest: latest?.currentVersion, matchedFile: matchedFile?.currentVersion, unmatchedFile, notFound }).toStrictEqual({
             disk: '0.2.0-alpha.2',
             written: true,
             latest: '0.2.0-alpha.2',

@@ -10,28 +10,14 @@ import { uv } from '#/uv';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const WORDS = {
-    'proj/words/pyproject.toml': `[project]\nname = "words"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${uv.built}`,
-    'proj/words/src/words/__init__.py': 'WORD = "one"\n',
-};
-const HELPER = {
-    'proj/helper/pyproject.toml': `[project]\nname = "helper"\nversion = "0.1.0"\nrequires-python = ">=3.13"\ndependencies = ["words"]\n\n[tool.uv.sources]\nwords = { workspace = true }\n${uv.built}`,
-    'proj/helper/src/helper/__init__.py': 'from words import WORD\n',
-};
-const CHECKS = {
-    'proj/checks/pyproject.toml': `[project]\nname = "checks"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[project.entry-points."refurb.plugins"]\nchecks = "checks"\n${uv.built}`,
-    'proj/checks/src/checks/__init__.py': 'NAME = "checks"\n',
-};
-const STUBS = {
-    'proj/words-stubs/pyproject.toml': `[project]\nname = "words-stubs"\nversion = "0.1.0"\nrequires-python = ">=3.13"\nclassifiers = ["Typing :: Stubs Only"]\n${uv.built}`,
-    'proj/words-stubs/src/words-stubs/__init__.pyi': 'WORD: str\n',
-};
+const WORDS = { 'proj/words/pyproject.toml': `[project]\nname = "words"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${uv.built}`, 'proj/words/src/words/__init__.py': 'WORD = "one"\n' };
+const HELPER = { 'proj/helper/pyproject.toml': `[project]\nname = "helper"\nversion = "0.1.0"\nrequires-python = ">=3.13"\ndependencies = ["words"]\n\n[tool.uv.sources]\nwords = { workspace = true }\n${uv.built}`, 'proj/helper/src/helper/__init__.py': 'from words import WORD\n' };
+const CHECKS = { 'proj/checks/pyproject.toml': `[project]\nname = "checks"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[project.entry-points."refurb.plugins"]\nchecks = "checks"\n${uv.built}`, 'proj/checks/src/checks/__init__.py': 'NAME = "checks"\n' };
+const STUBS = { 'proj/words-stubs/pyproject.toml': `[project]\nname = "words-stubs"\nversion = "0.1.0"\nrequires-python = ">=3.13"\nclassifiers = ["Typing :: Stubs Only"]\n${uv.built}`, 'proj/words-stubs/src/words-stubs/__init__.pyi': 'WORD: str\n' };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const BatchedCommands = Schema.Struct({
-    commands: Schema.Array(Schema.Struct({ command: Schema.Array(Schema.String) })),
-});
+const BatchedCommands = Schema.Struct({ commands: Schema.Array(Schema.Struct({ command: Schema.Array(Schema.String) })) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -98,18 +84,8 @@ describe('python task hashing', () => {
     });
 
     test.for([
-        {
-            case: 'refurb plugin is ignored by mypy-only check and hashed by refurb check',
-            dev: ['mypy', 'checks'],
-            edited: { 'proj/checks/src/checks/__init__.py': 'NAME = "renamed"\n' },
-            changes: false,
-        },
-        {
-            case: 'refurb plugin is hashed when refurb runs in check',
-            dev: ['refurb', 'checks'],
-            edited: { 'proj/checks/src/checks/__init__.py': 'NAME = "renamed"\n' },
-            changes: true,
-        },
+        { case: 'refurb plugin is ignored by mypy-only check and hashed by refurb check', dev: ['mypy', 'checks'], edited: { 'proj/checks/src/checks/__init__.py': 'NAME = "renamed"\n' }, changes: false },
+        { case: 'refurb plugin is hashed when refurb runs in check', dev: ['refurb', 'checks'], edited: { 'proj/checks/src/checks/__init__.py': 'NAME = "renamed"\n' }, changes: true },
     ])('applies <tool>.plugins entry-point filter: $case', async ({ dev, edited, changes }, { workspace }) => {
         uv.lock(workspace, { ...uv.workspace(dev, ['checks']), ...CHECKS });
         const graph = await workspace.graph(python);
@@ -144,20 +120,8 @@ describe('python task hashing', () => {
     });
 
     test.for([
-        {
-            case: 'mypy.ini in member root',
-            project: 'library',
-            target: 'check',
-            files: { 'proj/library/src/library/__init__.py': 'def one():\n    return 1\n' },
-            edited: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' },
-        },
-        {
-            case: 'ty.toml at uv root',
-            project: 'uv-tutorial',
-            target: 'check--python',
-            files: { '.ignore': 'proj/library/src/library/generated.py\n', 'proj/library/src/library/generated.py': 'def decoded() -> int:\n    return "invalid"\n' },
-            edited: { 'ty.toml': '[src]\nrespect-ignore-files = false\n' },
-        },
+        { case: 'mypy.ini in member root', project: 'library', target: 'check', files: { 'proj/library/src/library/__init__.py': 'def one():\n    return 1\n' }, edited: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' } },
+        { case: 'ty.toml at uv root', project: 'uv-tutorial', target: 'check--python', files: { '.ignore': 'proj/library/src/library/generated.py\n', 'proj/library/src/library/generated.py': 'def decoded() -> int:\n    return "invalid"\n' }, edited: { 'ty.toml': '[src]\nrespect-ignore-files = false\n' } },
     ])('changes $target hash and result of $project in graph built before $case', async ({ project, target, files, edited }, { workspace, check }) => {
         uv.lock(workspace, { ...uv.workspace(['mypy', 'ty']), ...files });
         const graph = await workspace.graph(python);
@@ -277,14 +241,7 @@ describe('python task hashing', () => {
 
     test('excludes nested foreign uv workspaces from member mypy, vulture, and pytest inputs', async ({ workspace }) => {
         uv.lock(workspace, { ...uv.workspace(['mypy', 'vulture', 'pytest>=8']), ...uv.tested });
-        uv.lock(
-            workspace,
-            {
-                'proj/library/foreign/pyproject.toml': '[project]\nname = "foreign"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[tool.uv.workspace]\nmembers = []\n',
-                'proj/library/foreign/src/foreign/__init__.py': 'X = 1\n',
-            },
-            'proj/library/foreign',
-        );
+        uv.lock(workspace, { 'proj/library/foreign/pyproject.toml': '[project]\nname = "foreign"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[tool.uv.workspace]\nmembers = []\n', 'proj/library/foreign/src/foreign/__init__.py': 'X = 1\n' }, 'proj/library/foreign');
         const graph = await workspace.graph(python);
         const [beforeCheck, beforeTest] = await Promise.all([workspace.hashed({ graph, project: 'library', target: 'check' }), workspace.hashed({ graph, project: 'library', target: 'test' })]);
 

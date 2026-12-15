@@ -7,9 +7,7 @@ import { Array, Console, Effect, Layer, Option, Schema, Stdio } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PeerRequest = Object.assign(Schema.fromJsonString(Schema.Struct({ folder: Schema.String, host: Destination, forward: Schema.OptionFromOptionalKey(Forward), calls: Schema.Int, remote: Schema.NonEmptyArray(Schema.String) })), {
-    response: Schema.String.pipe(Schema.Array, Schema.fromJsonString),
-});
+const PeerRequest = Object.assign(Schema.fromJsonString(Schema.Struct({ folder: Schema.String, host: Destination, forward: Schema.OptionFromOptionalKey(Forward), calls: Schema.Int, remote: Schema.NonEmptyArray(Schema.String) })), { response: Schema.String.pipe(Schema.Array, Schema.fromJsonString) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

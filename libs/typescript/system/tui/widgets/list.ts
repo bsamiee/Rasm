@@ -32,41 +32,15 @@ class State extends Schema.Opaque<State>()(Schema.Struct({ cursor: Schema.Int, q
     };
 }
 
-const Message = UiSchema.TaggedEnum({
-    Moved: { by: Schema.Int },
-    Paged: { by: Schema.Int },
-    First: {},
-    Last: {},
-    Picked: { index: Schema.Int },
-    Activated: {},
-    Toggled: {},
-    Queried: { query: Schema.String },
-    Resized: { height: Schema.Int },
-    Scrolled: { start: Schema.Int },
-});
+const Message = UiSchema.TaggedEnum({ Moved: { by: Schema.Int }, Paged: { by: Schema.Int }, First: {}, Last: {}, Picked: { index: Schema.Int }, Activated: {}, Toggled: {}, Queried: { query: Schema.String }, Resized: { height: Schema.Int }, Scrolled: { start: Schema.Int } });
 
 const Event = UiSchema.TaggedEnum({ Highlighted: { item: Item, index: Schema.Int }, Activated: { item: Item, index: Schema.Int }, Marked: { ids: Schema.Array(Schema.String) } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const ranked = Function.memoize((items: readonly Item[]) =>
-    Query.default.fields(items, {
-        fields: {
-            label: { value: Struct.get('label'), weight: 3 },
-            detail: { value: (item) => item.detail ?? '', weight: 1.5 },
-            cells: { value: (item) => item.cells ?? [], weight: 1 },
-        },
-    }),
-);
+const ranked = Function.memoize((items: readonly Item[]) => Query.default.fields(items, { fields: { label: { value: Struct.get('label'), weight: 3 }, detail: { value: (item) => item.detail ?? '', weight: 1.5 }, cells: { value: (item) => item.cells ?? [], weight: 1 } } }));
 
-const queryItems = <A>(items: AsyncResult.AsyncResult<readonly Item[], string>, read: (index: ReturnType<typeof ranked>) => readonly A[]): readonly A[] =>
-    items.pipe(
-        AsyncResult.value,
-        Option.match({
-            onNone: Array.empty,
-            onSome: (all) => read(ranked(all)),
-        }),
-    );
+const queryItems = <A>(items: AsyncResult.AsyncResult<readonly Item[], string>, read: (index: ReturnType<typeof ranked>) => readonly A[]): readonly A[] => items.pipe(AsyncResult.value, Option.match({ onNone: Array.empty, onSome: (all) => read(ranked(all)) }));
 
 const visibleItems = (items: AsyncResult.AsyncResult<readonly Item[], string>, query: string): readonly Item[] => queryItems(items, (index) => index.rank(query));
 
@@ -180,14 +154,7 @@ const component = OpenTui.component({
                               h.box
                                   .key(title)
                                   .style({ flexGrow: grow, flexBasis: 0 })
-                                  .children(
-                                      Array.get(entry.item.cells ?? [], column).pipe(
-                                          Option.match({
-                                              onNone: () => (column === 0 ? highlighted(entry.item.label, entry.spans.label, style) : null),
-                                              onSome: (cell) => highlighted(cell, entry.spans.cells[column] ?? [], style),
-                                          }),
-                                      ),
-                                  ),
+                                  .children(Array.get(entry.item.cells ?? [], column).pipe(Option.match({ onNone: () => (column === 0 ? highlighted(entry.item.label, entry.spans.label, style) : null), onSome: (cell) => highlighted(cell, entry.spans.cells[column] ?? [], style) }))),
                           ),
                 );
         });

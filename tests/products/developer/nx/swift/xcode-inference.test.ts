@@ -54,10 +54,9 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
     });
 
     it('packs the executable of a Swift package and the application of an Xcode project in one folder through one target with disjoint outputs', async ({ workspace }) => {
-        const graph = await Fixture.modular(workspace, {
-            'apps/Viewer/Package.swift': `${Fixture.TOOLS}let package = Package(name: "Viewer", platforms: [.macOS(.v27)], targets: [.executableTarget(name: "Viewer", path: "Probe")])\n`,
-            'apps/Viewer/Probe/Info.plist': Fixture.VERSIONED,
-        }).graph(swiftPlugin, { outputPath: 'dist' });
+        const graph = await Fixture.modular(workspace, { 'apps/Viewer/Package.swift': `${Fixture.TOOLS}let package = Package(name: "Viewer", platforms: [.macOS(.v27)], targets: [.executableTarget(name: "Viewer", path: "Probe")])\n`, 'apps/Viewer/Probe/Info.plist': Fixture.VERSIONED }).graph(swiftPlugin, {
+            outputPath: 'dist',
+        });
         const dev = await Workspace.targetOptions(pack.options, { graph, project: 'Viewer', target: 'pack' });
         const release = await Workspace.targetOptions(pack.options, { graph, project: 'Viewer', target: 'pack', configuration: 'release' });
 
@@ -87,19 +86,12 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
     });
 
     it('resolves SUFeedURL through xcconfig settings and wires nx-release-publish with structured argv commands only when sparkle is configured', async ({ workspace }) => {
-        const files = {
-            'apps/Viewer/Configs/Signing.xcconfig': 'CODE_SIGN_ENTITLEMENTS = Support/$(TARGET_NAME).entitlements\nSPARKLE_FEED_URL = https:/$()/updates.example.com/$(PRODUCT_NAME)/appcast.xml\n',
-            'apps/Viewer/Support/Info.plist': Fixture.FEED_PLIST,
-        };
+        const files = { 'apps/Viewer/Configs/Signing.xcconfig': 'CODE_SIGN_ENTITLEMENTS = Support/$(TARGET_NAME).entitlements\nSPARKLE_FEED_URL = https:/$()/updates.example.com/$(PRODUCT_NAME)/appcast.xml\n', 'apps/Viewer/Support/Info.plist': Fixture.FEED_PLIST };
         const unconfigured = await Fixture.modular(workspace, files).graph(swiftPlugin, { outputPath: 'dist' });
         const graph = await workspace.graph(swiftPlugin, {
             outputPath: 'dist',
             exportOptions: 'custom/ExportOptions.plist',
-            sparkle: {
-                remote: ':s3:feeds',
-                env: { RCLONE_S3_PROVIDER: 'Cloudflare' },
-                credentials: ['SPARKLE_ED_PRIVATE_KEY', 'RCLONE_S3_ENDPOINT', 'RCLONE_S3_ACCESS_KEY_ID', 'RCLONE_S3_SECRET_ACCESS_KEY'],
-            },
+            sparkle: { remote: ':s3:feeds', env: { RCLONE_S3_PROVIDER: 'Cloudflare' }, credentials: ['SPARKLE_ED_PRIVATE_KEY', 'RCLONE_S3_ENDPOINT', 'RCLONE_S3_ACCESS_KEY_ID', 'RCLONE_S3_SECRET_ACCESS_KEY'] },
         });
         const viewer = graph.nodes['Viewer']?.data;
         const publish = viewer?.targets?.['nx-release-publish'];
@@ -144,22 +136,13 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
     });
 
     it('links an Xcode project referencing a produced build file to its producer project across both cold and warm graphs', async ({ workspace }) => {
-        const producer = {
-            'libs/helper/project.json': Formatter.formatJson({
-                name: 'helper',
-                targets: { build: { executor: 'nx:noop', outputs: ['{workspaceRoot}/apps/Viewer/Sources/Generated.swift'] } },
-            }),
-            'apps/Viewer/Sources/Generated.swift': 'public let generated = 1\n',
-        };
+        const producer = { 'libs/helper/project.json': Formatter.formatJson({ name: 'helper', targets: { build: { executor: 'nx:noop', outputs: ['{workspaceRoot}/apps/Viewer/Sources/Generated.swift'] } } }), 'apps/Viewer/Sources/Generated.swift': 'public let generated = 1\n' };
         Fixture.modular(workspace, producer);
 
         const cold = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
         const warm = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
 
-        expect({
-            cold: cold.dependencies['Viewer']?.filter(({ target }) => target === 'helper'),
-            warm: warm.dependencies['Viewer']?.filter(({ target }) => target === 'helper'),
-        }).toStrictEqual({
+        expect({ cold: cold.dependencies['Viewer']?.filter(({ target }) => target === 'helper'), warm: warm.dependencies['Viewer']?.filter(({ target }) => target === 'helper') }).toStrictEqual({
             cold: [{ source: 'Viewer', target: 'helper', type: 'implicit' }],
             warm: [{ source: 'Viewer', target: 'helper', type: 'implicit' }],
         });
@@ -180,7 +163,7 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
     it('runs alternate test plans and sanitizers separately and rebuilds test products on a default plan edit', async ({ workspace }) => {
         vi.stubEnv('XCODE_XCCONFIG_FILE', undefined);
         const scheme = 'Fixture.xcworkspace/xcshareddata/xcschemes/Fixture-Package.xcscheme';
-        const planned = Fixture.XCODE[scheme].replace(/<Testables>[\s\S]*<\/Testables>/u, '<TestPlans>\n            <TestPlanReference reference="container:Fixture.xctestplan" default="YES"/>\n            <TestPlanReference reference="container:Performance.xctestplan"/>\n        </TestPlans>');
+        const planned = Fixture.XCODE[scheme].replace(/<Testables>[\s\S]*<\/Testables>/v, '<TestPlans>\n            <TestPlanReference reference="container:Fixture.xctestplan" default="YES"/>\n            <TestPlanReference reference="container:Performance.xctestplan"/>\n        </TestPlans>');
         Fixture.modular(workspace, { [scheme]: planned, 'Fixture.xctestplan': Fixture.PLAN, 'Performance.xctestplan': Fixture.PLAN });
         const graph = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
         const configured = (configuration: string) => Workspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target: 'test', configuration });
@@ -289,12 +272,7 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
         const cold = await workspace.graph(swiftPlugin);
         const warm = await workspace.graph(swiftPlugin);
 
-        expect({
-            coldScheme: targetNames(cold.dependencies['Suite-Package']),
-            warmScheme: targetNames(warm.dependencies['Suite-Package']),
-            coldStudio: targetNames(cold.dependencies['Studio']),
-            warmStudio: targetNames(warm.dependencies['Studio']),
-        }).toStrictEqual({
+        expect({ coldScheme: targetNames(cold.dependencies['Suite-Package']), warmScheme: targetNames(warm.dependencies['Suite-Package']), coldStudio: targetNames(cold.dependencies['Studio']), warmStudio: targetNames(warm.dependencies['Studio']) }).toStrictEqual({
             coldScheme: ['Core', 'Studio'],
             warmScheme: ['Core', 'Studio'],
             coldStudio: ['Core'],
@@ -303,11 +281,13 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
     });
 
     it('keeps standalone SwiftPM build stable when only a test target source changes while invalidating test', async ({ workspace }) => {
-        workspace.install(import.meta.resolve('@rasm/nx-swift/package.json')).write({
-            'standalone/Package.swift': `${Fixture.TOOLS}let package = Package(name: "Standalone", targets: [.executableTarget(name: "cli"), .testTarget(name: "CliTests", dependencies: ["cli"])])\n`,
-            'standalone/Sources/cli/main.swift': 'print("cli")\n',
-            'standalone/Tests/CliTests/CliTests.swift': 'import Testing\n@Test func ok() { #expect(true) }\n',
-        });
+        workspace
+            .install(import.meta.resolve('@rasm/nx-swift/package.json'))
+            .write({
+                'standalone/Package.swift': `${Fixture.TOOLS}let package = Package(name: "Standalone", targets: [.executableTarget(name: "cli"), .testTarget(name: "CliTests", dependencies: ["cli"])])\n`,
+                'standalone/Sources/cli/main.swift': 'print("cli")\n',
+                'standalone/Tests/CliTests/CliTests.swift': 'import Testing\n@Test func ok() { #expect(true) }\n',
+            });
 
         const before = await workspace.graph(swiftPlugin);
         const [buildBefore, testBefore] = await Promise.all([workspace.hashed({ graph: before, project: 'Standalone', target: 'build' }), workspace.hashed({ graph: before, project: 'Standalone', target: 'test' })]);
@@ -316,14 +296,6 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
         const after = await workspace.graph(swiftPlugin);
         const [buildAfter, testAfter] = await Promise.all([workspace.hashed({ graph: after, project: 'Standalone', target: 'build' }), workspace.hashed({ graph: after, project: 'Standalone', target: 'test' })]);
 
-        expect({
-            edges: before.dependencies['Standalone'],
-            buildStable: buildAfter === buildBefore,
-            testChanged: testAfter !== testBefore,
-        }).toStrictEqual({
-            edges: [{ source: 'Standalone', target: 'cli', type: 'implicit' }],
-            buildStable: true,
-            testChanged: true,
-        });
+        expect({ edges: before.dependencies['Standalone'], buildStable: buildAfter === buildBefore, testChanged: testAfter !== testBefore }).toStrictEqual({ edges: [{ source: 'Standalone', target: 'cli', type: 'implicit' }], buildStable: true, testChanged: true });
     });
 });

@@ -12,14 +12,7 @@ const ASCII_LAYOUT: ReadonlyMap<string, string> = new Map([
 
 class Options extends Schema.Opaque<Options>()(Schema.Struct({ armDelay: Schema.Duration })) {}
 
-const State = Schema.TaggedUnion({
-    Idle: {},
-    Arming: { startedAt: Schema.Finite },
-    Holding: { revealedAt: Schema.Finite },
-    Latched: { query: Schema.String },
-    Committed: { reason: Schema.Literals(['tap', 'release', 'enter', 'click']) },
-    Cancelled: { reason: Schema.Literals(['escape', 'blur', 'external']) },
-});
+const State = Schema.TaggedUnion({ Idle: {}, Arming: { startedAt: Schema.Finite }, Holding: { revealedAt: Schema.Finite }, Latched: { query: Schema.String }, Committed: { reason: Schema.Literals(['tap', 'release', 'enter', 'click']) }, Cancelled: { reason: Schema.Literals(['escape', 'blur', 'external']) } });
 
 const Event = Schema.TaggedUnion({
     Invoked: { at: Schema.Finite },
@@ -55,36 +48,14 @@ const KeyboardSession = {
             Invoked: ({ at }) =>
                 State.matchOrElse(
                     state,
-                    {
-                        Arming: ({ startedAt }) => (at - startedAt >= delayMs ? stay(State.cases.Holding.make({ revealedAt: at }), { reveal: true, step: true }) : stay(state, { step: true })),
-                        Holding: () => stay(state, { step: true }),
-                        Latched: () => stay(State.cases.Holding.make({ revealedAt: at }), { step: true }),
-                    },
+                    { Arming: ({ startedAt }) => (at - startedAt >= delayMs ? stay(State.cases.Holding.make({ revealedAt: at }), { reveal: true, step: true }) : stay(state, { step: true })), Holding: () => stay(state, { step: true }), Latched: () => stay(State.cases.Holding.make({ revealedAt: at }), { step: true }) },
                     () => (delayMs <= 0 ? stay(State.cases.Holding.make({ revealedAt: at }), { reveal: true, step: true }) : stay(State.cases.Arming.make({ startedAt: at }), { step: true, arm: Option.some(options.armDelay) })),
                 ),
             ArmElapsed: ({ at }) => State.matchOrElse(state, { Arming: ({ startedAt }) => (at - startedAt >= delayMs ? stay(State.cases.Holding.make({ revealedAt: at }), { reveal: true }) : stay(state)) }, () => stay(state)),
             ModifierReleased: () => State.matchOrElse(state, { Arming: () => stay(State.cases.Committed.make({ reason: 'tap' })), Holding: () => stay(State.cases.Committed.make({ reason: 'release' })) }, () => stay(state)),
-            Typed: ({ text }) =>
-                State.matchOrElse(
-                    state,
-                    {
-                        Arming: () => stay(State.cases.Latched.make({ query: text }), { reveal: true }),
-                        Holding: () => stay(State.cases.Latched.make({ query: text })),
-                        Latched: ({ query }) => stay(State.cases.Latched.make({ query: `${query}${text}` })),
-                    },
-                    () => stay(state),
-                ),
+            Typed: ({ text }) => State.matchOrElse(state, { Arming: () => stay(State.cases.Latched.make({ query: text }), { reveal: true }), Holding: () => stay(State.cases.Latched.make({ query: text })), Latched: ({ query }) => stay(State.cases.Latched.make({ query: `${query}${text}` })) }, () => stay(state)),
             QueryChanged: ({ query }) => State.matchOrElse(state, { Latched: () => stay(State.cases.Latched.make({ query })) }, () => stay(state)),
-            LatchedExplicitly: () =>
-                State.matchOrElse(
-                    state,
-                    {
-                        Holding: () => stay(State.cases.Latched.make({ query: '' })),
-                        Idle: () => stay(State.cases.Latched.make({ query: '' }), { reveal: true }),
-                        Arming: () => stay(State.cases.Latched.make({ query: '' }), { reveal: true }),
-                    },
-                    () => stay(state),
-                ),
+            LatchedExplicitly: () => State.matchOrElse(state, { Holding: () => stay(State.cases.Latched.make({ query: '' })), Idle: () => stay(State.cases.Latched.make({ query: '' }), { reveal: true }), Arming: () => stay(State.cases.Latched.make({ query: '' }), { reveal: true }) }, () => stay(state)),
             Committed: ({ reason }) => (isActive(state) ? stay(State.cases.Committed.make({ reason })) : stay(state)),
             Escaped: () => (isActive(state) ? stay(State.cases.Cancelled.make({ reason: 'escape' })) : stay(state)),
             Blurred: () => (isActive(state) ? stay(State.cases.Cancelled.make({ reason: 'blur' })) : stay(state)),

@@ -338,7 +338,7 @@ const NodeTelemetry = {
                                         inspected.pipe(
                                             MutableRef.get,
                                             Option.flatMapNullishOr(Struct.get('log_level')),
-                                            Option.flatMap((level) => Option.firstSomeOf([Record.get(CONFIG_DIAG_LEVELS, level), Option.fromUndefinedOr(diagLogLevelFromString(level.replace(/[2-4]$/u, '')))])),
+                                            Option.flatMap((level) => Option.firstSomeOf([Record.get(CONFIG_DIAG_LEVELS, level), Option.fromUndefinedOr(diagLogLevelFromString(level.replace(/[2-4]$/v, '')))])),
                                             Option.getOrElse(diagLevelFromEnv),
                                         ),
                                     metricsStarted: Effect.void,

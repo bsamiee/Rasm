@@ -29,10 +29,7 @@ const Wire = Schema.fromJsonString(Schema.Json);
 const filesystem = (prefs: string, watch: FileSystem.FileSystem['watch'] = () => Stream.never) => {
     const missing = FileSystem.makeNoop({});
     const files = { [PREFS]: prefs, [join(FOLDER, 'manifest.json')]: '{"manifestVersion":5,"id":"app.rasm.fixture","name":"Fixture","version":"2.3.4","host":{"app":"PS","minVersion":"26.1.0"}}' };
-    return FileSystem.makeNoop({
-        readFileString: (file) => Record.get(files, file).pipe(Option.match({ onSome: Effect.succeed, onNone: () => missing.readFileString(file) })),
-        watch,
-    });
+    return FileSystem.makeNoop({ readFileString: (file) => Record.get(files, file).pipe(Option.match({ onSome: Effect.succeed, onNone: () => missing.readFileString(file) })), watch });
 };
 
 const developerTools = Effect.fnUntraced(function* () {

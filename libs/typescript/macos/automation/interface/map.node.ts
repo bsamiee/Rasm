@@ -16,18 +16,13 @@ import { Element } from '#/interface/element';
 
 type Watched = Pick<typeof Instance.Watched.Type, 'instance' | 'identifier' | 'language'>;
 type Storage = Effect.Services<ReturnType<typeof InterfaceMap.read>> | typeof Engine.Writes.Identifier;
-type Change = Data.TaggedEnum<{
-    Appeared: { readonly at: string };
-    Changed: { readonly at: string };
-    Relabeled: { readonly at: string; readonly from: Option.Option<string>; readonly to: Option.Option<string> };
-    Retired: { readonly at: string };
-}>;
+type Change = Data.TaggedEnum<{ Appeared: { readonly at: string }; Changed: { readonly at: string }; Relabeled: { readonly at: string; readonly from: Option.Option<string>; readonly to: Option.Option<string> }; Retired: { readonly at: string } }>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const HISTORY = { builds: 8, openers: 4 } as const;
 const RETIREMENT = { misses: 3, revisions: 2, builds: 2 } as const;
-const WORD_CHAR = /[\p{L}\p{M}\p{N}]/u;
+const WORD_CHAR = /[\p{L}\p{M}\p{N}]/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -88,14 +83,7 @@ const Interned = Schema.Struct({ conditions: Schema.Array(Element.Condition), ..
             const resolve = (atoms: readonly number[]) => Option.all(atoms.map((at) => Array.get(conditions, at)));
             return Option.all({
                 scopes: Option.all(container.scopes.map((scope) => Option.map(resolve(scope.atoms), (atoms) => ({ ...scope, atoms })))),
-                controls: Option.all(
-                    Record.map(controls, (control) =>
-                        Option.match(control.presence, {
-                            onNone: () => Option.some({ ...control, presence: Option.none() }),
-                            onSome: (presence) => Option.map(Option.all(Record.map(presence, resolve)), (resolved) => ({ ...control, presence: Option.some(resolved) })),
-                        }),
-                    ),
-                ),
+                controls: Option.all(Record.map(controls, (control) => Option.match(control.presence, { onNone: () => Option.some({ ...control, presence: Option.none() }), onSome: (presence) => Option.map(Option.all(Record.map(presence, resolve)), (resolved) => ({ ...control, presence: Option.some(resolved) })) }))),
             }).pipe(
                 Option.map(({ scopes, controls: resolved }) => ({ container: { ...container, scopes }, controls: resolved })),
                 Effect.fromOption(() => new SchemaIssue.InvalidValue({ message: `condition index out of bounds (length ${conditions.length})` }, interned, options)),
@@ -105,23 +93,11 @@ const Interned = Schema.Struct({ conditions: Schema.Array(Element.Condition), ..
             const conditions = Array.dedupe([...container.scopes.flatMap(Struct.get('atoms')), ...Array.filterMap(Record.values(controls), ({ presence }) => Result.fromOption(presence, Function.constVoid)).flatMap(({ present, absent }) => [...present, ...absent])]);
             const positions = HashMap.fromIterable(conditions.map((atom, at) => [atom, at] as const));
             const place = Array.map((atom: typeof Element.Condition.Type) => HashMap.getUnsafe(positions, atom));
-            return {
-                conditions,
-                container: { ...container, scopes: container.scopes.map((scope) => ({ ...scope, atoms: place(scope.atoms) })) },
-                controls: Record.map(controls, (control) => ({ ...control, presence: Option.map(control.presence, Struct.evolve({ present: place, absent: place })) })),
-            };
+            return { conditions, container: { ...container, scopes: container.scopes.map((scope) => ({ ...scope, atoms: place(scope.atoms) })) }, controls: Record.map(controls, (control) => ({ ...control, presence: Option.map(control.presence, Struct.evolve({ present: place, absent: place })) })) };
         }),
     }),
 );
-const applications = Table.make(
-    'applications',
-    {
-        bundle: Schema.String,
-        language: Schema.String,
-        body: Schema.fromJsonString(ApplicationState),
-    },
-    { key: ['bundle', 'language'], documents: { body: [] } },
-);
+const applications = Table.make('applications', { bundle: Schema.String, language: Schema.String, body: Schema.fromJsonString(ApplicationState) }, { key: ['bundle', 'language'], documents: { body: [] } });
 const containers = Table.make('containers', { ...Struct.pick(applications.schema.fields, ['bundle', 'language']), locator: Element.Locator, body: Schema.fromJsonString(Interned) }, { key: ['bundle', 'language', 'locator'], documents: { body: [Schema.fromJsonString(Entry)] } });
 
 const Change = Data.taggedEnum<Change>();
@@ -151,13 +127,7 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
             Record.keys(
                 Record.filter(
                     controls,
-                    ({ retired, opens, label, kind, options }) =>
-                        Option.isNone(retired) &&
-                        ((kind === 'choice' && Option.isNone(options)) ||
-                            Option.match(opens, {
-                                onSome: (target) => !Record.has(held, target),
-                                onNone: () => Option.exists(label, ({ text }) => text.endsWith('…') || text.endsWith('...')),
-                            })),
+                    ({ retired, opens, label, kind, options }) => Option.isNone(retired) && ((kind === 'choice' && Option.isNone(options)) || Option.match(opens, { onSome: (target) => !Record.has(held, target), onNone: () => Option.exists(label, ({ text }) => text.endsWith('…') || text.endsWith('...')) })),
                 ),
             ).map((control) => ({ container, control })),
         );
@@ -370,10 +340,7 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
         return [
             InterfaceDescription.make(describedOptions.modifyAll(Array.map(Array.map((option) => ({ ...option, ...learned.pipe(HashMap.get(option.locator), Option.getOrUndefined) }))))(described)),
             (seen.some(([locator, stated]) => !held.pipe(HashMap.get(locator), Option.contains(stated))) ? build : Option.none()).pipe(
-                Option.match({
-                    onNone: () => this,
-                    onSome: (at) => new InterfaceMap({ containers: this.containers, application: { ...this.application, options: { ...Record.filter(this.application.options, (_, under) => builds.includes(under)), [at]: Array.fromIterable(learned) } } }),
-                }),
+                Option.match({ onNone: () => this, onSome: (at) => new InterfaceMap({ containers: this.containers, application: { ...this.application, options: { ...Record.filter(this.application.options, (_, under) => builds.includes(under)), [at]: Array.fromIterable(learned) } } }) }),
             ),
         ];
     }
@@ -404,27 +371,20 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
 
     observePointer(pointer: (typeof Element.InterfaceTree.Type)['pointer']): InterfaceMap {
         const { builds, cursors } = this.application;
-        return Option.match(
-            Option.all({
-                build: Array.head(builds),
-                tool: Option.fromUndefinedOr(pointer?.tool),
-                cursor: Option.filterMap(Option.fromUndefinedOr(pointer?.cursor), Filter.tagged('custom')),
-            }),
-            {
-                onNone: () => this,
-                onSome: ({ build, tool, cursor: { digest } }) =>
-                    new InterfaceMap({
-                        containers: this.containers,
-                        application: {
-                            ...this.application,
-                            cursors: Record.makeReducerUnion(Record.makeReducerUnion(Record.makeReducerUnion(Number.ReducerSum))).combine(
-                                Record.filter(cursors, (_, at) => builds.includes(at)),
-                                { [build]: { [digest]: { [tool]: 1 } } },
-                            ),
-                        },
-                    }),
-            },
-        );
+        return Option.match(Option.all({ build: Array.head(builds), tool: Option.fromUndefinedOr(pointer?.tool), cursor: Option.filterMap(Option.fromUndefinedOr(pointer?.cursor), Filter.tagged('custom')) }), {
+            onNone: () => this,
+            onSome: ({ build, tool, cursor: { digest } }) =>
+                new InterfaceMap({
+                    containers: this.containers,
+                    application: {
+                        ...this.application,
+                        cursors: Record.makeReducerUnion(Record.makeReducerUnion(Record.makeReducerUnion(Number.ReducerSum))).combine(
+                            Record.filter(cursors, (_, at) => builds.includes(at)),
+                            { [build]: { [digest]: { [tool]: 1 } } },
+                        ),
+                    },
+                }),
+        });
     }
 
     // --- [STORAGE]
@@ -441,10 +401,7 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
     >('@rasm/macos-automation/interface/map.node/Store');
     static readonly read = Effect.fn('InterfaceMap.read')(function* (bundle: string, language: string) {
         const [held, entries] = yield* Effect.annotateLogs(Effect.all([Table.get(applications, { bundle, language }), Table.select(containers, { bundle: [bundle], language: [language] })]), { bundle, language });
-        return new InterfaceMap({
-            application: Option.match(held, { onNone: () => InterfaceMap.empty.application, onSome: Struct.get('body') }),
-            containers: Record.fromIterableWith(entries, ({ locator, body }) => [locator, body]),
-        });
+        return new InterfaceMap({ application: Option.match(held, { onNone: () => InterfaceMap.empty.application, onSome: Struct.get('body') }), containers: Record.fromIterableWith(entries, ({ locator, body }) => [locator, body]) });
     });
     static readonly open = Effect.fn('InterfaceMap.open')(function* (bundle: string, language: string) {
         const [loaded, user, sql, services] = yield* Effect.all([InterfaceMap.read(bundle, language), Effect.sync(() => userInfo()), SqlClient.SqlClient, Effect.context<Storage>()]);

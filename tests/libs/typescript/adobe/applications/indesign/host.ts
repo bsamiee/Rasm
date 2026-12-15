@@ -42,12 +42,7 @@ vi.mock('adobe:indesign', async () => {
             return this.name;
         }
     }
-    return {
-        default: {
-            Enumerator,
-            ...effect.Record.map(enumerations, (names, kind) => effect.Record.fromIterableWith(names, (name) => [name, new Enumerator(kind, name)])),
-        },
-    };
+    return { default: { Enumerator, ...effect.Record.map(enumerations, (names, kind) => effect.Record.fromIterableWith(names, (name) => [name, new Enumerator(kind, name)])) } };
 });
 vi.mock('../../../../../../libs/typescript/adobe/applications/indesign/scripting/model.node.ts', async () => {
     const effect = await import('effect');
@@ -60,17 +55,11 @@ vi.mock('../../../../../../libs/typescript/adobe/applications/indesign/scripting
         ChangeTextPreference: { changeTo: {} },
         FindChangeTextOption: { caseSensitive: {} },
     };
-    return {
-        readModel: () => effect.Schema.encodeSync(effect.Schema.fromJsonString(effect.Schema.Unknown))({ classes: effect.Record.map(fields, (each) => ({ fields: effect.Record.map(each, (field) => ({ settable: true, classes: [], ...field })), methods: {} })), enumerations }),
-    };
+    return { readModel: () => effect.Schema.encodeSync(effect.Schema.fromJsonString(effect.Schema.Unknown))({ classes: effect.Record.map(fields, (each) => ({ fields: effect.Record.map(each, (field) => ({ settable: true, classes: [], ...field })), methods: {} })), enumerations }) };
 });
 
 const Host = {
-    collection: <T>(items: readonly T[]) => ({
-        length: items.length,
-        everyItem: () => ({ getElements: () => [...items] }),
-        item: (index: number) => items[index],
-    }),
+    collection: <T>(items: readonly T[]) => ({ length: items.length, everyItem: () => ({ getElements: () => [...items] }), item: (index: number) => items[index] }),
     dom,
     hosted: <A, E, R>(effect: Effect.Effect<A, E, R>, app: object = {}) =>
         Effect.flatMap(InDesign.make, (host) =>

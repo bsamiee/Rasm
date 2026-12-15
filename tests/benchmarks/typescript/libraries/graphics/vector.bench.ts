@@ -41,16 +41,7 @@ const close = (actual: number, expected: number, tolerance = 1e-5) => Math.abs(a
 
 const pathShape = (path: Path) => ({
     structure: path.contours.map(({ closed, segments }) => ({ closed, tags: segments.map(({ _tag }) => _tag) })),
-    points: path.contours.flatMap(({ start, segments }) => [
-        start,
-        ...segments.flatMap(
-            Path.Segment.match({
-                Line: ({ to }) => [to],
-                Quad: ({ control, to }) => [control, to],
-                Cubic: ({ control1, control2, to }) => [control1, control2, to],
-            }),
-        ),
-    ]),
+    points: path.contours.flatMap(({ start, segments }) => [start, ...segments.flatMap(Path.Segment.match({ Line: ({ to }) => [to], Quad: ({ control, to }) => [control, to], Cubic: ({ control1, control2, to }) => [control1, control2, to] }))]),
 });
 
 const lensArea = (a: number, b: number, distance: number) => a ** 2 * Math.acos((distance ** 2 + a ** 2 - b ** 2) / (2 * distance * a)) + b ** 2 * Math.acos((distance ** 2 + b ** 2 - a ** 2) / (2 * distance * b)) - Math.sqrt((-distance + a + b) * (distance + a - b) * (distance - a + b) * (distance + a + b)) / 2;

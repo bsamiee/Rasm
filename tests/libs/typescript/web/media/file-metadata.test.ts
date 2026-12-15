@@ -40,17 +40,7 @@ it.live(
     'normalizes EXIF zoned capture dates, prefers original over created, and retains complete camera identity',
     () =>
         Effect.gen(function* () {
-            const file = yield* tagged('original.jpg', {
-                DateTimeOriginal: '2024:04:13 15:42:07',
-                OffsetTimeOriginal: '+03:30',
-                CreateDate: '2021:01:02 01:02:03',
-                OffsetTimeDigitized: '+00:00',
-                Make: 'Nikon',
-                Model: 'Z 8',
-                LensModel: 'NIKKOR Z 24-70mm f/2.8 S',
-                Creator: 'Architect',
-                Copyright: 'Studio',
-            });
+            const file = yield* tagged('original.jpg', { DateTimeOriginal: '2024:04:13 15:42:07', OffsetTimeOriginal: '+03:30', CreateDate: '2021:01:02 01:02:03', OffsetTimeDigitized: '+00:00', Make: 'Nikon', Model: 'Z 8', LensModel: 'NIKKOR Z 24-70mm f/2.8 S', Creator: 'Architect', Copyright: 'Studio' });
             const engine = yield* MetadataEngine;
             const result = yield* engine.read(file);
 

@@ -14,10 +14,7 @@ const precondition = (current: Option.Option<{ readonly etag?: string | undefine
     );
 
 const Provider = {
-    layers: <C, E, R>(make: (config: C) => Effect.Effect<ObjectStorage['Service'], E, R>) => ({
-        layer: (config: C) => Layer.effect(ObjectStorage, make(config)),
-        layerConfig: (config: Config.Config<C>) => config.pipe(Effect.flatMap(make), Layer.effect(ObjectStorage)),
-    }),
+    layers: <C, E, R>(make: (config: C) => Effect.Effect<ObjectStorage['Service'], E, R>) => ({ layer: (config: C) => Layer.effect(ObjectStorage, make(config)), layerConfig: (config: Config.Config<C>) => config.pipe(Effect.flatMap(make), Layer.effect(ObjectStorage)) }),
     signExpiry: (key: string, expiresIn: Duration.Input = Duration.minutes(15), maximum: Duration.Duration = Duration.days(7)) =>
         Duration.fromInputUnsafe(expiresIn).pipe(Duration.max(Duration.seconds(1)), Option.liftPredicate(Predicate.and(Duration.isFinite, Duration.isLessThanOrEqualTo(maximum))), Effect.fromOption(ObjectStorageError.of({ _tag: 'ExpiryOutOfRange' }, 'sign', key))),
     precondition,

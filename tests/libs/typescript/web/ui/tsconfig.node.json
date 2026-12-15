@@ -1,26 +1,12 @@
 {
     "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "noEmit": true,
-        "lib": ["esnext", "dom"],
-        "types": ["node"]
-    },
+    "compilerOptions": { "noEmit": true, "lib": ["esnext", "dom"], "types": ["node"] },
     "exclude": ["**/*.browser.test.ts"],
     "references": [
-        {
-            "path": "../../../../../libs/typescript/graphics/color"
-        },
-        {
-            "path": "../../../../../libs/typescript/graphics/iconography"
-        },
-        {
-            "path": "../../../../../libs/typescript/typography/typesetting"
-        },
-        {
-            "path": "../../../../../libs/typescript/web/ui"
-        },
-        {
-            "path": "../../../../support/typescript/testing"
-        }
+        { "path": "../../../../../libs/typescript/graphics/color" },
+        { "path": "../../../../../libs/typescript/graphics/iconography" },
+        { "path": "../../../../../libs/typescript/typography/typesetting" },
+        { "path": "../../../../../libs/typescript/web/ui" },
+        { "path": "../../../../support/typescript/testing" }
     ]
 }

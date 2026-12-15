@@ -1,9 +1,1 @@
-{
-    "manifestVersion": 5,
-    "id": "app.rasm.atelier.photoshop",
-    "name": "Atelier Photoshop",
-    "version": "0.1.0",
-    "host": { "app": "PS", "minVersion": "27.11.0", "data": { "loadEvent": "startup" } },
-    "entrypoints": [],
-    "requiredPermissions": { "localFileSystem": "fullAccess", "allowCodeGenerationFromStrings": true }
-}
+{ "manifestVersion": 5, "id": "app.rasm.atelier.photoshop", "name": "Atelier Photoshop", "version": "0.1.0", "host": { "app": "PS", "minVersion": "27.11.0", "data": { "loadEvent": "startup" } }, "entrypoints": [], "requiredPermissions": { "localFileSystem": "fullAccess", "allowCodeGenerationFromStrings": true } }

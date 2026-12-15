@@ -45,10 +45,7 @@ describe('Site SSR and state transitions', () => {
             const jointsId = Portfolio.Entry.fields.id.make('0a9b8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d');
             const encodedPortfolio = yield* Schema.encodeEffect(Portfolio)(Portfolio.make({ name: ' Studio Rasm ', introduction: '  ', entries: [Portfolio.Entry.make({ id: jointsId, kind: 'study', title: 'Timber Joints ' })] }));
 
-            expect(encodedPortfolio).toStrictEqual({
-                name: 'Studio Rasm',
-                entries: [{ id: jointsId, kind: 'study', title: 'Timber Joints', compositions: [] }],
-            });
+            expect(encodedPortfolio).toStrictEqual({ name: 'Studio Rasm', entries: [{ id: jointsId, kind: 'study', title: 'Timber Joints', compositions: [] }] });
 
             const roundTripped = yield* Schema.encodeEffect(SiteState.Bootstrap)(readProps(SiteCases.storedPlacements.props)).pipe(Effect.flatMap(Schema.decodeUnknownEffect(SiteState.Bootstrap)));
 

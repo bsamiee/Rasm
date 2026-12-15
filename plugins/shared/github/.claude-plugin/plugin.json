@@ -1,12 +1,6 @@
 {
     "name": "github",
     "description": "GitHub Actions workflows, actions, runners, caches, tokens, releases, and run-history diagnosis",
-    "author": {
-        "name": "Bardia Samiee"
-    },
-    "interface": {
-        "displayName": "GitHub",
-        "shortDescription": "GitHub Actions workflows, runners, caches, and run history",
-        "brandColor": "#090909"
-    }
+    "author": { "name": "Bardia Samiee" },
+    "interface": { "displayName": "GitHub", "shortDescription": "GitHub Actions workflows, runners, caches, and run history", "brandColor": "#090909" }
 }

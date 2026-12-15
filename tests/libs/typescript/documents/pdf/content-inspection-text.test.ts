@@ -121,16 +121,7 @@ describe('Raster colorspaces, premultiplied-to-straight LUT, and encoding', () =
                     Effect.acquireRelease(
                         Effect.sync(() => pixmap.getColorSpace()),
                         (space) => Effect.sync(() => space?.destroy()),
-                    ).pipe(
-                        Effect.map((space) => ({
-                            width: pixmap.getWidth(),
-                            height: pixmap.getHeight(),
-                            components: pixmap.getNumberOfComponents(),
-                            space: space?.getType(),
-                            alpha: pixmap.getAlpha() !== 0,
-                            resolution: [pixmap.getXResolution(), pixmap.getYResolution()],
-                        })),
-                    ),
+                    ).pipe(Effect.map((space) => ({ width: pixmap.getWidth(), height: pixmap.getHeight(), components: pixmap.getNumberOfComponents(), space: space?.getType(), alpha: pixmap.getAlpha() !== 0, resolution: [pixmap.getXResolution(), pixmap.getYResolution()] }))),
                 ),
                 Effect.scoped,
             );
@@ -177,13 +168,7 @@ describe('Raster colorspaces, premultiplied-to-straight LUT, and encoding', () =
             const bytes = yield* Fixtures.singlePage('Encode test', { width: 72, height: 72 });
             const encoded = yield* Document.open(bytes).pipe(
                 Effect.flatMap((doc) => Raster.render({ document: doc, index: 0 }, { resolution: 72, colorSpace: 'RGB' })),
-                Effect.flatMap((pixmap) =>
-                    Effect.all({
-                        png: Raster.encode(pixmap, Raster.Format.cases.Png.make({})),
-                        jpeg: Raster.encode(pixmap, Raster.Format.cases.Jpeg.make({ quality: 85 })),
-                        pam: Raster.encode(pixmap, Raster.Format.cases.Pam.make({})),
-                    }),
-                ),
+                Effect.flatMap((pixmap) => Effect.all({ png: Raster.encode(pixmap, Raster.Format.cases.Png.make({})), jpeg: Raster.encode(pixmap, Raster.Format.cases.Jpeg.make({ quality: 85 })), pam: Raster.encode(pixmap, Raster.Format.cases.Pam.make({})) })),
                 Effect.scoped,
             );
             assert.deepStrictEqual(Array.from(encoded.png.subarray(0, 4)), [...PNG_MAGIC]);
@@ -215,8 +200,8 @@ describe('Text extraction, Geometric XY-cut ordering, and Layout.search', () => 
             );
             const contentText = contentLayout.text();
             const geometricText = geometricLayout.text();
-            assert.deepStrictEqual(contentText.match(/(?:Right|Left)Column(?:Top|Bottom)/gu), ['RightColumnTop', 'RightColumnBottom', 'LeftColumnTop', 'LeftColumnBottom']);
-            assert.deepStrictEqual(geometricText.match(/(?:Right|Left)Column(?:Top|Bottom)/gu), ['LeftColumnTop', 'LeftColumnBottom', 'RightColumnTop', 'RightColumnBottom']);
+            assert.deepStrictEqual(contentText.match(/(?:Left|Right)Column(?:Bottom|Top)/gv), ['RightColumnTop', 'RightColumnBottom', 'LeftColumnTop', 'LeftColumnBottom']);
+            assert.deepStrictEqual(geometricText.match(/(?:Left|Right)Column(?:Bottom|Top)/gv), ['LeftColumnTop', 'LeftColumnBottom', 'RightColumnTop', 'RightColumnBottom']);
         }),
     );
 
@@ -239,7 +224,7 @@ describe('Text extraction, Geometric XY-cut ordering, and Layout.search', () => 
             assert.strictEqual(layout.search('resume').length, 0);
             assert.strictEqual(layout.search('resume', { ignoreCase: true }).length, 1);
             assert.strictEqual(layout.search('caf\u00E9', { ignoreCase: true, ignoreDiacritics: true }).length, 1);
-            assert.strictEqual(layout.search(/#\d{4}/u).length, 1);
+            assert.strictEqual(layout.search(/#\d{4}/v).length, 1);
             const words = layout.words();
             assert.deepStrictEqual(
                 words.map(({ text }) => text),
@@ -345,10 +330,7 @@ describe('OptionalContent lifecycle and Comparison diffs', () => {
 
             assert.deepStrictEqual(result.sameText, []);
             assert.deepStrictEqual(
-                result.diffText.filter(Comparison.Change.guards.Replaced).map(({ before, after }) => ({
-                    before: before.map(({ page, words }) => ({ page, words: words.map(({ text }) => text) })),
-                    after: after.map(({ page, words }) => ({ page, words: words.map(({ text }) => text) })),
-                })),
+                result.diffText.filter(Comparison.Change.guards.Replaced).map(({ before, after }) => ({ before: before.map(({ page, words }) => ({ page, words: words.map(({ text }) => text) })), after: after.map(({ page, words }) => ({ page, words: words.map(({ text }) => text) })) })),
                 [{ before: [{ page: 0, words: ['Beta'] }], after: [{ page: 0, words: ['Delta'] }] }],
             );
             assert.strictEqual(result.diffText.length, 1);

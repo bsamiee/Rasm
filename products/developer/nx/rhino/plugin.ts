@@ -14,26 +14,12 @@ const YAK_PLATFORMS: Record.ReadonlyRecord<string, 'mac' | 'win'> = { darwin: 'm
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({
-        outputPath: Plugin.outputPath,
-        ...Struct.Record(['source', 'yakSource'], Schema.optionalKey(Schema.NonEmptyString)),
-        yakCredential: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Za-z_]\w*$/u)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('YAK_TOKEN'))),
-    }),
+    Schema.Struct({ outputPath: Plugin.outputPath, ...Struct.Record(['source', 'yakSource'], Schema.optionalKey(Schema.NonEmptyString)), yakCredential: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Z_a-z]\w*$/v)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('YAK_TOKEN'))) }),
 ) {}
 
 const decodeReport = Schema.decodeEffect(
     Schema.fromJsonString(
-        Schema.Struct({
-            nodes: Schema.Array(
-                Schema.Struct({
-                    ...Struct.Record(['file', 'name', 'targetExt'], Schema.String),
-                    publishable: Schema.Boolean,
-                    version: Schema.NullOr(Schema.String),
-                    ...Struct.Record(['platforms', 'imports'], Schema.Array(Schema.String)),
-                }),
-            ),
-            variables: Schema.Array(Schema.String),
-        }),
+        Schema.Struct({ nodes: Schema.Array(Schema.Struct({ ...Struct.Record(['file', 'name', 'targetExt'], Schema.String), publishable: Schema.Boolean, version: Schema.NullOr(Schema.String), ...Struct.Record(['platforms', 'imports'], Schema.Array(Schema.String)) })), variables: Schema.Array(Schema.String) }),
     ),
 );
 
@@ -60,12 +46,7 @@ const plugin = Plugin({
                     report.nodes.filter(({ file }) => missedSet.has(file)),
                     ({ file, name, targetExt, publishable, version, platforms, imports }) => {
                         const root = posix.dirname(file);
-                        const stamps = {
-                            sources: Array.dedupe([...NxWorkspace.ancestorsOrSelf(root).map((at) => posix.join(escapeGlob(at), Analyzer.settings)), ...[file, ...imports].map(escapeGlob), ...sources]),
-                            installed,
-                            executables: ['dotnet'],
-                            environment: Array.dedupe(['DOTNET_ROOT', ...report.variables]),
-                        };
+                        const stamps = { sources: Array.dedupe([...NxWorkspace.ancestorsOrSelf(root).map((at) => posix.join(escapeGlob(at), Analyzer.settings)), ...[file, ...imports].map(escapeGlob), ...sources]), installed, executables: ['dotnet'], environment: Array.dedupe(['DOTNET_ROOT', ...report.variables]) };
                         const isYak = publishable && YAK_EXTENSIONS.has(targetExt.toLowerCase());
                         const released = isYak && version !== null;
                         const outputPath = context.resolveOutput(options.outputPath, root, name).replaceAll('{version}', version ?? '');
@@ -88,16 +69,7 @@ const plugin = Plugin({
                                           [root]: {
                                               name,
                                               metadata: { technologies: ['rhino', 'yak'] },
-                                              ...(released && {
-                                                  release: {
-                                                      version: {
-                                                          versionActionsOptions: {
-                                                              manifests: [posix.basename(file)],
-                                                              ...(options.yakSource !== undefined && { source: options.yakSource }),
-                                                          },
-                                                      },
-                                                  },
-                                              }),
+                                              ...(released && { release: { version: { versionActionsOptions: { manifests: [posix.basename(file)], ...(options.yakSource !== undefined && { source: options.yakSource }) } } } }),
                                               targets: [
                                                   {
                                                       verb: 'pack',
@@ -108,38 +80,16 @@ const plugin = Plugin({
                                                           cache: true,
                                                           dependsOn: [buildName],
                                                           inputs: ['default', { dependentTasksOutputFiles: '**/*', transitive: true }, context.platformInput, { runtime: 'yak version' }],
-                                                          options: {
-                                                              ...(resolvedSource !== undefined && { source: resolvedSource }),
-                                                              outputPath,
-                                                              platform: yakPlatform,
-                                                              outputs: [posix.join(escapeGlob(outputPath), '*.yak')],
-                                                          },
+                                                          options: { ...(resolvedSource !== undefined && { source: resolvedSource }), outputPath, platform: yakPlatform, outputs: [posix.join(escapeGlob(outputPath), '*.yak')] },
                                                           metadata: { description: `Packs ${name} into a Rhino Yak archive` },
                                                       },
                                                   },
                                                   {
                                                       verb: 'install',
                                                       technology: 'yak',
-                                                      target: {
-                                                          executor: context.executor('install'),
-                                                          options: { name },
-                                                          dependsOn: [packName],
-                                                          inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }],
-                                                          parallelism: false,
-                                                          metadata: { description: `Installs ${name} into Rhino through yak install` },
-                                                      },
+                                                      target: { executor: context.executor('install'), options: { name }, dependsOn: [packName], inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }], parallelism: false, metadata: { description: `Installs ${name} into Rhino through yak install` } },
                                                   },
-                                                  ...(released
-                                                      ? [
-                                                            context.publish({
-                                                                technology: 'yak',
-                                                                dependsOn: [packName],
-                                                                files: ['**/[!.]*.yak'],
-                                                                options: { commands: [pushCommand], credentials: [options.yakCredential] },
-                                                                description: `Publishes ${name} .yak archives to the Rhino Yak server`,
-                                                            }),
-                                                        ]
-                                                      : []),
+                                                  ...(released ? [context.publish({ technology: 'yak', dependsOn: [packName], files: ['**/[!.]*.yak'], options: { commands: [pushCommand], credentials: [options.yakCredential] }, description: `Publishes ${name} .yak archives to the Rhino Yak server` })] : []),
                                               ],
                                           },
                                       },

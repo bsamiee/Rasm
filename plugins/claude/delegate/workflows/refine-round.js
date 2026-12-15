@@ -16,7 +16,7 @@ export const meta = {
 const { guidance, files, focus, base } = args;
 
 const REVIEWERS = ['claude', 'codex', 'antigravity'];
-const OUT = `.artifacts/delegate/refine-round/${Array.from(focus.toLowerCase().matchAll(/[a-z0-9]+/gu), ([word]) => word)
+const OUT = `.artifacts/delegate/refine-round/${Array.from(focus.toLowerCase().matchAll(/[0-9a-z]+/gv), ([word]) => word)
     .join('-')
     .slice(0, 40)}-${[...files.join('\n')].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 7).toString(36)}`;
 
@@ -60,16 +60,12 @@ const LANE = strict({
         strict({ line, kind: choice(['site-left', 'surface-added', 'fake-reduction', 'statement-form', 'deciding-string', 'hardcoded-value', 'extra-pass', 'missed-member', 'consumer-break', 'capability-lost']), left: text, cause: strict({ path: text, line: { anyOf: [line, { type: 'null' }] }, quote: text }) }),
     ),
 });
-const REPORT = strict({
-    files: list(strict({ file: AT.file, verdict: choice(['improved', 'reshuffled', 'regressed']), statements: count })),
-    edits: list(strict({ path: text, old: text, new: text, evidence: list(strict(AT)) })),
-    code: list(strict({ ...AT, defect: text, fix: text })),
-});
+const REPORT = strict({ files: list(strict({ file: AT.file, verdict: choice(['improved', 'reshuffled', 'regressed']), statements: count })), edits: list(strict({ path: text, old: text, new: text, evidence: list(strict(AT)) })), code: list(strict({ ...AT, defect: text, fix: text })) });
 const HOSTED = strict({ report: { anyOf: [REPORT, { type: 'null' }] } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const inside = (path) => guidance.some((root) => `/${path}/`.includes(`/${root.replace(/(?<!\/)\/+$/u, '')}/`));
+const inside = (path) => guidance.some((root) => `/${path}/`.includes(`/${root.replace(/(?<!\/)\/+$/v, '')}/`));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -169,14 +165,7 @@ const edits = Object.groupBy(
             REVIEWERS.flatMap((by) => (reports[by]?.edits ?? []).map((edit) => ({ ...edit, by }))),
             ({ path }) => path,
         ),
-    ).flatMap(([path, proposed]) =>
-        Object.entries(Object.groupBy(proposed, ({ old }) => old)).map(([old, group]) => ({
-            path,
-            old,
-            reviewers: new Set(group.map(({ by }) => by)).size,
-            proposals: group.map(({ by, new: rebuilt, evidence }) => ({ by, new: rebuilt, evidence })),
-        })),
-    ),
+    ).flatMap(([path, proposed]) => Object.entries(Object.groupBy(proposed, ({ old }) => old)).map(([old, group]) => ({ path, old, reviewers: new Set(group.map(({ by }) => by)).size, proposals: group.map(({ by, new: rebuilt, evidence }) => ({ by, new: rebuilt, evidence })) }))),
     ({ path }) => (inside(path) ? 'guidance' : 'outside'),
 );
 
@@ -227,11 +216,7 @@ ${RULES}
 ]);
 
 return {
-    scores: files.map((file) => ({
-        file,
-        counts: lanes.find((lane) => lane.file === file)?.counts ?? null,
-        ...Object.fromEntries(REVIEWERS.map((name) => [name, (reports[name]?.files ?? []).filter((judged) => judged.file === file).map(({ verdict, statements }) => ({ verdict, statements }))[0] ?? null])),
-    })),
+    scores: files.map((file) => ({ file, counts: lanes.find((lane) => lane.file === file)?.counts ?? null, ...Object.fromEntries(REVIEWERS.map((name) => [name, (reports[name]?.files ?? []).filter((judged) => judged.file === file).map(({ verdict, statements }) => ({ verdict, statements }))[0] ?? null])) })),
     outside: edits.outside ?? [],
     missing,
     paths: { code: files, guidance: [...new Set((edits.guidance ?? []).map(({ path }) => path))] },

@@ -143,7 +143,7 @@ it.effect(
         const text = encoded.join('');
         assert.include(text, 'id: evt-17\n');
         assert.include(text, 'event: com.example.order\n');
-        assert.match(text, /\n\n$/u);
+        assert.match(text, /\n\n$/v);
     }),
 );
 
@@ -175,13 +175,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const received = '{"specversion":"1.0","id":"remote-8","source":"/sensors","type":"com.example.temperature","data":{"celsius":15}}';
         const written = yield* Ref.make<readonly (string | Uint8Array | Socket.CloseEvent)[]>([]);
-        const socket = Socket.make({
-            reader: Effect.succeed({ pull: Effect.succeed([received] as const), upgrade: Socket.SocketUpgradeError.unsupported }),
-            writer: Effect.succeed({
-                write: (frame) => Ref.update(written, Array.append(frame)),
-                writeAll: (frames) => Ref.update(written, Array.appendAll(frames)),
-            }),
-        });
+        const socket = Socket.make({ reader: Effect.succeed({ pull: Effect.succeed([received] as const), upgrade: Socket.SocketUpgradeError.unsupported }), writer: Effect.succeed({ write: (frame) => Ref.update(written, Array.append(frame)), writeAll: (frames) => Ref.update(written, Array.appendAll(frames)) }) });
         const incoming = yield* WebSocketBinding.stream(JsonFormat.event, socket).pipe(Stream.take(1), Stream.runCollect);
         assert.deepStrictEqual(
             incoming.map(({ id, data: payload }) => ({ id, payload })),

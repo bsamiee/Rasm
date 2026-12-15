@@ -3,7 +3,7 @@ import { Schema, SchemaTransformation, String } from 'effect';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const TAG_LENGTH = 4;
-const TAG = /^[\u{21}-\u{7E}]+ *$/u;
+const TAG = /^[\u{21}-\u{7E}]+ *$/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

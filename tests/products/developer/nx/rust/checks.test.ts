@@ -52,13 +52,7 @@ describe('check', () => {
         { case: 'Clippy alone', link: 'one', body: '1 + 0', clippyPasses: false },
         { case: 'both tools', link: 'missing_item', body: '1 + 0', clippyPasses: false },
     ])('retains failures from $case and limits the Clippy configuration to linting', async ({ link, body, clippyPasses }, { workspace }) => {
-        const graph = await workspace
-            .write({
-                ...crates,
-                '.cargo/config.toml': '[build]\nwarnings = "deny"\n',
-                'crates/kit/src/lib.rs': `/// See [${link}].\npub fn one() -> u32 { ${body} }\n`,
-            })
-            .graph(rust);
+        const graph = await workspace.write({ ...crates, '.cargo/config.toml': '[build]\nwarnings = "deny"\n', 'crates/kit/src/lib.rs': `/// See [${link}].\npub fn one() -> u32 { ${body} }\n` }).graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
 
         const checks = await workspace.batch(runCargo, { graph, projects: ['kit'], target: 'check' });

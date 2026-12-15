@@ -78,13 +78,7 @@ describe('tests-layout', () => {
     it('accepts absent test trees and ignores gitignored caches', async () => {
         await expect(checked({})).resolves.toStrictEqual([]);
         await expect(
-            checked({
-                '.gitignore': 'node_modules/\n.cache/\n',
-                'tests/benchmarks/typescript/nx/node_modules/dependency/support/helper.ts': '',
-                'tests/libs/typescript/data/.cache/generated.bench.ts': '',
-                'tests/support/python/.gitignore': 'generated/\n',
-                'tests/support/python/generated/pyproject.toml': '',
-            }),
+            checked({ '.gitignore': 'node_modules/\n.cache/\n', 'tests/benchmarks/typescript/nx/node_modules/dependency/support/helper.ts': '', 'tests/libs/typescript/data/.cache/generated.bench.ts': '', 'tests/support/python/.gitignore': 'generated/\n', 'tests/support/python/generated/pyproject.toml': '' }),
         ).resolves.toStrictEqual([]);
     });
 

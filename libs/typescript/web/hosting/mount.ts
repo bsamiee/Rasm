@@ -35,14 +35,7 @@ type Options<ReadinessErr = never> = {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const STATUSES = {
-    Unavailable: 'ServiceUnavailable',
-    Unconfigured: 'ServiceUnavailable',
-    Missing: 'InternalServerError',
-    Invalid: 'InternalServerError',
-    Unsupported: 'InternalServerError',
-    Limited: 'TooManyRequests',
-} as const satisfies Record<HostingError['reason']['_tag'], HttpStatus.Literal>;
+const STATUSES = { Unavailable: 'ServiceUnavailable', Unconfigured: 'ServiceUnavailable', Missing: 'InternalServerError', Invalid: 'InternalServerError', Unsupported: 'InternalServerError', Limited: 'TooManyRequests' } as const satisfies Record<HostingError['reason']['_tag'], HttpStatus.Literal>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -96,18 +89,15 @@ const problems = HttpRouter.middleware(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-class Mount extends Context.Service<
-    Mount,
-    {
-        readonly waitUntil: <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.Effect<void>;
-        readonly purge?: (tags: Array.NonEmptyReadonlyArray<string>) => Effect.Effect<void, HostingError>;
-    }
->()('@rasm/web-hosting/mount') {
+class Mount extends Context.Service<Mount, { readonly waitUntil: <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.Effect<void>; readonly purge?: (tags: Array.NonEmptyReadonlyArray<string>) => Effect.Effect<void, HostingError> }>()('@rasm/web-hosting/mount') {
     // --- [MOUNTING]
 
     static readonly make =
         <R, RServices, RRouter, ERouter, TImages extends { readonly input: (...args: never[]) => unknown } = never>(
-            bindings: (context: { readonly app: App; readonly options: Options<unknown> }) => Effect.Effect<
+            bindings: (context: {
+                readonly app: App;
+                readonly options: Options<unknown>;
+            }) => Effect.Effect<
                 {
                     readonly runtime: { readonly [K in 'Sqlite' | 'Bucket' | 'Postgres' as Lowercase<K>]: (variable: string) => Effect.Effect<BoundSchemas<TImages>[K]['Type'], Config.ConfigError | Schema.SchemaError | HostingError> } & {
                         readonly kv?: (variable: string) => Effect.Effect<BoundSchemas<TImages>['Kv']['Type'], Config.ConfigError | Schema.SchemaError | HostingError>;

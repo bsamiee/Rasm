@@ -34,17 +34,7 @@ class RenderJob {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Fixture = {
-    hosted: ({
-        accepts = true,
-        getJob,
-        categories,
-        presets,
-    }: {
-        readonly accepts?: boolean | ((event: string) => boolean);
-        readonly getJob?: (id: string) => unknown;
-        readonly categories?: unknown;
-        readonly presets?: (format: string) => unknown;
-    } = {}) => {
+    hosted: ({ accepts = true, getJob, categories, presets }: { readonly accepts?: boolean | ((event: string) => boolean); readonly getJob?: (id: string) => unknown; readonly categories?: unknown; readonly presets?: (format: string) => unknown } = {}) => {
         const job = new RenderJob('j1', GROUP);
         const progressItem = { referenceId: 71, getProgressState: () => 'encoding' };
         const category = { id: 'p2', getProgressItems: () => ({ length: 2, 0: { referenceId: 42, getProgressState: () => 'pending' }, 1: progressItem }) };

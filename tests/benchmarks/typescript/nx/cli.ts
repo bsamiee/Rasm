@@ -23,20 +23,10 @@ runMain(
             const loadGraph = Effect.gen(function* () {
                 setWorkspaceRoot(workspace);
                 resetWorkspaceContext();
-                const graph = yield* Effect.tryPromise({
-                    try: () => createProjectGraphAsync({ exitOnError: false }),
-                    catch: NxError.from({ _tag: 'Refused', detail: 'could not construct the project graph' }, workspace),
-                });
+                const graph = yield* Effect.tryPromise({ try: () => createProjectGraphAsync({ exitOnError: false }), catch: NxError.from({ _tag: 'Refused', detail: 'could not construct the project graph' }, workspace) });
                 return { graph, probes: yield* ProbeFixture.select(graph) };
             });
-            return yield* suites[suite]({
-                workspace,
-                mode,
-                paired,
-                nxJson: readNxJsonFromDisk(workspace),
-                profiles: join(workspace, '.artifacts/bench/nx/profiles'),
-                loadGraph,
-            });
+            return yield* suites[suite]({ workspace, mode, paired, nxJson: readNxJsonFromDisk(workspace), profiles: join(workspace, '.artifacts/bench/nx/profiles'), loadGraph });
         }),
     }).pipe(Effect.provide(layer)),
 );

@@ -33,12 +33,7 @@ const cloudflareConfig = <const E extends Record.ReadonlyRecord<string, App['env
     const addAssets = assetKeys.length === 0 && worker.assets !== undefined && !Record.has(workerEnv, App.workerAssets.binding);
     const assetBinding = assetKeys[0] ?? (addAssets ? App.workerAssets.binding : undefined);
     const localSigning: NonNullable<WorkerConfig['env']> = Record.some(app.env, (binding, variable) => App.Binding.$is('Bucket')(binding) && devByVariable[variable]?.remote !== true)
-        ? {
-              AWS_ENDPOINT_URL_S3: bindings.text<string>(CorePaths.R2_S3),
-              AWS_REGION: bindings.text<string>('auto'),
-              AWS_ACCESS_KEY_ID: bindings.text<string>(name),
-              AWS_SECRET_ACCESS_KEY: bindings.text<string>(name),
-          }
+        ? { AWS_ENDPOINT_URL_S3: bindings.text<string>(CorePaths.R2_S3), AWS_REGION: bindings.text<string>('auto'), AWS_ACCESS_KEY_ID: bindings.text<string>(name), AWS_SECRET_ACCESS_KEY: bindings.text<string>(name) }
         : {};
     return Array.head([
         ...Record.keys(workerEnv).filter((variable) => variable === App.workerAssets.variable || variable === App.environmentVariable || Record.has(app.env, variable) || (variable === App.workerAssets.binding && assetKeys.length === 0 && worker.assets !== undefined && Predicate.isObject(workerEnv[variable]))),

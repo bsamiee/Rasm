@@ -53,11 +53,7 @@ const search = Effect.fnUntraced(function* (query: Query, scopes: readonly unkno
                         : hits.map((hit: Text | PageItem) => {
                               const text = Option.liftPredicate(hit, InDesign.text);
                               const placed = Option.match(text, { onNone: () => Option.liftPredicate(hit, InDesign.item), onSome: ({ parentTextFrames }) => Option.filter(Array.head(parentTextFrames), InDesign.item) });
-                              return {
-                                  specifier: hit.toSpecifier(),
-                                  text: Option.map(text, ({ contents }) => Array.ensure<unknown>(contents).map(spellText).join('')),
-                                  page: placed.pipe(Option.flatMapNullishOr(Struct.get('parentPage')), Option.map(Struct.get('name'))),
-                              };
+                              return { specifier: hit.toSpecifier(), text: Option.map(text, ({ contents }) => Array.ensure<unknown>(contents).map(spellText).join('')), page: placed.pipe(Option.flatMapNullishOr(Struct.get('parentPage')), Option.map(Struct.get('name'))) };
                           }),
                 catch: refused,
             });
@@ -65,10 +61,7 @@ const search = Effect.fnUntraced(function* (query: Query, scopes: readonly unkno
             return { count: { matches: countItems(hits), changes }, matches };
         }, Effect.scoped),
     );
-    return {
-        count: Struct.makeReducer({ matches: Number.ReducerSum, changes: Option.makeReducer(Number.ReducerSum) }).combineAll(Iterable.map(found, Struct.get('count'))),
-        matches: Array.flatMap(found, Struct.get('matches')),
-    };
+    return { count: Struct.makeReducer({ matches: Number.ReducerSum, changes: Option.makeReducer(Number.ReducerSum) }).combineAll(Iterable.map(found, Struct.get('count'))), matches: Array.flatMap(found, Struct.get('matches')) };
 }, Effect.scoped);
 const findChange = (query: Query, scopes: readonly InDesignDOMObject<unknown>[]) => (Option.isSome(query.change) ? InDesign.commit(`Change ${query.mode}`, search(query, scopes)) : search(query, scopes));
 

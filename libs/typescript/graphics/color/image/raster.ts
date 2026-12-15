@@ -21,13 +21,7 @@ const integer = <A extends RasterArray>(array: Samples<A>) => {
 
 const float = <A extends RasterArray>(array: Samples<A>) => ({ array, scale: 1, quantize: Function.identity<number> });
 
-const SAMPLES = {
-    Uint8Array: integer<Uint8Array>(Uint8Array),
-    Uint8ClampedArray: integer<Uint8ClampedArray>(Uint8ClampedArray),
-    Uint16Array: integer<Uint16Array>(Uint16Array),
-    Float16Array: float<Float16Array>(Float16Array),
-    Float32Array: float<Float32Array>(Float32Array),
-};
+const SAMPLES = { Uint8Array: integer<Uint8Array>(Uint8Array), Uint8ClampedArray: integer<Uint8ClampedArray>(Uint8ClampedArray), Uint16Array: integer<Uint16Array>(Uint16Array), Float16Array: float<Float16Array>(Float16Array), Float32Array: float<Float32Array>(Float32Array) };
 
 const RGB_SPACES = Record.values(spaces).filter(Schema.is(Schema.instanceOf(RGBColorSpace)));
 
@@ -41,13 +35,9 @@ const Associated = Schema.TemplateLiteralParser([Rgba, Rgba, Rgba, Rgba]).pipe(S
 const Channels = Schema.TaggedUnion({ Opaque: { order: Opaque }, Straight: { order: Associated }, Premultiplied: { order: Associated } });
 
 class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Raster')(
-    Schema.Struct({
-        width: Pixels,
-        height: Pixels,
-        space: Color.fields.space,
-        channels: Channels,
-        data: Schema.Union(Record.values(SAMPLES).map(({ array }) => Schema.instanceOf(array))),
-    }).check(Schema.makeFilter(({ width, height, channels: { order }, data }) => data.length === width * height * order.length || `${data.length} samples hold no ${width}x${height} ${order.join('')} raster`)),
+    Schema.Struct({ width: Pixels, height: Pixels, space: Color.fields.space, channels: Channels, data: Schema.Union(Record.values(SAMPLES).map(({ array }) => Schema.instanceOf(array))) }).check(
+        Schema.makeFilter(({ width, height, channels: { order }, data }) => data.length === width * height * order.length || `${data.length} samples hold no ${width}x${height} ${order.join('')} raster`),
+    ),
 ) {
     // --- [SCHEMAS]
 
@@ -130,11 +120,7 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
                 output[dstBase + offset] = pos === -1 ? row.scale : (this.data[srcBase + pos] ?? 0);
             });
         });
-        return Raster.make({
-            ...this,
-            channels: isAssociated(order) ? Channels.matchOrElse(this.channels, { Premultiplied: () => Channels.cases.Premultiplied.make({ order }) }, () => Channels.cases.Straight.make({ order })) : Channels.cases.Opaque.make({ order }),
-            data: output,
-        });
+        return Raster.make({ ...this, channels: isAssociated(order) ? Channels.matchOrElse(this.channels, { Premultiplied: () => Channels.cases.Premultiplied.make({ order }) }, () => Channels.cases.Straight.make({ order })) : Channels.cases.Opaque.make({ order }), data: output });
     }
 }
 

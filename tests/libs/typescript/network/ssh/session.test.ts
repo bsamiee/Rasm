@@ -176,11 +176,7 @@ Sshd.describe('sessions and spawner', (methods) => {
             assert.strictEqual((yield* spawner.string(stderrPiped)).trim(), 'TO-ERR');
             const ignored = yield* spawner.string(ChildProcess.make('sh', ['-c', 'echo visible; echo hidden >&2'], { stderr: 'ignore' }));
             assert.strictEqual(ignored.trim(), 'visible');
-            const transduced = yield* spawner.string(
-                ChildProcess.make('printf', ['hello'], {
-                    stdout: Sink.collect<Uint8Array>().pipe(Sink.map((chunks) => new TextEncoder().encode(new TextDecoder().decode(Bytes.concat(chunks)).toUpperCase()))),
-                }),
-            );
+            const transduced = yield* spawner.string(ChildProcess.make('printf', ['hello'], { stdout: Sink.collect<Uint8Array>().pipe(Sink.map((chunks) => new TextEncoder().encode(new TextDecoder().decode(Bytes.concat(chunks)).toUpperCase()))) }));
             assert.strictEqual(transduced, 'HELLO');
             const layerOut = yield* Effect.scoped(
                 Effect.gen(function* () {

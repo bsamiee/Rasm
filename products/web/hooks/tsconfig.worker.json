@@ -1,31 +1,13 @@
 {
     "extends": "../../../tsconfig.base.json",
-    "compilerOptions": {
-        "outDir": "${configDir}/.types",
-        "noEmit": true,
-        "module": "preserve",
-        "customConditions": ["workerd"],
-        "types": ["@cloudflare/workers-types", "vite/client"]
-    },
+    "compilerOptions": { "outDir": "${configDir}/.types", "noEmit": true, "module": "preserve", "customConditions": ["workerd"], "types": ["@cloudflare/workers-types", "vite/client"] },
     "include": ["server", ".cloudflare/types"],
     "references": [
-        {
-            "path": "./tsconfig.node.json"
-        },
-        {
-            "path": "../../../libs/typescript/messaging/webhooks"
-        },
-        {
-            "path": "../../../libs/typescript/web/hosting/tsconfig.lib.json"
-        },
-        {
-            "path": "../../../libs/typescript/web/hosting/tsconfig.worker.json"
-        },
-        {
-            "path": "../../../libs/typescript/data/database"
-        },
-        {
-            "path": "../../../libs/typescript/observability/telemetry/tsconfig.lib.json"
-        }
+        { "path": "./tsconfig.node.json" },
+        { "path": "../../../libs/typescript/messaging/webhooks" },
+        { "path": "../../../libs/typescript/web/hosting/tsconfig.lib.json" },
+        { "path": "../../../libs/typescript/web/hosting/tsconfig.worker.json" },
+        { "path": "../../../libs/typescript/data/database" },
+        { "path": "../../../libs/typescript/observability/telemetry/tsconfig.lib.json" }
     ]
 }

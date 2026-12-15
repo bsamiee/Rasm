@@ -7,11 +7,7 @@ import type { Inventory } from '#/inventory';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const caches = {
-    nixCache: { protect: true, abortMultipartUpload: Duration.days(2) },
-    nxCache: { protect: true, abortMultipartUpload: Duration.days(1), expire: { '': Duration.days(30) } },
-    ciCache: { protect: false, abortMultipartUpload: Duration.days(1), expire: { '': Duration.days(14) } },
-};
+const caches = { nixCache: { protect: true, abortMultipartUpload: Duration.days(2) }, nxCache: { protect: true, abortMultipartUpload: Duration.days(1), expire: { '': Duration.days(30) } }, ciCache: { protect: false, abortMultipartUpload: Duration.days(1), expire: { '': Duration.days(14) } } };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -36,14 +32,7 @@ const createBuildCaches = ({ domain, cloudflare: { accountId, buckets: bucketNam
                 enabled: true,
                 expression: `(http.host eq "${nixCacheHost}" and starts_with(http.request.uri.path, "/nar/"))`,
                 action: 'set_cache_settings',
-                actionParameters: {
-                    cache: true,
-                    edgeTtl: {
-                        mode: 'override_origin',
-                        default: Duration.toSeconds(Duration.days(30)),
-                        statusCodeTtls: [{ statusCode: 404, value: -1 }],
-                    },
-                },
+                actionParameters: { cache: true, edgeTtl: { mode: 'override_origin', default: Duration.toSeconds(Duration.days(30)), statusCodeTtls: [{ statusCode: 404, value: -1 }] } },
             },
             {
                 ref: 'nix_cache_metadata',
@@ -51,22 +40,11 @@ const createBuildCaches = ({ domain, cloudflare: { accountId, buckets: bucketNam
                 enabled: true,
                 expression: `(http.host eq "${nixCacheHost}" and (ends_with(http.request.uri.path, ".narinfo") or http.request.uri.path eq "/nix-cache-info"))`,
                 action: 'set_cache_settings',
-                actionParameters: {
-                    cache: true,
-                    edgeTtl: {
-                        mode: 'bypass_by_default',
-                        statusCodeTtls: [{ statusCode: 200, value: Duration.toSeconds(Duration.minutes(5)) }],
-                    },
-                },
+                actionParameters: { cache: true, edgeTtl: { mode: 'bypass_by_default', statusCodeTtls: [{ statusCode: 200, value: Duration.toSeconds(Duration.minutes(5)) }] } },
             },
         ],
     });
-    return {
-        ...buckets,
-        ciCacheReadCredentials: createR2Credentials(`${bucketNames.ciCache}-read-r2`, { buckets: [buckets.ciCache.bucket], access: ['Read'], title: `${bucketNames.ciCache} Read R2` }),
-        nixCacheDomain,
-        nixCacheRules,
-    };
+    return { ...buckets, ciCacheReadCredentials: createR2Credentials(`${bucketNames.ciCache}-read-r2`, { buckets: [buckets.ciCache.bucket], access: ['Read'], title: `${bucketNames.ciCache} Read R2` }), nixCacheDomain, nixCacheRules };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

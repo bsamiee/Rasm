@@ -55,18 +55,7 @@ const make = <const F extends Record.ReadonlyRecord<string, Field>>(fields: F, o
     const validated = (form: (typeof validation.State)['Type']) =>
         validation.validate(
             form,
-            Record.intersection(form.values, fields, (text, { schema = Schema.String }) =>
-                AsyncResult.success(
-                    String.isEmpty(text)
-                        ? []
-                        : Schema.decodeResult(schema)(text).pipe(
-                              Result.match({
-                                  onSuccess: () => [],
-                                  onFailure: ({ issue }) => Array.map(issues(issue).issues, ({ message }) => message),
-                              }),
-                          ),
-                ),
-            ),
+            Record.intersection(form.values, fields, (text, { schema = Schema.String }) => AsyncResult.success(String.isEmpty(text) ? [] : Schema.decodeResult(schema)(text).pipe(Result.match({ onSuccess: () => [], onFailure: ({ issue }) => Array.map(issues(issue).issues, ({ message }) => message) })))),
         );
     return OpenTui.component({
         name: 'Form',
@@ -106,10 +95,7 @@ const make = <const F extends Record.ReadonlyRecord<string, Field>>(fields: F, o
         subscriptions: ({ model: { focus }, props: { submit } }) => [
             KeyMap.subscribe([
                 ...KeyMap.traverse(stops, focus, { to: (index) => Message.Focused({ index }) }),
-                Option.match(Array.get(labels, focus + 1), {
-                    onNone: () => ({ on: 'accept', message: Message.Submitted(), desc: submit }) as const,
-                    onSome: (next) => ({ on: 'accept', message: Message.Focused({ index: focus + 1 }), desc: next }) as const,
-                }),
+                Option.match(Array.get(labels, focus + 1), { onNone: () => ({ on: 'accept', message: Message.Submitted(), desc: submit }) as const, onSome: (next) => ({ on: 'accept', message: Message.Focused({ index: focus + 1 }), desc: next }) as const }),
                 { on: 'dismiss', message: Message.Cancelled() },
             ]),
         ],

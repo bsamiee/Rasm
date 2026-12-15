@@ -5,10 +5,7 @@ import { PdfError } from '#/errors';
 
 const FILES = { input: 'input.pdf', output: 'output.pdf' } as const;
 const EXIT = { Clean: 0, Warnings: 3, Errors: 2 } as const;
-const ARGV = {
-    Write: (options: readonly string[]) => [FILES.input, ...options, FILES.output],
-    Inspect: (options: readonly string[]) => [FILES.input, ...options],
-} as const;
+const ARGV = { Write: (options: readonly string[]) => [FILES.input, ...options, FILES.output], Inspect: (options: readonly string[]) => [FILES.input, ...options] } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -50,11 +47,7 @@ const run = Effect.fn('Qpdf.run')(function* (job: { readonly mode: keyof typeof 
             const output = Array.findFirst(qpdf.FS.readdir('/'), (name) => name === FILES.output).pipe(Option.map((name) => qpdf.FS.readFile(name)));
             return { output, stdout: lines.stdout, stderr: lines.stderr, code };
         },
-        catch: (cause) =>
-            Option.match(decodeExitStatus(cause), {
-                onNone: () => PdfError.of({ _tag: 'Engine', engine: 'qpdf' }, subject, cause),
-                onSome: ({ status }) => PdfError.of({ _tag: 'Exit', engine: 'qpdf', code: status }, subject, lines.stderr),
-            }),
+        catch: (cause) => Option.match(decodeExitStatus(cause), { onNone: () => PdfError.of({ _tag: 'Engine', engine: 'qpdf' }, subject, cause), onSome: ({ status }) => PdfError.of({ _tag: 'Exit', engine: 'qpdf', code: status }, subject, lines.stderr) }),
     });
 });
 
@@ -73,12 +66,7 @@ const Qpdf = {
         );
         const linearized = yield* dumped.code === EXIT.Errors
             ? Effect.succeed(false)
-            : decodeDump(dumped.stdout.join('\n')).pipe(
-                  Effect.mapBoth({
-                      onFailure: PdfError.from({ _tag: 'Engine', engine: 'qpdf' }, '--json'),
-                      onSuccess: ({ qpdf: [, objects] }) => Record.values(objects).some((object) => Option.exists(decodeLinearization(object), ({ value }) => value['/L'] === bytes.length)),
-                  }),
-              );
+            : decodeDump(dumped.stdout.join('\n')).pipe(Effect.mapBoth({ onFailure: PdfError.from({ _tag: 'Engine', engine: 'qpdf' }, '--json'), onSuccess: ({ qpdf: [, objects] }) => Record.values(objects).some((object) => Option.exists(decodeLinearization(object), ({ value }) => value['/L'] === bytes.length)) }));
         return { status, linearized, messages: [...checked.stdout, ...checked.stderr] };
     }),
 } as const;

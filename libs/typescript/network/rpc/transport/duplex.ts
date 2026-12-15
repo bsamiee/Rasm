@@ -12,11 +12,7 @@ interface ConnectOptions<Local extends Rpc.Any, Remote extends Rpc.Any, Flatten 
     readonly local: RpcGroup.RpcGroup<Local>;
     readonly remote: RpcGroup.RpcGroup<Remote>;
     readonly server?: NonNullable<Parameters<typeof RpcServer.make<Local>>[1]> | undefined;
-    readonly client?:
-        | (Omit<NonNullable<Parameters<typeof RpcClient.make>[1]>, 'flatten'> & {
-              readonly flatten?: Flatten | undefined;
-          })
-        | undefined;
+    readonly client?: (Omit<NonNullable<Parameters<typeof RpcClient.make>[1]>, 'flatten'> & { readonly flatten?: Flatten | undefined }) | undefined;
     readonly pingInterval?: Duration.Input | undefined;
     readonly pingTimeout?: Duration.Input | undefined;
     readonly onPingTimeout?: Effect.Effect<void> | undefined;
@@ -60,10 +56,7 @@ const makePinger = Effect.fnUntraced(function* <E>(writePing: Effect.Effect<void
         const expired = current.awaitingResponse && clock.currentTimeMillisUnsafe() - current.lastSeen >= timeoutMillis;
         return expired ? latch.open : Effect.sync(() => MutableRef.set(state, { ...current, awaitingResponse: true })).pipe(Effect.andThen(sendPing));
     }).pipe(Effect.delay(interval), Effect.forever, Effect.interruptible, Effect.forkScoped);
-    return {
-        timeout: latch.await,
-        received: Effect.sync(() => MutableRef.set(state, { lastSeen: clock.currentTimeMillisUnsafe(), awaitingResponse: false })),
-    };
+    return { timeout: latch.await, received: Effect.sync(() => MutableRef.set(state, { lastSeen: clock.currentTimeMillisUnsafe(), awaitingResponse: false })) };
 });
 
 const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote extends Rpc.Any, Flatten extends boolean>(socket: Socket.Socket, options: DialOptions<Local, Remote, Flatten>, reconnect: boolean) {

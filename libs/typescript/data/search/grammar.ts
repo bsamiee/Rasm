@@ -12,9 +12,9 @@ type Span<S extends string, K extends string> = Data.TaggedEnum<{
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const TOKEN = /(?<![^\s"])-?(?:[^\s":]+:"(?:\\.|[^"\\])*(?:"|$)|"(?:\\.|[^"\\])*(?:"|$)|\S+)/gu;
-const ESCAPED_CLOSING_QUOTE = /(?<!\\)(?:\\\\)*\\"$/u;
-const ESCAPED_CHAR = /\\(?<escaped>.)/gu;
+const TOKEN = /(?<![^\s"])-?(?:[^\s":]+:"(?:\\.|[^"\\])*(?:"|$)|"(?:\\.|[^"\\])*(?:"|$)|\S+)/gv;
+const ESCAPED_CLOSING_QUOTE = /(?<!\\)(?:\\\\)*\\"$/v;
+const ESCAPED_CHAR = /\\(?<escaped>.)/gv;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -86,28 +86,13 @@ class Grammar<S extends string = never, F extends string = never, G extends stri
             }),
         );
         const { scopes, filters, negated, phrases, terms, free } = Array.reduce(sourceSpans, emptyParsed<S, F | G>(), (state, entry) => this.#collect(entry)(state));
-        return {
-            scopes: scopes.pipe(Chunk.toReadonlyArray, Array.dedupe),
-            filters: Chunk.toReadonlyArray(filters),
-            negated: Chunk.toReadonlyArray(negated),
-            phrases: Chunk.toReadonlyArray(phrases),
-            terms: Chunk.toReadonlyArray(terms),
-            freeText: Chunk.toReadonlyArray(free).join(' '),
-            sourceSpans,
-        };
+        return { scopes: scopes.pipe(Chunk.toReadonlyArray, Array.dedupe), filters: Chunk.toReadonlyArray(filters), negated: Chunk.toReadonlyArray(negated), phrases: Chunk.toReadonlyArray(phrases), terms: Chunk.toReadonlyArray(terms), freeText: Chunk.toReadonlyArray(free).join(' '), sourceSpans };
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const emptyParsed = <S extends string, K extends string>() => ({
-    scopes: Chunk.empty<S>(),
-    filters: Chunk.empty<{ readonly key: K; readonly value: string; readonly negated: boolean }>(),
-    negated: Chunk.empty<string>(),
-    phrases: Chunk.empty<string>(),
-    terms: Chunk.empty<string>(),
-    free: Chunk.empty<string>(),
-});
+const emptyParsed = <S extends string, K extends string>() => ({ scopes: Chunk.empty<S>(), filters: Chunk.empty<{ readonly key: K; readonly value: string; readonly negated: boolean }>(), negated: Chunk.empty<string>(), phrases: Chunk.empty<string>(), terms: Chunk.empty<string>(), free: Chunk.empty<string>() });
 
 const unquote = (text: string): string => (text.startsWith('"') ? text.slice(1, text.length > 1 && text.endsWith('"') && !ESCAPED_CLOSING_QUOTE.test(text) ? -1 : text.length).replaceAll(ESCAPED_CHAR, '$<escaped>') : text);
 

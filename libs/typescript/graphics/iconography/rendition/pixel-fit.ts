@@ -15,10 +15,7 @@ type Knot = { readonly axis: Axis; readonly at: number; readonly target: number 
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const AXES = {
-    x: { along: 'y', bounds: ['minX', 'maxX'] },
-    y: { along: 'x', bounds: ['minY', 'maxY'] },
-} as const satisfies Record<keyof Point, { readonly along: keyof Point; readonly bounds: readonly [keyof Box, keyof Box] }>;
+const AXES = { x: { along: 'y', bounds: ['minX', 'maxX'] }, y: { along: 'x', bounds: ['minY', 'maxY'] } } as const satisfies Record<keyof Point, { readonly along: keyof Point; readonly bounds: readonly [keyof Box, keyof Box] }>;
 const CAP_REACH = { butt: 0, round: 1 / 2, square: 1 / 2 } as const satisfies Record<typeof Path.Cap.Type, number>;
 const F26DOT6 = 2 ** -6;
 
@@ -26,11 +23,7 @@ const F26DOT6 = 2 ** -6;
 
 const Offset = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 / 2 }));
 
-class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>('PixelFit')({
-    scale: Schema.Finite.check(Schema.isGreaterThan(0)),
-    origin: Point,
-    minimum: Frame.Fit.cases.Snapped.fields.minimum,
-}) {
+class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>('PixelFit')({ scale: Schema.Finite.check(Schema.isGreaterThan(0)), origin: Point, minimum: Frame.Fit.cases.Snapped.fields.minimum }) {
     // --- [SCHEMAS]
 
     static readonly Crispness = Schema.Struct({ edges: Offset, stems: Offset, aligned: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })) });

@@ -10,11 +10,7 @@ import { searchForWorkspaceRoot } from 'vite';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ROLES = {
-    gated: { diagnostic: false, updateBaseline: false },
-    update: { diagnostic: false, updateBaseline: true },
-    diagnostic: { diagnostic: true, updateBaseline: false },
-} as const;
+const ROLES = { gated: { diagnostic: false, updateBaseline: false }, update: { diagnostic: false, updateBaseline: true }, diagnostic: { diagnostic: true, updateBaseline: false } } as const;
 const DEFAULT_INSTALL = ['pnpm', 'install', '--frozen-lockfile', '--offline'] as const;
 const DEFAULT_THRESHOLDS = { alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 1_000_000, tailRatio: 0.15, allocTolerance: 0.05 } as const;
 
@@ -61,19 +57,9 @@ const BenchCli = {
                 const paired = Option.isSome(baseRef);
                 yield* paired && (role.diagnostic || role.updateBaseline) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'paired --base-ref runs require a non-diagnostic mode without baseline updates' }, name)) : Effect.void;
                 const selectedSuites = suite === 'all' ? suites : [suite];
-                const staged = yield* Option.match(baseRef, {
-                    onNone: () => Effect.succeedNone,
-                    onSome: (ref) => BenchGate.base({ root: workspace, ref, ...(install !== null && { install }) }).pipe(Effect.asSome),
-                });
+                const staged = yield* Option.match(baseRef, { onNone: () => Effect.succeedNone, onSome: (ref) => BenchGate.base({ root: workspace, ref, ...(install !== null && { install }) }).pipe(Effect.asSome) });
                 const round = (rootDir: string, selected: Name) =>
-                    Effect.flatMap(measure({ workspace: rootDir, suite: selected, mode, paired }), (benchmarks) =>
-                        Schema.decodeEffect(Suite)({
-                            ecosystem,
-                            suite: selected,
-                            host: { platform, arch, nodeVersion: versions.node, v8Version: versions.v8, ...host },
-                            benchmarks,
-                        }),
-                    );
+                    Effect.flatMap(measure({ workspace: rootDir, suite: selected, mode, paired }), (benchmarks) => Schema.decodeEffect(Suite)({ ecosystem, suite: selected, host: { platform, arch, nodeVersion: versions.node, v8Version: versions.v8, ...host }, benchmarks }));
                 yield* Effect.forEach(
                     selectedSuites,
                     Effect.fnUntraced(function* (selected) {

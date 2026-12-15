@@ -9,17 +9,9 @@ import { assert, expect, it, onTestFinished, vi } from 'vitest';
 
 const VisitsSchema = Schema.Record(Schema.String, Schema.Finite);
 const PositiveId = Schema.Int.check(Schema.isGreaterThan(0));
-const ColorsSchema = Schema.Struct({
-    seed: Schema.NonEmptyString,
-    accent: Schema.NonEmptyString,
-});
-const IncomingFrame = Schema.TaggedUnion({
-    Ping: { id: Schema.Int },
-    Done: {},
-});
-const BinaryOutgoing = Schema.TaggedUnion({
-    Thumb: { url: Schema.String, blob: Schema.instanceOf(Blob) },
-});
+const ColorsSchema = Schema.Struct({ seed: Schema.NonEmptyString, accent: Schema.NonEmptyString });
+const IncomingFrame = Schema.TaggedUnion({ Ping: { id: Schema.Int }, Done: {} });
+const BinaryOutgoing = Schema.TaggedUnion({ Thumb: { url: Schema.String, blob: Schema.instanceOf(Blob) } });
 const EncodedOutgoing = Schema.Struct({ count: Schema.FiniteFromString });
 const CheckedOutgoing = Schema.Struct({ count: Schema.Int });
 
@@ -172,19 +164,7 @@ it('maps rejected storage calls into ExtensionError with Unreadable and Refused 
         clear: Effect.flip(Storage.clear('session')),
     }).pipe(Effect.runPromise);
 
-    expect({
-        get: reasons.get.reason._tag,
-        getMany: reasons.getMany.reason._tag,
-        set: reasons.set.reason._tag,
-        remove: reasons.remove.reason._tag,
-        clear: reasons.clear.reason._tag,
-    }).toStrictEqual({
-        get: 'Unreadable',
-        getMany: 'Unreadable',
-        set: 'Refused',
-        remove: 'Refused',
-        clear: 'Refused',
-    });
+    expect({ get: reasons.get.reason._tag, getMany: reasons.getMany.reason._tag, set: reasons.set.reason._tag, remove: reasons.remove.reason._tag, clear: reasons.clear.reason._tag }).toStrictEqual({ get: 'Unreadable', getMany: 'Unreadable', set: 'Refused', remove: 'Refused', clear: 'Refused' });
 });
 
 it('streams Chrome events with optional filters and detaches on stream end', async () => {
@@ -258,22 +238,10 @@ it('registers scoped sync and Effect handlers, isolates handler failures, and in
         yield* Effect.yieldNow;
         yield* Scope.close(scope, Exit.void);
 
-        return {
-            syncSeen: MutableRef.get(syncSeen),
-            syncFilters: syncSource.filters(),
-            handled: yield* Ref.get(handled),
-            interrupted: yield* Deferred.await(interrupted),
-            detached: { clicks: clicks.size(), hangs: hangs.size(), sync: syncSource.size() },
-        };
+        return { syncSeen: MutableRef.get(syncSeen), syncFilters: syncSource.filters(), handled: yield* Ref.get(handled), interrupted: yield* Deferred.await(interrupted), detached: { clicks: clicks.size(), hangs: hangs.size(), sync: syncSource.size() } };
     }).pipe(Effect.runPromise);
 
-    expect(result).toStrictEqual({
-        syncSeen: ['hello'],
-        syncFilters: [[{ tag: 'main' }]],
-        handled: ['tab:1', 'tab:2'],
-        interrupted: true,
-        detached: { clicks: 0, hangs: 0, sync: 0 },
-    });
+    expect(result).toStrictEqual({ syncSeen: ['hello'], syncFilters: [[{ tag: 'main' }]], handled: ['tab:1', 'tab:2'], interrupted: true, detached: { clicks: 0, hangs: 0, sync: 0 } });
 });
 
 it('resolves ExtensionEvents.once on first emission and cleans up on interruption', async () => {
@@ -291,11 +259,7 @@ it('resolves ExtensionEvents.once on first emission and cleans up on interruptio
         return { before, value, after: { source: source.size(), pending: pending.size() } };
     }).pipe(Effect.runPromise);
 
-    expect(result).toStrictEqual({
-        before: { source: 1, pending: 1 },
-        value: ['ready'],
-        after: { source: 0, pending: 0 },
-    });
+    expect(result).toStrictEqual({ before: { source: 1, pending: 1 }, value: ['ready'], after: { source: 0, pending: 0 } });
 });
 
 it('survives malformed incoming frames on Scripting.port with and without onDecodeError', async () => {
@@ -323,10 +287,7 @@ it('survives malformed incoming frames on Scripting.port with and without onDeco
         withoutHook.deliver({ _tag: 'Done' });
         withoutHook.closeRemote();
 
-        return {
-            hooked: yield* Fiber.join(collectHooked),
-            silent: yield* Fiber.join(collectSilent),
-        };
+        return { hooked: yield* Fiber.join(collectHooked), silent: yield* Fiber.join(collectSilent) };
     }).pipe(Effect.scoped, Effect.provide(Logger.layer([])), Effect.runPromise);
 
     expect(result).toStrictEqual({
@@ -379,14 +340,7 @@ it('encodes and validates outgoing payloads when outgoing schema is supplied, pr
         };
     }).pipe(Effect.scoped, Effect.runPromise);
 
-    expect(result).toStrictEqual({
-        sameBlob: true,
-        sameRawReference: true,
-        encodedPosted: [{ count: '42' }],
-        checkedPosted: [{ count: 7 }],
-        invalidIsSchemaError: true,
-        disconnectedReason: Option.some('Unavailable'),
-    });
+    expect(result).toStrictEqual({ sameBlob: true, sameRawReference: true, encodedPosted: [{ count: '42' }], checkedPosted: [{ count: 7 }], invalidIsSchemaError: true, disconnectedReason: Option.some('Unavailable') });
 });
 
 it('delivers bursts exceeding 64 synchronous frames over Scripting.port with zero dropped messages', async () => {

@@ -30,22 +30,10 @@ const SSR_PNG_DATA_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB
 
 const LightboxMessage = UiSchema.TaggedEnum({ Moved: { index: Schema.Int }, Closed: {} });
 
-const LightboxHost = Html.component({
-    name: 'LightboxHost',
-    props: Schema.Struct({ items: Schema.NonEmptyArray(Picture.Still) }),
-    model: Schema.Struct({ index: Schema.Int, open: Schema.Boolean }),
-    message: LightboxMessage,
-}).make({
+const LightboxHost = Html.component({ name: 'LightboxHost', props: Schema.Struct({ items: Schema.NonEmptyArray(Picture.Still) }), model: Schema.Struct({ index: Schema.Int, open: Schema.Boolean }), message: LightboxMessage }).make({
     init: () => ({ index: 0, open: true }),
-    update: {
-        Moved: ($, { index }) => $.evolve({ index }),
-        Closed: ($) => $.evolve({ open: false }),
-    },
-    view: (h, model) =>
-        Lightbox(h, {
-            props: { items: h.props.items, index: model.index, open: model.open, label: 'Project gallery' },
-            onEmit: { Moved: ({ index }) => LightboxMessage.Moved({ index }), Closed: () => LightboxMessage.Closed() },
-        }),
+    update: { Moved: ($, { index }) => $.evolve({ index }), Closed: ($) => $.evolve({ open: false }) },
+    view: (h, model) => Lightbox(h, { props: { items: h.props.items, index: model.index, open: model.open, label: 'Project gallery' }, onEmit: { Moved: ({ index }) => LightboxMessage.Moved({ index }), Closed: () => LightboxMessage.Closed() } }),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -108,15 +96,7 @@ describe('encoder', () => {
             assert.strictEqual(srgbSurface.colorSpace, 'srgb');
             assert.strictEqual(p3Surface.colorSpace, 'display-p3');
 
-            const croppedWebp = yield* Encoder.transcode(sourceCanvas, {
-                width: 320,
-                mime: 'image/webp',
-                quality: 0.9,
-                colorSpace: 'srgb',
-                surface: srgbSurface,
-                crop: { aspect: 1.6, focus: Rendition.Focus.make({ x: 0.5, y: 0 }) },
-                subject: 'cropped.webp',
-            });
+            const croppedWebp = yield* Encoder.transcode(sourceCanvas, { width: 320, mime: 'image/webp', quality: 0.9, colorSpace: 'srgb', surface: srgbSurface, crop: { aspect: 1.6, focus: Rendition.Focus.make({ x: 0.5, y: 0 }) }, subject: 'cropped.webp' });
             const webpBytes = new Uint8Array(yield* Effect.promise(() => croppedWebp.blob.arrayBuffer()));
             const webpHeader = new TextDecoder().decode(webpBytes.subarray(0, 12));
             assert.strictEqual(croppedWebp.rendition.width, 320);
@@ -145,13 +125,7 @@ describe('encoder', () => {
                 [[160, 120, 'image/webp']],
             );
 
-            const p3Png = yield* Encoder.transcode(sourceCanvas, {
-                width: 160,
-                mime: 'image/png',
-                colorSpace: 'display-p3',
-                surface: p3Surface,
-                subject: 'wide.png',
-            });
+            const p3Png = yield* Encoder.transcode(sourceCanvas, { width: 160, mime: 'image/png', colorSpace: 'display-p3', surface: p3Surface, subject: 'wide.png' });
             const pngBytes = new Uint8Array(yield* Effect.promise(() => p3Png.blob.arrayBuffer()));
             assert.deepStrictEqual([...pngBytes.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
             assert.strictEqual(p3Png.rendition.width, 160);
@@ -164,15 +138,7 @@ describe('encoder', () => {
             assert.isBelow(bottomRed, 80);
             assert.isAbove(bottomBlue, 180);
 
-            const mismatch = yield* Effect.flip(
-                Encoder.transcode(sourceCanvas, {
-                    width: 160,
-                    mime: 'image/png',
-                    colorSpace: 'srgb',
-                    surface: p3Surface,
-                    subject: 'mismatch.png',
-                }),
-            );
+            const mismatch = yield* Effect.flip(Encoder.transcode(sourceCanvas, { width: 160, mime: 'image/png', colorSpace: 'srgb', surface: p3Surface, subject: 'mismatch.png' }));
             assert.deepStrictEqual(mismatch.reason, { _tag: 'Unsupported' });
         }, Effect.scoped),
     );
@@ -218,18 +184,8 @@ describe('bitmap canvas, picture, and lightbox', () => {
             const [firstEncoded, secondEncoded] = yield* Effect.all([Encoder.transcode(firstCanvas, { width: 240, mime: 'image/png', colorSpace: 'srgb', subject: 'courtyard.png' }), Encoder.transcode(secondCanvas, { width: 240, mime: 'image/png', colorSpace: 'srgb', subject: 'elevation.png' })]);
             const [firstUrl, secondUrl] = yield* Effect.all([blobToDataUrl(firstEncoded.blob), blobToDataUrl(secondEncoded.blob)]);
 
-            const firstStill = Picture.Still.make({
-                image: { mime: 'image/png', width: 240, height: 160, color: '#011c30' },
-                src: firstUrl,
-                sources: [{ mime: 'image/png', width: 240, src: firstUrl }],
-                alt: Alt.cases.Described.make({ text: 'Courtyard facade' }),
-            });
-            const secondStill = Picture.Still.make({
-                image: { mime: 'image/png', width: 240, height: 160, color: '#103020' },
-                src: secondUrl,
-                sources: [{ mime: 'image/png', width: 240, src: secondUrl }],
-                alt: Alt.cases.Described.make({ text: 'South elevation' }),
-            });
+            const firstStill = Picture.Still.make({ image: { mime: 'image/png', width: 240, height: 160, color: '#011c30' }, src: firstUrl, sources: [{ mime: 'image/png', width: 240, src: firstUrl }], alt: Alt.cases.Described.make({ text: 'Courtyard facade' }) });
+            const secondStill = Picture.Still.make({ image: { mime: 'image/png', width: 240, height: 160, color: '#103020' }, src: secondUrl, sources: [{ mime: 'image/png', width: 240, src: secondUrl }], alt: Alt.cases.Described.make({ text: 'South elevation' }) });
 
             const pictureContainer = yield* createMainContainer;
             yield* BrowserHost.mountEffect(Picture, { ...firstStill, sizes: '240px', priority: 'visible' }, pictureContainer, { head: false });
@@ -279,12 +235,7 @@ describe('bitmap canvas, picture, and lightbox', () => {
         'hydrates Picture and Gallery via Ssr.ssr in Chromium',
         Effect.fnUntraced(
             function* () {
-                const still = {
-                    image: { mime: 'image/png' as const, width: 240, height: 160 },
-                    src: SSR_PNG_DATA_URL,
-                    sources: [{ mime: 'image/png' as const, width: 240, src: SSR_PNG_DATA_URL }],
-                    alt: { _tag: 'Described' as const, text: 'Courtyard facade' },
-                };
+                const still = { image: { mime: 'image/png' as const, width: 240, height: 160 }, src: SSR_PNG_DATA_URL, sources: [{ mime: 'image/png' as const, width: 240, src: SSR_PNG_DATA_URL }], alt: { _tag: 'Described' as const, text: 'Courtyard facade' } };
                 const pictureSsr = yield* Ssr.ssr(Picture, { ...still, sizes: '240px', priority: 'visible' });
                 const gallerySsr = yield* Ssr.ssr(Gallery, { items: [still], label: 'Project images', row: '160px', index: 0 });
                 assert.include(pictureSsr.adopted, '/MediaPicture');

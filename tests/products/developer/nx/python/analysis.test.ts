@@ -11,28 +11,13 @@ import { uv } from '#/uv';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const NESTED = {
-    'nested/proj/pyproject.toml': '[tool.uv.workspace]\nmembers = ["library"]\n',
-    'nested/proj/library/pyproject.toml': '[project]\nname = "library"\nversion = "0.1.0"\n',
-};
-const ADDED = {
-    'nested/proj/pyproject.toml': '[tool.uv.workspace]\nmembers = ["library", "added"]\n',
-    'nested/proj/added/pyproject.toml': '[project]\nname = "added"\nversion = "0.1.0"\n',
-};
+const NESTED = { 'nested/proj/pyproject.toml': '[tool.uv.workspace]\nmembers = ["library"]\n', 'nested/proj/library/pyproject.toml': '[project]\nname = "library"\nversion = "0.1.0"\n' };
+const ADDED = { 'nested/proj/pyproject.toml': '[tool.uv.workspace]\nmembers = ["library", "added"]\n', 'nested/proj/added/pyproject.toml': '[project]\nname = "added"\nversion = "0.1.0"\n' };
 const PACKAGED = { ...NESTED, 'nested/proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\n${uv.built}` };
 const SCRIPTED = { 'nested/proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\n\n[project.scripts]\nlibrary = "library:main"\n${uv.built}` };
-const ROOTED = {
-    'pyproject.toml': '[project]\nname = "root"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[tool.uv.workspace]\nmembers = ["proj/*"]\n',
-    'proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${uv.built}`,
-};
-const OTHER = {
-    'nested/other/pyproject.toml': '[tool.uv.workspace]\nmembers = ["pkg"]\n',
-    'nested/other/pkg/pyproject.toml': '[project]\nname = "pkg"\nversion = "0.1.0"\n',
-};
-const OTHER_ADDED = {
-    'nested/other/pyproject.toml': '[tool.uv.workspace]\nmembers = ["pkg", "extra"]\n',
-    'nested/other/extra/pyproject.toml': '[project]\nname = "extra"\nversion = "0.1.0"\n',
-};
+const ROOTED = { 'pyproject.toml': '[project]\nname = "root"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[tool.uv.workspace]\nmembers = ["proj/*"]\n', 'proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${uv.built}` };
+const OTHER = { 'nested/other/pyproject.toml': '[tool.uv.workspace]\nmembers = ["pkg"]\n', 'nested/other/pkg/pyproject.toml': '[project]\nname = "pkg"\nversion = "0.1.0"\n' };
+const OTHER_ADDED = { 'nested/other/pyproject.toml': '[tool.uv.workspace]\nmembers = ["pkg", "extra"]\n', 'nested/other/extra/pyproject.toml': '[project]\nname = "extra"\nversion = "0.1.0"\n' };
 const UNLOCKED = { 'proj/added/pyproject.toml': '[project]\nname = "added"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n' };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -94,7 +79,7 @@ describe('pure TypeScript uv.lock and pyproject analysis', () => {
 
         expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['added', 'library', 'root']);
         expect([checked, 'build' in (graph.nodes['library']?.data.targets ?? {}), 'build' in (relocked.nodes['library']?.data.targets ?? {})]).toStrictEqual([false, false, true]);
-        expect(warned.mock.calls).toStrictEqual([[expect.stringMatching(/^no checker, test, or build target from uv\.lock, uv lock rewrites it: /u)]]);
+        expect(warned.mock.calls).toStrictEqual([[expect.stringMatching(/^no checker, test, or build target from uv\.lock, uv lock rewrites it: /v)]]);
     });
 
     test('keeps the projects of every other lock while one lock fails', async ({ workspace }) => {
@@ -103,7 +88,7 @@ describe('pure TypeScript uv.lock and pyproject analysis', () => {
 
         const graphed = workspace.graph(python);
 
-        await expect(graphed).rejects.toSatisfy(refused(/^broken\/uv\.lock: undecodable \(broken\/pyproject\.toml\)/u));
+        await expect(graphed).rejects.toSatisfy(refused(/^broken\/uv\.lock: undecodable \(broken\/pyproject\.toml\)/v));
         await expect(graphed).rejects.toHaveProperty(['cause', 'partialProjectConfigurationsResult', 'projects', 'nested/proj/library', 'name'], 'library');
     });
 
@@ -113,10 +98,7 @@ describe('pure TypeScript uv.lock and pyproject analysis', () => {
         vi.stubEnv('UV_PROJECT', join(workspace.root, 'nested/other'));
 
         const graph = await workspace.graph(python);
-        workspace.write({
-            'nested/other/pyproject.toml': '[tool.uv.workspace]\nmembers = ["pkg", "stale"]\n',
-            'nested/other/stale/pyproject.toml': '[project]\nname = "stale"\nversion = "0.1.0"\n',
-        });
+        workspace.write({ 'nested/other/pyproject.toml': '[tool.uv.workspace]\nmembers = ["pkg", "stale"]\n', 'nested/other/stale/pyproject.toml': '[project]\nname = "stale"\nversion = "0.1.0"\n' });
         const rootCheck = await workspace.execute(runCommands, { graph, project: 'root', target: 'check--python' });
 
         expect([Record.keys(graph.nodes).toSorted(), rootCheck.success]).toStrictEqual([['library', 'other', 'pkg', 'root'], true]);

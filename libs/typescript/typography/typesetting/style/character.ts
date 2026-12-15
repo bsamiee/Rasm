@@ -34,11 +34,7 @@ const NUMERIC = {
     ordinal: { normal: {}, ordinal: { ordn: 1 } },
     zero: { normal: {}, 'slashed-zero': { zero: 1 } },
 } as const;
-const EAST_ASIAN = {
-    variant: { normal: {}, jis78: { jp78: 1 }, jis83: { jp83: 1 }, jis90: { jp90: 1 }, jis04: { jp04: 1 }, simplified: { smpl: 1 }, traditional: { trad: 1 } },
-    width: { normal: {}, 'full-width': { fwid: 1 }, 'proportional-width': { pwid: 1 } },
-    ruby: { normal: {}, ruby: { ruby: 1 } },
-} as const;
+const EAST_ASIAN = { variant: { normal: {}, jis78: { jp78: 1 }, jis83: { jp83: 1 }, jis90: { jp90: 1 }, jis04: { jp04: 1 }, simplified: { smpl: 1 }, traditional: { trad: 1 } }, width: { normal: {}, 'full-width': { fwid: 1 }, 'proportional-width': { pwid: 1 } }, ruby: { normal: {}, ruby: { ruby: 1 } } } as const;
 const ALTERNATES = { keywords: { historical: { normal: {}, 'historical-forms': { hist: 1 } } }, indexed: { stylistic: ['salt'], swash: ['swsh', 'cswh'], ornaments: ['ornm'], annotation: ['nalt'] } } as const;
 const OPTIONAL = Record.fromIterableWith(
     Record.values(LIGATURES).flatMap((group: Record.ReadonlyRecord<string, Features>) => Record.values(group).flatMap(Struct.keys)),
@@ -55,36 +51,18 @@ const Language = Schema.String.pipe(
         SchemaTransformation.transform({ decode: (tag) => Result.getOrElse(canonical(tag), () => tag), encode: Function.identity }),
     ),
 );
-const Leading = Schema.TaggedUnion({
-    Normal: {},
-    Auto: { ratio: Positive },
-    Fixed: { length: Positive },
-    Extents: { ratio: Positive.pipe(initial(Effect.succeed(1))) },
-});
-const Marks = Schema.Struct({
-    x: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))),
-    y: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))),
-});
+const Leading = Schema.TaggedUnion({ Normal: {}, Auto: { ratio: Positive }, Fixed: { length: Positive }, Extents: { ratio: Positive.pipe(initial(Effect.succeed(1))) } });
+const Marks = Schema.Struct({ x: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))), y: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))) });
 const Kerning = Schema.Literals(Struct.keys(KEYWORDS.kerning));
 const Weight = Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 1000 }));
 const Slope = Schema.TaggedUnion({
     Normal: {},
-    Italic: {
-        slant: Schema.OptionFromOptionalKey(Schema.Literals(Struct.keys(SLANTS))).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
-    },
-    Oblique: {
-        angle: Schema.Finite.check(Schema.isBetween({ minimum: -90, maximum: 90 })).pipe(initial(Effect.succeed(OBLIQUE))),
-    },
+    Italic: { slant: Schema.OptionFromOptionalKey(Schema.Literals(Struct.keys(SLANTS))).pipe(Schema.withConstructorDefault(Effect.succeedNone)) },
+    Oblique: { angle: Schema.Finite.check(Schema.isBetween({ minimum: -90, maximum: 90 })).pipe(initial(Effect.succeed(OBLIQUE))) },
 });
 const Allowance = Schema.Literals(['auto', 'none']);
-const Synthesis = Schema.Struct({
-    ...Struct.Record(['weight', 'smallCaps', 'position'], Allowance.pipe(Schema.withConstructorDefault(Effect.succeed('auto')))),
-    style: Schema.Literals([...Allowance.literals, 'oblique-only']).pipe(Schema.withConstructorDefault(Effect.succeed('auto'))),
-});
-const SizeAdjust = Schema.Struct({
-    metric: Schema.Literals(['ex-height', 'cap-height', 'ch-width', 'ic-width', 'ic-height']).pipe(initial(Effect.succeed('ex-height'))),
-    value: Schema.TaggedUnion({ FromFont: {}, Number: { ratio: NonNegative } }),
-});
+const Synthesis = Schema.Struct({ ...Struct.Record(['weight', 'smallCaps', 'position'], Allowance.pipe(Schema.withConstructorDefault(Effect.succeed('auto')))), style: Schema.Literals([...Allowance.literals, 'oblique-only']).pipe(Schema.withConstructorDefault(Effect.succeed('auto'))) });
+const SizeAdjust = Schema.Struct({ metric: Schema.Literals(['ex-height', 'cap-height', 'ch-width', 'ic-width', 'ic-height']).pipe(initial(Effect.succeed('ex-height'))), value: Schema.TaggedUnion({ FromFont: {}, Number: { ratio: NonNegative } }) });
 const keywords = Struct.lambda<Keywords>((table) => Schema.Literals(Struct.keys(table)).pipe(Schema.withConstructorDefault(Effect.succeed('normal' as const))));
 const Index = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 99 }));
 const Caps = keywords(KEYWORDS.caps);
@@ -100,18 +78,11 @@ const Alternates = Schema.Struct({
 });
 const Emoji = Schema.Literals(['normal', 'text', 'emoji', 'unicode']);
 const OpticalSizing = Schema.Literals(['auto', 'none']);
-const Transform = Schema.Struct({
-    case: Schema.Literals(['none', 'uppercase', 'lowercase', 'capitalize', 'math-auto']).pipe(Schema.withConstructorDefault(Effect.succeed('none'))),
-    ...Struct.Record(['fullWidth', 'fullSizeKana'], Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false)))),
-}).check(Schema.makeFilter(({ case: form, fullWidth, fullSizeKana }) => form !== 'math-auto' || (!fullWidth && !fullSizeKana), { expected: 'math-auto apart from full-width and full-size-kana' }));
+const Transform = Schema.Struct({ case: Schema.Literals(['none', 'uppercase', 'lowercase', 'capitalize', 'math-auto']).pipe(Schema.withConstructorDefault(Effect.succeed('none'))), ...Struct.Record(['fullWidth', 'fullSizeKana'], Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false)))) }).check(
+    Schema.makeFilter(({ case: form, fullWidth, fullSizeKana }) => form !== 'math-auto' || (!fullWidth && !fullSizeKana), { expected: 'math-auto apart from full-width and full-size-kana' }),
+);
 const Orientation = Schema.Literals(['mixed', 'upright', 'sideways']);
-const Combine = Schema.TaggedUnion({
-    None: {},
-    All: {},
-    Digits: {
-        count: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 4 })).pipe(initial(Effect.succeed(2))),
-    },
-});
+const Combine = Schema.TaggedUnion({ None: {}, All: {}, Digits: { count: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 4 })).pipe(initial(Effect.succeed(2))) } });
 const SpacingTrim = Schema.TaggedUnion({
     Positions: {
         start: Schema.Literals(['trim-start', 'space-start', 'space-first']).pipe(initial(Effect.succeed('trim-start'))),
@@ -131,10 +102,7 @@ const Autospacing = Schema.TaggedUnion({
     },
     Auto: {},
 });
-const Autospace = Schema.Struct({
-    spacing: Autospacing.pipe(Schema.withConstructorDefault(Effect.succeed(Autospacing.cases.Spaced.make({})))),
-    size: NonNegative.pipe(Schema.withConstructorDefault(Effect.succeed(0.125))),
-});
+const Autospace = Schema.Struct({ spacing: Autospacing.pipe(Schema.withConstructorDefault(Effect.succeed(Autospacing.cases.Spaced.make({})))), size: NonNegative.pipe(Schema.withConstructorDefault(Effect.succeed(0.125))) });
 
 class CharacterStyle extends Schema.Class<CharacterStyle, { readonly brand: unique symbol }>('CharacterStyle')({
     size: Positive.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
@@ -244,12 +212,7 @@ class CharacterStyle extends Schema.Class<CharacterStyle, { readonly brand: uniq
         return { text: pieces.map(Struct.get('value')).join(''), offset: (at: number) => offsets[at] ?? at };
     }
     lineHeight(face: { readonly ascender: number; readonly descender: number; readonly lineGap: number }, ink: { readonly ascent: number; readonly descent: number }) {
-        return Leading.match(this.leading, {
-            Normal: () => (face.ascender - face.descender + face.lineGap) * this.size,
-            Auto: ({ ratio }) => ratio * this.size,
-            Fixed: Struct.get('length'),
-            Extents: ({ ratio }) => (ink.ascent + ink.descent) * ratio,
-        });
+        return Leading.match(this.leading, { Normal: () => (face.ascender - face.descender + face.lineGap) * this.size, Auto: ({ ratio }) => ratio * this.size, Fixed: Struct.get('length'), Extents: ({ ratio }) => (ink.ascent + ink.descent) * ratio });
     }
 }
 

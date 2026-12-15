@@ -24,28 +24,14 @@ const Dash = Schema.TaggedUnion({
 
 const Profile = Schema.TaggedUnion({
     Uniform: {},
-    Variable: {
-        stops: Schema.NonEmptyArray(
-            Schema.Struct({
-                at: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
-                width: Schema.optionalKey(Box.Extent),
-                aspect: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
-                angle: Schema.optionalKey(Schema.Finite),
-                smooth: Schema.Boolean,
-            }),
-        ),
-    },
+    Variable: { stops: Schema.NonEmptyArray(Schema.Struct({ at: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), width: Schema.optionalKey(Box.Extent), aspect: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))), angle: Schema.optionalKey(Schema.Finite), smooth: Schema.Boolean })) },
 });
 
 const UserLength = Length.Css.pipe(
     Schema.decodeTo(
         Schema.Finite,
         SchemaTransformation.transformEffect({
-            decode: (length, options) =>
-                Length.match(length, {
-                    Absolute: (absolute) => Effect.succeed(Length.to(absolute, 'px')),
-                    Percentage: () => Effect.fail(new SchemaIssue.InvalidValue({ expected: 'absolute CSS length, as a stroke percentage reads the viewport diagonal' }, length, options)),
-                }),
+            decode: (length, options) => Length.match(length, { Absolute: (absolute) => Effect.succeed(Length.to(absolute, 'px')), Percentage: () => Effect.fail(new SchemaIssue.InvalidValue({ expected: 'absolute CSS length, as a stroke percentage reads the viewport diagonal' }, length, options)) }),
             encode: (value) => Effect.succeed(Length.cases.Absolute.make({ value, unit: 'px' })),
         }),
     ),
@@ -57,7 +43,7 @@ const DashArray = Schema.String.pipe(
         SchemaTransformation.transform({
             decode: (text): readonly string[] => {
                 const list = String.trim(text);
-                return list === 'none' ? [] : list.split(/[\t\n\f\r ]+(?:,[\t\n\f\r ]*)?|,[\t\n\f\r ]*/u);
+                return list === 'none' ? [] : list.split(/[\t\n\f\r ]+(?:,[\t\n\f\r ]*)?|,[\t\n\f\r ]*/v);
             },
             encode: (lengths) => (Array.isReadonlyArrayNonEmpty(lengths) ? lengths.join(',') : 'none'),
         }),

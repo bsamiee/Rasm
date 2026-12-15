@@ -30,12 +30,7 @@ const RFC_ED25519_PUBLIC_PEM = ['-----BEGIN PUBLIC KEY-----', 'MCowBQYDK2VwAyEAJ
 
 const RFC_ED25519_PRIVATE_PEM = ['-----BEGIN PRIVATE KEY-----', 'MC4CAQAwBQYDK2VwBCIEIJ+DYvh6SEqVTm50DFtMDoQikTmiCqirVv9mWG9qfSnF', '-----END PRIVATE KEY-----'].join('\n');
 
-const RFC_ED25519_JWK = {
-    kty: 'OKP',
-    crv: 'Ed25519',
-    d: 'n4Ni-HpISpVObnQMW0wOhCKROaIKqKtW_2ZYb2p9KcU',
-    x: 'JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs',
-} as const;
+const RFC_ED25519_JWK = { kty: 'OKP', crv: 'Ed25519', d: 'n4Ni-HpISpVObnQMW0wOhCKROaIKqKtW_2ZYb2p9KcU', x: 'JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs' } as const;
 
 const RFC_REQUEST_VECTORS = [
     {
@@ -51,13 +46,7 @@ const RFC_REQUEST_VECTORS = [
     },
     {
         name: 'B.2.2',
-        scheme: MessageSignature.make({
-            algorithm: 'rsa-pss-sha512',
-            label: 'sig-b22',
-            components: ['@authority', 'content-digest', { name: '@query-param', parameters: { name: 'Pet' } }],
-            contentDigest: 'sha-512',
-            tag: 'header-example',
-        }),
+        scheme: MessageSignature.make({ algorithm: 'rsa-pss-sha512', label: 'sig-b22', components: ['@authority', 'content-digest', { name: '@query-param', parameters: { name: 'Pet' } }], contentDigest: 'sha-512', tag: 'header-example' }),
         key: { keyid: 'test-key-rsa-pss', key: Redacted.make(RFC_RSA_PSS_PUBLIC_PEM) },
         headers: {
             'signature-input': 'sig-b22=("@authority" "content-digest" "@query-param";name="Pet");created=1618884473;keyid="test-key-rsa-pss";tag="header-example"',
@@ -68,12 +57,7 @@ const RFC_REQUEST_VECTORS = [
     },
     {
         name: 'B.2.3',
-        scheme: MessageSignature.make({
-            algorithm: 'rsa-pss-sha512',
-            label: 'sig-b23',
-            components: ['date', '@method', '@path', '@query', '@authority', 'content-type', 'content-digest', 'content-length'],
-            contentDigest: 'sha-512',
-        }),
+        scheme: MessageSignature.make({ algorithm: 'rsa-pss-sha512', label: 'sig-b23', components: ['date', '@method', '@path', '@query', '@authority', 'content-type', 'content-digest', 'content-length'], contentDigest: 'sha-512' }),
         key: { keyid: 'test-key-rsa-pss', key: Redacted.make(RFC_RSA_PSS_PUBLIC_PEM) },
         headers: {
             'signature-input': 'sig-b23=("date" "@method" "@path" "@query" "@authority" "content-type" "content-digest" "content-length");created=1618884473;keyid="test-key-rsa-pss"',
@@ -84,32 +68,16 @@ const RFC_REQUEST_VECTORS = [
     },
     {
         name: 'B.2.5',
-        scheme: MessageSignature.make({
-            algorithm: 'hmac-sha256',
-            label: 'sig-b25',
-            components: ['date', '@authority', 'content-type'],
-            contentDigest: false,
-        }),
+        scheme: MessageSignature.make({ algorithm: 'hmac-sha256', label: 'sig-b25', components: ['date', '@authority', 'content-type'], contentDigest: false }),
         key: { keyid: 'test-shared-secret', key: { kty: 'oct', k: 'uzvJfB4u3N0Jy4T7NZ75MDVcr8zSTInedJtkgcu46YW4XByzNJjxBdtjUkdJPBtbmHhIDi6pcl8jsasjlTMtDQ' } as const },
-        headers: {
-            'signature-input': 'sig-b25=("date" "@authority" "content-type");created=1618884473;keyid="test-shared-secret"',
-            signature: 'sig-b25=:pxcQw6G3AjtMBQjwo8XzkZf/bws5LelbaMk5rGIGtE8=:',
-        },
+        headers: { 'signature-input': 'sig-b25=("date" "@authority" "content-type");created=1618884473;keyid="test-shared-secret"', signature: 'sig-b25=:pxcQw6G3AjtMBQjwo8XzkZf/bws5LelbaMk5rGIGtE8=:' },
         parameters: { created: RFC_CREATED, keyid: 'test-shared-secret' },
     },
     {
         name: 'B.2.6',
-        scheme: MessageSignature.make({
-            algorithm: 'ed25519',
-            label: 'sig-b26',
-            components: ['date', '@method', '@path', '@authority', 'content-type', 'content-length'],
-            contentDigest: false,
-        }),
+        scheme: MessageSignature.make({ algorithm: 'ed25519', label: 'sig-b26', components: ['date', '@method', '@path', '@authority', 'content-type', 'content-length'], contentDigest: false }),
         key: { keyid: 'test-key-ed25519', key: Redacted.make(RFC_ED25519_PUBLIC_PEM) },
-        headers: {
-            'signature-input': 'sig-b26=("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;keyid="test-key-ed25519"',
-            signature: 'sig-b26=:wqcAqbmYJ2ji2glfAMaRy4gruYYnx2nEFN2HN6jrnDnQCK1u02Gb04v9EDgwUPiu4A0w6vuQv5lIp5WPpBKRCw==:',
-        },
+        headers: { 'signature-input': 'sig-b26=("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;keyid="test-key-ed25519"', signature: 'sig-b26=:wqcAqbmYJ2ji2glfAMaRy4gruYYnx2nEFN2HN6jrnDnQCK1u02Gb04v9EDgwUPiu4A0w6vuQv5lIp5WPpBKRCw==:' },
         parameters: { created: RFC_CREATED, keyid: 'test-key-ed25519' },
     },
 ] as const;
@@ -123,14 +91,7 @@ const ASYMMETRIC_ALGORITHMS = [
 
 const rfcRequest = (extra: Record<string, string> = {}) =>
     HttpClientRequest.post('https://example.com/foo?param=Value&Pet=dog').pipe(
-        HttpClientRequest.setHeaders({
-            host: 'example.com',
-            date: 'Tue, 20 Apr 2021 02:07:55 GMT',
-            'content-type': 'application/json',
-            'content-digest': 'sha-512=:WZDPaVn/7XgHaAy8pmojAkGWoRx2UFChF41A2svX+TaPm+AbwAgBWnrIiYllu7BNNyealdVLvRwEmTHWXvJwew==:',
-            'content-length': '18',
-            ...extra,
-        }),
+        HttpClientRequest.setHeaders({ host: 'example.com', date: 'Tue, 20 Apr 2021 02:07:55 GMT', 'content-type': 'application/json', 'content-digest': 'sha-512=:WZDPaVn/7XgHaAy8pmojAkGWoRx2UFChF41A2svX+TaPm+AbwAgBWnrIiYllu7BNNyealdVLvRwEmTHWXvJwew==:', 'content-length': '18', ...extra }),
         HttpClientRequest.bodyUint8Array(ENCODER.encode('{"hello": "world"}'), 'application/json'),
     );
 
@@ -155,12 +116,7 @@ const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | D
         'verifies the published RFC 9421 Appendix B.2.4 response signature',
         Effect.fnUntraced(function* () {
             yield* TestClock.setTime(RFC_CREATED * 1000);
-            const b24 = MessageSignature.make({
-                algorithm: 'ecdsa-p256-sha256',
-                label: 'sig-b24',
-                components: ['@status', 'content-type', 'content-digest', 'content-length'],
-                contentDigest: 'sha-512',
-            });
+            const b24 = MessageSignature.make({ algorithm: 'ecdsa-p256-sha256', label: 'sig-b24', components: ['@status', 'content-type', 'content-digest', 'content-length'], contentDigest: 'sha-512' });
             const eccPub = yield* b24.loadKey({ keyid: 'test-key-ecc-p256', key: Redacted.make(RFC_ECC_P256_PUBLIC_PEM) });
             const rfcResponse = HttpClientResponse.fromWeb(
                 HttpClientRequest.post('https://example.com/foo?param=Value&Pet=dog'),
@@ -186,12 +142,7 @@ const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | D
         'imports the RFC Ed25519 private PEM and JWK for interoperable signing',
         Effect.fnUntraced(function* () {
             yield* TestClock.setTime(RFC_CREATED * 1000);
-            const scheme = MessageSignature.make({
-                algorithm: 'ed25519',
-                label: 'sig-b26',
-                components: ['date', '@method', '@path', '@authority', 'content-type', 'content-length'],
-                contentDigest: false,
-            });
+            const scheme = MessageSignature.make({ algorithm: 'ed25519', label: 'sig-b26', components: ['date', '@method', '@path', '@authority', 'content-type', 'content-length'], contentDigest: false });
             const [pemKey, jwkKey] = yield* Effect.all([scheme.loadKey({ keyid: 'test-key-ed25519', key: Redacted.make(RFC_ED25519_PRIVATE_PEM) }), scheme.loadKey({ keyid: 'test-key-ed25519', key: RFC_ED25519_JWK })]);
             assertTrue(pemKey._tag === 'Signing');
             const signed = yield* scheme.sign([pemKey], rfcRequest());
@@ -270,10 +221,7 @@ const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | D
         Effect.fnUntraced(function* () {
             const signer = yield* Signature.Signature;
             const pair = yield* signer.generateKeyPair(Signature.ed25519);
-            const scheme = MessageSignature.make({
-                algorithm: 'ed25519',
-                components: ['@status', { name: '@method', parameters: { req: true } }, { name: '@authority', parameters: { req: true } }],
-            });
+            const scheme = MessageSignature.make({ algorithm: 'ed25519', components: ['@status', { name: '@method', parameters: { req: true } }, { name: '@authority', parameters: { req: true } }] });
             const [signing, verifying] = yield* Effect.all([scheme.loadKey(pair.privateKey), scheme.loadKey(pair.publicKey)]);
             const request = rfcRequest();
             const response = yield* scheme.sign([signing], HttpServerResponse.text('accepted', { status: 202 }), { request: HttpServerRequest.fromClientRequest(request) });

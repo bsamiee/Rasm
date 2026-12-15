@@ -3,13 +3,9 @@ import { testRule } from '#/harness';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 testRule('no-unknown-references', {
-    setting: [true, { ignoreCustomProperties: [/^--runtime$/gu, '/--host/uy'] }],
-    accept: {
-        'a stateful pattern matches each occurrence': '.a { margin: var(--runtime) var(--runtime); padding: var(--host) var(--host); }',
-    },
-    reject: {
-        'a sticky pattern matches from the first character': { code: '.a { padding: var(«--not--host»); }', text: 'Unexpected unknown custom property "--not--host"' },
-    },
+    setting: [true, { ignoreCustomProperties: [/^--runtime$/gv, '/--host/uy'] }],
+    accept: { 'a stateful pattern matches each occurrence': '.a { margin: var(--runtime) var(--runtime); padding: var(--host) var(--host); }' },
+    reject: { 'a sticky pattern matches from the first character': { code: '.a { padding: var(«--not--host»); }', text: 'Unexpected unknown custom property "--not--host"' } },
 });
 
 testRule('no-unknown-references', {

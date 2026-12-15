@@ -33,7 +33,7 @@ async function observed($, e, next) {
     const isRepeat = isRender && drawn.get(site) === body;
     drawn.set(site, body);
     const text = body === null || isRepeat ? '' : `{"order":${order},${body.slice(1)}`;
-    text.matchAll(/.{1,9000}/gsu).forEach(({ 0: chunk, index }) => $.ui.log(`PREVIEW ${order} ${index + chunk.length < text.length ? 1 : 0} ${chunk}`, { to: 'debug' }));
+    text.matchAll(/.{1,9000}/gsv).forEach(({ 0: chunk, index }) => $.ui.log(`PREVIEW ${order} ${index + chunk.length < text.length ? 1 : 0} ${chunk}`, { to: 'debug' }));
     return answer;
 }
 

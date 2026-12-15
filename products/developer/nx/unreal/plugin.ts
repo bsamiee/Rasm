@@ -27,7 +27,7 @@ const Descriptor = Data.taggedEnum<Descriptor>();
 
 const folders = ({ AdditionalPluginDirectories }: Manifest) => ['Plugins', ...AdditionalPluginDirectories.map(normalizePath)];
 
-const majorMinor = (version: string | undefined) => Array.fromNullishOr(/^(?:UE_)?(?<release>\d+\.\d+)/u.exec(version?.trim() ?? '')?.groups?.['release']);
+const majorMinor = (version: string | undefined) => Array.fromNullishOr(/^(?:UE_)?(?<release>\d+\.\d+)/v.exec(version?.trim() ?? '')?.groups?.['release']);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

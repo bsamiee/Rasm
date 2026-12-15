@@ -32,12 +32,9 @@ describe('one MSBuild run per batch', () => {
 
         const ran = await Array.fromAsync(build(Workspace.taskGraph({ graph, projects: ['lib', 'bad'], targets: ['build'] }), { 'lib:build': { project: 'lib/lib.csproj', command: DEBUG }, 'bad:build': { project: 'bad/bad.csproj', command: DEBUG } }, {}, workspace.context({ graph, project: 'bad', target: 'build' })));
 
-        const terminalOutput: unknown = expect.stringMatching(/Linked\.cs\(1,\d+\): (?:warning|error) CS1030: .*diagnostic from linked compilation/u);
+        const terminalOutput: unknown = expect.stringMatching(/Linked\.cs\(1,\d+\): (?:error|warning) CS1030: .*diagnostic from linked compilation/v);
 
-        expect(Record.fromIterableWith(ran, ({ task, result }) => [task, result] as const)).toMatchObject({
-            'lib:build': { success: true, terminalOutput: '' },
-            'bad:build': { success: false, terminalOutput },
-        });
+        expect(Record.fromIterableWith(ran, ({ task, result }) => [task, result] as const)).toMatchObject({ 'lib:build': { success: true, terminalOutput: '' }, 'bad:build': { success: false, terminalOutput } });
     });
 
     test('reports each project from binary log of run, failing one with its own compiler errors only', async ({ workspace }) => {
@@ -62,7 +59,7 @@ describe('one MSBuild run per batch', () => {
             ),
         );
 
-        const missingName: unknown = expect.stringMatching(/^Broken\.cs\(3,57\): error CS0103: /u);
+        const missingName: unknown = expect.stringMatching(/^Broken\.cs\(3,57\): error CS0103: /v);
 
         expect(
             Record.fromIterableWith(
@@ -78,11 +75,7 @@ describe('one MSBuild run per batch', () => {
                         },
                     ] as const,
             ),
-        ).toStrictEqual({
-            'lib:build': { success: true, lines: [] },
-            'app:build': { success: true, lines: [] },
-            'bad:build': { success: false, lines: [missingName] },
-        });
+        ).toStrictEqual({ 'lib:build': { success: true, lines: [] }, 'app:build': { success: true, lines: [] }, 'bad:build': { success: false, lines: [missingName] } });
     });
 
     test('fails every project of a run whose restore fails, as no project of it reaches the target the run names', async ({ workspace }) => {
@@ -99,10 +92,7 @@ describe('one MSBuild run per batch', () => {
 
         const ran = await Array.fromAsync(build(Workspace.taskGraph({ graph, projects: ['lib', 'app'], targets: ['build'] }), { 'lib:build': { project: 'lib/lib.csproj', command: DEBUG }, 'app:build': { project: 'app/app.csproj', command: DEBUG } }, {}, workspace.context({ graph, project: 'app', target: 'build' })));
 
-        expect(Record.fromIterableWith(ran, ({ task, result: { success, terminalOutput } }) => [task, { success, refused: /error NU1004/u.test(terminalOutput) }] as const)).toStrictEqual({
-            'lib:build': { success: false, refused: true },
-            'app:build': { success: false, refused: true },
-        });
+        expect(Record.fromIterableWith(ran, ({ task, result: { success, terminalOutput } }) => [task, { success, refused: /error NU1004/v.test(terminalOutput) }] as const)).toStrictEqual({ 'lib:build': { success: false, refused: true }, 'app:build': { success: false, refused: true } });
     });
 
     test('fails with the refusal of MSBuild where a forwarded switch ends the run before its binary log', async ({ workspace }) => {
@@ -143,12 +133,7 @@ describe('batch order', () => {
         await Array.fromAsync(
             build(
                 Workspace.taskGraph({ graph, projects: order, targets: ['build'] }),
-                {
-                    'a:build': { project: 'a/a.csproj', command: DEBUG },
-                    'b:build': { project: 'b/b.csproj', command: ['build', '--configuration', 'Release'] },
-                    'c:build': { project: 'c/c.csproj', command: DEBUG },
-                    'd:build': { project: 'd/d.csproj', command: DEBUG },
-                },
+                { 'a:build': { project: 'a/a.csproj', command: DEBUG }, 'b:build': { project: 'b/b.csproj', command: ['build', '--configuration', 'Release'] }, 'c:build': { project: 'c/c.csproj', command: DEBUG }, 'd:build': { project: 'd/d.csproj', command: DEBUG } },
                 {},
                 workspace.context({ graph, project: 'a', target: 'build' }),
             ),

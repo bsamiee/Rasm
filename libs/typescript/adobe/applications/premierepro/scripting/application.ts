@@ -15,17 +15,8 @@ class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/scri
     static readonly snapshot = Effect.gen(function* () {
         const { Project: projects } = yield* PremierePro;
         const project = Option.fromNullishOr(yield* Effect.tryPromise({ try: () => projects.getActiveProject(), catch: ObjectModelError.refused('active project') }));
-        const sequences = yield* Option.match(project, {
-            onNone: () => Effect.succeed(Array.empty<Sequence>()),
-            onSome: (open) => Effect.tryPromise({ try: () => open.getSequences(), catch: ObjectModelError.refused(`sequences of project ${open.name}`) }),
-        });
-        const containment = new Containment(
-            { project: Option.getOrUndefined(project) },
-            {
-                project: Containment.kind({ property: (root: { readonly project: Project | undefined }) => root.project }),
-                sequence: Containment.kind({ items: () => sequences, key: Guided, owner: () => Option.getOrUndefined(project) }),
-            },
-        );
+        const sequences = yield* Option.match(project, { onNone: () => Effect.succeed(Array.empty<Sequence>()), onSome: (open) => Effect.tryPromise({ try: () => open.getSequences(), catch: ObjectModelError.refused(`sequences of project ${open.name}`) }) });
+        const containment = new Containment({ project: Option.getOrUndefined(project) }, { project: Containment.kind({ property: (root: { readonly project: Project | undefined }) => root.project }), sequence: Containment.kind({ items: () => sequences, key: Guided, owner: () => Option.getOrUndefined(project) }) });
         return { containment, sequences };
     });
     static readonly execute = (code: string) => Effect.flatMap(PremierePro.snapshot, ({ containment }) => UxpHost.execute(containment, code));

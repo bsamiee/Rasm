@@ -26,10 +26,7 @@ const isRgb = Schema.is(Schema.instanceOf(RGBColorSpace));
 
 const Looks = Schema.Record(Schema.NonEmptyString, Schema.instanceOf(Lut));
 
-class Ocio extends Schema.Class<Ocio, { readonly brand: unique symbol }>('Ocio')({
-    yaml: Schema.String,
-    files: Schema.Record(Schema.String, Schema.String),
-}) {
+class Ocio extends Schema.Class<Ocio, { readonly brand: unique symbol }>('Ocio')({ yaml: Schema.String, files: Schema.Record(Schema.String, Schema.String) }) {
     // --- [CONSTRUCTORS]
 
     static readonly config = ({ looks, ...options }: { readonly looks: typeof Looks.Type } & NonNullable<Parameters<typeof config>[0]>): Result.Result<Ocio, ColorError> =>
@@ -122,10 +119,7 @@ const stretch = (bounds: Lut['lattice']['domain']) =>
         Option.liftPredicate(bounds, (held) => !held.every(([low, high]) => low === 0 && high === 1)),
         (held) => {
             const axes = Array.makeBy(4, (channel) => Array.get(held, channel));
-            return {
-                matrix: axes.flatMap((axis, row) => Array.makeBy(4, (column) => (row === column ? Option.match(axis, { onNone: () => 1, onSome: ([low, high]) => high - low }) : 0))),
-                offset: axes.map(Option.match({ onNone: () => 0, onSome: ([low]) => low })),
-            };
+            return { matrix: axes.flatMap((axis, row) => Array.makeBy(4, (column) => (row === column ? Option.match(axis, { onNone: () => 1, onSome: ([low, high]) => high - low }) : 0))), offset: axes.map(Option.match({ onNone: () => 0, onSome: ([low]) => low })) };
         },
     );
 

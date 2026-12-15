@@ -157,12 +157,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
     // --- [STANDARDS]
 
-    static readonly levels = {
-        body: { WCAG21: 7, APCA: 75 },
-        text: { WCAG21: 4.5, APCA: 60 },
-        large: { WCAG21: 3, APCA: 45 },
-        ui: { WCAG21: 3, APCA: 30 },
-    } as const satisfies Record<string, typeof Color.Contrast.Type>;
+    static readonly levels = { body: { WCAG21: 7, APCA: 75 }, text: { WCAG21: 4.5, APCA: 60 }, large: { WCAG21: 3, APCA: 45 }, ui: { WCAG21: 3, APCA: 30 } } as const satisfies Record<string, typeof Color.Contrast.Type>;
 
     static readonly jnd = 0.02;
 
@@ -174,11 +169,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
     static readonly fromPlain = ({ space, coords, alpha }: PlainColorObject): Color => sanitized(space, coords, alpha);
 
-    static readonly parse = (input: string): Result.Result<Color, ColorError> =>
-        Result.try({
-            try: () => Color.fromPlain(getColor(input.trim())),
-            catch: ColorError.from({ _tag: 'Parse' }, input),
-        });
+    static readonly parse = (input: string): Result.Result<Color, ColorError> => Result.try({ try: () => Color.fromPlain(getColor(input.trim())), catch: ColorError.from({ _tag: 'Parse' }, input) });
 
     static readonly fromCctDuv = (cct: number, { duv = 0, alpha = 1 }: { readonly duv?: number; readonly alpha?: Color['alpha'] } = {}) => measured(colorSpace['cct-duv'].xyz(cct, duv), alpha);
 
@@ -430,19 +421,7 @@ const resolveGamutMapping = Match.type<Mapping>().pipe(
 
 const foldContrast = (
     color: Color,
-    {
-        backdrops,
-        level,
-        view,
-        initial,
-        combine,
-    }: {
-        readonly backdrops: readonly Color[];
-        readonly level: typeof Color.Contrast.Type;
-        readonly view: (color: Color) => Color;
-        readonly initial: number;
-        readonly combine: (current: number, measured: number, minimum: number) => number;
-    },
+    { backdrops, level, view, initial, combine }: { readonly backdrops: readonly Color[]; readonly level: typeof Color.Contrast.Type; readonly view: (color: Color) => Color; readonly initial: number; readonly combine: (current: number, measured: number, minimum: number) => number },
 ): number => {
     const checks = Array.filterMap(Struct.keys(level), (algorithm) => Result.map(Result.fromNullishOr(level[algorithm], Function.constVoid), (minimum) => [algorithm, minimum] as const));
     return Array.match(checks, {
@@ -462,10 +441,7 @@ const contrastMetrics = Function.memoize((color: Color) => {
     const xyzCoords = color.space.to(spaces.XYZ_D65, [...color.coords]);
     const srgbCoords = color.space === spaces.sRGB ? color.coords : spaces.XYZ_D65.to(spaces.sRGB, xyzCoords);
     const rawLum = spow(srgbCoords[0] ?? 0, 2.4) * 0.2126729 + spow(srgbCoords[1] ?? 0, 2.4) * 0.7151522 + spow(srgbCoords[2] ?? 0, 2.4) * 0.072175;
-    return {
-        lum: Number.max(xyzCoords[1] ?? 0, 0),
-        apcaY: rawLum >= 0.022 ? rawLum : rawLum + (0.022 - rawLum) ** (1414 / 1000),
-    };
+    return { lum: Number.max(xyzCoords[1] ?? 0, 0), apcaY: rawLum >= 0.022 ? rawLum : rawLum + (0.022 - rawLum) ** (1414 / 1000) };
 });
 
 const oklabCoords = Function.memoize((color: Color) => color.space.to(spaces.OKLab, [...color.coords]).map((coord) => coord ?? 0));

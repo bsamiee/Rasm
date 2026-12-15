@@ -61,7 +61,7 @@ it.layer(BASE_LAYER)('SpriteSheet', (suite) => {
             const rect = Option.getOrThrow(Option.fromUndefinedOr(nodes.find(({ localName }) => localName === 'rect')));
             const animation = Option.getOrThrow(Option.fromUndefinedOr(nodes.find(({ localName }) => localName === 'animate')));
             const id = Option.getOrThrow(Option.fromUndefinedOr(rect.attributes['id']));
-            assert.match(id, /^.+anim;2\.part$/u);
+            assert.match(id, /^.+anim;2\.part$/v);
             const eventSource = String.raw`${id.slice(0, -'anim;2.part'.length)}anim\;2\.part`;
             assert.strictEqual(animation.attributes['begin'], `${eventSource}.click+0.1s; 3.5s; indefinite`);
             assert.strictEqual(animation.attributes['end'], `${eventSource}.end`);

@@ -57,14 +57,7 @@ const test = it
             .install(import.meta.resolve('@rasm/nx-swift/package.json'), import.meta.resolve('@rasm/nx/package.json'))
             .write(files)
             .committed(...tags);
-        return workspace.graph(swiftPlugin, {
-            outputPath: 'dist',
-            sparkle: {
-                remote: ':s3:feeds',
-                env: { RCLONE_S3_PROVIDER: 'Cloudflare' },
-                credentials: ['SPARKLE_ED_PRIVATE_KEY', 'RCLONE_S3_ENDPOINT', 'RCLONE_S3_ACCESS_KEY_ID', 'RCLONE_S3_SECRET_ACCESS_KEY'],
-            },
-        });
+        return workspace.graph(swiftPlugin, { outputPath: 'dist', sparkle: { remote: ':s3:feeds', env: { RCLONE_S3_PROVIDER: 'Cloudflare' }, credentials: ['SPARKLE_ED_PRIVATE_KEY', 'RCLONE_S3_ENDPOINT', 'RCLONE_S3_ACCESS_KEY_ID', 'RCLONE_S3_SECRET_ACCESS_KEY'] } });
     });
 
 describe('Sparkle R2 release-publish', () => {
@@ -95,16 +88,10 @@ printf '<rss />' > "${'$'}{last}/appcast.xml"
 
         const calls = read('rclone.log').split('\n');
 
-        expect({
-            success,
-            key: read('appcast-key.txt'),
-            calls,
-            uploaded: read('uploaded-files.txt').split('\n').toSorted(),
-            args: read('appcast-args.txt').split('\n').slice(0, 5),
-        }).toStrictEqual({
+        expect({ success, key: read('appcast-key.txt'), calls, uploaded: read('uploaded-files.txt').split('\n').toSorted(), args: read('appcast-args.txt').split('\n').slice(0, 5) }).toStrictEqual({
             success: true,
             key: 'fixture-key',
-            calls: [expect.stringMatching(/^Cloudflare \| sync :s3:feeds\/Relay /u), expect.stringMatching(/^Cloudflare \| sync .+ :s3:feeds\/Relay$/u)],
+            calls: [expect.stringMatching(/^Cloudflare \| sync :s3:feeds\/Relay /v), expect.stringMatching(/^Cloudflare \| sync .+ :s3:feeds\/Relay$/v)],
             uploaded: ['Relay-1.0.0.dmg', 'appcast.xml'],
             args: ['--ed-key-file', '-', '--download-url-prefix', `http://127.0.0.1:${port}/Relay/`, '--auto-prune-update-files'],
         });
@@ -119,12 +106,6 @@ printf '<rss />' > "${'$'}{last}/appcast.xml"
 
         const { success } = await workspace.execute(releasePublish, { graph, project: 'Relay', target: 'nx-release-publish', configuration: 'release' });
 
-        expect({
-            success,
-            logged: log.mock.calls.map((call) => String(call.at(-1))),
-        }).toStrictEqual({
-            success: true,
-            logged: [expect.stringMatching(/already holds 1\.0\.0/u), expect.stringMatching(/skipped Relay: all release files already published at 1\.0\.0/u)],
-        });
+        expect({ success, logged: log.mock.calls.map((call) => String(call.at(-1))) }).toStrictEqual({ success: true, logged: [expect.stringMatching(/already holds 1\.0\.0/v), expect.stringMatching(/skipped Relay: all release files already published at 1\.0\.0/v)] });
     });
 });

@@ -8,11 +8,9 @@ import { Presigned } from '#/presigned';
 
 const PartNumber = Schema.FiniteFromString.pipe(Schema.decodeTo(Presigned.UploadRequest.cases.UploadPart.fields.partNumber));
 class Part extends Schema.Opaque<Part>()(Schema.Struct({ partNumber: PartNumber, etag: Schema.String, size: Schema.FiniteFromString }).pipe(Schema.encodeKeys({ partNumber: 'PartNumber', etag: 'ETag', size: 'Size' }))) {}
-const Listing = Schema.Struct({
-    truncated: Schema.Literals(['true', 'false']).pipe(Schema.decodeTo(Schema.Boolean, SchemaTransformation.transform({ decode: (flag) => flag === 'true', encode: (truncated) => (truncated ? 'true' : 'false') }))),
-    marker: Schema.optionalKey(PartNumber),
-    parts: Schema.Array(Part),
-}).pipe(Schema.encodeKeys({ truncated: 'IsTruncated', marker: 'NextPartNumberMarker', parts: 'Part' }));
+const Listing = Schema.Struct({ truncated: Schema.Literals(['true', 'false']).pipe(Schema.decodeTo(Schema.Boolean, SchemaTransformation.transform({ decode: (flag) => flag === 'true', encode: (truncated) => (truncated ? 'true' : 'false') }))), marker: Schema.optionalKey(PartNumber), parts: Schema.Array(Part) }).pipe(
+    Schema.encodeKeys({ truncated: 'IsTruncated', marker: 'NextPartNumberMarker', parts: 'Part' }),
+);
 const Initiated = Schema.Struct({ uploadId: Schema.NonEmptyString }).pipe(Schema.encodeKeys({ uploadId: 'UploadId' }));
 
 const decodeInitiated = Schema.decodeUnknownEffect(Initiated);

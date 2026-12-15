@@ -14,21 +14,7 @@ const app = { targets: { codegen: aggregate('codegen'), 'codegen--cf': run(), cl
 describe('targets', () => {
     it('counts parsed shell commands and ignores separators in comments and here-documents', async () => {
         const file = 'libs/lib/package.json';
-        const violations = await checked({
-            projects: { lib: {} },
-            files: {
-                [file]: {
-                    nx: {
-                        targets: {
-                            background: 'echo a & echo b',
-                            pipeline: 'echo a | cat',
-                            terminated: 'echo a; # && is a comment',
-                            heredoc: 'cat <<EOF\na && b; c\nEOF\n',
-                        },
-                    },
-                },
-            },
-        });
+        const violations = await checked({ projects: { lib: {} }, files: { [file]: { nx: { targets: { background: 'echo a & echo b', pipeline: 'echo a | cat', terminated: 'echo a; # && is a comment', heredoc: 'cat <<EOF\na && b; c\nEOF\n' } } } } });
 
         expect(violations).toStrictEqual([
             { sourceProject: 'lib', file, message: 'nx.targets.background contains a multi-command shell string' },
@@ -37,15 +23,11 @@ describe('targets', () => {
     });
 
     it('checks base options even when defaultConfiguration overrides them', async () => {
-        const violations = await checked({
-            projects: {
-                cli: { targets: { deploy: { executor: 'nx:run-commands', options: { command: 'echo deploy', parallel: 'yes' }, defaultConfiguration: 'preview', configurations: { preview: { parallel: true } } } } },
-            },
-        });
+        const violations = await checked({ projects: { cli: { targets: { deploy: { executor: 'nx:run-commands', options: { command: 'echo deploy', parallel: 'yes' }, defaultConfiguration: 'preview', configurations: { preview: { parallel: true } } } } } } });
 
         expect(violations).toHaveLength(1);
         expect(violations[0]?.sourceProject).toBe('cli');
-        expect(violations[0]?.message).toMatch(/^cli:deploy .*parallel/su);
+        expect(violations[0]?.message).toMatch(/^cli:deploy .*parallel/sv);
     });
 
     it('rejects missing defaultConfiguration and projects-form dependsOn naming nonexistent targets', async () => {
@@ -74,19 +56,7 @@ describe('targets', () => {
     });
 
     it('rejects typoed self and ^target dependsOn entries naming targets absent across the workspace while accepting existing workspace target hooks', async () => {
-        const violations = await checked({
-            projects: {
-                app,
-                lib: {
-                    targets: {
-                        test: run({
-                            dependsOn: ['^biuld', 'comiple', 'missing--*', '^codegen', 'codegen', 'build', '^test', '^build'],
-                        }),
-                        build: run(),
-                    },
-                },
-            },
-        });
+        const violations = await checked({ projects: { app, lib: { targets: { test: run({ dependsOn: ['^biuld', 'comiple', 'missing--*', '^codegen', 'codegen', 'build', '^test', '^build'] }), build: run() } } } });
 
         expect(violations).toHaveLength(3);
         expect(violations.map(({ message }) => message)).toStrictEqual(['lib:test dependsOn "^biuld" names no target, name an existing one or drop it', 'lib:test dependsOn "comiple" names no target, name an existing one or drop it', 'lib:test dependsOn "missing--*" names no target, name an existing one or drop it']);
@@ -95,19 +65,8 @@ describe('targets', () => {
     it('rejects continuous targets combined with cache: true or parallelism: false deadlocks', async () => {
         const violations = await checked({
             projects: {
-                server: {
-                    targets: {
-                        serve: run({ continuous: true, cache: true }),
-                        serialServe: run({ continuous: true, parallelism: false }),
-                        liveServe: run({ continuous: true }),
-                    },
-                },
-                client: {
-                    targets: {
-                        e2e: run({ parallelism: false, dependsOn: [{ projects: ['server'], target: 'liveServe' }] }),
-                        watch: run({ dependsOn: [{ projects: ['server'], target: 'serialServe' }] }),
-                    },
-                },
+                server: { targets: { serve: run({ continuous: true, cache: true }), serialServe: run({ continuous: true, parallelism: false }), liveServe: run({ continuous: true }) } },
+                client: { targets: { e2e: run({ parallelism: false, dependsOn: [{ projects: ['server'], target: 'liveServe' }] }), watch: run({ dependsOn: [{ projects: ['server'], target: 'serialServe' }] }) } },
             },
         });
 
@@ -121,13 +80,7 @@ describe('targets', () => {
     it('rejects cached build targets missing outputs and cached pack targets with empty or missing outputs while accepting explicit empty build outputs', async () => {
         const violations = await checked({
             projects: {
-                bad: {
-                    targets: {
-                        build: run({ cache: true }),
-                        'pack--empty': run({ cache: true, outputs: [] }),
-                        pack: run({ cache: true }),
-                    },
-                },
+                bad: { targets: { build: run({ cache: true }), 'pack--empty': run({ cache: true, outputs: [] }), pack: run({ cache: true }) } },
                 good: {
                     targets: {
                         build: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/good'] }),
@@ -162,17 +115,7 @@ describe('targets', () => {
             },
         };
 
-        await expect(
-            checked({
-                projects: { app, lib },
-                files: {
-                    'libs/lib/package.json': {
-                        name: '@test/lib',
-                        nx: { targets: { query: { command: "jq '.a; .b' input.json" }, find: { command: String.raw`find . -name '*.ts' -exec echo {} \;` } } },
-                    },
-                },
-            }),
-        ).resolves.toStrictEqual([]);
+        await expect(checked({ projects: { app, lib }, files: { 'libs/lib/package.json': { name: '@test/lib', nx: { targets: { query: { command: "jq '.a; .b' input.json" }, find: { command: String.raw`find . -name '*.ts' -exec echo {} \;` } } } } } })).resolves.toStrictEqual([]);
     });
 
     it('rejects cached release-publish targets and multi-command declared targets across package.json and project.json', async () => {
@@ -188,13 +131,7 @@ describe('targets', () => {
             },
             files: {
                 'libs/pkg/package.json': { name: '@test/pkg', nx: { targets: { codegen: { command: 'echo a && echo b' }, shorthand: 'echo a || echo b' } } },
-                'libs/proj/project.json': {
-                    targets: {
-                        deploy: { options: { command: 'step1; step2' } },
-                        batch: { options: { commands: [{ command: 'line1\nline2' }] } },
-                        configured: { configurations: { ci: { commands: ['first && second'] } } },
-                    },
-                },
+                'libs/proj/project.json': { targets: { deploy: { options: { command: 'step1; step2' } }, batch: { options: { commands: [{ command: 'line1\nline2' }] } }, configured: { configurations: { ci: { commands: ['first && second'] } } } } },
             },
         });
 
@@ -208,23 +145,8 @@ describe('targets', () => {
             targetsRule,
             undefined,
         )({
-            projects: {
-                bad: {
-                    targets: {
-                        clean: { executor: '@rasm/nx:clean' },
-                        check: { executor: 'nx:noop', inputs: [], dependsOn: ['check--*'] },
-                        'noop-nonempty': { executor: 'nx:noop', inputs: ['default'] },
-                        'check--conformance': run(),
-                    },
-                },
-                leaf: { targets: { check: run() } },
-            },
-            files: {
-                'libs/bad/package.json': {
-                    name: '@test/bad',
-                    nx: { targets: { clean: { executor: '@rasm/nx:clean' }, 'noop-nonempty': { executor: 'nx:noop', inputs: ['default'] } } },
-                },
-            },
+            projects: { bad: { targets: { clean: { executor: '@rasm/nx:clean' }, check: { executor: 'nx:noop', inputs: [], dependsOn: ['check--*'] }, 'noop-nonempty': { executor: 'nx:noop', inputs: ['default'] }, 'check--conformance': run() } }, leaf: { targets: { check: run() } } },
+            files: { 'libs/bad/package.json': { name: '@test/bad', nx: { targets: { clean: { executor: '@rasm/nx:clean' }, 'noop-nonempty': { executor: 'nx:noop', inputs: ['default'] } } } } },
         });
 
         expect(result.before).toHaveLength(5);

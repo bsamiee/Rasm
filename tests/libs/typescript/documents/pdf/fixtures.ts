@@ -3,14 +3,7 @@ import { Effect } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const buildPdf = (
-    pages: readonly {
-        readonly width?: number;
-        readonly height?: number;
-        readonly lines?: readonly { readonly text: string; readonly x: number; readonly y: number; readonly size?: number }[];
-        readonly draw?: (page: PDFPage) => void;
-    }[],
-): Effect.Effect<Uint8Array> =>
+const buildPdf = (pages: readonly { readonly width?: number; readonly height?: number; readonly lines?: readonly { readonly text: string; readonly x: number; readonly y: number; readonly size?: number }[]; readonly draw?: (page: PDFPage) => void }[]): Effect.Effect<Uint8Array> =>
     Effect.promise(() => {
         const pdf = PDF.create();
         pages.forEach(({ width = 612, height = 792, lines = [], draw }) => {

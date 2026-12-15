@@ -71,34 +71,17 @@ const text = (prefix: FixedSizeCodec<number>) =>
 
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const Kind = Schema.Literals(['global', 'spot', 'process']);
-const Value = Schema.TaggedUnion({
-    Color: { color: Color },
-    Cmyk: { c: Unit, m: Unit, y: Unit, k: Unit },
-    Gray: { gray: Unit },
-});
+const Value = Schema.TaggedUnion({ Color: { color: Color }, Cmyk: { c: Unit, m: Unit, y: Unit, k: Unit }, Gray: { gray: Unit } });
 const Spread = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: TURN / 2, exclusiveMinimum: true, exclusiveMaximum: true }));
-const Harmony = Schema.TaggedUnion({
-    Complementary: {},
-    Triadic: {},
-    Analogous: { angle: Spread },
-    SplitComplementary: { angle: Spread },
-});
+const Harmony = Schema.TaggedUnion({ Complementary: {}, Triadic: {}, Analogous: { angle: Spread }, SplitComplementary: { angle: Spread } });
 
 class Swatch extends Schema.Opaque<Swatch>()(Schema.Struct({ name: Schema.String, value: Value, kind: Kind.pipe(Schema.withConstructorDefault(Effect.succeed<typeof Kind.Type>('process'))) })) {}
 
 class Group extends Schema.Opaque<Group>()(Schema.Struct({ name: Schema.String, swatches: Schema.Array(Swatch) })) {}
 
-const Component = Schema.Union([Schema.Finite, Schema.Literal('none')]).pipe(
-    Schema.decodeTo(Schema.NullOr(Schema.Finite), {
-        decode: SchemaGetter.transform((value) => (value === 'none' ? null : value)),
-        encode: SchemaGetter.transform((value) => value ?? 'none'),
-    }),
-);
+const Component = Schema.Union([Schema.Finite, Schema.Literal('none')]).pipe(Schema.decodeTo(Schema.NullOr(Schema.Finite), { decode: SchemaGetter.transform((value) => (value === 'none' ? null : value)), encode: SchemaGetter.transform((value) => value ?? 'none') }));
 
-const Token = Schema.Struct({
-    $value: Schema.Struct({ colorSpace: Schema.String, components: Schema.Tuple([Component, Component, Component]), alpha: Schema.optionalKey(Unit) }),
-    $extensions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-});
+const Token = Schema.Struct({ $value: Schema.Struct({ colorSpace: Schema.String, components: Schema.Tuple([Component, Component, Component]), alpha: Schema.optionalKey(Unit) }), $extensions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) });
 
 const Extension = Schema.Struct({ kind: Schema.optionalKey(Kind), device: Schema.optionalKey(Schema.Union([Value.cases.Cmyk, Value.cases.Gray])) });
 
@@ -106,11 +89,7 @@ const Document = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unkno
 
 const Reference = Schema.TemplateLiteralParser(['{', Schema.String, '}']);
 
-class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('Palette')({
-    name: Schema.optionalKey(Schema.String),
-    groups: Schema.Array(Group).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
-    swatches: Schema.Array(Swatch).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
-}) {
+class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('Palette')({ name: Schema.optionalKey(Schema.String), groups: Schema.Array(Group).pipe(Schema.withConstructorDefault(Effect.succeed([]))), swatches: Schema.Array(Swatch).pipe(Schema.withConstructorDefault(Effect.succeed([]))) }) {
     // --- [SCHEMAS]
 
     static readonly Swatch = Swatch;
@@ -122,12 +101,9 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
     static readonly fromHarmony = (seed: Color, rule: typeof Harmony.Type): Palette =>
         Palette.make({
             name: rule._tag,
-            swatches: Harmony.match(rule, {
-                Complementary: () => regular(2),
-                Triadic: () => regular(3),
-                Analogous: ({ angle }) => [-angle, 0, angle],
-                SplitComplementary: ({ angle }) => [0, TURN / 2 - angle, TURN / 2 + angle],
-            }).map((rotation) => Swatch.make({ name: DEGREES.format(rotation), value: { _tag: 'Color', color: seed.withOklch({ hue: (hue) => hue + rotation }).to(seed.space) } })),
+            swatches: Harmony.match(rule, { Complementary: () => regular(2), Triadic: () => regular(3), Analogous: ({ angle }) => [-angle, 0, angle], SplitComplementary: ({ angle }) => [0, TURN / 2 - angle, TURN / 2 + angle] }).map((rotation) =>
+                Swatch.make({ name: DEGREES.format(rotation), value: { _tag: 'Color', color: seed.withOklch({ hue: (hue) => hue + rotation }).to(seed.space) } }),
+            ),
         });
 
     static readonly fromPixels = (raster: Raster, { count }: { readonly count: number }) =>
@@ -190,10 +166,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
                 Array.sortWith(({ weight }) => weight, Order.flip(Number.Order)),
                 Array.map(({ weight, lab: [l = 0, a = 0, b = 0] }) => ({ weight, color: Color.of(spaces.OKLab, [l, a, b]) })),
             );
-            return {
-                dominant: Array.headNonEmpty(ordered).color,
-                palette: Palette.make({ swatches: ordered.filter(({ weight }) => weight > 0).map(({ color }) => Swatch.make({ name: color.toHex(), value: { _tag: 'Color', color } })) }),
-            };
+            return { dominant: Array.headNonEmpty(ordered).color, palette: Palette.make({ swatches: ordered.filter(({ weight }) => weight > 0).map(({ color }) => Swatch.make({ name: color.toHex(), value: { _tag: 'Color', color } })) }) };
         });
 
     // --- [DECODERS]
@@ -332,10 +305,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
                 Gray: (gray) => ({ space: ACO.spaces.gray.code, channels: ACO.spaces.gray.encode(gray) }),
             }),
         );
-        return Result.try({
-            try: () => Bytes.concat([new Uint8Array(ACO.v1.encode(entries)), ...(version === 1 ? [] : [new Uint8Array(ACO.v2.encode(entries.map((entry, index) => ({ entry, name: swatches[index]?.name ?? '' }))))])]),
-            catch: ColorError.from({ _tag: 'Codec' }, this.name ?? 'aco'),
-        });
+        return Result.try({ try: () => Bytes.concat([new Uint8Array(ACO.v1.encode(entries)), ...(version === 1 ? [] : [new Uint8Array(ACO.v2.encode(entries.map((entry, index) => ({ entry, name: swatches[index]?.name ?? '' }))))])]), catch: ColorError.from({ _tag: 'Codec' }, this.name ?? 'aco') });
     }
 
     toDtcg({ indent, extensionKey }: { readonly indent?: number; readonly extensionKey?: string } = {}) {
@@ -382,30 +352,10 @@ const ASE = {
     kind: getLiteralUnionCodec(Kind.literals, { size: U16 }),
     block: { color: 0x00_01, open: 0xc0_01, close: 0xc0_02 },
     models: {
-        rgb: {
-            model: 'RGB ',
-            arity: 3,
-            decode: ([r = 0, g = 0, b = 0]) => Value.cases.Color.make({ color: Color.of(spaces.sRGB, [r, g, b]) }),
-            encode: (color: Color) => color.toGamut({ space: spaces.sRGB }).coords.map((channel) => channel ?? 0),
-        },
-        lab: {
-            model: 'LAB ',
-            arity: 3,
-            decode: ([l = 0, a = 0, b = 0]) => Value.cases.Color.make({ color: Color.of(spaces.Lab, [l * 100, a, b]) }),
-            encode: ({ coords: [l, a, b] }: Color) => [(l ?? 0) / 100, a ?? 0, b ?? 0],
-        },
-        cmyk: {
-            model: 'CMYK',
-            arity: 4,
-            decode: ([c = 0, m = 0, y = 0, k = 0]) => Value.cases.Cmyk.make({ c: Color.clampUnit(c), m: Color.clampUnit(m), y: Color.clampUnit(y), k: Color.clampUnit(k) }),
-            encode: ({ c, m, y, k }: typeof Value.cases.Cmyk.Type) => [c, m, y, k],
-        },
-        gray: {
-            model: 'GRAY',
-            arity: 1,
-            decode: ([gray = 0]) => Value.cases.Gray.make({ gray: Color.clampUnit(gray) }),
-            encode: ({ gray }: typeof Value.cases.Gray.Type) => [gray],
-        },
+        rgb: { model: 'RGB ', arity: 3, decode: ([r = 0, g = 0, b = 0]) => Value.cases.Color.make({ color: Color.of(spaces.sRGB, [r, g, b]) }), encode: (color: Color) => color.toGamut({ space: spaces.sRGB }).coords.map((channel) => channel ?? 0) },
+        lab: { model: 'LAB ', arity: 3, decode: ([l = 0, a = 0, b = 0]) => Value.cases.Color.make({ color: Color.of(spaces.Lab, [l * 100, a, b]) }), encode: ({ coords: [l, a, b] }: Color) => [(l ?? 0) / 100, a ?? 0, b ?? 0] },
+        cmyk: { model: 'CMYK', arity: 4, decode: ([c = 0, m = 0, y = 0, k = 0]) => Value.cases.Cmyk.make({ c: Color.clampUnit(c), m: Color.clampUnit(m), y: Color.clampUnit(y), k: Color.clampUnit(k) }), encode: ({ c, m, y, k }: typeof Value.cases.Cmyk.Type) => [c, m, y, k] },
+        gray: { model: 'GRAY', arity: 1, decode: ([gray = 0]) => Value.cases.Gray.make({ gray: Color.clampUnit(gray) }), encode: ({ gray }: typeof Value.cases.Gray.Type) => [gray] },
     } satisfies Record<string, { readonly model: string; readonly arity: number; readonly decode: (channels: readonly number[]) => typeof Value.Type; readonly encode: (value: never) => readonly number[] }>,
 } as const;
 
@@ -487,11 +437,7 @@ const ACO = {
             decode: ([l, a, b]) => Value.cases.Color.make({ color: Color.of(spaces.Lab, [l / 100, I16.decode(U16.encode(a)) / 100, I16.decode(U16.encode(b)) / 100]) }),
             encode: ({ coords: [l, a, b] }: Color) => [Math.round((l ?? 0) * 100), U16.decode(I16.encode(Math.round((a ?? 0) * 100))), U16.decode(I16.encode(Math.round((b ?? 0) * 100))), 0],
         },
-        gray: {
-            code: 8,
-            decode: ([gray]) => Value.cases.Gray.make({ gray: Color.clampUnit(gray / 10_000) }),
-            encode: ({ gray }: typeof Value.cases.Gray.Type) => [Math.round(gray * 10_000), 0, 0, 0],
-        },
+        gray: { code: 8, decode: ([gray]) => Value.cases.Gray.make({ gray: Color.clampUnit(gray / 10_000) }), encode: ({ gray }: typeof Value.cases.Gray.Type) => [Math.round(gray * 10_000), 0, 0, 0] },
     } satisfies Record<string, { readonly code: number; readonly space?: ColorSpace; readonly decode: (channels: readonly [number, number, number, number]) => typeof Value.Type; readonly encode: (value: never) => readonly [number, number, number, number] }>,
 } as const;
 

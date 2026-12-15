@@ -60,19 +60,9 @@ const Track = Mount.makeStream('CarouselTrack', { args: { selected: Schema.Int }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Carousel = Html.component({
-    name: 'Carousel',
-    props: Schema.Struct({ count: Schema.Int.check(Schema.isGreaterThan(0)), selected: Schema.Int }),
-    model: Schema.Struct({ current: Schema.Int }),
-    message: Message,
-    events: Events,
-    reads: { locale: { provider: Messages.Locale, optional: true } },
-}).make({
+const Carousel = Html.component({ name: 'Carousel', props: Schema.Struct({ count: Schema.Int.check(Schema.isGreaterThan(0)), selected: Schema.Int }), model: Schema.Struct({ current: Schema.Int }), message: Message, events: Events, reads: { locale: { provider: Messages.Locale, optional: true } } }).make({
     init: ($) => ({ current: $.props.selected }),
-    update: {
-        Rested: ($, { index }) => $.set({ current: index }).emit(...(index === $.props.selected ? [] : [Events.Moved({ index })])),
-        Requested: ($, { index }) => $.emit(Events.Moved({ index })),
-    },
+    update: { Rested: ($, { index }) => $.set({ current: index }).emit(...(index === $.props.selected ? [] : [Events.Moved({ index })])), Requested: ($, { index }) => $.emit(Events.Moved({ index })) },
     parts: (p, model) => {
         const { count, selected } = p.props;
         const messages = Messages.builtin(p.reads.locale);

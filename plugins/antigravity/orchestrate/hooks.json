@@ -1,23 +1,6 @@
 {
     "model-tier-guard": {
-        "PreToolUse": [
-            {
-                "matcher": "invoke_subagent|swarm",
-                "hooks": [
-                    {
-                        "type": "command",
-                        "command": "./hooks/orchestrate_guard.py pre-orchestrate",
-                        "timeout": 10
-                    }
-                ]
-            }
-        ],
-        "PreInvocation": [
-            {
-                "type": "command",
-                "command": "payload=$(</dev/stdin); printf %s \"$payload\" | jq -e 'objects | .invocationNum | tojson | test(\"^-?[1-9][0-9]*$\")' >/dev/null 2>&1 && printf {} || printf %s \"$payload\" | exec ./hooks/orchestrate_guard.py pre-invocation",
-                "timeout": 10
-            }
-        ]
+        "PreToolUse": [{ "matcher": "invoke_subagent|swarm", "hooks": [{ "type": "command", "command": "./hooks/orchestrate_guard.py pre-orchestrate", "timeout": 10 }] }],
+        "PreInvocation": [{ "type": "command", "command": "payload=$(</dev/stdin); printf %s \"$payload\" | jq -e 'objects | .invocationNum | tojson | test(\"^-?[1-9][0-9]*$\")' >/dev/null 2>&1 && printf {} || printf %s \"$payload\" | exec ./hooks/orchestrate_guard.py pre-invocation", "timeout": 10 }]
     }
 }

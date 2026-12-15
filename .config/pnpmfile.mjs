@@ -22,13 +22,7 @@ const dist = (target) =>
 
 const hooks = {
     /** @type {(pkg: Readonly<{ exports?: unknown; imports?: unknown }>, dir: string) => object} */
-    beforePacking: (pkg, dir) => ({
-        ...pkg,
-        exports: dist(pkg.exports),
-        imports: dist(pkg.imports),
-        license: root.license,
-        repository: { ...root.repository, directory: relative(WORKSPACE, dir).replaceAll(sep, '/') },
-    }),
+    beforePacking: (pkg, dir) => ({ ...pkg, exports: dist(pkg.exports), imports: dist(pkg.imports), license: root.license, repository: { ...root.repository, directory: relative(WORKSPACE, dir).replaceAll(sep, '/') } }),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

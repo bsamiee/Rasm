@@ -78,10 +78,7 @@ const compose = Effect.fnUntraced(function* (parts: readonly { readonly document
                                 (key) => [key, first.graft.graftObject(first.defaults.get(key))],
                             ),
                             ...Record.filter(
-                                {
-                                    ...Record.fromIterableWith(LISTED, (key) => [key, sources.flatMap(({ graft, defaults }) => grafted(graft, PdfObject.elements(defaults.get(key))))]),
-                                    OFF: sources.flatMap(({ graft, groups, defaults }) => grafted(graft, groups.filter(configuration(defaults).off))),
-                                },
+                                { ...Record.fromIterableWith(LISTED, (key) => [key, sources.flatMap(({ graft, defaults }) => grafted(graft, PdfObject.elements(defaults.get(key))))]), OFF: sources.flatMap(({ graft, groups, defaults }) => grafted(graft, groups.filter(configuration(defaults).off))) },
                                 Array.isReadonlyArrayNonEmpty,
                             ),
                         },

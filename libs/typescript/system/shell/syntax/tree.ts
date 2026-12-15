@@ -7,11 +7,7 @@ type Link = { readonly node: Node; readonly parent: Node | null; readonly prop: 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Tree extends Data.Class<{
-    readonly syntax: File;
-    readonly located: (offset: number) => number;
-    readonly links: ReadonlyMap<Node, Link>;
-}> {
+class Tree extends Data.Class<{ readonly syntax: File; readonly located: (offset: number) => number; readonly links: ReadonlyMap<Node, Link> }> {
     // --- [STRUCTURE]
 
     readonly heredocs: readonly Redirect[] = this.nodes('Redirect').filter(({ hdoc }) => hdoc !== null);

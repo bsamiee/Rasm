@@ -100,10 +100,7 @@ class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
                         return { env: { AWS_ENDPOINT_URL_S3: endpoint.origin, AWS_REGION: 'auto', AWS_ACCESS_KEY_ID: accessKeyId, AWS_SECRET_ACCESS_KEY: secretAccessKey }, dependsOn: r2Buckets.flatMap(Struct.get('bucketRules')) };
                     }),
                 });
-                const { hostname, labels } = dockerHost.route(name, PORT, {
-                    [`traefik.http.services.${name}.loadbalancer.healthcheck.path`]: readiness.path,
-                    ...(app.access !== undefined && { [`traefik.http.routers.${name}.middlewares`]: DockerHost.authService }),
-                });
+                const { hostname, labels } = dockerHost.route(name, PORT, { [`traefik.http.services.${name}.loadbalancer.healthcheck.path`]: readiness.path, ...(app.access !== undefined && { [`traefik.http.routers.${name}.middlewares`]: DockerHost.authService }) });
                 const { cpus, memory } = app.limits ?? { cpus: 1, memory: ByteSize.mebibytes(512) };
                 const container = dockerHost.runContainer(
                     name,

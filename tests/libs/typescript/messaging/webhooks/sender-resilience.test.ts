@@ -84,12 +84,7 @@ it.effect(
         function* () {
             const limiter = yield* RateLimiter.RateLimiter;
             const calls = yield* Ref.make(0);
-            const sender = yield* Sender.make({
-                endpoint,
-                secrets: [Redacted.make(Fixture.vectors.standard.secret)],
-                egress: Egress.permissive,
-                rateLimiter: { limiter, limit: 1, window: '1 second', times: 0 },
-            });
+            const sender = yield* Sender.make({ endpoint, secrets: [Redacted.make(Fixture.vectors.standard.secret)], egress: Egress.permissive, rateLimiter: { limiter, limit: 1, window: '1 second', times: 0 } });
             const client = yield* calls.pipe(Ref.update(Number.increment), Effect.as(HttpServerResponse.empty({ status: 204 })), transport, Layer.build);
             const deliver = (target: string, id: string) => sender.deliver(target, { event: { type: 'order.created', id } }).pipe(Effect.provide(client));
             assert.strictEqual((yield* deliver(url, 'first')).status, 204);

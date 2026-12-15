@@ -71,14 +71,7 @@ describe('@rasm/varaq', () => {
         const rows = Array.map(SIZES, (count) => {
             const open = [
                 ...Array.makeBy(count - featured.length, (offset) =>
-                    tab({
-                        id: featured.length + offset + 1,
-                        windowId: (offset % 2) + 1,
-                        index: featured.length + offset,
-                        title: `Catalog Entry ${20_000 + offset}`,
-                        url: `https://catalog-${offset % 19}.example.org/item/${featured.length + offset + 1}`,
-                        lastAccessed: BASE_TIMESTAMP - (offset + 10) * 1000,
-                    }),
+                    tab({ id: featured.length + offset + 1, windowId: (offset % 2) + 1, index: featured.length + offset, title: `Catalog Entry ${20_000 + offset}`, url: `https://catalog-${offset % 19}.example.org/item/${featured.length + offset + 1}`, lastAccessed: BASE_TIMESTAMP - (offset + 10) * 1000 }),
                 ).toReversed(),
                 ...featured.toReversed(),
             ];

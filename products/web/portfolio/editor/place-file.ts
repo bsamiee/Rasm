@@ -16,21 +16,11 @@ import { Portfolio } from '#/model/portfolio';
 
 class PlaceFileProps extends Schema.Opaque<PlaceFileProps>()(Schema.Struct({ assets: Schema.toType(Asset.Library.schema), assetId: Schema.NullOr(Asset.Id) })) {}
 
-const PlaceFileModel = Schema.Struct({
-    order: Schema.Array(Schema.String),
-});
+const PlaceFileModel = Schema.Struct({ order: Schema.Array(Schema.String) });
 
-const PlaceFileMessage = UiSchema.TaggedEnum({
-    SelectedAsset: { assetId: Asset.Id },
-    UpdatedOrder: { order: Schema.Array(Schema.String) },
-    ResetOrder: {},
-    ClickedAdd: {},
-});
+const PlaceFileMessage = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Asset.Id }, UpdatedOrder: { order: Schema.Array(Schema.String) }, ResetOrder: {}, ClickedAdd: {} });
 
-const PlaceFileEvents = UiSchema.TaggedEnum({
-    SelectedAsset: { assetId: Schema.NullOr(Asset.Id) },
-    AddedCompositions: { compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array) },
-});
+const PlaceFileEvents = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Schema.NullOr(Asset.Id) }, AddedCompositions: { compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array) } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -45,13 +35,7 @@ const selection = ({ assets, assetId }: PlaceFileProps, order: readonly string[]
 
 const AssetMenu = ActionMenu.of(Asset);
 
-const PlaceFile = Html.component({
-    name: 'PlaceFile',
-    props: PlaceFileProps,
-    model: PlaceFileModel,
-    message: PlaceFileMessage,
-    events: PlaceFileEvents,
-}).make({
+const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, model: PlaceFileModel, message: PlaceFileMessage, events: PlaceFileEvents }).make({
     init: () => ({ order: [] }),
     onPropsChange: (props, prev) => (props.assetId === prev.assetId ? undefined : PlaceFileMessage.ResetOrder()),
     update: {
@@ -70,11 +54,7 @@ const PlaceFile = Html.component({
             Array.isReadonlyArrayNonEmpty(files) &&
                 AssetMenu(h, {
                     key: 'source-file',
-                    props: {
-                        label: Option.match(file, { onNone: () => 'Select', onSome: Struct.get('name') }),
-                        ariaLabel: 'Source file',
-                        items: Array.map(files, (asset) => ({ value: asset, label: asset.name })),
-                    },
+                    props: { label: Option.match(file, { onNone: () => 'Select', onSome: Struct.get('name') }), ariaLabel: 'Source file', items: Array.map(files, (asset) => ({ value: asset, label: asset.name })) },
                     onEmit: { Picked: ({ value }) => PlaceFileMessage.SelectedAsset({ assetId: value.id }) },
                 }),
             h.div.attr('data-row', 'between').children(
@@ -101,23 +81,22 @@ const PlaceFile = Html.component({
                               pages.map((placement) => {
                                   const number = `${placement.page.number}`;
                                   const position = model.order.indexOf(number);
-                                  return h.div.key(number).children(
-                                      MediaFigure(h, {
-                                          key: `sheet-${placement.asset.id}-${placement.page.number}`,
-                                          props: { active: true, placement, presentation: 'thumbnail', priority: false, renderMedia: true },
-                                      }),
-                                      Checkbox(h, {
-                                          key: `check-${number}`,
-                                          props: { value: number },
-                                          view: (checkbox) =>
-                                              checkbox
-                                                  .root(h.button.class('editor-checkbox').attr('data-row', ''))
-                                                  .children(
-                                                      checkbox.indicator(h.span.class('checkbox-box').attr('data-center', '')).children(Icon(h, { key: `page-${number}`, props: { icon: Check } })),
-                                                      h.span.class('caption').children(Labels.sheetLabel(placement.page, pages.length), position === -1 ? undefined : h.span.class('meta', 'meta-line').children(`Order ${position + 1}`)),
-                                                  ),
-                                      }),
-                                  );
+                                  return h.div
+                                      .key(number)
+                                      .children(
+                                          MediaFigure(h, { key: `sheet-${placement.asset.id}-${placement.page.number}`, props: { active: true, placement, presentation: 'thumbnail', priority: false, renderMedia: true } }),
+                                          Checkbox(h, {
+                                              key: `check-${number}`,
+                                              props: { value: number },
+                                              view: (checkbox) =>
+                                                  checkbox
+                                                      .root(h.button.class('editor-checkbox').attr('data-row', ''))
+                                                      .children(
+                                                          checkbox.indicator(h.span.class('checkbox-box').attr('data-center', '')).children(Icon(h, { key: `page-${number}`, props: { icon: Check } })),
+                                                          h.span.class('caption').children(Labels.sheetLabel(placement.page, pages.length), position === -1 ? undefined : h.span.class('meta', 'meta-line').children(`Order ${position + 1}`)),
+                                                      ),
+                                          }),
+                                      );
                               }),
                           ),
                   })
@@ -125,12 +104,7 @@ const PlaceFile = Html.component({
                       h.div
                           .key(placement.asset.id)
                           .class('place-preview')
-                          .children(
-                              MediaFigure(h, {
-                                  key: `preview-${placement.asset.id}`,
-                                  props: { active: true, placement, presentation: 'expandable', priority: false, renderMedia: true },
-                              }),
-                          ),
+                          .children(MediaFigure(h, { key: `preview-${placement.asset.id}`, props: { active: true, placement, presentation: 'expandable', priority: false, renderMedia: true } })),
                   ),
         );
     },

@@ -30,7 +30,7 @@ describe(ExtendScriptHost.reply, () => {
         { value: Schema.Json.pipe(Arbitrary.schema, Arbitrary.map(structuredClone)) },
         ({ value }) => {
             const text = ExtendScriptHost.reply(() => value);
-            assert.match(text, /^[ -~]*$/u);
+            assert.match(text, /^[ -~]*$/v);
             assert.deepStrictEqual(Schema.decodeSync(Json)(text), { _tag: 'Value', value });
         },
         { arbitrary: { seed: 2026 } },
@@ -113,21 +113,12 @@ describe(ExtendScriptHost.preserve, () => {
     it('rejects every refused write, including inherited and nested ones, without running the body or leaving a partial update', () => {
         const nested = Object.defineProperty({ width: 2, locked: 7 }, 'locked', { enumerable: true, value: 7, writable: false });
         const prototype = Object.defineProperty({}, 'inherited', { value: 9, writable: false });
-        const held = Object.defineProperties(
-            { kept: 0, nested },
-            {
-                frozen: { enumerable: true, get: () => 6 },
-                setter: { enumerable: true, get: () => 8, set: raising(new Error('host blocked write')) },
-            },
-        );
+        const held = Object.defineProperties({ kept: 0, nested }, { frozen: { enumerable: true, get: () => 6 }, setter: { enumerable: true, get: () => 8, set: raising(new Error('host blocked write')) } });
         Object.setPrototypeOf(held, prototype);
         const patch = Object.defineProperty({ kept: 4, nested: { width: 3, locked: 8 }, frozen: 2, setter: 3, inherited: 5 }, '__proto__', { enumerable: true, value: { polluted: true } });
         const reply = ExtendScriptHost.reply(() => ExtendScriptHost.preserve(held, patch, raising(new Error('Body ran'))));
 
-        assert.deepStrictEqual(Schema.decodeSync(Json)(reply), {
-            _tag: 'IllegalArgument',
-            message: '[object Object] refused nested.locked: property is read-only, frozen: property is read-only, setter: host blocked write, inherited: property is read-only, __proto__: forbidden property',
-        });
+        assert.deepStrictEqual(Schema.decodeSync(Json)(reply), { _tag: 'IllegalArgument', message: '[object Object] refused nested.locked: property is read-only, frozen: property is read-only, setter: host blocked write, inherited: property is read-only, __proto__: forbidden property' });
         assert.strictEqual(held.kept, 0);
         assert.strictEqual(held.nested, nested);
         assert.deepStrictEqual(nested, { width: 2, locked: 7 });

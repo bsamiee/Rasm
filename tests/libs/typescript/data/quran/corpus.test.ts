@@ -263,13 +263,7 @@ it.effect(
     'refuses to mark a verse if neither glyph representation is supported',
     Effect.fnUntraced(function* () {
         const corpus = yield* csv();
-        const failure = yield* Effect.flip(
-            corpus.text(select({ _tag: 'Surah', surah: '1', from: 3, to: 3 }), {
-                separator: '\n',
-                digits: Option.none(),
-                covers: () => Effect.succeed(() => false),
-            }),
-        );
+        const failure = yield* Effect.flip(corpus.text(select({ _tag: 'Surah', surah: '1', from: 3, to: 3 }), { separator: '\n', digits: Option.none(), covers: () => Effect.succeed(() => false) }));
         assert.deepInclude(failure, { subject: 'ayah mark covered by face', reason: { _tag: 'Missing' }, query: Option.some('3'), candidates: ['۝٣', '﴿٣﴾'] });
     }),
 );

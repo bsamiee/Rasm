@@ -7,13 +7,8 @@ import { Server } from '#/server';
 type Params<Schemas extends readonly Schema.Constraint[]> = {
     readonly [K in keyof McpServer.ResourceCompletions<Schemas>]: McpServer.ResourceCompletions<Schemas>[K] extends (...args: never) => Effect.Effect<readonly (infer Value)[], unknown, unknown> ? Value : never;
 };
-type ResourceOptions<A, R> = Omit<typeof McpServer.registerResource extends { (options: infer Options): unknown; (...template: never): unknown } ? Options : never, 'uri' | 'content'> & {
-    readonly schema: Schema.Codec<A, unknown>;
-    readonly changes: Stream.Stream<unknown, never, R>;
-};
-type StaticOptions<A, E extends Error, R> = ResourceOptions<A, R> & {
-    readonly content: Effect.Effect<A, E, R>;
-};
+type ResourceOptions<A, R> = Omit<typeof McpServer.registerResource extends { (options: infer Options): unknown; (...template: never): unknown } ? Options : never, 'uri' | 'content'> & { readonly schema: Schema.Codec<A, unknown>; readonly changes: Stream.Stream<unknown, never, R> };
+type StaticOptions<A, E extends Error, R> = ResourceOptions<A, R> & { readonly content: Effect.Effect<A, E, R> };
 type TemplateOptions<Schemas extends readonly Schema.Codec<unknown, unknown>[], A, E extends Error, R> = ResourceOptions<A, R> & {
     readonly completion?: { readonly [K in keyof Params<Schemas>]?: (input: string, given: Partial<Params<Schemas>>) => Effect.Effect<Params<Schemas>[K][], Error, R> } | undefined;
     readonly content: (uri: string, ...params: { readonly [K in keyof Schemas]: Schemas[K]['Type'] }) => Effect.Effect<A, E, R>;

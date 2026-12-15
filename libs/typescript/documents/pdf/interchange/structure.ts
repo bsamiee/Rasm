@@ -25,12 +25,7 @@ type Own = Omit<Element, 'kids'>;
 
 type Written = PDFObject | number | boolean | null | readonly Written[] | { readonly [key: string]: Written };
 
-type Tree = {
-    readonly structure: PDFObject;
-    readonly pages: ReadonlyMap<number, number>;
-    readonly annotations: ReadonlyMap<number, number>;
-    readonly marks: ReadonlyMap<number, readonly { readonly mcid: number; readonly page: number }[]>;
-};
+type Tree = { readonly structure: PDFObject; readonly pages: ReadonlyMap<number, number>; readonly annotations: ReadonlyMap<number, number>; readonly marks: ReadonlyMap<number, readonly { readonly mcid: number; readonly page: number }[]> };
 
 type Parent = { readonly object: PDFObject; readonly page: Option.Option<number>; readonly seen: HashSet.HashSet<number> };
 
@@ -69,14 +64,7 @@ class Attribute extends Schema.Opaque<Attribute>()(Schema.Struct({ owner: Owner,
 const Reference = Schema.Literals(['MCR', 'OBJR']);
 
 class Element extends Schema.Opaque<Element>()(
-    Schema.TaggedStruct('Element', {
-        role: Schema.Option(Role),
-        name: Schema.String,
-        namespace: Schema.Option(Schema.String),
-        ...Record.map(TEXTS, () => Schema.Option(Schema.String)),
-        attributes: Schema.Array(Attribute),
-        kids: Schema.Array(Schema.suspend((): Schema.Codec<Node> => Node)),
-    }),
+    Schema.TaggedStruct('Element', { role: Schema.Option(Role), name: Schema.String, namespace: Schema.Option(Schema.String), ...Record.map(TEXTS, () => Schema.Option(Schema.String)), attributes: Schema.Array(Attribute), kids: Schema.Array(Schema.suspend((): Schema.Codec<Node> => Node)) }),
 ) {}
 
 class Content extends Schema.Opaque<Content>()(Schema.TaggedStruct('Content', { page: Schema.Natural, mcid: Schema.Natural, stream: Schema.Option(Schema.Natural) })) {}
@@ -261,12 +249,7 @@ const place = (
     document: PDFDocument,
     scope: { readonly parent: PDFObject; readonly namespaces: ReadonlyMap<string, PDFObject> },
     node: Element,
-): {
-    readonly object: PDFObject;
-    readonly marks: readonly { readonly holder: number; readonly page: number; readonly mcid: number; readonly element: PDFObject }[];
-    readonly owned: readonly { readonly object: number; readonly element: PDFObject }[];
-    readonly ids: readonly (readonly [string, PDFObject])[];
-} => {
+): { readonly object: PDFObject; readonly marks: readonly { readonly holder: number; readonly page: number; readonly mcid: number; readonly element: PDFObject }[]; readonly owned: readonly { readonly object: number; readonly element: PDFObject }[]; readonly ids: readonly (readonly [string, PDFObject])[] } => {
     const first = Option.map(
         Array.findFirst(node.kids.filter(Node.guards.Content), ({ stream }) => Option.isNone(stream)),
         (content) => content.page,
@@ -690,11 +673,7 @@ const Structure = {
             )
             .map(({ target, texts }) => {
                 const content = texts
-                    .map((unit) => ({
-                        ...unit,
-                        rank: Array.findFirstIndex(target.blocks, ({ bounds }) => bounds.containsPoint(unit.center)).pipe(Option.getOrElse(() => target.blocks.length)),
-                        region: Array.findFirst(target.regions, ({ box }) => Option.exists(box, (bounds) => bounds.containsPoint(unit.center))),
-                    }))
+                    .map((unit) => ({ ...unit, rank: Array.findFirstIndex(target.blocks, ({ bounds }) => bounds.containsPoint(unit.center)).pipe(Option.getOrElse(() => target.blocks.length)), region: Array.findFirst(target.regions, ({ box }) => Option.exists(box, (bounds) => bounds.containsPoint(unit.center))) }))
                     .filter(({ region }) => !Option.exists(region, ({ block }) => Recognition.Block.guards.Artifact(block)))
                     .map((unit, mcid) => ({ ...unit, mcid }));
                 const [held, loose] = Array.partition(content, (unit) => unit.region.pipe(Option.match({ onNone: () => Result.fail(unit), onSome: (region) => Result.succeed({ ...unit, region }) })));

@@ -56,11 +56,7 @@ const fixture = Effect.fnUntraced(function* (jobs: Readonly<Record<string, Param
                 },
             },
         }),
-        Effect.provideService(CoreFoundation, {
-            ...cf,
-            readBundle: (path) => Effect.succeed(path === BUNDLE ? Option.some({ info: { CFBundleIdentifier: IDENTIFIER, CFBundleShortVersionString: '3.7' }, executable: Option.some(EXECUTABLE) }) : Option.none()),
-            readPreference: preferences,
-        }),
+        Effect.provideService(CoreFoundation, { ...cf, readBundle: (path) => Effect.succeed(path === BUNDLE ? Option.some({ info: { CFBundleIdentifier: IDENTIFIER, CFBundleShortVersionString: '3.7' }, executable: Option.some(EXECUTABLE) }) : Option.none()), readPreference: preferences }),
         Effect.provideService(FileSystem.FileSystem, fs),
     );
     return { service, activation, free, allocated };
@@ -71,16 +67,7 @@ const fixture = Effect.fnUntraced(function* (jobs: Readonly<Record<string, Param
 describe('Darwin launchd', () => {
     it.live('selects the enclosing job for the executable and decodes its declared endpoints and exit timeout', () =>
         Effect.gen(function* () {
-            const { service } = yield* fixture({
-                'wrong.plist': { Label: 'wrong', Program: '/fixture/unrelated' },
-                'matching.plist': {
-                    ...JOB,
-                    Sockets: {
-                        Web: { SockNodeName: '127.0.0.1', SockServiceName: '8765' },
-                        Local: [{ SockPathName: '/fixture/first.sock' }, { SockPathName: '/fixture/second.sock' }],
-                    },
-                },
-            });
+            const { service } = yield* fixture({ 'wrong.plist': { Label: 'wrong', Program: '/fixture/unrelated' }, 'matching.plist': { ...JOB, Sockets: { Web: { SockNodeName: '127.0.0.1', SockServiceName: '8765' }, Local: [{ SockPathName: '/fixture/first.sock' }, { SockPathName: '/fixture/second.sock' }] } } });
             const job = yield* service;
             assert.include(job, { identifier: IDENTIFIER, version: '3.7', executable: EXECUTABLE });
             assert.deepStrictEqual(job.label, Option.some('fixture.job'));
@@ -116,11 +103,9 @@ describe('Darwin launchd', () => {
         Effect.gen(function* () {
             const { service } = yield* fixture();
             const job = yield* service;
-            const values = yield* Config.all({
-                ports: Config.schema(Schema.Array(Schema.Int), ['network', 'tls', 'ports']),
-                timeout: Config.schema(Schema.Int, ['network', 'timeout']),
-                absent: Config.option(Config.schema(Schema.String, ['network', 'missing'])),
-            }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, job.preferences));
+            const values = yield* Config.all({ ports: Config.schema(Schema.Array(Schema.Int), ['network', 'tls', 'ports']), timeout: Config.schema(Schema.Int, ['network', 'timeout']), absent: Config.option(Config.schema(Schema.String, ['network', 'missing'])) }).pipe(
+                Effect.provideService(ConfigProvider.ConfigProvider, job.preferences),
+            );
             assert.deepStrictEqual(values, { ports: [443, 8443], timeout: 9, absent: Option.none() });
         }),
     );
@@ -202,7 +187,7 @@ describe('Darwin launchd', () => {
             );
             assert.throws(() => {
                 fstatSync(descriptor);
-            }, /EBADF/u);
+            }, /EBADF/v);
             assert.deepStrictEqual(free.mock.calls, [[55n]]);
         }),
     );

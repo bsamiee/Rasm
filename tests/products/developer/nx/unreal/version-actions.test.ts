@@ -20,14 +20,7 @@ const FILE = 'Plugins/Marker/Marker.uplugin';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const openVersionActions = Effect.fnUntraced(function* (workspace: Workspace, text: string) {
-    const graph = yield* Effect.promise(() =>
-        workspace
-            .write({
-                'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }',
-                [FILE]: text,
-            })
-            .graph(plugin),
-    );
+    const graph = yield* Effect.promise(() => workspace.write({ 'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }', [FILE]: text }).graph(plugin));
     const tree = new FsTree(workspace.root, false);
     const actions = yield* Effect.promise(() => Workspace.versionActions(UnrealVersionActions, { tree, graph, project: 'Marker', release: readNxJson(workspace.root).release }));
     return { actions, tree };

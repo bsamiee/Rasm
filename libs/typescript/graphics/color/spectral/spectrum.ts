@@ -6,11 +6,7 @@ import { Color } from '#/color';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Spectrum extends Schema.Class<Spectrum, { readonly brand: unique symbol }>('Spectrum')({
-    start: Schema.Finite.check(Schema.isGreaterThan(0)),
-    step: Schema.Finite.check(Schema.isGreaterThan(0)),
-    values: Schema.NonEmptyArray(Schema.Finite),
-}) {
+class Spectrum extends Schema.Class<Spectrum, { readonly brand: unique symbol }>('Spectrum')({ start: Schema.Finite.check(Schema.isGreaterThan(0)), step: Schema.Finite.check(Schema.isGreaterThan(0)), values: Schema.NonEmptyArray(Schema.Finite) }) {
     // --- [SCHEMAS]
 
     static readonly #engine = new jsColorEngine.Spectral();

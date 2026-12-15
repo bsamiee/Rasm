@@ -11,11 +11,7 @@ const loudest = 2 ** (8 * Uint8Array.BYTES_PER_ELEMENT) - 1;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({
-    ...Load.cases,
-    Revealed: {},
-    Progressed: { time: Schema.Finite },
-});
+const Message = UiSchema.TaggedEnum({ ...Load.cases, Revealed: {}, Progressed: { time: Schema.Finite } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -50,11 +46,7 @@ const AudioPlayer = Html.component({
 }).make({
     init: () => ({ ...Load.initial, revealed: false, time: 0 }),
     onPropsChange: Load.reload(Struct.get('src')),
-    update: {
-        ...Load.update,
-        Revealed: ($) => $.evolve({ revealed: true }),
-        Progressed: ($, { time }) => $.evolve({ time }),
-    },
+    update: { ...Load.update, Revealed: ($) => $.evolve({ revealed: true }), Progressed: ($, { time }) => $.evolve({ time }) },
     view: (h, model) => {
         const { audio, src, label } = h.props;
         const levels = Array.fromIterable(audio.peaks);

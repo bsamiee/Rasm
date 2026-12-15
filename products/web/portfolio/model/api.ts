@@ -35,14 +35,7 @@ class PlacementConflictError extends Schema.TaggedError<PlacementConflictError, 
 }
 class UploadRefusedError extends Schema.TaggedError<UploadRefusedError, { readonly brand: unique symbol }>()('UploadRefusedError', { reason: Refusal, message: Schema.String }, { httpApiStatus: 400 }) {
     static readonly of = (reason: UploadRefusedError['reason']) =>
-        UploadRefusedError.make({
-            reason,
-            message: Refusal.match(reason, {
-                Unknown: ({ key }) => `Object ${key} belongs to no open upload`,
-                Size: ({ key }) => `Object ${key} differs from its declared size or type`,
-                Missing: ({ keys }) => `Objects ${keys.join(', ')} are not uploaded`,
-            }),
-        });
+        UploadRefusedError.make({ reason, message: Refusal.match(reason, { Unknown: ({ key }) => `Object ${key} belongs to no open upload`, Size: ({ key }) => `Object ${key} differs from its declared size or type`, Missing: ({ keys }) => `Objects ${keys.join(', ')} are not uploaded` }) });
 
     override get [ErrorReporter.ignore]() {
         return true;
@@ -74,12 +67,7 @@ const contract = HttpApi.make('portfolio')
                 HttpApiEndpoint.delete('delete', '/assets/:id', { params: { id: Asset.Id }, error: [HttpApiError.ConflictNoContent] }),
             )
             .middleware(CurrentUser.RequireAllowed)
-            .add(
-                HttpApiEndpoint.get('read', '/assets/:id/:width?', {
-                    params: { id: Asset.Id, width: Schema.OptionFromOptionalKey(Schema.FiniteFromString.check(Schema.isInt())) },
-                    error: [HttpApiError.NotFoundNoContent, HttpApiError.ServiceUnavailableNoContent],
-                }),
-            ),
+            .add(HttpApiEndpoint.get('read', '/assets/:id/:width?', { params: { id: Asset.Id, width: Schema.OptionFromOptionalKey(Schema.FiniteFromString.check(Schema.isInt())) }, error: [HttpApiError.NotFoundNoContent, HttpApiError.ServiceUnavailableNoContent] })),
     )
     .prefix('/api');
 const urls = HttpApiClient.urlBuilder(contract);

@@ -31,7 +31,7 @@ describe('workspace root checks', () => {
     });
 
     it('refuses the graph when the jscpd configuration file is malformed, naming it', async ({ workspace }) => {
-        await expect(workspace.write({ ...ROOT, '.jscpd.json': '{not json' }).graph(plugin, { jscpdConfig: '.jscpd.json' })).rejects.toSatisfy(refused(/^\.jscpd\.json: undecodable/u));
+        await expect(workspace.write({ ...ROOT, '.jscpd.json': '{not json' }).graph(plugin, { jscpdConfig: '.jscpd.json' })).rejects.toSatisfy(refused(/^\.jscpd\.json: undecodable/v));
     });
 
     it('hashes the files Knip reads and prunes nonexistent framework config globs', async ({ workspace }) => {
@@ -74,14 +74,7 @@ describe('workspace root checks', () => {
             })
             .graph(plugin);
 
-        expect(graph.nodes['root']?.data.targets?.['clean']).toMatchObject({
-            executor: '@rasm/nx:clean',
-            options: { cacheCommands: [['pnpm', 'store', 'prune']] },
-            configurations: { cache: { cache: true } },
-        });
-        expect(graph.nodes['root']?.data.targets?.['fix']).toMatchObject({
-            executor: '@nx/oxlint:lint',
-            options: { fix: true, lintFilePatterns: ['root.ts'] },
-        });
+        expect(graph.nodes['root']?.data.targets?.['clean']).toMatchObject({ executor: '@rasm/nx:clean', options: { cacheCommands: [['pnpm', 'store', 'prune']] }, configurations: { cache: { cache: true } } });
+        expect(graph.nodes['root']?.data.targets?.['fix']).toMatchObject({ executor: '@nx/oxlint:lint', options: { fix: true, lintFilePatterns: ['root.ts'] } });
     });
 });

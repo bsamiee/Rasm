@@ -19,10 +19,7 @@ const OxlintRaw = Schema.Struct({
     overrides: Schema.Struct({ ...JsPlugins.fields, files: Schema.String.pipe(Schema.Array, Schema.optionalKey) }).pipe(Schema.Array, Schema.optionalKey),
     options: Schema.Struct({ denyWarnings: Schema.optionalKey(Schema.Boolean), maxWarnings: Schema.optionalKey(Schema.Finite) }).pipe(Schema.optionalKey),
 });
-const StylelintRaw = Schema.Struct({
-    extends: Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.Unknown), Schema.Array(Schema.Unknown)]).pipe(Schema.optionalKey),
-    plugins: Schema.Array(Schema.Unknown).pipe(Schema.optionalKey),
-});
+const StylelintRaw = Schema.Struct({ extends: Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.Unknown), Schema.Array(Schema.Unknown)]).pipe(Schema.optionalKey), plugins: Schema.Array(Schema.Unknown).pipe(Schema.optionalKey) });
 const decodeOxlint = Schema.decodeUnknownEffect(OxlintRaw);
 const decodeStylelint = Schema.decodeUnknownEffect(StylelintRaw);
 
@@ -34,12 +31,7 @@ const serializeOxlint = (raw: unknown): Effect.Effect<SerializedOxlint, Schema.S
     decodeOxlint(raw).pipe(
         Effect.flatMap(({ jsPlugins, overrides = [], extends: bases = [], options }) =>
             Effect.forEach(bases, (base): Effect.Effect<string | SerializedOxlint, Schema.SchemaError> => (Predicate.isString(base) ? Effect.succeed(base) : serializeOxlint(base))).pipe(
-                Effect.map((serializedExtends) => ({
-                    jsPlugins: pluginSpecifiers(jsPlugins),
-                    overrides: overrides.map((row) => ({ ...(row.files !== undefined && { files: row.files }), jsPlugins: pluginSpecifiers(row.jsPlugins) })),
-                    extends: serializedExtends,
-                    ...(options !== undefined && { options }),
-                })),
+                Effect.map((serializedExtends) => ({ jsPlugins: pluginSpecifiers(jsPlugins), overrides: overrides.map((row) => ({ ...(row.files !== undefined && { files: row.files }), jsPlugins: pluginSpecifiers(row.jsPlugins) })), extends: serializedExtends, ...(options !== undefined && { options }) })),
             ),
         ),
     );

@@ -33,18 +33,9 @@ describe('pytest and benchmark targets', () => {
 
     test.for([
         { case: 'test group installs workspace package only', dev: [], testing: ['helper'], source: uv.tested['proj/library/tests/test_library.py'] },
-        {
-            case: 'earlier group installs workspace package and test group declares pytest directly',
-            dev: ['helper'],
-            testing: ['pytest>=8', 'typing-extensions'],
-            source: 'from typing_extensions import TypeAliasType\n\ndef test_type_alias() -> None:\n    assert TypeAliasType("Item", int).__value__ is int\n',
-        },
+        { case: 'earlier group installs workspace package and test group declares pytest directly', dev: ['helper'], testing: ['pytest>=8', 'typing-extensions'], source: 'from typing_extensions import TypeAliasType\n\ndef test_type_alias() -> None:\n    assert TypeAliasType("Item", int).__value__ is int\n' },
     ])('runs pytest with selected group when $case', async ({ dev, testing, source }, { workspace }) => {
-        uv.lock(workspace, {
-            ...uv.workspace(dev, ['helper'], testing),
-            'proj/library/tests/test_library.py': source,
-            'proj/helper/pyproject.toml': `[project]\nname = "helper"\nversion = "0.1.0"\nrequires-python = ">=3.13"\ndependencies = ["pytest>=8"]\n`,
-        });
+        uv.lock(workspace, { ...uv.workspace(dev, ['helper'], testing), 'proj/library/tests/test_library.py': source, 'proj/helper/pyproject.toml': `[project]\nname = "helper"\nversion = "0.1.0"\nrequires-python = ">=3.13"\ndependencies = ["pytest>=8"]\n` });
         const graph = await workspace.graph(python);
 
         const result = await workspace.run({ graph, project: 'library', target: 'test' });
@@ -53,12 +44,7 @@ describe('pytest and benchmark targets', () => {
     });
 
     test('keeps member tests frozen against unrelated sibling manifest and markdown edits while root check--python catches stale locks', async ({ workspace }) => {
-        uv.lock(workspace, {
-            ...uv.workspace([], [], ['pytest>=8']),
-            ...uv.application,
-            ...uv.tested,
-            'proj/library/README.md': '# library\n',
-        });
+        uv.lock(workspace, { ...uv.workspace([], [], ['pytest>=8']), ...uv.application, ...uv.tested, 'proj/library/README.md': '# library\n' });
         const graph = await workspace.graph(python);
         const beforeTest = await workspace.hashed({ graph, project: 'library', target: 'test' });
         const beforeCheck = await workspace.hashed({ graph, project: 'uv-tutorial', target: 'check--python' });
@@ -73,13 +59,7 @@ describe('pytest and benchmark targets', () => {
             .then(() => true)
             .catch(() => false);
 
-        expect({
-            readmeIgnored: afterReadme === beforeTest,
-            siblingIgnored: afterSiblingTest === beforeTest,
-            testPassed: tested.success && tested.terminalOutput.includes('1 passed'),
-            rootCheckInvalidated: afterSiblingCheck !== beforeCheck,
-            rootCheckRejectedStaleLock: !rootChecked,
-        }).toStrictEqual({
+        expect({ readmeIgnored: afterReadme === beforeTest, siblingIgnored: afterSiblingTest === beforeTest, testPassed: tested.success && tested.terminalOutput.includes('1 passed'), rootCheckInvalidated: afterSiblingCheck !== beforeCheck, rootCheckRejectedStaleLock: !rootChecked }).toStrictEqual({
             readmeIgnored: true,
             siblingIgnored: true,
             testPassed: true,

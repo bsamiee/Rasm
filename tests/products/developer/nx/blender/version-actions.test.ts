@@ -95,8 +95,8 @@ describe('@rasm/nx-blender/version-actions', () => {
         await workspace.zip('out/marker_tools-1.2.3.zip', { 'blender_manifest.toml': 'id = "torn\n' });
         workspace.write({ 'out/not-a-zip.zip': 'plain text bytes' });
 
-        await expect(actions.readCurrentVersionFromRegistry(tree, { file: join(workspace.root, 'out/marker_tools-1.2.3.zip') })).rejects.toThrow(/marker_tools-1\.2\.3\.zip\/blender_manifest\.toml: undecodable/u);
-        await expect(actions.readCurrentVersionFromRegistry(tree, { file: 'out/not-a-zip.zip' })).rejects.toThrow(/out\/not-a-zip\.zip: /u);
+        await expect(actions.readCurrentVersionFromRegistry(tree, { file: join(workspace.root, 'out/marker_tools-1.2.3.zip') })).rejects.toThrow(/marker_tools-1\.2\.3\.zip\/blender_manifest\.toml: undecodable/v);
+        await expect(actions.readCurrentVersionFromRegistry(tree, { file: 'out/not-a-zip.zip' })).rejects.toThrow(/out\/not-a-zip\.zip: /v);
     });
 
     test('integrates with @rasm/nx:release-publish to skip published archives, upload unpublished ones, and gate on HEAD tags and credentials', async ({ workspace, store, log }) => {
@@ -114,7 +114,7 @@ describe('@rasm/nx-blender/version-actions', () => {
         const git = workspace.committed();
         await workspace.execute(releasePublish, { graph, project: PROJECT, target: 'nx-release-publish' });
 
-        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^skipped marker_tools: no tag at HEAD$/u));
+        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^skipped marker_tools: no tag at HEAD$/v));
 
         git('tag', '--annotate', `${PROJECT}@1.2.3`, '--message', `${PROJECT}@1.2.3`);
         store.set(

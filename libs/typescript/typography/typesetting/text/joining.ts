@@ -38,7 +38,7 @@ const Joining = {
     },
     groups: (text: string): readonly { readonly offset: number; readonly group: JoiningGroup }[] =>
         text
-            .matchAll(/./gsu)
+            .matchAll(/./gsv)
             .map((character) => ({ offset: character.index, codePoint: character[0].codePointAt(0) ?? 0 }))
             .filter(({ codePoint }) => JOINING.has(JoiningType.forChar(codePoint)) && !JOIN_CONTROLS.contains(codePoint))
             .map(({ offset, codePoint }) => ({ offset, group: JoiningGroup.forChar(codePoint) }))

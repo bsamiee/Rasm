@@ -22,10 +22,7 @@ const decodeManifest = Schema.decodeEffect(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isCallable = Schema.is(Callable);
-const MediaEncoderDeclarations: {
-    readonly decode: (text: string) => Effect.Effect<ClassCatalog, Schema.SchemaError>;
-    readonly read: (bundle: URL) => Effect.Effect<ClassCatalog, Schema.SchemaError | PlatformError.BadArgument | PlatformError.PlatformError, FileSystem.FileSystem | Path.Path>;
-} = {
+const MediaEncoderDeclarations: { readonly decode: (text: string) => Effect.Effect<ClassCatalog, Schema.SchemaError>; readonly read: (bundle: URL) => Effect.Effect<ClassCatalog, Schema.SchemaError | PlatformError.BadArgument | PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> } = {
     decode: Effect.fnUntraced(function* (text: string) {
         return Declaration.catalog<typeof Declaration.cases.Class.Type>(
             Record.fromIterableWith(yield* decodeManifest(text), ({ name, properties, methods }) => {

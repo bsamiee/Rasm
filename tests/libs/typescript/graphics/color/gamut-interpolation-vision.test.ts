@@ -167,13 +167,7 @@ describe('@rasm/color gamut mapping, interpolation, viewing conditions, and CVD'
         assert.isTrue(Deficiency.isConfusable(olive, rust, { deficiencies: [Deficiency.cases.Dichromacy.make({ cone: 'M' })], distance: { method: 'OK', minimum: 0.05 } }));
         assert.isFalse(Deficiency.isConfusable(Color.of(spaces.sRGB, [0, 0, 0]), Color.of(spaces.sRGB, [1, 1, 1])));
 
-        const raster = Raster.make({
-            width: 1,
-            height: 1,
-            space: spaces.sRGB,
-            channels: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }),
-            data: new Uint8Array([230, 40, 30]),
-        });
+        const raster = Raster.make({ width: 1, height: 1, space: spaces.sRGB, channels: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }), data: new Uint8Array([230, 40, 30]) });
         const simulatedRaster = Deficiency.simulate(Deficiency.cases.Dichromacy.make({ cone: 'L' }), raster);
         assert.strictEqual(simulatedRaster.space, spaces.sRGB);
         assert.notDeepEqual([...simulatedRaster.data], [...raster.data]);

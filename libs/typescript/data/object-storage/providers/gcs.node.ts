@@ -102,11 +102,13 @@ const Gcs = Provider.layers(
             copy: (sourceKey, destinationKey, options) =>
                 Effect.tryPromise({
                     try: () =>
-                        bucket.file(sourceKey).copy(bucket.file(destinationKey), {
-                            ...UndefinedOr.map(options.ifNoneMatch, () => ({ preconditionOpts: { ifGenerationMatch: 0 } })),
-                            ...UndefinedOr.map(options.contentType, (contentType) => ({ contentType })),
-                            ...UndefinedOr.map(options.metadata, (metadata) => ({ metadata: { ...metadata } })),
-                        }),
+                        bucket
+                            .file(sourceKey)
+                            .copy(bucket.file(destinationKey), {
+                                ...UndefinedOr.map(options.ifNoneMatch, () => ({ preconditionOpts: { ifGenerationMatch: 0 } })),
+                                ...UndefinedOr.map(options.contentType, (contentType) => ({ contentType })),
+                                ...UndefinedOr.map(options.metadata, (metadata) => ({ metadata: { ...metadata } })),
+                            }),
                     catch: fail('copy', destinationKey),
                 }),
             list: ({ prefix, delimiter, limit }) =>
@@ -134,10 +136,7 @@ const Gcs = Provider.layers(
                     () => ObjectStorageError.of({ _tag: 'Unsupported' }, 'sign', target.key)(),
                 );
                 const [now, duration] = yield* Effect.all([DateTime.now, Provider.signExpiry(target.key, options.expiresIn)]);
-                const [url] = yield* Effect.tryPromise({
-                    try: () => bucket.file(target.key).getSignedUrl({ version: 'v4', action: request.action, accessibleAt: DateTime.toDateUtc(now), expires: now.pipe(DateTime.addDuration(duration), DateTime.toDateUtc), ...request.config }),
-                    catch: fail('sign', target.key),
-                });
+                const [url] = yield* Effect.tryPromise({ try: () => bucket.file(target.key).getSignedUrl({ version: 'v4', action: request.action, accessibleAt: DateTime.toDateUtc(now), expires: now.pipe(DateTime.addDuration(duration), DateTime.toDateUtc), ...request.config }), catch: fail('sign', target.key) });
                 return Presigned.make({ url, headers: request.headers });
             }),
         });

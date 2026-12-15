@@ -38,10 +38,7 @@ describe('projects test joins', () => {
             fabricatedTags: Record.values(graph.nodes)
                 .flatMap(({ data: { tags = [] } }) => tags)
                 .filter((tag) => tag.startsWith('host:') || tag.startsWith('technology:')),
-        }).toStrictEqual({
-            projects: Record.fromEntries(['apps/ts', 'apps/js', 'apps/mts', 'apps/mjs', 'apps/cts', 'tools/cjs'].map((root) => [root, { suite: true, playwright: true }])),
-            fabricatedTags: [],
-        });
+        }).toStrictEqual({ projects: Record.fromEntries(['apps/ts', 'apps/js', 'apps/mts', 'apps/mjs', 'apps/cts', 'tools/cjs'].map((root) => [root, { suite: true, playwright: true }])), fabricatedTags: [] });
     });
 
     it('runs test after the build of each project the suite depends on, and after no storybook build', async ({ workspace }) => {
@@ -64,13 +61,7 @@ describe('projects test joins', () => {
         { case: 'fails over a focused test', declared: 'test.only', success: false },
         { case: 'passes over the same test unfocused', declared: 'test', success: true },
     ])('$case where the config states forbidOnly false, as the test key leaves CI out', async ({ declared, success }, { workspace }) => {
-        const graph = await workspace
-            .write({
-                'apps/e2e/package.json': '{"name":"e2e"}',
-                'apps/e2e/playwright.config.js': "module.exports = { forbidOnly: false, reporter: [['list']] };\n",
-                'apps/e2e/focused.spec.js': `const { test } = require('@playwright/test');\n\n${declared}('passes', () => {});\n`,
-            })
-            .graph(plugin);
+        const graph = await workspace.write({ 'apps/e2e/package.json': '{"name":"e2e"}', 'apps/e2e/playwright.config.js': "module.exports = { forbidOnly: false, reporter: [['list']] };\n", 'apps/e2e/focused.spec.js': `const { test } = require('@playwright/test');\n\n${declared}('passes', () => {});\n` }).graph(plugin);
 
         const result = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'test' });
 
@@ -79,12 +70,7 @@ describe('projects test joins', () => {
 
     it('escapes bracketed paths in per-target file exclusions', async ({ workspace }) => {
         const config = "module.exports = { projects: [{ name: 'suite', testIgnore: '**/*.media.js' }, { name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/web/media' }] };\n";
-        const files = {
-            'apps/[web]/package.json': '{"name":"web"}',
-            'apps/[web]/playwright.config.js': config,
-            'apps/[web]/routes/[id].spec.js': 'module.exports = {};\n',
-            'apps/[web]/routes/[id].media.js': 'module.exports = {};\n',
-        };
+        const files = { 'apps/[web]/package.json': '{"name":"web"}', 'apps/[web]/playwright.config.js': config, 'apps/[web]/routes/[id].spec.js': 'module.exports = {};\n', 'apps/[web]/routes/[id].media.js': 'module.exports = {};\n' };
         const routed = await workspace.write(files).graph(plugin, { outputPath: '{workspaceRoot}/.artifacts/playwright/{projectName}' });
 
         expect(routed.nodes['web']?.data.targets?.['test']?.outputs).toStrictEqual(['{workspaceRoot}/.artifacts/playwright/web/test-results']);
@@ -100,13 +86,7 @@ describe('projects test joins', () => {
                 'apps/e2e/store.media.js': 'module.exports = {};\n',
                 'apps/e2e/playwright.config.js': "module.exports = { projects: [{ name: 'suite', testIgnore: '**/*.media.js' }, { name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/e2e/media' }] };\n",
             })
-            .graph(plugin, {
-                outputPath: '.artifacts/playwright/{projectName}',
-                testTargetName: 'e2e',
-                packTargetName: 'capture',
-                buildTargetName: 'compile',
-                cleanTargetName: 'purge',
-            });
+            .graph(plugin, { outputPath: '.artifacts/playwright/{projectName}', testTargetName: 'e2e', packTargetName: 'capture', buildTargetName: 'compile', cleanTargetName: 'purge' });
         const targets = graph.nodes['e2e']?.data.targets ?? {};
 
         expect({
@@ -115,11 +95,7 @@ describe('projects test joins', () => {
                 .toSorted(),
             testDependsOnCompile: targets['e2e']?.dependsOn?.includes('^compile'),
             packDependsOnCompile: targets['capture']?.dependsOn?.includes('^compile'),
-        }).toStrictEqual({
-            names: ['capture', 'e2e', 'purge'],
-            testDependsOnCompile: true,
-            packDependsOnCompile: true,
-        });
+        }).toStrictEqual({ names: ['capture', 'e2e', 'purge'], testDependsOnCompile: true, packDependsOnCompile: true });
     });
 
     it('emits native nx:run-commands as test--playwright under an nx:noop test aggregate when co-located with Vitest, and standalone test otherwise', async ({ workspace }) => {
@@ -147,21 +123,9 @@ describe('projects test joins', () => {
         };
 
         expect({ withConfig: planned('with-config'), withDep: planned('with-dep'), solo: planned('solo') }).toStrictEqual({
-            withConfig: {
-                names: ['clean', 'test', 'test--playwright'],
-                test: { executor: 'nx:noop' },
-                playwright: { executor: 'nx:run-commands', options: { command: 'npx playwright test --forbid-only', cwd: 'apps/with-config' } },
-            },
-            withDep: {
-                names: ['clean', 'test'],
-                test: { executor: 'nx:run-commands', options: { command: 'npx playwright test --forbid-only', cwd: 'apps/with-dep' } },
-                playwright: undefined,
-            },
-            solo: {
-                names: ['clean', 'test'],
-                test: { executor: 'nx:run-commands', options: { command: 'npx playwright test --forbid-only', cwd: 'apps/solo' } },
-                playwright: undefined,
-            },
+            withConfig: { names: ['clean', 'test', 'test--playwright'], test: { executor: 'nx:noop' }, playwright: { executor: 'nx:run-commands', options: { command: 'npx playwright test --forbid-only', cwd: 'apps/with-config' } } },
+            withDep: { names: ['clean', 'test'], test: { executor: 'nx:run-commands', options: { command: 'npx playwright test --forbid-only', cwd: 'apps/with-dep' } }, playwright: undefined },
+            solo: { names: ['clean', 'test'], test: { executor: 'nx:run-commands', options: { command: 'npx playwright test --forbid-only', cwd: 'apps/solo' } }, playwright: undefined },
         });
 
         const withRootVitest = await workspace.write({ 'vitest.config.ts': 'export default {};\n' }).graph(plugin);

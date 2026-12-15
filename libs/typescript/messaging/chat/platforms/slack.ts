@@ -22,13 +22,7 @@ const cleanupAttachFailure = Effect.fn('Slack.cleanupAttachFailure')(function* (
     return { thread: failure.thread, messageId: failure.messageId, messageDeleted, deletedFileIds, failedFileIds };
 });
 
-const loadConfig = (prefix = 'slack') =>
-    Config.all({
-        botToken: Config.Redacted('botToken'),
-        teamId: Config.String('teamId'),
-        signingSecret: Config.option(Config.Redacted('signingSecret')),
-        appId: Config.String('appId'),
-    }).pipe(Config.nested(prefix));
+const loadConfig = (prefix = 'slack') => Config.all({ botToken: Config.Redacted('botToken'), teamId: Config.String('teamId'), signingSecret: Config.option(Config.Redacted('signingSecret')), appId: Config.String('appId') }).pipe(Config.nested(prefix));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -72,14 +66,8 @@ const Slack = {
             ),
         );
     }),
-    layerEndpoints: ({
-        eventsPath,
-        interactivityPath,
-        ...shared
-    }: Omit<Parameters<typeof SlackChat.layerWebhook>[0], 'path'> & {
-        readonly eventsPath: `/${string}`;
-        readonly interactivityPath: `/${string}`;
-    }) => Layer.merge(SlackChat.layerWebhook({ path: eventsPath, ...shared }), SlackChat.layerInteractivity({ path: interactivityPath, ...shared })),
+    layerEndpoints: ({ eventsPath, interactivityPath, ...shared }: Omit<Parameters<typeof SlackChat.layerWebhook>[0], 'path'> & { readonly eventsPath: `/${string}`; readonly interactivityPath: `/${string}` }) =>
+        Layer.merge(SlackChat.layerWebhook({ path: eventsPath, ...shared }), SlackChat.layerInteractivity({ path: interactivityPath, ...shared })),
     loadConfig,
     layerFromConfig: (prefix?: string) =>
         loadConfig(prefix).pipe(

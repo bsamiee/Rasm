@@ -53,14 +53,7 @@ const bundleParser = Effect.fnUntraced(function* (size: number) {
         },
     };
     return yield* Effect.tryPromise({
-        try: () =>
-            build({
-                root,
-                configFile: false,
-                logLevel: 'silent',
-                plugins: [marker, { name: 'fixture-generation', generateBundle: plugin.generateBundle }],
-                build: { write: false, rolldownOptions: { input: entry, treeshake: false }, reportCompressedSize: false },
-            }),
+        try: () => build({ root, configFile: false, logLevel: 'silent', plugins: [marker, { name: 'fixture-generation', generateBundle: plugin.generateBundle }], build: { write: false, rolldownOptions: { input: entry, treeshake: false }, reportCompressedSize: false } }),
         catch: (cause) => new Cause.UnknownError(cause, Error.isError(cause) ? cause.message : 'Unexpected non-Error build refusal'),
     });
 });
@@ -68,15 +61,7 @@ const bundleParser = Effect.fnUntraced(function* (size: number) {
 const progress = (advance: bigint) => {
     const time = MutableRef.make(0n);
     const step = () => MutableRef.updateAndGet(time, (held) => held + advance);
-    const clock: Clock.Clock = {
-        currentTimeMillisUnsafe: () => 0,
-        currentTimeMillis: Effect.succeed(0),
-        currentTimeNanosUnsafe: () => 0n,
-        currentTimeNanos: Effect.succeed(0n),
-        monotonicTimeNanosUnsafe: step,
-        monotonicTimeNanos: Effect.sync(step),
-        sleep: () => Effect.void,
-    };
+    const clock: Clock.Clock = { currentTimeMillisUnsafe: () => 0, currentTimeMillis: Effect.succeed(0), currentTimeNanosUnsafe: () => 0n, currentTimeNanos: Effect.succeed(0n), monotonicTimeNanosUnsafe: step, monotonicTimeNanos: Effect.sync(step), sleep: () => Effect.void };
     return Effect.gen(function* () {
         const count = MutableRef.make(0);
         const fiber = yield* Effect.forkChild(
@@ -110,14 +95,7 @@ describe('Platform file adapter', () => {
                 const offset = byteOptions.offset ?? 0;
                 return Promise.resolve({ base64: bytes.subarray(offset, offset + (byteOptions.length ?? bytes.length)).toBase64() });
             }
-            const platform = makePlatform(
-                HarnessFixture.host({
-                    fs: {
-                        stat: () => Promise.resolve({ size: bytes.length, mtimeMs: 17, kind: 'file', isLink: false }),
-                        read,
-                    },
-                }),
-            );
+            const platform = makePlatform(HarnessFixture.host({ fs: { stat: () => Promise.resolve({ size: bytes.length, mtimeMs: 17, kind: 'file', isLink: false }), read } }));
             const fs = yield* FileSystem.FileSystem.pipe(Effect.provide(platform));
 
             expect(yield* fs.readFileString('/fixture/sample.txt')).toBe(expected);
@@ -417,10 +395,7 @@ describe(Ledger, () => {
 
     it.effect('records parsed invocations and their declared writes and removals without running the command', () =>
         Effect.gen(function* () {
-            const host = HarnessFixture.host({
-                process: { open: () => Promise.reject(new Error('process.open failed: ENOENT')) },
-                fs: { stat: (file) => (file === '/fixture' ? Promise.resolve({ kind: 'dir', size: 0, mtimeMs: 0, isLink: false, realPath: file }) : Promise.reject(new Error('stat failed: ENOENT'))) },
-            });
+            const host = HarnessFixture.host({ process: { open: () => Promise.reject(new Error('process.open failed: ENOENT')) }, fs: { stat: (file) => (file === '/fixture' ? Promise.resolve({ kind: 'dir', size: 0, mtimeMs: 0, isLink: false, realPath: file }) : Promise.reject(new Error('stat failed: ENOENT'))) } });
             const run = Effect.gen(function* () {
                 const path = yield* Path.Path;
                 const shell = yield* Shell.make({ processor });
@@ -428,12 +403,7 @@ describe(Ledger, () => {
                 const session: Bash['Service'] = {
                     shell: () => {
                         const at = { dialect: Dialect.posix('/bin/sh', {}), cwd: '/fixture' };
-                        return Effect.succeed({
-                            path,
-                            environment: Effect.succeed(at),
-                            read: (source) => shell.read(source, at),
-                            exec: () => Effect.die('fixture must never execute a command'),
-                        });
+                        return Effect.succeed({ path, environment: Effect.succeed(at), read: (source) => shell.read(source, at), exec: () => Effect.die('fixture must never execute a command') });
                     },
                 };
                 yield* ledger.track({ tool: 'Bash', tool_use_id: 'parse-1', command: 'touch /fixture/new.txt; rm /fixture/old.txt' }, Effect.succeed({ result: {} })).pipe(Effect.provideService(Bash, session));
@@ -466,10 +436,7 @@ describe('Vite plugin manifests', () => {
             yield* fs.makeDirectory(path.join(root, 'hooks'));
             yield* fs.writeFileString(path.join(root, 'hooks/hooks.json'), '{"modules":["./alpha.ts","./nested/beta.ts"]}');
 
-            expect(yield* claudeCodePlugin.modules(root)).toStrictEqual({
-                alpha: path.join(root, 'hooks/alpha.ts'),
-                'nested/beta': path.join(root, 'hooks/nested/beta.ts'),
-            });
+            expect(yield* claudeCodePlugin.modules(root)).toStrictEqual({ alpha: path.join(root, 'hooks/alpha.ts'), 'nested/beta': path.join(root, 'hooks/nested/beta.ts') });
             expect(yield* claudeCodePlugin.files(root)).toStrictEqual([]);
 
             yield* fs.writeFileString(path.join(root, 'package.json'), '{"files":["icons/*","README.md"]}');

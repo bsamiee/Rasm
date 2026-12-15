@@ -27,12 +27,7 @@ layer(R2.layer({ bucket: env.BUCKET, name: 'objects' }), { excludeTestServices: 
             const key = 'media/served';
             const size = content.length;
             const { httpEtag } = yield* Effect.promise(() => env.BUCKET.put(key, content, { httpMetadata: { contentType: media.mime } })).pipe(Effect.flatMap(Effect.fromNullishOr));
-            const requests = {
-                whole: [{}, code.ok, [0, size], null],
-                head: [{ method: 'HEAD' }, code.ok, [0, 0], null],
-                bounded: [{ headers: { range: 'bytes=1-8' } }, code.partial, [1, 9], `bytes 1-8/${size}`],
-                unchanged: [{ headers: { 'if-none-match': httpEtag } }, code.unchanged, [0, 0], null],
-            } as const;
+            const requests = { whole: [{}, code.ok, [0, size], null], head: [{ method: 'HEAD' }, code.ok, [0, 0], null], bounded: [{ headers: { range: 'bytes=1-8' } }, code.partial, [1, 9], `bytes 1-8/${size}`], unchanged: [{ headers: { 'if-none-match': httpEtag } }, code.unchanged, [0, 0], null] } as const;
             const served = yield* Effect.all(
                 Record.map(requests, ([init]) => read(key, init)),
                 { concurrency: 'unbounded' },

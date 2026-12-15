@@ -76,17 +76,7 @@ describe('Darwin processes', () => {
     it.live('decodes a kernel process record, including fractional start time and distinct identities', () =>
         Effect.gen(function* () {
             const { service } = yield* fixture();
-            assert.deepStrictEqual(yield* service.instance(PID), {
-                ...IDENTITY,
-                ppid: 42,
-                pgid: 76,
-                uid: 510,
-                ruid: 511,
-                rgid: 18,
-                stat: 'SRUN',
-                comm: 'café',
-                executable: Option.some('/fixture/bin/demo'),
-            });
+            assert.deepStrictEqual(yield* service.instance(PID), { ...IDENTITY, ppid: 42, pgid: 76, uid: 510, ruid: 511, rgid: 18, stat: 'SRUN', comm: 'café', executable: Option.some('/fixture/bin/demo') });
         }),
     );
 
@@ -169,18 +159,7 @@ describe('Darwin processes', () => {
             const { service, functions, cf } = yield* fixture();
             using stack = new DisposableStack();
             const code = yield* Effect.fromResult(cf.createValue('synthetic code reference', stack));
-            const metadata = yield* Effect.fromResult(
-                cf.createValue(
-                    {
-                        identifier: 'org.example.fixture',
-                        flags: 6,
-                        status: 3,
-                        'digest-algorithm': 2,
-                        'digest-algorithms': [1, 4],
-                    },
-                    stack,
-                ),
-            );
+            const metadata = yield* Effect.fromResult(cf.createValue({ identifier: 'org.example.fixture', flags: 6, status: 3, 'digest-algorithm': 2, 'digest-algorithms': [1, 4] }, stack));
             vi.spyOn(functions, 'SecStaticCodeCreateWithPath').mockImplementation((_url, _flags, result) => {
                 assertInstanceOf(result, BigUint64Array);
                 result.set([functions.CFRetain(code)]);

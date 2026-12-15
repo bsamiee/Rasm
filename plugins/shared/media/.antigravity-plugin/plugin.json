@@ -1,10 +1,1 @@
-{
-    "$schema": "https://antigravity.google/schemas/v1/plugin.json",
-    "name": "media",
-    "displayName": "Media",
-    "version": "0.1.0",
-    "description": "Audio, image, PDF, vector, video, and generative media rules alongside Voicebox MCP",
-    "author": {
-        "name": "Bardia Samiee"
-    }
-}
+{ "$schema": "https://antigravity.google/schemas/v1/plugin.json", "name": "media", "displayName": "Media", "version": "0.1.0", "description": "Audio, image, PDF, vector, video, and generative media rules alongside Voicebox MCP", "author": { "name": "Bardia Samiee" } }

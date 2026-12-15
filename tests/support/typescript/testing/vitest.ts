@@ -92,10 +92,7 @@ const chromium = (artifacts: string) => ({
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const vitestConfig = {
-    long: {
-        testTimeout: 5 * 60_000,
-        hookTimeout: 5 * 60_000,
-    } satisfies TestUserConfig,
+    long: { testTimeout: 5 * 60_000, hookTimeout: 5 * 60_000 } satisfies TestUserConfig,
     chromium,
     workspace: (folder: string, mode: { readonly test: string } | { readonly benchmark: string; readonly projects: (member: ReturnType<typeof locate>) => readonly TestProjectInlineConfiguration[] }): ViteUserConfig => {
         const workspace = searchForWorkspaceRoot(folder);
@@ -139,13 +136,7 @@ const vitestConfig = {
     },
     withWorkers: (root: string, workers: Plugin, parts: Record.ReadonlyRecord<string, TestProjectInlineConfiguration> = {}): ViteUserConfig => vitestConfig.partition(root, () => mergeConfig({ node: {}, workers: { plugins: [workers], test: { include: ['**/*.workers.test.ts'] } } }, parts)),
     withBrowser: (root: string, vite: Omit<TestProjectInlineConfiguration, 'test'>): ViteUserConfig =>
-        vitestConfig.partition(root, ({ artifacts }) => ({
-            node: {},
-            browser: mergeConfig(vite, {
-                optimizeDeps: { include: ['effect/ui/html/testing', 'effect/ui/testing'] },
-                test: { include: ['**/*.browser.test.ts'], browser: chromium(artifacts) },
-            }),
-        })),
+        vitestConfig.partition(root, ({ artifacts }) => ({ node: {}, browser: mergeConfig(vite, { optimizeDeps: { include: ['effect/ui/html/testing', 'effect/ui/testing'] }, test: { include: ['**/*.browser.test.ts'], browser: chromium(artifacts) } }) })),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -17,14 +17,7 @@ const manifestText = (version: string) => `{\n    "name": "delegate",\n    "vers
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const openVersionActions = Effect.fnUntraced(function* (workspace: Workspace, files: Record.ReadonlyRecord<string, string>, project: string) {
-    const graph = yield* Effect.promise(() =>
-        workspace
-            .write({
-                'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
-                ...files,
-            })
-            .graph(plugin),
-    );
+    const graph = yield* Effect.promise(() => workspace.write({ 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }', ...files }).graph(plugin));
     const tree = new FsTree(workspace.root, false);
     const actions = yield* Effect.promise(() => Workspace.versionActions(ClaudeCodeVersionActions, { tree, graph, project, release: readNxJson(workspace.root).release }));
     return { actions, tree };
@@ -54,12 +47,7 @@ describe('@rasm/nx-claude-code version actions', () => {
     ]
 }
 `;
-        workspace.write({
-            'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
-            'plugins/claude/delegate/package.json': '{ "name": "@rasm/delegate", "private": true }',
-            [MANIFEST_FILE]: manifestText('0.1.0'),
-            'custom/marketplace.json': marketplace,
-        });
+        workspace.write({ 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }', 'plugins/claude/delegate/package.json': '{ "name": "@rasm/delegate", "private": true }', [MANIFEST_FILE]: manifestText('0.1.0'), 'custom/marketplace.json': marketplace });
         const git = workspace.committed();
         git('remote', 'add', 'origin', 'https://github.com/bsamiee/Rasm.git');
         const graph = await workspace.graph(plugin, { marketplace: 'custom/marketplace.json' });

@@ -7,21 +7,13 @@ const AUTH_ERRORS = [HttpApiError.UnauthorizedNoContent, HttpApiError.ForbiddenN
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const User = Schema.Struct({
-    id: Schema.NonEmptyString,
-    email: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
-    name: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
-});
+const User = Schema.Struct({ id: Schema.NonEmptyString, email: Schema.OptionFromOptionalKey(Schema.NonEmptyString), name: Schema.OptionFromOptionalKey(Schema.NonEmptyString) });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class RequireSignedIn extends HttpApiMiddleware.Service<RequireSignedIn, { provides: CurrentUser }>()('@rasm/web-hosting/auth/current-user/RequireSignedIn', {
-    error: AUTH_ERRORS,
-}) {}
+class RequireSignedIn extends HttpApiMiddleware.Service<RequireSignedIn, { provides: CurrentUser }>()('@rasm/web-hosting/auth/current-user/RequireSignedIn', { error: AUTH_ERRORS }) {}
 
-class RequireAllowed extends HttpApiMiddleware.Service<RequireAllowed, { provides: CurrentUser }>()('@rasm/web-hosting/auth/current-user/RequireAllowed', {
-    error: AUTH_ERRORS,
-}) {}
+class RequireAllowed extends HttpApiMiddleware.Service<RequireAllowed, { provides: CurrentUser }>()('@rasm/web-hosting/auth/current-user/RequireAllowed', { error: AUTH_ERRORS }) {}
 
 class CurrentUser extends Context.Service<CurrentUser, typeof User.Type>()('@rasm/web-hosting/auth/current-user/CurrentUser') {
     // --- [MODELS]

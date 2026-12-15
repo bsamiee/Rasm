@@ -5,10 +5,7 @@ import { RpcError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Options = Omit<Parameters<CircuitBreaker.CircuitBreaker['execute']>[1], 'key' | 'classify'> & {
-    readonly key?: ((method: string) => string) | undefined;
-    readonly classify?: CircuitBreaker.Classifier<unknown, unknown> | undefined;
-};
+type Options = Omit<Parameters<CircuitBreaker.CircuitBreaker['execute']>[1], 'key' | 'classify'> & { readonly key?: ((method: string) => string) | undefined; readonly classify?: CircuitBreaker.Classifier<unknown, unknown> | undefined };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -36,11 +33,7 @@ function withCircuitBreaker(_group: unknown, client: Readonly<Record<string, unk
                                         Match.when({ error: isRpcError }, ({ error: { reason } }) =>
                                             RpcError.fields.reason.matchOrElse(
                                                 reason,
-                                                {
-                                                    Unavailable: ({ retryAfter }) => CircuitBreaker.failure({ retryAfter }),
-                                                    DeadlineExceeded: () => CircuitBreaker.failure(),
-                                                    RateLimited: ({ retryAfter }) => (probe ? CircuitBreaker.failure({ retryAfter }) : CircuitBreaker.ignored),
-                                                },
+                                                { Unavailable: ({ retryAfter }) => CircuitBreaker.failure({ retryAfter }), DeadlineExceeded: () => CircuitBreaker.failure(), RateLimited: ({ retryAfter }) => (probe ? CircuitBreaker.failure({ retryAfter }) : CircuitBreaker.ignored) },
                                                 () => CircuitBreaker.ignored,
                                             ),
                                         ),
@@ -51,10 +44,7 @@ function withCircuitBreaker(_group: unknown, client: Readonly<Record<string, unk
                 .pipe(Effect.catchIf(isCircuitBreakerError, ({ reason }) => RpcError.of(RpcError.fields.reason.cases.Unavailable.make({ detail: reason.message, ...(isCircuitOpen(reason) && { retryAfter: reason.retryAfter }) }), method)));
         const opened = Effect.fnUntraced(function* <A, E>(stream: Stream.Stream<A, E>) {
             const pull = yield* Stream.toPull(stream);
-            return Option.match(yield* pull.pipe(Effect.asSome, Pull.catchDone(Function.constant(Effect.succeedNone))), {
-                onNone: () => Stream.empty,
-                onSome: (first) => Stream.concat(Stream.fromArray(first), pull.pipe(Effect.succeed, Stream.fromPull)),
-            });
+            return Option.match(yield* pull.pipe(Effect.asSome, Pull.catchDone(Function.constant(Effect.succeedNone))), { onNone: () => Stream.empty, onSome: (first) => Stream.concat(Stream.fromArray(first), pull.pipe(Effect.succeed, Stream.fromPull)) });
         });
         return Record.map(client, (call, method) =>
             Predicate.isFunction(call)

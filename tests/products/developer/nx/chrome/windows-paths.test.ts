@@ -17,11 +17,7 @@ const { it } = Workspace;
 describe('@rasm/nx-chrome under Windows path separators', () => {
     it('states every root, input, output, and cwd as a workspace-relative posix path without leaking workspaceRoot', async ({ workspace }) => {
         const graph = await workspace
-            .write({
-                'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }',
-                'package.json': '{ "name": "repo", "private": true }',
-                'products/apps/chrome/mezrab/manifest.json': '{ "manifest_version": 3, "name": "Mezrab", "version": "1.2.3" }',
-            })
+            .write({ 'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }', 'package.json': '{ "name": "repo", "private": true }', 'products/apps/chrome/mezrab/manifest.json': '{ "manifest_version": 3, "name": "Mezrab", "version": "1.2.3" }' })
             .graph(chrome, { outputPath: '.artifacts/chrome/{projectName}' });
 
         expect(Workspace.unportable(graph)).toStrictEqual([]);

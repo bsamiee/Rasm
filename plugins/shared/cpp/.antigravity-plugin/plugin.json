@@ -4,8 +4,6 @@
     "displayName": "C++",
     "version": "0.1.0",
     "description": "C++ and Objective-C++ functional coding, memory optimization, builds, checks, interoperability, and debugging, Metal shaders and their host code, and Unreal Engine modules and their debugging on macOS",
-    "author": {
-        "name": "Bardia Samiee"
-    },
+    "author": { "name": "Bardia Samiee" },
     "keywords": ["c++", "objective-c++", "memory", "simd", "cmake", "vcpkg", "clang-tidy", "metal", "unreal-mcp"]
 }

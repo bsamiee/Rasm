@@ -10,20 +10,11 @@ class Bootstrap extends Schema.Opaque<Bootstrap>()(Schema.Struct({ published: Po
 
 const Shared = Schema.Struct({ ...Bootstrap.fields, reducedMotion: Schema.Boolean });
 
-const SharedMessage = UiSchema.TaggedEnum({
-    PublishedRevised: { published: Portfolio.Data },
-    SetPreview: { preview: Schema.NullOr(Portfolio.Data) },
-    ClosedEditor: {},
-});
+const SharedMessage = UiSchema.TaggedEnum({ PublishedRevised: { published: Portfolio.Data }, SetPreview: { preview: Schema.NullOr(Portfolio.Data) }, ClosedEditor: {} });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const key = Component.sharedKey({
-    name: 'Site',
-    schema: Shared,
-    message: SharedMessage,
-    receives: ['PublishedRevised', 'SetPreview', 'ClosedEditor'],
-});
+const key = Component.sharedKey({ name: 'Site', schema: Shared, message: SharedMessage, receives: ['PublishedRevised', 'SetPreview', 'ClosedEditor'] });
 
 const SiteState = {
     Bootstrap,
@@ -32,25 +23,9 @@ const SiteState = {
     Shared,
     SharedMessage,
     key,
-    Provider: Html.component({
-        name: 'Site',
-        props: Shared,
-        model: Schema.Struct({}),
-        message: SharedMessage,
-        events: SharedMessage,
-        shares: {
-            key,
-            schema: Shared,
-            value: ({ props }) => props,
-            receives: ['PublishedRevised', 'SetPreview', 'ClosedEditor'],
-        },
-    }).make({
+    Provider: Html.component({ name: 'Site', props: Shared, model: Schema.Struct({}), message: SharedMessage, events: SharedMessage, shares: { key, schema: Shared, value: ({ props }) => props, receives: ['PublishedRevised', 'SetPreview', 'ClosedEditor'] } }).make({
         init: () => ({}),
-        update: {
-            PublishedRevised: ($, message) => $.set($.model).emit(message),
-            SetPreview: ($, message) => $.set($.model).emit(message),
-            ClosedEditor: ($) => $.set($.model).emit(SharedMessage.ClosedEditor()),
-        },
+        update: { PublishedRevised: ($, message) => $.set($.model).emit(message), SetPreview: ($, message) => $.set($.model).emit(message), ClosedEditor: ($) => $.set($.model).emit(SharedMessage.ClosedEditor()) },
     }),
 } as const;
 

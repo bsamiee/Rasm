@@ -44,10 +44,7 @@ describe('@rasm/tui', () => {
                         { discard: true },
                     );
                     return [
-                        BenchmarkCase.async(bench, `list.Queried ${count} items`, {
-                            work: () => drive(filtered, { _tag: 'Queried', query: QUERY }, Locator.tag('box')),
-                            validate: (model) => assert.deepStrictEqual([model?.query, model?.cursor, model?.viewport.offset], [QUERY, 0, 0]),
-                        }),
+                        BenchmarkCase.async(bench, `list.Queried ${count} items`, { work: () => drive(filtered, { _tag: 'Queried', query: QUERY }, Locator.tag('box')), validate: (model) => assert.deepStrictEqual([model?.query, model?.cursor, model?.viewport.offset], [QUERY, 0, 0]) }),
                         BenchmarkCase.async(bench, `list.Picked ${count} items`, {
                             work: () => drive(placed, { _tag: 'Picked', index: count - 1 }, Locator.text(Array.getUnsafe(items, count - 1).label)),
                             validate: (model) => {
@@ -55,10 +52,7 @@ describe('@rasm/tui', () => {
                                 assert.strictEqual(model?.viewport.offset, count - HEIGHT);
                             },
                         }),
-                        BenchmarkCase.async(bench, `list.Scrolled ${count} items`, {
-                            work: () => drive(scrolled, { _tag: 'Scrolled', start: count / 2 }, Locator.text(Array.getUnsafe(items, count / 2).label)),
-                            validate: (model) => assert.strictEqual(model?.viewport.offset, count / 2),
-                        }),
+                        BenchmarkCase.async(bench, `list.Scrolled ${count} items`, { work: () => drive(scrolled, { _tag: 'Scrolled', start: count / 2 }, Locator.text(Array.getUnsafe(items, count / 2).label)), validate: (model) => assert.strictEqual(model?.viewport.offset, count / 2) }),
                     ];
                 }),
             );

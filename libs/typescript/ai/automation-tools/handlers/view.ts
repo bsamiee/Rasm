@@ -20,18 +20,14 @@ const NUMBERS = new Intl.ListFormat('en');
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Side = GlobalFlag.Setting('longest-side')({
-    flag: Flag.Int('longest-side').pipe(Flag.withSchema(Capture.LongestSide), Flag.withFallbackConfig(Config.schema(Capture.LongestSide, ['longest', 'side'])), Flag.withDefault(1568), Flag.withDescription('Longest side in pixels of each image a view returns')),
-});
+const Side = GlobalFlag.Setting('longest-side')({ flag: Flag.Int('longest-side').pipe(Flag.withSchema(Capture.LongestSide), Flag.withFallbackConfig(Config.schema(Capture.LongestSide, ['longest', 'side'])), Flag.withDefault(1568), Flag.withDescription('Longest side in pixels of each image a view returns')) });
 const isWatched = Schema.is(Instance.Watched);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const FrameStore = Context.Reference<HashMap.HashMap<number, Pick<typeof Capture.Frame.Type, 'frame' | 'width' | 'height'> & Pick<Instance, 'instance'> & { readonly windows: Array.NonEmptyReadonlyArray<number>; readonly bounds: Option.Option<ReturnType<typeof bounds>> }>>(
     '@rasm/automation-tools/handlers/view/FrameStore',
-    {
-        defaultValue: HashMap.empty,
-    },
+    { defaultValue: HashMap.empty },
 );
 const Render = Context.Reference<(row: Effect.Success<typeof Target.current>['row'], id: string) => Effect.Effect<{ readonly image: Uint8Array; readonly title: string }, Error>>('@rasm/automation-tools/handlers/view/Render', {
     defaultValue: () => (row, id) => AutomationToolsError.of({ _tag: 'Unsupported', capability: 'renderer' }, `${row.name} object ${id}`),
@@ -51,10 +47,7 @@ const point = Effect.fnUntraced(function* (target: Effect.Success<typeof Target.
     const wanted = yield* Option.map(Option.fromUndefinedOr(within), (at) => Effect.map(InterfaceIndex.reach(target, at), (node) => (node.live ? Array.lastNonEmpty(node.containers).window : undefined))).pipe(Effect.transposeOption);
     const held = windows(state).flatMap(({ number, onScreen }) => viewed.pipe(HashMap.get(number), Option.toArray).filter((image) => onScreen && image.instance === instance && Option.getOrElse(wanted, () => number) === number));
     const current = Result.liftPredicate(held, Predicate.isTupleOf(1), (several) =>
-        Array.match(several, {
-            onEmpty: () => SearchError.of({ subject: 'image of a shown window' }),
-            onNonEmpty: (images) => McpSchema.InvalidParams.make({ message: `in required among images of windows ${NUMBERS.format(images.map(({ windows: shown }) => `${Array.headNonEmpty(shown)}`))}` }),
-        }),
+        Array.match(several, { onEmpty: () => SearchError.of({ subject: 'image of a shown window' }), onNonEmpty: (images) => McpSchema.InvalidParams.make({ message: `in required among images of windows ${NUMBERS.format(images.map(({ windows: shown }) => `${Array.headNonEmpty(shown)}`))}` }) }),
     ).pipe(
         Result.map(Array.headNonEmpty),
         Result.filterOrFail(

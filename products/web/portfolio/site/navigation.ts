@@ -31,10 +31,7 @@ const Event = Schema.TaggedUnion({ EditRequested: {}, HashChanged: { ...target, 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const href = Place.$match({
-    Anchor: ({ id }) => `#${id}`,
-    Project: ({ project, composition }) => encodePosition({ project, composition }).pipe(Option.match({ onNone: () => `#${work.id}`, onSome: (params) => `#${params}` })),
-});
+const href = Place.$match({ Anchor: ({ id }) => `#${id}`, Project: ({ project, composition }) => encodePosition({ project, composition }).pipe(Option.match({ onNone: () => `#${work.id}`, onSome: (params) => `#${params}` })) });
 
 const read = (hash: string): Option.Option<Place> => {
     const text = hash.slice(1) || top.id;
@@ -118,10 +115,7 @@ const Mounted = Mount.makeStream('SiteNavigation', { args: { entryIds: Schema.Ar
                 read(location.hash).pipe(
                     Option.filter(Place.$is('Project')),
                     Option.filter(({ project: id }) => Ref.getUnsafe(latest).entryIds.includes(id)),
-                    Option.match({
-                        onNone: () => Event.cases.HashChanged.make({ project: null }),
-                        onSome: ({ project: id, composition }) => Event.cases.HashChanged.make({ project: id, composition }),
-                    }),
+                    Option.match({ onNone: () => Event.cases.HashChanged.make({ project: null }), onSome: ({ project: id, composition }) => Event.cases.HashChanged.make({ project: id, composition }) }),
                 );
             return decodeEditing(new URLSearchParams(location.search)).pipe(Option.as(Event.cases.EditRequested.make({})), Option.toArray, Stream.fromIterable, Stream.concat(Stream.fromEventListener(navigation, 'currententrychange').pipe(Stream.map(changed), Stream.prepend([changed()]))));
         }),

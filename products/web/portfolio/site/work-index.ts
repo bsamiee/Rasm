@@ -14,26 +14,18 @@ const decodeAnchor = Schema.decodeUnknownOption(SiteNavigation.Anchor);
 
 const WorkIndex = <Msg>(
     h: Html.H<Msg>,
-    options: {
-        readonly entries: readonly (typeof Portfolio.Entry)['Type'][];
-        readonly active: (typeof Portfolio.Entry)['Type']['id'] | null;
-        readonly onJump: (entry: (typeof Portfolio.Entry)['Type']) => Msg;
-        readonly onRested: (project: Option.Option<(typeof Portfolio.Entry)['Type']['id']>) => Msg;
-    },
+    options: { readonly entries: readonly (typeof Portfolio.Entry)['Type'][]; readonly active: (typeof Portfolio.Entry)['Type']['id'] | null; readonly onJump: (entry: (typeof Portfolio.Entry)['Type']) => Msg; readonly onRested: (project: Option.Option<(typeof Portfolio.Entry)['Type']['id']>) => Msg },
 ) =>
     h.nav.attr('aria-label', 'Work index').children(
-        h.div.class('work-index').children(
-            h.a.class('eyebrow', 'hint').attr('href', SiteNavigation.workAnchor.href).children('Index'),
-            Array.match(options.entries, {
-                onEmpty: () => h.a.class('quiet-link').attr('href', SiteNavigation.workAnchor.href).children('Selected work'),
-                onNonEmpty: (listed) =>
-                    SectionNav(h, {
-                        key: 'sections',
-                        props: { sections: Array.map(listed, (entry) => ({ id: encodeAnchor(entry.id), label: Labels.entryTitle(entry) })), orientation: 'vertical' },
-                        onEmit: { Navigated: ({ id }) => options.onRested(Option.flatMap(id, decodeAnchor)) },
-                    }),
-            }),
-        ),
+        h.div
+            .class('work-index')
+            .children(
+                h.a.class('eyebrow', 'hint').attr('href', SiteNavigation.workAnchor.href).children('Index'),
+                Array.match(options.entries, {
+                    onEmpty: () => h.a.class('quiet-link').attr('href', SiteNavigation.workAnchor.href).children('Selected work'),
+                    onNonEmpty: (listed) => SectionNav(h, { key: 'sections', props: { sections: Array.map(listed, (entry) => ({ id: encodeAnchor(entry.id), label: Labels.entryTitle(entry) })), orientation: 'vertical' }, onEmit: { Navigated: ({ id }) => options.onRested(Option.flatMap(id, decodeAnchor)) } }),
+                }),
+            ),
         Array.isReadonlyArrayNonEmpty(options.entries)
             ? h.label.attrs({ 'data-row': 'between', 'data-surface': 'glass' }).children(
                   h.span.class('eyebrow').children('Index'),

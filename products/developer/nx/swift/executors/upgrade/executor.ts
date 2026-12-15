@@ -11,20 +11,9 @@ import { SwiftPackage } from '#/swift-package';
 
 const decodeTag = Schema.decodeUnknownResult(Schema.Struct({ tag: Schema.String, version: Schema.SemVerFromString, published: Schema.DateTimeUtcFromString }));
 
-const Requirement = Schema.Struct({
-    package: Schema.String,
-    url: Schema.String,
-    from: Schema.SemVerFromString,
-});
+const Requirement = Schema.Struct({ package: Schema.String, url: Schema.String, from: Schema.SemVerFromString });
 
-class ContainerUpgrade extends Schema.Opaque<ContainerUpgrade>()(
-    Schema.Struct({
-        lock: Schema.String,
-        cloned: Schema.String,
-        seed: Schema.optionalKey(Schema.String),
-        resolve: Schema.NonEmptyArray(Schema.String),
-    }),
-) {}
+class ContainerUpgrade extends Schema.Opaque<ContainerUpgrade>()(Schema.Struct({ lock: Schema.String, cloned: Schema.String, seed: Schema.optionalKey(Schema.String), resolve: Schema.NonEmptyArray(Schema.String) })) {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -34,9 +23,7 @@ const upgrade = executor(
         packages: executor.defaulted(Schema.Array(Schema.String), [], 'Package folders, each passed as --package-path'),
         requirements: executor.defaulted(Schema.Array(Requirement), [], 'Remote requirements with a range up to the next major or minor'),
         containers: executor.defaulted(Schema.Array(ContainerUpgrade), [], 'Xcode containers whose Package.resolved files are relinked and resolved after SwiftPM updates'),
-    }).annotate({
-        description: 'Moves each remote requirement of Package.swift with a range up to the next major or minor to the highest semver tag of its repository, updates Package.resolved via swift package update, and resolves Xcode container package dependencies',
-    }),
+    }).annotate({ description: 'Moves each remote requirement of Package.swift with a range up to the next major or minor to the highest semver tag of its repository, updates Package.resolved via swift package update, and resolves Xcode container package dependencies' }),
     function* ({ packages, requirements, containers, dryRun }, { root }) {
         const [fs, scratch] = yield* Effect.all([FileSystem.FileSystem, SwiftPackage.scratch]);
         const uniqueRequirements = Array.dedupeWith(requirements, (left, right) => left.package === right.package && left.url === right.url && SemVer.equals(left.from, right.from));
@@ -47,7 +34,7 @@ const upgrade = executor(
                 yield* run(['git', 'init', '--quiet', '--bare', bare], { cwd: root });
                 yield* run(['git', '-C', bare, 'fetch', '--quiet', '--depth=1', '--filter=tree:0', '--no-tags', url, 'refs/tags/*:refs/tags/*'], { cwd: root });
                 const { stdout } = yield* run(['git', '-C', bare, 'for-each-ref', '--format=%(refname:strip=2)%09%(creatordate:iso-strict)', 'refs/tags'], { cwd: root });
-                return Array.filterMap(stdout.matchAll(/^(?<tag>v?(?<version>\S+))\t(?<published>\S+)$/gmu), ({ groups }) => decodeTag(groups));
+                return Array.filterMap(stdout.matchAll(/^(?<tag>v?(?<version>\S+))\t(?<published>\S+)$/gmv), ({ groups }) => decodeTag(groups));
             }, Effect.scoped),
         });
         const moves = yield* Effect.filterMapEffect(
@@ -56,10 +43,7 @@ const upgrade = executor(
                 const tags = yield* Cache.get(tagCache, url);
                 const file = join(root, folder, 'Package.swift');
                 const stated = SemVer.format(from);
-                return Option.match(Release.selectNewest(from, tags), {
-                    onNone: () => Result.failVoid,
-                    onSome: (head) => Result.succeed({ ...head, file, url, from: stated, to: SemVer.format(head.version), bound: new RegExp(`(?<="${RegExp.escape(url)}"[^)]*?")${RegExp.escape(stated)}(?=")`, 'u') }),
-                });
+                return Option.match(Release.selectNewest(from, tags), { onNone: () => Result.failVoid, onSome: (head) => Result.succeed({ ...head, file, url, from: stated, to: SemVer.format(head.version), bound: new RegExp(`(?<="${RegExp.escape(url)}"[^)]*?")${RegExp.escape(stated)}(?=")`, 'u') }) });
             }),
             { concurrency: 16 },
         );

@@ -20,10 +20,7 @@ const lock = (pointer: typeof Pointer.Type) => (Pointer.guards.Armed(pointer) ? 
 
 const Sources = { keyboard: Function.flow(lock, Option.some), pointer: Option.liftPredicate(Pointer.guards.Armed) };
 
-const Edges = {
-    start: { direction: -1, pick: Array.head<string>, count: 'beforeCount', label: 'previousItems' },
-    end: { direction: 1, pick: Array.last<string>, count: 'afterCount', label: 'nextItems' },
-} as const;
+const Edges = { start: { direction: -1, pick: Array.head<string>, count: 'beforeCount', label: 'previousItems' }, end: { direction: 1, pick: Array.last<string>, count: 'afterCount', label: 'nextItems' } } as const;
 
 class WindowRange extends Schema.Opaque<WindowRange>()(Schema.Struct(Struct.Record(['start', 'end', 'beforeCount', 'afterCount'], Schema.Natural))) {}
 
@@ -69,10 +66,7 @@ const ItemRef = Html.ref('FocusStripItem', 'div');
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Axes = Record.map(
-    {
-        horizontal: { mirror: { ltr: false, rtl: true }, scroll: Option.none<Html.ScrollOptions>(), geometry: Function.identity<Html.Style> },
-        vertical: { mirror: { ltr: false, rtl: false }, scroll: Option.some<Html.ScrollOptions>({ block: 'nearest', inline: 'nearest' }), geometry: Function.constant<Html.Style>({}) },
-    },
+    { horizontal: { mirror: { ltr: false, rtl: true }, scroll: Option.none<Html.ScrollOptions>(), geometry: Function.identity<Html.Style> }, vertical: { mirror: { ltr: false, rtl: false }, scroll: Option.some<Html.ScrollOptions>({ block: 'nearest', inline: 'nearest' }), geometry: Function.constant<Html.Style>({}) } },
     ({ mirror, scroll, geometry }, orientation) =>
         Record.map(mirror, (rtl) => {
             const { previous, next } = ListNavigation.arrowKeys(orientation, rtl);
@@ -84,14 +78,7 @@ const Axes = Record.map(
                     { key: previous, repeat: true, message: Action.Stepped({ delta: -1 }) },
                     { key: next, repeat: true, message: Action.Stepped({ delta: 1 }) },
                     ...Record.collect(
-                        {
-                            PageUp: Action.Paged({ direction: Edges.start.direction }),
-                            PageDown: Action.Paged({ direction: Edges.end.direction }),
-                            Home: Action.JumpedEdge({ edge: 'start' }),
-                            End: Action.JumpedEdge({ edge: 'end' }),
-                            Enter: Action.ActivatedCurrent(),
-                            ' ': Action.ActivatedCurrent(),
-                        },
+                        { PageUp: Action.Paged({ direction: Edges.start.direction }), PageDown: Action.Paged({ direction: Edges.end.direction }), Home: Action.JumpedEdge({ edge: 'start' }), End: Action.JumpedEdge({ edge: 'end' }), Enter: Action.ActivatedCurrent(), ' ': Action.ActivatedCurrent() },
                         (key, message) => ({ key, message }),
                     ),
                     ...Array.range(DIGITS.minimum, DIGITS.maximum).map((ordinal) => ({ key: `${ordinal}`, mod: true, message: Action.Jumped({ ordinal }) })),
@@ -132,13 +119,7 @@ const place = (spec: Layout, { count, active, rtl = false, coupled, window: give
         return [startX + width, startX + width / 2] as const;
     });
     const anchor = Modes[spec.mode].anchor(centers[active - range.start], totalWidth / 2);
-    const items = Array.zipWith(indices, centers, (index, center) => ({
-        index,
-        slot: index - range.start,
-        x: settle((center - anchor) * (rtl ? -1 : 1)),
-        scale: index === active ? 1 : spec.neighborScale,
-        active: index === active,
-    }));
+    const items = Array.zipWith(indices, centers, (index, center) => ({ index, slot: index - range.start, x: settle((center - anchor) * (rtl ? -1 : 1)), scale: index === active ? 1 : spec.neighborScale, active: index === active }));
     const couplings = UndefinedOr.match(coupled, {
         onUndefined: () => [],
         onDefined: (joined) =>
@@ -178,12 +159,7 @@ const reduce = (state: State, action: typeof Action.Type, { ids, slots, mode, wr
         Jumped: ({ ordinal }) => move(Array.get(ids, ordinal - 1)),
         JumpedEdge: ({ edge }) => move(Edges[edge].pick(ids)),
         Selected: ({ id, source }) => move(present(id), Sources[source](state.pointer)),
-        PointerMoved: ({ x, y }) =>
-            Pointer.match(state.pointer, {
-                Idle: () => State.make({ ...state, pointer: Pointer.cases.Resting.make({ x, y }) }),
-                Resting: (rest) => (rest.x === x && rest.y === y ? state : State.make({ ...state, pointer: Pointer.cases.Armed.make({}) })),
-                Armed: () => state,
-            }),
+        PointerMoved: ({ x, y }) => Pointer.match(state.pointer, { Idle: () => State.make({ ...state, pointer: Pointer.cases.Resting.make({ x, y }) }), Resting: (rest) => (rest.x === x && rest.y === y ? state : State.make({ ...state, pointer: Pointer.cases.Armed.make({}) })), Armed: () => state }),
         Activated: ({ id }) => move(present(id), Option.some(state.pointer)),
         ActivatedCurrent: () => state,
     });
@@ -219,26 +195,10 @@ const FocusStrip = {
         readonly bounds: { readonly minimum: number; readonly maximum: number };
     }): number => Number.clamp(Math.floor((availableWidth - padding - heroWidth) / (heroWidth * neighborScale + gap)) + 1, bounds),
     of: <A, I>(itemCodec: Schema.Codec<A, I>) => {
-        const Events = UiSchema.TaggedEnum({
-            Activated: { id: Schema.String, value: itemCodec, index: Schema.Int },
-            SelectionChanged: { selection: Schema.Option(Selection) },
-            WindowChanged: WindowRange.fields,
-        });
-        const props = Schema.Struct({
-            items: Schema.Array(Schema.Struct({ id: Schema.String, value: itemCodec, label: Schema.String })),
-            activeId: Schema.optional(Schema.String),
-            label: Schema.String,
-            layout: Layout,
-            orientation: Schema.optional(ListNavigation.Orientation),
-            wrap: Schema.optional(Schema.Boolean),
-        });
+        const Events = UiSchema.TaggedEnum({ Activated: { id: Schema.String, value: itemCodec, index: Schema.Int }, SelectionChanged: { selection: Schema.Option(Selection) }, WindowChanged: WindowRange.fields });
+        const props = Schema.Struct({ items: Schema.Array(Schema.Struct({ id: Schema.String, value: itemCodec, label: Schema.String })), activeId: Schema.optional(Schema.String), label: Schema.String, layout: Layout, orientation: Schema.optional(ListNavigation.Orientation), wrap: Schema.optional(Schema.Boolean) });
         return Html.component({ name: 'FocusStrip', props, model: State, message: Action, events: Events, reads: { locale: { provider: Messages.Locale, optional: true }, direction: { provider: DirectionProvider, optional: true } } }).make({
-            init: ($) =>
-                reduce(empty, Action.Synced({ activeId: $.props.activeId }), {
-                    ids: $.props.items.map(Struct.get('id')),
-                    slots: $.props.layout.slots,
-                    mode: $.props.layout.mode,
-                }),
+            init: ($) => reduce(empty, Action.Synced({ activeId: $.props.activeId }), { ids: $.props.items.map(Struct.get('id')), slots: $.props.layout.slots, mode: $.props.layout.mode }),
             onPropsChange: (next, prev) => (next.activeId === prev.activeId && next.layout.slots === prev.layout.slots && next.layout.mode === prev.layout.mode && sameIds(next.items, prev.items) ? undefined : Action.Synced({ activeId: next.activeId })),
             update: ($, message) => {
                 const axis = Axes[$.props.orientation ?? 'horizontal'][Messages.direction($.reads)];

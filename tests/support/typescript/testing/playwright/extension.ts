@@ -12,46 +12,15 @@ const POLL_SCHEDULE = Schedule.spaced('25 millis');
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Unpacked extends Schema.Opaque<Unpacked>()(
-    Schema.StructWithRest(
-        Schema.Struct({
-            manifest_version: Schema.Literal(3),
-            name: Schema.NonEmptyString,
-            version: Schema.NonEmptyString,
-            default_locale: Schema.optionalKey(Schema.NonEmptyString),
-        }),
-        [Schema.Record(Schema.String, Schema.Unknown)],
-    ),
-) {}
+class Unpacked extends Schema.Opaque<Unpacked>()(Schema.StructWithRest(Schema.Struct({ manifest_version: Schema.Literal(3), name: Schema.NonEmptyString, version: Schema.NonEmptyString, default_locale: Schema.optionalKey(Schema.NonEmptyString) }), [Schema.Record(Schema.String, Schema.Unknown)])) {}
 
-class MessageItem extends Schema.Opaque<MessageItem>()(
-    Schema.Struct({
-        kind: Schema.Literals(['connect', 'disconnect', 'port-in', 'port-out', 'runtime-in', 'runtime-out']),
-        channel: Schema.String,
-        payload: Schema.Unknown,
-    }),
-) {}
+class MessageItem extends Schema.Opaque<MessageItem>()(Schema.Struct({ kind: Schema.Literals(['connect', 'disconnect', 'port-in', 'port-out', 'runtime-in', 'runtime-out']), channel: Schema.String, payload: Schema.Unknown })) {}
 
 const decodeNamed = Schema.decodeUnknownEffect(Schema.Struct({ name: Schema.String }));
 const decodeUnpacked = Schema.decodeOption(Schema.fromJsonString(Unpacked));
-const decodeTargetMessage = Schema.decodeUnknownOption(
-    Schema.fromJsonString(
-        Schema.Struct({
-            id: Schema.optionalKey(Schema.Finite),
-            method: Schema.optionalKey(Schema.String),
-            params: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-        }),
-    ),
-);
+const decodeTargetMessage = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ id: Schema.optionalKey(Schema.Finite), method: Schema.optionalKey(Schema.String), params: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })));
 const decodeAttachedTarget = Schema.decodeUnknownOption(Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String }) }));
-const decodeExceptionEvent = Schema.decodeUnknownOption(
-    Schema.Struct({
-        exceptionDetails: Schema.Struct({
-            text: Schema.String,
-            exception: Schema.optionalKey(Schema.Struct({ description: Schema.optionalKey(Schema.String) })),
-        }),
-    }),
-);
+const decodeExceptionEvent = Schema.decodeUnknownOption(Schema.Struct({ exceptionDetails: Schema.Struct({ text: Schema.String, exception: Schema.optionalKey(Schema.Struct({ description: Schema.optionalKey(Schema.String) })) }) }));
 const decodeMessageItem = Schema.decodeUnknownEffect(MessageItem);
 const decodeMessageList = Schema.decodeUnknownEffect(Schema.Array(MessageItem));
 const decodeStorageRecord = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown));
@@ -120,10 +89,7 @@ class Extension {
                             ),
                         ),
                     ),
-                    Effect.timeoutOrElse({
-                        duration: limit,
-                        orElse: () => Effect.fail(new Cause.TimeoutError(`No matching extension message arrived within ${Duration.format(limit)}`)),
-                    }),
+                    Effect.timeoutOrElse({ duration: limit, orElse: () => Effect.fail(new Cause.TimeoutError(`No matching extension message arrived within ${Duration.format(limit)}`)) }),
                 );
                 return yield* decodeMessageItem(raw);
             }).pipe(Effect.scoped, Effect.runPromise),
@@ -640,19 +606,13 @@ class Extension {
                                     (infos) => new Cause.UnknownError(infos, `Service worker for ${this.#id} did not start`),
                                 ),
                                 Effect.retry(POLL_SCHEDULE),
-                                Effect.timeoutOrElse({
-                                    duration: DEFAULT_TIMEOUT,
-                                    orElse: () => Effect.fail(new Cause.TimeoutError(`Service worker for ${this.#id} did not start within ${Duration.format(DEFAULT_TIMEOUT)}`)),
-                                }),
+                                Effect.timeoutOrElse({ duration: DEFAULT_TIMEOUT, orElse: () => Effect.fail(new Cause.TimeoutError(`Service worker for ${this.#id} did not start within ${Duration.format(DEFAULT_TIMEOUT)}`)) }),
                             );
                         }).pipe(Effect.scoped),
                 ),
             );
             const active = Array.findLast(this.#liveWorkers(), Function.constTrue);
-            const live = yield* Option.match(active, {
-                onSome: Effect.succeed,
-                onNone: () => Effect.promise(() => this.#context.waitForEvent('serviceworker', { predicate: (worker) => new URL(worker.url()).host === this.#id, timeout: Duration.toMillis(DEFAULT_TIMEOUT) })),
-            });
+            const live = yield* Option.match(active, { onSome: Effect.succeed, onNone: () => Effect.promise(() => this.#context.waitForEvent('serviceworker', { predicate: (worker) => new URL(worker.url()).host === this.#id, timeout: Duration.toMillis(DEFAULT_TIMEOUT) })) });
             yield* Effect.tryPromise({ try: () => live.evaluate(() => true), catch: Function.constVoid }).pipe(Effect.retry(POLL_SCHEDULE), Effect.timeoutOption('2 seconds'));
             yield* this.#adoptWorker(live);
             return live;
@@ -746,19 +706,8 @@ class Extension {
             const { targetId } = yield* this.#tabbed(page);
             const existingPages = new Set(this.#context.pages());
             const existingTargets = new Set((yield* this.#targets('page', 'other')).map(({ targetId: id }) => id));
-            yield* Effect.promise(() =>
-                UndefinedOr.match(trigger, {
-                    onUndefined: () => this.#browser.send('Extensions.triggerAction', { id: this.#id, targetId }),
-                    onDefined: (run) => run(),
-                }),
-            );
-            const opened = yield* this.#matchPopupPage(existingPages, existingTargets).pipe(
-                Effect.retry(POLL_SCHEDULE),
-                Effect.timeoutOrElse({
-                    duration: DEFAULT_TIMEOUT,
-                    orElse: () => Effect.fail(new Cause.TimeoutError(`No popup opened for ${this.#id} on ${page.url()}`)),
-                }),
-            );
+            yield* Effect.promise(() => UndefinedOr.match(trigger, { onUndefined: () => this.#browser.send('Extensions.triggerAction', { id: this.#id, targetId }), onDefined: (run) => run() }));
+            const opened = yield* this.#matchPopupPage(existingPages, existingTargets).pipe(Effect.retry(POLL_SCHEDULE), Effect.timeoutOrElse({ duration: DEFAULT_TIMEOUT, orElse: () => Effect.fail(new Cause.TimeoutError(`No popup opened for ${this.#id} on ${page.url()}`)) }));
             yield* Effect.promise(() => opened.waitForLoadState('load'));
             return opened;
         }).pipe(Effect.scoped, Effect.runPromise);
@@ -769,10 +718,7 @@ class Extension {
             const windowId = yield* this.#windowId(page);
             const live = yield* this.#liveWorker();
             const tabId = yield* Effect.promise(() => live.evaluate((query) => browser.tabs.query(query).then(([tab]) => tab?.id ?? browser.tabs.TAB_ID_NONE), { active: true, windowId }));
-            return yield* Effect.all({
-                badge: Effect.promise(() => live.evaluate((details) => browser.action.getBadgeText(details), { tabId })),
-                title: Effect.promise(() => live.evaluate((details) => browser.action.getTitle(details), { tabId })),
-            });
+            return yield* Effect.all({ badge: Effect.promise(() => live.evaluate((details) => browser.action.getBadgeText(details), { tabId })), title: Effect.promise(() => live.evaluate((details) => browser.action.getTitle(details), { tabId })) });
         }).pipe(Effect.scoped, Effect.runPromise);
     }
 
@@ -811,10 +757,7 @@ class Extension {
                     (running) => new Cause.UnknownError(running, `Service worker for ${this.#id} did not stop`),
                 ),
                 Effect.retry(POLL_SCHEDULE),
-                Effect.timeoutOrElse({
-                    duration: DEFAULT_TIMEOUT,
-                    orElse: () => Effect.fail(new Cause.TimeoutError(`Service worker for ${this.#id} did not stop within ${Duration.format(DEFAULT_TIMEOUT)}`)),
-                }),
+                Effect.timeoutOrElse({ duration: DEFAULT_TIMEOUT, orElse: () => Effect.fail(new Cause.TimeoutError(`Service worker for ${this.#id} did not stop within ${Duration.format(DEFAULT_TIMEOUT)}`)) }),
             );
             yield* clearWorker;
         }).pipe(Effect.scoped, Effect.runPromise);
@@ -832,10 +775,7 @@ class Extension {
             yield* Effect.promise(() => session.send('Runtime.enable'));
             const { id } = yield* Array.findLast(worlds, ({ origin }) => origin === `chrome-extension://${this.#id}`).pipe(Effect.fromOption(() => new Cause.UnknownError(worlds, `${page.url()} holds no isolated world of ${this.#id}, which the extension's first script injection into the page creates`)));
             const { result, exceptionDetails } = yield* Effect.promise(() => session.send('Runtime.evaluate', { contextId: id, expression, returnByValue: true, awaitPromise: true }));
-            return yield* UndefinedOr.match(exceptionDetails, {
-                onUndefined: () => Effect.succeed<unknown>(result.value),
-                onDefined: (thrown) => Effect.fail(new Cause.UnknownError(thrown, `${expression} throws in the isolated world of ${this.#id}: ${thrown.text}`)),
-            });
+            return yield* UndefinedOr.match(exceptionDetails, { onUndefined: () => Effect.succeed<unknown>(result.value), onDefined: (thrown) => Effect.fail(new Cause.UnknownError(thrown, `${expression} throws in the isolated world of ${this.#id}: ${thrown.text}`)) });
         }).pipe(Effect.scoped, Effect.runPromise);
     }
 

@@ -1,24 +1,5 @@
 {
     "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "noEmit": true,
-        "types": ["node"]
-    },
-    "references": [
-        {
-            "path": "../../../../support/typescript/bench"
-        },
-        {
-            "path": "../../../../../libs/typescript/data/database"
-        },
-        {
-            "path": "../../../../../libs/typescript/data/format"
-        },
-        {
-            "path": "../../../../../libs/typescript/data/quran"
-        },
-        {
-            "path": "../../../../../libs/typescript/data/search"
-        }
-    ]
+    "compilerOptions": { "noEmit": true, "types": ["node"] },
+    "references": [{ "path": "../../../../support/typescript/bench" }, { "path": "../../../../../libs/typescript/data/database" }, { "path": "../../../../../libs/typescript/data/format" }, { "path": "../../../../../libs/typescript/data/quran" }, { "path": "../../../../../libs/typescript/data/search" }]
 }

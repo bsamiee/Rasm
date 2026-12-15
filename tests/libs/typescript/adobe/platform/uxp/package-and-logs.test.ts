@@ -21,13 +21,7 @@ const LOGS = join(homedir(), 'Library', 'Logs', 'Adobe');
 const ID = 'app.rasm.fixture';
 const MANIFEST = '{"manifestVersion":4,"id":"app.rasm.fixture","name":"Fixture","version":"2.3.4","host":[{"app":"PS","minVersion":"26.1.0"},{"app":"PS","minVersion":"28.0.0"},{"app":"ID","minVersion":"20.0.0"},{"app":"AI","minVersion":"29.0.0"}]}';
 const LEGACY = join(ADOBE, 'CEP', 'extensions', ID);
-const DIRECTORY = {
-    ...Struct.Record(['mtime', 'atime', 'birthtime', 'ino', 'nlink', 'uid', 'gid', 'rdev', 'blksize', 'blocks'], Option.none()),
-    type: 'Directory',
-    dev: 0n,
-    mode: 0o755,
-    size: ByteSize.bytes(0),
-} satisfies FileSystem.File.Info;
+const DIRECTORY = { ...Struct.Record(['mtime', 'atime', 'birthtime', 'ino', 'nlink', 'uid', 'gid', 'rdev', 'blksize', 'blocks'], Option.none()), type: 'Directory', dev: 0n, mode: 0o755, size: ByteSize.bytes(0) } satisfies FileSystem.File.Info;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -66,7 +60,7 @@ describe('UXP install plan and installed registries', () => {
             const photoshop = plan.registries.find(({ file }) => file === ps);
             assert.isDefined(photoshop);
             assert.include(photoshop.text, '{\n  "revision": 7,\n  "plugins": [\n    {"pluginId":"other","status":"disabled"},\n    ');
-            assert.match(photoshop.text, /\n {2}\]\n\}\n$/u);
+            assert.match(photoshop.text, /\n {2}\]\n\}\n$/v);
             assert.deepStrictEqual(Record.fromEntries(decoded), {
                 [ps]: {
                     revision: 7,
@@ -137,11 +131,7 @@ describe(findUxpLogs, () => {
     ])(
         'selects the longest whole-word folder and resolves the available version: $expected',
         Effect.fnUntraced(function* ({ versionFolder, expected }) {
-            const directories = {
-                [LOGS]: ['Adobe', 'Photoshop', 'Adobe Photoshop', 'Adobe Photos', 'Adobe Photoshop Legacy', '---'],
-                [join(LOGS, 'Adobe Photoshop')]: [versionFolder],
-                [join(LOGS, 'Adobe Photoshop', versionFolder)]: [],
-            };
+            const directories = { [LOGS]: ['Adobe', 'Photoshop', 'Adobe Photoshop', 'Adobe Photos', 'Adobe Photoshop Legacy', '---'], [join(LOGS, 'Adobe Photoshop')]: [versionFolder], [join(LOGS, 'Adobe Photoshop', versionFolder)]: [] };
             const found = yield* findUxpLogs({ name: 'Adobe Photoshop 2026', version: Option.some('27.11.3') }).pipe(Effect.provideService(FileSystem.FileSystem, filesystem({}, directories)));
             assert.deepStrictEqual(found, [{ url: pathToFileURL(join(LOGS, expected)), glob: 'UXPLogs_*.log' }]);
         }),

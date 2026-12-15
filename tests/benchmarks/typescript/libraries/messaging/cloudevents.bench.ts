@@ -39,15 +39,8 @@ describe('@rasm/cloudevents', () => {
             const ids = events.map(Struct.get('id'));
             const wire = Result.getOrThrow(codec.encode(events));
             return [
-                BenchmarkCase.sync(bench, `${format}.batch.encode ${count} events`, {
-                    work: () => Result.getOrThrow(codec.encode(events)),
-                    validate: (encoded) => assert.deepStrictEqual(Result.getOrThrow(codec.decode(encoded)).map(Struct.get('id')), ids),
-                }),
-                BenchmarkCase.sync(bench, `${format}.batch.decode ${count} events`, {
-                    work: () => Result.getOrThrow(codec.decode(wire)),
-                    validate: (decoded) => assert.deepStrictEqual(decoded.map(Struct.get('id')), ids),
-                    fingerprint: (decoded) => decoded.map(({ id, subject, data }) => [id, subject, data]),
-                }),
+                BenchmarkCase.sync(bench, `${format}.batch.encode ${count} events`, { work: () => Result.getOrThrow(codec.encode(events)), validate: (encoded) => assert.deepStrictEqual(Result.getOrThrow(codec.decode(encoded)).map(Struct.get('id')), ids) }),
+                BenchmarkCase.sync(bench, `${format}.batch.decode ${count} events`, { work: () => Result.getOrThrow(codec.decode(wire)), validate: (decoded) => assert.deepStrictEqual(decoded.map(Struct.get('id')), ids), fingerprint: (decoded) => decoded.map(({ id, subject, data }) => [id, subject, data]) }),
             ];
         });
         await Oracle.scale(bench, rows);

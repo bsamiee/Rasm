@@ -8,15 +8,7 @@ import { Digest } from 'effect/crypto';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SIGNING_LAYER = S3.layer({
-    bucket: 'provider-test',
-    endpoint: 'https://s3.example.test',
-    publicEndpoint: Option.none(),
-    region: 'us-east-1',
-    accessKeyId: Redacted.make('AKIAEXAMPLE'),
-    secretAccessKey: Redacted.make('secret-example'),
-    sessionToken: Option.none(),
-});
+const SIGNING_LAYER = S3.layer({ bucket: 'provider-test', endpoint: 'https://s3.example.test', publicEndpoint: Option.none(), region: 'us-east-1', accessKeyId: Redacted.make('AKIAEXAMPLE'), secretAccessKey: Redacted.make('secret-example'), sessionToken: Option.none() });
 
 const MEMORY_ENV = Memory.layer().pipe(Layer.provide(Digest.layerWebCrypto));
 
@@ -31,7 +23,7 @@ const INVALID_EXPIRY_CASES = [
     { label: 'infinite duration', expiresIn: Duration.infinity },
 ] as const;
 
-const SEGMENT = Schema.String.check(Schema.isPattern(/^[a-z0-9]{1,5}$/u));
+const SEGMENT = Schema.String.check(Schema.isPattern(/^[0-9a-z]{1,5}$/v));
 const KEY_SCHEMA = Schema.NonEmptyArray(SEGMENT).pipe(Schema.check(Schema.isMaxLength(4)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -114,10 +106,7 @@ it.effect(
 
 it.effect.prop(
     'groupEntries sorts ascending, deduplicates delimiter prefixes, and partitions every matching key',
-    {
-        paths: Schema.Array(KEY_SCHEMA).check(Schema.isMaxLength(20)),
-        prefixIndex: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })),
-    },
+    { paths: Schema.Array(KEY_SCHEMA).check(Schema.isMaxLength(20)), prefixIndex: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })) },
     Effect.fnUntraced(function* ({ paths, prefixIndex }) {
         const keys = new Map(paths.map((segments) => [segments.join('/'), Array.headNonEmpty(segments)]));
         const prefix =

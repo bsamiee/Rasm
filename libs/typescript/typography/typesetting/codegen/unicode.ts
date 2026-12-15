@@ -29,7 +29,7 @@ const render = (fragments: readonly Codegen.Fragment[]) => new Codegen.Module().
 
 const codePoints = (text: string) =>
     text
-        .matchAll(/(?<=U\+)[\dA-F]+/gu)
+        .matchAll(/(?<=U\+)[\dA-F]+/gv)
         .map(([hex]) => Number.parseInt(hex, 16))
         .toArray();
 

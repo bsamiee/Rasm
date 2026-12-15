@@ -13,7 +13,7 @@ import { Sqlite } from '#/storage.sqlite';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const failed = /(?<kind>CHECK|UNIQUE) constraint failed/u;
+const failed = /(?<kind>CHECK|UNIQUE) constraint failed/v;
 const parent = { id: 'p', label: 'Parent' };
 const second = { id: 'q', label: 'Second' };
 const written = Array.make(parent, second);

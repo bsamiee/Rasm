@@ -1,23 +1,11 @@
 {
     "extends": ["../../../../../../tsconfig.base.json", "@rasm/uxp/tsconfig.base.json"],
-    "compilerOptions": {
-        "noEmit": true
-    },
+    "compilerOptions": { "noEmit": true },
     "references": [
-        {
-            "path": "../../../../../../libs/typescript/adobe/platform/uxp"
-        },
-        {
-            "path": "../../../../../support/typescript/testing"
-        },
-        {
-            "path": "../../../../../../libs/typescript/data/search"
-        },
-        {
-            "path": "../../../../../../libs/typescript/adobe/platform/object-model"
-        },
-        {
-            "path": "../../../../../../libs/typescript/adobe/applications/mediaencoder"
-        }
+        { "path": "../../../../../../libs/typescript/adobe/platform/uxp" },
+        { "path": "../../../../../support/typescript/testing" },
+        { "path": "../../../../../../libs/typescript/data/search" },
+        { "path": "../../../../../../libs/typescript/adobe/platform/object-model" },
+        { "path": "../../../../../../libs/typescript/adobe/applications/mediaencoder" }
     ]
 }

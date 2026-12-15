@@ -151,10 +151,7 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
 
     // --- [PAINT]
 
-    static readonly #rgba = Terminal.Code.match({
-        Indexed: ({ index, color }) => RGBA.fromIndex(index, color.toHex()),
-        Direct: ({ color }) => RGBA.fromHex(color.toHex()),
-    });
+    static readonly #rgba = Terminal.Code.match({ Indexed: ({ index, color }) => RGBA.fromIndex(index, color.toHex()), Direct: ({ color }) => RGBA.fromHex(color.toHex()) });
 
     readonly #painted = new Map<Ground, Map<Role, RGBA>>();
 
@@ -165,14 +162,7 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
             .getOrInsertComputed(role, () =>
                 Option.match(this.terminal, {
                     onNone: () => (Option.isSome(this.scheme.level(role)) ? RGBA.defaultForeground() : RGBA.defaultBackground()),
-                    onSome: (terminal) =>
-                        Theme.#rgba(
-                            terminal.quantize(roles[role], {
-                                background: terminal.quantize(roles[ground]).color,
-                                level: Option.getOrUndefined(this.scheme.level(role)),
-                                separation: Option.getOrUndefined(this.scheme.separation(role, ground)),
-                            }),
-                        ),
+                    onSome: (terminal) => Theme.#rgba(terminal.quantize(roles[role], { background: terminal.quantize(roles[ground]).color, level: Option.getOrUndefined(this.scheme.level(role)), separation: Option.getOrUndefined(this.scheme.separation(role, ground)) })),
                 }),
             );
     }

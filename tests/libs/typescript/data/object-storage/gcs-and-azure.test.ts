@@ -29,10 +29,7 @@ const AZURE_ERROR_CASES = [
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const serveHandler = (handler: Effect.Effect<HttpServerResponse.HttpServerResponse, never, HttpServerRequest.HttpServerRequest>) =>
-    HttpRouter.serve(HttpRouter.addAll((['GET', 'HEAD', 'POST', 'PUT', 'DELETE'] as const).map((method) => HttpRouter.route(method, '*', handler))), {
-        disableLogger: true,
-        disableListenLog: true,
-    }).pipe(
+    HttpRouter.serve(HttpRouter.addAll((['GET', 'HEAD', 'POST', 'PUT', 'DELETE'] as const).map((method) => HttpRouter.route(method, '*', handler))), { disableLogger: true, disableListenLog: true }).pipe(
         Layer.provideMerge(layerServer(createServer, { port: 0, host: '127.0.0.1' })),
         Layer.build,
         Effect.map((context) => HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address)),
@@ -43,14 +40,7 @@ const serveHandler = (handler: Effect.Effect<HttpServerResponse.HttpServerRespon
 it.live(
     'Gcs maps object metadata and HTTP CRUD, range, generation conditions, and paginated list over real SDK',
     Effect.fnUntraced(function* () {
-        const recorded = yield* Ref.make<{
-            readonly copyQuery?: string;
-            readonly rangeHeader: string | null;
-            readonly uploadPrecondition?: string;
-            readonly uploadedText?: string;
-            readonly pages: readonly (string | null)[];
-            readonly deleted: readonly string[];
-        }>({ rangeHeader: null, pages: [], deleted: [] });
+        const recorded = yield* Ref.make<{ readonly copyQuery?: string; readonly rangeHeader: string | null; readonly uploadPrecondition?: string; readonly uploadedText?: string; readonly pages: readonly (string | null)[]; readonly deleted: readonly string[] }>({ rangeHeader: null, pages: [], deleted: [] });
         const originRef = yield* Ref.make('');
         const serverUrl = yield* serveHandler(
             Effect.gen(function* () {
@@ -65,26 +55,12 @@ it.live(
                     Match.when('GET /storage/v1/b/b/o/doc.txt', () =>
                         searchParams.get('alt') === 'media'
                             ? Ref.update(recorded, (held) => ({ ...held, rangeHeader })).pipe(Effect.as(HttpServerResponse.text('cdef', { status: 206, headers: { 'content-range': 'bytes 2-5/10' } })))
-                            : Effect.succeed(
-                                  HttpServerResponse.jsonUnsafe({
-                                      name: 'doc.txt',
-                                      size: '10',
-                                      contentType: 'text/plain',
-                                      etag: '"etag-1"',
-                                      generation: '42',
-                                      metageneration: '3',
-                                      updated: '2026-01-01T00:00:00.000Z',
-                                      metadata: { sha256: 'abc123', custom: 'yes' },
-                                  }),
-                              ),
+                            : Effect.succeed(HttpServerResponse.jsonUnsafe({ name: 'doc.txt', size: '10', contentType: 'text/plain', etag: '"etag-1"', generation: '42', metageneration: '3', updated: '2026-01-01T00:00:00.000Z', metadata: { sha256: 'abc123', custom: 'yes' } })),
                     ),
                     Match.when('GET /storage/v1/b/b/o/doc-copy.txt', () => Effect.succeed(HttpServerResponse.jsonUnsafe({ name: 'doc-copy.txt', size: '10', contentType: 'text/markdown', etag: '"copy-etag"' }))),
                     Match.when('POST /upload/storage/v1/b/b/o', () =>
                         recorded.pipe(
-                            Ref.update((held) => ({
-                                ...held,
-                                uploadPrecondition: `${searchParams.get('ifGenerationMatch') ?? ''}:${searchParams.get('ifMetagenerationMatch') ?? ''}`,
-                            })),
+                            Ref.update((held) => ({ ...held, uploadPrecondition: `${searchParams.get('ifGenerationMatch') ?? ''}:${searchParams.get('ifMetagenerationMatch') ?? ''}` })),
                             Effect.as(HttpServerResponse.empty({ status: 200, headers: { location: `${origin}/upload/session/1` } })),
                         ),
                     ),
@@ -95,26 +71,14 @@ it.live(
                             Effect.map((buffer) => {
                                 const crc = new CRC32C();
                                 crc.update(Buffer.from(buffer));
-                                return HttpServerResponse.jsonUnsafe({
-                                    name: 'doc.txt',
-                                    size: `${buffer.byteLength}`,
-                                    contentType: 'text/plain',
-                                    etag: '"new-etag"',
-                                    crc32c: crc.toString(),
-                                    md5Hash: createHash('md5').update(Buffer.from(buffer)).digest('base64'),
-                                });
+                                return HttpServerResponse.jsonUnsafe({ name: 'doc.txt', size: `${buffer.byteLength}`, contentType: 'text/plain', etag: '"new-etag"', crc32c: crc.toString(), md5Hash: createHash('md5').update(Buffer.from(buffer)).digest('base64') });
                             }),
                         ),
                     ),
                     Match.when('POST /storage/v1/b/b/o/doc.txt/rewriteTo/b/b/o/doc-copy.txt', () =>
                         recorded.pipe(
                             Ref.update((held) => ({ ...held, copyQuery: search })),
-                            Effect.as(
-                                HttpServerResponse.jsonUnsafe({
-                                    done: true,
-                                    resource: { name: 'doc-copy.txt', size: '10', contentType: 'text/markdown', etag: '"copy-etag"' },
-                                }),
-                            ),
+                            Effect.as(HttpServerResponse.jsonUnsafe({ done: true, resource: { name: 'doc-copy.txt', size: '10', contentType: 'text/markdown', etag: '"copy-etag"' } })),
                         ),
                     ),
                     Match.when('DELETE /storage/v1/b/b/o/doc.txt', () => Ref.update(recorded, (held) => ({ ...held, deleted: [...held.deleted, pathname] })).pipe(Effect.as(HttpServerResponse.empty({ status: 204 })))),
@@ -129,16 +93,7 @@ it.live(
         );
         yield* Ref.set(originRef, serverUrl);
 
-        const gcsLayer = Gcs.layer({
-            bucket: 'b',
-            digestMetadataKey: 'sha256',
-            options: {
-                projectId: 'test-project',
-                apiEndpoint: serverUrl,
-                authClient: new PassThroughClient(),
-                retryOptions: { autoRetry: false },
-            },
-        });
+        const gcsLayer = Gcs.layer({ bucket: 'b', digestMetadataKey: 'sha256', options: { projectId: 'test-project', apiEndpoint: serverUrl, authClient: new PassThroughClient(), retryOptions: { autoRetry: false } } });
         yield* Effect.gen(function* () {
             const storage = yield* ObjectStorage;
 
@@ -216,13 +171,7 @@ it.live(
 it.live.each(AZURE_ERROR_CASES)(
     'Azure classifies RestError $code ($status) as $expected over real SDK',
     Effect.fnUntraced(function* ({ code, status, expected }) {
-        const serverUrl = yield* serveHandler(
-            HttpServerResponse.text(`<?xml version="1.0" encoding="utf-8"?><Error><Code>${code}</Code><Message>${code}</Message></Error>`, {
-                status,
-                contentType: 'application/xml',
-                headers: { 'x-ms-error-code': code },
-            }).pipe(Effect.succeed),
-        );
+        const serverUrl = yield* serveHandler(HttpServerResponse.text(`<?xml version="1.0" encoding="utf-8"?><Error><Code>${code}</Code><Message>${code}</Message></Error>`, { status, contentType: 'application/xml', headers: { 'x-ms-error-code': code } }).pipe(Effect.succeed));
 
         const connectionString = Redacted.make(`DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=${AZURE_KEY};BlobEndpoint=${serverUrl}/devstoreaccount1;`);
 
@@ -234,21 +183,14 @@ it.live.each(AZURE_ERROR_CASES)(
 it.live(
     'Azure handles head, range math, put, SAS copy, flat and hierarchy list, and SAS signing over real SDK',
     Effect.fnUntraced(function* () {
-        const recorded = yield* Ref.make<{
-            readonly rangeHeader: string | null;
-            readonly blockText?: string;
-            readonly condition: string | null;
-            readonly copySource: string | null;
-            readonly copyCondition: string | null;
-            readonly deleted: readonly string[];
-        }>({ rangeHeader: null, condition: null, copySource: null, copyCondition: null, deleted: [] });
-        const blobHeaders = {
-            'content-length': '10',
-            'content-type': 'text/plain',
-            etag: '"az-1"',
-            'last-modified': 'Wed, 01 Jan 2026 00:00:00 GMT',
-            'x-ms-meta-env': 'test',
-        } as const;
+        const recorded = yield* Ref.make<{ readonly rangeHeader: string | null; readonly blockText?: string; readonly condition: string | null; readonly copySource: string | null; readonly copyCondition: string | null; readonly deleted: readonly string[] }>({
+            rangeHeader: null,
+            condition: null,
+            copySource: null,
+            copyCondition: null,
+            deleted: [],
+        });
+        const blobHeaders = { 'content-length': '10', 'content-type': 'text/plain', etag: '"az-1"', 'last-modified': 'Wed, 01 Jan 2026 00:00:00 GMT', 'x-ms-meta-env': 'test' } as const;
 
         const serverUrl = yield* serveHandler(
             Effect.gen(function* () {
@@ -258,10 +200,7 @@ it.live(
                     Match.when('HEAD /devstoreaccount1/c/absent', () => Effect.succeed(HttpServerResponse.empty({ status: 404, headers: { 'x-ms-error-code': 'BlobNotFound' } }))),
                     Match.whenOr('HEAD /devstoreaccount1/c/k', 'HEAD /devstoreaccount1/c/dst.txt', () => Effect.succeed(HttpServerResponse.empty({ status: 200, headers: blobHeaders }))),
                     Match.when('GET /devstoreaccount1/c/k', () =>
-                        Ref.update(recorded, (held) => ({
-                            ...held,
-                            rangeHeader: request.headers['x-ms-range'] ?? request.headers['range'] ?? null,
-                        })).pipe(Effect.as(HttpServerResponse.text('hello', { status: 206, headers: { 'content-range': 'bytes 2-6/10', etag: '"az-1"' } }))),
+                        Ref.update(recorded, (held) => ({ ...held, rangeHeader: request.headers['x-ms-range'] ?? request.headers['range'] ?? null })).pipe(Effect.as(HttpServerResponse.text('hello', { status: 206, headers: { 'content-range': 'bytes 2-6/10', etag: '"az-1"' } }))),
                     ),
                     Match.when('PUT /devstoreaccount1/c/k', () =>
                         request.arrayBuffer.pipe(

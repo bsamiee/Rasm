@@ -7,13 +7,7 @@ import type { ViewingConditions } from '#/vision/viewing-conditions';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type MaterialOptions = {
-    readonly scheme: ColorScheme;
-    readonly backdrops: Array.NonEmptyReadonlyArray<Color>;
-    readonly level?: typeof Color.Contrast.Type | undefined;
-    readonly gamut?: (typeof Color.gamuts)[keyof typeof Color.gamuts] | undefined;
-    readonly viewing?: ViewingConditions | undefined;
-};
+type MaterialOptions = { readonly scheme: ColorScheme; readonly backdrops: Array.NonEmptyReadonlyArray<Color>; readonly level?: typeof Color.Contrast.Type | undefined; readonly gamut?: (typeof Color.gamuts)[keyof typeof Color.gamuts] | undefined; readonly viewing?: ViewingConditions | undefined };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -83,12 +77,7 @@ const Material = {
         const roles = scheme[mode];
         const conditions = viewing ?? scheme.viewing[mode];
         const { opaque, ink, inkMuted } = Record.map({ opaque: roles.canvas, ink: roles.foreground, inkMuted: roles.muted }, (color) => fitGamut(color, space));
-        return Result.map(solveOverlay({ stops: [opaque], backdrops, inks: [ink, inkMuted], level: resolveLevel(scheme, level), view: conditions.view(), subject: `scrim ${mode}` }), (alpha) => ({
-            fill: opaque.withAlpha(alpha),
-            opaque,
-            ink,
-            inkMuted,
-        }));
+        return Result.map(solveOverlay({ stops: [opaque], backdrops, inks: [ink, inkMuted], level: resolveLevel(scheme, level), view: conditions.view(), subject: `scrim ${mode}` }), (alpha) => ({ fill: opaque.withAlpha(alpha), opaque, ink, inkMuted }));
     },
 } as const;
 

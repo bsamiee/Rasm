@@ -93,14 +93,7 @@ const packet = {
 } as const;
 const flags = { read: 0x01, write: 0x02, append: 0x04, creat: 0x08, trunc: 0x10, excl: 0x20 } as const;
 const attr = { size: 0x01, uidgid: 0x02, permissions: 0x04, acmodtime: 0x08, extended: 0x80_00_00_00 } as const;
-const ext = {
-    limits: 'limits@openssh.com',
-    posixRename: 'posix-rename@openssh.com',
-    hardlink: 'hardlink@openssh.com',
-    fsync: 'fsync@openssh.com',
-    copyData: 'copy-data',
-    statvfs: 'statvfs@openssh.com',
-} as const;
+const ext = { limits: 'limits@openssh.com', posixRename: 'posix-rename@openssh.com', hardlink: 'hardlink@openssh.com', fsync: 'fsync@openssh.com', copyData: 'copy-data', statvfs: 'statvfs@openssh.com' } as const;
 const defaultLimits: Limits = { maxPacketLength: 256 * 1024, maxReadLength: 32 * 1024, maxWriteLength: 32 * 1024, maxOpenHandles: 64 };
 const openFlags = {
     r: flags.read,
@@ -437,12 +430,7 @@ class Sftp {
                             this.realPath(probe).pipe(
                                 absentWhen(isMissingCode),
                                 Effect.map(Option.orElse(() => Option.liftPredicate(probe, (root) => this.path.dirname(root) === root))),
-                                Effect.flatMap(
-                                    Option.match({
-                                        onSome: (found) => Effect.succeed(this.path.join(found, ...tail.toReversed())),
-                                        onNone: () => resolve(this.path.dirname(probe), [...tail, this.path.basename(probe)]),
-                                    }),
-                                ),
+                                Effect.flatMap(Option.match({ onSome: (found) => Effect.succeed(this.path.join(found, ...tail.toReversed())), onNone: () => resolve(this.path.dirname(probe), [...tail, this.path.basename(probe)]) })),
                             );
                         const target = yield* resolve(start, []).pipe(mapFsError('copy', toPath));
                         yield* Effect.when(PlatformError.badArgument({ module: 'FileSystem', method: 'copy', description: `cannot copy directory into itself: ${fromPath} -> ${toPath}` }), this.path.resolveWithin(source, this.path.relative(source, target)).pipe(Option.isSome, Effect.succeed));
@@ -785,22 +773,7 @@ const readAttrs = (reader: SshReader): FileSystem.File.Info => {
     const mode = (mask & attr.permissions) === 0 ? 0 : reader.readUint32();
     const [atime, mtime] = (mask & attr.acmodtime) === 0 ? ([Option.none<Date>(), Option.none<Date>()] as const) : ([DateTime.fromEpochSeconds(reader.readUint32()).pipe(DateTime.toDateUtc, Option.some), DateTime.fromEpochSeconds(reader.readUint32()).pipe(DateTime.toDateUtc, Option.some)] as const);
     globalThis.Array.from({ length: (mask & attr.extended) === 0 ? 0 : reader.readUint32() }, () => [reader.readMpInt(), reader.readMpInt()]);
-    return {
-        type: fileTypes.get(mode & constants.S_IFMT) ?? 'Unknown',
-        mtime,
-        atime,
-        birthtime: Option.none(),
-        dev: 0n,
-        ino: Option.none(),
-        mode,
-        nlink: Option.none(),
-        uid,
-        gid,
-        rdev: Option.none(),
-        size: ByteSize.bytes(size),
-        blksize: Option.none(),
-        blocks: Option.none(),
-    };
+    return { type: fileTypes.get(mode & constants.S_IFMT) ?? 'Unknown', mtime, atime, birthtime: Option.none(), dev: 0n, ino: Option.none(), mode, nlink: Option.none(), uid, gid, rdev: Option.none(), size: ByteSize.bytes(size), blksize: Option.none(), blocks: Option.none() };
 };
 
 const readBytes = (reader: SshReader) => Result.try(() => reader.readMpInt());

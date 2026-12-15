@@ -13,18 +13,12 @@ const PROFILES = ['default', 'smoke', 'proxy', 'analysis', 'simd', 'trace'] as c
 const FULL_REPORT = '-report-full.json';
 const SAMPLE_MARKER = '-samples-';
 const RUNTIME = ['alloc_bytes', 'alloc_count', 'gc_pause_ns', 'jit_ns', 'jit_methods'];
-const REQUIRED = {
-    trace: RUNTIME,
-    default: [...RUNTIME, 'live_bytes', ...(['linux', 'darwin'].includes(platform) ? ['footprint_bytes', 'footprint_growth_bytes'] : []), ...(platform === 'darwin' && arch === 'arm64' ? ['instructions', 'cycles'] : [])],
-};
+const REQUIRED = { trace: RUNTIME, default: [...RUNTIME, 'live_bytes', ...(['linux', 'darwin'].includes(platform) ? ['footprint_bytes', 'footprint_growth_bytes'] : []), ...(platform === 'darwin' && arch === 'arm64' ? ['instructions', 'cycles'] : [])] };
 const STDIO = { stdout: 'inherit', stderr: 'inherit' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const runnable = (host?: string) => ({
-    ecosystem: host ?? 'dotnet',
-    profiles: Record.fromIterableWith(host === undefined ? PROFILES : PROFILES.filter((profile) => profile !== 'simd'), (profile) => [profile, true] as const),
-});
+const runnable = (host?: string) => ({ ecosystem: host ?? 'dotnet', profiles: Record.fromIterableWith(host === undefined ? PROFILES : PROFILES.filter((profile) => profile !== 'simd'), (profile) => [profile, true] as const) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -43,9 +37,7 @@ const bench = Object.assign(
             baseRef: executor.defaulted(Schema.NonEmptyString, 'origin/main', 'Ref whose merge base with HEAD a paired run measures as its base'),
             noBuild: executor.defaulted(Schema.Boolean, false, 'Skips MSBuild before running benchmark projects'),
             ...BenchGate.options({ alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 50, tailRatio: 0.1, allocTolerance: 0.01, allocToleranceBytes: 64 }),
-        }).annotate({
-            description: 'Runs BenchmarkDotNet with full reports, iteration samples, stored count baselines, and paired timing comparisons',
-        }),
+        }).annotate({ description: 'Runs BenchmarkDotNet with full reports, iteration samples, stored count baselines, and paired timing comparisons' }),
         function* ({ project, configuration, frameworks, arguments: stated, suite, outputDir, benchHost, profile, paired, baseRef, noBuild, __unparsed__: words, ...gating }, { root, project: node }) {
             const fs = yield* FileSystem.FileSystem;
             const artifactsDir = resolve(root, outputDir);

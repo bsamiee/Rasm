@@ -116,22 +116,14 @@ const ranked = (index: { readonly rank: (query: string) => readonly { readonly i
 
 const fieldIndex = (records: readonly TabRecord[]) =>
     Query.default.fields(records, {
-        fields: {
-            title: { value: Struct.get('title'), weight: 3 },
-            host: { value: Struct.get('host'), weight: 2 },
-            group: { value: Struct.get('group'), weight: 1.5 },
-            path: { value: Struct.get('path'), weight: 1 },
-        },
+        fields: { title: { value: Struct.get('title'), weight: 3 }, host: { value: Struct.get('host'), weight: 2 }, group: { value: Struct.get('group'), weight: 1.5 }, path: { value: Struct.get('path'), weight: 1 } },
         prior: (_record, index) => (records.length - index) * 0.01,
         grammar: TAB_GRAMMAR,
         matchesScope: (record, scope) => ({ window: record.windowId === HOST_WINDOW_ID, pinned: record.pinned, audio: record.audible, grouped: record.group.length > 0 })[scope],
         matchesFilter: (record, filter) => RECORD_FILTERS[filter.key](record, filter.value.toLowerCase()) !== filter.negated,
     });
 
-const lookups = (index: ReturnType<typeof fieldIndex>) => ({
-    targeted: Array.map(RECORD_LOOKUPS, ({ input }) => ({ parsed: TAB_GRAMMAR.parse(input), hits: index.matches(input) })),
-    broad: index.matches('workspace sheet'),
-});
+const lookups = (index: ReturnType<typeof fieldIndex>) => ({ targeted: Array.map(RECORD_LOOKUPS, ({ input }) => ({ parsed: TAB_GRAMMAR.parse(input), hits: index.matches(input) })), broad: index.matches('workspace sheet') });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -140,13 +132,7 @@ describe('@rasm/search', () => {
         const validate = (ranks: readonly (readonly string[])[]) => assert.deepStrictEqual<unknown>(ranks, Array.map(IDENTIFIER_LOOKUPS, Struct.get('ids')));
         const displayNames = new Map(Array.map(FEATURED_IDENTIFIERS, ({ id, names }) => [id, Array.getUnsafe(names, 0)]));
         const rows = Array.map(SIZES.identifiers, (count) => {
-            const corpus = [
-                ...FEATURED_IDENTIFIERS,
-                ...Array.makeBy(count - FEATURED_IDENTIFIERS.length, (index) => ({
-                    id: `document-${index}`,
-                    names: [`${Array.getUnsafe(CAD_TERMS, index % CAD_TERMS.length)} Level-${(index % 60) + 1} ${100_000 + index}`, `SPEC-${index}`],
-                })),
-            ];
+            const corpus = [...FEATURED_IDENTIFIERS, ...Array.makeBy(count - FEATURED_IDENTIFIERS.length, (index) => ({ id: `document-${index}`, names: [`${Array.getUnsafe(CAD_TERMS, index % CAD_TERMS.length)} Level-${(index % 60) + 1} ${100_000 + index}`, `SPEC-${index}`] }))];
             const index = Query.default.index(corpus, Struct.get('names'));
             return [
                 BenchmarkCase.sync(bench, `query.index ${count} identifiers`, { work: () => ranked(Query.default.index(corpus, Struct.get('names'))), validate }),
@@ -183,12 +169,7 @@ describe('@rasm/search', () => {
             const oracle = {
                 validate: ({ targeted, broad }: ReturnType<typeof lookups>) => {
                     assert.deepStrictEqual<unknown>(
-                        Array.map(targeted, ({ parsed, hits }) => ({
-                            ids: Array.map(hits, ({ item }) => item.id),
-                            scopes: parsed.scopes,
-                            counts: [parsed.filters.length, parsed.phrases.length, parsed.negated.length],
-                            spanned: hits.every(({ spans }) => Record.values(spans).some(Array.isReadonlyArrayNonEmpty)),
-                        })),
+                        Array.map(targeted, ({ parsed, hits }) => ({ ids: Array.map(hits, ({ item }) => item.id), scopes: parsed.scopes, counts: [parsed.filters.length, parsed.phrases.length, parsed.negated.length], spanned: hits.every(({ spans }) => Record.values(spans).some(Array.isReadonlyArrayNonEmpty)) })),
                         Array.map(RECORD_LOOKUPS, ({ ids, scopes, counts }) => ({ ids, scopes, counts, spanned: true })),
                     );
                     assert.strictEqual(broad.length, count - FEATURED_RECORDS.length);

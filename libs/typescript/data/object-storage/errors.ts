@@ -4,17 +4,7 @@ import { Headers } from 'effect/http';
 // --- [ERRORS] --------------------------------------------------------------------------
 
 class ObjectStorageError extends Schema.TaggedError<ObjectStorageError, { readonly brand: unique symbol }>()('ObjectStorageError', {
-    reason: Schema.TaggedUnion({
-        NotFound: {},
-        PreconditionFailed: {},
-        RangeNotSatisfiable: {},
-        InvalidKey: {},
-        ExpiryOutOfRange: {},
-        Unsupported: {},
-        AccessDenied: {},
-        Throttled: { retryAfter: Schema.OptionFromOptionalKey(Schema.RetryAfter) },
-        Unavailable: {},
-    }),
+    reason: Schema.TaggedUnion({ NotFound: {}, PreconditionFailed: {}, RangeNotSatisfiable: {}, InvalidKey: {}, ExpiryOutOfRange: {}, Unsupported: {}, AccessDenied: {}, Throttled: { retryAfter: Schema.OptionFromOptionalKey(Schema.RetryAfter) }, Unavailable: {} }),
     operation: Schema.Literals(['head', 'get', 'put', 'delete', 'copy', 'list', 'sign', 'abort', 'endpoint']),
     key: Schema.OptionFromOptionalKey(Schema.String),
     cause: Schema.optionalKey(Schema.Defect()),
@@ -55,17 +45,10 @@ class ObjectStorageError extends Schema.TaggedError<ObjectStorageError, { readon
 
     // --- [REPORTING]
 
-    static readonly #severity = {
-        NotFound: 'Info',
-        PreconditionFailed: 'Info',
-        RangeNotSatisfiable: 'Info',
-        InvalidKey: 'Warn',
-        ExpiryOutOfRange: 'Warn',
-        Unsupported: 'Warn',
-        Throttled: 'Warn',
-        AccessDenied: 'Error',
-        Unavailable: 'Error',
-    } as const satisfies Record<ObjectStorageError['reason']['_tag'], LogLevel.Severity>;
+    static readonly #severity = { NotFound: 'Info', PreconditionFailed: 'Info', RangeNotSatisfiable: 'Info', InvalidKey: 'Warn', ExpiryOutOfRange: 'Warn', Unsupported: 'Warn', Throttled: 'Warn', AccessDenied: 'Error', Unavailable: 'Error' } as const satisfies Record<
+        ObjectStorageError['reason']['_tag'],
+        LogLevel.Severity
+    >;
     static readonly #retryAfter = (reason: ObjectStorageError['reason']) => ObjectStorageError.fields.reason.matchOrElse(reason, { Throttled: ({ retryAfter }) => Option.map(retryAfter, Headers.formatRetryAfter) }, Option.none);
 
     override get [ErrorReporter.ignore]() {

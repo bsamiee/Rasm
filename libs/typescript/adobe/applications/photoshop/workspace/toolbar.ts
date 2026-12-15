@@ -26,10 +26,7 @@ const Enumerated = Schema.Struct({ _enum: Schema.String, _value: Schema.String }
 const Unit = Schema.Struct({ _unit: Schema.String, _value: Schema.Finite });
 const Rectangle = Schema.Struct({ left: Schema.Finite, top: Schema.Finite, right: Schema.Finite, bottom: Schema.Finite });
 const decodeBounded = Schema.decodeUnknownEffect(Schema.declare((input: unknown): input is Bounds => Schema.is(Rectangle)(input)));
-const View = Schema.Struct({
-    viewInfo: Schema.Struct({ activeView: Schema.Struct({ globalBounds: Rectangle }) }),
-    viewTransform: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]),
-});
+const View = Schema.Struct({ viewInfo: Schema.Struct({ activeView: Schema.Struct({ globalBounds: Rectangle }) }), viewTransform: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -61,10 +58,7 @@ const isActionObject = Schema.is(ActionObject);
 const controls = ({ _obj: owner, ...held }: ActionObject, path: typeof InterfaceDescription.LocatorPath.Type): InterfaceDescription['containers'][number]['controls'] =>
     Array.flatMap(Record.toEntries(held), ([key, value]): InterfaceDescription['containers'][number]['controls'] => {
         const locator = Array.append(path, [owner, key] as const);
-        return Option.match(leaf(value), {
-            onSome: (stated) => [{ ...Struct.omit(stated, ['write']), locator, label: { text: key } }],
-            onNone: () => (isActionObject(value) ? controls(value, locator) : []),
-        });
+        return Option.match(leaf(value), { onSome: (stated) => [{ ...Struct.omit(stated, ['write']), locator, label: { text: key } }], onNone: () => (isActionObject(value) ? controls(value, locator) : []) });
     });
 const update = ({ _obj: owner, ...held }: ActionObject, [key, ...below]: Array.NonEmptyReadonlyArray<string>, to: unknown): Result.Result<unknown, SearchError | ObjectModelError> => {
     const value = held[key];
@@ -197,10 +191,7 @@ const toolbar = {
                 () => SearchError.of({ subject: 'tool Photoshop draws through a member', query: Option.some(classId), candidates: [...Record.values(constants.ToolType), ...Record.keys(routes)] }),
             );
             yield* Photoshop.modal(title, (context) => Photoshop.history(title, context, run));
-            return {
-                member,
-                approximated: [...(pressured ? ['pressure as a taper'] : []), ...(samples.some((sample) => sample[3] !== undefined) ? ['tilt'] : []), ...([hold, every, jitter].some(Predicate.isNotUndefined) ? ['timing'] : []), ...(modifiers.some((held) => !carries.includes(held)) ? ['modifiers'] : [])],
-            };
+            return { member, approximated: [...(pressured ? ['pressure as a taper'] : []), ...(samples.some((sample) => sample[3] !== undefined) ? ['tilt'] : []), ...([hold, every, jitter].some(Predicate.isNotUndefined) ? ['timing'] : []), ...(modifiers.some((held) => !carries.includes(held)) ? ['modifiers'] : [])] };
         }),
     },
 };

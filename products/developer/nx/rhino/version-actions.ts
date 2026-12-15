@@ -7,24 +7,14 @@ import { HttpClient, HttpClientResponse } from 'effect/http';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const START_TAG = /^<(?:[^>"']|"[^"]*"|'[^']*')*>/u;
-const VERSION_BODY = /^(?:<!--[\s\S]*?-->|[^<])*?(?=<\/Version\s*>)/u;
+const START_TAG = /^<(?:[^"'>]|"[^"]*"|'[^']*')*>/v;
+const VERSION_BODY = /^(?:<!--[\s\S]*?-->|[^<])*?(?=<\/Version\s*>)/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class ManifestOptions extends Schema.Opaque<ManifestOptions>()(
-    Schema.Struct({
-        manifests: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        ...Struct.Record(['name', 'source'], Schema.optionalKey(Schema.NonEmptyString)),
-    }),
-) {}
+class ManifestOptions extends Schema.Opaque<ManifestOptions>()(Schema.Struct({ manifests: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))), ...Struct.Record(['name', 'source'], Schema.optionalKey(Schema.NonEmptyString)) })) {}
 
-const YakVersions = Schema.Array(
-    Schema.Struct({
-        version: Schema.String,
-        distributions: Schema.Array(Schema.Struct({ filename: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-    }),
-);
+const YakVersions = Schema.Array(Schema.Struct({ version: Schema.String, distributions: Schema.Array(Schema.Struct({ filename: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -38,17 +28,9 @@ const RhinoVersionActions: versionActions['Class'] = versionActions({
                 () => ({ stack: Array.empty<string>(), open: Option.none<readonly [Xml.StartElement, string]>(), found: Option.none<readonly [Xml.StartElement, string]>() }),
                 (state, event) =>
                     Match.value(event).pipe(
-                        Match.tag('StartElement', (start) => ({
-                            ...state,
-                            stack: [...state.stack, start.name],
-                            open: state.stack.length === 2 && state.stack[1] === 'PropertyGroup' && start.name === 'Version' ? Option.some([start, ''] as const) : state.open,
-                        })),
+                        Match.tag('StartElement', (start) => ({ ...state, stack: [...state.stack, start.name], open: state.stack.length === 2 && state.stack[1] === 'PropertyGroup' && start.name === 'Version' ? Option.some([start, ''] as const) : state.open })),
                         Match.tag('Text', (chunk) => ({ ...state, open: Option.map(state.open, ([start, value]) => [start, `${value}${chunk.text}`] as const) })),
-                        Match.tag('EndElement', () => ({
-                            stack: state.stack.slice(0, -1),
-                            open: state.stack.length === 3 ? Option.none() : state.open,
-                            found: Option.filter(state.open, ([, value]) => state.stack.length === 3 && String.isNonEmpty(value.trim())).pipe(Option.orElse(() => state.found)),
-                        })),
+                        Match.tag('EndElement', () => ({ stack: state.stack.slice(0, -1), open: state.stack.length === 3 ? Option.none() : state.open, found: Option.filter(state.open, ([, value]) => state.stack.length === 3 && String.isNonEmpty(value.trim())).pipe(Option.orElse(() => state.found)) })),
                         Match.orElse(() => state),
                     ),
             ),
@@ -59,7 +41,7 @@ const RhinoVersionActions: versionActions['Class'] = versionActions({
                 ),
             ),
             Effect.flatMap(([{ line = 0, column = 0 }, value]) =>
-                Option.fromNullishOr([Number(text.startsWith('\uFEFF')), ...Array.fromIterable(text.matchAll(/\r\n|\r|\n/gu)).map((match) => match.index + match[0].length)][line - 1]).pipe(
+                Option.fromNullishOr([Number(text.startsWith('\uFEFF')), ...Array.fromIterable(text.matchAll(/\r\n|\r|\n/gv)).map((match) => match.index + match[0].length)][line - 1]).pipe(
                     Option.map((lineStart) => lineStart + column - 1),
                     Option.flatMap((tag) => Option.fromNullishOr(START_TAG.exec(text.slice(tag))?.[0]).pipe(Option.map((opening) => tag + opening.length))),
                     Option.flatMap((body) => Option.fromNullishOr(VERSION_BODY.exec(text.slice(body))?.[0]).pipe(Option.map((inner) => [text.slice(0, body), value.trim(), text.slice(body + inner.length)] as const))),
@@ -73,7 +55,7 @@ const RhinoVersionActions: versionActions['Class'] = versionActions({
     readVersion: ({ manifest: [, version] }) => Effect.succeed(version),
     readRegistry: ({ actions, options: { name, source } }, { file }) => {
         const archive = Option.liftPredicate(file, Predicate.isString).pipe(Option.filter(String.isNonEmpty));
-        const url = `${(source ?? 'https://yak.rhino3d.com').replace(/(?<!\/)\/+$/u, '')}/versions/${encodeURIComponent(name ?? actions.projectGraphNode.name)}`;
+        const url = `${(source ?? 'https://yak.rhino3d.com').replace(/(?<!\/)\/+$/v, '')}/versions/${encodeURIComponent(name ?? actions.projectGraphNode.name)}`;
         return HttpClient.get(url).pipe(
             Effect.flatMap(HttpClientResponse.matchStatus({ 404: () => Effect.succeed([]), orElse: flow(HttpClientResponse.filterStatusOk, Effect.flatMap(HttpClientResponse.schemaBodyJson(YakVersions))) })),
             Effect.map((listed) =>

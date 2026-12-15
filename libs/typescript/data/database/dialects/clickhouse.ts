@@ -22,12 +22,7 @@ const tableParts = {
     CONSTRAINT: { source: 'constraints', stored: false, definition: "concat(toString(type), ' ', expression)" },
 } as const;
 const integerWidths = [8n, 16n, 32n, 64n, 128n, 256n] as const;
-const boundEdges = {
-    '>': { lower: true, round: Math.floor, step: 1n },
-    '>=': { lower: true, round: Math.ceil, step: 0n },
-    '<': { lower: false, round: Math.ceil, step: -1n },
-    '<=': { lower: false, round: Math.floor, step: 0n },
-} as const;
+const boundEdges = { '>': { lower: true, round: Math.floor, step: 1n }, '>=': { lower: true, round: Math.ceil, step: 0n }, '<': { lower: false, round: Math.ceil, step: -1n }, '<=': { lower: false, round: Math.floor, step: 0n } } as const;
 const escapeIdentifier = Statement.defaultEscape('"');
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -43,15 +38,10 @@ class ObservedTable extends Schema.Opaque<ObservedTable>()(
             Schema.OptionFromNullOr,
             Schema.catchDecoding(() => Effect.succeedSome(Option.none())),
         ),
-        columns: Schema.Struct({
-            name: Schema.String,
-            comment: Schema.String,
-            type: Schema.String,
-            preset: Schema.OptionFromNullOr(Schema.String),
-            definition: Schema.String,
-            codec: Schema.String,
-            copied: Schema.BooleanFromBit,
-        }).pipe(Schema.extendTo({ identity: Schema.Option(Reconciliation.Identity) }, { identity: ({ comment }) => Option.some(Reconciliation.Identity.decode(comment)) }), Schema.Array),
+        columns: Schema.Struct({ name: Schema.String, comment: Schema.String, type: Schema.String, preset: Schema.OptionFromNullOr(Schema.String), definition: Schema.String, codec: Schema.String, copied: Schema.BooleanFromBit }).pipe(
+            Schema.extendTo({ identity: Schema.Option(Reconciliation.Identity) }, { identity: ({ comment }) => Option.some(Reconciliation.Identity.decode(comment)) }),
+            Schema.Array,
+        ),
         parts: Schema.Array(Schema.Struct({ kind: Part.fields.kind, name: Schema.String, definition: Schema.String })),
     }),
 ) {}
@@ -105,11 +95,7 @@ const scalarCodecs: Record.ReadonlyRecord<Column['kind'], { readonly type: strin
         element: (sql, entry, text) => sql`CAST(${text} AS ${sql.literal(columnType(entry))})`,
         read: (sql, { stringEncoded }, target) => (stringEncoded ? sql`toString(${target})` : target),
     })),
-    instant: {
-        type: 'DateTime64(3)',
-        element: (sql, { nullable }, text) => (nullable ? sql`parseDateTime64BestEffortOrNull(${text}, 3, 'UTC')` : sql`parseDateTime64BestEffort(${text}, 3, 'UTC')`),
-        read: (sql, _, target) => sql`concat(replaceOne(toString(toTimeZone(${target}, 'UTC')), ' ', 'T'), 'Z')`,
-    },
+    instant: { type: 'DateTime64(3)', element: (sql, { nullable }, text) => (nullable ? sql`parseDateTime64BestEffortOrNull(${text}, 3, 'UTC')` : sql`parseDateTime64BestEffort(${text}, 3, 'UTC')`), read: (sql, _, target) => sql`concat(replaceOne(toString(toTimeZone(${target}, 'UTC')), ' ', 'T'), 'Z')` },
     boolean: { type: 'Bool', element: (sql, _, text) => sql`toBool(toUInt8OrNull(${text}))`, read: (sql, _, target) => sql`toUInt8(${target})` },
     blob: {
         type: 'String',

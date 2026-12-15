@@ -33,19 +33,8 @@ const ProtoValue = Schema.TaggedUnion({
     ce_timestamp: { value: ProtoTimestamp },
 });
 const ProtoAny = Schema.Struct({ typeUrl: Schema.String, value: Schema.Uint8Array }).pipe(Schema.encodeKeys({ typeUrl: 'type_url' }));
-const ProtoData = Schema.TaggedUnion({
-    binary_data: { value: Schema.Uint8Array },
-    text_data: { value: Schema.String },
-    proto_data: { value: ProtoAny },
-});
-const ProtoEvent = Schema.Struct({
-    id: Schema.String,
-    source: Schema.String,
-    spec_version: Schema.String,
-    type: Schema.String,
-    attributes: Schema.Record(Schema.String, Schema.Struct({ attr: ProtoValue })),
-    data: Schema.optionalKey(ProtoData),
-});
+const ProtoData = Schema.TaggedUnion({ binary_data: { value: Schema.Uint8Array }, text_data: { value: Schema.String }, proto_data: { value: ProtoAny } });
+const ProtoEvent = Schema.Struct({ id: Schema.String, source: Schema.String, spec_version: Schema.String, type: Schema.String, attributes: Schema.Record(Schema.String, Schema.Struct({ attr: ProtoValue })), data: Schema.optionalKey(ProtoData) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -94,14 +83,7 @@ const fromProtoEvent = (message: unknown): Result.Result<CloudEvent, unknown> =>
         const values = Record.map(attributes, ({ attr }) => attr.value);
         const mediaType = CloudEvent.MediaType.of(Record.get(values, 'datacontenttype').pipe(Option.filter(Predicate.isString), Option.getOrUndefined));
         const json = mediaType === 'Json' || mediaType === 'Unspecified';
-        const payload = yield* Result.transposeMapOption(
-            Option.fromUndefinedOr(data),
-            ProtoData.match({
-                binary_data: ({ value }) => Result.succeed<unknown>(value),
-                text_data: ({ value }) => (json ? decodeJson(value) : Result.succeed<unknown>(value)),
-                proto_data: ({ value }) => Result.succeed<unknown>(value),
-            }),
-        );
+        const payload = yield* Result.transposeMapOption(Option.fromUndefinedOr(data), ProtoData.match({ binary_data: ({ value }) => Result.succeed<unknown>(value), text_data: ({ value }) => (json ? decodeJson(value) : Result.succeed<unknown>(value)), proto_data: ({ value }) => Result.succeed<unknown>(value) }));
         return yield* CloudEvent.fromAttributes({ ...values, ...context, specversion: spec_version }, payload);
     });
 
@@ -109,18 +91,8 @@ const fromProtoEvent = (message: unknown): Result.Result<CloudEvent, unknown> =>
 
 const registry = Result.getOrThrow(
     ProtobufDescriptor.make([
-        {
-            name: 'google/protobuf/timestamp.proto',
-            package: 'google.protobuf',
-            syntax: 'proto3',
-            message_type: [{ name: 'Timestamp', field: numbered({ name: 'seconds', type: TYPE_INT64, options: { jstype: ProtobufDescriptorProto.FieldOptions_JSType.JS_NUMBER } }, { name: 'nanos', type: TYPE_INT32 }) }],
-        },
-        {
-            name: 'google/protobuf/any.proto',
-            package: 'google.protobuf',
-            syntax: 'proto3',
-            message_type: [{ name: 'Any', field: numbered({ name: 'type_url', type: TYPE_STRING }, { name: 'value', type: TYPE_BYTES }) }],
-        },
+        { name: 'google/protobuf/timestamp.proto', package: 'google.protobuf', syntax: 'proto3', message_type: [{ name: 'Timestamp', field: numbered({ name: 'seconds', type: TYPE_INT64, options: { jstype: ProtobufDescriptorProto.FieldOptions_JSType.JS_NUMBER } }, { name: 'nanos', type: TYPE_INT32 }) }] },
+        { name: 'google/protobuf/any.proto', package: 'google.protobuf', syntax: 'proto3', message_type: [{ name: 'Any', field: numbered({ name: 'type_url', type: TYPE_STRING }, { name: 'value', type: TYPE_BYTES }) }] },
         {
             name: 'cloudevents.proto',
             package: 'io.cloudevents.v1',

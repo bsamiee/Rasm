@@ -18,10 +18,7 @@ const stageAssetTree = Effect.fnUntraced(function* (sourceDir: string, destinati
         ),
     );
     yield* Effect.tryPromise({ try: () => rm(destinationDir, { recursive: true, force: true }), catch: unavailable });
-    yield* Effect.tryPromise({
-        try: () => cp(sourceDir, destinationDir, { recursive: true, force: true, filter: (source) => String.toLowerCase(path.extname(source)) !== '.map' && path.basename(source) !== App.workerAssets.headers }),
-        catch: unavailable,
-    });
+    yield* Effect.tryPromise({ try: () => cp(sourceDir, destinationDir, { recursive: true, force: true, filter: (source) => String.toLowerCase(path.extname(source)) !== '.map' && path.basename(source) !== App.workerAssets.headers }), catch: unavailable });
     return destinationDir;
 });
 

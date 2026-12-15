@@ -18,10 +18,7 @@ vi.mock(import('node:process'), async (actual) => ({
 
 const host = vi.hoisted((): { platform: NodeJS.Platform } => ({ platform: 'darwin' }));
 const ENGINE = { 'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n' };
-const FILES = {
-    'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "Lights", "Enabled": true }] }\n',
-    'Game/Plugins/Lights/Lights.uplugin': '{ "FileVersion": 3, "Version": 1, "VersionName": "1.2.3" }\n',
-};
+const FILES = { 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "Lights", "Enabled": true }] }\n', 'Game/Plugins/Lights/Lights.uplugin': '{ "FileVersion": 3, "Version": 1, "VersionName": "1.2.3" }\n' };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -41,10 +38,7 @@ describe('@rasm/nx-unreal host platforms', () => {
         const windows = await targetNames('win32');
 
         expect([darwin, linux, windows]).toStrictEqual([engined, engined, engined]);
-        expect(engined).toStrictEqual({
-            Game: ['build', 'check', 'clean', 'typegen'],
-            Lights: ['attach', 'build', 'check', 'clean', 'install', 'pack', 'test'],
-        });
+        expect(engined).toStrictEqual({ Game: ['build', 'check', 'clean', 'typegen'], Lights: ['attach', 'build', 'check', 'clean', 'install', 'pack', 'test'] });
     });
 
     it('refuses to build Unreal project when associated engine lacks Engine/Build/Build.version', async ({ workspace }) => {

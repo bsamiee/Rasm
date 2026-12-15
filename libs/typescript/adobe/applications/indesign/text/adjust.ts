@@ -14,7 +14,7 @@ type Glyphs = ReturnType<typeof glyphsOf>;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MARK = /^\p{M}$/v;
-const SEPARATOR = /^[\p{White_Space}\p{Default_Ignorable_Code_Point}]$/v;
+const SEPARATOR = /^[\p{Default_Ignorable_Code_Point}\p{White_Space}]$/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

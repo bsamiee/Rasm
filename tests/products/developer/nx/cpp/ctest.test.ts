@@ -37,6 +37,6 @@ describe('test', () => {
     test('refuses with exit of ctest built project holding failing test', async ({ configured: { workspace, graph } }) => {
         await workspace.execute(runCmake, { graph, project: 'failing', target: 'build' });
 
-        await expect(workspace.execute(runCmake, { graph, project: 'failing', target: 'test' })).rejects.toSatisfy(refused(/^ctest --preset default .*exited/u));
+        await expect(workspace.execute(runCmake, { graph, project: 'failing', target: 'test' })).rejects.toSatisfy(refused(/^ctest --preset default .*exited/v));
     });
 });

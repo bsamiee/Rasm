@@ -13,11 +13,7 @@ const NONCONFORMING = { _tag: 'Nonconforming', engine: 'chromium' } as const sat
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Source = Schema.TaggedUnion({
-    Url: { url: Schema.URL },
-    Html: { html: Schema.String, base: Schema.Option(Schema.URL) },
-    Svg: { svg: Schema.String },
-});
+const Source = Schema.TaggedUnion({ Url: { url: Schema.URL }, Html: { html: Schema.String, base: Schema.Option(Schema.URL) }, Svg: { svg: Schema.String } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

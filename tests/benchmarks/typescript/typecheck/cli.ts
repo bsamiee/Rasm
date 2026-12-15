@@ -11,7 +11,7 @@ import { Array, Effect, FileSystem, Option, Record, Schema } from 'effect';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const TSC = fileURLToPath(new URL(compiler.bin.tsc, import.meta.resolve('@typescript/native/package.json')));
-const COUNTS = { type_instantiations: /^Instantiations:\s+(?<count>\d+)$/mu, type_count: /^Types:\s+(?<count>\d+)$/mu, symbol_count: /^Symbols:\s+(?<count>\d+)$/mu } as const;
+const COUNTS = { type_instantiations: /^Instantiations:\s+(?<count>\d+)$/mv, type_count: /^Types:\s+(?<count>\d+)$/mv, symbol_count: /^Symbols:\s+(?<count>\d+)$/mv } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

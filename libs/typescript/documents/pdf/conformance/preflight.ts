@@ -15,12 +15,7 @@ class Profile extends Schema.Opaque<Profile>()(
             description: Schema.optionalKey(Schema.String),
             variables: Schema.StructWithRest(Schema.Struct({ name: Schema.NonEmptyString }), Rest).pipe(Schema.Array, Schema.optionalKey),
             checks: Schema.StructWithRest(
-                Schema.Struct({
-                    name: Schema.NonEmptyString,
-                    severity: Schema.Literals(['info', 'warning', 'error']).transform(Finding.Severity.literals),
-                    all: Condition.pipe(Schema.Array, Schema.optionalKey),
-                    any: Schema.Struct({ all: Schema.Array(Condition) }).pipe(Schema.Array, Schema.optionalKey),
-                }),
+                Schema.Struct({ name: Schema.NonEmptyString, severity: Schema.Literals(['info', 'warning', 'error']).transform(Finding.Severity.literals), all: Condition.pipe(Schema.Array, Schema.optionalKey), any: Schema.Struct({ all: Schema.Array(Condition) }).pipe(Schema.Array, Schema.optionalKey) }),
                 Rest,
             ).pipe(Schema.Array, Schema.optionalKey),
             fixes: Schema.StructWithRest(Schema.Struct({ fix: Schema.NonEmptyString }), Rest).pipe(Schema.Array, Schema.optionalKey),
@@ -52,10 +47,7 @@ const Preflight = {
         const kura = yield* Kura;
         const text = yield* encodeProfile(profile).pipe(Effect.orDie);
         const { findings } = yield* kura.check(bytes, Option.none(), { ...Struct.renameKeys(options, { variables: 'vars' }), profile: text });
-        return Report.make({
-            profile,
-            findings: UndefinedOr.match(pages, { onUndefined: () => findings, onDefined: (selected) => findings.filter((finding) => Array.isReadonlyArrayEmpty(finding.pages) || Array.isReadonlyArrayNonEmpty(Array.intersection(finding.pages, selected))) }),
-        });
+        return Report.make({ profile, findings: UndefinedOr.match(pages, { onUndefined: () => findings, onDefined: (selected) => findings.filter((finding) => Array.isReadonlyArrayEmpty(finding.pages) || Array.isReadonlyArrayNonEmpty(Array.intersection(finding.pages, selected))) }) });
     }),
 } as const;
 

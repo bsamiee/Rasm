@@ -22,19 +22,10 @@ class Swatch {
 const INKED = new Swatch('Ink');
 const WARM = { typename: 'Tint', name: 'Warm' };
 const PALETTE = { swatches: { length: 1, 0: INKED }, tints: { length: 1, 0: WARM } };
-const CLASSED = new Containment(PALETTE, {
-    swatch: Containment.kind({ items: ({ swatches }: typeof PALETTE) => swatches, key: NAMED }),
-    tint: Containment.kind({ items: ({ tints }: typeof PALETTE) => tints, key: NAMED }),
-});
+const CLASSED = new Containment(PALETTE, { swatch: Containment.kind({ items: ({ swatches }: typeof PALETTE) => swatches, key: NAMED }), tint: Containment.kind({ items: ({ tints }: typeof PALETTE) => tints, key: NAMED }) });
 const HELD = new Containment(ROOT, {
     document: Containment.kind({ items: ({ documents }: typeof ROOT): { readonly length: number } => documents, key: NAMED, is: Schema.is(Schema.Struct({ kind: Schema.Literal('document'), name: Schema.String }))<object> }),
-    page: Containment.kind({
-        items: ({ pages }: typeof COVER): { readonly length: number } => pages,
-        base: 1,
-        key: NAMED,
-        is: Schema.is(Schema.Struct({ kind: Schema.Literal('page'), name: Schema.optionalKey(Schema.String) }))<object>,
-        owner: (value) => OWNERS.get(value),
-    }),
+    page: Containment.kind({ items: ({ pages }: typeof COVER): { readonly length: number } => pages, base: 1, key: NAMED, is: Schema.is(Schema.Struct({ kind: Schema.Literal('page'), name: Schema.optionalKey(Schema.String) }))<object>, owner: (value) => OWNERS.get(value) }),
     layer: Containment.kind({ items: ({ layers }: typeof ART): { readonly length: number } => layers, nested: true, key: NAMED, is: Schema.is(Schema.Struct({ kind: Schema.Literal('layer'), name: Schema.String }))<object>, owner: (value) => OWNERS.get(value) }),
 });
 
@@ -202,9 +193,7 @@ describe(Containment, () => {
             const active = { typename: 'Document', name: 'Art' };
             const inactive = { typename: 'Document', name: 'Proof' };
             const root = { 'active-document': inactive, current: active };
-            const containment = new Containment(root, {
-                '@active-document': Containment.kind({ property: (owner: typeof root) => owner.current, is: Schema.is(Schema.Struct({ typename: Schema.Literal('Document'), name: Schema.String }))<object> }),
-            });
+            const containment = new Containment(root, { '@active-document': Containment.kind({ property: (owner: typeof root) => owner.current, is: Schema.is(Schema.Struct({ typename: Schema.Literal('Document'), name: Schema.String }))<object> }) });
             assert.strictEqual(yield* walked('/@active-document', containment), active);
             assert.deepStrictEqual(containment.reference(active), Option.some({ type: 'Document', name: Option.some('Art'), valid: true, specifier: '/@active-document' }));
         }),

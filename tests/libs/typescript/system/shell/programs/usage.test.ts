@@ -59,7 +59,7 @@ describe('usage lookups', () => {
     it('rejects duplicate spellings across distinct flag declarations', () => {
         assert.throws(() => {
             decode({ name: 'paint', flags: [['none', '-a', '--all']], inherited: [['one', '-a']] });
-        }, /each spelling belongs to one flag/u);
+        }, /each spelling belongs to one flag/v);
     });
 
     it('absorbs overlapping spellings and gives a persistent flag precedence over local flags', () => {
@@ -93,12 +93,7 @@ describe('usage lookups', () => {
     });
 
     it('overlays flag arity by spelling while preserving unaffected aliases and inherited flags', () => {
-        const merged = decode({
-            name: 'paint',
-            flags: [['one', '-o', '--output']],
-            inherited: [['none', '-v', '--verbose']],
-            aliases: ['draw'],
-        }).merge(
+        const merged = decode({ name: 'paint', flags: [['one', '-o', '--output']], inherited: [['none', '-v', '--verbose']], aliases: ['draw'] }).merge(
             decode({
                 name: 'paint',
                 flags: [
@@ -117,11 +112,7 @@ describe('usage lookups', () => {
     });
 
     it('merges matching subcommands and uses new slot and parser-policy values', () => {
-        const merged = decode({
-            name: 'paint',
-            abbreviates: true,
-            commands: [{ name: 'blend', flags: [['none', '-a']], operands: [{ roles: ['read'] }] }],
-        }).merge(decode({ name: 'paint', abbreviates: false, commands: [{ name: 'blend', aliases: ['mix'], flags: [['none', '-b']], operands: [{ roles: ['write'] }] }] }));
+        const merged = decode({ name: 'paint', abbreviates: true, commands: [{ name: 'blend', flags: [['none', '-a']], operands: [{ roles: ['read'] }] }] }).merge(decode({ name: 'paint', abbreviates: false, commands: [{ name: 'blend', aliases: ['mix'], flags: [['none', '-b']], operands: [{ roles: ['write'] }] }] }));
         const blend = Option.getOrThrow(merged.command('mix'));
         assert.deepStrictEqual(blend.flags.flatMap(Struct.get('spellings')).toSorted(), ['-a', '-b']);
         assert.deepStrictEqual(Option.getOrThrow(blend.operands).map(Struct.get('roles')), [['write']]);
@@ -129,14 +120,7 @@ describe('usage lookups', () => {
     });
 
     it('inherits persistent flags and parser policies through a child alias, not local flags', () => {
-        const parent = decode({
-            name: 'paint',
-            abbreviates: true,
-            interspersed: false,
-            flags: [['none', '--local']],
-            inherited: [['none', '--global', '-g']],
-            commands: [{ name: 'blend', aliases: ['mix'], flags: [['none', '--child']] }],
-        });
+        const parent = decode({ name: 'paint', abbreviates: true, interspersed: false, flags: [['none', '--local']], inherited: [['none', '--global', '-g']], commands: [{ name: 'blend', aliases: ['mix'], flags: [['none', '--child']] }] });
         const child = Option.getOrThrow(parent.command('mix'));
         assert.strictEqual(child.name, 'blend');
         assert.deepStrictEqual(

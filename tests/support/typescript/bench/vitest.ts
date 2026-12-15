@@ -33,14 +33,7 @@ const benchConfig = (folder: string, { benchmark, provider = fileURLToPath(impor
                       {
                           root,
                           cacheDir,
-                          test: {
-                              name: `${name} browser`,
-                              fsModuleCachePath: vitestCacheDir,
-                              include: [],
-                              provide: { benchSmoke: BenchEnvironment.isSmoke() },
-                              benchmark: { include: [BROWSER_BENCHMARKS], provider: fileURLToPath(import.meta.resolve('#/browser-provider')) },
-                              browser: vitestConfig.chromium(artifacts),
-                          },
+                          test: { name: `${name} browser`, fsModuleCachePath: vitestCacheDir, include: [], provide: { benchSmoke: BenchEnvironment.isSmoke() }, benchmark: { include: [BROWSER_BENCHMARKS], provider: fileURLToPath(import.meta.resolve('#/browser-provider')) }, browser: vitestConfig.chromium(artifacts) },
                       },
                   ]),
         ],

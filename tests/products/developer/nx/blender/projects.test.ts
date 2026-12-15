@@ -175,7 +175,7 @@ describe('@rasm/nx-blender project inference', () => {
         expect(Record.keys(graph.nodes['marker_tools']?.data.targets ?? {}).toSorted()).toStrictEqual(['deploy-local', 'nx-release-publish', 'upload-gh', 'validate', 'wipe', 'bundle'].toSorted());
         expect(graph.nodes['marker_tools']?.data.targets?.['deploy-local']?.dependsOn).toStrictEqual(['bundle']);
         expect(graph.nodes['marker_tools']?.data.targets?.['nx-release-publish']?.dependsOn).toStrictEqual(['bundle']);
-        await expect(workspace.graph(blender, { packTargetName: '' })).rejects.toSatisfy(refused(/packTargetName/u));
+        await expect(workspace.graph(blender, { packTargetName: '' })).rejects.toSatisfy(refused(/packTargetName/v));
     });
 
     it('reuses cached inference on warm passes and invalidates when blender_manifest.toml changes', async ({ workspace }) => {
@@ -194,7 +194,7 @@ describe('@rasm/nx-blender project inference', () => {
     it('refuses a malformed blender_manifest.toml', async ({ workspace }) => {
         workspace.write({ 'tools/blender_manifest.toml': 'id = "broken\n' });
 
-        await expect(workspace.graph(blender)).rejects.toSatisfy(refused(/^tools\/blender_manifest\.toml: undecodable/u));
+        await expect(workspace.graph(blender)).rejects.toSatisfy(refused(/^tools\/blender_manifest\.toml: undecodable/v));
     });
 
     it('releases non-probe extensions through tag:release and aligns store credentials with release.yml', async ({ workspace }) => {
@@ -203,7 +203,7 @@ describe('@rasm/nx-blender project inference', () => {
         const workflowVars = new Set(
             Record.values(jobs)
                 .flatMap(({ steps }) => steps)
-                .filter(({ run }) => run !== undefined && /\bnx run-many --targets=nx-release-publish\b/u.test(run))
+                .filter(({ run }) => run !== undefined && /\bnx run-many --targets=nx-release-publish\b/v.test(run))
                 .flatMap(({ env = {} }) => Record.keys(env)),
         );
         const graph = await workspace

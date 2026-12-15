@@ -17,11 +17,7 @@ describe('@rasm/nx-claude-code marketplaces generator', () => {
             '.claude-plugin/marketplace.json': Formatter.formatJson({
                 name: 'rasm',
                 plugins: [
-                    {
-                        name: 'delegate',
-                        source: { source: 'archive', url: 'https://github.com/bsamiee/Rasm/releases/download/%40rasm/delegate%400.1.0/delegate.zip' },
-                        description: 'Delegate',
-                    },
+                    { name: 'delegate', source: { source: 'archive', url: 'https://github.com/bsamiee/Rasm/releases/download/%40rasm/delegate%400.1.0/delegate.zip' }, description: 'Delegate' },
                     { name: 'removed', source: './plugins/shared/removed' },
                 ],
             }),
@@ -39,11 +35,7 @@ describe('@rasm/nx-claude-code marketplaces generator', () => {
             name: 'rasm',
             plugins: [
                 { name: 'code', source: './plugins/shared/code' },
-                {
-                    name: 'delegate',
-                    source: { source: 'archive', url: 'https://github.com/bsamiee/Rasm/releases/download/%40rasm/delegate%400.1.0/delegate.zip' },
-                    description: 'Delegate',
-                },
+                { name: 'delegate', source: { source: 'archive', url: 'https://github.com/bsamiee/Rasm/releases/download/%40rasm/delegate%400.1.0/delegate.zip' }, description: 'Delegate' },
                 { name: 'orchestration', source: './plugins/codex/orchestration' },
             ],
         });

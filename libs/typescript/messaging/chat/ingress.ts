@@ -5,11 +5,7 @@ import { ChatEvent, ChatHandler } from 'effect/chat';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const metrics = OperationMetrics.make({
-    duration: { name: METRIC_MESSAGING_PROCESS_DURATION },
-    count: { name: METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES },
-    attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'chat', [ATTR_MESSAGING_OPERATION_NAME]: 'process' },
-});
+const metrics = OperationMetrics.make({ duration: { name: METRIC_MESSAGING_PROCESS_DURATION }, count: { name: METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES }, attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'chat', [ATTR_MESSAGING_OPERATION_NAME]: 'process' } });
 
 const refuse = (subject: string, cause: unknown): Effect.Effect<never, ChatHandler.NotAccepted> => Effect.logWarning('Chat event refused', Cause.isCause(cause) ? cause : Cause.fail(cause)).pipe(Effect.annotateLogs({ 'chat.refusal.subject': subject }), Effect.andThen(ChatHandler.NotAccepted.make()));
 
@@ -25,12 +21,7 @@ const make =
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Ingress = {
-    metrics,
-    refuse,
-    make,
-    layer: <E, R>(handle: (event: ChatEvent.ChatEvent) => Effect.Effect<unknown, E, R>, options?: Parameters<typeof ChatHandler.layer>[1]) => ChatHandler.layer(make(handle), options),
-};
+const Ingress = { metrics, refuse, make, layer: <E, R>(handle: (event: ChatEvent.ChatEvent) => Effect.Effect<unknown, E, R>, options?: Parameters<typeof ChatHandler.layer>[1]) => ChatHandler.layer(make(handle), options) };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -7,13 +7,7 @@ import { HarnessFixture } from '#/fixture';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const meta = <N extends EventName>(event: N, plugin: string) => ({
-    event,
-    signal: new AbortController().signal,
-    origin: { plugin, tier: 'core' as const },
-    budget: { ms: 0, remainingMs: Infinity },
-    trace: [],
-});
+const meta = <N extends EventName>(event: N, plugin: string) => ({ event, signal: new AbortController().signal, origin: { plugin, tier: 'core' as const }, budget: { ms: 0, remainingMs: Infinity }, trace: [] });
 const promptInput = (text: string): Args<'prompt.submit'> => ({ text, wait: true, origin: { kind: 'composer' } });
 const toolCore = () => ({ result: { marker: 'unexpected' } });
 const offerCore = () => ({ isOffered: true });
@@ -59,9 +53,7 @@ const driver = ($: EngineInterface = HarnessFixture.host()) => {
             const hook = Option.liftPredicate(hooks.get('turn.step')?.[0]?.hook, Predicate.isFunction).pipe(Option.getOrThrowWith(() => new TypeError('No turn.step hook registered')));
             const iterator = Option.liftPredicate(Reflect.apply(hook, undefined, [$, input, core]), (value): value is { readonly next: () => unknown } => Predicate.hasProperty(value, 'next') && Predicate.isFunction(value.next)).pipe(Option.getOrThrowWith(() => new TypeError('Hook returned no async iterator')));
             const { next } = iterator;
-            return {
-                next: () => Promise.resolve(Reflect.apply(next, iterator, [])),
-            };
+            return { next: () => Promise.resolve(Reflect.apply(next, iterator, [])) };
         },
     };
 };

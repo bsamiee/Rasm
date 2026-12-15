@@ -120,11 +120,7 @@ const make = <const Table extends Record.ReadonlyRecord<string, Message>>(source
             Array.findFirst((tag) => Option.map(Record.get(rows, tag), (translation) => ({ locale, row: translation }))),
             Option.getOrElse(() => fallback),
         );
-        const formatters = {
-            number: new Intl.NumberFormat(matched.locale),
-            plural: new Intl.PluralRules(matched.locale),
-            list: new Intl.ListFormat(matched.locale, { type: 'conjunction' }),
-        };
+        const formatters = { number: new Intl.NumberFormat(matched.locale), plural: new Intl.PluralRules(matched.locale), list: new Intl.ListFormat(matched.locale, { type: 'conjunction' }) };
         const resolve = Struct.lambda<Resolved>((message: Message) => resolveEntry(message)(formatters));
         return Struct.map(matched.row, resolve);
     });

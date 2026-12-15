@@ -13,15 +13,7 @@ const ENGINE = 'main';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const fn = <F extends (...args: never[]) => unknown>() => Schema.declare<F>((value): value is F => Predicate.isFunction(value));
-const Control = Schema.Struct({
-    reset: fn<() => void>(),
-    emit: fn<(sender: string, name: string, body: unknown) => boolean>(),
-    configure: fn<(settings: unknown) => void>(),
-    snapshot: fn<() => unknown>(),
-    finish: fn<(result: unknown) => void>(),
-    closed: fn<() => Promise<void>>(),
-    started: fn<() => Promise<void>>(),
-});
+const Control = Schema.Struct({ reset: fn<() => void>(), emit: fn<(sender: string, name: string, body: unknown) => boolean>(), configure: fn<(settings: unknown) => void>(), snapshot: fn<() => unknown>(), finish: fn<(result: unknown) => void>(), closed: fn<() => Promise<void>>(), started: fn<() => Promise<void>>() });
 const Wire = Schema.fromJsonString(Schema.Unknown);
 const Response = Schema.Struct({ type: Schema.Literal('response'), request_seq: Schema.Int, command: Schema.String, success: Schema.Boolean, body: Schema.optionalKey(Schema.Unknown), message: Schema.optionalKey(Schema.String) });
 const Event = Schema.Struct({ type: Schema.Literal('event'), event: Schema.String, body: Schema.optionalKey(Schema.Unknown) });
@@ -254,11 +246,7 @@ it.layer(Layer.effect(DebugHost, DebugHost.make).pipe(Layer.provide(layer)), { e
                     '$.global': [{ '@name': 'document', '@type': 'Object', '#value': '[Document]' }],
                     '$.global["document"]': [{ '@name': 'name', '@type': 'string', '#value': 'Art' }],
                 },
-                evaluations: {
-                    'width * 3': { value: { '@type': 'number', '#value': 12 } },
-                    '$.global["document"]["name"] = ("Draft")': { value: { '@type': 'string', '#value': 'Draft' } },
-                    'bad()': { error: { '#value': 'not callable', '@line': 5 } },
-                },
+                evaluations: { 'width * 3': { value: { '@type': 'number', '#value': 12 } }, '$.global["document"]["name"] = ("Draft")': { value: { '@type': 'string', '#value': 'Draft' } }, 'bad()': { error: { '#value': 'not callable', '@line': 5 } } },
             });
 
             assert.deepStrictEqual(yield* request('initialize', { linesStartAt1: false }), {
@@ -276,10 +264,7 @@ it.layer(Layer.effect(DebugHost, DebugHost.make).pipe(Layer.provide(layer)), { e
             assert.deepStrictEqual(yield* request('threads'), { threads: [{ id: 1, name: ENGINE }] });
             assert.deepStrictEqual(calls(), [['register'], ['resolve', 'indesign'], ['running', SPECIFIER], ['connect', SPECIFIER, 60]]);
 
-            const body = yield* request('setBreakpoints', {
-                source: { path: file },
-                breakpoints: [{ line: 2, condition: 'width > 0', hitCondition: '3', logMessage: 'width={width}' }, { line: 8 }],
-            });
+            const body = yield* request('setBreakpoints', { source: { path: file }, breakpoints: [{ line: 2, condition: 'width > 0', hitCondition: '3', logMessage: 'width={width}' }, { line: 8 }] });
             const { breakpoints } = yield* Schema.decodeUnknownEffect(BreakpointIds)(body);
             const hit = yield* Effect.fromOption(Array.head(breakpoints));
             assert.deepStrictEqual(breakpoints.map(Struct.pick(['verified', 'line'])), [
@@ -357,7 +342,7 @@ it.layer(Layer.effect(DebugHost, DebugHost.make).pipe(Layer.provide(layer)), { e
             const before = calls().filter(([command]) => command === 'eval');
             const blocked = yield* (yield* send('evaluate', { expression: 'width * 3' })).awaitResponse;
             assert.isFalse(blocked.success);
-            assert.match(blocked.message ?? '', /^evaluation at an ExtendScript exception stop, read scopes or exception to preserve the pending throw: unavailable$/u);
+            assert.match(blocked.message ?? '', /^evaluation at an ExtendScript exception stop, read scopes or exception to preserve the pending throw: unavailable$/v);
             assert.deepStrictEqual(
                 calls().filter(([command]) => command === 'eval'),
                 before,
@@ -407,13 +392,7 @@ it.layer(Layer.effect(DebugHost, DebugHost.make).pipe(Layer.provide(layer)), { e
             const [, specifier, engine, options] = yield* Schema.decodeUnknownEffect(LaunchCall)(launched);
             assert.deepStrictEqual(
                 { specifier, engine, file: options.file, debug: options.debug, breakpoints: options.breakpoints },
-                {
-                    specifier: SPECIFIER,
-                    engine: ENGINE,
-                    file,
-                    debug: stopOnEntry ? 2 : 1,
-                    breakpoints: { '@engine': ENGINE, '@flags': 1024, breakpoint: [{ '@file': file, '@line': hostLine, '@enabled': true }] },
-                },
+                { specifier: SPECIFIER, engine: ENGINE, file, debug: stopOnEntry ? 2 : 1, breakpoints: { '@engine': ENGINE, '@flags': 1024, breakpoint: [{ '@file': file, '@line': hostLine, '@enabled': true }] } },
             );
             assert.strictEqual(options.source.split('\n').findIndex((line) => line.includes('marked')) + 1, hostLine);
             assert.strictEqual(options.source.includes(': number'), false);

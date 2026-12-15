@@ -130,18 +130,12 @@ const Compositions = <Msg>(
                         .attrs({ 'data-stack': '', tabindex: '-1' })
                         .children(
                             CompositionGrid(h, { active: true, composition: current, presentation: 'preview', renderMedia: true }),
-                            h.div.class('field-pair').children(
-                                ScaleChoice(h, {
-                                    key: `scale-${current.id}`,
-                                    props: { label: 'Scale', value: current.scale, options: Labels.literalOptions(Portfolio.Composition.Scale.literals) },
-                                    onEmit: { Changed: ({ value }) => replaceItem(current.id, { ...current, scale: value }) },
-                                }),
-                                AlignmentChoice(h, {
-                                    key: `align-${current.id}`,
-                                    props: { label: 'Alignment', value: current.align, options: Labels.literalOptions(Portfolio.Composition.Alignment.literals) },
-                                    onEmit: { Changed: ({ value }) => replaceItem(current.id, { ...current, align: value }) },
-                                }),
-                            ),
+                            h.div
+                                .class('field-pair')
+                                .children(
+                                    ScaleChoice(h, { key: `scale-${current.id}`, props: { label: 'Scale', value: current.scale, options: Labels.literalOptions(Portfolio.Composition.Scale.literals) }, onEmit: { Changed: ({ value }) => replaceItem(current.id, { ...current, scale: value }) } }),
+                                    AlignmentChoice(h, { key: `align-${current.id}`, props: { label: 'Alignment', value: current.align, options: Labels.literalOptions(Portfolio.Composition.Alignment.literals) }, onEmit: { Changed: ({ value }) => replaceItem(current.id, { ...current, align: value }) } }),
+                                ),
                             fields('first', first, (next) => (second === undefined ? [next] : [next, second])),
                             second === undefined ? undefined : fields('second', second, (next) => [first, next]),
                             h.div.attr('data-row', '').children(
@@ -159,9 +153,7 @@ const Compositions = <Msg>(
                                           Button(h, { onPress: replaceItem(current.id, { ...current, items: [second, first] }) })
                                               .class('button', 'button-outline')
                                               .children('Swap order'),
-                                          Button(h, {
-                                              onPress: replaceItem(current.id, { ...current, items: [first] }, { ...current, id: Portfolio.Composition.fields.id.make(SecureRandom.uuidV7Unsafe()), items: [second] }),
-                                          })
+                                          Button(h, { onPress: replaceItem(current.id, { ...current, items: [first] }, { ...current, id: Portfolio.Composition.fields.id.make(SecureRandom.uuidV7Unsafe()), items: [second] }) })
                                               .class('button', 'button-outline')
                                               .children('Unpair'),
                                       ],

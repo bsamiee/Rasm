@@ -32,15 +32,7 @@ const bind = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | Handle>) =>
 
 const tools = Toolkit.make(Tools.applications, Tools.view, Tools.inspect, Tools.clipboard, Tools.act, Tools.execute_script, Tools.diagnostics);
 const rendering = Toolkit.make(Tools.applications, Tools.viewWithObject, Tools.inspect, Tools.clipboard, Tools.act, Tools.execute_script, Tools.diagnostics);
-const handlers = Effect.all({
-    applications: bind(Applications.run),
-    view: bind(View.run),
-    inspect: bind(Inspect.run),
-    clipboard: bind(Inspect.clipboard),
-    act: bind(Act.run),
-    execute_script: bind(ExecuteScript.run),
-    diagnostics: bind(Diagnostics.run),
-});
+const handlers = Effect.all({ applications: bind(Applications.run), view: bind(View.run), inspect: bind(Inspect.run), clipboard: bind(Inspect.clipboard), act: bind(Act.run), execute_script: bind(ExecuteScript.run), diagnostics: bind(Diagnostics.run) });
 const AutomationTools = {
     settings: [View.Side] as const,
     layer: ({

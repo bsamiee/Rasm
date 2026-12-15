@@ -65,10 +65,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
         variations: Schema.Record(Tag, Schema.Finite).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
         size: Schema.OptionFromOptionalKey(Schema.Finite.check(Schema.isGreaterThan(0))).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
     });
-    static readonly Synthesis = Schema.Struct({
-        bold: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false))),
-        slant: Schema.OptionFromOptionalKey(CharacterStyle.fields.slope.schema.cases.Oblique.fields.angle.schema).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
-    });
+    static readonly Synthesis = Schema.Struct({ bold: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false))), slant: Schema.OptionFromOptionalKey(CharacterStyle.fields.slope.schema.cases.Oblique.fields.angle.schema).pipe(Schema.withConstructorDefault(Effect.succeedNone)) });
     static readonly #aspects: Record.ReadonlyRecord<Aspect, (face: Face) => number> = {
         'ex-height': (face) => Option.getOrElse(Option.firstSomeOf([face.metrics.xHeight, face.height(0x78)]), () => 0.5),
         'cap-height': (face) => Option.getOrElse(Option.firstSomeOf([face.metrics.capHeight, face.height(0x48)]), () => face.metrics.extents.horizontal.ascender),
@@ -83,10 +80,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
     });
     static readonly #read = Effect.fnUntraced(function* ({ data, selection, instance }: Identity) {
         const subject = Option.getOrElse(selection, () => 'default face');
-        const sfnt = yield* Option.match(Record.get(CONTAINERS, String.fromCodePoint(...data.subarray(0, 4))), {
-            onNone: () => Effect.succeed(data),
-            onSome: (decode) => Effect.tryPromise({ try: () => decode(data), catch: TypographyError.from({ _tag: 'Unreadable' }, subject) }),
-        });
+        const sfnt = yield* Option.match(Record.get(CONTAINERS, String.fromCodePoint(...data.subarray(0, 4))), { onNone: () => Effect.succeed(data), onSome: (decode) => Effect.tryPromise({ try: () => decode(data), catch: TypographyError.from({ _tag: 'Unreadable' }, subject) }) });
         const members = yield* Effect.forEach(yield* Tables.members(sfnt, subject), (handle, index) =>
             Effect.gen(function* () {
                 const names = Names.of(handle, yield* Tables.names(handle));
@@ -158,10 +152,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             layout: Layout.of(member.handle, member.names, tables),
             palettes: Palettes.of(member.handle, member.names),
             languages: tables.languages,
-            stat: {
-                values: tables.stat.values.flatMap(({ nameId, ...value }) => Option.match(member.names.findById(nameId), { onNone: Array.empty, onSome: (name) => [{ ...value, name }] })),
-                fallback: Option.flatMap(tables.stat.fallbackNameId, (id) => member.names.findById(id)),
-            },
+            stat: { values: tables.stat.values.flatMap(({ nameId, ...value }) => Option.match(member.names.findById(nameId), { onNone: Array.empty, onSome: (name) => [{ ...value, name }] })), fallback: Option.flatMap(tables.stat.fallbackNameId, (id) => member.names.findById(id)) },
             axes,
             namedInstances: member.namedInstances.map((row) => ({ style: row.names.style, postscriptName: row.names.postscriptName, variations: row.variations })),
             sfnt: { data: sfnt, index: member.index },

@@ -481,11 +481,7 @@ it.live('runs BitmapCanvasRendering on bitmaprenderer, cancels stale decodes via
         const canvas = canvases.mock.calls[0]?.[0];
 
         expect(getContext).toHaveBeenCalledWith('bitmaprenderer');
-        expect({ models, unsupportedModel, size: [canvas?.width, canvas?.height] }).toStrictEqual({
-            models: { loaded: { status: 'loaded' }, failed: { status: 'failed' }, transferFailed: { status: 'failed' } },
-            unsupportedModel: { status: 'failed' },
-            size: [64, 64],
-        });
+        expect({ models, unsupportedModel, size: [canvas?.width, canvas?.height] }).toStrictEqual({ models: { loaded: { status: 'loaded' }, failed: { status: 'failed' }, transferFailed: { status: 'failed' } }, unsupportedModel: { status: 'failed' }, size: [64, 64] });
         expect(transferred.mock.calls).toStrictEqual([[secondBitmap], [null], [thirdBitmap], [null], [null]]);
         expect({ firstClosed: firstClose.mock.calls.length, secondClosed: secondClose.mock.calls.length, thirdClosed: thirdClose.mock.calls.length }).toStrictEqual({ firstClosed: 1, secondClosed: 1, thirdClosed: 1 });
     });

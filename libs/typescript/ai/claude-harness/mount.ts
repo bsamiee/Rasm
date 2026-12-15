@@ -80,11 +80,7 @@ type HookEventName =
     | 'classic.PostCompact';
 type Proceed<N extends NonStreamingEvent> = ((input: Frozen<Args<N>>) => Effect.Effect<EventResult<N>, HarnessError>) & Pick<Next<N>, Meta>;
 type HookHandler<N extends NonStreamingEvent, R> = (e: Frozen<Args<N>>, next: Proceed<N>) => Effect.Effect<EventResult<N>, Failure, R>;
-type HookSpec<N extends NonStreamingEvent, R> = {
-    readonly match?: Matcher<Args<N>>;
-    readonly onError?: 'open' | ((e: Frozen<Args<N>>, error: HarnessError) => EventResult<N>);
-    readonly run: HookHandler<N, R>;
-};
+type HookSpec<N extends NonStreamingEvent, R> = { readonly match?: Matcher<Args<N>>; readonly onError?: 'open' | ((e: Frozen<Args<N>>, error: HarnessError) => EventResult<N>); readonly run: HookHandler<N, R> };
 type Hooks<R, E extends NonStreamingEvent = HookEventName> = { readonly [N in E]?: HookHandler<N, R> | HookSpec<N, R> | undefined };
 type TurnStepHandler<R> = (
     e: Frozen<Args<'turn.step'>>,
@@ -95,22 +91,12 @@ type ToolsFor<A> = Record.ReadonlyRecord<string, Schema.Decoder<unknown, NoInfer
 interface Mod<A = never, S = never, T extends ToolsFor<A> = ToolsFor<A>> {
     readonly options?: PluginOptions | undefined;
     readonly layer?: Layer.Layer<A, Failure, Provided>;
-    readonly hooks?: Hooks<NoInfer<A> | Provided> & {
-        readonly 'turn.step'?: TurnStepHandler<NoInfer<A> | Provided> | TurnStepSpec<NoInfer<A> | Provided> | undefined;
-    };
+    readonly hooks?: Hooks<NoInfer<A> | Provided> & { readonly 'turn.step'?: TurnStepHandler<NoInfer<A> | Provided> | TurnStepSpec<NoInfer<A> | Provided> | undefined };
     readonly tools?: {
-        readonly [K in keyof T]: Omit<ToolSpec, 'name' | 'inputSchema'> & {
-            readonly input: T[K];
-            readonly run: (input: NoInfer<T[K]>['Type'], e: Frozen<Args<'tool.run'>>, next: Proceed<'tool.run'>) => Effect.Effect<ToolCallResult, Failure, NoInfer<A> | Provided>;
-        };
+        readonly [K in keyof T]: Omit<ToolSpec, 'name' | 'inputSchema'> & { readonly input: T[K]; readonly run: (input: NoInfer<T[K]>['Type'], e: Frozen<Args<'tool.run'>>, next: Proceed<'tool.run'>) => Effect.Effect<ToolCallResult, Failure, NoInfer<A> | Provided> };
     };
     readonly agents?: Record.ReadonlyRecord<string, Omit<Parameters<EngineInterface['agent']['register']>[0], 'name'> & { readonly isOffered: boolean }>;
-    readonly commands?: Record.ReadonlyRecord<
-        string,
-        Omit<CommandSpec, 'name'> & {
-            readonly run: (e: Frozen<Args<'command.run'>>, next: Proceed<'command.run'>) => Effect.Effect<EventResult<'command.run'>, Failure, NoInfer<A> | Provided>;
-        }
-    >;
+    readonly commands?: Record.ReadonlyRecord<string, Omit<CommandSpec, 'name'> & { readonly run: (e: Frozen<Args<'command.run'>>, next: Proceed<'command.run'>) => Effect.Effect<EventResult<'command.run'>, Failure, NoInfer<A> | Provided> }>;
     readonly band?: makeUi<never, NoInfer<A> | Provided>['Band'];
     readonly render?: makeUi<S, NoInfer<A> | Provided>['Render'];
 }
@@ -125,11 +111,7 @@ type Host<R, S> = {
     readonly blocked: Ref.Ref<HashSet.HashSet<readonly [string | undefined, string]>>;
     readonly completeAgent: (agentId: string, outcome: AgentOutcome) => Effect.Effect<void>;
 };
-type Live<R, S> = {
-    readonly runtime: ManagedRuntime.ManagedRuntime<R | Provided, Failure>;
-    readonly host: Promise<Host<R, S>>;
-    readonly drive: <A, E>(use: (host: Host<R, S>) => Effect.Effect<A, E, R | Provided>, signal: AbortSignal) => Promise<A>;
-};
+type Live<R, S> = { readonly runtime: ManagedRuntime.ManagedRuntime<R | Provided, Failure>; readonly host: Promise<Host<R, S>>; readonly drive: <A, E>(use: (host: Host<R, S>) => Effect.Effect<A, E, R | Provided>, signal: AbortSignal) => Promise<A> };
 type MountState<R, S> = Pick<Mod<R, S>, 'band' | 'render'> & {
     readonly options: PluginOptions | undefined;
     readonly layer: Layer.Layer<R, Failure, Provided>;
@@ -235,20 +217,7 @@ function startRuntime<R, S>($: EngineInterface, state: MountState<R, S>): Live<R
     });
 }
 
-function serveEntry<R, S, N extends NonStreamingEvent>(
-    $: EngineInterface,
-    {
-        state,
-        e,
-        next,
-        entry,
-    }: {
-        readonly state: MountState<R, S>;
-        readonly e: Frozen<Args<N>>;
-        readonly next: ((input: Frozen<Args<N>>) => Promise<EventResult<N>>) & Pick<Next<N>, Meta | 'event'>;
-        readonly entry: HookSpec<N, R | Provided>;
-    },
-) {
+function serveEntry<R, S, N extends NonStreamingEvent>($: EngineInterface, { state, e, next, entry }: { readonly state: MountState<R, S>; readonly e: Frozen<Args<N>>; readonly next: ((input: Frozen<Args<N>>) => Promise<EventResult<N>>) & Pick<Next<N>, Meta | 'event'>; readonly entry: HookSpec<N, R | Provided> }) {
     const called = MutableRef.make(false);
     const initial: Proceed<N> = attachNextMeta(
         (input: Frozen<Args<N>>) =>
@@ -320,10 +289,7 @@ function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput 
         layer: Layer.mergeAll(...Array.map(all, (item): L | L2 | Layer.Layer<never> => item.layer ?? Layer.empty)),
         tools: Record.map(Record.fromEntries(all.flatMap((item) => Record.toEntries(item.tools ?? {}))), ({ input, run, ...spec }): CompiledTool<Env> => {
             const decode = Schema.decodeUnknownEffect(input);
-            return {
-                spec: { ...spec, inputSchema: Tool.getJsonSchemaFromSchema(input) },
-                run: (e, next) => Effect.flatMap(decode(Struct.omit(e, ['tool', 'tool_use_id', 'agentId', 'requestMeta'])), (decoded) => run(decoded, e, next)),
-            };
+            return { spec: { ...spec, inputSchema: Tool.getJsonSchemaFromSchema(input) }, run: (e, next) => Effect.flatMap(decode(Struct.omit(e, ['tool', 'tool_use_id', 'agentId', 'requestMeta'])), (decoded) => run(decoded, e, next)) };
         }),
         agents: Record.fromEntries(all.flatMap((item) => Record.toEntries(item.agents ?? {}))),
         commands: Record.map(Record.fromEntries(all.flatMap((item) => Record.toEntries(item.commands ?? {}))), ({ run, ...spec }): CompiledCommand<Env> => ({ spec, run })),
@@ -658,10 +624,7 @@ function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput 
                         entry: {
                             run: Effect.fnUntraced(function* (input, onward) {
                                 const { plugin } = yield* Engine;
-                                return yield* Option.match(findDeclared(plugin.agents, state.agents, input.agent), {
-                                    onNone: () => onward(input),
-                                    onSome: ([, { isOffered }]) => (isOffered || onward.origin.plugin === plugin.name ? onward(input) : Effect.succeed({ isOffered: false })),
-                                });
+                                return yield* Option.match(findDeclared(plugin.agents, state.agents, input.agent), { onNone: () => onward(input), onSome: ([, { isOffered }]) => (isOffered || onward.origin.plugin === plugin.name ? onward(input) : Effect.succeed({ isOffered: false })) });
                             }),
                         },
                     }),
@@ -681,10 +644,7 @@ function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput 
                                     onSome: ([key, command]) =>
                                         Effect.catchCause(command.run(input, onward), (cause) => {
                                             const squashed = Cause.squash(cause);
-                                            return Effect.as(Effect.logWarning('command failed', cause).pipe(Effect.annotateLogs({ command: key })), {
-                                                text: `/${input.command} failed: ${Error.isError(squashed) ? squashed.message : Formatter.format(squashed)}`,
-                                                isTextDisplayOnly: true as const,
-                                            });
+                                            return Effect.as(Effect.logWarning('command failed', cause).pipe(Effect.annotateLogs({ command: key })), { text: `/${input.command} failed: ${Error.isError(squashed) ? squashed.message : Formatter.format(squashed)}`, isTextDisplayOnly: true as const });
                                         }),
                                 });
                             }),

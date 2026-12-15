@@ -65,21 +65,14 @@ describe('format project', { timeout: vitestConfig.long.testTimeout }, () => {
             .graph(plugin, { formatTempDir: '.cache/dotnet-format' });
         await workspace.execute(build, { graph, project: 'a', target: 'build' });
 
-        await expect(workspace.execute(runCommands, { graph, project: 'a', target: 'check' })).rejects.toThrow(/exited 2/u);
+        await expect(workspace.execute(runCommands, { graph, project: 'a', target: 'check' })).rejects.toThrow(/exited 2/v);
 
         const untouchedAfterCheck = readFileSync(join(workspace.root, 'shared/Linked.cs'), 'utf-8');
 
         const fixed = await workspace.execute(runCommands, { graph, project: 'a', target: 'fix' });
         const checkedAfterFix = await workspace.execute(runCommands, { graph, project: 'a', target: 'check' });
 
-        expect({
-            untouchedAfterCheck,
-            fixed,
-            checkedAfterFix,
-            tempDirCreated: existsSync(join(workspace.root, '.cache/dotnet-format')),
-            linked: readFileSync(join(workspace.root, 'shared/Linked.cs'), 'utf-8'),
-            nested: readFileSync(join(workspace.root, 'a/nested/Dependency.cs'), 'utf-8'),
-        }).toStrictEqual({
+        expect({ untouchedAfterCheck, fixed, checkedAfterFix, tempDirCreated: existsSync(join(workspace.root, '.cache/dotnet-format')), linked: readFileSync(join(workspace.root, 'shared/Linked.cs'), 'utf-8'), nested: readFileSync(join(workspace.root, 'a/nested/Dependency.cs'), 'utf-8') }).toStrictEqual({
             untouchedAfterCheck: unformatted,
             fixed: { success: true },
             checkedAfterFix: { success: true },
@@ -102,7 +95,7 @@ describe('format project', { timeout: vitestConfig.long.testTimeout }, () => {
         await workspace.execute(build, { graph, project: 'a', target: 'build' });
 
         expect(commands).toStrictEqual(FRAMEWORKS.map((framework) => style('a/a.csproj', framework)));
-        await expect(workspace.execute(runCommands, { graph, project: 'a', target: 'check' })).rejects.toThrow(/exited 2/u);
+        await expect(workspace.execute(runCommands, { graph, project: 'a', target: 'check' })).rejects.toThrow(/exited 2/v);
         await expect(runCommands({ commands: commands.filter((command) => command.includes('net10.0')) }, workspace.context({ graph, project: 'a', target: 'check' }))).resolves.toStrictEqual({ success: true });
     });
 
@@ -111,11 +104,6 @@ describe('format project', { timeout: vitestConfig.long.testTimeout }, () => {
         const graph = await workspace.write({ [file]: '<Project Sdk="Microsoft.NET.Sdk" />\n', ...report({ [file]: { frameworks: FRAMEWORKS, checks: ['ValidatePackage'], declared: [mode('Debug'), mode('Release')] } }) }).graph(plugin);
         const commands = (configuration: string) => [...FRAMEWORKS.map((framework) => style(file, framework)), ['dotnet', 'msbuild', file, '-t:ValidatePackage', `-p:Configuration=${configuration}`]];
 
-        expect(graph.nodes['a']?.data.targets?.['check']).toMatchObject({
-            executor: '@rasm/nx:run',
-            dependsOn: ['build'],
-            options: { commands: commands('Debug') },
-            configurations: { debug: { commands: commands('Debug') }, release: { commands: commands('Release') } },
-        });
+        expect(graph.nodes['a']?.data.targets?.['check']).toMatchObject({ executor: '@rasm/nx:run', dependsOn: ['build'], options: { commands: commands('Debug') }, configurations: { debug: { commands: commands('Debug') }, release: { commands: commands('Release') } } });
     });
 });

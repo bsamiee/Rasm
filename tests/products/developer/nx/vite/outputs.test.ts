@@ -29,10 +29,7 @@ describe('declared outputs of build', () => {
 
     it('infers the output again as an ignored dotenv file appears, changes, and disappears', async ({ workspace }) => {
         const file = 'apps/web/.env.production';
-        workspace.write({
-            '.gitignore': '.env*\n',
-            'apps/web/vite.config.ts': `import { loadEnv } from 'vite';\n\nexport default ({ mode }) => ({ build: { ${lib}, outDir: loadEnv(mode, import.meta.dirname).VITE_RASM_FIXTURE_OUT_DIR ?? 'dist' } });\n`,
-        });
+        workspace.write({ '.gitignore': '.env*\n', 'apps/web/vite.config.ts': `import { loadEnv } from 'vite';\n\nexport default ({ mode }) => ({ build: { ${lib}, outDir: loadEnv(mode, import.meta.dirname).VITE_RASM_FIXTURE_OUT_DIR ?? 'dist' } });\n` });
 
         const absent = await workspace.graph(plugin);
         const added = await workspace.write({ [file]: 'VITE_RASM_FIXTURE_OUT_DIR=first\n' }).graph(plugin);

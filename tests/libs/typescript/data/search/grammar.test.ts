@@ -5,21 +5,9 @@ import { Array, Schema } from 'effect';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const grammar = new Grammar({
-    scopes: {
-        active: { prefixes: ['/a', ':active'] },
-        pinned: { prefixes: ['/p'] },
-        recent: { prefixes: ['/r'] },
-    },
-    fields: {
-        host: { aliases: ['site', 'domain'] },
-        group: { aliases: ['g'] },
-    },
-    flags: {
-        muted: { key: 'is', values: ['muted', 'silent'] },
-        pinned: { key: 'is', values: ['pinned'] },
-        state: { key: 'state', values: ['open', 'closed'] },
-        tag: { key: 'tag' },
-    },
+    scopes: { active: { prefixes: ['/a', ':active'] }, pinned: { prefixes: ['/p'] }, recent: { prefixes: ['/r'] } },
+    fields: { host: { aliases: ['site', 'domain'] }, group: { aliases: ['g'] } },
+    flags: { muted: { key: 'is', values: ['muted', 'silent'] }, pinned: { key: 'is', values: ['pinned'] }, state: { key: 'state', values: ['open', 'closed'] }, tag: { key: 'tag' } },
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------

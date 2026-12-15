@@ -134,16 +134,9 @@ describe('rendition planning', () => {
 
     it.prop(
         'produces strictly descending widths bounded by original width across arbitrary layout ladders',
-        {
-            original: Schema.Int.check(Schema.isBetween({ minimum: 200, maximum: 4000 })),
-            slotMin: Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 600 })),
-            slotSpan: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 600 })),
-        },
+        { original: Schema.Int.check(Schema.isBetween({ minimum: 200, maximum: 4000 })), slotMin: Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 600 })), slotSpan: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 600 })) },
         ({ original, slotMin, slotSpan }) => {
-            const ladder = Rendition.Ladder.make({
-                widths: { _tag: 'Layout', slots: [{ minimum: slotMin, maximum: slotMin + slotSpan }], density: { minimum: 1, maximum: 2 } },
-                formats,
-            });
+            const ladder = Rendition.Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: slotMin, maximum: slotMin + slotSpan }], density: { minimum: 1, maximum: 2 } }, formats });
             const widths = Array.unfold<readonly Pick<Rendition, 'width' | 'size'>[], number>([], (rungs) => Option.map(Rendition.next(ladder, original, rungs), (width) => [width, [...rungs, { width, size: ByteSize.bytes(1) }]]));
 
             expect(widths.every((width) => width <= original)).toBe(true);

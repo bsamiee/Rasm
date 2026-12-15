@@ -5,7 +5,7 @@ import { Array, Boolean, Number, Option, Order, type Record, Schema } from 'effe
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const TAB_GROUP_ID_NONE = -1;
-const TRAILING_COLON = /:$/u;
+const TRAILING_COLON = /:$/v;
 const SCOPES = { window: { prefixes: ['/w'] }, audio: { prefixes: ['/a'] }, pinned: { prefixes: ['/p'] }, grouped: { prefixes: ['/g'] }, duplicates: { prefixes: ['/dup'] }, asleep: { prefixes: ['/z'] }, closed: { prefixes: ['/c'] } } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -36,10 +36,7 @@ class Closed extends Schema.Opaque<Closed>()(Schema.Struct({ sessionId: Schema.S
 
 const Entry = Schema.TaggedUnion({ Open: { tab: Tab, duplicateCount: Schema.Int, otherWindow: Schema.Boolean }, Closed: { closed: Closed } });
 
-const grammar = new Grammar({
-    scopes: SCOPES,
-    fields: { title: { aliases: ['t'] }, host: { aliases: ['h', 'site', 'domain'] }, groupTitle: { aliases: ['g', 'group'] }, path: { aliases: ['u', 'url'] } },
-});
+const grammar = new Grammar({ scopes: SCOPES, fields: { title: { aliases: ['t'] }, host: { aliases: ['h', 'site', 'domain'] }, groupTitle: { aliases: ['g', 'group'] }, path: { aliases: ['u', 'url'] } } });
 
 const RECENT_ORDER = Order.Tuple([Order.flip(Boolean.Order), Order.flip(Number.Order), Order.flip(Number.Order), Number.Order]);
 

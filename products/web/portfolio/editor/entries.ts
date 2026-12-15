@@ -95,38 +95,26 @@ const Entries = {
         },
     ) => {
         const { entry, detailsOpen, onToggleDetails, onField, onKind, onClearCover } = options;
-        const textField = (key: Exclude<typeof EditorState.EntryField.Type, 'description'>, label: string) =>
-            FormField(h, {
-                key: `entry-${entry.id}-${key}`,
-                props: { label, value: entry[key] ?? '', path: [key] },
-                onEmit: { Edited: ({ value }) => onField(key, value), Left: () => undefined },
-            });
+        const textField = (key: Exclude<typeof EditorState.EntryField.Type, 'description'>, label: string) => FormField(h, { key: `entry-${entry.id}-${key}`, props: { label, value: entry[key] ?? '', path: [key] }, onEmit: { Edited: ({ value }) => onField(key, value), Left: () => undefined } });
         return h.details
             .class('entry-details')
             .attr('open', detailsOpen ? '' : undefined)
             .on('toggle', ({ open }) => onToggleDetails(open))
             .children(
                 h.summary.class('caption').children('Entry details'),
-                h.div.attr('data-stack', '').children(
-                    h.div.class('field-pair').children(
-                        textField('title', 'Title'),
-                        KindChoice(h, {
-                            key: `entry-${entry.id}-kind`,
-                            props: { label: 'Entry type', value: entry.kind, options: Labels.literalOptions(Portfolio.Entry.fields.kind.literals) },
-                            onEmit: { Changed: ({ value }) => onKind(value) },
-                        }),
+                h.div
+                    .attr('data-stack', '')
+                    .children(
+                        h.div.class('field-pair').children(textField('title', 'Title'), KindChoice(h, { key: `entry-${entry.id}-kind`, props: { label: 'Entry type', value: entry.kind, options: Labels.literalOptions(Portfolio.Entry.fields.kind.literals) }, onEmit: { Changed: ({ value }) => onKind(value) } })),
+                        h.div
+                            .attr('data-stack', '')
+                            .children(
+                                h.div.class('field-pair').children(textField('year', 'Year'), textField('location', 'Location')),
+                                FormField(h, { key: `entry-${entry.id}-description`, props: { label: 'Description', type: 'textarea', value: entry.description ?? '' }, onEmit: { Edited: ({ value }) => onField('description', value), Left: () => undefined } }),
+                                h.div.class('field-pair').children(textField('role', 'Role'), textField('credits', 'Credits')),
+                            ),
+                        entry.cover === undefined ? undefined : h.div.attr('data-row', 'between').children(h.span.class('eyebrow', 'caption').children(Labels.joinDetails(['Cover', entry.cover.asset.name])), Button(h, { onPress: onClearCover }).class('button', 'button-ghost').children('Clear cover')),
                     ),
-                    h.div.attr('data-stack', '').children(
-                        h.div.class('field-pair').children(textField('year', 'Year'), textField('location', 'Location')),
-                        FormField(h, {
-                            key: `entry-${entry.id}-description`,
-                            props: { label: 'Description', type: 'textarea', value: entry.description ?? '' },
-                            onEmit: { Edited: ({ value }) => onField('description', value), Left: () => undefined },
-                        }),
-                        h.div.class('field-pair').children(textField('role', 'Role'), textField('credits', 'Credits')),
-                    ),
-                    entry.cover === undefined ? undefined : h.div.attr('data-row', 'between').children(h.span.class('eyebrow', 'caption').children(Labels.joinDetails(['Cover', entry.cover.asset.name])), Button(h, { onPress: onClearCover }).class('button', 'button-ghost').children('Clear cover')),
-                ),
             );
     },
 } as const;

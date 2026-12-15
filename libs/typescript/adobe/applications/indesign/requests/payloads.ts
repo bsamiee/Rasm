@@ -13,14 +13,8 @@ type RequestPayloads = { readonly [K in keyof typeof RequestPayloads]: (typeof R
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const GROUPS = {
-    groups: 'ICU joining group or its Unicode alias (Beh, Farsi_Yeh), decoded where kashida reads it',
-    except: 'Every joining group outside listed groups',
-} as const satisfies DescriptionTree;
-const SIDE_GROUPS = {
-    _: 'Letter beside the place, any when absent',
-    ...GROUPS,
-} as const satisfies DescriptionTree;
+const GROUPS = { groups: 'ICU joining group or its Unicode alias (Beh, Farsi_Yeh), decoded where kashida reads it', except: 'Every joining group outside listed groups' } as const satisfies DescriptionTree;
+const SIDE_GROUPS = { _: 'Letter beside the place, any when absent', ...GROUPS } as const satisfies DescriptionTree;
 const ELONGATED = {
     lower: 'Fewest extender advances per place, target at text stage',
     upper: 'Most extender advances per place',
@@ -33,35 +27,19 @@ const ELONGATED = {
             script: 'ISO 15924 code of the run script the place holds in (Syrc), every script when absent',
             before: SIDE_GROUPS,
             after: SIDE_GROUPS,
-            next: {
-                _: 'Letter following the pair in its join, End when the pair closes the join',
-                Letter: { groups: GROUPS },
-            },
+            next: { _: 'Letter following the pair in its join, End when the pair closes the join', Letter: { groups: GROUPS } },
             half: 'Half of the word holding the pair by letter count, the pair nearest that word edge first; any pair, the one nearest the word end first, when absent',
         },
     },
     limit: 'Most places per run at text stage, per run and rank at line stage, every fitting place when absent',
     words: 'Word space rank inside cursive runs, priority.word when absent',
 } as const satisfies DescriptionTree;
-const MARKS = {
-    x: 'Em right of GDEF mark placement',
-    y: 'Em away from base, down for marks below base',
-} as const satisfies DescriptionTree;
+const MARKS = { x: 'Em right of GDEF mark placement', y: 'Em away from base, down for marks below base' } as const satisfies DescriptionTree;
 const SETTINGS = {
     paragraph: {
-        alignment: {
-            Aligned: { side: 'CSS text-align side, left and right physical' },
-            Justified: {
-                last: 'CSS text-align-last, justified fills the measure',
-                single: 'InDesign single word justification of a justified line holding one word',
-            },
-        },
+        alignment: { Aligned: { side: 'CSS text-align side, left and right physical' }, Justified: { last: 'CSS text-align-last, justified fills the measure', single: 'InDesign single word justification of a justified line holding one word' } },
         spacing: 'InDesign justification: word and letter ratios of the space advance, letter added between letters, glyph ratio of glyph width, min and max bounding justified paragraphs alone',
-        kashida: {
-            _: 'Tatweel elongates cursive runs by extender characters, Stretched by jalt alternates, then extenders',
-            Tatweel: ELONGATED,
-            Stretched: ELONGATED,
-        },
+        kashida: { _: 'Tatweel elongates cursive runs by extender characters, Stretched by jalt alternates, then extenders', Tatweel: ELONGATED, Stretched: ELONGATED },
         space: 'Paragraph space in output units, dropped at a column edge',
     },
     character: {
@@ -207,23 +185,14 @@ const Value = Object.assign(Codec, { Fields: Schema.Record(Schema.String, Codec)
 
 // --- [OBJECTS]
 
-class Slice extends Schema.Class<Slice, Brand.Brand<'Slice'>>('Slice')({
-    offset: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
-    limit: Schema.OptionFromOptionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-}) {
+class Slice extends Schema.Class<Slice, Brand.Brand<'Slice'>>('Slice')({ offset: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))), limit: Schema.OptionFromOptionalKey(Schema.Int.check(Schema.isGreaterThan(0))) }) {
     of<A>(items: readonly A[]): readonly A[] {
         return items.slice(this.offset, Option.match(this.limit, { onNone: () => undefined, onSome: (limit) => this.offset + limit }));
     }
 }
 const slice = Slice.pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
 const Written = Specifier.Reference.mapFields(Struct.assign({ written: Schema.Array(Schema.String) }));
-class Inspect extends Schema.Opaque<Inspect>()(
-    Schema.Struct({
-        target: Specifier.FromString,
-        fields: Schema.String.pipe(Schema.NonEmptyArray, Schema.OptionFromOptionalKey),
-        slice,
-    }),
-) {
+class Inspect extends Schema.Opaque<Inspect>()(Schema.Struct({ target: Specifier.FromString, fields: Schema.String.pipe(Schema.NonEmptyArray, Schema.OptionFromOptionalKey), slice })) {
     static readonly Result = Schema.Union([Schema.make<typeof Inspection.cases.Object>(describeObjects(Inspection.cases.Object.ast)), Inspection.cases.Items]);
 }
 class Change extends Schema.Opaque<Change>()(Schema.Struct({ target: Specifier.FromString, values: Value.Fields })) {
@@ -255,17 +224,9 @@ class FindChange extends Schema.Opaque<FindChange>()(
         slice,
     }),
 ) {
-    static readonly Result = Schema.Struct({
-        count: Schema.Struct({ matches: Schema.Int, changes: Schema.OptionFromOptionalKey(Schema.Int) }),
-        matches: Schema.Array(Schema.Struct({ specifier: Schema.String, text: Schema.OptionFromOptionalKey(Schema.String), page: Schema.OptionFromOptionalKey(Schema.String) })),
-    });
+    static readonly Result = Schema.Struct({ count: Schema.Struct({ matches: Schema.Int, changes: Schema.OptionFromOptionalKey(Schema.Int) }), matches: Schema.Array(Schema.Struct({ specifier: Schema.String, text: Schema.OptionFromOptionalKey(Schema.String), page: Schema.OptionFromOptionalKey(Schema.String) })) });
 }
-class Preflight extends Schema.Opaque<Preflight>()(
-    Schema.Struct({
-        document: Schema.OptionFromOptionalKey(Specifier.FromString),
-        profile: Schema.OptionFromOptionalKey(Schema.String.annotate({ description: 'Name in any case' })),
-    }),
-) {
+class Preflight extends Schema.Opaque<Preflight>()(Schema.Struct({ document: Schema.OptionFromOptionalKey(Specifier.FromString), profile: Schema.OptionFromOptionalKey(Schema.String.annotate({ description: 'Name in any case' })) })) {
     static readonly Result = Schema.Array(preflight.PreflightProcess.Run);
 }
 

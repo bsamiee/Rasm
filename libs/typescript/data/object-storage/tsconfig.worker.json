@@ -1,12 +1,1 @@
-{
-    "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "types": ["@cloudflare/workers-types"]
-    },
-    "include": ["providers/r2.ts"],
-    "references": [
-        {
-            "path": "./tsconfig.lib.json"
-        }
-    ]
-}
+{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "types": ["@cloudflare/workers-types"] }, "include": ["providers/r2.ts"], "references": [{ "path": "./tsconfig.lib.json" }] }

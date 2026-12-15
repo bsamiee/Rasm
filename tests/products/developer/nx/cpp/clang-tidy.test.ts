@@ -11,11 +11,7 @@ const { configuredGraph, presets } = Fixtures;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const tree = {
-    'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(Fixture LANGUAGES CXX)\nadd_subdirectory(libs/core)\n',
-    'libs/core/CMakeLists.txt': 'project(fixture_core LANGUAGES CXX)\nadd_library(fixture_core STATIC core.cpp)\n',
-    'libs/core/core.cpp': 'int *none() { return 0; }\n',
-};
+const tree = { 'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(Fixture LANGUAGES CXX)\nadd_subdirectory(libs/core)\n', 'libs/core/CMakeLists.txt': 'project(fixture_core LANGUAGES CXX)\nadd_library(fixture_core STATIC core.cpp)\n', 'libs/core/core.cpp': 'int *none() { return 0; }\n' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -81,16 +77,7 @@ describe('clang-tidy targets', () => {
                 'CMakePresets.json': presets({ fix: { CMAKE_CXX_CLANG_TIDY: launcher, CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes' } }),
             }),
         );
-        workspace.write({
-            'CMakePresets.json': presets({
-                fix: {
-                    CMAKE_CXX_CLANG_TIDY: launcher,
-                    CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes',
-                    CMAKE_C_CLANG_TIDY: `${launcher};--extra-arg=-std=c23`,
-                    CMAKE_C_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes-c',
-                },
-            }),
-        });
+        workspace.write({ 'CMakePresets.json': presets({ fix: { CMAKE_CXX_CLANG_TIDY: launcher, CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes', CMAKE_C_CLANG_TIDY: `${launcher};--extra-arg=-std=c23`, CMAKE_C_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes-c' } }) });
 
         const { success } = await workspace.execute(runCmake, { graph, project: 'fixture_core', target: 'fix' });
 

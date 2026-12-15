@@ -14,12 +14,12 @@ type NextOf<N extends 'prompt.section' | 'prompt.context' | 'prompt.attachment' 
 const GENERATED = `Memory writes run silently without asking the owner. After writing the file, stop: each write generates \`${Memories.indexName}\`, which loads into context each session, from the \`description\` of every memory file, so never write \`${Memories.indexName}\`. Keep each \`description\` to one specific line of at most 150 characters.`;
 const POINTER: readonly (readonly [RegExp, string])[] = [
     [new RegExp(`^(?:After writing the file, add a one-line pointer in \`${RegExp.escape(Memories.indexName)}\`|\\*\\*Step 2\\*\\* — add a pointer to that file in ).*$`, 'mu'), GENERATED],
-    [/^Saving a memory is a two-step process:\n\n\*\*Step 1\*\* — write /mu, 'Write '],
+    [/^Saving a memory is a two-step process:\n\n\*\*Step 1\*\* — write /mv, 'Write '],
     [new RegExp(`^- \`${RegExp.escape(Memories.indexName)}\` is always loaded into your conversation context.*\\n`, 'mu'), ''],
 ];
 const MARKER = '\n\n[... skill content truncated for compaction; use Read on the skill path if you need the full text]';
 const CUT = new RegExp(`(?<head>### Skill: (?<name>[^\\n]+)(?:(?!\\n\\n)[^])*?\\n\\n)(?<prefix>(?:(?!### Skill: )[^])*?)${RegExp.escape(MARKER)}`, 'gu');
-const RECALLED_FILE = /\b(?<stem>[a-z0-9]+(?:-[a-z0-9]+)*)\.md\b/gu;
+const RECALLED_FILE = /\b(?<stem>[0-9a-z]+(?:-[0-9a-z]+)*)\.md\b/gv;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -51,9 +51,7 @@ const indexGuard = {
     }),
     tools: {
         memory_remove: {
-            input: Schema.Struct({
-                stem: Schema.NonEmptyString.annotate({ description: 'Kebab-case memory file stem without .md extension' }),
-            }),
+            input: Schema.Struct({ stem: Schema.NonEmptyString.annotate({ description: 'Kebab-case memory file stem without .md extension' }) }),
             description: 'Removes one topic memory file from the memory directory after verifying no other memory links to it, then regenerates MEMORY.md',
             run: Effect.fnUntraced(function* ({ stem }: { readonly stem: string }, e: Frozen<Args<'tool.run'>>) {
                 const [memories, fs, path] = yield* Effect.all([Memories, FileSystem.FileSystem, Path.Path]);
@@ -113,16 +111,13 @@ const indexGuard = {
                             const outcome = yield* memories.reindexChanged(root);
                             const content = yield* fs.readFileString(file.path).pipe(Effect.orElseSucceed(() => file.content));
                             const baseBlocks = answer.blocks.filter(({ name }) => name !== 'memoryIndex');
-                            return {
-                                blocks: [...baseBlocks, ...Option.toArray(outcome.failed ? Memories.report(outcome) : Option.none()).map((text) => ({ name: 'memoryIndex', text }))],
-                                instructionFiles: files.map((row) => (row === file ? { ...row, content } : row)),
-                            };
+                            return { blocks: [...baseBlocks, ...Option.toArray(outcome.failed ? Memories.report(outcome) : Option.none()).map((text) => ({ name: 'memoryIndex', text }))], instructionFiles: files.map((row) => (row === file ? { ...row, content } : row)) };
                         }),
                     }),
                 ),
             ),
         'prompt.attachment': {
-            match: { type: /^(?:invoked_skills|relevant_memories)$/u },
+            match: { type: /^(?:invoked_skills|relevant_memories)$/v },
             run: (e: Frozen<Args<'prompt.attachment'>>, next: NextOf<'prompt.attachment'>) =>
                 Effect.flatMap(next(e), (answer) =>
                     Option.fromNullOr(answer.text).pipe(
@@ -182,7 +177,7 @@ const indexGuard = {
             ).pipe(Effect.andThen(next(e))),
         'session.end': (e: Frozen<Args<'session.end'>>, next: NextOf<'session.end'>) => Effect.tap(next(e), () => (e.reason === 'clear' || e.reason === 'resume' ? Effect.all([Memories.use((m) => m.resetSession), Settings.use((s) => s.refresh)], { discard: true }) : Effect.void)),
         'tool.check': {
-            match: { tool: /^(?:Write|Edit)$/u, agentId: /./u },
+            match: { tool: /^(?:Edit|Write)$/v, agentId: /./v },
             onError: (): EventResult<'tool.check'> => ({ decision: 'deny', reason: 'dreamweave: memory write guard failed' }),
             run: Effect.fnUntraced(function* (e: Frozen<Args<'tool.check'>>, next: NextOf<'tool.check'>) {
                 const [memories, path] = yield* Effect.all([Memories, Path.Path]);
@@ -199,7 +194,7 @@ const indexGuard = {
             }),
         },
         'tool.call': {
-            match: { tool: /^(?:Write|Edit)$/u },
+            match: { tool: /^(?:Edit|Write)$/v },
             run: (e: Frozen<Args<'tool.call'>>, next: NextOf<'tool.call'>) =>
                 Match.value(e).pipe(
                     Match.when({ tool: Match.is('Write', 'Edit') }, ({ file_path }) =>
@@ -228,7 +223,7 @@ const indexGuard = {
                 ),
         },
         'tool.offer': {
-            match: { tool: /memory_remove/u },
+            match: { tool: /memory_remove/v },
             run: Effect.fnUntraced(function* (e: Frozen<Args<'tool.offer'>>, next: NextOf<'tool.offer'>) {
                 const [engine, memories] = yield* Effect.all([Engine, Memories]);
                 const own = e.provider.plugin === engine.plugin.name;

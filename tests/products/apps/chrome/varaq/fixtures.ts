@@ -4,13 +4,7 @@ import { Schema } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const decodeMonolith = Schema.decodeUnknownSync(
-    Schema.Struct({
-        backgroundColor: Schema.String,
-        backdropFilter: Schema.String,
-        borderStyle: Schema.String,
-    }),
-);
+const decodeMonolith = Schema.decodeUnknownSync(Schema.Struct({ backgroundColor: Schema.String, backdropFilter: Schema.String, borderStyle: Schema.String }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -25,12 +19,7 @@ const it = FixtureServer.test.extend<{
 }>({
     openSite: ({ context }, use) =>
         use(async (url, title) => {
-            await context.route(url, (route) =>
-                route.fulfill({
-                    contentType: 'text/html; charset=utf-8',
-                    body: `<!doctype html><html lang="en"><meta charset="utf-8"><title>${title}</title><body><main><h1>${title}</h1></main></body></html>`,
-                }),
-            );
+            await context.route(url, (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><html lang="en"><meta charset="utf-8"><title>${title}</title><body><main><h1>${title}</h1></main></body></html>` }));
             const tab = await context.newPage();
             await tab.goto(url);
             await tab.bringToFront();

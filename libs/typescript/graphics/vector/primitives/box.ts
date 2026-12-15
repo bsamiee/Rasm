@@ -19,11 +19,7 @@ const Extent = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
 class Size extends Schema.Opaque<Size>()(Schema.Struct({ width: Extent, height: Extent })) {}
 
-class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
-    x: Schema.Finite,
-    y: Schema.Finite,
-    ...Size.fields,
-}) {
+class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({ x: Schema.Finite, y: Schema.Finite, ...Size.fields }) {
     // --- [SCHEMAS]
 
     static readonly Extent = Extent;

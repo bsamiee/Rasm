@@ -21,13 +21,7 @@ describe('@rasm/color raster, LUT, OCIO, and spectral pigments', () => {
         { label: 'Uint16Array', data: new Uint16Array([65_535, 32_768, 0]), expected: [65_535, 16_384, 0] },
         { label: 'Float32Array', data: new Float32Array([2.5, 0.5, -0.1]), expected: [5, 0.25, -0.2] },
     ])('handles Raster $label samples, preserving HDR floats and clamping integer formats', ({ data, expected }) => {
-        const raster = Raster.make({
-            width: 1,
-            height: 1,
-            space: spaces.sRGB,
-            channels: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }),
-            data,
-        });
+        const raster = Raster.make({ width: 1, height: 1, space: spaces.sRGB, channels: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }), data });
         const mapped = raster.map(spaces.sRGB, (plain) => ({ ...plain, coords: [at(plain.coords, 0) * 2, at(plain.coords, 1) / 2, at(plain.coords, 2) - 0.1] }));
         assert.strictEqual(mapped.data[Symbol.toStringTag], data[Symbol.toStringTag]);
         assertSamples(mapped.data, expected, { tolerance: 1e-3 });
@@ -36,33 +30,15 @@ describe('@rasm/color raster, LUT, OCIO, and spectral pigments', () => {
     it.effect(
         'keeps premultiplied alpha=0 finite without NaN, reorders channel layouts, and validates ImageData',
         Effect.fnUntraced(function* () {
-            const zeroAlpha = Raster.make({
-                width: 1,
-                height: 1,
-                space: spaces.sRGB,
-                channels: Raster.Channels.cases.Premultiplied.make({ order: ['r', 'g', 'b', 'a'] }),
-                data: new Uint8Array([0, 0, 0, 0]),
-            });
+            const zeroAlpha = Raster.make({ width: 1, height: 1, space: spaces.sRGB, channels: Raster.Channels.cases.Premultiplied.make({ order: ['r', 'g', 'b', 'a'] }), data: new Uint8Array([0, 0, 0, 0]) });
             const plain = zeroAlpha.toPlain();
             assert.deepStrictEqual(plain[0]?.coords, [0, 0, 0]);
             assert.strictEqual(plain[0]?.alpha, 0);
 
-            const bgra = Raster.make({
-                width: 1,
-                height: 1,
-                space: spaces.sRGB,
-                channels: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }),
-                data: new Uint8Array([10, 20, 30, 40]),
-            }).reorder(['b', 'g', 'r', 'a']);
+            const bgra = Raster.make({ width: 1, height: 1, space: spaces.sRGB, channels: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), data: new Uint8Array([10, 20, 30, 40]) }).reorder(['b', 'g', 'r', 'a']);
             assert.deepStrictEqual([...bgra.data], [30, 20, 10, 40]);
 
-            const addedAlpha = Raster.make({
-                width: 1,
-                height: 1,
-                space: spaces.sRGB,
-                channels: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }),
-                data: new Uint8Array([10, 20, 30]),
-            }).reorder(['r', 'g', 'b', 'a']);
+            const addedAlpha = Raster.make({ width: 1, height: 1, space: spaces.sRGB, channels: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }), data: new Uint8Array([10, 20, 30]) }).reorder(['r', 'g', 'b', 'a']);
             assert.deepStrictEqual([...addedAlpha.data], [10, 20, 30, 255]);
             assert.strictEqual(addedAlpha.channels._tag, 'Straight');
 
@@ -77,13 +53,7 @@ describe('@rasm/color raster, LUT, OCIO, and spectral pigments', () => {
     it.effect(
         'builds 3D Lut, applies to Color and Raster, exports .cube, and generates OCIO configs with xyz-d65 reference (color-space/ocio patch)',
         Effect.fnUntraced(function* () {
-            const lut = yield* Effect.fromResult(
-                Lut.of((color) => Color.of(spaces.sRGB, [at(color.coords, 0), at(color.coords, 1) * 0.5, at(color.coords, 2)]), {
-                    input: spaces.sRGB,
-                    output: spaces.sRGB,
-                    size: 5,
-                }),
-            );
+            const lut = yield* Effect.fromResult(Lut.of((color) => Color.of(spaces.sRGB, [at(color.coords, 0), at(color.coords, 1) * 0.5, at(color.coords, 2)]), { input: spaces.sRGB, output: spaces.sRGB, size: 5 }));
             assert.isBelow(lut.deviation.max, 1e-4);
 
             const applied = lut.apply(Color.of(spaces.sRGB, [0.8, 0.6, 0.2]));
@@ -91,15 +61,7 @@ describe('@rasm/color raster, LUT, OCIO, and spectral pigments', () => {
             assert.closeTo(at(applied.coords, 1), 0.3, 1e-3);
             assert.closeTo(at(applied.coords, 2), 0.2, 1e-3);
 
-            const rasterOut = lut.apply(
-                Raster.make({
-                    width: 1,
-                    height: 1,
-                    space: spaces.sRGB,
-                    channels: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }),
-                    data: new Uint8Array([200, 100, 50]),
-                }),
-            );
+            const rasterOut = lut.apply(Raster.make({ width: 1, height: 1, space: spaces.sRGB, channels: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }), data: new Uint8Array([200, 100, 50]) }));
             assert.closeTo(at(rasterOut.data, 1), 50, 2);
 
             const cubeText = lut.toCube({ title: 'Half Green' });

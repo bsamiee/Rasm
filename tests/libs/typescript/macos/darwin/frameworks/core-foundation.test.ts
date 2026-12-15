@@ -55,11 +55,7 @@ it.layer(Layer.effect(CoreFoundation, CoreFoundation.make).pipe(Layer.provide(La
         'reads the XML property types, signed values, timestamp, Unicode, and nested containers',
         Effect.fnUntraced(function* () {
             const cf = yield* CoreFoundation;
-            assert.deepStrictEqual(yield* cf.decodePropertyList(XML), {
-                title: '日本語 & 🌱',
-                measurements: [-257, 0.125, true, false],
-                nested: { timestamp: DateTime.makeUnsafe(1000), payload: Buffer.from([0, 128, 255]), empty: Buffer.alloc(0) },
-            });
+            assert.deepStrictEqual(yield* cf.decodePropertyList(XML), { title: '日本語 & 🌱', measurements: [-257, 0.125, true, false], nested: { timestamp: DateTime.makeUnsafe(1000), payload: Buffer.from([0, 128, 255]), empty: Buffer.alloc(0) } });
         }),
     );
 

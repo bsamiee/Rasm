@@ -56,7 +56,7 @@ it('cleans passing run directories on repeated runs while keeping non-empty fail
 
     expect([firstRun, secondRun, afterFirst, afterSecond]).toStrictEqual([{ success: true }, { success: true }, [], []]);
 
-    await expect(run(['--filter-method', '*Skipped'])).rejects.toThrow(/exited 2/u);
+    await expect(run(['--filter-method', '*Skipped'])).rejects.toThrow(/exited 2/v);
 
     const failedReports = reports();
 
@@ -74,13 +74,13 @@ it('requires a fresh TRX report even when dotnet test exits successfully without
     const run = (words: readonly string[]) => workspace.execute(runTests, { graph, ...RELEASE_TEST }, { __unparsed__: words });
 
     await expect(run(['--filter-method', '*AlwaysRuns'])).resolves.toStrictEqual({ success: true });
-    await expect(run(['--help'])).rejects.toThrow(/completed without a TRX report/u);
+    await expect(run(['--help'])).rejects.toThrow(/completed without a TRX report/v);
 });
 
 it('enforces the minimum in each MTP module when forwarding module arguments', async ({ built: { workspace, graph } }) => {
     const words = ['--', '--filter-method', '*OnlyInEleven'];
 
-    await expect(workspace.execute(runTests, { graph, ...RELEASE_TEST }, { __unparsed__: words })).rejects.toThrow(/exited 9/u);
+    await expect(workspace.execute(runTests, { graph, ...RELEASE_TEST }, { __unparsed__: words })).rejects.toThrow(/exited 9/v);
 });
 
 it.for([

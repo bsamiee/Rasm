@@ -3,8 +3,8 @@ import { run } from '#/child/run';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PS_ROWS = /^[ \t]*(?<pid>\d+)[ \t]+(?<parent>\d+)[ \t](?<command>.*)$/gmu;
-const PS_TIMES = /^[ \t]*(?:(?<days>\d+)-)?(?:(?<hours>\d+):)?(?<minutes>\d+):(?<seconds>\d+(?:\.\d+)?)$/gmu;
+const PS_ROWS = /^[\t ]*(?<pid>\d+)[\t ]+(?<parent>\d+)[\t ](?<command>.*)$/gmv;
+const PS_TIMES = /^[\t ]*(?:(?<days>\d+)-)?(?:(?<hours>\d+):)?(?<minutes>\d+):(?<seconds>\d+(?:\.\d+)?)$/gmv;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -13,9 +13,7 @@ const decodeLsof = Schema.decodeUnknownOption(
     Schema.Struct({ pid: Schema.FiniteFromString.check(Schema.isUint32()), parent: Schema.FiniteFromString.check(Schema.isUint32()), a: Schema.Literals(['w', 'u']), t: Schema.Literal('REG'), path: Schema.NonEmptyString }).pipe(Schema.encodeKeys({ pid: 'p', parent: 'R', path: 'n' })),
 );
 
-class ProcessTree extends Data.Class<{
-    readonly processes: readonly { readonly pid: number; readonly parent: number; readonly command: string }[];
-}> {
+class ProcessTree extends Data.Class<{ readonly processes: readonly { readonly pid: number; readonly parent: number; readonly command: string }[] }> {
     // --- [CONSTRUCTION]
 
     static readonly read = run(['ps', '-Aww', '-o', 'pid=,ppid=,args='], { env: { LC_ALL: 'C' } }).pipe(

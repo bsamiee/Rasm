@@ -21,21 +21,11 @@ type Widths = readonly (readonly number[])[];
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ROUNDING = Math.sqrt(Number.EPSILON);
-const STARTS = {
-    anywhere: { column: false, frame: false },
-    column: { column: true, frame: false },
-    frame: { column: true, frame: true },
-} as const satisfies Record<ParagraphStyle['keep']['start'], Record<'column' | 'frame', boolean>>;
+const STARTS = { anywhere: { column: false, frame: false }, column: { column: true, frame: false }, frame: { column: true, frame: true } } as const satisfies Record<ParagraphStyle['keep']['start'], Record<'column' | 'frame', boolean>>;
 const GRID = { none: () => false, all: () => true, first: (index: number) => index === 0 } as const satisfies Record<ParagraphStyle['grid'], (index: number) => boolean>;
 const WRITING = {
-    roman: {
-        ascent: ({ extents }: Metrics) => Option.getOrElse(extents.typo, () => extents.horizontal).ascender,
-        emBox: (metrics: Metrics, face: Face) => (Option.getOrElse(metrics.capHeight, () => face.aspect('cap-height')) + 1) / 2,
-    },
-    ideographic: {
-        ascent: (metrics: Metrics, face: Face): number => Option.getOrElse(face.height(0x64), () => WRITING.roman.ascent(metrics)),
-        emBox: (metrics: Metrics) => metrics.emBox().ascender,
-    },
+    roman: { ascent: ({ extents }: Metrics) => Option.getOrElse(extents.typo, () => extents.horizontal).ascender, emBox: (metrics: Metrics, face: Face) => (Option.getOrElse(metrics.capHeight, () => face.aspect('cap-height')) + 1) / 2 },
+    ideographic: { ascent: (metrics: Metrics, face: Face): number => Option.getOrElse(face.height(0x64), () => WRITING.roman.ascent(metrics)), emBox: (metrics: Metrics) => metrics.emBox().ascender },
 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------

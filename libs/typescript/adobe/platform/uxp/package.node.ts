@@ -8,10 +8,7 @@ import { UxpManifest } from '#/manifest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ADOBE: Partial<Record<NodeJS.Platform, Effect.Effect<string, Config.ConfigError, Path.Path>>> = {
-    darwin: Path.Path.useSync((path) => path.join(homedir(), 'Library', 'Application Support', 'Adobe')),
-    win32: Path.Path.use((path) => Config.map(Config.String('APPDATA'), (roaming) => path.join(roaming, 'Adobe'))),
-};
+const ADOBE: Partial<Record<NodeJS.Platform, Effect.Effect<string, Config.ConfigError, Path.Path>>> = { darwin: Path.Path.useSync((path) => path.join(homedir(), 'Library', 'Application Support', 'Adobe')), win32: Path.Path.use((path) => Config.map(Config.String('APPDATA'), (roaming) => path.join(roaming, 'Adobe'))) };
 const MACHINE: Partial<Record<NodeJS.Platform, string>> = { darwin: '/Library/Application Support/Adobe' };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -26,7 +23,7 @@ const PluginsInfo = Object.assign(
 );
 const installId = Schema.decodeEffect(
     UxpManifest.fields.id.check(
-        Schema.isPattern(/^[\w.-]+$/u),
+        Schema.isPattern(/^[\w\-.]+$/v),
         Schema.makeFilter((id) => id !== '.' && id !== '..'),
     ),
 );
@@ -71,16 +68,7 @@ const UxpPackage = {
                         const removed = Option.isNone(declared) ? matches.filter(({ plugin: { path: location } }) => location?.startsWith(registryPrefix) && isPackageFolder(location.slice(registryPrefix.length))) : duplicates;
                         const remaining = removed.reduceRight((source, { index }) => applyEdits(source, modify(source, ['plugins', index], undefined, {})), text);
                         const updated = declared.pipe(
-                            Option.map(({ minVersion }) => ({
-                                ...first?.plugin,
-                                hostMinVersion: SemVer.format(minVersion),
-                                name,
-                                path: `${registryPrefix}${folderName}`,
-                                pluginId: id,
-                                status: first?.plugin.status ?? 'enabled',
-                                type: 'uxp',
-                                versionString,
-                            })),
+                            Option.map(({ minVersion }) => ({ ...first?.plugin, hostMinVersion: SemVer.format(minVersion), name, path: `${registryPrefix}${folderName}`, pluginId: id, status: first?.plugin.status ?? 'enabled', type: 'uxp', versionString })),
                             Option.filter((row) => !Record.toEntries(row).every(([key, value]) => Object.is(first?.plugin[key], value))),
                             Option.match({ onNone: () => remaining, onSome: (row) => applyEdits(remaining, modify(remaining, ['plugins', first?.index ?? plugins.length], row, {})) }),
                         );

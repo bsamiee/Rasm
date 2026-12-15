@@ -39,13 +39,7 @@ const DEFAULT_PLUGINS = [await import('nx/src/plugins/package-json'), ProjectJso
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const decodeManifest = Schema.decodeUnknownSync(
-    Schema.Struct({
-        name: Schema.String,
-        version: Schema.optionalKey(Schema.String),
-        bin: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])),
-    }),
-);
+const decodeManifest = Schema.decodeUnknownSync(Schema.Struct({ name: Schema.String, version: Schema.optionalKey(Schema.String), bin: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])) }));
 const Routed = Schema.Struct({ plugin: Schema.String, options: Schema.Struct({ outputPath: Schema.String }) });
 const decodeWorkingDirectory = Schema.decodeUnknownResult(Schema.Struct({ cwd: Schema.String }));
 
@@ -237,16 +231,7 @@ class Workspace {
             Match.orElse((record) => Record.toEntries(record)),
         );
         return {
-            nodes: Record.fromEntries(
-                entries.map(([name, data]): readonly [string, ProjectGraph['nodes'][string]] => [
-                    name,
-                    {
-                        name,
-                        type: data.projectType === 'application' ? 'app' : 'lib',
-                        data: { name, ...data },
-                    },
-                ]),
-            ),
+            nodes: Record.fromEntries(entries.map(([name, data]): readonly [string, ProjectGraph['nodes'][string]] => [name, { name, type: data.projectType === 'application' ? 'app' : 'lib', data: { name, ...data } }])),
             dependencies: { ...Record.fromEntries(entries.map(([name]) => [name, []])), ...dependencies },
         };
     }
@@ -284,7 +269,7 @@ class Workspace {
                     ].map((entry) => ({ project: name, ...entry })),
                 ).flat(),
             ])
-            .filter(({ path }) => /\\|^!?(?:\/|[A-Za-z]:)/u.test(path));
+            .filter(({ path }) => /\\|^!?(?:\/|[A-Za-z]:)/v.test(path));
     }
     graph<T>(plugin: Pick<NxPlugin<T>, 'createNodes' | 'createDependencies'>, options?: T): Promise<ProjectGraph> {
         return this.built(plugin, options).then(({ projectGraph }) => projectGraph);
@@ -294,11 +279,7 @@ class Workspace {
             resetWorkspaceContext();
             const specifiedPlugins = [
                 new LoadedNxPlugin(
-                    {
-                        name: 'plugin-under-test',
-                        ...(createNodes !== undefined && { createNodes: [createNodes[0], (matched, _, context) => createNodes[1](matched, options, context)] }),
-                        ...(createDependencies !== undefined && { createDependencies: (_, context) => createDependencies(options, context) }),
-                    },
+                    { name: 'plugin-under-test', ...(createNodes !== undefined && { createNodes: [createNodes[0], (matched, _, context) => createNodes[1](matched, options, context)] }), ...(createDependencies !== undefined && { createDependencies: (_, context) => createDependencies(options, context) }) },
                     'plugin-under-test',
                 ),
             ];

@@ -65,34 +65,20 @@ const API_BINDING_TYPES: Partial<Record<NonNullable<BuildOutputWorker['config'][
 // --- [MODELS] --------------------------------------------------------------------------
 
 const PostgresUrl = Schema.URLFromString.pipe(
-    Schema.check(
-        Schema.makeFilter(({ protocol, pathname, port }) => (protocol === 'postgres:' || protocol === 'postgresql:') && !pathname.slice(1).includes('/') && port !== '0', {
-            expected: 'postgres connection URL',
-        }),
-    ),
-    Schema.decodeTo(
-        Schema.Struct({
-            host: Schema.NonEmptyString,
-            port: Schema.UndefinedOr(Schema.Port),
-            database: Schema.NonEmptyString,
-            user: Schema.NonEmptyString,
-            password: Schema.NonEmptyString,
-            searchParams: Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
-        }),
-        {
-            decode: SchemaGetter.transformEffect((parsed: URL) =>
-                Effect.all({
-                    host: Effect.succeed(parsed.hostname.replace(/^\[(?<address>.*)\]$/u, '$<address>')),
-                    port: Number.parse(parsed.port).pipe(Option.getOrUndefined, Effect.succeed),
-                    database: Schema.decodeEffect(Schema.StringFromUriComponent)(parsed.pathname.slice(1)),
-                    user: Schema.decodeEffect(Schema.StringFromUriComponent)(parsed.username),
-                    password: Schema.decodeEffect(Schema.StringFromUriComponent)(parsed.password),
-                    searchParams: Effect.succeed([...parsed.searchParams.entries()]),
-                }).pipe(Effect.mapError((error) => error.issue)),
-            ),
-            encode: SchemaGetter.forbiddenEncoding,
-        },
-    ),
+    Schema.check(Schema.makeFilter(({ protocol, pathname, port }) => (protocol === 'postgres:' || protocol === 'postgresql:') && !pathname.slice(1).includes('/') && port !== '0', { expected: 'postgres connection URL' })),
+    Schema.decodeTo(Schema.Struct({ host: Schema.NonEmptyString, port: Schema.UndefinedOr(Schema.Port), database: Schema.NonEmptyString, user: Schema.NonEmptyString, password: Schema.NonEmptyString, searchParams: Schema.Array(Schema.Tuple([Schema.String, Schema.String])) }), {
+        decode: SchemaGetter.transformEffect((parsed: URL) =>
+            Effect.all({
+                host: Effect.succeed(parsed.hostname.replace(/^\[(?<address>.*)\]$/v, '$<address>')),
+                port: Number.parse(parsed.port).pipe(Option.getOrUndefined, Effect.succeed),
+                database: Schema.decodeEffect(Schema.StringFromUriComponent)(parsed.pathname.slice(1)),
+                user: Schema.decodeEffect(Schema.StringFromUriComponent)(parsed.username),
+                password: Schema.decodeEffect(Schema.StringFromUriComponent)(parsed.password),
+                searchParams: Effect.succeed([...parsed.searchParams.entries()]),
+            }).pipe(Effect.mapError((error) => error.issue)),
+        ),
+        encode: SchemaGetter.forbiddenEncoding,
+    }),
 );
 const decodePostgresUrl = Schema.decodeEffect(PostgresUrl);
 const Properties = Schema.Record(Schema.String, Schema.Unknown);
@@ -101,14 +87,7 @@ const stagedFields = {
     assets: Schema.StructWithRest(Schema.Struct({ directory: Schema.optionalKey(Schema.String) }), [Properties]).pipe(Schema.NullOr, Schema.optionalKey),
 };
 const decodePriorVersion = Schema.decodeUnknownEffect(
-    Schema.StructWithRest(
-        Schema.Struct({
-            id: Schema.NonEmptyString,
-            inputs: Schema.StructWithRest(Schema.Struct({ ...stagedFields, workerId: Schema.NonEmptyString }), [Properties]),
-            outputs: Schema.StructWithRest(Schema.Struct(stagedFields), [Properties]),
-        }),
-        [Properties],
-    ),
+    Schema.StructWithRest(Schema.Struct({ id: Schema.NonEmptyString, inputs: Schema.StructWithRest(Schema.Struct({ ...stagedFields, workerId: Schema.NonEmptyString }), [Properties]), outputs: Schema.StructWithRest(Schema.Struct(stagedFields), [Properties]) }), [Properties]),
 );
 const readVersionModules = HttpClientResponse.schemaBodyJson(Schema.Struct({ result: Schema.Struct({ modules: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, content_base64: Schema.Uint8ArrayFromBase64 })) }) }));
 
@@ -191,13 +170,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                 ),
             );
             const store = app.resourceName(environment, variable);
-            return [
-                variable,
-                {
-                    type: 'hyperdrive',
-                    id: new HyperdriveConfig(store, { accountId, name: store, origin: { scheme: 'postgres', host, port, database, user, password: secret(password) }, mtls: searchParams.some(([key]) => key === 'sslmode') ? { sslmode: 'require' } : undefined }, opts).id,
-                },
-            ] as const;
+            return [variable, { type: 'hyperdrive', id: new HyperdriveConfig(store, { accountId, name: store, origin: { scheme: 'postgres', host, port, database, user, password: secret(password) }, mtls: searchParams.some(([key]) => key === 'sslmode') ? { sslmode: 'require' } : undefined }, opts).id }] as const;
         }),
     );
     const buildOutput = yield* Effect.tryPromise({ try: () => readBuildOutput(root), catch: HostingError.from({ _tag: 'Invalid' }, root) }).pipe(
@@ -238,22 +211,14 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
     ]);
     const [declared, missing] = Array.partition(Record.toEntries(Record.filter(app.env, App.Binding.$is('Bucket'))), ([variable, binding]) => {
         const configuredName = app.resourceName('production', variable);
-        return Option.match(Record.get(r2, configuredName), {
-            onNone: () => Result.fail(`${configuredName} (${variable})`),
-            onSome: (bucket) => Result.succeed({ variable, binding, bucket }),
-        });
+        return Option.match(Record.get(r2, configuredName), { onNone: () => Result.fail(`${configuredName} (${variable})`), onSome: (bucket) => Result.succeed({ variable, binding, bucket }) });
     });
     yield* Array.isArrayNonEmpty(missing) ? HostingError.of({ _tag: 'Invalid' }, `${app.name} (${missing.join(', ')})`) : Effect.void;
     const signing = Array.match(Record.values(r2), {
         onEmpty: () => ({}),
         onNonEmpty: (stores) => {
             const { endpoint, accessKeyId, secretAccessKey } = createR2Credentials(resourceName, { buckets: stores, access: ['Write'] }, opts);
-            return {
-                AWS_ENDPOINT_URL_S3: { type: 'plain_text', text: endpoint.origin },
-                AWS_REGION: { type: 'plain_text', text: 'auto' },
-                AWS_ACCESS_KEY_ID: { type: 'secret_text', text: secret(accessKeyId) },
-                AWS_SECRET_ACCESS_KEY: { type: 'secret_text', text: secret(secretAccessKey) },
-            };
+            return { AWS_ENDPOINT_URL_S3: { type: 'plain_text', text: endpoint.origin }, AWS_REGION: { type: 'plain_text', text: 'auto' }, AWS_ACCESS_KEY_ID: { type: 'secret_text', text: secret(accessKeyId) }, AWS_SECRET_ACCESS_KEY: { type: 'secret_text', text: secret(secretAccessKey) } };
         },
     });
     const internal = new Set(configs.map(Struct.get('name')));
@@ -333,10 +298,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                     const lost = absent.difference(restored);
                     const relocate = <P extends { readonly modules?: readonly { readonly name: string; readonly contentFile?: string }[]; readonly assets?: { readonly directory?: string } | null }>(properties: P) => ({
                         ...properties,
-                        ...UndefinedOr.match(properties.modules, {
-                            onUndefined: () => ({}),
-                            onDefined: (held) => ({ modules: held.filter(({ name }) => !lost.has(name)).map((module) => (module.contentFile === undefined ? module : { ...module, contentFile: path.join(staged.modules, module.name) })) }),
-                        }),
+                        ...UndefinedOr.match(properties.modules, { onUndefined: () => ({}), onDefined: (held) => ({ modules: held.filter(({ name }) => !lost.has(name)).map((module) => (module.contentFile === undefined ? module : { ...module, contentFile: path.join(staged.modules, module.name) })) }) }),
                         ...(properties.assets?.directory !== undefined && { assets: { ...properties.assets, directory: staged.assets } }),
                     });
                     const migrated = { ...version, inputs: relocate(version.inputs), outputs: lost.size === 0 ? relocate(version.outputs) : Record.remove(relocate(version.outputs), '__pulumi_raw_state_delta') };
@@ -388,10 +350,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                                               accountId,
                                               name: resourceName,
                                               type: 'self_hosted',
-                                              destinations: output({
-                                                  hosts: address.apply((url) => Array.dedupe([...staticHosts, ...Array.fromNullishOr(UndefinedOr.map(url, (href) => URL.parse(href)?.host))])),
-                                                  workerId: previewUrls ? script.id : undefined,
-                                              }).apply(({ hosts, workerId }) =>
+                                              destinations: output({ hosts: address.apply((url) => Array.dedupe([...staticHosts, ...Array.fromNullishOr(UndefinedOr.map(url, (href) => URL.parse(href)?.host))])), workerId: previewUrls ? script.id : undefined }).apply(({ hosts, workerId }) =>
                                                   Result.getOrThrow(
                                                       Result.liftPredicate([...hosts.map((host) => ({ type: 'public', uri: `${host}${Session.paths.signIn}` })), ...Array.fromNullishOr(workerId).map((id) => ({ type: 'preview_worker', workerId: id }))], Array.isArrayNonEmpty, () =>
                                                           HostingError.of({ _tag: 'Invalid' }, `${resourceName}.access`),
@@ -536,12 +495,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                                             scriptName: script.name,
                                             type: 'worker',
                                             deadLetterQueue: UndefinedOr.map(trigger.deadLetterQueue, qualify),
-                                            settings: {
-                                                ...Struct.pick(trigger, ['maxRetries', 'retryDelay', 'visibilityTimeoutMs']),
-                                                maxConcurrency: trigger.maxConcurrency,
-                                                batchSize: trigger.maxBatchSize,
-                                                maxWaitTimeMs: UndefinedOr.map(trigger.maxBatchTimeout, flow(Duration.seconds, Duration.toMillis)),
-                                            },
+                                            settings: { ...Struct.pick(trigger, ['maxRetries', 'retryDelay', 'visibilityTimeoutMs']), maxConcurrency: trigger.maxConcurrency, batchSize: trigger.maxBatchSize, maxWaitTimeMs: UndefinedOr.map(trigger.maxBatchTimeout, flow(Duration.seconds, Duration.toMillis)) },
                                         },
                                         triggerOptions,
                                     ),

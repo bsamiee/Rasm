@@ -14,13 +14,7 @@ class EventFormat<A = CloudEvent, W extends string | Uint8Array = string | Uint8
         mediaType: string,
         codec: { readonly encode: (value: Value) => Result.Result<Wire, unknown>; readonly decode: (input: string | Uint8Array) => Result.Result<Value, unknown> },
         subprotocol: Option.Option<string> = Option.none(),
-    ): EventFormat<Value, Wire> =>
-        new EventFormat({
-            mediaType,
-            subprotocol,
-            encode: Function.flow(codec.encode, Result.mapError(CloudEventError.from({ _tag: 'Malformed' }, mediaType))),
-            decode: Function.flow(codec.decode, Result.mapError(CloudEventError.from({ _tag: 'Malformed' }, mediaType))),
-        });
+    ): EventFormat<Value, Wire> => new EventFormat({ mediaType, subprotocol, encode: Function.flow(codec.encode, Result.mapError(CloudEventError.from({ _tag: 'Malformed' }, mediaType))), decode: Function.flow(codec.decode, Result.mapError(CloudEventError.from({ _tag: 'Malformed' }, mediaType))) });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
