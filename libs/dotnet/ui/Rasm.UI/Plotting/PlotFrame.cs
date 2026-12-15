@@ -114,13 +114,15 @@ public sealed record PlotFrame {
 
     internal Option<Vector2> Valued(SKPoint local) => Valued([local]).Map(static values => values[0]);
 
-    internal Option<Vector2[]> Valued(SKPoint[] local)
+    internal Option<Seq<Vector2>> Valued(SKPoint[] local)
         => _inverse.Map(held => {
             Vector2[] square = new Vector2[local.Length];
             held.MapPoints(MemoryMarshal.Cast<Vector2, SKPoint>(square.AsSpan()), local);
             Plane.Unprojected(square);
-            return square;
+            return toSeq(square);
         });
+
+    internal Option<Figure.Path> Valued(Figure.Path local) => Valued([.. local.Vertices.Map(static at => (SKPoint)at)]).Map(values => local with { Vertices = values });
 
     internal bool Contains(SKPoint local, Option<AxisRange> across, Option<AxisRange> up)
         => Valued(local).Exists(at => Plane.Contains(PhysicalAxis.Horizontal, across, at.X) && Plane.Contains(PhysicalAxis.Vertical, up, at.Y));

@@ -108,9 +108,9 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
         return values;
     }
 
-    internal Vector2[] Valued(Vector2[] fractions) {
+    internal Seq<Vector2> Valued(Vector2[] fractions) {
         Valued(fractions.AsSpan());
-        return fractions;
+        return toSeq(fractions);
     }
 
     internal float Length(PhysicalAxis along)

@@ -6,6 +6,7 @@ using MathNet.Numerics;
 using MathNet.Numerics.Interpolation;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Operation.Buffer;
+using Rasm.UI.Editing;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
@@ -75,6 +76,10 @@ public sealed partial class Interpolation {
 }
 
 public sealed record Marker(Icon Icon, float Size);
+
+public readonly record struct Datum(int Index, Vector2 Value);
+
+public sealed record Nearest(Seq<Key> Plot, HashMap<Key, Datum> Data);
 
 internal sealed class Sweep {
     private const int Seed = 32;
@@ -244,9 +249,7 @@ public closed record Figure : IInterpolated<Figure> {
 
     private static float Apart<T>(Option<T> from, Option<T> to) where T : IInterpolated<T> => from.Bind(source => to.Map(source.Distance)).IfNone(0f);
 
-    private static Reach Laned(Seq<Vector2> points, PhysicalAxis along) => new Samples(points.Map(along.Of).ToArray()).Reach;
-
-    private static bool Placeable(Vector2 at) => float.IsFinite(at.X) && float.IsFinite(at.Y);
+    internal static bool Placeable(Vector2 at) => float.IsFinite(at.X) && float.IsFinite(at.Y);
 
     private static Seq<Vector2[]> Unbroken(Vector2[] fractions)
         => new Samples(System.Array.ConvertAll(fractions, static at => Placeable(at) ? 0f : float.NaN)).Runs((0, fractions.Length)).Map(run => fractions[run.Start..run.End]);
@@ -267,7 +270,7 @@ public closed record Figure : IInterpolated<Figure> {
 
         internal override Seq<Marker> Art => Start.ToSeq() + End.ToSeq();
 
-        internal override Reach Reached(PhysicalAxis along) => Laned(Vertices, along);
+        internal override Reach Reached(PhysicalAxis along) => Reach.Of([.. Vertices.Map(along.Of)]);
 
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) {
             path.FillType = Holes.IsEmpty ? path.FillType : SKPathFillType.EvenOdd;
@@ -466,7 +469,7 @@ public closed record Figure : IInterpolated<Figure> {
 
         internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) => Dots(frame).Iter(held => held.Size.Iter(size => path.AddCircle(held.At.X, held.At.Y, size * pen.Icon / 2f)));
 
-        internal override Reach Reached(PhysicalAxis along) => Laned(At, along);
+        internal override Reach Reached(PhysicalAxis along) => Reach.Of([.. At.Map(along.Of)]);
 
         internal override bool Hits(PlotFrame frame, SKPoint local, float reach) => Closest(frame, local, None).Exists(held => held.Apart <= reach);
 

@@ -51,7 +51,7 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
            });
 
     public static Fin<Series> Regression(Key key, string label, Seq<Vector2> points, int order) {
-        Seq<Vector2> placed = points.Filter(static point => float.IsFinite(point.X) && float.IsFinite(point.Y)).Strict();
+        Seq<Vector2> placed = points.Filter(Figure.Placeable).Strict();
         return from _ in Fault.Unless(order >= 0 && placed.Map(static point => point.X).Distinct().Skip(order).Any(), UIReason.Range, (order, points.Count))
                from domain in Reach.Of([.. placed.Map(static point => point.X)]).Range.ToFin(Fault.Of(UIReason.Missing, points.Count))
                let fit = Fit.PolynomialFunc([.. placed.Map(point => Centered(domain, point.X))], [.. placed.Map(static point => (double)point.Y)], order)
