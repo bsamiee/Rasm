@@ -3,6 +3,7 @@ using MathNet.Numerics;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
 using SuperLinq;
 
@@ -37,7 +38,7 @@ public sealed partial class PointGroup {
             where components.Find(static component => component is not 0d).Exists(static component => component > 0d)
             select new Quaternion(components[0], components[1], components[2], components[3]))
         .Distinct()
-        .Map(static root => Fault.Unless(root.GetRotation(out Transform rotation), RhinoReason.Invalid, root).Map(_ => rotation).ThrowIfFail())
+        .Map(static root => Decomposition.Turned(root).ThrowIfFail())
         .Strict();
 
     private static Seq<Transform> Reflected(Seq<Transform> rotations, Vector3d normal)
@@ -60,15 +61,17 @@ public sealed record HullMesh(Mesh Mesh, Seq<Point3d> Points, Seq<Seq<int>> Face
 
     // --- [DUALS]
 
-    public Fin<Seq<Point3d>> Poles(Tolerances tolerances, Point3d centre)
-        => Fin.Succ(Middle(Points)).Bind(inside => Products.Each(Facets.Map(facet => facet.Map(at => Points[at]).Strict()), (corners, index) =>
+    public Fin<Seq<Point3d>> Poles(Tolerances tolerances, Point3d centre) {
+        Point3d inside = Middle(Points);
+        return Products.Each(Facets.Map(facet => facet.Map(at => Points[at]).Strict()), (corners, index) =>
                 from normal in FacetNormal(corners, index)
                 let middle = Middle(corners)
                 let outward = normal * double.Sign(normal * (middle - inside))
                 let distance = outward * (middle - centre)
                 from clear in Fault.Unless(distance > tolerances.Absolute, RhinoReason.OutOfRange, distance, index)
-                select centre + outward * distance))
+                select centre + outward * distance)
             .Map(feet => Conversions.Rows(Point3d.CullDuplicates(feet, tolerances.Absolute)).Map(foot => centre + (foot - centre) / centre.DistanceToSquared(foot)).Strict());
+    }
 
     public IO<HullMesh> Polar(Conditions conditions, ConvexHull hull, Point3d centre)
         => IO.lift(() => Poles(conditions.Tolerances, centre)).Bind(poles => hull.Run(conditions, poles));
@@ -93,11 +96,9 @@ public sealed record HullMesh(Mesh Mesh, Seq<Point3d> Points, Seq<Seq<int>> Face
 
     private static Point3d Middle(Seq<Point3d> points) => points.Fold(Point3d.Origin, static (sum, point) => sum + point) / points.Count;
 
-    private static Fin<Vector3d> FacetNormal(Seq<Point3d> corners, int index)
-        => Fin.Succ(corners.Tail.Map(corner => corner - corners[0]).Strict()).Bind(spokes => (
-                Area: spokes.Zip(spokes.Tail).Fold(Vector3d.Zero, static (sum, pair) => sum + Vector3d.CrossProduct(pair.First, pair.Second)),
-                Reach: spokes.Fold(0d, static (held, spoke) => double.Max(held, spoke.SquareLength))) switch {
-                    var facet when facet.Area.Length > RhinoMath.SqrtEpsilon * facet.Reach => Fin.Succ(facet.Area / facet.Area.Length),
-                    _ => Fault.Of(RhinoReason.Invalid, corners.Count, index),
-                });
+    private static Fin<Vector3d> FacetNormal(Seq<Point3d> corners, int index) {
+        Seq<Vector3d> spokes = corners.Tail.Map(corner => corner - corners[0]).Strict();
+        Vector3d area = spokes.Zip(spokes.Tail).Fold(Vector3d.Zero, static (sum, pair) => sum + Vector3d.CrossProduct(pair.First, pair.Second));
+        return area.Length > RhinoMath.SqrtEpsilon * spokes.Fold(0d, static (held, spoke) => double.Max(held, spoke.SquareLength)) ? area / area.Length : Fault.Of(RhinoReason.Invalid, corners.Count, index);
+    }
 }

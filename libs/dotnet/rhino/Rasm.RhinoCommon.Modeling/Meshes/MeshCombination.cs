@@ -27,19 +27,18 @@ public closed record MeshCombination : IOperation<Seq<Mesh>, Shapes<Mesh>> {
 
     public unsafe IO<Shapes<Mesh>> Run(Conditions conditions, Seq<Mesh> meshes)
         => this switch {
-            Joined { MissingColors: var missing } when missing.IsSome || Native.Available =>
-                Products.OnGeometry(meshes.Map(static GeometryBase (mesh) => mesh).Strict(),
-                    (from inputs in use(static () => new SimpleArrayMeshPointer())
-                     from added in IO.lift(() => meshes.Iter(mesh => inputs.Add(mesh, asConst: true)))
-                     let colors = missing.IfNone([]).Map(Native.Argb).Strict()
-                     from joined in IO.lift(() => Native.Geometry<Mesh>(nameof(Joined), made => {
-                         fixed (rasm_rhino_color* first = colors.AsSpan()) {
-                             return ModelingNative.rasm_rhino_mesh_join_create((void*)inputs.ConstPointer(), first, (nuint)colors.Count, (void**)made);
-                         }
-                     }, inputs))
-                     select joined).Bracket())
-                .Map(joined => new Shapes<Mesh>(joined) { Sources = [meshes.Map(static (_, index) => index)] }),
-            Joined => Products.Transfer(static () => new Mesh(), joined => IO.lift(() => joined.Append(meshes)).Bind(_ => Products.Of(() => joined)))
+            Joined { MissingColors: var missing } => (missing.IsSome || Native.Available
+                    ? Products.OnGeometry(meshes.Map(static GeometryBase (mesh) => mesh).Strict(),
+                        (from inputs in use(static () => new SimpleArrayMeshPointer())
+                         from added in IO.lift(() => meshes.Iter(mesh => inputs.Add(mesh, asConst: true)))
+                         let colors = missing.IfNone([]).Map(Native.Argb).Strict()
+                         from joined in IO.lift(() => Native.Geometry<Mesh>(nameof(Joined), made => {
+                             fixed (rasm_rhino_color* first = colors.AsSpan()) {
+                                 return ModelingNative.rasm_rhino_mesh_join_create((void*)inputs.ConstPointer(), first, (nuint)colors.Count, (void**)made);
+                             }
+                         }, inputs))
+                         select joined).Bracket())
+                    : Products.Transfer(static () => new Mesh(), joined => IO.lift(() => joined.Append(meshes)).Bind(_ => Products.Of(() => joined))))
                 .Map(joined => new Shapes<Mesh>(joined) { Sources = [meshes.Map(static (_, index) => index)] }),
             MatchedEdges match => Products.Transfer(meshes.Map(static mesh => Products.Copied(mesh)))
                 .Bind(copies => Products.Many(() => Mesh.MatchEdges(copies, match.Distance, match.SimpleSplits, match.Ratchet, match.Average, match.Join)))

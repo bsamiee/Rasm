@@ -10,9 +10,9 @@ namespace Rasm.RhinoCommon.Modeling.Meshes;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record MeshCutting {
-    public bool SplitAtCoplanar { get; init; } = true;
+    public Option<bool> SplitAtCoplanar { get; init; }
 
-    public bool Ngons { get; init; } = true;
+    public Option<bool> Ngons { get; init; }
 
     public bool CompleteOpenCuts { get; init; }
 
@@ -20,9 +20,11 @@ public sealed record MeshCutting {
         => from log in use(static () => new TextLog())
            from token in cancelToken
            from made in IO.lift(fresh)
-           from set in IO.lift(() =>
-               (made.Tolerance, made.CancellationToken, made.ProgressReporter, made.TextLog, made.SplitAtCoplanar, made.CreateNgons, made.CompleteOpenCuts, made.RequestOpenCutEnds) =
-               (conditions.Tolerances.MeshIntersection, token, conditions.Progress.IfNone(made.ProgressReporter), log, SplitAtCoplanar, Ngons, CompleteOpenCuts, true))
+           from shared in IO.lift(() =>
+               (made.Tolerance, made.CancellationToken, made.TextLog, made.CompleteOpenCuts, made.RequestOpenCutEnds) = (conditions.Tolerances.MeshIntersection, token, log, CompleteOpenCuts, true))
+           from progress in IO.lift(() => conditions.Progress.Iter(reporter => made.ProgressReporter = reporter))
+           from coplanar in IO.lift(() => SplitAtCoplanar.Iter(split => made.SplitAtCoplanar = split))
+           from ngons in IO.lift(() => Ngons.Iter(create => made.CreateNgons = create))
            select made;
 }
 
@@ -117,9 +119,9 @@ public closed record MeshThickening : IOperation<Mesh, WalledMeshes> {
         public bool AlongNormals { get; init; }
         public bool EdgeFrames { get; init; }
         public bool KeepOriginalFaces { get; init; }
-        public MeshExtruderParameterMode TextureCoordinates { get; init; }
-        public MeshExtruderParameterMode SurfaceParameters { get; init; }
-        public MeshExtruderFaceDirectionMode FaceDirection { get; init; }
+        public Option<MeshExtruderParameterMode> TextureCoordinates { get; init; }
+        public Option<MeshExtruderParameterMode> SurfaceParameters { get; init; }
+        public Option<MeshExtruderFaceDirectionMode> FaceDirection { get; init; }
     }
 
     // --- [THICKENING]
@@ -135,10 +137,10 @@ public closed record MeshThickening : IOperation<Mesh, WalledMeshes> {
                      UVN = extruded.AlongNormals,
                      EdgeBasedUVN = extruded.EdgeFrames,
                      KeepOriginalFaces = extruded.KeepOriginalFaces,
-                     TextureCoordinateMode = extruded.TextureCoordinates,
-                     SurfaceParameterMode = extruded.SurfaceParameters,
-                     FaceDirectionMode = extruded.FaceDirection,
                  })
+                 from textures in IO.lift(() => extruded.TextureCoordinates.Iter(mode => extruder.TextureCoordinateMode = mode))
+                 from parameters in IO.lift(() => extruded.SurfaceParameters.Iter(mode => extruder.SurfaceParameterMode = mode))
+                 from direction in IO.lift(() => extruded.FaceDirection.Iter(mode => extruder.FaceDirectionMode = mode))
                  from made in Products.Accepted(() => (extruder.ExtrudedMesh(out Mesh moved, out List<ComponentIndex> map), (Mesh: moved, Map: map)))
                  from walled in Products.Of(() => made.Mesh)
                  select new WalledMeshes(walled) { Moved = toSeq(made.Map), Walls = toSeq(extruder.GetWallFaces()) }).Bracket(),

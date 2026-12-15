@@ -28,9 +28,10 @@ public sealed record ImplicitMesh(int Resolution) : IOperation<ScalarField, Shap
                var distance when double.IsFinite(distance) => distance,
                var distance => rejected.Swap(_ => distance),
            }, grid.Box, grid.Resolution, RootSteps))
-           from mesh in double.IsFinite(rejected.Value)
-               ? Products.Of(() => meshed)
-               : IO.lift(() => meshed?.Dispose()).Bind(_ => IO.fail<Mesh>(Fault.Of(RhinoReason.Invalid, rejected.Value)))
+           from mesh in iff(
+               double.IsFinite(rejected.Value),
+               Products.Of(() => meshed),
+               IO.lift(() => meshed?.Dispose()).Bind(_ => IO.fail<Mesh>(Fault.Of(RhinoReason.Invalid, rejected.Value)))).As()
            select new Shapes<Mesh>(mesh);
 }
 
@@ -51,7 +52,7 @@ public static class GeometryFields {
            from reachable in IO.lift(() => Closest.Distance(measured, box.Center))
            select (ScalarField)new ScalarField.Measured(point => Closest.Distance(measured, point.ToPoint3d()).IfFail(double.NaN), bounds);
 
-    public static Fin<ScalarField> Signed(Tolerances tolerances, Interior region)
+    public static Fin<ScalarField> Signed(Conditions conditions, Interior region)
         => (region switch {
             Interior.Solid solid => Some<GeometryBase>(solid.Brep),
             Interior.Closed closed => Some<GeometryBase>(closed.Mesh),
@@ -59,5 +60,5 @@ public static class GeometryFields {
         })
             .Traverse(static held => held.GetBoundingBox(accurate: true).ToBounds())
             .As()
-            .Map(ScalarField (bounds) => new ScalarField.Measured(point => region.Distance(tolerances, point.ToPoint3d()).IfFail(double.NaN), bounds));
+            .Map(ScalarField (bounds) => new ScalarField.Measured(point => region.Distance(conditions, point.ToPoint3d()).IfFail(double.NaN), bounds));
 }

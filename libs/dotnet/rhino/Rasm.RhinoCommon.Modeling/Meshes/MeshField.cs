@@ -6,11 +6,19 @@ using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Modeling.Meshes;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum MeshVertexSpace { Vertex = 0, TopologyVertex = 1 }
-
 // --- [MODELS] --------------------------------------------------------------------------
+
+[SmartEnum]
+public sealed partial class MeshVertexSpace {
+    public static readonly MeshVertexSpace Vertex = new(static mesh => mesh.Vertices.Count, static (_, vertex) => vertex);
+    public static readonly MeshVertexSpace TopologyVertex = new(static mesh => mesh.TopologyVertices.Count, static (mesh, vertex) => mesh.TopologyVertices.TopologyVertexIndex(vertex));
+
+    [UseDelegateFromConstructor]
+    public partial int Count(Mesh mesh);
+
+    [UseDelegateFromConstructor]
+    public partial int Index(Mesh mesh, int vertex);
+}
 
 [SmartEnum<int>]
 public sealed partial class MeshFieldKind {
@@ -39,40 +47,35 @@ public sealed record MeshField {
     // --- [READS]
 
     public static Fin<MeshField> Validated(Mesh mesh, MeshVertexSpace space, Seq<double> values)
-        => Fin.Succ(space switch { MeshVertexSpace.Vertex => mesh.Vertices.Count, _ => mesh.TopologyVertices.Count })
-            .Bind(count => (
-                    Fault.Unless(values.Count == count, RhinoReason.Mismatched, (values.Count, count)),
-                    Products.Each(values, static (value, index) => Fault.Unless(double.IsFinite(value), RhinoReason.OutOfRange, value, index)))
-                .Apply((_, _) => new MeshField(space, values.Strict(), None))
-                .As());
+        => (Fault.Unless(values.Count == space.Count(mesh), RhinoReason.Mismatched, (values.Count, space.Count(mesh))),
+                Products.Each(values, static (value, index) => Fault.Unless(double.IsFinite(value), RhinoReason.OutOfRange, value, index)))
+            .Apply((_, _) => new MeshField(space, values.Strict(), None))
+            .As();
 
     public static unsafe IO<MeshField> Of(Mesh mesh, MeshFieldKind kind)
-        => use(static () => new SimpleArrayDouble()).Bind(values => Products.OnGeometry([mesh], IO.lift(() => Native.Value<double>(kind, total =>
-                ModelingNative.rasm_rhino_mesh_field_read((void*)Interop.NativeGeometryConstPointer(mesh), (rasm_rhino_mesh_field)kind.Key, (void*)values.NonConstPointer(), total), mesh, values)
-            .Map(total => new MeshField(kind.Space, toSeq(values.ToArray()), Conversions.Present(kind == MeshFieldKind.Gaussian, total))))))
-            .Bracket();
+        => Read(mesh, kind, kind.Space, kind == MeshFieldKind.Gaussian, (source, output) => total =>
+            ModelingNative.rasm_rhino_mesh_field_read((void*)source, (rasm_rhino_mesh_field)kind.Key, (void*)output, total));
 
     public unsafe IO<MeshField> Laplacian(Mesh mesh)
-        => Space switch {
-            MeshVertexSpace.TopologyVertex => use(static () => new SimpleArrayDouble()).Bind(output => Products.OnGeometry([mesh], IO.lift(() => Native.Value<byte>(Space, _ => {
+        => IO.lift(() => Fault.Unless(Space == MeshVertexSpace.TopologyVertex, RhinoReason.Mismatched, Space))
+            .Bind(_ => Read(mesh, Space, MeshVertexSpace.TopologyVertex, totalAngleDefect: false, (source, output) => _ => {
                 fixed (double* input = Values.AsSpan()) {
-                    return ModelingNative.rasm_rhino_mesh_laplacian_read((void*)Interop.NativeGeometryConstPointer(mesh), input, (nuint)Values.Count, (void*)output.NonConstPointer());
+                    return ModelingNative.rasm_rhino_mesh_laplacian_read((void*)source, input, (nuint)Values.Count, (void*)output);
                 }
-            }, mesh, output)
-                .Map(_ => new MeshField(MeshVertexSpace.TopologyVertex, toSeq(output.ToArray()), None)))))
-                .Bracket(),
-            _ => IO.fail<MeshField>(Fault.Of(RhinoReason.Mismatched, Space)),
-        };
+            }));
+
+    private static IO<MeshField> Read(Mesh mesh, object subject, MeshVertexSpace space, bool totalAngleDefect, Func<nint, nint, NativeEntry<double>> entry)
+        => use(static () => new SimpleArrayDouble()).Bind(output => Products.OnGeometry([mesh], IO.lift(() =>
+                Native.Value(subject, entry(Interop.NativeGeometryConstPointer(mesh), output.NonConstPointer()), mesh, output)
+                    .Map(total => new MeshField(space, toSeq(output.ToArray()), Conversions.Present(totalAngleDefect, total))))))
+            .Bracket();
 
     // --- [LEVELS]
 
     public IO<Seq<(double Level, Seq<Curve> Curves)>> Levels(Tolerances tolerances, Mesh mesh, Seq<double> levels)
         => from valid in IO.lift(() => Validated(mesh, Space, Values))
            from finite in IO.lift(() => Products.Each(levels, static (level, index) => Fault.Unless(double.IsFinite(level), RhinoReason.OutOfRange, level, index)))
-           let stations = toSeq(mesh.Vertices.ToPoint3dArray()).Map((at, vertex) => new Station(at, Space switch {
-               MeshVertexSpace.Vertex => Values[vertex],
-               _ => Values[mesh.TopologyVertices.TopologyVertexIndex(vertex)],
-           })).Strict()
+           let stations = toSeq(mesh.Vertices.ToPoint3dArray()).Map((at, vertex) => new Station(at, Values[Space.Index(mesh, vertex)])).Strict()
            let triangles = toSeq(mesh.Faces.SelectMany(static face => face.IsQuad ? Seq((face.A, face.B, face.C), (face.A, B: face.C, C: face.D)) : Seq((face.A, face.B, face.C))))
                .Map(corner => new Triangle(stations[corner.A], stations[corner.B], stations[corner.C]))
                .Strict()

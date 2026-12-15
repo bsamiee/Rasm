@@ -47,16 +47,17 @@ public closed record FacePatch {
 
     public sealed record ThreeVertices(ComponentIndex A, ComponentIndex B, ComponentIndex C) : FacePatch;
 
-    internal Fin<Seq<ComponentIndex>> On(Mesh mesh)
-        => Fin.Succ(this switch {
-            VertexEdge patch => (Corners: Seq(patch.Vertex), Edges: Seq(patch.Edge)),
-            TwoEdges patch => (Corners: Seq<ComponentIndex>(), Edges: Seq(patch.First, patch.Second)),
-            ThreeVertices patch => (Corners: Seq(patch.A, patch.B, patch.C), Edges: Seq<int>()),
-        })
-            .Bind(sides => Products.Each(sides.Corners, static (corner, at) => corner.ComponentIndexType is ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex
-                    ? Fin.Succ(corner)
-                    : Fault.Of(RhinoReason.Mismatched, corner.ComponentIndexType, at))
-                .Bind(corners => mesh.Within(corners + sides.Edges.Map(static edge => new ComponentIndex(ComponentIndexType.MeshTopologyEdge, edge)))));
+    internal Fin<Seq<ComponentIndex>> On(Mesh mesh) {
+        (Seq<ComponentIndex> corners, Seq<int> edges) = this switch {
+            VertexEdge patch => (Seq(patch.Vertex), Seq(patch.Edge)),
+            TwoEdges patch => (Seq<ComponentIndex>(), Seq(patch.First, patch.Second)),
+            ThreeVertices patch => (Seq(patch.A, patch.B, patch.C), Seq<int>()),
+        };
+        return Products.Each(corners, static (corner, at) => corner.ComponentIndexType is ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex
+                ? Fin.Succ(corner)
+                : Fault.Of(RhinoReason.Mismatched, corner.ComponentIndexType, at))
+            .Bind(held => mesh.Within(held + edges.Map(static edge => new ComponentIndex(ComponentIndexType.MeshTopologyEdge, edge))));
+    }
 }
 
 public closed record MeshEdit : GeometryEdit<Mesh> {
@@ -217,7 +218,8 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
             UnweldEdges unweld => Documents.Editing.Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, unweld.Edges, (mesh, held) => mesh.UnweldEdge(held, unweld.ModifyNormals)),
             UnweldVertices unweld => Documents.Editing.Step.At<Mesh>(ComponentIndexType.MeshTopologyVertex, unweld.Vertices, (mesh, held) => mesh.UnweldVertices(held, unweld.ModifyNormals)),
             CombineIdentical combine => Documents.Editing.Step.Write<Mesh>(mesh => IO.lift(() => ignore(mesh.Vertices.CombineIdentical(combine.IgnoreNormals, combine.IgnoreAttributes)))),
-            Align align => Documents.Editing.Step.At<Mesh>(ComponentIndexType.MeshVertex, align.Vertices, (mesh, held) => mesh.Vertices.Align(align.Distance, align.Average, Mask(mesh.Vertices.Count, held)) >= 0),
+            Align align => Documents.Editing.Step.At<Mesh>(ComponentIndexType.MeshVertex, align.Vertices, (mesh, held) =>
+                mesh.Vertices.Align(align.Distance, align.Average, held.IsEmpty ? Enumerable.Repeat(true, mesh.Vertices.Count) : Mask(mesh.Vertices.Count, held)) >= 0),
             Rebuild rebuild => Documents.Editing.Step.Then<Mesh>(mesh => Products.Of(() => Mesh.RebuildMesh(mesh, rebuild.PreserveTexture, rebuild.PreserveColors))),
             HealNaked heal => Documents.Editing.Step.Of<Mesh>(mesh => mesh.HealNakedEdges(heal.Distance)),
             MatchEdges match => Documents.Editing.Step.Of<Mesh>(mesh => mesh.MatchEdges(match.Distance, match.Ratchet)),
@@ -262,8 +264,8 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
                 rasm_rhino_mesh_edit_kind.collapse_vertex, [], [], (_, _) => new() { vertex = new() { vertex = collapse.Vertex, into = Conversions.Unset(collapse.Into) } }),
             SwapEdge swap => Documents.Editing.Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, [swap.Edge], static (mesh, held) =>
                 held.ForAll(edge => mesh.TopologyEdges.IsSwappableEdge(edge) && mesh.TopologyEdges.SwapEdge(edge))),
-            SplitEdge { At.Count: 0 } split => Documents.Editing.Step.Then<Mesh>(_ => IO.fail<Mesh>(Fault.Of(RhinoReason.OutOfRange, (split.Edge, split.At.Count)))),
-            SplitEdge { At.Count: 1 } split => Documents.Editing.Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, [split.Edge], (mesh, held) => held.ForAll(edge => split.At.ForAll(at => mesh.TopologyEdges.SplitEdge(edge, at)))),
+            SplitEdge { At: [] } split => Documents.Editing.Step.Then<Mesh>(_ => IO.fail<Mesh>(Fault.Of(RhinoReason.OutOfRange, (split.Edge, split.At.Count)))),
+            SplitEdge { At: [var at] } split => Documents.Editing.Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, [split.Edge], (mesh, held) => held.ForAll(edge => mesh.TopologyEdges.SplitEdge(edge, at))),
             SplitEdge split => Edited([new(ComponentIndexType.MeshTopologyEdge, split.Edge)], rasm_rhino_mesh_edit_kind.split_edge, [], split.At,
                 (_, at) => new() { split = new() { parameters = (double*)at, count = (nuint)split.At.Count, edge = split.Edge } }),
             Refine { Scheme: Refinement.Loop loop, NakedEdges: CreaseEdges.NakedFixed, Level: > 0 } refine => Documents.Editing.Step.Then<Mesh>(mesh =>
@@ -320,7 +322,7 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
             Partition partition => Documents.Editing.Step.Of<Mesh>(mesh => mesh.CreatePartitions(partition.Vertices, partition.Triangles)),
         };
 
-    private static bool[] Mask(int count, Seq<int> held) => held.IsEmpty ? [.. Enumerable.Repeat(true, count)] : [.. Enumerable.Range(0, count).Select(held.ToHashSet().Contains)];
+    private static bool[] Mask(int count, Seq<int> held) => [.. Enumerable.Range(0, count).Select(toHashSet(held).Contains)];
 
     private static unsafe Step<Mesh> Edited(
         Seq<ComponentIndex> components, rasm_rhino_mesh_edit_kind kind, Seq<int> indices, Seq<double> parameters, Func<nint, nint, rasm_rhino_mesh_edit_data> data)
