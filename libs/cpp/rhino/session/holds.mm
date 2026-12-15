@@ -8,7 +8,7 @@
 #include "rhino/session/session.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
-#include "rhino/values/handles.h"
+#include "rhino/values/records.h"
 
 namespace rhino::session {
 

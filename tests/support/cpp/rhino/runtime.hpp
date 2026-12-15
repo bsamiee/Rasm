@@ -15,8 +15,7 @@
 #include "bench/oracle.hpp"
 #include "rhino/session/library.h"
 #include "rhino/values/errors.h"
-#include "rhino/values/handles.h"
-#include "rhino/values/objects.h"
+#include "rhino/values/records.h"
 
 namespace rasm::bench {
 

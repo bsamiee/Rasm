@@ -11,8 +11,8 @@
 
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/handles.h"
 #include "rhino/values/outcomes.hpp"
+#include "rhino/values/records.h"
 #include "rhino/values/retirement.hpp"
 
 namespace rhino::session {

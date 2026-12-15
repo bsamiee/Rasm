@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 #include "rhino/values/errors.h"
-#include "rhino/values/handles.h"
+#include "rhino/values/records.h"
 
 #ifdef __cplusplus
 extern "C" {

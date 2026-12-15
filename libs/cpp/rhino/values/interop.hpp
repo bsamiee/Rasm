@@ -1,23 +1,30 @@
 #pragma once
 
+#include <ankerl/unordered_dense.h>
+#include <pthread.h>
+
 #include <algorithm>
 #include <bit>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <memory_resource>
+#include <mutex>
+#include <optional>
 #include <ranges>
 #include <span>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.h"
-#include "rhino/values/objects.h"
+#include "rhino/values/records.h"
 
 namespace rhino::values {
 
@@ -48,7 +55,142 @@ static_assert(Same_layout<rasm_rhino_sphere, ON_Sphere> && offsetof(rasm_rhino_s
 static_assert(Same_layout<rasm_rhino_cylinder, ON_Cylinder> && offsetof(rasm_rhino_cylinder, height1) == offsetof(ON_Cylinder, height)
               && offsetof(rasm_rhino_cylinder, height2) == offsetof(ON_Cylinder, height) + sizeof(double));
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+class Object_cursor {
+public:
+    using difference_type = std::ptrdiff_t;
+    using value_type = CRhinoObject;
+
+    explicit Object_cursor(CRhinoObjectIterator& source [[clang::lifetimebound]])
+        : source_{source}, current_{source.First()} {}
+
+    auto operator*() const noexcept -> const CRhinoObject& { return *current_; }
+
+    auto operator++() -> Object_cursor& {
+        current_ = source_.get().Next();
+        return *this;
+    }
+
+    auto operator++(int) -> void { ++*this; }
+
+    friend auto operator==(const Object_cursor& cursor, std::default_sentinel_t) noexcept -> bool { return cursor.current_ == nullptr; }
+
+private:
+    std::reference_wrapper<CRhinoObjectIterator> source_;
+    const CRhinoObject* _Nullable current_;
+};
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class Text_rows {
+public:
+    auto view(std::wstring_view text) [[clang::lifetimebound]] -> rasm_rhino_text {
+        const auto& [_, mask, replacement] = ON_UnicodeErrorParameters::MaskErrors;
+        const std::size_t capacity{text.size() * 2U};
+        auto* const units = std::pmr::polymorphic_allocator<>{&units_}.allocate_object<std::uint16_t>(capacity);
+        return {
+            .units = units,
+            .count =
+                static_cast<std::size_t>(std::max(ON_ConvertWideCharToUTF16(0, text.data(), static_cast<int>(text.size()), units, static_cast<int>(capacity), nullptr, mask, replacement, nullptr), 0))
+        };
+    }
+
+    auto view(const ON_wString& text) [[clang::lifetimebound]] -> rasm_rhino_text { return view(std::wstring_view{text.Array(), text.UnsignedLength()}); }
+
+private:
+    std::pmr::monotonic_buffer_resource units_{};
+};
+
+class Cancellation {
+public:
+    explicit Cancellation(rasm_rhino_cancellation asked) noexcept
+        : asked_{asked} {
+        std::ranges::for_each(terminator(), [this](ON_Terminator& asking) {
+            asking.SetTerminationQueryCallbackFunction(
+                [](ON__UINT_PTR context) static noexcept {
+                    const auto& [state, requested] = std::bit_cast<const Cancellation*>(context)->asked_;
+                    return requested(state);
+                },
+                std::bit_cast<ON__UINT_PTR>(this));
+        });
+    }
+
+    ~Cancellation() = default;
+    Cancellation(Cancellation&&) = delete("ON_Terminator holds this address as its callback context");
+    auto operator=(Cancellation&&) -> Cancellation& = delete("ON_Terminator holds this address as its callback context");
+
+    auto terminator() [[clang::lifetimebound]] -> std::optional<ON_Terminator&> { return asked_.requested == nullptr ? std::nullopt : std::optional<ON_Terminator&>{terminator_}; }
+
+private:
+    rasm_rhino_cancellation asked_;
+    ON_Terminator terminator_{};
+};
+
+template <typename Value>
+class Process_slots {
+public:
+    static auto slot_for(const ON_UUID& id) -> std::shared_ptr<Value> {
+        [[clang::no_destroy]] static Registry registry;
+        const std::scoped_lock lock{registry.guard};
+        auto& held = registry.entries[id];
+        return held == nullptr ? held = std::make_shared<Value>() : held;
+    }
+
+private:
+    struct Registry {
+        std::mutex guard{};
+        ankerl::unordered_dense::map<ON_UUID, std::shared_ptr<Value>, ON_UuidHasher> entries{};
+    };
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [THREADS]
+
+inline auto on_main_thread() noexcept -> bool { return pthread_main_np() != 0 && ::RhinoIsMainThread(); }
+
+// --- [LOOKUPS]
+
+inline auto document_of(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoDoc>, Rhino_error> { return present(CRhinoDoc::FromRuntimeSerialNumber(serial), Rhino_error::missing); }
+
+inline auto view_of(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoView>, Rhino_error> { return present(CRhinoView::FromRuntimeSerialNumber(serial), Rhino_error::missing); }
+
+inline auto viewport_of(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoViewport>, Rhino_error> {
+    return present(CRhinoViewport::FromRuntimeSerialNumber(serial), Rhino_error::missing);
+}
+
+inline auto object_of(const rasm_rhino_object& object) -> std::expected<std::reference_wrapper<const CRhinoObject>, Rhino_error> {
+    return present(object.document == CRhinoDoc::NullRuntimeSerialNumber ? nullptr : CRhinoObject::FromId(object.document, std::bit_cast<ON_UUID>(object.id)), Rhino_error::missing);
+}
+
+inline auto identity_of(const CRhinoObject& object) -> rasm_rhino_object { return {.document = object.DocumentRuntimeSerialNumber(), .id = std::bit_cast<rasm_rhino_uuid>(object.ModelObjectId())}; }
+
+inline auto objects_in(CRhinoObjectIterator& source [[clang::lifetimebound]]) -> std::ranges::subrange<Object_cursor, std::default_sentinel_t> {
+    return {Object_cursor{source}, std::default_sentinel};
+}
+
+inline constexpr auto uuid_less = [](const ON_UUID& left, const ON_UUID& right) static noexcept { return ON_UuidCompare(left, right) < 0; };
+
+// --- [COMPONENTS]
+
+inline auto reference_of(const rasm_rhino_object_component& stated) -> std::expected<std::optional<CRhinoObjRef>, Rhino_error> {
+    return decode_optional(
+        ON_UuidIsNil(std::bit_cast<ON_UUID>(stated.object.id)) ? std::nullopt : std::optional<const rasm_rhino_object_component&>{stated}, [](const rasm_rhino_object_component& held) static {
+            return object_of(held.object).transform([&held](const CRhinoObject& object) {
+                CRhinoObjRef reference{&object};
+                reference.SetSelectionComponent(ON_COMPONENT_INDEX{ON_COMPONENT_INDEX::Type(held.component.type), held.component.index});
+                return reference;
+            });
+        });
+}
+
+inline auto component_of(const CRhinoObjRef& reference) -> rasm_rhino_object_component {
+    return {
+        .object = {.document = reference.DocumentRuntimeSerialNumber(), .id = std::bit_cast<rasm_rhino_uuid>(reference.ObjectUuid())},
+        .component = std::bit_cast<rasm_rhino_component_index>(reference.GeometryComponentIndex())
+    };
+}
 
 // --- [ELEMENTS]
 
@@ -161,6 +303,57 @@ inline auto cylinder_of(const rasm_rhino_cylinder& cylinder) -> std::expected<ON
             return check(decoded);
         });
     });
+}
+
+// --- [TEXT]
+
+inline auto wide_text(const rasm_rhino_text& text) -> std::expected<ON_wString, Rhino_error> {
+    return require(std::in_range<int>(text.count), Rhino_error::invalid).and_then([&text] { return elements_of(text.units, text.count); }).transform([](std::span<const std::uint16_t> units) static {
+        const auto& [_, mask, replacement] = ON_UnicodeErrorParameters::MaskErrors;
+        const auto count = static_cast<int>(units.size());
+        ON_wString wide;
+        std::ranges::for_each(borrowed(wide.ReserveArray(units.size())),
+            [&](wchar_t& first) { wide.SetLength(static_cast<std::size_t>(std::max(ON_ConvertUTF16ToWideChar(0, units.data(), count, &first, count, nullptr, mask, replacement, nullptr), 0))); });
+        return wide;
+    });
+}
+
+// --- [COLORS]
+
+inline auto color_of(rasm_rhino_color color) -> ON_Color { return ON_Color{std::rotr(std::byteswap(color.argb ^ 0xFF000000U), 8)}; }
+
+inline auto argb_of(const ON_Color& color) -> std::uint32_t { return std::byteswap(std::rotl(static_cast<unsigned int>(color), 8)) ^ 0xFF000000U; }
+
+// --- [PIXELS]
+
+inline auto pixels_of(CRhinoDib& dib [[clang::lifetimebound]]) -> std::expected<rasm_rhino_pixels, Rhino_error> {
+    return require(dib.IncreaseColorDepth(32) && dib.IsAllocated(), Rhino_error::declined).transform([&dib] {
+        const std::size_t stride{dib.ScanWidth()};
+        return rasm_rhino_pixels{
+            .data = dib.FindDIBBits(),
+            .length = stride * static_cast<std::size_t>(dib.Height()),
+            .stride = stride,
+            .region = {.x = 0, .y = 0, .width = static_cast<std::int32_t>(dib.Width()), .height = static_cast<std::int32_t>(dib.Height())},
+            .format = std::to_underlying(CRhinoDisplayEngine::PixelFormat::BGRA8),
+            .pixel_size = sizeof(std::uint32_t),
+            .bottom_up = true,
+            .reserved = {}
+        };
+    });
+}
+
+inline auto rows_of(const rasm_rhino_pixels& pixels) {
+    return require(pixels.data != nullptr && pixels.pixel_size != 0U && pixels.region.width >= 0 && pixels.region.height >= 0
+                       && pixels.stride / pixels.pixel_size >= static_cast<std::size_t>(pixels.region.width),
+        Rhino_error::invalid)
+        .and_then([&pixels] { return require(pixels.region.height == 0 || pixels.stride <= pixels.length / static_cast<std::size_t>(pixels.region.height), Rhino_error::out_of_range); })
+        .and_then([&pixels] { return elements_of(static_cast<std::byte*>(pixels.data), pixels.length); })
+        .transform([pixels](std::span<std::byte> bytes) {
+            return std::views::indices(static_cast<std::size_t>(pixels.region.height)) | std::views::transform([bytes, pixels](std::size_t index) {
+                return bytes.subspan(
+                    (pixels.bottom_up ? static_cast<std::size_t>(pixels.region.height) - 1U - index : index) * pixels.stride, static_cast<std::size_t>(pixels.region.width) * pixels.pixel_size);
+            });
+        });
 }
 
 }

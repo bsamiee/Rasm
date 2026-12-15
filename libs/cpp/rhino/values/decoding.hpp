@@ -19,7 +19,7 @@
 #include <vector>
 
 #include "rhino/values/errors.hpp"
-#include "rhino/values/handles.h"
+#include "rhino/values/records.h"
 
 namespace rhino::values {
 
@@ -127,9 +127,7 @@ constexpr auto traverse(const Rows& rows, Decode decode) -> std::expected<std::v
 
 template <typename... Values>
 constexpr auto all(const std::expected<Values, Rhino_error>&... checks) noexcept -> std::expected<void, Rhino_error> {
-    const std::array<std::expected<void, Rhino_error>, sizeof...(checks)> results{(checks ? std::expected<void, Rhino_error>{} : std::unexpected{checks.error()})...};
-    const auto first = std::ranges::find_if_not(results, &std::expected<void, Rhino_error>::has_value);
-    return first == results.end() ? std::expected<void, Rhino_error>{} : *first;
+    return each(std::array<std::expected<void, Rhino_error>, sizeof...(checks)>{(checks ? std::expected<void, Rhino_error>{} : std::unexpected{checks.error()})...}, std::identity{});
 }
 
 template <typename Build, typename... Values>

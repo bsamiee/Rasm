@@ -16,7 +16,7 @@
 
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/rows.h"
+#include "rhino/values/records.h"
 
 namespace rhino::values {
 

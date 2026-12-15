@@ -22,10 +22,8 @@
 
 #include "catch2/matchers.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.h"
-#include "rhino/values/geometry.hpp"
-#include "rhino/values/pixels.hpp"
-#include "rhino/values/text.hpp"
+#include "rhino/values/interop.hpp"
+#include "rhino/values/records.h"
 
 namespace {
 
@@ -81,7 +79,7 @@ TEST_CASE("wide text masks an illegal code point without losing its neighbours",
     text.SetAt(1, illegal);
     REQUIRE(text[1] == illegal);
     rhino::values::Text_rows rows;
-    const auto encoded = rows.view(std::wstring_view{text.Array(), static_cast<std::size_t>(text.Length())});
+    const auto encoded = rows.view(text);
     CHECK_THAT(std::views::counted(encoded.units, static_cast<std::ptrdiff_t>(encoded.count)), RangeEquals(std::array<std::uint16_t, 3>{0x0041, 0xFFFD, 0x007A}));
 }
 

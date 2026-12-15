@@ -51,9 +51,8 @@ add_library(rasm-rhino-values OBJECT retirement.mm)
 set_target_properties(rasm-rhino-values PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_sources(
     rasm-rhino-values
-    PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES cancellation.h errors.h geometry.h handles.h objects.h pixels.h rows.h text.h
-    PRIVATE
-        FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES cancellation.hpp decoding.hpp geometry.hpp objects.hpp outcomes.hpp pixels.hpp registrations.hpp retirement.hpp slots.hpp text.hpp
+    PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES errors.h records.h
+    PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES decoding.hpp interop.hpp outcomes.hpp registrations.hpp retirement.hpp
 )
 target_link_libraries(rasm-rhino-values PUBLIC rasm-rhino-abi rhino_sdk_cpp::RhCore magic_enum::magic_enum unordered_dense::unordered_dense)
 foreach(header IN LISTS rhino_sdk_cpp_PRECOMPILE_HEADERS)
