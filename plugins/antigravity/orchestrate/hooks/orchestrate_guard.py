@@ -1,11 +1,4 @@
-#!/usr/bin/env -S uv run --quiet --locked --script
-# /// script
-# requires-python = ">=3.15"
-# dependencies = []
-#
-# [tool.uv]
-# prerelease = "allow"
-# ///
+#!/usr/bin/env -S python3 -I
 """Antigravity orchestrate lifecycle hook guards."""
 
 from contextlib import suppress
