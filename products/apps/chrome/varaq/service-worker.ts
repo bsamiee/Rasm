@@ -5,7 +5,7 @@ import { ExtensionError } from '@rasm/web-extension/errors';
 import { ExtensionEvents } from '@rasm/web-extension/events';
 import { Scripting } from '@rasm/web-extension/scripting';
 import { Storage } from '@rasm/web-extension/storage';
-import { Array, Clock, Data, Duration, Effect, FiberHandle, Function, MutableRef, Number, Option, Record, Result, Schema, Stream, SynchronizedRef, UndefinedOr } from 'effect';
+import { Array, Clock, Data, Duration, Effect, FiberHandle, Function, MutableRef, Number, Option, Record, Result, Schema, Semaphore, Stream, SynchronizedRef, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Capture } from '#/capture';
 import { Defaults } from '#/defaults';
@@ -212,13 +212,15 @@ const main = Effect.gen(function* () {
         Option.match(Record.get(PORT_MODES, rawPort.name), {
             onNone: () => Effect.void,
             onSome: Effect.fnUntraced(function* (mode: typeof Message.Mode.Type) {
-                const thumbs = yield* FiberHandle.make<void, never>();
+                const [thumbs, live, pushes] = yield* Effect.all([FiberHandle.make<void, never>(), FiberHandle.make<void, never>(), Semaphore.make(1)]);
                 const view = yield* Scripting.port(rawPort, Message.ViewOut, { outgoing: Message.ViewIn });
                 const send = (p: typeof Message.ViewIn.Type): Effect.Effect<void> => Effect.ignoreCause(view.send(p));
                 const closePort = Effect.sync(() => rawPort.disconnect()).pipe(Effect.ignoreCause);
-                const close = FiberHandle.clear(thumbs).pipe(Effect.andThen(closePort));
+                const close = Effect.all([FiberHandle.clear(thumbs), FiberHandle.clear(live)], UNBOUNDED).pipe(Effect.andThen(closePort));
                 const owns = (s: Session) => Option.exists(s.view, ({ port }) => port === rawPort);
                 const streamThumbs = (urls: readonly string[]) => capture.stream(urls, (url, blob) => send(Message.ViewIn.cases.Thumb.make({ url, blob }))).pipe(Effect.ignoreCause);
+                const sendSnapshot = (hostTabId: number) => Tabs.snapshot(hostTabId).pipe(Effect.flatMap((snapshot) => send(Message.ViewIn.cases.Updated.make(snapshot))));
+                const follow = (hostTabId: number) => FiberHandle.run(live, Tabs.changes.pipe(Stream.runForEach(() => Effect.ignoreCause(pushes.withPermit(sendSnapshot(hostTabId))))));
                 const closeActive = <E = never>(after: Effect.Effect<void, E> = Effect.void) => (mode === 'popup' ? close.pipe(Effect.andThen(after)) : dropSession(owns, after));
                 const onView = Message.ViewOut.match({
                     Ready:
@@ -228,7 +230,7 @@ const main = Effect.gen(function* () {
                                   const hostTabId = tabIdOrNone(activeTab);
                                   const { tabs, closed } = yield* Tabs.snapshot(hostTabId);
                                   yield* send(Message.ViewIn.cases.Init.make({ hostTabId, hostWindowId: Option.match(activeTab, { onNone: () => browser.windows.WINDOW_ID_NONE, onSome: ({ windowId }) => windowId }), by: 0, phase: 'Latched', css, tabs, closed }));
-                                  yield* FiberHandle.run(thumbs, streamThumbs(tabs.map(({ url }) => url)));
+                                  yield* Effect.all([FiberHandle.run(thumbs, streamThumbs(tabs.map(({ url }) => url))), follow(hostTabId)], UNBOUNDED);
                               })
                             : Effect.fnUntraced(function* ({ key }) {
                                   const [css, current] = yield* Effect.all([readMaterial, SynchronizedRef.get(active)], { concurrency: 'unbounded' });
@@ -244,7 +246,7 @@ const main = Effect.gen(function* () {
                                           Message.ViewIn.cases.Close.make({}),
                                       ).pipe(
                                           Effect.andThen(send(Message.ViewIn.cases.Init.make({ hostTabId: i.hostTabId, hostWindowId: i.hostWindowId, by: i.by, phase: i.phase._tag, css, tabs, closed }))),
-                                          Effect.andThen(FiberHandle.run(thumbs, streamThumbs(tabs.map(({ url }) => url)))),
+                                          Effect.andThen(Effect.all([FiberHandle.run(thumbs, streamThumbs(tabs.map(({ url }) => url))), follow(i.hostTabId)], UNBOUNDED)),
                                           Effect.as(i.with({ view: Option.some({ send, close, port: rawPort }) })),
                                       ),
                                   ).pipe(Effect.filterOrElse(Function.identity, () => closePort));
@@ -280,11 +282,7 @@ const main = Effect.gen(function* () {
                     Commit: ({ target }) => closeActive(Message.Target.match(target, { Tab: ({ tabId, windowId }) => Tabs.activate(tabId, windowId), Closed: ({ sessionId }) => Tabs.restoreClosed(sessionId) })),
                     Cancel: () => closeActive(),
                     Action: (action) => {
-                        const perform = (hostTabId: number) =>
-                            Tabs.perform(action, hostTabId).pipe(
-                                Effect.andThen(Tabs.snapshot(hostTabId)),
-                                Effect.flatMap((snapshot) => send(Message.ViewIn.cases.Updated.make(snapshot))),
-                            );
+                        const perform = (hostTabId: number) => pushes.withPermit(Tabs.perform(action, hostTabId).pipe(Effect.andThen(sendSnapshot(hostTabId))));
                         return mode === 'popup'
                             ? SynchronizedRef.get(active).pipe(Effect.flatMap(Option.match({ onSome: ({ hostTabId }) => perform(hostTabId), onNone: () => Tabs.current.pipe(Effect.map(tabIdOrNone), Effect.flatMap(perform)) })))
                             : modifySession(owns, (session) => [perform(session.hostTabId), Option.some(session)]);

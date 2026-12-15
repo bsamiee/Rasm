@@ -1,6 +1,7 @@
 import { ExtensionError } from '@rasm/web-extension/errors';
+import { ExtensionEvents } from '@rasm/web-extension/events';
 import { Storage } from '@rasm/web-extension/storage';
-import { Array, Clock, Effect, Function, Option, Record, Result, Schema, Semaphore } from 'effect';
+import { Array, Clock, Effect, Function, Option, Record, Result, Schema, Semaphore, Stream } from 'effect';
 import { Defaults } from '#/defaults';
 import type { Message } from '#/message';
 import { Rank } from '#/rank';
@@ -96,6 +97,13 @@ const Tabs = {
     activate: (tabId: number, windowId: number) => ExtensionError.call('tab activation', () => Promise.all([browser.tabs.update(tabId, { active: true }), browser.windows.update(windowId, { focused: true })])).pipe(Effect.asVoid),
     restoreClosed: (sessionId: string) => withSessions(undefined, (sessions) => ExtensionError.call('restore closed tab', () => sessions.restore(sessionId)).pipe(Effect.asVoid)),
     perform: ({ kind, tabId }: typeof Message.ViewOut.cases.Action.Type, hostTabId: number): Effect.Effect<void, ExtensionError> => ACTION_HANDLERS[kind](tabId, hostTabId),
+    changes: Stream.mergeAll(
+        [
+            ...[browser.tabs.onCreated, browser.tabs.onUpdated, browser.tabs.onRemoved, browser.tabs.onReplaced, browser.tabs.onMoved, browser.tabs.onAttached, browser.tabs.onDetached, browser.tabs.onActivated, browser.tabGroups.onUpdated].map((event: chrome.events.Event<(...args: readonly unknown[]) => void>) => ExtensionEvents.stream(event)),
+            ...Array.fromNullishOr(browser.sessions).map(({ onChanged }) => ExtensionEvents.stream(onChanged)),
+        ],
+        { concurrency: 'unbounded' },
+    ).pipe(Stream.map(Function.constVoid), Stream.buffer({ capacity: 1, strategy: 'sliding' })),
     current: read('active tab', () => browser.tabs.query({ active: true, lastFocusedWindow: true, windowType: 'normal' })).pipe(Effect.map(Array.head)),
     stepTarget: (tabs: readonly (typeof Rank.Tab.Type)[], hostTabId: number, by: number): Option.Option<typeof Rank.Tab.Type> =>
         Array.match(tabs, { onEmpty: Option.none, onNonEmpty: (present) => Array.get(present, (((by > 0 && Array.headNonEmpty(present).id !== hostTabId ? by - 1 : by) % present.length) + present.length) % present.length) }),
