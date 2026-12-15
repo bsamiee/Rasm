@@ -1,4 +1,4 @@
-#![feature(default_field_values, iterator_try_collect, nonpoison_mutex, sync_nonpoison)]
+#![feature(default_field_values, nonpoison_mutex, sync_nonpoison)]
 
 use std::io;
 

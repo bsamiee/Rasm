@@ -59,7 +59,7 @@ fn process_metrics_export_operating_system_observations_for_self_only() -> Resul
         let thread_points = thread_sum.data_points().collect::<Vec<_>>();
         assert_eq!(thread_points.iter().map(|point| point.attributes().cloned().collect::<Vec<_>>()).collect::<Vec<_>>(), vec![vec![KeyValue::new("process.pid", i64::from(pid))]]);
         #[cfg(target_os = "linux")]
-        let threads = fs_err::read_dir("/proc/self/task")?.try_collect::<Vec<_>>()?;
+        let threads = fs_err::read_dir("/proc/self/task")?.collect::<Result<Vec<_>, _>>()?;
         #[cfg(target_os = "linux")]
         assert_eq!(usize::try_from(thread_points[0].value()), Ok(threads.len()));
         thread_points[0].value()

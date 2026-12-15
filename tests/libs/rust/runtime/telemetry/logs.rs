@@ -29,7 +29,7 @@ impl io::Write for Capture {
 }
 
 impl Capture {
-    pub(super) fn records(&self) -> Result<Vec<Value>, Failure> { self.0.lock().split(|&byte| byte == b'\n').filter(|line| !line.is_empty()).map(crate::json).collect() }
+    pub(super) fn records(&self) -> serde_json::Result<Vec<Value>> { self.0.lock().split(|&byte| byte == b'\n').filter(|line| !line.is_empty()).map(serde_json::from_slice).collect() }
 }
 
 pub(super) fn format(capture: &Capture) -> impl tracing_subscriber::Layer<tracing_subscriber::Registry> + use<> {

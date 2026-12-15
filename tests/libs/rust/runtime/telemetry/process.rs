@@ -65,7 +65,7 @@ async fn file_target_flushes_ndjson_and_mirrors_only_warning_text_to_stderr() ->
     let output = rasm_testing::isolated(env!("CARGO_BIN_EXE_telemetry-fixture"), dir.path()).arg("--folder").arg(dir.path()).output().await?;
     assert!(output.status.success(), "fixture status {}; stderr {}", output.status, String::from_utf8_lossy(&output.stderr));
     let file = fs_err::tokio::read_to_string(dir.path().join("telemetry-fixture.log")).await?;
-    let records = file.lines().map(serde_json::from_str::<Value>).try_collect::<Vec<_>>()?;
+    let records = file.lines().map(serde_json::from_str::<Value>).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(records.iter().filter_map(|record| record["body"].as_str()).collect::<Vec<_>>(), vec![
         "visible before reload",
         "external warning",
@@ -145,7 +145,7 @@ async fn installed_panic_hook_exports_real_panic_as_fatal_with_location_and_stac
     let dir = directory()?;
     let output = rasm_testing::isolated(env!("CARGO_BIN_EXE_telemetry-fixture"), dir.path()).args(["--log-target", "stderr", "--panic-after-start"]).output().await?;
     assert!(!output.status.success(), "a panicking fixture exited successfully");
-    let records = output.stderr.split(|&byte| byte == b'\n').filter(|line| line.starts_with(b"{")).map(crate::json).try_collect::<Vec<_>>()?;
+    let records = output.stderr.split(|&byte| byte == b'\n').filter(|line| line.starts_with(b"{")).map(serde_json::from_slice::<Value>).collect::<Result<Vec<_>, _>>()?;
     let fatal = records.iter().find(|record| record["severity_number"] == 21).ok_or(Failure::Missing(Missing::FatalPanicRecord))?;
     assert_eq!(
         (&fatal["severity_text"], &fatal["body"], &fatal["attributes"]["exception.message"]),
