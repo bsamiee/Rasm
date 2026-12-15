@@ -1,7 +1,8 @@
 using System.Drawing;
 using NodaTime;
-using Rasm.RhinoCommon.Document;
-using Rasm.RhinoCommon.Document.Units;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Settings;
 using Rhino;
 using Rhino.Render;
@@ -20,7 +21,7 @@ public sealed class RenderSunPathAndFramingTests {
     public async Task AnnualPathsCloseWhenAlwaysLitAndClipAtBothSeasonalHorizonCrossings() {
         SunSite site = SunSite.Validated(GeoCoordinate.From(50d, 0d).ThrowIfFail(), Angle.FromDegrees(Quantities.Exact(90d)), Offset.Zero, None).ThrowIfFail();
         Sphere dome = new(new Point3d(11d, -7d, 3d), 12d);
-        SunPaths paths = await RhinoHost.RunAsync(SunPaths.Of(site, 2024, dome).OnUiThread());
+        SunPaths paths = await RhinoHost.RunAsync(SunPaths.Of(site, 2024, dome).OnMainThread);
 
         Assert.Equal(24, paths.Analemmas.Count);
         Assert.Empty(paths.Analemmas[LocalTime.Midnight]);
@@ -49,7 +50,7 @@ public sealed class RenderSunPathAndFramingTests {
     [Fact]
     public async Task InvalidDomeIsRefusedBeforeSamplingTheYear() {
         SunSite site = SunSite.Validated(GeoCoordinate.From(0d, 0d).ThrowIfFail(), Angle.FromDegrees(Quantities.Exact(0d)), Offset.Zero, None).ThrowIfFail();
-        await Expect.FailReasonAsync(SunPaths.Of(site, 2024, new Sphere(Point3d.Origin, 0d)).OnUiThread(), RhinoReason.Invalid);
+        await Expect.FailReasonAsync(SunPaths.Of(site, 2024, new Sphere(Point3d.Origin, 0d)).OnMainThread, RhinoReason.Invalid);
     }
 
     // --- [FRAMING]
@@ -63,8 +64,8 @@ public sealed class RenderSunPathAndFramingTests {
         (bool action, bool title) = await RhinoHost.RunAsync(IO.lift(() => {
             using SafeFrame frame = new() { Enabled = enabled, ActionFrameOn = actionOn, TitleFrameOn = titleOn };
             Size size = new(800, 400);
-            return (Framing.Action(frame, size).IsSome, Framing.Title(frame, size).IsSome);
-        }).OnUiThread());
+            return (new RenderRegion.Action().Of(size, frame).IsSucc, new RenderRegion.Title().Of(size, frame).IsSucc);
+        }).OnMainThread);
         Assert.Equal((expectedAction, expectedTitle), (action, title));
     }
 
@@ -82,8 +83,8 @@ public sealed class RenderSunPathAndFramingTests {
             Size size = new(800, 400);
             frame.ActionFrameLinked = linked;
             frame.TitleFrameLinked = linked;
-            return (Framing.Action(frame, size), Framing.Title(frame, size));
-        }).OnUiThread());
+            return (new RenderRegion.Action().Of(size, frame).ToOption(), new RenderRegion.Title().Of(size, frame).ToOption());
+        }).OnMainThread);
 
         Assert.Equal(Some(new Rectangle(ax, ay, aw, ah)), action);
         Assert.Equal(Some(new Rectangle(tx, ty, tw, th)), title);

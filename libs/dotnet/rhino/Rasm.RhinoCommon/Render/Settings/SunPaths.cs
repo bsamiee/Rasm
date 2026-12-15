@@ -1,4 +1,7 @@
 using NodaTime;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
+using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Settings;
 
@@ -9,45 +12,49 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
     // --- [COVERAGE]
 
     public IO<Mesh> ToMesh()
-        => Products.Transfer(static () => new Mesh(), mesh => IO.lift(() => {
-            mesh.Vertices.AddVertices(Vertices);
-            mesh.Faces.AddFaces(Faces);
-            mesh.Normals.ComputeNormals();
-            return mesh;
-        }));
+        => Products.Transfer(static () => new Mesh(), mesh =>
+            from vertices in IO.lift(() => mesh.Vertices.AddVertices(Vertices))
+            from faces in IO.lift(() => mesh.Faces.AddFaces(Faces))
+            from normals in IO.lift(() => mesh.Normals.ComputeNormals())
+            select mesh);
 
     // --- [PATHS]
 
-    private const int Hours = NodaConstants.HoursPerDay;
-
-    public static IO<SunPaths> Of(SunSite site, int year, Sphere dome)
-        => from valid in IO.lift(() => Fault.Unless(dome.IsValid, RhinoReason.Invalid, dome))
-           let days = CalendarSystem.Iso.GetDaysInYear(year)
+    public static IO<SunPaths> Of(SunSite site, int year, Sphere dome, int lineMinutes = 60, int dayStep = 1)
+        => from valid in IO.lift(() => (
+                   Fault.Unless(dome.IsValid, RhinoReason.Invalid, dome),
+                   Fault.Unless(lineMinutes > 0 && NodaConstants.MinutesPerDay % lineMinutes is 0, RhinoReason.OutOfRange, lineMinutes),
+                   Fault.Unless(dayStep > 0, RhinoReason.OutOfRange, dayStep))
+               .Apply(static (_, _, _) => unit)
+               .As())
+           let slots = NodaConstants.MinutesPerDay / lineMinutes
+           let rows = ((CalendarSystem.Iso.GetDaysInYear(year) - 1) / dayStep) + 1
            let first = new LocalDate(year, 1, 1).AtMidnight().WithOffset(site.Standard).ToInstant()
-           from last in IO.lift(() => SunSite.Universal(first + NodaTime.Duration.FromHours(days * Hours - 1)))
-           from start in IO.lift(() => SunSite.Universal(first))
-           from sky in site.Observed(Fin<ImmutableArray<Vector3d>> (sun) => Enumerable.Range(0, days * Hours).Select(hour => {
-               sun.SetDateTime(start.AddHours(hour), DateTimeKind.Utc);
-               return -sun.Vector;
-           }).ToImmutableArray())
-           let axis = Polar(site)
-           let noons = Enumerable.Range(0, days).Select(row => (Row: row, Declination: sky[row * Hours + Hours / 2] * axis)).ToImmutableArray()
-           let covered = Band(sky, noons.MaxBy(static noon => noon.Declination).Row, noons.MinBy(static noon => noon.Declination).Row)
+           from start in IO.lift(SunSite.Universal(first))
+           from last in IO.lift(SunSite.Universal(first + NodaTime.Duration.FromDays((rows - 1) * dayStep) + NodaTime.Duration.FromMinutes((slots - 1) * lineMinutes)))
+           let turn = Transform.Rotation(site.North.Radians.ToDouble() - (Math.PI / 2d), Vector3d.ZAxis, Point3d.Origin)
+           from sky in IO.lift(() => Enumerable.Range(0, rows * slots)
+               .Select(index => turn * Sun.SunDirection(
+                   site.Place.Latitude.Degrees.ToDouble(), site.Place.Longitude.Degrees.ToDouble(), start.AddDays(index / slots * dayStep).AddMinutes(index % slots * lineMinutes)))
+               .ToImmutableArray())
+           let north = Math.SinCos(site.North.Radians.ToDouble())
+           let latitude = Math.SinCos(site.Place.Latitude.Radians.ToDouble())
+           let axis = new Vector3d(latitude.Cos * north.Cos, latitude.Cos * north.Sin, latitude.Sin)
+           let noons = Enumerable.Range(0, rows).Select(row => (Row: row, Declination: sky[(row * slots) + (slots / 2)] * axis)).ToImmutableArray()
+           let covered = Band(sky, slots, noons.MaxBy(static noon => noon.Declination).Row, noons.MinBy(static noon => noon.Declination).Row)
            let corners = toSeq(covered.Flatten().Distinct()).Strict()
-           let slots = corners.AsEnumerable().Index().ToDictionary(static row => row.Item, static row => row.Index)
+           let positions = corners.AsEnumerable().Index().ToDictionary(static row => row.Item, static row => row.Index)
            select new SunPaths(
-               toMap(toSeq(Enumerable.Range(0, Hours)).Map(hour => (
-                   LocalTime.Midnight.PlusHours(hour),
-                   Arcs(toSeq(Enumerable.Range(0, days)).Map(row => sky[row * Hours + hour]).Strict()).Map(arc => arc.Map(point => Projected(dome, point)).Strict()).Strict()))),
-               corners.Map(corner => Projected(dome, corner.Low == corner.High ? sky[corner.Low] : Horizon(sky[corner.Low], sky[corner.High]))).Strict(),
-               covered.Map(polygon => new MeshFace(slots[polygon[0]], slots[polygon[1]], slots[polygon[2]], slots[polygon[^1]])).Strict());
+               toMap(toSeq(Enumerable.Range(0, slots)).Map(slot => (
+                   LocalTime.Midnight.PlusMinutes(slot * lineMinutes),
+                   Arcs(toSeq(Enumerable.Range(0, rows)).Map(row => sky[(row * slots) + slot]).Strict()).Map(arc => arc.Map(point => Projected(dome, point)).Strict()).Strict()))),
+               corners.Map(corner => Projected(dome, corner switch {
+                   { Low: var low, High: var high } when low == high => sky[low],
+                   { Low: var low, High: var high } => Horizon(sky[low], sky[high]),
+               })).Strict(),
+               covered.Map(polygon => new MeshFace(positions[polygon[0]], positions[polygon[1]], positions[polygon[2]], positions[polygon[^1]])).Strict());
 
     // --- [SKY]
-
-    private static Vector3d Polar(SunSite site) {
-        ((double northSin, double northCos), (double latitudeSin, double latitudeCos)) = (Math.SinCos(site.North.Radians.ToDouble()), Math.SinCos(site.Place.Latitude.Radians.ToDouble()));
-        return new Vector3d(latitudeCos * northCos, latitudeCos * northSin, latitudeSin);
-    }
 
     private static Seq<Seq<Vector3d>> Arcs(Seq<Vector3d> loop)
         => toSeq(Enumerable.Range(0, loop.Count)).Find(index => loop[index].Z <= 0d).Match(
@@ -61,18 +68,19 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
                 }).Arcs,
             None: () => Seq(loop.Add(loop[0])));
 
-    private static Vector3d Horizon(Vector3d from, Vector3d to) => from + (to - from) * (from.Z / (from.Z - to.Z));
+    private static Vector3d Horizon(Vector3d from, Vector3d to) => from + ((to - from) * (from.Z / (from.Z - to.Z)));
 
-    private static Seq<Seq<(int Low, int High)>> Band(ImmutableArray<Vector3d> sky, int june, int december)
+    private static Seq<Seq<(int Low, int High)>> Band(ImmutableArray<Vector3d> sky, int slots, int june, int december)
         => (from row in toSeq(Enumerable.Range(Math.Min(june, december), Math.Abs(december - june)))
-            from hour in toSeq(Enumerable.Range(0, Hours))
-            let next = (hour + 1) % Hours
-            select Seq(row * Hours + hour, row * Hours + next, (row + 1) * Hours + next, (row + 1) * Hours + hour))
-            .Bind(quad => quad.ForAll(slot => sky[slot].Z > 0d)
-                ? Seq(quad.Map(static slot => (slot, slot)))
-                : Seq(Seq(quad[0], quad[1], quad[2]), Seq(quad[0], quad[2], quad[3]))
-                    .Filter(triangle => triangle.Exists(slot => sky[slot].Z > 0d))
-                    .Map(triangle => Clipped(sky, triangle)))
+            from slot in toSeq(Enumerable.Range(0, slots))
+            let next = (slot + 1) % slots
+            select Seq((row * slots) + slot, (row * slots) + next, ((row + 1) * slots) + next, ((row + 1) * slots) + slot))
+            .Bind(quad => quad.ForAll(corner => sky[corner].Z > 0d) switch {
+                true => Seq(quad.Map(static corner => (corner, corner))),
+                false => Seq(Seq(quad[0], quad[1], quad[2]), Seq(quad[0], quad[2], quad[3]))
+                    .Filter(triangle => triangle.Exists(corner => sky[corner].Z > 0d))
+                    .Map(triangle => Clipped(sky, triangle)),
+            })
             .Strict();
 
     private static Seq<(int Low, int High)> Clipped(ImmutableArray<Vector3d> sky, Seq<int> corners)
@@ -85,5 +93,5 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
 
     private static (int Low, int High) Crossing(int from, int to) => (Math.Min(from, to), Math.Max(from, to));
 
-    private static Point3d Projected(Sphere dome, Vector3d sky) => dome.Center + dome.Radius * sky;
+    private static Point3d Projected(Sphere dome, Vector3d sky) => dome.Center + (dome.Radius * sky);
 }
