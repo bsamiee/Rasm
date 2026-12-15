@@ -5,8 +5,6 @@ import { Option, Schema, SchemaTransformation } from 'effect';
 const Size = Schema.Int.check(Schema.isGreaterThan(0));
 
 class MasterFile extends Schema.Class<MasterFile, { readonly brand: unique symbol }>('MasterFile')({ stem: Schema.NonEmptyString, size: Schema.Option(Size) }) {
-    // --- [SCHEMAS]
-
     static readonly Name = Schema.Union([Schema.TemplateLiteralParser([Schema.NonEmptyString, '-', Size, '.svg']), Schema.TemplateLiteralParser([Schema.NonEmptyString, '.svg'])]).pipe(
         Schema.decodeTo(
             MasterFile,

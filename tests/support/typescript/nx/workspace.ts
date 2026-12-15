@@ -3,7 +3,7 @@ import { globSync, mkdirSync, mkdtempDisposableSync, readdirSync, realpathSync, 
 import { url } from 'node:inspector';
 import { devNull, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative, resolve } from 'node:path';
-import { chdir, cwd, env, execPath } from 'node:process';
+import process, { chdir, cwd, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectConfiguration, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type Target, type TargetConfiguration, type TaskGraphExecutor, type Tree, workspaceRoot } from '@nx/devkit';
 import { type FileMapCache, getLastValueFromAsyncIterableIterator, interpolate, readNxJsonFromDisk, resetWorkspaceContext, runCommandsExecutor, setWorkspaceRoot } from '@nx/devkit/internal';
@@ -193,13 +193,13 @@ class Workspace {
         return [file, file === execPath && url() === undefined ? [`--process-timeout=${Math.max(1, left - Duration.toMillis(REPORTING))}ms`, '--process-timeout-worker-stacks', ...args] : args, { ...options, timeout: left }];
     }
     static prependPath(folder: string, scripts: Record.ReadonlyRecord<string, string>) {
-        writeScripts(folder, scripts, Array.dedupe([folder, ...(env['PATH']?.split(delimiter) ?? [])]).join(delimiter));
+        writeScripts(folder, scripts, Array.dedupe([folder, ...(process.env['PATH']?.split(delimiter) ?? [])]).join(delimiter));
     }
     static replacePath(folder: string, scripts: Record.ReadonlyRecord<string, string>) {
         writeScripts(folder, scripts, folder);
     }
     environment(set: NodeJS.ProcessEnv = {}) {
-        const inherited = Record.filter(env, (value, name): value is string => Predicate.isString(value) && !['NX_', 'VITEST', 'npm_'].some((prefix) => name.startsWith(prefix)) && !['NODE_ENV', 'NO_COLOR', 'VIRTUAL_ENV', 'GITHUB_ACTIONS'].includes(name));
+        const inherited = Record.filter(process.env, (value, name): value is string => Predicate.isString(value) && !['NX_', 'VITEST', 'npm_'].some((prefix) => name.startsWith(prefix)) && !['NODE_ENV', 'NO_COLOR', 'VIRTUAL_ENV', 'GITHUB_ACTIONS'].includes(name));
         return {
             ...inherited,
             NX_DAEMON: 'false',
@@ -290,7 +290,7 @@ class Workspace {
                         cause,
                         Match.value(cause).pipe(
                             Match.when(isProjectConfigurationsError, (error) => {
-                                const { title, bodyLines } = formatProjectGraphError(error, env['NX_VERBOSE_LOGGING'] === 'true');
+                                const { title, bodyLines } = formatProjectGraphError(error, process.env['NX_VERBOSE_LOGGING'] === 'true');
                                 return [title, ...bodyLines].join('\n');
                             }),
                             Match.when(Predicate.isError, ({ message }) => message),
@@ -316,7 +316,7 @@ class Workspace {
         return new Set(getFilesForOutputsBatch(this.root, [Workspace.outputs(task)]).flat());
     }
     ready(task: Task, overrides: Record.ReadonlyRecord<string, unknown> = {}) {
-        return getReadyWhen(Workspace.#task(task, overrides).task, task.graph, readProjectsConfigurationFromProjectGraph(task.graph).projects, this.root, env);
+        return getReadyWhen(Workspace.#task(task, overrides).task, task.graph, readProjectsConfigurationFromProjectGraph(task.graph).projects, this.root, process.env);
     }
     poll(task: Task, overrides: Record.ReadonlyRecord<string, unknown> = {}) {
         const probe = Option.filter(Option.fromNullishOr(this.ready(task, overrides)), ({ kind }) => kind !== 'signal' && kind !== 'logMatches');
@@ -329,7 +329,7 @@ class Workspace {
 
     // --- [HASHING]
 
-    hashed(task: Task, variables: NodeJS.ProcessEnv = env) {
+    hashed(task: Task, variables: NodeJS.ProcessEnv = process.env) {
         const { tasks, task: found } = Workspace.#task(task);
         return createTaskHasher(task.graph, readNxJsonFromDisk(this.root))
             .hashTask(found, tasks, variables)

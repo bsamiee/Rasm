@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { dirname, parse, resolve } from 'node:path';
-import { env } from 'node:process';
+import process from 'node:process';
 import { normalizePath } from '@nx/devkit';
 import { retryOnRequireEsmRace } from '@nx/devkit/internal';
 import { Array, Cause, Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
@@ -17,7 +17,7 @@ const strings = (value: unknown): readonly string[] => Option.getOrElse(decodeSt
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const handle = Effect.fnUntraced(function* ({ entry, pluginName }: { readonly entry: string; readonly pluginName: string }) {
-    Object.assign(env, { NODE_ENV: env['NODE_ENV'] ?? 'test', TEST: 'true', VITEST: 'true' });
+    Object.assign(process.env, { NODE_ENV: process.env['NODE_ENV'] ?? 'test', TEST: 'true', VITEST: 'true' });
     const folder = dirname(entry);
     const require: { (specifier: 'vite'): typeof Vite; (specifier: 'vitest/node'): { readonly resolveConfig: typeof resolveConfig }; (specifier: 'vitest/config'): { readonly configDefaults: typeof configDefaults } } = createRequire(entry);
     const resolveVitest = Effect.tryPromise({

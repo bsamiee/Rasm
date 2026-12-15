@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-import { env } from 'node:process';
+import process from 'node:process';
 import plugin from '@rasm/nx-vitest';
 import { refused } from '@rasm/testing-nx/refused';
 import { Workspace } from '@rasm/testing-nx/workspace';
@@ -92,7 +92,7 @@ describe('browser suites', () => {
 
 describe('test mode', () => {
     it('recomputes the suite when another Nx client changes NODE_ENV during resolution', async ({ workspace, onTestFinished }) => {
-        const previous = { ...env };
+        const previous = { ...process.env };
         onTestFinished(() => {
             applyDaemonEnvFromClient(previous);
         });

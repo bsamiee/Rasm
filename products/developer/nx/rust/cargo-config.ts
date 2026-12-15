@@ -1,5 +1,5 @@
 import { basename, join, posix, resolve } from 'node:path';
-import { env } from 'node:process';
+import process from 'node:process';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Option, Predicate, Record, Schema, String, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
@@ -23,7 +23,7 @@ const ConfigLayer = Schema.Struct({
 const CargoConfig = {
     files: CONFIG_FILES,
     envVars: ['CARGO_BUILD_TARGET', 'CARGO_RESOLVER_FEATURE_UNIFICATION', 'CARGO_UNSTABLE_FEATURE_UNIFICATION', 'CARGO_RESOLVER_LOCKFILE_PATH', 'CLIPPY_CONF_DIR', 'CARGO_TARGET_DIR', 'CARGO_BUILD_TARGET_DIR', 'RUSTUP_TOOLCHAIN', 'CARGO_BUILD_WARNINGS'] as const,
-    load: Effect.fnUntraced(function* <E = never, R = never>(workspaceRoot: string, cwd: string, read: (file: string) => Effect.Effect<Option.Option<string>, E, R>, readEnv: (name: string) => Option.Option<string> = (name) => Option.liftPredicate(env[name] ?? '', String.isNonEmpty)) {
+    load: Effect.fnUntraced(function* <E = never, R = never>(workspaceRoot: string, cwd: string, read: (file: string) => Effect.Effect<Option.Option<string>, E, R>, readEnv: (name: string) => Option.Option<string> = (name) => Option.liftPredicate(process.env[name] ?? '', String.isNonEmpty)) {
         const directory = resolve(workspaceRoot, cwd);
         const readOrigin = Effect.fnUntraced(function* (origin: string) {
             const files = CONFIG_FILES.map((at) => posix.join(origin, at));

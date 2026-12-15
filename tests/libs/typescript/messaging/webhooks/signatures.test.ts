@@ -82,7 +82,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { scheme, secret, id, bytes } = Fixture.vectors.standard;
         const { sender, receiver } = yield* Fixture.makePair(scheme, secret);
-        const [marked, invalid] = yield* Effect.all([sender.sign(Fixture.post(Bytes.concat([Fixture.encoder.encode('﻿'), bytes])), id), sender.sign(Fixture.post(Fixture.invalidUtf8Json), id)]);
+        const [marked, invalid] = yield* Effect.all([sender.sign(Fixture.post(Bytes.concat([Fixture.encoder.encode('\uFEFF'), bytes])), id), sender.sign(Fixture.post(Fixture.invalidUtf8Json), id)]);
         const outcomes = yield* Effect.all([
             Effect.match(receiver.verify(HttpServerRequest.fromClientRequest(marked)), { onSuccess: (delivery) => delivery.event, onFailure: ({ _tag }) => _tag }),
             Fixture.verdict(receiver, HttpClientRequest.bodyUint8Array(marked, bytes, 'application/json')),

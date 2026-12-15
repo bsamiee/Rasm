@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
-import { env, platform } from 'node:process';
+import process, { platform } from 'node:process';
 import { install } from '@rasm/nx/delivery/install';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { NxError } from '@rasm/nx/errors';
@@ -48,7 +48,7 @@ const installYak = executor(Schema.Struct({ name: Schema.NonEmptyString.annotate
             const folder = dirname(marker);
             const version = yield* Effect.flatMap(fs.readFileString(join(support, marker)), decodeVersion);
             yield* fs.stat(join(support, folder, version, MANIFEST));
-            const fixedHome = env['CFFIXED_USER_HOME'];
+            const fixedHome = process.env['CFFIXED_USER_HOME'];
             const live = join(fixedHome !== undefined && isAbsolute(fixedHome) ? fixedHome : homedir(), APPLICATION_SUPPORT, dirname(folder));
             const [existing, ...duplicates] = yield* fs.readDirectory(live).pipe(
                 Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())),

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { env } from 'node:process';
+import process from 'node:process';
 import { getOutputsForTargetAndConfiguration, readCachedProjectGraph, readJsonFile, workspaceRoot } from '@nx/devkit';
 import { type BrowserContext, type CDPSession, chromium, type ConsoleMessage, expect, type Frame, type Page, test, type WebError, type Worker } from '@playwright/test';
 import { Array, Cause, Chunk, Deferred, Duration, Effect, Equal, Exit, FiberSet, Formatter, Function, Match, MutableRef, Option, Predicate, Record, Result, Schedule, Schema, Scope, ScopedCache, Semaphore, UndefinedOr } from 'effect';
@@ -172,18 +172,18 @@ class Extension {
                     ]);
                     yield* Effect.acquireRelease(
                         Effect.sync(() => {
-                            const previous = env['PW_CHROMIUM_ATTACH_TO_OTHER'];
-                            env['PW_CHROMIUM_ATTACH_TO_OTHER'] = '1';
+                            const previous = process.env['PW_CHROMIUM_ATTACH_TO_OTHER'];
+                            process.env['PW_CHROMIUM_ATTACH_TO_OTHER'] = '1';
                             return previous;
                         }),
                         (previous) =>
                             Effect.sync(() =>
                                 UndefinedOr.match(previous, {
                                     onUndefined: () => {
-                                        Reflect.deleteProperty(env, 'PW_CHROMIUM_ATTACH_TO_OTHER');
+                                        Reflect.deleteProperty(process.env, 'PW_CHROMIUM_ATTACH_TO_OTHER');
                                     },
                                     onDefined: (prior) => {
-                                        env['PW_CHROMIUM_ATTACH_TO_OTHER'] = prior;
+                                        process.env['PW_CHROMIUM_ATTACH_TO_OTHER'] = prior;
                                     },
                                 }),
                             ),

@@ -13,7 +13,7 @@ const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const MANIFEST = (id: string, version = '1.2.3', extra = '') => `schema_version = "1.0.0"\nid = "${id}"\nversion = "${version}"\n${extra}`;
+const manifest = (id: string, version = '1.2.3', extra = '') => `schema_version = "1.0.0"\nid = "${id}"\nversion = "${version}"\n${extra}`;
 
 const Workflow = Schema.Struct({ jobs: Schema.Record(Schema.String, Schema.Struct({ steps: Schema.Array(Schema.Struct({ run: Schema.optionalKey(Schema.String), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })) })) });
 
@@ -30,9 +30,9 @@ describe('@rasm/nx-blender project inference', () => {
                 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
                 'libs/python/blender/uv.lock': ['version = 1', 'required-markers = [', `    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",`, `    "platform_machine == 'x86_64' and sys_platform == 'linux'",`, ']'].join('\n'),
                 'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*"]\n',
-                'products/apps/blender/darkroom/blender_manifest.toml': MANIFEST('darkroom', '0.1.0', 'platforms = ["windows-x64"]\n'),
+                'products/apps/blender/darkroom/blender_manifest.toml': manifest('darkroom', '0.1.0', 'platforms = ["windows-x64"]\n'),
                 'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\nversion = "0.1.0"\n',
-                'tools/blender_manifest.toml': MANIFEST('marker_tools'),
+                'tools/blender_manifest.toml': manifest('marker_tools'),
             })
             .graph(blender);
 
@@ -70,7 +70,7 @@ describe('@rasm/nx-blender project inference', () => {
         const products = Record.fromEntries(
             Array.from({ length: 20 }, (_, index) => {
                 const slug = `addon_${String(index + 1).padStart(2, '0')}`;
-                return [[`products/apps/blender/${slug}/blender_manifest.toml`, MANIFEST(slug, '0.2.0')] as const, [`products/apps/blender/${slug}/pyproject.toml`, `[project]\nname = "pkg-${slug}"\nversion = "0.2.0"\n`] as const];
+                return [[`products/apps/blender/${slug}/blender_manifest.toml`, manifest(slug, '0.2.0')] as const, [`products/apps/blender/${slug}/pyproject.toml`, `[project]\nname = "pkg-${slug}"\nversion = "0.2.0"\n`] as const];
             }).flat(),
         );
         const graph = await workspace.write({ 'libs/python/blender/uv.lock': 'version = 1\n', 'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*"]\nexclude = ["../../../products/apps/blender/addon_20"]\n', ...products }).graph(blender);
@@ -86,7 +86,7 @@ describe('@rasm/nx-blender project inference', () => {
             'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
             'libs/python/blender/uv.lock': 'version = 1\n',
             'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../tests/libs/python/blender/*"]\n',
-            'tests/libs/python/blender/extension/blender_manifest.toml': MANIFEST('rasm_extension_tests', '0.1.0'),
+            'tests/libs/python/blender/extension/blender_manifest.toml': manifest('rasm_extension_tests', '0.1.0'),
             'tests/libs/python/blender/extension/pyproject.toml': '[project]\nname = "rasm-extension-tests"\nversion = "0.1.0"\n',
             'tests/libs/python/blender/extension/test_registration.py': 'def test_reg(): pass\n',
             'tests/libs/python/blender/extension/test_callbacks.py': 'import pytest\n\n@pytest.mark.blender_ui\ndef test_callback(): pass\n',
@@ -127,14 +127,14 @@ describe('@rasm/nx-blender project inference', () => {
             .write({
                 'libs/python/blender/uv.lock': 'version = 1\n',
                 'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*", "../../../tests/products/apps/blender/*", "../../../tests/benchmarks/python/blender/*", "../../../tests/support/python/blender_host", "../../../custom-suite"]\n',
-                'products/apps/blender/darkroom/blender_manifest.toml': MANIFEST('darkroom', '0.1.0'),
+                'products/apps/blender/darkroom/blender_manifest.toml': manifest('darkroom', '0.1.0'),
                 'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\nversion = "0.1.0"\n',
                 'tests/products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom-tests"\nversion = "0.1.0"\n',
                 'tests/products/apps/blender/darkroom/test_queue.py': 'def test_q(): pass\n',
                 'tests/benchmarks/python/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-bench-darkroom"\nversion = "0.1.0"\n',
                 'tests/benchmarks/python/blender/darkroom/bench_queue.py': 'def test_bench(benchmark): pass\n',
                 'tests/support/python/blender_host/pyproject.toml': '[project]\nname = "rasm-blender-host"\nversion = "0.1.0"\n',
-                'tests/support/python/blender_host/probe_extension/blender_manifest.toml': MANIFEST('probe_extension', '0.1.0'),
+                'tests/support/python/blender_host/probe_extension/blender_manifest.toml': manifest('probe_extension', '0.1.0'),
                 'tests/benchmarks/python/blender/extension/pyproject.toml': '[project]\nname = "rasm-blender-bench"\nversion = "0.1.0"\n',
                 'tests/benchmarks/python/blender/extension/bench_load.py': 'def test_bench(benchmark): pass\n',
                 'custom-suite/pyproject.toml': '[project]\nname = "darkroom-tests"\nversion = "0.1.0"\n',
@@ -170,7 +170,7 @@ describe('@rasm/nx-blender project inference', () => {
     });
 
     it('honors custom target name overrides and rejects an empty target name', async ({ workspace }) => {
-        const graph = await workspace.write({ 'tools/blender_manifest.toml': MANIFEST('marker_tools') }).graph(blender, { packTargetName: 'bundle', checkTargetName: 'validate', installTargetName: 'deploy-local', cleanTargetName: 'wipe', attachTargetName: 'upload-gh' });
+        const graph = await workspace.write({ 'tools/blender_manifest.toml': manifest('marker_tools') }).graph(blender, { packTargetName: 'bundle', checkTargetName: 'validate', installTargetName: 'deploy-local', cleanTargetName: 'wipe', attachTargetName: 'upload-gh' });
 
         expect(Record.keys(graph.nodes['marker_tools']?.data.targets ?? {}).toSorted()).toStrictEqual(['deploy-local', 'nx-release-publish', 'upload-gh', 'validate', 'wipe', 'bundle'].toSorted());
         expect(graph.nodes['marker_tools']?.data.targets?.['deploy-local']?.dependsOn).toStrictEqual(['bundle']);
@@ -179,11 +179,11 @@ describe('@rasm/nx-blender project inference', () => {
     });
 
     it('reuses cached inference on warm passes and invalidates when blender_manifest.toml changes', async ({ workspace }) => {
-        workspace.write({ 'tools/blender_manifest.toml': MANIFEST('marker_tools', '1.0.0', 'platforms = ["macos-arm64"]\n') });
+        workspace.write({ 'tools/blender_manifest.toml': manifest('marker_tools', '1.0.0', 'platforms = ["macos-arm64"]\n') });
         const cold = await workspace.graph(blender);
         const warm = await workspace.graph(blender);
 
-        workspace.write({ 'tools/blender_manifest.toml': MANIFEST('marker_tools', '1.0.0', 'platforms = ["linux-x64"]\n') });
+        workspace.write({ 'tools/blender_manifest.toml': manifest('marker_tools', '1.0.0', 'platforms = ["linux-x64"]\n') });
         const invalidated = await workspace.graph(blender);
 
         expect(warm.nodes['marker_tools']?.data.metadata).toStrictEqual(cold.nodes['marker_tools']?.data.metadata);
@@ -207,7 +207,7 @@ describe('@rasm/nx-blender project inference', () => {
                 .flatMap(({ env = {} }) => Record.keys(env)),
         );
         const graph = await workspace
-            .write({ 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }', 'tools/blender_manifest.toml': MANIFEST('marker_tools'), 'probe/blender_manifest.toml': MANIFEST('probe_tools'), 'probe/test_smoke.py': 'def test_smoke(): pass\n' })
+            .write({ 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }', 'tools/blender_manifest.toml': manifest('marker_tools'), 'probe/blender_manifest.toml': manifest('probe_tools'), 'probe/test_smoke.py': 'def test_smoke(): pass\n' })
             .graph(blender);
 
         const { nxReleaseConfig } = await createNxReleaseConfig(graph, await createProjectFileMapUsingProjectGraph(graph), readNxJson(workspace.root).release);
@@ -224,7 +224,7 @@ describe('@rasm/nx-blender project inference', () => {
     });
 
     it('applies custom credential and storeUrl options to nx-release-publish and versionActionsOptions', async ({ workspace }) => {
-        const graph = await workspace.write({ 'tools/blender_manifest.toml': MANIFEST('marker_tools') }).graph(blender, { credential: 'CUSTOM_BLENDER_TOKEN', storeUrl: 'https://addons.example.test/' });
+        const graph = await workspace.write({ 'tools/blender_manifest.toml': manifest('marker_tools') }).graph(blender, { credential: 'CUSTOM_BLENDER_TOKEN', storeUrl: 'https://addons.example.test/' });
 
         const node = graph.nodes['marker_tools']?.data;
         const published = Schema.decodeUnknownSync(Published)(node?.targets?.['nx-release-publish']?.options);

@@ -1,5 +1,5 @@
 import { isIdentifierName, isKeyword, isStrictBindReservedWord } from '@babel/helper-validator-identifier';
-import type { ESTree, FixFn, Fixer, SourceCode, Variable } from '@oxlint/plugins';
+import type { ESTree, FixFn, Fixer, Scope, SourceCode, Variable } from '@oxlint/plugins';
 import { type Edit, Edits } from '#/ast/edits';
 import { Exports } from '#/ast/exports';
 import { Members } from '#/ast/members';
@@ -9,7 +9,16 @@ import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const VALUE = /^[a-z][\dA-Za-z]*$/v;
+const TYPES: ReadonlySet<ESTree.Node['type']> = new Set(['ClassDeclaration', 'ClassExpression', 'TSEnumDeclaration', 'TSInferType', 'TSInterfaceDeclaration', 'TSMappedType', 'TSModuleDeclaration', 'TSTypeAliasDeclaration', 'TSTypeParameter']);
+const CAMEL = /^[a-z][\dA-Za-z]*$/v;
+const PASCAL = /^(?:[A-Z]|[A-Z][\dA-Z]*[a-z][\dA-Za-z]*)$/v;
+const VALUES = { casing: 'camelCase or PascalCase', patterns: [CAMEL, PASCAL] };
+const KINDS: readonly { readonly kind: string; readonly casing: string; readonly patterns: readonly RegExp[]; readonly holds: (variable: Variable) => boolean }[] = [
+    { kind: 'type', casing: 'PascalCase', patterns: [/^[A-Z][\dA-Za-z]*$/v], holds: ({ defs }) => defs.every(({ node }) => TYPES.has(node.type)) },
+    { kind: 'function', ...VALUES, holds: ({ defs }) => defs.some(({ node }) => node.type === 'FunctionDeclaration' || Nodes.isCallable(Nodes.constant(node)?.init)) },
+    { kind: 'module value', casing: 'camelCase, PascalCase, or UPPER_SNAKE_CASE', patterns: [CAMEL, PASCAL, /^[A-Z][\dA-Z]*(?:_[\dA-Z]+)*$/v], holds: ({ scope }) => scope.type === 'module' || scope.type === 'global' },
+];
+const LOCAL = { kind: 'local', ...VALUES };
 const PRIMITIVES: ReadonlySet<ESTree.TSType['type']> = new Set(['TSBigIntKeyword', 'TSBooleanKeyword', 'TSNeverKeyword', 'TSNullKeyword', 'TSNumberKeyword', 'TSObjectKeyword', 'TSStringKeyword', 'TSSymbolKeyword', 'TSUndefinedKeyword', 'TSUnknownKeyword', 'TSVoidKeyword']);
 const SIMPLE_SCHEMAS = { Schema: ['Array', 'Literal', 'Literals', 'NonEmptyArray', 'NullOr', 'Option', 'UndefinedOr', 'optional', 'optionalKey'] };
 const TABLE_RUNNERS = new Set(['each', 'for']);
@@ -17,9 +26,18 @@ const isLoop = Nodes.is('DoWhileStatement', 'ForInStatement', 'ForOfStatement', 
 const isQuery = Nodes.is('TSTypeQuery');
 const isThis = Nodes.is('TSThisType');
 const isConditionalType = Nodes.is('TSConditionalType');
+const isAmbient = (node: ESTree.Node): node is ESTree.Node & { readonly declare: true } => 'declare' in node && node.declare;
 const isShape = Nodes.is('TSTypeLiteral', 'TSFunctionType', 'TSConstructorType', 'TSUnionType', 'TSIntersectionType', 'TSTupleType', 'TSArrayType', 'TSMappedType', 'TSTemplateLiteralType');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isShorthand = ({ parent }: ESTree.Node): boolean => {
+    const property = parent?.type === 'AssignmentPattern' ? parent.parent : parent;
+    return property?.type === 'Property' && property.shorthand;
+};
+
+const privateCase = ({ key }: ESTree.AccessorProperty | ESTree.MethodDefinition | ESTree.PropertyDefinition) =>
+    key.type === 'PrivateIdentifier' && !VALUES.patterns.some((pattern) => pattern.test(key.name)) ? [{ node: key, messageId: 'cased' as const, data: { name: `#${key.name}`, kind: 'private member', casing: VALUES.casing } }] : [];
 
 const isBindable = (name: string): boolean => isIdentifierName(name) && !isKeyword(name) && !isStrictBindReservedWord(name, true);
 
@@ -33,7 +51,10 @@ const single = (sourceCode: SourceCode, node: ESTree.VariableDeclarator, name: s
     return parent.type === 'VariableDeclaration' && parent.declarations.length === 1 ? replaced(sourceCode, parent, sourceCode.getDeclaredVariables(node)[0], Edits.remove(sourceCode, parent), name) : undefined;
 };
 
-const canRename = (variable: Variable | undefined, name: string): boolean => variable !== undefined && !Scopes.binds(variable.scope, name) && !variable.scope.through.some(({ identifier }) => identifier.name === name) && variable.references.every(({ from }) => !Scopes.binds(from, name));
+const isShadowed = ({ childScopes }: Scope, name: string): boolean => childScopes.some((child) => child.set.has(name) || isShadowed(child, name));
+
+const canRename = (variable: Variable | undefined, name: string): boolean =>
+    variable !== undefined && !Scopes.binds(variable.scope, name) && !isShadowed(variable.scope, name) && !variable.scope.through.some(({ identifier }) => identifier.name === name) && variable.references.every(({ from }) => !Scopes.binds(from, name));
 
 const rootName = (name: ESTree.TSTypeName): ESTree.IdentifierReference | undefined => {
     const root = name.type === 'TSQualifiedName' ? rootName(name.left) : name;
@@ -68,6 +89,56 @@ const callable = (sourceCode: SourceCode, node: ESTree.Node, held: ESTree.Node |
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const declarations = Rule.family(import.meta.url, {
+    'binding-case': {
+        type: 'suggestion',
+        description: 'Report a declared name off the casing its kind takes: PascalCase types, camelCase or PascalCase values, and UPPER_SNAKE_CASE module constants',
+        messages: { cased: { fix: '`{{name}}` names a {{kind}}, write it in {{casing}}' } },
+        check: {
+            Program: (_, { sourceCode }) =>
+                sourceCode.scopeManager.scopes
+                    .flatMap(({ variables }) => variables)
+                    .flatMap((variable) => {
+                        const {
+                            name,
+                            defs: [definition],
+                            identifiers: [identifier],
+                            references,
+                        } = variable;
+                        const bare = name.replaceAll(/^_+|(?<!_)_+$/gv, '');
+                        const { kind, casing, patterns } = KINDS.find(({ holds }) => holds(variable)) ?? LOCAL;
+                        return definition === undefined ||
+                            identifier === undefined ||
+                            definition.type === 'ImportBinding' ||
+                            isShorthand(identifier) ||
+                            references.some((reference) => !reference.init && isShorthand(reference.identifier)) ||
+                            isAmbient(definition.node) ||
+                            Nodes.closest(definition.node, isAmbient) !== undefined ||
+                            bare === '' ||
+                            name.includes('$') ||
+                            patterns.some((pattern) => pattern.test(bare))
+                            ? []
+                            : [{ variable, definition, identifier, bare, kind, casing }];
+                    })
+                    .map(({ variable, definition, identifier, bare, kind, casing }) => {
+                        const target = variable.name.replace(
+                            bare,
+                            bare
+                                .split('_')
+                                .filter((word) => word !== '')
+                                .map((word, position) => {
+                                    const lower = word === word.toUpperCase() ? word.toLowerCase() : word;
+                                    return position === 0 && kind !== 'type' ? lower : `${lower.charAt(0).toUpperCase()}${lower.slice(1)}`;
+                                })
+                                .join(''),
+                        );
+                        const isRenamable = !Exports.has(sourceCode, definition.node) && Scopes.reads(variable).every(({ parent }) => parent?.type !== 'ExportSpecifier') && isBindable(target) && canRename(variable, target);
+                        return { node: identifier, messageId: 'cased' as const, data: { name: variable.name, kind, casing }, to: isRenamable ? (): Edit[] => [{ range: [identifier.range[0], identifier.range[0] + variable.name.length], text: target }, ...Edits.rename(variable, target)] : undefined };
+                    }),
+            AccessorProperty: privateCase,
+            MethodDefinition: privateCase,
+            PropertyDefinition: privateCase,
+        },
+    },
     'no-aliased-binding': {
         type: 'suggestion',
         description: 'Report a second name bound to an import, export, destructured key, type, or constant',
@@ -108,7 +179,7 @@ const declarations = Rule.family(import.meta.url, {
             'ObjectPattern > Property[shorthand=false]': (node: ESTree.BindingProperty & { readonly parent: ESTree.ObjectPattern }, { sourceCode }) => {
                 const name = Nodes.key(node) ?? '';
                 const local = node.value.type === 'AssignmentPattern' ? node.value.left : node.value;
-                const isRenamed = local.type === 'Identifier' && local.name !== name && isBindable(name) && (!VALUE.test(local.name) || VALUE.test(name));
+                const isRenamed = local.type === 'Identifier' && local.name !== name && isBindable(name) && (!CAMEL.test(local.name) || CAMEL.test(name));
                 const variable = isRenamed ? Scopes.declared(sourceCode, local) : undefined;
                 const isOmitted = variable?.references.every((reference) => !reference.isRead()) === true && node.parent.properties.at(-1)?.type === 'RestElement';
                 const text = node.value.type === 'AssignmentPattern' ? `${name} = ${sourceCode.getText(node.value.right)}` : name;

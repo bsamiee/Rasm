@@ -2,7 +2,7 @@ import { realpathSync, statSync } from 'node:fs';
 import { createRequire, registerHooks } from 'node:module';
 import { availableParallelism } from 'node:os';
 import { isAbsolute, join, relative, sep } from 'node:path';
-import { env } from 'node:process';
+import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parentPort, Worker } from 'node:worker_threads';
 import { layer } from '@effect/platform-node/NodeWorker';
@@ -31,7 +31,7 @@ const EvaluateRpc = RpcGroup.make(
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const poolLayer = (fresh: boolean) => {
-    const options = { env: { ...env, NODE_OPTIONS: [...Array.fromNullishOr(env['NODE_OPTIONS']), '--disable-warning=ExperimentalWarning', '--experimental-import-meta-resolve'].join(' ') } };
+    const options = { env: { ...process.env, NODE_OPTIONS: [...Array.fromNullishOr(process.env['NODE_OPTIONS']), '--disable-warning=ExperimentalWarning', '--experimental-import-meta-resolve'].join(' ') } };
     return RpcClient.layerProtocolWorker(fresh ? { size: 1, concurrency: 1 } : { minSize: 0, maxSize: POOL_MAX, concurrency: 1, timeToLive: Duration.millis(500) }).pipe(Layer.provide(layer(() => new Worker(new URL(import.meta.url), options))));
 };
 const pooled = ManagedRuntime.make(poolLayer(false));
@@ -41,7 +41,7 @@ const toEvaluateError = (cause: unknown): typeof EvaluateError.Type => (Error.is
 
 const evaluate = Effect.fnUntraced(function* <S extends Schema.Decoder<object>>(spec: { readonly worker: string; readonly reply: S; readonly task?: Record.ReadonlyRecord<string, unknown>; readonly fresh?: boolean; readonly source?: { readonly workspaceRoot: string; readonly file: string } }) {
     const { worker, reply, task = {}, fresh = false, source } = spec;
-    const payload = { worker, env: Record.filter(env, Predicate.isString), task, ...(source !== undefined && { source: { workspaceRoot: source.workspaceRoot, entry: join(source.workspaceRoot, source.file) } }) };
+    const payload = { worker, env: Record.filter(process.env, Predicate.isString), task, ...(source !== undefined && { source: { workspaceRoot: source.workspaceRoot, entry: join(source.workspaceRoot, source.file) } }) };
     const call = RpcClient.make(EvaluateRpc).pipe(
         Effect.flatMap((client) => client.Evaluate(payload)),
         Effect.mapError((error) => new Cause.UnknownError(Predicate.isObject(error) && 'message' in error && Predicate.isString(error.message) ? Object.assign(new Error(error.message), 'stack' in error && Predicate.isString(error.stack) ? { stack: error.stack } : {}) : error, source?.file ?? worker)),
@@ -83,19 +83,19 @@ const runWorker = Effect.fnUntraced(function* () {
         },
     });
     const handlers = EvaluateRpc.toLayer({
-        Evaluate: Effect.fnUntraced(function* ({ worker, env: stated, source, task }) {
+        Evaluate: Effect.fnUntraced(function* ({ worker, env, source, task }) {
             type Reply = Record.ReadonlyRecord<string, unknown>;
             const loadedModule = yield* Effect.tryPromise({ try: (): Promise<{ readonly handle?: (input: Reply, getEdges: () => readonly (readonly [string, string])[]) => Reply | Promise<Reply> | Effect.Effect<Reply, Error> }> => import(worker), catch: toEvaluateError });
             const handle = yield* UndefinedOr.match(loadedModule.handle, { onUndefined: () => Effect.fail({ message: `${worker} exports no handle function` }), onDefined: Effect.succeed });
-            Record.keys<string, unknown>(env).forEach((key) => {
-                Reflect.deleteProperty(env, key);
+            Record.keys<string, unknown>(process.env).forEach((key) => {
+                Reflect.deleteProperty(process.env, key);
             });
-            Object.assign(env, stated);
+            Object.assign(process.env, env);
             recording.edges = [];
             const edges = yield* UndefinedOr.match(source, {
                 onUndefined: () => Effect.succeed(() => Array.empty<readonly [string, string]>()),
                 onDefined: Effect.fnUntraced(function* (current) {
-                    const envHash = hashObject(stated);
+                    const envHash = hashObject(env);
                     const entry = Option.getOrElse(Option.liftThrowable((p: string) => realpathSync(p))(current.entry), () => current.entry);
                     recording.source = Option.some({ entry, envHash, root: yield* Cache.get(realpaths, current.workspaceRoot) });
                     (cjsMtimes.size >= MAX_GRAPH_ENTRIES ? [cjsMtimes] : []).forEach((m) => m.clear());

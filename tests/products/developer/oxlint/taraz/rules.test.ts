@@ -15,6 +15,32 @@ const CASES: Record.ReadonlyRecord<
     string,
     { readonly valid: readonly string[]; readonly invalid: readonly (Pick<RuleTester.InvalidTestCase, 'code' | 'options'> & { readonly errors: readonly (readonly [messageId: string, line: number, suggestions?: RuleTester.ErrorSuggestion[] | null])[]; readonly output?: string })[] }
 > = {
+    'binding-case': {
+        valid: [
+            `type ItemRow = { id: string }; const MAX_DEPTH = 3; const Item = make(); const read = (fileName) => fileName; export { MAX_DEPTH, Item, read };`,
+            `import { some_name } from 'x'; declare const HOST_VALUE: string; const build = (Key) => ({ Key }); export { some_name, HOST_VALUE, build };`,
+            `const { CLAUDE_SESSION } = process.env; const _ = 1; const $state = 2; const read = () => { const default_ = 3; return default_; }; class A { #Message = 1; #count = 2; }`,
+        ],
+        invalid: [
+            {
+                code: `type item_row = { id: string };\nconst RENDER = (name) => name;\nexport { RENDER };`,
+                output: `type ItemRow = { id: string };\nconst RENDER = (name) => name;\nexport { RENDER };`,
+                errors: [
+                    ['cased', 1],
+                    ['cased', 2],
+                ],
+            },
+            {
+                code: `const read = () => {\nconst FILE_NAME = 1;\nreturn FILE_NAME; };\nclass A { #raw_value = 1; }`,
+                output: `const read = () => {\nconst fileName = 1;\nreturn fileName; };\nclass A { #raw_value = 1; }`,
+                errors: [
+                    ['cased', 2],
+                    ['cased', 4],
+                ],
+            },
+            { code: `const run = (file_name) => {\nconst fileName = 1;\nreturn [file_name, fileName]; };`, errors: [['cased', 1]] },
+        ],
+    },
     'no-aliased-binding': {
         valid: [
             `import { delete as remove } from 'x'; const { 'data-id': id } = node; export { remove, id };`,

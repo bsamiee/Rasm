@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { env } from 'node:process';
+import process from 'node:process';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { createProjectGraphAsync, readCachedProjectGraph, type ProjectGraph, type TargetConfiguration } from '@nx/devkit';
@@ -44,7 +44,7 @@ const output = (file: string, values: Readonly<Record<string, unknown>>) =>
         ),
     );
 
-const { PROJECTS, SPECIFIER, PREID, FIRST_RELEASE, DRY_RUN } = env;
+const { PROJECTS, SPECIFIER, PREID, FIRST_RELEASE, DRY_RUN } = process.env;
 const selection = { projects: PROJECTS?.match(/[^\s,]+/gv) ?? [], ...(SPECIFIER && { specifier: SPECIFIER }), ...(PREID && { preid: PREID }), ...(FIRST_RELEASE === 'true' && { firstRelease: true }) };
 const stage = { stageChanges: true, gitCommit: false, gitTag: false, gitPush: false };
 const publishTargets = { attach: 'attach', publish: 'nx-release-publish' } as const;
@@ -209,4 +209,4 @@ const dispatch = Effect.fnUntraced(function* (inputs: Dispatch) {
     yield* Array.match(notes, { onEmpty: () => Effect.void, onNonEmpty: (changed) => prepare(changed, inputs, resumed) });
 });
 
-runMain((DRY_RUN === 'false' ? dispatch : preview)(readDispatch(env)).pipe(Effect.provide(layer)));
+runMain((DRY_RUN === 'false' ? dispatch : preview)(readDispatch(process.env)).pipe(Effect.provide(layer)));

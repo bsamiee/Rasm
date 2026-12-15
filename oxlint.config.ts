@@ -63,6 +63,7 @@ export default defineConfig({
         curly: ['error', 'multi-line'],
         'func-names': ['error', 'as-needed', { generators: 'never' }],
         'id-length': 'off',
+        'id-match': 'off',
         'max-classes-per-file': 'off',
         'max-depth': 'off',
         'max-lines': 'off',
@@ -136,6 +137,7 @@ export default defineConfig({
                     { name: 'node:crypto', importNames: ['getRandomValues', 'randomBytes', 'randomInt', 'randomUUID'], message: 'Generate identifiers and bytes through `SecureRandom` from `effect/crypto`' },
                     { name: 'node:perf_hooks', message: 'Read monotonic time through `Clock` from `effect`' },
                     { name: 'node:process', importNames: ['hrtime', 'nextTick'], message: 'Read monotonic time through `Clock`, and yield through `Effect.yieldNow`' },
+                    { name: 'node:process', importNames: ['env'], message: 'Read `process.env` at each use, as the `env` export keeps the object `process.env` held at import and misses a replaced environment' },
                     ...['node:timers', 'node:timers/promises'].map((name) => ({ name, message: 'Schedule delays and intervals through `Effect.sleep`, `Effect.repeat` with a `Schedule`, or `Effect.yieldNow`' })),
                     { name: 'papaparse', message: 'Parse CSV through `Csv` from `effect/encoding`' },
                     { name: 'pretty-bytes', message: 'Format byte sizes through `ByteSize` from `effect`' },
@@ -212,6 +214,7 @@ export default defineConfig({
 
         // --- [NODE]
 
+        'node/no-process-env': 'off',
         'node/no-sync': 'off',
         'node/no-top-level-await': 'off',
 
@@ -361,6 +364,7 @@ export default defineConfig({
         { files: ['**/adobe/platform/uxp/host.ts'], rules: { 'typescript/no-implied-eval': 'off', 'typescript/no-unsafe-call': 'off' } },
         { files: ['**/adobe/platform/extendscript/vite.ts'], rules: { 'oxc/no-this-in-exported-function': 'off' } },
         { files: ['**/*.test.ts', '**/*.spec.ts', '**/tests/**/*.ts'], rules: { 'effecttsgo/async-function': 'off' } },
+        { files: ['**/*.config.ts', '**/*.js', '**/*.test.ts', '**/*.spec.ts', '**/developer/**', '**/tests/**'], rules: { 'effecttsgo/process-env': 'off', 'effecttsgo/process-env-in-effect': 'off' } },
         {
             files: ['**/libs/typescript/{data,documents,graphics,typography,messaging,network,observability,web}/**/*.ts', '**/products/{apps/chrome,web}/**/*.ts'],
             excludeFiles: ['**/*.node.ts', '**/node.ts', '**/bun.ts', '**/*.config.ts', '**/vite*.ts', '**/codegen.ts', '**/codegen/**', '**/testing/**', '**/*.test.ts', '**/*.spec.ts', '**/tests/**', '**/libs/typescript/messaging/schema-registry/**', '**/libs/typescript/network/ssh/**'],

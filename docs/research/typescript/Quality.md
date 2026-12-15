@@ -66,7 +66,7 @@ Type checking and linting split responsibilities with zero duplicate runs:
 
 ## [03]-[AST_GREP_AND_FORMATTING]
 
-`tools/ast-grep/rules/typescript/` catches structural patterns type-aware Oxlint misses:
+`tools/ast-grep/rules/typescript/` caught these patterns until `oxlint-plugin-taraz` absorbed them, as its rules read scopes and import sources a syntax pattern misses:
 - `effect/no-run-in-effect-callback.yml` catches `Effect.run*` in `map`/`sync`/`promise`/`tap`/`try`/`Stream.map`/`Ref.update` (beyond `Effect.gen`)
 - `effect/no-native-timer.yml` catches `AbortSignal.timeout`, `process.nextTick`, and qualified `globalThis`/`window`/`self` timers
 - `effect/no-function-scoped-schema.yml` flags function-scoped `Schema.*`, `UiSchema.TaggedEnum`, `Route.make`, and `Route.union` allocations

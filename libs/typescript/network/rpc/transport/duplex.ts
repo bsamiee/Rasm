@@ -25,7 +25,7 @@ interface DialOptions<Local extends Rpc.Any, Remote extends Rpc.Any, Flatten ext
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const NOOP_DELIVER = () => Effect.void;
+const noopDeliver = () => Effect.void;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -70,8 +70,8 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
     const currentError = MutableRef.make<Option.Option<RpcClientError.RpcClientError>>(Option.none());
     const connected = MutableRef.make(false);
     const parserRef = MutableRef.make(serialization.makeUnsafe());
-    const deliverRequestRef = MutableRef.make<(clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void>>(NOOP_DELIVER);
-    const deliverResponseRef = MutableRef.make<(clientId: number, message: RpcMessage.FromServerEncoded) => Effect.Effect<void>>(NOOP_DELIVER);
+    const deliverRequestRef = MutableRef.make<(clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void>>(noopDeliver);
+    const deliverResponseRef = MutableRef.make<(clientId: number, message: RpcMessage.FromServerEncoded) => Effect.Effect<void>>(noopDeliver);
     const activeClientIdsRef = MutableRef.make<ReadonlySet<number>>(new Set());
 
     const writeSafe = (chunk: Uint8Array | string | Socket.CloseEvent): Effect.Effect<void, Socket.SocketError> => terminal.pipe(Deferred.await, Effect.raceFirst(writer.write(chunk)));

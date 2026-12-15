@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs';
 import { createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
 import { dirname, resolve } from 'node:path';
-import process, { arch, env, platform, versions } from 'node:process';
+import process, { arch, platform, versions } from 'node:process';
 import { buffer } from 'node:stream/consumers';
 import { format, promisify } from 'node:util';
 import { deserialize, serialize } from 'node:v8';
@@ -44,10 +44,10 @@ const runGroup = Effect.fnUntraced(
         const entry = resolve(root, config);
         yield* Effect.acquireRelease(
             Effect.sync(() => {
-                const stated = { NODE_ENV: env['NODE_ENV'] ?? 'test', PWD: dirname(entry), TEST: 'true', VITEST: 'true' };
-                const saved = { cwd: process.cwd(), exitCode: process.exitCode, env: Record.map(stated, (_, key) => env[key]) };
+                const stated = { NODE_ENV: process.env['NODE_ENV'] ?? 'test', PWD: dirname(entry), TEST: 'true', VITEST: 'true' };
+                const saved = { cwd: process.cwd(), exitCode: process.exitCode, env: Record.map(stated, (_, key) => process.env[key]) };
                 process.chdir(stated.PWD);
-                Object.assign(env, stated);
+                Object.assign(process.env, stated);
                 process.exitCode = undefined;
                 return saved;
             }),
@@ -56,9 +56,9 @@ const runGroup = Effect.fnUntraced(
                     process.chdir(saved.cwd);
                     process.exitCode = saved.exitCode;
                     Struct.keys(saved.env).forEach((key) => {
-                        Reflect.deleteProperty(env, key);
+                        Reflect.deleteProperty(process.env, key);
                     });
-                    Object.assign(env, Record.filter(saved.env, Predicate.isNotUndefined));
+                    Object.assign(process.env, Record.filter(saved.env, Predicate.isNotUndefined));
                 }),
         );
         const require: (specifier: 'vitest/node') => { readonly createVitest: (options: CliOptions & { readonly benchmarkOnly?: boolean }) => Promise<Vitest>; readonly parseCLI: typeof parseCLI; readonly TestsNotFoundError: typeof TestsNotFoundError; readonly version: string } = createRequire(entry);
@@ -175,7 +175,7 @@ const runGroup = Effect.fnUntraced(
 
 const fork = Effect.fnUntraced(function* (request: typeof Request.Type, environment?: Record.ReadonlyRecord<string, string>) {
     const encoded = yield* Schema.encodeEffect(Request)(request);
-    return yield* ChildProcess.make(process.execPath, [import.meta.filename], { env: { ...env, ...environment }, detached: false, stdin: Stream.succeed(serialize(encoded)), stdout: 'inherit', stderr: 'inherit', additionalFds: { fd3: { type: 'output' } } }).pipe(
+    return yield* ChildProcess.make(process.execPath, [import.meta.filename], { env: { ...process.env, ...environment }, detached: false, stdin: Stream.succeed(serialize(encoded)), stdout: 'inherit', stderr: 'inherit', additionalFds: { fd3: { type: 'output' } } }).pipe(
         Effect.flatMap((handle) =>
             Effect.zipWith(
                 handle.getOutputFd(3).pipe(Stream.runCollect),
@@ -199,7 +199,7 @@ const run = Object.assign(
         const browser = target?.executor !== undefined && parseExecutor(target.executor)[1] === 'browser';
         const groups = Record.values(Array.groupBy(tasks, ({ options }) => hashObject(Struct.omit(options, ['projects', 'attachmentsDir']))));
         const maxWorkers = groups.length > 1 ? Number.max(1, Math.floor(availableParallelism() / groups.length)) : undefined;
-        const inProcess = groups.length === 1 && !browser && env['VITEST'] !== 'true';
+        const inProcess = groups.length === 1 && !browser && process.env['VITEST'] !== 'true';
         return Stream.fromIterable(groups).pipe(
             Stream.mapEffect(
                 Effect.fnUntraced(function* (group) {

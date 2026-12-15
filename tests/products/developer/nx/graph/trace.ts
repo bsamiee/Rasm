@@ -3,7 +3,7 @@ import childProcess from 'node:child_process';
 import fs from 'node:fs';
 import { registerHooks, syncBuiltinESMExports } from 'node:module';
 import { delimiter } from 'node:path';
-import { env } from 'node:process';
+import process from 'node:process';
 import { pathToFileURL, URL } from 'node:url';
 import { getCallSites } from 'node:util';
 import workerThreads from 'node:worker_threads';
@@ -35,7 +35,7 @@ const wrap = <O extends object, K extends keyof O & string>(owner: O, names: rea
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { GRAPH_TRACE, GRAPH_PLUGINS, GRAPH_NX } = env;
+const { GRAPH_TRACE, GRAPH_PLUGINS, GRAPH_NX } = process.env;
 assert.ok(GRAPH_TRACE !== undefined && GRAPH_PLUGINS !== undefined && GRAPH_NX !== undefined);
 const traced = fs.openSync(GRAPH_TRACE, 'a');
 const owners = GRAPH_PLUGINS.split(delimiter).flatMap(locations);

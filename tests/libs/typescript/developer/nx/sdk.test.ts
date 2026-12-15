@@ -1,6 +1,6 @@
 import { chmodSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { execPath, env } from 'node:process';
+import process, { execPath } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { DependencyType } from '@nx/devkit';
 import { FsTree } from '@nx/devkit/internal';
@@ -154,7 +154,7 @@ describe('worker evaluate pool', () => {
         vi.stubEnv('RASM_WORKER_SYNC_TEST', 'second');
         const second = await Effect.runPromise(evaluate({ worker, reply: Reply, source, task: { mutate: false } }));
 
-        expect([first.label, second.label, env['RASM_WORKER_LEAK_TEST']]).toStrictEqual(['first:clean', 'second:clean', undefined]);
+        expect([first.label, second.label, process.env['RASM_WORKER_LEAK_TEST']]).toStrictEqual(['first:clean', 'second:clean', undefined]);
     });
 
     it('isolates module-level worker state across evaluations when fresh is true', async ({ workspace }) => {

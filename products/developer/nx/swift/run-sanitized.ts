@@ -1,6 +1,6 @@
 import { availableParallelism } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
-import { cwd, env } from 'node:process';
+import process, { cwd } from 'node:process';
 import { run } from '@rasm/process/child/run';
 import { Config, Effect, FileSystem, Function, Match, Option, Predicate, Record } from 'effect';
 import type { ChildProcess, CommandLine } from 'effect/process';
@@ -16,7 +16,7 @@ const SWIFT_JOB_ACTIONS = new Set(['build', 'test']);
 const sanitizedEnv = Effect.fnUntraced(function* (overrides?: ChildProcess.CommandOptions['env']) {
     const count = yield* Config.withDefault(Config.Int('GIT_CONFIG_COUNT'), 0);
     const cleared = Record.map(
-        Record.filter(env, (_, name) => name.startsWith('NX_') || STRIPPED_VARIABLES.has(name)),
+        Record.filter(process.env, (_, name) => name.startsWith('NX_') || STRIPPED_VARIABLES.has(name)),
         Function.constUndefined,
     );
     return { ...cleared, GIT_CONFIG_COUNT: `${count + 1}`, [`GIT_CONFIG_KEY_${count}`]: 'status.branch', [`GIT_CONFIG_VALUE_${count}`]: 'false', ...overrides };

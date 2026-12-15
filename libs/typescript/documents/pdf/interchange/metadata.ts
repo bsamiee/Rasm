@@ -22,7 +22,7 @@ const NAMESPACES = {
     pdfaSchema: 'http://www.aiim.org/pdfa/ns/schema#',
     pdfaProperty: 'http://www.aiim.org/pdfa/ns/property#',
 } as const;
-const PACKET = Record.map({ begin: 'begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"', end: 'end="w"' }, (data): Xml.ProcessingInstruction => ({ _tag: 'ProcessingInstruction', target: 'xpacket', data }));
+const PACKET = Record.map({ begin: 'begin="\uFEFF" id="W5M0MpCehiHzreSzNTczkc9d"', end: 'end="w"' }, (data): Xml.ProcessingInstruction => ({ _tag: 'ProcessingInstruction', target: 'xpacket', data }));
 const FRESH: readonly Xml.Event[] = [
     PACKET.begin,
     ...Xml.toEvents({ name: 'x:xmpmeta', namespace: NAMESPACES.x, localName: 'xmpmeta', attributes: { 'xmlns:x': NAMESPACES.x }, children: [{ name: 'rdf:RDF', namespace: NAMESPACES.rdf, localName: 'RDF', attributes: { 'xmlns:rdf': NAMESPACES.rdf }, children: [] }] }),

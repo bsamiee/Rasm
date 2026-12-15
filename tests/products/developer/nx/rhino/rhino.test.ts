@@ -24,7 +24,7 @@ vi.mock(import('node:process'), async (actual) => ({
 
 const { it } = Workspace;
 const host = vi.hoisted((): { platform: NodeJS.Platform } => ({ platform: 'darwin' }));
-const CSPROJ = ({ version, targetExt = '.rhp', extra = '' }: { readonly version?: string; readonly targetExt?: string; readonly extra?: string } = {}) =>
+const csproj = ({ version, targetExt = '.rhp', extra = '' }: { readonly version?: string; readonly targetExt?: string; readonly extra?: string } = {}) =>
     `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n    <TargetExt>${targetExt}</TargetExt>\n    <IsPublishable>true</IsPublishable>\n${version === undefined ? '' : `    <Version>${version}</Version>\n`}  </PropertyGroup>\n${extra}</Project>\n`;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -41,7 +41,7 @@ describe('Yak and Rhino target inference', () => {
     ])('derives Yak --platform ($expected) and metadata.platforms from MSBuild SupportedPlatform', async ({ platforms, expected, metadataPlatforms }, { workspace }) => {
         host.platform = 'darwin';
         const graph = await workspace
-            .write({ 'apps/Arches/Arches.csproj': CSPROJ({ version: '0.1.0', extra: platforms }), 'libs/Plain/Plain.csproj': '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>\n' })
+            .write({ 'apps/Arches/Arches.csproj': csproj({ version: '0.1.0', extra: platforms }), 'libs/Plain/Plain.csproj': '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>\n' })
             .graph(plugin, { outputPath: 'out/package', source: 'out/publish' });
         const target = graph.nodes['Arches']?.data.targets;
         const packOptions = Schema.decodeUnknownSync(packYak.options)(target?.['pack']?.options);
@@ -102,7 +102,7 @@ describe('Yak and Rhino target inference', () => {
             jobs: { packages },
         } = await workflow.pipe(Effect.flatMap(Schema.decodeUnknownEffect(Workflow)), Effect.runPromise);
         const publishing = packages.steps.filter(({ run }) => run !== undefined && /\bnx run-many --targets=nx-release-publish\b/v.test(run));
-        const graph = await workspace.write({ 'apps/Arches/Arches.csproj': CSPROJ({ version: '0.1.0' }) }).graph(plugin);
+        const graph = await workspace.write({ 'apps/Arches/Arches.csproj': csproj({ version: '0.1.0' }) }).graph(plugin);
         const { credentials } = Schema.decodeUnknownSync(PublishOptions)(graph.nodes['Arches']?.data.targets?.['nx-release-publish']?.options);
 
         expect(credentials).toStrictEqual(['YAK_TOKEN']);
@@ -119,7 +119,7 @@ describe('pack and install executors', () => {
         const graph = await workspace
             .install(import.meta.resolve('@rasm/nx-rhino/package.json'))
             .write({
-                'apps/Arches/Arches.csproj': CSPROJ({ version: '0.1.0', extra: '<ItemGroup><SupportedPlatform Remove="@(SupportedPlatform)" /><SupportedPlatform Include="macOS" /></ItemGroup>' }),
+                'apps/Arches/Arches.csproj': csproj({ version: '0.1.0', extra: '<ItemGroup><SupportedPlatform Remove="@(SupportedPlatform)" /><SupportedPlatform Include="macOS" /></ItemGroup>' }),
                 'out/publish/manifest.yml': "name: Arches\nversion: 0.1.0\nauthors:\n- Suite\ndescription: 'Rhino arches plug-in'\n",
                 'out/publish/Arches.rhp': 'plugin binary',
                 'out/publish/old-0.0.1-mac.yak': 'ignored stale archive in publish dir',
@@ -145,7 +145,7 @@ describe('pack and install executors', () => {
         const graph = await workspace
             .install(import.meta.resolve('@rasm/nx-rhino/package.json'))
             .write({
-                'rhino/Marker.csproj': CSPROJ(),
+                'rhino/Marker.csproj': csproj(),
                 'rhino/project.json': Formatter.formatJson({ name: 'Marker', targets: { build: { executor: 'nx:noop', outputs: ['{workspaceRoot}/out/publish'] } } }),
                 'out/publish/manifest.yml': "name: Marker\nversion: 1.2.3\nauthors:\n- Suite\ndescription: 'Marks points'\n",
                 'out/publish/Marker.rhp': 'plugin binary',
@@ -169,7 +169,7 @@ describe('pack and install executors', () => {
         Workspace.prependPath(join(workspace.root, '.bin'), {
             yak: `set -e\nprintf '%s\\n' "$PWD" "$*" >> '${log}'\ntest "$HOME" = "$CFFIXED_USER_HOME"\ntest -d "$HOME/${support}"\npackage="$HOME/${support}/packages/Arch-Tools"\nmkdir -p "$package/0.1.0"\nprintf '0.1.0\\n' > "$package/manifest.txt"\nprintf '%s' '${manifest}' > "$package/0.1.0/manifest.yml"`,
         });
-        workspace.install(import.meta.resolve('@rasm/nx-rhino/package.json')).write({ 'apps/Arches/Arches.csproj': CSPROJ({ version: '0.1.0' }), [`${packageRoot}0.1.0/old.rhp`]: 'obsolete' });
+        workspace.install(import.meta.resolve('@rasm/nx-rhino/package.json')).write({ 'apps/Arches/Arches.csproj': csproj({ version: '0.1.0' }), [`${packageRoot}0.1.0/old.rhp`]: 'obsolete' });
         await workspace.zip(archive, { 'manifest.yml': manifest });
         const graph = await workspace.graph(plugin, { outputPath: 'out/package', source: 'out/publish' });
 
@@ -207,7 +207,7 @@ describe(RhinoVersionActions, () => {
         await once(server, 'listening');
         const { port } = await Schema.decodeUnknownPromise(Schema.Struct({ port: Schema.Int }))(server.address());
         const source = `http://127.0.0.1:${port}`;
-        const graph = await workspace.write({ 'apps/Arches/Arches.csproj': `\uFEFF${CSPROJ({ version: '0.2.0-alpha.2' })}`, 'apps/Missing/Missing.csproj': CSPROJ({ version: '0.1.0' }) }).graph(plugin, { yakSource: `${source}///` });
+        const graph = await workspace.write({ 'apps/Arches/Arches.csproj': `\uFEFF${csproj({ version: '0.2.0-alpha.2' })}`, 'apps/Missing/Missing.csproj': csproj({ version: '0.1.0' }) }).graph(plugin, { yakSource: `${source}///` });
         const tree = new FsTree(workspace.root, false);
         const arches = await Workspace.versionActions(RhinoVersionActions, { tree, graph, project: 'Arches' });
         const missing = await Workspace.versionActions(RhinoVersionActions, { tree, graph, project: 'Missing' });

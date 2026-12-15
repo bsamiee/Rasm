@@ -24,8 +24,6 @@ const Name = Theme.Finding.cases.Contrast.fields.part.value;
 const Codepoint = Schema.Int.check(Schema.makeFilter((point: number) => Option.exists(Option.liftThrowable(String.fromCodePoint)(point), (text) => /^\p{Co}$/v.test(text)), { expected: 'Private Use Area code point' }));
 
 class IconFont extends Schema.Class<IconFont, { readonly brand: unique symbol }>('IconFont')({ bytes: Schema.Uint8Array, glyphs: Schema.Record(Name, Schema.Option(Codepoint)), palettes: Schema.Array(Schema.Literals(Struct.keys(Theme.Schemes.fields))) }) {
-    // --- [CONSTRUCTORS]
-
     static readonly build = Effect.fn('IconFont.build')(function* (glyphs: Record.ReadonlyRecord<string, Ink>, { family, theme, codepoints = {} }: { readonly family: string; readonly theme: Theme | typeof Theme.Schemes.Type; readonly codepoints?: Record.ReadonlyRecord<string, number> }) {
         yield* decodeFamily(family).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: 'family', value: family }, 'font')));
         const icons = yield* Effect.forEach(

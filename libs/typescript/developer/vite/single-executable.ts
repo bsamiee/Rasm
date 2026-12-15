@@ -1,5 +1,5 @@
 import { extname } from 'node:path';
-import { env, execPath, platform } from 'node:process';
+import process, { execPath, platform } from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, Formatter, Glob, Option, Order, Path, Record, Stream, Struct } from 'effect';
@@ -87,7 +87,7 @@ const singleExecutable = (entry: string, name: string): Plugin => {
         },
         writeBundle({ dir }) {
             return Effect.fromNullishOr(dir).pipe(
-                Effect.flatMap((cwd) => Effect.forEach([[env['NODE_SEA_EXECUTABLE'] ?? execPath, '--build-sea', files.config] as const, ...(SIGNING[platform] ?? []).map((step) => [...step, files.executable] as const)], (argv) => run(argv, { cwd }), { discard: true })),
+                Effect.flatMap((cwd) => Effect.forEach([[process.env['NODE_SEA_EXECUTABLE'] ?? execPath, '--build-sea', files.config] as const, ...(SIGNING[platform] ?? []).map((step) => [...step, files.executable] as const)], (argv) => run(argv, { cwd }), { discard: true })),
                 Effect.provide(layer),
                 Effect.runPromise,
             );

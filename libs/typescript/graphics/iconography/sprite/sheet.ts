@@ -32,8 +32,6 @@ const decodeSymbolName = Schema.decodeOption(Schema.Tuple([SymbolName, SpriteSym
 const decodePrefix = Schema.decodeOption(Schema.Union([Schema.Literal(''), SpriteSymbol.fields.id]));
 
 class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique symbol }>('SpriteSheet')({ svg: Schema.NonEmptyString, symbols: Schema.Record(SymbolName, SpriteSymbol).check(Schema.isMinProperties(1)) }) {
-    // --- [CONSTRUCTORS]
-
     static readonly build = Effect.fn('SpriteSheet.build')(function* (masters: Record.ReadonlyRecord<string, Master>, { prefix = '', optimize = false }: { readonly prefix?: string; readonly optimize?: boolean } = {}) {
         yield* Effect.fromOption(decodePrefix(prefix), IconographyError.from({ _tag: 'Attribute', name: 'id', value: prefix }, 'sprite'));
         const validated = yield* Array.match(

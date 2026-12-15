@@ -14,19 +14,19 @@ const { it } = Workspace;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PACKAGE = `${Fixture.TOOLS}let package = Package(name: "Proj", products: [.library(name: "Lib", targets: ["Lib"])], targets: [.target(name: "Lib")])\n`;
-const PROJECT = (name: string) =>
+const project = (name: string) =>
     `{ "default-configuration": "Release", "configurations": [ "Debug", "Release" ], "localizations": { "development": "en", "supported": [ "Base" ] }, "files": [ { "kind": "group", "name": "Products", "children": [ { "path": "<PRODUCTS>/${name}.app", "id": "A10000000000000000000001", "type": "wrapper.application", "index": false } ] } ], "targets": [ { "name": "${name}", "id": "A10000000000000000000002", "product": "Products/${name}.app", "product-type": "application", "build-phases": [ "compile-sources" ] } ], "build-settings": { "PRODUCT_NAME": "$(TARGET_NAME)", "SDKROOT": "macosx" } }\n`;
-const SCHEME = (name: string) =>
+const scheme = (name: string) =>
     `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7"><BuildAction><BuildActionEntries><BuildActionEntry buildForRunning="YES" buildForArchiving="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A10000000000000000000002" BuildableName="${name}.app" BlueprintName="${name}" ReferencedContainer="container:${name}.xcodeproj"/></BuildActionEntry></BuildActionEntries></BuildAction></Scheme>\n`;
 const APPS = {
     'apps/Viewer/Package.swift': `${Fixture.TOOLS}let package = Package(name: "Viewer", platforms: [.macOS(.v27)], targets: [.executableTarget(name: "Probe", path: "Probe")])\n`,
     'apps/Viewer/Probe/main.swift': 'print("probe")\n',
-    'apps/Viewer/Viewer.xcodeproj/project.xcproj': PROJECT('Viewer'),
-    'apps/Viewer/Viewer.xcodeproj/xcshareddata/xcschemes/Viewer.xcscheme': SCHEME('Viewer'),
-    'apps/Other/Other.xcodeproj/project.xcproj': PROJECT('Other'),
-    'apps/Other/Other.xcodeproj/xcshareddata/xcschemes/Other.xcscheme': SCHEME('Other'),
+    'apps/Viewer/Viewer.xcodeproj/project.xcproj': project('Viewer'),
+    'apps/Viewer/Viewer.xcodeproj/xcshareddata/xcschemes/Viewer.xcscheme': scheme('Viewer'),
+    'apps/Other/Other.xcodeproj/project.xcproj': project('Other'),
+    'apps/Other/Other.xcodeproj/xcshareddata/xcschemes/Other.xcscheme': scheme('Other'),
 };
-const PACKAGED = (target: string) =>
+const packaged = (target: string) =>
     `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7"><BuildAction><BuildActionEntries><BuildActionEntry buildForRunning="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${target}" BuildableName="${target}" BlueprintName="${target}" ReferencedContainer="container:"/></BuildActionEntry></BuildActionEntries></BuildAction></Scheme>\n`;
 const CONTAINERS = String.raw`apps/Other/Other\.xcodeproj/project\.xcproj, apps/Viewer/Viewer\.xcodeproj/project\.xcproj`;
 
@@ -121,7 +121,7 @@ describe('graph cache', () => {
             'One.xcconfig': '',
             'Two.xcconfig': '',
             'Fixture.xcworkspace/contents.xcworkspacedata': '<?xml version="1.0" encoding="UTF-8"?>\n<Workspace version="1.0"><FileRef location="group:"/></Workspace>\n',
-            'Fixture.xcworkspace/xcshareddata/xcschemes/Proj-Package.xcscheme': PACKAGED('Lib'),
+            'Fixture.xcworkspace/xcshareddata/xcschemes/Proj-Package.xcscheme': packaged('Lib'),
         });
 
         vi.stubEnv('XCODE_XCCONFIG_FILE', join(workspace.root, 'One.xcconfig'));
@@ -145,7 +145,7 @@ describe('graph cache', () => {
         workspace.write({ 'Package.swift': PACKAGE, 'Sources/Lib/Lib.swift': 'public let lib = 1\n' });
         const standalone = await workspace.graph(plugin);
 
-        const adopted = await workspace.write({ 'Fixture.xcworkspace/contents.xcworkspacedata': '<?xml version="1.0" encoding="UTF-8"?>\n<Workspace version="1.0"><FileRef location="group:"/></Workspace>\n', 'Fixture.xcworkspace/xcshareddata/xcschemes/Proj-Package.xcscheme': PACKAGED('Lib') }).graph(plugin);
+        const adopted = await workspace.write({ 'Fixture.xcworkspace/contents.xcworkspacedata': '<?xml version="1.0" encoding="UTF-8"?>\n<Workspace version="1.0"><FileRef location="group:"/></Workspace>\n', 'Fixture.xcworkspace/xcshareddata/xcschemes/Proj-Package.xcscheme': packaged('Lib') }).graph(plugin);
 
         expect({ standalone: Record.keys(standalone.nodes).toSorted(), adopted: Record.keys(adopted.nodes).toSorted() }).toStrictEqual({ standalone: ['Lib', 'Proj'], adopted: ['Lib', 'Proj-Package'] });
     });
@@ -175,7 +175,7 @@ describe('hosts lacking a tool the plugin reads', () => {
     test('preserves filesystem errors when probing xcodebuild', async ({ workspace }) => {
         vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', undefined);
         vi.stubEnv('DEVELOPER_DIR', join(workspace.root, 'Developer'));
-        workspace.write({ 'App.xcodeproj/project.xcproj': PROJECT('App'), 'version.plist': '<plist/>', 'Developer/usr/bin/marker': '' });
+        workspace.write({ 'App.xcodeproj/project.xcproj': project('App'), 'version.plist': '<plist/>', 'Developer/usr/bin/marker': '' });
         symlinkSync('xcodebuild', join(workspace.root, 'Developer/usr/bin/xcodebuild'));
 
         await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(/eloop|too many levels of symbolic links/iv));

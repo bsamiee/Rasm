@@ -1,4 +1,4 @@
-import { env } from 'node:process';
+import process from 'node:process';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { Config, Effect, FileSystem, Function, Path, PlatformError, Record, Schema, Stream, String } from 'effect';
@@ -28,7 +28,7 @@ const encodeCompileCommands = Schema.encodeEffect(CompileCommands);
 
 const sanitizedEnv = () =>
     Record.map(
-        Record.filter(env, (_, name) => STRIPPED_TOOLCHAIN_ENV.has(name)),
+        Record.filter(process.env, (_, name) => STRIPPED_TOOLCHAIN_ENV.has(name)),
         Function.constUndefined,
     );
 

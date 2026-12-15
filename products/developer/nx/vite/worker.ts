@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
-import process, { env } from 'node:process';
+import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { Array, Cause, Effect, MutableRef, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { ConfigEnv, InlineConfig, Plugin, PluginOption, resolveConfig, resolveEnvPrefix, UserConfig, UserConfigExport, UserConfigFn } from 'vite';
@@ -26,11 +26,11 @@ const flattenPlugins = (option: PluginOption): Effect.Effect<readonly Plugin[], 
 const withNodeEnv = <A, E>(defaultNodeEnv: 'production' | 'development', run: Effect.Effect<A, E>) =>
     Effect.acquireRelease(
         Effect.sync(() => {
-            const previous = env['NODE_ENV'];
-            Reflect.set(env, 'NODE_ENV', previous !== undefined && previous.length > 0 ? previous : defaultNodeEnv);
+            const previous = process.env['NODE_ENV'];
+            Reflect.set(process.env, 'NODE_ENV', previous !== undefined && previous.length > 0 ? previous : defaultNodeEnv);
             return previous;
         }),
-        (previous) => Effect.sync(() => (previous === undefined ? Reflect.deleteProperty(env, 'NODE_ENV') : Reflect.set(env, 'NODE_ENV', previous))),
+        (previous) => Effect.sync(() => (previous === undefined ? Reflect.deleteProperty(process.env, 'NODE_ENV') : Reflect.set(process.env, 'NODE_ENV', previous))),
     ).pipe(Effect.andThen(run), Effect.scoped);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

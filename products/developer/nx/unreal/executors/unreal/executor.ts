@@ -1,6 +1,6 @@
 import { hash } from 'node:crypto';
 import { dirname, extname, join, parse, posix, relative, resolve } from 'node:path';
-import { env } from 'node:process';
+import process from 'node:process';
 import { escapeGlob, normalizePath, type ProjectGraph } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { install } from '@rasm/nx/delivery/install';
@@ -61,7 +61,7 @@ const buildPlugins = Effect.fnUntraced(function* ({ root, plugin, dir, descripto
     yield* Effect.forEach(
         engines,
         Effect.fnUntraced(function* (engine) {
-            const variables = { UNREAL_ENGINE_ROOT: engine.root, CMAKE_SYSTEM_ENVIRONMENT_ID: hash('sha256', [env['CMAKE_SYSTEM_ENVIRONMENT_ID'] ?? '', engine.identity].join('\n')) };
+            const variables = { UNREAL_ENGINE_ROOT: engine.root, CMAKE_SYSTEM_ENVIRONMENT_ID: hash('sha256', [process.env['CMAKE_SYSTEM_ENVIRONMENT_ID'] ?? '', engine.identity].join('\n')) };
             yield* Effect.forEach(
                 natives,
                 Effect.fnUntraced(function* ({ destination, configuration, tree, installed }) {

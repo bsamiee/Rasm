@@ -1,6 +1,6 @@
 import { availableParallelism } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import { env } from 'node:process';
+import process from 'node:process';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { Policy } from '@rasm/benchmark/policy';
@@ -65,7 +65,7 @@ const runBench = executor(
     }).annotate({ description: 'Builds Release Google Benchmark executables, gates their counts against a committed baseline or the parent commit, and compares timing as paired builds' }),
     function* ({ tree, presets, executables, outputDir, paired, baseRef, minTime, minWarmupTime, smoke, __unparsed__: words, ...gating }, { root, project }) {
         yield* refuse(
-            GPU_DIAGNOSTICS.filter((name) => !smoke && !['', '0', undefined].includes(env[name])),
+            GPU_DIAGNOSTICS.filter((name) => !smoke && !['', '0', undefined].includes(process.env[name])),
             'a measured run refuses Metal validation, capture, and HUD variables',
             project.name,
         );

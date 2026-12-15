@@ -1,5 +1,5 @@
 import { join, posix } from 'node:path';
-import { env } from 'node:process';
+import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { getGraphTimeDotEnvForTask, getServerAddress } from '@nx/devkit/internal';
@@ -45,7 +45,7 @@ const plugin = Plugin({
                       const build = targetName('build');
                       const folders = Array.dedupe(evaluated.written.map(relativize));
                       const outDirArgs = outDir === undefined ? [] : ['--outDir', outDir];
-                      const envInputs = Array.dedupe([...evaluated.env.keys, ...Object.keys(getGraphTimeDotEnvForTask(root, build, undefined, undefined, env)).filter((key) => evaluated.env.prefixes.some((prefix) => key.startsWith(prefix)))])
+                      const envInputs = Array.dedupe([...evaluated.env.keys, ...Object.keys(getGraphTimeDotEnvForTask(root, build, undefined, undefined, process.env)).filter((key) => evaluated.env.prefixes.some((prefix) => key.startsWith(prefix)))])
                           .toSorted()
                           .map((name) => ({ env: name }));
                       const buildInputs: NonNullable<TargetConfiguration['inputs']> = [

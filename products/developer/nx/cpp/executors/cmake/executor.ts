@@ -1,5 +1,5 @@
 import { join, resolve } from 'node:path';
-import { env, platform } from 'node:process';
+import process, { platform } from 'node:process';
 import { parseArgs } from 'node:util';
 import { CMakeLists } from '@rasm/nx/cmake-lists';
 import { install } from '@rasm/nx/delivery/install';
@@ -21,7 +21,7 @@ const installMember = Effect.fnUntraced(function* (folder: string, cwd: string, 
     const fs = yield* FileSystem.FileSystem;
     const { values } = parseArgs({ args: [...flags], strict: false, options: { prefix: { type: 'string' } } });
     const prefix = resolve(cwd, typeof values.prefix === 'string' ? values.prefix : yield* Effect.fromOption(configured, () => NxError.of({ _tag: 'Missing', expected: 'CMAKE_INSTALL_PREFIX or --prefix' }, folder)));
-    const root = join(env['DESTDIR'] ?? '', prefix);
+    const root = join(process.env['DESTDIR'] ?? '', prefix);
     const stage = yield* fs.makeTempDirectoryScoped();
     const source = platform === 'win32' ? join(stage, 'payload') : join(stage, prefix);
     yield* run(['cmake', '--install', folder, ...flags, ...(platform === 'win32' ? ['--prefix', source] : [])], { cwd, ...STDIO, env: { DESTDIR: platform === 'win32' ? '' : stage } });

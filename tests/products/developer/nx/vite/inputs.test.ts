@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { env } from 'node:process';
+import process from 'node:process';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-vite';
 import { refused } from '@rasm/testing-nx/refused';
@@ -18,7 +18,10 @@ const Json = Schema.fromJsonString(Schema.Unknown);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const hashed = (workspace: Workspace, graph: ProjectGraph, { versions = INSTALLED, variables = {} }: { readonly versions?: Record.ReadonlyRecord<string, string>; readonly variables?: Record.ReadonlyRecord<string, string> } = {}) =>
-    workspace.hashed({ graph: { ...graph, externalNodes: Record.fromEntries(Record.toEntries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])) }, project: 'web', target: 'build' }, { ...env, ...variables });
+    workspace.hashed(
+        { graph: { ...graph, externalNodes: Record.fromEntries(Record.toEntries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])) }, project: 'web', target: 'build' },
+        { ...process.env, ...variables },
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -131,7 +134,7 @@ describe('resolving the config across graph passes', () => {
     });
 
     it("never lets one config's env writes reach another config or the process inferring them", async ({ workspace }) => {
-        const before = { ...env };
+        const before = { ...process.env };
         const graph = await workspace
             .write({
                 'apps/early/package.json': '{"name":"early","type":"module"}',
@@ -143,7 +146,7 @@ describe('resolving the config across graph passes', () => {
             })
             .graph(plugin);
 
-        expect({ outputs: graph.nodes['late']?.data.targets?.['build']?.outputs, written: env['VITE_OUT'], mode: env['NODE_ENV'] }).toStrictEqual({ outputs: ['{workspaceRoot}/apps/late/dist'], written: undefined, mode: before['NODE_ENV'] });
+        expect({ outputs: graph.nodes['late']?.data.targets?.['build']?.outputs, written: process.env['VITE_OUT'], mode: process.env['NODE_ENV'] }).toStrictEqual({ outputs: ['{workspaceRoot}/apps/late/dist'], written: undefined, mode: before['NODE_ENV'] });
     });
 
     it('loads the config once while edits reach no file it loads, and again with the new value after one does', async ({ workspace, onTestFinished }) => {

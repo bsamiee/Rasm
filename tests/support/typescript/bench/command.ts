@@ -1,5 +1,5 @@
 import { dirname, join } from 'node:path';
-import { env } from 'node:process';
+import process from 'node:process';
 import { Hyperfine } from '@rasm/benchmark/hyperfine';
 import { Array, Effect, FileSystem, Record, Struct } from 'effect';
 
@@ -25,7 +25,7 @@ const CommandSession = {
         const fs = yield* FileSystem.FileSystem;
         const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-commands-' });
         const timed = TIMED[mode];
-        const fixed = { ...Record.filter(env, (_, key) => KEPT.test(key)), LANG: 'C.UTF-8', TMPDIR: scratch };
+        const fixed = { ...Record.filter(process.env, (_, key) => KEPT.test(key)), LANG: 'C.UTF-8', TMPDIR: scratch };
         const hyperfine = <E>(row: Row<E>, flags: Pick<Flags, 'runs' | 'warmup' | 'output'>, added: Record.ReadonlyRecord<string, string> = {}) => Hyperfine.measure(row.argv, { ...Struct.pick(row, ['name', 'setup', 'prepare', 'input']), ...flags, cwd: scratch, env: { ...fixed, ...added } });
         const traced = Effect.fnUntraced(function* <E>(row: Row<E>) {
             const output = join(scratch, 'oracle', `${slug(row.name)}.txt`);

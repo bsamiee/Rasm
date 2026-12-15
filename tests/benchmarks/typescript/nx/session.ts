@@ -3,7 +3,7 @@ import { copyFile, lstat, readlink, rm, symlink } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
-import { env, execPath, platform } from 'node:process';
+import process, { execPath, platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import type { NxJsonConfiguration, TaskGraph } from '@nx/devkit';
 import { Hyperfine } from '@rasm/benchmark/hyperfine';
@@ -110,7 +110,7 @@ const NxSession = {
                       ['git', 'add', '-A'],
                       ['git', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'bench-base'],
                   ] as const,
-                  (argv) => run(argv, { cwd: destination, env: { ...env, ...GIT_IDENTITY }, extendEnv: false }),
+                  (argv) => run(argv, { cwd: destination, env: { ...process.env, ...GIT_IDENTITY }, extendEnv: false }),
                   { discard: true },
               )
             : Effect.void;
@@ -126,7 +126,7 @@ const NxSession = {
         const socket = yield* Effect.acquireRelease(fs.makeTempDirectory({ prefix: 'nxb-', ...(platform !== 'win32' && { directory: '/tmp' }) }), removeDir);
         const directories = NxWorkspace.isolatedDirectories(data);
         yield* fs.copy(NxWorkspace.dataDirectory(workspace, 'cpp'), join(directories.NX_WORKSPACE_DATA_DIRECTORY, 'cpp')).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void));
-        const variables = { ...Record.filter(env, (_, key) => !INHERITED.test(key)), NX_DAEMON: daemon, ...directories, NX_SOCKET_DIR: socket, NX_TUI: 'false', NX_NO_CLOUD: 'true', NODE_COMPILE_CACHE: join(data, 'compile'), FORCE_COLOR: '0' };
+        const variables = { ...Record.filter(process.env, (_, key) => !INHERITED.test(key)), NX_DAEMON: daemon, ...directories, NX_SOCKET_DIR: socket, NX_TUI: 'false', NX_NO_CLOUD: 'true', NODE_COMPILE_CACHE: join(data, 'compile'), FORCE_COLOR: '0' };
         yield* Effect.addFinalizer(() => run(stopDaemon, { cwd: workspace, env: { ...Struct.omit(variables, ['NODE_COMPILE_CACHE']), NODE_DISABLE_COMPILE_CACHE: '1' }, extendEnv: false }).pipe(Effect.orDie));
         return {
             nxBin,
@@ -163,7 +163,7 @@ const NxSession = {
                     output,
                     prepare: Option.getOrUndefined(prepared),
                     cwd: workspace,
-                    env: { ...variables, ...added, NX_PERF_LOGGING: directory, ...((mode === 'profile' || profileTasks) && { NX_PROFILE: tasksProfile }), ...(mode === 'profile' && { NODE_OPTIONS: [...Array.fromNullishOr(env['NODE_OPTIONS']), '--cpu-prof', `--cpu-prof-dir=${directory}`].join(' ') }) },
+                    env: { ...variables, ...added, NX_PERF_LOGGING: directory, ...((mode === 'profile' || profileTasks) && { NX_PROFILE: tasksProfile }), ...(mode === 'profile' && { NODE_OPTIONS: [...Array.fromNullishOr(process.env['NODE_OPTIONS']), '--cpu-prof', `--cpu-prof-dir=${directory}`].join(' ') }) },
                 });
                 const server = yield* NxWorkspace.read(join(variables.NX_WORKSPACE_DATA_DIRECTORY, 'd/server-process.json')).pipe(Effect.flatMap((text) => text.pipe(Option.map(Schema.decodeEffect(ServerProcess)), Effect.transposeOption)));
                 const resident = yield* server.pipe(

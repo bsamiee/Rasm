@@ -5,7 +5,7 @@ import { constants, statSync, watch } from 'node:fs';
 import { glob, open, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, matchesGlob, resolve, sep } from 'node:path';
-import process, { env } from 'node:process';
+import process from 'node:process';
 import { locks } from 'node:worker_threads';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -35,12 +35,14 @@ const report = (context) => (error) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const rawCooldown = Number(env.SWARM_NOTIFIER_COOLDOWN_MS);
+const rawCooldown = Number(process.env.SWARM_NOTIFIER_COOLDOWN_MS);
 const cooldown = Number.isFinite(rawCooldown) && rawCooldown > 0 ? Math.round(rawCooldown) : 30_000;
-const execDir = validDir(env.ANTIGRAVITY_EXECUTABLE_DATA_DIR);
+const execDir = validDir(process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR);
 const execParent = execDir === null ? undefined : /^(?<parent>.*)\/sidecar_data(?:\/|$)/v.exec(execDir)?.groups?.parent;
 const roots =
-    process.platform === 'darwin' ? [...new Set([validDir(env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR), execParent === '' ? '/' : execParent].flatMap((dir) => (dir ? [join(dir, 'brain')] : [])).concat(['antigravity', 'antigravity-cli', 'antigravity-ide'].map((name) => join(homedir(), '.gemini', name, 'brain'))))] : [];
+    process.platform === 'darwin'
+        ? [...new Set([validDir(process.env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR), execParent === '' ? '/' : execParent].flatMap((dir) => (dir ? [join(dir, 'brain')] : [])).concat(['antigravity', 'antigravity-cli', 'antigravity-ide'].map((name) => join(homedir(), '.gemini', name, 'brain'))))]
+        : [];
 
 const decoder = new TextDecoder();
 const controller = new AbortController();

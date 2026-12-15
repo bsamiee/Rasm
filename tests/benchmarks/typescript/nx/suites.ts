@@ -1,5 +1,5 @@
 import { dirname, join, posix } from 'node:path';
-import { env, execPath, platform } from 'node:process';
+import process, { execPath, platform } from 'node:process';
 import { ReadOnlyConformanceTree } from '@nx/conformance';
 import { resolveRule } from '@nx/conformance/resolve-rule';
 import { conformanceRulesRunner } from '@nx/conformance/rules-runner';
@@ -398,7 +398,7 @@ const suites = {
     hk: Effect.fnUntraced(function* (context: Context) {
         const fs = yield* FileSystem.FileSystem;
         const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'hk-bench-' });
-        const pathEntries = [join(context.workspace, 'node_modules/.bin'), ...Array.fromNullishOr(env['PATH'])].join(':');
+        const pathEntries = [join(context.workspace, 'node_modules/.bin'), ...Array.fromNullishOr(process.env['PATH'])].join(':');
         const resolvedLanes = yield* Effect.forEach(
             HK_LANES,
             Effect.fnUntraced(function* ({ lane, flags, patterns, limit }) {
@@ -411,7 +411,7 @@ const suites = {
             Effect.fnUntraced(function* ({ lane, flags, files }) {
                 const cacheDir = join(scratch, lane, 'cache');
                 const stateDir = join(scratch, lane, 'state');
-                const laneEnv = { ...env, PATH: pathEntries, HK_CACHE_DIR: cacheDir, HK_STATE_DIR: stateDir };
+                const laneEnv = { ...process.env, PATH: pathEntries, HK_CACHE_DIR: cacheDir, HK_STATE_DIR: stateDir };
                 const hkArgv = ['hk', 'check', '--cd', context.workspace, '--format=json', '--no-progress', ...flags, ...files] as const;
                 const clearCache = yield* Effect.fromResult(CommandLine.join([execPath, '--eval', RM_SCRIPT, cacheDir]));
                 const measureHk = Effect.fnUntraced(function* (name: string, { prepare, runs }: { readonly prepare?: string; readonly runs: number }) {

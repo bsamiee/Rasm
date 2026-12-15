@@ -40,7 +40,7 @@ const COUNTS = `Counts come from \`ast-grep outline <file> --view expanded\`: it
 
 const HOLD = 'Commit nothing: the working tree is the record the next agent reads.';
 
-const COMMIT = (hunks) => `Commit ${hunks} alone with a conventional subject: \`git diff -U0 -- <path>\` filtered to those hunks, applied with \`git apply --cached --unidiff-zero\`, and committed from an index holding nothing else, as other sessions edit the same files.`;
+const commit = (hunks) => `Commit ${hunks} alone with a conventional subject: \`git diff -U0 -- <path>\` filtered to those hunks, applied with \`git apply --cached --unidiff-zero\`, and committed from an index holding nothing else, as other sessions edit the same files.`;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -180,7 +180,7 @@ await parallel([
 - ${EDITS}
 - Guidance alone takes your edits, as fixers rebuild the code.
 ${SHAPE}
-- ${COMMIT('your hunks in tracked files')}
+- ${commit('your hunks in tracked files')}
 
 Edits:
 ${JSON.stringify(edits.guidance, null, 1)}`,
@@ -199,7 +199,7 @@ ${JSON.stringify(edits.guidance, null, 1)}`,
                 agent(
                     `Fix ${file}: a writer and an adversary rebuilt it for this round's focus (\`git diff ${base} -- ${file}\`), and reviewers found the defects below in it. ${READ} Then read the diff and the file in full and rebuild each defect site into its fixed form.
 ${RULES}
-- ${COMMIT(`the round's hunks in ${file}, those of \`git diff ${base} -- ${file}\` and yours,`)}
+- ${commit(`the round's hunks in ${file}, those of \`git diff ${base} -- ${file}\` and yours,`)}
 
 Defects:
 ${JSON.stringify(defects, null, 1)}`,

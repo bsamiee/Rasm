@@ -27,8 +27,6 @@ const isRgb = Schema.is(Schema.instanceOf(RGBColorSpace));
 const Looks = Schema.Record(Schema.NonEmptyString, Schema.instanceOf(Lut));
 
 class Ocio extends Schema.Class<Ocio, { readonly brand: unique symbol }>('Ocio')({ yaml: Schema.String, files: Schema.Record(Schema.String, Schema.String) }) {
-    // --- [CONSTRUCTORS]
-
     static readonly config = ({ looks, ...options }: { readonly looks: typeof Looks.Type } & NonNullable<Parameters<typeof config>[0]>): Result.Result<Ocio, ColorError> =>
         Result.gen(function* () {
             const named = yield* decodeLooks(looks).pipe(Result.mapError(ColorError.from({ _tag: 'Domain' }, 'looks')));

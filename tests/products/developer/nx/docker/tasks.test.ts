@@ -17,7 +17,7 @@ const HOSTED = {
     '.gitignore': '.cache/\ntmp/\n',
     'node_modules/@testcontainers/postgresql/package.json': '{"name":"@testcontainers/postgresql","dependencies":{"testcontainers":"12.2.2"}}',
 };
-const SUITE = (folder: string, required: object, targets: readonly string[] = ['test']) => ({
+const suite = (folder: string, required: object, targets: readonly string[] = ['test']) => ({
     [`${folder}/project.json`]: Formatter.formatJson({ name: folder, targets: Record.fromEntries(targets.map((target) => [target, { command: 'true' }] as const)) }),
     [`${folder}/package.json`]: Formatter.formatJson({ name: folder, private: true, ...required }),
 });
@@ -79,7 +79,7 @@ describe('engine project', () => {
 
     it('honors custom target names and emits zero docker tags', async ({ workspace }) => {
         homed(join(workspace.root, '.cache/colima'));
-        const graph = await workspace.write({ ...HOSTED, ...SUITE('suite', { devDependencies: { testcontainers: '12.2.2' } }) }).graph(docker, { serveTargetName: 'start-engine', cleanTargetName: 'prune-engine', upgradeTargetName: 'update-engine' });
+        const graph = await workspace.write({ ...HOSTED, ...suite('suite', { devDependencies: { testcontainers: '12.2.2' } }) }).graph(docker, { serveTargetName: 'start-engine', cleanTargetName: 'prune-engine', upgradeTargetName: 'update-engine' });
         const { dependencies } = Workspace.taskGraph({ graph, projects: ['suite'], targets: ['test'] });
 
         expect({ engineTargets: Record.keys(graph.nodes['docker']?.data.targets ?? {}).toSorted(), suiteTags: (graph.nodes['suite']?.data.tags ?? []).filter((tag) => !tag.startsWith('npm:')), suiteTestDeps: dependencies['suite:test'] }).toStrictEqual({
@@ -98,10 +98,10 @@ describe('engine edges', () => {
         homed(at(workspace.root), join(workspace.root, '.cache'));
         workspace.write({
             ...HOSTED,
-            ...SUITE('containers', { devDependencies: { '@testcontainers/postgresql': '12.2.2' } }),
-            ...SUITE('stack', { dependencies: { '@pulumi/docker': '5.4.0' } }, ['install', 'test']),
-            ...SUITE('unrelated', { devDependencies: { vitest: '4.1.0' } }),
-            ...SUITE('bare', { devDependencies: { testcontainers: '12.2.2' } }, ['check']),
+            ...suite('containers', { devDependencies: { '@testcontainers/postgresql': '12.2.2' } }),
+            ...suite('stack', { dependencies: { '@pulumi/docker': '5.4.0' } }, ['install', 'test']),
+            ...suite('unrelated', { devDependencies: { vitest: '4.1.0' } }),
+            ...suite('bare', { devDependencies: { testcontainers: '12.2.2' } }, ['check']),
         });
         const graph = await workspace.graph(docker);
         const written = vi.spyOn(stderr, 'write');
@@ -197,7 +197,7 @@ describe('engine edges', () => {
 describe('inference cache', () => {
     it('wires a package by the current client options with an unchanged workspace', async ({ workspace }) => {
         homed(join(workspace.root, '.cache/colima'));
-        workspace.write({ ...HOSTED, ...SUITE('suite', { devDependencies: { vitest: '4.1.0' } }) });
+        workspace.write({ ...HOSTED, ...suite('suite', { devDependencies: { vitest: '4.1.0' } }) });
         const bare = await workspace.graph(docker, { clients: [] });
         const opted = await workspace.graph(docker, { clients: ['vitest'] });
 
@@ -206,9 +206,9 @@ describe('inference cache', () => {
 
     it('wires a package that gains an engine client after the last graph', async ({ workspace }) => {
         homed(join(workspace.root, '.cache/colima'));
-        await workspace.write({ ...HOSTED, ...SUITE('suite', { devDependencies: { vitest: '4.1.0' } }) }).graph(docker);
+        await workspace.write({ ...HOSTED, ...suite('suite', { devDependencies: { vitest: '4.1.0' } }) }).graph(docker);
 
-        const graph = await workspace.write(SUITE('suite', { devDependencies: { testcontainers: '12.2.2' } })).graph(docker);
+        const graph = await workspace.write(suite('suite', { devDependencies: { testcontainers: '12.2.2' } })).graph(docker);
 
         expect(Workspace.taskGraph({ graph, projects: ['suite'], targets: ['test'] }).dependencies['suite:test']).toStrictEqual([{ id: 'docker:serve' }]);
     });

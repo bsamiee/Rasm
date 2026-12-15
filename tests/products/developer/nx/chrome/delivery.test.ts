@@ -19,7 +19,7 @@ const CLIPPER = {
     'clipper/project.json': '{ "name": "Clipper", "targets": { "build": { "executor": "nx:noop", "outputs": ["{workspaceRoot}/.artifacts/vite/clipper"] } } }',
 };
 
-const MEDIA_SUITE = (name: string) => `{"targets":{"pack":{"executor":"nx:noop","outputs":["{workspaceRoot}/.artifacts/playwright/${name}"]}}}`;
+const mediaSuite = (name: string) => `{"targets":{"pack":{"executor":"nx:noop","outputs":["{workspaceRoot}/.artifacts/playwright/${name}"]}}}`;
 
 const DELIVERABLE = {
     '.gitignore': '.artifacts\n.bin\nnode_modules\n*.txt\n',
@@ -29,12 +29,12 @@ const DELIVERABLE = {
     'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.4" }',
     'clipper/worker.js': 'chrome.runtime.id;\n',
     'suites/clipper/package.json': '{ "name": "test-clipper", "devDependencies": { "clipper": "workspace:*" } }',
-    'suites/clipper/project.json': MEDIA_SUITE('test-clipper'),
+    'suites/clipper/project.json': mediaSuite('test-clipper'),
     'suites/clipper/store.media.ts': 'export {};\n',
     'bench/clipper/package.json': '{ "name": "bench-clipper", "devDependencies": { "clipper": "workspace:*" } }',
-    'bench/clipper/project.json': MEDIA_SUITE('bench-clipper'),
+    'bench/clipper/project.json': mediaSuite('bench-clipper'),
     'suites/other/package.json': '{ "name": "test-other" }',
-    'suites/other/project.json': MEDIA_SUITE('test-other'),
+    'suites/other/project.json': mediaSuite('test-other'),
     'suites/other/store.media.ts': 'export {};\n',
     '.artifacts/playwright/test-clipper/media/small-promo-tile.png': 'image',
     '.artifacts/playwright/test-clipper/media/screenshot-copy.png': 'image',
