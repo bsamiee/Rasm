@@ -1,43 +1,51 @@
 using System.Runtime.InteropServices;
 using Eto.Forms;
-using Rasm.RhinoCommon.Persistence;
+using Microsoft.Extensions.Logging.Abstractions;
+using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
+using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.UI.Rows;
+using Rasm.RhinoCommon.UI.Views;
+using Rasm.UI.Interfaces;
 using Rhino;
 using Rhino.PlugIns;
 using Rhino.UI;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Tests.UI;
+namespace Rasm.RhinoCommon.Tests.UI.Views;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record ProbeState(int Count) {
+    public static ProbeState Default { get; } = new(7);
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 [Guid("8834DD43-252B-496A-B9A2-41826959FF19")]
-public sealed class ProbePanel(RhinoDoc document) : DefinedPanel<ProbePanel>(document), IDefined<View.Panel> {
-    public static View.Panel Definition { get; } = new() {
+public sealed class ProbePanel(RhinoDoc document) : DefinedPanel<ProbePanel>(document), IDefined<HostView.Panel> {
+    public static HostView.Panel Definition { get; } = new() {
         Identity = typeof(ProbePanel),
-        Caption = "Probe",
-        Store = new ViewStore {
-            Bindings = Some<Func<RhinoDoc, IO<BindingGroup>>>(static doc => IO.lift(() => {
-                Record(doc, "built;");
-                return new BindingGroup([]);
-            })),
-        },
-        Visible = new RowRule(static _ => IO.pure(value: true)) {
-            Changes = static scope => [
-                new HostEvent<Unit>(nameof(ProbePanel), (_, _) =>
-                    from doc in scope.DocumentIO
-                    from attached in IO.lift(() => Record(doc, "listening;"))
-                    from release in Products.Released(() => Record(doc, "released;"))
-                    select unit),
-            ],
-        },
+        Presentation = new Presentation("Probe"),
+        Children = [new ProbeChild()],
     };
 
     internal static string Trace(RhinoDoc doc) => string.Concat(Optional(doc.Strings.GetValue(nameof(ProbePanel))).ToSeq());
 
-    private static void Record(RhinoDoc doc, string @event) => doc.Strings.SetString(nameof(ProbePanel), Trace(doc) + @event);
+    internal static Unit Record(RhinoDoc doc, string @event) => ignore(doc.Strings.SetString(nameof(ProbePanel), Trace(doc) + @event));
+}
+
+internal sealed record ProbeChild : Child {
+    public override IO<Mounted> Mount(RowScope scope)
+        => from doc in scope.DocumentIO
+           from built in IO.lift(() => ProbePanel.Record(doc, "built;"))
+           from content in use(static () => new Panel())
+           select new Mounted(content) {
+               Listen = from attached in IO.lift(() => ProbePanel.Record(doc, "listening;"))
+                        from release in Products.Released(() => ProbePanel.Record(doc, "released;"))
+                        select unit,
+           };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -87,15 +95,13 @@ public sealed class HostingTests {
     public Task OptionsPageBuildsOnActivationAndAppliesOnlyUncancelledDrafts()
         => RhinoHost.RunAsync(RhinoHost.Headless(static doc => WithCatalog(
             from value in atomIO(23)
-            let preference = Preference.Property(() => value.Value, next => value.Swap(_ => next))
-            let definition = new View.Page {
+            let preference = Preference.Of(IO.lift(() => new ProbeState(value.Value)), next => IO.lift(() => value.Swap(_ => next.Count)).Map(static _ => unit))
+            let definition = new HostView.Page {
                 Identity = typeof(ProbePanel),
-                Caption = "Probe preferences",
+                Presentation = new Presentation("Probe preferences"),
                 Kind = PageDialog.DocumentProperties,
-                Commit = new CommitMode.Deferred(ValueSet.Of([])),
-                Store = new ViewStore {
-                    Bindings = Some<Func<RhinoDoc, IO<BindingGroup>>>(_ => IO.pure(new BindingGroup([ValueBinding.Of(nameof(value), 7, preference)]))),
-                },
+                Commit = PageCommit.Deferred,
+                Children = [Group<ProbeState>.Derived.In(_ => preference.State)],
             }
             from verified in IO.lift(() => {
                 DefinedOptionsPage page = new(definition, Some(doc));
@@ -126,9 +132,9 @@ public sealed class HostingTests {
 
     private static IO<T> WithCatalog<T>(IO<T> body)
         => (from id in IO.lift(static () => PlugIn.IdFromName("Grasshopper2"))
-            from loaded in PlugInRegistry.LoadPlugIns([id])
+            from loaded in Products.Accepted(() => PlugIn.LoadPlugIn(id))
             from plugin in Products.Of(() => PlugIn.Find(id))
-            from session in use(Session.Bind(plugin, typeof(HostingTests)), static _ => Session.Close)
+            from session in use(Session.Bind(plugin, typeof(HostingTests).Assembly, NullLogger.Instance), static _ => Session.Close)
             from catalog in ViewCatalog.Load(new ViewCatalog(new PlugInDefinition(), []))
             from result in body
             select result).Bracket();
