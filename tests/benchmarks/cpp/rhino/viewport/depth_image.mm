@@ -14,9 +14,9 @@
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
 #include "cases.hpp"
-#include "rhino/core/runtime.h"
 #include "rhino/runtime.hpp"
-#include "rhino/viewport/display.h"
+#include "rhino/values/errors.h"
+#include "rhino/viewport/depth/scenes.h"
 
 namespace rasm::bench::viewport {
 
@@ -99,7 +99,7 @@ auto expected_frame(const Frame& frame) -> bool {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::aligned(128)]] auto depth_image_render(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto depth_scene_render(benchmark::State& state) -> void {
     Frame frame{.width = static_cast<std::uint32_t>(state.range(0)), .height = static_cast<std::uint32_t>(state.range(1)), .depths = {}, .ids = {}};
     const std::size_t pixels = std::size_t{frame.width} * frame.height;
     frame.depths.resize(pixels);
@@ -109,8 +109,8 @@ auto expected_frame(const Frame& frame) -> bool {
     const ON_Mesh marker = grid_of(1, ON_2dPoint{marker_span[0] * half_width, marker_span[2] * half_height}, ON_2dPoint{marker_span[1] * half_width, marker_span[3] * half_height}, 0.0, marker_lift);
     const ON_Viewport projection = projection_of(frame);
     const std::array objects{
-        rasm_rhino_depth_object{.geometry = static_cast<const ON_Geometry*>(&ramp), .id = ramp_id, .reserved = 0U},
-        rasm_rhino_depth_object{.geometry = static_cast<const ON_Geometry*>(&marker), .id = marker_id, .reserved = 0U}
+        rasm_rhino_depth_object{.geometry = static_cast<const ON_Geometry*>(&ramp), .mesh_parameters = nullptr, .id = ramp_id, .reserved = 0U},
+        rasm_rhino_depth_object{.geometry = static_cast<const ON_Geometry*>(&marker), .mesh_parameters = nullptr, .id = marker_id, .reserved = 0U}
     };
     const std::uint32_t bands = std::min(std::max(std::thread::hardware_concurrency(), 1U) * bands_per_worker, frame.height);
     std::unique_ptr<rasm_rhino_depth_scene, Releases<rasm_rhino_depth_scene_destroy>> scene;
@@ -122,11 +122,11 @@ auto expected_frame(const Frame& frame) -> bool {
             const auto rows = static_cast<std::uint32_t>(std::uint64_t{frame.height} * (band + 1U) / bands) - top;
             const auto start = std::size_t{frame.width} * top;
             const auto count = std::size_t{frame.width} * rows;
-            return rasm_rhino_depth_image_render(scene.get(), top, rows, std::span{frame.depths}.subspan(start, count).data(), std::span{frame.ids}.subspan(start, count).data(), count)
+            return rasm_rhino_depth_scene_render(scene.get(), top, rows, std::span{frame.depths}.subspan(start, count).data(), std::span{frame.ids}.subspan(start, count).data(), count)
                    == rasm_rhino_status_done;
         });
     });
-    verify_oracle(state, rendered && expected_frame(frame), "rasm_rhino_depth_image_render bands differ from the projected ramp and marker");
+    verify_oracle(state, rendered && expected_frame(frame), "rasm_rhino_depth_scene_render bands differ from the projected ramp and marker");
     processed(state, static_cast<std::int64_t>(pixels), pixels * (sizeof(double) + sizeof(std::uint32_t)));
 }
 

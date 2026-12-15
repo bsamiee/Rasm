@@ -1,4 +1,4 @@
-if(NOT TARGET rasm-rhino-core)
+if(NOT TARGET rasm-rhino-values)
     return()
 endif()
 
