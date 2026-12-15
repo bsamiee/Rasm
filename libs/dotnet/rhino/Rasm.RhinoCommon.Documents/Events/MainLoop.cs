@@ -35,16 +35,20 @@ public static class MainLoop {
 
     public static IO<Func<TKey, TValue, IO<Unit>>> Mailbox<TKey, TValue>(
         Func<HashMap<TKey, TValue>, IO<Unit>> drain, [CallerArgumentExpression(nameof(drain))] string label = "") where TKey : notnull
-        => from pending in IO.lift(static () => Atom((Rows: HashMap<TKey, TValue>(), Prior: HashMap<TKey, TValue>(), Live: true)))
-           from released in Products.Released(IO.lift(() => ignore(pending.Swap(static _ => (HashMap<TKey, TValue>(), HashMap<TKey, TValue>(), false)))))
-           select fun((TKey key, TValue value) => pending.SwapIO(held => held.Live ? (held.Rows.AddOrUpdate(key, value), held.Rows, true) : held)
-               .Bind(posted => when(posted.Live && posted.Prior.IsEmpty, Post(
-                   pending.SwapIO(static held => (HashMap<TKey, TValue>(), held.Rows, held.Live))
-                       .Bind(taken => when(!taken.Prior.IsEmpty, IO.lift(() => ignore(Session.Start(drain(taken.Prior), label)))).As()))).As()));
+        => Gathered(HashMap<TKey, TValue>(), static (HashMap<TKey, TValue> rows, (TKey Key, TValue Value) row) => rows.AddOrUpdate(row.Key, row.Value), rows => IO.lift(() => ignore(Session.Start(drain(rows), label))))
+            .Map(static post => fun((TKey key, TValue value) => post((key, value))));
+
+    internal static IO<Func<TValue, IO<Unit>>> Gathered<TBatch, TValue>(TBatch empty, Func<TBatch, TValue, TBatch> add, Func<TBatch, IO<Unit>> drain) where TBatch : IEquatable<TBatch>
+        => from pending in IO.lift(() => Atom((Rows: empty, Prior: empty, Live: true)))
+           from released in Products.Released(() => pending.Swap(_ => (empty, empty, false)))
+           select fun((TValue value) => pending.SwapIO(held => held.Live ? (add(held.Rows, value), held.Rows, true) : held)
+               .Bind(posted => when(posted.Live && posted.Prior.Equals(empty), Post(
+                   pending.SwapIO(held => (empty, held.Rows, held.Live))
+                       .Bind(taken => when(!taken.Prior.Equals(empty), drain(taken.Prior)).As()))).As()));
 
     // --- [HOLDS]
 
-    public static IO<T> Continuous<T>(IO<T> body) => Native.Available ? Native.Acquire(nameof(Continuous), Held).Bind(_ => body).Bracket() : body;
+    public static IO<T> Continuous<T>(IO<T> body) => unitIO.Bind(_ => Native.Available ? (Native.Acquire(nameof(Continuous), Held) >> body).Bracket() : body);
 
     [SupportedOSPlatform("macos")]
     private static unsafe rasm_rhino_status Held(rasm_rhino_session* session, rasm_rhino_handle* handle) {

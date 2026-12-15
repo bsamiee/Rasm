@@ -143,6 +143,6 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
     private static HostEvent<Unit> Touched(RhinoDoc doc, HashSet<Guid> ids)
         => DocumentEvents.ObjectReplacing.In(doc).Choose(args => Conversions.Present(ids.Contains(args.ObjectId), unit))
             + DocumentEvents.ObjectDeleted.In(doc).Choose(args => Conversions.Present(ids.Contains(args.ObjectId), unit))
-            + DocumentEvents.ObjectRestored.In(doc).Choose(args => Conversions.Present(ids.Contains(args.ObjectId), unit))
+            + DocumentEvents.ObjectUndeleted.In(doc).Choose(args => Conversions.Present(ids.Contains(args.ObjectId), unit))
             + DocumentEvents.ObjectsTransformed.In(doc).Choose(args => Conversions.Present(args.ObjectIds.Exists(ids.Contains) || args.GripOwnerIds.Exists(ids.Contains), unit));
 }

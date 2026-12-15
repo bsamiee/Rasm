@@ -36,7 +36,7 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
     public IO<Unit> Within(Func<TArgs, IO<Unit>> react, Delivery delivery = Delivery.Raised)
         => from live in IO.lift(static () => Atom(true))
            from subscribed in Subscribe(args => Reacted(live.ValueIO.Bind(on => when(on, react(args)).As()), delivery).Run())
-           from released in Products.Released(IO.lift(() => ignore(live.Swap(static _ => false))))
+           from released in Products.Released(() => live.Swap(static _ => false))
            select unit;
 
     private IO<Unit> Reacted(IO<Unit> reaction, Delivery delivery)
@@ -53,18 +53,14 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
     public HostEvent<Unit> Signal => Choose(static _ => Some(unit));
 
     public HostEvent<TArgs> Distinct<TKey, TMark>(Func<TArgs, TKey> key, Func<TArgs, TMark> mark) where TKey : notnull
-        => new(Label, deliver => IO.lift(static () => Atom((Marks: HashMap<TKey, TMark>(), Repeated: false)))
-            .Bind(seen => Choose(args => Some((Args: args, Key: key(args), Mark: mark(args))))
-                .Choose(marked => Conversions.Present(
-                    !seen.Swap(held => (held.Marks.AddOrUpdate(marked.Key, marked.Mark), held.Marks.Find(marked.Key) == Some(marked.Mark))).Repeated, marked.Args))
+        => new(Label, deliver => IO.lift(static () => Atom((Marks: HashMap<TKey, TMark>(), Fresh: false)))
+            .Bind(seen => Choose(args => Conversions.Present(
+                    seen.Swap(held => (held.Marks.AddOrUpdate(key(args), mark(args)), held.Marks.Find(key(args)) != Some(mark(args)))).Fresh, args))
                 .Subscribe(deliver)));
 
     public HostEvent<Seq<TArgs>> PerTurn
-        => new(Label, deliver => IO.lift(static () => Atom((Rows: Seq<TArgs>(), Prior: Seq<TArgs>())))
-            .Bind(pending => Subscribe(args => when(
-                    pending.Swap(held => (held.Rows.Add(args), held.Rows)).Prior.IsEmpty,
-                    MainLoop.Post(IO.lift(() => deliver(pending.Swap(static held => (Seq<TArgs>(), held.Rows)).Prior))))
-                .As().Run())));
+        => new(Label, deliver => MainLoop.Gathered(Seq<TArgs>(), static (Seq<TArgs> rows, TArgs args) => rows.Add(args), rows => IO.lift(() => deliver(rows)))
+            .Bind(post => Subscribe(args => post(args).Run())));
 
     // --- [PROJECTIONS]
 
@@ -72,17 +68,16 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
 
     public Source<TArgs> Source => LanguageExt.Source.lift<TArgs>(this);
 
-    IDisposable IObservable<TArgs>.Subscribe(IObserver<TArgs> observer) {
-        EnvIO scope = EnvIO.New(token: CancellationToken.None);
-        return (Subscribe(observer.OnNext).Scoped(scope).Map(_ => scope)
-            | @catch(error => IO.lift(scope.Dispose) >> IO.lift(() => observer.OnError(error.ToException())) >> IO.pure(scope))).Run();
-    }
+    IDisposable IObservable<TArgs>.Subscribe(IObserver<TArgs> observer)
+        => (from scope in IO.lift(static () => EnvIO.New(token: CancellationToken.None))
+            from subscribed in Subscribe(observer.OnNext).Scoped(scope)
+                | @catch(error => IO.lift(scope.Dispose) >> IO.lift(() => observer.OnError(error.ToException())))
+            select scope).Run();
 }
 
 public record DocumentEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subscribe, Func<TArgs, Option<uint>> Document)
     : HostEvent<TArgs>(Label, Subscribe) {
-    public DocumentEvent<TArgs> In(RhinoDoc doc)
-        => Choose(args => Document(args).Filter(serial => serial == doc.RuntimeSerialNumber).Map(_ => args)).Documented(Document);
+    public DocumentEvent<TArgs> In(RhinoDoc doc) => Choose(args => Conversions.Present(Document(args) == Some(doc.RuntimeSerialNumber), args)).Documented(Document);
 
     public HostEvent<uint> Marks => Choose(Document);
 }

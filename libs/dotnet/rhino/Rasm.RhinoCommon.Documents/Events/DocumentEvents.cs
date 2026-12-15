@@ -60,7 +60,16 @@ public closed record ObjectEvent {
         EventRow<ObjectEvent>.Of<TextureMappingChanged>(rasm_rhino_event_kind.object_texture_mapping_changed,
             static raised => from document in raised.Document select new TextureMappingChanged(document, raised.Id, raised.Object)),
         EventRow<ObjectEvent>.Of<DecalChanged>(rasm_rhino_event_kind.decal_changed,
-            static raised => from owner in raised.Object select new DecalChanged(owner, Conversions.Present(raised.Value), Conversions.Present(raised.Previous))));
+            static raised => from owner in raised.Object select new DecalChanged(owner, Conversions.Present(raised.Value), Conversions.Present(raised.Previous))),
+        EventRow<ObjectEvent>.Of(
+            (HostEvent.Of<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.SelectObjects += h, static h => RhinoDoc.SelectObjects -= h)
+                + HostEvent.Of<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.DeselectObjects += h, static h => RhinoDoc.DeselectObjects -= h))
+                .Choose(static args => Optional(args.Document).Map(document => (args.Selected, Objects: Conversions.Rows(args.RhinoObjects)) switch {
+                    (true, var objects) => new SelectionChanged(document, objects, [], Cleared: false),
+                    (false, var objects) => new SelectionChanged(document, [], objects, Cleared: false),
+                }))
+            + HostEvent.Of<RhinoDeselectAllObjectsEventArgs>(static h => RhinoDoc.DeselectAllObjects += h, static h => RhinoDoc.DeselectAllObjects -= h)
+                .Choose(static args => Optional(args.Document).Map(static document => new SelectionChanged(document, [], [], Cleared: true)))));
 }
 
 public sealed record LayerDeletion(RhinoDoc Document, Seq<Layer> Layers, bool Quiet);
@@ -129,7 +138,7 @@ public static unsafe class DocumentEvents {
     public static WatchedEvent<RhinoObjectEventArgs> ObjectDeleted { get; } = Watched<RhinoObjectEventArgs>(nameof(ObjectDeleted),
         static watcher => HostEvent.Of<RhinoObjectEventArgs>(h => watcher.DeleteRhinoObject += h, h => watcher.DeleteRhinoObject -= h), ObjectSerial);
 
-    public static WatchedEvent<RhinoObjectEventArgs> ObjectRestored { get; } = Watched<RhinoObjectEventArgs>(nameof(ObjectRestored),
+    public static WatchedEvent<RhinoObjectEventArgs> ObjectUndeleted { get; } = Watched<RhinoObjectEventArgs>(nameof(ObjectUndeleted),
         static watcher => HostEvent.Of<RhinoObjectEventArgs>(h => watcher.UndeleteRhinoObject += h, h => watcher.UndeleteRhinoObject -= h), ObjectSerial);
 
     public static WatchedEvent<RhinoObjectEventArgs> ObjectPurged { get; } = Watched<RhinoObjectEventArgs>(nameof(ObjectPurged),
@@ -166,19 +175,7 @@ public static unsafe class DocumentEvents {
     public static DocumentEvent<RhinoModifyObjectAttributesEventArgs> AttributesChanged { get; } =
         HostEvent.Of<RhinoModifyObjectAttributesEventArgs>(static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h).Documented(static args => Conversions.Present(args.DocumentSerialNumber));
 
-    public static DocumentEvent<ObjectEvent.SelectionChanged> SelectionChanged { get; } = new(nameof(SelectionChanged),
-        static deliver => iff(
-            IO.lift(static () => Native.Available),
-            ObjectEvent.Events.Of<ObjectEvent.SelectionChanged>().Subscribe(deliver),
-            (HostEvent.Of<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.SelectObjects += h, static h => RhinoDoc.SelectObjects -= h) + HostEvent.Of<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.DeselectObjects += h, static h => RhinoDoc.DeselectObjects -= h))
-                .Choose(static args => Optional(args.Document).Map(document => (args.Selected, Objects: Conversions.Rows(args.RhinoObjects)) switch {
-                    (true, var objects) => new ObjectEvent.SelectionChanged(document, objects, [], Cleared: false),
-                    (false, var objects) => new ObjectEvent.SelectionChanged(document, [], objects, Cleared: false),
-                }))
-                .Combine(HostEvent.Of<RhinoDeselectAllObjectsEventArgs>(static h => RhinoDoc.DeselectAllObjects += h, static h => RhinoDoc.DeselectAllObjects -= h)
-                    .Choose(static args => Optional(args.Document).Map(static document => new ObjectEvent.SelectionChanged(document, [], [], Cleared: true))))
-                .Subscribe(deliver)).As(),
-        static change => Conversions.Serial(change.Document));
+    public static WatchedEvent<ObjectEvent.SelectionChanged> SelectionChanged { get; } = ObjectEvent.Events.Of<ObjectEvent.SelectionChanged>();
 
     public static DocumentEvent<RhinoObjectAnalysisModeChangedEventArgs> AnalysisModeChanged { get; } =
         HostEvent.Of<RhinoObjectAnalysisModeChangedEventArgs>(static h => RhinoObject.AnalysisModeChanged += h, static h => RhinoObject.AnalysisModeChanged -= h).Documented(static args => Conversions.Present(args.DocumentSerialNumber));
@@ -251,11 +248,9 @@ public static unsafe class DocumentEvents {
     // --- [SOURCES]
 
     private static WatchedEvent<TArgs> Watched<TArgs>(string label, Func<EventWatcher, HostEvent<TArgs>> watch, Func<TArgs, Option<uint>> document)
-        => new(label, (sources, deliver) =>
-            use(() => new EventWatcher(includeHeadlessDocuments: sources.HasFlag(HeadlessSources.Documents)))
-                .Bind(watcher => watch(watcher)
-                    .Choose(args => Conversions.Present(!RhinoApp.IsRunningHeadless || sources.HasFlag(HeadlessSources.Application), args))
-                    .Subscribe(deliver)),
+        => new(label, (sources, deliver) => when(
+                !RhinoApp.IsRunningHeadless || sources.HasFlag(HeadlessSources.Application),
+                use(() => new EventWatcher(includeHeadlessDocuments: sources.HasFlag(HeadlessSources.Documents))).Bind(watcher => watch(watcher).Subscribe(deliver))).As(),
             document);
 
     private static Option<uint> DocumentSerial(DocumentEventArgs args) => Conversions.Present(args.DocumentSerialNumber);

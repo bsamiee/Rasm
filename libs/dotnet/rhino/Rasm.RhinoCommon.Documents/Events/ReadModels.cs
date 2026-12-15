@@ -15,7 +15,7 @@ public sealed record ReadModel<TState>(HostEvent<uint> Marks, Func<RhinoDoc, IO<
 
     public IO<LiveModel<TState>> In(RhinoDoc doc)
         => (from found in IO.lift(() => Optional(doc.RuntimeData.TryGetValue<LiveModel<TState>>(this)))
-            from live in found.Match(Some: IO.pure, None: () => Added(doc))
+            from live in found.Map(static held => IO.pure(held)).IfNone(() => Added(doc))
             from shown in live.Show(Read(doc), Triggers(doc))
             select live).OnMainThread;
 
@@ -46,7 +46,7 @@ public sealed class LiveModel<TState> where TState : notnull {
 
     public TState Value => _state.Value.After;
 
-    public HostEvent<Transition<TState>> Changed => HostEvent.Of(_state).Choose(static held => held.Published ? Some(new Transition<TState>(held.Before, held.After)) : None);
+    public HostEvent<Transition<TState>> Changed => HostEvent.Of(_state).Choose(static held => Conversions.Present(held.Published, new Transition<TState>(held.Before, held.After)));
 
     // --- [VISIBILITY]
 
