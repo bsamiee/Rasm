@@ -11,6 +11,22 @@ index 1b4124003d..4e71421b42 100644
      }
      catch {
          return undefined;
+diff --git a/dist/src/plugins/js/project-graph/affected/lock-file-changes.js b/dist/src/plugins/js/project-graph/affected/lock-file-changes.js
+index 8303d87b125d0e4ee0ed1afe07a08cdf05b36a01..f7cf993e1309e7148eee4ca4a1a2863696dacd33 100644
+--- a/dist/src/plugins/js/project-graph/affected/lock-file-changes.js
++++ b/dist/src/plugins/js/project-graph/affected/lock-file-changes.js
+@@ -102,11 +102,6 @@ function getChangedPackageNames(file, changes, packageJson) {
+                     changed.add(name);
+                 }
+             }
+-            for (const name of baseFingerprints.keys()) {
+-                if (!headFingerprints.has(name)) {
+-                    changed.add(name);
+-                }
+-            }
+         }
+         return changed;
+     }
 diff --git a/dist/src/plugins/js/project-graph/affected/npm-packages.js b/dist/src/plugins/js/project-graph/affected/npm-packages.js
 index 0fe78fc..cbfc642 100644
 --- a/dist/src/plugins/js/project-graph/affected/npm-packages.js
