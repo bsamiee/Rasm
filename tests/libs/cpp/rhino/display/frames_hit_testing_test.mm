@@ -44,6 +44,7 @@
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/screens.hpp"
+#include "rhino/session/display.h"
 #include "rhino/session/library.h"
 #include "rhino/session/session.hpp"
 #include "rhino/values/decoding.hpp"

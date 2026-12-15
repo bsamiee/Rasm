@@ -19,6 +19,7 @@
 #include "rhino/interactive/hosts/hosts.h"
 #include "rhino/interactive/lists.h"
 #include "rhino/runtime.hpp"
+#include "rhino/session/display.h"
 #include "rhino/session/library.h"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"

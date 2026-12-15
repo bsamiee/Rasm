@@ -22,7 +22,7 @@
 #include "rhino/interactive/hosts/overlay.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/runtime.hpp"
-#include "rhino/session/library.h"
+#include "rhino/session/display.h"
 #include "rhino/session/session.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"

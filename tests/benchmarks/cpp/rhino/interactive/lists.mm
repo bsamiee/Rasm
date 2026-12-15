@@ -14,7 +14,7 @@
 #include "bench/runner.hpp"
 #include "cases.hpp"
 #include "display_lists.hpp"
-#include "rhino/session/library.h"
+#include "rhino/session/display.h"
 #include "rhino/values/errors.h"
 
 namespace rasm::bench::interactive {

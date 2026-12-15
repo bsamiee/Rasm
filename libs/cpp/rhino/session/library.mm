@@ -33,6 +33,7 @@
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/render/state.hpp"
+#include "rhino/session/display.h"
 #include "rhino/session/session.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"

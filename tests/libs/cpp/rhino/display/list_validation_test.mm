@@ -29,6 +29,7 @@
 #include "catch2/matchers.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/session/display.h"
 #include "rhino/session/library.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
