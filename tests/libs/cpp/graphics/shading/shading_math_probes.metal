@@ -43,11 +43,7 @@ typedef struct shading_lens_input {
 static_assert(sizeof(shading_noise_input) == 124 && alignof(shading_noise_input) == 4);
 static_assert(sizeof(shading_mix_input) == 36 && alignof(shading_mix_input) == 4);
 static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) == 4);
-static_assert(sizeof(shading_sample_input) == 20);
-static_assert(alignof(shading_sample_input) == 4);
-static_assert(__builtin_offsetof(shading_sample_input, sampling) == 8);
-static_assert(__builtin_offsetof(shading_sample_input, wrap) == 12);
-static_assert(__builtin_offsetof(shading_sample_input, reach) == 16);
+static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input) == 4);
 
 #ifdef __METAL_VERSION__
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -20,7 +20,6 @@ add_executable(
     analysis.mm
     color.mm
     present.mm
-    pipeline.mm
 )
 target_sources(rasm-imaging-shaders-bench PRIVATE FILE_SET HEADERS FILES cases.hpp images.hpp)
 target_sources(rasm-imaging-shaders-bench PRIVATE FILE_SET generated_artifacts TYPE SOURCES BASE_DIRS "${CMAKE_CURRENT_BINARY_DIR}" FILES "${imaging_library}")

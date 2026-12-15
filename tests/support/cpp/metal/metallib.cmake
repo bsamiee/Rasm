@@ -20,9 +20,6 @@ function(rasm_test_metallib target output)
         get_property(roots TARGET ${include_target} PROPERTY HEADER_DIRS)
         list(APPEND include_directories ${roots})
     endforeach()
-    if(NOT library_INCLUDE_TARGETS)
-        list(APPEND include_directories "${repository}/libs/cpp")
-    endif()
     foreach(root IN LISTS library_INCLUDE_DIRS)
         cmake_path(ABSOLUTE_PATH root NORMALIZE OUTPUT_VARIABLE absolute)
         list(APPEND include_directories "${absolute}")
@@ -78,8 +75,8 @@ function(rasm_test_metallib target output)
         add_custom_command(
             OUTPUT "${air}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${air_dir}"
-            COMMAND ${metal_compile} "${include_flags}" -MMD -MF "${depfile}" -MQ "${air}" -c "${unit}" -o "${air}"
-            DEPENDS "${unit}" "${metal_config}" "${compile_inputs}" "${metal_compiler}"
+            COMMAND ${metal_compile} ${include_flags} -MMD -MF "${depfile}" -MQ "${air}" -c "${unit}" -o "${air}"
+            DEPENDS "${unit}" "${compile_inputs}" "${metal_compiler}"
             DEPFILE "${depfile}"
             COMMAND_EXPAND_LISTS
             VERBATIM

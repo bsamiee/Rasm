@@ -7,12 +7,15 @@
 #include <cstdint>
 #include <memory>
 #include <ranges>
+#include <span>
+#include <thread>
 #include <vector>
 
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
 #include "cases.hpp"
 #include "rhino/core/runtime.h"
+#include "rhino/runtime.hpp"
 #include "rhino/viewport/display.h"
 
 namespace rasm::bench::viewport {
@@ -29,6 +32,7 @@ constexpr double half_width = 36.0;
 constexpr std::array marker_span{-0.6, -0.2, 0.2, 0.6};
 constexpr std::uint32_t ramp_id = 1U;
 constexpr std::uint32_t marker_id = 2U;
+constexpr std::uint32_t bands_per_worker = 4U;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -74,12 +78,14 @@ auto expected_frame(const Frame& frame) -> bool {
     const std::array box{column_at(marker_span[0]), column_at(marker_span[1]), row_at(marker_span[3]), row_at(marker_span[2])};
     const auto inside = [&box](double column, double row, double margin) { return column > box[0] + margin && column < box[1] - margin && row > box[2] + margin && row < box[3] - margin; };
     const std::array corners{frame.depths.front(), frame.depths[frame.width - 1U], frame.depths[std::size_t{frame.height - 1U} * frame.width]};
-    const double tolerance = 1.0e-4 * (std::fabs(corners[1] - corners[0]) + std::fabs(corners[2] - corners[0]) + 1.0e-6);
-    return std::ranges::all_of(std::views::indices(std::size_t{frame.width} * frame.height), [&](std::size_t pixel) {
+    const double across = corners[1] - corners[0];
+    const double down = corners[2] - corners[0];
+    const double tolerance = 1.0e-4 * (std::fabs(across) + std::fabs(down));
+    const bool sloped = std::fabs(across) <= tolerance && std::fabs(down) > 1.0e-6;
+    return sloped && std::ranges::all_of(std::views::indices(std::size_t{frame.width} * frame.height), [&](std::size_t pixel) {
         const auto column = static_cast<double>(pixel % frame.width);
-        const auto row_index = pixel / frame.width;
-        const auto row = static_cast<double>(row_index);
-        const double ramp = corners[0] + (column * (corners[1] - corners[0]) / (width - 1.0)) + (row * (corners[2] - corners[0]) / (height - 1.0));
+        const auto row = static_cast<double>(pixel / frame.width);
+        const double ramp = corners[0] + (column * across / (width - 1.0)) + (row * down / (height - 1.0));
         const std::uint32_t id = frame.ids[pixel];
         return std::isfinite(frame.depths[pixel])
                && (inside(column + 0.5, row + 0.5, 1.0)    ? id == marker_id
@@ -105,11 +111,21 @@ auto expected_frame(const Frame& frame) -> bool {
         rasm_rhino_depth_object{.geometry = static_cast<const ON_Geometry*>(&ramp), .id = ramp_id, .reserved = 0U},
         rasm_rhino_depth_object{.geometry = static_cast<const ON_Geometry*>(&marker), .id = marker_id, .reserved = 0U},
     };
-    std::unique_ptr<rasm_rhino_depth_scene, decltype(&rasm_rhino_depth_scene_destroy)> scene{nullptr, rasm_rhino_depth_scene_destroy};
+    const std::uint32_t bands = std::min(std::max(std::thread::hardware_concurrency(), 1U) * bands_per_worker, frame.height);
+    std::unique_ptr<rasm_rhino_depth_scene, Releases<rasm_rhino_depth_scene_destroy>> scene;
     const auto created = rasm_rhino_depth_scene_create(&projection, frame.width, frame.height, objects.data(), objects.size(), nullptr, 0U, std::out_ptr(scene));
     verify_oracle(state, created == rasm_rhino_status_done, "rasm_rhino_depth_scene_create refused the ramp scene");
-    const auto last = measure(state, [&] { return rasm_rhino_depth_image_render(scene.get(), 0U, frame.height, frame.depths.data(), frame.ids.data(), pixels); });
-    verify_oracle(state, last == rasm_rhino_status_done && expected_frame(frame), "rasm_rhino_depth_image_render rows differ from the projected ramp and marker");
+    const auto rendered = measure(state, [&] {
+        return std::ranges::all_of(std::views::indices(bands), [&](std::uint32_t band) {
+            const auto top = static_cast<std::uint32_t>(std::uint64_t{frame.height} * band / bands);
+            const auto rows = static_cast<std::uint32_t>(std::uint64_t{frame.height} * (band + 1U) / bands) - top;
+            const auto start = std::size_t{frame.width} * top;
+            const auto count = std::size_t{frame.width} * rows;
+            return rasm_rhino_depth_image_render(scene.get(), top, rows, std::span{frame.depths}.subspan(start, count).data(), std::span{frame.ids}.subspan(start, count).data(), count)
+                   == rasm_rhino_status_done;
+        });
+    });
+    verify_oracle(state, rendered && expected_frame(frame), "rasm_rhino_depth_image_render bands differ from the projected ramp and marker");
     processed(state, static_cast<std::int64_t>(pixels), pixels * (sizeof(double) + sizeof(std::uint32_t)));
 }
 

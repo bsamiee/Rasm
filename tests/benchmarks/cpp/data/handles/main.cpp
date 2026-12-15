@@ -1,34 +1,49 @@
 #include <benchmark/benchmark_api.h>
-#include <benchmark/state.h>
 #include <benchmark/statistics.h>
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <format>
+#include <functional>
 #include <utility>
 
 #include "bench/runner.hpp"
+#include "data/handles/pool.hpp"
 #include "handles.hpp"
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto rasm::bench::register_benchmarks() -> void {
-    const auto counted = [](benchmark::Benchmark& family, int smallest = 1U << 6U, int largest = 1U << 21U) static {
-        family.ArgName("count")->RangeMultiplier(8)->Range(smallest, largest)->Complexity(benchmark::oN);
-    };
-    const auto ordered = [](benchmark::State& state, auto measured, auto order) static { measured(state, order(static_cast<std::size_t>(state.range(0)))); };
-    std::ranges::for_each(std::array{std::pair{"handles/find/sequential", handles::sequential}, std::pair{"handles/find/shuffled", handles::shuffled}, std::pair{"handles/find/zipf", handles::zipf}},
-        [&](const auto& row) { counted(*benchmark::RegisterBenchmark(row.first, ordered, handles::find, row.second)); });
-    std::ranges::for_each(std::array{std::pair{"handles/add_remove/sequential", handles::sequential}, std::pair{"handles/add_remove/shuffled", handles::shuffled}},
-        [&](const auto& row) { counted(*benchmark::RegisterBenchmark(row.first, ordered, handles::add_remove, row.second)); });
-    std::ranges::for_each(
-        std::array{
-            std::pair{"handles/register/growth", handles::register_growth},
-            std::pair{"handles/register/rollback", handles::register_rollback},
-            std::pair{"handles/find/foreign", handles::foreign},
-        },
-        [&](const auto& row) { counted(*benchmark::RegisterBenchmark(row.first, row.second)); });
-    counted(*benchmark::RegisterBenchmark("handles/find/cold", handles::find_cold), 1U << 12U, 1U << 18U);
-    benchmark::RegisterBenchmark("handles/find/stale", handles::find_stale)->ArgName("percent")->Arg(0)->Arg(10)->Arg(50);
+    const Sizes counts{.argument = "count", .values = {64, 512, 4'096, 32'768, 262'144, 2'097'152}};
+    std::ranges::for_each(std::array{std::pair{"sequential", &handles::sequential}, std::pair{"shuffled", &handles::shuffled}}, [&counts](const auto& row) {
+        const auto& [variant, order] = row;
+        add(Case{
+            .name = std::format("handles/find/{}", variant),
+            .sizes = counts,
+            .prepare = [order](std::size_t count) { return handles::pool_of(count, order); },
+            .run = [](const handles::Pooled& fixture) static { return handles::sum_found(*fixture.pool, fixture.handles); },
+            .expected = [](const handles::Pooled& fixture) static { return handles::payload_total(fixture.handles.size()); },
+            .element_bytes = sizeof(data::handles::Handle),
+        });
+        add(Case{
+            .name = std::format("handles/take_add/{}", variant),
+            .sizes = counts,
+            .prepare = [order](std::size_t count) { return handles::churn_of(count, order); },
+            .run = &handles::churn,
+            .expected = [](const handles::Churn& fixture) static { return handles::payload_sum(fixture.churned); },
+            .element_bytes = sizeof(data::handles::Handle) + sizeof(std::uint64_t),
+        });
+    });
+    add(Case{
+        .name = "handles/add",
+        .sizes = counts,
+        .prepare = std::identity{},
+        .run = &handles::added,
+        .expected = [](std::size_t count) static -> std::uint64_t { return std::uint64_t{count} * (count + 1U) / 2U; },
+        .element_bytes = sizeof(data::handles::Handle) + sizeof(std::uint64_t),
+    });
+    benchmark::RegisterBenchmark("handles/find/cold", handles::find_cold)->ArgName("count")->RangeMultiplier(8)->Range(4'096, 262'144)->Complexity(benchmark::oN);
     benchmark::RegisterBenchmark("handles/entries", handles::entries)->ArgName("occupancy")->Arg(10)->Arg(50)->Arg(90);
 }

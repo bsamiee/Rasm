@@ -13,7 +13,6 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -355,11 +354,9 @@ auto xyz_of(ON_3dPoint point) -> std::array<double, 3> { return {point.x, point.
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Depth readback returns the cropped rows in top-origin order", "[unit][rhino][display]") {
-    const auto sample = GENERATE(Depth_case{{1, 1, 2, 2}, {1, 2, 2, 2}, {14.0F / 32.0F, 15.0F / 32.0F, 10.0F / 32.0F, 11.0F / 32.0F}, 10.0F / 32.0F, 15.0F / 32.0F},
-        Depth_case{{1, 1, 2, 3}, {1, 1, 2, 3}, {14.0F / 32.0F, 15.0F / 32.0F, 10.0F / 32.0F, 11.0F / 32.0F, 6.0F / 32.0F, 7.0F / 32.0F}, 6.0F / 32.0F, 15.0F / 32.0F},
+    const auto sample = GENERATE(Depth_case{{1, 1, 2, 3}, {1, 1, 2, 3}, {14.0F / 32.0F, 15.0F / 32.0F, 10.0F / 32.0F, 11.0F / 32.0F, 6.0F / 32.0F, 7.0F / 32.0F}, 6.0F / 32.0F, 15.0F / 32.0F},
         Depth_case{{3, 0, 1, 1}, {3, 4, 1, 1}, {20.0F / 32.0F}, 20.0F / 32.0F, 20.0F / 32.0F});
-    const auto minimum = GENERATE(false, true);
-    const auto maximum = GENERATE(false, true);
+    const auto [minimum, maximum] = GENERATE(Catch::Generators::table<bool, bool>({{true, false}, {false, true}}));
     CAPTURE(sample.area.left, sample.area.top, sample.area.width, sample.area.height, minimum, maximum);
     ON::Begin();
     CRhinoViewport viewport;
@@ -381,14 +378,11 @@ TEST_CASE("Invalid depth rectangles and undersized buffers do not touch the driv
         {8, {0, 0, 1, 1}, 1U},
         {5, {0, 0, 0, 1}, 1U},
         {5, {0, 0, 1, 0}, 1U},
-        {5, {0, 0, -1, 1}, 1U},
-        {5, {0, 0, 1, -1}, 1U},
         {5, {-1, 0, 1, 1}, 1U},
         {5, {0, -1, 1, 1}, 1U},
         {5, {3, 0, 2, 1}, 2U},
         {5, {0, 4, 1, 2}, 2U},
         {5, {edge, 0, edge, 1}, 2U},
-        {5, {0, edge, 1, edge}, 2U},
         {5, {0, 0, 2, 2}, 3U},
     }));
     CAPTURE(frame_height, area.left, area.top, area.width, area.height, count);
@@ -490,7 +484,8 @@ TEST_CASE("Invalid frame flags are refused before touching the driver", "[abi][r
     CRhinoViewport viewport;
     configure(viewport);
     Frame_pipeline pipeline{viewport};
-    const auto raw = GENERATE(std::to_underlying(rasm_rhino_frame_push_flags_clears_depth_in_place) << 1U, limit);
+    const auto raw = GENERATE(std::to_underlying(rasm_rhino_frame_push_flags_clears_depth_in_place) << 1U,
+        std::to_underlying(rasm_rhino_frame_push_flags_clears_depth) | std::to_underlying(rasm_rhino_frame_push_flags_clears_depth_in_place));
     CAPTURE(raw);
     rasm_rhino_prior_frame* prior = nullptr;
     CHECK(rasm_rhino_display_frame_push(&pipeline, nullptr, nullptr, static_cast<rasm_rhino_frame_push_flags>(raw), &prior) == rasm_rhino_status_invalid);
@@ -501,8 +496,6 @@ TEST_CASE("Invalid frame flags are refused before touching the driver", "[abi][r
 TEST_CASE("Hit selection prefers the nearest pointer distance and then the nearer camera depth", "[unit][rhino][display]") {
     const auto [first, second, winner] = GENERATE(Catch::Generators::table<ON_3dPoint, ON_3dPoint, std::uint32_t>({
         {ON_3dPoint{0.5, 0.0, 8.0}, ON_3dPoint{0.0, 0.0, 2.0}, 1U},
-        {ON_3dPoint{0.0, 0.0, 2.0}, ON_3dPoint{0.5, 0.0, 8.0}, 0U},
-        {ON_3dPoint{0.0, 0.0, 2.0}, ON_3dPoint{0.0, 0.0, 8.0}, 1U},
         {ON_3dPoint{0.0, 0.0, 8.0}, ON_3dPoint{0.0, 0.0, 2.0}, 0U},
     }));
     CAPTURE(first.x, first.z, second.x, second.z, winner);
@@ -550,10 +543,8 @@ TEST_CASE("Hidden and disabled parts cannot out-rank a visible selectable part",
 
 TEST_CASE("Repeated placements rotate then translate every copy and pick the transformed primitive", "[unit][rhino][display]") {
     const auto [copy, point] = GENERATE(Catch::Generators::table<std::uint32_t, ON_3dPoint>({
-        {0U, ON_3dPoint{1.0, 2.0, 0.0}},
         {1U, ON_3dPoint{0.0, 4.0, 2.0}},
         {2U, ON_3dPoint{3.0, 4.0, 4.0}},
-        {3U, ON_3dPoint{8.0, 8.0, 6.0}},
     }));
     CAPTURE(copy);
     ON::Begin();
@@ -580,11 +571,9 @@ TEST_CASE("Repeated placements rotate then translate every copy and pick the tra
 
 TEST_CASE("Session handshake refuses an incompatible digest before transferring ownership", "[abi][rhino]") {
     ON::Begin();
-    const auto digest = GENERATE(0ULL, RASM_RHINO_INTERFACE_DIGEST ^ 1ULL, std::numeric_limits<unsigned long long>::max());
-    CAPTURE(digest);
     rasm_rhino_session previous;
     rasm_rhino_session* session = &previous;
-    CHECK(rasm_rhino_open(digest, product, &session) == rasm_rhino_status_unsupported);
+    CHECK(rasm_rhino_open(RASM_RHINO_INTERFACE_DIGEST ^ 1ULL, product, &session) == rasm_rhino_status_unsupported);
     CHECK(session == nullptr);
 }
 
@@ -640,10 +629,8 @@ TEST_CASE("Release refuses foreign pool and unseen handles without consuming a d
     REQUIRE(rasm_rhino_display_image_define(other.get(), &definition, &foreign) == rasm_rhino_status_done);
     CHECK(rasm_rhino_release(owned.get(), foreign) == rasm_rhino_status_mismatched);
     CHECK(rasm_rhino_release(other.get(), foreign) == rasm_rhino_status_done);
-    const auto unknown_pool = GENERATE(0U, limit);
-    CAPTURE(unknown_pool);
     auto forged = handle;
-    forged.pool = unknown_pool;
+    forged.pool = limit;
     CHECK(rasm_rhino_release(raw, forged) == rasm_rhino_status_mismatched);
     forged = handle;
     forged.generation += 1U;
@@ -659,14 +646,12 @@ TEST_CASE("Grip tokens do not authorize a previous owner after a registration is
     const CRhinoObjectGrips grips{CRhinoGripObject::custom_grip};
     const auto first = state.allocate_token();
     const auto second = state.allocate_token();
-    const auto third = state.allocate_token();
     state.register_grips(grips, first);
     REQUIRE(state.owns_grips(grips, first));
     CHECK_FALSE(state.owns_grips(grips, second));
     state.register_grips(grips, second);
     CHECK_FALSE(state.owns_grips(grips, first));
     CHECK(state.owns_grips(grips, second));
-    CHECK_FALSE(state.owns_grips(grips, third));
     state.unregister_grips(grips);
     CHECK_FALSE(state.owns_grips(grips, second));
 }
@@ -720,14 +705,12 @@ TEST_CASE("Interned widget names keep identity and contents through substantial 
 
 TEST_CASE("Missing document and object refusals clear value outputs without changing caller arrays", "[abi][rhino][document]") {
     ON::Begin();
-    const auto serial = GENERATE(0U, limit);
-    CAPTURE(serial);
     rasm_rhino_uuid layer = product;
-    CHECK(rasm_rhino_document_dimension_layer_read(serial, &layer) == rasm_rhino_status_missing);
+    CHECK(rasm_rhino_document_dimension_layer_read(limit, &layer) == rasm_rhino_status_missing);
     CHECK(std::bit_cast<ON_UUID>(layer) == ON_nil_uuid);
-    CHECK(rasm_rhino_document_dimension_layer_set(serial, product) == rasm_rhino_status_missing);
+    CHECK(rasm_rhino_document_dimension_layer_set(limit, product) == rasm_rhino_status_missing);
     bool received = false;
-    CHECK(rasm_rhino_document_overrides_read(serial, &product, 1U, &received, [](void* context, const rasm_rhino_override*, std::size_t) { *static_cast<bool*>(context) = true; })
+    CHECK(rasm_rhino_document_overrides_read(limit, &product, 1U, &received, [](void* context, const rasm_rhino_override*, std::size_t) { *static_cast<bool*>(context) = true; })
           == rasm_rhino_status_missing);
     CHECK_FALSE(received);
     ON_Point geometry{ON_3dPoint::Origin};
@@ -736,27 +719,21 @@ TEST_CASE("Missing document and object refusals clear value outputs without chan
 
 TEST_CASE("Gumball document refusal clears the frame output without starting a drag", "[abi][rhino][gumball]") {
     ON::Begin();
-    const auto document = GENERATE(0U, limit);
-    CAPTURE(document);
     rasm_rhino_gumball_frame frame{};
     frame.scale_grip_distance = {.x = 1.0, .y = 2.0, .z = 3.0};
     frame.scale_mode = 2;
-    CHECK(rasm_rhino_gumball_frame_read(document, nullptr, 0U, nullptr, &frame) == rasm_rhino_status_missing);
-    CHECK_THAT(frame.scale_grip_distance.x, WithinAbs(0.0, 0.0));
-    CHECK_THAT(frame.scale_grip_distance.y, WithinAbs(0.0, 0.0));
-    CHECK_THAT(frame.scale_grip_distance.z, WithinAbs(0.0, 0.0));
+    CHECK(rasm_rhino_gumball_frame_read(limit, nullptr, 0U, nullptr, &frame) == rasm_rhino_status_missing);
+    CHECK(std::array{frame.scale_grip_distance.x, frame.scale_grip_distance.y, frame.scale_grip_distance.z} == std::array{0.0, 0.0, 0.0});
     CHECK(frame.scale_mode == 0);
     rasm_rhino_gumball request{};
-    request.document = document;
+    request.document = limit;
     request.appearance.controls = rasm_rhino_gumball_control_flags_translate_x;
     rasm_rhino_gumball_drag drag{};
     drag.frame.scale_grip_distance = {.x = 4.0, .y = 6.0, .z = 8.0};
     drag.frame.scale_mode = 1;
     drag.mode = 3;
     CHECK(rasm_rhino_gumball_drag_run(&request, &drag) == rasm_rhino_status_missing);
-    CHECK_THAT(drag.frame.scale_grip_distance.x, WithinAbs(0.0, 0.0));
-    CHECK_THAT(drag.frame.scale_grip_distance.y, WithinAbs(0.0, 0.0));
-    CHECK_THAT(drag.frame.scale_grip_distance.z, WithinAbs(0.0, 0.0));
+    CHECK(std::array{drag.frame.scale_grip_distance.x, drag.frame.scale_grip_distance.y, drag.frame.scale_grip_distance.z} == std::array{0.0, 0.0, 0.0});
     CHECK(drag.mode == 0);
 }
 

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <expected>
 #include <format>
 #include <functional>
@@ -17,8 +18,8 @@
 #include <ranges>
 #include <stdexcept>
 #include <string>
-#include <string_view>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -56,6 +57,11 @@ struct Model {
     std::map<Handle, std::optional<int>, Order> issued;
 };
 
+struct Call {
+    Handle handle;
+    std::expected<int, Test_error> seen;
+};
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 enum class Factory_fault : std::uint8_t {
@@ -71,6 +77,18 @@ auto wanted(const Model& model, Handle handle) -> std::expected<int, Test_error>
     return handle.pool != serial                            ? std::unexpected{Test_error::mismatched}
            : record != model.issued.end() && record->second ? std::expected<int, Test_error>{*record->second}
                                                             : std::unexpected{Test_error::missing};
+}
+
+auto candidates(const Model& model, Handle handle) -> std::array<Handle, 6> {
+    const std::uint32_t past = model.issued.empty() ? 0U : model.issued.rbegin()->first.index + 1U;
+    return std::array{
+        handle,
+        Handle{.index = handle.index, .generation = handle.generation, .pool = serial + 1U},
+        Handle{.index = handle.index, .generation = handle.generation + 1U, .pool = serial},
+        Handle{.index = handle.index, .generation = handle.generation - 1U, .pool = serial},
+        Handle{.index = past, .generation = handle.generation, .pool = serial},
+        Handle{.index = past, .generation = handle.generation, .pool = serial + 1U},
+    };
 }
 
 auto probe(const Model& model, Handle handle, std::size_t step) -> std::optional<std::string> {
@@ -93,45 +111,38 @@ auto listed(const Model& model, std::size_t step) -> std::optional<std::string> 
 }
 
 auto disagreement(const Model& model, std::size_t step) -> std::optional<std::string> {
-    const std::uint32_t past = model.issued.empty() ? 0U : model.issued.rbegin()->first.index + 1U;
-    const auto candidates = [past](Handle handle) {
-        return std::array{
-            handle,
-            Handle{.index = handle.index, .generation = handle.generation, .pool = serial + 1U},
-            Handle{.index = handle.index, .generation = handle.generation + 1U, .pool = serial},
-            Handle{.index = handle.index, .generation = handle.generation - 1U, .pool = serial},
-            Handle{.index = past, .generation = handle.generation, .pool = serial},
-            Handle{.index = past, .generation = handle.generation, .pool = serial + 1U},
-        };
-    };
-    auto failures = model.issued | std::views::keys | std::views::transform(candidates) | std::views::join | std::views::transform([&model, step](Handle handle) {
-        return probe(model, handle, step);
-    }) | std::views::join;
+    auto failures = model.issued | std::views::keys | std::views::transform([&model](Handle handle) { return candidates(model, handle); }) | std::views::join
+                    | std::views::transform([&model, step](Handle handle) { return probe(model, handle, step); }) | std::views::join;
     const auto first = failures.begin();
     return first == failures.end() ? listed(model, step) : std::optional{std::ranges::iter_move(first)};
 }
 
+[[noreturn]] auto thrown(Factory_fault) -> std::expected<std::expected<int, Test_error>, Factory_fault> {
+    std::rethrow_exception(std::make_exception_ptr(std::runtime_error{"factory threw"}));
+}
+
 template <typename Work>
-auto contain(Work&& work) -> std::expected<std::expected<Handle, Test_error>, Factory_fault> try {
-    return std::expected<std::expected<Handle, Test_error>, Factory_fault>{std::in_place, std::invoke(std::forward<Work>(work))};
-} catch (const std::out_of_range&) {
+auto contain(Work work) -> std::expected<std::invoke_result_t<Work&>, Factory_fault> try {
+    return std::expected<std::invoke_result_t<Work&>, Factory_fault>{std::in_place, std::invoke(work)};
+} catch (const std::runtime_error&) {
     return std::unexpected{Factory_fault::thrown};
 }
 
-auto issue(Model& model, std::expected<std::expected<int, Test_error>, Factory_fault> response, std::size_t step) -> std::optional<std::string> {
-    Handle given{};
-    int calls = 0;
+auto issue(Model& model, const std::expected<std::expected<int, Test_error>, Factory_fault>& response, std::size_t step) -> std::optional<std::string> {
+    std::vector<Call> calls;
     const auto added = contain([&] {
         return model.pool.add([&](Handle handle) {
-            given = handle;
-            calls += 1;
-            return response ? *response : std::expected<int, Test_error>{static_cast<int>(std::string_view{}.substr(1UZ).size())};
+            calls.push_back(Call{.handle = handle, .seen = std::expected<int, Test_error>{model.pool.find(handle)}});
+            return *response.or_else(thrown);
         });
     });
+    const Handle given = calls.empty() ? Handle{} : calls.front().handle;
     const auto want = response.transform([given](const auto& result) { return result.transform([given](int) { return given; }); });
-    const auto mismatch = calls != 1 || given.pool != serial ? std::optional{std::format("step {}: add called its factory {} times, last without a handle of this pool", step, calls)}
-                          : added != want                    ? std::optional{std::format("step {}: add answered other than its factory", step)}
-                                                             : std::nullopt;
+    const auto mismatch = calls.size() != 1UZ || given.pool != serial ? std::optional{std::format("step {}: add called its factory {} times, or with a handle of another pool", step, calls.size())}
+                          : calls.front().seen != std::unexpected{Test_error::missing}
+                              ? std::optional{std::format("step {}: find resolved reserved handle {}:{} to {} before its factory returned", step, given.index, given.generation, described(calls.front().seen))}
+                          : added != want ? std::optional{std::format("step {}: add answered other than its factory", step)}
+                                          : std::nullopt;
     return mismatch.or_else([&] -> std::optional<std::string> {
         const auto [_, inserted] = model.issued.emplace(given, response && *response ? std::optional{**response} : std::nullopt);
         return inserted ? std::nullopt : std::optional{std::format("step {}: add issued handle {}:{} twice", step, given.index, given.generation)};
@@ -141,14 +152,14 @@ auto issue(Model& model, std::expected<std::expected<int, Test_error>, Factory_f
 auto retire(Model& model, bool taking, FuzzedDataProvider& input, std::size_t step) -> std::optional<std::string> {
     const auto chosen =
         model.issued.empty() ? std::nullopt : std::optional{std::next(model.issued.begin(), static_cast<std::ptrdiff_t>(input.ConsumeIntegralInRange<std::size_t>(0UZ, model.issued.size() - 1UZ)))};
-    return chosen.and_then([&](auto record) -> std::optional<std::string> {
-        const Handle handle = record->first;
+    return chosen.transform([&](auto record) { return input.PickValueInArray(candidates(model, record->first)); }).and_then([&](Handle handle) -> std::optional<std::string> {
         const auto want = wanted(model, handle);
         const auto answered = taking ? model.pool.take(handle) : model.pool.remove(handle).transform([held = want.value_or(0)] { return held; });
-        record->second = std::nullopt;
+        const auto [first, last] = model.issued.equal_range(handle);
+        std::ranges::for_each(first, last, [](auto& record) static { record.second = std::nullopt; });
         return answered == want ? std::nullopt
                                 : std::make_optional(std::format(
-                                      "step {}: {} of {}:{} gave {}, model holds {}", step, taking ? "take" : "remove", handle.index, handle.generation, described(answered), described(want)));
+                                      "step {}: {} of {}:{}:{} gave {}, model holds {}", step, taking ? "take" : "remove", handle.index, handle.generation, handle.pool, described(answered), described(want)));
     });
 }
 

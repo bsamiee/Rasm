@@ -3,13 +3,11 @@
 #include <benchmark/state.h>
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <ranges>
-#include <utility>
 #include <vector>
 
 #include "bench/deterministic_lcg.hpp"
@@ -17,6 +15,7 @@
 #include "bench/runner.hpp"
 #include "cases.hpp"
 #include "rhino/core/runtime.h"
+#include "rhino/runtime.hpp"
 
 namespace rasm::bench::modeling {
 
@@ -26,14 +25,6 @@ namespace {
 
 constexpr double half_extent = 10.0;
 constexpr int lattice_side = 4;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Morph_fixture {
-    ON_LineCurve origin{ON_3dPoint{-half_extent, 0.0, 0.0}, ON_3dPoint{half_extent, 0.0, 0.0}};
-    ON_ArcCurve target{ON_Arc{ON_Plane::World_xy, ON_3dPoint::Origin, half_extent, ON_PI}};
-    std::vector<rasm_rhino_point> lattice;
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -45,60 +36,13 @@ auto lattice_of(Deterministic_lcg& lcg) -> std::vector<rasm_rhino_point> {
     }) | std::ranges::to<std::vector>();
 }
 
-auto definition_of(Morph kind, const Morph_fixture& fixture) -> rasm_rhino_morph_definition {
-    const auto world_to_unit = ON_Xform::TranslationTransformation(0.5, 0.5, 0.5) * ON_Xform::DiagonalTransformation(0.5 / half_extent);
-    return std::array{
-        rasm_rhino_morph_definition{
-            .kind = rasm_rhino_morph_kind_bend,
-            .reserved = 0U,
-            .source =
-                {
-                    .bend =
-                        {
-                            .spine = {.from = {.x = -half_extent, .y = 0.0, .z = 0.0}, .to = {.x = half_extent, .y = 0.0, .z = 0.0}},
-                            .through = {.x = half_extent, .y = 0.4 * half_extent, .z = 0.0},
-                            .angle_degrees = 90.0,
-                            .straight = false,
-                            .symmetric = false,
-                            .non_attenuated = false,
-                            .reserved = {},
-                        },
-                },
-        },
-        rasm_rhino_morph_definition{
-            .kind = rasm_rhino_morph_kind_flow,
-            .reserved = 0U,
-            .source =
-                {
-                    .flow =
-                        {
-                            .origin = static_cast<const ON_Geometry*>(&fixture.origin),
-                            .target = static_cast<const ON_Geometry*>(&fixture.target),
-                            .surface = nullptr,
-                            .radii = {.t0 = ON_UNSET_VALUE, .t1 = ON_UNSET_VALUE},
-                            .reverse_origin = false,
-                            .reverse_target = false,
-                            .prevent_stretching = false,
-                            .stairlike = false,
-                            .reserved = 0U,
-                        },
-                },
-        },
-        rasm_rhino_morph_definition{
-            .kind = rasm_rhino_morph_kind_lattice,
-            .reserved = 0U,
-            .source =
-                {
-                    .lattice =
-                        {
-                            .world_to_unit = std::bit_cast<rasm_rhino_xform>(world_to_unit),
-                            .cv_count = {lattice_side, lattice_side, lattice_side},
-                            .count = static_cast<std::uint32_t>(fixture.lattice.size()),
-                            .points = fixture.lattice.data(),
-                        },
-                },
-        },
-    }[std::to_underlying(kind)];
+auto bezier_of(const std::vector<rasm_rhino_point>& lattice) -> ON_BezierCage {
+    ON_BezierCage cage{3, false, lattice_side, lattice_side, lattice_side};
+    const bool placed = std::ranges::all_of(std::views::indices(lattice.size()), [&](std::size_t index) {
+        const auto step = static_cast<int>(index);
+        return cage.SetCV(step % lattice_side, (step / lattice_side) % lattice_side, step / lattice_side / lattice_side, std::bit_cast<ON_3dPoint>(lattice[index]));
+    });
+    return placed ? cage : ON_BezierCage{};
 }
 
 auto points_of(std::size_t count, Deterministic_lcg& lcg) -> std::vector<rasm_rhino_point> {
@@ -107,34 +51,40 @@ auto points_of(std::size_t count, Deterministic_lcg& lcg) -> std::vector<rasm_rh
     }) | std::ranges::to<std::vector>();
 }
 
-constexpr auto agrees = [](const auto& left, const auto& right) static {
-    constexpr auto coordinates = [](const rasm_rhino_point& point) static { return std::array{point.x, point.y, point.z}; };
-    return std::ranges::equal(left, right, {}, coordinates, coordinates);
-};
-
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::aligned(128)]] auto points_morph(benchmark::State& state, Morph kind) -> void {
+[[gnu::aligned(128)]] auto points_morph(benchmark::State& state) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
     Deterministic_lcg lcg{modeling_seed ^ static_cast<std::uint32_t>(count)};
-    const Morph_fixture fixture{.lattice = lattice_of(lcg)};
-    const rasm_rhino_morph_definition definition = definition_of(kind, fixture);
-    std::unique_ptr<void, decltype(&rasm_rhino_morph_destroy)> morph{nullptr, rasm_rhino_morph_destroy};
-    const bool created = rasm_rhino_morph_create(&definition, std::out_ptr(morph)) == rasm_rhino_status_done;
+    const auto lattice = lattice_of(lcg);
+    const auto world_to_unit = ON_Xform::TranslationTransformation(0.5, 0.5, 0.5) * ON_Xform::DiagonalTransformation(0.5 / half_extent);
+    const rasm_rhino_morph_definition definition{
+        .kind = rasm_rhino_morph_kind_lattice,
+        .reserved = 0U,
+        .source =
+            {
+                .lattice =
+                    {
+                        .world_to_unit = std::bit_cast<rasm_rhino_xform>(world_to_unit),
+                        .cv_count = {lattice_side, lattice_side, lattice_side},
+                        .count = static_cast<std::uint32_t>(lattice.size()),
+                        .points = lattice.data(),
+                    },
+            },
+    };
+    std::unique_ptr<void, Releases<rasm_rhino_morph_destroy>> morph;
+    const auto created = rasm_rhino_morph_create(&definition, std::out_ptr(morph));
     const auto points = points_of(count, lcg);
-    const auto reference = points | std::views::take(32) | std::views::transform([&](const auto& point) {
-        rasm_rhino_point output{};
-        const auto valid = created && rasm_rhino_points_morph(morph.get(), &point, 1U, &output) == rasm_rhino_status_done;
-        return valid ? output : point;
-    }) | std::ranges::to<std::vector>();
     std::vector<rasm_rhino_point> morphed(count);
-    verify_oracle(state, created, "rasm_rhino_morph_create refused the morph fixture");
+    verify_oracle(state, created == rasm_rhino_status_done, "rasm_rhino_morph_create refused the lattice");
     const auto last = measure(state, [&] { return rasm_rhino_points_morph(morph.get(), points.data(), points.size(), morphed.data()); });
-    verify_oracle(state,
-        last == rasm_rhino_status_done && agrees(morphed | std::views::take(32), reference) && !agrees(morphed, points),
-        "batch morph disagrees with single-point results or left all points unchanged");
+    const ON_BezierCage reference = bezier_of(lattice);
+    const bool agrees = std::ranges::equal(points, morphed, [&](const rasm_rhino_point& point, const rasm_rhino_point& placed) {
+        return reference.PointAt(world_to_unit * std::bit_cast<ON_3dPoint>(point)).DistanceTo(std::bit_cast<ON_3dPoint>(placed)) <= ON_SQRT_EPSILON * half_extent;
+    });
+    verify_oracle(state, last == rasm_rhino_status_done && agrees, "the lattice morph disagrees with the Bezier volume of its control points");
     processed(state, static_cast<std::int64_t>(count), count * 2U * sizeof(rasm_rhino_point));
 }
 

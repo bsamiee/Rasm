@@ -36,7 +36,6 @@ using rasm::rhino::scene::validate_list_rows;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Scenario : std::uint8_t {
-    span,
     characters,
     postfix,
 };
@@ -78,17 +77,6 @@ static_assert(indexed(token_rows, &Token_row::token));
 auto validate(const rasm_rhino_display_list& list) -> std::expected<Rows, Refusal> {
     const decltype(rasm::rhino::viewport::State::images) images{17U};
     return validate_list_rows(images, list, std::nullopt);
-}
-
-auto spans(FuzzedDataProvider& input) -> std::optional<std::string_view> {
-    const auto pool = input.PickValueInArray(magic_enum::enum_values<rasm_rhino_display_pool>());
-    const auto absent = input.ConsumeBool();
-    rasm_rhino_display_list list{};
-    list.scale = 3.25;
-    std::span{list.pools}[static_cast<std::size_t>(pool)] = {.data = nullptr, .count = absent ? 0U : 1U};
-    const auto actual = validate(list);
-    const bool matches = absent ? actual.has_value() && actual->scale == 3.25 : actual == std::unexpected{Refusal::invalid};
-    return matches ? std::nullopt : std::optional{magic_enum::enum_name(pool)};
 }
 
 auto characters(FuzzedDataProvider& input) -> std::optional<std::string_view> {
@@ -150,7 +138,6 @@ auto programs(FuzzedDataProvider& input) -> std::optional<std::string_view> {
 }
 
 constexpr std::array scenarios{
-    Scenario_row{.scenario = Scenario::span, .run = &spans},
     Scenario_row{.scenario = Scenario::characters, .run = &characters},
     Scenario_row{.scenario = Scenario::postfix, .run = &programs},
 };

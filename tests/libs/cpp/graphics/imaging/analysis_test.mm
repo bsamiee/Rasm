@@ -6,9 +6,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
-#include <ranges>
 
 #include "metal/compute_harness.hpp"
 

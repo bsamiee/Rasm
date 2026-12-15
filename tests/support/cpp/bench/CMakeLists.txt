@@ -39,7 +39,7 @@ target_sources(
     PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES barriers.hpp deterministic_lcg.hpp host.hpp measurement.hpp metric.hpp oracle.hpp reading.hpp runner.hpp
 )
 
-if(NOT WIN32 AND NOT "address" IN_LIST RASM_SANITIZERS AND NOT "thread" IN_LIST RASM_SANITIZERS)
+if(NOT WIN32 AND NOT "address" IN_LIST TOOLCHAIN_SANITIZERS AND NOT "thread" IN_LIST TOOLCHAIN_SANITIZERS)
     add_library(rasm-bench-interposer SHARED)
     target_link_libraries(rasm-bench-interposer PRIVATE rasm-bench-ledger)
     add_dependencies(rasm-bench rasm-bench-interposer)

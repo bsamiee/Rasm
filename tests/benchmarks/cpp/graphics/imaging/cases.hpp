@@ -22,6 +22,4 @@ auto register_color(const std::expected<std::shared_ptr<Bench_context>, std::str
 
 auto register_present(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
-auto register_pipeline(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
-
 }

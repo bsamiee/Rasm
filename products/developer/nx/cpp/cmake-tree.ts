@@ -423,7 +423,10 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
     const [{ paths, configurations }, files, { toolchains }, { entries }] = yield* Effect.all([read(Codemodel, kinds['codemodel-v2']), read(CMakeFiles, kinds['cmakeFiles-v1']), read(Toolchains, kinds['toolchains-v1']), read(Cache, kinds['cache-v2'])], UNBOUNDED);
     const source = (at: string) => NxWorkspace.relativize(workspaceRoot, resolve(paths.source, at));
     const built = (at: string) => NxWorkspace.relativize(workspaceRoot, resolve(paths.build, at));
-    const recorded = Array.dedupe(files.inputs.filter(({ isGenerated, isCMake }) => isGenerated !== true && isCMake !== true).map(({ path }) => source(path)));
+    const variable = (name: string) => Option.fromUndefinedOr(entries.find((e) => e.name === name && e.value.length > 0)?.value);
+    const stated = Option.all({ manifest: variable('VCPKG_MANIFEST_DIR'), installed: variable('VCPKG_INSTALLED_DIR'), triplet: variable('VCPKG_TARGET_TRIPLET') });
+    const manifest = Option.map(stated, ({ manifest: root, installed }) => ({ manifest: source(join(root, 'vcpkg.json')), configuration: join(root, 'vcpkg-configuration.json'), status: join(installed, 'vcpkg', 'status'), installed: source(installed) }));
+    const recorded = Array.dedupe(files.inputs.filter(({ isGenerated, isCMake }) => isGenerated !== true && isCMake !== true).map(({ path }) => source(path))).filter((at) => !Option.exists(manifest, ({ installed }) => NxWorkspace.ancestors(at).includes(installed)));
     const globbed = (files.globsDependent ?? []).map((dep) => ({ glob: source(dep.recurse === true ? join(dirname(dep.expression), '**', basename(dep.expression)) : dep.expression), matched: dep.paths.map((p) => source(join(...Array.fromNullishOr(dep.relative), p))) }));
     const directories = configurations[0].directories.map((dir) => ({ root: source(dir.source), directory: built(dir.build), install: dir.hasInstallRule === true }));
     const projects = configurations[0].projects.flatMap(({ name, directoryIndexes }) => {
@@ -466,8 +469,6 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
     const defined = targets.filter((t) => t.imported !== true && t.backtraceGraph.nodes[t.backtrace ?? -1]?.command !== undefined);
     const imported = targets.filter((t) => t.imported === true);
     const byId = new Map([...defined, ...imported].map((t) => [t.id, t] as const));
-    const variable = (name: string) => Option.fromUndefinedOr(entries.find((e) => e.name === name && e.value.length > 0)?.value);
-    const stated = Option.all({ manifest: variable('VCPKG_MANIFEST_DIR'), installed: variable('VCPKG_INSTALLED_DIR'), triplet: variable('VCPKG_TARGET_TRIPLET') });
     return {
         ...located,
         buildType: Option.getOrUndefined(variable('CMAKE_BUILD_TYPE')),
@@ -534,7 +535,7 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
         ]
             .map(source)
             .filter(NxWorkspace.isContained),
-        manifest: Option.map(stated, ({ manifest, installed }) => ({ manifest: source(join(manifest, 'vcpkg.json')), configuration: join(manifest, 'vcpkg-configuration.json'), status: join(installed, 'vcpkg', 'status'), installed: source(installed) })),
+        manifest,
         tested: Effect.map(
             Effect.forEach(
                 directories.map(Struct.get('directory')),

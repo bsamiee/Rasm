@@ -63,7 +63,7 @@ Sources of each tool and variable:
 
 | [INDEX] | [SOURCE]                        | [SUPPLIES]                                                                          |
 | :-----: | :------------------------------ | :---------------------------------------------------------------------------------- |
-|  [01]   | Selected Xcode (`xcode-select`) | macOS SDK, Metal compiler, Swift's C-family compiler                                |
+|  [01]   | Selected Xcode (`xcode-select`) | Metal compiler, macOS SDK, Swift's C-family compiler                                |
 |  [02]   | Flake slice `base`              | `CACHE_DIR`, `ARTIFACTS_DIR`                                                        |
 |  [03]   | Flake slice `native-build`      | Forge `cpp` row: CMake, Ninja, pkg-config, `SDKROOT`, deployment target             |
 |  [04]   | Flake slice `cpp-llvm`          | Forge LLVM sysroot (clang, lld, libc++, compiler-rt, OpenMP, libunwind), LLVM tools |
@@ -88,9 +88,10 @@ Nix and vcpkg ownership:
 
 Environment variables the flake sets:
 - `VCPKG_FORCE_SYSTEM_BINARIES` makes vcpkg run the flake's CMake and Ninja in place of downloading its own
-- `CMAKE_SYSTEM_ENVIRONMENT_ID` hashes store paths of `native-build`, `cpp-llvm`, and `cpp`, the deployment target, and the macOS SDK path and release
+- `SDKROOT` names the macOS SDK of the selected Xcode, which CMake reads and LLVM tools need for sources outside a compile database
+- `CMAKE_SYSTEM_ENVIRONMENT_ID` hashes store paths of the C++ tools and sysroot packages, and the macOS SDK build
 - `CMAKE_SYSTEM_ENVIRONMENT_ACTION=REFRESH` configures a tree from scratch once that identity changes, discarding cached compilers and `_INIT` flags
-- `VCPKG_ABI_ENVIRONMENT_ID` hashes store paths of the `cpp-llvm` and `cpp` compiler and sysroot packages alone, so CMake, Ninja, and vcpkg releases keep port archives
+- `VCPKG_ABI_ENVIRONMENT_ID` hashes compiler and sysroot store paths alone, so CMake, Ninja, and vcpkg releases keep port archives
 - `CLANG_NO_DEFAULT_CONFIG` keeps clang configuration files from adding search paths to every call
 - `RHINO_SDK_CPP_ROOT` is the one path `Findrhino_sdk_cpp.cmake` searches, and Rhino members configure on macOS inside the shell alone
 
@@ -105,7 +106,7 @@ Each configure preset belongs to one family, a vcpkg triplet chainloading `.conf
 Family toolchains:
 - `llvm.cmake` takes the first `clang++` on `PATH` and resolves both drivers through `-print-prog-name`
 - `llvm.cmake` links libc++ and libc++experimental static and hidden, through `-load_hidden` on macOS and `--exclude-libs` on Linux
-- macOS uses LLD for LLVM bitcode. The AddressSanitizer presets use Apple `ld` so C++ exceptions unwind to their handlers
+- LLD links LLVM bitcode on macOS, and AddressSanitizer presets link through Apple `ld` so C++ exceptions unwind to their handlers
 - `llvm.cmake` links through LLD or mold, compiler-rt, and libunwind with PIC and `-glldb` on Linux
 - `llvm.cmake` passes the compiler's own libc++ headers through `-stdlib++-isystem` on macOS, and compiles and clang-tidy read one header set
 - `llvm` on Windows compiles against Microsoft's STL, and its ports build Debug and Release
@@ -219,15 +220,16 @@ Triplets:
 - `llvm` is the base triplet: static ports on a dynamic CRT, built Release alone outside Windows, and every other triplet includes it
 - System name, `CMAKE_CROSSCOMPILING=OFF`, and `CMAKE_SYSTEM_PROCESSOR` keep vcpkg from building a port as a cross build
 - `VCPKG_ENV_PASSTHROUGH` hashes `MACOSX_DEPLOYMENT_TARGET`, `SDKROOT`, and `VCPKG_ABI_ENVIRONMENT_ID` into ABIs, and `PATH` passes unhashed
-- `VCPKG_HASH_ADDITIONAL_FILES` hashes `clang.cmake`, each triplet a derived triplet includes, the `SystemVersion.plist` of the SDK `xcrun --show-sdk-path` names on macOS, and `unreal` the engine's `Build.version`
+- `VCPKG_HASH_ADDITIONAL_FILES` hashes `clang.cmake`, included triplets, the SDK's `SystemVersion.plist`, and `unreal` engine `Build.version`
 
 Clang tooling:
 - `Checks` omits `custom-*`, which preset `tidy` adds through `--checks`
-- `hk check` validates `.clang-tidy` and runs it on standalone C++ debugger fixtures and Objective-C templates on macOS. `clangd` reads its standard checks. Project `nx check` runs `custom-*` on the translation units in the lint preset
+- `hk check` validates `.clang-tidy` and runs it on standalone C++ debugger fixtures, and on Objective-C templates on macOS
+- `nx check <project>` runs `custom-*` on the translation units of the lint preset, and `clangd` reads the standard checks
 - `.clangd` reads `.artifacts/cmake/xcode-lint` for `graphics`, `rhino`, test support, and benchmarks, and `.artifacts/cmake/lint` for `data`
-- `.clangd` routes Swift package C and Objective-C++ sources, public headers and private headers to `/usr/bin/clang` without a database. The Swift Nx plugin runs clang-tidy for these Clang targets
-- `nx check @rasm/darwin` runs `check--clang-tidy` on the C++ SDK generator after `codegen`. It shares the compile database in `.artifacts/darwin` with clangd
-- `.clangd` uses the C++ dialect of the debugger fixtures and ARC for Objective-C test templates. Metal shaders and their private headers use the Metal compiler. `.hpp` files skip background indexing
+- `.clangd` routes Swift package C, Objective-C++, and headers to `/usr/bin/clang` without a database, and the Swift plugin lints them
+- `nx check @rasm/darwin` runs `check--clang-tidy` on the C++ SDK generator after `codegen`, through the `.artifacts/darwin` database clangd reads
+- `.clangd` sets the fixture C++ dialect and template ARC, leaves Metal sources to metal-analyzer, and skips `.hpp` background indexing
 - `gersemi` reads vcpkg's, Catch2's, `.config/cmake`, and `tests/support/cpp` command definitions, and formats their keyword arguments
 
 ## [05]-[TARGETS]
@@ -286,7 +288,7 @@ Hand runs from the flake shell use the same trees: `cmake --preset <preset>`, `c
 Suites sit at `tests/libs/cpp/<category>/<package>/` and return before `project(<member>-tests)` where the member is no target or a feature they read is unselected:
 - `rasm-test-catch2-main` supplies `main`, string makers, and matchers, and suites link it
 - `rasm_test(<target> [GPU] [TIMEOUT <seconds>])` registers each Catch2 case at test time as `<target>::<case>` with tags as labels
-- `rasm_test` discovers each Catch2 case as a separate CTest process. This isolates main-loop startup tests. `SKIP_IS_FAILURE` makes a Catch2 `SKIP` fail its CTest case
+- `rasm_test` runs each Catch2 case as its own CTest process, isolating main-loop startup, and `SKIP_IS_FAILURE` fails a skipped case
 - Suites running GPU work take `GPU`, which runs them one at a time under Metal API and shader validation, where a validation error ends the case
 - `rasm_test_metallib(<target> <output> SOURCES <files> ...)` compiles Metal through `xcrun metal` with `.config/metal.cfg` at the deployment target
 - `rasm-test-metal` builds on arm64 macOS in the `xcode` family alone, and Metal suites run there
@@ -308,7 +310,7 @@ Benchmarks sit at `tests/benchmarks/cpp/<category>/<suite>/`:
 - Shared libraries install a CPS package through `install(PACKAGE_INFO)`, and others CMake configs through `install(EXPORT)` under `<project>::`
 - Config packages find `package_dependencies` again and take `SameMinorVersion`, architecture-independent for header-only members
 - Shared libraries export their public headers' C functions alone, read from clang's symbol graph into an export list or version script
-- Shared libraries define `<TARGET>_INTERFACE_DIGEST`, the first 64 bits of a SHA-256 over each header's hash and path, sorted
+- Shared libraries define `<TARGET>_INTERFACE_DIGEST`, the first 64 bits of a SHA-256 over each header's hash and path below its `BASE_DIRS`, sorted
 - Shared libraries take Mach-O versions from `PROJECT_VERSION`, publish their C standard, and verify each header as C outside lint trees
 - Every packaged member installs an SBOM through `install(SBOM)` and a stripped `TXZ` through CPack
 - Version actions write `project(VERSION)` as major.minor.patch alone, and a packed member with a version is a release project

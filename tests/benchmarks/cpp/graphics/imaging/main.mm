@@ -17,5 +17,4 @@ auto rasm::bench::register_benchmarks() -> void {
     imaging::register_analysis(context);
     imaging::register_color(context);
     imaging::register_present(context);
-    imaging::register_pipeline(context);
 }

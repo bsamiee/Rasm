@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <iterator>
@@ -17,22 +18,30 @@
 #include "cases.hpp"
 #include "display_lists.hpp"
 #include "rhino/core/decoding.hpp"
+#include "rhino/core/runtime.h"
 #include "rhino/interactive/gestures/drags.hpp"
 #include "rhino/interactive/gumball.h"
 #include "rhino/interactive/hosts/overlay/overlay.hpp"
+#include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/runtime.hpp"
 #include "rhino/session/session.hpp"
 
 namespace rasm::bench::interactive {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::aligned(128)]] auto gumball(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto gumball_frame_read(benchmark::State& state) -> void {
     const auto count = static_cast<std::uint32_t>(state.range(0));
-    with_curves(state, count, [&](auto&, auto serial, const auto&, const auto& ids) {
+    with_curves(state, count, [&](auto&, auto serial, const auto& curves, const auto& ids) {
+        const auto selection = std::ranges::fold_left(curves, ON_BoundingBox::EmptyBoundingBox, [](ON_BoundingBox box, const CRhinoObject* curve) {
+            return box.Union(curve->BoundingBox()) ? box : ON_BoundingBox::EmptyBoundingBox;
+        });
         rasm_rhino_gumball_frame frame{};
         const auto status = measure(state, [&] { return rasm_rhino_gumball_frame_read(serial, ids.data(), ids.size(), nullptr, &frame); });
-        verify_oracle(state, status == rasm_rhino_status_done && frame.plane.origin.x > 0.0 && frame.plane.origin.y > 0.0, "selection did not produce a gumball frame");
+        verify_oracle(state,
+            status == rasm_rhino_status_done && selection.IsValid() && std::bit_cast<ON_3dPoint>(frame.plane.origin).DistanceTo(selection.Center()) <= ON_SQRT_EPSILON * selection.Diagonal().Length(),
+            "the gumball frame left the center of the selection's extents");
         processed(state, count, count * std::int64_t{sizeof(rasm_rhino_uuid)});
     });
 }
@@ -56,22 +65,21 @@ namespace rasm::bench::interactive {
                         return CRhinoMouseEventArgs{static_cast<int>(at.x), static_cast<int>(at.y), CRhinoMouseCallback::no_mouse_button, &viewport};
                     }) | std::ranges::to<std::vector>();
                     const auto& hovered = shown.list_of(list)->interaction.hovered;
-                    const auto hits = measure(state, [&] {
+                    const auto hits = measure_batch(state, std::ssize(moves), [&] {
                         return std::ranges::count_if(moves, [&](const CRhinoMouseEventArgs& mouse) {
                             shown.canvas->OnMouseMove(mouse);
                             return hovered.has_value();
                         });
                     });
-                    verify_oracle(state, drawn && hits == pointer_count, "a pointer over a known part hovered nothing");
-                    processed(state, pointer_count, pointer_count * sizeof(ON_2fPoint));
-                    state.SetComplexityN(state.range(0));
+                    verify_oracle(state, drawn && hits == std::ssize(moves), "a pointer over a known part hovered nothing");
+                    processed(state, count, sizeof(ON_2fPoint));
                 });
             });
         });
     });
 }
 
-[[gnu::aligned(128)]] auto drag_step(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto apply_move(benchmark::State& state) -> void {
     const auto count = static_cast<std::uint32_t>(state.range(0));
     Deterministic_lcg lcg{interactive_seed ^ count};
     const auto fixture = draggable(display_list_of(count, list_components, lcg, chained, marker_of));
@@ -83,11 +91,12 @@ namespace rasm::bench::interactive {
         const auto pressed = [&] { return rhino::borrowed(held ? held->get() : nullptr); };
         std::ranges::for_each(pressed(), [&](rhino::input::Holding& hold) {
             const std::array steps{ON_Xform::TranslationTransformation(1.0, 0.0, 0.0), ON_Xform::TranslationTransformation(0.0, 1.0, 1.0)};
-            const bool moved = measure(state, [&] { return std::ranges::all_of(steps, [&](const ON_Xform& step) { return rhino::input::apply_move(hold, step, now).has_value(); }); });
+            const bool moved = measure_batch(state, std::ssize(steps), [&] {
+                return std::ranges::all_of(steps, [&](const ON_Xform& step) { return rhino::input::apply_move(hold, step, now).has_value(); });
+            });
             const double travelled = hold.list->values[1].current - fixture.values[1];
             verify_oracle(state, moved && std::fabs(travelled - 1.0) < ON_ZERO_TOLERANCE, "a step moved its component by another distance");
-            processed(state, steps.size(), std::ssize(steps) * std::int64_t{sizeof(ON_Xform)});
-            state.SetComplexityN(state.range(0));
+            processed(state, count, sizeof(ON_Xform));
         });
     });
 }

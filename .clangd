@@ -44,7 +44,7 @@ CompileFlags:
     Add: [-std=c++26, -fno-cxx-modules]
 ---
 If:
-    PathMatch: 'tests/products/.*/fixtures/cpp/.*\.cpp'
+    PathMatch: 'tests/.*/fixtures/cpp/.*\.cpp'
 CompileFlags:
     CompilationDatabase: None
     Add: [-std=c++26]

@@ -18,12 +18,12 @@
 #include <utility>
 #include <vector>
 
-#include "../runtime.hpp"
 #include "bench/deterministic_lcg.hpp"
 #include "bench/oracle.hpp"
 #include "cases.hpp"
 #include "rhino/core/runtime.h"
 #include "rhino/interactive/lists.h"
+#include "rhino/runtime.hpp"
 
 namespace rasm::bench::interactive {
 
@@ -225,16 +225,17 @@ inline auto draggable(Display_list list) -> Display_list {
     return list;
 }
 
-inline auto callbacks_for(std::size_t& releases) -> rasm_rhino_display_callbacks {
-    return {.on = [](void*, const rasm_rhino_display_event*) { return rasm_rhino_status_done; }, .released = [](void* context) { ++*static_cast<std::size_t*>(context); }, .context = &releases};
-}
-
 inline auto with_list(benchmark::State& state, const Display_list& fixture, auto work) -> void {
     std::size_t releases{};
     const auto session = open_session();
     const auto spec = fixture.spec();
+    const rasm_rhino_display_callbacks callbacks{
+        .on = [](void*, const rasm_rhino_display_event*) { return rasm_rhino_status_done; },
+        .released = [](void* context) { ++*static_cast<std::size_t*>(context); },
+        .context = &releases,
+    };
     rasm_rhino_handle handle{};
-    const auto added = session && rasm_rhino_display_list_add(session.get(), &spec, callbacks_for(releases), &handle) == rasm_rhino_status_done ? std::optional{handle} : std::nullopt;
+    const auto added = session && rasm_rhino_display_list_add(session.get(), &spec, callbacks, &handle) == rasm_rhino_status_done ? std::optional{handle} : std::nullopt;
     verify_oracle(state, added.has_value(), "Rhino refused the display list");
     std::ranges::for_each(added, [&](auto list) {
         work(session.get(), list);

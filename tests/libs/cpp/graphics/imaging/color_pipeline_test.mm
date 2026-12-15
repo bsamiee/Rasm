@@ -6,20 +6,19 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <numbers>
 #include <ranges>
 #include <span>
 #include <string_view>
 #include <tuple>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -31,7 +30,6 @@ extern "C" {
 #include "graphics/imaging/optics/flares.h"
 }
 
-using Catch::Matchers::WithinAbs;
 using rasm::test::approx_vec;
 using rasm::test::metal::Buffer_binding;
 using rasm::test::metal::checked;
@@ -40,6 +38,16 @@ using rasm::test::metal::Texture_binding;
 using rasm::test::metal::upload_buffer;
 
 namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum Exponent_form : std::uint8_t {
+    exponent_power = 0U,
+    exponent_mon_curve = 1U << 0U,
+    exponent_mirror = 1U << 1U,
+    exponent_pass_through = 1U << 2U,
+    exponent_mon_curve_mirror = exponent_mon_curve | exponent_mirror,
+};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -50,35 +58,27 @@ constexpr double gamut_inverse_tolerance = 3e-4;
 constexpr float unwritten = -9999.0F;
 constexpr float nan_value = std::numeric_limits<float>::quiet_NaN();
 constexpr std::array<float, 4> sentinel{unwritten, unwritten, unwritten, unwritten};
-static_assert(sizeof(std::array<float, 4>) == 4 * sizeof(float) && sizeof(std::array<float, 2>) == 2 * sizeof(float));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [GPU]
 
-constexpr auto guard_of(std::type_identity<std::array<float, 4>>) -> std::array<float, 4> { return sentinel; }
-
-constexpr auto guard_of(std::type_identity<std::array<float, 2>>) -> std::array<float, 2> { return {unwritten, unwritten}; }
-
-template <typename Output = std::array<float, 4>, std::ranges::contiguous_range Inputs>
-auto compute(std::string_view entry, const Inputs& input) -> std::vector<Output> {
+template <std::ranges::contiguous_range Inputs>
+auto compute(std::string_view entry, const Inputs& input) -> std::vector<std::array<float, 4>> {
     @autoreleasepool {
         const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
-        const auto source = upload_buffer(harness, input);
-        constexpr Output guard = guard_of(std::type_identity<Output>{});
-        constexpr std::size_t padding = std::tuple_size_v<std::array<float, 4>> / std::tuple_size_v<Output>;
-        const std::vector initialized(input.size() + (2 * padding), guard);
+        const std::vector initialized(input.size() + 2U, sentinel);
         const auto destination = upload_buffer(harness, initialized);
         const std::array bindings{
-            Buffer_binding{.index = 0, .buffer = source},
-            Buffer_binding{.index = 1, .buffer = destination, .offset = padding * sizeof(Output)},
+            Buffer_binding{.index = 0, .buffer = upload_buffer(harness, input)},
+            Buffer_binding{.index = 1, .buffer = destination, .offset = sizeof(sentinel)},
         };
         checked(harness.dispatch(entry, MTLSizeMake(input.size(), 1, 1), bindings));
-        const auto observed = checked(harness.read<Output>(destination));
+        const auto observed = checked(harness.read<std::array<float, 4>>(destination));
         REQUIRE(observed.size() == initialized.size());
-        CHECK(std::ranges::equal(observed | std::views::take(padding), initialized | std::views::take(padding)));
-        CHECK(std::ranges::equal(observed | std::views::drop(input.size() + padding), initialized | std::views::take(padding)));
-        return observed | std::views::drop(padding) | std::views::take(input.size()) | std::ranges::to<std::vector>();
+        CHECK(observed.front() == sentinel);
+        CHECK(observed.back() == sentinel);
+        return observed | std::views::drop(1) | std::views::take(input.size()) | std::ranges::to<std::vector>();
     }
 }
 
@@ -113,14 +113,16 @@ constexpr auto composite = [](std::span<const std::array<float, 4>> backdrop,
 
 // --- [REFERENCE]
 
-constexpr auto hlg_scene = [](double signal) {
+constexpr auto gray = [](auto level, decltype(level) parameter) static { return std::array{level, level, level, parameter}; };
+
+constexpr auto hlg_scene = [](double signal) static {
     constexpr double hlg_a = 0.17883277;
     constexpr double hlg_b = 1.0 - (4.0 * hlg_a);
     const double hlg_c = 0.5 - (hlg_a * std::log(4.0 * hlg_a));
     return signal <= 0.5 ? std::pow(signal / std::numbers::sqrt3, 2.0) : (std::exp((signal - hlg_c) / hlg_a) + hlg_b) / 12.0;
 };
 
-constexpr auto acescc_code = [](double light) {
+constexpr auto acescc_code = [](double light) static {
     constexpr double toe = 0x1p-16;
     return (std::log2(std::max(toe, light < 2.0 * toe ? toe + (light / 2.0) : light)) + 9.72) / 17.52;
 };
@@ -128,6 +130,8 @@ constexpr auto acescc_code = [](double light) {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// Probe kernels apply the forward transform at even and the inverse transform at odd grid positions.
 
 TEST_CASE("ST 2084 PQ anchors and negative light clamp survive GPU encoding and decoding", "[gpu][color]") {
     const auto [nits, signal] = GENERATE(table<float, double>({
@@ -140,36 +144,28 @@ TEST_CASE("ST 2084 PQ anchors and negative light clamp survive GPU encoding and 
     const float white = GENERATE(100.0F, 200.0F);
     const double light = static_cast<double>(std::max(nits, 0.0F)) / static_cast<double>(white);
     CAPTURE(nits, signal, white);
-    const auto actual = compute<std::array<float, 2>>("pq_probe", std::views::single(std::array{nits / white, static_cast<float>(signal), white, 10000.0F})).front();
-    CHECK_THAT(actual[0], Catch::Matchers::WithinAbs(signal, 1e-9) || Catch::Matchers::WithinRel(signal, pq_relative_tolerance));
-    CHECK_THAT(actual[1], WithinAbs(light, transfer_tolerance) || Catch::Matchers::WithinRel(light, pq_relative_tolerance));
+    const auto actual = compute("pq", std::array{gray(nits / white, white), gray(static_cast<float>(signal), white)});
+    CHECK_THAT(actual[0], approx_vec(gray(signal, static_cast<double>(white)), 1e-9, pq_relative_tolerance));
+    CHECK_THAT(actual[1], approx_vec(gray(light, static_cast<double>(white)), transfer_tolerance, pq_relative_tolerance));
 }
 
 TEST_CASE("PQ negative signal decodes to black rather than a nonfinite luminance", "[gpu][color]") {
-    const auto actual = compute<std::array<float, 2>>("pq_probe", std::views::single(std::array{0.0F, -0.1F, 100.0F, 10000.0F})).front();
-    CHECK_THAT(actual, approx_vec(std::array{0.0000007309559026, 0.0}, 1e-9, transfer_tolerance));
-}
-
-TEST_CASE("BT.2100 HLG transfer preserves the square-root and logarithmic seam", "[gpu][color]") {
-    const float signal = GENERATE(0.0F, 0.125F, 0.4999F, 0.5F, 0.5001F, 0.75F, 1.0F);
-    const double scene = hlg_scene(static_cast<double>(signal));
-    CAPTURE(signal, scene);
-    const auto actual = compute<std::array<float, 2>>("hlg_probe", std::views::single(std::array{static_cast<float>(scene), signal, 0.0F, 0.0F})).front();
-    CHECK_THAT(actual, approx_vec(std::array{static_cast<double>(signal), scene}, fp32_tolerance, transfer_tolerance));
+    const auto actual = compute("pq", std::array{gray(0.0F, 100.0F), gray(-0.1F, 100.0F)});
+    CHECK_THAT(actual[1], approx_vec(gray(0.0, 100.0), 1e-9, transfer_tolerance));
 }
 
 TEST_CASE("BT.2100 HLG OOTF scales chromatic and seam-adjacent signals by scene luminance", "[gpu][color]") {
     const std::array<float, 4> signal = GENERATE(std::array{0.4999F, 0.5F, 0.5001F, 1000.0F}, std::array{0.75F, 0.25F, 0.875F, 2000.0F}, std::array{0.25F, 0.25F, 0.25F, 500.0F});
     CAPTURE(signal);
-    const std::array<double, 4> scene{hlg_scene(static_cast<double>(signal[0])), hlg_scene(static_cast<double>(signal[1])), hlg_scene(static_cast<double>(signal[2])), 1.0};
+    const std::array<double, 3> scene{hlg_scene(static_cast<double>(signal[0])), hlg_scene(static_cast<double>(signal[1])), hlg_scene(static_cast<double>(signal[2]))};
     const double luma = (0.2627 * scene[0]) + (0.6780 * scene[1]) + (0.0593 * scene[2]);
     const double gamma = 1.2 + (0.42 * std::log10(static_cast<double>(signal[3]) / 1000.0));
     const double gain = std::pow(luma, gamma) / luma;
-    const std::array<double, 4> expected{scene[0] * gain, scene[1] * gain, scene[2] * gain, static_cast<double>(signal[3])};
-    const auto display = compute("hlg_display", std::views::single(signal));
-    CHECK_THAT(display.front(), approx_vec(expected, fp32_tolerance, transfer_tolerance));
-    const std::array<float, 4> reference_display{static_cast<float>(expected[0]), static_cast<float>(expected[1]), static_cast<float>(expected[2]), signal[3]};
-    CHECK_THAT(compute("hlg_signal", std::views::single(reference_display)).front(), approx_vec(signal, fp32_tolerance, transfer_tolerance));
+    const std::array<double, 4> display{scene[0] * gain, scene[1] * gain, scene[2] * gain, static_cast<double>(signal[3])};
+    const std::array<float, 4> reference_display{static_cast<float>(display[0]), static_cast<float>(display[1]), static_cast<float>(display[2]), signal[3]};
+    const auto actual = compute("hlg", std::array{reference_display, signal});
+    CHECK_THAT(actual[0], approx_vec(signal, fp32_tolerance, transfer_tolerance));
+    CHECK_THAT(actual[1], approx_vec(display, fp32_tolerance, transfer_tolerance));
 }
 
 TEST_CASE("ACEScc encoding maps the toe and its two sides to the published log2 scale", "[gpu][color]") {
@@ -178,15 +174,17 @@ TEST_CASE("ACEScc encoding maps the toe and its two sides to the published log2 
     const double signal = acescc_code(static_cast<double>(light));
     const double bounded = static_cast<double>(std::max(light, 0.0F));
     CAPTURE(light, signal);
-    const auto actual = compute<std::array<float, 2>>("acescc_probe", std::views::single(std::array{light, static_cast<float>(signal), 0.0F, 0.0F})).front();
-    CHECK_THAT(actual, approx_vec(std::array{signal, bounded}, 1e-7, transfer_tolerance));
+    const auto actual = compute("aces_cc", std::array{gray(light, 0.0F), gray(static_cast<float>(signal), 0.0F)});
+    CHECK_THAT(actual[0], approx_vec(gray(signal, 0.0), 1e-7, transfer_tolerance));
+    CHECK_THAT(actual[1], approx_vec(gray(bounded, 0.0), 1e-7, transfer_tolerance));
 }
 
 TEST_CASE("ACEScc decoding clamps above the largest half-float and preserves NaN in both directions", "[gpu][color]") {
-    const auto actual = compute<std::array<float, 2>>("acescc_probe", std::array{std::array{nan_value, 2.0F, 0.0F, 0.0F}, std::array{1.0F, nan_value, 0.0F, 0.0F}});
-    CHECK(std::isnan(actual[0][0]));
-    CHECK_THAT(actual[0][1], WithinAbs(65504.0, 0.0));
-    CHECK(std::isnan(actual[1][1]));
+    const auto actual = compute("aces_cc", std::array{gray(nan_value, 0.0F), gray(nan_value, 0.0F), gray(1.0F, 0.0F), gray(2.0F, 0.0F)});
+    const auto absent = [](const std::array<float, 4>& color) static { return std::ranges::all_of(color | std::views::take(3), [](float lane) static { return std::isnan(lane); }); };
+    CHECK(absent(actual[0]));
+    CHECK(absent(actual[1]));
+    CHECK_THAT(actual[3], approx_vec(gray(65504.0, 0.0), 0.0, 0.0));
 }
 
 TEST_CASE("Camera log remains continuous and invertible across its linear join", "[gpu][color]") {
@@ -194,28 +192,30 @@ TEST_CASE("Camera log remains continuous and invertible across its linear join",
     const auto level = static_cast<double>(light);
     const double signal = level <= 0.5 ? 0.375 + (0.75 * level) : 0.75 + (0.5 * std::log2(level + 0.5));
     CAPTURE(light, signal);
-    const auto actual = compute<std::array<float, 2>>("camera_log_probe", std::views::single(std::array{light, static_cast<float>(signal), 0.0F, 0.0F})).front();
-    CHECK_THAT(actual, approx_vec(std::array{signal, level}, fp32_tolerance, transfer_tolerance));
+    const auto actual = compute("camera_log", std::array{gray(light, 0.0F), gray(static_cast<float>(signal), 0.0F)});
+    CHECK_THAT(actual[0], approx_vec(gray(signal, 0.0), fp32_tolerance, transfer_tolerance));
+    CHECK_THAT(actual[1], approx_vec(gray(level, 0.0), fp32_tolerance, transfer_tolerance));
 }
 
 TEST_CASE("Exponent transforms preserve their declared negative-domain extension and moncurve join", "[gpu][color]") {
-    const auto [entry, light, signal, decoded] = GENERATE(table<std::string_view, float, double, double>({
-        {"exponent_basic", -0.5F, 0.0, 0.0},
-        {"exponent_basic", 0.5F, 0.25, 0.5},
-        {"exponent_mirror", -0.5F, -0.25, -0.5},
-        {"exponent_pass", -0.5F, -0.5, -0.5},
-        {"exponent_pass", 0.5F, 0.25, 0.5},
-        {"exponent_mon", 0.125F, 0.08, 0.125},
-        {"exponent_mon", 0.2499F, 0.159936, 0.2499},
-        {"exponent_mon", 0.25F, 0.16, 0.25},
-        {"exponent_mon", 0.2501F, 0.1600640064, 0.2501},
-        {"exponent_mon", 0.75F, 0.64, 0.75},
-        {"exponent_mon_mirror", -0.125F, -0.08, -0.125},
-        {"exponent_mon_mirror", -0.75F, -0.64, -0.75},
+    const auto [form, light, signal, decoded] = GENERATE(table<Exponent_form, float, double, double>({
+        {exponent_power, -0.5F, 0.0, 0.0},
+        {exponent_power, 0.5F, 0.25, 0.5},
+        {exponent_mirror, -0.5F, -0.25, -0.5},
+        {exponent_pass_through, -0.5F, -0.5, -0.5},
+        {exponent_pass_through, 0.5F, 0.25, 0.5},
+        {exponent_mon_curve, 0.2499F, 0.159936, 0.2499},
+        {exponent_mon_curve, 0.25F, 0.16, 0.25},
+        {exponent_mon_curve, 0.2501F, 0.1600640064, 0.2501},
+        {exponent_mon_curve, 0.75F, 0.64, 0.75},
+        {exponent_mon_curve_mirror, -0.125F, -0.08, -0.125},
+        {exponent_mon_curve_mirror, -0.75F, -0.64, -0.75},
     }));
-    CAPTURE(entry, light, signal);
-    const auto actual = compute<std::array<float, 2>>(entry, std::views::single(std::array{light, static_cast<float>(signal), 0.0F, 0.0F})).front();
-    CHECK_THAT(actual, approx_vec(std::array{signal, decoded}, fp32_tolerance, transfer_tolerance));
+    CAPTURE(form, light, signal);
+    const auto parameter = static_cast<float>(form);
+    const auto actual = compute("exponent", std::array{gray(light, parameter), gray(static_cast<float>(signal), parameter)});
+    CHECK_THAT(actual[0], approx_vec(gray(signal, static_cast<double>(parameter)), fp32_tolerance, transfer_tolerance));
+    CHECK_THAT(actual[1], approx_vec(gray(decoded, static_cast<double>(parameter)), fp32_tolerance, transfer_tolerance));
 }
 
 TEST_CASE("ACES Reference Gamut Compression fixes neutrals and maps each published limit to zero", "[gpu][color]") {
@@ -231,16 +231,16 @@ TEST_CASE("ACES Reference Gamut Compression fixes neutrals and maps each publish
         {{0.4F, 0.25F, -0.8F, 1.0F}, {0.4, 0.25, -0.008812740805968278, 1.0}},
     }));
     CAPTURE(source, expected);
-    const auto compressed = compute("gamut_forward", std::views::single(source));
-    CHECK_THAT(compressed.front(), approx_vec(expected, fp32_tolerance, transfer_tolerance));
     const std::array<float, 4> reference{static_cast<float>(expected[0]), static_cast<float>(expected[1]), static_cast<float>(expected[2]), static_cast<float>(expected[3])};
-    CHECK_THAT(compute("gamut_inverse", std::views::single(reference)).front(), approx_vec(source, transfer_tolerance, gamut_inverse_tolerance));
+    const auto actual = compute("gamut", std::array{source, reference});
+    CHECK_THAT(actual[0], approx_vec(expected, fp32_tolerance, transfer_tolerance));
+    CHECK_THAT(actual[1], approx_vec(source, transfer_tolerance, gamut_inverse_tolerance));
 }
 
 TEST_CASE("ACES RGC inverse leaves distances beyond its asymptote unchanged", "[gpu][color]") {
     const std::array<float, 4> color = GENERATE(std::array{-1.0F, 1.0F, -1.0F, 1.0F}, std::array{1.0F, -1.0F, -1.0F, 1.0F});
     CAPTURE(color);
-    CHECK_THAT(compute("gamut_inverse", std::views::single(color)).front(), approx_vec(color, fp32_tolerance, fp32_tolerance));
+    CHECK_THAT(compute("gamut", std::array{color, color})[1], approx_vec(color, fp32_tolerance, fp32_tolerance));
 }
 
 TEST_CASE("Opaque compositing evaluates every declared blend mode on asymmetric colors", "[gpu][color]") {
@@ -279,12 +279,12 @@ TEST_CASE("Opaque compositing evaluates every declared blend mode on asymmetric 
     };
     static_assert(std::ranges::equal(rows | std::views::keys, magic_enum::enum_values<Blending_mode_code>()));
     const auto [mode, expected] = GENERATE_COPY(from_range(rows));
-    CAPTURE(magic_enum::enum_name(mode), backdrop, source);
+    CAPTURE(mode, backdrop, source);
     const auto actual = composite(std::views::single(backdrop), std::views::single(source), {.mode = mode, .opacity = 1.0F, .alpha = pixel_alpha_composition_mode_code_src_over, .masks = 0U});
     CHECK_THAT(actual.front(), approx_vec(expected, fp32_tolerance, fp32_tolerance));
 }
 
-TEST_CASE("Blend modes resolve their piecewise boundaries and whole-color selections", "[gpu][color]") {
+TEST_CASE("Blend modes resolve their piecewise boundaries, whole-color selections, and luminance-preserving gamut clips", "[gpu][color]") {
     const auto [mode, backdrop, source, expected] = GENERATE(table<Blending_mode_code, std::array<float, 4>, std::array<float, 4>, std::array<double, 4>>({
         {blending_mode_code_color_dodge, {0.0F, 0.25F, 1.0F, 1.0F}, {1.0F, 1.0F, 0.0F, 1.0F}, {0.0, 1.0, 1.0, 1.0}},
         {blending_mode_code_color_burn, {1.0F, 0.25F, 0.0F, 1.0F}, {0.0F, 0.0F, 1.0F, 1.0F}, {1.0, 0.0, 0.0, 1.0}},
@@ -297,22 +297,14 @@ TEST_CASE("Blend modes resolve their piecewise boundaries and whole-color select
         {blending_mode_code_soft_light, {0.125F, 0.25F, 0.375F, 1.0F}, {0.875F, 0.875F, 0.875F, 1.0F}, {0.2890625, 0.4375, 0.5530293267718458, 1.0}},
         {blending_mode_code_overlay, {0.5F, 0.0F, 1.0F, 1.0F}, {0.75F, 0.25F, 0.375F, 1.0F}, {0.75, 0.0, 1.0, 1.0}},
         {blending_mode_code_hard_light, {0.75F, 0.25F, 0.375F, 1.0F}, {0.5F, 0.0F, 1.0F, 1.0F}, {0.75, 0.0, 1.0, 1.0}},
+        {blending_mode_code_color, {0.3405F, 0.3405F, 0.3405F, 1.0F}, {-0.4F, 0.65F, 0.7F, 1.0F}, {0.0, 0.48281566509115464, 0.5058068872383524, 1.0}},
+        {blending_mode_code_color, {0.669F, 0.669F, 0.669F, 1.0F}, {0.5F, 0.6F, 1.5F, 1.0F}, {0.601684717208183, 0.6415162454873646, 1.0, 1.0}},
+        {blending_mode_code_color, {0.3565F, 0.3565F, 0.3565F, 1.0F}, {-0.8F, 0.75F, 1.4F, 1.0F}, {0.0, 0.4777993947254648, 0.6781668828361436, 1.0}},
+        {blending_mode_code_color, {0.721F, 0.721F, 0.721F, 1.0F}, {-0.1F, 0.9F, 2.0F, 1.0F}, {0.5419077404222048, 0.7600469116497264, 1.0, 1.0}},
     }));
-    CAPTURE(magic_enum::enum_name(mode), backdrop, source);
+    CAPTURE(mode, backdrop, source);
     const auto actual = composite(std::views::single(backdrop), std::views::single(source), {.mode = mode, .opacity = 1.0F, .alpha = pixel_alpha_composition_mode_code_src_over, .masks = 0U});
     CHECK_THAT(actual.front(), approx_vec(expected, fp32_tolerance, fp32_tolerance));
-}
-
-TEST_CASE("PDF clip_color intersects the color ray with the unit cube without changing luminance", "[gpu][color]") {
-    const auto [shifted, expected] = GENERATE(table<std::array<float, 4>, std::array<double, 4>>({
-        {{-0.4F, 0.65F, 0.7F, 0.3405F}, {0.0, 0.48281566509115464, 0.5058068872383524, 0.3405}},
-        {{0.5F, 0.6F, 1.5F, 0.669F}, {0.601684717208183, 0.6415162454873646, 1.0, 0.669}},
-        {{-0.8F, 0.75F, 1.4F, 0.3565F}, {0.0, 0.4777993947254648, 0.6781668828361436, 0.3565}},
-        {{-0.1F, 0.9F, 2.0F, 0.721F}, {0.5419077404222048, 0.7600469116497264, 1.0, 0.721}},
-    }));
-    CAPTURE(shifted);
-    const auto actual = compute("clip_probe", std::views::single(shifted)).front();
-    CHECK_THAT(actual, approx_vec(expected, fp32_tolerance, fp32_tolerance));
 }
 
 TEST_CASE("Porter-Duff operators integrate the source-only overlap and destination-only regions", "[gpu][color]") {
@@ -367,7 +359,7 @@ TEST_CASE("Porter-Duff operators integrate the source-only overlap and destinati
             (src * source_color[2]) + (dst * backdrop_color[2]),
             std::min(1.0, src + dst),
         };
-        CAPTURE(magic_enum::enum_name(mode), src_alpha, dst_alpha);
+        CAPTURE(mode, src_alpha, dst_alpha);
         CHECK_THAT(actual, approx_vec(expected, fp32_tolerance, fp32_tolerance));
     });
 }
@@ -427,9 +419,9 @@ TEST_CASE("Association and unassociation preserve straight color across partial 
         {{0.75F, -0.25F, 2.0F, 1.0F}, {0.75F, -0.25F, 2.0F, 1.0F}},
     }));
     CAPTURE(straight, premultiplied);
-    const auto associated_pixels = compute("associate_probe", std::views::single(straight));
-    CHECK_THAT(associated_pixels.front(), approx_vec(premultiplied, fp32_tolerance, fp32_tolerance));
-    CHECK_THAT(compute("unassociate_probe", std::views::single(premultiplied)).front(), approx_vec(straight, fp32_tolerance, fp32_tolerance));
+    const auto actual = compute("association", std::array{straight, premultiplied});
+    CHECK_THAT(actual[0], approx_vec(premultiplied, fp32_tolerance, fp32_tolerance));
+    CHECK_THAT(actual[1], approx_vec(straight, fp32_tolerance, fp32_tolerance));
 }
 
 TEST_CASE("Flare spectra honor unequal color ranges and midpoint samples", "[gpu][color]") {

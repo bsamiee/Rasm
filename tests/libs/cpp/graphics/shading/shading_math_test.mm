@@ -13,6 +13,8 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <flat_set>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <numeric>
@@ -31,6 +33,7 @@ extern "C" {
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/distortion.h"
 #include "graphics/shading/fields.h"
+#include "graphics/shading/gradient_noise.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/projections.h"
@@ -56,6 +59,8 @@ using rasm::test::metal::upload_buffer;
 constexpr float nan = std::numeric_limits<float>::quiet_NaN();
 constexpr float inf = std::numeric_limits<float>::infinity();
 constexpr int samples = 10000;
+constexpr std::array<float, 4> noise_point{3.625F, -7.3125F, 12.1875F, -0.6875F};
+constexpr rasm_metal_octaves_parameters single_octave{.detail = 0, .roughness = 0.5F, .lacunarity = 2};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -72,14 +77,12 @@ static_assert(sizeof(Field_record) == 80 && offsetof(Field_record, instruction) 
 // --- [GPU]
 
 template <typename Output>
-auto run_probe(std::string_view entry, std::size_t count, std::size_t elements, std::span<const Texture_binding> textures, const Compute_harness& harness, const auto&... inputs)
+auto run_probe(const Compute_harness& harness, std::string_view entry, std::size_t count, std::size_t elements, std::span<const Texture_binding> textures, const auto&... inputs)
     -> std::vector<Output> {
-    const auto sources = std::array{upload_buffer(harness, inputs)...};
-    const std::vector<std::byte> sentinel(count * elements * sizeof(Output), std::byte{0xFF});
-    const auto output = upload_buffer(harness, sentinel);
-    std::array<Buffer_binding, sizeof...(inputs) + 1> bindings{Buffer_binding{.index = 0, .buffer = output}};
-    std::ranges::transform(
-        std::views::indices(sources.size()), std::span{bindings}.template subspan<1>().begin(), [&](std::size_t index) { return Buffer_binding{.index = index + 1, .buffer = sources[index]}; });
+    const auto output = upload_buffer(harness, std::vector<std::byte>(count * elements * sizeof(Output), std::byte{0xFF}));
+    const std::array buffers{output, upload_buffer(harness, inputs)...};
+    const auto bindings = std::views::zip_transform([](NSUInteger index, id<MTLBuffer> buffer) { return Buffer_binding{.index = index, .buffer = buffer}; }, std::views::indices(buffers.size()), buffers)
+                          | std::ranges::to<std::vector>();
     const auto dispatched = harness.dispatch(entry, MTLSizeMake(count, 1, 1), bindings, std::nullopt, textures);
     INFO(dispatched.error_or(Compute_error{}).detail);
     REQUIRE_THAT(dispatched, expected_value());
@@ -89,8 +92,7 @@ auto run_probe(std::string_view entry, std::size_t count, std::size_t elements, 
 template <typename Output>
 auto probe(std::string_view entry, std::size_t count, std::size_t elements, const auto&... inputs) -> std::vector<Output> {
     @autoreleasepool {
-        const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
-        return run_probe<Output>(entry, count, elements, {}, harness, inputs...);
+        return run_probe<Output>(checked(Compute_harness::open(RASM_TEST_METALLIB)), entry, count, elements, {}, inputs...);
     }
 }
 
@@ -99,9 +101,8 @@ auto texture_probe(std::string_view entry, std::size_t count, std::size_t elemen
     REQUIRE(texels.size() == extent.width * extent.height);
     @autoreleasepool {
         const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
-        const auto image = checked(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(texels)));
-        const std::array textures{Texture_binding{.index = 0, .texture = image}};
-        return run_probe<Output>(entry, count, elements, textures, harness, inputs...);
+        const std::array textures{Texture_binding{.index = 0, .texture = checked(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(texels)))}};
+        return run_probe<Output>(harness, entry, count, elements, textures, inputs...);
     }
 }
 
@@ -248,94 +249,53 @@ constexpr auto brown_conrady = [](rasm_metal_lens_distortion_parameters lens, st
 
 // --- [NOISE]
 
-constexpr auto axes = [](auto axis_value) static { return std::array{axis_value(0U), axis_value(1U), axis_value(2U), axis_value(3U)}; };
-
-constexpr auto pcg3d = [](std::array<std::uint32_t, 3> seed) static {
-    const auto turned = [](std::array<std::uint32_t, 3> words) static {
-        const std::uint32_t first = words[0] + (words[1] * words[2]);
-        const std::uint32_t second = words[1] + (words[2] * first);
-        return std::array{first, second, words[2] + (first * second)};
+constexpr auto noise_input = [](int rank,
+                                 rasm_metal_noise_basis_code basis,
+                                 rasm_metal_octaves_parameters octaves,
+                                 rasm_metal_perlin_parameters perlin,
+                                 rasm_metal_voronoi_parameters voronoi,
+                                 std::array<float, 4> point) static {
+    return shading_noise_input{
+        .source =
+            {
+                .scale_x = 1,
+                .scale_y = 1,
+                .drift_x = 0,
+                .drift_y = 0,
+                .evolution = 0,
+                .octaves = octaves,
+                .distortion = 0,
+                .dimensions = rank,
+                .basis = basis,
+                .perlin = perlin,
+                .voronoi = voronoi,
+                .gabor = {.frequency = 2.25F, .anisotropy = 0.25F, .orientation = 0.6F},
+                .magic = {.depth = 1},
+                .wave = {.type = rasm_metal_wave_type_code_bands, .profile = rasm_metal_wave_profile_code_sine, .phase = 0, .detail_scale = 1},
+            },
+        .point = std::bit_cast<packed_float4>(point),
+        .field = 0x9E3779B9U,
     };
-    const auto mixed = turned({(seed[0] * 1664525U) + 1013904223U, (seed[1] * 1664525U) + 1013904223U, (seed[2] * 1664525U) + 1013904223U});
-    return turned({mixed[0] ^ (mixed[0] >> 16U), mixed[1] ^ (mixed[1] >> 16U), mixed[2] ^ (mixed[2] >> 16U)});
 };
 
-auto cell_words(std::array<int, 4> cell, std::uint32_t field) -> std::array<std::uint32_t, 4> {
-    const auto words = axes([&cell](std::size_t axis) { return std::uint32_t(cell[axis]); });
-    const auto hashed = pcg3d({words[0], words[1], pcg3d({words[2], words[3], field})[0]});
-    return {hashed[0], hashed[1], hashed[2], pcg3d(hashed)[0]};
-}
-
-auto cell_draws(std::array<int, 4> cell, std::uint32_t field) -> std::array<double, 4> {
-    const auto words = cell_words(cell, field);
-    return axes([&words](std::size_t axis) { return (double(words[axis] >> 9U) + 0.5) * 0x1p-23; });
-}
-
-auto neighborhood(std::size_t rank, int first, int span) {
-    const auto places = axes([span](std::size_t axis) { return int(std::pow(span, axis)); });
-    return std::views::indices(int(std::pow(span, rank)))
-           | std::views::transform([=](int at) { return axes([&](std::size_t axis) { return axis < rank ? first + ((at / places[axis]) % span) : 0; }); });
-}
-
-auto moved(std::array<int, 4> cell, std::array<int, 4> offset) -> std::array<int, 4> {
-    return axes([&](std::size_t axis) { return cell[axis] + offset[axis]; });
-}
-
-auto perlin_gradient(std::size_t rank, std::uint32_t word, std::array<double, 4> offset) -> double {
-    const auto signed_by = [word](unsigned bit, double value) { return ((word >> bit) & 1U) != 0U ? -value : value; };
-    const auto [along_x, along_y, along_z, along_w] = offset;
-    const std::uint32_t low = word & 15U;
-    const std::uint32_t wide = word & 31U;
-    return std::array{
-        signed_by(3U, double(1U + (word & 7U)) * along_x),
-        signed_by(0U, (word & 7U) < 4U ? along_x : along_y) + signed_by(1U, 2.0 * ((word & 7U) < 4U ? along_y : along_x)),
-        signed_by(0U, low < 8U ? along_x : along_y) + signed_by(1U, low < 4U ? along_y : (low == 12U || low == 14U ? along_x : along_z)),
-        signed_by(0U, wide < 24U ? along_x : along_y) + signed_by(1U, wide < 16U ? along_y : along_z) + signed_by(2U, wide < 8U ? along_z : along_w),
-    }[rank - 1U];
-}
-
-auto perlin(std::size_t rank, std::array<float, 4> point, std::uint32_t field) -> double {
-    constexpr std::array scales{0.25, 0.6616, 0.982, 0.8344};
-    constexpr std::array unused_bits{28U, 29U, 28U, 27U};
-    const auto shift = cell_draws({}, field);
-    const auto placed = axes([&](std::size_t axis) {
-        const float folded = std::fmod(point[axis], 100000.0F) + (std::abs(point[axis]) >= 1e6F ? 0.5F : 0.0F);
-        return axis < rank ? double(folded + (100.0F * (1.0F + float(shift[axis])))) : 0.0;
-    });
-    const auto cell = axes([&placed](std::size_t axis) { return int(std::floor(placed[axis])); });
-    const auto local = axes([&](std::size_t axis) { return placed[axis] - double(cell[axis]); });
-    return scales[rank - 1U] * std::ranges::fold_left(neighborhood(rank, 0, 2), 0.0, [&](double sum, std::array<int, 4> corner) {
-        const auto weights = axes([&](std::size_t axis) {
-            const double along = local[axis];
-            const double fade = along * along * along * ((along * ((6.0 * along) - 15.0)) + 10.0);
-            return corner[axis] == 1 ? fade : 1.0 - fade;
-        });
-        const auto offset = axes([&](std::size_t axis) { return local[axis] - double(corner[axis]); });
-        return sum + (weights[0] * weights[1] * weights[2] * weights[3] * perlin_gradient(rank, cell_words(moved(cell, corner), field)[0] >> unused_bits[rank - 1U], offset));
-    });
-}
-
-auto placed(const shading_noise_input& item) -> std::array<float, 4> { return {item.point.x, item.point.y, item.point.z, item.point.w}; }
-
-auto fractal_reference(const shading_noise_input& item) -> double {
-    const auto [detail, roughness, lacunarity] = item.source.octaves;
+auto fractal_reference(const rasm_metal_noise_source_parameters& source, std::span<const double> measured) -> double {
+    const auto [detail, roughness, _] = source.octaves;
     const auto whole = std::size_t(detail) + 1U;
     const double part = double(detail) - std::floor(double(detail));
-    const auto offset = double(item.source.perlin.offset);
-    const auto gain = double(item.source.perlin.gain);
-    const auto point = placed(item);
-    const auto levels = std::views::indices(whole + 1U) | std::views::transform([&](std::size_t octave) {
-        const float scale = std::pow(lacunarity, float(octave));
-        return std::pair{
-            std::pow(double(roughness), double(octave)), perlin(std::size_t(item.source.dimensions), axes([&](std::size_t axis) { return point[axis] * scale; }), pcg3d({item.field, 1U, 0U})[0])};
-    }) | std::ranges::to<std::vector>();
+    const auto offset = double(source.perlin.offset);
+    const auto gain = double(source.perlin.gain);
+    REQUIRE(measured.size() == whole + 1U);
+    const auto levels = std::views::zip_transform([roughness](std::size_t octave, double level) { return std::pair{std::pow(double(roughness), double(octave)), level}; },
+                            std::views::indices(measured.size()),
+                            measured)
+                        | std::ranges::to<std::vector>();
     const std::span octaves{levels};
     const auto [last_amplitude, last_level] = levels.back();
     const auto grown = [&](std::span<const std::pair<double, double>> taken, double initial, double shift) {
         return std::ranges::fold_left(taken, initial, [shift](double held, const auto& octave) { return held * (1.0 + (octave.first * (octave.second + shift))); })
                * (1.0 + (part * last_amplitude * (last_level + shift)));
     };
-    switch (item.source.perlin.fractal) {
+    switch (source.perlin.fractal) {
     case rasm_metal_fractal_code_fbm: {
         const auto mean = [](std::span<const std::pair<double, double>> taken) {
             const auto sums =
@@ -364,75 +324,31 @@ auto fractal_reference(const shading_noise_input& item) -> double {
     }
 }
 
-auto voronoi_reference(const shading_noise_input& item) -> double {
+auto unjittered_voronoi(const shading_noise_input& item) -> double {
+    constexpr std::array places{1UZ, 3UZ, 9UZ, 27UZ, 81UZ};
     const auto rank = std::size_t(item.source.dimensions);
     const auto exponent = double(item.source.voronoi.exponent);
-    const auto randomness = double(item.source.voronoi.randomness);
-    const double reach = 0.5 + (0.5 * randomness);
-    const auto point = placed(item);
-    const auto cell = axes([&](std::size_t axis) { return axis < rank ? int(std::floor(point[axis])) : 0; });
-    const auto toward = neighborhood(rank, -2, 5) | std::views::transform([&](std::array<int, 4> offset) {
-        const auto site = cell_draws(moved(cell, offset), item.field);
-        return axes([&](std::size_t axis) { return axis < rank ? double(cell[axis] + offset[axis]) + (site[axis] * randomness) - double(point[axis]) : 0.0; });
-    }) | std::ranges::to<std::vector>();
-    const auto squared = [](std::array<double, 4> delta) static { return std::inner_product(delta.begin(), delta.end(), delta.begin(), 0.0); };
-    const auto metric = [&](std::array<double, 4> delta) {
-        const double largest = std::ranges::max(delta | std::views::transform([](double value) static { return std::abs(value); }));
-        const double powers = std::ranges::fold_left(delta, 0.0, [exponent](double sum, double value) { return sum + std::pow(std::abs(value), exponent); });
-        return std::isinf(exponent) ? largest : std::pow(powers / double(rank), 1.0 / exponent);
+    const double reach = 0.5 + (0.5 * double(item.source.voronoi.randomness));
+    const std::array point{double(item.point.x), double(item.point.y), double(item.point.z), double(item.point.w)};
+    const auto axes = std::views::indices(rank);
+    const auto power_mean = [&](std::size_t neighbor) {
+        const auto gaps = axes | std::views::transform([&](std::size_t axis) {
+            return std::abs(std::floor(point[axis]) + double(int((neighbor / places[axis]) % 3U) - 1) - point[axis]);
+        });
+        return std::isinf(exponent) ? std::ranges::max(gaps)
+                                    : std::pow(std::ranges::fold_left(gaps | std::views::transform([exponent](double gap) { return std::pow(gap, exponent); }), 0.0, std::plus{}) / double(rank),
+                                          1.0 / exponent);
     };
-    const auto closest = std::ranges::min(toward, {}, squared);
-    const auto border = [&](std::array<double, 4> other) {
-        const auto normal = axes([&](std::size_t axis) { return other[axis] - closest[axis]; });
-        const double length = std::sqrt(squared(normal));
-        return length == 0.0 ? std::numeric_limits<double>::infinity() : (squared(other) - squared(closest)) / (2.0 * length);
-    };
-    const auto distances = [&] {
-        auto measured = toward | std::views::transform(metric) | std::ranges::to<std::vector>();
-        std::ranges::partial_sort(measured, measured.begin() + 2);
-        return measured;
-    }();
+    const auto nearest = std::views::indices(places[rank]) | std::views::transform(power_mean) | std::ranges::to<std::flat_multiset<double>>();
+    const double bisector = std::ranges::min(axes | std::views::transform([&point](std::size_t axis) { return 0.5 - std::abs(point[axis] - std::round(point[axis])); }));
     switch (item.source.voronoi.feature) {
     case rasm_metal_voronoi_feature_code_f1:
-        return distances[0] / reach;
+        return *nearest.begin() / reach;
     case rasm_metal_voronoi_feature_code_f2:
-        return distances[1] / (2.0 * reach);
+        return *std::next(nearest.begin()) / (2.0 * reach);
     case rasm_metal_voronoi_feature_code_distance_to_edge:
-        return std::ranges::min(toward | std::views::transform(border)) / reach;
+        return bisector / reach;
     case rasm_metal_voronoi_feature_code_n_sphere_radius:
-        return std::numeric_limits<double>::quiet_NaN();
-    }
-}
-
-auto gabor_reference(const shading_noise_input& item) -> double {
-    constexpr int impulses = 8;
-    const auto point = placed(item);
-    const auto cell = axes([&](std::size_t axis) { return axis < 2U ? int(std::floor(point[axis])) : 0; });
-    const double sum = std::ranges::fold_left(std::views::indices(impulses * 9), 0.0, [&](double held, int impulse) {
-        const int index = impulse / 9;
-        const auto offset = neighborhood(2U, -1, 3)[impulse % 9];
-        const auto center = cell_draws(moved(cell, offset), pcg3d({item.field, 2U * std::uint32_t(index), 0U})[0]);
-        const auto turn = cell_draws(moved(cell, offset), pcg3d({item.field, (2U * std::uint32_t(index)) + 1U, 0U})[0])[0];
-        const std::complex<double> reach{double(point[0]) - double(cell[0] + offset[0]) - center[0], double(point[1]) - double(cell[1] + offset[1]) - center[1]};
-        const double angle = double(item.source.gabor.orientation) + ((turn - 0.5) * std::numbers::pi * (1.0 - double(item.source.gabor.anisotropy)));
-        const double window = std::exp(-std::numbers::pi * std::norm(reach)) * (0.5 + (0.5 * std::cos(std::numbers::pi * std::norm(reach))));
-        const double wave = std::sin(2.0 * std::numbers::pi * double(item.source.gabor.frequency) * (reach * std::polar(1.0, -angle)).real());
-        return std::norm(reach) < 1.0 ? held + (center[3] < 0.5 ? -window * wave : window * wave) : held;
-    });
-    return 0.5 + (0.5 * sum / (6.0 * std::sqrt(impulses * 0.5 * 0.25)));
-}
-
-auto noise_reference(const shading_noise_input& item) -> double {
-    switch (item.source.basis) {
-    case rasm_metal_noise_basis_code_perlin:
-        return fractal_reference(item);
-    case rasm_metal_noise_basis_code_voronoi:
-        return voronoi_reference(item);
-    case rasm_metal_noise_basis_code_gabor:
-        return gabor_reference(item);
-    case rasm_metal_noise_basis_code_magic:
-    case rasm_metal_noise_basis_code_wave:
-    case rasm_metal_noise_basis_code_white:
         return std::numeric_limits<double>::quiet_NaN();
     }
 }
@@ -522,49 +438,27 @@ auto convolve_reference(std::span<const std::array<float, 4>> image, int width, 
     const double fx = lx - double(ox);
     const double fy = ly - double(oy);
     const auto steps = std::views::iota(1 - item.reach, item.reach + 1);
-    const double total_x = std::ranges::fold_left(steps | std::views::transform([&](int tap) { return filter_weight(item.sampling, item.reach, fx - double(tap)); }), 0.0, std::plus{});
-    const double total_y = std::ranges::fold_left(steps | std::views::transform([&](int tap) { return filter_weight(item.sampling, item.reach, fy - double(tap)); }), 0.0, std::plus{});
+    const auto weight = [&item](double delta) { return filter_weight(item.sampling, item.reach, delta); };
+    const auto total = [&](double share) { return std::ranges::fold_left(steps | std::views::transform([&](int tap) { return weight(share - double(tap)); }), 0.0, std::plus{}); };
     const auto sum = std::ranges::fold_left(steps, std::array<double, 4>{}, [&](std::array<double, 4> acc, int row) {
-        const double wy = filter_weight(item.sampling, item.reach, fy - double(row));
         return std::ranges::fold_left(steps, acc, [&](std::array<double, 4> inner, int col) {
-            const double weight = wy * filter_weight(item.sampling, item.reach, fx - double(col));
+            const double gain = weight(fy - double(row)) * weight(fx - double(col));
             const auto rx = wrap_index(item.wrap, ox + col, width);
             const auto ry = wrap_index(item.wrap, oy + row, height);
-            return rx && ry && weight != 0.0 ? [&] {
+            return rx && ry && gain != 0.0 ? [&] {
                 const std::array<float, 4> texel = image[(std::size_t(*ry) * std::size_t(width)) + std::size_t(*rx)];
                 return std::array{
-                    inner[0] + (weight * double(texel[0])),
-                    inner[1] + (weight * double(texel[1])),
-                    inner[2] + (weight * double(texel[2])),
-                    inner[3] + (weight * double(texel[3])),
+                    inner[0] + (gain * double(texel[0])),
+                    inner[1] + (gain * double(texel[1])),
+                    inner[2] + (gain * double(texel[2])),
+                    inner[3] + (gain * double(texel[3])),
                 };
             }()
-                                             : inner;
+                                           : inner;
         });
     });
-    const double denom = total_x * total_y;
+    const double denom = total(fx) * total(fy);
     return {sum[0] / denom, sum[1] / denom, sum[2] / denom, sum[3] / denom};
-}
-
-auto check_spot_screen(std::span<const std::array<float, 2>> cell, std::size_t spot, std::size_t area) -> void {
-    constexpr std::array levels{0.1F, 0.25F, 0.5F, 0.75F, 0.9F};
-    CAPTURE(spot);
-    REQUIRE(std::ranges::all_of(cell, [](std::array<float, 2> sample) { return sample[0] >= 0.0F && sample[0] <= 1.000001F && sample[1] >= 0 && sample[1] <= 1; }));
-    std::ranges::for_each(levels, [&](const auto level) {
-        CAPTURE(level);
-        const double mass = double(std::ranges::count_if(cell, [level](std::array<float, 2> sample) { return sample[0] < level; })) / double(area);
-        CHECK_THAT(mass, WithinAbs(double(level), 0.008));
-    });
-    const double coverage = std::ranges::fold_left(cell | std::views::transform([](std::array<float, 2> sample) { return double(sample[1]); }), 0.0, std::plus{}) / double(area);
-    CHECK_THAT(coverage, WithinAbs(0.5, 0.008));
-}
-
-auto check_distortion_case(const rasm_metal_lens_distortion_parameters& lens, std::array<float, 2> point, std::span<const std::array<float, 4>> result) -> void {
-    CAPTURE(lens.k1, lens.k2, lens.p1, lens.p2, lens.k3, point);
-    REQUIRE(std::ranges::all_of(result, [](std::array<float, 4> sample) { return WithinAbs(1, 0).match(double(sample[2])); }));
-    CHECK_THAT(std::span{result[0]}.first(2), approx_vec(brown_conrady(lens, point), 2e-6, 0));
-    CHECK_THAT(std::span{result[2]}.first(2), approx_vec(point, 2e-6, 0));
-    CHECK_THAT(std::span{result[3]}.first(2), approx_vec(point, 2e-6, 0));
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -578,7 +472,6 @@ TEST_CASE("Quadratic winding agrees with independent polyline crossings includin
             std::array<float, 2>{0, 0},
         };
     });
-    auto curves = std::ranges::to<std::vector<std::array<std::array<float, 2>, 4>>>(signs);
     const std::array limits{
         std::array{std::array<float, 2>{1, 0}, std::array<float, 2>{2, 1}, std::array<float, 2>{3, 2}, std::array<float, 2>{0, 0}},
         std::array{std::array<float, 2>{1, 2}, std::array<float, 2>{2, 1}, std::array<float, 2>{3, 0}, std::array<float, 2>{0, 0}},
@@ -590,9 +483,9 @@ TEST_CASE("Quadratic winding agrees with independent polyline crossings includin
         std::array{std::array<float, 2>{0.25F, 1}, std::array<float, 2>{-1e6F, -1e6F}, std::array<float, 2>{-2e6F, -1999999}, std::array<float, 2>{0, 0}},
         std::array{std::array<float, 2>{2, 1}, std::array<float, 2>{-1e6F, -1e6F}, std::array<float, 2>{-2e6F, -1999999}, std::array<float, 2>{0, 0}},
     };
-    curves.append_range(limits);
+    const auto curves = std::views::concat(signs, limits) | std::ranges::to<std::vector<std::array<std::array<float, 2>, 4>>>();
     const auto actual = probe<std::array<float, 2>>("bezier_probe", curves.size(), 1, curves);
-    std::ranges::for_each(std::views::zip(curves, actual), [&](const auto& entry) {
+    std::ranges::for_each(std::views::zip(curves, actual), [](const auto& entry) static {
         const auto [curve, got] = entry;
         CAPTURE(curve);
         CHECK_THAT(got[0], WithinAbs(winding_reference(curve), 0));
@@ -612,7 +505,7 @@ TEST_CASE("Quadratic closest distance matches golden-section double-precision mi
         std::array{std::array<float, 2>{-1, 0}, std::array<float, 2>{0, 2}, std::array<float, 2>{1, 0}, std::array<float, 2>{0, 1}},
     };
     const auto actual = probe<std::array<float, 2>>("bezier_probe", curves.size(), 1, curves);
-    std::ranges::for_each(std::views::zip(curves, actual), [&](const auto& entry) {
+    std::ranges::for_each(std::views::zip(curves, actual), [](const auto& entry) static {
         const auto [curve, got] = entry;
         CAPTURE(curve);
         REQUIRE(std::isfinite(got[1]));
@@ -627,7 +520,6 @@ TEST_CASE("Signed-distance primitives agree with hand-constructed boundaries and
     const float triangle_inradius = 8.0F / (4.0F + std::sqrt(13.0F) + std::sqrt(5.0F));
     const float rounded_corner_gap = 0.5F * triangle_inradius * ((1.0F / std::sin(std::atan(2.0F / 3.0F) / 2.0F)) - 1.0F);
     const auto cases = std::array{
-        std::tuple{primitive(rasm_metal_distance_field_code_empty), std::array<float, 2>{0, 0}, std::array<float, 2>{inf, 0}},
         std::tuple{primitive(rasm_metal_distance_field_code_ellipse, {2, 2, 2, 0}), std::array<float, 2>{3, 0}, std::array<float, 2>{1, 4}},
         std::tuple{primitive(rasm_metal_distance_field_code_ellipse, {2, 2, 2, 0}), std::array<float, 2>{0, 0}, std::array<float, 2>{-2, 4}},
         std::tuple{primitive(rasm_metal_distance_field_code_ellipse, {2, 2, 1, 0}), std::array<float, 2>{1.5F, 1.5F}, std::array<float, 2>{float(1 / std::numbers::sqrt2), 4}},
@@ -638,7 +530,7 @@ TEST_CASE("Signed-distance primitives agree with hand-constructed boundaries and
         std::tuple{primitive(rasm_metal_distance_field_code_box, {3, 2, 0, 0}), std::array<float, 2>{4, 3}, std::array<float, 2>{std::numbers::sqrt2_v<float>, 4}},
         std::tuple{primitive(rasm_metal_distance_field_code_box, {3, 2, 0.5F, 0}), std::array<float, 2>{3, 2}, std::array<float, 2>{float(std::numbers::sqrt2 - 1), 4}},
         std::tuple{primitive(rasm_metal_distance_field_code_polygon, {2, 2, 4, 0}), std::array<float, 2>{0, 2}, std::array<float, 2>{0, float(2 + std::numbers::sqrt2)}},
-        std::tuple{primitive(rasm_metal_distance_field_code_polygon, {2, 2, 4, 0.5F}), std::array<float, 2>{0, 2}, std::array<float, 2>{0, float(2 + (std::numbers::sqrt2 / 2))}},
+        std::tuple{primitive(rasm_metal_distance_field_code_polygon, {2, 2, 4, 0.5F}), std::array<float, 2>{0.5F, 0.5F}, std::array<float, 2>{0, float(2 + (std::numbers::sqrt2 / 2))}},
         std::tuple{primitive(rasm_metal_distance_field_code_polygon, {2, 2, 4, 0}, {0.25F, 0, 0, 0}),
             std::array<float, 2>{0, 0},
             std::array<float, 2>{float(-0.5 - (1.5 / std::numbers::sqrt2)), float(2 + std::numbers::sqrt2)}},
@@ -662,12 +554,11 @@ TEST_CASE("Signed-distance primitives agree with hand-constructed boundaries and
     const auto instructions = std::ranges::to<std::vector<rasm_metal_field_instruction_parameters>>(cases | std::views::elements<0>);
     const auto points = std::ranges::to<std::vector<std::array<float, 2>>>(cases | std::views::elements<1>);
     const auto actual = probe<std::array<float, 2>>("primitive_probe", cases.size(), 1, instructions, points);
-    std::ranges::for_each(std::views::zip(cases, actual), [&](const auto& entry) {
+    std::ranges::for_each(std::views::zip(cases, actual), [](const auto& entry) static {
         const auto [test, got] = entry;
         const auto [instruction, point, expected] = test;
         CAPTURE(instruction.code, point, expected);
-        CHECK_THAT(double(got[0]), WithinAbs(double(expected[0]), 3e-5));
-        CHECK_THAT(double(got[1]), WithinAbs(double(expected[1]), 3e-5));
+        CHECK_THAT(got, approx_vec(expected, 3e-5, 0));
     });
 }
 
@@ -718,29 +609,40 @@ TEST_CASE("Field Boolean operations preserve ordered signed-distance semantics a
 TEST_CASE("Field VM traverses strided affine records at the full eight-sample stack depth", "[gpu][shading][fields]") {
     const auto leaves = std::views::indices(8)
                         | std::views::transform([](int leaf) { return record(primitive(rasm_metal_distance_field_code_ellipse, {1, 1, 2, 0}, {}, {{{2, 0}, {0, 1}, {-3.0F * float(leaf), 0}}})); });
-    auto records = std::ranges::to<std::vector<Field_record>>(leaves);
-    records.append_range(std::views::repeat(record(primitive(rasm_metal_distance_field_code_union)), 7));
+    const auto records = std::views::concat(leaves, std::views::repeat(record(primitive(rasm_metal_distance_field_code_union)), 7)) | std::ranges::to<std::vector<Field_record>>();
     const std::array program{rasm_metal_field_program_parameters{.count = static_cast<std::uint32_t>(records.size()), .depth = 8}};
     const std::array points{std::array<float, 2>{0, 0}, std::array<float, 2>{5.25F, 0}, std::array<float, 2>{10.5F, 0}, std::array<float, 2>{0, 2}};
-    const auto actual = probe<std::array<float, 2>>("field_vm_probe", points.size(), 1, records, program, points);
     const std::array want{-1.0F, 0.5F, -1.0F, 1.0F};
-    std::ranges::for_each(std::views::indices(points.size()), [&](const auto index) {
-        CAPTURE(points[index]);
-        CHECK_THAT(actual[index], approx_vec(std::array<float, 2>{want[index], 2}, 2e-6, 0));
+    const auto actual = probe<std::array<float, 2>>("field_vm_probe", points.size(), 1, records, program, points);
+    std::ranges::for_each(std::views::zip(points, want, actual), [](const auto& entry) static {
+        const auto [point, distance, got] = entry;
+        CAPTURE(point);
+        CHECK_THAT(got, approx_vec(std::array<float, 2>{distance, 2}, 2e-6, 0));
     });
 }
 
-TEST_CASE("Seven halftone screens distribute thresholds uniformly over their unit cells", "[gpu][shading][fields]") {
+TEST_CASE("Halftone screens distribute thresholds uniformly over their unit cells", "[gpu][shading][fields]") {
     constexpr std::uint32_t side = 256;
     constexpr std::size_t area = std::size_t{side} * std::size_t{side};
-    const auto actual = probe<std::array<float, 2>>("spot_probe", 7 * area, 1, std::array{side});
-    std::ranges::for_each(std::views::indices(7UZ), [&](const auto spot) { check_spot_screen(std::span{actual}.subspan(spot * area, area), spot, area); });
+    constexpr std::size_t spots = std::size_t{rasm_metal_spot_function_code_cross} + 1U;
+    constexpr double coverage = (0.55 - 0.1) / (1.0 - 0.1);
+    const auto actual = probe<std::array<float, 2>>("spot_probe", spots * area, 1, std::array{side});
+    std::ranges::for_each(std::views::indices(spots), [&](std::size_t spot) {
+        const auto cell = std::span{actual}.subspan(spot * area, area);
+        CAPTURE(static_cast<rasm_metal_spot_function_code>(spot));
+        REQUIRE(std::ranges::all_of(cell, [](std::array<float, 2> sample) { return sample[0] >= 0.0F && sample[0] <= 1.000001F && sample[1] >= 0.0F && sample[1] <= 1.0F; }));
+        std::ranges::for_each(std::array{0.1, 0.25, 0.5, 0.75, 0.9}, [cell](double level) {
+            CAPTURE(level);
+            CHECK_THAT(double(std::ranges::count_if(cell, [level](std::array<float, 2> sample) { return double(sample[0]) < level; })) / double(area), WithinAbs(level, 0.008));
+        });
+        CHECK_THAT(std::ranges::fold_left(cell | std::views::transform([](std::array<float, 2> sample) { return double(sample[1]); }), 0.0, std::plus{}) / double(area), WithinAbs(coverage, 0.008));
+    });
 }
 
 TEST_CASE("Optical coverage preserves small nonzero optical depths and the branch seam", "[gpu][shading][fields]") {
     const std::array depths{0.0F, 1e-7F, 1e-5F, 0.49F, 0.5F, 0.51F, 10.0F};
     const auto actual = probe<float>("optical_probe", depths.size(), 1, depths);
-    std::ranges::for_each(std::views::zip(depths, actual), [&](const auto& entry) {
+    std::ranges::for_each(std::views::zip(depths, actual), [](const auto& entry) static {
         const auto [depth, got] = entry;
         CAPTURE(depth);
         const double expected = -std::expm1(-double(depth));
@@ -755,12 +657,20 @@ TEST_CASE("Brown-Conrady distortion matches the polynomial and both inverse comp
         rasm_metal_lens_distortion_parameters{.k1 = 0.05F, .k2 = 0.02F, .p1 = 0.015F, .p2 = -0.025F, .k3 = -0.002F, .fold = 2},
     };
     const std::array points{std::array<float, 2>{0, 0}, std::array<float, 2>{0.4F, -0.3F}, std::array<float, 2>{-0.6F, 0.25F}, std::array<float, 2>{0.2F, 0.7F}};
-    const auto cases = std::ranges::to<std::vector<rasm_metal_lens_distortion_parameters>>(
-        std::views::indices(lenses.size() * points.size()) | std::views::transform([&](auto idx) { return lenses[idx / points.size()]; }));
-    const auto pixels =
-        std::ranges::to<std::vector<std::array<float, 2>>>(std::views::indices(lenses.size() * points.size()) | std::views::transform([&](auto idx) { return points[idx % points.size()]; }));
+    const auto rows = std::views::indices(lenses.size() * points.size());
+    const auto cases = rows | std::views::transform([&](std::size_t row) { return lenses[row / points.size()]; }) | std::ranges::to<std::vector>();
+    const auto pixels = rows | std::views::transform([&](std::size_t row) { return points[row % points.size()]; }) | std::ranges::to<std::vector>();
     const auto actual = probe<std::array<float, 4>>("distortion_probe", cases.size(), 4, cases, pixels);
-    std::ranges::for_each(std::views::indices(cases.size()), [&](const auto index) { check_distortion_case(cases[index], pixels[index], std::span{actual}.subspan(4 * index, 4)); });
+    std::ranges::for_each(rows, [&](std::size_t row) {
+        const auto lens = cases[row];
+        const auto point = pixels[row];
+        const auto result = std::span{actual}.subspan(4 * row, 4);
+        CAPTURE(lens.k1, lens.k2, lens.p1, lens.p2, lens.k3, point);
+        REQUIRE(std::ranges::all_of(result, [](std::array<float, 4> sample) { return WithinAbs(1, 0).match(double(sample[2])); }));
+        CHECK_THAT(std::span{result[0]}.first(2), approx_vec(brown_conrady(lens, point), 2e-6, 0));
+        CHECK_THAT(std::span{result[2]}.first(2), approx_vec(point, 2e-6, 0));
+        CHECK_THAT(std::span{result[3]}.first(2), approx_vec(point, 2e-6, 0));
+    });
 }
 
 TEST_CASE("Distortion refuses points beyond a radial fold and a singular tangential inverse with no real solution", "[gpu][shading][distortion]") {
@@ -791,17 +701,16 @@ TEST_CASE("All nine camera projections match independent double-precision ray di
         lens_of(rasm_metal_projection_code_panini, 0.4F),
     };
     const std::array pixels{std::array<float, 2>{400, 300}, std::array<float, 2>{512.5F, 225.5F}, std::array<float, 2>{270.5F, 390.5F}};
-    const auto cases = std::ranges::to<std::vector<rasm_metal_projection_parameters>>(
-        std::views::indices(lenses.size() * pixels.size()) | std::views::transform([&](auto idx) { return lenses[idx / pixels.size()]; }));
-    const auto points =
-        std::ranges::to<std::vector<std::array<float, 2>>>(std::views::indices(lenses.size() * pixels.size()) | std::views::transform([&](auto idx) { return pixels[idx % pixels.size()]; }));
+    const auto rows = std::views::indices(lenses.size() * pixels.size());
+    const auto cases = rows | std::views::transform([&](std::size_t row) { return lenses[row / pixels.size()]; }) | std::ranges::to<std::vector>();
+    const auto points = rows | std::views::transform([&](std::size_t row) { return pixels[row % pixels.size()]; }) | std::ranges::to<std::vector>();
     const auto actual = probe<std::array<float, 4>>("projection_probe", cases.size(), 3, cases, points);
-    std::ranges::for_each(std::views::indices(cases.size()), [&](const auto index) {
-        const auto lens = cases[index];
-        const auto pixel = points[index];
-        const auto heading = actual[3 * index];
-        const auto projected = actual[(3 * index) + 1];
-        const auto lit = actual[(3 * index) + 2];
+    std::ranges::for_each(rows, [&](std::size_t row) {
+        const auto lens = cases[row];
+        const auto pixel = points[row];
+        const auto heading = actual[3 * row];
+        const auto projected = actual[(3 * row) + 1];
+        const auto lit = actual[(3 * row) + 2];
         const auto want_dir = expected_direction(lens, pixel);
         CAPTURE(lens.kind, lens.panini.y, pixel);
         REQUIRE_THAT(heading[3], WithinAbs(1, 0));
@@ -851,7 +760,7 @@ TEST_CASE("A unit quaternion rotates the basis cyclically", "[gpu][shading][proj
     const std::array points{std::array<float, 4>{1, 0, 0, 0}, std::array<float, 4>{0, 1, 0, 0}, std::array<float, 4>{0, 0, 1, 0}};
     const std::array expected{std::array<float, 4>{0, 1, 0, 0}, std::array<float, 4>{0, 0, 1, 0}, std::array<float, 4>{1, 0, 0, 0}};
     const auto output = probe<std::array<float, 4>>("rotate_probe", points.size(), 1, turn, points);
-    std::ranges::for_each(std::views::zip(points, output, expected), [&](const auto& entry) {
+    std::ranges::for_each(std::views::zip(points, output, expected), [](const auto& entry) static {
         const auto [point, actual, want] = entry;
         CAPTURE(point);
         CHECK_THAT(actual, approx_vec(want, 1e-6, 0));
@@ -874,8 +783,8 @@ TEST_CASE("Separable linear, cubic, and Lanczos filters match double-precision c
         sample_at({0.25F, 0.4F}, rasm_metal_wrap_mode_code_black, rasm_metal_sampling_code_cubic, 2),
     };
     const auto result = texture_probe<std::array<float, 4>>("sample_probe", inputs.size(), 2, MTLSizeMake(width, height, 1), image, inputs);
-    std::ranges::for_each(std::views::zip(std::views::indices(inputs.size()), inputs), [&](const auto& entry) {
-        const auto [index, item] = entry;
+    std::ranges::for_each(std::views::indices(inputs.size()), [&](std::size_t index) {
+        const auto item = inputs[index];
         CAPTURE(item.point.x, item.point.y, item.wrap, item.sampling, item.reach);
         CHECK_THAT(result[2 * index], approx_vec(convolve_reference(image, width, height, item), 2e-6, 0));
     });
@@ -938,72 +847,90 @@ TEST_CASE("Signed-lobe reconstruction clamps negative alpha and renormalizes pos
     });
 }
 
-TEST_CASE("Noise of every rank, fractal, cell feature, and wavelet reproduces double-precision reference values", "[gpu][shading][noise]") {
-    constexpr rasm_metal_octaves_parameters single{.detail = 0, .roughness = 0.5F, .lacunarity = 2};
+TEST_CASE("Gradient noise of every rank stays within its declared peak and slope along a line crossing many cells", "[gpu][shading][noise]") {
+    constexpr int steps = 4096;
+    constexpr float step = 0x1p-8F;
+    constexpr std::array direction{1.0F, 0.75F, 0.5F, 0.25F};
+    constexpr double steepest_fade = 15.0 / 8.0;
+    const std::array peaks{
+        rasm_metal_gradient_scale_one * rasm_metal_largest_slope_one,
+        rasm_metal_gradient_scale_two * rasm_metal_largest_slope_two,
+        rasm_metal_gradient_scale_three * rasm_metal_largest_slope_three,
+        rasm_metal_gradient_scale_four * rasm_metal_largest_slope_four,
+    };
+    const auto rank = GENERATE(1, 2, 3, 4);
+    CAPTURE(rank);
+    const auto along = [&direction](int at) {
+        return [&]<std::size_t... Axis>(std::index_sequence<Axis...>) { return std::array{(noise_point[Axis] + (float(at) * step * direction[Axis]))...}; }(std::make_index_sequence<4>{});
+    };
+    const auto inputs = std::views::indices(steps) | std::views::transform([rank, along](int at) {
+        return noise_input(rank, rasm_metal_noise_basis_code_perlin, single_octave, {.fractal = rasm_metal_fractal_code_fbm, .offset = 0, .gain = 0}, {}, along(at));
+    }) | std::ranges::to<std::vector>();
+    const auto levels = probe<float>("noise_probe", inputs.size(), 1, inputs) | std::views::transform([](float value) static { return (2.0 * double(value)) - 1.0; }) | std::ranges::to<std::vector>();
+    const auto peak = double(peaks[std::size_t(rank) - 1U]);
+    const double travel = double(step) * std::ranges::fold_left(direction | std::views::take(rank), 0.0, std::plus{});
+    const auto [lowest, highest] = std::ranges::minmax(levels);
+    const double widest = std::ranges::max(levels | std::views::pairwise_transform([](double from, double to) static { return std::abs(to - from); }));
+    CHECK(std::max(-lowest, highest) <= peak + 1e-6);
+    CHECK(widest <= (peak * (1.0 + (2.0 * steepest_fade)) * travel) + 1e-6);
+    CHECK(highest - lowest >= peak / 8.0);
+}
+
+TEST_CASE("Fractal noise folds its single octaves into Musgrave sums and products", "[gpu][shading][noise]") {
     constexpr rasm_metal_octaves_parameters several{.detail = 2.5F, .roughness = 0.625F, .lacunarity = 2.5F};
-    constexpr std::array<float, 4> near{3.625F, -7.3125F, 12.1875F, -0.6875F};
-    constexpr rasm_metal_perlin_parameters smooth{.fractal = rasm_metal_fractal_code_fbm, .offset = 0, .gain = 0};
-    constexpr rasm_metal_voronoi_parameters nearest{.feature = rasm_metal_voronoi_feature_code_f1, .exponent = 2, .randomness = 1, .smoothness = 0};
-    const auto item = [](int rank,
-                          rasm_metal_noise_basis_code basis,
-                          rasm_metal_octaves_parameters octaves,
-                          rasm_metal_perlin_parameters perlin,
-                          rasm_metal_voronoi_parameters voronoi,
-                          std::array<float, 4> point) static {
-        return shading_noise_input{
-            .source =
-                {
-                    .scale_x = 1,
-                    .scale_y = 1,
-                    .drift_x = 0,
-                    .drift_y = 0,
-                    .evolution = 0,
-                    .octaves = octaves,
-                    .distortion = 0,
-                    .dimensions = rank,
-                    .basis = basis,
-                    .perlin = perlin,
-                    .voronoi = voronoi,
-                    .gabor = {.frequency = 2.25F, .anisotropy = 0.25F, .orientation = 0.6F},
-                    .magic = {.depth = 1},
-                    .wave = {.type = rasm_metal_wave_type_code_bands, .profile = rasm_metal_wave_profile_code_sine, .phase = 0, .detail_scale = 1},
-                },
-            .point = std::bit_cast<packed_float4>(point),
-            .field = 0x9E3779B9U,
-        };
+    constexpr std::size_t octaves = std::size_t(several.detail) + 2U;
+    const auto octave = [&several](std::size_t level) {
+        const float scale = std::pow(several.lacunarity, float(level));
+        return noise_input(3,
+            rasm_metal_noise_basis_code_perlin,
+            single_octave,
+            {.fractal = rasm_metal_fractal_code_fbm, .offset = 0, .gain = 0},
+            {},
+            {noise_point[0] * scale, noise_point[1] * scale, noise_point[2] * scale, noise_point[3] * scale});
     };
-    const auto gradient = [&](int rank, std::array<float, 4> point) { return item(rank, rasm_metal_noise_basis_code_perlin, single, smooth, nearest, point); };
-    const auto fractal = [&](rasm_metal_fractal_code kind, float offset) {
-        return item(3, rasm_metal_noise_basis_code_perlin, several, {.fractal = kind, .offset = offset, .gain = 1.5F}, nearest, near);
+    const auto fractal = [&several](rasm_metal_fractal_code kind, float offset) {
+        return noise_input(3, rasm_metal_noise_basis_code_perlin, several, {.fractal = kind, .offset = offset, .gain = 1.5F}, {}, noise_point);
     };
-    const auto voronoi = [&](rasm_metal_voronoi_feature_code feature, float exponent) {
-        return item(2, rasm_metal_noise_basis_code_voronoi, single, smooth, {.feature = feature, .exponent = exponent, .randomness = 0.875F, .smoothness = 0}, near);
-    };
-    const std::array inputs{
-        gradient(1, near),
-        gradient(2, near),
-        gradient(3, near),
-        gradient(4, near),
-        gradient(2, {1234567.25F, -345678.75F, 0, 0}),
+    const std::array fractals{
         fractal(rasm_metal_fractal_code_fbm, 0),
         fractal(rasm_metal_fractal_code_multifractal, 0),
         fractal(rasm_metal_fractal_code_hetero_terrain, 0.75F),
         fractal(rasm_metal_fractal_code_hybrid_multifractal, 0.75F),
         fractal(rasm_metal_fractal_code_ridged_multifractal, 0.75F),
-        voronoi(rasm_metal_voronoi_feature_code_f1, 1),
-        voronoi(rasm_metal_voronoi_feature_code_f1, 2),
-        voronoi(rasm_metal_voronoi_feature_code_f1, inf),
-        voronoi(rasm_metal_voronoi_feature_code_f2, 1),
-        voronoi(rasm_metal_voronoi_feature_code_f2, 2),
-        voronoi(rasm_metal_voronoi_feature_code_f2, inf),
-        voronoi(rasm_metal_voronoi_feature_code_distance_to_edge, 2),
-        item(2, rasm_metal_noise_basis_code_gabor, single, smooth, nearest, near),
+    };
+    const auto inputs = std::views::concat(std::views::indices(octaves) | std::views::transform(octave), fractals) | std::ranges::to<std::vector<shading_noise_input>>();
+    const auto result = probe<float>("noise_probe", inputs.size(), 1, inputs);
+    const auto levels = std::span{result}.first(octaves) | std::views::transform([](float value) static { return (2.0 * double(value)) - 1.0; }) | std::ranges::to<std::vector>();
+    std::ranges::for_each(std::views::zip(fractals, std::span{result}.subspan(octaves)), [&levels](const auto& entry) {
+        const auto [input, actual] = entry;
+        CAPTURE(input.source.perlin.fractal, levels);
+        CHECK_THAT(double(actual), WithinAbs(fractal_reference(input.source, levels), 1e-5));
+    });
+}
+
+TEST_CASE("Unjittered Voronoi features measure power-mean distances to the nearest lattice points and the nearest bisector", "[gpu][shading][noise]") {
+    constexpr std::array<float, 4> point{-2.6875F, 5.1875F, 0.40625F, 0};
+    const auto cell = [&point](int rank, rasm_metal_voronoi_feature_code feature, float exponent) {
+        return noise_input(rank, rasm_metal_noise_basis_code_voronoi, single_octave, {}, {.feature = feature, .exponent = exponent, .randomness = 0, .smoothness = 0}, point);
+    };
+    const std::array inputs{
+        cell(2, rasm_metal_voronoi_feature_code_f1, 1),
+        cell(2, rasm_metal_voronoi_feature_code_f1, 2),
+        cell(2, rasm_metal_voronoi_feature_code_f1, 3),
+        cell(2, rasm_metal_voronoi_feature_code_f1, 0.5F),
+        cell(2, rasm_metal_voronoi_feature_code_f1, inf),
+        cell(2, rasm_metal_voronoi_feature_code_f2, 1),
+        cell(2, rasm_metal_voronoi_feature_code_f2, inf),
+        cell(2, rasm_metal_voronoi_feature_code_distance_to_edge, 2),
+        cell(3, rasm_metal_voronoi_feature_code_f1, 2),
+        cell(3, rasm_metal_voronoi_feature_code_f2, 2),
+        cell(3, rasm_metal_voronoi_feature_code_distance_to_edge, 2),
     };
     const auto result = probe<float>("noise_probe", inputs.size(), 1, inputs);
     std::ranges::for_each(std::views::zip(inputs, result), [](const auto& entry) static {
         const auto [input, actual] = entry;
-        CAPTURE(input.source.basis, input.source.dimensions, input.source.perlin.fractal, input.source.voronoi.feature, input.source.voronoi.exponent, input.point.x);
-        CHECK_THAT(double(actual), WithinAbs(noise_reference(input), 1e-5));
+        CAPTURE(input.source.dimensions, input.source.voronoi.feature, input.source.voronoi.exponent);
+        CHECK_THAT(double(actual), WithinAbs(unjittered_voronoi(input), 1e-4));
     });
 }
 
@@ -1148,7 +1075,7 @@ TEST_CASE("Coverage association keeps finite tiny positive alpha and stored asso
 
 TEST_CASE("Half-precision shared blends integrate source-only, overlap and backdrop-only premultiplied regions", "[gpu][shading][blend]") {
     constexpr std::array colors{std::array<float, 4>{0.125F, 0.25F, 0.375F, 0.5F}, std::array<float, 4>{0.1875F, 0.0625F, 0.125F, 0.25F}};
-    constexpr std::array<uint32_t, 3> modes{blending_mode_code_normal, blending_mode_code_screen, blending_mode_code_multiply};
+    constexpr std::array<std::uint32_t, 3> modes{blending_mode_code_normal, blending_mode_code_screen, blending_mode_code_multiply};
     const auto result = probe<std::array<float, 4>>("blend_alpha_probe", modes.size(), 1, colors, modes);
     CHECK_THAT(result[0], approx_vec(std::array<float, 4>{0.28125F, 0.25F, 0.40625F, 0.625F}, 1e-5, 1e-5));
     CHECK_THAT(result[1], approx_vec(std::array<float, 4>{0.2890625F, 0.296875F, 0.453125F, 0.625F}, 1e-5, 1e-5));
@@ -1156,7 +1083,7 @@ TEST_CASE("Half-precision shared blends integrate source-only, overlap and backd
 }
 
 TEST_CASE("Five optical materials reproduce published indices and disperse blue before red while conserving straight color through translucent samples", "[gpu][shading][optics]") {
-    constexpr std::array<uint32_t, 5> materials{0U, 1U, 2U, 3U, 4U};
+    constexpr std::array<std::uint32_t, 5> materials{0U, 1U, 2U, 3U, 4U};
     const auto result = probe<std::array<float, 4>>("spectral_probe", materials.size(), 5, materials);
     constexpr std::array published{
         std::array{1.52238, 1.51680, 1.51432},

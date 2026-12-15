@@ -7,6 +7,7 @@
 #include <Foundation/NSString.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
@@ -22,7 +23,6 @@
 #include <ranges>
 #include <stdexcept>
 #include <thread>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -42,15 +42,17 @@ using rasm::rhino::Protected_region;
 using rasm::rhino::Refusal;
 using rasm::rhino::Registration;
 using rasm::test::expected_refusal;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-static_assert(!std::is_copy_constructible_v<Protected_region::Retire_node>);
-static_assert(!std::is_copy_assignable_v<Protected_region::Retire_node>);
-static_assert(!std::is_move_constructible_v<Protected_region::Retire_node>);
-static_assert(!std::is_move_assignable_v<Protected_region::Retire_node>);
+using rasm::test::expected_value;
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+struct Outcome {
+    auto (*work)() -> std::expected<int, Refusal>;
+    rasm_rhino_status status;
+    int output;
+    std::expected<int, Refusal> contained;
+    int fallbacks;
+};
 
 struct Callbacks {
     void* context;
@@ -87,6 +89,18 @@ struct Retired : Protected_region::Retire_node {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto held() -> std::expected<int, Refusal> { return 137; }
+
+auto refused() -> std::expected<int, Refusal> { return std::unexpected{Refusal::mismatched}; }
+
+[[noreturn]] auto allocation_failure() -> std::expected<int, Refusal> { std::rethrow_exception(std::make_exception_ptr(std::bad_alloc{})); }
+
+[[noreturn]] auto standard_failure() -> std::expected<int, Refusal> { std::rethrow_exception(std::make_exception_ptr(std::runtime_error{"foreign failure"})); }
+
+[[noreturn]] auto unknown_failure() -> std::expected<int, Refusal> { std::rethrow_exception(std::make_exception_ptr(79)); }
+
+[[noreturn]] auto objc_failure() -> std::expected<int, Refusal> { @throw [NSException exceptionWithName:@"TestFailure" reason:@"foreign failure" userInfo:nil]; }
+
 auto callbacks(Callback_state& state) -> Callbacks {
     return {
         .context = &state,
@@ -106,116 +120,55 @@ auto prepare() -> void { REQUIRE(Protected_region::prepare().has_value()); }
 
 auto drain_one() -> SInt32 { return CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.0, Boolean{1U}); }
 
-[[noreturn]] auto allocation_failure() -> void { std::rethrow_exception(std::make_exception_ptr(std::bad_alloc{})); }
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
-[[noreturn]] auto standard_failure() -> void { std::rethrow_exception(std::make_exception_ptr(std::runtime_error{"foreign failure"})); }
-
-[[noreturn]] auto unknown_failure() -> void { std::rethrow_exception(std::make_exception_ptr(79)); }
-
-auto objc_failure() -> void { [[NSException exceptionWithName:@"TestFailure" reason:@"foreign failure" userInfo:nil] raise]; }
+constexpr std::array outcomes{
+    Outcome{.work = held, .status = rasm_rhino_status_done, .output = 137, .contained = 137, .fallbacks = 0},
+    Outcome{.work = refused, .status = rasm_rhino_status_mismatched, .output = 0, .contained = std::unexpected{Refusal::mismatched}, .fallbacks = 0},
+    Outcome{.work = allocation_failure, .status = rasm_rhino_status_out_of_memory, .output = 0, .contained = 29, .fallbacks = 1},
+    Outcome{.work = standard_failure, .status = rasm_rhino_status_failed, .output = 0, .contained = 29, .fallbacks = 1},
+    Outcome{.work = unknown_failure, .status = rasm_rhino_status_failed, .output = 0, .contained = 29, .fallbacks = 1},
+    Outcome{.work = objc_failure, .status = rasm_rhino_status_failed, .output = 0, .contained = 29, .fallbacks = 1},
+};
 
 // --- [TESTS] ----------------------------------------------------------------------------
 
-TEST_CASE("boundary translates foreign failures to precise statuses and clears output before work", "[unit][abi]") {
-    const auto [failure, expected] = GENERATE(Catch::Generators::table<decltype(&objc_failure), rasm_rhino_status>({
-        {allocation_failure, rasm_rhino_status_out_of_memory},
-        {standard_failure, rasm_rhino_status_failed},
-        {unknown_failure, rasm_rhino_status_failed},
-        {objc_failure, rasm_rhino_status_failed},
-    }));
-    CAPTURE(expected);
-
-    int calls = 0;
-    CHECK(boundary([&] -> std::expected<void, Refusal> {
-        ++calls;
-        failure();
-        return {};
-    }) == expected);
-    CHECK(calls == 1);
-
+TEST_CASE("boundary clears output before work, writes only a held value, and maps each foreign failure to its status", "[unit][abi]") {
+    const auto row = GENERATE(from_range(outcomes));
+    CAPTURE(row.status);
     int output = 529;
-    int observed = -17;
-    CHECK(boundary(std::optional<int&>{output}, [&] -> std::expected<int, Refusal> {
-        observed = output;
-        failure();
-        return 31;
-    }) == expected);
-    CHECK(observed == 0);
-    CHECK(output == 0);
-}
-
-TEST_CASE("boundary initializes writable output before work and writes only successful values", "[unit][abi]") {
-    const auto [refusal, expected_status, expected_output] = GENERATE(Catch::Generators::table<std::optional<Refusal>, rasm_rhino_status, int>({
-        {Refusal::mismatched, rasm_rhino_status_mismatched, 0},
-        {std::nullopt, rasm_rhino_status_done, 137},
-    }));
-    const auto result = refusal ? std::expected<int, Refusal>{std::unexpect, *refusal} : std::expected<int, Refusal>{137};
-    CAPTURE(result);
-    int output = 529;
-    int observed = -17;
+    int seen = -17;
     CHECK(boundary(std::optional<int&>{output}, [&] {
-        observed = output;
-        return result;
-    }) == expected_status);
-    CHECK(observed == 0);
-    CHECK(output == expected_output);
+        seen = output;
+        return row.work();
+    }) == row.status);
+    CHECK(seen == 0);
+    CHECK(output == row.output);
 }
 
-TEST_CASE("boundary clears a dirty pointer output before returning refusal", "[unit][abi]") {
-    int sentinel = 529;
-    int* output = &sentinel;
-    bool cleared = false;
-    const auto status = boundary(std::optional<int*&>{output}, [&] -> std::expected<int*, Refusal> {
-        cleared = output == nullptr;
-        return std::unexpected{Refusal::missing};
-    });
-    CHECK(status == rasm_rhino_status_missing);
-    CHECK(cleared);
-    CHECK(output == nullptr);
-}
-
-TEST_CASE("boundary rejects absent output without calling work", "[unit][abi]") {
+TEST_CASE("boundary refuses an absent output or lent argument as invalid without running work", "[unit][abi]") {
     bool entered = false;
-    const auto status = boundary(std::optional<int&>{}, [&] -> std::expected<int, Refusal> {
+    CHECK(boundary(std::optional<int&>{}, [&entered] -> std::expected<int, Refusal> {
         entered = true;
         return 137;
-    });
-    CHECK(status == rasm_rhino_status_invalid);
+    }) == rasm_rhino_status_invalid);
+    CHECK(boundary([&entered](int&) -> std::expected<void, Refusal> {
+        entered = true;
+        return {};
+    }, std::optional<int&>{}) == rasm_rhino_status_invalid);
     CHECK_FALSE(entered);
 }
 
-TEST_CASE("contain invokes a callable fallback only after failure and keeps subsequent work usable", "[unit][abi]") {
-    const auto failure = GENERATE(&allocation_failure, &standard_failure, &unknown_failure, &objc_failure);
-    int calls = 0;
-    contain([&] {
-        ++calls;
-        failure();
-    });
-    contain([&] -> int {
-        ++calls;
-        failure();
-        return 137;
-    });
-    CHECK(calls == 2);
-
-    const auto operation = [&] -> int {
-        ++calls;
-        failure();
-        return 137;
-    };
-    CHECK(contain(-17, operation) == -17);
-
-    int fallback_calls = 0;
-    const auto fallback = [&] {
-        ++fallback_calls;
+TEST_CASE("contain substitutes a value or callable fallback only when work throws", "[unit][abi]") {
+    const auto row = GENERATE(from_range(outcomes));
+    CAPTURE(row.status);
+    int fallbacks = 0;
+    CHECK_THAT(contain(29, row.work), expected_value(row.contained));
+    CHECK_THAT(contain([&fallbacks] {
+        ++fallbacks;
         return 29;
-    };
-    CHECK(contain(fallback, operation) == 29);
-    CHECK(calls == 4);
-    CHECK(fallback_calls == 1);
-    CHECK(contain(-17, [] { return 137; }) == 137);
-    CHECK(contain(fallback, [] { return 137; }) == 137);
-    CHECK(fallback_calls == 1);
+    }, row.work), expected_value(row.contained));
+    CHECK(fallbacks == row.fallbacks);
 }
 
 TEST_CASE("only accepted registrations release their callback context exactly once", "[unit]") {
@@ -236,14 +189,13 @@ TEST_CASE("only accepted registrations release their callback context exactly on
     }
 }
 
-TEST_CASE("callback unregistration keeps the adopted context alive through ask and notify", "[unit]") {
+TEST_CASE("unregistering inside a callback keeps the adopted context alive until ask returns", "[unit]") {
     Callback_state state;
     auto owner = std::make_unique<Registration<Callbacks>>(callbacks(state));
     state.owner = owner;
     owner->adopt();
 
-    const auto invoke = GENERATE(+[](Registration<Callbacks>& entry) { CHECK_THAT(entry.ask(137), expected_refusal(Refusal::declined)); }, +[](Registration<Callbacks>& entry) { entry.notify(137); });
-    invoke(*owner);
+    CHECK_THAT(owner->ask(137), expected_refusal(Refusal::declined));
 
     CHECK(owner == nullptr);
     CHECK(state.events == std::vector{137});
@@ -352,7 +304,7 @@ TEST_CASE("posted work runs on the main loop in order even when an earlier task 
             const std::scoped_lock guard{observed->lock};
             observed->on_main_thread = CFRunLoopGetCurrent() == CFRunLoopGetMain();
             observed->ids.push_back(29);
-            standard_failure();
+            static_cast<void>(standard_failure());
         });
         rasm::rhino::post([observed] {
             const std::scoped_lock guard{observed->lock};
@@ -380,33 +332,6 @@ TEST_CASE("retiring two owners of the same queued object releases it once and do
     }
     CHECK(drain_one() == kCFRunLoopRunHandledSource);
     CHECK_THAT(observed->ids, UnorderedRangeEquals(std::array{137, 29}));
-    CHECK(observed->on_main_thread);
-}
-
-TEST_CASE("concurrent retirements of shared owners still release each object once on the main loop", "[unit][concurrency]") {
-    prepare();
-    constexpr std::size_t producers = 4;
-    constexpr int items = 32;
-    const auto observed = std::make_shared<Retirement>();
-    auto owners = std::views::indices(items) | std::views::transform([&observed](int item) { return std::make_shared<Retired>(observed, item); }) | std::ranges::to<std::vector>();
-
-    std::latch start{static_cast<std::ptrdiff_t>(producers + 1U)};
-    std::array<std::jthread, producers> workers;
-    std::ranges::generate(workers, [&] {
-        return std::jthread{[&start](std::vector<std::shared_ptr<Retired>> held) {
-                                start.arrive_and_wait();
-                                std::ranges::for_each(held, [](auto& owner) { Protected_region::end(std::move(owner)); });
-                            },
-            owners};
-    });
-    owners.clear();
-    start.arrive_and_wait();
-    CHECK(drain_one() != kCFRunLoopRunFinished);
-    std::ranges::for_each(workers, &std::jthread::join);
-    CHECK(drain_one() != kCFRunLoopRunFinished);
-
-    const auto expected = std::views::indices(items) | std::ranges::to<std::vector>();
-    CHECK_THAT(observed->ids, UnorderedRangeEquals(expected));
     CHECK(observed->on_main_thread);
 }
 

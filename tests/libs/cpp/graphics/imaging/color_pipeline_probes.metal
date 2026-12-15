@@ -1,41 +1,21 @@
-#include "graphics/imaging/color/composite.h"
 #include "graphics/imaging/color/gamuts.h"
 #include "graphics/imaging/color/transfers.h"
 #include "graphics/shading/color.h"
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[kernel]] void pq_probe(const device float4* input [[buffer(0)]], device float2* output [[buffer(1)]], uint i [[thread_position_in_grid]]) {
-    const float4 value = input[i];
-    const Dynamic_range_parameters range{.white = value.z, .peak = value.w};
-    const float3 encoded = pq_encoded(float3(value.x), range);
-    const float3 decoded = pq_decoded(float3(value.y), range);
-    output[i] = float2(encoded.x, decoded.x);
+inline auto pq_transfer(const float3 color, const float white, const uint inverted) -> float3 {
+    return transfer_pq_applied(color, Transfer_pq_parameters{.transfer = {.inverted = inverted}, .range = {.white = white, .peak = st2084_peak}});
 }
 
-[[kernel]] void hlg_probe(const device float4* input [[buffer(0)]], device float2* output [[buffer(1)]], uint i [[thread_position_in_grid]]) {
-    const float3 signal = hlg_oetf(float3(input[i].x));
-    const float3 scene = hlg_inverse_oetf(float3(input[i].y));
-    output[i] = float2(signal.x, scene.x);
+inline auto hlg_transfer(const float3 color, const float peak, const uint inverted) -> float3 {
+    return transfer_hlg_applied(
+        color, Transfer_hlg_parameters{.transfer = {.inverted = inverted}, .range = {.white = peak, .peak = peak}, .luminance = packed_float3(0.2627F, 0.6780F, 0.0593F)});
 }
 
-template <bool Inverted>
-[[kernel]] void hlg_system_probe(const device float4* input [[buffer(0)]], device float4* output [[buffer(1)]], uint i [[thread_position_in_grid]]) {
-    const float4 value = input[i];
-    const Transfer_hlg_parameters parameters{.transfer = {.inverted = uint(Inverted)}, .range = {.white = value.w, .peak = value.w}, .luminance = packed_float3(0.2627F, 0.6780F, 0.0593F)};
-    output[i] = float4(transfer_hlg_applied(value.rgb, parameters), value.w);
-}
+inline auto aces_cc_transfer(const float3 color, const float, const uint inverted) -> float3 { return transfer_aces_cc_applied(color, Transfer_parameters{.inverted = inverted}); }
 
-template [[host_name("hlg_display")]] [[kernel]] void hlg_system_probe<true>(const device float4*, device float4*, uint);
-template [[host_name("hlg_signal")]] [[kernel]] void hlg_system_probe<false>(const device float4*, device float4*, uint);
-
-[[kernel]] void acescc_probe(const device float4* input [[buffer(0)]], device float2* output [[buffer(1)]], uint i [[thread_position_in_grid]]) {
-    const float3 encoded = transfer_aces_cc_applied(float3(input[i].x), Transfer_parameters{.inverted = 0U});
-    const float3 decoded = transfer_aces_cc_applied(float3(input[i].y), Transfer_parameters{.inverted = 1U});
-    output[i] = float2(encoded.x, decoded.x);
-}
-
-[[kernel]] void camera_log_probe(const device float4* input [[buffer(0)]], device float2* output [[buffer(1)]], uint i [[thread_position_in_grid]]) {
+inline auto camera_log_transfer(const float3 color, const float, const uint inverted) -> float3 {
     constexpr Log_curve_parameters curve{
         .log2_slope = packed_float3(0.5F),
         .log_side_offset = packed_float3(0.25F),
@@ -45,51 +25,45 @@ template [[host_name("hlg_signal")]] [[kernel]] void hlg_system_probe<false>(con
         .lin_side_break = packed_float3(0.5F),
         .linear_slope = packed_float3(0.75F),
     };
-    const float3 encoded = log_curve_forward(curve, float3(input[i].x));
-    const float3 decoded = log_curve_inverse(curve, float3(input[i].y));
-    output[i] = float2(encoded.x, decoded.x);
+    return log_applied(color, Log_parameters{.curve = curve, .inverted = inverted});
 }
 
-template <bool MonCurve, bool Mirror, bool PassThrough>
-[[kernel]] void exponent_probe(const device float4* input [[buffer(0)]], device float2* output [[buffer(1)]], uint i [[thread_position_in_grid]]) {
-    const auto evaluated = [](const float3 x, const bool forward) {
-        return exponent_applied(
-            x, Exponent_parameters{.mon_curve = MonCurve, .mirror = Mirror, .pass_thru = PassThrough, .forward = forward, .power = packed_float3(2.0F), .offset = packed_float3(0.25F)});
-    };
-    const float3 encoded = evaluated(float3(input[i].x), true);
-    const float3 decoded = evaluated(float3(input[i].y), false);
-    output[i] = float2(encoded.x, decoded.x);
+inline auto exponent_transfer(const float3 color, const float form, const uint inverted) -> float3 {
+    const uint3 flags = (uint3(uint(form)) >> uint3(0U, 1U, 2U)) & 1U;
+    return exponent_applied(color,
+        Exponent_parameters{
+            .mon_curve = flags.x, .mirror = flags.y, .pass_thru = flags.z, .forward = inverted ^ 1U, .power = packed_float3(2.0F), .offset = packed_float3(0.25F)});
 }
 
-template [[host_name("exponent_basic")]] [[kernel]] void exponent_probe<false, false, false>(const device float4*, device float2*, uint);
-template [[host_name("exponent_mirror")]] [[kernel]] void exponent_probe<false, true, false>(const device float4*, device float2*, uint);
-template [[host_name("exponent_pass")]] [[kernel]] void exponent_probe<false, false, true>(const device float4*, device float2*, uint);
-template [[host_name("exponent_mon")]] [[kernel]] void exponent_probe<true, false, false>(const device float4*, device float2*, uint);
-template [[host_name("exponent_mon_mirror")]] [[kernel]] void exponent_probe<true, true, false>(const device float4*, device float2*, uint);
-
-template <bool Inverted>
-[[kernel]] void gamut_probe(const device float4* input [[buffer(0)]], device float4* output [[buffer(1)]], uint i [[thread_position_in_grid]]) {
+inline auto gamut_transfer(const float3 color, const float, const uint inverted) -> float3 {
     constexpr float3 threshold = float3(0.815F, 0.803F, 0.880F);
     constexpr float power = 1.2F;
     const Gamut_compression_parameters parameters{
         .threshold = packed_float3(threshold),
         .scale = packed_float3((1.0F - threshold) / metal::powr(1.0F - metal::powr((1.0F - threshold) / (float3(1.147F, 1.264F, 1.312F) - threshold), power), 1.0F / power)),
         .power = power,
-        .inverted = uint(Inverted),
+        .inverted = inverted,
     };
-    output[i] = float4(gamut_compression_applied(input[i].rgb, parameters), input[i].a);
+    return gamut_compression_applied(color, parameters);
 }
 
-template [[host_name("gamut_forward")]] [[kernel]] void gamut_probe<false>(const device float4*, device float4*, uint);
-template [[host_name("gamut_inverse")]] [[kernel]] void gamut_probe<true>(const device float4*, device float4*, uint);
+inline auto association_transfer(const float3 color, const float alpha, const uint inverted) -> float3 {
+    const float4 stored = float4(color, alpha);
+    return (inverted != 0U ? unpremultiply_translucent(stored) : premultiply_translucent(stored)).rgb;
+}
 
-[[kernel]] void clip_probe(const device float4* input [[buffer(0)]], device float4* output [[buffer(1)]], uint i [[thread_position_in_grid]]) {
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+template <auto& Applied>
+[[kernel]] void transfer_probe(const device float4* input [[buffer(0)]], device float4* output [[buffer(1)]], const uint i [[thread_position_in_grid]]) {
     const float4 value = input[i];
-    output[i] = float4(clip_color(value.rgb, value.a), value.a);
+    output[i] = float4(Applied(value.rgb, value.a, i & 1U), value.a);
 }
 
-[[kernel]] void associate_probe(const device float4* input [[buffer(0)]], device float4* output [[buffer(1)]], uint i [[thread_position_in_grid]]) { output[i] = premultiply_translucent(input[i]); }
-
-[[kernel]] void unassociate_probe(const device float4* input [[buffer(0)]], device float4* output [[buffer(1)]], uint i [[thread_position_in_grid]]) {
-    output[i] = unpremultiply_translucent(input[i]);
-}
+template [[host_name("pq")]] [[kernel]] decltype(transfer_probe<pq_transfer>) transfer_probe<pq_transfer>;
+template [[host_name("hlg")]] [[kernel]] decltype(transfer_probe<hlg_transfer>) transfer_probe<hlg_transfer>;
+template [[host_name("aces_cc")]] [[kernel]] decltype(transfer_probe<aces_cc_transfer>) transfer_probe<aces_cc_transfer>;
+template [[host_name("camera_log")]] [[kernel]] decltype(transfer_probe<camera_log_transfer>) transfer_probe<camera_log_transfer>;
+template [[host_name("exponent")]] [[kernel]] decltype(transfer_probe<exponent_transfer>) transfer_probe<exponent_transfer>;
+template [[host_name("gamut")]] [[kernel]] decltype(transfer_probe<gamut_transfer>) transfer_probe<gamut_transfer>;
+template [[host_name("association")]] [[kernel]] decltype(transfer_probe<association_transfer>) transfer_probe<association_transfer>;

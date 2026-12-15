@@ -34,26 +34,20 @@ inline constexpr std::uint32_t interactive_seed = 0xD15E'2026U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto evaluate(benchmark::State& state, Program program) -> void;
+auto display_list_define(benchmark::State& state) -> void;
 
-auto prepare(benchmark::State& state, Motion motion) -> void;
+auto display_list_values_set(benchmark::State& state, Program program) -> void;
 
-auto validate_list_rows(benchmark::State& state) -> void;
+auto display_list_bounds_read(benchmark::State& state, Motion motion) -> void;
 
-auto set_list_values(benchmark::State& state) -> void;
-
-auto release(benchmark::State& state) -> void;
-
-auto lifecycle(benchmark::State& state) -> void;
-
-auto gumball(benchmark::State& state) -> void;
-
-auto pointer_move(benchmark::State& state) -> void;
-
-auto drag_step(benchmark::State& state) -> void;
+auto display_list_draw(benchmark::State& state) -> void;
 
 auto pick(benchmark::State& state, Pick_query query) -> void;
 
-auto draw(benchmark::State& state) -> void;
+auto gumball_frame_read(benchmark::State& state) -> void;
+
+auto pointer_move(benchmark::State& state) -> void;
+
+auto apply_move(benchmark::State& state) -> void;
 
 }

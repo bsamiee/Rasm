@@ -42,6 +42,7 @@ extern "C" {
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/projections.h"
+#include "graphics/shading/sampling.h"
 }
 
 namespace rasm::bench::imaging {
@@ -88,10 +89,16 @@ struct Bench_context {
     std::function<std::chrono::steady_clock::time_point()> clock;
 };
 
+struct Field_program {
+    rasm_metal_field_program_parameters layout;
+    std::vector<std::byte> steps;
+};
+
+using Step = std::variant<test::metal::Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>;
+
 struct Workload {
-    std::vector<std::vector<std::variant<test::metal::Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>>> frames;
+    std::vector<std::vector<Step>> frames;
     std::variant<id<MTLBuffer>, id<MTLTexture>> output;
-    id<MTLHeap> _Nullable heap{nil};
     std::size_t pixels{};
     std::size_t bytes{};
     std::size_t complexity{};
@@ -113,31 +120,44 @@ auto plane_of(const test::metal::Compute_harness& harness, Extent extent, MTLPix
 
 auto ramp_of(const test::metal::Compute_harness& harness, std::uint32_t count, std::uint32_t frame) -> std::expected<id<MTLTexture>, test::metal::Compute_error>;
 
+auto texels_of(const test::metal::Compute_harness& harness, MTLSize size, std::span<const std::array<float, 4>> values) -> std::expected<id<MTLTexture>, test::metal::Compute_error>;
+
 auto texel_of(const test::metal::Compute_harness& harness, std::array<float, 4> value) -> std::expected<id<MTLTexture>, test::metal::Compute_error>;
+
+auto quadrature_rule_of(const test::metal::Compute_harness& harness) -> std::expected<id<MTLTexture>, test::metal::Compute_error>;
+
+auto generator_of(const test::metal::Compute_harness& harness,
+    Extent extent,
+    test::metal::Dispatch shape,
+    std::expected<id<MTLBuffer>, test::metal::Compute_error> first,
+    std::expected<id<MTLBuffer>, test::metal::Compute_error> second,
+    std::size_t passes = 1U) -> std::expected<Workload, test::metal::Compute_error>;
+
+auto filter_of(const test::metal::Compute_harness& harness, Extent extent, test::metal::Dispatch shape, Content content = Content::natural) -> std::expected<Workload, test::metal::Compute_error>;
+
+auto stitched_of(const test::metal::Compute_harness& harness,
+    Extent extent,
+    std::vector<std::string> steps,
+    std::span<const std::byte> records,
+    std::vector<id<MTLAllocation>> indirect = {},
+    Content content = Content::natural) -> std::expected<Workload, test::metal::Compute_error>;
+
+auto filter_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, std::string entry, Content content) -> void;
 
 auto table_handle(id<MTLTexture> _Nonnull texture) noexcept -> rasm_metal_table_texture;
 
-constexpr auto aligned_16(std::size_t size) noexcept -> std::size_t { return (size + 15U) & ~std::size_t{15U}; }
+inline auto empty_record_bytes(std::span<const std::byte> trailing = {}) -> std::vector<std::byte> {
+    const auto header = std::bit_cast<std::array<std::byte, sizeof(rasm_metal_step_header)>>(
+        rasm_metal_step_header{.stride = static_cast<std::uint32_t>(sizeof(rasm_metal_step_header) + trailing.size()), .reserved = {0U, 0U, 0U}});
+    return std::array<std::span<const std::byte>, 2>{header, trailing} | std::views::join | std::ranges::to<std::vector>();
+}
 
 template <typename Payload>
     requires std::is_trivially_copyable_v<Payload>
 auto record_bytes(const Payload& payload, std::span<const std::byte> trailing = {}) -> std::vector<std::byte> {
-    const std::size_t payload_aligned = aligned_16(sizeof(Payload));
-    const std::size_t stride = sizeof(rasm_metal_step_header) + payload_aligned + trailing.size();
-    const rasm_metal_step_header header{.stride = static_cast<std::uint32_t>(stride), .reserved = {0U, 0U, 0U}};
-    std::vector<std::byte> bytes(stride, std::byte{0});
-    const auto header_bytes = std::bit_cast<std::array<std::byte, sizeof(rasm_metal_step_header)>>(header);
-    const auto payload_bytes = std::bit_cast<std::array<std::byte, sizeof(Payload)>>(payload);
-    std::ranges::copy(header_bytes, bytes.begin());
-    std::ranges::copy(payload_bytes, bytes.begin() + static_cast<std::ptrdiff_t>(sizeof(rasm_metal_step_header)));
-    std::ranges::copy(trailing, bytes.begin() + static_cast<std::ptrdiff_t>(sizeof(rasm_metal_step_header) + payload_aligned));
-    return bytes;
-}
-
-inline auto empty_record_bytes() -> std::vector<std::byte> {
-    const rasm_metal_step_header header{.stride = static_cast<std::uint32_t>(sizeof(rasm_metal_step_header)), .reserved = {0U, 0U, 0U}};
-    const auto header_bytes = std::bit_cast<std::array<std::byte, sizeof(rasm_metal_step_header)>>(header);
-    return std::vector<std::byte>{header_bytes.begin(), header_bytes.end()};
+    constexpr std::array<std::byte, (sizeof(rasm_metal_step_header) - (sizeof(Payload) % sizeof(rasm_metal_step_header))) % sizeof(rasm_metal_step_header)> padding{};
+    const auto body = std::bit_cast<std::array<std::byte, sizeof(Payload)>>(payload);
+    return empty_record_bytes(std::array<std::span<const std::byte>, 3>{body, padding, trailing} | std::views::join | std::ranges::to<std::vector>());
 }
 
 inline auto concat_records(std::span<const std::vector<std::byte>> records) -> std::vector<std::byte> { return records | std::views::join | std::ranges::to<std::vector>(); }
@@ -211,12 +231,12 @@ constexpr auto default_style() noexcept -> Grading_style_parameters {
     };
 }
 
-constexpr auto centered(std::uint32_t side) noexcept -> Convolution {
+constexpr auto centered(std::uint32_t width, std::uint32_t height) noexcept -> Convolution {
     return Convolution{
-        .width = side,
-        .height = side,
-        .origin_x = -static_cast<std::int32_t>(side / 2U),
-        .origin_y = -static_cast<std::int32_t>(side / 2U),
+        .width = width,
+        .height = height,
+        .origin_x = -static_cast<std::int32_t>(width / 2U),
+        .origin_y = -static_cast<std::int32_t>(height / 2U),
         .across = rasm_metal_wrap_mode_code_clamp,
         .down = rasm_metal_wrap_mode_code_clamp,
     };
@@ -226,7 +246,7 @@ auto sort_group_of(std::uint32_t width) -> MTLSize;
 
 auto sort_network_of(std::uint32_t width) -> std::vector<Row_sort_stage>;
 
-auto field_program_bytes(std::uint32_t count) -> std::vector<std::byte>;
+auto field_program_of(std::uint32_t shapes) -> Field_program;
 
 auto sized(benchmark::Benchmark& registered, std::span<const std::array<std::int64_t, 2>> sizes = resolutions) -> void;
 
@@ -255,7 +275,6 @@ auto run_workload(benchmark::State& state, const std::expected<std::shared_ptr<B
     const auto measured = context.and_then([&](const std::shared_ptr<Bench_context>& ctx) {
         return build(ctx->harness).transform_error(described).and_then([&](Workload workload) {
             const Gpu_case_options options{
-                .heap = workload.heap,
                 .inspector = std::ref(ctx->inspector),
                 .pixels = workload.pixels,
                 .bytes = workload.bytes,

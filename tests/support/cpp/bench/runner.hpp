@@ -49,11 +49,11 @@ template <std::invocable<std::size_t> Prepare, typename Run, typename Expected, 
 struct Case {
     std::string name;
     Sizes sizes;
-    Prepare prepare;
-    Run run;
-    Expected expected;
+    [[no_unique_address]] Prepare prepare;
+    [[no_unique_address]] Run run;
+    [[no_unique_address]] Expected expected;
     std::size_t element_bytes{};
-    Counts counts{};
+    [[no_unique_address]] Counts counts{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

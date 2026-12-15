@@ -1,7 +1,11 @@
 #include "images.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <functional>
+#include <numbers>
 #include <ranges>
+#include <utility>
 
 #include "bench/deterministic_lcg.hpp"
 
@@ -13,81 +17,73 @@ namespace {
 
 constexpr double highlight_share = 0.002;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Texel_at {
+    std::size_t column;
+    std::size_t row;
+    float across;
+    float down;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto natural_pixels(Extent extent, Deterministic_lcg& lcg) -> std::vector<std::array<float, 4>> {
-    const std::array phases{lcg.next_unit() * 6.283, lcg.next_unit() * 6.283, lcg.next_unit() * 6.283};
+auto generated(Extent extent, std::invocable<const Texel_at&> auto texel) -> std::vector<std::array<float, 4>> {
     return std::views::indices(extent.pixels()) | std::views::transform([&](std::size_t at) {
-        const double across = static_cast<double>(at % extent.width) / static_cast<double>(extent.width);
-        const auto row = at / extent.width;
-        const double down = static_cast<double>(row) / static_cast<double>(extent.height);
+        const std::size_t column = at % extent.width;
+        const std::size_t row = at / extent.width;
+        return std::invoke(
+            texel, Texel_at{.column = column, .row = row, .across = static_cast<float>(column) / static_cast<float>(extent.width), .down = static_cast<float>(row) / static_cast<float>(extent.height)});
+    }) | std::ranges::to<std::vector>();
+}
+
+auto natural_pixels(Extent extent, std::uint32_t frame) -> std::vector<std::array<float, 4>> {
+    Deterministic_lcg lcg{imaging_seed ^ (frame * 0x9E37'79B9U) ^ (extent.width * 31U) ^ extent.height};
+    const std::array phases{lcg.next_unit() * 2.0 * std::numbers::pi, lcg.next_unit() * 2.0 * std::numbers::pi, lcg.next_unit() * 2.0 * std::numbers::pi};
+    return generated(extent, [&](const Texel_at& at) {
         const auto channel = [&](std::size_t plane) {
-            const double wave = 0.5 + (0.4 * std::sin((across * (7.0 + static_cast<double>(plane))) + (down * 5.0) + phases[plane]));
+            const double wave = 0.5 + (0.4 * std::sin((at.across * (7.0 + static_cast<double>(plane))) + (at.down * 5.0) + phases[plane]));
             return static_cast<float>(std::max(0.0, wave + (lcg.next_signed_unit() * 0.05)));
         };
-        const float red = channel(0U);
-        const float green = channel(1U);
-        const float blue = channel(2U);
+        const std::array rgb{channel(0U), channel(1U), channel(2U)};
         const float boost = lcg.next_unit() < highlight_share ? 8.0F : 1.0F;
-        const float alpha = 0.35F + (0.65F * std::clamp(red, 0.0F, 1.0F));
-        return std::array{red * boost, green * boost, blue * boost, alpha};
-    }) | std::ranges::to<std::vector>();
+        return std::array{rgb[0] * boost, rgb[1] * boost, rgb[2] * boost, 0.35F + (0.65F * std::clamp(rgb[0], 0.0F, 1.0F))};
+    });
 }
 
-auto flat_pixels(Extent extent, std::uint32_t frame) -> std::vector<std::array<float, 4>> {
-    const float level = 0.25F * static_cast<float>(frame + 1U);
-    return std::vector(extent.pixels(), std::array{level, level, level, 1.0F});
-}
-
-auto depth_pixels(Extent extent, std::uint32_t frame) -> std::vector<std::array<float, 4>> {
-    const float bias = 1.0F + (0.35F * static_cast<float>(frame));
-    return std::views::indices(extent.pixels()) | std::views::transform([extent, bias](std::size_t at) {
-        const float across = static_cast<float>(at % extent.width) / static_cast<float>(std::max(1U, extent.width));
-        const auto row = at / extent.width;
-        const float down = static_cast<float>(row) / static_cast<float>(std::max(1U, extent.height));
-        const float dx = (across * 2.0F) - 1.0F;
-        const float dy = (down * 2.0F) - 1.0F;
-        const float radius_sq = (dx * dx) + (dy * dy);
-        const float depth = radius_sq < 0.36F ? (2.0F * bias) + (1.5F * radius_sq) : (12.0F * bias) + (4.0F * down);
-        return std::array{depth, depth, depth, 1.0F};
-    }) | std::ranges::to<std::vector>();
-}
-
-auto normal_pixels(Extent extent, std::uint32_t frame) -> std::vector<std::array<float, 4>> {
-    const float twist = 0.25F * static_cast<float>(frame + 1U);
-    const std::size_t fold_x = (extent.width / 2U) + (frame * 19U);
-    return std::views::indices(extent.pixels()) | std::views::transform([extent, twist, fold_x](std::size_t at) {
-        const float sign = (at % extent.width) >= fold_x ? -1.0F : 1.0F;
-        const float across = (static_cast<float>(at % extent.width) / static_cast<float>(std::max(1U, extent.width))) * 2.0F - 1.0F;
-        const auto row = at / extent.width;
-        const float down = (static_cast<float>(row) / static_cast<float>(std::max(1U, extent.height))) * 2.0F - 1.0F;
-        const float nx = sign * std::sin((across * 3.14F) + twist);
-        const float ny = std::cos((down * 3.14F) - twist);
-        const float nz = 1.25F;
-        const float inv = 1.0F / std::sqrt((nx * nx) + (ny * ny) + (nz * nz));
-        return std::array{nx * inv, ny * inv, nz * inv, 1.0F};
-    }) | std::ranges::to<std::vector>();
-}
-
-auto identity_pixels(Extent extent, std::uint32_t frame) -> std::vector<std::array<float, 4>> {
-    const std::uint32_t shift = (frame + 1U) * 7U;
-    const std::size_t off_x = frame * 11UZ;
-    const std::size_t off_y = frame * 7UZ;
-    return std::views::indices(extent.pixels()) | std::views::transform([extent, shift, off_x, off_y](std::size_t at) {
-        const auto cell_x = ((at % extent.width) + off_x) / 32U;
-        const auto cell_y = ((at / extent.width) + off_y) / 32U;
-        const auto id = static_cast<float>(((cell_x * 13U) + (cell_y * 29U) + shift) % 19U + 1U);
-        return std::array{id, id * 0.5F, 0.0F, 1.0F};
-    }) | std::ranges::to<std::vector>();
-}
-
-auto luma_ramp_pixels(Extent extent, std::uint32_t frame) -> std::vector<std::array<float, 4>> {
-    const float offset = 0.05F * static_cast<float>(frame);
-    return std::views::indices(extent.pixels()) | std::views::transform([extent, offset](std::size_t at) {
-        const float across = static_cast<float>(at % extent.width) / static_cast<float>(std::max(1U, extent.width));
-        const float val = std::clamp(across + offset, 0.01F, 0.99F);
-        return std::array{val, val * 0.85F, val * 0.65F, 1.0F};
-    }) | std::ranges::to<std::vector>();
+auto pixels_of(Extent extent, std::uint32_t frame, Content content) -> std::vector<std::array<float, 4>> {
+    const auto shift = static_cast<float>(frame);
+    switch (content) {
+    case Content::natural:
+        return natural_pixels(extent, frame);
+    case Content::flat:
+        return generated(extent, [level = 0.25F * (shift + 1.0F)](const Texel_at&) { return std::array{level, level, level, 1.0F}; });
+    case Content::depth:
+        return generated(extent, [bias = 1.0F + (0.35F * shift)](const Texel_at& at) {
+            const float radius_squared = std::pow((at.across * 2.0F) - 1.0F, 2.0F) + std::pow((at.down * 2.0F) - 1.0F, 2.0F);
+            const float depth = radius_squared < 0.36F ? (2.0F * bias) + (1.5F * radius_squared) : (12.0F * bias) + (4.0F * at.down);
+            return std::array{depth, depth, depth, 1.0F};
+        });
+    case Content::normals:
+        return generated(extent, [twist = 0.25F * (shift + 1.0F), fold = (extent.width / 2UZ) + (frame * 19UZ)](const Texel_at& at) {
+            const float sign = at.column >= fold ? -1.0F : 1.0F;
+            const std::array normal{
+                sign * std::sin((((at.across * 2.0F) - 1.0F) * std::numbers::pi_v<float>) + twist), std::cos((((at.down * 2.0F) - 1.0F) * std::numbers::pi_v<float>) - twist), 1.25F};
+            const float inverse = 1.0F / std::hypot(normal[0], normal[1], normal[2]);
+            return std::array{normal[0] * inverse, normal[1] * inverse, normal[2] * inverse, 1.0F};
+        });
+    case Content::identities:
+        return generated(extent, [frame](const Texel_at& at) {
+            const auto id = static_cast<float>((((((at.column + (frame * 11UZ)) / 32U) * 13U) + (((at.row + (frame * 7UZ)) / 32U) * 29U) + ((frame + 1UZ) * 7U)) % 19U) + 1U);
+            return std::array{id, id * 0.5F, 0.0F, 1.0F};
+        });
+    case Content::luma_ramp:
+        return generated(extent, [offset = 0.05F * shift](const Texel_at& at) {
+            const float level = std::clamp(at.across + offset, 0.01F, 0.99F);
+            return std::array{level, level * 0.85F, level * 0.65F, 1.0F};
+        });
+    }
+    std::unreachable();
 }
 
 }
@@ -104,23 +100,7 @@ auto open_context(const std::filesystem::path& metallib, std::function<std::chro
 auto extent_of(const benchmark::State& state) -> Extent { return {.width = static_cast<std::uint32_t>(state.range(0)), .height = static_cast<std::uint32_t>(state.range(1))}; }
 
 auto image_of(const test::metal::Compute_harness& harness, Extent extent, std::uint32_t frame, Content content) -> std::expected<id<MTLTexture>, test::metal::Compute_error> {
-    Deterministic_lcg lcg{imaging_seed ^ (frame * 0x9E37'79B9U) ^ (extent.width * 31U) ^ extent.height};
-    const auto pixels = [&] {
-        switch (content) {
-        case Content::flat:
-            return flat_pixels(extent, frame);
-        case Content::depth:
-            return depth_pixels(extent, frame);
-        case Content::normals:
-            return normal_pixels(extent, frame);
-        case Content::identities:
-            return identity_pixels(extent, frame);
-        case Content::luma_ramp:
-            return luma_ramp_pixels(extent, frame);
-        case Content::natural:
-            return natural_pixels(extent, lcg);
-        }
-    }();
+    const auto pixels = pixels_of(extent, frame, content);
     return harness.texture(extent.size(), MTLPixelFormatRGBA32Float, sampled_usage, std::as_bytes(std::span{pixels}));
 }
 
@@ -141,11 +121,91 @@ auto ramp_of(const test::metal::Compute_harness& harness, std::uint32_t count, s
         const float pos = static_cast<float>(at) / static_cast<float>(std::max(1U, count - 1U));
         return std::array{std::clamp(pos + phase, 0.0F, 1.0F), 0.5F + (0.4F * std::sin((pos * 6.283F) + phase)), 1.0F - (0.7F * pos), 1.0F};
     }) | std::ranges::to<std::vector>();
-    return harness.texture(MTLSizeMake(count, 1, 1), MTLPixelFormatRGBA32Float, sampled_usage, std::as_bytes(std::span{entries}));
+    return texels_of(harness, MTLSizeMake(count, 1, 1), entries);
+}
+
+auto texels_of(const test::metal::Compute_harness& harness, MTLSize size, std::span<const std::array<float, 4>> values) -> std::expected<id<MTLTexture>, test::metal::Compute_error> {
+    return harness.texture(size, MTLPixelFormatRGBA32Float, sampled_usage, std::as_bytes(values));
 }
 
 auto texel_of(const test::metal::Compute_harness& harness, std::array<float, 4> value) -> std::expected<id<MTLTexture>, test::metal::Compute_error> {
-    return harness.texture(MTLSizeMake(1, 1, 1), MTLPixelFormatRGBA32Float, sampled_usage, std::as_bytes(std::span{&value, 1U}));
+    return texels_of(harness, MTLSizeMake(1, 1, 1), std::span{&value, 1U});
+}
+
+auto quadrature_rule_of(const test::metal::Compute_harness& harness) -> std::expected<id<MTLTexture>, test::metal::Compute_error> {
+    constexpr std::array<std::array<float, 4>, 4> nodes{
+        std::array{-0.86113631F, 0.34785485F, 0.0F, 0.0F},
+        std::array{-0.33998104F, 0.65214515F, 0.0F, 0.0F},
+        std::array{0.33998104F, 0.65214515F, 0.0F, 0.0F},
+        std::array{0.86113631F, 0.34785485F, 0.0F, 0.0F},
+    };
+    return texels_of(harness, MTLSizeMake(4U, 1U, 1U), nodes);
+}
+
+auto generator_of(const test::metal::Compute_harness& harness,
+    Extent extent,
+    test::metal::Dispatch shape,
+    std::expected<id<MTLBuffer>, test::metal::Compute_error> first,
+    std::expected<id<MTLBuffer>, test::metal::Compute_error> second,
+    std::size_t passes) -> std::expected<Workload, test::metal::Compute_error> {
+    return joined(std::move(first), std::move(second), plane_of(harness, extent, MTLPixelFormatRGBA32Float)).transform([&](const auto& held) {
+        const auto& [opening, closing, output] = held;
+        const auto frame = [&](id<MTLBuffer> settings) -> test::metal::Dispatch {
+            test::metal::Dispatch bound = shape;
+            bound.grid = extent.size();
+            bound.buffers.push_back({.index = 0, .buffer = settings});
+            bound.textures.push_back({.index = 0, .texture = output});
+            return bound;
+        };
+        return Workload{
+            .frames = {{frame(opening)}, {frame(closing)}},
+            .output = output,
+            .pixels = extent.pixels(),
+            .bytes = extent.pixels() * texel_bytes,
+            .complexity = extent.pixels() * passes,
+        };
+    });
+}
+
+auto filter_of(const test::metal::Compute_harness& harness, Extent extent, test::metal::Dispatch shape, Content content) -> std::expected<Workload, test::metal::Compute_error> {
+    return joined(plane_of(harness, extent, MTLPixelFormatRGBA32Float), image_of(harness, extent, 0U, content), image_of(harness, extent, 1U, content)).transform([&](const auto& held) {
+        const auto& [output, first, second] = held;
+        const auto frame = [&](id<MTLTexture> source) -> test::metal::Dispatch {
+            test::metal::Dispatch bound = shape;
+            bound.grid = extent.size();
+            bound.textures.append_range(std::array{test::metal::Texture_binding{.index = 0, .texture = output}, test::metal::Texture_binding{.index = 1, .texture = source}});
+            return bound;
+        };
+        return Workload{
+            .frames = {{frame(first)}, {frame(second)}},
+            .output = output,
+            .pixels = extent.pixels(),
+            .bytes = extent.pixels() * texel_bytes * 2U,
+            .complexity = extent.pixels(),
+        };
+    });
+}
+
+auto stitched_of(
+    const test::metal::Compute_harness& harness, Extent extent, std::vector<std::string> steps, std::span<const std::byte> records, std::vector<id<MTLAllocation>> indirect, Content content)
+    -> std::expected<Workload, test::metal::Compute_error> {
+    return joined(uploaded(harness, records), uploaded_value(harness, rasm_metal_grid_origin{})).and_then([&](const auto& held) {
+        const auto& [program, origin] = held;
+        return filter_of(harness,
+            extent,
+            {
+                .entry = "color_program",
+                .buffers = {{.index = 0, .buffer = program}, {.index = 1, .buffer = origin}},
+                .indirect_resources = std::move(indirect),
+                .stitched = test::metal::Stitched_graph{.function_name = "color_run", .steps = std::move(steps)},
+            },
+            content);
+    });
+}
+
+[[gnu::aligned(128)]] auto filter_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, std::string entry, Content content) -> void {
+    const Extent extent = extent_of(state);
+    run_workload(state, context, [&](const test::metal::Compute_harness& harness) { return filter_of(harness, extent, {.entry = entry}, content); });
 }
 
 auto table_handle(id<MTLTexture> _Nonnull texture) noexcept -> rasm_metal_table_texture { return rasm_metal_table_texture{.handle = texture.gpuResourceID._impl}; }
@@ -165,10 +225,8 @@ auto sort_network_of(std::uint32_t width) -> std::vector<Row_sort_stage> {
            | std::ranges::to<std::vector>();
 }
 
-auto field_program_bytes(std::uint32_t count) -> std::vector<std::byte> {
-    const std::uint32_t shapes = std::max(1U, count);
-    const rasm_metal_field_program_parameters header{.count = (2U * shapes) - 1U, .depth = 4U};
-    const auto instructions = std::views::indices(shapes) | std::views::transform([](std::uint32_t idx) {
+auto field_program_of(std::uint32_t shapes) -> Field_program {
+    const auto instructions = std::views::indices(std::max(1U, shapes)) | std::views::transform([](std::uint32_t idx) {
         const float shift = -0.3F + (0.12F * static_cast<float>(idx));
         const rasm_metal_field_instruction_parameters shape{
             .code = idx % 2U == 0U ? rasm_metal_distance_field_code_box : rasm_metal_distance_field_code_ellipse,
@@ -184,7 +242,10 @@ auto field_program_bytes(std::uint32_t count) -> std::vector<std::byte> {
         };
         return idx == 0U ? record_bytes(shape) : concat_records(std::array{record_bytes(shape), record_bytes(combine)});
     }) | std::ranges::to<std::vector>();
-    return record_bytes(header, concat_records(instructions));
+    return Field_program{
+        .layout = {.count = (2U * static_cast<std::uint32_t>(instructions.size())) - 1U, .depth = instructions.size() > 1U ? 2U : 1U},
+        .steps = concat_records(instructions),
+    };
 }
 
 auto sized(benchmark::Benchmark& registered, std::span<const std::array<std::int64_t, 2>> sizes) -> void {

@@ -165,22 +165,12 @@ auto radii_of(const Compute_harness& harness, Extent extent, float radius) -> st
     return harness.texture(extent.size(), MTLPixelFormatR32Float, sampled_usage, std::as_bytes(std::span{radii}));
 }
 
-auto quadrature_rule_of(const Compute_harness& harness) -> std::expected<id<MTLTexture>, Compute_error> {
-    constexpr std::array<std::array<float, 4>, 4> nodes{
-        std::array{-0.86113631F, 0.34785485F, 0.0F, 0.0F},
-        std::array{-0.33998104F, 0.65214515F, 0.0F, 0.0F},
-        std::array{0.33998104F, 0.65214515F, 0.0F, 0.0F},
-        std::array{0.86113631F, 0.34785485F, 0.0F, 0.0F},
-    };
-    return harness.texture(MTLSizeMake(4U, 1U, 1U), MTLPixelFormatRGBA32Float, sampled_usage, std::as_bytes(std::span{nodes}));
-}
-
 auto matching_table_of(const Compute_harness& harness, std::uint32_t bands) -> std::expected<id<MTLTexture>, Compute_error> {
     const auto entries = std::views::indices(bands) | std::views::transform([bands](std::uint32_t idx) {
         const float frac = static_cast<float>(idx) / static_cast<float>(std::max(1U, bands - 1U));
         return std::array{0.8F - 0.5F * frac, 0.5F + 0.4F * std::sin(frac * std::numbers::pi_v<float>), 0.2F + 0.7F * frac, 0.75F + 0.5F * frac};
     }) | std::ranges::to<std::vector>();
-    return harness.texture(MTLSizeMake(bands, 1U, 1U), MTLPixelFormatRGBA32Float, sampled_usage, std::as_bytes(std::span{entries}));
+    return texels_of(harness, MTLSizeMake(bands, 1U, 1U), entries);
 }
 
 auto default_anchor(Extent extent, float target_x = 1.2F) noexcept -> Anchor_parameters {
@@ -474,19 +464,7 @@ auto warp_map_record(Warp_kind kind, Extent extent, id<MTLTexture> _Nonnull wind
             .block = {.width = static_cast<std::int32_t>(extent.width), .height = static_cast<std::int32_t>(extent.height), .left = 0, .top = 0},
         };
         const Spread_veiling_parameters second_p{.degrees_per_pixel = 0.06F, .block = first_p.block};
-        return joined(uploaded_value(harness, first_p), uploaded_value(harness, second_p), plane_of(harness, extent, MTLPixelFormatRGBA32Float)).transform([&](const auto& held) {
-            const auto& [pa, pb, output] = held;
-            const auto frame = [&](id<MTLBuffer> settings) {
-                return Dispatch{.entry = "spread_veiling", .grid = extent.size(), .buffers = {{.index = 0, .buffer = settings}}, .textures = {{.index = 0, .texture = output}}};
-            };
-            return Workload{
-                .frames = {{frame(pa)}, {frame(pb)}},
-                .output = output,
-                .pixels = extent.pixels(),
-                .bytes = extent.pixels() * texel_bytes,
-                .complexity = extent.pixels(),
-            };
-        });
+        return generator_of(harness, extent, {.entry = "spread_veiling"}, uploaded_value(harness, first_p), uploaded_value(harness, second_p));
     });
 }
 
@@ -560,19 +538,7 @@ auto warp_map_record(Warp_kind kind, Extent extent, id<MTLTexture> _Nonnull wind
     run_workload(state, context, [&](const Compute_harness& harness) {
         const rasm_metal_spread_bokeh_parameters pa{.iris = default_iris, .fringe = 0.08F, .radii = {18.0F, 16.0F, 14.0F, 16.0F}};
         const rasm_metal_spread_bokeh_parameters pb{.iris = default_iris, .fringe = 0.12F, .radii = {24.0F, 22.0F, 20.0F, 22.0F}};
-        return joined(uploaded_value(harness, pa), uploaded_value(harness, pb), plane_of(harness, extent, MTLPixelFormatRGBA32Float)).transform([&](const auto& held) {
-            const auto& [buf_a, buf_b, output] = held;
-            const auto frame = [&](id<MTLBuffer> settings) {
-                return Dispatch{.entry = "spread_bokeh", .grid = extent.size(), .buffers = {{.index = 0, .buffer = settings}}, .textures = {{.index = 0, .texture = output}}};
-            };
-            return Workload{
-                .frames = {{frame(buf_a)}, {frame(buf_b)}},
-                .output = output,
-                .pixels = extent.pixels(),
-                .bytes = extent.pixels() * texel_bytes,
-                .complexity = extent.pixels(),
-            };
-        });
+        return generator_of(harness, extent, {.entry = "spread_bokeh"}, uploaded_value(harness, pa), uploaded_value(harness, pb));
     });
 }
 
@@ -647,19 +613,7 @@ auto warp_map_record(Warp_kind kind, Extent extent, id<MTLTexture> _Nonnull wind
     run_workload(state, context, [&](const Compute_harness& harness) {
         const Spectral_gain pa{.width = static_cast<std::int32_t>(extent.width), .exponent = 1.6F, .knee = 0.05F, .coverage = 1.0F};
         const Spectral_gain pb{.width = static_cast<std::int32_t>(extent.width), .exponent = 2.0F, .knee = 0.08F, .coverage = 1.0F};
-        return joined(uploaded_value(harness, pa), uploaded_value(harness, pb), plane_of(harness, extent, MTLPixelFormatRGBA32Float)).transform([&](const auto& held) {
-            const auto& [buf_a, buf_b, output] = held;
-            const auto frame = [&](id<MTLBuffer> settings) {
-                return Dispatch{.entry = "spectral_gain", .grid = extent.size(), .buffers = {{.index = 0, .buffer = settings}}, .textures = {{.index = 0, .texture = output}}};
-            };
-            return Workload{
-                .frames = {{frame(buf_a)}, {frame(buf_b)}},
-                .output = output,
-                .pixels = extent.pixels(),
-                .bytes = extent.pixels() * texel_bytes,
-                .complexity = extent.pixels(),
-            };
-        });
+        return generator_of(harness, extent, {.entry = "spectral_gain"}, uploaded_value(harness, pa), uploaded_value(harness, pb));
     });
 }
 
@@ -1201,20 +1155,7 @@ auto warp_map_record(Warp_kind kind, Extent extent, id<MTLTexture> _Nonnull wind
         lens_a.has_distortion = 1U;
         rasm_metal_projection_parameters lens_b = lens_a;
         lens_b.distortion.k1 = -0.14F;
-        return joined(uploaded_value(harness, Fitted_edges{.lens = lens_a}), uploaded_value(harness, Fitted_edges{.lens = lens_b}), plane_of(harness, edge_ext, MTLPixelFormatRGBA32Float))
-            .transform([&](const auto& held) {
-                const auto& [buf_a, buf_b, output] = held;
-                const auto frame = [&](id<MTLBuffer> settings) {
-                    return Dispatch{.entry = "fitted_edges", .grid = edge_ext.size(), .buffers = {{.index = 0, .buffer = settings}}, .textures = {{.index = 0, .texture = output}}};
-                };
-                return Workload{
-                    .frames = {{frame(buf_a)}, {frame(buf_b)}},
-                    .output = output,
-                    .pixels = edge_ext.pixels(),
-                    .bytes = edge_ext.pixels() * texel_bytes,
-                    .complexity = edge_ext.pixels(),
-                };
-            });
+        return generator_of(harness, edge_ext, {.entry = "fitted_edges"}, uploaded_value(harness, Fitted_edges{.lens = lens_a}), uploaded_value(harness, Fitted_edges{.lens = lens_b}));
     });
 }
 
@@ -1264,34 +1205,7 @@ auto warp_map_record(Warp_kind kind, Extent extent, id<MTLTexture> _Nonnull wind
         const Edge_source_luma_parameters luma_p{.luminance = rec709_luminance};
         const Bokeh_depth_parameters bokeh_p{.focus_distance = 0.65F, .focus_distance_residual = 0.0F, .radius_scale = 12.0F, .cap = 48.0F};
         const std::array parts{empty_record_bytes(), empty_record_bytes(), empty_record_bytes(), record_bytes(luma_p), empty_record_bytes(), record_bytes(bokeh_p)};
-        return joined(uploaded(harness, concat_records(parts)),
-            uploaded_value(harness, rasm_metal_grid_origin{}),
-            plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-            image_of(harness, extent, 0U),
-            image_of(harness, extent, 1U))
-            .transform([&](const auto& held) {
-                const auto& [steps_buf, origin, output, first, second] = held;
-                const auto frame = [&](id<MTLTexture> source) {
-                    return Dispatch{
-                        .entry = "color_program",
-                        .grid = extent.size(),
-                        .buffers = {{.index = 0, .buffer = steps_buf}, {.index = 1, .buffer = origin}},
-                        .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = source}},
-                        .stitched =
-                            Stitched_graph{
-                                .function_name = "color_run",
-                                .steps = {"edge_source_hue", "edge_source_saturation", "edge_source_value", "edge_source_luma", "edge_source_alpha", "bokeh_depth"},
-                            },
-                    };
-                };
-                return Workload{
-                    .frames = {{frame(first)}, {frame(second)}},
-                    .output = output,
-                    .pixels = extent.pixels(),
-                    .bytes = extent.pixels() * texel_bytes * 2U,
-                    .complexity = extent.pixels(),
-                };
-            });
+        return stitched_of(harness, extent, {"edge_source_hue", "edge_source_saturation", "edge_source_value", "edge_source_luma", "edge_source_alpha", "bokeh_depth"}, concat_records(parts));
     });
 }
 

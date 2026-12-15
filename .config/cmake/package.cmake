@@ -179,15 +179,6 @@ function(set_member_options)
 
     # --- [INTERFACE]
 
-    set(cpp_root "${CMAKE_SOURCE_DIR}/libs/cpp")
-    cmake_path(IS_PREFIX cpp_root "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE in_cpp)
-    if(in_cpp)
-        set(interface_root "${cpp_root}")
-    endif()
-    set(macho 0)
-    if(APPLE)
-        set(macho 1)
-    endif()
     include(GNUInstallDirs)
     set(shared_abi FALSE)
     set(version_options ARCH_INDEPENDENT)
@@ -224,12 +215,13 @@ function(set_member_options)
         install(TARGETS ${target} EXPORT ${PROJECT_NAME} ${files})
         set_target_properties(${target} PROPERTIES MACHO_COMPATIBILITY_VERSION "${PROJECT_VERSION}" MACHO_CURRENT_VERSION "${PROJECT_VERSION}")
         get_property(declared TARGET ${target} PROPERTY HEADER_SET)
+        get_property(bases TARGET ${target} PROPERTY HEADER_DIRS)
         set(headers "")
         foreach(header IN LISTS declared)
             cmake_path(NORMAL_PATH header)
             list(APPEND headers "${header}")
         endforeach()
-        interface_digest(digest ${headers})
+        interface_digest(digest "${bases}" ${headers})
         string(MAKE_C_IDENTIFIER "${target}_INTERFACE_DIGEST" macro)
         string(TOUPPER "${macro}" macro)
         target_compile_definitions(${target} PUBLIC "${macro}=0x${digest}ULL")
@@ -263,11 +255,11 @@ function(set_member_options)
         set_property(SOURCE "${unit}" PROPERTY OBJECT_OUTPUTS "${graph}")
         add_custom_command(
             OUTPUT "${exports}"
-            COMMAND "${CMAKE_COMMAND}" "-Dgraph=${graph}" "-Dexports=${exports}" "-Dmacho=${macho}" "-Dheaders=${headers}" -P "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
+            COMMAND "${CMAKE_COMMAND}" "-Dgraph=${graph}" "-Dexports=${exports}" "-Dmacho=${APPLE}" "-Dheaders=${headers}" -P "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
             DEPENDS ${api_target} "${graph}" "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
             VERBATIM
         )
-        if(macho)
+        if(APPLE)
             target_link_options(${target} PRIVATE "LINKER:-exported_symbols_list,${exports}")
         else()
             target_link_options(${target} PRIVATE "LINKER:--version-script=${exports}")

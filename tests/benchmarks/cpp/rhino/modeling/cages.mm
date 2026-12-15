@@ -27,7 +27,6 @@ namespace {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr int cage_order = 4;
-constexpr int refined_axis = 0;
 constexpr double refined_fraction = 0.37;
 constexpr double cage_extent = 10.0;
 constexpr int samples_per_axis = 7;
@@ -60,7 +59,7 @@ auto knots_into(ON_NurbsCage& cage, std::span<const double> knots) -> bool {
 
 auto cage_of(int side, Deterministic_lcg& lcg) -> std::optional<Cage_fixture> {
     std::array<ON_3dPoint, 8> corners{};
-    static_cast<void>(ON_BoundingBox{ON_3dPoint{-cage_extent, -cage_extent, -cage_extent}, ON_3dPoint{cage_extent, cage_extent, cage_extent}}.GetCorners(corners.data()));
+    const bool cornered = ON_BoundingBox{ON_3dPoint{-cage_extent, -cage_extent, -cage_extent}, ON_3dPoint{cage_extent, cage_extent, cage_extent}}.GetCorners(corners.data());
     const auto at = [side](int step) { return -cage_extent + (2.0 * cage_extent * static_cast<double>(step) / static_cast<double>(side - 1)); };
     Cage_fixture fixture{
         .dimensions = {.box_corners = {}, .order = {cage_order, cage_order, cage_order}, .cv_count = {side, side, side}, .rational = false, .reserved = {}},
@@ -71,7 +70,7 @@ auto cage_of(int side, Deterministic_lcg& lcg) -> std::optional<Cage_fixture> {
         .cage = {},
     };
     std::ranges::transform(corners, std::span{fixture.dimensions.box_corners}.begin(), std::bit_cast<rasm_rhino_point, ON_3dPoint>);
-    const bool created = fixture.cage.Create(corners.data(), cage_order, cage_order, cage_order, side, side, side) && lattice_into(fixture.cage, fixture.homogeneous_points);
+    const bool created = cornered && fixture.cage.Create(corners.data(), cage_order, cage_order, cage_order, side, side, side) && lattice_into(fixture.cage, fixture.homogeneous_points);
     return created && fixture.cage.IsValid() ? std::optional{std::move(fixture)} : std::nullopt;
 }
 
@@ -94,7 +93,7 @@ auto deviation_of(const ON_NurbsCage& source, const rasm_rhino_cage& cage, const
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::aligned(128)]] auto cage_refine(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto cage_refine(benchmark::State& state, std::int32_t axis) -> void {
     const auto side = static_cast<int>(state.range(0));
     Deterministic_lcg lcg{modeling_seed ^ static_cast<std::uint32_t>(side)};
     const auto built = cage_of(side, lcg);
@@ -109,13 +108,13 @@ auto deviation_of(const ON_NurbsCage& source, const rasm_rhino_cage& cage, const
             .localizers = nullptr,
             .localizer_size = 0U,
         };
-        const double knot = fixture.cage.Domain(refined_axis).ParameterAt(refined_fraction);
+        const double knot = fixture.cage.Domain(axis).ParameterAt(refined_fraction);
         rasm_rhino_cage cage{};
         ON_SimpleArray<double> points;
         ON_SimpleArray<double> knots;
-        const auto last = measure(state, [&] { return rasm_rhino_cages_cage_refine(&definition, refined_axis, knot, 1, &cage, &points, &knots); });
+        const auto last = measure(state, [&] { return rasm_rhino_cages_cage_refine(&definition, axis, knot, 1, &cage, &points, &knots); });
         verify_oracle(state,
-            last == rasm_rhino_status_done && cage.cv_count[refined_axis] == side + 1 && deviation_of(fixture.cage, cage, points, knots) <= ON_SQRT_EPSILON * cage_extent,
+            last == rasm_rhino_status_done && std::span{cage.cv_count}[static_cast<std::size_t>(axis)] == side + 1 && deviation_of(fixture.cage, cage, points, knots) <= ON_SQRT_EPSILON * cage_extent,
             "rasm_rhino_cages_cage_refine changed the cage shape or inserted no control plane");
         const auto vertices = static_cast<std::int64_t>(side) * side * side;
         processed(state, vertices, vertices * static_cast<std::int64_t>(sizeof(rasm_rhino_point)));

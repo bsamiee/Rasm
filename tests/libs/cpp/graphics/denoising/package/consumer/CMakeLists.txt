@@ -112,15 +112,10 @@ target_link_libraries(denoiser PRIVATE rasm-denoising::rasm-denoising OpenImageD
 target_compile_options(denoiser PRIVATE ${warnings} -fobjc-arc)
 
 add_test(
-    NAME bad_digest
+    NAME runtime
     COMMAND "${CMAKE_COMMAND}" "-Dconsumer=$<TARGET_FILE:denoiser>" "-Dprefix=${CMAKE_PREFIX_PATH}" -P "${CMAKE_CURRENT_SOURCE_DIR}/runtime.cmake"
 )
-foreach(case IN ITEMS null_output null_error)
-    add_test(NAME ${case} COMMAND denoiser ${case})
-endforeach()
-foreach(case IN ITEMS bad_digest null_output null_error)
-    set_tests_properties(${case} PROPERTIES TIMEOUT 120 ENVIRONMENT_MODIFICATION "DYLD_LIBRARY_PATH=unset:;DYLD_FALLBACK_LIBRARY_PATH=unset:;DYLD_INSERT_LIBRARIES=unset:")
-endforeach()
+set_tests_properties(runtime PROPERTIES TIMEOUT 120 ENVIRONMENT_MODIFICATION "DYLD_LIBRARY_PATH=unset:;DYLD_FALLBACK_LIBRARY_PATH=unset:;DYLD_INSERT_LIBRARIES=unset:")
 
 add_test(
     NAME exports

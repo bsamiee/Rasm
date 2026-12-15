@@ -17,13 +17,20 @@
 
 namespace rasm::bench {
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+template <auto Close>
+struct Releases {
+    static auto operator()(auto* held) noexcept -> void { Close(held); }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto open_session() {
+inline auto open_session() -> std::unique_ptr<rasm_rhino_session, Releases<rasm_rhino_close>> {
     constexpr rasm_rhino_uuid product{.data1 = 0x395173BEU, .data2 = 0xE221U, .data3 = 0x45F3U, .data4 = {0x85U, 0x31U, 0x2AU, 0x0BU, 0x68U, 0xC9U, 0xD1U, 0x04U}};
-    rasm_rhino_session* raw{};
-    const auto status = rasm_rhino_open(RASM_RHINO_INTERFACE_DIGEST, product, &raw);
-    return std::unique_ptr<rasm_rhino_session, decltype(&rasm_rhino_close)>{status == rasm_rhino_status_done ? raw : nullptr, rasm_rhino_close};
+    std::unique_ptr<rasm_rhino_session, Releases<rasm_rhino_close>> session;
+    const auto status = rasm_rhino_open(RASM_RHINO_INTERFACE_DIGEST, product, std::out_ptr(session));
+    return status == rasm_rhino_status_done ? std::move(session) : nullptr;
 }
 
 inline auto with_document(benchmark::State& state, auto work) -> void {
