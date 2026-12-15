@@ -69,19 +69,23 @@ public abstract partial record ArcTurn {
 
 [SmartEnum]
 public sealed partial class ArcCorner {
-    public static readonly ArcCorner Round = new(static (before, after, distance, tolerance) => Opened(before, after, distance) ? Rounded(before, after, distance) : Crossed(before, after, tolerance));
+    public static readonly ArcCorner Round = new(static (before, after, distance, tolerance) => Opened(before, after, distance, tolerance) ? Rounded(before, after, distance) : Crossed(before, after, tolerance));
     public static readonly ArcCorner Extended = new(static (before, after, _, tolerance) => Crossed(before, after, tolerance));
     public static readonly ArcCorner ByCurvature = new(static (before, after, distance, tolerance) =>
-        Opened(before, after, distance) && !(before.Sweep * distance < 0d && after.Sweep * distance < 0d) ? Rounded(before, after, distance) : Crossed(before, after, tolerance));
+        Opened(before, after, distance, tolerance) && !(before.Sweep * distance < 0d && after.Sweep * distance < 0d) ? Rounded(before, after, distance) : Crossed(before, after, tolerance));
 
     [UseDelegateFromConstructor]
     internal partial Fin<Seq<CircularArc>> Closed(CircularArc before, CircularArc after, double distance, double tolerance);
 
-    private static bool Opened(CircularArc before, CircularArc after, double distance) => (Complex.Conjugate(before.Tangent(1d)) * after.Tangent(0d)).Imaginary * distance < 0d;
+    private static bool Opened(CircularArc before, CircularArc after, double distance, double tolerance)
+        => (Complex.Conjugate(before.Tangent(1d)) * after.Tangent(0d)) switch {
+            { Real: < 0d, Imaginary: var turn } when double.Abs(turn * distance) <= tolerance => true,
+            { Imaginary: var turn } => turn * distance < 0d,
+        };
 
     private static Fin<Seq<CircularArc>> Rounded(CircularArc before, CircularArc after, double distance) {
         Complex corner = before.End - Complex.ImaginaryOne * before.Tangent(1d) * distance;
-        return Seq(before, new CircularArc(corner, before.End, ((after.Start - corner) / (before.End - corner)).Phase), after);
+        return Seq(before, new CircularArc(corner, before.End, double.CopySign(double.Abs(((after.Start - corner) / (before.End - corner)).Phase), -distance)), after);
     }
 
     private static Fin<Seq<CircularArc>> Crossed(CircularArc before, CircularArc after, double tolerance)

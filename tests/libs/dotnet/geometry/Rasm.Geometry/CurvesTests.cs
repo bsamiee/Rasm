@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using MathNet.Numerics;
 using Rasm.Testing;
 using Xunit;
@@ -155,5 +156,28 @@ public sealed class CurvesTests {
         const double ExpectedY = 1d / 3d - 1d / 42d + 1d / 1320d - 1d / 75600d + 1d / 6894720d;
         TransformsTests.Close(new(ExpectedX, ExpectedY, 0d), clothoid.At(S), 1e-8, "clothoid Fresnel series at s=1");
         Assert.Equal([0.5d, 1d], clothoid.Joins);
+    }
+
+    // --- [ARC_CHAIN]
+
+    [Fact]
+    public void ConvexArcOffsetIncreasesRadiusAndSpringingDistance() {
+        ArcChain offset = ArcChain.Validated([new CircularArc(Complex.Zero, new(-0.5, 0d), -double.Pi / 2d)], 1e-12).ThrowIfFail().Offset(0.1, ArcCorner.Round).ThrowIfFail();
+        CircularArc arc = Assert.Single(offset.Arcs);
+        Assert.Equal(0.6, arc.Circle.Radius, 1e-12);
+        Assert.InRange(Complex.Abs(arc.Start - new Complex(-0.6, 0d)), 0d, 1e-12);
+        Assert.InRange(Complex.Abs(arc.End - new Complex(0d, 0.6)), 0d, 1e-12);
+    }
+
+    [Fact]
+    public void ConcaveArcOffsetShrinksTheCircleAndRoundsTheCuspJoint() {
+        ArcChain half = ArcChain.Validated([new CircularArc(new(-0.5, 0.5), new(-0.5, 0d), double.Pi / 2d)], 1e-12).ThrowIfFail();
+        ArcChain offset = half.Joined(half.Mirrored(Complex.Zero, Complex.ImaginaryOne).Reversed).Bind(static whole => whole.Offset(0.1, ArcCorner.Round)).ThrowIfFail();
+        Assert.Equal(3, offset.Arcs.Count);
+        Assert.Equal(0.4, offset.Arcs[0].Circle.Radius, 1e-12);
+        Assert.Equal(0.1, offset.Arcs[1].Circle.Radius, 1e-12);
+        Assert.InRange(Complex.Abs(offset.Arcs[0].End - new Complex(-0.1, 0.5)), 0d, 1e-12);
+        Assert.InRange(Complex.Abs(offset.Arcs[0].End - offset.Arcs[1].Start), 0d, 1e-12);
+        Assert.InRange(Complex.Abs(offset.Arcs[1].At(0.5) - new Complex(0d, 0.6)), 0d, 1e-12);
     }
 }
