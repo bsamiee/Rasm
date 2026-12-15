@@ -57,7 +57,9 @@ internal static class TiffFiles {
 
     // --- [CASES]
 
+    private const TiffTag OffsetTime = (TiffTag)36880;
     private static readonly float[] s_neutral = [1f, 1f, 1f];
+    private static readonly TiffFieldInfo s_zone = new(OffsetTime, TiffFieldInfo.Variable, TiffFieldInfo.Variable, TiffType.ASCII, FieldBit.Custom, okToChange: true, passCount: false, nameof(OffsetTime));
     private static readonly Seq<TiffFieldInfo> s_optics = [
         new(TiffTag.EXIF_FNUMBER, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, "FNumber"),
         new(TiffTag.EXIF_FOCALLENGTH, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, "FocalLength"),
@@ -162,6 +164,7 @@ internal static class TiffFiles {
             .. channels is 4 ? Seq((TiffTag.EXTRASAMPLES, new object[] { 1, new[] { (short)ExtraSample.UNASSALPHA } })) : [],
             (TiffTag.SOFTWARE, [metadata.Software]),
             (TiffTag.DATETIME, [metadata.Stamp]),
+            (OffsetTime, [metadata.Zone]),
             .. metadata.Description.Map(static text => (TiffTag.IMAGEDESCRIPTION, new object[] { Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(text)) })).ToSeq(),
             (TiffTag.XRESOLUTION, [(float)metadata.Density]),
             (TiffTag.YRESOLUTION, [(float)metadata.Density]),
@@ -173,7 +176,7 @@ internal static class TiffFiles {
         long line = ((long)frame.Extent.Width * channels * depth.Bits + 7) / 8;
         long stored = line * frame.Extent.Height * 65 / 64 + fields.AsEnumerable().SelectMany(static field => field.Values).OfType<byte[]>().Sum(static long (byte[] bytes) => bytes.Length) + (1L << 20);
         return (from tiff in Opened(stream, nameof(Tiff), stored > uint.MaxValue ? "w8" : "w")
-                from merged in IO.lift(() => tiff.MergeFieldInfo([.. custom], custom.Count))
+                from merged in IO.lift(() => tiff.MergeFieldInfo([.. custom, s_zone], custom.Count + 1))
                 from described in IO.lift(Directed(tiff, directory))
                 from sized in IO.lift(Fault.Unless(line == tiff.ScanlineSize(), ImagingReason.Oversize, (frame.Extent, depth, channels)))
                 let rows = (int)long.Clamp((1 << 18) / line, 1, frame.Extent.Height)

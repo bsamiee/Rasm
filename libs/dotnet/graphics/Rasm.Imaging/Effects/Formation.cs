@@ -50,6 +50,14 @@ public closed record ToneMapping {
             PbrNeutral => ViewTransform.PbrNeutral,
         };
 
+    public AgXFalseColor FalseColored
+        => new(this switch {
+            AgXView { Look: var look } => look,
+            AgXFalseColor { Look: var look } => look,
+            AcesOutput or FilmicView or FilmPrint or TonyMcMapface or Sigmoid or HablePiecewise or Logarithmic or Photoreceptor or Reinhard or ReinhardExtended or Hable or PbrNeutral
+                => Option<AgXLook>.None,
+        });
+
     private static WhiteLevel Whitened(Option<float> stops, Gamut working)
         => stops.Map<WhiteLevel>(static chosen => new WhiteLevel.Fixed(float.Exp2(chosen))).IfNone(() => new WhiteLevel.Measured(FrameStatistic.White, working));
 
@@ -133,12 +141,14 @@ public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Devi
             (nameof(FilmStock.Silver), new ToneMapping.FilmPrint(FilmStock.Silver)),
         ]).Map(static row => ($"{row.View.GetType().Name} {row.Name}", new ImageFormation(row.View)));
 
+    public DisplayDevice Shown(DisplayDevice display) => Device.IfNone(display);
+
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) {
-        DisplayDevice device = Device.IfNone(context.Display);
+        DisplayDevice device = Shown(context.Display);
         return View.Transform(context.Working, device).Map(view => input.Transformed(view.Formed(context.Encoding, device.Encoding)));
     }
 
-    public EffectContext After(float mix, EffectContext context) => context.Shown(Device.IfNone(context.Display));
+    public EffectContext After(float mix, EffectContext context) => context.Shown(Shown(context.Display));
 }
 
 public sealed record OutputDither(Dither Method, [property: Range(0f, 2f)] float Amount = 1f) : IEffect<OutputDither> {

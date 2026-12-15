@@ -8,6 +8,7 @@ using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
+using Rasm.UI.Editing.Quantities;
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Jpeg;
@@ -24,8 +25,25 @@ namespace Rasm.Imaging.Files;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record FileMetadata(string Software, DateTimeOffset Created, double Density, Map<string, string> Fields) {
-    internal string Stamp => Created.ToString("yyyy:MM:dd HH:mm:ss", CultureInfo.InvariantCulture);
-    internal Option<string> Description => Some(string.Join('\n', Fields.ToSeq().Map(static row => $"{row.Key}: {row.Value}"))).Filter(static text => text.Length > 0);
+    private const string StampForm = "yyyy:MM:dd HH:mm:ss";
+    private const string ZoneForm = "zzz";
+    private const string FieldBreak = ": ";
+
+    internal string Stamp => Created.ToString(StampForm, CultureInfo.InvariantCulture);
+    internal string Zone => Created.ToString(ZoneForm, CultureInfo.InvariantCulture);
+    internal Option<string> Description => Some(string.Join('\n', Fields.ToSeq().Map(static row => row.Key + FieldBreak + row.Value))).Filter(static text => text.Length > 0);
+
+    internal static Option<DateTimeOffset> Stamped(string stamp, TimeSpan offset)
+        => DateTime.TryParseExact(stamp, StampForm, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime local)
+            && offset.Ticks % TimeSpan.TicksPerMinute == 0 && offset.Duration() <= TimeSpan.FromHours(14)
+                ? Some(new DateTimeOffset(local, offset))
+                : None;
+
+    internal static Option<TimeSpan> Zoned(string zone)
+        => DateTimeOffset.TryParseExact(zone, ZoneForm, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTimeOffset held) ? Some(held.Offset) : None;
+
+    internal static Seq<(string Key, string Value)> Fielded(string description)
+        => toSeq(description.Split('\n')).Choose(static line => line.Split(FieldBreak, 2) is [var key, var value] ? Some((Key: key, Value: value)) : None);
 }
 
 [SmartEnum<string>]
@@ -61,8 +79,10 @@ public closed record RasterCodec {
         public int Quality { get; }
         public JpegColor Color { get; }
 
+        public static Scale Qualities { get; } = Scale.Count.Within(1d, 100d);
+
         public static Fin<Jpeg> Validated(int quality, JpegColor color)
-            => Fault.Unless(quality is >= 1 and <= 100, ImagingReason.Range, quality).Map(_ => new Jpeg(quality, color));
+            => Fault.Unless(quality >= Qualities.Low && quality <= Qualities.High, ImagingReason.Range, quality).Map(_ => new Jpeg(quality, color));
     }
 }
 
@@ -117,7 +137,7 @@ public closed record ImageFile {
             ExifProfile exif = new();
             exif.SetValue(ExifTag.Software, metadata.Software);
             exif.SetValue(ExifTag.DateTimeOriginal, metadata.Stamp);
-            exif.SetValue(ExifTag.OffsetTimeOriginal, metadata.Created.ToString("zzz", CultureInfo.InvariantCulture));
+            exif.SetValue(ExifTag.OffsetTimeOriginal, metadata.Zone);
             exif.SetValue(ExifTag.XResolution, new SixLabors.ImageSharp.Rational(metadata.Density));
             exif.SetValue(ExifTag.YResolution, new SixLabors.ImageSharp.Rational(metadata.Density));
             exif.SetValue(ExifTag.ResolutionUnit, (ushort)ResUnit.INCH);
@@ -138,6 +158,8 @@ public closed record ImageFile {
     }
 
     public sealed record Exr(Seq<ExrLayer<PixelFrame>> Layers, OutputDepth Depth, ExrCompression Codec, bool Multipart) : ImageFile {
+        public static Seq<OutputDepth> Depths { get; } = toSeq(OutputDepth.Items).Filter(static depth => depth.Levels.IsNone).Strict();
+
         public override IO<Unit> Write(FileMetadata metadata, Stream stream) => OpenExr.Written(this, metadata, stream);
     }
 
@@ -148,6 +170,8 @@ public closed record ImageFile {
         internal (OutputDepth Depth, uint Layers, uint Transparency) Format { get; }
         internal Seq<DocumentLayer> Layers { get; }
         internal PixelFrame Merged { get; }
+
+        public static Seq<OutputDepth> Depths { get; } = toSeq(OutputDepth.Items).Filter(Documents.Keys.ContainsKey).Strict();
 
         public static IO<Document> From(OutputDepth depth, Seq<DocumentLayer> layers, Func<PixelPass, PixelExtent, IO<PixelFrame>> render) => Documents.From(depth, layers, render);
 
@@ -165,11 +189,36 @@ public closed record ImageFile {
 
     // --- [READING]
 
-    public static IO<PixelFrame> Read(string path, Option<string> layer = default)
+    public static IO<PixelFrame> Read(string path, Option<string> layer = default) => Opened(path, (stream, named) => OpenExr.Loaded(stream, named, layer), Decoded);
+
+    public static IO<FileMetadata> Metadata(string path) => Opened(path, OpenExr.Described, Described);
+
+    private static IO<T> Opened<T>(string path, Func<Stream, string, IO<T>> exr, Func<Stream, string, IO<T>> other)
         => use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous))
-            .Bind(stream => iff(IO.lift(() => OpenExr.Claimed(stream)), OpenExr.Loaded(stream, path, layer), Decoded(stream, path)).As())
+            .Bind(stream => iff(IO.lift(() => OpenExr.Claimed(stream)), exr(stream, path), other(stream, path)).As())
             .Bracket()
-            | @catch(static error => error.IsExceptional, error => IO.fail<PixelFrame>(Fault.Of(ImagingReason.Unreadable, path, inner: error)));
+            | @catch(static error => error.IsExceptional, error => IO.fail<T>(Fault.Of(ImagingReason.Unreadable, path, inner: error)));
+
+    private static IO<FileMetadata> Described(Stream stream, string path)
+        => IO.liftAsync(environment => SixLabors.ImageSharp.Image.IdentifyAsync(Preserving, stream, environment.Token))
+            .Bind(info => IO.lift(Stated(info.Metadata, path)))
+            | @catch(
+                static error => error.HasException<SixLabors.ImageSharp.UnknownImageFormatException>() || error.HasException<NotSupportedException>(),
+                error => IO.fail<FileMetadata>(Fault.Of(ImagingReason.UnknownFormat, path, inner: error)));
+
+    private static Fin<FileMetadata> Stated(ImageMetadata image, string path)
+        => from software in Tagged(image, ExifTag.Software).ToFin(Fault.Of(ImagingReason.Missing, (path, nameof(FileMetadata.Software))))
+           from created in (from stamp in Tagged(image, ExifTag.DateTimeOriginal) | Tagged(image, ExifTag.DateTime)
+                            from offset in (Tagged(image, ExifTag.OffsetTimeOriginal) | Tagged(image, ExifTag.OffsetTime)).Bind(FileMetadata.Zoned)
+                            from held in FileMetadata.Stamped(stamp, offset)
+                            select held).ToFin(Fault.Of(ImagingReason.Missing, (path, nameof(FileMetadata.Created))))
+           from density in Tagged(image, ExifTag.XResolution).Map(static rational => rational.ToDouble()).ToFin(Fault.Of(ImagingReason.Missing, (path, nameof(FileMetadata.Density))))
+           select new FileMetadata(software, created, density, Map<string, string>().AddOrUpdateRange(
+               toSeq(image.GetFormatMetadata(PngFormat.Instance).TextData).Map(static text => (Key: text.Keyword, text.Value))
+               + Tagged(image, ExifTag.ImageDescription).ToSeq().Bind(FileMetadata.Fielded)));
+
+    private static Option<T> Tagged<T>(ImageMetadata image, ExifTag<T> tag)
+        => Optional(image.ExifProfile).Bind(exif => exif.TryGetValue(tag, out IExifValue<T>? found) && found.Value is { } held ? Some(held) : None);
 
     private static DecoderOptions Preserving { get; } = Decoding(ColorProfileHandling.Preserve);
     private static DecoderOptions Converting { get; } = Decoding(ColorProfileHandling.Convert);

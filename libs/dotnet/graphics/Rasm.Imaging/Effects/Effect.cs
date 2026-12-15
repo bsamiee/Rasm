@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq.Expressions;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Rasm.Imaging.Pixels;
@@ -12,6 +13,11 @@ namespace Rasm.Imaging.Effects;
 
 public interface IEffect<TSelf> where TSelf : class, IEffect<TSelf> {
     public static abstract TSelf Default { get; }
+
+    public static virtual Seq<(string Name, TSelf State)> Looks
+        => toSeq(typeof(TSelf).GetProperties(BindingFlags.Public | BindingFlags.Static))
+            .Filter(static property => property.PropertyType == typeof(TSelf) && !string.Equals(property.Name, nameof(Default), StringComparison.Ordinal))
+            .Choose(static property => Optional(property.GetValue(null)).Map(state => (property.Name, (TSelf)state)));
 
     public EffectNeeds Needs => EffectNeeds.None;
 
@@ -76,6 +82,10 @@ public abstract record EffectKind(Guid Id, EffectStage Stage, EffectFamily Famil
 
     public abstract Type StateType { get; }
 
+    public abstract Seq<(string Name, Effect Effect)> Looks { get; }
+
+    public string Name => StateShape.Worded(Preset.IfNone(() => StateType.Name));
+
     public abstract Effect First { get; }
 
     public abstract Seq<Effect> Around(Effect effect, int count);
@@ -100,6 +110,8 @@ public abstract record EffectKind(Guid Id, EffectStage Stage, EffectFamily Famil
 
 public sealed record EffectKind<T>(Guid Id, EffectStage Stage, EffectFamily Family, T State) : EffectKind(Id, Stage, Family) where T : class, IEffect<T> {
     public override Type StateType => typeof(T);
+
+    public override Seq<(string Name, Effect Effect)> Looks => T.Looks.Map(look => (look.Name, (Effect)new Effect<T>(Id, this, look.State)));
 
     public override Effect First => new Effect<T>(Id, this, State);
 

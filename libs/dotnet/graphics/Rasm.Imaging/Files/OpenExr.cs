@@ -143,7 +143,7 @@ internal static class OpenExr {
 
     public static IO<Unit> Written(ImageFile.Exr file, FileMetadata metadata, Stream stream)
         => from canvas in IO.lift(
-               from floating in Fault.Unless(file.Depth.Levels.IsNone, ImagingReason.Unsupported, file.Depth)
+               from floating in Fault.Unless(ImageFile.Exr.Depths.Exists(depth => depth == file.Depth), ImagingReason.Unsupported, file.Depth)
                from held in ImageFile.Canvas(file.Layers.Map(static layer => layer.Pixels), windowed: !file.Multipart)
                from linear in Fault.Unless(held.Encoding.ForAll(static encoding => encoding.Transfer is Transfer.Linear), ImagingReason.Unsupported, held.Encoding)
                select held)
@@ -192,8 +192,8 @@ internal static class OpenExr {
         Rectangle window = layers[0].Pixels.Window;
         bool colored = layers.Exists(Colored);
         Seq<(string Name, string Text)> text = [
-            ("capDate", metadata.Stamp),
-            ("Software", metadata.Software),
+            (CapDate, metadata.Stamp),
+            (Software, metadata.Software),
             .. (colored ? canvas.Encoding.Bind(static encoding => encoding.Gamut.InteropId) : InteropData).Map(static id => (InteropId, id)).ToSeq(),
             .. metadata.Fields.ToSeq().Map(static field => (field.Key, field.Value)),
         ];
@@ -209,8 +209,8 @@ internal static class OpenExr {
                     (float)rgb.ChromaticityR.X, (float)rgb.ChromaticityR.Y, (float)rgb.ChromaticityG.X, (float)rgb.ChromaticityG.Y,
                     (float)rgb.ChromaticityB.X, (float)rgb.ChromaticityB.Y, (float)rgb.WhitePoint.Chromaticity.X, (float)rgb.WhitePoint.Chromaticity.Y)).ToNullable(),
                 attributes: text.Map(static attribute => new HeaderAttribute(attribute.Name, "string", Encoding.UTF8.GetBytes(attribute.Text))))
-                .WithFloatAttribute("utcOffset", (float)-metadata.Created.Offset.TotalSeconds)
-                .WithFloatAttribute("xDensity", (float)metadata.Density));
+                .WithFloatAttribute(UtcOffset, (float)-metadata.Created.Offset.TotalSeconds)
+                .WithFloatAttribute(XDensity, (float)metadata.Density));
     }
 
     private static (Seq<string> Names, OutputDepth Depth, PixelType Type) Stored(ImageFile.Exr file, ExrLayer<PixelFrame> layer)
@@ -241,6 +241,10 @@ internal static class OpenExr {
 
     private const string InteropId = "colorInteropID";
     private const string InteropData = "data";
+    private const string CapDate = "capDate";
+    private const string Software = "Software";
+    private const string UtcOffset = "utcOffset";
+    private const string XDensity = "xDensity";
     private static readonly ReaderOptions s_whole = new(new ReaderLimits(
         maximumHeaderByteCount: long.MaxValue, maximumParts: int.MaxValue, maximumAttributesPerPart: int.MaxValue, maximumTotalAttributes: int.MaxValue,
         maximumChannelsPerPart: int.MaxValue, maximumAttributeByteCount: int.MaxValue, maximumTotalAttributeByteCount: long.MaxValue, maximumBlocksPerPart: int.MaxValue,
@@ -255,10 +259,8 @@ internal static class OpenExr {
     }
 
     internal static IO<PixelFrame> Loaded(Stream stream, string path, Option<string> layer)
-        => (from source in use(() => new StreamDataSource(stream, leaveOpen: true))
-            from reader in use(() => ExrReader.OpenAsyncSource(source, s_whole))
-            from parsed in IO.liftVAsync(environment => reader.ParseHeaderAsync(environment.Token))
-            from chosen in IO.lift(Opened(parsed).Bind(_ => Chosen(toSeq(Range(0, reader.NumParts)).Map(reader.GetHeader), layer)))
+        => Parsed(stream, reader =>
+            from chosen in IO.lift(Chosen(toSeq(Range(0, reader.NumParts)).Map(reader.GetHeader), layer))
             let data = chosen.Header.DataWindow
             let display = chosen.Header.DisplayWindow
             from extent in IO.lift(Extent(display))
@@ -266,7 +268,35 @@ internal static class OpenExr {
             from frame in PixelFrame.Filled(
                 new Point(int.CreateSaturating((long)data.MinX - display.MinX), int.CreateSaturating((long)data.MinY - display.MinY)), size, extent, ContentOf(chosen.Header, chosen.Layout),
                 canvas => Painted(reader, path, chosen, canvas))
-            select frame).Bracket();
+            select frame);
+
+    internal static IO<FileMetadata> Described(Stream stream, string path) => Parsed(stream, reader => IO.lift(Stated(toSeq(reader.GetHeader(0).Attributes), path)));
+
+    private static IO<T> Parsed<T>(Stream stream, Func<ExrReader, IO<T>> read)
+        => (from source in use(() => new StreamDataSource(stream, leaveOpen: true))
+            from reader in use(() => ExrReader.OpenAsyncSource(source, s_whole))
+            from parsed in IO.liftVAsync(environment => reader.ParseHeaderAsync(environment.Token))
+            from opened in IO.lift(Opened(parsed))
+            from held in read(reader)
+            select held).Bracket();
+
+    private static Fin<FileMetadata> Stated(Seq<HeaderAttribute> attributes, string path)
+        => from software in Text(attributes, Software).ToFin(Fault.Of(ImagingReason.Missing, (path, Software)))
+           from created in (from stamp in Text(attributes, CapDate)
+                            from offset in Number(attributes, UtcOffset)
+                            from held in FileMetadata.Stamped(stamp, TimeSpan.FromSeconds(-offset))
+                            select held).ToFin(Fault.Of(ImagingReason.Missing, (path, CapDate, UtcOffset)))
+           from density in Number(attributes, XDensity).ToFin(Fault.Of(ImagingReason.Missing, (path, XDensity)))
+           select new FileMetadata(software, created, density, Map<string, string>().AddOrUpdateRange(attributes
+               .Filter(static attribute => attribute.TypeName is "string" && attribute.Name is not (CapDate or Software or InteropId))
+               .Map(static attribute => (Key: attribute.Name, Value: Encoding.UTF8.GetString(attribute.Data)))));
+
+    private static Option<string> Text(Seq<HeaderAttribute> attributes, string name)
+        => attributes.Find(attribute => attribute.TypeName is "string" && string.Equals(attribute.Name, name, StringComparison.Ordinal)).Map(static attribute => Encoding.UTF8.GetString(attribute.Data));
+
+    private static Option<float> Number(Seq<HeaderAttribute> attributes, string name)
+        => attributes.Find(attribute => attribute is { TypeName: "float", Data.Length: sizeof(float) } && string.Equals(attribute.Name, name, StringComparison.Ordinal))
+            .Map(static attribute => BinaryPrimitives.ReadSingleLittleEndian(attribute.Data));
 
     private static Fin<PixelExtent> Extent(Box2i window) => PixelExtent.Validated(int.CreateSaturating(window.Width), int.CreateSaturating(window.Height));
 
@@ -327,6 +357,5 @@ internal static class OpenExr {
         return unit;
     }
 
-    private static Option<string> InteropOf(Header header)
-        => toSeq(header.Attributes).Find(static attribute => attribute is { Name: InteropId, TypeName: "string" }).Map(static attribute => Encoding.UTF8.GetString(attribute.Data));
+    private static Option<string> InteropOf(Header header) => Text(toSeq(header.Attributes), InteropId);
 }

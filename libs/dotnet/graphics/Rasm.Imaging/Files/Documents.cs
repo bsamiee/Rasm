@@ -38,7 +38,7 @@ internal static class Documents {
     private const TiffTag ImageSourceData = (TiffTag)37724;
     private static readonly uint s_signature = BinaryPrimitives.ReadUInt32BigEndian("8BIM"u8);
     private static readonly Encoding s_macRoman = CodePagesEncodingProvider.Instance.GetEncoding(10000) ?? throw new UnreachableException("Mac Roman missing from CodePagesEncodingProvider");
-    private static readonly FrozenDictionary<OutputDepth, (uint Layers, uint Transparency)> s_keys = new Dictionary<OutputDepth, (uint Layers, uint Transparency)> {
+    internal static FrozenDictionary<OutputDepth, (uint Layers, uint Transparency)> Keys { get; } = new Dictionary<OutputDepth, (uint Layers, uint Transparency)> {
         [OutputDepth.UInt8] = (BinaryPrimitives.ReadUInt32BigEndian("Layr"u8), BinaryPrimitives.ReadUInt32BigEndian("MTrn"u8)),
         [OutputDepth.UInt16] = (BinaryPrimitives.ReadUInt32BigEndian("Lr16"u8), BinaryPrimitives.ReadUInt32BigEndian("Mt16"u8)),
         [OutputDepth.Float32] = (BinaryPrimitives.ReadUInt32BigEndian("Lr32"u8), BinaryPrimitives.ReadUInt32BigEndian("Mt32"u8)),
@@ -52,7 +52,7 @@ internal static class Documents {
     private static ReadOnlySpan<byte> DataBlock => "Adobe Photoshop Document Data Block\0"u8;
 
     public static IO<ImageFile.Document> From(OutputDepth depth, Seq<DocumentLayer> layers, Func<PixelPass, PixelExtent, IO<PixelFrame>> render)
-        => from keys in IO.lift(s_keys.TryGetValue(depth, out (uint Layers, uint Transparency) format)
+        => from keys in IO.lift(Keys.TryGetValue(depth, out (uint Layers, uint Transparency) format)
             ? Fin.Succ(format)
             : Fault.Of(ImagingReason.Unsupported, depth))
            let records = Counted(layers)

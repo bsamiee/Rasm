@@ -39,7 +39,8 @@ public sealed partial class HueCurveKind {
     public static readonly HueCurveKind SatLum = new("sat-lum", periodic: false, slope: 0f, level: 1f, static _ => s_gain);
     public static readonly HueCurveKind HueFx = new("hue-fx", periodic: true, slope: 0f, level: 0f, static _ => new CurveFrame(new Vector2(0f, -0.5f), new Vector2(1f, 0.5f)));
 
-    private readonly bool _periodic;
+    public bool Periodic { get; }
+
     private readonly float _slope;
     private readonly float _level;
 
@@ -47,7 +48,7 @@ public sealed partial class HueCurveKind {
     public partial CurveFrame Frame(GradingStyle style);
 
     internal ToneCurve Neutral(CurveFrame frame)
-        => ToneCurve.Validated((_periodic ? Fraction.Partition(7).Init : Fraction.Partition(3)).Map(at => new UnitPoint(at, Level(at, frame)))).ThrowIfFail();
+        => ToneCurve.Validated((Periodic ? Fraction.Partition(7).Init : Fraction.Partition(3)).Map(at => new UnitPoint(at, Level(at, frame)))).ThrowIfFail();
 
     internal bool IsIdentity(ToneCurve curve, CurveFrame frame) => curve.Knots.ForAll(knot => knot.Y == Level(knot.X, frame));
 
@@ -58,14 +59,14 @@ public sealed partial class HueCurveKind {
             .Map(point => point - turn * Turns(point.X))
             .DistinctBy(static point => point.X)
             .OrderBy(static point => point.X));
-        Seq<Vector2> knots = _periodic ? points.Last.Map(last => last - turn).ToSeq() + points + points.Head.Map(first => first + turn).ToSeq() : points;
+        Seq<Vector2> knots = Periodic ? points.Last.Map(last => last - turn).ToSeq() + points + points.Head.Map(first => first + turn).ToSeq() : points;
         IInterpolation spline = (Xs: knots.Map(static knot => (double)knot.X).ToArray(), Ys: knots.Map(static knot => (double)knot.Y).ToArray()) switch {
             { Xs.Length: > 2 } held => CubicSpline.InterpolatePchipSorted(held.Xs, held.Ys),
             var held => LinearSpline.InterpolateSorted(held.Xs, held.Ys),
         };
-        return new([.. knots.Map(static knot => knot.X)], [.. knots.Map(static knot => knot.Y)], [.. knots.Map(knot => (float)spline.Differentiate(knot.X - Turns(knot.X)))], _periodic ? Some(_slope) : None);
+        return new([.. knots.Map(static knot => knot.X)], [.. knots.Map(static knot => knot.Y)], [.. knots.Map(knot => (float)spline.Differentiate(knot.X - Turns(knot.X)))], Periodic ? Some(_slope) : None);
 
-        float Turns(float x) => _periodic ? float.Floor(x) : 0f;
+        float Turns(float x) => Periodic ? float.Floor(x) : 0f;
     }
 
     private Fraction Level(Fraction at, CurveFrame frame)

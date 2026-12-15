@@ -43,6 +43,8 @@ public sealed record WhiteBalance(Wacton.Unicolour.Temperature White) : IEffect<
         DomainRule.Of(static (WhiteBalance state) => state.White.Duv, static _ => Scale.Free.Within(-0.05d, 0.05d) with { Step = 0.0001d }),
     ];
 
+    public static Seq<(string Name, WhiteBalance State)> Looks { get; } = StandardObserver.Illuminants.Map(static illuminant => (illuminant.Name, Of(illuminant)));
+
     public static WhiteBalance Of(Illuminant illuminant) => new(illuminant.GetWhitePoint(Observer.Degree2).Temperature);
 
     public static Fin<WhiteBalance> Neutral(Vector3 light, Gamut working) => working.Temperature(light).Map(static white => new WhiteBalance(white));
