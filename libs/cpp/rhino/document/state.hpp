@@ -5,14 +5,15 @@
 #include <memory>
 
 #include "data/handles/pool.hpp"
-#include "rhino/document/history/holds.hpp"
-#include "rhino/document/snapshots/holds.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/handles.h"
+#include "rhino/values/records.h"
 
 namespace rhino::document {
 
 // --- [SERVICES] ------------------------------------------------------------------------
+
+class Snapshot_hold;
+class History_pause;
 
 struct State {
     static constexpr std::uint32_t pool_count{2U};

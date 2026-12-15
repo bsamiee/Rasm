@@ -14,13 +14,9 @@
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/objects.h"
-#include "rhino/values/objects.hpp"
+#include "rhino/values/interop.hpp"
 #include "rhino/values/outcomes.hpp"
-#include "rhino/values/pixels.hpp"
-#include "rhino/values/rows.h"
-#include "rhino/values/text.h"
-#include "rhino/values/text.hpp"
+#include "rhino/values/records.h"
 
 namespace rhino::document {
 

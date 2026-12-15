@@ -4,7 +4,6 @@
 
 #include <array>
 #include <bit>
-#include <cstdint>
 #include <expected>
 #include <functional>
 #include <ranges>
@@ -14,12 +13,9 @@
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/objects.h"
-#include "rhino/values/objects.hpp"
+#include "rhino/values/interop.hpp"
 #include "rhino/values/outcomes.hpp"
-#include "rhino/values/rows.h"
-#include "rhino/values/text.h"
-#include "rhino/values/text.hpp"
+#include "rhino/values/records.h"
 
 namespace rhino::document {
 
@@ -42,7 +38,7 @@ constexpr std::array write_setters{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto write_facts(const CRhinoFileWriteOptions& options, bool accepted, values::Text_rows& texts) -> std::expected<rasm_rhino_document_write, values::Rhino_error> {
+auto write_facts(const CRhinoFileWriteOptions& options, values::Text_rows& texts) -> std::expected<rasm_rhino_document_write, values::Rhino_error> {
     const auto state = write_states.encode(options.WriteState());
     const bool selected = options.SelectedObjectFilter() || options.SelectedSubobjectFilter();
     const bool autosave = options.IsAutosave();
@@ -57,8 +53,8 @@ auto write_facts(const CRhinoFileWriteOptions& options, bool accepted, values::T
     return values::require(state.has_value(), values::Rhino_error::unsupported).transform([&] {
         return rasm_rhino_document_write{
             .file_type = std::bit_cast<rasm_rhino_uuid>(options.FileTypeId()),
-            .path = located ? texts.view(std::wstring_view{path.Array(), path.UnsignedLength()}) : rasm_rhino_text{},
-            .reason = description == nullptr ? rasm_rhino_text{} : texts.view(description),
+            .path = located ? texts.view(path) : rasm_rhino_text{},
+            .reason = description == nullptr ? rasm_rhino_text{} : texts.view(std::wstring_view{description}),
             .destination = destination,
             .state = *state,
             .file_type_index = options.FileTypeIndex(),
@@ -66,7 +62,7 @@ auto write_facts(const CRhinoFileWriteOptions& options, bool accepted, values::T
             .autosave = autosave,
             .selected = selected,
             .batch = options.UseBatchMode(),
-            .accepted = accepted,
+            .accepted = {},
             .reserved = {}
         };
     });
@@ -81,7 +77,7 @@ extern "C" rasm_rhino_status rasm_rhino_document_write_read(uint32_t document, r
         values::Text_rows texts;
         return values::document_of(document)
             .and_then([](const CRhinoDoc& found) static { return values::present(found.WriteFileInProgress(), values::Rhino_error::missing); })
-            .and_then([&texts](const CRhinoFileWriteOptions& options) { return write_facts(options, false, texts); })
+            .and_then([&texts](const CRhinoFileWriteOptions& options) { return write_facts(options, texts); })
             .transform([&write](const rasm_rhino_document_write& facts) { values::deliver(write, std::views::single(facts)); });
     });
 }
@@ -104,7 +100,10 @@ extern "C" rasm_rhino_status rasm_rhino_document_file_write(const rasm_rhino_wri
                         CRhinoFileWriteOptions actual;
                         const bool accepted = found.WriteFile(std::move(staged), actual);
                         values::Text_rows texts;
-                        return write_facts(actual, accepted, texts).transform([&write](const rasm_rhino_document_write& facts) { values::deliver(write, std::views::single(facts)); });
+                        return write_facts(actual, texts).transform([&write, accepted](rasm_rhino_document_write facts) {
+                            facts.accepted = accepted;
+                            values::deliver(write, std::views::single(facts));
+                        });
                     });
                 },
                 values::present(static_cast<const CRhinoFileWriteOptions*>(asked.options), values::Rhino_error::invalid),

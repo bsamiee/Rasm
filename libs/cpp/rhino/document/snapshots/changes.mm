@@ -15,12 +15,9 @@
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.hpp"
-#include "rhino/values/objects.h"
-#include "rhino/values/objects.hpp"
+#include "rhino/values/interop.hpp"
 #include "rhino/values/outcomes.hpp"
-#include "rhino/values/text.h"
-#include "rhino/values/text.hpp"
+#include "rhino/values/records.h"
 
 namespace rhino::document {
 
@@ -35,15 +32,20 @@ auto clients_of(const rasm_rhino_snapshot_restore& stated) -> std::expected<std:
                                    : std::expected<std::optional<ON_SimpleArray<ON_UUID>>, values::Rhino_error>{};
 }
 
+auto key_of(const rasm_rhino_text_pair& pair) -> std::expected<ON_wString, values::Rhino_error> {
+    return values::wide_text(pair.key).and_then([](ON_wString key) static { return values::require(key.IsNotEmpty(), values::Rhino_error::invalid).transform([&key] { return std::move(key); }); });
+}
+
 auto rename_snapshot(CRhinoDocProperties& properties, const ON_wString& name, const ON_wString& renamed) -> std::expected<void, values::Rhino_error> {
-    return values::require(!renamed.IsEmpty() && !properties.SnapshotLookUp(renamed), values::Rhino_error::declined).and_then([&] {
-        properties.RenameSnapshot(name, renamed);
-        const bool stored = std::ranges::any_of(std::views::indices(properties.SnapshotCount()), [&](auto index) {
-            ON_wString held;
-            return properties.SnapshotAt(static_cast<int>(index), held) && held.CompareOrdinal(renamed, false) == 0;
+    return values::require(renamed.IsNotEmpty(), values::Rhino_error::invalid)
+        .and_then([&] { return values::require(!properties.SnapshotLookUp(renamed), values::Rhino_error::declined); })
+        .and_then([&] {
+            properties.RenameSnapshot(name, renamed);
+            ON_ClassArray<ON_wString> names;
+            properties.SnapshotNames(names);
+            const bool stored = std::ranges::any_of(names, [&renamed](const ON_wString& held) { return held.EqualOrdinal(renamed, false); });
+            return values::require(stored && !properties.SnapshotLookUp(name), values::Rhino_error::declined);
         });
-        return values::require(stored && !properties.SnapshotLookUp(name), values::Rhino_error::declined);
-    });
 }
 
 auto change_snapshot(CRhinoDoc& found, const ON_wString& name, const rasm_rhino_snapshot_change& change) -> std::expected<void, values::Rhino_error> {
@@ -69,23 +71,22 @@ auto change_snapshot(CRhinoDoc& found, const ON_wString& name, const rasm_rhino_
                 [&](magic_enum::enum_constant<rasm_rhino_snapshot_change_kind_texts>) {
                     return values::elements_of(change.data.texts.pairs, change.data.texts.count).and_then([&](std::span<const rasm_rhino_text_pair> pairs) {
                         return values::build_from(
-                            [&](const std::vector<ON_wString>& keys, const std::vector<std::optional<ON_wString>>& entered) {
-                                ON_ClassArray<ON_UserString> stored;
-                                const int listed = change.data.texts.replaces ? properties.SnapshotsGetUserStrings(name, stored) : 0;
-                                return values::each(stored | std::views::take(listed) | std::views::filter([&keys](const ON_UserString& held) { return !std::ranges::contains(keys, held.m_key); }),
-                                    [&](const ON_UserString& omitted) { return accepted(properties.SnapshotsSetUserString(name, omitted.m_key, nullptr)); })
+                            [&](const std::vector<ON_wString>& keys, const std::vector<ON_wString>& entered) {
+                                ON_ClassArray<ON_wString> stored;
+                                const int listed = change.data.texts.replaces ? properties.SnapshotsGetUserStringKeys(name, stored) : 0;
+                                return values::each(stored | std::views::take(listed) | std::views::filter([&keys](const ON_wString& key) {
+                                    return std::ranges::none_of(keys, [&key](const ON_wString& kept) { return kept.EqualOrdinal(key, true); });
+                                }),
+                                    [&](const ON_wString& omitted) { return accepted(properties.SnapshotsSetUserString(name, omitted, nullptr)); })
                                     .and_then([&] {
                                         return values::each(std::views::zip(keys, entered), [&](const auto& entry) {
                                             const auto& [key, value] = entry;
-                                            return accepted(
-                                                properties.SnapshotsSetUserString(name, key, value.transform([](const ON_wString& held) static -> const wchar_t* { return held; }).value_or(nullptr)));
+                                            return accepted(properties.SnapshotsSetUserString(name, key, value.IsEmpty() ? nullptr : value.Array()));
                                         });
                                     });
                             },
-                            values::traverse(pairs, [](const rasm_rhino_text_pair& pair) static { return values::wide_text(pair.key); }),
-                            values::traverse(pairs, [](const rasm_rhino_text_pair& pair) static {
-                                return values::decode_optional(pair.value.units == nullptr ? std::nullopt : std::optional<const rasm_rhino_text&>{pair.value}, values::wide_text);
-                            }));
+                            values::traverse(pairs, key_of),
+                            values::traverse(pairs, [](const rasm_rhino_text_pair& pair) static { return values::wide_text(pair.value); }));
                     });
                 },
                 [&](magic_enum::enum_constant<rasm_rhino_snapshot_change_kind_client_data>) {
