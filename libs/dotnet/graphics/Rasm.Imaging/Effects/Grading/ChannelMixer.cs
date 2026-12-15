@@ -14,9 +14,7 @@ public sealed record ChannelMixer(Vector3 Red, Vector3 Green, Vector3 Blue) : IE
 
     public static Seq<DomainRule<ChannelMixer>> Domains { get; } =
         Seq<Expression<Func<ChannelMixer, Vector3>>>(state => state.Red, state => state.Green, state => state.Blue)
-            .Bind(static row => Seq(nameof(Vector3.X), nameof(Vector3.Y), nameof(Vector3.Z))
-                .Map(channel => DomainRule.Of(
-                    Expression.Lambda<Func<ChannelMixer, float>>(Expression.Field(row.Body, channel), row.Parameters), static _ => Scale.Free.Within(-2d, 2d))));
+            .Bind(static row => DomainRule.Each(row, static _ => Scale.Free.Within(-2d, 2d), channel => channel.X, channel => channel.Y, channel => channel.Z));
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
         => this == Default ? None

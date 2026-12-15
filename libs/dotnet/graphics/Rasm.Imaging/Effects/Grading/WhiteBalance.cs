@@ -16,7 +16,7 @@ public sealed record WhiteBalance(Temperature White) : IEffect<WhiteBalance>, ID
         DomainRule.Of(
             (WhiteBalance state) => state.White.Cct,
             static _ => new Scale(new Quantity.Unit(UnitsNet.Units.TemperatureUnit.Kelvin)) { Curve = new ScaleCurve.Log() }.Within(1000d, 40000d)),
-        DomainRule.Of((WhiteBalance state) => state.White.Duv, static _ => new Scale(new Quantity.Number(Places: 4)).Within(-0.05d, 0.05d)),
+        DomainRule.Of((WhiteBalance state) => state.White.Duv, static _ => Scale.Free.Within(-0.05d, 0.05d) with { Step = 0.0001d }),
     ];
 
     public static WhiteBalance Of(Illuminant illuminant) => new(illuminant.GetWhitePoint(Observer.Degree2).Temperature);

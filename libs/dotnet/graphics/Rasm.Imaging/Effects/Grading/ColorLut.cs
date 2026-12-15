@@ -9,7 +9,7 @@ namespace Rasm.Imaging.Effects.Grading;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record ColorLut(Option<string> Lut, LutInput Input) : IEffect<ColorLut>, IDomains<ColorLut> {
-    public static ColorLut Default { get; } = new(None, new LutInput.Encoded(Gamut.StandardRgb, Transfer.Gamma.Srgb));
+    public static ColorLut Default { get; } = new(None, LutInput.Encoded.Default);
 
     public static Seq<DomainRule<ColorLut>> Domains { get; } =
         [DomainRule.Of(
@@ -30,10 +30,14 @@ public closed record LutInput {
         };
 
     public sealed record Encoded(Gamut Gamut, Transfer Transfer) : LutInput, IDomains<Encoded> {
+        public static Encoded Default { get; } = new(Gamut.StandardRgb, Transfer.Gamma.Srgb);
+
         public static Seq<DomainRule<Encoded>> Domains { get; } = [DomainRule.Of((Encoded state) => state.Gamut, static _ => Gamut.Known)];
     }
 
-    public sealed record Log(GradingLog Grading) : LutInput;
+    public sealed record Log(GradingLog Grading) : LutInput {
+        public static Log Default { get; } = new(GradingLog.AgXLog);
+    }
 }
 
 [SmartEnum<string>]

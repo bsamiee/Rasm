@@ -14,9 +14,8 @@ public sealed record ColorWheels(GradingWheels Wheels) : IEffect<ColorWheels>, I
     public static Seq<DomainRule<ColorWheels>> Domains { get; } = [
         .. Seq<Expression<Func<ColorWheels, GradingRgbm>>>(
                 state => state.Wheels.Global, state => state.Wheels.Shadows, state => state.Wheels.Midtones, state => state.Wheels.Highlights)
-            .Bind(static wheel => Seq(nameof(GradingRgbm.Red), nameof(GradingRgbm.Green), nameof(GradingRgbm.Blue), nameof(GradingRgbm.Master))
-                .Map(channel => DomainRule.Of(
-                    Expression.Lambda<Func<ColorWheels, float>>(Expression.Property(wheel.Body, channel), wheel.Parameters), static _ => Scale.Free.Within(0d, 4d)))),
+            .Bind(static wheel => DomainRule.Each(
+                wheel, static _ => Scale.Free.Within(0d, 4d), channel => channel.Red, channel => channel.Green, channel => channel.Blue, channel => channel.Master)),
         .. Seq<Expression<Func<ColorWheels, float>>>(state => state.Wheels.ShadowsEnd, state => state.Wheels.HighlightsStart, state => state.Wheels.HighlightsWidth)
             .Map(static zone => DomainRule.Of(zone, static _ => Scale.Percent)),
     ];

@@ -12,7 +12,7 @@ namespace Rasm.Imaging.Effects.Patterns;
 
 public sealed record Letterbox(ShapeStyle Style, GeneratedLayer Layer, int Seed = 0) : IEffect<Letterbox> {
     public static Letterbox Default { get; } =
-        new(ShapeStyle.Default with { Fill = new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d), Inverted = true }, GeneratedLayer.Default) { Aspect = Factor.Validated(2.39f).ThrowIfFail() };
+        new(ShapeStyle.Default with { Fill = new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d), Inverted = true }, GeneratedLayer.Default) { Aspect = Factor.Clamped(2.39f) };
 
     public static Letterbox FilmGate { get; } = Default with {
         Aspect = None,

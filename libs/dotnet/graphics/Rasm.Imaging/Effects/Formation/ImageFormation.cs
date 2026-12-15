@@ -23,8 +23,7 @@ public sealed record CurveControls(
         .. Seq<(Expression<Func<CurveControls, Vector3>> Member, Scale Limit)>(
                 (state => state.Inset, Scale.Free.Within(0d, 0.9d)),
                 (state => state.Rotation, Scale.Free.Within(-0.785d, 0.785d)))
-            .Bind(static row => Seq(nameof(Vector3.X), nameof(Vector3.Y), nameof(Vector3.Z))
-                .Map(channel => DomainRule.Of(Expression.Lambda<Func<CurveControls, float>>(Expression.Field(row.Member.Body, channel), row.Member.Parameters), _ => row.Limit))),
+            .Bind(static row => DomainRule.Each(row.Member, _ => row.Limit, channel => channel.X, channel => channel.Y, channel => channel.Z)),
     ];
 
     public Fin<ViewTransform> Applied(Gamut working, ToneCurveShape shape) => ViewTransform.Curve(Basis.IfNone(working), shape, PreserveHue, Purity, Inset, Rotation);
