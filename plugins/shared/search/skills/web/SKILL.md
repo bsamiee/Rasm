@@ -1,227 +1,184 @@
 ---
 name: web
-description: "Use when a task needs an answer from the open web, covering tool selection by source and evidence"
-argument-hint: "[question]"
+description: "Use when a task needs facts, pages, or whole documentation sections from the open web, covering search rounds, page reads, filters, PDFs, and long research"
+argument-hint: "[question or URL]"
 ---
 
 # [SEARCH_WEB]
 
-Choose retrieval by source location and required evidence. For Claude Code or Claude Agent SDK setup, configuration, or troubleshooting, read the workflow resource named `claude` from `claudeCodeDocs` and fetch the current documentation page it identifies.
+Open every question with one round of `scripts/search.sh`, read pages it saved, and take a later section for what the round left open. Commands run from this skill's folder, and `<dir>` is a folder git ignores.
 
-- Evidence: cite returned source passages with dates and versions matching the question
-- Coverage: missing search results leave a claim unresolved
-- Selection: stop when source passages resolve the question
-- Composition: use another index for missing evidence
-- Output: `tvly` takes `--json`, Exa returns JSON, `-o <dir>/<name>.json` keeps a response, `<dir>` a folder git ignores
-- Failure: Tavily `failed_results` and Exa `statuses[].error` record extraction failures, not page absence
-- Syntax: read complete source passages when code, table cells, or surrounding qualifications decide a claim
+[SCRIPTS]:
+- [01]-[SEARCH](scripts/search.sh): Cited answer and ranked pages for a question, or every page of a site section
 
-Exa calls send `xh -I -b` to `https://api.exa.ai` with header `"x-api-key:$EXA_API_KEY"`: `k=v` sets a string field, `k:=<json>` a JSON field, and a 4xx exits 4 with a body naming valid values.
+Rules for every step:
+- Order: a long run the question needs starts before its first round, as both work at once
+- Evidence: answers and reports are generated text, so a claim rests on a passage read in the page it cites
+- Owner: a fact comes from the page of whoever decides it (vendor, standard, registry, court), and other pages lead there
+- Stdin: `xh` takes `-I` on every call, as it sends piped or redirected stdin as a body and turns a GET into a POST
+- Use `search:code` for packages, SDK declarations, repositories, and releases
+- Use `tool:google` for pages behind a sign-in
 
-| [INDEX] | [TASK]                               | [OPERATION]                                                      |
-| :-----: | :----------------------------------- | :--------------------------------------------------------------- |
-|  [01]   | Web discovery with passages          | `tvly search` or Exa `POST /search` with `contents.highlights`   |
-|  [02]   | Search by source category            | Exa `POST /search` with `category`                               |
-|  [03]   | News with publication metadata       | `tvly search --topic news`                                       |
-|  [04]   | Fact fields with cited sources       | Exa `POST /search` with `outputSchema`                           |
-|  [05]   | Question across selected URLs        | `tvly extract --query` or Exa `POST /contents` with `highlights` |
-|  [06]   | Page text with a character limit     | Exa `POST /contents` with `text.maxCharacters`                   |
-|  [07]   | Page as stored on a past date        | Exa `POST /contents` with `snapshotAsOf`                         |
-|  [08]   | Complex page extraction              | `tvly extract --extract-depth advanced`                          |
-|  [09]   | Site URL selection                   | `tvly map`                                                       |
-|  [10]   | Site content selected by topic       | `tvly crawl --instructions`                                      |
-|  [11]   | Cited research synthesis             | `tvly research` or Exa `POST /agent/runs`                        |
-|  [12]   | Row enrichment or continued research | Exa `POST /agent/runs` with `input.data` or `previousRunId`      |
-|  [13]   | Page refusing Exa and Tavily fetches | `curl_chrome146 -fsSL '<url>' \| defuddle parse - -m -f`         |
-|  [14]   | Page gone from its URL               | `trafilatura -u '<url>' --archived --markdown`                   |
+Vendor documentation servers answer first for their own products: `claudeCodeDocs`, `openaiDeveloperDocs`, `googleDeveloperDocs`, and `geminiApiDocs`. For Claude Code setup, configuration, or troubleshooting, read the `claudeCodeDocs` workflow resource named `claude` and fetch the page it names.
 
-## [01]-[DISCOVERY]
+## [01]-[ROUND]
 
-Queries name the question, source type, and constraints that distinguish relevant pages. Tavily `content` and Exa `highlights` provide query-directed passages. Keep passages with URLs during selection.
-
-Use domain paths for documentation sections and publication filters for dated sources. Release dates come from source text, search metadata holds a page's publication date.
-
-Depth follows what decides the answer: `advanced` (2 credits) returns passages from inside long pages, `basic` (1 credit) finds which pages exist and takes no `--chunks-per-source`.
+1. Ask one question with its angles:
 
 ```bash
-# Passage inside a long page decides the answer: advanced
-tvly search '<question>' --depth advanced --chunks-per-source 3 --max-results 5 --json
-
-# Passage inside a documentation section, version hosts excluded: advanced
-tvly search '<question>' --include-domains '<domain/path>' --exclude-domains '<version-host>' \
-    --depth advanced --chunks-per-source 3 --max-results 5 --json
-
-# Which dated pages exist, with publication metadata: basic
-tvly search '<topic>' --topic news --include-domains '<domain/path>' \
-    --start-date '<YYYY-MM-DD>' --end-date '<YYYY-MM-DD>' \
-    --depth basic --max-results 5 --json
-
-# Full text from every result, raw content arriving whole at either depth: basic
-tvly search '<question>' --include-domains '<domain/path>' \
-    --depth basic --include-raw-content markdown --max-results 3 --json
+scripts/search.sh '<question>' '<angle>' '<angle>' '<domain>'
 ```
 
-Exa search returns `id`, `title`, and `url` alone until `contents` names `highlights` or `text`. `highlights.maxCharacters` sets excerpt length per result, and `highlights.query` directs excerpts to a section. For changed page content, `contents.maxAgeHours: 0` requests a fresh fetch. `type: lite` serves cached pages at lower cost and rejects `outputSchema`, `systemPrompt`, and freshness options. `category` takes `company`, `people`, `publication`, `news`, `personal site`, or `financial report`.
+- Question: one sentence naming product, version, period, and each fact wanted, as both engines rank by meaning and the answer covers what it names
+- Angles: up to 10 arguments holding spaces, each a search direction of its own, as a rewording returns the same pages
+- Domains: arguments without spaces (`<host>`, `<host>/<path>`, `*.<host>`) that restrict every query, passed when other sources are unusable
+
+| [INDEX] | [NEED]                     | [QUESTION]                                                 | [ANGLE]                            |
+| :-----: | :------------------------- | :--------------------------------------------------------- | :--------------------------------- |
+|  [01]   | Error or symptom           | Cause and fix of the behavior in `<tool>`                  | Message copied whole               |
+|  [02]   | Rule, filing, or statistic | Opens `Prefer a specific primary or official answer page.` | Name of the issuing body's dataset |
+|  [03]   | Choice between tools       | Capability, ecosystem, and constraint in place of names    | Independent benchmark              |
+|  [04]   | Recent change              | Month and year in the sentence                             | Changelog or announcement          |
+|  [05]   | Claim to check             | Claim restated as a question                               | Opposite claim                     |
+
+2. Read the digest, its parts in order:
+    - `# Answer`: cited text, `[n]` naming each URL and its page file
+    - `# Pages in <folder>`: pages by rank with passages, `exa+tavily` marking a page both engines found
+    - `<engine>: <message>`: request that failed, pages of the other engine standing
+3. Open the evidence, every page saved whole as Markdown in the folder:
 
 ```bash
-# Sources describing a symptom or an unfamiliar concept
-xh -I -b POST https://api.exa.ai/search "x-api-key:$EXA_API_KEY" \
-    query='<description of pages explaining the question>' numResults:=5 \
-    contents:='{"highlights": {"maxCharacters": 1500}}' \
-    | jq '.results[] | {url, title, publishedDate, highlights}'
-
-# Source section within a publication window, excerpts directed to a section or table
-xh -I -b POST https://api.exa.ai/search "x-api-key:$EXA_API_KEY" \
-    query='<question>' includeDomains:='["<domain/path>"]' \
-    startPublishedDate='<YYYY-MM-DD>' endPublishedDate='<YYYY-MM-DD>' numResults:=5 \
-    contents:='{"highlights": {"query": "<section or table>", "maxCharacters": 1500}}' \
-    | jq '.results[] | {url, title, publishedDate, highlights}'
-
-# Profiles, filings, or publications from one source category
-xh -I -b POST https://api.exa.ai/search "x-api-key:$EXA_API_KEY" \
-    query='<description of the entity or document>' category='<category>' numResults:=5 \
-    contents:='{"highlights": {"maxCharacters": 1500}}' \
-    | jq '.results[] | {url, title, highlights}'
+rg -n -i -C3 -e '<term>' -e '<term>' '<folder>'
 ```
 
-`outputSchema` fills fields from search results into `output.content`, with citations and `confidence` per field in `output.grounding`. Object schemas hold at most 10 properties over 2 nesting levels. `type: deep-lite` synthesizes at low latency, `type: deep` searches again for fields one search leaves empty.
+4. Ask again for each part that no owner's passage covers, separate parts as parallel calls, in names and versions the pages taught
+5. Answer once every part has its passage, and name each part where a narrower question found none
+
+## [02]-[SECTIONS]
+
+Documentation sections, guides, and blogs read whole from their root address, each page a file:
 
 ```bash
-# Fact fields filled from cited sources
-xh -I -b POST https://api.exa.ai/search "x-api-key:$EXA_API_KEY" \
-    query='<question>' type=deep-lite numResults:=5 \
-    outputSchema:='{"type": "object", "required": ["<field>"], "properties": {"<field>": {"type": "string"}}}' \
-    | jq '.output'
+scripts/search.sh 'https://<host>/<section>'
 ```
 
-## [02]-[READING]
+- Limit: 100 pages per engine, so a larger site reads one section per call, as parallel calls
+- Alias: pages titled `Redirecting…` mark an alias path, and the address a browser ends on returns their text
 
-Read source-provided Markdown URLs for complete text and code. For selected HTML pages, choose query-directed passages or full extraction. `tvly extract` accepts up to 20 URLs per call. `--chunks-per-source` accepts 1–5 with `--query`.
+Sites publish their own page list, which names pages a section read missed:
 
 ```bash
-# Literal in source Markdown
-xh -F '<markdown-url>' | rg -nF -C3 -- '<literal>'
-
-# Unique selected URLs when search passages leave a gap
-tvly extract '<url>' '<url>' --query '<question>' --chunks-per-source 3 --extract-depth advanced --json
-
-# Full extraction for complex markup, tables, or JavaScript-rendered pages
-tvly extract '<url>' --extract-depth advanced --json
+xh -I -b GET '<docs-root>/llms.txt' | rg -- '<section>'
+xh -I -b GET '<docs-root>/sitemap.xml' | rg -o '<loc>([^<]+)' -r '$1' | rg -- '<section>'
+tvly map '<root>' --limit 200 --no-external --json | jq -r '.results[]'
 ```
 
-Exa `/contents` takes search `contents` options at its top level. `text.maxCharacters` limits text per URL, increase it when a required passage ends at truncation. `snapshotAsOf` returns the newest stored version on or before a date and takes no freshness option, older snapshots return 403 `FEATURE_DISABLED` until Exa support enables them.
+Passages on one topic across a site whose pages are unknown, `--instructions` choosing pages and chunks:
 
 ```bash
-# Passages from selected URLs directed to a question
-xh -I -b POST https://api.exa.ai/contents "x-api-key:$EXA_API_KEY" \
-    urls:='["<url>", "<url>"]' highlights:='{"query": "<question>", "maxCharacters": 2000}' \
-    | jq '{results: [.results[] | {url, highlights}], statuses}'
-
-# Page context beyond search excerpts
-xh -I -b POST https://api.exa.ai/contents "x-api-key:$EXA_API_KEY" \
-    urls:='["<url>", "<url>"]' text:='{"maxCharacters": 20000}' \
-    | jq '{results: [.results[] | {url, text}], statuses}'
-
-# Page as stored on a past date
-xh -I -b POST https://api.exa.ai/contents "x-api-key:$EXA_API_KEY" \
-    urls:='["<url>"]' text:='{"maxCharacters": 20000}' snapshotAsOf='<YYYY-MM-DD>' \
-    | jq '{results: [.results[] | {url, text}], statuses}'
+tvly crawl '<root>' --instructions '<question>' --chunks-per-source 3 --max-depth 2 --limit 50 --no-external --json \
+    | jq -r '.results[] | "# \(.url)\n\n\(.raw_content)\n"'
 ```
 
-Use published documentation indexes to select page URLs. Use `tvly map` for URLs and `tvly crawl` for page content. Choose path filters from observed URLs and inspect returned paths before extraction.
+## [03]-[PAGES]
+
+Known addresses take the first reader that returns the body, as an empty body or a challenge page means refusal:
 
 ```bash
-# Documentation page index at the published root
-xh -F '<docs-root>/llms.txt' | rg -n -- '<section>'
+# Page as Markdown with title, source, and date in frontmatter
+defuddle parse '<url>' -m -f
 
-# URL selection before content retrieval
-tvly map '<root>' --select-paths '<path-regex>' --max-depth 2 --limit 20 --no-external --json
+# Page that refuses scripts, read under a browser's TLS fingerprint
+"${ compgen -c curl_chrome | sort -V | tail -n1;}" -sSL --compressed '<url>' | defuddle parse - -m -f
 
-# Content selected by topic within known site paths
-tvly crawl '<root>' --select-paths '<path-regex>' --max-depth 2 --limit 20 --no-external \
-    --instructions '<question>' --chunks-per-source 3 --extract-depth advanced --json
+# Pages rendered by JavaScript or changed today, fetched live
+xh -I -b --timeout=120 POST https://api.exa.ai/contents "x-api-key:$EXA_API_KEY" urls:='["<url>", "<url>"]' text:=true maxAgeHours:=0 \
+    | jq -r '(.results[] | "# \(.url)\n\n\(.text)\n"), (.statuses[] | select(.status == "error") | "\(.id): \(.error.tag)")'
+
+# Page gone from its address, from a web archive
+trafilatura -u '<url>' --archived --markdown
+
+# Passages answering one question from up to 20 pages
+tvly extract '<url>' '<url>' --query '<question>' --chunks-per-source 5 --extract-depth advanced --json \
+    | jq -r '(.results[] | "# \(.url)\n\n\(.raw_content)\n"), (.failed_results[] | "\(.url): \(.error)")'
 ```
 
-PDF page numbers differ from printed page labels. Inspect rendered pages when extraction omits a figure, table structure, or searchable text.
+- Documentation hosts serve many pages as Markdown at `<url>.md`, which keeps code blocks and tables a converter can drop
+- Tavily text drops code fences, so code and tables come from a saved Exa page, `defuddle`, or the Markdown address
+- Extraction errors (`failed_results`, `statuses`) record a failed fetch, and the page can still exist
+
+## [04]-[FILTERS]
+
+One engine's filter serves a need that ranking by meaning misses:
 
 ```bash
-# Local PDF every later step reads
+# Literal phrase: error text, identifier, or quotation
+tvly search '"<phrase>" <topic>' --exact-match --json | jq -r '.results[] | "# \(.url)\n\n\(.content)\n"'
+
+# News inside a window, undated pages dropped
+tvly search '<topic>' --topic news --start-date '<YYYY-MM-DD>' --end-date '<YYYY-MM-DD>' --filter-by-published-date --json \
+    | jq -r '.results[] | "# \(.title) \(.published_date)\n<\(.url)>\n\n\(.content)\n"'
+
+# Prices, availability, and status, from pages fetched within the hour
+tvly search '<question>' --max-age-hours 1 --json | jq -r '.results[] | "# \(.url)\n\n\(.content)\n"'
+
+# Publications by meaning inside a window
+xh -I -b POST https://api.exa.ai/search "x-api-key:$EXA_API_KEY" query='<description of the publication>' \
+    startPublishedDate='<YYYY-MM-DD>' endPublishedDate='<YYYY-MM-DD>' contents:='{"highlights": true}' \
+    | jq -r '.results[] | "# \(.title) \(.publishedDate)\n<\(.url)>\n\n\(.highlights | join("\n"))\n"'
+
+# Rows with typed fields, each field cited in grounding
+xh -I -b --timeout=120 POST https://api.exa.ai/search "x-api-key:$EXA_API_KEY" query='<rows wanted and their criteria>' type=deep \
+    outputSchema:='{"type": "object", "required": ["rows"], "properties": {"rows": {"type": "array", "maxItems": 10,
+        "items": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}, "<field>": {"type": "string"}}}}}}' \
+    | jq '.output | {rows: .content.rows, sources: [.grounding[] | {field, url: .citations[].url}]}'
+```
+
+Object schemas hold at most 10 properties over 2 levels, and a wider table goes to a long run.
+
+## [05]-[PDFS]
+
+Rounds and section reads save PDF text, and page layout, tables, and figures come from the file. Page numbers here count from the file's first page, apart from printed labels:
+
+```bash
 curl -fsSL --create-dirs -o '<dir>/<name>.pdf' '<pdf-url>'
 
-# PDF pages containing a heading or literal
+# Pages holding a literal
 mutool draw -q -F stext.json -o - '<dir>/<name>.pdf' \
     | jq -r --arg lit '<literal>' '.pages | to_entries[] | select([.value.blocks[] | .lines[]?.text] | join("\n") | contains($lit)) | .key + 1'
 
-# Table rows from a selected PDF page as tab-separated cells
+# Table rows of one page as tab-separated cells
 mutool draw -q -F stext.json -O segment,table-hunt -o - '<dir>/<name>.pdf' <page> \
     | jq -r '.. | objects | select(.std? == "TR") | [.contents[] | [.. | .text? // empty] | join(" ")] | @tsv'
 
-# Outline entries with PDF page numbers
+# Outline entries with page numbers
 mutool show '<dir>/<name>.pdf' outline | rg -- '<heading>'
 ```
 
-```text
-# Rendered pages from a downloaded PDF, up to 20 pages per call
-Read {"file_path": "<dir>/<name>.pdf", "pages": "<page>-<page>"}
-```
+Pages whose figures, scans, or merged cells decide a claim are read as images, `Read` taking `file_path` and up to 20 `pages` per call.
 
-## [03]-[RESEARCH]
+## [06]-[LONG_RUNS]
 
-Use research when discovery and synthesis require repeated searches. Read selected sources directly when pages answer the question. Scope names known facts, source constraints, dates, and required output.
-
-Tavily research passes `--model pro`. Schema `properties` entries require `type` and `description`. Optional `required` selects mandatory fields. Reports return `content` and `sources`.
+Runs of a minute or more start first as background commands, rounds continue beside them, and their file is read once the command ends:
+- Rows over many entities, or fields to fill per known row -> Exa agent run, which finds rows a round misses
+- Report weighing many sources on a broad question -> Tavily research
+- One question -> round, which answers sooner from the same sources
 
 ```bash
-# Detached report while reading independent sources
-tvly research run '<scope>' --model pro --no-wait --json
-
-# Schema for findings with supporting URLs
-cat > '<dir>/<schema>.json' <<'JSON'
-{
-    "properties": {
-        "claims": {
-            "type": "array", "description": "Findings required by the scope",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "claim": {"type": "string", "description": "Claim stated in cited source"},
-                    "source_url": {"type": "string", "description": "URL supporting the claim"}
-                },
-                "required": ["claim", "source_url"]
-            }
-        }
-    },
-    "required": ["claims"]
-}
-JSON
-
-# Structured report with claim and source fields defined in the schema
-tvly research run '<scope>' --model pro --output-schema '<dir>/<schema>.json' --no-wait --json
-
-# Collect by request_id after independent reading
-tvly research poll '<request_id>' -o '<dir>/<name>.json' --json
-```
-
-Exa runs take `effort` from `minimal` to `ultra` on every call, as API default `auto` is metered, and `budget.maxCostDollars` caps `auto` and `ultra`. `input.data` supplies rows for enrichment with `maxItems` set to the requested row count, and `input.exclusion` names rows to skip. `previousRunId` starts a new run from completed research. Header `Accept:text/event-stream` holds the call until the run ends, its last `data:` line holding the final run, and a call without it returns the run `id` at once. Only `status: completed` carries `output`, with results in `output.structured` and citations in `output.grounding`.
-
-```bash
-# Enrichment of known rows with source URLs, held until the run ends
-xh -I -b POST https://api.exa.ai/agent/runs "x-api-key:$EXA_API_KEY" Accept:text/event-stream \
-    query='<scope>' effort=medium input:='{"data": [{"name": "<name>"}]}' \
-    outputSchema:='{"type": "object", "required": ["rows"], "properties": {"rows": {"type": "array", "maxItems": 1,
-        "items": {"type": "object", "required": ["name", "claim", "source_url"], "properties": {
-            "name": {"type": "string"}, "claim": {"type": ["string", "null"]},
-            "source_url": {"type": ["string", "null"], "format": "uri"}}}}}}' \
+# Rows with their fields, the stream's last event holding the finished run
+xh -I -b --timeout=900 POST https://api.exa.ai/agent/runs "x-api-key:$EXA_API_KEY" Accept:text/event-stream effort=medium \
+    query='<rows wanted, criteria, evidence each needs, and count>' outputSchema:=@'<dir>/<schema>.json' \
     | rg -o '^data: (.*)' -r '$1' | tail -n1 > '<dir>/<name>.json'
-jq '{id, status, stopReason, structured: .output.structured, grounding: .output.grounding}' '<dir>/<name>.json'
+jq '{id, status, error, rows: .output.structured, sources: [.output.grounding[]? | {field, url: .citations[].url}]}' '<dir>/<name>.json'
 
-# Detached follow-up with previously covered rows excluded
-xh -I -b POST https://api.exa.ai/agent/runs "x-api-key:$EXA_API_KEY" \
-    query='<follow-up>' previousRunId='<id>' effort=medium input:='{"exclusion": [{"name": "<name>"}]}' \
-    | jq -r '.id'
-
-# Collect by run id after independent reading
-xh -I -b GET 'https://api.exa.ai/agent/runs/<id>' "x-api-key:$EXA_API_KEY" -o '<dir>/<name>.json'
+# Cited report
+tvly research run '<question, known facts, source limits, and period>' --model pro --timeout 900 --json > '<dir>/<name>.json'
+jq -r '.content, (.sources[] | "\(.title) <\(.url)>")' '<dir>/<name>.json'
 ```
 
-Research output proposes claims. Versions come from registries, releases from tags, issue state from repository APIs, and other facts from source text. Reports state conclusions with supporting URLs and unresolved questions with sources examined.
+Agent runs take these fields beside `query`:
+- `input:='{"data": [{"name": "<name>"}]}'` -> known rows to fill
+- `input:='{"exclusion": [{"name": "<name>"}]}'` -> rows to leave out
+- `previousRunId='<id>'` -> follow-up that keeps an earlier run's findings
+
+Schema fields a source can lack take `"type": ["string", "null"]` and stay out of `required`, as a required field without evidence gets an invented value.
