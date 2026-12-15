@@ -82,7 +82,8 @@ public sealed partial class LutFormat {
 
     // --- [PROCESS_LISTS]
 
-    private static LutFormat ProcessList(string key, bool ctf) => Xml(key, document => ProcessLists.Read(document, key, ctf), (table, name) => ProcessLists.Written(table, name, ctf));
+    private static LutFormat ProcessList(string key, bool ctf)
+        => Xml(key, document => ProcessLists.Read(document, key, ctf), (table, name) => ProcessLists.Written(table, name, ctf));
 
     private static LutFormat Correction(string key, Seq<string> ancestors) => Xml(key, ProcessLists.Corrected, (table, name) => ProcessLists.Correction(table, name, ancestors));
 
@@ -176,10 +177,11 @@ public sealed partial class LutFormat {
             return Fault.Of(ImagingReason.Malformed, new Vector3(rows.AsSpan(6 * row, 3)), line(row + 2));
         }
 
-        Option<int> Node(int row) => new Vector3(rows.AsSpan(6 * row, 3)) switch {
-            var index when Vector3.Clamp(Vector3.Truncate(index), Vector3.Zero, new Vector3(size - 1)) == index => ((int)index.Z * size + (int)index.Y) * size + (int)index.X,
-            _ => None,
-        };
+        Option<int> Node(int row)
+            => new Vector3(rows.AsSpan(6 * row, 3)) switch {
+                var index when Vector3.Clamp(Vector3.Truncate(index), Vector3.Zero, new Vector3(size - 1)) == index => ((int)index.Z * size + (int)index.Y) * size + (int)index.X,
+                _ => None,
+            };
     }
 
     private static Fin<ColorTransform> ParseSpiMatrix(Memory<char> text)
@@ -227,15 +229,15 @@ public sealed partial class LutFormat {
                new Section(legible.IsSome ? "" : string.Create(CultureInfo.InvariantCulture, $"{Mesh} {int.Log2(lattice.Size - 1)} {depth.Bits}\n"), ramp.Length, ramp.Length, at => ramp[at]),
                new Section("", codes.Length, 3, at => codes[at]));
 
-    private static bool Ramped(float[] mesh) => mesh[^1] >= mesh.Length - 1 && Distance.Chebyshev(mesh, Generate.LinearSpacedMap(mesh.Length, 0d, mesh[^1], static value => (float)value)) <= 1f;
+    private static bool Ramped(float[] mesh)
+        => mesh[^1] >= mesh.Length - 1 && Distance.Chebyshev(mesh, Generate.LinearSpacedMap(mesh.Length, 0d, mesh[^1], static value => (float)value)) <= 1f;
 
     private static float[] Quantized(float[] values, Quantizer levels) {
         levels.Coded(values, values);
         return values;
     }
 
-    private static Option<int> Inferred(float maximum)
-        => maximum < 128f ? None : Seq(8, 10, 12).Find(bits => maximum <= 2f * ((1 << bits) - 1) + 1f) | Some(16);
+    private static Option<int> Inferred(float maximum) => maximum < 128f ? None : Seq(8, 10, 12).Find(bits => maximum <= 2f * ((1 << bits) - 1) + 1f) | Some(16);
 
     // --- [CINESPACE]
 
@@ -424,7 +426,8 @@ public sealed partial class LutFormat {
 
     internal static Option<Vector3> Triple(string text) => Numbers(text).Bind(static values => values is [var r, var g, var b] ? Some(new Vector3(r, g, b)) : None);
 
-    private static Option<(Vector3 Low, Vector3 High)> Interval(string text) => Numbers(text).Bind(static values => values is [var low, var high] ? Some((new Vector3(low), new Vector3(high))) : None);
+    private static Option<(Vector3 Low, Vector3 High)> Interval(string text)
+        => Numbers(text).Bind(static values => values is [var low, var high] ? Some((new Vector3(low), new Vector3(high))) : None);
 
     private static unsafe void Parsed(ReadOnlySpan<char> text, ReadOnlySpan<System.Range> tokens, Span<float> values) {
         fixed (char* start = text)
@@ -492,7 +495,9 @@ public sealed partial class LutFormat {
                     Encoding.UTF8.GetBytes(first is 0 ? section.Head : "", text);
                     Range(first, int.Min(ValuesPerBlock, section.Count - first)).Iter(at => {
                         Span<byte> span = text.GetSpan(32);
-                        _ = section.Value(at).TryFormat(span, out int written, default, CultureInfo.InvariantCulture);
+                        int written = section.Value(at).TryFormat(span, out int count, default, CultureInfo.InvariantCulture)
+                            ? count
+                            : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"{span.Length} bytes hold no text of {section.Value(at)}"));
                         span[written] = (byte)(at % section.Width == section.Width - 1 ? '\n' : ' ');
                         text.Advance(written + 1);
                     });

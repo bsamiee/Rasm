@@ -59,8 +59,7 @@ internal sealed record Parameters(ImmutableArray<byte> Bytes, Seq<Binding> Bindi
 
     internal KernelDispatch Called(string function) => new(typeof(KernelDispatch).Assembly, function, Aligned(s_span));
 
-    private Parameters Aligned(int alignment)
-        => Bytes.Length % alignment is 0 ? this : this with { Bytes = Bytes.AddRange(new byte[alignment - Bytes.Length % alignment]) };
+    private Parameters Aligned(int alignment) => Bytes.Length % alignment is 0 ? this : this with { Bytes = Bytes.AddRange(new byte[alignment - Bytes.Length % alignment]) };
 
     private static class Slots<T> where T : unmanaged {
         internal static readonly Seq<int> s_offsets = Within(typeof(T)).Map(static slot => slot.Shift + (slot.Path.IsEmpty ? 0 : Offset([.. slot.Path]))).Strict();

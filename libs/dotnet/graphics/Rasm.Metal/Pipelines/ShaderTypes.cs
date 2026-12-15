@@ -30,15 +30,18 @@ public static class ShaderTypes {
     // --- [ITEMS]
 
     extension(WrapMode item) {
-        internal rasm_metal_wrap_mode_code Code => item.Map(black: rasm_metal_wrap_mode_code.black, clamp: rasm_metal_wrap_mode_code.clamp, periodic: rasm_metal_wrap_mode_code.periodic, mirror: rasm_metal_wrap_mode_code.mirror);
+        internal rasm_metal_wrap_mode_code Code
+            => item.Map(black: rasm_metal_wrap_mode_code.black, clamp: rasm_metal_wrap_mode_code.clamp, periodic: rasm_metal_wrap_mode_code.periodic, mirror: rasm_metal_wrap_mode_code.mirror);
     }
 
     extension(Sampling item) {
-        internal rasm_metal_sampling_code Code => item.Map(nearest: rasm_metal_sampling_code.nearest, linear: rasm_metal_sampling_code.linear, cubic: rasm_metal_sampling_code.cubic, lanczos: rasm_metal_sampling_code.lanczos);
+        internal rasm_metal_sampling_code Code
+            => item.Map(nearest: rasm_metal_sampling_code.nearest, linear: rasm_metal_sampling_code.linear, cubic: rasm_metal_sampling_code.cubic, lanczos: rasm_metal_sampling_code.lanczos);
     }
 
     extension(JpegColor item) {
-        internal Jpeg_color_code Code => item.Map(
+        internal Jpeg_color_code Code
+            => item.Map(
             luminance: Jpeg_color_code.luminance, ratio444: Jpeg_color_code.ratio444, ratio422: Jpeg_color_code.ratio422, ratio420: Jpeg_color_code.ratio420,
             ratio411: Jpeg_color_code.ratio411, ratio410: Jpeg_color_code.ratio410, rgb: Jpeg_color_code.rgb, cmyk: Jpeg_color_code.cmyk, ycck: Jpeg_color_code.ycck);
     }
@@ -48,7 +51,8 @@ public static class ShaderTypes {
     }
 
     extension(BlendingMode item) {
-        internal Blending_mode_code Code => item.Map(
+        internal Blending_mode_code Code
+            => item.Map(
             normal: Blending_mode_code.normal, multiply: Blending_mode_code.multiply, screen: Blending_mode_code.screen, overlay: Blending_mode_code.overlay, darken: Blending_mode_code.darken,
             lighten: Blending_mode_code.lighten, colorDodge: Blending_mode_code.color_dodge, colorBurn: Blending_mode_code.color_burn, hardLight: Blending_mode_code.hard_light,
             softLight: Blending_mode_code.soft_light, difference: Blending_mode_code.difference, exclusion: Blending_mode_code.exclusion, hue: Blending_mode_code.hue,
@@ -67,19 +71,22 @@ public static class ShaderTypes {
     }
 
     extension(HueCurveKind item) {
-        internal Hue_curve_kind_code Code => item.Map(
+        internal Hue_curve_kind_code Code
+            => item.Map(
             hueHue: Hue_curve_kind_code.hue_hue, hueSat: Hue_curve_kind_code.hue_sat, hueLum: Hue_curve_kind_code.hue_lum, lumSat: Hue_curve_kind_code.lum_sat,
             satSat: Hue_curve_kind_code.sat_sat, lumLum: Hue_curve_kind_code.lum_lum, satLum: Hue_curve_kind_code.sat_lum, hueFx: Hue_curve_kind_code.hue_fx);
     }
 
     extension(Fractal item) {
-        internal rasm_metal_fractal_code Code => item.Map(
+        internal rasm_metal_fractal_code Code
+            => item.Map(
             fbm: rasm_metal_fractal_code.fbm, multifractal: rasm_metal_fractal_code.multifractal, heteroTerrain: rasm_metal_fractal_code.hetero_terrain,
             hybridMultifractal: rasm_metal_fractal_code.hybrid_multifractal, ridgedMultifractal: rasm_metal_fractal_code.ridged_multifractal);
     }
 
     extension(VoronoiFeature item) {
-        internal rasm_metal_voronoi_feature_code Code => item.Map(
+        internal rasm_metal_voronoi_feature_code Code
+            => item.Map(
             f1: rasm_metal_voronoi_feature_code.f1, f2: rasm_metal_voronoi_feature_code.f2, distanceToEdge: rasm_metal_voronoi_feature_code.distance_to_edge, nSphereRadius: rasm_metal_voronoi_feature_code.n_sphere_radius);
     }
 
@@ -88,7 +95,8 @@ public static class ShaderTypes {
     }
 
     extension(WaveProfile item) {
-        public rasm_metal_wave_profile_code Code => item.Map(sine: rasm_metal_wave_profile_code.sine, saw: rasm_metal_wave_profile_code.saw, triangle: rasm_metal_wave_profile_code.triangle, square: rasm_metal_wave_profile_code.square);
+        public rasm_metal_wave_profile_code Code
+            => item.Map(sine: rasm_metal_wave_profile_code.sine, saw: rasm_metal_wave_profile_code.saw, triangle: rasm_metal_wave_profile_code.triangle, square: rasm_metal_wave_profile_code.square);
     }
 
     extension(Separation item) {
@@ -100,7 +108,8 @@ public static class ShaderTypes {
     }
 
     extension(GradientKind item) {
-        internal Gradient_kind_code Code => item.Map(linear: Gradient_kind_code.linear, radial: Gradient_kind_code.radial, angular: Gradient_kind_code.angular, box: Gradient_kind_code.box);
+        internal Gradient_kind_code Code
+            => item.Map(linear: Gradient_kind_code.linear, radial: Gradient_kind_code.radial, angular: Gradient_kind_code.angular, box: Gradient_kind_code.box);
     }
 
     extension(GridPattern item) {
@@ -108,7 +117,8 @@ public static class ShaderTypes {
     }
 
     extension(SpotFunction item) {
-        public rasm_metal_spot_function_code Code => item.Map(
+        public rasm_metal_spot_function_code Code
+            => item.Map(
             round: rasm_metal_spot_function_code.round, ellipse: rasm_metal_spot_function_code.ellipse, diamond: rasm_metal_spot_function_code.diamond, square: rasm_metal_spot_function_code.square,
             line: rasm_metal_spot_function_code.line, wavyLine: rasm_metal_spot_function_code.wavy_line, cross: rasm_metal_spot_function_code.cross);
     }
@@ -390,6 +400,21 @@ internal static partial class ParameterMaps {
     internal static partial Log_curve_parameters Map(LogCurve source);
 
     internal static partial Affine_parameters Map(ColorTransform.Affine source);
+
+    internal static Range_parameters Map(ColorTransform.Range range)
+        => range.Minimum.Match(
+            Some: bottom => range.Maximum.Match(
+                Some: top => {
+                    float gain = top.In == bottom.In ? 0f : (top.Out - bottom.Out) / (top.In - bottom.In);
+                    return new Range_parameters {
+                        gain = gain, offset = bottom.Out - bottom.In * gain, low = range.Clamps ? float.MinNumber(bottom.Out, top.Out) : float.NegativeInfinity,
+                        high = range.Clamps ? float.MaxNumber(bottom.Out, top.Out) : float.PositiveInfinity,
+                    };
+                },
+                None: () => new Range_parameters { gain = 1f, offset = bottom.Out - bottom.In, low = bottom.Out, high = float.PositiveInfinity }),
+            None: () => range.Maximum.Match(
+                Some: static top => new Range_parameters { gain = 1f, offset = top.Out - top.In, low = float.NegativeInfinity, high = top.Out },
+                None: static () => new Range_parameters { gain = 1f, low = float.NegativeInfinity, high = float.PositiveInfinity }));
 
     [MapperIgnoreTarget(nameof(Primary_parameters.luminance), Justification = "Supplied by working gamut in ShaderCalls")]
     [MapProperty(nameof(PrimaryCorrection.ClampBlack), nameof(Primary_parameters.clamp_black))]

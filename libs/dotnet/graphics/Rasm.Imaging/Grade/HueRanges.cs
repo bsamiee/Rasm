@@ -14,18 +14,22 @@ public sealed partial class HueRange {
     public Vector3 Width { get; }
     public Vector3 Softness { get; }
 
-    public HueRange Around(Vector3 light)
+    public Fin<HueRange> Around(Vector3 light)
         => (High: float.Max(light.X, float.Max(light.Y, light.Z)), Low: float.Min(light.X, float.Min(light.Y, light.Z))) switch {
-            (var high, var low) when high > low => Create(
+            (var high, var low) when high > low => TryCreate(
                 Center with {
-                    X = ((light.X >= high, light.Y >= high) switch {
+                    X = (light.X >= high, light.Y >= high) switch {
                         (true, _) => 1f + (light.Y - light.Z) / (high - low),
                         (false, true) => 3f + (light.Z - light.X) / (high - low),
                         (false, false) => 5f + (light.X - light.Y) / (high - low),
-                    }) / 6f,
+                    } / 6f,
                 },
                 Width,
-                Softness),
+                Softness,
+                out HueRange? range,
+                out Fault<ImagingReason>? fault)
+                ? range
+                : fault,
             _ => this,
         };
 

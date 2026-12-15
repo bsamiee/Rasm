@@ -44,8 +44,6 @@ internal static class Statistics {
     internal static PixelExtent Texel { get; } = PixelExtent.Validated(1, 1).ThrowIfFail();
     internal static PixelExtent Bounds { get; } = PixelExtent.Validated(2, 1).ThrowIfFail();
 
-    private const int MaximumCells = 1 << 24;
-    private const int ExactBins = 1 << 15;
     private const int RegionCount = 8;
 
     private static readonly Rectangle s_texel = new(0, 0, 1, 1);
@@ -212,7 +210,7 @@ internal static class Statistics {
     private static IO<Unit> Tallied(Target target, Scope kind, Func<PixelExtent, KernelDispatch> placement) {
         PixelExtent plot = Plot(kind, target.Extent);
         return (
-            from bounded in IO.lift(Fault.Unless((long)plot.Width * plot.Height < MaximumCells, MetalReason.Oversize, (plot.Width, plot.Height)))
+            from bounded in IO.lift(Fault.Unless((long)plot.Width * plot.Height < 1 << 24, MetalReason.Oversize, (plot.Width, plot.Height)))
             from cells in target.Scratch
             from placed in target.Scope.Dispatch(placement(plot), cells, [target.Source])
             from counted in target.Scope.Execute(new CellCounts(target.Extent, plot, kind.Planes), [cells], [target.Destination])
@@ -223,7 +221,7 @@ internal static class Statistics {
         uint entries = (uint)histogram.Bins;
         nuint length = entries * (nuint)histogram.Planes * sizeof(uint);
         return (
-            from bounded in IO.lift(Fault.Unless(histogram.Bins is > 0 and <= ExactBins, MetalReason.Oversize, histogram.Bins))
+            from bounded in IO.lift(Fault.Unless(histogram.Bins is > 0 and <= 1 << 15, MetalReason.Oversize, histogram.Bins))
             from counts in target.Scope.Rented(length)
             from cleared in IO.lift(() => {
                 using NSAutoreleasePool pool = new();
@@ -353,7 +351,7 @@ internal static class Statistics {
     internal static Fin<MeasuredValue> Read(Measurement measurement, ReadOnlyMemory2D<Vector4> texels)
         => measurement switch {
             Measurement.Luminance luminance => Counted(texels.Span[0, 0], luminance.Statistic).Map(static MeasuredValue (texel) => new MeasuredValue.Statistic(texel)),
-            Measurement.Percentiles percentiles => Leveled(texels, percentiles),
+            Measurement.Percentiles percentiles => Counted(texels.Span[0, 0], (percentiles.Low, percentiles.High)).Map(MeasuredValue (low) => new MeasuredValue.Levels(low.X, texels.Span[0, 1].X)),
             Measurement.Metering metering => Counted(texels.Span[0, 0], metering.Meter).Map(static MeasuredValue (texel) => new MeasuredValue.Stops((float)(double.Log2(Metering.MiddleGray) - texel.X))),
             Measurement.Scope scope => new MeasuredValue.Counts(Planes(texels, scope.Kind.Planes)),
             Measurement.Clipping => new MeasuredValue.Clipped(Channels(texels.Span[0, 0]), Channels(texels.Span[0, 1])),
@@ -367,34 +365,29 @@ internal static class Statistics {
                 .Traverse(identity).As()
                 .Bind(colors => ChartSamples.Validated(patches.Placement.Chart, patches.Working, colors))
                 .Map(static MeasuredValue (samples) => new MeasuredValue.Patches(samples)),
-            Measurement.Comparison => Compared(texels),
+            Measurement.Comparison => PixelExtent.Validated(texels.Width, texels.Height - 1).Map(MeasuredValue (extent) => {
+                Vector4 totals = texels.Span[extent.Height, 0];
+                double peak = double.Max(1d, totals.Z);
+                return new MeasuredValue.Comparison(
+                    10d * double.Log10(peak * peak * 3d * extent.Width * extent.Height / totals.X),
+                    totals.Y > 0f ? Some(double.Sqrt(totals.X / (double)totals.Y)) : None,
+                    new PixelFrame(Point.Empty, extent, extent, new PixelContent.Values(), block => texels.Span[..extent.Height, ..].CopyTo(MemoryMarshal.Cast<float, Vector4>(block))));
+            }),
             Measurement.Temperature temperature => Counted(texels.Span[0, 0], temperature.Region).Bind(texel => temperature.Working.Temperature(texel.AsVector3() / texel.W)).Map(static MeasuredValue (value) => new MeasuredValue.Cct(value)),
         };
 
-    private static Fin<MeasuredValue> Leveled(ReadOnlyMemory2D<Vector4> texels, Measurement.Percentiles percentiles)
-        => Counted(texels.Span[0, 0], (percentiles.Low, percentiles.High)).Map(MeasuredValue (low) => new MeasuredValue.Levels(low.X, texels.Span[0, 1].X));
-
     private static Fin<Vector4> Counted(Vector4 texel, object subject) => Fault.Unless(texel.W > 0f, ImagingReason.NoSamples, subject).Map(_ => texel);
 
-    private static ImmutableArray<int> Channels(Vector4 counts) => [.. Seq(counts.X, counts.Y, counts.Z).Map(static count => int.CreateSaturating(float.Round(count, MidpointRounding.ToEven)))];
+    private static ImmutableArray<int> Channels(Vector4 counts)
+        => [.. Seq(counts.X, counts.Y, counts.Z).Map(static count => int.CreateSaturating(float.Round(count, MidpointRounding.ToEven)))];
 
     private static Seq<ReadOnlyMemory2D<float>> Planes(ReadOnlyMemory2D<Vector4> texels, int planes)
         => toSeq(Range(0, planes)).Map(plane => new ReadOnlyMemory2D<float>(
-            Range(0, texels.Height).SelectMany(row => MemoryMarshal.Cast<Vector4, float>(texels.Span.GetRowSpan(row)).AsSpan2D(texels.Width, 4).GetColumn(plane).ToArray()).ToArray(),
+            [.. Range(0, texels.Height).SelectMany(row => MemoryMarshal.Cast<Vector4, float>(texels.Span.GetRowSpan(row)).AsSpan2D(texels.Width, 4).GetColumn(plane).ToArray())],
             texels.Height, texels.Width)).Strict();
 
     private static Seq<PaletteEntry> Entries(ReadOnlyMemory2D<Vector4> texels, int top)
         => toSeq(Range(0, texels.Width)).Map(at => new PaletteEntry(texels.Span[top, at].AsVector3(), texels.Span[top + 1, at].AsVector2(), texels.Span[top, at].W)).Filter(static entry => entry.Share > 0f);
-
-    private static Fin<MeasuredValue> Compared(ReadOnlyMemory2D<Vector4> texels)
-        => PixelExtent.Validated(texels.Width, texels.Height - 1).Map(MeasuredValue (extent) => {
-            Vector4 totals = texels.Span[extent.Height, 0];
-            double peak = double.Max(1d, totals.Z);
-            return new MeasuredValue.Comparison(
-                10d * double.Log10(peak * peak * 3d * extent.Width * extent.Height / totals.X),
-                totals.Y > 0f ? Some(double.Sqrt(totals.X / (double)totals.Y)) : None,
-                new PixelFrame(Point.Empty, extent, extent, new PixelContent.Values(), block => texels.Span[..extent.Height, ..].CopyTo(MemoryMarshal.Cast<float, Vector4>(block))));
-        });
 
     private static Fin<MeasuredValue> Lit(ReadOnlyMemory2D<Vector4> texels, Gamut working, int clusters)
         => Counted(texels.Span[0, s_steepest + 1], working).Map(MeasuredValue (_) => {

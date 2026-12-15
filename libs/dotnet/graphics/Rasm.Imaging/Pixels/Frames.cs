@@ -34,9 +34,11 @@ public sealed partial class PixelExtent {
 [ValueObject<float>(ConversionToKeyMemberType = ConversionOperatorsGeneration.None, UnsafeConversionToKeyMemberType = ConversionOperatorsGeneration.Implicit, SkipIParsable = true, AdditionOperators = OperatorsGeneration.None, SubtractionOperators = OperatorsGeneration.None, MultiplyOperators = OperatorsGeneration.None, DivisionOperators = OperatorsGeneration.None)]
 [ValidationError<Fault<ImagingReason>>]
 public sealed partial class ShortSideLength {
-    public static ShortSideLength Of(double pixels, PixelExtent at) => Create((float)pixels / at.ShortSide);
+    public static Fin<ShortSideLength> Of(double pixels, PixelExtent at) => Validated((float)pixels / at.ShortSide);
 
-    public static ShortSideLength Across(float share, PixelExtent at) => Create(share * ((float)int.Max(at.Width, at.Height) / at.ShortSide));
+    public static Fin<ShortSideLength> Across(float share, PixelExtent at) => Validated(share * ((float)int.Max(at.Width, at.Height) / at.ShortSide));
+
+    private static Fin<ShortSideLength> Validated(float share) => TryCreate(share, out ShortSideLength? length, out Fault<ImagingReason>? fault) ? length : fault;
 
     public double Pixels(PixelExtent extent) => (double)_value * extent.ShortSide;
 

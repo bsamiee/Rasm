@@ -66,19 +66,22 @@ public sealed partial class EffectFamily {
     public string Caption { get; }
 }
 
-public abstract record EffectKind(Guid Id, string Name, EffectStage Stage, EffectFamily Family) {
+public abstract record EffectKind(Guid Id, EffectStage Stage, EffectFamily Family) {
     private const string Discriminator = "$type";
 
     public bool Mixes { get; init; } = true;
     public bool Initial { get; init; }
     public Option<Property<Effect>> Main { get; init; }
+    public Option<string> Preset { get; init; }
+
+    public abstract Type StateType { get; }
 
     public abstract Effect First { get; }
 
     public abstract Seq<Effect> Around(Effect effect, int count);
 
     public static EffectKind<T> Of<T>(Guid id, EffectStage stage, EffectFamily family, Option<Property<Effect>> main = default) where T : class, IEffect<T>
-        => new(id, typeof(T).Name, stage, family, T.Default) { Main = main };
+        => new(id, stage, family, T.Default) { Main = main };
 
     // --- [STORED_TEXT]
 
@@ -95,10 +98,12 @@ public abstract record EffectKind(Guid Id, string Name, EffectStage Stage, Effec
         };
 }
 
-public sealed record EffectKind<T>(Guid Id, string Name, EffectStage Stage, EffectFamily Family, T State) : EffectKind(Id, Name, Stage, Family) where T : class, IEffect<T> {
+public sealed record EffectKind<T>(Guid Id, EffectStage Stage, EffectFamily Family, T State) : EffectKind(Id, Stage, Family) where T : class, IEffect<T> {
+    public override Type StateType => typeof(T);
+
     public override Effect First => new Effect<T>(Id, this, State);
 
-    public override Seq<Effect> Around(Effect effect, int count) => Main.IfNone(static () => Property.Of((Effect held) => held.Mix)).Across(effect, count);
+    public override Seq<Effect> Around(Effect effect, int count) => Main.IfNone(static () => Property.Of(static (Effect held) => held.Mix)).Across(effect, count);
 
     internal override Fin<Effect> Decoded(Guid id, bool on, float mix, JsonNode state, JsonSerializerOptions options)
         => Try.lift(() => Optional(Laid(JsonSerializer.SerializeToNode(State, options), state).Deserialize<T>(options))).Run()
@@ -110,7 +115,7 @@ public sealed record EffectKind<T>(Guid Id, string Name, EffectStage Stage, Effe
 }
 
 public abstract record Effect(Guid Id, EffectKind Kind) : IDomains<Effect> {
-    public static Seq<DomainRule<Effect>> Domains { get; } = [DomainRule.Of((Effect effect) => effect.Mix, static _ => Scale.Percent)];
+    public static Seq<DomainRule<Effect>> Domains { get; } = [DomainRule.Of(static (Effect effect) => effect.Mix, static _ => Scale.Percent)];
 
     public bool On { get; init; } = true;
     public float Mix { get; init; } = 1f;
@@ -127,7 +132,7 @@ public abstract record Effect(Guid Id, EffectKind Kind) : IDomains<Effect> {
     public static Property<Effect, TValue> Setting<T, TValue>(Expression<Func<T, TValue>> member) where T : class, IEffect<T> where TValue : notnull
         => Property.Of(member).Under<Effect>(
             static effect => effect is Effect<T> held ? Some(held.State) : None,
-            static (effect, state) => effect is Effect<T> held ? Fin.Succ<Effect>(held with { State = state }) : Fault.Of(ImagingReason.Mismatch, effect.Kind.Id));
+            static (effect, state) => effect is Effect<T> held ? held with { State = state } : Fault.Of(ImagingReason.Mismatch, effect.Kind.Id));
 }
 
 public abstract record EffectReader<TResult> {

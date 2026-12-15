@@ -11,7 +11,7 @@ namespace Darkroom.Catalog;
 internal sealed record DamageMark(float Likelihood, Hold Hold, float White) {
     public static DamageMark Default { get; } = new(0f, Hold.Create(NodaTime.Duration.FromSeconds(6d / 24d)), 0f);
 
-    public FilmMark Marked(NodaTime.Duration time, int seed) => new(Likelihood, White, NoiseStream.FilmMarks.Seed(seed, Hold.Period(time)));
+    public FilmMark Marked(NodaTime.Duration time, int seed) => new(Likelihood, White, NoiseSequence.FilmMarks.Seed(seed, Hold.Period(time)));
 }
 
 internal sealed record FilmSpots(DamageMark Mark, PointCells Cells) {
@@ -38,7 +38,7 @@ internal sealed record FilmDamage(
         return (marked ? Some<PixelPass>(state.Marked(input, context.Extent, time, clock)) : None) switch {
             var film when state.WeaveX.IsNone && state.WeaveY.IsNone => film,
             var film => PoseShake.Validated(
-                    state.WeaveRate, new Vector2(state.WeaveX.Share, state.WeaveY.Share), 0f, 1f, NoiseBasis.Perlin.Default.Noise.Octaves, NoiseStream.FilmWeave.Seed(state.Seed))
+                    state.WeaveRate, new Vector2(state.WeaveX.Share, state.WeaveY.Share), 0f, 1f, NoiseBasis.Perlin.Default.Noise.Octaves, NoiseSequence.FilmWeave.Seed(state.Seed))
                 .Map(shake => Some(film.IfNone(input).Through(
                     new CoordinateMap.Shaken(shake, clock, Matrix3x2.Identity, Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp))))),
         };
@@ -56,5 +56,5 @@ internal sealed record FilmFlicker(float Depth, float Rate, int Seed, Timing Tim
     public static Fin<Option<PixelPass>> Pass(FilmFlicker state, PixelPass input, PassContext context)
         => state.Depth is 0f ? None
             : Some<PixelPass>(new PixelPass.Generated(context.Extent, new ProceduralField.Flicker(
-                input, state.Depth, (float)state.Timing.At(context).TotalSeconds * state.Rate, NoiseStream.FilmFlicker.Seed(state.Seed))));
+                input, state.Depth, (float)state.Timing.At(context).TotalSeconds * state.Rate, NoiseSequence.FilmFlicker.Seed(state.Seed))));
 }

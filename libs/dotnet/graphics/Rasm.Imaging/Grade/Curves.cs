@@ -78,7 +78,10 @@ public sealed partial class GradingHueCurve {
     public HashMap<HueCurveKind, ToneCurve> Curves { get; }
     public HashMap<HueCurveKind, CurveFrame> Frames { get; }
 
-    public static GradingHueCurve Neutral(GradingStyle style) => new(toHashMap(HueCurveKind.Items.Select(kind => (kind, kind.Neutral(kind.Frame(style))))), HashMap<HueCurveKind, CurveFrame>());
+    public static GradingHueCurve Neutral(GradingStyle style)
+        => new(toHashMap(HueCurveKind.Items.Select(kind => (kind, kind.Neutral(kind.Frame(style))))), HashMap<HueCurveKind, CurveFrame>());
+
+    public GradingHueCurve Reshaped(HueCurveKind kind, ToneCurve curve) => new(Curves.SetItem(kind, curve), Frames);
 
     public Option<ColorTransform> Graded(GradingStyle style, Gamut working)
         => Curves.Map((kind, curve) => (Curve: curve, Frame: Frames.Find(kind).IfNone(() => kind.Frame(style)))).Filter(static (kind, held) => !kind.IsIdentity(held.Curve, held.Frame)) switch {

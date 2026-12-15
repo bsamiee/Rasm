@@ -218,7 +218,8 @@ internal static class OpenExr {
             Colored(layer) ? file.Depth : OutputDepth.Float32,
             Colored(layer) && file.Depth == OutputDepth.Float16 ? PixelType.Half : PixelType.Float);
 
-    private static ChannelBuffer[] Buffers(ImageFile.Exr file, Seq<ExrLayer<PixelFrame>> layers, Box2i region) => [.. layers.AsEnumerable().SelectMany(layer => Buffers(file, layer, region))];
+    private static ChannelBuffer[] Buffers(ImageFile.Exr file, Seq<ExrLayer<PixelFrame>> layers, Box2i region)
+        => [.. layers.AsEnumerable().SelectMany(layer => Buffers(file, layer, region))];
 
     private static ChannelBuffer[] Buffers(ImageFile.Exr file, ExrLayer<PixelFrame> layer, Box2i region) {
         (Seq<string> names, OutputDepth depth, PixelType type) = Stored(file, layer);
@@ -279,8 +280,7 @@ internal static class OpenExr {
                 return Opened(result.Operation).Bind(_ => Optional(result.Value).ToFin(Fault.Of(ImagingReason.Refused, result.Status))).Map(part => Painted(part, chosen.Layout, canvas));
             });
 
-    private static Fin<Unit> Opened(ReaderResult result)
-        => result.IsSuccess ? unit : Fault.Of(ImagingReason.Refused, result.Status, inner: Optional(result.Error).Map(Error.New));
+    private static Fin<Unit> Opened(ReaderResult result) => result.IsSuccess ? unit : Fault.Of(ImagingReason.Refused, result.Status, inner: Optional(result.Error).Map(Error.New));
 
     private static Fin<(int Index, Header Header, ExrLayout Layout)> Chosen(Seq<Header> headers, Option<string> layer)
         => toSeq(headers.Map(static (header, index) => (Index: index, Header: header))

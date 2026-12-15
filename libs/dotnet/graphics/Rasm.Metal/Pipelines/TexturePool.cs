@@ -129,7 +129,13 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
             ignore(Shed(_disposed ? long.MaxValue : use - SpareReleases));
             Evicted(Idle(use).Where(stale => fresh[true].Any(made => made.Key.Replaces(stale.Key))));
             fresh[true].AsIterable().Iter(made => Settled(made.Key, new CacheEntry(made.Value, 0, use)));
-            return _disposed ? unit : Trimmed(use);
+            return (_disposed, (long)device.CurrentAllocatedSize - _budget) switch {
+                (true, _) or (_, <= 0L) => unit,
+                (false, var excess) => Evicted(toSeq(Idle(use).OrderBy(static idle => idle.Value.Use))
+                    .FoldWhile(
+                        (Excess: excess - Shed(use), Idle: Seq<KeyValuePair<TextureKey, CacheEntry>>()),
+                        static (trimmed, idle) => (trimmed.Excess - (long)idle.Value.Texture.AllocatedSize, trimmed.Idle.Add(idle)), static step => step.State.Excess > 0L).Idle),
+            };
         }
     }
 
@@ -153,15 +159,6 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
     }
 
     private IEnumerable<KeyValuePair<TextureKey, CacheEntry>> Idle(long use) => _entries.Where(entry => entry.Value.Holds is 0 && entry.Value.Use < use);
-
-    private Unit Trimmed(long use)
-        => ((long)device.CurrentAllocatedSize - _budget) switch {
-            <= 0L => unit,
-            long excess => Evicted(toSeq(Idle(use).OrderBy(static idle => idle.Value.Use))
-                .FoldWhile(
-                    (Excess: excess - Shed(use), Idle: Seq<KeyValuePair<TextureKey, CacheEntry>>()),
-                    static (trimmed, idle) => (trimmed.Excess - (long)idle.Value.Texture.AllocatedSize, trimmed.Idle.Add(idle)), static step => step.State.Excess > 0L).Idle),
-        };
 
     private Unit Evicted(IEnumerable<KeyValuePair<TextureKey, CacheEntry>> stale)
         => toSeq(stale).Strict().Iter(entry => {
@@ -208,8 +205,7 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
 
     internal Fin<IMTLTexture> Persistent(PixelExtent extent, int channels) => Created(extent, MTLStorageMode.Private, channels / 4);
 
-    internal Fin<IMTLBuffer> Private(nuint length)
-        => Optional(device.CreateBuffer(length, MTLResourceOptions.StorageModePrivate)).ToFin(Fault.Of(MetalReason.Refused, length));
+    internal Fin<IMTLBuffer> Private(nuint length) => Optional(device.CreateBuffer(length, MTLResourceOptions.StorageModePrivate)).ToFin(Fault.Of(MetalReason.Refused, length));
 
     private Fin<IMTLTexture> Created(PixelExtent extent, MTLStorageMode storage, int layers)
         => Bounded(extent).Bind(bounded => {
@@ -277,7 +273,8 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
         => file.Layer.Fold(new XxHash128().Text(file.Path).Flag(file.Layer.IsSome), static (digest, layer) => digest.Text(layer)).Integer(file.Content.Map(Straight).Match(Some: static straight => straight ? 2 : 1, None: static () => 0))
             .Flag(stamp.Exists).Integer(stamp.LastWriteTimeUtc.Ticks).Integer(stamp.Exists ? stamp.Length : 0L).GetCurrentHashAsUInt128();
 
-    internal static UInt128 Digest(TextureBinding.Texels table) => Memoized(table, static held => new XxHash128().Integer(held.Width).Bytes(MemoryMarshal.AsBytes(held.Values.AsSpan())));
+    internal static UInt128 Digest(TextureBinding.Texels table)
+        => Memoized(table, static held => new XxHash128().Integer(held.Width).Bytes(MemoryMarshal.AsBytes(held.Values.AsSpan())));
 
     internal static UInt128 Digest(PixelTable table) => Memoized(table, static held => new XxHash128().Integer(held.Width).Bytes(MemoryMarshal.AsBytes(held.Texels.AsSpan())));
 

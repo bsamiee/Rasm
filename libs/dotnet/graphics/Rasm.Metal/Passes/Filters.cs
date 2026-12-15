@@ -92,7 +92,8 @@ internal static class Filters {
 
     // --- [CONVOLUTION]
 
-    private static IO<Unit> Blur(Target target, double sigma, WrapMode border) => IO.lift(Gaussian.Kernel(sigma)).Bind(taps => Separate(target, new ImageFilter.Separable(taps, taps, border)));
+    private static IO<Unit> Blur(Target target, double sigma, WrapMode border)
+        => IO.lift(Gaussian.Kernel(sigma)).Bind(taps => Separate(target, new ImageFilter.Separable(taps, taps, border)));
 
     private static IO<Unit> Separate(Target target, ImageFilter.Separable separable)
         => Seq((Width: separable.Row.Length, Height: 1, Taps: separable.Row), (Width: 1, Height: separable.Column.Length, Taps: separable.Column))
@@ -110,18 +111,18 @@ internal static class Filters {
     private static IO<Unit> Box(Target target, int width, int height)
         => Separate(target, new ImageFilter.Separable([.. Enumerable.Repeat(1d / width, width)], [.. Enumerable.Repeat(1d / height, height)], WrapMode.Clamp));
 
-    private static Convolution Window(ImageFilter.Convolution kernel) => new() {
-        width = (uint)kernel.Width, height = (uint)kernel.Height, origin_x = -(kernel.Width / 2), origin_y = -(kernel.Height / 2),
-        across = kernel.Border.Code, down = kernel.Border.Code,
-    };
+    private static Convolution Window(ImageFilter.Convolution kernel)
+        => new() {
+            width = (uint)kernel.Width, height = (uint)kernel.Height, origin_x = -(kernel.Width / 2), origin_y = -(kernel.Height / 2),
+            across = kernel.Border.Code, down = kernel.Border.Code,
+        };
 
     private static bool Vertical(Convolution window) => window.width is 1 && window.height > 1;
 
     private static bool Tiled(Convolution window)
         => (Vertical(window) ? (Width: 8L, Height: 32L) : (Width: 32L, Height: 8L)) is var (width, height) && (width + window.width - 1L) * (height + window.height - 1L) <= 1024L;
 
-    private static IO<Unit> Convolve(Target target, ImageFilter.Convolution convolution)
-        => Convolve(target, Window(convolution), convolution.Weights.AsMemory());
+    private static IO<Unit> Convolve(Target target, ImageFilter.Convolution convolution) => Convolve(target, Window(convolution), convolution.Weights.AsMemory());
 
     private static IO<Unit> Convolve(Target target, Convolution window, ReadOnlyMemory<float> weights)
         => ((int)window.width, (int)window.height) switch {
@@ -343,23 +344,22 @@ internal static class Filters {
             from drawn in outlines.Strokes.Filter(static stroke => !stroke.Sources.IsEmpty).FoldM(
                 (Claims: Option<MPSTemporaryImage>.None, Layer: Option<MPSTemporaryImage>.None),
                 (state, stroke) => Draw(target, outlines, stroke, depth, state))
-            from backdrop in outlines.Paper.Match(Some: paper => Paper(target, paper), None: () => IO.pure(target.Source))
+            from backdrop in outlines.Paper.Match(
+                Some: paper => from light in target.Scope.Image(ShaderCalls.Lit(paper))
+                               from sheet in target.Scratch
+                               from filled in IO.lift(() => {
+                                   using MPSImageAdd covered = new(target.Scope.Encoder.Device) {
+                                       PrimaryScale = paper.Linear.W, SecondaryScale = 0f, PrimaryStrideInPixels = new MTLSize(0, 0, 0), SecondaryStrideInPixels = new MTLSize(0, 0, 0),
+                                   };
+                                   covered.EncodeToCommandBuffer(target.Scope.Settled(), light, light, sheet);
+                                   return unit;
+                               })
+                               select (MPSImage)sheet,
+                None: () => IO.pure(target.Source))
             from composited in drawn.Layer.Match(
                 Some: layer => target.Dispatch(ShaderCalls.Composited(outlines.Mode.Composite(outlines.Depth, outlines.Depth, 1f, [])), [backdrop, layer]),
                 None: () => target.Scope.Copy(backdrop, target.Destination, target.Extent))
             select composited).Bracket();
-
-    private static IO<MPSImage> Paper(Target target, SignalLight paper)
-        => from light in target.Scope.Image(ShaderCalls.Lit(paper))
-           from sheet in target.Scratch
-           from filled in IO.lift(() => {
-               using MPSImageAdd covered = new(target.Scope.Encoder.Device) {
-                   PrimaryScale = paper.Linear.W, SecondaryScale = 0f, PrimaryStrideInPixels = new MTLSize(0, 0, 0), SecondaryStrideInPixels = new MTLSize(0, 0, 0),
-               };
-               covered.EncodeToCommandBuffer(target.Scope.Settled(), light, light, sheet);
-               return unit;
-           })
-           select (MPSImage)sheet;
 
     private static IO<(Option<MPSTemporaryImage> Claims, Option<MPSTemporaryImage> Layer)> Draw(
         Target target, ImageFilter.Outlines outlines, ContourLine stroke, MPSImage depth, (Option<MPSTemporaryImage> Claims, Option<MPSTemporaryImage> Layer) state)

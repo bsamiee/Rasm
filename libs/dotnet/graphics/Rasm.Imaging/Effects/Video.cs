@@ -28,7 +28,8 @@ public sealed partial class VideoStandard {
 
     public static Transfer Encoding(EffectContext context) => context.Formed ? new Transfer.Linear() : context.Display.Encoding.Transfer;
 
-    public Fin<PixelPass> Decomposed(PixelPass input, EffectContext context, Func<PixelPass, Fin<PixelPass>> planes) => VideoSignal.Decomposed(input, Ybr, Encoding(context), planes);
+    public Fin<PixelPass> Decomposed(PixelPass input, EffectContext context, Func<PixelPass, Fin<PixelPass>> planes)
+        => VideoSignal.Decomposed(input, Ybr, Encoding(context), planes);
 }
 
 [ValueObject<int>(
@@ -90,18 +91,18 @@ public sealed record Glitch(
         ShortSideLength.Create(2f), ShortSideLength.Create(0.2f), 0f, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f, VideoStandard.Rec601, 0f, 0f, WrapMode.Periodic, 0);
 
     public static Glitch Corruption { get; } = Default with {
-        BlockWidth = ShortSideLength.Of(57.6d, PixelExtent.Reference),
-        BlockHeight = ShortSideLength.Of(57.6d, PixelExtent.Reference),
+        BlockWidth = ShortSideLength.Of(57.6d, PixelExtent.Reference).ThrowIfFail(),
+        BlockHeight = ShortSideLength.Of(57.6d, PixelExtent.Reference).ThrowIfFail(),
         BlockDensity = 0.2f,
-        BlockShift = ShortSideLength.Of(7.68d, PixelExtent.Reference),
+        BlockShift = ShortSideLength.Of(7.68d, PixelExtent.Reference).ThrowIfFail(),
         ChromaCorruption = 0.6f,
         Hold = Hold.Create(NodaTime.Duration.FromSeconds(0.5d)),
     };
 
     public static Glitch BlockGlitch { get; } = Default with {
         BlockDensity = 0.2f,
-        BlockShift = ShortSideLength.Of(96d, PixelExtent.Reference),
-        Split = ShortSideLength.Of(57.6d, PixelExtent.Reference),
+        BlockShift = ShortSideLength.Of(96d, PixelExtent.Reference).ThrowIfFail(),
+        Split = ShortSideLength.Of(57.6d, PixelExtent.Reference).ThrowIfFail(),
         Hold = Hold.Create(NodaTime.Duration.FromSeconds(1d / 12d)),
     };
 
@@ -165,7 +166,7 @@ public sealed record Glitch(
 
     private Vector2 Block(PixelExtent extent) => new((float)BlockWidth.Pixels(extent), (float)BlockHeight.Pixels(extent));
 
-    private HashSeed Field(EffectContext context) => HashSeed.Of(NoiseStream.Glitch, Seed, Hold.Period(Clock.At(context)));
+    private HashSeed Field(EffectContext context) => HashSeed.Of(NoiseSequence.Glitch, Seed, Hold.Period(Clock.At(context)));
 }
 
 public sealed record AnalogSync(
@@ -218,15 +219,14 @@ public sealed record AnalogChroma(
     [Description("Width of the cells chroma averages over along each line")]
     public Option<ShortSideLength> Pitch { get; init; }
 
-    public bool Filters(PixelExtent extent)
-        => Bandwidth.IsSome || Vertical.IsSome || Pitch.Exists(pitch => pitch.Pixels(extent) > 1d) || Delay is not 0f || CrossColor is not 0f;
+    public bool Filters(PixelExtent extent) => Bandwidth.IsSome || Vertical.IsSome || Pitch.Exists(pitch => pitch.Pixels(extent) > 1d) || Delay is not 0f || CrossColor is not 0f;
 }
 
 public sealed record AnalogNoise(
     [property: Description("Level of noise added to luma")] float Luma,
     [property: Description("Level of noise added to chroma")] float Chroma,
     [property: Description("Length noise smooths over along each line")] ShortSideLength Length) {
-    public static AnalogNoise Default { get; } = new(0f, 0f, ShortSideLength.Of(48d, PixelExtent.Reference));
+    public static AnalogNoise Default { get; } = new(0f, 0f, ShortSideLength.Of(48d, PixelExtent.Reference).ThrowIfFail());
 
     public bool Adds => Luma is not 0f || Chroma is not 0f;
 }
@@ -237,7 +237,7 @@ public sealed record AnalogSnow(
     [property: Description("Length of one streak of snow")] ShortSideLength Length,
     [property: Description("Dimming at the middle of a hum bar")] float Hum,
     [property: Description("Hum bars passing per second")] float HumRate) {
-    public static AnalogSnow Default { get; } = new(0f, 0f, ShortSideLength.Of(76.8d, PixelExtent.Reference), 0f, 60f / 1001f);
+    public static AnalogSnow Default { get; } = new(0f, 0f, ShortSideLength.Of(76.8d, PixelExtent.Reference).ThrowIfFail(), 0f, 60f / 1001f);
 
     public bool Falls => (Amount is not 0f && Density is not 0f) || Hum is not 0f;
 }
@@ -260,7 +260,7 @@ public sealed record AnalogVideo(
         new(VideoStandard.Rec601, ScanLines.Create(480), AnalogSync.Default, AnalogLuma.Default, AnalogChroma.Default, AnalogNoise.Default, AnalogSnow.Default);
 
     public static AnalogVideo ChromaBlur { get; } = Default with {
-        Chroma = AnalogChroma.Default with { Bandwidth = ShortSideLength.Of(128d / 3d, PixelExtent.Reference), Vertical = ShortSideLength.Of(12.8d / 3d, PixelExtent.Reference) },
+        Chroma = AnalogChroma.Default with { Bandwidth = ShortSideLength.Of(128d / 3d, PixelExtent.Reference).ThrowIfFail(), Vertical = ShortSideLength.Of(12.8d / 3d, PixelExtent.Reference).ThrowIfFail() },
     };
 
     public TelevisionSystem Television { get; init; } = TelevisionSystem.Ntsc;
@@ -289,7 +289,7 @@ public sealed record AnalogVideo(
            let sync = new PixelPass.Generated(offsets, new ProceduralField.VideoSync(
                Lines, Sync.Interlace * extent.ShortSide, (float)Sync.Jitter.Pixels(extent), taps, Sync.Wrinkle * extent.ShortSide, (float)Sync.WrinkleHeight.Pixels(extent),
                Sync.HeadSwitch * extent.ShortSide, (float)Sync.HeadSwitchHeight.Pixels(extent), (float)((1d - Phase((double)Sync.WrinkleRate * now)) * extent.Height),
-               (float)Sync.Bounce.Pixels(extent), HashSeed.Of(NoiseStream.VideoSync, Seed, Shot(now))))
+               (float)Sync.Bounce.Pixels(extent), HashSeed.Of(NoiseSequence.VideoSync, Seed, Shot(now))))
            select input.Through(new CoordinateMap.Composed(
                new CoordinateMap.Composed(
                    new CoordinateMap.Planar(
@@ -302,7 +302,7 @@ public sealed record AnalogVideo(
     private Fin<PixelPass> Signal(PixelPass signal, PixelExtent extent, float now)
         => from crossed in Chroma.CrossColor is 0f ? signal : Television.CrossColor(signal, extent.Width, Lines, Television.Frame(now), Chroma.CrossColor)
            from noised in Noise.Adds
-               ? VideoSignal.LineNoise(crossed, extent, Lines, Noise.Length.Pixels(extent), Noise.Luma, Noise.Chroma, HashSeed.Of(NoiseStream.VideoNoise, Seed, Shot(now)))
+               ? VideoSignal.LineNoise(crossed, extent, Lines, Noise.Length.Pixels(extent), Noise.Luma, Noise.Chroma, HashSeed.Of(NoiseSequence.VideoNoise, Seed, Shot(now)))
                : crossed
            from luma in LumaPlane(noised, extent, Luma.Bandwidth.Pixels(extent))
            from chroma in ChromaPlane(noised, extent)
@@ -336,7 +336,8 @@ public sealed record AnalogVideo(
     private static Fin<PixelPass> Rows(PixelPass plane, Fin<ImmutableArray<double>> taps)
         => taps.Map(PixelPass (kernel) => new PixelPass.Filtered(plane, new ImageFilter.Separable(kernel, [1d], WrapMode.Clamp)));
 
-    private static PixelPass.Filtered Derivative(PixelPass plane, ImmutableArray<float> weights) => new(plane, new ImageFilter.Convolution(weights.Length, 1, weights, WrapMode.Clamp));
+    private static PixelPass.Filtered Derivative(PixelPass plane, ImmutableArray<float> weights)
+        => new(plane, new ImageFilter.Convolution(weights.Length, 1, weights, WrapMode.Clamp));
 
     private static PixelPass Added(PixelPass plane, PixelPass other, float weight)
         => BlendingMode.Add.Composite(plane.Opaque, new PixelPass.Point(other.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(new Vector3(weight)))), 1f, []).WithAlpha(plane);
@@ -345,7 +346,7 @@ public sealed record AnalogVideo(
 
     private PixelPass.Positional Snowed(PixelPass input, PixelExtent extent, float now)
         => new(input, new PositionalOperation.Snow(
-            Lines, Snow.Length.Pixels(extent), Snow.Amount, Snow.Density, Snow.Hum, Phase((double)Snow.HumRate * now), Matrix.Luminance, HashSeed.Of(NoiseStream.VideoSnow, Seed, Shot(now))));
+            Lines, Snow.Length.Pixels(extent), Snow.Amount, Snow.Density, Snow.Hum, Phase((double)Snow.HumRate * now), Matrix.Luminance, HashSeed.Of(NoiseSequence.VideoSnow, Seed, Shot(now))));
 
     // --- [TIME]
 
@@ -368,15 +369,15 @@ public sealed record CrtDisplay(
     // --- [STATE]
 
     public static CrtDisplay Default { get; } =
-        new(PhosphorMask.SlotMask, ShortSideLength.Of(8d, PixelExtent.Reference), 0.8f, ScanLines.Create(480), Interlaced: false, 1f, 0f, 0f, 0f);
+        new(PhosphorMask.SlotMask, ShortSideLength.Of(8d, PixelExtent.Reference).ThrowIfFail(), 0.8f, ScanLines.Create(480), Interlaced: false, 1f, 0f, 0f, 0f);
 
     public static CrtDisplay CathodeRayTube { get; } = Default with {
         Mask = PhosphorMask.ApertureGrille,
-        Pitch = ShortSideLength.Of(3d, PixelExtent.Reference),
+        Pitch = ShortSideLength.Of(3d, PixelExtent.Reference).ThrowIfFail(),
         MaskStrength = 0.705394f,
         Lines = ScanLines.Create(240),
         ScanlineDepth = 0.5f,
-        Glow = ShortSideLength.Of(6.4d, PixelExtent.Reference),
+        Glow = ShortSideLength.Of(6.4d, PixelExtent.Reference).ThrowIfFail(),
         Curvature = 0.0497677f,
     };
 
@@ -401,15 +402,15 @@ public sealed record CrtDisplay(
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
         => !Lit && Glow.IsNone && Curvature is 0f ? Option<PixelPass>.None
-            : from glowed in Glowed(Collapsed(input, context), context.Extent)
+            : from glowed in Glowed(
+                  Collapse is 0f
+                      ? input
+                      : input.Through(new CoordinateMap.Planar(
+                          Matrix3x2.CreateScale(Vector2.One / Scales, context.Extent.Point(UnitPoint.Center.Vector)), Sampling.Linear, (WrapMode.Black, WrapMode.Black))),
+                  context.Extent)
               let rastered = Lit ? Rastered(glowed, context) : glowed
               from glassed in Curvature is 0f ? rastered : Glass(context.Extent).Map(glass => rastered.Through(glass))
               select Some(glassed);
-
-    private PixelPass Collapsed(PixelPass input, EffectContext context)
-        => Collapse is 0f ? input
-            : input.Through(new CoordinateMap.Planar(
-                Matrix3x2.CreateScale(Vector2.One / Scales, context.Extent.Point(UnitPoint.Center.Vector)), Sampling.Linear, (WrapMode.Black, WrapMode.Black)));
 
     private Fin<PixelPass> Glowed(PixelPass collapsed, PixelExtent extent)
         => Glow.Map(glow => (float)glow.Pixels(extent))

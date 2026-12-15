@@ -143,7 +143,7 @@ internal sealed record AnalogVideo(
            let sync = new PixelPass.Generated(offsets, new ProceduralField.VideoSync(
                Lines, Interlace * side, (float)Jitter.Pixels(extent), taps, Wrinkle * side, (float)WrinkleHeight.Pixels(extent), HeadSwitch * side,
                (float)HeadSwitchHeight.Pixels(extent), (float)((1d - Fraction((double)WrinkleRate * now)) * height), (float)Bounce.Pixels(extent),
-               NoiseStream.VideoSync.Seed(Seed, Shot(now))))
+               NoiseSequence.VideoSync.Seed(Seed, Shot(now))))
            select input.Through(new CoordinateMap.Composed(
                new CoordinateMap.Composed(
                    new CoordinateMap.Planar(Matrix3x2.CreateTranslation(0f, (float)(Fraction((double)RollRate * now) * height)), Sampling.Linear, (WrapMode.Periodic, WrapMode.Periodic)),
@@ -156,7 +156,7 @@ internal sealed record AnalogVideo(
         => from crossed in CrossColor is 0f ? signal
             : TelevisionSystem.Ntsc.CrossColor(signal, extent.Width, Lines, TelevisionSystem.Ntsc.Frame(now), CrossColor)
            from noised in this is { LumaNoise: 0f, ChromaNoise: 0f } ? crossed
-               : Video.LineNoise(crossed, extent, Lines, NoiseLength.Pixels(extent), LumaNoise, ChromaNoise, NoiseStream.VideoNoise.Seed(Seed, Shot(now)))
+               : Video.LineNoise(crossed, extent, Lines, NoiseLength.Pixels(extent), LumaNoise, ChromaNoise, NoiseSequence.VideoNoise.Seed(Seed, Shot(now)))
            from luma in Luma(noised, extent, LumaBandwidth.Pixels(extent))
            from chroma in Chroma(noised, extent)
            select (PixelPass)new PixelPass.Positional(
@@ -200,7 +200,7 @@ internal sealed record AnalogVideo(
 
     private PixelPass.Positional Snowed(PixelPass input, PixelExtent extent, float now)
         => new(input, new PositionalOperation.Snow(
-            Lines, SnowLength.Pixels(extent), Snow, SnowDensity, Hum, Fraction((double)HumRate * now), Matrix.Luminance, NoiseStream.VideoSnow.Seed(Seed, Shot(now))));
+            Lines, SnowLength.Pixels(extent), Snow, SnowDensity, Hum, Fraction((double)HumRate * now), Matrix.Luminance, NoiseSequence.VideoSnow.Seed(Seed, Shot(now))));
 
     // --- [TIME]
 

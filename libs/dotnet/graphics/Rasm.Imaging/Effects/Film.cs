@@ -14,7 +14,7 @@ namespace Rasm.Imaging.Effects;
 public sealed record FilmGrain(
     [property: Description("Deviation of the grain each light is multiplied by")] float Intensity,
     [property: Description("Deviation of the blur that sizes drawn grain")] ShortSideLength Size,
-    [property: Description("0 draws one grain for every channel, 1 its own grain per channel"), Range(0f, 1f)] float Chroma,
+    [property: Description("0 draws one grain for every channel, 1 its own grain per channel")][property: Range(0f, 1f)] float Chroma,
     int Seed,
     [property: Description("Weight of grain in shadows")] float Shadows,
     [property: Description("Weight of grain in midtones")] float Midtones,
@@ -25,7 +25,7 @@ public sealed record FilmGrain(
     [property: Description("Grain scan whose normal scores replace drawn grain")] Option<string> Scan,
     [property: Description("Width a grain scan spans across a picture")] ShortSideLength ScanSpan) : IEffect<FilmGrain> {
     public static FilmGrain Default { get; } = new(
-        0f, ShortSideLength.Of(1d, PixelExtent.Reference), 0f, 0, 1f, 1f, 1f, 0.09f, 0.41f, 0.5f, None, ShortSideLength.Of(PixelExtent.Reference.Width, PixelExtent.Reference));
+        0f, ShortSideLength.Of(1d, PixelExtent.Reference).ThrowIfFail(), 0f, 0, 1f, 1f, 1f, 0.09f, 0.41f, 0.5f, None, ShortSideLength.Of(PixelExtent.Reference.Width, PixelExtent.Reference).ThrowIfFail());
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
     public Hold Hold { get; init; } = Hold.MinValue;
@@ -38,7 +38,7 @@ public sealed record FilmGrain(
         => Grainless ? Option<PixelPass>.None
             : from scores in Scan.Traverse(scan => context.Image(scan).Bind(frame =>
                   GrainNoise.NormalScores(PixelPass.Of(frame.As(new PixelContent.Values())), frame.Extent, ScanSpan.Pixels(context.Extent)))).As()
-              let seed = HashSeed.Of(NoiseStream.FilmGrain, Seed, Hold.Period(Clock.At(context)))
+              let seed = HashSeed.Of(NoiseSequence.FilmGrain, Seed, Hold.Period(Clock.At(context)))
               let draw = scores
                   .Map<(ProceduralField Field, double Sigma)>(tile => (new ProceduralField.Tiled(tile, Matrix3x2.Identity, Some(seed)), 0d))
                   .IfNone(() => (new ProceduralField.Normals(seed, None), Size.Pixels(context.Extent)))
@@ -51,7 +51,7 @@ public sealed record FilmGrain(
 public sealed record SensorNoise(
     [property: Description("Photon noise deviation at middle gray")] float Shot,
     [property: Description("Noise floor deviation that no light level changes")] float Read,
-    [property: Description("0 draws one noise for every channel, 1 its own noise per channel"), Range(0f, 1f)] float Chroma,
+    [property: Description("0 draws one noise for every channel, 1 its own noise per channel")][property: Range(0f, 1f)] float Chroma,
     int Seed) : IEffect<SensorNoise> {
     public static SensorNoise Default { get; } = new(0.046875f * float.Sqrt(Metering.MiddleGray), 0f, 0f, 0);
 
@@ -64,7 +64,7 @@ public sealed record SensorNoise(
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
         => Silent ? Option<PixelPass>.None
-            : GrainNoise.Photon(input, Shot, Read, Chroma, context.Exposure, context.Working, HashSeed.Of(NoiseStream.SensorNoise, Seed, Hold.Period(Clock.At(context))))
+            : GrainNoise.Photon(input, Shot, Read, Chroma, context.Exposure, context.Working, HashSeed.Of(NoiseSequence.SensorNoise, Seed, Hold.Period(Clock.At(context))))
                 .Map(static pass => Some(pass));
 }
 
@@ -81,7 +81,7 @@ public sealed record FilmFlicker(
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
         => Depth is 0f ? Option<PixelPass>.None
             : Some<PixelPass>(new PixelPass.Generated(context.Extent, new ProceduralField.Flicker(
-                input, Depth, (float)Clock.At(context).TotalSeconds * Rate, HashSeed.Of(NoiseStream.FilmFlicker, Seed))));
+                input, Depth, (float)Clock.At(context).TotalSeconds * Rate, HashSeed.Of(NoiseSequence.FilmFlicker, Seed))));
 }
 
 public sealed record DamageMark(
@@ -90,11 +90,11 @@ public sealed record DamageMark(
     [property: Description("Share of marks drawn white, the rest dark")] float White) {
     public static DamageMark Default { get; } = new(0f, Hold.Create(NodaTime.Duration.FromSeconds(0.25d)), 0f);
 
-    public FilmMark Marked(NodaTime.Duration time, int seed) => new(Likelihood, White, HashSeed.Of(NoiseStream.FilmMarks, seed, Hold.Period(time)));
+    public FilmMark Marked(NodaTime.Duration time, int seed) => new(Likelihood, White, HashSeed.Of(NoiseSequence.FilmMarks, seed, Hold.Period(time)));
 }
 
 public sealed record FilmSpots(DamageMark Mark, PointCells Cells) {
-    public static FilmSpots Default { get; } = new(DamageMark.Default, new PointCells(ShortSideLength.Of(38.4d, PixelExtent.Reference), 0.02f, 0.4f, 1f, 0f, 0.3f));
+    public static FilmSpots Default { get; } = new(DamageMark.Default, new PointCells(ShortSideLength.Of(38.4d, PixelExtent.Reference).ThrowIfFail(), 0.02f, 0.4f, 1f, 0f, 0.3f));
 
     public SpotMarks Marked(NodaTime.Duration time, int seed) => new(Mark.Marked(time, seed), Cells);
 }
@@ -104,7 +104,7 @@ public sealed record FilmScratches(
     [property: Description("Scratches across the width of a picture")] float Count,
     ShortSideLength Width,
     [property: Description("Scratch changes per second")] float Rate) {
-    public static FilmScratches Default { get; } = new(DamageMark.Default with { White = 0.7f }, 3f, ShortSideLength.Of(1.536d, PixelExtent.Reference), 1.2f);
+    public static FilmScratches Default { get; } = new(DamageMark.Default with { White = 0.7f }, 3f, ShortSideLength.Of(1.536d, PixelExtent.Reference).ThrowIfFail(), 1.2f);
 }
 
 public sealed record FilmHairs(
@@ -115,7 +115,7 @@ public sealed record FilmHairs(
     [property: Description("Bend of a hair in hair lengths")] float Curl,
     [property: Description("Hair changes per second")] float Rate) {
     public static FilmHairs Default { get; } =
-        new(DamageMark.Default, 1f, ShortSideLength.Of(2.304d, PixelExtent.Reference), ShortSideLength.Of(153.6d, PixelExtent.Reference), 1f, 2.4f);
+        new(DamageMark.Default, 1f, ShortSideLength.Of(2.304d, PixelExtent.Reference).ThrowIfFail(), ShortSideLength.Of(153.6d, PixelExtent.Reference).ThrowIfFail(), 1f, 2.4f);
 }
 
 public sealed record FilmWeave([property: Description("Weave changes per second")] float Rate = 3f) {
@@ -146,7 +146,7 @@ public sealed record FilmDamage(FilmSpots Specks, FilmSpots Dirt, FilmSpots Blot
                 Hairs.Mark.Marked(time, Seed), Hairs.Count, (float)Hairs.Width.Pixels(context.Extent), (float)Hairs.Length.Pixels(context.Extent), Hairs.Curl, seconds * Hairs.Rate)))
             : None;
         return Weave.Moves
-            ? PoseShake.Validated(Weave.Rate, new Vector2(Weave.Across.Share, Weave.Down.Share), 0f, 1f, NoiseBasis.Perlin.Default.Noise.Octaves, HashSeed.Of(NoiseStream.FilmWeave, Seed))
+            ? PoseShake.Validated(Weave.Rate, new Vector2(Weave.Across.Share, Weave.Down.Share), 0f, 1f, NoiseBasis.Perlin.Default.Noise.Octaves, HashSeed.Of(NoiseSequence.FilmWeave, Seed))
                 .Map(shake => Some(marked.IfNone(input).Through(
                     new CoordinateMap.Shaken(shake, seconds, Matrix3x2.Identity, Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp)))))
             : marked;

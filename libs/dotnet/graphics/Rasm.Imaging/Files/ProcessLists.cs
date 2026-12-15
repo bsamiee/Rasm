@@ -149,7 +149,8 @@ internal static partial class ProcessLists {
             from indexed in inverted ? table : Indexed(node, scales.In, entries.Length / width, table)
             select indexed;
 
-        Fin<bool> Enabled(string name) => Attribute(node, name).Match(
+        Fin<bool> Enabled(string name)
+            => Attribute(node, name).Match(
             Some: value => parseBool(value).Filter(identity).ToFin(Fault.Of(ImagingReason.Malformed, (name, value), Line(node))),
             None: static () => false);
     }
@@ -376,13 +377,13 @@ internal static partial class ProcessLists {
 
     private static Option<Seq<XElement>> Nodes(Seq<ColorTransform> steps, bool ctf) => steps.TraverseM(step => Nodes(step, ctf)).As().Map(static nodes => nodes.Flatten());
 
-    private static XElement[] CorrectionNodes(XNamespace space, ColorTransform.Cdl cdl) => [
+    private static XElement[] CorrectionNodes(XNamespace space, ColorTransform.Cdl cdl)
+        => [
         new(space + SopNode, new XElement(space + nameof(cdl.Slope), LutFormat.Spaced(cdl.Slope)), new XElement(space + nameof(cdl.Offset), LutFormat.Spaced(cdl.Offset)), new XElement(space + nameof(cdl.Power), LutFormat.Spaced(cdl.Power))),
         new(space + SatNode, new XElement(space + nameof(cdl.Saturation), Invariant(cdl.Saturation))),
     ];
 
-    private static XElement Node(string name, params object?[] content)
-        => new(name, new XAttribute(InBitDepth, s_float), new XAttribute(OutBitDepth, s_float), content);
+    private static XElement Node(string name, params object?[] content) => new(name, new XAttribute(InBitDepth, s_float), new XAttribute(OutBitDepth, s_float), content);
 
     private static XElement Curved(string name, ColorTransform.ChannelCurve curve)
         => Node(
@@ -414,7 +415,8 @@ internal static partial class ProcessLists {
 
     private static Option<XElement> Child(XElement node, string name) => Children(node, name).Head;
 
-    private static Seq<XElement> Children(XElement node, string name) => toSeq(node.Elements()).Filter(element => string.Equals(element.Name.LocalName, name, StringComparison.OrdinalIgnoreCase));
+    private static Seq<XElement> Children(XElement node, string name)
+        => toSeq(node.Elements()).Filter(element => string.Equals(element.Name.LocalName, name, StringComparison.OrdinalIgnoreCase));
 
     private static Option<string> Attribute(XElement node, string name) => Optional(node.Attribute(name)?.Value);
 

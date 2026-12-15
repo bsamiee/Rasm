@@ -40,7 +40,7 @@ public static class GraphTraversals {
                new Reach<TVertex, TRead, TEdge>([], [], []).Joined([(root, first)], edges),
                state => state.Frontier.IsEmpty
                    ? IO.pure(Next.Done<Reach<TVertex, TRead, TEdge>, Reach<TVertex, TRead, TEdge>>(state))
-                   : state.Frontier.MapM(vertex => (read(vertex).Map(Fin.Succ) | @catch(static error => error.IsExpected && !error.IsCancellation, static error => IO.pure(Fin.Fail<TRead>(error))))
+                   : state.Frontier.MapM(vertex => (read(vertex).Map(Fin.Succ) | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static error => IO.pure(Fin.Fail<TRead>(error))))
                        .Map(reading => (vertex, reading))).Map(layer => Next.Loop<Reach<TVertex, TRead, TEdge>, Reach<TVertex, TRead, TEdge>>(state.Joined(layer, edges)))).As()
            select (walked.Order.ToBidirectionalGraph(
                    vertex => walked.Visits[vertex].Edges.Filter(edge => walked.Visits[edge.Source].Reading.IsFail || edge.Source.Equals(vertex)),
@@ -49,11 +49,13 @@ public static class GraphTraversals {
 
     private sealed record Reach<TVertex, TRead, TEdge>(Seq<TVertex> Order, HashMap<TVertex, (Fin<TRead> Reading, Seq<TEdge> Edges)> Visits, Seq<TVertex> Frontier)
         where TVertex : notnull where TEdge : IEdge<TVertex> {
-        public Reach<TVertex, TRead, TEdge> Joined(Seq<(TVertex Vertex, Fin<TRead> Reading)> layer, Func<TRead, Seq<TEdge>> edges)
-            => map(layer.Map(row => (row.Vertex, Visit: (row.Reading, Edges: row.Reading.ToSeq().Bind(edges).Strict()))).Strict(), visited =>
-                map(Visits.AddRange(visited), visits => new Reach<TVertex, TRead, TEdge>(
-                    Order + visited.Map(static row => row.Vertex),
-                    visits,
-                    visited.Bind(static row => row.Visit.Edges.Map(edge => edge.GetOtherVertex(row.Vertex))).Filter(vertex => !visits.ContainsKey(vertex)).Distinct().Strict())));
+        public Reach<TVertex, TRead, TEdge> Joined(Seq<(TVertex Vertex, Fin<TRead> Reading)> layer, Func<TRead, Seq<TEdge>> edges) {
+            Seq<(TVertex Vertex, (Fin<TRead> Reading, Seq<TEdge> Edges) Visit)> visited = layer.Map(row => (row.Vertex, Visit: (row.Reading, Edges: row.Reading.ToSeq().Bind(edges).Strict()))).Strict();
+            HashMap<TVertex, (Fin<TRead> Reading, Seq<TEdge> Edges)> visits = Visits.AddRange(visited);
+            return new(
+                Order + visited.Map(static row => row.Vertex),
+                visits,
+                visited.Bind(static row => row.Visit.Edges.Map(edge => edge.GetOtherVertex(row.Vertex))).Filter(vertex => !visits.ContainsKey(vertex)).Distinct().Strict());
+        }
     }
 }

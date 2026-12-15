@@ -17,11 +17,11 @@ public closed record EffectEdit {
     public sealed record Replace(Effect Effect) : EffectEdit;
 }
 
-public sealed record EffectStack {
-    private EffectStack(Seq<Effect> effects, Seq<StoredEffect> unread)
+public sealed record EffectChain {
+    private EffectChain(Seq<Effect> effects, Seq<StoredEffect> unread)
         => (Effects, Unread, Needs) = (effects, unread, effects.Filter(static effect => effect.Runs).Fold(EffectNeeds.None, static (needs, effect) => needs + effect.Needs));
 
-    public static EffectStack Empty { get; } = new([], []);
+    public static EffectChain Empty { get; } = new([], []);
 
     public Seq<Effect> Effects { get; }
     public Seq<StoredEffect> Unread { get; }
@@ -29,15 +29,15 @@ public sealed record EffectStack {
 
     // --- [EDITS]
 
-    public static Fin<EffectStack> Validated(Seq<Effect> effects, Seq<StoredEffect> unread = default)
+    public static Fin<EffectChain> Validated(Seq<Effect> effects, Seq<StoredEffect> unread = default)
         => toSeq((effects.Map(static effect => effect.Id) + unread.Map(static stored => stored.Id)).CountBy(static id => id).Where(static held => held.Value > 1)) switch {
-            [] => new EffectStack(toSeq(effects.OrderBy(static effect => effect.Kind.Stage)).Strict(), unread),
+            [] => new EffectChain(toSeq(effects.OrderBy(static effect => effect.Kind.Stage)).Strict(), unread),
             [var repeated, ..] => Fault.Of(ImagingReason.Repeated, repeated.Key),
         };
 
     public Option<Effect> Find(Guid effect) => Effects.Find(held => held.Id == effect);
 
-    public Fin<EffectStack> Applied(params Seq<EffectEdit> edits)
+    public Fin<EffectChain> Applied(params Seq<EffectEdit> edits)
         => edits.FoldM(this, static (stack, edit) => edit switch {
             EffectEdit.Insert { Effect: var effect, At: var at } => at.IfNone(stack.Effects.Count) switch {
                 >= 0 and var index when index <= stack.Effects.Count => Validated(stack.Effects.Take(index).Add(effect) + stack.Effects.Skip(index), stack.Unread),
@@ -54,8 +54,10 @@ public sealed record EffectStack {
                 from _ in Fault.Unless(to >= first && to <= first + rest.Filter(held => held.Kind.Stage == effect.Kind.Stage).Count, ImagingReason.Range, to)
                 from moved in Validated(rest.Take(to).Add(effect) + rest.Skip(to), stack.Unread)
                 select moved,
-            EffectEdit.Replace { Effect: var effect } => stack.Find(effect.Id).ToFin(Fault.Of(ImagingReason.Missing, effect.Id))
-                .Bind(_ => Validated(stack.Effects.Map(held => held.Id == effect.Id ? effect : held), stack.Unread)),
+            EffectEdit.Replace { Effect: var effect } => stack.Effects.TakeWhile(held => held.Id != effect.Id).Count switch {
+                var index when index < stack.Effects.Count => Validated(stack.Effects.Take(index).Add(effect) + stack.Effects.Skip(index + 1), stack.Unread),
+                _ => Fault.Of(ImagingReason.Missing, effect.Id),
+            },
         }).As();
 
     // --- [GRAPH]

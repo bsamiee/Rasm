@@ -88,6 +88,6 @@ internal sealed record ParticleField(
               select Some(state.Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.Particles(
                   state.Cells, state.Layers, state.Heading, state.Speed, state.Basis, state.Eddy, state.Evolution, state.Depth, state.DepthVariation, state.Focus, state.Aperture, state.Fringe,
                   state.Shutter.TotalSeconds, state.Fade, state.Covering, colors, coating, state.Emission.Glow(context.Working), state.Incandescence, state.Twinkle, state.TwinkleRate,
-                  state.Turbulence.Share, state.Defocus.Share, state.Radiance, state.Timing.At(context).TotalSeconds, NoiseStream.ParticleField.Seed(state.Seed), context.Integration,
+                  state.Turbulence.Share, state.Defocus.Share, state.Radiance, state.Timing.At(context).TotalSeconds, NoiseSequence.ParticleField.Seed(state.Seed), context.Integration,
                   context.Encoding))));
 }

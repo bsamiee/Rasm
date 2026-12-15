@@ -59,14 +59,19 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
     private readonly Dictionary<PixelPass, UInt128> _digests = [with(ReferenceEqualityComparer.Instance)];
     private readonly OrderedDictionary<UInt128, Node> _lowered = [];
 
-    internal Fin<UInt128> Digest(PixelPass pass)
-        => _digests.TryGetValue(pass, out UInt128 known) ? known : Lowering(pass).Map(digest => _digests[pass] = digest);
+    internal Fin<UInt128> Digest(PixelPass pass) => _digests.TryGetValue(pass, out UInt128 known) ? known : Lowering(pass).Map(digest => _digests[pass] = digest);
 
     private Fin<UInt128> Lower(PixelPass pass, Work work)
         => HashWork(pass, work).Map(hashed => {
             UInt128 key = hashed.Digest.GetCurrentHashAsUInt128();
             Seq<UInt128> inputs = hashed.Edges.Distinct().Strict();
-            _lowered.TryAdd(key, new Node(key, work, inputs, Readers: 0, Bound(key, work, inputs), Key: None));
+            _lowered.TryAdd(key, new Node(key, work, inputs, Readers: 0, work switch {
+                Work.Supplied => Some(Seq(key)),
+                Work.Upscaled { Pass.Method: not UpscaleMethod.Spatial } => None,
+                Work.Data or Work.Cached or Work.FusedChain or Work.Kernel or Work.Filtered or Work.Measured or Work.Convolved or Work.Speckled or Work.Veiled or Work.Diffracted
+                    or Work.Sorted or Work.Palettized or Work.Glyphs or Work.Denoised or Work.Upscaled =>
+                    inputs.Traverse(input => _lowered[input].Bound).As().Map(static bound => bound.Flatten().Distinct().Strict()),
+            }, Key: None));
             return key;
         });
 
@@ -74,20 +79,17 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
         => work switch {
             Work.FusedChain chain => Digest(chain.Source).Bind(source =>
                 chain.Steps.FoldM((Digest: new XxHash128().Integer(1).Integer(source).Integer(chain.Steps.Count), Edges: Seq(source)), HashDispatch).As()),
-            Work.Kernel kernel => HashKernel(kernel),
+            Work.Kernel kernel => HashDispatch((new XxHash128().Integer(2).Integer(kernel.Textures.Count).Integer(kernel.Tables.Count), []), kernel.Dispatch)
+                .Bind(dispatched => kernel.Textures.FoldM(dispatched, HashPass).As())
+                .Map(held => (Digest: kernel.Extent.Fold(
+                    kernel.Tables.Fold(held.Digest, static (written, table) => written.Integer(TexturePool.Digest(table))),
+                    static (written, extent) => written.Integer(extent.Width).Integer(extent.Height)), held.Edges))
+                .Bind(sized => kernel.Coded.Bind(static coded => coded.Resampling).Match(
+                    Some: steps => (steps.Into + steps.Back).FoldM((Digest: sized.Digest.Integer(steps.Into.Count).Integer(steps.Back.Count), sized.Edges), HashDispatch).As(),
+                    None: () => sized)),
             Work.Supplied or Work.Data or Work.Cached or Work.Filtered or Work.Measured or Work.Convolved or Work.Speckled or Work.Veiled or Work.Diffracted or Work.Sorted
                 or Work.Palettized or Work.Glyphs or Work.Denoised or Work.Upscaled => new StructuralHash(self, Digest, content).Appended((new XxHash128(), []), work),
         };
-
-    private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashKernel(Work.Kernel kernel)
-        => HashDispatch((new XxHash128().Integer(2).Integer(kernel.Textures.Count).Integer(kernel.Tables.Count), []), kernel.Dispatch)
-            .Bind(dispatched => kernel.Textures.FoldM(dispatched, HashPass).As())
-            .Map(held => (Digest: kernel.Extent.Fold(
-                kernel.Tables.Fold(held.Digest, static (written, table) => written.Integer(TexturePool.Digest(table))),
-                static (written, extent) => written.Integer(extent.Width).Integer(extent.Height)), held.Edges))
-            .Bind(sized => kernel.Coded.Bind(static coded => coded.Resampling).Match(
-                Some: steps => (steps.Into + steps.Back).FoldM((Digest: sized.Digest.Integer(steps.Into.Count).Integer(steps.Back.Count), sized.Edges), HashDispatch).As(),
-                None: () => sized));
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashDispatch((XxHash128 Digest, Seq<UInt128> Edges) held, KernelDispatch dispatch)
         => dispatch.Parameters.Bindings.FoldM(
@@ -107,15 +109,6 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
 
     internal Fin<Seq<Node>> Identified(PixelPass root)
         => Digest(root).Map(_ => toSeq(_lowered.Values).Filter(static node => node.Retained).Bind(static node => node.Bound.ToSeq().Flatten()).Distinct().Map(digest => _lowered[digest]).Strict());
-
-    private Option<Seq<UInt128>> Bound(UInt128 digest, Work work, Seq<UInt128> inputs)
-        => work switch {
-            Work.Supplied => Some(Seq(digest)),
-            Work.Upscaled { Pass.Method: not UpscaleMethod.Spatial } => None,
-            Work.Data or Work.Cached or Work.FusedChain or Work.Kernel or Work.Filtered or Work.Measured or Work.Convolved or Work.Speckled or Work.Veiled or Work.Diffracted
-                or Work.Sorted or Work.Palettized or Work.Glyphs or Work.Denoised or Work.Upscaled =>
-                inputs.Traverse(input => _lowered[input].Bound).As().Map(static bound => bound.Flatten().Distinct().Strict()),
-        };
 
     private static Option<TextureKey> Key(Node node, HashMap<UInt128, UInt128> contents)
         => node.Bound.Filter(bound => bound.IsEmpty || node.Retained)
@@ -158,9 +151,20 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
     private static Seq<KernelDispatch> ColorSteps(ColorTransform transform, PixelPass input)
         => transform.Steps.Bind(step => ShaderCalls.Color(step, input)) switch { [] => [], var steps => Straight(steps) };
 
+    private static Work.Kernel Jpeg(QuantizationScheme.Jpeg jpeg, PixelPass input, Option<(Seq<KernelDispatch> Into, Seq<KernelDispatch> Back)> resampling)
+        => new(
+            Parameters.Of(new Jpeg_parameters {
+                quality = jpeg.Codec.Quality, color = jpeg.Codec.Color.Code, generations = jpeg.Generations, has_coded = jpeg.Coded.IsSome.Flag,
+                width = (uint)jpeg.Coded.Map(static coded => coded.Width).IfNone(0), height = (uint)jpeg.Coded.Map(static coded => coded.Height).IfNone(0),
+            }).Called(ShaderCalls.Named(jpeg)) with { WorkUnits = 576L * long.Max(jpeg.Generations, 1) },
+            [input]) {
+            Coded = jpeg.Coded.Map(coded => (coded, resampling)),
+        };
+
     private static PixelPass.Positional Unpremultiplied(PixelPass pass) => new(pass, new PositionalOperation.Unpremultiply());
 
-    private static Measurement Compared(Measurement measurement) => measurement is Measurement.Comparison comparison ? new Measurement.Comparison(Unpremultiplied(comparison.Reference)) : measurement;
+    private static Measurement Compared(Measurement measurement)
+        => measurement is Measurement.Comparison comparison ? new Measurement.Comparison(Unpremultiplied(comparison.Reference)) : measurement;
 
     private Fin<UInt128> Lowering(PixelPass pass)
         => pass switch {
@@ -187,16 +191,8 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
                 QuantizationScheme.Jpeg { Generations: <= 0, Coded.IsNone: true } => Digest(owner.Input),
                 QuantizationScheme.Jpeg { Generations: > 0, Encoding: not Transfer.Linear } jpeg =>
                     Digest(new PixelPass.Point(new PixelPass.Quantized(new PixelPass.Point(owner.Input, jpeg.Encoding.Encode), jpeg with { Encoding = new Transfer.Linear() }), jpeg.Encoding.Decode)),
-                QuantizationScheme.Jpeg jpeg => Lower(owner, new Work.Kernel(
-                    Parameters.Of(new Jpeg_parameters {
-                        quality = jpeg.Codec.Quality, color = jpeg.Codec.Color.Code, generations = jpeg.Generations, has_coded = jpeg.Coded.IsSome.Flag,
-                        width = (uint)jpeg.Coded.Map(static coded => coded.Width).IfNone(0), height = (uint)jpeg.Coded.Map(static coded => coded.Height).IfNone(0),
-                    }).Called(ShaderCalls.Named(jpeg)) with { WorkUnits = 576L * long.Max(jpeg.Generations, 1) },
-                    [owner.Input]) {
-                    Coded = jpeg.Coded.Map(coded => (coded, jpeg.Generations > 0
-                        ? None
-                        : Some((ColorSteps(jpeg.Encoding.Encode, owner.Input), ColorSteps(jpeg.Encoding.Decode, owner.Input))))),
-                }),
+                QuantizationScheme.Jpeg { Generations: > 0 } jpeg => Lower(owner, Jpeg(jpeg, owner.Input, None)),
+                QuantizationScheme.Jpeg jpeg => Lower(owner, Jpeg(jpeg, owner.Input, Some((ColorSteps(jpeg.Encoding.Encode, owner.Input), ColorSteps(jpeg.Encoding.Decode, owner.Input))))),
             },
             PixelPass.Sorted { Order: SortOrder.Spans { Direction.Transposed: true } spans } sorted => Digest(spans.Pass(sorted.Input)),
             PixelPass.Sorted sorted => Lower(sorted, new Work.Sorted(sorted)),

@@ -47,16 +47,17 @@ public closed partial record Transfer : IConvertible<string> {
     private static readonly FrozenDictionary<string, Transfer> s_named =
         ((Seq<Transfer>)[new Linear(), Gamma.Srgb, Gamma.Rec709, new AcesCc(), .. Log.Known]).ToFrozenDictionary(static transfer => transfer.ToValue(), StringComparer.Ordinal);
 
-    public string ToValue() => this switch {
-        Linear => "linear",
-        Gamma gamma => gamma.Key.IfNone(() => gamma.Offset is 0f
-            ? string.Create(CultureInfo.InvariantCulture, $"{GammaForm}:{gamma.Exponent}")
-            : string.Create(CultureInfo.InvariantCulture, $"{GammaForm}:{gamma.Exponent}:{gamma.Offset}")),
-        Pq pq => string.Create(CultureInfo.InvariantCulture, $"{PqForm}:{pq.Range.WhiteLuminance}:{pq.Range.MaxLuminance}"),
-        Hlg hlg => string.Create(CultureInfo.InvariantCulture, $"{HlgForm}:{hlg.Range.WhiteLuminance}:{hlg.Range.MaxLuminance}"),
-        AcesCc => "acescc",
-        Log log => log.Key,
-    };
+    public string ToValue()
+        => this switch {
+            Linear => "linear",
+            Gamma gamma => gamma.Key.IfNone(() => gamma.Offset is 0f
+                ? string.Create(CultureInfo.InvariantCulture, $"{GammaForm}:{gamma.Exponent}")
+                : string.Create(CultureInfo.InvariantCulture, $"{GammaForm}:{gamma.Exponent}:{gamma.Offset}")),
+            Pq pq => string.Create(CultureInfo.InvariantCulture, $"{PqForm}:{pq.Range.WhiteLuminance}:{pq.Range.MaxLuminance}"),
+            Hlg hlg => string.Create(CultureInfo.InvariantCulture, $"{HlgForm}:{hlg.Range.WhiteLuminance}:{hlg.Range.MaxLuminance}"),
+            AcesCc => "acescc",
+            Log log => log.Key,
+        };
 
     public static Fin<Transfer> Read(string value)
         => s_named.TryGetValue(value, out Transfer? named) ? named

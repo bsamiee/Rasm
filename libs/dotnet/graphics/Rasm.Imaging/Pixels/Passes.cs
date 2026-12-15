@@ -127,28 +127,29 @@ public closed class PixelPass {
     private static readonly PixelContent s_colors = new PixelContent.Colors(AlphaConvention.Associated);
     private static readonly PixelContent s_straight = new PixelContent.Colors(AlphaConvention.Straight);
 
-    public PixelContent Content => this switch {
-        Frame or Convolved or Composited or Measured or Quantized or Kernel => s_colors,
-        Guide guide => guide.Role == GuideRole.Albedo ? s_colors : s_values,
-        Image image => image.Source switch {
-            ImageSource.Frame frame => frame.Data.Content is PixelContent.Values values ? values : s_colors,
-            ImageSource.File file => file.Content.IfNone(s_colors),
-        },
-        Point point => point.Transform is ColorTransform.Affine ? Carried(point.Input) : s_colors,
-        Positional pass => pass.Operation switch {
-            PositionalOperation.Pull or PositionalOperation.Matte or PositionalOperation.PhotonNoise or PositionalOperation.Grain or PositionalOperation.Sharpen or PositionalOperation.BrightPass
-                or PositionalOperation.Raster or PositionalOperation.Snow or PositionalOperation.CrossColor or PositionalOperation.Premultiply or PositionalOperation.EdgeSource => s_colors,
-            PositionalOperation.WorldPosition or PositionalOperation.BokehDepth or PositionalOperation.Reciprocal => s_values,
-            PositionalOperation.Channels or PositionalOperation.Opaque => Carried(pass.Input),
-            PositionalOperation.Unpremultiply => pass.Input.Content is PixelContent.Values values ? values : s_straight,
-        },
-        Filtered pass => Carried(pass.Input),
-        Warped pass => Carried(pass.Input),
-        Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or ProceduralField.Normals or ProceduralField.GlitchOffsets or ProceduralField.Surface ? s_values : s_colors,
-        Sorted pass => Carried(pass.Input),
-        Denoised pass => Carried(pass.Input),
-        Upscaled pass => Carried(pass.Input),
-    };
+    public PixelContent Content
+        => this switch {
+            Frame or Convolved or Composited or Measured or Quantized or Kernel => s_colors,
+            Guide guide => guide.Role == GuideRole.Albedo ? s_colors : s_values,
+            Image image => image.Source switch {
+                ImageSource.Frame frame => frame.Data.Content is PixelContent.Values values ? values : s_colors,
+                ImageSource.File file => file.Content.IfNone(s_colors),
+            },
+            Point point => point.Transform is ColorTransform.Affine ? Carried(point.Input) : s_colors,
+            Positional pass => pass.Operation switch {
+                PositionalOperation.Pull or PositionalOperation.Matte or PositionalOperation.PhotonNoise or PositionalOperation.Grain or PositionalOperation.Sharpen or PositionalOperation.BrightPass
+                    or PositionalOperation.Raster or PositionalOperation.Snow or PositionalOperation.CrossColor or PositionalOperation.Premultiply or PositionalOperation.EdgeSource => s_colors,
+                PositionalOperation.WorldPosition or PositionalOperation.BokehDepth or PositionalOperation.Reciprocal => s_values,
+                PositionalOperation.Channels or PositionalOperation.Opaque => Carried(pass.Input),
+                PositionalOperation.Unpremultiply => pass.Input.Content is PixelContent.Values values ? values : s_straight,
+            },
+            Filtered pass => Carried(pass.Input),
+            Warped pass => Carried(pass.Input),
+            Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or ProceduralField.Normals or ProceduralField.GlitchOffsets or ProceduralField.Surface ? s_values : s_colors,
+            Sorted pass => Carried(pass.Input),
+            Denoised pass => Carried(pass.Input),
+            Upscaled pass => Carried(pass.Input),
+        };
 
     private static PixelContent Carried(PixelPass input) => input.Content is PixelContent.Values values ? values : s_colors;
 

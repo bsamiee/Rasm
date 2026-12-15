@@ -24,7 +24,7 @@ public closed record FlareSource {
 
     public static FlareSource Default { get; } = new Point(new Vector2(0.5f));
 
-    public static ShortSideLength Radius { get; } = ShortSideLength.Across(0.03f, PixelExtent.Reference);
+    public static ShortSideLength Radius { get; } = ShortSideLength.Across(0.03f, PixelExtent.Reference).ThrowIfFail();
 
     public bool Occlusion { get; init; } = true;
 
@@ -39,7 +39,7 @@ public closed record FlareSource {
 
     public Fin<Option<(LightAnchor Anchor, Option<PixelPass> Depth)>> Located(EffectContext context)
         => (this switch {
-            Point { At: var at } => Fin.Succ(Some<LightAnchor>(new LightAnchor.Screen(context.Extent.Point(at)))),
+            Point { At: var at } => Some<LightAnchor>(new LightAnchor.Screen(context.Extent.Point(at))),
             Sun => Lit(context).Map(lights => lights.Sun.Bind(direction => Projected(context, direction))),
             Light { Id: var id } => Lit(context).Map(lights => lights.Lights.Find(id).Bind(position => Projected(context, position))),
         }).Map(located =>
@@ -58,7 +58,7 @@ public sealed record LightRays(
     public static LightRays Default { get; } = new();
 
     public FlareSource Source { get; init; } = FlareSource.Default;
-    public ShortSideLength Size { get; init; } = ShortSideLength.Of(0.5d * double.Hypot(PixelExtent.Reference.Width, PixelExtent.Reference.Height), PixelExtent.Reference);
+    public ShortSideLength Size { get; init; } = ShortSideLength.Of(0.5d * double.Hypot(PixelExtent.Reference.Width, PixelExtent.Reference.Height), PixelExtent.Reference).ThrowIfFail();
     public Unicolour Tint { get; init; } = new(ColourSpace.Rgb, 1d);
     public GeneratedLayer Layer { get; init; } = GeneratedLayer.Added;
     public EffectClock Clock { get; init; } = EffectClock.Default;
@@ -70,7 +70,7 @@ public sealed record LightRays(
             .Map(source => (source.Anchor, Rays: new PixelPass.Generated(context.Extent, new ProceduralField.Rays(
                 source.Anchor, new PixelPass.Positional(input, new PositionalOperation.BrightPass(Threshold, Softness)), source.Depth, Tint, context.Encoding,
                 float.Truncate((float)Size.Pixels(context.Extent)), Jitter, float.Exp2(Layer.Exposure),
-                HashSeed.Of(NoiseStream.LightRays, Seed, BitConverter.SingleToUInt32Bits((float)Clock.At(context).TotalSeconds))))))
+                HashSeed.Of(NoiseSequence.LightRays, Seed, BitConverter.SingleToUInt32Bits((float)Clock.At(context).TotalSeconds))))))
             .Traverse(shaft => Glare.Spread(input, Threshold, Softness, _ => shaft.Rays, Layer.Mode, 1f, shaft.Anchor switch {
                 LightAnchor.Screen => Seq<Mask>(),
                 LightAnchor.Projected => Seq(new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some<PixelPass>(shaft.Rays), Inverted: false)),
@@ -96,13 +96,13 @@ public sealed record LensFlare(
     public ColorRamp RingColors { get; init; } = Ramps.White;
     public ColorRamp GhostColors { get; init; } = Ramps.White;
     public ShortSideLength HotspotSize { get; init; } = FlareSource.Radius;
-    public ShortSideLength HotspotSoftness { get; init; } = ShortSideLength.Across(0.01f, PixelExtent.Reference);
+    public ShortSideLength HotspotSoftness { get; init; } = ShortSideLength.Across(0.01f, PixelExtent.Reference).ThrowIfFail();
     public ShortSideLength StarburstLength { get; init; } = ShortSideLength.Create(0.5f);
-    public ShortSideLength BarLength { get; init; } = ShortSideLength.Across(0.972f / 2f, PixelExtent.Reference);
-    public ShortSideLength BarThickness { get; init; } = ShortSideLength.Across(0.004f, PixelExtent.Reference);
+    public ShortSideLength BarLength { get; init; } = ShortSideLength.Across(0.972f / 2f, PixelExtent.Reference).ThrowIfFail();
+    public ShortSideLength BarThickness { get; init; } = ShortSideLength.Across(0.004f, PixelExtent.Reference).ThrowIfFail();
     public ShortSideLength RingRadius { get; init; } = ShortSideLength.Create(1f / 2.1f);
-    public ShortSideLength RingWidth { get; init; } = ShortSideLength.Across(0.02f, PixelExtent.Reference);
-    public ShortSideLength RingSoftness { get; init; } = ShortSideLength.Across(0.02f, PixelExtent.Reference);
+    public ShortSideLength RingWidth { get; init; } = ShortSideLength.Across(0.02f, PixelExtent.Reference).ThrowIfFail();
+    public ShortSideLength RingSoftness { get; init; } = ShortSideLength.Across(0.02f, PixelExtent.Reference).ThrowIfFail();
     public ShortSideLength GhostSize { get; init; } = FlareSource.Radius;
     public NoiseBasis Basis { get; init; } = new NoiseBasis.Perlin(PerlinNoise.Create(
         NoiseDimensions.Three, Octaves.Create(NoiseBasis.Perlin.Default.Noise.Octaves.Detail, 0.563f, NoiseBasis.Perlin.Default.Noise.Octaves.Lacunarity), 0f, Fractal.Fbm, 0f, 1f));
@@ -130,7 +130,7 @@ public sealed record LensFlare(
                     new FlareBar(bar, Bar, BarLength, (float)BarThickness.Pixels(context.Extent), BarAngle),
                     new FlareRing(ring, Ring, RingRadius, RingWidth, DistanceField.Band(RingSoftness, context.Extent), RingMagnification),
                     new FlareGhosts(ghosts, Ghosts, (float)GhostSize.Pixels(context.Extent), GhostCount, GhostFirst, GhostLast, GhostVariation, GhostSoftness),
-                    Aperture, Fringe, FieldPlacement.Default.Frame(context.Extent), HashSeed.Of(NoiseStream.LensFlare, Seed), HashSeed.Of(NoiseStream.LensFlare, Seed, 1u),
+                    Aperture, Fringe, FieldPlacement.Default.Frame(context.Extent), HashSeed.Of(NoiseSequence.LensFlare, Seed), HashSeed.Of(NoiseSequence.LensFlare, Seed, 1u),
                     context.Encoding))))).As()),
         };
 }
@@ -141,7 +141,7 @@ public closed record Defocus : IEffect<Defocus> {
     public sealed record Depth : Defocus;
 
     public sealed record Curvature(
-        [property: Description("Width over height of its sharp area, 0 for a band"), Range(0d, double.PositiveInfinity)] float Aspect = 1f) : Defocus {
+        [property: Description("Width over height of its sharp area, 0 for a band")][property: Range(0d, double.PositiveInfinity)] float Aspect = 1f) : Defocus {
         public FieldPlacement Placement { get; init; } = FieldPlacement.Default;
         public ShortSideLength Extent { get; init; } = ShortSideLength.Create(0.15f);
         public ShortSideLength Feather { get; init; } = ShortSideLength.Create(0.25f);
@@ -155,7 +155,7 @@ public closed record Defocus : IEffect<Defocus> {
 
     public static Defocus Default { get; } = new Depth();
 
-    public ShortSideLength Radius { get; init; } = ShortSideLength.Across(0.02f, PixelExtent.Reference);
+    public ShortSideLength Radius { get; init; } = ShortSideLength.Across(0.02f, PixelExtent.Reference).ThrowIfFail();
     public Iris Aperture { get; init; } = Iris.Create(6, double.Pi / 3d, 1d, 0d, 1d);
     public float Fringe { get; init; }
 
@@ -182,7 +182,7 @@ public closed record Defocus : IEffect<Defocus> {
     private Fin<Option<PixelPass>> Focal(PixelPass input, PixelExtent frame, FieldPlacement placement, ShortSideLength extent, ShortSideLength feather, float aspect, int power)
         => from region in aspect switch {
             > 0f => DistanceField.Ellipse.Validated(new Vector2(extent / aspect, extent), 2f).Map(static DistanceField (ellipse) => ellipse),
-            _ => Fin.Succ<DistanceField>(new DistanceField.Box(new Vector2(float.PositiveInfinity, extent), 0f)),
+            _ => new DistanceField.Box(new Vector2(float.PositiveInfinity, extent), 0f),
         }
            from focal in Bokeh.Focal(
                input, Aperture, Fringe, frame, region, placement.Frame(frame), feather, power, (float)Radius.Pixels(frame))
@@ -202,7 +202,7 @@ public sealed record LensProfile(double Dispersion = 0.05d, [property: Range(0d,
             where this is not { Lens: { K1: 0d, K2: 0d, P1: 0d, P2: 0d, K3: 0d }, Dispersion: 0d }
             select rendering)
             .Traverse(rendering => Dispersion switch {
-                0d => Fin.Succ(input.Through(Map(rendering))),
+                0d => input.Through(Map(rendering)),
                 _ => CoordinateMap.Dispersed(context.Integration, Lens, Dispersion, lens => Varied(rendering, lens)).Map(PixelPass (samples) => new PixelPass.Warped(input, samples)),
             })
             .As();
@@ -227,7 +227,7 @@ public sealed partial class LensDirection {
 public sealed record AxialAberration : IEffect<AxialAberration> {
     public static AxialAberration Default { get; } = new();
 
-    public ShortSideLength Radius { get; init; } = ShortSideLength.Of(20d, PixelExtent.Reference);
+    public ShortSideLength Radius { get; init; } = ShortSideLength.Of(20d, PixelExtent.Reference).ThrowIfFail();
     public Iris Aperture { get; init; } = Defocus.Default.Aperture;
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
@@ -237,13 +237,13 @@ public sealed record AxialAberration : IEffect<AxialAberration> {
 
 public closed record LensDirt {
     public sealed record Specks(float Coverage = 0.2f, int Seed = 0) : LensDirt {
-        public ShortSideLength Scale { get; init; } = ShortSideLength.Across(0.05f, PixelExtent.Reference);
+        public ShortSideLength Scale { get; init; } = ShortSideLength.Across(0.05f, PixelExtent.Reference).ThrowIfFail();
     }
 
     public PixelPass Soil(PixelExtent extent)
         => this switch {
             Specks { Coverage: var coverage, Scale: var scale, Seed: var seed } => new PixelPass.Generated(
-                extent, new ProceduralField.Spectral(2d, scale.Pixels(extent), coverage, HashSeed.Of(NoiseStream.StarGlare, seed))),
+                extent, new ProceduralField.Spectral(2d, scale.Pixels(extent), coverage, HashSeed.Of(NoiseSequence.StarGlare, seed))),
         };
 }
 
@@ -266,7 +266,7 @@ public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float 
 }
 
 public sealed record VeilingGlare(
-    [property: Description("0 spreads as a frame Widest spans, 1 as one Narrowest spans"), Range(0d, 1d)] float Size = 0.5f) : IEffect<VeilingGlare> {
+    [property: Description("0 spreads as a frame Widest spans, 1 as one Narrowest spans")][property: Range(0d, 1d)] float Size = 0.5f) : IEffect<VeilingGlare> {
     public static VeilingGlare Default { get; } = new();
 
     [Description("Angle a frame's greater side spans at size 0")] public Angle Widest { get; init; } = Angle.FromDegrees(180);
@@ -283,7 +283,7 @@ public sealed record StarGlare : IEffect<StarGlare> {
     public static StarGlare Default { get; } = new();
 
     public Iris Aperture { get; init; } = Iris.Create(6, double.Pi / 3d, 0d, 0d, 1d);
-    public ShortSideLength Radius { get; init; } = ShortSideLength.Of(2d, PixelExtent.Reference);
+    public ShortSideLength Radius { get; init; } = ShortSideLength.Of(2d, PixelExtent.Reference).ThrowIfFail();
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
         => Aperture.Obstruction switch {
@@ -299,7 +299,7 @@ public sealed record Ghosts(
     [property: Range(1, int.MaxValue)] int Iterations = 3, float Modulation = 0.25f) : IEffect<Ghosts> {
     public static Ghosts Default { get; } = new();
 
-    public ShortSideLength Softness { get; init; } = ShortSideLength.Of(16d, PixelExtent.Reference);
+    public ShortSideLength Softness { get; init; } = ShortSideLength.Of(16d, PixelExtent.Reference).ThrowIfFail();
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
         => Glare.Spread(input, Threshold, Knee,
@@ -313,7 +313,7 @@ public closed record Vignette : IEffect<Vignette> {
     public sealed record Outline(
         [property: Range(0f, 2f)] float Width = 0.8f,
         [property: Range(0f, 2f)] float Height = 0.8f,
-        [property: Description("0 draws a rectangle, 1 an ellipse"), Range(0f, 1f)] float Roundness = 1f) : Vignette {
+        [property: Description("0 draws a rectangle, 1 an ellipse")][property: Range(0f, 1f)] float Roundness = 1f) : Vignette {
         public UnitPoint Center { get; init; } = UnitPoint.Center;
         public ShortSideLength Feather { get; init; } = ShortSideLength.Create(0.2f * float.Sqrt(float.Tau) / 3f);
         public Unicolour Pull { get; init; } = new(ColourSpace.RgbLinear, 0d);
@@ -339,7 +339,7 @@ public sealed record Halation(
     : IEffect<Halation> {
     public static Halation Default { get; } = new();
 
-    public ShortSideLength Radius { get; init; } = ShortSideLength.Of(64d * 0.2d, PixelExtent.Reference);
+    public ShortSideLength Radius { get; init; } = ShortSideLength.Of(64d * 0.2d, PixelExtent.Reference).ThrowIfFail();
     public Unicolour Color { get; init; } = new("#FF5900");
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)

@@ -38,9 +38,9 @@ public sealed record WhiteBalance(Wacton.Unicolour.Temperature White) : IEffect<
 
     public static Seq<DomainRule<WhiteBalance>> Domains { get; } = [
         DomainRule.Of(
-            (WhiteBalance state) => state.White.Cct,
-            static _ => new Scale(new Quantity.Unit(UnitsNet.Units.TemperatureUnit.Kelvin)) { Curve = new ScaleCurve.Log() }.Within(1000d, 40000d)),
-        DomainRule.Of((WhiteBalance state) => state.White.Duv, static _ => Scale.Free.Within(-0.05d, 0.05d) with { Step = 0.0001d }),
+            static (WhiteBalance state) => state.White.Cct,
+            static _ => new Scale(new Dimension.Physical(UnitsNet.Units.TemperatureUnit.Kelvin)) { Curve = new ScaleCurve.Log() }.Within(1000d, 40000d)),
+        DomainRule.Of(static (WhiteBalance state) => state.White.Duv, static _ => Scale.Free.Within(-0.05d, 0.05d) with { Step = 0.0001d }),
     ];
 
     public static WhiteBalance Of(Illuminant illuminant) => new(illuminant.GetWhitePoint(Observer.Degree2).Temperature);
@@ -55,8 +55,8 @@ public sealed record ChannelMixer(Vector3 Red, Vector3 Green, Vector3 Blue) : IE
     public static ChannelMixer Default { get; } = new(Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ);
 
     public static Seq<DomainRule<ChannelMixer>> Domains { get; } =
-        Seq<Expression<Func<ChannelMixer, Vector3>>>(state => state.Red, state => state.Green, state => state.Blue)
-            .Bind(static row => DomainRule.Each(row, static _ => Scale.Free.Within(-2d, 2d), channel => channel.X, channel => channel.Y, channel => channel.Z));
+        Seq<Expression<Func<ChannelMixer, Vector3>>>(static state => state.Red, static state => state.Green, static state => state.Blue)
+            .Bind(static row => DomainRule.Each(row, static _ => Scale.Free.Within(-2d, 2d), static channel => channel.X, static channel => channel.Y, static channel => channel.Z));
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
         => this == Default ? None
@@ -68,10 +68,10 @@ public sealed record ColorWheels(GradingWheels Wheels) : IEffect<ColorWheels>, I
 
     public static Seq<DomainRule<ColorWheels>> Domains { get; } = [
         .. Seq<Expression<Func<ColorWheels, GradingRgbm>>>(
-                state => state.Wheels.Global, state => state.Wheels.Shadows, state => state.Wheels.Midtones, state => state.Wheels.Highlights)
+                static state => state.Wheels.Global, static state => state.Wheels.Shadows, static state => state.Wheels.Midtones, static state => state.Wheels.Highlights)
             .Bind(static wheel => DomainRule.Each(
-                wheel, static _ => Scale.Free.Within(0d, 4d), channel => channel.Red, channel => channel.Green, channel => channel.Blue, channel => channel.Master)),
-        .. Seq<Expression<Func<ColorWheels, float>>>(state => state.Wheels.ShadowsEnd, state => state.Wheels.HighlightsStart, state => state.Wheels.HighlightsWidth)
+                wheel, static _ => Scale.Free.Within(0d, 4d), static channel => channel.Red, static channel => channel.Green, static channel => channel.Blue, static channel => channel.Master)),
+        .. Seq<Expression<Func<ColorWheels, float>>>(static state => state.Wheels.ShadowsEnd, static state => state.Wheels.HighlightsStart, static state => state.Wheels.HighlightsWidth)
             .Map(static zone => DomainRule.Of(zone, static _ => Scale.Percent)),
     ];
 
@@ -96,7 +96,7 @@ public sealed record ColorDecisionList(ColorTransform.Cdl Correction) : IEffect<
 
 public sealed record ContrastGrade(
     [property: Range(0.01f, 4f)] float Amount = 1f,
-    [property: Description("Stops from middle gray where contrast turns"), Range(-7f, 7f)] float Pivot = 0f,
+    [property: Description("Stops from middle gray where contrast turns")][property: Range(-7f, 7f)] float Pivot = 0f,
     [property: Range(-1f, 1f)] float Vibrance = 0f,
     [property: Range(0f, 4f)] float Saturation = 1f) : IEffect<ContrastGrade> {
     public static ContrastGrade Default { get; } = new();
@@ -111,8 +111,8 @@ public sealed record ContrastGrade(
 }
 
 public sealed record Levels(
-    [property: Description("Scene light that becomes black"), Range(-1f, 1f)] float Black = 0f,
-    [property: Description("Stops from black to scene light that becomes white"), Range(-8f, 8f)] float White = 0f) : IEffect<Levels> {
+    [property: Description("Scene light that becomes black")][property: Range(-1f, 1f)] float Black = 0f,
+    [property: Description("Stops from black to scene light that becomes white")][property: Range(-8f, 8f)] float White = 0f) : IEffect<Levels> {
     public static Levels Default { get; } = new();
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
@@ -124,11 +124,11 @@ public sealed record ToneZones(GradingTone Zones) : IEffect<ToneZones>, IDomains
 
     public static Seq<DomainRule<ToneZones>> Domains { get; } = [
         .. Seq<Expression<Func<ToneZones, GradingRgbmsw>>>(
-                state => state.Zones.Blacks, state => state.Zones.Shadows, state => state.Zones.Midtones, state => state.Zones.Highlights, state => state.Zones.Whites)
+                static state => state.Zones.Blacks, static state => state.Zones.Shadows, static state => state.Zones.Midtones, static state => state.Zones.Highlights, static state => state.Zones.Whites)
             .Bind(static zone =>
-                DomainRule.Each(zone, static _ => Scale.Free.Within(0.01d, 1.99d), channel => channel.Red, channel => channel.Green, channel => channel.Blue, channel => channel.Master)
-                + DomainRule.Each(zone, static _ => Scale.Free.Within(-10d, 10d), channel => channel.Start, channel => channel.Width)),
-        DomainRule.Of((ToneZones state) => state.Zones.SContrast, static _ => Scale.Free.Within(0.01d, 1.99d)),
+                DomainRule.Each(zone, static _ => Scale.Free.Within(0.01d, 1.99d), static channel => channel.Red, static channel => channel.Green, static channel => channel.Blue, static channel => channel.Master)
+                + DomainRule.Each(zone, static _ => Scale.Free.Within(-10d, 10d), static channel => channel.Start, static channel => channel.Width)),
+        DomainRule.Of(static (ToneZones state) => state.Zones.SContrast, static _ => Scale.Free.Within(0.01d, 1.99d)),
     ];
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) => input.Transformed(Zones.Graded(GradingStyle.Linear));
@@ -141,7 +141,7 @@ public sealed record HueCurveGrade(GradingHueCurve Curves) : IEffect<HueCurveGra
         => from pins in Seq(-0.5f, 0f, 0.5f).Traverse(side => Fraction.Validated(Euclid.Modulus(around.Center.X + side * around.Width.X, 1f))).As()
            let tone = Curves.Curves[curve]
            from knots in ToneCurve.Validated(toSeq((tone.Knots + pins.Map(at => new UnitPoint(at, tone.At(at)))).DistinctBy(static knot => knot.X).OrderBy(static knot => knot.X)))
-           select this with { Curves = GradingHueCurve.Create(Curves.Curves.SetItem(curve, knots), Curves.Frames) };
+           select this with { Curves = Curves.Reshaped(curve, knots) };
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) => input.Transformed(Curves.Graded(GradingStyle.Linear, context.Working));
 }
@@ -156,11 +156,11 @@ public sealed record SelectiveColor(
     HueRange Range,
     UnitsNet.Angle Shift = default,
     [property: Range(0f, 4f)] float Saturation = 1f,
-    [property: Description("Stops of light inside the range"), Range(-4f, 4f)] float Exposure = 0f) : IEffect<SelectiveColor>, IDomains<SelectiveColor> {
+    [property: Description("Stops of light inside the range")][property: Range(-4f, 4f)] float Exposure = 0f) : IEffect<SelectiveColor>, IDomains<SelectiveColor> {
     public static SelectiveColor Default { get; } = new(HueRange.Open);
 
     public static Seq<DomainRule<SelectiveColor>> Domains { get; } =
-        [DomainRule.Of((SelectiveColor state) => state.Shift, static _ => Scale.Angle.Within(-double.Pi, double.Pi) with { Curve = new ScaleCurve.Periodic(double.Tau) })];
+        [DomainRule.Of(static (SelectiveColor state) => state.Shift, static _ => Scale.Angle.Within(-double.Pi, double.Pi) with { Curve = new ScaleCurve.Periodic(double.Tau) })];
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
         => input.Transformed(Range.Graded(GradingStyle.Linear, context.Working, (float)Shift.Revolutions, Saturation, Exposure));
@@ -183,10 +183,9 @@ public sealed record ReferenceGamutCompression(Option<Gamut> Target, GamutCompre
     public static ReferenceGamutCompression Default { get; } = new(None, GamutCompression.Reference);
 
     public static Seq<DomainRule<ReferenceGamutCompression>> Domains { get; } =
-        [DomainRule.Of((ReferenceGamutCompression state) => state.Target, static _ => Gamut.Known)];
+        [DomainRule.Of(static (ReferenceGamutCompression state) => state.Target, static _ => Gamut.Known)];
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => input.Transformed(Compression.Within(context.Working, Target.IfNone(context.Working)));
+    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) => input.Transformed(Compression.Within(context.Working, Target.IfNone(context.Working)));
 }
 
 public sealed record ColorLut(Option<string> Lut, LutInput Input) : IEffect<ColorLut>, IDomains<ColorLut> {
@@ -213,7 +212,7 @@ public closed record LutInput {
     public sealed record Encoded(Gamut Gamut, Transfer Transfer) : LutInput, IDomains<Encoded> {
         public static Encoded Default { get; } = new(Gamut.StandardRgb, Transfer.Gamma.Srgb);
 
-        public static Seq<DomainRule<Encoded>> Domains { get; } = [DomainRule.Of((Encoded state) => state.Gamut, static _ => Gamut.Known)];
+        public static Seq<DomainRule<Encoded>> Domains { get; } = [DomainRule.Of(static (Encoded state) => state.Gamut, static _ => Gamut.Known)];
     }
 
     public sealed record Log(GradingLog Grading) : LutInput {

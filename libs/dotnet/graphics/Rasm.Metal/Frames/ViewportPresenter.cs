@@ -33,11 +33,10 @@ public readonly record struct HalfPlane(UnitLine Edge, LineSide Shown) {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
-    private const int PipelineCapacity = 32;
 
     private readonly PipelineCache _functions = new(device);
     private readonly IScopedCache<PresentTarget, IMTLRenderPipelineState> _pipelines =
-        new ConcurrentLruBuilder<PresentTarget, IMTLRenderPipelineState>().WithCapacity(PipelineCapacity).AsScopedCache().WithAtomicGetOrAdd().Build();
+        new ConcurrentLruBuilder<PresentTarget, IMTLRenderPipelineState>().WithCapacity(32).AsScopedCache().WithAtomicGetOrAdd().Build();
     private readonly bool _supports32BitFloatFiltering = device.Supports32BitFloatFiltering;
 
     // --- [DRAWING]

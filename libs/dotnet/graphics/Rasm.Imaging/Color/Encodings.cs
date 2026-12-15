@@ -57,9 +57,6 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
 
     // --- [ICC]
 
-    private const float CurveTolerance = 5e-4f;
-    private const float ColorantTolerance = 2e-3f;
-
     private static readonly Vector3 s_d50 = new(KnownIlluminants.D50Icc.X, KnownIlluminants.D50Icc.Y, KnownIlluminants.D50Icc.Z);
     private static readonly Configuration s_pcs = new(xyzConfig: new XyzConfiguration(new WhitePoint(KnownIlluminants.D50Icc.X, KnownIlluminants.D50Icc.Y, KnownIlluminants.D50Icc.Z)));
     private static readonly Seq<(Gamut Gamut, Matrix4x4 Colorants)> s_colorants = Gamut.Known.Map(static gamut => (gamut, Colorants(gamut))).Strict();
@@ -91,8 +88,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
            ], created.UtcDateTime)
            select profile;
 
-    internal Option<IccProfile> Gray(DateTimeOffset created)
-        => Trc.Bind(curve => Profile(IccColorSpaceType.Gray, [([IccProfileTag.GrayTrc], curve)], created.UtcDateTime));
+    internal Option<IccProfile> Gray(DateTimeOffset created) => Trc.Bind(curve => Profile(IccColorSpaceType.Gray, [([IccProfileTag.GrayTrc], curve)], created.UtcDateTime));
 
     private Option<byte[]> Trc
         => IccCurve.Of(Transfer).Bind(static curve => (curve.Offset is 0f ? Seq(curve.Gamma) : Seq(curve.Gamma, curve.Scale, curve.Offset, curve.Slope, curve.Joint)).Traverse(static value => S15Fixed16(value)).As()
@@ -105,7 +101,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
             ? Transfer.Gamma.Of(float.Round(-float.Log2(middle), 4, MidpointRounding.ToEven)).ToOption().Map(static Transfer (gamma) => gamma)
             : None);
         return (Seq<Transfer>(new Transfer.Linear(), Transfer.Gamma.Srgb, Transfer.Gamma.Rec709) + measured.ToSeq()).Find(candidate => IccCurve.Of(candidate).Exists(curve =>
-            lights.ForAll(held => held.Zip(toSeq(signals)).ForAll(pair => float.Abs(pair.First - curve.Light(pair.Second)) < CurveTolerance))));
+            lights.ForAll(held => held.Zip(toSeq(signals)).ForAll(pair => float.Abs(pair.First - curve.Light(pair.Second)) < 5e-4f))));
     }
 
     private static Option<Gamut> Primaries(IccTags tags)
@@ -114,7 +110,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
            from blue in tags.Xyz(IccProfileTag.BlueMatrixColumn)
            let nearest = s_colorants.Map(known => (known.Gamut, Distance: Apart(known.Colorants.X, red) + Apart(known.Colorants.Y, green) + Apart(known.Colorants.Z, blue)))
                .AsEnumerable().MinBy(static known => known.Distance)
-           from gamut in nearest.Distance < ColorantTolerance ? Some(nearest.Gamut) : Stated(tags, red, green, blue)
+           from gamut in nearest.Distance < 2e-3f ? Some(nearest.Gamut) : Stated(tags, red, green, blue)
            select gamut;
 
     private static Option<Gamut> Stated(IccTags tags, Vector3 red, Vector3 green, Vector3 blue)
@@ -178,7 +174,8 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
 
     private static byte[] Element(IccTypeSignature type, Seq<uint> words) => BigEndian([(uint)type, 0, .. words]);
 
-    private static byte[] MultiLocalizedUnicode(string text) => [
+    private static byte[] MultiLocalizedUnicode(string text)
+        => [
         .. Element(IccTypeSignature.MultiLocalizedUnicode, [1, 12, BinaryPrimitives.ReadUInt32BigEndian("enUS"u8), (uint)(sizeof(char) * text.Length), 28]), .. Encoding.BigEndianUnicode.GetBytes(text),
     ];
 
@@ -268,5 +265,6 @@ internal sealed record IccTags(HashMap<uint, ReadOnlyMemory<byte>> Elements) {
 
     private static Option<uint> Word(ReadOnlyMemory<byte> data, long at) => Part(data, at, sizeof(uint)).Map(static word => BinaryPrimitives.ReadUInt32BigEndian(word.Span));
 
-    private static Option<ReadOnlyMemory<byte>> Part(ReadOnlyMemory<byte> data, long offset, long size) => offset >= 0 && size >= 0 && offset + size <= data.Length ? data.Slice((int)offset, (int)size) : None;
+    private static Option<ReadOnlyMemory<byte>> Part(ReadOnlyMemory<byte> data, long offset, long size)
+        => offset >= 0 && size >= 0 && offset + size <= data.Length ? data.Slice((int)offset, (int)size) : None;
 }

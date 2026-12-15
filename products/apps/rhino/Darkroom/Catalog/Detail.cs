@@ -66,7 +66,7 @@ internal sealed record FilmGrain(
         => state.Grainless ? Option<PixelPass>.None
             : from scores in state.Scan.Traverse(scan => context.Image(scan).Bind(frame =>
                   GrainNoise.NormalScores(PixelPass.Of(frame.As(new PixelContent.Values())), frame.Extent, state.ScanSpan.Pixels(context.Extent)))).As()
-              let seed = NoiseStream.FilmGrain.Seed(state.Seed, state.Hold.Period(state.Timing.At(context)))
+              let seed = NoiseSequence.FilmGrain.Seed(state.Seed, state.Hold.Period(state.Timing.At(context)))
               let draw = scores.Match<(ProceduralField Field, double Sigma)>(
                   Some: tile => (new ProceduralField.Tiled(tile, Matrix3x2.Identity, Some(seed)), 0d),
                   None: () => (new ProceduralField.Normals(seed, None), state.Size.Pixels(context.Extent)))
@@ -81,5 +81,5 @@ internal sealed record SensorNoise(float Shot, float Read, float Chroma, int See
     public static Fin<Option<PixelPass>> Pass(SensorNoise state, PixelPass input, PassContext context)
         => state is { Shot: 0f, Read: 0f } ? Option<PixelPass>.None
             : GrainNoise.Photon(input, state.Shot, state.Read, state.Chroma, context.Exposure, context.Working,
-                NoiseStream.SensorNoise.Seed(state.Seed, state.Hold.Period(state.Timing.At(context)))).Map(static pass => Some(pass));
+                NoiseSequence.SensorNoise.Seed(state.Seed, state.Hold.Period(state.Timing.At(context)))).Map(static pass => Some(pass));
 }

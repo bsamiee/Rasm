@@ -8,7 +8,8 @@ namespace Rasm.Imaging.Procedural;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public readonly record struct HashSeed(int Seed, uint Period, uint Stream) {
-    public static HashSeed Of<TStream>(TStream stream, int seed, uint period = 0u) where TStream : struct, Enum => new(seed, period, Convert.ToUInt32(stream, CultureInfo.InvariantCulture));
+    public static HashSeed Of<TStream>(TStream stream, int seed, uint period = 0u) where TStream : struct, Enum
+        => new(seed, period, Convert.ToUInt32(stream, CultureInfo.InvariantCulture));
 }
 
 [ComplexValueObject]
@@ -26,10 +27,10 @@ public sealed partial class Octaves {
 
 [SmartEnum<int>]
 public sealed partial class NoiseDimensions {
-    public static readonly NoiseDimensions One = new(1, GradientNoise.rasm_metal_gradient_scale_one * GradientNoise.rasm_metal_largest_slope_one);
-    public static readonly NoiseDimensions Two = new(2, GradientNoise.rasm_metal_gradient_scale_two * GradientNoise.rasm_metal_largest_slope_two);
-    public static readonly NoiseDimensions Three = new(3, GradientNoise.rasm_metal_gradient_scale_three * GradientNoise.rasm_metal_largest_slope_three);
-    public static readonly NoiseDimensions Four = new(4, GradientNoise.rasm_metal_gradient_scale_four * GradientNoise.rasm_metal_largest_slope_four);
+    public static readonly NoiseDimensions One = new(1, ProceduralNative.rasm_metal_gradient_scale_one * ProceduralNative.rasm_metal_largest_slope_one);
+    public static readonly NoiseDimensions Two = new(2, ProceduralNative.rasm_metal_gradient_scale_two * ProceduralNative.rasm_metal_largest_slope_two);
+    public static readonly NoiseDimensions Three = new(3, ProceduralNative.rasm_metal_gradient_scale_three * ProceduralNative.rasm_metal_largest_slope_three);
+    public static readonly NoiseDimensions Four = new(4, ProceduralNative.rasm_metal_gradient_scale_four * ProceduralNative.rasm_metal_largest_slope_four);
 
     internal double Peak { get; }
 }

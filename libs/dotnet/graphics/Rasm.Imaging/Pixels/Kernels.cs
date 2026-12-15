@@ -15,13 +15,11 @@ internal interface IKernel<TSource, TResult> where TSource : unmanaged where TRe
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Kernels {
-    private const int ElementsPerThread = 1 << 16;
-
     extension<TSource>(ReadOnlySpan<TSource> source) where TSource : unmanaged {
         public unsafe void Into<TResult, TKernel>(Span<TResult> destination, TKernel kernel) where TResult : unmanaged where TKernel : struct, IKernel<TSource, TResult> {
             fixed (TSource* from = source)
             fixed (TResult* into = destination[..source.Length])
-                ParallelHelper.For(0, source.Length, new Pass<TSource, TResult, TKernel>(from, into, kernel), ElementsPerThread);
+                ParallelHelper.For(0, source.Length, new Pass<TSource, TResult, TKernel>(from, into, kernel), 1 << 16);
         }
     }
 

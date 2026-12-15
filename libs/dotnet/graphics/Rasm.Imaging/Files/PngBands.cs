@@ -59,8 +59,7 @@ internal static class PngBands {
             .Filter(data => data.Length == count * sizeof(uint))
             .Map(data => toSeq(Range(0, count)).Map(at => BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(at * sizeof(uint))) / 100_000d).Strict());
 
-    private static Option<Gamut> Primaries(Seq<double> at)
-        => Gamut.Of(new(at[2], at[3]), new(at[4], at[5]), new(at[6], at[7]), new WhitePoint(at[0], at[1])).ToOption();
+    private static Option<Gamut> Primaries(Seq<double> at) => Gamut.Of(new(at[2], at[3]), new(at[4], at[5]), new(at[6], at[7]), new WhitePoint(at[0], at[1])).ToOption();
 
     private static Option<Transfer> Decoding(double gamma)
         => gamma switch {
@@ -101,10 +100,11 @@ internal static class PngBands {
             select closed;
     }
 
-    private static IO<Unit> Sent(Stream stream, byte[] data) => IO.liftVAsync(async environment => {
-        await stream.WriteAsync(data, environment.Token).ConfigureAwait(false);
-        return unit;
-    });
+    private static IO<Unit> Sent(Stream stream, byte[] data)
+        => IO.liftVAsync(async environment => {
+            await stream.WriteAsync(data, environment.Token).ConfigureAwait(false);
+            return unit;
+        });
 
     private static byte[] Words(params ReadOnlySpan<uint> values) {
         byte[] words = new byte[sizeof(uint) * values.Length];

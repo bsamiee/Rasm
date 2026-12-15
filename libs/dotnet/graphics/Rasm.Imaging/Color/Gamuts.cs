@@ -34,7 +34,7 @@ public sealed partial record Gamut : IConvertible<string> {
 
     private Gamut(Chromaticity red, Chromaticity green, Chromaticity blue, WhitePoint white, Option<string> name = default)
         : this(new RgbConfiguration(red, green, blue, white, identity, identity, name.IfNone(() =>
-            string.Join(':', PrimariesForm.Cons(Coordinates(red, green, blue, white).Map(static coordinate => coordinate.ToString(CultureInfo.InvariantCulture))))))) { }
+            string.Join(':', PrimariesForm.Cons(Seq(red, green, blue, white.Chromaticity).Bind(static point => Seq(point.X, point.Y)).Map(static coordinate => coordinate.ToString(CultureInfo.InvariantCulture))))))) { }
 
     public Configuration Configuration { get; }
     public Matrix4x4 ToXyz { get; }
@@ -78,9 +78,6 @@ public sealed partial record Gamut : IConvertible<string> {
 
     private static Vector256<float> Primaries(Chromaticity red, Chromaticity green, Chromaticity blue, Chromaticity white)
         => Vector256.Create((float)red.X, (float)red.Y, (float)green.X, (float)green.Y, (float)blue.X, (float)blue.Y, (float)white.X, (float)white.Y);
-
-    private static Seq<double> Coordinates(Chromaticity red, Chromaticity green, Chromaticity blue, WhitePoint white)
-        => Seq(red, green, blue, white.Chromaticity).Bind(static point => Seq(point.X, point.Y));
 
     // --- [CATALOG]
 

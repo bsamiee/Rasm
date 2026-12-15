@@ -52,8 +52,7 @@ internal static class Images {
                 || (read.Heap is { } heap && write.Heap?.Handle == heap.Handle && (heap.Type is MTLHeapType.Placement || read.IsAliasable || write.IsAliasable));
         }
 
-        internal IO<MPSImage> Wrap()
-            => use(() => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.R16Float ? 1u : 4 * texture.ArrayLength));
+        internal IO<MPSImage> Wrap() => use(() => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.R16Float ? 1u : 4 * texture.ArrayLength));
     }
 
     extension(MPSUnaryImageKernel kernel) {
@@ -114,7 +113,8 @@ internal static class Images {
 
         // --- [COPIES]
 
-        internal IO<Unit> Copy(MPSImage source, MPSImage destination, PixelExtent extent) => scope.Copy(destination, [(source, new Rectangle(0, 0, extent.Width, extent.Height), Point.Empty)]);
+        internal IO<Unit> Copy(MPSImage source, MPSImage destination, PixelExtent extent)
+            => scope.Copy(destination, [(source, new Rectangle(0, 0, extent.Width, extent.Height), Point.Empty)]);
 
         internal IO<Unit> Copy(MPSImage destination, Seq<(MPSImage Source, Rectangle Region, Point Place)> parts)
             => IO.lift(() => {

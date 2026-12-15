@@ -139,20 +139,20 @@ public closed record ProceduralField {
         float Fringe, double Shutter, float Fade, bool Covering, RampTable Colors, RampTable Coating, RampTable Glow, float Incandescence, float Twinkle, float TwinkleRate, float Turbulence,
         float Defocus, Option<float> Radiance, double Time, HashSeed Seed, GaussLegendreRule Integration, ColorEncoding Encoding) : ProceduralField {
         public const int Band = 16;
-        private const int Strata = 4;
-        private const double Period = 1 << 24;
 
         public Vector2 Velocity => new Vector2(float.Cos((float)Heading.Radians), -float.Sin((float)Heading.Radians)) * Speed;
 
         public double Focal => double.Pow(Depth, -(double)FocusPlane);
 
-        public Seq<Vector2> Nodes => toSeq(Enumerable.Range(0, Integration.Order)).Map(node => new Vector2((float)Integration.GetAbscissa(node), (float)Integration.GetWeight(node)));
+        public Seq<Vector2> Nodes
+            => toSeq(Enumerable.Range(0, Integration.Order)).Map(node => new Vector2((float)Integration.GetAbscissa(node), (float)Integration.GetWeight(node)));
 
-        public Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattices(PixelExtent extent) => toSeq(Enumerable.Range(0, Layers)).Bind(layer => Lattice(layer, extent)).Strict();
+        public Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattices(PixelExtent extent)
+            => toSeq(Enumerable.Range(0, Layers)).Bind(layer => Lattice(layer, extent)).Strict();
 
         private Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattice(int layer, PixelExtent extent) {
             (double middle, double spread) = ((layer + 0.5d) / Layers, DepthVariation / 2d / Layers);
-            int strata = Speed * (double.Pow(Depth, spread - middle) - double.Pow(Depth, -(middle + spread))) is 0d ? 1 : Strata;
+            int strata = Speed * (double.Pow(Depth, spread - middle) - double.Pow(Depth, -(middle + spread))) is 0d ? 1 : 4;
             double cell = (float)Cells.Spacing * double.Pow(Depth, -middle) * double.Sqrt(strata);
             return toSeq(Enumerable.Range(0, strata)).Map(stratum => strata is 1
                 ? Stratum(cell, middle - spread, 2d * spread, extent)
@@ -176,7 +176,7 @@ public closed record ProceduralField {
             (double Shift, double Offset, double Low, double High) Travel(double rate) {
                 (double travel, double swept) = (rate * nearest * Time, rate * nearest * Shutter);
                 double shift = double.Floor(travel / cell);
-                return (double.Ieee754Remainder(shift, Period), travel - shift * cell, double.Min(0d, -swept), double.Max(0d, -swept));
+                return (double.Ieee754Remainder(shift, 1 << 24), travel - shift * cell, double.Min(0d, -swept), double.Max(0d, -swept));
             }
         }
     }

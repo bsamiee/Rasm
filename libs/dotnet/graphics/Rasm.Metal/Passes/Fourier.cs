@@ -18,10 +18,8 @@ internal sealed record PointSpreadProduct(PixelExtent Input, PixelExtent Spread,
     internal override Seq<TensorImage> Feeds => new TensorImage(Input, 4).Cons(Fourier.Layout(Spread).Blocks);
     internal override Seq<TensorImage> Targets => [new TensorImage(Input, 4)];
 
-    private Margins Reach => new((Spread.Width - 1) / 2, (Spread.Height - 1) / 2, Spread.Width / 2, Spread.Height / 2);
-
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
-        (Margins reach, bool open) = (Reach, Border == WrapMode.Black);
+        (Margins reach, bool open) = (new Margins((Spread.Width - 1) / 2, (Spread.Height - 1) / 2, Spread.Width / 2, Spread.Height / 2), Border == WrapMode.Black);
         (int width, int height) = open
             ? (Fourier.Length(Input.Width + reach.Right), Fourier.Length(Input.Height + reach.Bottom))
             : (Fourier.Length(Input.Width + Spread.Width - 1), Fourier.Length(Input.Height + Spread.Height - 1));
@@ -64,7 +62,8 @@ internal sealed record PupilEnergy(int Grid) : GraphPass {
     internal override Seq<TensorImage> Feeds => [new TensorImage(PixelExtent.Validated(Grid, Grid).ThrowIfFail(), 1)];
     internal override Seq<TensorImage> Targets => [new TensorImage(PixelExtent.Validated(Grid / 2 + 1, Grid).ThrowIfFail(), 1)];
 
-    internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) => [graph.RealPart(graph.AbsoluteSquare(graph.Spectrum(feeds[0]), name: null), name: null)];
+    internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds)
+        => [graph.RealPart(graph.AbsoluteSquare(graph.Spectrum(feeds[0]), name: null), name: null)];
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -173,13 +172,14 @@ internal static class Fourier {
 
     internal static int Length(int required) => Enumerable.InfiniteSequence(int.Max(1, required), 1).First(IsSmooth);
 
-    private static bool IsSmooth(int length) => length switch {
-        1 => true,
-        _ when int.IsEvenInteger(length) => IsSmooth(length / 2),
-        _ when length % 3 is 0 => IsSmooth(length / 3),
-        _ when length % 5 is 0 => IsSmooth(length / 5),
-        _ => false,
-    };
+    private static bool IsSmooth(int length)
+        => length switch {
+            1 => true,
+            _ when int.IsEvenInteger(length) => IsSmooth(length / 2),
+            _ when length % 3 is 0 => IsSmooth(length / 3),
+            _ when length % 5 is 0 => IsSmooth(length / 5),
+            _ => false,
+        };
 
     // --- [TENSORS]
 

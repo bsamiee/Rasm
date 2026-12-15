@@ -22,7 +22,7 @@ internal abstract partial record LensDirt {
         public static Specks Default { get; } = new(0.2f, ShortSideLength.Create(0.05f * ReferenceFrame.GreaterSide), 0);
 
         public override PixelPass Soil(PixelExtent extent)
-            => new PixelPass.Generated(extent, new ProceduralField.Spectral(2d, Scale.Pixels(extent), Coverage, NoiseStream.StarGlare.Seed(Seed)));
+            => new PixelPass.Generated(extent, new ProceduralField.Spectral(2d, Scale.Pixels(extent), Coverage, NoiseSequence.StarGlare.Seed(Seed)));
     }
 }
 

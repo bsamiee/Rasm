@@ -46,7 +46,8 @@ public sealed record ToneZone(ZoneCurve Red, ZoneCurve Green, ZoneCurve Blue, Zo
 public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, GradingRgbmsw Midtones, GradingRgbmsw Highlights, GradingRgbmsw Whites, float SContrast = 1f) {
     private static readonly ZoneCurve s_identity = new ZoneCurve.Identity();
 
-    public static GradingTone Neutral(GradingStyle style) => style.Switch(
+    public static GradingTone Neutral(GradingStyle style)
+        => style.Switch(
         log: static () => new GradingTone(new(0.4f, 0.4f), new(0.5f, 0f), new(0.4f, 0.6f), new(0.3f, 1f), new(0.4f, 0.5f)),
         linear: static () => new GradingTone(new(0f, 4f), new(2f, -7f), new(0f, 8f), new(-2f, 9f), new(0f, 8f)),
         video: static () => new GradingTone(new(0.4f, 0.4f), new(0.6f, 0f), new(0.4f, 0.7f), new(0.2f, 1f), new(0.5f, 0.5f)));

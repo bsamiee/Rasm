@@ -20,8 +20,6 @@ namespace Rasm.Metal;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class CommandScope {
-    private const int Pinned = int.MaxValue;
-    private const int InlineLimit = 4096;
 
     private readonly Option<FrameTextures> _frame;
     private readonly PassGraph _graph;
@@ -201,7 +199,7 @@ internal sealed class CommandScope {
 
     private Seq<(MPSTemporaryImage Image, nuint Count)> Pin(Seq<MPSImage> inputs) {
         Seq<(MPSTemporaryImage Image, nuint Count)> counts = toSeq(inputs.OfType<MPSTemporaryImage>()).Distinct().Map(static image => (Image: image, Count: image.ReadCount)).Strict();
-        counts.Iter(static entry => entry.Image.ReadCount = Pinned);
+        counts.Iter(static entry => entry.Image.ReadCount = int.MaxValue);
         _held = counts.Map(static entry => entry.Image).Strict();
         return counts;
     }
@@ -317,8 +315,7 @@ internal sealed class CommandScope {
                     WorkUnits: region.Size.Width * region.Size.Height * covered.Work)));
     }
 
-    private static nuint PaddedLength(nuint extent, nint lanes)
-        => extent <= (nuint)lanes ? extent : (extent + (nuint)lanes - 1) / (nuint)lanes * (nuint)lanes;
+    private static nuint PaddedLength(nuint extent, nint lanes) => extent <= (nuint)lanes ? extent : (extent + (nuint)lanes - 1) / (nuint)lanes * (nuint)lanes;
 
     private static long CodecWork(PixelExtent coded, nuint width, nuint height, long work, MTLSize group) {
         (long columns, long rows) = (long.Min((long)width, group.Width), long.Min((long)height, group.Height));
@@ -349,7 +346,7 @@ internal sealed class CommandScope {
     }
 
     private IO<Action<IMTLComputeCommandEncoder>> Argument<T>(ReadOnlyMemory<T> values, nuint slot) where T : unmanaged
-        => (long)values.Length * Unsafe.SizeOf<T>() <= InlineLimit
+        => (long)values.Length * Unsafe.SizeOf<T>() <= 4096
             ? IO.pure<Action<IMTLComputeCommandEncoder>>(pass => Inlined(pass, values.Span, slot))
             : use(IO.lift(() => Shared(values.Span))).Map<Action<IMTLComputeCommandEncoder>>(buffer => pass => pass.SetBuffer(buffer, 0, slot));
 

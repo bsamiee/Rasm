@@ -42,7 +42,7 @@ internal static class ShaderCalls {
                 hue_adjust = curve.HueAdjust.Flag,
             }).Called(Named(curve))],
             ColorTransform.Affine affine => [Parameters.Of(ParameterMaps.Map(affine)).Called(Named(affine))],
-            ColorTransform.Range range => [Parameters.Of(Ranged(range)).Called(Named(range))],
+            ColorTransform.Range range => [Parameters.Of(ParameterMaps.Map(range)).Called(Named(range))],
             ColorTransform.Log log => [Parameters.Of(new Log_parameters { curve = log.Curve.Parameters, inverted = log.Inverted.Flag }).Called(Named(log))],
             ColorTransform.Exponent exponent => [Parameters.Of(new Exponent_parameters {
                 mon_curve = exponent.Style.MonCurve.Flag, mirror = exponent.Style.Mirror.Flag, pass_thru = exponent.Style.PassThru.Flag, forward = exponent.Style.Forward.Flag,
@@ -91,10 +91,8 @@ internal static class ShaderCalls {
             ColorTransform.Film film => [Parameters.Of(ParameterMaps.Map(film.Stock) with {
                 has_black_point = film.Stock.BlackPoint.IsSome.Flag, black_point = film.Stock.BlackPoint.IfNone(0f), extension = film.Extension, back = film.Back,
             }).Called(Named(film))],
-            ColorTransform.Sequence sequence => Chained(sequence, input),
+            ColorTransform.Sequence sequence => sequence.Steps.Bind(step => Color(step, input)),
         };
-
-    private static Seq<KernelDispatch> Chained(ColorTransform.Sequence sequence, PixelPass input) => sequence.Steps.Bind(step => Color(step, input));
 
     internal static Parameters Transferred(Transfer function, bool inverted)
         => (function, new Transfer_parameters { inverted = inverted.Flag }) switch {
@@ -622,21 +620,6 @@ internal static class ShaderCalls {
     private static Monotonic_span_parameters Spanned(Option<CurveInversion> inversion, int channel)
         => inversion.Map(held => held.Channels[channel]).Map(static span => new Monotonic_span_parameters { rising = span.Rising.Flag, start = span.Start, end = span.End }).IfNone(new Monotonic_span_parameters());
 
-    private static Range_parameters Ranged(ColorTransform.Range range)
-        => range.Minimum.Match(
-            Some: bottom => range.Maximum.Match(
-                Some: top => {
-                    float gain = top.In == bottom.In ? 0f : (top.Out - bottom.Out) / (top.In - bottom.In);
-                    return new Range_parameters {
-                        gain = gain, offset = bottom.Out - bottom.In * gain, low = range.Clamps ? float.MinNumber(bottom.Out, top.Out) : float.NegativeInfinity,
-                        high = range.Clamps ? float.MaxNumber(bottom.Out, top.Out) : float.PositiveInfinity,
-                    };
-                },
-                None: () => new Range_parameters { gain = 1f, offset = bottom.Out - bottom.In, low = bottom.Out, high = float.PositiveInfinity }),
-            None: () => range.Maximum.Match(
-                Some: static top => new Range_parameters { gain = 1f, offset = top.Out - top.In, low = float.NegativeInfinity, high = top.Out },
-                None: static () => new Range_parameters { gain = 1f, low = float.NegativeInfinity, high = float.PositiveInfinity }));
-
     private static Vector3 Directed(CdlStyle style, Vector3 factor) => style.Forward ? factor : Vector3.One / Vector3.MaxNumber(factor, new Vector3(0.01f));
 
     private static Vector3 Wheel(GradingRgbm wheel) => new Vector3(wheel.Red, wheel.Green, wheel.Blue) * wheel.Master;
@@ -650,7 +633,8 @@ internal static class ShaderCalls {
             },
         };
 
-    private static Dither_parameters Diffused(DiffusionKernel diffusion, Func<TextureBinding, rasm_metal_table_texture> bind) => new() { weights = bind(Texels(diffusion.Weights)), offset = diffusion.Offset };
+    private static Dither_parameters Diffused(DiffusionKernel diffusion, Func<TextureBinding, rasm_metal_table_texture> bind)
+        => new() { weights = bind(Texels(diffusion.Weights)), offset = diffusion.Offset };
 
     private static rasm_metal_table_texture Read(ColorTransform.Photoreceptor receptor, FrameStatistic statistic, PixelPass input, Func<TextureBinding, rasm_metal_table_texture> bind)
         => receptor.Statistics.Find(read => ReferenceEquals(read, statistic)).Map(read => bind(Statistic(input, read, receptor.Working))).IfNone(new rasm_metal_table_texture());

@@ -127,7 +127,7 @@ internal static unsafe class Denoiser {
 
     private static IO<Unit> Guided(CommandScope scope, DenoiseFilter.Beauty beauty, DenoiseQuality quality, MPSImage color, MPSImage destination)
         => from albedo in beauty.Guides.TraverseM(guides => scope.Image(guides.Albedo)).As()
-           from normal in beauty.Guides.Bind(static guides => guides.Normal).TraverseM(normal => scope.Image(normal)).As()
+           from normal in beauty.Guides.Bind(static guides => guides.Normal).TraverseM(scope.Image).As()
            let flags = beauty.Guides.Exists(static guides => guides.Clean) ? rasm_metal_denoise_flags.clean_aux : rasm_metal_denoise_flags.none
            from filtered in Filtered(scope, rasm_metal_denoise_kind.beauty, flags, quality, color, albedo, normal, destination)
            select filtered;

@@ -49,13 +49,13 @@ public closed record PanoramaProjection {
     public sealed record Cylindrical(float Height = 0f) : PanoramaProjection, IDomains<Cylindrical> {
         public Angle Sweep { get; init; } = Angle.FromDegrees(180);
 
-        public static Seq<DomainRule<Cylindrical>> Domains { get; } = [DomainRule.Of((Cylindrical held) => held.Sweep, static _ => Scale.Angle.Above(0d))];
+        public static Seq<DomainRule<Cylindrical>> Domains { get; } = [DomainRule.Of(static (Cylindrical held) => held.Sweep, static _ => Scale.Angle.Above(0d))];
     }
 
     public sealed record Equidistant : PanoramaProjection, IDomains<Equidistant> {
         public Angle Sweep { get; init; } = Angle.FromDegrees(180);
 
-        public static Seq<DomainRule<Equidistant>> Domains { get; } = [DomainRule.Of((Equidistant held) => held.Sweep, static _ => Scale.Angle.Above(0d))];
+        public static Seq<DomainRule<Equidistant>> Domains { get; } = [DomainRule.Of(static (Equidistant held) => held.Sweep, static _ => Scale.Angle.Above(0d))];
     }
 
     public sealed record Equisolid(float FullTurn = 2f * 10.5f / 12f) : PanoramaProjection {
@@ -67,13 +67,13 @@ public closed record PanoramaProjection {
     public sealed record Stereographic : PanoramaProjection, IDomains<Stereographic> {
         public Angle Sweep { get; init; } = Angle.FromDegrees(180);
 
-        public static Seq<DomainRule<Stereographic>> Domains { get; } = [DomainRule.Of((Stereographic held) => held.Sweep, static _ => Scale.Angle.Within(0d, double.Tau))];
+        public static Seq<DomainRule<Stereographic>> Domains { get; } = [DomainRule.Of(static (Stereographic held) => held.Sweep, static _ => Scale.Angle.Within(0d, double.Tau))];
     }
 
     public sealed record Panini([property: Range(0f, float.MaxValue)] float Distance = 1f, float Compression = 0f) : PanoramaProjection, IDomains<Panini> {
         public Angle Field { get; init; } = Angle.FromDegrees(60);
 
-        public static Seq<DomainRule<Panini>> Domains { get; } = [DomainRule.Of((Panini held) => held.Field, static _ => Scale.Angle.Within(0d, double.Tau))];
+        public static Seq<DomainRule<Panini>> Domains { get; } = [DomainRule.Of(static (Panini held) => held.Field, static _ => Scale.Angle.Within(0d, double.Tau))];
     }
 
     public Fin<Projection> Of(Projection.Rectilinear rendering)
@@ -135,8 +135,8 @@ public sealed record WaveWarp([property: Range(1, int.MaxValue)] int Count = 5, 
     : IEffect<WaveWarp> {
     public WaveFront Front { get; init; } = WaveFront.Linear;
     public WaveProfile Profile { get; init; } = WaveProfile.Sine;
-    public ShortSideLength MinWavelength { get; init; } = ShortSideLength.Of(10d, PixelExtent.Reference);
-    public ShortSideLength MaxWavelength { get; init; } = ShortSideLength.Of(120d, PixelExtent.Reference);
+    public ShortSideLength MinWavelength { get; init; } = ShortSideLength.Of(10d, PixelExtent.Reference).ThrowIfFail();
+    public ShortSideLength MaxWavelength { get; init; } = ShortSideLength.Of(120d, PixelExtent.Reference).ThrowIfFail();
     public Vector2 Amount { get; init; } = Vector2.Zero;
     public Angle Direction { get; init; } = Angle.Zero;
     public Angle Spread { get; init; } = Angle.Zero;
@@ -169,7 +169,7 @@ public sealed record WaveWarp([property: Range(1, int.MaxValue)] int Count = 5, 
                     (float)Spread.Radians,
                     (float)Phase.Revolutions - Rate * (float)Hold.Held(Clock.At(context)).TotalSeconds,
                     Front.Ring.Map(turn => (turn, Radius)),
-                    HashSeed.Of(NoiseStream.WaveWarp, Seed))
+                    HashSeed.Of(NoiseSequence.WaveWarp, Seed))
                 .Map(waves => Some(Resampling.Displaced(input, waves, Center))),
         };
 }
@@ -186,8 +186,8 @@ public sealed partial class WaveFront {
 
 public sealed record Turbulence(float Rate = 0f, int Seed = 0) : IEffect<Turbulence> {
     public NoiseBasis Basis { get; init; } = NoiseBasis.Perlin.Default;
-    public ShortSideLength ScaleX { get; init; } = ShortSideLength.Of(960d, PixelExtent.Reference);
-    public ShortSideLength ScaleY { get; init; } = ShortSideLength.Of(960d, PixelExtent.Reference);
+    public ShortSideLength ScaleX { get; init; } = ShortSideLength.Of(960d, PixelExtent.Reference).ThrowIfFail();
+    public ShortSideLength ScaleY { get; init; } = ShortSideLength.Of(960d, PixelExtent.Reference).ThrowIfFail();
     public Vector2 Amount { get; init; } = Vector2.Zero;
     public EffectClock Clock { get; init; } = EffectClock.Default;
     public Hold Hold { get; init; } = Hold.MinValue;
@@ -211,7 +211,7 @@ public sealed record Turbulence(float Rate = 0f, int Seed = 0) : IEffect<Turbule
                     new NoiseSource(Basis, ScaleX, ScaleY, DriftX: 0f, DriftY: 0f, Evolution: Rate),
                     Amount,
                     Hold.Held(Clock.At(context)).TotalSeconds,
-                    HashSeed.Of(NoiseStream.Turbulence, Seed)),
+                    HashSeed.Of(NoiseSequence.Turbulence, Seed)),
                 UnitPoint.Center.Vector)),
         };
 }
@@ -221,7 +221,7 @@ public closed record MapDisplacement : IEffect<MapDisplacement> {
         public Option<string> Source { get; init; }
         public Vector2 Amount { get; init; } = Vector2.Zero;
         public Angle Rotation { get; init; } = Angle.Zero;
-        public ShortSideLength Softness { get; init; } = ShortSideLength.Of(28.8d, PixelExtent.Reference);
+        public ShortSideLength Softness { get; init; } = ShortSideLength.Of(28.8d, PixelExtent.Reference).ThrowIfFail();
         public Option<ShortSideLength> TileSize { get; init; }
     }
 
@@ -250,9 +250,9 @@ public closed record MapDisplacement : IEffect<MapDisplacement> {
 
 public sealed record Glass(float Strength = 0f, int Seed = 0) : IEffect<Glass> {
     public GlassSurface Texture { get; init; } = new GlassSurface.Raindrops(0.5f, 0.5f, 0.5f, 0.05f, 2f, 0.3f, Angle.FromDegrees(-90), 0f);
-    public ShortSideLength Scale { get; init; } = ShortSideLength.Of(960d / 3.8d, PixelExtent.Reference);
-    public ShortSideLength Smoothness { get; init; } = ShortSideLength.Of(3d, PixelExtent.Reference);
-    public Option<ShortSideLength> Blur { get; init; } = Some(ShortSideLength.Of(14.6d, PixelExtent.Reference));
+    public ShortSideLength Scale { get; init; } = ShortSideLength.Of(960d / 3.8d, PixelExtent.Reference).ThrowIfFail();
+    public ShortSideLength Smoothness { get; init; } = ShortSideLength.Of(3d, PixelExtent.Reference).ThrowIfFail();
+    public Option<ShortSideLength> Blur { get; init; } = Some(ShortSideLength.Of(14.6d, PixelExtent.Reference).ThrowIfFail());
     public EffectClock Clock { get; init; } = EffectClock.Default;
     public Hold Hold { get; init; } = Hold.MinValue;
     public Resampling Resampling { get; init; } = Resampling.Default;
@@ -268,7 +268,7 @@ public sealed record Glass(float Strength = 0f, int Seed = 0) : IEffect<Glass> {
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
         => this switch { { Texture: GlassSurface.Raindrops { Density: 0f } } or { Texture: not GlassSurface.Raindrops, Strength: 0f, Blur.IsNone: true } => Option<PixelPass>.None,
             _ => Some(Texture.Pass(
-                input, context.Extent, Scale, Strength, Smoothness, Blur, (float)Hold.Held(Clock.At(context)).TotalSeconds, HashSeed.Of(NoiseStream.Glass, Seed),
+                input, context.Extent, Scale, Strength, Smoothness, Blur, (float)Hold.Held(Clock.At(context)).TotalSeconds, HashSeed.Of(NoiseSequence.Glass, Seed),
                 Resampling.Sampling, Resampling.Wrap)),
         };
 }
@@ -308,7 +308,7 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
     : IEffect<AffineTransform>, IDomains<AffineTransform> {
     public Vector2 Offset { get; init; } = Vector2.Zero;
     public Angle Rotation { get; init; } = Angle.Zero;
-    public Vector2 Scale { get; init; } = Vector2.One;
+    public Vector2 Stretch { get; init; } = Vector2.One;
     public Angle SkewX { get; init; } = Angle.Zero;
     public Angle SkewY { get; init; } = Angle.Zero;
     public UnitPoint Pivot { get; init; } = UnitPoint.Center;
@@ -319,8 +319,8 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
 
     public static AffineTransform Default { get; } = new();
 
-    public static Seq<DomainRule<AffineTransform>> Domains { get; } = Seq<Expression<Func<AffineTransform, Angle>>>(held => held.SkewX, held => held.SkewY)
-        .Map(static skew => DomainRule.Of(skew, static _ => Rasm.UI.Editing.Quantities.Scale.Angle.Within(-double.Pi / 2d, double.Pi / 2d)))
+    public static Seq<DomainRule<AffineTransform>> Domains { get; } = Seq<Expression<Func<AffineTransform, Angle>>>(static held => held.SkewX, static held => held.SkewY)
+        .Map(static skew => DomainRule.Of(skew, static _ => Scale.Angle.Within(-double.Pi / 2d, double.Pi / 2d)))
         .Strict();
 
     public EffectNeeds Needs
@@ -332,14 +332,14 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
         => from path in (
                    Pose.Validated(Travel * context.Extent.ShortSide, (float)Turn.Radians, new Vector2(Zoom), Vector2.Zero, context.Extent.Point(Pivot.Vector)),
                    Pose.Validated(
-                       Offset * context.Extent.ShortSide, (float)Rotation.Radians, Scale, new Vector2((float)SkewX.Radians, (float)SkewY.Radians),
+                       Offset * context.Extent.ShortSide, (float)Rotation.Radians, Stretch, new Vector2((float)SkewX.Radians, (float)SkewY.Radians),
                        context.Extent.Point(Pivot.Vector)))
                .Apply((motion, placed) => Motion.Path(motion, placed.Inverse, Resampling, context))
                .As()
                .Flatten()
            let samples = (
                    (Travel, Turn, Zoom) != (Default.Travel, Default.Turn, Default.Zoom),
-                   (Offset, Rotation, Scale, SkewX, SkewY) != (Default.Offset, Default.Rotation, Default.Scale, Default.SkewX, Default.SkewY),
+                   (Offset, Rotation, Stretch, SkewX, SkewY) != (Default.Offset, Default.Rotation, Default.Stretch, Default.SkewX, Default.SkewY),
                    Motion.Shake.Still,
                    Motion.Shutter == NodaTime.Duration.Zero) switch {
                        (false, false, true, _) => Option<Seq<WarpSample>>.None,
@@ -372,13 +372,13 @@ public sealed record ShutterMotion(float Position = 0.5f) {
         => (Shake.Still switch {
             true => Fin.Succ(CoordinateMap (float share) => new CoordinateMap.Planar(motion.Partial(share).Inverse * placed, resampling.Sampling, resampling.Edges)),
             false => from shake in PoseShake.Validated(
-                         Shake.Rate, Shake.Amplitude, (float)Shake.Rotation.Radians, Shake.Zoom, Shake.Octaves, HashSeed.Of(NoiseStream.CameraShake, Shake.Seed))
+                         Shake.Rate, Shake.Amplitude, (float)Shake.Rotation.Radians, Shake.Zoom, Shake.Octaves, HashSeed.Of(NoiseSequence.CameraShake, Shake.Seed))
                      let start = (float)Shake.Hold.Held(Shake.Clock.At(context)).TotalSeconds
                      let shutter = (float)Shutter.TotalSeconds
-                     select CoordinateMap (float share) => new CoordinateMap.Shaken(
-                         shake, start + shutter * share, motion.Partial(share).Inverse, placed, resampling.Sampling, resampling.Edges),
+                     select new Func<float, CoordinateMap>(share => new CoordinateMap.Shaken(
+                         shake, start + shutter * share, motion.Partial(share).Inverse, placed, resampling.Sampling, resampling.Edges)),
         })
-            .Map(map => (double time) => new WarpSample(map((float)time - Position), Vector4.One));
+            .Map(Func<double, WarpSample> (map) => time => new WarpSample(map((float)time - Position), Vector4.One));
 }
 
 public sealed record Shake([property: Range(0f, float.MaxValue, MinimumIsExclusive = true)] float Zoom = 1f, float Rate = 5f, int Seed = 0) {

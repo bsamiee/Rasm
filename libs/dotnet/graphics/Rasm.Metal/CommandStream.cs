@@ -96,8 +96,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
         base.CommitAndContinue();
     }
 
-    internal Option<(double GpuStart, double ScheduleStart)> FirstTimes
-        => _committed.Value.Head.Map(static segment => (segment.GpuStartTime, segment.KernelStartTime));
+    internal Option<(double GpuStart, double ScheduleStart)> FirstTimes => _committed.Value.Head.Map(static segment => (segment.GpuStartTime, segment.KernelStartTime));
 
     internal Unit Awaiting(Func<Fin<Unit>> completion) => ignore(_completions.Swap(held => held.Add(memo(completion))));
 
@@ -156,11 +155,9 @@ internal sealed class CommandStream : MPSCommandBuffer {
         _committed.Value.Iter(static segment => segment.Dispose());
         ignore(_committed.Swap(static _ => []));
         _ = Interlocked.Exchange(ref _onCommit, value: null);
-        ignore(Flushed());
+        ignore(Handle == NativeHandle.Zero ? unit : Submitted());
         return Lease.Dropped(joined: true).Map(_ => Optional(Interlocked.Exchange(ref _onDrop, value: null)).Iter(static drop => drop()));
     }
-
-    private Unit Flushed() => Handle == NativeHandle.Zero ? unit : Submitted();
 
     private Unit Submitted() {
         using IMTLCommandBuffer root = RootCommandBuffer;

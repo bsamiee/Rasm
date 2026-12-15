@@ -9,33 +9,30 @@ namespace Rasm.Metal.Pipelines;
 internal static class AcesTables {
     private const int Hues = 360;
     private const float ReferenceLuminance = 100f;
-    private const float Background = 20f;
-    private const float SurroundC = 0.59f;
-    private const float SurroundNc = 0.9f;
-    private const float ConeExponent = 0.42f;
-    private const float ConeOffset = 0.2713f * ReferenceLuminance;
-    private const float ConeScale = 4f * ReferenceLuminance;
-    private const float SceneGray = 0.18f;
     private const float TonescaleContrast = 1.15f;
     private const float TonescaleFlare = 0.04f;
-    private const float GrayLuminance = 10.013f;
-    private const float GrayShift = 0.14f;
-    private const float RoofLow = 128f;
-    private const float RoofHigh = 896f;
-    private const float St2084Peak = 10000f;
     private const float ChromaCompress = 2.4f;
-    private const float ChromaCompressFactor = 3.3f;
     private const float ChromaExpand = 1.3f;
-    private const float ChromaExpandFactor = 0.69f;
-    private const float ChromaExpandThreshold = 0.5f;
     private const float FocusDistance = 1.35f;
-    private const float FocusScaling = 1.75f;
     private const float Field = 5f * ReferenceLuminance;
-    private const float C = ConeScale * 43f * SurroundNc;
+    private const float C = 4f * ReferenceLuminance * 43f * 0.9f;
     private const float Adapted = (Field + 1f) * (Field + 1f);
     private const float K4 = 1f / (Adapted * Adapted);
 
     internal static Aces_rendering Of(AcesRendering rendering) {
+        const float Background = 20f;
+        const float SurroundC = 0.59f;
+        const float SceneGray = 0.18f;
+        const float GrayLuminance = 10.013f;
+        const float GrayShift = 0.14f;
+        const float RoofLow = 128f;
+        const float RoofHigh = 896f;
+        const float St2084Peak = 10000f;
+        const float ChromaCompressFactor = 3.3f;
+        const float ChromaExpandFactor = 0.69f;
+        const float ChromaExpandThreshold = 0.5f;
+        const float FocusScaling = 1.75f;
+
         float adaptation = 0.2f * K4 * Field + 0.1f * (1f - K4) * (1f - K4) * float.Cbrt(Field);
         float white = Compressed(adaptation);
         float gamma = SurroundC * (1.48f + float.Sqrt(Background / ReferenceLuminance));
@@ -123,6 +120,8 @@ internal static class AcesTables {
     }
 
     private static float Compressed(float value) {
+        const float ConeExponent = 0.42f;
+        const float ConeOffset = 0.2713f * ReferenceLuminance;
         float response = float.Pow(float.Abs(value), ConeExponent);
         return float.CopySign(response / (ConeOffset + response), value);
     }

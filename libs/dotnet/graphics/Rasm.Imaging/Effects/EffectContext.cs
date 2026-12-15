@@ -12,7 +12,7 @@ namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum NoiseStream : uint {
+public enum NoiseSequence {
     FilmGrain,
     SensorNoise,
     VideoSync,

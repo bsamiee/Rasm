@@ -157,38 +157,41 @@ public closed record WhiteLevel {
 
 public closed record ColorTransform {
     public virtual Seq<ColorTransform> Steps => [this];
-    public Seq<FrameStatistic> Statistics => this switch {
-        ToneCurve curve => curve.Shape.Statistics,
-        Photoreceptor receptor => receptor.Contrast.IsSome ? [FrameStatistic.MeanColor] : [FrameStatistic.LogMean, FrameStatistic.LogMaximum, FrameStatistic.LogMinimum, FrameStatistic.MeanColor],
-        Sequence sequence => sequence.Steps.Bind(static step => step.Statistics).Distinct(),
-        Cube or ChannelCurve or Affine or Range or Log or Exponent or Cdl or Transfer or GamutCompression or Primary or Tone or RgbCurve or HueCurve or HueRange or Wheels or Ramp or Aces or Eetf or NegativeDesaturation or PbrNeutral or Film => [],
-    };
+    public Seq<FrameStatistic> Statistics
+        => this switch {
+            ToneCurve curve => curve.Shape.Statistics,
+            Photoreceptor receptor => receptor.Contrast.IsSome ? [FrameStatistic.MeanColor] : [FrameStatistic.LogMean, FrameStatistic.LogMaximum, FrameStatistic.LogMinimum, FrameStatistic.MeanColor],
+            Sequence sequence => sequence.Steps.Bind(static step => step.Statistics).Distinct(),
+            Cube or ChannelCurve or Affine or Range or Log or Exponent or Cdl or Transfer or GamutCompression or Primary or Tone or RgbCurve or HueCurve or HueRange or Wheels or Ramp or Aces or Eetf or NegativeDesaturation or PbrNeutral or Film => [],
+        };
 
     protected virtual bool PrintMembers(StringBuilder builder) => false;
 
-    public Fin<ColorTransform> Inverse() => this switch {
-        ChannelCurve curve => (curve.Inversion.IsSome, curve.Table.HalfDomain) switch {
-            (true, _) => curve with { Inversion = None },
-            (false, true) => curve.Table.Reversed().Map(ColorTransform (table) => new ChannelCurve(table, curve.HueAdjust)),
-            (false, false) => CurveInversion.Of(curve.Table).Map(ColorTransform (inversion) => curve with { Inversion = inversion }),
-        },
-        Affine affine => Matrix4x4.Invert(affine.Matrix, out Matrix4x4 inverse) ? new Affine(inverse) : Fault.Of(ImagingReason.NoInverse, affine.Matrix),
-        Range range => Fault.Unless(range.Minimum.ForAll(bottom => range.Maximum.ForAll(top => bottom.In != top.In && bottom.Out != top.Out)), ImagingReason.NoInverse, (range.Minimum, range.Maximum))
-                .Map(_ => (ColorTransform)new Range(range.Minimum.Map(static bound => (bound.Out, bound.In)), range.Maximum.Map(static bound => (bound.Out, bound.In)), range.Clamps)),
-        Log log => log with { Inverted = !log.Inverted },
-        Exponent exponent => exponent with { Style = exponent.Style.Inverse },
-        Cdl cdl => cdl with { Style = cdl.Style.Inverse },
-        Transfer transfer => transfer with { Inverted = !transfer.Inverted },
-        GamutCompression compression => compression with { Inverted = !compression.Inverted },
-        Aces aces => aces with { Inverted = !aces.Inverted },
-        Sequence sequence => sequence.Steps.Rev().Traverse(static step => step.Inverse()).As().Map(Of),
-        Cube or Primary or Tone or RgbCurve or HueCurve or HueRange or Wheels or Ramp or ToneCurve or Eetf or NegativeDesaturation or PbrNeutral or Photoreceptor or Film => Fault.Of(ImagingReason.NoInverse, this),
-    };
+    public Fin<ColorTransform> Inverse()
+        => this switch {
+            ChannelCurve curve => (curve.Inversion.IsSome, curve.Table.HalfDomain) switch {
+                (true, _) => curve with { Inversion = None },
+                (false, true) => curve.Table.Reversed().Map(ColorTransform (table) => new ChannelCurve(table, curve.HueAdjust)),
+                (false, false) => CurveInversion.Of(curve.Table).Map(ColorTransform (inversion) => curve with { Inversion = inversion }),
+            },
+            Affine affine => Matrix4x4.Invert(affine.Matrix, out Matrix4x4 inverse) ? new Affine(inverse) : Fault.Of(ImagingReason.NoInverse, affine.Matrix),
+            Range range => Fault.Unless(range.Minimum.ForAll(bottom => range.Maximum.ForAll(top => bottom.In != top.In && bottom.Out != top.Out)), ImagingReason.NoInverse, (range.Minimum, range.Maximum))
+                    .Map(_ => (ColorTransform)new Range(range.Minimum.Map(static bound => (bound.Out, bound.In)), range.Maximum.Map(static bound => (bound.Out, bound.In)), range.Clamps)),
+            Log log => log with { Inverted = !log.Inverted },
+            Exponent exponent => exponent with { Style = exponent.Style.Inverse },
+            Cdl cdl => cdl with { Style = cdl.Style.Inverse },
+            Transfer transfer => transfer with { Inverted = !transfer.Inverted },
+            GamutCompression compression => compression with { Inverted = !compression.Inverted },
+            Aces aces => aces with { Inverted = !aces.Inverted },
+            Sequence sequence => sequence.Steps.Rev().Traverse(static step => step.Inverse()).As().Map(Of),
+            Cube or Primary or Tone or RgbCurve or HueCurve or HueRange or Wheels or Ramp or ToneCurve or Eetf or NegativeDesaturation or PbrNeutral or Photoreceptor or Film => Fault.Of(ImagingReason.NoInverse, this),
+        };
 
-    public static ColorTransform Of(Seq<ColorTransform> steps) => steps.Bind(static step => step.Steps) switch {
-        [var step] => step,
-        var flat => new Sequence(flat),
-    };
+    public static ColorTransform Of(Seq<ColorTransform> steps)
+        => steps.Bind(static step => step.Steps) switch {
+            [var step] => step,
+            var flat => new Sequence(flat),
+        };
 
     public sealed record Cube(Lut3D Lattice, LutInterpolation Interpolation) : ColorTransform;
 
@@ -259,7 +262,8 @@ public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, Color
 
     public static LutSpace Of(ColorEncoding signal) => new(signal, ColorTransform.Of([]), ColorTransform.Of([]));
 
-    public static LutSpace Of(Gamut gamut, LogCurve allocation) => new(new(gamut, new Transfer.Linear()), new ColorTransform.Log(allocation), new ColorTransform.Log(allocation, Inverted: true));
+    public static LutSpace Of(Gamut gamut, LogCurve allocation)
+        => new(new(gamut, new Transfer.Linear()), new ColorTransform.Log(allocation), new ColorTransform.Log(allocation, Inverted: true));
 
     public static LutSpace Rational(Gamut gamut) {
         ColorTransform into = ColorTransform.Of([

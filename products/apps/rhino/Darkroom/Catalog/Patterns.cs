@@ -49,7 +49,7 @@ internal sealed record Grid(
                 state.Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide)
             .Fitted(frame, context.Extent)
             .Map(lattice => Some(state.Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.Grid(
-                state.Pattern, lattice, frame, state.LineColor, state.CellColor, state.AlternateColor, context.Encoding, NoiseStream.Grid.Seed(state.Seed))))));
+                state.Pattern, lattice, frame, state.LineColor, state.CellColor, state.AlternateColor, context.Encoding, NoiseSequence.Grid.Seed(state.Seed))))));
     }
 }
 

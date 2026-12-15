@@ -17,7 +17,7 @@ internal sealed partial class MosaicCell {
                 NoiseDimensions.Two, NoiseBasis.Perlin.Plain.Noise.Octaves, VoronoiFeature.F1, state.Exponent, state.Randomness, 0f, out VoronoiNoise? noise, out Fault<ImagingReason>? fault)
             ? new NoiseBasis.Voronoi(noise)
             : Fin.Fail<NoiseBasis>(fault)).Map(PixelPass (sites) => new PixelPass.Generated(context.Extent, new ProceduralField.MosaicSites(
-            input, (float)state.Size.Pixels(context.Extent), sites, NoiseStream.Mosaic.Seed(state.Seed, state.Hold.Period(state.Timing.At(context)))))));
+            input, (float)state.Size.Pixels(context.Extent), sites, NoiseSequence.Mosaic.Seed(state.Seed, state.Hold.Period(state.Timing.At(context)))))));
 
     [UseDelegateFromConstructor]
     public partial Fin<PixelPass> Pass(Mosaic state, PixelPass input, PassContext context);
@@ -77,6 +77,6 @@ internal sealed record GlyphCells(
         => ProceduralField.Glyphs.Validated(state.Characters, state.Font.Key, state.Size.Pixels(context.Extent)).Map(glyphs => state.Mode.Mixed(
             input, new PixelPass.Generated(context.Extent, new ProceduralField.GlyphTiles(
                 input, glyphs, state.Coloring, state.Saturation, state.Jitter, state.Text, state.Background, context.Encoding,
-                NoiseStream.GlyphCells.Seed(state.Seed, state.Hold.Period(state.Timing.At(context))))),
+                NoiseSequence.GlyphCells.Seed(state.Seed, state.Hold.Period(state.Timing.At(context))))),
             1f, []));
 }

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -22,16 +23,16 @@ public sealed record EffectCatalog(params Seq<EffectKind> Kinds) {
     public static EffectCatalog Standard { get; } = new(
         EffectKind.Of<Denoise>(new Guid(0x7465f313, 0x020e, 0x49ce, 0xac, 0xd3, 0x58, 0xad, 0xe3, 0x4c, 0x75, 0x0a), EffectStage.SceneLight, EffectFamily.Detail) with { Mixes = false },
         EffectKind.Of<Starfield>(new Guid(0x5bfb53d0, 0x6c96, 0x4fc2, 0xbf, 0x47, 0xfd, 0x76, 0x62, 0xe4, 0x18, 0x2b), EffectStage.SceneLight, EffectFamily.Atmosphere),
-        EffectKind.Of<Fog>(new Guid(0xa65107ea, 0xd4f1, 0x4b61, 0xac, 0x09, 0xb7, 0x4d, 0x67, 0xba, 0x89, 0x35), EffectStage.SceneLight, EffectFamily.Atmosphere, Effect.Setting((Fog effect) => effect.Amount)),
+        EffectKind.Of<Fog>(new Guid(0xa65107ea, 0xd4f1, 0x4b61, 0xac, 0x09, 0xb7, 0x4d, 0x67, 0xba, 0x89, 0x35), EffectStage.SceneLight, EffectFamily.Atmosphere, Effect.Setting(static (Fog effect) => effect.Amount)),
         EffectKind.Of<NoiseTexture>(new Guid(0x77743df8, 0x86ad, 0x48bc, 0xb6, 0x0a, 0xa0, 0x8a, 0x5d, 0xc5, 0x18, 0x18), EffectStage.SceneLight, EffectFamily.Atmosphere),
-        EffectKind.Of<NoiseTexture>(new Guid(0x36ac0f92, 0xc557, 0x4d37, 0xa7, 0x28, 0xcb, 0x22, 0x49, 0x51, 0x0e, 0xfe), EffectStage.SceneLight, EffectFamily.Atmosphere) with { Name = nameof(NoiseTexture.Fire), State = NoiseTexture.Fire },
+        EffectKind.Of<NoiseTexture>(new Guid(0x36ac0f92, 0xc557, 0x4d37, 0xa7, 0x28, 0xcb, 0x22, 0x49, 0x51, 0x0e, 0xfe), EffectStage.SceneLight, EffectFamily.Atmosphere) with { Preset = nameof(NoiseTexture.Fire), State = NoiseTexture.Fire },
         EffectKind.Of<ParticleField>(new Guid(0x31555b4a, 0xff97, 0x4387, 0x94, 0x6f, 0xe7, 0xe9, 0xb0, 0xa1, 0x31, 0xe8), EffectStage.SceneLight, EffectFamily.Atmosphere),
         EffectKind.Of<Lightning>(new Guid(0x60ad6377, 0x8592, 0x43dd, 0xac, 0xd2, 0xcc, 0x3e, 0xf0, 0x3f, 0x7b, 0x5f), EffectStage.SceneLight, EffectFamily.Atmosphere),
         EffectKind.Of<LightRays>(new Guid(0xff29c5af, 0x33af, 0x4817, 0x90, 0xa1, 0x91, 0x0f, 0xdb, 0xb2, 0x19, 0x09), EffectStage.SceneLight, EffectFamily.Optics),
         EffectKind.Of<LensFlare>(new Guid(0x05985670, 0xb6cb, 0x40da, 0x9e, 0x8e, 0x0f, 0x6a, 0xc2, 0xd3, 0x0a, 0x70), EffectStage.SceneLight, EffectFamily.Optics),
-        EffectKind.Of<SceneExposure>(new Guid(0x3213d575, 0x58cc, 0x4a78, 0xb1, 0x3a, 0xd1, 0x30, 0xc4, 0x37, 0xf0, 0x53), EffectStage.SceneLight, EffectFamily.Grading, Effect.Setting((SceneExposure effect) => effect.Stops)),
-        EffectKind.Of<WhiteBalance>(new Guid(0xc32e1536, 0xd129, 0x432d, 0xb5, 0xae, 0x6d, 0xa7, 0x15, 0x02, 0x4b, 0x02), EffectStage.SceneLight, EffectFamily.Grading, Effect.Setting((WhiteBalance effect) => effect.White.Cct)),
-        EffectKind.Of<Defocus>(new Guid(0x7400690e, 0xf17b, 0x4539, 0xa8, 0x8a, 0x38, 0xb5, 0xbf, 0xa1, 0x54, 0xfd), EffectStage.SceneLight, EffectFamily.Optics, Effect.Setting((Defocus effect) => effect.Radius)),
+        EffectKind.Of<SceneExposure>(new Guid(0x3213d575, 0x58cc, 0x4a78, 0xb1, 0x3a, 0xd1, 0x30, 0xc4, 0x37, 0xf0, 0x53), EffectStage.SceneLight, EffectFamily.Grading, Effect.Setting(static (SceneExposure effect) => effect.Stops)),
+        EffectKind.Of<WhiteBalance>(new Guid(0xc32e1536, 0xd129, 0x432d, 0xb5, 0xae, 0x6d, 0xa7, 0x15, 0x02, 0x4b, 0x02), EffectStage.SceneLight, EffectFamily.Grading, Effect.Setting(static (WhiteBalance effect) => effect.White.Cct)),
+        EffectKind.Of<Defocus>(new Guid(0x7400690e, 0xf17b, 0x4539, 0xa8, 0x8a, 0x38, 0xb5, 0xbf, 0xa1, 0x54, 0xfd), EffectStage.SceneLight, EffectFamily.Optics, Effect.Setting(static (Defocus effect) => effect.Radius)),
         EffectKind.Of<LensProfile>(new Guid(0x944522ca, 0xdde2, 0x4e3e, 0x81, 0xb0, 0x82, 0x56, 0x57, 0x28, 0x95, 0x1b), EffectStage.SceneLight, EffectFamily.Optics),
         EffectKind.Of<AxialAberration>(new Guid(0x106bf35b, 0x4759, 0x4e08, 0xa0, 0xa3, 0x38, 0xf0, 0x2c, 0x7b, 0xe0, 0x61), EffectStage.SceneLight, EffectFamily.Optics),
         EffectKind.Of<Bloom>(new Guid(0xb8bf3b1d, 0x0d30, 0x4019, 0xb5, 0xd5, 0x41, 0x7d, 0xba, 0x79, 0x36, 0xdb), EffectStage.SceneLight, EffectFamily.Optics),
@@ -73,7 +74,7 @@ public sealed record EffectCatalog(params Seq<EffectKind> Kinds) {
         EffectKind.Of<ImageFormation>(new Guid(0x72433230, 0x65e7, 0x4c28, 0xb1, 0xa9, 0x0a, 0xfa, 0x4e, 0x6f, 0x32, 0xe2), EffectStage.Formation, EffectFamily.Formation) with { Mixes = false, Initial = true },
         EffectKind.Of<ColorLut>(new Guid(0xd8948345, 0xe067, 0x46c3, 0x9e, 0x56, 0x52, 0x22, 0x9c, 0x54, 0x0f, 0x9c), EffectStage.Display, EffectFamily.Grading),
         EffectKind.Of<Mosaic>(new Guid(0x3f5e6947, 0xcf6e, 0x4623, 0xa6, 0x07, 0x5d, 0xdd, 0xa6, 0xe0, 0x54, 0x86), EffectStage.Display, EffectFamily.Print),
-        EffectKind.Of<Posterize>(new Guid(0x6666a316, 0x3ff8, 0x49ce, 0xa5, 0x66, 0x34, 0xd9, 0x53, 0x13, 0x72, 0xea), EffectStage.Display, EffectFamily.Print, Effect.Setting((Posterize effect) => effect.Levels)),
+        EffectKind.Of<Posterize>(new Guid(0x6666a316, 0x3ff8, 0x49ce, 0xa5, 0x66, 0x34, 0xd9, 0x53, 0x13, 0x72, 0xea), EffectStage.Display, EffectFamily.Print, Effect.Setting(static (Posterize effect) => effect.Levels)),
         EffectKind.Of<PaletteReduction>(new Guid(0xb0fd305b, 0x80fb, 0x4726, 0xab, 0x16, 0xca, 0x42, 0x23, 0xc7, 0xd6, 0x1c), EffectStage.Display, EffectFamily.Print),
         EffectKind.Of<PaletteMapping>(new Guid(0xfc33be5b, 0xeb04, 0x4bb7, 0xb8, 0x90, 0x89, 0xe5, 0x77, 0x84, 0x51, 0xc9), EffectStage.Display, EffectFamily.Print),
         EffectKind.Of<Halftone>(new Guid(0xd0635c79, 0x6508, 0x4cc8, 0x85, 0xfc, 0x4f, 0xbc, 0x0a, 0xf5, 0x54, 0x05), EffectStage.Display, EffectFamily.Print),
@@ -95,25 +96,25 @@ public sealed record EffectCatalog(params Seq<EffectKind> Kinds) {
         EffectKind.Of<Letterbox>(new Guid(0x1f4355d5, 0x07b5, 0x417c, 0x8f, 0xf7, 0x43, 0x73, 0xe3, 0xef, 0xc6, 0x68), EffectStage.Display, EffectFamily.Patterns),
         EffectKind.Of<OutputDither>(new Guid(0xf2d92349, 0xc684, 0x4276, 0x86, 0xdd, 0x58, 0x7c, 0x71, 0x63, 0x4a, 0xff), EffectStage.Display, EffectFamily.Formation) with { Initial = true });
 
-    public EffectStack Initial => EffectStack.Validated(Kinds.Filter(static kind => kind.Initial).Map(static kind => kind.First)).ThrowIfFail();
+    public Fin<EffectChain> Initial => EffectChain.Validated(Kinds.Filter(static kind => kind.Initial).Map(static kind => kind.First));
 
     public Option<EffectKind> Find(Guid id) => Kinds.Find(kind => kind.Id == id);
 
     // --- [STORED_TEXT]
 
-    private static readonly ConditionalWeakTable<EffectCatalog, JsonTypeInfo<EffectStack>> s_infos = [];
+    private static readonly ConditionalWeakTable<EffectCatalog, JsonTypeInfo<EffectChain>> s_infos = [];
 
-    public JsonTypeInfo<EffectStack> Info
-        => s_infos.GetOrAdd(this, static catalog => (JsonTypeInfo<EffectStack>)new JsonSerializerOptions(JsonSerializerDefaults.Strict) {
+    public JsonTypeInfo<EffectChain> Info
+        => s_infos.GetOrAdd(this, static catalog => (JsonTypeInfo<EffectChain>)new JsonSerializerOptions(JsonSerializerDefaults.Strict) {
             TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { Stated, Cased } },
             IncludeFields = true,
             NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
             AllowOutOfOrderMetadataProperties = true,
             Converters = {
-                new StackConverter(catalog), new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(), new OptionConverterFactory(), new SeqConverterFactory(),
+                new ChainConverter(catalog), new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(), new OptionConverterFactory(), new SeqConverterFactory(),
                 new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()), new HashMapConverterFactory(), new UnicolourConverter(),
             },
-        }.ConfigureForNodaTime(NodaTime.DateTimeZoneProviders.Tzdb).GetTypeInfo(typeof(EffectStack)));
+        }.ConfigureForNodaTime(NodaTime.DateTimeZoneProviders.Tzdb).GetTypeInfo(typeof(EffectChain)));
 
     private static void Stated(JsonTypeInfo info)
         => toSeq(info.Properties).Filter(static property => property.Set is null && property.AssociatedParameter is null).Strict().Iter(property => info.Properties.Remove(property));
@@ -132,16 +133,16 @@ public sealed record EffectCatalog(params Seq<EffectKind> Kinds) {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-file sealed class StackConverter(EffectCatalog catalog) : JsonConverter<EffectStack> {
-    public override EffectStack Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
+file sealed class ChainConverter(EffectCatalog catalog) : JsonConverter<EffectChain> {
+    public override EffectChain Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
         Seq<Either<StoredEffect, Effect>> entries = JsonElement.ParseValue(ref reader) is { ValueKind: JsonValueKind.Array } rows
             ? toSeq(rows.EnumerateArray()).Map((entry, at) => Entry(entry, at, options)).Strict()
-            : throw new JsonException($"{nameof(EffectStack)} holds no array of entries");
-        return EffectStack.Validated(entries.Choose(static entry => entry.ToOption()), entries.Choose(static entry => entry.Swap().ToOption()))
+            : throw new JsonException($"{nameof(EffectChain)} holds no array of entries");
+        return EffectChain.Validated(entries.Choose(static entry => entry.ToOption()), entries.Choose(static entry => entry.Swap().ToOption()))
             .IfFail(static error => throw new JsonException(error.Message, error.ToException()));
     }
 
-    public override void Write(Utf8JsonWriter writer, EffectStack value, JsonSerializerOptions options)
+    public override void Write(Utf8JsonWriter writer, EffectChain value, JsonSerializerOptions options)
         => new JsonArray([.. toSeq(value.Unread.OrderBy(static stored => stored.At)).Fold(
             value.Effects.Map(effect => Row(effect.Id, effect.Kind.Id, effect.On, effect.Mix, effect.Kind.Encoded(effect, options))),
             (rows, stored) => rows.Take(stored.At) + Seq(Row(stored.Id, stored.Kind, stored.On, stored.Mix, JsonSerializer.SerializeToNode(stored.State, options))) + rows.Skip(stored.At))])
@@ -157,10 +158,10 @@ file sealed class StackConverter(EffectCatalog catalog) : JsonConverter<EffectSt
                 ? catalog.Find(stated).ToFin(Fault.Of(ImagingReason.Missing, stated))
                     .Bind(found => Optional(state.Deserialize<JsonNode>(options)).ToFin(Fault.Of(ImagingReason.Malformed, stated)).Bind(node => found.Decoded(effect, runs, amount, node, options)))
                     .Match(Succ: Right<StoredEffect, Effect>, Fail: error => Left<StoredEffect, Effect>(new StoredEffect(effect, stated, at, runs, amount, state, error)))
-                : throw new JsonException($"{nameof(EffectStack)} entry {at} states no {nameof(StoredEffect.Id)}, {nameof(StoredEffect.Kind)}, {nameof(StoredEffect.On)}, {nameof(StoredEffect.Mix)}, and {nameof(StoredEffect.State)}");
+                : throw new JsonException(string.Create(CultureInfo.InvariantCulture, $"{nameof(EffectChain)} entry {at} states no {nameof(StoredEffect.Id)}, {nameof(StoredEffect.Kind)}, {nameof(StoredEffect.On)}, {nameof(StoredEffect.Mix)}, and {nameof(StoredEffect.State)}"));
 
-    private static JsonNode Row(Guid id, Guid kind, bool on, float mix, JsonNode? state)
-        => new JsonObject {
+    private static JsonObject Row(Guid id, Guid kind, bool on, float mix, JsonNode? state)
+        => new() {
             [nameof(StoredEffect.Id)] = id, [nameof(StoredEffect.Kind)] = kind, [nameof(StoredEffect.On)] = on, [nameof(StoredEffect.Mix)] = mix, [nameof(StoredEffect.State)] = state,
         };
 }

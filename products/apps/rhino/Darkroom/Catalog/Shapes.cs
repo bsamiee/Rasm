@@ -63,7 +63,7 @@ internal sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
 
     public PixelPass Layer(DistanceField field, PassContext context, int seed) {
         Matrix3x2 frame = FieldPlacement.Default.Frame(context.Extent);
-        return Layer(new PixelPass.Generated(context.Extent, new ProceduralField.Distance(field, frame)), frame, context, NoiseStream.Shapes.Seed(seed));
+        return Layer(new PixelPass.Generated(context.Extent, new ProceduralField.Distance(field, frame)), frame, context, NoiseSequence.Shapes.Seed(seed));
     }
 
     public PixelPass Layer(PixelPass distances, Matrix3x2 frame, PassContext context, HashSeed seed)
@@ -95,7 +95,7 @@ internal sealed record Lightning(
         Angle.FromRadians(0.5m), 0.5f, 1f / 0.05f, ShapeStyle.Default, GeneratedLayer.Added with { Exposure = 3f }, 0, Timing.Default, Hold.Create(NodaTime.Duration.FromMilliseconds(50)));
 
     public static Fin<Option<PixelPass>> Pass(Lightning state, PixelPass input, PassContext context) {
-        (Matrix3x2 frame, HashSeed seed) = (state.Placement.Frame(context.Extent), NoiseStream.Lightning.Seed(state.Seed));
+        (Matrix3x2 frame, HashSeed seed) = (state.Placement.Frame(context.Extent), NoiseSequence.Lightning.Seed(state.Seed));
         return Some(state.Layer.Over(input, state.Style.Layer(
             new PixelPass.Generated(context.Extent, new ProceduralField.Bolt(
                 frame, state.Length, state.Thickness, state.Displacement, state.Reach, state.Spread, state.Taper,

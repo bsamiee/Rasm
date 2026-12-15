@@ -50,6 +50,5 @@ public sealed record HalftoneScreen(Angle Angle, float U, float V) {
     public static HalftoneScreen Yellow { get; } = Default with { U = 0f, V = 0.2f * ChannelScale };
     public static HalftoneScreen Key { get; } = Default with { U = 0.1414f * ChannelScale, V = 0.1414f * ChannelScale };
 
-    public Matrix3x2 Frame(double pitch)
-        => Matrix3x2.CreateScale((float)(1d / pitch)) * Matrix3x2.CreateRotation((float)Angle.Radians) with { Translation = new(U, V) };
+    public Matrix3x2 Frame(double pitch) => Matrix3x2.CreateScale((float)(1d / pitch)) * Matrix3x2.CreateRotation((float)Angle.Radians) with { Translation = new(U, V) };
 }

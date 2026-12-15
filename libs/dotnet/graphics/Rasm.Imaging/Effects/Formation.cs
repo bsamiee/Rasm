@@ -72,7 +72,7 @@ public closed record ToneMapping {
     public sealed record Sigmoid(
         [property: Range(0.1f, 4f)] float Contrast,
         [property: Range(-1f, 1f)] float Skew,
-        [property: Description("Scene light that maps to black"), Range(0f, 0.01f)] float Black,
+        [property: Description("Scene light that maps to black")][property: Range(0f, 0.01f)] float Black,
         CurveControls Controls) : ToneMapping {
         public static Sigmoid Default { get; } = new(1.5f, 0f, 0.000152f, new CurveControls());
     }
@@ -82,7 +82,7 @@ public closed record ToneMapping {
         [property: Range(0f, 1f)] float ToeLength,
         [property: Range(0f, 1f)] float ShoulderAngle,
         [property: Range(0.1f, 4f)] float Gamma,
-        [property: Description("Stops above white the shoulder reaches"), Range(0f, 10f)] float ShoulderStrength,
+        [property: Description("Stops above white the shoulder reaches")][property: Range(0f, 10f)] float ShoulderStrength,
         [property: Range(0.00001f, 1f)] float ShoulderLength,
         CurveControls Controls) : ToneMapping {
         public static HablePiecewise Default { get; } = new(0.5f, 0.5f, 1f, 1f, 2f, 0.5f, new CurveControls());
@@ -123,7 +123,7 @@ public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Devi
     public static ImageFormation Default { get; } = new(new ToneMapping.AgXView());
 
     public static Seq<DomainRule<ImageFormation>> Domains { get; } =
-        [DomainRule.Of((ImageFormation state) => state.Device, static _ => DisplayDevice.Items)];
+        [DomainRule.Of(static (ImageFormation state) => state.Device, static _ => DisplayDevice.Items)];
 
     public static Seq<(string Name, ImageFormation State)> Looks { get; } =
         ((Seq<(string Name, ToneMapping View)>)[

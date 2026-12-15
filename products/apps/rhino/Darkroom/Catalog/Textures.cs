@@ -136,6 +136,6 @@ internal sealed record NoiseTexture(
 
     public static Fin<Option<PixelPass>> Pass(NoiseTexture state, PixelPass input, PassContext context)
         => RampTables.Of(state.Colors, context.Working).Map(colors => Some(state.Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.NoiseLayer(
-            state.Noise, state.WarpBasis, state.Warp, state.Timing.At(context).TotalSeconds, state.Placement.Frame(context.Extent), NoiseStream.NoiseTexture.Seed(state.Seed), colors,
+            state.Noise, state.WarpBasis, state.Warp, state.Timing.At(context).TotalSeconds, state.Placement.Frame(context.Extent), NoiseSequence.NoiseTexture.Seed(state.Seed), colors,
             state.Incandescence.Map(emission => emission.Glow(context.Working)), context.Encoding, state.VortexShape, state.Envelope, state.Extinction)))));
 }

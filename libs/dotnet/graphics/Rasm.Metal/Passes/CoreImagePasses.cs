@@ -67,7 +67,15 @@ internal static class CoreImagePasses {
            select written;
 
     internal static IO<Unit> Cluster(CommandScope scope, MPSImage colors, PixelExtent extent, MPSTemporaryImage seeds, int count, MPSImage means)
-        => IO.lift(s_clusters).Bind(most => count <= most ? Clustered(scope, colors, extent, seeds, count, means) : Iterated(scope, colors, extent, seeds, count, means));
+        => iff(
+            IO.lift(s_clusters).Map(most => count <= most),
+            Clustered(scope, colors, extent, seeds, count, means),
+            from moments in IO.lift(PixelExtent.Validated(count, 2))
+            from labels in scope.Scratch(extent)
+            from settled in toSeq(Range(0, ClusterPasses)).FoldM(seeds, (prior, _) => scope.Chain(moments, prior, (current, next) =>
+                scope.Dispatch("palette_labels", labels, [colors, current], count).Bind(_ => scope.Execute(new ClusterMoments(extent, count), [colors, labels], [next]))))
+            from copied in scope.Copy(means, [(settled, new Rectangle(0, 0, count, 1), Point.Empty)])
+            select copied).As();
 
     private static IO<Unit> Clustered(CommandScope scope, MPSImage colors, PixelExtent extent, MPSImage seeds, int count, MPSImage means)
         => from image in Textured(colors)
@@ -78,14 +86,6 @@ internal static class CoreImagePasses {
            from output in Output(filter, filter.Name)
            from clustered in Render(scope, output, means, flipped: false)
            select clustered;
-
-    private static IO<Unit> Iterated(CommandScope scope, MPSImage colors, PixelExtent extent, MPSTemporaryImage seeds, int count, MPSImage means)
-        => from moments in IO.lift(PixelExtent.Validated(count, 2))
-           from labels in scope.Scratch(extent)
-           from settled in toSeq(Range(0, ClusterPasses)).FoldM(seeds, (prior, _) => scope.Chain(moments, prior, (current, next) =>
-               scope.Dispatch("palette_labels", labels, [colors, current], count).Bind(_ => scope.Execute(new ClusterMoments(extent, count), [colors, labels], [next]))))
-           from copied in scope.Copy(means, [(settled, new Rectangle(0, 0, count, 1), Point.Empty)])
-           select copied;
 
     // --- [GLYPHS]
 

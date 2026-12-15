@@ -61,7 +61,8 @@ public closed record RasterCodec {
         public int Quality { get; }
         public JpegColor Color { get; }
 
-        public static Fin<Jpeg> Validated(int quality, JpegColor color) => Fault.Unless(quality is >= 1 and <= 100, ImagingReason.Range, quality).Map(_ => new Jpeg(quality, color));
+        public static Fin<Jpeg> Validated(int quality, JpegColor color)
+            => Fault.Unless(quality is >= 1 and <= 100, ImagingReason.Range, quality).Map(_ => new Jpeg(quality, color));
     }
 }
 
@@ -80,7 +81,19 @@ public closed record ImageFile {
                     (true, false) => Portable<Rgb48>(OutputDepth.UInt16, PngBitDepth.Bit16, PngColorType.Rgb, metadata, stream),
                     (true, true) => Portable<Rgba64>(OutputDepth.UInt16, PngBitDepth.Bit16, PngColorType.RgbWithAlpha, metadata, stream),
                 },
-                RasterCodec.Jpeg jpeg => Compressed(jpeg, metadata, stream),
+                RasterCodec.Jpeg jpeg => (from profile in IO.lift(Frame.Content.Encoding.Traverse(encoding => jpeg.Color.Tag(encoding, metadata.Created)).As())
+                                          from image in use(() => new SixLabors.ImageSharp.Image<Rgb24>(Frame.Extent.Width, Frame.Extent.Height))
+                                          from described in IO.lift(() => {
+                                              Described(image.Metadata, metadata, profile.Flatten());
+                                              metadata.Description.Iter(text => image.Metadata.ExifProfile?.SetValue(ExifTag.ImageDescription, text));
+                                              _ = Parallel.For(0, image.Height, y => {
+                                                  using SpanOwner<float> samples = SpanOwner<float>.Allocate(3 * image.Width);
+                                                  Frame.Samples(y, samples.Span);
+                                                  OutputDepth.UInt8.Encode(samples.Span, MemoryMarshal.AsBytes(image.DangerousGetPixelRowMemory(y).Span));
+                                              });
+                                          })
+                                          from saved in IO.liftAsync(environment => image.SaveAsync(stream, new JpegEncoder { Quality = jpeg.Quality, ColorType = jpeg.Color.Type }, environment.Token).ToUnit())
+                                          select saved).Bracket(),
             }
             | @catch(static error => error.HasException<SixLabors.ImageSharp.ImageFormatException>(), error => IO.fail<Unit>(Fault.Of(ImagingReason.Refused, (Codec, Frame.Extent), inner: error)));
 
@@ -99,21 +112,6 @@ public closed record ImageFile {
                 from encoded in IO.liftAsync(environment => image.SaveAsync(header, new PngEncoder { BitDepth = bits, ColorType = color }, environment.Token).ToUnit())
                 from written in PngBands.Written(header.GetBuffer().AsMemory(0, (int)header.Length), Frame, depth, Alpha ? 4 : 3, stream)
                 select written).Bracket();
-
-        private IO<Unit> Compressed(RasterCodec.Jpeg codec, FileMetadata metadata, Stream stream)
-            => (from profile in IO.lift(Frame.Content.Encoding.Traverse(encoding => codec.Color.Tag(encoding, metadata.Created)).As())
-                from image in use(() => new SixLabors.ImageSharp.Image<Rgb24>(Frame.Extent.Width, Frame.Extent.Height))
-                from described in IO.lift(() => {
-                    Described(image.Metadata, metadata, profile.Flatten());
-                    metadata.Description.Iter(text => image.Metadata.ExifProfile?.SetValue(ExifTag.ImageDescription, text));
-                    _ = Parallel.For(0, image.Height, y => {
-                        using SpanOwner<float> samples = SpanOwner<float>.Allocate(3 * image.Width);
-                        Frame.Samples(y, samples.Span);
-                        OutputDepth.UInt8.Encode(samples.Span, MemoryMarshal.AsBytes(image.DangerousGetPixelRowMemory(y).Span));
-                    });
-                })
-                from saved in IO.liftAsync(environment => image.SaveAsync(stream, new JpegEncoder { Quality = codec.Quality, ColorType = codec.Color.Type }, environment.Token).ToUnit())
-                select saved).Bracket();
 
         private void Described(ImageMetadata image, FileMetadata metadata, Option<IccProfile> profile) {
             ExifProfile exif = new();
@@ -144,7 +142,8 @@ public closed record ImageFile {
     }
 
     public sealed record Document : ImageFile {
-        internal Document((OutputDepth Depth, uint Layers, uint Transparency) format, Seq<DocumentLayer> layers, PixelFrame merged) => (Format, Layers, Merged) = (format, layers, merged);
+        internal Document((OutputDepth Depth, uint Layers, uint Transparency) format, Seq<DocumentLayer> layers, PixelFrame merged)
+            => (Format, Layers, Merged) = (format, layers, merged);
 
         internal (OutputDepth Depth, uint Layers, uint Transparency) Format { get; }
         internal Seq<DocumentLayer> Layers { get; }
@@ -159,11 +158,10 @@ public closed record ImageFile {
 
     public static Fin<PixelPass> Matte(PixelPass ids, Map<ushort, Vector3> colors)
         => PixelExtent.Validated(1 << 8, colors.Max.Map(static last => last.Key >> 8).IfNone(0) + 1).Map(PixelPass (size) => new PixelPass.Positional(ids, new PositionalOperation.Matte(
-            PixelPass.Of(new PixelFrame(default, size, size, new PixelContent.Values(), block => {
-                Vector4[] table = new Vector4[size.Width * size.Height];
-                _ = colors.Pairs.Iter(entry => table[entry.Key] = new Vector4(entry.Value, 1f));
-                table.CopyTo(MemoryMarshal.Cast<float, Vector4>(block));
-            })))));
+            PixelPass.Of(new PixelFrame(default, size, size, new PixelContent.Values(), block => Enumerable.Range(0, size.Width * size.Height)
+                .Select(index => colors.Find((ushort)index).Map(static color => new Vector4(color, 1f)).IfNone(Vector4.Zero))
+                .ToArray()
+                .CopyTo(MemoryMarshal.Cast<float, Vector4>(block)))))));
 
     // --- [READING]
 
@@ -176,7 +174,8 @@ public closed record ImageFile {
     private static DecoderOptions Preserving { get; } = Decoding(ColorProfileHandling.Preserve);
     private static DecoderOptions Converting { get; } = Decoding(ColorProfileHandling.Convert);
 
-    private static DecoderOptions Decoding(ColorProfileHandling handling) => new() { MaxFrames = 1, SegmentIntegrityHandling = SegmentIntegrityHandling.Strict, ColorProfileHandling = handling };
+    private static DecoderOptions Decoding(ColorProfileHandling handling)
+        => new() { MaxFrames = 1, SegmentIntegrityHandling = SegmentIntegrityHandling.Strict, ColorProfileHandling = handling };
 
     private static IO<PixelFrame> Decoded(Stream stream, string path)
         => (from info in IO.liftAsync(environment => SixLabors.ImageSharp.Image.IdentifyAsync(Preserving, stream, environment.Token))
@@ -221,7 +220,8 @@ public closed record ImageFile {
            select frame;
 
     private readonly struct Expanding(Vector4 gain, Vector4 offset) : IKernel<Vector4, Vector4> {
-        public static Expanding Of(int bits) => new(new Vector4(new Vector3((float.ScaleB(1f, bits) - 1f) / (219f * float.ScaleB(1f, bits - 8))), 1f), new Vector4(new Vector3(-16f / 219f), 0f));
+        public static Expanding Of(int bits)
+            => new(new Vector4(new Vector3((float.ScaleB(1f, bits) - 1f) / (219f * float.ScaleB(1f, bits - 8))), 1f), new Vector4(new Vector3(-16f / 219f), 0f));
 
         public Vector4 Invoke(Vector4 source) => source * gain + offset;
     }

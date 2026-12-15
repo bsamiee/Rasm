@@ -89,7 +89,17 @@ internal static class Documents {
         });
 
     private static Fin<byte[]> SourceData(ImageFile.Document file, CancellationToken token) {
-        Seq<(byte[] Fields, Seq<ReadOnlyMemory<byte>> Data)> records = Records(file.Layers, Channels(file, token)).Strict();
+        Seq<(byte[] Fields, Seq<ReadOnlyMemory<byte>> Data)> records = Records(
+                file.Layers,
+                Rasters(file.Layers).AsEnumerable().Distinct<DocumentLayer>(ReferenceEqualityComparer.Instance).Cast<DocumentLayer.Raster>()
+                    .SelectMany(static raster => {
+                        Rectangle window = Trimmed(raster.Frame);
+                        return s_colorChannels.Map(channel => (Layer: raster, raster.Frame, Window: window, channel.Id, channel.Component))
+                            + raster.Mask.Map(mask => (Layer: raster, Frame: mask, Window: Trimmed(mask), Id: MaskChannel, Component: 3)).ToSeq();
+                    })
+                    .AsParallel().AsOrdered().Select(plane => (plane.Layer, plane.Id, plane.Window, Data: Encoded(file.Format.Depth, plane.Frame, plane.Window, plane.Component, token))).AsSequential()
+                    .ToLookup(static coded => coded.Layer, static coded => (coded.Id, coded.Window, coded.Data), (IEqualityComparer<DocumentLayer>)ReferenceEqualityComparer.Instance))
+            .Strict();
         Seq<ReadOnlyMemory<byte>> parts = records.Map(static record => new ReadOnlyMemory<byte>(record.Fields)) + records.Bind(static record => record.Data);
         long info = sizeof(short) + parts.Sum(static part => (long)part.Length);
         long layered = info + (info & 1);
@@ -116,16 +126,6 @@ internal static class Documents {
                     folder.Name, [folder.Open ? 1u : 2u, s_signature, folder.Mode.Map(static mode => mode.BlendModeKey).IfNone(BinaryPrimitives.ReadUInt32BigEndian("pass"u8))]),
             ],
         });
-
-    private static ILookup<DocumentLayer, (short Id, Rectangle Window, ReadOnlyMemory<byte> Data)> Channels(ImageFile.Document file, CancellationToken token)
-        => Rasters(file.Layers).AsEnumerable().Distinct<DocumentLayer>(ReferenceEqualityComparer.Instance).Cast<DocumentLayer.Raster>()
-            .SelectMany(static raster => {
-                Rectangle window = Trimmed(raster.Frame);
-                return s_colorChannels.Map(channel => (Layer: raster, raster.Frame, Window: window, channel.Id, channel.Component))
-                    + raster.Mask.Map(mask => (Layer: raster, Frame: mask, Window: Trimmed(mask), Id: MaskChannel, Component: 3)).ToSeq();
-            })
-            .AsParallel().AsOrdered().Select(plane => (plane.Layer, plane.Id, plane.Window, Data: Encoded(file.Format.Depth, plane.Frame, plane.Window, plane.Component, token))).AsSequential()
-            .ToLookup(static coded => coded.Layer, static coded => (coded.Id, coded.Window, coded.Data), (IEqualityComparer<DocumentLayer>)ReferenceEqualityComparer.Instance);
 
     private static (byte[] Fields, Seq<ReadOnlyMemory<byte>> Data) Record(
         Seq<(short Id, Rectangle Window, ReadOnlyMemory<byte> Data)> planes, uint mode, float opacity, bool visible, string name, Seq<uint> section) {

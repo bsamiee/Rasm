@@ -65,7 +65,7 @@ internal sealed record WaveWarp(
             : Displacement.Wave.Validated(
                     state.Profile, state.Count, (state.MinWavelength, state.MaxWavelength), (state.MinAmplitude, state.MaxAmplitude), state.Amount,
                     (float)state.Direction.Radians, (float)state.Spread.Radians, (float)state.Phase.Revolutions - state.Rate * (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds,
-                    state.Front.Ring.Map(turn => (turn, state.Radius)), NoiseStream.WaveWarp.Seed(state.Seed))
+                    state.Front.Ring.Map(turn => (turn, state.Radius)), NoiseSequence.WaveWarp.Seed(state.Seed))
                 .Map(waves => Some(state.Resampling.Displaced(input, waves, state.Center)));
 }
 
@@ -80,7 +80,7 @@ internal sealed record Turbulence(
             : Some(state.Resampling.Displaced(
                 input, new Displacement.Turbulence(
                     new NoiseSource(state.Basis, state.ScaleX, state.ScaleY, 0f, 0f, state.Rate), state.Amount, state.Hold.Held(state.Timing.At(context)).TotalSeconds,
-                    NoiseStream.Turbulence.Seed(state.Seed)),
+                    NoiseSequence.Turbulence.Seed(state.Seed)),
                 new Vector2(0.5f)));
 }
 
@@ -119,7 +119,7 @@ internal sealed record Glass(
         => state is { Texture: GlassSurface.Raindrops { Density: 0f } } or { Texture: not GlassSurface.Raindrops, Strength: 0f, Blur.IsNone: true } ? None
             : Some(state.Texture.Pass(
                 input, context.Extent, state.Scale, state.Strength, state.Smoothness, state.Blur, (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds,
-                NoiseStream.Glass.Seed(state.Seed), state.Resampling.Sampling, state.Resampling.Wrap));
+                NoiseSequence.Glass.Seed(state.Seed), state.Resampling.Sampling, state.Resampling.Wrap));
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -220,7 +220,7 @@ internal sealed record ShutterMotion(Shake Shake, NodaTime.Duration Shutter, flo
     public Fin<Func<double, WarpSample>> Path(Pose motion, Matrix3x2 placed, Resampling resampling, PassContext context)
         => Shake.Still
             ? Swept(share => new CoordinateMap.Planar(motion.Partial(share).Inverse * placed, resampling.Sampling, resampling.Edges))
-            : from shake in PoseShake.Validated(Shake.Rate, Shake.Amplitude, (float)Shake.Rotation.Radians, Shake.Zoom, Shake.Octaves, NoiseStream.CameraShake.Seed(Shake.Seed))
+            : from shake in PoseShake.Validated(Shake.Rate, Shake.Amplitude, (float)Shake.Rotation.Radians, Shake.Zoom, Shake.Octaves, NoiseSequence.CameraShake.Seed(Shake.Seed))
               let start = (float)Shake.Hold.Held(Shake.Timing.At(context)).TotalSeconds
               let shutter = (float)Shutter.TotalSeconds
               select Swept(share => new CoordinateMap.Shaken(shake, start + shutter * share, motion.Partial(share).Inverse, placed, resampling.Sampling, resampling.Edges));

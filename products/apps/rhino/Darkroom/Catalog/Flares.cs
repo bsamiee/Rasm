@@ -96,7 +96,7 @@ internal sealed record LensFlare(
                new FlareBar(bar, Bar, BarLength, (float)BarThickness.Pixels(context.Extent), BarAngle),
                new FlareRing(ring, Ring, RingRadius, RingWidth, DistanceField.Band(RingSoftness, context.Extent), RingMagnification),
                new FlareGhosts(ghosts, Ghosts, (float)GhostSize.Pixels(context.Extent), GhostCount, GhostFirst, GhostLast, GhostVariation, GhostSoftness),
-               Aperture, Fringe, FieldPlacement.Default.Frame(context.Extent), NoiseStream.LensFlare.Seed(Seed, 0u), NoiseStream.LensFlare.Seed(Seed, 1u), context.Encoding)));
+               Aperture, Fringe, FieldPlacement.Default.Frame(context.Extent), NoiseSequence.LensFlare.Seed(Seed, 0u), NoiseSequence.LensFlare.Seed(Seed, 1u), context.Encoding)));
 }
 
 internal sealed record LightRays(
@@ -113,7 +113,7 @@ internal sealed record LightRays(
            let shafts = located.Map(source => (source.Anchor, Rays: new PixelPass.Generated(context.Extent, new ProceduralField.Rays(
                source.Anchor, new PixelPass.Positional(input, new PositionalOperation.BrightPass(state.Threshold, state.Softness)), source.Depth, state.Tint, context.Encoding,
                float.Truncate(state.Size * context.Extent.ShortSide), state.Jitter, float.Exp2(state.Layer.Exposure),
-               NoiseStream.LightRays.Seed(state.Seed, BitConverter.SingleToUInt32Bits((float)state.Timing.At(context).TotalSeconds))))))
+               NoiseSequence.LightRays.Seed(state.Seed, BitConverter.SingleToUInt32Bits((float)state.Timing.At(context).TotalSeconds))))))
            from staged in shafts.Traverse(shaft => Glare.Spread(input, state.Threshold, state.Softness, _ => shaft.Rays, state.Layer.Mode, 1f, shaft.Anchor.Switch(shaft.Rays,
                screen: static (_, _) => Seq<Mask>(), projected: static (rays, _) => Seq(new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some<PixelPass>(rays), Inverted: false))))).As()
            select staged.Flatten();

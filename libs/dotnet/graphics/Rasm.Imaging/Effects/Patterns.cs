@@ -81,7 +81,7 @@ public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
 
     public PixelPass Layer(DistanceField field, EffectContext context, int seed) {
         Matrix3x2 frame = FieldPlacement.Default.Frame(context.Extent);
-        return Layer(new PixelPass.Generated(context.Extent, new ProceduralField.Distance(field, frame)), frame, context, HashSeed.Of(NoiseStream.Shapes, seed));
+        return Layer(new PixelPass.Generated(context.Extent, new ProceduralField.Distance(field, frame)), frame, context, HashSeed.Of(NoiseSequence.Shapes, seed));
     }
 
     public PixelPass Layer(PixelPass distances, Matrix3x2 frame, EffectContext context, HashSeed seed)
@@ -169,7 +169,7 @@ public sealed record Grid(
                 Cell, Cell * (float)Aspect, Offset, 2, 1f, 0, LineWidth.Share, Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide)
             .Fitted(frame, context.Extent)
             .Map(lattice => Some(Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.Grid(
-                Pattern, lattice, frame, LineColor, CellColor, AlternateColor, context.Encoding, HashSeed.Of(NoiseStream.Grid, Seed))))));
+                Pattern, lattice, frame, LineColor, CellColor, AlternateColor, context.Encoding, HashSeed.Of(NoiseSequence.Grid, Seed))))));
     }
 }
 
@@ -216,11 +216,11 @@ public sealed record Letterbox(ShapeStyle Style, GeneratedLayer Layer, int Seed 
 
     public static Letterbox FilmGate { get; } = Default with {
         Aspect = None,
-        Inset = ShortSideLength.Of(40d, PixelExtent.Reference),
-        Radius = ShortSideLength.Of(40d, PixelExtent.Reference),
+        Inset = ShortSideLength.Of(40d, PixelExtent.Reference).ThrowIfFail(),
+        Radius = ShortSideLength.Of(40d, PixelExtent.Reference).ThrowIfFail(),
         Style = Default.Style with {
-            Feather = ShortSideLength.Of(10d / 3d * double.Sqrt(double.Tau), PixelExtent.Reference),
-            Roughness = ShortSideLength.Of(6d, PixelExtent.Reference),
+            Feather = ShortSideLength.Of(10d / 3d * double.Sqrt(double.Tau), PixelExtent.Reference).ThrowIfFail(),
+            Roughness = ShortSideLength.Of(6d, PixelExtent.Reference).ThrowIfFail(),
         },
     };
 

@@ -11,16 +11,14 @@ namespace Rasm.Metal.Pipelines;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
-    private const string ProgramKernel = "color_program";
     private const string RunFunction = "color_run";
     private const string StepFunction = "next_step";
     private const int PipelineCapacity = 256;
-    private const int LibraryCapacity = 32;
 
     private static readonly Lock s_stitchGraphGate = new();
 
     private readonly IScopedCache<Assembly, IMTLLibrary> _libraries =
-        new ConcurrentLruBuilder<Assembly, IMTLLibrary>().WithCapacity(LibraryCapacity).AsScopedCache().WithAtomicGetOrAdd().Build();
+        new ConcurrentLruBuilder<Assembly, IMTLLibrary>().WithCapacity(32).AsScopedCache().WithAtomicGetOrAdd().Build();
     private readonly IScopedCache<Seq<string>, IMTLComputePipelineState> _runs =
         new ConcurrentLruBuilder<Seq<string>, IMTLComputePipelineState>().WithCapacity(PipelineCapacity).AsScopedCache().WithAtomicGetOrAdd().Build();
     private readonly IScopedCache<(Assembly Library, string Entry), IMTLComputePipelineState> _kernels =
@@ -31,8 +29,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     internal IO<Lifetime<IMTLComputePipelineState>> Run(Seq<string> functions)
         => use(IO.lift(() => Cached(_runs, functions, named => Library(typeof(PipelineCache).Assembly).Bind(library => StitchedFrom(library, named)))));
 
-    internal IO<Lifetime<IMTLComputePipelineState>> Kernel(Assembly library, string entry)
-        => use(IO.lift(() => Cached(_kernels, (library, entry), KernelPipeline)));
+    internal IO<Lifetime<IMTLComputePipelineState>> Kernel(Assembly library, string entry) => use(IO.lift(() => Cached(_kernels, (library, entry), KernelPipeline)));
 
     private Fin<IMTLComputePipelineState> KernelPipeline((Assembly Library, string Entry) key)
         => Function(key.Library, key.Entry).Bind(function => {
@@ -56,7 +53,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     private Fin<IMTLComputePipelineState> CompileStitched(IMTLLibrary library, IMTLLibrary stitched, Seq<string> functions)
         => Function(stitched, RunFunction).Bind(run => {
             using IMTLFunction ownedRun = run;
-            return Function(library, ProgramKernel).Bind(program => {
+            return Function(library, "color_program").Bind(program => {
                 using IMTLFunction ownedProgram = program;
                 using MTLLinkedFunctions linkedFunctions = Linked(ownedRun);
                 using MTLComputePipelineDescriptor descriptor = new() { ComputeFunction = ownedProgram, LinkedFunctions = linkedFunctions };
@@ -110,8 +107,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
             return Function(held.Value, name);
         });
 
-    private static Fin<IMTLFunction> Function(IMTLLibrary library, string name)
-        => Optional(library.CreateFunction(name)).ToFin(Fault.Of(MetalReason.Missing, name));
+    private static Fin<IMTLFunction> Function(IMTLLibrary library, string name) => Optional(library.CreateFunction(name)).ToFin(Fault.Of(MetalReason.Missing, name));
 
     internal static Fin<T> Refused<T>(T? made, NSError? error, object subject) where T : class
         => Optional(made).ToFin(Fault.Of(MetalReason.Refused, subject, inner: Optional(error).Map(static failed => Error.New(new NSErrorException(failed)))));

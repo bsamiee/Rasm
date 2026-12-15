@@ -178,8 +178,7 @@ internal static class Sorting {
         (long shallow, long deep) = (Depth(ranks.Filter(static rank => rank < 0.5f)), Depth(ranks.Filter(static rank => rank >= 0.5f).Map(static rank => 1f - rank)));
         return long.Max(shallow, deep) <= long.Min(Deepest, count) ? ((int)shallow, (int)deep) : (0, 0);
 
-        long Depth(Seq<float> shares)
-            => (long)BitOperations.RoundUpToPowerOf2((ulong)shares.Map(share => (long)double.Ceiling(count * (double)share) + 1L).Max(0L));
+        long Depth(Seq<float> shares) => (long)BitOperations.RoundUpToPowerOf2((ulong)shares.Map(share => (long)double.Ceiling(count * (double)share) + 1L).Max(0L));
     }
 
     extension(MPSGraph graph) {
