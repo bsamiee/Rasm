@@ -114,21 +114,20 @@ public sealed record Bake(string Process, Guid Source, ITree Values) {
             File3dm => Reconciled(target),
         };
 
-    public static string[] Shapes(BakeContext context, BakeUpdateMode mode, ITree values, Func<Bake, Option<Bake>> bakes)
-        => bakes(new Bake(context.ProcessName, context.ProcessGuid, values) {
+    public static string[] Shapes(Func<Bake, Option<Bake>> rule, BakeContext context, BakeUpdateMode mode, params Seq<ITree> values)
+        => rule(new Bake(context.ProcessName, context.ProcessGuid, Garden.MergeITrees([.. values])) {
             Mode = mode,
             Pattern = context.UserPattern,
             Meta = context.MetaPattern,
             Fallback = Optional(context.FallbackAttributes),
         })
-            .Match(
-                Some: bake => Session.Run(IO.lift(() => Optional(context.TargetDocument).Map(static document => (BakeTarget)document)
-                        | Optional(context.TargetFile3dm).Map(static file => (BakeTarget)file))
-                    .Bind(found => IO.lift(Conversions.Required(found, subject: context.ProcessName)))
+            .Map(bake => Session.Run(IO.lift(() => Conversions.Required(
+                        Optional(context.TargetDocument).Map(static document => (BakeTarget)document) | Optional(context.TargetFile3dm).Map(static file => (BakeTarget)file),
+                        subject: context.ProcessName))
                     .Bind(bake.Into))
-                    .Map(static ids => ids.Map(static id => id.ToString()).ToArray())
-                    .IfFail(static _ => []),
-                None: static () => []);
+                .Map(static ids => ids.Map(static id => id.ToString()).ToArray())
+                .IfFail(static _ => []))
+            .IfNone(static () => []);
 
     private IO<Seq<Guid>> Reconciled(BakeTarget target)
         => (from layers in IO.lift(target.Layers(this))
@@ -156,7 +155,8 @@ public sealed record Bake(string Process, Guid Source, ITree Values) {
                 { IsEmpty: true } => IO.pure(Seq<Guid>()),
                 var writes => (
                     from prepared in use(() => context.SpecificAttributes(group.Pear))
-                    from styled in use(() => Styled(group.Pear, prepared))
+                    let styled = Styled(group.Pear, prepared)
+                    from owned in when(!ReferenceEquals(styled, prepared), Products.Acquired(IO.pure(styled)).Map(static _ => unit)).As()
                     from grouped in when(group.Parts.Count > 1, IO.lift(() => styled.AddToGroup(target.Group()))).As()
                     from texted in IO.lift(() => Optional(group.Pear.TryMeta()).ToSeq()
                         .Bind(static meta => toSeq(meta.Names())

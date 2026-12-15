@@ -29,17 +29,31 @@ public closed record GrasshopperSource {
 
     public sealed record Content(Stream Stream) : GrasshopperSource;
 
-    public sealed record Recovered(SessionEntry Entry) : GrasshopperSource;
+    public sealed record Recovered(SessionEntry Entry) : GrasshopperSource {
+        internal bool Original
+            => Entry is { Kind: SessionEntryKind.Named, OriginalLastWriteUtc: var written } && written != default
+                && System.IO.File.Exists(Entry.OriginalPath) && System.IO.File.GetLastWriteTimeUtc(Entry.OriginalPath) > written.AddSeconds(1);
+    }
 
     public sealed record Clipboard(ClipboardKind Kind) : GrasshopperSource;
 
     public sealed record Grasshopper1(string Xml) : GrasshopperSource;
 
+    // --- [FILES]
+
+    internal Option<string> Stored
+        => this switch {
+            File { Path: var path } => path.To(),
+            Recovered { Entry: var entry } recovered => recovered.Original ? entry.OriginalPath : entry.AutoSavePath,
+            Empty or Content or Clipboard or Grasshopper1 => None,
+        };
+
     // --- [OPENING]
 
     public IO<Document> Open(Opening opening)
         => from ready in Readiness.Reached(LoadState.Plugins)
-           from restored in when(opening.RestorePlugins, PluginRestore.Required(this).Bind(static requirements => PluginRestore.Restore(requirements, fleeting: true)).Map(static _ => unit)).As()
+           from stored in IO.lift(() => Stored)
+           from early in when(opening.RestorePlugins && stored.IsSome, Revived(PluginRestore.Required(this))).As()
            from read in this switch {
                Empty => IO.lift(static () => (Document: Document.NewInactiveDocument(), Held: false)),
                File { Path: var path } => Opened(path.To(), opening),
@@ -48,24 +62,17 @@ public closed record GrasshopperSource {
                    from copied in IO.liftAsync(environment => stream.CopyToAsync(copy, environment.Token).ToUnit())
                    from document in IO.lift(() => new Document(GrasshopperIO.IO.ReadNodeFromByteArray(copy.ToArray(), pathHint: null)))
                    select (Document: document, Held: false)).Bracket(),
-               Recovered { Entry: var entry } =>
+               Recovered { Entry: var entry } recovered =>
                    from held in IO.lift(() => opening.Bag
                        .Filter(_ => entry.Kind is SessionEntryKind.Named)
                        .Bind(bag => Conversions.Present(bag.Index(entry.OriginalPath)).Map(index => bag[index].Root)))
-                   from changed in IO.lift(() => entry is { Kind: SessionEntryKind.Named, OriginalLastWriteUtc: var written } && written != default
-                       && System.IO.File.Exists(entry.OriginalPath) && System.IO.File.GetLastWriteTimeUtc(entry.OriginalPath) > written.AddSeconds(1))
                    from opened in held.Match(
                        Some: static document => IO.pure((Document: document, Held: true)),
-                       None: () => changed
+                       None: () => recovered.Original
                            ? Opened(entry.OriginalPath, opening with { TrackFiles = true })
                            : Opened(entry.AutoSavePath, opening with { TrackFiles = false }).Bind(autoSaved => autoSaved.Held
-                           ? IO.pure(autoSaved)
-                           : IO.lift(() => {
-                               autoSaved.Document.File.Path = entry.Kind is SessionEntryKind.Named ? entry.OriginalPath : null;
-                               autoSaved.Document.File.FileOverwriteWarning = null;
-                               autoSaved.Document.Modify();
-                               return autoSaved;
-                           }).Catch(error => IO.lift(autoSaved.Document.Close) >> IO.fail<(Document Document, bool Held)>(error)).As()))
+                               ? IO.pure(autoSaved)
+                               : Relocated(autoSaved.Document, entry).Map(_ => autoSaved)))
                    select opened,
                Clipboard { Kind: var kind } => IO.lift(() =>
                    new DocumentIO(document: null, trackFiles: false, opening.ReportErrors, retainRoot: false, opening.ResolvePlugins) is var io && io.Paste(kind)
@@ -76,9 +83,11 @@ public closed record GrasshopperSource {
                    from migrated in Products.Many<IDocumentObject>(() => host.CreateAndMigrate(xml, PointF.Empty))
                    from document in IO.lift(static () => Document.NewInactiveDocument())
                    from added in IO.lift(() => Fault.Unless(migrated.ForAll(document.Objects.Add), RhinoReason.Declined, nameof(Grasshopper1)))
-                       .Catch(error => IO.lift(document.Close) >> IO.fail<Unit>(error)).As()
+                       | @catch(error => IO.lift(document.Close) >> IO.fail<Unit>(error))
                    select (Document: document, Held: false),
            }
+           from late in when(opening.RestorePlugins && stored.IsNone && !read.Held,
+               Revived(PluginRestore.Required(read.Document)) >> IO.lift(() => ignore(read.Document.Methods.RestorePlaceholders(Grasshopper2.Undo.ActionList.Empty)))).As()
            from document in read.Held
                ? IO.pure(read.Document)
                : opening.Bag.Match(
@@ -91,6 +100,17 @@ public closed record GrasshopperSource {
             .Bind(static record => toSeq(record.Entries))
             .Filter(static entry => entry is { WasModified: true } and not { Kind: SessionEntryKind.Unnamed, ParentEntryIndex: >= 0 } && System.IO.File.Exists(entry.AutoSavePath))
             .Strict());
+
+    private static IO<Unit> Revived(IO<PluginRequirements> required)
+        => required.Bind(static requirements => PluginRestore.Restore(requirements, fleeting: true)).Map(static _ => unit);
+
+    private static IO<Unit> Relocated(Document document, SessionEntry entry)
+        => IO.lift(() => {
+            document.File.Path = entry.Kind is SessionEntryKind.Named ? entry.OriginalPath : null;
+            document.File.FileOverwriteWarning = null;
+            document.Modify();
+        })
+        | @catch(error => IO.lift(document.Close) >> IO.fail<Unit>(error));
 
     private static IO<(Document Document, bool Held)> Opened(string path, Opening opening)
         => (from held in atomIO(Option<Document>.None)

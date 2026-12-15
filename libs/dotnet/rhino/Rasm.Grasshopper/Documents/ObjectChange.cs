@@ -118,9 +118,5 @@ public closed record ObjectChange {
     private static IO<Unit> Each(Seq<IDocumentObject> objects, Func<IDocumentObject, Fin<Unit>> step)
         => IO.lift(() => objects.MapM(step)).Map(static _ => unit);
 
-    private static Fin<Unit> Recorded(ActionList actions, System.Action change, params Seq<Grasshopper2.Undo.Action> undo) {
-        undo.Iter(actions.Add);
-        change();
-        return unit;
-    }
+    private static Fin<Unit> Recorded(ActionList actions, System.Action change, params Seq<Grasshopper2.Undo.Action> undo) => undo.Iter(actions.Add).Return(fun(change)());
 }

@@ -143,9 +143,7 @@ public sealed partial class Relationship {
         ids.Bind(id => toSeq(document.Objects.ContainingGroups(id))).Map(static group => group.InstanceId));
     public static readonly Relationship Type = new("Objects Of Same Type", static (document, _, ids) => Kin(document, ids, static type => Some(type)));
     public static readonly Relationship Plugin = new("Objects Of Same Plug-in", static (document, _, ids) => Kin(document, ids, static type =>
-        Optional(GrasshopperIO.IO.TryGetIoId(type, out Guid id) && ObjectProxies.FindById(id) is { Type: var registered } proxy && registered == type
-            ? proxy.Plugin
-            : PluginServer.FindPluginForObject(type)).Map(static owner => owner.Id)));
+        (Optional(ObjectProxies.FindByType(type)).Bind(static proxy => Optional(proxy.Plugin)) || Optional(PluginServer.FindPluginForObject(type))).Map(static owner => owner.Id)));
     public static readonly Relationship Pins = new("Pins", static (document, _, ids) => Found(document, ids).Bind(member => member switch {
         IPinCushion cushion => toSeq(cushion.Pins.AboveAndBelow).Map(static pin => pin.InstanceId),
         IPin pin => Optional(Grasshopper2.Parameters.Pins.FindObject(pin, document)).Map(static cushion => cushion.InstanceId).ToSeq(),

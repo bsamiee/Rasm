@@ -32,11 +32,9 @@ public static class PluginRestore {
     // --- [REQUIREMENTS]
 
     public static IO<PluginRequirements> Required(GrasshopperSource source)
-        => source switch {
-            GrasshopperSource.File file => IO.lift(() => PluginRequirements.FromFile(file.Path.To())),
-            GrasshopperSource.Empty or GrasshopperSource.Content or GrasshopperSource.Recovered or GrasshopperSource.Clipboard or GrasshopperSource.Grasshopper1 =>
-                source.Open(new Opening()).Bind(static document => Required(document)).Bracket(),
-        };
+        => IO.lift(() => source.Stored).Bind(stored => stored.Match(
+            Some: static path => IO.lift(() => PluginRequirements.FromFile(path)),
+            None: () => source.Open(new Opening()).Bind(static document => Required(document)).Bracket()));
 
     public static IO<PluginRequirements> Required(Document document, bool selectedOnly = false)
         => IO.lift(() => PluginRequirements.FromDocument(document, selectedOnly));
