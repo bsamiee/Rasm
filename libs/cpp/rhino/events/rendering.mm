@@ -90,10 +90,10 @@ auto factory_event(const CRhRdkContentFactory& factory) -> Event {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Rendering_watcher final : public Sdk_watcher<CRhRdkEventWatcher> {
+class Rendering_watcher final : public CRhRdkEventWatcher, public Watcher {
 public:
     Rendering_watcher()
-        : Sdk_watcher{rendering_kinds, false} {}
+        : CRhRdkEventWatcher{false}, Watcher{rendering_kinds} {}
 
     // --- [DOCUMENTS]
 
@@ -245,6 +245,17 @@ public:
         deliver(rasm_rhino_event_kind_decal_changed, [&] { return decal_event(obj, decal, old_decal_crc); });
     }
 
+    // --- [LIFETIME]
+
+    auto attach() -> std::expected<void, values::Rhino_error> override {
+        Enable(true);
+        return values::require(IsEnabled(), values::Rhino_error::declined);
+    }
+
+    auto detach() -> void override { Enable(false); }
+
+    auto enable(bool) -> void override {}
+
 private:
     struct Text_key {
         std::thread::id thread;
@@ -284,7 +295,9 @@ private:
             std::ranges::for_each(take_text(Text_key{content, field}), [&](const ON_wString& old) {
                 deliver(rasm_rhino_event_kind_content_text_changed, [&] {
                     const auto current = std::invoke(read, content);
-                    return old == current ? std::nullopt : std::optional{content_event(content, std::to_underlying(field)).with_texts(old, current)};
+                    return old == current
+                               ? std::nullopt
+                               : std::optional{content_event(content, std::to_underlying(field)).with_texts({old.Array(), old.UnsignedLength()}, {current.Array(), current.UnsignedLength()})};
                 });
             });
         });

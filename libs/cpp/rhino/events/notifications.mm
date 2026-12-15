@@ -65,31 +65,29 @@ constexpr bool sdk_headless = !std::same_as<Notification, CRhinoModelessUserInte
 template <typename Notification, rasm_rhino_event_kind Kind, const ON_UUID*... Identity>
 class Notification_watcher final : public Sdk_watcher<Notification> {
 public:
-    using Sdk_watcher<Notification>::Sdk_watcher;
+    explicit Notification_watcher(const ON_UUID& product)
+        requires sdk_headless<Notification>
+        : Sdk_watcher<Notification>{bit_for(Kind), product, true, true} {}
+
+    explicit Notification_watcher(const ON_UUID& product)
+        requires(!sdk_headless<Notification>)
+        : Sdk_watcher<Notification>{bit_for(Kind), product, *Identity...} {}
 
     auto Notify(const Notification::CParameters& parameters) -> void override {
         this->deliver(Kind, [&] { return encode(parameters, *Identity...); });
     }
 
     auto attach() -> std::expected<void, values::Rhino_error> override {
-        return values::require(this->Register(), values::Rhino_error::declined).and_then([this] { return Sdk_watcher<Notification>::attach(); });
+        this->Enable(false);
+        return values::require(this->Register(), values::Rhino_error::declined);
     }
-
-    auto detach() -> void override { this->Unregister(); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Notification, rasm_rhino_event_kind Kind, const ON_UUID*... Identity>
-    requires(!sdk_headless<Notification>)
 auto start_notification_watcher(const ON_UUID& product) -> std::unique_ptr<Watcher> {
-    return std::make_unique<Notification_watcher<Notification, Kind, Identity...>>(bit_for(Kind), product, *Identity...);
-}
-
-template <typename Notification, rasm_rhino_event_kind Kind>
-    requires sdk_headless<Notification>
-auto start_notification_watcher(const ON_UUID& product) -> std::unique_ptr<Watcher> {
-    return std::make_unique<Notification_watcher<Notification, Kind>>(bit_for(Kind), product, true, true);
+    return std::make_unique<Notification_watcher<Notification, Kind, Identity...>>(product);
 }
 
 // --- [TABLES] --------------------------------------------------------------------------

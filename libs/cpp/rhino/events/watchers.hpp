@@ -15,6 +15,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -75,9 +76,9 @@ struct Event {
         return std::move(*this);
     }
 
-    auto with_texts(const ON_wString& first, const ON_wString& second) && -> Event {
+    auto with_texts(std::wstring_view first, std::wstring_view second) && -> Event {
         values::Text_rows rows;
-        const auto units = [](rasm_rhino_text text) static { return std::views::counted(text.units, static_cast<std::ptrdiff_t>(text.count)); };
+        const auto units = [](rasm_rhino_text text) static { return std::span{text.units, text.count}; };
         return std::move(*this).with_groups(&Event::text, units(rows.view(first)), units(rows.view(second)));
     }
 
@@ -222,13 +223,6 @@ public:
     explicit Sdk_watcher(std::uint64_t covers, const Arguments&... arguments)
         : Sdk(arguments...), Watcher{covers} {}
 
-    auto attach() -> std::expected<void, values::Rhino_error> override {
-        this->Enable(true);
-        const bool accepted = this->IsEnabled();
-        this->Enable(false);
-        return values::require(accepted, values::Rhino_error::declined);
-    }
-
     auto detach() -> void override {}
 
     auto enable(bool on) -> void override { this->Enable(on); }
@@ -244,9 +238,7 @@ public:
     ~Continuous_loop();
 
 private:
-    Continuous_loop() = default;
-
-    static inline constinit std::uint32_t live{0U};
+    Continuous_loop() noexcept;
 };
 
 class State {
