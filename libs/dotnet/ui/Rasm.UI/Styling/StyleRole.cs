@@ -20,20 +20,25 @@ public sealed class StyleRole {
     public static readonly StyleRole Accent = new();
     public static readonly StyleRole Panel = new();
     public static readonly StyleRole Toolbar = new();
+    public static readonly StyleRole Strip = new(Toolbar);
     public static readonly StyleRole Header = new();
     public static readonly StyleRole Section = new();
     public static readonly StyleRole Tab = new();
     public static readonly StyleRole TabList = new();
+    public static readonly StyleRole Switcher = new(TabList);
     public static readonly StyleRole Card = new();
+    public static readonly StyleRole Body = new(Card);
     public static readonly StyleRole Dialog = new();
     public static readonly StyleRole Sheet = new();
     public static readonly StyleRole Hud = new();
     public static readonly StyleRole Scrim = new();
     public static readonly StyleRole Popover = new();
     public static readonly StyleRole Tooltip = new();
+    public static readonly StyleRole Tag = new(Tooltip);
     public static readonly StyleRole Menu = new();
     public static readonly StyleRole Well = new();
     public static readonly StyleRole Stack = new();
+    public static readonly StyleRole Wash = new();
 
     // --- [CONTROLS]
 
@@ -49,12 +54,14 @@ public sealed class StyleRole {
     public static readonly StyleRole Track = new();
     public static readonly StyleRole Span = new();
     public static readonly StyleRole Handle = new();
+    public static readonly StyleRole EdgeHandle = new(Handle);
     public static readonly StyleRole Needle = new();
     public static readonly StyleRole Stop = new();
     public static readonly StyleRole Ring = new();
     public static readonly StyleRole Spinner = new();
     public static readonly StyleRole Selection = new();
     public static readonly StyleRole FocusRing = new();
+    public static readonly StyleRole ChosenFill = new();
 
     // --- [TEXT]
 
@@ -63,6 +70,7 @@ public sealed class StyleRole {
     public static readonly StyleRole Headline = new();
     public static readonly StyleRole Caption = new();
     public static readonly StyleRole Placeholder = new();
+    public static readonly StyleRole Quiet = new();
     public static readonly StyleRole Code = new();
     public static readonly StyleRole OverlayCaption = new();
     public static readonly StyleRole Keycap = new();

@@ -1,0 +1,469 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
+using IconPacks.Lucide;
+using Rasm.UI.Editing.Values;
+using Rasm.UI.Media;
+using Rasm.UI.Motion;
+using Rasm.UI.Typography;
+using SkiaSharp;
+using Topten.RichTextKit;
+using Wacton.Unicolour;
+
+namespace Rasm.UI.Styling;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record ViewStyle : Monoid<ViewStyle> {
+    public static ViewStyle Empty { get; } = new();
+
+    public static ViewStyle Unpainted { get; } = new() { Fills = Seq<Material>(), Strokes = Seq<Stroke>() };
+
+    [SetsRequiredMembers]
+    public ViewStyle() { }
+
+    private ViewStyle(Unit _) { }
+
+    public required Option<Seq<Material>> Fills { get; init; }
+    public required Option<Seq<Stroke>> Strokes { get; init; }
+    public required Option<ColorValue> Text { get; init; }
+    public required Option<TypeRole> Type { get; init; }
+    public required TextFace Face { get; init; } = TextFace.Empty;
+    public required Option<Seq<Shadow>> Shadows { get; init; }
+    public required Option<Seq<Filter>> Filters { get; init; }
+    public required Option<Seq<ColorValue>> Palette { get; init; }
+    public required Option<ColorRamp> Scale { get; init; }
+    public required Option<Shape> Shape { get; init; }
+    public required Option<CornerCurve> Curve { get; init; }
+    public required Option<Backdrop> Backdrop { get; init; }
+    public required Option<SKBlender> Blend { get; init; }
+    public required Option<TimingCurve> Transition { get; init; }
+    public required Option<float> Turn { get; init; }
+    public required HashMap<StyleLength, Length> Lengths { get; init; }
+    public required HashMap<StyleState, ViewStyle> States { get; init; }
+    public required HashMap<StyleRole, ViewStyle> Within { get; init; }
+
+    public ViewStyle Combine(ViewStyle rhs)
+        => new(unit) {
+            Fills = rhs.Fills | Fills,
+            Strokes = rhs.Strokes | Strokes,
+            Text = rhs.Text | Text,
+            Type = rhs.Type | Type,
+            Face = Face.Combine(rhs.Face),
+            Shadows = rhs.Shadows | Shadows,
+            Filters = rhs.Filters | Filters,
+            Palette = rhs.Palette | Palette,
+            Scale = rhs.Scale | Scale,
+            Shape = rhs.Shape | Shape,
+            Curve = rhs.Curve | Curve,
+            Backdrop = rhs.Backdrop | Backdrop,
+            Blend = rhs.Blend | Blend,
+            Transition = rhs.Transition | Transition,
+            Turn = rhs.Turn | Turn,
+            Lengths = Lengths.Union(rhs.Lengths, Merge: static (_, _, over) => over),
+            States = States.Union(rhs.States, Merge: static (_, under, over) => under.Combine(over)),
+            Within = Within.Union(rhs.Within, Merge: static (_, under, over) => under.Combine(over)),
+        };
+}
+
+[SmartEnum]
+public sealed partial class StyleLength {
+    public static readonly StyleLength Extent = new(inherited: false, static _ => None);
+    public static readonly StyleLength Measure = new(inherited: false, static _ => new Length.Points(float.PositiveInfinity));
+    public static readonly StyleLength Reach = new(inherited: false, static _ => None);
+    public static readonly StyleLength Inset = new(inherited: false, static _ => None);
+    public static readonly StyleLength Gap = new(inherited: false, static _ => None);
+    public static readonly StyleLength Radius = new(inherited: false, static _ => None);
+    public static readonly StyleLength Stroke = new(inherited: false, static _ => new Length.Stems(1f));
+    public static readonly StyleLength Icon = new(inherited: true, static metrics => new Length.Controls((float)metrics.Icon));
+    public static readonly StyleLength Spacing = new(inherited: false, static _ => new Length.Controls(4f / 3f));
+    public static readonly StyleLength Slop = new(inherited: false, static _ => new Length.Gaps(Styling.Gap.Row));
+    public static readonly StyleLength EdgeFade = new(inherited: false, static _ => None);
+
+    internal bool Inherited { get; }
+
+    [UseDelegateFromConstructor]
+    public partial Option<Length> Default(Metrics metrics);
+}
+
+[SmartEnum]
+public sealed partial class Channel {
+    public static readonly Channel Fill = new(inherited: false), Stroke = new(inherited: false), Text = new(inherited: true);
+
+    internal bool Inherited { get; }
+}
+
+public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<StyleSheet> {
+
+    // --- [TOKENS]
+
+    private static readonly ColorValue s_ground = new ColorValue.Ground();
+    private static readonly ColorValue s_strong = new ColorValue.Ink(Ink.Strong);
+    private static readonly ColorValue s_soft = new ColorValue.Ink(Ink.Soft);
+    private static readonly ColorValue s_mark = new ColorValue.Ink(Ink.Mark);
+    private static readonly ColorValue s_fill = new ColorValue.Fill();
+    private static readonly ColorValue s_pressed = new ColorValue.Fill(StyleState.Pressed);
+    private static readonly ColorValue s_accent = new ColorValue.Hue(PaletteHue.Accent);
+    private static readonly ColorValue s_changed = new ColorValue.Hue(PaletteHue.Changed);
+    private static readonly ColorValue s_failed = new ColorValue.Hue(PaletteHue.Failed);
+    private static readonly ColorValue s_onAccent = new ColorValue.Contrasting(s_accent, [s_ground, s_strong]);
+    private static readonly ColorValue s_onInk = new ColorValue.Contrasting(s_strong, [s_ground, s_strong]);
+    private static readonly ColorValue s_inherited = new ColorValue.Current(Channel.Text);
+    private static readonly ColorValue s_data = new ColorValue.Data();
+    private static readonly ColorValue.Relative s_dark = new(s_ground, ColourSpace.Oklch) { Scale = new Vector4(0f, 1f, 1f, 0f), Offset = Vector4.UnitW };
+    private static readonly ColorValue.Relative s_light = s_dark with { Offset = new Vector4(1f, 0f, 0f, 1f) };
+    private static readonly ColorValue s_wellText = s_light with { Alpha = new Fraction(0.7f) };
+
+    // --- [LENGTHS]
+
+    private static readonly Length s_none = new Length.Controls(0f);
+    private static readonly Length s_control = new Length.Controls(1f);
+    private static readonly Length s_tall = new Length.Controls(7f / 6f);
+    private static readonly Length s_halfRow = new Measure(Gap.Row, 0.5f);
+    private static readonly Length s_icon = new Length.Controls((float)new Metrics(Control: 0f).Icon);
+
+    // --- [FACES]
+
+    private static readonly TextFace s_semiBold = new() { Weight = SKFontStyleWeight.SemiBold };
+    private static readonly TextFace s_italic = new() { Italic = true };
+
+    // --- [MATERIALS]
+
+    private static readonly Material s_shimmer = Material.Drawn.Validated(
+        "uniform float2 size; uniform float time; layout(color) uniform half4 base; layout(color) uniform half4 sweep; half4 main(float2 p) { float head = fract(time * 0.8) * 1.6 - 0.3; half a = half(1.0 - smoothstep(0.0, 0.15, abs(p.x / max(size.x, 1.0) - head))); half4 c = mix(base, sweep, a); return half4(c.rgb * c.a, c.a); }",
+        colors: HashMap(("base", s_strong with { Alpha = new Fraction(0.12f) }), ("sweep", s_accent))).ThrowIfFail();
+    private static readonly Material s_wash = Material.Drawn.Validated(
+        "uniform float2 size; layout(color) uniform half4 glow; uniform shader grain; half4 main(float2 p) { half rise = half(smoothstep(0.0, 1.0, p.y / max(size.y, 1.0))); half grained = half(grain.eval(p).r) - 0.5; half a = saturate(glow.a * rise * rise + grained * 0.012); return half4(glow.rgb * a, a); }",
+        colors: HashMap(("glow", s_accent)),
+        children: HashMap(("grain", (Material)new Material.Noise(Frequency: 0.9f, Octaves: 2)))).ThrowIfFail();
+    private static readonly Material s_spin = Material.Drawn.Validated(
+        "uniform float2 size; uniform float time; layout(color) uniform half4 tint; half4 main(float2 p) { float2 c = p - size * 0.5; float r = min(size.x, size.y) * 0.5; half ring = half(1.0 - smoothstep(r * 0.12, r * 0.12 + 1.0, abs(length(c) - r * 0.72))); half tail = half(fract(atan(c.y, c.x) * 0.15915494 - time)); half a = tint.a * ring * tail; return half4(tint.rgb * a, a); }",
+        colors: HashMap(("tint", s_inherited))).ThrowIfFail();
+
+    // --- [STYLES]
+
+    private static readonly Shape s_pill = new Shape.Capsule();
+    private static readonly ViewStyle s_ringed = new() { Strokes = Seq(new Stroke(s_accent)) };
+    private static readonly ViewStyle s_chosen = new() { Fills = Solid(s_accent), Text = s_onAccent };
+    private static readonly ViewStyle s_inked = new() { Fills = Solid(s_strong), Text = s_onInk };
+    private static readonly ViewStyle s_outlined = ViewStyle.Unpainted with { Strokes = Seq(new Stroke(s_strong)), Text = s_strong };
+    private static readonly ViewStyle s_floating = ViewStyle.Unpainted with { Text = s_strong, States = [(StyleState.MoreContrast, new ViewStyle { Strokes = Seq(new Stroke(s_mark)) })] };
+    private static readonly ViewStyle s_nested = new() { Fills = Solid(s_fill) };
+    private static readonly ViewStyle s_quiet = ViewStyle.Unpainted with { Text = s_soft };
+    private static readonly HashMap<StyleState, ViewStyle> s_tones = [(StyleState.Hovered, s_nested), (StyleState.Pressed, s_nested), (StyleState.Dragged, s_nested)];
+    private static readonly ViewStyle s_borderless = new() { Fills = Seq<Material>(), States = s_tones };
+    private static readonly ViewStyle s_busy = new() { Fills = Seq(new Material.Solid(s_fill), s_shimmer), States = [(StyleState.LessMotion, new ViewStyle { Fills = Solid(s_pressed) })] };
+    private static readonly ViewStyle s_inactive = new() { States = [(StyleState.Chosen, new ViewStyle { Fills = Solid(s_pressed), Text = s_strong })] };
+    private static readonly HashMap<StyleState, ViewStyle> s_edits = [(StyleState.Changed, new ViewStyle { Text = s_changed }), (StyleState.Pending, new ViewStyle { Face = s_italic })];
+    private static readonly HashMap<StyleState, ViewStyle> s_signaled = Signals(static signal => new ViewStyle { Text = signal });
+    private static readonly HashMap<StyleState, ViewStyle> s_picked = [(StyleState.Chosen, s_chosen), (StyleState.Inactive, s_inactive)];
+
+    public static StyleSheet Empty { get; } = new(HashMap<StyleRole, ViewStyle>());
+
+    public static StyleSheet Base { get; } = new([
+        (StyleRole.Window, new ViewStyle { Fills = Solid(s_ground), Text = s_strong }),
+        (StyleRole.Accent, new ViewStyle { Fills = Solid(s_accent), Text = s_onAccent }),
+        (StyleRole.Panel, ViewStyle.Unpainted with { Text = s_strong, Within = [(StyleRole.Card, s_nested)] }),
+        (StyleRole.Toolbar, new ViewStyle { Fills = Solid(s_fill), Lengths = [(StyleLength.Extent, s_tall), (StyleLength.Inset, Gap.Row), (StyleLength.Gap, s_halfRow)] }),
+        (StyleRole.Strip, s_floating),
+        (StyleRole.Header, new ViewStyle { Fills = Solid(s_fill), Type = TypeRole.Title, Lengths = [(StyleLength.Extent, s_tall), (StyleLength.Inset, Gap.Inner), (StyleLength.Gap, Gap.Cell)] }),
+        (StyleRole.Section, new ViewStyle { Fills = Solid(s_fill), Lengths = [(StyleLength.Inset, Gap.Inner), (StyleLength.Gap, Gap.Cell)] }),
+        (StyleRole.TabList, new ViewStyle { Fills = Solid(s_fill), Lengths = [(StyleLength.Inset, s_halfRow), (StyleLength.Gap, s_halfRow)] }),
+        (StyleRole.Switcher, ViewStyle.Unpainted),
+        (StyleRole.Tab, new ViewStyle { Fills = Seq<Material>(), Text = s_soft, Lengths = [(StyleLength.Extent, s_tall), (StyleLength.Inset, Gap.Inner), (StyleLength.Gap, Gap.Cell)], States = s_tones + s_picked }),
+        (StyleRole.Card, s_floating with { States = s_floating.States + Emphasized(s_ringed), Within = [(StyleRole.Card, s_nested)] }),
+        (StyleRole.Body, new ViewStyle { States = [(StyleState.MoreContrast, new ViewStyle { Strokes = Seq<Stroke>() })] }),
+        (StyleRole.Dialog, s_floating with { Lengths = [(StyleLength.Measure, new Length.Controls(18f))] }),
+        (StyleRole.Sheet, s_floating with { States = [], Lengths = [(StyleLength.Inset, new Measure(Gap.Cell, 2f)), (StyleLength.Gap, new Measure(Gap.Row, 2f)), (StyleLength.Measure, new Length.Controls(14f))] }),
+        (StyleRole.Hud, s_floating with {
+            States = [],
+            Lengths = [(StyleLength.Inset, Gap.Row), (StyleLength.Gap, s_halfRow)],
+            Within = [(StyleRole.Well, new ViewStyle { Lengths = [(StyleLength.Extent, new Length.Controls(4f))] })],
+        }),
+        (StyleRole.Popover, s_floating with { States = [], Lengths = [(StyleLength.Inset, Gap.Inner), (StyleLength.Gap, Gap.Row), (StyleLength.Measure, new Length.Controls(24f))] }),
+        (StyleRole.Tooltip, s_floating with { States = [], Type = TypeRole.Note, Lengths = [(StyleLength.Inset, Gap.Row), (StyleLength.Gap, s_halfRow), (StyleLength.Measure, new Length.Controls(12f))] }),
+        (StyleRole.Tag, s_floating),
+        (StyleRole.Menu, s_floating),
+        (StyleRole.Stack, ViewStyle.Unpainted with { Lengths = [(StyleLength.Gap, new Measure(Gap.Cell, 2f))] }),
+        (StyleRole.Scrim, ViewStyle.Unpainted with { Fills = Solid(s_dark with { Alpha = new Fraction(0.32f) }) }),
+        (StyleRole.Wash, ViewStyle.Unpainted with { Fills = Seq(s_wash) }),
+        (StyleRole.Button, new ViewStyle {
+            Fills = Solid(s_fill),
+            Text = s_strong,
+            Lengths = [(StyleLength.Extent, s_control), (StyleLength.Inset, Gap.Cell), (StyleLength.Gap, Gap.Row)],
+            States = s_picked + s_edits + HashMap(
+                (StyleState.Primary, s_chosen),
+                (StyleState.Borderless, s_borderless),
+                (StyleState.Destructive, new ViewStyle { Text = s_failed }),
+                (StyleState.Busy, s_busy)),
+        }),
+        (StyleRole.Field, new ViewStyle {
+            Fills = Solid(s_fill),
+            Text = s_strong,
+            Lengths = [(StyleLength.Extent, s_control), (StyleLength.Inset, Gap.Cell), (StyleLength.Gap, Gap.Row), (StyleLength.Slop, s_none)],
+            States = s_edits + s_signaled + HashMap((StyleState.Borderless, s_borderless), (StyleState.Busy, s_busy)),
+            Within = [
+                (StyleRole.Handle, ViewStyle.Unpainted with { Lengths = [(StyleLength.Extent, s_none)] }),
+                (StyleRole.Span, ViewStyle.Unpainted with { Fills = Solid(s_accent) }),
+            ],
+        }),
+        (StyleRole.Toggle, new ViewStyle {
+            Fills = Solid(s_fill),
+            Strokes = Seq(new Stroke(s_mark)),
+            Text = s_strong,
+            Lengths = [(StyleLength.Extent, s_icon)],
+            States = [(StyleState.Chosen, s_chosen with { Strokes = Seq<Stroke>() }), (StyleState.Mixed, s_chosen with { Strokes = Seq<Stroke>() })],
+        }),
+        (StyleRole.Switch, new ViewStyle {
+            Fills = Solid(s_mark),
+            Shape = s_pill,
+            Lengths = [(StyleLength.Extent, new Length.Controls(3f / 4f)), (StyleLength.Inset, s_halfRow)],
+            States = [(StyleState.Chosen, new ViewStyle { Fills = Solid(s_accent) })],
+            Within = [(StyleRole.Handle, ViewStyle.Unpainted with { Fills = Solid(s_ground), Shape = s_pill, Lengths = [(StyleLength.Extent, Gap.Float)] })],
+        }),
+        (StyleRole.Segment, new ViewStyle {
+            Fills = Solid(s_fill),
+            Lengths = [(StyleLength.Inset, s_halfRow), (StyleLength.Gap, s_halfRow)],
+            Within = [(StyleRole.Button, new ViewStyle { Fills = Seq<Material>(), States = s_tones + s_edits + HashMap((StyleState.Chosen, new ViewStyle { Fills = Seq<Material>(), Text = s_onAccent })) })],
+        }),
+        (StyleRole.ChosenFill, ViewStyle.Unpainted with { Fills = Solid(s_accent), States = [(StyleState.Inactive, new ViewStyle { Fills = Solid(s_pressed) })] }),
+        (StyleRole.Chip, new ViewStyle {
+            Fills = Solid(s_fill),
+            Shape = s_pill,
+            Lengths = [(StyleLength.Extent, new Length.Controls(11f / 12f)), (StyleLength.Inset, Gap.Inner), (StyleLength.Gap, Gap.Row)],
+            States = s_picked,
+            Within = [(StyleRole.Dismiss, new ViewStyle { Lengths = [(StyleLength.Icon, new Measure(Gap.Cell, 2f))] })],
+        }),
+        (StyleRole.Indicator, new ViewStyle { Fills = Solid(s_accent), Shape = s_pill, Lengths = [(StyleLength.Extent, Gap.Cell)], States = Signals(static signal => new ViewStyle { Fills = Solid(signal) }) }),
+        (StyleRole.Divider, new ViewStyle { Fills = Solid(s_mark), Lengths = [(StyleLength.Extent, new Length.Stems(1f))] }),
+        (StyleRole.Scrollbar, new ViewStyle { Fills = Solid(s_mark), Shape = s_pill, Lengths = [(StyleLength.Extent, Gap.Row)], States = [(StyleState.Hovered, new ViewStyle { Fills = Solid(s_soft) })] }),
+        (StyleRole.Track, new ViewStyle {
+            Strokes = Seq(new Stroke(s_mark)),
+            Text = s_strong,
+            Shape = s_pill,
+            Lengths = [(StyleLength.Extent, Gap.Row)],
+            States = [(StyleState.Busy, s_busy with { Fills = Seq(s_shimmer) })],
+        }),
+        (StyleRole.Span, new ViewStyle { Fills = Solid(s_fill), Text = s_strong, Lengths = [(StyleLength.Reach, Gap.Row), (StyleLength.Radius, new Length.Controls(1f / 12f))] }),
+        (StyleRole.Ring, s_outlined with { Lengths = [(StyleLength.Extent, new Measure(Gap.Cell, 2f)), (StyleLength.Reach, Gap.Cell)] }),
+        (StyleRole.Needle, s_outlined with { Lengths = [(StyleLength.Stroke, new Length.Stems(2f)), (StyleLength.Reach, Gap.Cell)] }),
+        (StyleRole.Stop, s_outlined with {
+            Fills = Solid(s_ground),
+            Lengths = [(StyleLength.Extent, Gap.Inner), (StyleLength.Reach, Gap.Cell)],
+            States = [(StyleState.Chosen, new ViewStyle { Fills = Solid(s_strong), Text = s_ground })],
+        }),
+        (StyleRole.Handle, s_outlined with {
+            Fills = Solid(s_ground),
+            Lengths = [(StyleLength.Extent, new Measure(Gap.Row, 2f)), (StyleLength.Reach, Gap.Cell)],
+            States = Between(s_ground, s_strong) + HashMap((StyleState.Changed, new ViewStyle { Fills = Solid(s_changed) })),
+        }),
+        (StyleRole.EdgeHandle, ViewStyle.Unpainted with { Fills = Solid(s_mark), Shape = s_pill, Lengths = [(StyleLength.Extent, Gap.Row), (StyleLength.Reach, Gap.Cell)] }),
+        (StyleRole.Spinner, ViewStyle.Unpainted with {
+            Strokes = Seq(new Stroke(s_accent)),
+            Shape = s_pill,
+            Lengths = [(StyleLength.Extent, s_icon), (StyleLength.Stroke, new Length.Stems(2f))],
+            States = [(StyleState.Busy, ViewStyle.Unpainted with { Fills = Seq(s_spin) })],
+        }),
+        (StyleRole.Selection, new ViewStyle { Fills = Solid(s_accent with { Alpha = new Fraction(0.3f) }) }),
+        (StyleRole.FocusRing, ViewStyle.Unpainted with {
+            Strokes = Seq(new Stroke(s_accent)),
+            Lengths = [(StyleLength.Stroke, new Length.Stems(2f))],
+            States = [(StyleState.Inactive, new ViewStyle { Strokes = Seq<Stroke>() })],
+        }),
+        (StyleRole.Label, new ViewStyle { Type = TypeRole.Label, Lengths = [(StyleLength.Gap, Gap.Row)], States = s_edits + s_signaled }),
+        (StyleRole.Title, ViewStyle.Unpainted with { Type = TypeRole.Title }),
+        (StyleRole.Headline, ViewStyle.Unpainted with { Type = TypeRole.Heading }),
+        (StyleRole.Caption, s_quiet with { Type = TypeRole.Note }),
+        (StyleRole.Placeholder, s_quiet),
+        (StyleRole.Quiet, s_quiet with { Fills = Solid(s_soft) }),
+        (StyleRole.Code, ViewStyle.Unpainted with { Type = TypeRole.Code }),
+        (StyleRole.OverlayCaption, ViewStyle.Unpainted with { Text = s_strong, Face = new TextFace { Background = s_ground with { Alpha = new Fraction(0.6f) } } }),
+        (StyleRole.Keycap, s_quiet with { Fills = Solid(s_fill), Type = TypeRole.Value }),
+        (StyleRole.Badge, ViewStyle.Unpainted with {
+            Fills = Solid(s_accent),
+            Text = s_onAccent,
+            Face = s_semiBold,
+            Type = TypeRole.Note,
+            Shape = s_pill,
+            Lengths = [(StyleLength.Extent, new Measure(Gap.Row, 2f)), (StyleLength.Inset, Gap.Row)],
+        }),
+        (StyleRole.Mark, ViewStyle.Unpainted with { Face = Marked(new ColorValue.Hue(PaletteHue.Warning)), States = Signals(static signal => new ViewStyle { Face = Marked(signal) }) }),
+        (StyleRole.Emphasis, ViewStyle.Unpainted with { Face = s_italic }),
+        (StyleRole.Strong, ViewStyle.Unpainted with { Face = s_semiBold }),
+        (StyleRole.Link, ViewStyle.Unpainted with { Text = s_accent, Face = new TextFace { Underline = UnderlineStyle.Gapped } }),
+        (StyleRole.Stat, ViewStyle.Unpainted with { Face = s_semiBold, Type = TypeRole.Figure, States = s_signaled }),
+        (StyleRole.ListRow, new ViewStyle {
+            Fills = Seq<Material>(),
+            Lengths = [(StyleLength.Extent, s_control), (StyleLength.Inset, Gap.Cell), (StyleLength.Gap, Gap.Cell)],
+            States = s_tones + s_picked + s_edits + s_signaled,
+        }),
+        (StyleRole.Cell, new ViewStyle {
+            Fills = Seq<Material>(),
+            Type = TypeRole.Value,
+            Lengths = [(StyleLength.Extent, s_control), (StyleLength.Inset, Gap.Cell), (StyleLength.Gap, Gap.Row)],
+            States = s_tones + s_picked + s_edits + s_signaled,
+        }),
+        (StyleRole.Gutter, new ViewStyle {
+            Fills = Solid(s_fill),
+            Text = s_soft,
+            Type = TypeRole.Note,
+            Lengths = [(StyleLength.Inset, Gap.Row), (StyleLength.Gap, Gap.Row)],
+            States = [(StyleState.Chosen, new ViewStyle { Text = s_strong })],
+        }),
+        (StyleRole.Line, new ViewStyle {
+            Type = TypeRole.Value,
+            Lengths = [(StyleLength.Extent, Gap.Inset), (StyleLength.Inset, Gap.Row)],
+            States = Signals(static signal => new ViewStyle { Fills = Solid(signal with { Alpha = new Fraction(0.16f) }) }) + HashMap((StyleState.Chosen, s_nested)),
+        }),
+        (StyleRole.Lane, new ViewStyle {
+            Lengths = [(StyleLength.Extent, s_tall), (StyleLength.Inset, Gap.Row), (StyleLength.Gap, Gap.Row)],
+            States = s_tones + HashMap((StyleState.Chosen, new ViewStyle { Fills = Solid(new ColorValue.Fill(StyleState.Hovered)) })),
+            Within = [(StyleRole.Card, s_nested with { Lengths = [(StyleLength.Inset, Gap.Row), (StyleLength.Gap, Gap.Row)] })],
+        }),
+        (StyleRole.Port, ViewStyle.Unpainted with {
+            Fills = Solid(s_data),
+            Strokes = Seq(new Stroke(s_ground)),
+            Shape = s_pill,
+            Lengths = [(StyleLength.Extent, Gap.Inner), (StyleLength.Reach, Gap.Row), (StyleLength.Stroke, new Length.Stems(1.5f))],
+            States = Emphasized(s_ringed),
+        }),
+        (StyleRole.Wire, ViewStyle.Unpainted with {
+            Strokes = Seq(new Stroke(s_data)),
+            Lengths = [(StyleLength.Stroke, new Length.Stems(2f)), (StyleLength.Reach, Gap.Row)],
+            States = Emphasized(s_ringed with { Lengths = [(StyleLength.Stroke, new Length.Stems(2.5f))] }),
+        }),
+        (StyleRole.Group, new ViewStyle { Fills = Solid(s_fill), Lengths = [(StyleLength.Inset, Gap.Inner), (StyleLength.Gap, Gap.Cell)], States = [(StyleState.Chosen, s_ringed)] }),
+        (StyleRole.Grid, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(s_mark) { Cap = SKStrokeCap.Butt }) }),
+        (StyleRole.GridFine, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(s_fill) { Cap = SKStrokeCap.Butt }) }),
+        (StyleRole.Trace, new ViewStyle { Lengths = [(StyleLength.Stroke, new Length.Stems(1.5f))] }),
+        (StyleRole.Series, new ViewStyle { Fills = Solid(s_data), Lengths = [(StyleLength.Stroke, new Length.Stems(1.5f))], States = [(StyleState.Highlighted, s_ringed)] }),
+        (StyleRole.Tick, s_quiet with { Type = TypeRole.Note, Lengths = [(StyleLength.Gap, Gap.Row)] }),
+        (StyleRole.Legend, ViewStyle.Unpainted with { Lengths = [(StyleLength.Extent, Gap.Inner)] }),
+        (StyleRole.Crosshair, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(s_strong with { Alpha = Fraction.Half }) { Cap = SKStrokeCap.Butt }) }),
+        (StyleRole.Readout, ViewStyle.Unpainted with {
+            Fills = Solid(s_ground with { Alpha = new Fraction(0.85f) }),
+            Text = s_strong,
+            Type = TypeRole.Value,
+            Lengths = [(StyleLength.Inset, Gap.Row), (StyleLength.Radius, new Length.Controls(1f / 6f))],
+            States = s_signaled,
+        }),
+        (StyleRole.Icon, ViewStyle.Unpainted with { Fills = Solid(s_inherited) }),
+        (StyleRole.Chevron, Glyph(Regular.ChevronRight, s_soft) with { States = [(StyleState.Chosen, new ViewStyle { Turn = 90f })] }),
+        (StyleRole.Checkmark, Glyph(Regular.Check, s_inherited) with {
+            Fills = Seq<Material>(),
+            States = [(StyleState.Chosen, new ViewStyle { Fills = Solid(s_inherited) }), (StyleState.Mixed, Glyph(Regular.Minus, s_inherited))],
+        }),
+        (StyleRole.Dismiss, Glyph(Regular.X, s_soft)),
+        (StyleRole.Magnifier, Glyph(Regular.Search, s_soft)),
+        (StyleRole.Add, Glyph(Regular.Plus, s_inherited)),
+        (StyleRole.Subtract, Glyph(Regular.Minus, s_inherited)),
+        (StyleRole.Overflow, Glyph(Regular.Ellipsis, s_soft)),
+        (StyleRole.Revert, Glyph(Regular.Undo2, s_inherited)),
+        (StyleRole.Pin, Glyph(Regular.Pin, s_soft) with { States = [(StyleState.Chosen, new ViewStyle { Fills = Solid(s_accent) })] }),
+        (StyleRole.Visibility, Glyph(Regular.Eye, s_inherited) with { States = [(StyleState.Disabled, Glyph(Regular.EyeOff, s_soft))] }),
+        (StyleRole.Lock, Glyph(Regular.Lock, s_inherited) with { States = [(StyleState.Disabled, Glyph(Regular.LockOpen, s_soft))] }),
+        (StyleRole.Status, Glyph(Regular.Info, s_accent) with {
+            States = [
+                (StyleState.Good, Glyph(Regular.CircleCheck, new ColorValue.Hue(PaletteHue.Good))),
+                (StyleState.Warning, Glyph(Regular.TriangleAlert, new ColorValue.Hue(PaletteHue.Warning))),
+                (StyleState.Refused, Glyph(Regular.CircleX, s_failed)),
+            ],
+        }),
+        (StyleRole.Sorter, Glyph(Regular.ArrowUpDown, s_soft) with {
+            States = [(StyleState.Chosen, Glyph(Regular.ArrowUp, s_inherited)), (StyleState.Descending, Glyph(Regular.ArrowUp, s_inherited) with { Turn = 180f })],
+        }),
+        (StyleRole.Grip, Glyph(Regular.GripVertical, s_soft)),
+        (StyleRole.Well, new ViewStyle {
+            Fills = Solid(s_dark),
+            Strokes = Seq(new Stroke(s_dark with { Alpha = Fraction.Half })),
+            Text = s_wellText,
+            Lengths = [
+                (StyleLength.Extent, new Length.Controls(3f / 4f)),
+                (StyleLength.Reach, Gap.Cell),
+                (StyleLength.Inset, new Length.Controls(0.3f)),
+                (StyleLength.Gap, Gap.Row),
+                (StyleLength.Radius, new Length.Controls(1f / 8f)),
+            ],
+            Within = [
+                (StyleRole.Field, new ViewStyle { Fills = Solid(s_light with { Alpha = new Fraction(0.16f) }), Strokes = Seq(new Stroke(s_light with { Alpha = new Fraction(0.2f) })), Text = s_wellText }),
+                (StyleRole.Handle, new ViewStyle { Fills = Solid(s_dark), Strokes = Seq(new Stroke(s_light with { Alpha = new Fraction(0.75f) })), Text = s_wellText, States = Between(s_dark, s_light) }),
+                (StyleRole.Grid, Ruled(new Fraction(0.2f), new Fraction(0.4f))),
+                (StyleRole.GridFine, Ruled(new Fraction(0.08f), new Fraction(0.2f))),
+                (StyleRole.Trace, new ViewStyle {
+                    Fills = Solid(s_light with { Alpha = new Fraction(0.25f) }),
+                    Strokes = Seq(new Stroke(s_light with { Alpha = new Fraction(0.75f) })),
+                    Blend = Blenders.Plus,
+                }),
+                (StyleRole.Series, new ViewStyle {
+                    Fills = Solid(s_data with { Alpha = new Fraction(0.75f) }),
+                    Strokes = Seq(new Stroke(s_data)),
+                    Blend = Blenders.Plus,
+                    States = [
+                        (StyleState.Highlighted, s_ringed),
+                        (StyleState.WithoutColor, new ViewStyle {
+                            Strokes = Seq(new Stroke(s_data) {
+                                Patterns = [[PathEffect.Dash.Validated([4f, 2f, 1f, 2f]).ThrowIfFail()], [], [PathEffect.Dash.Validated([4f, 2f]).ThrowIfFail()], [PathEffect.Dash.Validated([1f, 2f]).ThrowIfFail()]],
+                            }),
+                        }),
+                    ],
+                }),
+                (StyleRole.Selection, new ViewStyle { Fills = Solid(s_light with { Alpha = new Fraction(0.39f) }) }),
+                (StyleRole.Card, new ViewStyle { Text = s_strong, Lengths = [(StyleLength.Inset, s_none), (StyleLength.Extent, s_control)] }),
+                (StyleRole.Label, ViewStyle.Unpainted with { Text = s_wellText, Type = TypeRole.Value }),
+            ],
+        }),
+    ]);
+
+    public static StyleSheet Hueless { get; } = new([
+        (StyleRole.Accent, s_inked),
+        (StyleRole.Button, new ViewStyle { States = [(StyleState.Chosen, s_inked), (StyleState.Primary, s_inked)] }),
+        (StyleRole.Tab, new ViewStyle { States = [(StyleState.Chosen, s_inked)] }),
+        (StyleRole.Toggle, new ViewStyle { States = [(StyleState.Chosen, s_inked with { Strokes = Seq<Stroke>() }), (StyleState.Mixed, s_inked with { Strokes = Seq<Stroke>() })] }),
+        (StyleRole.Switch, new ViewStyle { States = [(StyleState.Chosen, new ViewStyle { Fills = Solid(s_strong) })] }),
+        (StyleRole.Segment, new ViewStyle { Within = [(StyleRole.Button, new ViewStyle { States = [(StyleState.Chosen, new ViewStyle { Text = s_onInk })] })] }),
+        (StyleRole.ChosenFill, new ViewStyle { Fills = Solid(s_strong) }),
+        (StyleRole.Chip, new ViewStyle { States = [(StyleState.Chosen, s_inked)] }),
+        (StyleRole.ListRow, new ViewStyle { States = [(StyleState.Chosen, s_inked)] }),
+        (StyleRole.Cell, new ViewStyle { States = [(StyleState.Chosen, s_inked)] }),
+        (StyleRole.Indicator, new ViewStyle { Fills = Solid(s_strong) }),
+        (StyleRole.Badge, s_inked),
+        (StyleRole.Field, new ViewStyle { Within = [(StyleRole.Span, new ViewStyle { Fills = Solid(s_pressed) })] }),
+        (StyleRole.Selection, new ViewStyle { Fills = Solid(s_pressed) }),
+        (StyleRole.Divider, new ViewStyle { Fills = Seq<Material>() }),
+        (StyleRole.FocusRing, new ViewStyle { Strokes = Seq(new Stroke(s_strong)) }),
+        (StyleRole.Spinner, new ViewStyle { Strokes = Seq(new Stroke(s_strong)) }),
+        (StyleRole.Link, new ViewStyle { Text = s_strong }),
+        (StyleRole.Pin, new ViewStyle { States = [(StyleState.Chosen, new ViewStyle { Fills = Solid(s_strong) })] }),
+    ]);
+
+    // --- [MONOID]
+
+    public StyleSheet Combine(StyleSheet rhs) => new(Styles.Union(rhs.Styles, Merge: static (_, under, over) => under.Combine(over)));
+
+    // --- [ROWS]
+
+    private static Seq<Material> Solid(ColorValue color) => [new Material.Solid(color)];
+
+    private static TextFace Marked(ColorValue signal) => new() { Background = signal with { Alpha = new Fraction(0.4f) } };
+
+    private static ViewStyle Glyph(string geometry, ColorValue color)
+        => ViewStyle.Unpainted with { Shape = new Shape.Icon(IconSet.Lucide, Shape.Outlined.Validated(geometry).ThrowIfFail()), Fills = Solid(color) };
+
+    private static ViewStyle Ruled(Fraction resting, Fraction enhanced)
+        => ViewStyle.Unpainted with {
+            Strokes = Seq(new Stroke(s_light with { Alpha = resting }) { Cap = SKStrokeCap.Butt }),
+            States = [(StyleState.MoreContrast, new ViewStyle { Strokes = Seq(new Stroke(s_light with { Alpha = enhanced }) { Cap = SKStrokeCap.Butt }) })],
+        };
+
+    private static HashMap<StyleState, ViewStyle> Between(ColorValue from, ColorValue to)
+        => [
+            (StyleState.Hovered, new ViewStyle { Fills = Solid(new ColorValue.Mixed(from, to, new Fraction(0.16f)) { Space = ColourSpace.Rgb }) }),
+            (StyleState.Pressed, new ViewStyle { Fills = Solid(new ColorValue.Mixed(from, to, new Fraction(0.24f)) { Space = ColourSpace.Rgb }) }),
+            (StyleState.Dragged, new ViewStyle { Fills = Solid(new ColorValue.Mixed(from, to, new Fraction(0.24f)) { Space = ColourSpace.Rgb }) }),
+        ];
+
+    private static HashMap<StyleState, ViewStyle> Emphasized(ViewStyle style) => [(StyleState.Chosen, style), (StyleState.Highlighted, style)];
+
+    private static HashMap<StyleState, ViewStyle> Signals(Func<ColorValue, ViewStyle> style)
+        => toHashMap(Seq((State: StyleState.Good, Hue: PaletteHue.Good), (State: StyleState.Warning, Hue: PaletteHue.Warning), (State: StyleState.Refused, Hue: PaletteHue.Failed))
+            .Map(signal => (signal.State, style(new ColorValue.Hue(signal.Hue)))));
+}
