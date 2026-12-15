@@ -40,7 +40,7 @@ pub(crate) fn path(entity: &EntityType, frame: Affine, tolerance: StrictlyPositi
         let invisible = [face.invisible_edges.is_first_invisible(), face.invisible_edges.is_second_invisible(), face.invisible_edges.is_third_invisible(), face.invisible_edges.is_fourth_invisible()];
         let sides = corners.iter().circular_array_windows().zip(invisible).filter(|([from, to], _)| from != to).map(|([from, to], hidden)| (*from, *to, hidden)).collect::<Vec<_>>();
         match sides.iter().position(|(_, _, hidden)| *hidden) {
-            None => iter::chain(sides.first().map(|(from, _, _)| PathEl::MoveTo(*from)), sides.iter().map(|(_, to, _)| PathEl::LineTo(*to))).chain(sides.first().map(|_| PathEl::ClosePath)).collect(),
+            None => iter::chain(sides.first().map(|(from, ..)| PathEl::MoveTo(*from)), sides.iter().map(|(_, to, _)| PathEl::LineTo(*to))).chain(sides.first().map(|_| PathEl::ClosePath)).collect(),
             Some(seam) => sides
                 .iter()
                 .cycle()
@@ -134,7 +134,7 @@ pub(super) fn band(entity: &EntityType, frame: Affine, tolerance: StrictlyPositi
                 }
                 let (outlines, seams) = widths
                     .iter()
-                    .filter(|(from, to, _, _)| from.location != to.location)
+                    .filter(|(from, to, ..)| from.location != to.location)
                     .map(|&(from, to, start, end)| {
                         let (origin, target) = (planar(from.location), planar(to.location));
                         let centerline = arc(origin, target, from.bulge).map_or_else(
@@ -234,7 +234,7 @@ pub(super) fn boundary(hatch: &Hatch, frame: Affine, tolerance: StrictlyPositive
             first,
             elements.map(|element| match element {
                 PathEl::MoveTo(start) => PathEl::LineTo(start),
-                PathEl::LineTo(_) | PathEl::QuadTo(_, _) | PathEl::CurveTo(_, _, _) | PathEl::ClosePath => element,
+                PathEl::LineTo(_) | PathEl::QuadTo(..) | PathEl::CurveTo(..) | PathEl::ClosePath => element,
             }),
         )
         .chain(first.map(|_| PathEl::ClosePath))

@@ -425,10 +425,14 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
         let model_accuracy = accuracy / placement.determinant().abs().sqrt();
         let labels = lengths(Some("⌒"), tolerancing.as_ref(), *style.unit * arc.to_path(model_accuracy).perimeter(model_accuracy));
         let [first, rest] = dimension.extensions;
-        joined(
-            [extended(first, start, near), extended(rest, end, far)].into_iter().flatten(),
-            [spanned(typesetter, style, &labels, &curve, EitherOrBoth::Both((), ()), dimension.position.map(|at| *placement * at))],
-        )
+        joined([extended(first, start, near), extended(rest, end, far)].into_iter().flatten(), [spanned(
+            typesetter,
+            style,
+            &labels,
+            &curve,
+            EitherOrBoth::Both((), ()),
+            dimension.position.map(|at| *placement * at),
+        )])
     };
     let ordinate = |typesetter: &mut Typesetter, Ordinate { origin, feature, axis, end, tolerancing }: &Ordinate| {
         let gap = style.gap.get();

@@ -158,10 +158,13 @@ async fn explicit_folder_roots_are_resolved_by_artifact_kind() -> Result<(), Fai
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let actual = invoked(command(&folder).args(["--required", "go", "--output-dir", "out", "--cache-dir", "cache", "--state-dir", "state", "--runtime-dir", "run"])).await?;
     let output = camino::Utf8Path::new("out");
-    assert_eq!(
-        [&actual["log"], &actual["image"], &actual["cache"], &actual["state"], &actual["runtime"]],
-        [&json!(output.join("log")), &json!(output.join("image")), &json!("cache"), &json!("state"), &json!("run")]
-    );
+    assert_eq!([&actual["log"], &actual["image"], &actual["cache"], &actual["state"], &actual["runtime"]], [
+        &json!(output.join("log")),
+        &json!(output.join("image")),
+        &json!("cache"),
+        &json!("state"),
+        &json!("run")
+    ]);
     Ok(())
 }
 

@@ -234,10 +234,11 @@ where
                 let affine = if coordinates.iter().all(|coordinate| coordinate.is_finite()) { Either::Left(coordinates) } else { Either::Right(affine) };
                 (Chart::Triangle { affine, area }, nev![RangeInclusive { start: 0.0, last: 1.0 }; 2])
             }
-            Domain::Hemisphere(axis) => (
-                Chart::Spherical(Some(Rotation3::rotation_between(&Vector3::z(), &axis.into_inner()).unwrap_or_else(|| Rotation3::from_axis_angle(&Vector3::x_axis(), PI)))),
-                nev![RangeInclusive { start: 0.0, last: FRAC_PI_2 }, RangeInclusive { start: 0.0, last: TAU }],
-            ),
+            Domain::Hemisphere(axis) =>
+                (Chart::Spherical(Some(Rotation3::rotation_between(&Vector3::z(), &axis.into_inner()).unwrap_or_else(|| Rotation3::from_axis_angle(&Vector3::x_axis(), PI)))), nev![
+                    RangeInclusive { start: 0.0, last: FRAC_PI_2 },
+                    RangeInclusive { start: 0.0, last: TAU }
+                ]),
             Domain::Sphere => (Chart::Spherical(None), nev![RangeInclusive { start: 0.0, last: PI }, RangeInclusive { start: 0.0, last: TAU }]),
         })
         .unzip();

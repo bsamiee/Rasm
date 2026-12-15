@@ -430,10 +430,12 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                         };
                         let viewport = |(index, &(placement, scale)): (usize, &(Placement, Scale))| {
                             let note = Annotation::Note(Note { at: Point::new(ROOM.width / 2.0, ROOM.height / 2.0), label: Label { content: Arc::from(format!("ROOM {index:02}")), .. }, .. });
-                            (
-                                Arc::<str>::from(format!("V{index:03}")),
-                                Viewport { placement, scale, layers: BTreeMap::from([(Arc::from(LAYER), Layer { elements: room(), annotations: vec![note], .. })]), .. },
-                            )
+                            (Arc::<str>::from(format!("V{index:03}")), Viewport {
+                                placement,
+                                scale,
+                                layers: BTreeMap::from([(Arc::from(LAYER), Layer { elements: room(), annotations: vec![note], .. })]),
+                                ..
+                            })
                         };
                         let style = Arc::new(style());
                         let sheets = placements

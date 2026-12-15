@@ -219,10 +219,13 @@ where I: IntoIterator<Item: Borrow<Stage>> {
                             let (damping, [warp, natural]) = (omega / q_value * bilinear, [bilinear * bilinear, omega * omega]);
                             let leading = warp + damping + natural;
                             let zero = (warp + square) / leading;
-                            finite(
-                                tuned(omega),
-                                Coefficients { a1: 2.0 * (natural - warp) / leading, a2: (warp - damping + natural) / leading, b0: zero, b1: 2.0 * (square - warp) / leading, b2: zero },
-                            )
+                            finite(tuned(omega), Coefficients {
+                                a1: 2.0 * (natural - warp) / leading,
+                                a2: (warp - damping + natural) / leading,
+                                b0: zero,
+                                b1: 2.0 * (square - warp) / leading,
+                                b2: zero,
+                            })
                         })
                         .collect()
                 }

@@ -140,7 +140,7 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
                     edit(&mut annotation);
                     Ok(Object::Dictionary(annotation))
                 }
-                other @ (Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) | Object::Array(_) | Object::Stream(_)) => Ok(other),
+                other @ (Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) | Object::Array(_) | Object::Stream(_)) => Ok(other),
             }
         };
         let verdicts = entry(&assembly.structure, assembly.structure.get_dictionary(page)?, ANNOTS)?
@@ -157,7 +157,7 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
                             | Object::Integer(_)
                             | Object::Real(_)
                             | Object::Name(_)
-                            | Object::String(_, _)
+                            | Object::String(..)
                             | Object::Array(_)
                             | Object::Stream(_)
                             | Object::Reference(_) => Link::Dropped,
@@ -232,7 +232,7 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
         Ok(match resolved(&assembly.structure, value)? {
             Object::Array(explicit) => Some(explicit.clone()),
             Object::Dictionary(action) => entry(&assembly.structure, action, D)?.map(Object::as_array).transpose()?.cloned(),
-            Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) | Object::Stream(_) | Object::Reference(_) => None,
+            Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) | Object::Stream(_) | Object::Reference(_) => None,
         })
     };
     let destinations = trees
@@ -362,7 +362,7 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
         .iter()
         .filter_map(|(&id, object)| match object {
             Object::Dictionary(node) => node.has_type(OCG).then_some((id, node)),
-            Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) | Object::Array(_) | Object::Stream(_) | Object::Reference(_) => None,
+            Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) | Object::Array(_) | Object::Stream(_) | Object::Reference(_) => None,
         })
         .map(|(id, node)| {
             bindings.get(&id).map_or_else(
@@ -386,7 +386,7 @@ fn placed(source: &Source, merged: &mut lopdf::Document, chosen: &[(usize, Objec
             Object::Array(items) => Object::Array(items.iter().map(|item| shifted(item, relocated)).collect()),
             Object::Dictionary(held) => Object::Dictionary(entries(held)),
             Object::Stream(stream) => Object::Stream(Stream { dict: entries(&stream.dict), content: stream.content.clone(), ..*stream }),
-            Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) => object.clone(),
+            Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) => object.clone(),
         }
     }
     #[stacksafe::stacksafe]
@@ -404,7 +404,7 @@ fn placed(source: &Source, merged: &mut lopdf::Document, chosen: &[(usize, Objec
             Object::Reference(id) => reachable(structure, *id, admits, found),
             Object::Array(items) => items.iter().fold(found, |found, item| walked(structure, item, admits, found)),
             Object::Dictionary(entries) | Object::Stream(Stream { dict: entries, .. }) => entries.iter().fold(found, |found, (_, value)| walked(structure, value, admits, found)),
-            Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) => found,
+            Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) => found,
         }
     }
     let structure = &source.structure;
@@ -456,7 +456,7 @@ fn references(items: &[Object]) -> Vec<ObjectId> {
         .iter()
         .filter_map(|element| match element {
             Object::Reference(id) => Some(*id),
-            Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) | Object::Array(_) | Object::Dictionary(_) | Object::Stream(_) => None,
+            Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) | Object::Array(_) | Object::Dictionary(_) | Object::Stream(_) => None,
         })
         .collect()
 }
@@ -554,7 +554,7 @@ fn tagging(assembly: &mut Assembly, catalog: &Dictionary, sheets: &[(ObjectId, O
                             holder.set(key, shifted);
                             Ok(numbers.get(&own).map(|value| (shifted, value.clone())))
                         }),
-                    Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) | Object::Array(_) | Object::Reference(_) => Ok(None),
+                    Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) | Object::Array(_) | Object::Reference(_) => Ok(None),
                 })
                 .filter_map(Result::transpose)
                 .try_collect::<Vec<_>>()?;

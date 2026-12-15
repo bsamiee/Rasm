@@ -28,8 +28,8 @@ pub fn decompose(solid: &Solid) -> Vec<Solid> {
         .decompose()
         .into_iter()
         .map(|shell| (shell.as_impl().get_property(Property::Volume), shell, OnceLock::new()))
-        .sorted_by(|(left, _, _), (right, _, _)| left.total_cmp(right))
-        .partition(|&(volume, _, _)| volume > 0.0_f64);
+        .sorted_by(|(left, ..), (right, ..)| left.total_cmp(right))
+        .partition(|&(volume, ..)| volume > 0.0_f64);
     let enclosed = voids
         .into_par_iter()
         .filter_map(|(_, void, _)| {

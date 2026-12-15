@@ -157,7 +157,7 @@ fn independent_leaves_survive_while_last_writer_wins(
     prop_assert_eq!(actual, Value::Table(core::iter::once(("db".to_owned(), database)).collect()));
     let origins = leaves
         .iter()
-        .map(|&(name, _, _)| {
+        .map(|&(name, ..)| {
             provenance
                 .origin([Segment::Map { key: "db".into() }, Segment::Map { key: name.into() }])
                 .ok_or(Failure::Origin)

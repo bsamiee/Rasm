@@ -75,7 +75,7 @@ pub(crate) fn cycle<N, E>(graph: &StableDiGraph<N, E>) -> Option<DependencyError
     graph
         .edge_references()
         .filter_map(|edge| at(&components, edge.source()).filter(|&component| at(&components, edge.target()) == Some(component)).map(|component| (component, edge.source(), edge.target())))
-        .unique_by(|&(component, _, _)| component)
+        .unique_by(|&(component, ..)| component)
         .map(|(component, source, target)| path(graph, |node| at(&components, node) == Some(component), target, source))
         .try_into_nonempty_iter()
         .map(NonEmptyIterator::collect::<NEVec<_>>)

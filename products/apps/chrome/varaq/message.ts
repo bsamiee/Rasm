@@ -20,7 +20,16 @@ const Message = {
     Target,
     HostIn: Schema.TaggedUnion({ Open: { ...KEYED, src: Schema.String, title: Schema.String, style: Schema.String, css: Schema.String, reveal: Schema.Boolean }, Reveal: KEYED, Theme: CSS, Var: { name: Schema.Literals(['--page-zoom', '--panel-block']), value: Schema.String }, Close: KEYED }),
     HostOut: Schema.TaggedUnion({ Mounted: KEYED, Blurred: KEYED, Released: KEYED, Dismissed: KEYED }),
-    ViewIn: Schema.TaggedUnion({ Init: { hostTabId: Schema.Int, hostWindowId: Schema.Int, by: Schema.Int, phase: Phase, ...CSS, ...SNAPSHOT }, Step: Struct.Record(['by'], Schema.Int), Reveal: {}, Released: {}, Theme: CSS, Updated: { ...SNAPSHOT, replaced: Schema.Array(Rank.Replacement) }, Thumb: { url: Schema.String, blob: Schema.instanceOf(Blob) }, Close: {} }),
+    ViewIn: Schema.TaggedUnion({
+        Init: { hostTabId: Schema.Int, hostWindowId: Schema.Int, by: Schema.Int, phase: Phase, ...CSS, ...SNAPSHOT },
+        Step: Struct.Record(['by'], Schema.Int),
+        Reveal: {},
+        Released: {},
+        Theme: CSS,
+        Updated: { ...SNAPSHOT, replaced: Schema.Array(Rank.Replacement) },
+        Thumb: { url: Schema.String, blob: Schema.instanceOf(Blob) },
+        Close: {},
+    }),
     ViewOut: Schema.TaggedUnion({ Ready: { ...KEYED, mode: Mode }, Painted: {}, Resize: Struct.Record(['panelBlock'], Schema.Finite), Latched: {}, Unlatched: {}, Commit: { target: Target }, Cancel: {}, Action: { kind: ActionKind, tabId: Schema.Int } }),
     SubframeRelease: Schema.TaggedStruct('SubframeRelease', KEYED),
 } as const;

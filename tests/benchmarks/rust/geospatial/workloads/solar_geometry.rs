@@ -71,14 +71,10 @@ impl Block {
         };
         let sensors = (0..count)
             .map(|index| Sensor {
-                point: Point3::new(
-                    f64::from(index % side) * SPACING,
-                    f64::from(index / side) * SPACING,
-                    match (exposure, index % 2) {
-                        (Exposure::UrbanBlock, 0) => 0.0,
-                        (Exposure::Open | Exposure::UrbanBlock, _) => 4.0,
-                    },
-                ),
+                point: Point3::new(f64::from(index % side) * SPACING, f64::from(index / side) * SPACING, match (exposure, index % 2) {
+                    (Exposure::UrbanBlock, 0) => 0.0,
+                    (Exposure::Open | Exposure::UrbanBlock, _) => 4.0,
+                }),
                 normal: Vector3::z_axis(),
             })
             .collect();

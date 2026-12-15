@@ -10,4 +10,4 @@ rule:
         inside:
             kind: block_node, flow_node
             inside: { kind: 'block_mapping_pair, flow_pair', has: { field: key, regex: '^["'']?(?:inside|has|precedes|follows|expandStart|expandEnd)["'']?$' }, inside: { stopBy: end, matches: yaml-rule-body } }
-message: 'Relation loads key `$KEY` silently and ignores it, as a relation reads rule keys, `field`, and `stopBy` alone, quote a kind list inside a flow map (`{kind: ''a, b''}`) and move any other key to the rule it belongs to'
+message: "Relation loads key `$KEY` silently and ignores it, as a relation reads rule keys, `field`, and `stopBy` alone, quote a kind list inside a flow map (`{kind: 'a, b'}`) and move any other key to the rule it belongs to"

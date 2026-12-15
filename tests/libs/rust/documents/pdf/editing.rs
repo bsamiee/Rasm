@@ -145,10 +145,11 @@ fn raster_72() -> Result<Raster, Failure> {
 
 #[test]
 fn redact_paints_redacted_region_and_refuses_out_of_bounds_page() -> Result<(), Failure> {
-    let page = simple_page(
-        Size::new(100.0, 100.0),
-        vec![Layer { name: Arc::from("Content"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 40.0, 40.0), [0.9, 0.1, 0.1])?, rect_fill(Rect::new(60.0, 60.0, 90.0, 90.0), [0.1, 0.1, 0.9])?], .. }],
-    )?;
+    let page = simple_page(Size::new(100.0, 100.0), vec![Layer {
+        name: Arc::from("Content"),
+        elements: vec![rect_fill(Rect::new(10.0, 10.0, 40.0, 40.0), [0.9, 0.1, 0.1])?, rect_fill(Rect::new(60.0, 60.0, 90.0, 90.0), [0.1, 0.1, 0.9])?],
+        ..
+    }])?;
     let doc = author(&[page], &base_options()?)?;
 
     let (redacted, report) = redact(&doc, [Redaction { page: 0, area: Rect::new(5.0, 5.0, 45.0, 45.0), fill: Some(OpaqueColor::new([0.0, 0.0, 0.0])) }], RedactionOptions::default())?;
@@ -359,17 +360,19 @@ async fn sign_timestamp_checks_rfc3161_imprint_and_status() -> Result<(), Failur
 #[test]
 fn overlay_separates_differences_by_color_and_darkens_matching_geometry() -> Result<(), Failure> {
     let earlier = author(
-        &[simple_page(
-            Size::new(100.0, 100.0),
-            vec![Layer { name: Arc::from("L"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 40.0, 40.0), [0.0, 0.0, 0.0])?, rect_fill(Rect::new(55.0, 10.0, 85.0, 40.0), [0.0, 0.0, 0.0])?], .. }],
-        )?],
+        &[simple_page(Size::new(100.0, 100.0), vec![Layer {
+            name: Arc::from("L"),
+            elements: vec![rect_fill(Rect::new(10.0, 10.0, 40.0, 40.0), [0.0, 0.0, 0.0])?, rect_fill(Rect::new(55.0, 10.0, 85.0, 40.0), [0.0, 0.0, 0.0])?],
+            ..
+        }])?],
         &base_options()?,
     )?;
     let later = author(
-        &[simple_page(
-            Size::new(100.0, 100.0),
-            vec![Layer { name: Arc::from("L"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 40.0, 40.0), [0.0, 0.0, 0.0])?, rect_fill(Rect::new(55.0, 55.0, 85.0, 85.0), [0.0, 0.0, 0.0])?], .. }],
-        )?],
+        &[simple_page(Size::new(100.0, 100.0), vec![Layer {
+            name: Arc::from("L"),
+            elements: vec![rect_fill(Rect::new(10.0, 10.0, 40.0, 40.0), [0.0, 0.0, 0.0])?, rect_fill(Rect::new(55.0, 55.0, 85.0, 85.0), [0.0, 0.0, 0.0])?],
+            ..
+        }])?],
         &base_options()?,
     )?;
 

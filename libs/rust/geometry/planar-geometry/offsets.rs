@@ -53,15 +53,12 @@ fn offset(
     touching_loop_behavior: TouchingLoopBehavior,
     coincident_segment_behavior: CoincidentSegmentBehavior,
 ) -> Vec<polyline::Polyline<f64>> {
-    outline.polyline.parallel_offset_opt(
-        distance.get(),
-        &PlineOffsetOptions {
-            aabb_index: Some(&outline.spatial_index),
-            handle_self_intersects: false,
-            pos_equal_eps: tolerance.get(),
-            offset_dist_eps: tolerance.get(),
-            touching_loop_behavior,
-            coincident_segment_behavior,
-        },
-    )
+    outline.polyline.parallel_offset_opt(distance.get(), &PlineOffsetOptions {
+        aabb_index: Some(&outline.spatial_index),
+        handle_self_intersects: false,
+        pos_equal_eps: tolerance.get(),
+        offset_dist_eps: tolerance.get(),
+        touching_loop_behavior,
+        coincident_segment_behavior,
+    })
 }

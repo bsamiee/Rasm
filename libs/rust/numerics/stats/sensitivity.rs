@@ -70,14 +70,11 @@ impl<'space, K> Saltelli<'space, K> {
                 .enumerate()
                 .map(|(dimension, key)| {
                     let crossed = runs.row(dimension + 1);
-                    (
-                        key,
-                        Indices {
-                            first: izip!(resample.iter(), crossed.iter(), sample.iter()).map(|(&swapped, &crossed, &kept)| (swapped, crossed - kept)).collect(),
-                            total: iter::zip(sample.iter(), crossed.iter()).map(|(kept, crossed)| (kept - crossed).powi(2) / 2.0_f64).collect(),
-                            variance: variance.clone(),
-                        },
-                    )
+                    (key, Indices {
+                        first: izip!(resample.iter(), crossed.iter(), sample.iter()).map(|(&swapped, &crossed, &kept)| (swapped, crossed - kept)).collect(),
+                        total: iter::zip(sample.iter(), crossed.iter()).map(|(kept, crossed)| (kept - crossed).powi(2) / 2.0_f64).collect(),
+                        variance: variance.clone(),
+                    })
                 })
                 .collect())
         })

@@ -69,10 +69,18 @@ const Tabs = {
     trackReplacements: Effect.all(
         [
             ExtensionEvents.listen(browser.tabs.onReplaced, (addedTabId, removedTabId) => {
-                MutableRef.update(lineage, (links) => links.pipe(HashMap.map((to) => (to === removedTabId ? addedTabId : to)), HashMap.set(removedTabId, addedTabId)));
+                MutableRef.update(lineage, (links) =>
+                    links.pipe(
+                        HashMap.map((to) => (to === removedTabId ? addedTabId : to)),
+                        HashMap.set(removedTabId, addedTabId),
+                    ),
+                );
             }),
             ExtensionEvents.listen(browser.tabs.onRemoved, (tabId) => {
-                MutableRef.update(lineage, HashMap.filter((to) => to !== tabId));
+                MutableRef.update(
+                    lineage,
+                    HashMap.filter((to) => to !== tabId),
+                );
             }),
         ],
         { discard: true },
@@ -108,7 +116,9 @@ const Tabs = {
     perform: ({ kind, tabId }: typeof Message.ViewOut.cases.Action.Type, hostTabId: number): Effect.Effect<void, ExtensionError> => ACTION_HANDLERS[kind](tabId, hostTabId),
     changes: Stream.mergeAll(
         [
-            ...[browser.tabs.onCreated, browser.tabs.onUpdated, browser.tabs.onRemoved, browser.tabs.onReplaced, browser.tabs.onMoved, browser.tabs.onAttached, browser.tabs.onDetached, browser.tabs.onActivated, browser.tabGroups.onUpdated].map((event: chrome.events.Event<(...args: readonly unknown[]) => void>) => ExtensionEvents.stream(event)),
+            ...[browser.tabs.onCreated, browser.tabs.onUpdated, browser.tabs.onRemoved, browser.tabs.onReplaced, browser.tabs.onMoved, browser.tabs.onAttached, browser.tabs.onDetached, browser.tabs.onActivated, browser.tabGroups.onUpdated].map((event: chrome.events.Event<(...args: readonly unknown[]) => void>) =>
+                ExtensionEvents.stream(event),
+            ),
             ...Array.fromNullishOr(browser.sessions).map(({ onChanged }) => ExtensionEvents.stream(onChanged)),
         ],
         { concurrency: 'unbounded' },

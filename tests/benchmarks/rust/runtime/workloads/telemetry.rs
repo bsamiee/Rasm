@@ -358,11 +358,9 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             },
             |requested| {
                 requested.pipeline.exported(&requested.carriers, |carrier| {
-                    Call::start(
-                        tracing::info_span!(target: SCOPE, METHOD, { RPC_RESPONSE_STATUS_CODE } = field::Empty, { ERROR_TYPE } = field::Empty),
-                        Some(carrier),
-                        [KeyValue::new(RPC_METHOD, METHOD)],
-                    )
+                    Call::start(tracing::info_span!(target: SCOPE, METHOD, { RPC_RESPONSE_STATUS_CODE } = field::Empty, { ERROR_TYPE } = field::Empty), Some(carrier), [KeyValue::new(
+                        RPC_METHOD, METHOD,
+                    )])
                     .finish(&requested.duration, Some(StringValue::from(STATUS)), None);
                 })
             },

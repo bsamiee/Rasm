@@ -19,14 +19,16 @@ use crate::{Failure, graph};
 fn explicit_initial_membership_keeps_history_trace(#[case] labels: &[(usize, usize)]) -> Result<(), Failure> {
     let network = graph::<_, Undirected>(3, &[(0, 1, 1_u16), (1, 2, 2_u16)]);
     let initial = labels.iter().map(|&(node, label)| (NodeIndex::new(node), label)).collect();
-    let result = communities(
-        &network,
-        &initial,
-        |edge| PositiveFinite::from(*edge.weight()),
-        |_| PositiveFinite::from(1_u16),
-        LeidenConfig { seed: Some(17), track_quality_history: true, ..LeidenConfig::default() },
-    )?;
-    assert_matches!(&result.trace, Trace::History(history) if history.last().is_some_and(|quality| quality.abs() <= 1.0e-12), "explicit membership {initial:?} needs the converged optimization history");
+    let result = communities(&network, &initial, |edge| PositiveFinite::from(*edge.weight()), |_| PositiveFinite::from(1_u16), LeidenConfig {
+        seed: Some(17),
+        track_quality_history: true,
+        ..LeidenConfig::default()
+    })?;
+    assert_matches!(
+        &result.trace,
+        Trace::History(history) if history.last().is_some_and(|quality| quality.abs() <= 1.0e-12),
+        "explicit membership {initial:?} needs the converged optimization history"
+    );
     assert_eq!(result.membership.keys().copied().collect::<Vec<_>>(), Vec::from_fn(3, NodeIndex::new));
     assert_eq!(result.membership.values().copied().collect::<BTreeSet<_>>().len(), 1, "all nodes in the connected weighted path form one modularity-maximizing cluster");
     approx::assert_abs_diff_eq!(result.quality, 0.0, epsilon = 1.0e-12);

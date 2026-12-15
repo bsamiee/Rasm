@@ -323,13 +323,10 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
             })
         }),
     ];
-    let forms = iter::chain(
-        forms,
-        cfg_select! {
-            feature = "pcd" => Some((PointCloud::ID, &point_cloud as &dyn Fn(&Composed) -> Validated<Option<Shape>, IfcError>)),
-            _ => None,
-        },
-    )
+    let forms = iter::chain(forms, cfg_select! {
+        feature = "pcd" => Some((PointCloud::ID, &point_cloud as &dyn Fn(&Composed) -> Validated<Option<Shape>, IfcError>)),
+        _ => None,
+    })
     .collect::<Vec<_>>();
     let own = |node: &Composed| {
         let local = attribute::<Transform>(node).and_then(|record| {
@@ -440,14 +437,11 @@ pub fn shape_attribute(node: &Path, shape: &Shape) -> Result<(Box<str>, Option<V
             })?;
             encoded(node, &Curves { points, curve_vertex_counts: matches!(&curve_vertex_counts, [_, _, ..]).then_some(curve_vertex_counts) })
         }
-        Shape::Points(points) => encoded(
-            node,
-            &match points {
-                Points::Plain(positions) => PointArray { positions: positions.iter().map(|position| position.coords.into()).collect(), colors: None },
-                Points::Colored(colored) =>
-                    PointArray { positions: colored.iter().map(|(position, _)| position.coords.into()).collect(), colors: Some(colored.iter().map(|(_, color)| color.components).collect()) },
-            },
-        ),
+        Shape::Points(points) => encoded(node, &match points {
+            Points::Plain(positions) => PointArray { positions: positions.iter().map(|position| position.coords.into()).collect(), colors: None },
+            Points::Colored(colored) =>
+                PointArray { positions: colored.iter().map(|(position, _)| position.coords.into()).collect(), colors: Some(colored.iter().map(|(_, color)| color.components).collect()) },
+        }),
     }
 }
 

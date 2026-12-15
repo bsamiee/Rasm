@@ -48,10 +48,11 @@ fn navigation_round_trips_outline_hierarchy_and_labels_and_enforces_refusals() -
     let outline = vec![OutlineItem {
         title: "Cover".to_owned(),
         dest: Some(Destination::PageIndex(0)),
-        children: vec![
-            OutlineItem { title: "Sheet One".to_owned(), dest: Some(Destination::Named("S-1".to_owned())), children: Vec::new() },
-            OutlineItem { title: "Sheet Two".to_owned(), dest: Some(Destination::PageIndex(2)), children: Vec::new() },
-        ],
+        children: vec![OutlineItem { title: "Sheet One".to_owned(), dest: Some(Destination::Named("S-1".to_owned())), children: Vec::new() }, OutlineItem {
+            title: "Sheet Two".to_owned(),
+            dest: Some(Destination::PageIndex(2)),
+            children: Vec::new(),
+        }],
     }];
     let doc = author(&pages, &Options { navigation: Navigation { outline, labels }, ..base_options()? })?;
 

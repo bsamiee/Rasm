@@ -271,25 +271,28 @@ impl Definition {
                             .map2(Validated::from(font_size(em)), |weight, size| (weight, size))
                             .ok()
                             .and_then(|(weight, size)| {
-                                let (_, ratio) = text::em(
-                                    typesetter,
-                                    &Text { content: Arc::clone(&content), family: family.clone(), size, placement: Placement::default(), weight, width: stretch, style: slant, .. },
-                                )?;
+                                let (_, ratio) = text::em(typesetter, &Text {
+                                    content: Arc::clone(&content),
+                                    family: family.clone(),
+                                    size,
+                                    placement: Placement::default(),
+                                    weight,
+                                    width: stretch,
+                                    style: slant,
+                                    ..
+                                })?;
                                 font_size(em / ratio).map(|capital| (weight, capital)).map_err(NEVec::from)
                             });
                             declined
                                 .map4(validated(sized), Validated::from(painted(fill.paint(), fill.opacity())), spacing, |(), (weight, size), (color, opacity), (line_height, fit)| {
-                                    (
-                                        Arc::from(text.id()),
-                                        Slot {
-                                            lettering: Lettering { family, size, weight, width: stretch, style: slant, line_height, features: Vec::new(), color, opacity },
-                                            content,
-                                            basis: basis * Affine::translate(origin) * Affine::scale(scale.recip()),
-                                            anchor,
-                                            baseline,
-                                            fit,
-                                        },
-                                    )
+                                    (Arc::from(text.id()), Slot {
+                                        lettering: Lettering { family, size, weight, width: stretch, style: slant, line_height, features: Vec::new(), color, opacity },
+                                        content,
+                                        basis: basis * Affine::translate(origin) * Affine::scale(scale.recip()),
+                                        anchor,
+                                        baseline,
+                                        fit,
+                                    })
                                 })
                                 .map(|named| Lowered { elements: Vec::new(), slots: BTreeMap::from([named]) })
                         }

@@ -48,13 +48,12 @@ fn layer_visibility_writes_default_configuration_and_usage(#[case] print: Visibi
 
 #[test]
 fn updating_one_layer_preserves_other_group_and_refuses_unknown_id() -> Result<(), Failure> {
-    let page = simple_page(
-        Size::new(100.0, 100.0),
-        vec![
-            Layer { name: Arc::from("Walls"), elements: vec![rect_fill(Rect::new(5.0, 5.0, 40.0, 40.0), [0.1, 0.1, 0.1])?], .. },
-            Layer { name: Arc::from("Guides"), print: Visibility::Hidden, elements: vec![rect_fill(Rect::new(60.0, 20.0, 90.0, 90.0), [0.1, 0.3, 0.7])?], .. },
-        ],
-    )?;
+    let page = simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("Walls"), elements: vec![rect_fill(Rect::new(5.0, 5.0, 40.0, 40.0), [0.1, 0.1, 0.1])?], .. }, Layer {
+        name: Arc::from("Guides"),
+        print: Visibility::Hidden,
+        elements: vec![rect_fill(Rect::new(60.0, 20.0, 90.0, 90.0), [0.1, 0.3, 0.7])?],
+        ..
+    }])?;
     let doc = author(nev![page], &base_options()?)?;
     let found = groups(&doc)?;
     let [(walls, _), (guides, _)] = found.as_array::<2>().ok_or(Failure::Missing(Missing::WallsAndGuides))?;
@@ -68,10 +67,13 @@ fn updating_one_layer_preserves_other_group_and_refuses_unknown_id() -> Result<(
 
 #[test]
 fn pdfa2b_forbids_disagreeing_print_and_view_usage() -> Result<(), Failure> {
-    let page = simple_page(
-        Size::new(100.0, 100.0),
-        vec![Layer { name: Arc::from("Split"), print: Visibility::Hidden, view: Visibility::Visible, elements: vec![rect_fill(Rect::new(5.0, 5.0, 20.0, 20.0), [0.0, 0.0, 0.0])?], .. }],
-    )?;
+    let page = simple_page(Size::new(100.0, 100.0), vec![Layer {
+        name: Arc::from("Split"),
+        print: Visibility::Hidden,
+        view: Visibility::Visible,
+        elements: vec![rect_fill(Rect::new(5.0, 5.0, 20.0, 20.0), [0.0, 0.0, 0.0])?],
+        ..
+    }])?;
     let options = rasm_pdf::Options { standards: Standards { archival: Some(Archival::A2_B), .. }, ..base_options()? };
     assert_matches!(author(nev![page], &options), Err(PdfError::Named { name, refusal: Refusal::Usage }) if name.as_ref() == "Split");
     Ok(())
@@ -81,10 +83,11 @@ fn pdfa2b_forbids_disagreeing_print_and_view_usage() -> Result<(), Failure> {
 #[case::first(0)]
 #[case::middle(1)]
 fn empty_layer_does_not_shift_content_associations(#[case] insertion: usize) -> Result<(), Failure> {
-    let mut layers = vec![
-        Layer { name: Arc::from("Walls"), elements: vec![rect_fill(Rect::new(10.0, 12.0, 50.0, 39.0), [0.2, 0.5, 0.2])?], .. },
-        Layer { name: Arc::from("Doors"), elements: vec![rect_fill(Rect::new(70.0, 60.0, 92.0, 87.0), [0.8, 0.1, 0.5])?], .. },
-    ];
+    let mut layers = vec![Layer { name: Arc::from("Walls"), elements: vec![rect_fill(Rect::new(10.0, 12.0, 50.0, 39.0), [0.2, 0.5, 0.2])?], .. }, Layer {
+        name: Arc::from("Doors"),
+        elements: vec![rect_fill(Rect::new(70.0, 60.0, 92.0, 87.0), [0.8, 0.1, 0.5])?],
+        ..
+    }];
     layers.insert(insertion, Layer { name: Arc::from("Empty"), elements: Vec::new(), .. });
     let pdf = author(nev![simple_page(Size::new(100.0, 100.0), layers)?], &base_options()?)?;
     let found = groups(&pdf)?.into_iter().map(|(_, group)| group.name).collect::<BTreeSet<_>>();

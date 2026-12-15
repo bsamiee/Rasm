@@ -85,26 +85,20 @@ fn sheet_set_validates_duplicate_viewports_unknown_layers_and_unknown_references
     let layers = IndexMap::from([(Arc::from("base"), enum_map! { Usage::Print => Visibility::Visible, Usage::View => Visibility::Visible })]);
     let sheets = IndexMap::from([
         (Arc::from("A101"), Sheet { size: Size::new(200.0, 100.0), style: Arc::clone(&style), viewports: IndexMap::from([(Arc::from("plan"), vp.clone())]), .. }),
-        (
-            Arc::from("A102"),
-            Sheet {
-                size: Size::new(200.0, 100.0),
-                style,
-                viewports: IndexMap::from([(Arc::from("plan"), vp)]),
-                layers: BTreeMap::from([(
-                    Arc::from("ghost"),
-                    Layer {
-                        references: vec![Reference {
-                            view: Arc::from("missing_view"),
-                            marker: Instance { definition: marker, at: Point::ORIGIN, .. },
-                            mentions: enum_map! { Mention::Number => Some(Arc::from("n")), Mention::Sheet => None },
-                        }],
-                        ..
-                    },
-                )]),
+        (Arc::from("A102"), Sheet {
+            size: Size::new(200.0, 100.0),
+            style,
+            viewports: IndexMap::from([(Arc::from("plan"), vp)]),
+            layers: BTreeMap::from([(Arc::from("ghost"), Layer {
+                references: vec![Reference {
+                    view: Arc::from("missing_view"),
+                    marker: Instance { definition: marker, at: Point::ORIGIN, .. },
+                    mentions: enum_map! { Mention::Number => Some(Arc::from("n")), Mention::Sheet => None },
+                }],
                 ..
-            },
-        ),
+            })]),
+            ..
+        }),
     ]);
     let errors = Set::new(layers, sheets).err().ok_or(Failure::Missing(Missing::Refusal))?;
     assert_eq!(errors.len().get(), 3, "all three independent set defects: {errors:?}");
@@ -161,32 +155,26 @@ fn compose_resolves_cross_sheet_references_and_wipes_model_behind_visible_annota
     let sheet_1 = Sheet {
         size: Size::new(200.0, 120.0),
         style: Arc::clone(&style),
-        viewports: IndexMap::from([(
-            Arc::from("plan"),
-            Viewport {
-                placement: Placement::default(),
-                scale: Scale { paper: one, model: one },
-                boundary: Some(Region::new(Rect::new(0.0, 0.0, 100.0, 100.0), FillRule::NonZero, style.tolerance)?),
-                layers: BTreeMap::from([
-                    (Arc::from("model"), Layer { elements: vec![wall_line_visible_mask, wall_line_hidden_mask, wall_line_nonprint_mask, wall_line_print_mask], .. }),
-                    (
-                        Arc::from("notes"),
-                        Layer {
-                            annotations: vec![visible],
-                            references: vec![Reference {
-                                view: Arc::from("detail"),
-                                marker: Instance { definition: marker, at: Point::new(80.0, 20.0), .. },
-                                mentions: enum_map! { Mention::Number => Some(Arc::from("num")), Mention::Sheet => Some(Arc::from("sht")) },
-                            }],
-                            ..
-                        },
-                    ),
-                    (Arc::from("hidden_notes"), Layer { annotations: vec![hidden], .. }),
-                    (Arc::from("non_printing"), Layer { annotations: vec![view_only], .. }),
-                    (Arc::from("print_only"), Layer { annotations: vec![print_only], .. }),
-                ]),
-            },
-        )]),
+        viewports: IndexMap::from([(Arc::from("plan"), Viewport {
+            placement: Placement::default(),
+            scale: Scale { paper: one, model: one },
+            boundary: Some(Region::new(Rect::new(0.0, 0.0, 100.0, 100.0), FillRule::NonZero, style.tolerance)?),
+            layers: BTreeMap::from([
+                (Arc::from("model"), Layer { elements: vec![wall_line_visible_mask, wall_line_hidden_mask, wall_line_nonprint_mask, wall_line_print_mask], .. }),
+                (Arc::from("notes"), Layer {
+                    annotations: vec![visible],
+                    references: vec![Reference {
+                        view: Arc::from("detail"),
+                        marker: Instance { definition: marker, at: Point::new(80.0, 20.0), .. },
+                        mentions: enum_map! { Mention::Number => Some(Arc::from("num")), Mention::Sheet => Some(Arc::from("sht")) },
+                    }],
+                    ..
+                }),
+                (Arc::from("hidden_notes"), Layer { annotations: vec![hidden], .. }),
+                (Arc::from("non_printing"), Layer { annotations: vec![view_only], .. }),
+                (Arc::from("print_only"), Layer { annotations: vec![print_only], .. }),
+            ]),
+        })]),
         ..
     };
 
@@ -268,24 +256,18 @@ fn wipeout_is_rebased_to_model_space_and_does_not_leak_between_viewports() -> Re
         size: Size::new(200.0, 100.0),
         style,
         viewports: IndexMap::from([
-            (
-                Arc::from("half"),
-                Viewport {
-                    placement,
-                    scale: Scale { paper: NonZero::<u32>::MIN, model: const { NonZero::new(2).unwrap() } },
-                    layers: BTreeMap::from([(Arc::from("model"), Layer { elements: vec![model.clone()], .. }), (Arc::from("notes"), Layer { annotations: vec![note], .. })]),
-                    ..
-                },
-            ),
-            (
-                Arc::from("full"),
-                Viewport {
-                    placement: Placement::default(),
-                    scale: Scale { paper: NonZero::<u32>::MIN, model: NonZero::<u32>::MIN },
-                    layers: BTreeMap::from([(Arc::from("model"), Layer { elements: vec![model], .. })]),
-                    ..
-                },
-            ),
+            (Arc::from("half"), Viewport {
+                placement,
+                scale: Scale { paper: NonZero::<u32>::MIN, model: const { NonZero::new(2).unwrap() } },
+                layers: BTreeMap::from([(Arc::from("model"), Layer { elements: vec![model.clone()], .. }), (Arc::from("notes"), Layer { annotations: vec![note], .. })]),
+                ..
+            }),
+            (Arc::from("full"), Viewport {
+                placement: Placement::default(),
+                scale: Scale { paper: NonZero::<u32>::MIN, model: NonZero::<u32>::MIN },
+                layers: BTreeMap::from([(Arc::from("model"), Layer { elements: vec![model], .. })]),
+                ..
+            }),
         ]),
         ..
     };

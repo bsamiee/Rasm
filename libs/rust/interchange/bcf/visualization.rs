@@ -229,13 +229,10 @@ impl Codec for Camera {
 
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
         let Self { placement, projection, aspect_ratio } = self;
-        let camera = writer.append(
-            node,
-            match projection {
-                Projection::Orthogonal(_) => ORTHOGONAL_CAMERA,
-                Projection::Perspective(_) => PERSPECTIVE_CAMERA,
-            },
-        )?;
+        let camera = writer.append(node, match projection {
+            Projection::Orthogonal(_) => ORTHOGONAL_CAMERA,
+            Projection::Perspective(_) => PERSPECTIVE_CAMERA,
+        })?;
         place(writer, camera, CAMERA, placement)?;
         match projection {
             Projection::Orthogonal(scale) => writer.element(camera, &[], VIEW_TO_WORLD_SCALE, scale),

@@ -226,7 +226,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Throughput::Elements(count.strict_cast::<u64>()),
             move || (count, must(Bounds::try_new(RangeInclusive { start: 0.1, last: (count as f64 + 0.5) * PI })), must(NonZero::new(count * 16).or_refuse("root search takes a step"))),
             |(_, interval, steps)| roots::bracketed(f64::sin, *interval, *steps, Some(as_const!(StrictlyPositiveFinite, 1.0e-10)), (None, None)),
-            |(count, _, _), found| {
+            |(count, ..), found| {
                 let found = found.as_ref().map_err(|errors| Refused::joined("search brackets its roots", errors))?;
                 Refused::equal(found.len(), *count, "search finds every root")?;
                 found.iter().enumerate().try_for_each(|(index, &root)| Refused::near(root, (index + 1) as f64 * PI, 1.0e-7, "roots fall on multiples of pi"))?;

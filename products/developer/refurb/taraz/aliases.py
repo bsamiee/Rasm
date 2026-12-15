@@ -61,7 +61,9 @@ def _evaluates(index: IndexExpr, modules: frozenset[str], /) -> bool:
         or (isinstance(node, Var) and isinstance(form := get_proper_type(node.type), Instance) and form.type.fullname == "typing._SpecialForm")
         or (
             info is not None
-            and (info.fullname == "builtins.type" or any("__class_getitem__" in held.names for held in info.mro) or (info.is_generic() and (info.module_name in _TYPING or info.module_name in modules)))
+            and (
+                info.fullname == "builtins.type" or any("__class_getitem__" in held.names for held in info.mro) or (info.is_generic() and (info.module_name in _TYPING or info.module_name in modules))
+            )
         )
     )
 

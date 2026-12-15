@@ -88,12 +88,12 @@ fn icp_converges_on_first_iteration_for_exact_fit(#[case] kernel: Option<fn(Stri
     let target = source.iter().map(|point| truth * point).collect::<Vec<_>>();
     let target = Cloud::new(&NESlice::try_from_slice(&target).ok_or(Failure::Missing(Missing::Target))?)?;
     let scale = as_const!(StrictlyPositiveFinite, 1.0e-6);
-    let [result]: [_; 1] = register(
-        Target::Cloud(&target),
-        NESlice::try_from_slice(&source).ok_or(Failure::Missing(Missing::Source))?,
-        truth,
-        Icp { iterations: NonZero::<usize>::MIN, tolerance: OpenUnitInterval::try_new(1.0e-6)?, kernel: kernel.map(|kernel| kernel(scale)), .. },
-    )
+    let [result]: [_; 1] = register(Target::Cloud(&target), NESlice::try_from_slice(&source).ok_or(Failure::Missing(Missing::Source))?, truth, Icp {
+        iterations: NonZero::<usize>::MIN,
+        tolerance: OpenUnitInterval::try_new(1.0e-6)?,
+        kernel: kernel.map(|kernel| kernel(scale)),
+        ..
+    })
     .collect::<Vec<_>>()
     .try_into()
     .map_err(|_| Failure::Missing(Missing::FirstRegistration))?;
@@ -119,12 +119,12 @@ fn cloud_icp_recovers_pose_from_nearby_initial_guess(
     let truth = Isometry3::from_parts(Translation3::new(tx, ty, tz), UnitQuaternion::from_scaled_axis(Vector3::new(rx, ry, rz)));
     let target = source.iter().map(|point| truth * point).collect::<Vec<_>>();
     let target = Cloud::new(&NESlice::try_from_slice(&target).ok_or_else(|| TestCaseError::fail("target"))?)?;
-    let results = register(
-        Target::Cloud(&target),
-        NESlice::try_from_slice(&source).ok_or_else(|| TestCaseError::fail("source"))?,
-        Isometry3::identity(),
-        Icp { iterations: const { NonZero::new(40).unwrap() }, tolerance: OpenUnitInterval::try_new(1.0e-10)?, metric, .. },
-    )
+    let results = register(Target::Cloud(&target), NESlice::try_from_slice(&source).ok_or_else(|| TestCaseError::fail("source"))?, Isometry3::identity(), Icp {
+        iterations: const { NonZero::new(40).unwrap() },
+        tolerance: OpenUnitInterval::try_new(1.0e-10)?,
+        metric,
+        ..
+    })
     .collect::<Result<Vec<_>, _>>()
     .map_err(Failure::from)?;
     let result = results.last().ok_or_else(|| TestCaseError::fail("at least one iteration"))?;
@@ -146,12 +146,12 @@ fn robust_icp_one_step_uses_weighted_centroid_of_symmetric_correspondences(
     let source = [Point3::new(-3.0, 0.0, 0.0), Point3::new(3.0, 0.0, 0.0), Point3::new(0.0, -4.0, 0.0), Point3::new(0.0, 4.0, 0.0), Point3::new(0.0, 0.0, -5.0), Point3::new(0.0, 0.0, 5.0)];
     let target = iter::zip(&source, [0.5, 0.5, 0.2, 0.2, 0.2, 0.2]).map(|(pt, dx)| pt + Vector3::new(dx, 0.0, 0.0)).collect::<Vec<_>>();
     let target = Cloud::new(&NESlice::try_from_slice(&target).ok_or(Failure::Missing(Missing::Target))?)?;
-    let result = register(
-        Target::Cloud(&target),
-        NESlice::try_from_slice(&source).ok_or(Failure::Missing(Missing::Source))?,
-        Isometry3::identity(),
-        Icp { iterations: NonZero::<usize>::MIN, tolerance: OpenUnitInterval::try_new(1.0e-10)?, kernel: Some(kernel(StrictlyPositiveFinite::try_from(scale)?)), .. },
-    )
+    let result = register(Target::Cloud(&target), NESlice::try_from_slice(&source).ok_or(Failure::Missing(Missing::Source))?, Isometry3::identity(), Icp {
+        iterations: NonZero::<usize>::MIN,
+        tolerance: OpenUnitInterval::try_new(1.0e-10)?,
+        kernel: Some(kernel(StrictlyPositiveFinite::try_from(scale)?)),
+        ..
+    })
     .next()
     .ok_or(Failure::Missing(Missing::Registration))??;
     assert_eq!(result.matched.get(), source.len());
@@ -171,12 +171,13 @@ fn robust_icp_recovers_pose_despite_a_remote_outlier(#[case] overlap: f64, #[cas
     let target = Cloud::new(&NESlice::try_from_slice(&target_points).ok_or(Failure::Missing(Missing::Target))?)?;
     let contaminated = source.iter().copied().chain([Point3::new(50.0, 50.0, 50.0)]).collect::<Vec<_>>();
     let scale = as_const!(StrictlyPositiveFinite, 0.5);
-    let result = register(
-        Target::Cloud(&target),
-        NESlice::try_from_slice(&contaminated).ok_or(Failure::Missing(Missing::Source))?,
-        Isometry3::identity(),
-        Icp { iterations: const { NonZero::new(40).unwrap() }, tolerance: OpenUnitInterval::try_new(1.0e-8)?, overlap: Some(OpenUnitInterval::try_new(overlap)?), kernel: Some(kernel(scale)), .. },
-    )
+    let result = register(Target::Cloud(&target), NESlice::try_from_slice(&contaminated).ok_or(Failure::Missing(Missing::Source))?, Isometry3::identity(), Icp {
+        iterations: const { NonZero::new(40).unwrap() },
+        tolerance: OpenUnitInterval::try_new(1.0e-8)?,
+        overlap: Some(OpenUnitInterval::try_new(overlap)?),
+        kernel: Some(kernel(scale)),
+        ..
+    })
     .last()
     .ok_or(Failure::Missing(Missing::Registration))??;
     assert!(result.converged, "robust registration: {result:?}");
@@ -204,12 +205,12 @@ fn assembly_icp_recovers_pose_against_three_independent_box_faces(#[case] metric
     ];
     let truth = Isometry3::translation(0.10, -0.08, 0.06);
     let source = target.map(|pt| truth.inverse() * pt);
-    let result = register(
-        Target::Assembly(&assembly),
-        NESlice::try_from_slice(&source).ok_or(Failure::Missing(Missing::Source))?,
-        Isometry3::identity(),
-        Icp { iterations: const { NonZero::new(400).unwrap() }, tolerance: OpenUnitInterval::try_new(1.0e-10)?, metric, .. },
-    )
+    let result = register(Target::Assembly(&assembly), NESlice::try_from_slice(&source).ok_or(Failure::Missing(Missing::Source))?, Isometry3::identity(), Icp {
+        iterations: const { NonZero::new(400).unwrap() },
+        tolerance: OpenUnitInterval::try_new(1.0e-10)?,
+        metric,
+        ..
+    })
     .last()
     .ok_or(Failure::Missing(Missing::Registration))??;
     assert_abs_diff_eq!((result.pose.translation.vector - truth.translation.vector).norm(), 0.0, epsilon = 1.0e-5);
@@ -225,12 +226,12 @@ fn icp_reports_shortfall_in_iteration_one(#[case] initial: Isometry3<f64>, #[cas
     let points = [Point3::origin(), Point3::new(1.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)];
     let slice = NESlice::try_from_slice(&points).ok_or(Failure::Missing(Missing::Line))?;
     let cloud = Cloud::new(&slice)?;
-    let results = register(
-        Target::Cloud(&cloud),
-        slice,
-        initial,
-        Icp { iterations: const { NonZero::new(3).unwrap() }, tolerance: OpenUnitInterval::try_new(1.0e-6)?, max_correspondence_distance: Some(as_const!(PositiveFinite, 0.01)), .. },
-    )
+    let results = register(Target::Cloud(&cloud), slice, initial, Icp {
+        iterations: const { NonZero::new(3).unwrap() },
+        tolerance: OpenUnitInterval::try_new(1.0e-6)?,
+        max_correspondence_distance: Some(as_const!(PositiveFinite, 0.01)),
+        ..
+    })
     .collect::<Vec<_>>();
     assert_matches!(results.as_slice(), [Err(errors)] if matches!(errors.as_ref(), [ProximityError::Unfitted { iteration, shortfall }] if iteration.get() == 1 && *shortfall == expected));
     Ok(())

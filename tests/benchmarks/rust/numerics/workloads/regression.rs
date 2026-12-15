@@ -118,7 +118,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                         + match (weighting, sample % 71, sample % 2) {
                             (Weighting::Huber, 0, 0) => outlier,
                             (Weighting::Huber, 0, _) => -outlier,
-                            (Weighting::Weighted | Weighting::Huber, _, _) => 0.0,
+                            (Weighting::Weighted | Weighting::Huber, ..) => 0.0,
                         }
                 });
                 let weights = DVector::from_fn(samples, |sample, _| ((sample % 9) as f64).mul_add(0.25, 0.5));

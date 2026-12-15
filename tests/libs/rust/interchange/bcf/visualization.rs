@@ -51,10 +51,10 @@ fn presentation_applies_selection_and_first_coloring_precedence() -> Result<(), 
     let components = Components {
         selection: vec![Component { originating_system: None, reference: EitherOrBoth::Right(tool) }],
         visibility: None,
-        coloring: vec![
-            Coloring { color: red, components: nev![Component { originating_system: None, reference: EitherOrBoth::Left(id) }] },
-            Coloring { color: blue, components: nev![Component { originating_system: None, reference: EitherOrBoth::Left(id) }] },
-        ],
+        coloring: vec![Coloring { color: red, components: nev![Component { originating_system: None, reference: EitherOrBoth::Left(id) }] }, Coloring {
+            color: blue,
+            components: nev![Component { originating_system: None, reference: EitherOrBoth::Left(id) }],
+        }],
     };
     let present = presentation(&components);
     assert_eq!(present(Some(&both), None), Some(Presentation { selected: true, color: Some(red) }));

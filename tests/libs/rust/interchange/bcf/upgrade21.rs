@@ -115,10 +115,10 @@ fn bcf21_archive_upgrades_project_documents_comments_viewpoints_and_missing_aspe
     assert_eq!(doc.filename.as_str(), "doc.pdf");
     assert_eq!(doc.content.as_ref(), b"%PDF-1.4\n");
     let topic = issues.topics.get(&tid).ok_or(Failure::Missing(Missing::Topic))?;
-    assert_eq!(
-        topic.files.iter().map(|file| file.reference.as_ref().map(|resource| (resource.reference.as_str(), resource.content.as_deref()))).collect::<Vec<_>>(),
-        vec![Some(("arch.ifc", Some(b"IFC".as_slice())))]
-    );
+    assert_eq!(topic.files.iter().map(|file| file.reference.as_ref().map(|resource| (resource.reference.as_str(), resource.content.as_deref()))).collect::<Vec<_>>(), vec![Some((
+        "arch.ifc",
+        Some(b"IFC".as_slice())
+    ))]);
     assert_eq!(topic.labels, IndexSet::from([text("Arch")?]));
     assert_eq!(topic.reference_links, vec![text("https://example.com/issue/1")?]);
     assert_eq!(topic.comments[&TypedUuid::<Comment>::from_untyped_uuid(cid)].remark, EitherOrBoth::Both(text("Check clearance")?, vid));

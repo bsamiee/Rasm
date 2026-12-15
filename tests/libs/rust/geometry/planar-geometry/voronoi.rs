@@ -57,10 +57,9 @@ fn voronoi_partitions_non_convex_holed_region_with_nearest_site_property(#[strat
     prop_assert_eq!(cells.len(), sites.len());
 
     let polygons = cells.iter().map(|cell| cell.to_multi_polygon(eps)).collect::<Result<Vec<_>, _>>()?;
-    let domain = MultiPolygon(vec![Polygon::new(
-        vec![(0.0, 0.0), (10.0, 0.0), (10.0, 5.0), (5.0, 5.0), (5.0, 10.0), (0.0, 10.0), (0.0, 0.0)].into(),
-        vec![vec![(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0), (1.0, 1.0)].into()],
-    )]);
+    let domain = MultiPolygon(vec![Polygon::new(vec![(0.0, 0.0), (10.0, 0.0), (10.0, 5.0), (5.0, 5.0), (5.0, 10.0), (0.0, 10.0), (0.0, 0.0)].into(), vec![
+        vec![(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0), (1.0, 1.0)].into(),
+    ])]);
     let total_cell_area: f64 = polygons.iter().map(Area::unsigned_area).sum();
     prop_assert!((total_cell_area - 71.0).abs() < 1.0e-4, "partition area {total_cell_area} for {sites:?}");
     polygons.iter().enumerate().try_for_each(|(site_idx, cell)| {

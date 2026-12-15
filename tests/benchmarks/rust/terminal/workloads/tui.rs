@@ -122,7 +122,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                         Some(ready.map_err(io::Error::from).and_then(|ready| {
                             let [terminal, reported] = polled.map(|descriptor| descriptor.revents().unwrap_or_else(PollFlags::empty));
                             match (ready, terminal.contains(PollFlags::POLLIN), terminal.intersects(PollFlags::POLLHUP | PollFlags::POLLERR | PollFlags::POLLNVAL)) {
-                                (0, _, _) => Err(io::Error::new(io::ErrorKind::TimedOut, "key session stalled")),
+                                (0, ..) => Err(io::Error::new(io::ErrorKind::TimedOut, "key session stalled")),
                                 (_, true, _) => match read(&peer.master, &mut chunk) {
                                     Ok(0) | Err(Errno::EIO) => Err(io::ErrorKind::UnexpectedEof.into()),
                                     Ok(_) | Err(Errno::EAGAIN | Errno::EINTR) => Ok(()),

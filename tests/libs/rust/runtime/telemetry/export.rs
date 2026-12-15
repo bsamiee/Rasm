@@ -91,15 +91,12 @@ fn exporters_suppress_sdk_and_transport_noise_but_preserve_http_tracing_and_fata
     providers.logger.as_ref().ok_or(Failure::Missing(Missing::LoggerProvider))?.force_flush()?;
     let records = logs.get_emitted_logs()?;
     let observed = records.iter().map(|log| (log.record.body(), log.record.severity_number())).collect::<Vec<_>>();
-    assert_eq!(
-        observed,
-        vec![
-            (Some(&AnyValue::from("http trace")), Some(Severity::Trace)),
-            (Some(&AnyValue::from("transport warning")), Some(Severity::Warn)),
-            (Some(&AnyValue::from("panicked")), Some(Severity::Fatal)),
-            (Some(&AnyValue::from("ordinary error")), Some(Severity::Error)),
-        ]
-    );
+    assert_eq!(observed, vec![
+        (Some(&AnyValue::from("http trace")), Some(Severity::Trace)),
+        (Some(&AnyValue::from("transport warning")), Some(Severity::Warn)),
+        (Some(&AnyValue::from("panicked")), Some(Severity::Fatal)),
+        (Some(&AnyValue::from("ordinary error")), Some(Severity::Error)),
+    ]);
     assert_eq!(spans.get_finished_spans()?.iter().map(|span| span.name.as_ref()).collect::<Vec<_>>(), vec!["received"]);
     assert_eq!(records.iter().map(|record| record.resource.get(&Key::new("service.name"))).collect::<Vec<_>>(), vec![Some("fixture".into()); 4]);
     providers.shutdown(Duration::from_secs(1)).map_err(|_| Failure::Missing(Missing::SuccessfulProviderShutdown))?;
@@ -118,10 +115,13 @@ fn diagnostics_deduplicate_sdk_per_callsite_not_per_message_or_non_sdk_events() 
         tracing::warn!(target: "opentelemetry::sdk", "different callsite");
     });
     let records = output.records()?;
-    assert_eq!(
-        records.iter().filter_map(|record| record["body"].as_str()).collect::<Vec<_>>(),
-        vec!["sdk warning", "application warning", "application warning", "application warning", "different callsite"]
-    );
+    assert_eq!(records.iter().filter_map(|record| record["body"].as_str()).collect::<Vec<_>>(), vec![
+        "sdk warning",
+        "application warning",
+        "application warning",
+        "application warning",
+        "different callsite"
+    ]);
     Ok(())
 }
 

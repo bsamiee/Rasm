@@ -32,10 +32,10 @@ fn initialization_exchanges_boundary_inputs_and_balances_massless_nodes() -> Res
 
 #[test]
 fn coupled_rc_networks_converge_to_monolithic_energy_balance() -> Result<(), Failure> {
-    let links = [
-        Connection { source: Endpoint { subsystem: 0, reference: 1 }, target: Endpoint { subsystem: 1, reference: 0 } },
-        Connection { source: Endpoint { subsystem: 1, reference: 1 }, target: Endpoint { subsystem: 0, reference: 0 } },
-    ];
+    let links = [Connection { source: Endpoint { subsystem: 0, reference: 1 }, target: Endpoint { subsystem: 1, reference: 0 } }, Connection {
+        source: Endpoint { subsystem: 1, reference: 1 },
+        target: Endpoint { subsystem: 0, reference: 0 },
+    }];
     let probes = links.map(|link| link.source);
     let solve = |samples| -> Result<[f64; 2], Failure> {
         let subsystems = [(3.0, [330.0, 300.0]), (7.0, [300.0, 330.0])]

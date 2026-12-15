@@ -61,14 +61,11 @@ impl Drawing {
                 let marks = match self {
                     Self::Linework => Either::Left((0..96_u32).flat_map(|cell| {
                         let area = Rect::from_origin_size((f64::from(48 + 66 * (cell % 8)), f64::from(132 + 46 * (cell / 8))), (f64::from(40 + sheet % 5), 28.0));
-                        [
-                            filled(area),
-                            Element::Stroke {
-                                path: must(Path::try_new(area.inflate(3.0, 3.0).to_path(0.1))),
-                                pen: Pen { width: as_const!(PositiveFinite, 1.0), color: Color::Srgb(BLUE), .. },
-                                linetype: None,
-                            },
-                        ]
+                        [filled(area), Element::Stroke {
+                            path: must(Path::try_new(area.inflate(3.0, 3.0).to_path(0.1))),
+                            pen: Pen { width: as_const!(PositiveFinite, 1.0), color: Color::Srgb(BLUE), .. },
+                            linetype: None,
+                        }]
                     })),
                     Self::Glyphs => {
                         let (blob, index, family) = &*face;
@@ -515,13 +512,12 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     |revisions, overlaid| {
                         let document = overlaid.as_ref().or_refuse("pdf overlay")?;
                         Refused::equal(document.pages().len(), revisions.pages, "overlay sheet count")?;
-                        let probes = [
-                            TITLE,
-                            MARGIN,
-                            CELL,
-                            Probe { x: 60, y: 102, color: [u8::MAX, 0, 0], fact: "earlier-only marker takes the first revision color" },
-                            Probe { x: 108, y: 102, color: [0, 0, u8::MAX], fact: "later-only marker takes the second revision color" },
-                        ];
+                        let probes = [TITLE, MARGIN, CELL, Probe { x: 60, y: 102, color: [u8::MAX, 0, 0], fact: "earlier-only marker takes the first revision color" }, Probe {
+                            x: 108,
+                            y: 102,
+                            color: [0, 0, u8::MAX],
+                            fact: "later-only marker takes the second revision color",
+                        }];
                         let colors = [0, revisions.pages - 1].into_iter().map(|page| probed(document, page, &probes)).collect::<Result<Vec<_>, _>>()?;
                         Ok(digest(colors.into_iter().flatten()))
                     },

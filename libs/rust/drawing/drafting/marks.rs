@@ -141,13 +141,10 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                         .chain((0..count).map(|index| {
                             let from = f64::from(index) * span;
                             PathEl::QuadTo(
-                                Point::new(
-                                    0.5_f64.mul_add(span, from),
-                                    match size {
-                                        size if index.is_multiple_of(2) => -size,
-                                        size => size,
-                                    },
-                                ),
+                                Point::new(0.5_f64.mul_add(span, from), match size {
+                                    size if index.is_multiple_of(2) => -size,
+                                    size => size,
+                                }),
                                 Point::new(from + span, 0.0),
                             )
                         }))
@@ -187,17 +184,14 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 .iter()
                 .enumerate()
                 .map(|(index, &position)| (position * scale, (index == 0 || index >= subdivisions.len()).then(|| notation::linear(linear, *style.unit * (position - left).abs(), Sign::Negative))));
-            joined(
-                [filled(basis * solid, FillRule::NonZero, style.pen.color.clone(), style.pen.opacity, style.tolerance)],
-                [graduated(
-                    typesetter,
-                    style,
-                    basis,
-                    Size::new(positions.last().map_or_default(|&position| position * scale), thickness),
-                    ticks,
-                    (direction.normalize(), Anchor::Middle, Baseline::Bottom),
-                )],
-            )
+            joined([filled(basis * solid, FillRule::NonZero, style.pen.color.clone(), style.pen.opacity, style.tolerance)], [graduated(
+                typesetter,
+                style,
+                basis,
+                Size::new(positions.last().map_or_default(|&position| position * scale), thickness),
+                ticks,
+                (direction.normalize(), Anchor::Middle, Baseline::Bottom),
+            )])
         }
         Mark::Center { circle, size, overshoot, linetype } => {
             let center = *placement * circle.center;
@@ -222,11 +216,11 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             let path = *placement * &**path;
             let reach = end.get();
             let measured = measured(path.segments(), accuracy);
-            let (&(first, _, _), &(last, _, length)) = measured.first().zip(measured.last()).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
+            let (&(first, ..), &(last, _, length)) = measured.first().zip(measured.last()).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
             (length > reach * 2.0).ok_or(DraftingError::Geometry(Geometry::Gap))?;
             let corners = measured
                 .array_windows()
-                .filter(|&&[(before, _, _), (after, _, _)]| tangent(before, 1.0).zip(tangent(after, 0.0)).is_some_and(|(left, right)| (left - right).length() * reach > accuracy))
+                .filter(|&&[(before, ..), (after, ..)]| tangent(before, 1.0).zip(tangent(after, 0.0)).is_some_and(|(left, right)| (left - right).length() * reach > accuracy))
                 .map(|&[(_, _, joint), _]| (joint - reach, joint + reach));
             let thick = BezPath::from_path_segments(iter::once((0.0, reach)).chain(corners).chain(iter::once((length - reach, length))).flat_map(|(from, to)| {
                 measured.iter().filter(move |&&(_, start, stop)| start < to && stop > from).map(move |&(segment, start, stop)| {

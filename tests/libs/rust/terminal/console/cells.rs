@@ -9,10 +9,10 @@ async fn csv_flattens_named_nested_values_and_keeps_null_cells_empty() -> Result
     let got = output(&["--format", "csv", "nested"]).await?;
     assert_eq!(got.status.code(), Some(0));
     let mut reader = csv::ReaderBuilder::new().has_headers(false).from_reader(got.stdout.as_slice());
-    assert_eq!(
-        reader.records().try_collect::<Vec<_>>()?,
-        [csv::StringRecord::from(vec!["title", "dimension.height", "dimension.units", "absent", "state.Ready.code", "labels.zone"]), csv::StringRecord::from(vec!["梁", "42", "mm", "", "7", "🟢"]),]
-    );
+    assert_eq!(reader.records().try_collect::<Vec<_>>()?, [
+        csv::StringRecord::from(vec!["title", "dimension.height", "dimension.units", "absent", "state.Ready.code", "labels.zone"]),
+        csv::StringRecord::from(vec!["梁", "42", "mm", "", "7", "🟢"]),
+    ]);
     Ok(())
 }
 

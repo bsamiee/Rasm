@@ -173,13 +173,10 @@ pub fn boolean(left: &Polyline<{ Closure::Closed }>, right: &Polyline<{ Closure:
 }
 
 fn checked<const CLOSURE: Closure>(vertices: impl Iterator<Item = PlineVertex<f64>>, tolerance: StrictlyPositiveFinite) -> Result<IndexedPolyline<f64>, Defect> {
-    let source = polyline::Polyline::from_iter(
-        vertices,
-        match CLOSURE {
-            Closure::Open => false,
-            Closure::Closed => true,
-        },
-    );
+    let source = polyline::Polyline::from_iter(vertices, match CLOSURE {
+        Closure::Open => false,
+        Closure::Closed => true,
+    });
     source.iter_vertexes().position(|vertex| ![vertex.x, vertex.y, vertex.bulge].into_iter().all(f64::is_finite)).map_or(Ok(()), |vertex| Err(Defect::NonFinite { vertex }))?;
     let distinct = source.remove_repeat_pos(tolerance.get()).unwrap_or(source);
     (distinct.vertex_count() > 1).ok_or(Defect::Collapsed)?;

@@ -152,7 +152,7 @@ pub(crate) fn write(structure: &mut lopdf::Document, navigation: &Navigation) ->
         crate::resolved(structure, value)
             .and_then(|target| match target {
                 Object::Dictionary(action) => crate::entry(structure, action, D),
-                Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) | Object::Array(_) | Object::Stream(_) | Object::Reference(_) =>
+                Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) | Object::Array(_) | Object::Stream(_) | Object::Reference(_) =>
                     Ok(Some(target)),
             })
             .is_ok_and(|target| matches!(target, Some(Object::Array(explicit)) if matches!(explicit.first(), Some(Object::Reference(page)) if held.contains(page))))
@@ -175,7 +175,7 @@ pub(crate) fn write(structure: &mut lopdf::Document, navigation: &Navigation) ->
     let target = |item: &OutlineItem, dest: &Destination| match dest {
         Destination::PageIndex(index) => pages.get(*index).map(|&page| destination(page)).ok_or_else(|| PdfError::Named { name: Arc::from(item.title.as_str()), refusal: Refusal::Destination }),
         Destination::Named(name) => match (destinations.contains_key(name.as_bytes()), legacy.has(name.as_bytes()), labeled.contains_key(name.as_bytes())) {
-            (true, _, _) => Ok(Object::string_literal(name.as_str())),
+            (true, ..) => Ok(Object::string_literal(name.as_str())),
             (false, true, _) => Ok(Object::Name(name.as_bytes().to_vec())),
             (false, false, true) => Err(PdfError::Named { name: Arc::from(name.as_str()), refusal: Refusal::Label }),
             (false, false, false) => Err(PdfError::Named { name: Arc::from(item.title.as_str()), refusal: Refusal::Destination }),

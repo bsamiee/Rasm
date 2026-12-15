@@ -181,14 +181,11 @@ fn schedule_matches_forward_and_backward_pass_with_constraints_deadlines_negativ
         .map(|node| {
             let (node_start, node_late_finish, length) = (early[node], late(node), durations[node]);
             let free = iter::zip(&all_linked, &floats).filter(|(((source, _), _), _)| *source == node).map(|(_, &[_, free_f])| free_f).min().unwrap_or(close - node_start - length);
-            (
-                all_nodes[node],
-                Activity {
-                    early: EnumMap::from_array([node_start, node_start + length]),
-                    late: EnumMap::from_array([node_late_finish - length, node_late_finish]),
-                    float: EnumMap::from_array([node_late_finish - node_start - length, free]),
-                },
-            )
+            (all_nodes[node], Activity {
+                early: EnumMap::from_array([node_start, node_start + length]),
+                late: EnumMap::from_array([node_late_finish - length, node_late_finish]),
+                float: EnumMap::from_array([node_late_finish - node_start - length, free]),
+            })
         })
         .collect();
     let expected_relationships: BTreeMap<_, _> = iter::zip(&edges, &floats).map(|(&edge, &pair)| (edge, EnumMap::from_array(pair))).collect();

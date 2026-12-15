@@ -370,7 +370,7 @@ comemo           = "0.5.1"
 ecow             = "0.3.1"                                                                                                     # Defines typst types
 hayro            = "0.10.0"
 hayro-svg        = "0.10.0"
-hayro-syntax     = "0.10.0"                                                                                                     # Sits beside krilla's older copy, so PDFs cross between them as bytes
+hayro-syntax     = "0.10.0"                                                                                                    # Sits beside krilla's older copy, so PDFs cross between them as bytes
 ironcalc         = "0.9.1"                                                                                                     # Adds chrono and chrono-tz beside jiff
 ironcalc_base    = "0.9.1"                                                                                                     # Defines ironcalc types
 krilla           = { version = "0.8.2", features = ["pdf", "rayon"] }                                                          # Defaults stay, as krilla-svg requests them
@@ -506,14 +506,14 @@ pedantic = { level = "warn", priority = -1 }
 
 # --- [PARTIALITY]
 
-exit                   = "warn" # `process::exit` outside `main`, where the entry point converts results into exit codes
-expect_used            = "warn"
-infinite_loop          = "warn" # Endless loops in functions not returning `!`
-panic                  = "warn" # `panic!` calls, where expected failures return the result type
-todo                   = "warn"
-unimplemented          = "warn"
-unreachable            = "warn" # `unreachable!` calls, where construction makes invalid states unrepresentable
-unwrap_used            = "warn"
+exit          = "warn" # `process::exit` outside `main`, where the entry point converts results into exit codes
+expect_used   = "warn"
+infinite_loop = "warn" # Endless loops in functions not returning `!`
+panic         = "warn" # `panic!` calls, where expected failures return the result type
+todo          = "warn"
+unimplemented = "warn"
+unreachable   = "warn" # `unreachable!` calls, where construction makes invalid states unrepresentable
+unwrap_used   = "warn"
 
 # --- [OUTPUT]
 

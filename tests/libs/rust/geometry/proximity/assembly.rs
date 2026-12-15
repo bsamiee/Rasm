@@ -189,10 +189,11 @@ impl StateMachineTest for AssemblyHarness {
 
 #[test]
 fn assembly_refuses_non_finite_and_overflowing_bounds() {
-    let bad = Assembly::new(
-        BvhBuildStrategy::Binned,
-        [(Isometry3::identity(), SharedShape::ball(1.0)), (Isometry3::translation(f64::NAN, 0.0, 0.0), SharedShape::ball(1.0)), (Isometry3::translation(1.0e200, 0.0, 0.0), SharedShape::ball(1.0))],
-    );
+    let bad = Assembly::new(BvhBuildStrategy::Binned, [
+        (Isometry3::identity(), SharedShape::ball(1.0)),
+        (Isometry3::translation(f64::NAN, 0.0, 0.0), SharedShape::ball(1.0)),
+        (Isometry3::translation(1.0e200, 0.0, 0.0), SharedShape::ball(1.0)),
+    ]);
     assert_matches!(bad, Err(errors) if matches!(errors.as_ref(), [ProximityError::NonFinite { indices }] if indices.as_ref() == &[1, 2]));
 }
 

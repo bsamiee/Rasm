@@ -29,38 +29,35 @@ pub enum Design {
 pub fn sample<K, R>(space: &NEBTreeMap<K, Bounds>, design: Design, rng: &mut R) -> Result<DMatrix<f64>, StatsError>
 where R: Rng + ?Sized {
     let dimensions = space.len();
-    Ok(place(
-        space,
-        match design {
-            Design::Random { points } => DMatrix::from_fn(dimensions.get(), points.get(), |_, _| rng.random()),
-            Design::LatinHypercube { points } => {
-                let count = points.get();
-                let mut strata = Vec::with_capacity(count);
-                let draws = iter::repeat_n(0..count, dimensions.get()).flatten().map(|column| {
-                    _ = (column == 0).then(|| {
-                        strata.clear();
-                        strata.extend(0..count);
-                        strata.shuffle(rng);
-                    });
-                    (strata[column] as f64 + rng.random::<f64>()) / count as f64
+    Ok(place(space, match design {
+        Design::Random { points } => DMatrix::from_fn(dimensions.get(), points.get(), |_, _| rng.random()),
+        Design::LatinHypercube { points } => {
+            let count = points.get();
+            let mut strata = Vec::with_capacity(count);
+            let draws = iter::repeat_n(0..count, dimensions.get()).flatten().map(|column| {
+                _ = (column == 0).then(|| {
+                    strata.clear();
+                    strata.extend(0..count);
+                    strata.shuffle(rng);
                 });
-                DMatrix::from_row_iterator(dimensions.get(), count, draws)
-            }
-            Design::Sobol { window, seed } => sobol(dimensions.get(), window, seed),
-            Design::Factorial { levels } => {
-                let points = iter::repeat_n(NonZero::<usize>::from(levels), dimensions.get())
-                    .try_fold(NonZero::<usize>::MIN, NonZero::<usize>::checked_mul)
-                    .filter(|points| points.checked_mul(dimensions).is_some())
-                    .ok_or(StatsError::Factorial { levels, dimensions })?;
-                let span = f64::from(levels.get() - 1);
-                DMatrix::from_iterator(
-                    dimensions.get(),
-                    points.get(),
-                    iter::repeat_n((0..levels.get()).map(|level| if span > 0.0 { f64::from(level) / span } else { 0.5 }), dimensions.get()).multi_cartesian_product().flatten(),
-                )
-            }
-        },
-    ))
+                (strata[column] as f64 + rng.random::<f64>()) / count as f64
+            });
+            DMatrix::from_row_iterator(dimensions.get(), count, draws)
+        }
+        Design::Sobol { window, seed } => sobol(dimensions.get(), window, seed),
+        Design::Factorial { levels } => {
+            let points = iter::repeat_n(NonZero::<usize>::from(levels), dimensions.get())
+                .try_fold(NonZero::<usize>::MIN, NonZero::<usize>::checked_mul)
+                .filter(|points| points.checked_mul(dimensions).is_some())
+                .ok_or(StatsError::Factorial { levels, dimensions })?;
+            let span = f64::from(levels.get() - 1);
+            DMatrix::from_iterator(
+                dimensions.get(),
+                points.get(),
+                iter::repeat_n((0..levels.get()).map(|level| if span > 0.0 { f64::from(level) / span } else { 0.5 }), dimensions.get()).multi_cartesian_product().flatten(),
+            )
+        }
+    }))
 }
 
 #[must_use]

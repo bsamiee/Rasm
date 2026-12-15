@@ -84,7 +84,7 @@ impl Provenance {
                 });
                 let first @ (value, file, text) = next.next()?;
                 *held = match value.get_ref() {
-                    DeValue::Table(_) => iter::once(first).chain(next.take_while(|(candidate, _, _)| candidate.get_ref().is_table())).collect(),
+                    DeValue::Table(_) => iter::once(first).chain(next.take_while(|(candidate, ..)| candidate.get_ref().is_table())).collect(),
                     _ => vec![first],
                 };
                 Some((value.span(), file, text))

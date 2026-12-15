@@ -68,7 +68,9 @@ type _Parsed = tuple[tuple[_Block, ...], tuple[_Table, ...], tuple[_Inline, ...]
 _COLUMNS = 150
 _DIVIDER_WIDTH = 90
 _LINE_COMMENT = re.compile(r"(?P<marker>[!\"#%&'()*,\-./:;?@\[\\\]_{}]+) (?P<body>--- (?P<label>\[[^\]]+\])(?P<fill> -+)?|\S.*)")
-_DIRECTIVE = re.compile(r"@[a-z]|[a-z][a-z0-9-]*(?::|-(?:ignore|disable|enable|expect-error|nocheck)\b| (?:disable|enable)\b)|noqa\b|NOLINT(?:NEXTLINE|BEGIN|END)?\b|clang-format (?:off|on)\b|IWYU pragma:|<(?:(?:reference|amd-module)\b|auto-generated ?/>)|Copyright \S|SPDX-License-Identifier:")
+_DIRECTIVE = re.compile(
+    r"@[a-z]|[a-z][a-z0-9-]*(?::|-(?:ignore|disable|enable|expect-error|nocheck)\b| (?:disable|enable)\b)|noqa\b|NOLINT(?:NEXTLINE|BEGIN|END)?\b|clang-format (?:off|on)\b|IWYU pragma:|<(?:(?:reference|amd-module)\b|auto-generated ?/>)|Copyright \S|SPDX-License-Identifier:"
+)
 _LEADER = re.compile(r"(?P<chain>\[[^\]]*\](?:-\[[^\]]*\])*)(?:\((?P<path>[^)]*)\):|:?) ")
 _LABEL = re.compile(r"\[[^\]]*\]")
 _TERMINAL = re.compile(r"(?<=[^\s.,;!?])[.,;!?]+$")
@@ -682,9 +684,7 @@ def _grammars() -> frozendict[str, _Grammar]:
     py_mask = partial(re.sub, r"(?m)^# /// [a-zA-Z0-9-]+$\s(?:^#(?:| .*)$\s)+^# ///$", lambda b: re.sub(r"[^\n]", " ", b[0]))
     py_gaps = (_block_opening, partial(_bracketed, "([{", ""), _top_level, beside(r"^\s", pred=lambda ln: ln.doc_end))
     yml_gaps = (lambda d, a, _: any(s <= a <= e for s, e in d.chomped), beside(r":$", pred=lambda ln: ln.colon_end))
-    c_family = partial(
-        code, query="(comment) @comment (preproc_arg) @argument", gaps=(beside(r"[{[(]$|^\s*(?:(?:public|protected|private)\s*|case\b.*|default\s*):$"),), strict=True, sequential=True
-    )
+    c_family = partial(code, query="(comment) @comment (preproc_arg) @argument", gaps=(beside(r"[{[(]$|^\s*(?:(?:public|protected|private)\s*|case\b.*|default\s*):$"),), strict=True, sequential=True)
     cs = re.compile(
         r"(?!\[|(?:global\s+)?using\b|namespace\b|extern\b|(?:(?:public|internal|private|protected|file|static|sealed|abstract|partial|readonly|unsafe|ref|new)\s+)*(?:class|record|struct|interface|enum|delegate)\b)\S"
     )
@@ -706,7 +706,12 @@ def _grammars() -> frozendict[str, _Grammar]:
         ".swift": code("swift", "[(comment) (shebang_line)] @comment", gaps=(beside(r"\{$"),)),
         ".sql": _Grammar("sql", marker="--"),
         ".lua": _Grammar("lua", "[(comment) (hash_bang_line)] @comment", marker="--", gaps=(beside(r"\bfunction\b.*\)$|\b(?:then|do|else|repeat)$|[{[(]$"),), lua_long=True),
-        ".rs": code("rust", '[(line_comment) (shebang)] @comment ["(" ")" "[" "]" "{" "}"] @bracket', gaps=(beside(r"^(?!\s*(?:pub(?:\([^)]*\))?\s+)?mod\b).*[{[(]$"), partial(_bracketed, "([", "{")), foreign=f"\u200b\u00ad\u2060{_BIDI_CONTROLS}"),
+        ".rs": code(
+            "rust",
+            '[(line_comment) (shebang)] @comment ["(" ")" "[" "]" "{" "}"] @bracket',
+            gaps=(beside(r"^(?!\s*(?:pub(?:\([^)]*\))?\s+)?mod\b).*[{[(]$"), partial(_bracketed, "([", "{")),
+            foreign=f"\u200b\u00ad\u2060{_BIDI_CONTROLS}",
+        ),
     })
 
 

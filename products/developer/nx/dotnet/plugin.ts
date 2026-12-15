@@ -12,7 +12,9 @@ const PROJECTS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct({ ...Struct.Record(['formatTempDir', 'benchOutputPath', 'workloads'], Schema.optionalKey(Schema.NonEmptyString)), nugetCredential: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Z_a-z]\w*$/v)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('NUGET_API_KEY'))) })) {}
+class Options extends Schema.Opaque<Options>()(
+    Schema.Struct({ ...Struct.Record(['formatTempDir', 'benchOutputPath', 'workloads'], Schema.optionalKey(Schema.NonEmptyString)), nugetCredential: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Z_a-z]\w*$/v)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('NUGET_API_KEY'))) }),
+) {}
 
 const Mode = Schema.Struct({ ...Struct.Record(['configuration', 'packed'], Schema.String), ...Struct.Record(['outputs', 'published', 'documents', 'testFrameworks'], Schema.Array(Schema.String)) });
 
@@ -140,7 +142,13 @@ const plugin = Plugin({
                                         {
                                             verb: 'check',
                                             tool: 'dotnet',
-                                            target: { executor: 'nx:run-commands', options: { command: ['dotnet', 'restore', solution], cwd: root }, cache: true, inputs: [...declared, { runtime: 'dotnet --version' }], metadata: { description: `Restores NuGet packages for ${solution}, writing its lock files outside CI` } },
+                                            target: {
+                                                executor: 'nx:run-commands',
+                                                options: { command: ['dotnet', 'restore', solution], cwd: root },
+                                                cache: true,
+                                                inputs: [...declared, { runtime: 'dotnet --version' }],
+                                                metadata: { description: `Restores NuGet packages for ${solution}, writing its lock files outside CI` },
+                                            },
                                         },
                                         context.upgrade({
                                             options: { cwd: root, commands: [{ apply: move, preview: [...move, '--dry-run'], env: Analyzer.environment }, { apply: ['dotnet', 'build-server', 'shutdown'] }, { apply: clear.command }, { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }], cacheCommands: purge },

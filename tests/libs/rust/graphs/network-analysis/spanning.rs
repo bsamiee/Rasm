@@ -49,7 +49,7 @@ fn steiner_tree_is_connected_and_within_two_of_exhaustive_optimum(
             let weight = sum(&edges, chosen);
             let ceiling = match (terminals.count_ones(), terminals) {
                 (0..=2, _) | (_, 31) => optimum,
-                (_, _) => 2 * optimum,
+                (..) => 2 * optimum,
             };
             prop_assert!((optimum..=ceiling).contains(&weight), "Steiner weight {} outside [{}, {}], exact for two-terminal shortest paths and all-terminal MSTs", weight, optimum, ceiling);
         }

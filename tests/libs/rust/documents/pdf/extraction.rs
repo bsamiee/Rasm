@@ -119,13 +119,10 @@ fn paths_resolves_layer_names_and_visibility_from_pdf_optional_content() -> Resu
     let blue = structure.try_add_object(dictionary! { "Type" => "OCG", "Name" => lopdf::text_string("Blue Geometry") })?;
     let page_id = structure.page_iter().next().ok_or(Failure::Missing(Missing::Page))?;
     structure.get_dictionary_mut(page_id)?.get_mut(b"Resources")?.as_dict_mut()?.set("Properties", dictionary! { "A" => red, "B" => blue });
-    structure.catalog_mut()?.set(
-        "OCProperties",
-        dictionary! {
-            "OCGs" => vec![Object::Reference(red), Object::Reference(blue)],
-            "D" => dictionary! { "BaseState" => "ON", "ON" => vec![Object::Reference(red)], "OFF" => vec![Object::Reference(blue)] }
-        },
-    );
+    structure.catalog_mut()?.set("OCProperties", dictionary! {
+        "OCGs" => vec![Object::Reference(red), Object::Reference(blue)],
+        "D" => dictionary! { "BaseState" => "ON", "ON" => vec![Object::Reference(red)], "OFF" => vec![Object::Reference(blue)] }
+    });
     let mut bytes = Vec::new();
     structure.save_to(&mut bytes)?;
     let document = Document::new(bytes, None)?;
@@ -143,13 +140,10 @@ fn paths_resolves_layer_names_and_visibility_from_pdf_optional_content() -> Resu
             Ok((layer.name.as_ref(), layer.view, layer.print, region.bounding_box(), color.components))
         })
         .collect::<Result<Vec<_>, Failure>>()?;
-    assert_eq!(
-        layers,
-        [
-            ("Red Geometry", Visibility::Visible, Visibility::Visible, Rect::new(10.0, 10.0, 40.0, 40.0), [1.0, 0.0, 0.0]),
-            ("Blue Geometry", Visibility::Hidden, Visibility::Hidden, Rect::new(120.0, 20.0, 180.0, 80.0), [0.0, 0.0, 1.0]),
-        ]
-    );
+    assert_eq!(layers, [
+        ("Red Geometry", Visibility::Visible, Visibility::Visible, Rect::new(10.0, 10.0, 40.0, 40.0), [1.0, 0.0, 0.0]),
+        ("Blue Geometry", Visibility::Hidden, Visibility::Hidden, Rect::new(120.0, 20.0, 180.0, 80.0), [0.0, 0.0, 1.0]),
+    ]);
     Ok(())
 }
 

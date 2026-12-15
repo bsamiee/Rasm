@@ -17,13 +17,10 @@ use crate::{Failure, Missing, graph, positive_graph};
 #[test]
 fn radius_rejects_cheaper_queued_path_without_losing_feasible_successors() -> Result<(), Failure> {
     let network = graph::<_, Directed>(5, &[(0, 1, (5_u16, 1_u16)), (0, 2, (1, 1)), (2, 1, (1, 2)), (1, 3, (1, 1)), (3, 4, (1, 1))]);
-    let got = catchment(
-        &network,
-        NodeIndex::new(0),
-        |edge| PositiveFinite::from(edge.weight().0),
-        |edge, _| PositiveFinite::from(edge.weight().1),
-        Catchment { radius: Some(PositiveFinite::from(2_u16)), .. },
-    )?;
+    let got = catchment(&network, NodeIndex::new(0), |edge| PositiveFinite::from(edge.weight().0), |edge, _| PositiveFinite::from(edge.weight().1), Catchment {
+        radius: Some(PositiveFinite::from(2_u16)),
+        ..
+    })?;
     assert_eq!(got.keys().map(|node| node.index()).collect::<BTreeSet<_>>(), BTreeSet::from([0, 1, 2, 3]));
     assert_eq!(got[&NodeIndex::new(3)].distance.to_bits(), 6.0_f64.to_bits());
     assert_eq!(got[&NodeIndex::new(3)].extent.to_bits(), 2.0_f64.to_bits());
@@ -51,13 +48,11 @@ fn tolerance_retains_eligible_paths_without_changing_minimum_cost(#[case] tolera
 #[case::one_prefix_runs_out_of_room(Some(11.0), 1.0)]
 fn tolerated_prefixes_keep_their_extent_through_the_next_leg(#[case] radius: Option<f64>, #[case] paths: f64) -> Result<(), Failure> {
     let network = positive_graph::<Directed>(5, &[(0, 1, 4.0), (0, 2, 4.0), (1, 3, 6.0), (2, 3, 6.5), (3, 4, 1.0)])?;
-    let reached = catchment(
-        &network,
-        NodeIndex::new(0),
-        |edge| *edge.weight(),
-        |_, cost| cost,
-        Catchment { radius: radius.map(PositiveFinite::new).transpose()?, tolerance: Some(as_const!(StrictlyPositiveFinite, 0.05)), .. },
-    )?;
+    let reached = catchment(&network, NodeIndex::new(0), |edge| *edge.weight(), |_, cost| cost, Catchment {
+        radius: radius.map(PositiveFinite::new).transpose()?,
+        tolerance: Some(as_const!(StrictlyPositiveFinite, 0.05)),
+        ..
+    })?;
     approx::assert_relative_eq!(reached[&NodeIndex::new(3)].paths, 2.0);
     let target = &reached[&NodeIndex::new(4)];
     approx::assert_relative_eq!(target.distance, 11.0);
@@ -72,10 +67,11 @@ fn catchment_incoming_reverses_the_search_but_retains_original_edges() -> Result
     let network = positive_graph::<Directed>(3, &[(0, 1, 2.0), (1, 2, 3.0)])?;
     let reached = catchment(&network, NodeIndex::new(2), |edge| *edge.weight(), |_, cost| cost, Catchment { direction: petgraph::Direction::Incoming, .. })?;
     approx::assert_relative_eq!(reached[&NodeIndex::new(0)].distance, 5.0);
-    assert_eq!(
-        reached[&NodeIndex::new(0)].predecessors.iter().map(|edge| (edge.source(), edge.target(), edge.id())).collect::<Vec<_>>(),
-        vec![(NodeIndex::new(0), NodeIndex::new(1), EdgeIndex::new(0))]
-    );
+    assert_eq!(reached[&NodeIndex::new(0)].predecessors.iter().map(|edge| (edge.source(), edge.target(), edge.id())).collect::<Vec<_>>(), vec![(
+        NodeIndex::new(0),
+        NodeIndex::new(1),
+        EdgeIndex::new(0)
+    )]);
     Ok(())
 }
 
@@ -115,13 +111,11 @@ fn radius_pruning_uses_discovered_nodes_extent_even_when_distance_overflows() ->
     let largest_cost = as_const!(PositiveFinite, f64::MAX);
     let unit = PositiveFinite::from(1_u16);
     let network = graph::<_, Directed>(4, &[(0, 1, (largest_cost, unit)), (1, 2, (largest_cost, unit)), (2, 3, (unit, unit))]);
-    let reached = catchment(
-        &network,
-        NodeIndex::new(0),
-        |edge| edge.weight().0,
-        |edge, _| edge.weight().1,
-        Catchment { radius: Some(PositiveFinite::from(2_u16)), tolerance: Some(as_const!(StrictlyPositiveFinite, 0.1)), .. },
-    )?;
+    let reached = catchment(&network, NodeIndex::new(0), |edge| edge.weight().0, |edge, _| edge.weight().1, Catchment {
+        radius: Some(PositiveFinite::from(2_u16)),
+        tolerance: Some(as_const!(StrictlyPositiveFinite, 0.1)),
+        ..
+    })?;
     assert_eq!(reached.keys().map(|node| node.index()).collect::<BTreeSet<_>>(), BTreeSet::from([0, 1, 2]));
     let overflowed = &reached[&NodeIndex::new(2)];
     assert_eq!(overflowed.distance.to_bits(), f64::INFINITY.to_bits());
@@ -136,13 +130,10 @@ fn radius_and_path_multiplicity_match_enumerated_bounded_simple_walks(
     #[strategy = 0_u16..13] radius: u16,
 ) {
     let network = graph::<_, Directed>(5, &edges);
-    let reached = catchment(
-        &network,
-        NodeIndex::new(0),
-        |edge| PositiveFinite::from(edge.weight().0),
-        |edge, _| PositiveFinite::from(edge.weight().1),
-        Catchment { radius: Some(PositiveFinite::from(radius)), .. },
-    )?;
+    let reached = catchment(&network, NodeIndex::new(0), |edge| PositiveFinite::from(edge.weight().0), |edge, _| PositiveFinite::from(edge.weight().1), Catchment {
+        radius: Some(PositiveFinite::from(radius)),
+        ..
+    })?;
     let walks = iter::successors(Some(vec![(0_usize, 0_u32, 0_u32, 1_usize, None)]), |previous| {
         Some(
             previous

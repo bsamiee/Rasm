@@ -142,32 +142,27 @@ fn all_headers_and_populated_columns_follow_epw_data_dictionary() -> Result<(), 
     assert_eq!(*place.elevation, Length::new::<meter>(1600.0));
     assert_eq!(place.zone.to_fixed_offset()?.seconds(), -25_200);
     assert_eq!(parsed.design, None);
-    assert_eq!(
-        parsed.periods,
-        [
-            Period { name: "Summer".into(), kind: Kind::Extreme, days: RangeInclusive { start: Day::Date { month: 7, day: 1 }, last: Day::Date { month: 7, day: 7 } } },
-            Period { name: "Winter".into(), kind: Kind::Typical, days: RangeInclusive { start: Day::Date { month: 1, day: 1 }, last: Day::Date { month: 1, day: 7 } } },
-        ]
-    );
-    assert_eq!(
-        parsed.ground,
-        [
-            epw::Ground {
-                depth: Length::new::<meter>(0.5),
-                conductivity: Some(ThermalConductivity::new::<watt_per_meter_kelvin>(1.25)),
-                density: Some(MassDensity::new::<kilogram_per_cubic_meter>(1800.0)),
-                specific_heat: Some(SpecificHeatCapacity::new::<joule_per_kilogram_kelvin>(900.0)),
-                monthly: [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0].map(ThermodynamicTemperature::new::<degree_celsius>),
-            },
-            epw::Ground {
-                depth: Length::new::<meter>(2.0),
-                conductivity: None,
-                density: None,
-                specific_heat: None,
-                monthly: [11.0, 10.0, 9.0, 8.0, 7.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0, 0.0].map(ThermodynamicTemperature::new::<degree_celsius>),
-            },
-        ]
-    );
+    assert_eq!(parsed.periods, [Period { name: "Summer".into(), kind: Kind::Extreme, days: RangeInclusive { start: Day::Date { month: 7, day: 1 }, last: Day::Date { month: 7, day: 7 } } }, Period {
+        name: "Winter".into(),
+        kind: Kind::Typical,
+        days: RangeInclusive { start: Day::Date { month: 1, day: 1 }, last: Day::Date { month: 1, day: 7 } }
+    },]);
+    assert_eq!(parsed.ground, [
+        epw::Ground {
+            depth: Length::new::<meter>(0.5),
+            conductivity: Some(ThermalConductivity::new::<watt_per_meter_kelvin>(1.25)),
+            density: Some(MassDensity::new::<kilogram_per_cubic_meter>(1800.0)),
+            specific_heat: Some(SpecificHeatCapacity::new::<joule_per_kilogram_kelvin>(900.0)),
+            monthly: [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0].map(ThermodynamicTemperature::new::<degree_celsius>),
+        },
+        epw::Ground {
+            depth: Length::new::<meter>(2.0),
+            conductivity: None,
+            density: None,
+            specific_heat: None,
+            monthly: [11.0, 10.0, 9.0, 8.0, 7.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0, 0.0].map(ThermodynamicTemperature::new::<degree_celsius>),
+        },
+    ]);
     assert_eq!(
         parsed.daylight_saving,
         Some(RangeInclusive { start: Day::Weekday { nth: 2, weekday: civil::Weekday::Sunday, month: 3 }, last: Day::Weekday { nth: -1, weekday: civil::Weekday::Sunday, month: 10 } })
@@ -176,41 +171,38 @@ fn all_headers_and_populated_columns_follow_epw_data_dictionary() -> Result<(), 
     assert_eq!(parsed.comments, ["First, second", "Soil model"]);
     assert_eq!((parsed.weekday, parsed.years), (civil::Weekday::Tuesday, None));
     let hours: &[Hour] = parsed.hours.as_ref();
-    assert_eq!(
-        hours,
-        [Hour {
-            interval: Range { start: "2019-01-01T07:00:00Z".parse()?, end: "2019-01-01T08:00:00Z".parse()? },
-            flags: Some("A7".to_owned()),
-            dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(24.5)),
-            dew_point: Some(ThermodynamicTemperature::new::<degree_celsius>(13.2)),
-            relative_humidity: Some(Ratio::new::<percent>(51.0)),
-            pressure: Some(Pressure::new::<pascal>(84_900.0)),
-            extraterrestrial_horizontal: Some(HeatFluxDensity::new::<watt_per_square_meter>(101.0)),
-            extraterrestrial_normal: Some(HeatFluxDensity::new::<watt_per_square_meter>(902.0)),
-            infrared: Some(HeatFluxDensity::new::<watt_per_square_meter>(311.0)),
-            global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(482.0)),
-            direct_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(610.0)),
-            diffuse_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(127.0)),
-            global_illuminance: Some(Illuminance::new::<lux>(32_000.0)),
-            direct_illuminance: Some(Illuminance::new::<lux>(41_000.0)),
-            diffuse_illuminance: Some(Illuminance::new::<lux>(23_000.0)),
-            zenith_luminance: Some(Luminance::new::<candela_per_square_meter>(4567.0)),
-            wind_direction: Some(Angle::new::<degree>(270.0)),
-            wind_speed: Some(Velocity::new::<meter_per_second>(3.7)),
-            total_sky_cover: Some(Ratio::new::<ratio>(0.8)),
-            opaque_sky_cover: Some(Ratio::new::<ratio>(0.5)),
-            visibility: Some(Length::new::<kilometer>(12.5)),
-            ceiling: Some(Ceiling::Height(Length::new::<meter>(1450.0))),
-            present_weather: Some([0, 1, 2, 3, 4, 5, 6, 7, 8]),
-            precipitable_water: Some(Length::new::<millimeter>(21.0)),
-            aerosol_optical_depth: Some(Ratio::new::<ratio>(0.125)),
-            snow_depth: Some(Length::new::<centimeter>(7.0)),
-            since_snowfall: Some(Time::new::<day>(3.0)),
-            albedo: Some(Ratio::new::<ratio>(0.23)),
-            precipitation: Some(Length::new::<millimeter>(4.5)),
-            precipitation_period: Some(Time::new::<hour>(2.0)),
-        }]
-    );
+    assert_eq!(hours, [Hour {
+        interval: Range { start: "2019-01-01T07:00:00Z".parse()?, end: "2019-01-01T08:00:00Z".parse()? },
+        flags: Some("A7".to_owned()),
+        dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(24.5)),
+        dew_point: Some(ThermodynamicTemperature::new::<degree_celsius>(13.2)),
+        relative_humidity: Some(Ratio::new::<percent>(51.0)),
+        pressure: Some(Pressure::new::<pascal>(84_900.0)),
+        extraterrestrial_horizontal: Some(HeatFluxDensity::new::<watt_per_square_meter>(101.0)),
+        extraterrestrial_normal: Some(HeatFluxDensity::new::<watt_per_square_meter>(902.0)),
+        infrared: Some(HeatFluxDensity::new::<watt_per_square_meter>(311.0)),
+        global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(482.0)),
+        direct_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(610.0)),
+        diffuse_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(127.0)),
+        global_illuminance: Some(Illuminance::new::<lux>(32_000.0)),
+        direct_illuminance: Some(Illuminance::new::<lux>(41_000.0)),
+        diffuse_illuminance: Some(Illuminance::new::<lux>(23_000.0)),
+        zenith_luminance: Some(Luminance::new::<candela_per_square_meter>(4567.0)),
+        wind_direction: Some(Angle::new::<degree>(270.0)),
+        wind_speed: Some(Velocity::new::<meter_per_second>(3.7)),
+        total_sky_cover: Some(Ratio::new::<ratio>(0.8)),
+        opaque_sky_cover: Some(Ratio::new::<ratio>(0.5)),
+        visibility: Some(Length::new::<kilometer>(12.5)),
+        ceiling: Some(Ceiling::Height(Length::new::<meter>(1450.0))),
+        present_weather: Some([0, 1, 2, 3, 4, 5, 6, 7, 8]),
+        precipitable_water: Some(Length::new::<millimeter>(21.0)),
+        aerosol_optical_depth: Some(Ratio::new::<ratio>(0.125)),
+        snow_depth: Some(Length::new::<centimeter>(7.0)),
+        since_snowfall: Some(Time::new::<day>(3.0)),
+        albedo: Some(Ratio::new::<ratio>(0.23)),
+        precipitation: Some(Length::new::<millimeter>(4.5)),
+        precipitation_period: Some(Time::new::<hour>(2.0)),
+    }]);
     Ok(())
 }
 

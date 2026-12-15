@@ -90,7 +90,7 @@ impl Fixture {
         let replied = |answered: ElicitResult| -> Result<CallToolResponse, ErrorData> {
             let text = match (answered.action, answered.content) {
                 (ElicitationAction::Accept, Some(content)) => serde_path_to_error::deserialize::<_, Answer>(content).map(|Answer { answer }| answer).map_err(|error| failed(&error))?,
-                (_, _) => "unanswered".to_owned(),
+                (..) => "unanswered".to_owned(),
             };
             Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into())
         };

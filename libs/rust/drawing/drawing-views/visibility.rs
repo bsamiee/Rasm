@@ -135,14 +135,11 @@ pub(crate) fn lines(frame: &Frame, scene: &Scene, features: Vec<Feature>, tolera
         let Nearest { distance_sq, t: station } = line.nearest(point, 0.0);
         let [first, last] = endpoints(segment);
         let length = line.length();
-        (distance_sq <= squared).then_some((
-            station,
-            match (station * length <= tolerance, (1.0 - station) * length <= tolerance) {
-                (true, _) => Some(first),
-                (false, true) => Some(last),
-                (false, false) => None,
-            },
-        ))
+        (distance_sq <= squared).then_some((station, match (station * length <= tolerance, (1.0 - station) * length <= tolerance) {
+            (true, _) => Some(first),
+            (false, true) => Some(last),
+            (false, false) => None,
+        }))
     };
     let position =
         |&(Feature { ends: [start, end], .. }, [entering, leaving], _): &(Feature, [f64; 2], Line), station: f64| start.lerp(&end, station * entering / station.mul_add(entering - leaving, leaving));

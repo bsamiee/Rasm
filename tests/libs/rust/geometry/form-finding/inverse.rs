@@ -150,11 +150,10 @@ fn grouped_adjoint_recovers_two_independent_densities_from_mixed_measures() -> R
 fn collapsed_edge_goals_have_zero_directional_derivative() -> Result<(), Failure> {
     let network =
         Network::new(vec![Node::Support(Point3::origin()), Node::Support(Point3::origin()), Node::Free { position: Point3::origin(), load: Vector3::new(0.0, 0.0, -1.0) }], vec![[0, 1], [0, 2]])?;
-    let goals = [
-        Goal { weight: 1.0, measure: Measure::Position { node: 2, target: Point3::new(0.0, 0.0, -0.5) } },
-        Goal { weight: 1.0, measure: Measure::Length { edge: 0, target: 1.0 } },
-        Goal { weight: 1.0, measure: Measure::Force { edge: 0, target: 2.0 } },
-    ];
+    let goals = [Goal { weight: 1.0, measure: Measure::Position { node: 2, target: Point3::new(0.0, 0.0, -0.5) } }, Goal { weight: 1.0, measure: Measure::Length { edge: 0, target: 1.0 } }, Goal {
+        weight: 1.0,
+        measure: Measure::Force { edge: 0, target: 2.0 },
+    }];
     let space = NEBTreeMap::new("all", Bounds::try_new(RangeInclusive { start: 0.5, last: 8.0 })?);
     let starts = DMatrix::from_element(1, 1, 1.0);
     let optimum = optima(&network, &goals, &space, &["all"; 2], starts.as_view(), &LBFGS)?.into_iter().next().ok_or(Failure::Missing(Missing::CollapsedEdgeOptimum))??;

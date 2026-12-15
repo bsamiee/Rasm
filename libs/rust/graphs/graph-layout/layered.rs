@@ -186,13 +186,10 @@ where
                 route((source_frame, source_shape, None), (target_frame, target_shape, None), (CurveStyle::Straight, *spread.get(&index)?), nesting(&parents, source, target), interpolation, extent);
             Some((
                 index,
-                (
-                    path,
-                    match (rect, label) {
-                        (Some(rect), Some(label)) if source != target => Some(beside(rect, &edge_label(label))),
-                        (rect, _) => rect,
-                    },
-                ),
+                (path, match (rect, label) {
+                    (Some(rect), Some(label)) if source != target => Some(beside(rect, &edge_label(label))),
+                    (rect, _) => rect,
+                }),
             ))
         }))
         .collect::<HashMap<_, _>>();

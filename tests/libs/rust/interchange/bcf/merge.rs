@@ -22,36 +22,38 @@ fn newest_picks_later_topic_and_merges_comments_viewpoints_and_relations() -> Re
     older.modified_date = Some(timestamp("2026-03-15T10:00:00Z")?);
     older.viewpoints.insert(vid1, sample_viewpoint(minimal_camera()?)?);
     older.related_topics.insert(topic_uuid(0x91));
-    older.comments.insert(
-        cid_shared,
-        Comment {
-            date: timestamp("2026-03-15T09:00:00Z")?,
-            author: text("a@b.c")?,
-            remark: EitherOrBoth::Left(text("Older comment edit")?),
-            modified_date: Some(timestamp("2026-03-15T11:00:00Z")?),
-            modified_author: None,
-        },
-    );
-    older
-        .comments
-        .insert(cid_left, Comment { date: timestamp("2026-03-15T09:00:00Z")?, author: text("a@b.c")?, remark: EitherOrBoth::Left(text("Left only")?), modified_date: None, modified_author: None });
+    older.comments.insert(cid_shared, Comment {
+        date: timestamp("2026-03-15T09:00:00Z")?,
+        author: text("a@b.c")?,
+        remark: EitherOrBoth::Left(text("Older comment edit")?),
+        modified_date: Some(timestamp("2026-03-15T11:00:00Z")?),
+        modified_author: None,
+    });
+    older.comments.insert(cid_left, Comment {
+        date: timestamp("2026-03-15T09:00:00Z")?,
+        author: text("a@b.c")?,
+        remark: EitherOrBoth::Left(text("Left only")?),
+        modified_date: None,
+        modified_author: None,
+    });
     let mut newer = sample_topic("Newer title")?;
     newer.modified_date = Some(timestamp("2026-03-16T10:00:00Z")?);
     newer.viewpoints.insert(vid2, sample_viewpoint(minimal_camera()?)?);
     newer.related_topics.insert(topic_uuid(0x92));
-    newer.comments.insert(
-        cid_shared,
-        Comment {
-            date: timestamp("2026-03-15T09:00:00Z")?,
-            author: text("a@b.c")?,
-            remark: EitherOrBoth::Left(text("Earlier comment edit")?),
-            modified_date: Some(timestamp("2026-03-15T10:00:00Z")?),
-            modified_author: None,
-        },
-    );
-    newer
-        .comments
-        .insert(cid_right, Comment { date: timestamp("2026-03-16T09:00:00Z")?, author: text("b@b.c")?, remark: EitherOrBoth::Left(text("Right only")?), modified_date: None, modified_author: None });
+    newer.comments.insert(cid_shared, Comment {
+        date: timestamp("2026-03-15T09:00:00Z")?,
+        author: text("a@b.c")?,
+        remark: EitherOrBoth::Left(text("Earlier comment edit")?),
+        modified_date: Some(timestamp("2026-03-15T10:00:00Z")?),
+        modified_author: None,
+    });
+    newer.comments.insert(cid_right, Comment {
+        date: timestamp("2026-03-16T09:00:00Z")?,
+        author: text("b@b.c")?,
+        remark: EitherOrBoth::Left(text("Right only")?),
+        modified_date: None,
+        modified_author: None,
+    });
     let merged = newest(older, newer);
     assert_eq!(merged.title.as_str(), "Newer title");
     assert_eq!(merged.viewpoints.keys().copied().collect::<IndexSet<_>>(), IndexSet::from([vid1, vid2]));

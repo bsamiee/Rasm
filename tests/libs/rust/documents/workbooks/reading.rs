@@ -126,13 +126,12 @@ fn records_rewrites_serial_moments_and_reports_failing_record_index(#[case] top:
 
     let builder = RangeDeserializerBuilder::with_headers(&["name", "count", "when", "elapsed"]);
     let decoded = records::<Entry, _>(range.clone(), &builder)?;
-    assert_eq!(
-        decoded,
-        vec![
-            Entry { name: "first".to_owned(), count: 7, when: civil::date(2025, 1, 21).at(12, 0, 0, 0), elapsed: SignedDuration::from_hours(6) },
-            Entry { name: "second".to_owned(), count: 11, when: civil::date(2025, 1, 22).at(0, 0, 0, 0), elapsed: SignedDuration::from_hours(36) },
-        ]
-    );
+    assert_eq!(decoded, vec![Entry { name: "first".to_owned(), count: 7, when: civil::date(2025, 1, 21).at(12, 0, 0, 0), elapsed: SignedDuration::from_hours(6) }, Entry {
+        name: "second".to_owned(),
+        count: 11,
+        when: civil::date(2025, 1, 22).at(0, 0, 0, 0),
+        elapsed: SignedDuration::from_hours(36)
+    },]);
 
     range.set_value(at(2, 1), Data::String("not-an-int".to_owned()));
     assert_matches!(records::<Entry, _>(range, &builder), Err(WorkbooksError::Record { index: 1, .. }));

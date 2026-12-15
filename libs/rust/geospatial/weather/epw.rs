@@ -395,7 +395,7 @@ where R: io::Read {
         Validated::from(
             headers
                 .iter()
-                .find(|(stated, _, _)| *stated == keyword)
+                .find(|(stated, ..)| *stated == keyword)
                 .ok_or(Malformed::Absent)
                 .and_then(|(_, line, record)| decode(line, record))
                 .map_err(|malformed| (Record::Header(keyword), malformed)),

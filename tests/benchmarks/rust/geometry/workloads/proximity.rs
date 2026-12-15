@@ -261,13 +261,10 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Id::new("ray-hits", order.into(), Size::new(u64::from(count), "rays")),
             Throughput::Elements(u64::from(count)),
             move || {
-                ray_batch(
-                    count,
-                    match order {
-                        Order::Coherent => 1,
-                        Order::Shuffled => SHUFFLE,
-                    },
-                )
+                ray_batch(count, match order {
+                    Order::Coherent => 1,
+                    Order::Shuffled => SHUFFLE,
+                })
             },
             |input| rays::hits(&input.assembly, input.rays.par_iter().copied()),
             |input, output| {

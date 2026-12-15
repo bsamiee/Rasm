@@ -160,8 +160,7 @@ impl<'schema> Descriptions<'schema> {
                     | DataType::Reference
                     | DataType::Blob,
                 ),
-                _,
-                _,
+                ..,
             ) => Err(E::invalid_type(visited, &self)),
         };
         let specificity = |value: &Value| match value {

@@ -106,16 +106,11 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
         tables::Rule::Border | tables::Rule::Columns => Some(style.pen.clone()),
         tables::Rule::Header | tables::Rule::Rows => None,
     };
-    tables::draw(
-        typesetter,
-        style,
-        placement,
-        &tables::Table {
-            at: *at,
-            columns: NEVec::from_elem(tables::Column { anchor: Anchor::Middle, vertical: Anchor::Middle, .. }, row.len()),
-            rows: nev![row.into()],
-            rules: EnumMap::from_fn(ruled),
-            ..
-        },
-    )
+    tables::draw(typesetter, style, placement, &tables::Table {
+        at: *at,
+        columns: NEVec::from_elem(tables::Column { anchor: Anchor::Middle, vertical: Anchor::Middle, .. }, row.len()),
+        rows: nev![row.into()],
+        rules: EnumMap::from_fn(ruled),
+        ..
+    })
 }

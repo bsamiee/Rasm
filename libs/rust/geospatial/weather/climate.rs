@@ -191,12 +191,12 @@ where S: AsRef<Place>
             .into_group_map()
             .into_iter()
             .map(|(date, day)| (date, parameters.map(|field| time_weighted(day.iter().copied(), field)), day))
-            .sorted_by_key(|&(date, _, _)| date)
+            .sorted_by_key(|&(date, ..)| date)
             .collect_vec();
         let chosen = (1..=12_i8)
             .map(|month| {
-                let dates = days.iter().filter(|(date, _, _)| date.month() == month).collect_vec();
-                let years = dates.iter().copied().into_group_map_by(|(date, _, _)| date.year()).into_iter().sorted_by_key(|candidate| candidate.0).collect_vec();
+                let dates = days.iter().filter(|(date, ..)| date.month() == month).collect_vec();
+                let years = dates.iter().copied().into_group_map_by(|(date, ..)| date.year()).into_iter().sorted_by_key(|candidate| candidate.0).collect_vec();
                 let ranks = (0..parameters.len())
                     .map(|parameter| {
                         let all = dates.iter().filter_map(|(_, means, _)| means[parameter]).sorted_by(f64::total_cmp).collect_vec();
@@ -225,7 +225,7 @@ where S: AsRef<Place>
                     .sorted_by_key(|&(_, total, _)| total)
                     .take(CANDIDATES)
                     .min_by(|(left_year, left_rank, left), (right_year, right_rank, right)| left.total_cmp(right).then(left_rank.cmp(right_rank)).then(left_year.cmp(right_year)))
-                    .map(|(candidate, _, _)| (month, candidate))
+                    .map(|(candidate, ..)| (month, candidate))
                     .ok_or(Refusal::Typical(month))
             })
             .collect::<Validated<Vec<_>, _>>()

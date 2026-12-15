@@ -152,11 +152,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let (rows, columns): (Vec<_>, Vec<_>) = (0..variables).flat_map(|column| (column / panel * panel..=column).map(move |row| (row, column))).unzip();
                 let entries = iter::zip(&rows, &columns).map(|(row, column)| f64::from(row == column) + (panel as f64).recip()).collect();
                 let weights = Coupling::Sparse.coefficients(variables);
-                let nonnegative = must(Block::new(
-                    NonnegativeConeT(variables),
-                    CscMatrix::new(variables, variables, (0..=variables).collect(), (0..variables).collect(), vec![-1.0; variables]),
-                    vec![0.0; variables],
-                ));
+                let nonnegative =
+                    must(Block::new(NonnegativeConeT(variables), CscMatrix::new(variables, variables, (0..=variables).collect(), (0..variables).collect(), vec![-1.0; variables]), vec![
+                        0.0;
+                        variables
+                    ]));
                 let solves = match start {
                     Start::Cold => 1,
                     Start::Warm => 2,

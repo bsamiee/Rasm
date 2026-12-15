@@ -169,7 +169,7 @@ pub fn trajectory(subsystems: Vec<Subsystem>, connections: &[Connection], grid: 
             let index = node.index();
             (
                 node,
-                couplings.iter().filter(|(target, _, _)| target.subsystem == index).map(|(target, reading, _)| (target.reference, reading)).unzip(),
+                couplings.iter().filter(|(target, ..)| target.subsystem == index).map(|(target, reading, _)| (target.reference, reading)).unzip(),
                 couplings.iter().map(|(_, reading, _)| reading).chain(&recorded).filter(|reading| reading.source.subsystem == index).map(|reading| (reading.source.reference, reading)).unzip(),
             )
         })
@@ -223,7 +223,7 @@ pub fn trajectory(subsystems: Vec<Subsystem>, connections: &[Connection], grid: 
     let (times, columns): (Vec<Time>, Vec<Vec<f64>>) = iter::once(initial).chain(steps).unzip();
     ordered
         .iter()
-        .map(|(node, _, _)| {
+        .map(|(node, ..)| {
             match &mut graph[*node] {
                 #[cfg(feature = "fmu")]
                 Subsystem::Fmu(fmu) => fmu.terminate(),

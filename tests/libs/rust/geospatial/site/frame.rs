@@ -47,7 +47,7 @@ fn local_true_north_ground_metres_match_geodesic_azimuth_and_distance(#[case] la
     let endpoint = frame.matrix(Toward::Grid).transform_point(&Point3::new(0.0, 100.0, 0.0));
     let reverse = Transformation::new(crs, Crs::WGS84, Context::default())?;
     let destination = reverse.apply(Point::new(endpoint.x, endpoint.y))?;
-    let (length, azimuth, _, _): (f64, f64, f64, f64) = Geodesic::wgs84().inverse(latitude, longitude, destination.y(), destination.x());
+    let (length, azimuth, ..): (f64, f64, f64, f64) = Geodesic::wgs84().inverse(latitude, longitude, destination.y(), destination.x());
     assert_abs_diff_eq!(azimuth, 0.0, epsilon = 0.01);
     assert_abs_diff_eq!(length, 100.0, epsilon = 0.001);
     Ok(())

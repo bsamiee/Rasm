@@ -80,7 +80,7 @@ pub fn outline(path: &BezPath, pen: &Pen, linetype: Option<&Linetype>, tolerance
 
 fn joined(pieces: &[(Cow<'_, [PathEl]>, f64, kurbo::Dashes)], tolerance: StrictlyPositiveFinite) -> impl Iterator<Item = PathEl> {
     let touching = move |end: Option<Point>, start: Option<Point>| end.zip(start).is_some_and(|(end, start)| end.distance(start) <= tolerance.get());
-    pieces.chunk_by(|(left, _, _), (right, _, _)| left.last().and_then(PathEl::end_point).is_some_and(|end| right.first() == Some(&PathEl::MoveTo(end)))).flat_map(move |group| {
+    pieces.chunk_by(|(left, ..), (right, ..)| left.last().and_then(PathEl::end_point).is_some_and(|end| right.first() == Some(&PathEl::MoveTo(end)))).flat_map(move |group| {
         let dashed = group.iter().map(|(piece, offset, pattern)| (piece.first(), kurbo::dash(piece.iter().copied(), *offset, pattern).collect::<BezPath>())).collect::<Vec<_>>();
         let parts = dashed
             .iter()

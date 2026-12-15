@@ -77,9 +77,9 @@ pub fn dependence(points: DMatrixView<'_, f64>, measure: Dependence) -> DMatrix<
     symmetric(&variables, |(left, left_ranks), (right, right_ranks)| {
         let complete = || iter::zip(left.iter().copied(), right.iter().copied()).filter(|(x, y)| x.is_finite() && y.is_finite());
         let moments = match (measure, left_ranks, right_ranks) {
-            (Dependence::Covariance | Dependence::Pearson, _, _) => complete().collect::<Covariance>(),
+            (Dependence::Covariance | Dependence::Pearson, ..) => complete().collect::<Covariance>(),
             (Dependence::Spearman, Some(x), Some(y)) => iter::zip(x.iter().copied(), y.iter().copied()).collect(),
-            (Dependence::Spearman, _, _) => {
+            (Dependence::Spearman, ..) => {
                 let (x, y): (Vec<f64>, Vec<f64>) = complete().unzip();
                 iter::zip(ranked(x), ranked(y)).collect()
             }

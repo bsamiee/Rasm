@@ -98,13 +98,10 @@ pub fn register(
     Icp { iterations, tolerance, max_correspondence_distance, overlap, kernel, metric }: Icp,
 ) -> impl Iterator<Item = Result<Registration, NEVec<ProximityError>>> {
     let kept = overlap.map(|overlap| (overlap.into_inner() * source.len().get() as f64).ceil().to_int_saturating::<usize>());
-    let normals = iter::repeat_n(
-        OnceLock::<Option<Unit<Vector3<f64>>>>::new(),
-        match (target, metric) {
-            (Target::Cloud(cloud), Metric::Plane(_)) => cloud.as_ref().size(),
-            (Target::Cloud(_), Metric::Point) | (Target::Assembly(_), Metric::Point | Metric::Plane(_)) => 0,
-        },
-    )
+    let normals = iter::repeat_n(OnceLock::<Option<Unit<Vector3<f64>>>>::new(), match (target, metric) {
+        (Target::Cloud(cloud), Metric::Plane(_)) => cloud.as_ref().size(),
+        (Target::Cloud(_), Metric::Point) | (Target::Assembly(_), Metric::Point | Metric::Plane(_)) => 0,
+    })
     .collect::<Box<[_]>>();
     let directions =
         |normal: Option<Unit<Vector3<f64>>>| normal.map_or_else(|| Either::Right([Vector3::x_axis(), Vector3::y_axis(), Vector3::z_axis()].into_iter()), |normal| Either::Left(iter::once(normal)));

@@ -128,10 +128,11 @@ fn arbitrary_biquad_q_refusal_names_second_stage() -> Result<(), SpectraError> {
     let actual = response(
         rate(8000.0)?,
         [Frequency::new::<hertz>(500.0)],
-        [
-            Stage::Butterworth { pass: Pass::Low(Frequency::new::<hertz>(2000.0)), order: const { NonZero::new(3).unwrap() } },
-            Stage::Section { filter: Type::LowPass, f0: Frequency::new::<hertz>(500.0), q_value: -0.5 },
-        ],
+        [Stage::Butterworth { pass: Pass::Low(Frequency::new::<hertz>(2000.0)), order: const { NonZero::new(3).unwrap() } }, Stage::Section {
+            filter: Type::LowPass,
+            f0: Frequency::new::<hertz>(500.0),
+            q_value: -0.5,
+        }],
         Direction::Forward,
     );
     assert_matches!(actual, Err(SpectraError::Filter { stage: 1, f0, refusal: Errors::NegativeQ, .. }) if (f0.value - 500.0).abs() < 1e-12);

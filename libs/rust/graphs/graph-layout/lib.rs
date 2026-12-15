@@ -228,7 +228,7 @@ fn offsets<S>(step: f64, edges: &[(EdgeIndex, NodeIndex, NodeIndex, S)]) -> Hash
                 _ => (0.0, 1),
             };
             let fanned = series(base).flat_map(|offset| [offset, -offset]).skip(skipped);
-            iter::zip(group, iter::zip(fanned, series(step))).map(move |(&(index, source, _, _), (offset, extra))| match (low == high, source == low) {
+            iter::zip(group, iter::zip(fanned, series(step))).map(move |(&(index, source, ..), (offset, extra))| match (low == high, source == low) {
                 (true, _) => (index, extra),
                 (false, true) => (index, offset),
                 (false, false) => (index, -offset),

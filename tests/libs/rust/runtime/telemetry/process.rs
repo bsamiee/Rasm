@@ -43,10 +43,15 @@ async fn fixture_reports_refused_env_and_reloads_only_unfixed_scope() -> Result<
     let output = rasm_testing::isolated(env!("CARGO_BIN_EXE_telemetry-fixture"), directory.path()).args(["--log-target", "stderr"]).env("OTEL_TRACES_EXPORTER", "unknown").output().await?;
     assert!(output.status.success(), "fixture status {}; stderr {}", output.status, String::from_utf8_lossy(&output.stderr));
     let records = decode(&output)?;
-    assert_eq!(
-        records.iter().filter_map(|record| record["body"].as_str()).collect::<Vec<_>>(),
-        vec!["setting ignored, default stands", "visible before reload", "external warning", "fixed error", "visible after reload", "reported filter", "inside request"]
-    );
+    assert_eq!(records.iter().filter_map(|record| record["body"].as_str()).collect::<Vec<_>>(), vec![
+        "setting ignored, default stands",
+        "visible before reload",
+        "external warning",
+        "fixed error",
+        "visible after reload",
+        "reported filter",
+        "inside request"
+    ]);
     assert_eq!(records[0]["attributes"]["setting"], "OTEL_TRACES_EXPORTER");
     assert_eq!(records[0]["attributes"]["value"], "unknown");
     assert_eq!(records[5]["attributes"]["level"], "debug");
@@ -61,10 +66,14 @@ async fn file_target_flushes_ndjson_and_mirrors_only_warning_text_to_stderr() ->
     assert!(output.status.success(), "fixture status {}; stderr {}", output.status, String::from_utf8_lossy(&output.stderr));
     let file = fs_err::tokio::read_to_string(dir.path().join("telemetry-fixture.log")).await?;
     let records = file.lines().map(|line| crate::json(line.as_bytes())).try_collect::<Vec<_>>()?;
-    assert_eq!(
-        records.iter().filter_map(|record| record["body"].as_str()).collect::<Vec<_>>(),
-        vec!["visible before reload", "external warning", "fixed error", "visible after reload", "reported filter", "inside request"]
-    );
+    assert_eq!(records.iter().filter_map(|record| record["body"].as_str()).collect::<Vec<_>>(), vec![
+        "visible before reload",
+        "external warning",
+        "fixed error",
+        "visible after reload",
+        "reported filter",
+        "inside request"
+    ]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(stderr.lines().count(), 2, "unexpected stderr {stderr}");
     assert!(stderr.contains("external warning") && stderr.contains("fixed error"), "expected both warning and error in stderr {stderr}");

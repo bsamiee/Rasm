@@ -82,28 +82,22 @@ fn all_14_si_quantity_kinds_and_aliases_decode_to_typed_quantities(#[case] kind_
 fn schema_diamond_inheritance_and_constraints_validate_and_refuse_conflicts() -> Result<(), Failure> {
     let mut definitions = IndexMap::new();
     definitions.insert("base".into(), obj_schema(vec![("a", vd(false, DataType::Integer))]));
-    definitions.insert(
-        "left".into(),
-        Schema {
-            uri: None,
-            value: ValueDescription {
-                data_type: DataType::Object { restrictions: Some(rasm_ifc::ObjectRestrictions { values: IndexMap::from([("b".into(), vd(true, DataType::Boolean))]) }) },
-                optional: false,
-                inherits: vec!["base".into()],
-            },
+    definitions.insert("left".into(), Schema {
+        uri: None,
+        value: ValueDescription {
+            data_type: DataType::Object { restrictions: Some(rasm_ifc::ObjectRestrictions { values: IndexMap::from([("b".into(), vd(true, DataType::Boolean))]) }) },
+            optional: false,
+            inherits: vec!["base".into()],
         },
-    );
-    definitions.insert(
-        "right".into(),
-        Schema {
-            uri: None,
-            value: ValueDescription {
-                data_type: DataType::Object { restrictions: Some(rasm_ifc::ObjectRestrictions { values: IndexMap::from([("c".into(), vd(false, DataType::String))]) }) },
-                optional: false,
-                inherits: vec!["base".into()],
-            },
+    });
+    definitions.insert("right".into(), Schema {
+        uri: None,
+        value: ValueDescription {
+            data_type: DataType::Object { restrictions: Some(rasm_ifc::ObjectRestrictions { values: IndexMap::from([("c".into(), vd(false, DataType::String))]) }) },
+            optional: false,
+            inherits: vec!["base".into()],
         },
-    );
+    });
     definitions
         .insert("diamond".into(), Schema { uri: None, value: ValueDescription { data_type: DataType::Object { restrictions: None }, optional: false, inherits: vec!["left".into(), "right".into()] } });
     definitions.insert("enum_t".into(), schema(DataType::Enum { restrictions: EnumRestrictions { options: vec!["A".into(), "B".into()] } }));

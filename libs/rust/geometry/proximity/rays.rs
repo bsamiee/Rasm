@@ -112,15 +112,11 @@ where
                     |node, best| node.aabb().add_half_extents(bounds.loosened(clearance).half_extents()).cast_local_ray(&path, best, true).unwrap_or(f64::MAX),
                     |leaf, best| {
                         let (element, element_pose, element_shape) = assembly.element(leaf)?;
-                        match query::cast_shapes(
-                            &pose,
-                            ray.dir,
-                            &*shape,
-                            element_pose,
-                            Vector::ZERO,
-                            &**element_shape,
-                            ShapeCastOptions { max_time_of_impact: best, target_distance: clearance, ..ShapeCastOptions::default() },
-                        ) {
+                        match query::cast_shapes(&pose, ray.dir, &*shape, element_pose, Vector::ZERO, &**element_shape, ShapeCastOptions {
+                            max_time_of_impact: best,
+                            target_distance: clearance,
+                            ..ShapeCastOptions::default()
+                        }) {
                             Ok(swept) => swept.map(|swept| (swept.time_of_impact, Ok((element, *element_pose, swept)))),
                             Err(Unsupported) => Some((f64::NEG_INFINITY, Err(ProximityError::Unsupported { left: body, right: element, shapes: [shape.shape_type(), element_shape.shape_type()] }))),
                         }

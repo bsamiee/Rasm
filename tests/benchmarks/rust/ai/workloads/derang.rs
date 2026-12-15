@@ -189,7 +189,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 }))
             },
             async |debugging: &Debugging| {
-                let answers = converse(&debugging.wire, debugging.edits.iter().map(|(request, _, _)| request)).await.or_refuse("breakpoint edits answered")?;
+                let answers = converse(&debugging.wire, debugging.edits.iter().map(|(request, ..)| request)).await.or_refuse("breakpoint edits answered")?;
                 let mut observed = debugging.observed.lock().await;
                 let paired = answers.into_iter().map(|answered| observed.try_recv().or_refuse("one adapter request per edit").map(|request| (answered, request))).collect::<Result<Vec<_>, _>>()?;
                 Refused::unless(observed.is_empty(), "adapter sends no additional breakpoint edits")?;

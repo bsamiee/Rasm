@@ -67,7 +67,7 @@ pub fn clip(elements: impl Into<StackSafe<Vec<Element>>>, region: &Region, keep:
     };
     let area = |shape: Region| -> Result<Option<Region>, LineworkError> {
         match (shape.contours.is_empty(), bounds.overlaps(shape.bounding_box()), invert) {
-            (true, _, _) | (false, false, false) => Ok(None),
+            (true, ..) | (false, false, false) => Ok(None),
             (false, false, true) => Ok(Some(shape)),
             (false, true, _) => regions::boolean(&shape, [region], op, tolerance).map(|remaining| Some(remaining).filter(|remaining| !remaining.contours.is_empty())),
         }

@@ -99,7 +99,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                         _ => Some((imported, ", which no exported signature takes or returns")),
                     });
                     match (exposed, tree.kind, original) {
-                        (Some((imported, reach)), _, _) => {
+                        (Some((imported, reach)), ..) => {
                             let path = tcx.def_path_str(imported);
                             emit(cx, REEXPORTED_DEPENDENCY, node, tree.prefix.span, format!("`pub use` exports `{path}`{reach}"), |diag| {
                                 diag.help(format!("delete the re-export and import `{path}` in each consumer"));

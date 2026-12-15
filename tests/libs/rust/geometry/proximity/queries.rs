@@ -88,14 +88,10 @@ fn bvh_project_and_containing_match_each_unpruned_shape(
         let expected: Vec<_> = all
             .into_iter()
             .map(|(element, projection, unsigned, inside)| {
-                (
-                    element,
-                    projection,
-                    match unsigned {
-                        magnitude if inside => -magnitude,
-                        magnitude => magnitude,
-                    },
-                )
+                (element, projection, match unsigned {
+                    magnitude if inside => -magnitude,
+                    magnitude => magnitude,
+                })
             })
             .filter(|(_, _, distance)| *distance <= radius)
             .sorted_by(|lhs, rhs| lhs.2.total_cmp(&rhs.2).then(lhs.0.cmp(&rhs.0)))
@@ -298,10 +294,11 @@ fn disconnected_clash_does_not_confuse_aabb_containment_with_solid_containment()
 #[test]
 fn separation_keeps_nearest_ball_when_contact_rounds_above_distance() -> Result<(), Failure> {
     let z = 2.768_347_551_435_824;
-    let balls = Assembly::new(
-        BvhBuildStrategy::Binned,
-        [(Isometry3::identity(), SharedShape::ball(0.3)), (Isometry3::identity(), SharedShape::ball(0.3)), (Isometry3::translation(0.0, 0.0, z), SharedShape::ball(0.3))],
-    )?;
+    let balls = Assembly::new(BvhBuildStrategy::Binned, [
+        (Isometry3::identity(), SharedShape::ball(0.3)),
+        (Isometry3::identity(), SharedShape::ball(0.3)),
+        (Isometry3::translation(0.0, 0.0, z), SharedShape::ball(0.3)),
+    ])?;
     let seps = separations(&balls, None, None, |_, _| true)?;
     let from_last = seps.iter().find(|pair| pair.left == 2).ok_or(Failure::Missing(Missing::NearestSeparationOfThirdBall))?;
     assert_matches!(from_last, rasm_proximity::Clash { right: 0 | 1, interference: Interference::Contact { dist, .. }, .. } if (dist - (z - 0.6)).abs() < 1e-12);

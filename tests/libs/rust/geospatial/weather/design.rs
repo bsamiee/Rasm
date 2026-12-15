@@ -42,12 +42,10 @@ fn design_returns_gumbel_levels_of_annual_maxima_and_minima() -> Result<(), Fail
     assert_eq!(annual.mean.map(|temperature| temperature.map(|value| value.get::<degree_celsius>())), [Some(32.0), Some(-8.0)]);
     assert_abs_diff_eq!(annual.deviation[0].ok_or(Failure::Missing(Missing::Deviation))?.get::<kelvin>(), 2.0, epsilon = 1.0e-9);
     assert_abs_diff_eq!(annual.deviation[1].ok_or(Failure::Missing(Missing::Deviation))?.get::<kelvin>(), 4.0, epsilon = 1.0e-9);
-    let return_levels = [
-        [33.438_890_404_346_37, -10.877_780_808_692_728],
-        [34.609_101_998_321_194, -13.218_203_996_642_384],
-        [35.731_597_054_343_89, -15.463_194_108_687_77],
-        [37.184_551_765_313_79, -18.369_103_530_627_59],
-    ];
+    let return_levels = [[33.438_890_404_346_37, -10.877_780_808_692_728], [34.609_101_998_321_194, -13.218_203_996_642_384], [35.731_597_054_343_89, -15.463_194_108_687_77], [
+        37.184_551_765_313_79,
+        -18.369_103_530_627_59,
+    ]];
     iter::zip(annual.returns, return_levels).try_for_each(|(got, expected)| -> Result<(), Failure> {
         let [high, low] = got;
         assert_abs_diff_eq!(high.ok_or(Failure::Missing(Missing::ReturnLevel))?.get::<degree_celsius>(), expected[0], epsilon = 1.0e-9);

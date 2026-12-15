@@ -151,10 +151,10 @@ fn authored_clip_only_paints_retained_side(#[case] keep: Side, #[case] expected:
 #[test]
 fn author_preserves_link_destinations_and_attachment_bytes() -> Result<(), Failure> {
     let page_one = rasm_drawing::pages::Page {
-        links: vec![
-            Link { area: Rect::new(10.0, 10.0, 40.0, 25.0), destination: Destination::Uri(Arc::from("https://example.invalid")) },
-            Link { area: Rect::new(50.0, 10.0, 80.0, 25.0), destination: Destination::Page { index: 1, area: None } },
-        ],
+        links: vec![Link { area: Rect::new(10.0, 10.0, 40.0, 25.0), destination: Destination::Uri(Arc::from("https://example.invalid")) }, Link {
+            area: Rect::new(50.0, 10.0, 80.0, 25.0),
+            destination: Destination::Page { index: 1, area: None },
+        }],
         ..simple_page(Size::new(200.0, 150.0), Vec::new())?
     };
     let page_two = simple_page(Size::new(90.0, 130.0), vec![Layer { name: Arc::from("Second"), elements: vec![rect_fill(Rect::new(20.0, 20.0, 60.0, 60.0), [0.2, 0.7, 0.3])?], .. }])?;

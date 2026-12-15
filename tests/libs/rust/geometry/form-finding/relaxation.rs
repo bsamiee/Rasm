@@ -39,11 +39,11 @@ fn cable_goes_slack_and_strut_resists_only_compression() -> Result<(), Failure> 
     )?;
     let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-9);
     let steps = const { NonZero::new(5_000).unwrap() };
-    let members = [
-        Member { stiffness: 10.0, rest: 3.0, response: Response::Cable },
-        Member { stiffness: 10.0, rest: 3.0, response: Response::Cable },
-        Member { stiffness: 10.0, rest: 2.5, response: Response::Strut },
-    ];
+    let members = [Member { stiffness: 10.0, rest: 3.0, response: Response::Cable }, Member { stiffness: 10.0, rest: 3.0, response: Response::Cable }, Member {
+        stiffness: 10.0,
+        rest: 2.5,
+        response: Response::Strut,
+    }];
     let form = relaxation::equilibrium(&network, &members, tolerance, steps)?;
     assert_abs_diff_eq!(form.forces[0], 0.0, epsilon = 1.0e-10);
     assert_abs_diff_eq!(form.forces[1], 0.0, epsilon = 1.0e-10);
@@ -57,10 +57,11 @@ fn cable_goes_slack_and_strut_resists_only_compression() -> Result<(), Failure> 
 #[case::slack_strut(Response::Strut, 0.5, -3.0, 0.0)]
 #[case::zero_rest_strut(Response::Strut, 0.0, -3.0, 0.0)]
 fn unilateral_members_obey_their_tension_domain(#[case] response: Response, #[case] rest: f64, #[case] load: f64, #[case] expected_force: f64) -> Result<(), Failure> {
-    let network = Network::new(
-        vec![Node::Support(Point3::origin()), Node::Free { position: Point3::new(0.8, 0.0, 0.0), load: Vector3::new(load, 0.0, 0.0) }, Node::Support(Point3::new(4.0, 0.0, 0.0))],
-        vec![[0, 1], [1, 2]],
-    )?;
+    let network =
+        Network::new(vec![Node::Support(Point3::origin()), Node::Free { position: Point3::new(0.8, 0.0, 0.0), load: Vector3::new(load, 0.0, 0.0) }, Node::Support(Point3::new(4.0, 0.0, 0.0))], vec![
+            [0, 1],
+            [1, 2],
+        ])?;
     let members = [Member { stiffness: 2.0, rest, response }, Member { stiffness: 1.0, rest: 0.0, response: Response::Bar }];
     let form = relaxation::equilibrium(&network, &members, as_const!(StrictlyPositiveFinite, 1.0e-10), const { NonZero::new(5_000).unwrap() })?;
     assert_abs_diff_eq!(form.positions[1].x, 1.0, epsilon = 1.0e-8);

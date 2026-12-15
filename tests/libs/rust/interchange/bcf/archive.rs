@@ -108,16 +108,13 @@ fn bcf3_write_then_read_is_idempotent_on_second_pass() -> Result<(), Failure> {
         ]),
         related_topics: IndexSet::from([tid2]),
         comments: IndexMap::from([
-            (
-                cid1,
-                Comment {
-                    date: timestamp("2026-03-15T12:00:00Z")?,
-                    author: text("a@example.com")?,
-                    remark: EitherOrBoth::Both(text("See camera")?, vid1),
-                    modified_date: Some(timestamp("2026-03-15T12:30:00Z")?),
-                    modified_author: Some(text("b@example.com")?),
-                },
-            ),
+            (cid1, Comment {
+                date: timestamp("2026-03-15T12:00:00Z")?,
+                author: text("a@example.com")?,
+                remark: EitherOrBoth::Both(text("See camera")?, vid1),
+                modified_date: Some(timestamp("2026-03-15T12:30:00Z")?),
+                modified_author: Some(text("b@example.com")?),
+            }),
             (cid2, Comment { date: timestamp("2026-03-15T13:00:00Z")?, author: text("b@example.com")?, remark: EitherOrBoth::Left(text("Text only")?), modified_date: None, modified_author: None }),
             (cid3, Comment { date: timestamp("2026-03-15T14:00:00Z")?, author: text("c@example.com")?, remark: EitherOrBoth::Right(vid2), modified_date: None, modified_author: None }),
         ]),
@@ -343,10 +340,13 @@ fn dangling_comment_viewpoint_and_document_reference_are_accumulated() -> Result
     let absent_vp = viewpoint_uuid(0x9001);
     let absent_doc = doc_uuid(0x9002);
     let mut topic = sample_topic("Dangling refs")?;
-    topic.comments.insert(
-        TypedUuid::<Comment>::from_u128(0x9003),
-        Comment { date: timestamp("2026-03-15T10:30:00Z")?, author: text("a@b.c")?, remark: EitherOrBoth::Right(absent_vp), modified_date: None, modified_author: None },
-    );
+    topic.comments.insert(TypedUuid::<Comment>::from_u128(0x9003), Comment {
+        date: timestamp("2026-03-15T10:30:00Z")?,
+        author: text("a@b.c")?,
+        remark: EitherOrBoth::Right(absent_vp),
+        modified_date: None,
+        modified_author: None,
+    });
     topic.document_references.insert(TypedUuid::<DocumentReference>::from_u128(0x9004), DocumentReference { target: Either::Left(absent_doc), description: None });
     let errors = match Issues::new(None, EnumMap::default(), IndexMap::new(), IndexMap::from([(tid, topic)])) {
         Err(errors) => Ok(errors),
@@ -483,10 +483,10 @@ fn camera_frame_roundtrips_within_machine_tolerance(
     let tid = topic_uuid(0xAA01);
     let vid = viewpoint_uuid(0xAA02);
     let mut topic = sample_topic("Prop")?;
-    topic.viewpoints.insert(
-        vid,
-        Viewpoint { visualization: Some(Visualization { components: Components::default(), camera, lines: Vec::new(), clipping_planes: Vec::new(), bitmaps: Vec::new() }), snapshot: None },
-    );
+    topic.viewpoints.insert(vid, Viewpoint {
+        visualization: Some(Visualization { components: Components::default(), camera, lines: Vec::new(), clipping_planes: Vec::new(), bitmaps: Vec::new() }),
+        snapshot: None,
+    });
     let issues = sample_issues(tid, topic)?;
     let bytes1 = write(&issues, Cursor::new(Vec::new()))?.into_inner();
     let pass1 = read(Cursor::new(&bytes1)).map_err(|errors| TestCaseError::fail(format!("{errors:?}")))?;

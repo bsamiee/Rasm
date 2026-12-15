@@ -82,10 +82,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                             .map(|(bound, member)| {
                                 let kind = if member.is_type() { ty::AliasTermKind::ProjectionTy { def_id: member.def_id } } else { ty::AliasTermKind::ProjectionConst { def_id: member.def_id } };
                                 let alias = ty::AliasTerm::new_from_args(tcx, kind, bound.skip_binder().args);
-                                bound.rebind(ty::ExistentialPredicate::Projection(ty::ExistentialProjection::erase_self_ty(
-                                    tcx,
-                                    ty::ProjectionClause { projection_term: alias, term: alias.to_term(tcx, ty::IsRigid::No) },
-                                )))
+                                bound.rebind(ty::ExistentialPredicate::Projection(ty::ExistentialProjection::erase_self_ty(tcx, ty::ProjectionClause {
+                                    projection_term: alias,
+                                    term: alias.to_term(tcx, ty::IsRigid::No),
+                                })))
                             });
                         let auto_traits = elaborate(tcx, param_env.caller_bounds().all_clauses(tcx).iter())
                             .filter_only_self()

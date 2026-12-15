@@ -97,7 +97,7 @@ pub fn truss(kind: Truss, cell: UnitCell, radius: impl Into<Tree>, fillet: f64) 
         Truss::Octet => joined(&corners, &faces, 8).chain(joined(&faces, &faces, 8)).collect(),
         Truss::Kelvin => {
             let nodes = iproduct!(0..3, 0..3, [-2, 2], [-1, 1])
-                .filter(|&(long, short, _, _)| long != short)
+                .filter(|&(long, short, ..)| long != short)
                 .map(|(long, short, across, along)| center + Vector3::ith(long, across) + Vector3::ith(short, along))
                 .collect::<Vec<_>>();
             joined(&nodes, &nodes, 2).collect()

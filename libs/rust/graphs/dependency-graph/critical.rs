@@ -103,7 +103,7 @@ where
                 .chain(bounds.into_iter().filter_map(|(event, bounds)| limit(bounds).map(|date| Ok((event, date)))))
                 .try_fold(bound(origin)?, |dates, candidate| match candidate? {
                     (near, date) if date.cmp(&dates[near]) == tighter => bound((near, date)),
-                    (_, _) => Ok(dates),
+                    (..) => Ok(dates),
                 })
         })
         .into_iter()

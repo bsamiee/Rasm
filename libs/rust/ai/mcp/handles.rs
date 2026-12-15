@@ -40,7 +40,7 @@ struct Store<K, V> {
 impl<K: Copy + Ord, V> Store<K, V> {
     fn end(&mut self, handle: K, by: Ending) -> Option<V> {
         const ENDED: usize = 64;
-        let (value, _, _) = self.live.remove(&handle)?;
+        let (value, ..) = self.live.remove(&handle)?;
         self.ended.push_front((handle, by, Timestamp::now()));
         self.ended.truncate(ENDED);
         Some(value)
@@ -102,7 +102,7 @@ where
                 *deadline = time::sleep(self.retention.unsigned_abs()).deadline();
                 Ok(value.clone())
             }
-            None => Err(store.ended.iter().find(|(ended, _, _)| *ended == handle).map_or(HandleError::Unknown { handle, started: self.started }, |&(_, by, at)| HandleError::Ended { handle, by, at })),
+            None => Err(store.ended.iter().find(|(ended, ..)| *ended == handle).map_or(HandleError::Unknown { handle, started: self.started }, |&(_, by, at)| HandleError::Ended { handle, by, at })),
         })
     }
 

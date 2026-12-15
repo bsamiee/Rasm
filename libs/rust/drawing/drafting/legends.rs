@@ -119,17 +119,14 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                     .and_then(|(color, opacity)| filled(basis * Rect::new(near, 0.0, far, thickness).to_path(accuracy), FillRule::NonZero, color, opacity, style.tolerance))
             });
             let along = |value: f64| length * (value - low) / span;
-            joined(
-                fills,
-                [graduated(
-                    typesetter,
-                    style,
-                    basis,
-                    Size::new(length, thickness),
-                    ticks.iter().map(|&value| (along(value), Some(notation::decimal(decimal, value, Sign::Negative)))),
-                    (Vec2::new(1.0, 0.0), anchor, baseline),
-                )],
-            )
+            joined(fills, [graduated(
+                typesetter,
+                style,
+                basis,
+                Size::new(length, thickness),
+                ticks.iter().map(|&value| (along(value), Some(notation::decimal(decimal, value, Sign::Negative)))),
+                (Vec2::new(1.0, 0.0), anchor, baseline),
+            )])
         }
     }
 }

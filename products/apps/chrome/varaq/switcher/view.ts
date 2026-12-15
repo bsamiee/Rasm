@@ -247,7 +247,12 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
                     Reveal: () => (KeyboardSession.State.guards.Arming($.model.session) ? $.evolve({ session: stepSession($.model.session, KeyboardSession.Event.cases.ArmElapsed.make({ at: Defaults.armDelayMs })) }).run(focusQuery) : $.model),
                     Released: () => applySession(KeyboardSession.Event.cases.ModifierReleased.make({})),
                     Theme: () => $.model,
-                    Updated: ({ tabs, closed, replaced }) => syncWith({ pool: { ...$.model.pool, open: tabs, closed } }, true, Option.flatMap($.model.strip.activeId, (key) => Rank.successor(key, replaced))),
+                    Updated: ({ tabs, closed, replaced }) =>
+                        syncWith(
+                            { pool: { ...$.model.pool, open: tabs, closed } },
+                            true,
+                            Option.flatMap($.model.strip.activeId, (key) => Rank.successor(key, replaced)),
+                        ),
                     Thumb: ({ url, blob }) => $.evolve({ thumbs: { ...$.model.thumbs, [url]: blob } }),
                     Close: () => ($.model.mode === 'popup' ? $.run(closeSelf.make({})) : $.model),
                 }),

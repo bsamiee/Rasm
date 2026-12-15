@@ -369,12 +369,10 @@ fn power_law_matches_ashrae_terrain_coefficients(#[case] site: Terrain, #[case] 
 fn wind_power_profile_plateaus_at_boundary_layer_and_zero_exponent() -> Result<(), Failure> {
     let plateau = wind(Velocity::new::<meter_per_second>(6.0), Length::new::<meter>(500.0), Length::new::<meter>(500.0), Profile::Power { site: Terrain::City, station: Terrain::Ocean })?;
     assert_abs_diff_eq!(plateau.get::<meter_per_second>(), 6.0, epsilon = 1.0e-12);
-    let speed = wind(
-        Velocity::new::<meter_per_second>(6.0),
-        Length::new::<meter>(1.0),
-        Length::new::<meter>(10.0),
-        Profile::Power { site: Terrain::Stated { exponent: 0.0, thickness: Length::new::<meter>(100.0) }, station: Terrain::Stated { exponent: 0.0, thickness: Length::new::<meter>(100.0) } },
-    )?;
+    let speed = wind(Velocity::new::<meter_per_second>(6.0), Length::new::<meter>(1.0), Length::new::<meter>(10.0), Profile::Power {
+        site: Terrain::Stated { exponent: 0.0, thickness: Length::new::<meter>(100.0) },
+        station: Terrain::Stated { exponent: 0.0, thickness: Length::new::<meter>(100.0) },
+    })?;
     assert_abs_diff_eq!(speed.get::<meter_per_second>(), 6.0, epsilon = 1.0e-12);
     Ok(())
 }
@@ -391,23 +389,19 @@ fn wind_power_accumulates_invalid_geometry_and_speed() {
 
 #[test]
 fn logarithmic_profile_matches_oke_displaced_height_equation() -> Result<(), Failure> {
-    let speed = wind(
-        Velocity::new::<meter_per_second>(7.0),
-        Length::new::<meter>(12.0),
-        Length::new::<meter>(32.0),
-        Profile::Logarithmic { roughness: Length::new::<meter>(0.5), displacement: Length::new::<meter>(2.0) },
-    )?;
+    let speed = wind(Velocity::new::<meter_per_second>(7.0), Length::new::<meter>(12.0), Length::new::<meter>(32.0), Profile::Logarithmic {
+        roughness: Length::new::<meter>(0.5),
+        displacement: Length::new::<meter>(2.0),
+    })?;
     assert_abs_diff_eq!(speed.get::<meter_per_second>(), 9.567_080_539_394_592, epsilon = 1.0e-10);
     Ok(())
 }
 
 #[test]
 fn log_profile_rejects_target_below_displacement() {
-    let got = wind(
-        Velocity::new::<meter_per_second>(7.0),
-        Length::new::<meter>(12.0),
-        Length::new::<meter>(2.0),
-        Profile::Logarithmic { roughness: Length::new::<meter>(0.5), displacement: Length::new::<meter>(2.0) },
-    );
+    let got = wind(Velocity::new::<meter_per_second>(7.0), Length::new::<meter>(12.0), Length::new::<meter>(2.0), Profile::Logarithmic {
+        roughness: Length::new::<meter>(0.5),
+        displacement: Length::new::<meter>(2.0),
+    });
     assert_matches!(got, Err(WeatherError::Wind(ScaleWindSpeedLogError::TargetMinusDisplacementNotAboveRoughness)));
 }

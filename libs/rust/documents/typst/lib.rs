@@ -205,7 +205,7 @@ impl Files {
                     None => roots.get_or_insert(spec.clone(), opened(packages.obtain(spec)?)?),
                 })
             }
-            (VirtualRoot::Package(spec), _, _) => Err(FileError::Package(PackageError::NotFound(spec.clone()))),
+            (VirtualRoot::Package(spec), ..) => Err(FileError::Package(PackageError::NotFound(spec.clone()))),
         }
     }
 

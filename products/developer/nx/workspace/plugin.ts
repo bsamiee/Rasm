@@ -33,11 +33,7 @@ const PLUGIN_CONFORMANCE_INPUTS: Record.ReadonlyRecord<string, readonly string[]
 };
 const HOOKS = '.config/hk.pkl';
 const AST_GREP = 'sgconfig.yml';
-const AstGrepProject = Schema.Struct({
-    ruleDirs: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-    utilDirs: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-    testConfigs: Schema.Struct({ testDir: Schema.String, snapshotDir: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
-});
+const AstGrepProject = Schema.Struct({ ruleDirs: Schema.String.pipe(Schema.Array, Schema.optionalKey), utilDirs: Schema.String.pipe(Schema.Array, Schema.optionalKey), testConfigs: Schema.Struct({ testDir: Schema.String, snapshotDir: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey) });
 const UPDATE_ACTIONS = String.raw`set -euo pipefail
 mode=$1
 shift

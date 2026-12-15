@@ -218,7 +218,7 @@ pub fn measure(boundary: &Boundary) -> Survey {
             }
         })
         .map(|line| {
-            let (distance, bearing, _, _): (f64, f64, f64, f64) = geodesic.inverse(line.start.y, line.start.x, line.end.y, line.end.x);
+            let (distance, bearing, ..): (f64, f64, f64, f64) = geodesic.inverse(line.start.y, line.start.x, line.end.y, line.end.x);
             (line, Angle::new::<degree>(bearing.rem_euclid(Angle::FULL_TURN.get::<degree>())), Length::new::<meter>(distance))
         })
         .collect::<Vec<_>>();

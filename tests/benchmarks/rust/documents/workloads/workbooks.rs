@@ -227,17 +227,10 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     (1..=rows)
                         .flat_map(|row| {
                             let formulas = match formula {
-                                Formula::Sum => [
-                                    format!("A{row}*B{row}"),
-                                    format!("E{row}+C{row}"),
-                                    format!("SUM(E{row}:F{row})"),
-                                    format!("G{row}-D{row}"),
-                                    format!("H{row}*2"),
-                                    match row {
-                                        1 => format!("SUM(H{row}:I{row})"),
-                                        _ => format!("SUM(H{row}:I{row},J{})", row - 1),
-                                    },
-                                ],
+                                Formula::Sum => [format!("A{row}*B{row}"), format!("E{row}+C{row}"), format!("SUM(E{row}:F{row})"), format!("G{row}-D{row}"), format!("H{row}*2"), match row {
+                                    1 => format!("SUM(H{row}:I{row})"),
+                                    _ => format!("SUM(H{row}:I{row},J{})", row - 1),
+                                }],
                                 Formula::Lookup => [
                                     format!("VLOOKUP(A{row},$L$1:$M${RATES},2,FALSE)"),
                                     format!("E{row}*B{row}"),
@@ -357,13 +350,10 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     let mut generator = ChaCha8Rng::seed_from_u64(SEED);
                     let mut block = Range::new((0, 0), (rows - 1, SPAN - 1));
                     iproduct!(0..rows, 0..SPAN).for_each(|(row, column)| {
-                        block.set_value(
-                            (row, column),
-                            match column {
-                                0 => Data::String(format!("W-{row:06}")),
-                                _ => Data::Float(f64::from(generator.random_range(400..3_000_u32)) / 4.0),
-                            },
-                        );
+                        block.set_value((row, column), match column {
+                            0 => Data::String(format!("W-{row:06}")),
+                            _ => Data::Float(f64::from(generator.random_range(400..3_000_u32)) / 4.0),
+                        });
                     });
                     Template { book, block, sheet: name, rows }
                 },

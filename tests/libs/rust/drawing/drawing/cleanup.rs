@@ -44,11 +44,12 @@ fn clip_trims_strokes_fills_hatches_and_wraps_maskable_elements(#[case] side: Si
     let pattern = Pattern { families: nev![Family::try_new(Descriptor { angle: Angle::new::<radian>(0.0), origin: Point::ORIGIN, delta: Vec2::new(0.0, 2.0), dashes: None })?], target: Target::Model };
     let text = Text { content: Arc::from("NOTE"), family: FontFamily::Single(GenericFamily::SansSerif.into()), size: as_const!(StrictlyPositiveFinite, 2.5), placement: Placement::default(), .. };
     let nested_mask = Region::new(Rect::new(2.0, 4.0, 8.0, 6.0), FillRule::NonZero, TOLERANCE)?;
-    let maskable = vec![
-        Element::Text { text, color: pen(0.0).color, .. },
-        Element::Glyphs { run: sample_glyph_run(Target::Model, Placement::default()), color: pen(0.0).color, .. },
-        Element::Placed { content: Content::Svg(Arc::from(b"<svg/>".as_slice())), placement: Placement::default(), .. },
-    ];
+    let maskable =
+        vec![Element::Text { text, color: pen(0.0).color, .. }, Element::Glyphs { run: sample_glyph_run(Target::Model, Placement::default()), color: pen(0.0).color, .. }, Element::Placed {
+            content: Content::Svg(Arc::from(b"<svg/>".as_slice())),
+            placement: Placement::default(),
+            ..
+        }];
     let elements = vec![
         stroke_line((0.0, 5.0), (10.0, 5.0), 1.0)?,
         Element::Fill { region: full_square.clone(), color: pen(0.5).color, .. },

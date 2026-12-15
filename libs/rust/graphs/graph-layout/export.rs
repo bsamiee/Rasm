@@ -165,9 +165,9 @@ where
                         Some((character, next, *odd))
                     })
                     .format_with("", |escaped, sink| match escaped {
-                        ('"', _, _) => sink(&"\\\""),
+                        ('"', ..) => sink(&"\\\""),
                         ('\\', Some('"' | '\n') | None, true) => sink(&"\\\\"),
-                        (character, _, _) => sink(&character),
+                        (character, ..) => sink(&character),
                     })
             )
         })

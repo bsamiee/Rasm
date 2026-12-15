@@ -31,16 +31,13 @@ fn write_and_read_roundtrip_across_all_three_cad_formats(#[case] format: Format)
     assert!(bytes.starts_with(signature), "{format} header: {:?}", &bytes[..bytes.len().min(32)]);
     let ticks = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&ticks);
-    let outcome = read(
-        Cursor::new(bytes),
-        Reading {
-            options: DwgReadOptions::default(),
-            progress: Some(Arc::new(move |_| {
-                counter.fetch_add(1, Ordering::Relaxed);
-            })),
-            ..
-        },
-    )?;
+    let outcome = read(Cursor::new(bytes), Reading {
+        options: DwgReadOptions::default(),
+        progress: Some(Arc::new(move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        })),
+        ..
+    })?;
     let lines: Vec<_> = outcome
         .document
         .entities()

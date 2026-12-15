@@ -495,8 +495,8 @@ impl Core {
             Released::Process { observed, suspension, resume_fault } => {
                 let current = OptionFuture::from(cached.map(|_| observed.refresh())).await.unwrap_or(Ok(Some(*observed)));
                 match (current, resume_fault, suspension) {
-                    (Ok(None), _, _) => DetachOutcome::Ended,
-                    (Err(error), _, _) => DetachOutcome::Unread(Arc::new(error)),
+                    (Ok(None), ..) => DetachOutcome::Ended,
+                    (Err(error), ..) => DetachOutcome::Unread(Arc::new(error)),
                     (Ok(Some(_)), Some(error), _) => DetachOutcome::Unread(Arc::clone(error)),
                     (Ok(Some(_)), None, Some(suspension)) => DetachOutcome::Suspension(*suspension),
                     (Ok(Some(ProcessObservation { liveness, .. })), None, None) => DetachOutcome::Live(liveness),

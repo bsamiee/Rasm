@@ -72,14 +72,11 @@ fn start() -> Result<Timestamp, jiff::Error> { "2024-03-20T11:30:00Z".parse() }
 #[test]
 fn timeline_reports_all_invalid_record_fields() -> Result<(), Failure> {
     let start = start()?;
-    let outcome = Hours::try_new(
-        (),
-        vec![
-            hour(start, 0, 3600)?,
-            Hour { dry_bulb: Some(ThermodynamicTemperature::new::<kelvin>(f64::NAN)), present_weather: Some([0, 1, 2, 3, 4, 5, 6, 7, 10]), ..hour(start, 1800, 3600)? },
-            hour(start, 7200, 0)?,
-        ],
-    );
+    let outcome = Hours::try_new((), vec![
+        hour(start, 0, 3600)?,
+        Hour { dry_bulb: Some(ThermodynamicTemperature::new::<kelvin>(f64::NAN)), present_weather: Some([0, 1, 2, 3, 4, 5, 6, 7, 10]), ..hour(start, 1800, 3600)? },
+        hour(start, 7200, 0)?,
+    ]);
     assert_matches!(outcome, Err(WeatherError::Refused { refusals }) if refusals.iter().copied().collect::<Vec<_>>() == [
         Refusal::Hour { index: 1, defect: Defect::Interval },
         Refusal::Hour { index: 1, defect: Defect::NonFinite },
@@ -104,23 +101,20 @@ fn resampling_refuses_impossible_resolution(#[case] seconds: i64) -> Result<(), 
 #[test]
 fn half_hour_upsampling_interpolates_state_and_flux_at_their_distinct_times() -> Result<(), Failure> {
     let start = start()?;
-    let hours = Hours::try_new(
-        (),
-        vec![
-            Hour {
-                dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(10.0)),
-                global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(100.0)),
-                wind_direction: Some(Angle::new::<degree>(350.0)),
-                ..hour(start, 0, 3600)?
-            },
-            Hour {
-                dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(30.0)),
-                global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(300.0)),
-                wind_direction: Some(Angle::new::<degree>(10.0)),
-                ..hour(start, 3600, 3600)?
-            },
-        ],
-    )?;
+    let hours = Hours::try_new((), vec![
+        Hour {
+            dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(10.0)),
+            global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(100.0)),
+            wind_direction: Some(Angle::new::<degree>(350.0)),
+            ..hour(start, 0, 3600)?
+        },
+        Hour {
+            dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(30.0)),
+            global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(300.0)),
+            wind_direction: Some(Angle::new::<degree>(10.0)),
+            ..hour(start, 3600, 3600)?
+        },
+    ])?;
     let sampled = resampled(&hours, SignedDuration::from_secs(1800), SignedDuration::ZERO)?;
     let records: &[Hour] = sampled.as_ref();
     assert_eq!(records.iter().map(|hour| hour.interval.end.duration_since(start).as_secs()).collect::<Vec<_>>(), [1800, 3600, 5400, 7200]);
@@ -136,19 +130,17 @@ fn half_hour_upsampling_interpolates_state_and_flux_at_their_distinct_times() ->
 #[test]
 fn coarsening_preserves_endpoint_state_and_duration_weighted_flux() -> Result<(), Failure> {
     let start = start()?;
-    let hours = Hours::try_new(
-        (),
-        vec![
-            Hour { dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(5.0)), global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(80.0)), ..hour(start, 0, 1800)? },
-            Hour { dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(23.0)), global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(240.0)), ..hour(start, 1800, 5400)? },
-        ],
-    )?;
+    let hours = Hours::try_new((), vec![
+        Hour { dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(5.0)), global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(80.0)), ..hour(start, 0, 1800)? },
+        Hour { dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(23.0)), global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(240.0)), ..hour(start, 1800, 5400)? },
+    ])?;
     let sampled = resampled(&hours, SignedDuration::from_secs(7200), SignedDuration::ZERO)?;
     let records: &[Hour] = sampled.as_ref();
-    assert_eq!(
-        records,
-        [Hour { dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(23.0)), global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(200.0)), ..hour(start, 0, 7200)? }]
-    );
+    assert_eq!(records, [Hour {
+        dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(23.0)),
+        global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(200.0)),
+        ..hour(start, 0, 7200)?
+    }]);
     Ok(())
 }
 
@@ -157,14 +149,10 @@ fn coarsening_preserves_endpoint_state_and_duration_weighted_flux() -> Result<()
 #[case::exact_limit(7200, Some(20.0))]
 fn an_observation_gap_is_interpolated_only_when_bounded(#[case] gap: i64, #[case] expected: Option<f64>) -> Result<(), Failure> {
     let start = start()?;
-    let hours = Hours::try_new(
-        (),
-        vec![
-            Hour { dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(10.0)), ..hour(start, 0, 3600)? },
-            hour(start, 3600, 3600)?,
-            Hour { dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(30.0)), ..hour(start, 7200, 3600)? },
-        ],
-    )?;
+    let hours = Hours::try_new((), vec![Hour { dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(10.0)), ..hour(start, 0, 3600)? }, hour(start, 3600, 3600)?, Hour {
+        dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(30.0)),
+        ..hour(start, 7200, 3600)?
+    }])?;
     let sampled = resampled(&hours, SignedDuration::from_secs(3600), SignedDuration::from_secs(gap))?;
     let records: &[Hour] = sampled.as_ref();
     assert_eq!(records.iter().map(|hour| hour.dry_bulb.map(|value| value.get::<degree_celsius>())).collect::<Vec<_>>(), [Some(10.0), expected, Some(30.0)]);
@@ -174,19 +162,18 @@ fn an_observation_gap_is_interpolated_only_when_bounded(#[case] gap: i64, #[case
 #[test]
 fn disjoint_intervals_are_not_fabricated_even_when_gap_allows_interpolation() -> Result<(), Failure> {
     let start = start()?;
-    let hours = Hours::try_new(
-        (),
-        vec![
-            Hour { dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(8.0)), ..hour(start, 0, 3600)? },
-            Hour { dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(24.0)), ..hour(start, 10_800, 3600)? },
-        ],
-    )?;
+    let hours = Hours::try_new((), vec![Hour { dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(8.0)), ..hour(start, 0, 3600)? }, Hour {
+        dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(24.0)),
+        ..hour(start, 10_800, 3600)?
+    }])?;
     let sampled = resampled(&hours, SignedDuration::from_secs(1800), SignedDuration::from_secs(14_400))?;
     let records: &[Hour] = sampled.as_ref();
-    assert_eq!(
-        records.iter().map(|hour| (hour.interval.start.duration_since(start).as_secs(), hour.dry_bulb.map(|value| value.get::<degree_celsius>()))).collect::<Vec<_>>(),
-        [(0, Some(8.0)), (1800, Some(8.0)), (10_800, Some(24.0)), (12_600, Some(24.0))]
-    );
+    assert_eq!(records.iter().map(|hour| (hour.interval.start.duration_since(start).as_secs(), hour.dry_bulb.map(|value| value.get::<degree_celsius>()))).collect::<Vec<_>>(), [
+        (0, Some(8.0)),
+        (1800, Some(8.0)),
+        (10_800, Some(24.0)),
+        (12_600, Some(24.0))
+    ]);
     Ok(())
 }
 
@@ -206,10 +193,10 @@ fn precipitation_depth_is_conserved_at_finer_and_coarser_steps(
     let sum = found.iter().sum::<f64>();
     let expected = depths.iter().sum::<f64>();
     prop_assert!((sum - expected).abs() < 1.0e-9, "expected {expected} mm, found {sum} mm for step {step}s");
-    prop_assert_eq!(
-        records.iter().map(|hour| hour.precipitation_period.map(|value| value.get::<second>())).collect::<Vec<_>>(),
-        vec![Some(SignedDuration::from_secs(step).as_secs_f64()); usize::try_from(14_400 / step)?]
-    );
+    prop_assert_eq!(records.iter().map(|hour| hour.precipitation_period.map(|value| value.get::<second>())).collect::<Vec<_>>(), vec![
+        Some(SignedDuration::from_secs(step).as_secs_f64());
+        usize::try_from(14_400 / step)?
+    ]);
     Ok(())
 }
 
@@ -266,15 +253,12 @@ fn completion_recovers_the_missing_solar_component(#[case] direct: Option<f64>, 
     let cosine = solar.zenith_angle().to_radians().cos();
     let global = 500.0_f64.mul_add(cosine, 200.0);
     let filled = completed(
-        &Hours::try_new(
-            site,
-            vec![Hour {
-                global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(global)),
-                direct_irradiance: direct.map(HeatFluxDensity::new::<watt_per_square_meter>),
-                diffuse_irradiance: diffuse.map(HeatFluxDensity::new::<watt_per_square_meter>),
-                ..interval
-            }],
-        )?
+        &Hours::try_new(site, vec![Hour {
+            global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(global)),
+            direct_irradiance: direct.map(HeatFluxDensity::new::<watt_per_square_meter>),
+            diffuse_irradiance: diffuse.map(HeatFluxDensity::new::<watt_per_square_meter>),
+            ..interval
+        }])?
         .lit(None, None)?,
     )?;
     let records: &[Hour] = filled.as_ref();
@@ -306,15 +290,12 @@ fn completed_extraterrestrial_irradiance_is_zero_at_night_and_near_solar_constan
 fn clark_allen_infrared_follows_the_energyplus_reference(#[case] cover: f64, #[case] infrared: f64) -> Result<(), Failure> {
     let start = start()?;
     let filled = completed(
-        &Hours::try_new(
-            place(0.0)?,
-            vec![Hour {
-                dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(20.0)),
-                dew_point: Some(ThermodynamicTemperature::new::<degree_celsius>(10.0)),
-                opaque_sky_cover: Some(Ratio::new::<ratio>(cover)),
-                ..hour(start, 0, 3600)?
-            }],
-        )?
+        &Hours::try_new(place(0.0)?, vec![Hour {
+            dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(20.0)),
+            dew_point: Some(ThermodynamicTemperature::new::<degree_celsius>(10.0)),
+            opaque_sky_cover: Some(Ratio::new::<ratio>(cover)),
+            ..hour(start, 0, 3600)?
+        }])?
         .lit(None, None)?,
     )?;
     let records: &[Hour] = filled.as_ref();
@@ -327,10 +308,12 @@ fn completion_derives_saturation_dewpoint_but_retains_explicit_irradiance() -> R
     let start = start()?;
     let measured = HeatFluxDensity::new::<watt_per_square_meter>(325.0);
     let filled = completed(
-        &Hours::try_new(
-            place(0.0)?,
-            vec![Hour { dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(23.0)), relative_humidity: Some(Ratio::new::<ratio>(1.0)), infrared: Some(measured), ..hour(start, 0, 3600)? }],
-        )?
+        &Hours::try_new(place(0.0)?, vec![Hour {
+            dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(23.0)),
+            relative_humidity: Some(Ratio::new::<ratio>(1.0)),
+            infrared: Some(measured),
+            ..hour(start, 0, 3600)?
+        }])?
         .lit(None, None)?,
     )?;
     let records: &[Hour] = filled.as_ref();
@@ -356,10 +339,11 @@ fn empty_timeline_stays_empty_across_resampling() -> Result<(), Failure> {
 #[case::two_and_half_kilometres(2500.0, 271.90, 74_682.0)]
 #[case::four_and_half_kilometres(4500.0, 258.90, 57_728.0)]
 fn elevation_correction_matches_international_standard_atmosphere(#[case] altitude: f64, #[case] kelvins: f64, #[case] pascals: f64) -> Result<(), Failure> {
-    let hours = Hours::try_new(
-        place(altitude)?,
-        vec![Hour { dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(15.0)), pressure: Some(Pressure::new::<pascal>(101_325.0)), ..hour(start()?, 0, 3600)? }],
-    )?;
+    let hours = Hours::try_new(place(altitude)?, vec![Hour {
+        dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(15.0)),
+        pressure: Some(Pressure::new::<pascal>(101_325.0)),
+        ..hour(start()?, 0, 3600)?
+    }])?;
     let found = elevated(&hours, Length::new::<meter>(0.0))?;
     let records: &[Hour] = found.as_ref();
     assert_abs_diff_eq!(records[0].dry_bulb.ok_or(Failure::Missing(Missing::DryBulb))?.get::<kelvin>(), kelvins, epsilon = 1.0e-9);

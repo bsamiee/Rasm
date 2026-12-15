@@ -38,7 +38,7 @@ pub fn mesh(shape: &Shape, evaluation: &Evaluation<'_>, size: f64, boundary: Bou
     subdivide(evaluation.cancel.as_ref(), depth, centered(octree), (), &mut |(), cell, leaf| {
         let enclosure = interval(&mut evaluator, shape, &vars, cell)?;
         match (Classification::from(enclosure), enclosure.lower().is_finite() && enclosure.upper().is_finite(), leaf) {
-            (Classification::Inside | Classification::Outside, _, _) | (Classification::Straddling, true, _) => Ok(ControlFlow::Break(())),
+            (Classification::Inside | Classification::Outside, ..) | (Classification::Straddling, true, _) => Ok(ControlFlow::Break(())),
             (Classification::Straddling, false, false) => Ok(ControlFlow::Continue(())),
             (Classification::Straddling, false, true) => Err(ImplicitError::Singular { cell: span(domain.center, cell) }),
         }

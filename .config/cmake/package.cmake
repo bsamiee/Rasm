@@ -64,7 +64,10 @@ function(set_member_options)
         if(APPLE)
             set(lto_cache "$<$<CONFIG:Release>:LINKER:-cache_path_lto,${TOOLCHAIN_LTO_CACHE_DIR}>" "$<$<CONFIG:Release>:LINKER:-prune_after_lto,${TOOLCHAIN_LTO_CACHE_EXPIRATION}>")
         else()
-            set(lto_cache "$<$<CONFIG:Release>:LINKER:--thinlto-cache-dir=${TOOLCHAIN_LTO_CACHE_DIR}>" "$<$<CONFIG:Release>:LINKER:--thinlto-cache-policy=prune_after=${TOOLCHAIN_LTO_CACHE_EXPIRATION}s>")
+            set(lto_cache
+                "$<$<CONFIG:Release>:LINKER:--thinlto-cache-dir=${TOOLCHAIN_LTO_CACHE_DIR}>"
+                "$<$<CONFIG:Release>:LINKER:--thinlto-cache-policy=prune_after=${TOOLCHAIN_LTO_CACHE_EXPIRATION}s>"
+            )
         endif()
     endif()
     if(DEFINED CMAKE_CXX_CLANG_TIDY AND CMAKE_CXX_CLANG_TIDY)

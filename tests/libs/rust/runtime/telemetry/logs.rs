@@ -91,10 +91,11 @@ fn attached_remote_context_correlates_event() -> Result<(), Failure> {
         tracing::info!("remote operation");
     });
     let records = output.records()?;
-    assert_eq!(
-        records.iter().map(|record| (&record["trace_id"], &record["span_id"], &record["trace_flags"])).collect::<Vec<_>>(),
-        vec![(&json!("21212121212121212121212121212121"), &json!("5353535353535353"), &json!("01"))]
-    );
+    assert_eq!(records.iter().map(|record| (&record["trace_id"], &record["span_id"], &record["trace_flags"])).collect::<Vec<_>>(), vec![(
+        &json!("21212121212121212121212121212121"),
+        &json!("5353535353535353"),
+        &json!("01")
+    )]);
     Ok(())
 }
 
@@ -126,10 +127,12 @@ fn panic_event_uses_fatal_severity_without_replacing_explicit_location() -> Resu
         tracing::error!(name: "panic", { {"code.file.path"} = "origin.rs", {"code.line.number"} = 47 }, "panicked");
     });
     let records = output.records()?;
-    assert_eq!(
-        records.iter().map(|record| (&record["severity_text"], &record["severity_number"], &record["body"], &record["attributes"])).collect::<Vec<_>>(),
-        vec![(&json!("FATAL"), &json!(21), &json!("panicked"), &json!({"code.file.path":"origin.rs","code.line.number":47}))]
-    );
+    assert_eq!(records.iter().map(|record| (&record["severity_text"], &record["severity_number"], &record["body"], &record["attributes"])).collect::<Vec<_>>(), vec![(
+        &json!("FATAL"),
+        &json!(21),
+        &json!("panicked"),
+        &json!({"code.file.path":"origin.rs","code.line.number":47})
+    )]);
     Ok(())
 }
 
@@ -141,10 +144,11 @@ fn forwarded_log_record_keeps_original_scope_and_attributes_without_bridge_field
         log::warn!(target: "legacy::module", "forwarded warning");
     });
     let records = output.records()?;
-    assert_eq!(
-        records.iter().map(|record| (&record["scope"], &record["severity_number"], &record["body"])).collect::<Vec<_>>(),
-        vec![(&json!("legacy::module"), &json!(13), &json!("forwarded warning"))]
-    );
+    assert_eq!(records.iter().map(|record| (&record["scope"], &record["severity_number"], &record["body"])).collect::<Vec<_>>(), vec![(
+        &json!("legacy::module"),
+        &json!(13),
+        &json!("forwarded warning")
+    )]);
     let attrs = records[0]["attributes"].as_object().ok_or(Failure::Missing(Missing::ForwardedAttributes))?;
     assert!(attrs.keys().all(|key| !key.starts_with("log.")), "bridge implementation fields leaked: {attrs:?}");
     assert_eq!(&attrs["code.file.path"], file!());

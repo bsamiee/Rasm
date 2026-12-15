@@ -59,10 +59,13 @@ fn geodesic_routes_dependency_through_feasible_prefixes(#[case] short_span_cost:
         Catchment { radius: Some(PositiveFinite::from(3_u16)), .. },
     )?;
     let start_cost = f64::from(short_span_cost);
-    assert_scores(
-        &actual,
-        &[[4.0, 3.0 + start_cost + sink_cost, 1.5 + start_cost.recip() + sink_cost.recip(), 0.0], [0.0, 0.0, 0.0, high_span_share], [0.0, 0.0, 0.0, low_span_share], [0.0, 0.0, 0.0, 1.0], [0.0; 4]],
-    );
+    assert_scores(&actual, &[
+        [4.0, 3.0 + start_cost + sink_cost, 1.5 + start_cost.recip() + sink_cost.recip(), 0.0],
+        [0.0, 0.0, 0.0, high_span_share],
+        [0.0, 0.0, 0.0, low_span_share],
+        [0.0, 0.0, 0.0, 1.0],
+        [0.0; 4],
+    ]);
     Ok(())
 }
 

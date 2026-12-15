@@ -225,7 +225,7 @@ const fn paired(left: Signal, right: Signal) -> u8 {
         (Signal::Start, Signal::Start) => 0,
         //~vv wildcard_workspace_enum_match_arm
         //~v wildcard_workspace_enum_match_arm
-        (_, _) => 1,
+        (..) => 1,
     }
 }
 

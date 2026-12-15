@@ -187,16 +187,13 @@ fn connected_thermal_graph_obeys_kirchhoff_and_maximum_principle(
 #[test]
 fn parameters_follow_edge_order_and_exclude_massless_and_boundary_nodes() -> Result<(), Failure> {
     let network = thermal_network(&[Node::Boundary, capacity(0.0), capacity(11.0), capacity(5.0)], &[(1, 2, 7.0), (0, 1, 3.0), (2, 3, 2.0)])?;
-    assert_eq!(
-        parameters(&network).collect::<Vec<_>>(),
-        vec![
-            (Parameter::Conductance(EdgeIndex::new(0)), 7.0),
-            (Parameter::Conductance(EdgeIndex::new(1)), 3.0),
-            (Parameter::Conductance(EdgeIndex::new(2)), 2.0),
-            (Parameter::Capacity(NodeIndex::new(2)), 11.0),
-            (Parameter::Capacity(NodeIndex::new(3)), 5.0)
-        ]
-    );
+    assert_eq!(parameters(&network).collect::<Vec<_>>(), vec![
+        (Parameter::Conductance(EdgeIndex::new(0)), 7.0),
+        (Parameter::Conductance(EdgeIndex::new(1)), 3.0),
+        (Parameter::Conductance(EdgeIndex::new(2)), 2.0),
+        (Parameter::Capacity(NodeIndex::new(2)), 11.0),
+        (Parameter::Capacity(NodeIndex::new(3)), 5.0)
+    ]);
     Ok(())
 }
 
@@ -216,7 +213,10 @@ fn invalid_capacity_is_reported_with_node(#[case] value: f64) {
 #[case::nan(f64::NAN)]
 #[case::subnormal(f64::MIN_POSITIVE / 2.0)]
 fn invalid_conductance_is_reported_with_edge(#[case] value: f64) {
-    assert_matches!(thermal_network(&[Node::Boundary, capacity(1.0)], &[(0, 1, value)]), Err(errors) if matches!(errors.first(), DynamicsError::Conductance { edge, .. } if edge.index() == 0) && errors.len().get() == 1);
+    assert_matches!(
+        thermal_network(&[Node::Boundary, capacity(1.0)], &[(0, 1, value)]),
+        Err(errors) if matches!(errors.first(), DynamicsError::Conductance { edge, .. } if edge.index() == 0) && errors.len().get() == 1
+    );
 }
 
 #[test]

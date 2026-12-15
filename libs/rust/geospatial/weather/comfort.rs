@@ -249,14 +249,11 @@ pub fn adaptive(conditions: Conditions, running_mean: ThermodynamicTemperature, 
         }
         Standard::En => {
             let result = adaptive_en(inputs, options);
-            (
-                result.tmp_cmf,
-                Limits::En {
-                    category_i: limit(result.tmp_cmf_cat_i_low, result.tmp_cmf_cat_i_up, result.acceptability_cat_i),
-                    category_ii: limit(result.tmp_cmf_cat_ii_low, result.tmp_cmf_cat_ii_up, result.acceptability_cat_ii),
-                    category_iii: limit(result.tmp_cmf_cat_iii_low, result.tmp_cmf_cat_iii_up, result.acceptability_cat_iii),
-                },
-            )
+            (result.tmp_cmf, Limits::En {
+                category_i: limit(result.tmp_cmf_cat_i_low, result.tmp_cmf_cat_i_up, result.acceptability_cat_i),
+                category_ii: limit(result.tmp_cmf_cat_ii_low, result.tmp_cmf_cat_ii_up, result.acceptability_cat_ii),
+                category_iii: limit(result.tmp_cmf_cat_iii_low, result.tmp_cmf_cat_iii_up, result.acceptability_cat_iii),
+            })
         }
     };
     comfort.as_kelvin().is_finite().then(|| Adaptive {

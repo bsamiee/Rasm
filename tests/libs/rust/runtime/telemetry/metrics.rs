@@ -44,10 +44,10 @@ fn process_metrics_export_operating_system_observations_for_self_only() -> Resul
     let own_rss = *held.get(&pid).ok_or(Failure::Missing(Missing::SelfRss))?;
     assert_eq!(held.keys().copied().collect::<Vec<_>>(), vec![pid]);
     assert!(own_rss > 0, "self RSS must be positive");
-    assert_eq!(
-        rss_sum.data_points().map(|point| (point.attributes().cloned().collect::<Vec<_>>(), u64::try_from(point.value()))).collect::<Vec<_>>(),
-        vec![(vec![KeyValue::new("process.pid", i64::from(pid))], Ok(own_rss))]
-    );
+    assert_eq!(rss_sum.data_points().map(|point| (point.attributes().cloned().collect::<Vec<_>>(), u64::try_from(point.value()))).collect::<Vec<_>>(), vec![(
+        vec![KeyValue::new("process.pid", i64::from(pid))],
+        Ok(own_rss)
+    )]);
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let thread_count = {

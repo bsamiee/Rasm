@@ -380,7 +380,7 @@ pub fn completed(hours: &Hours<Sun>) -> Result<Hours<Sun>, WeatherError> {
     let lacking = hours.records.iter().positions(|hour| hour.extraterrestrial_horizontal.is_none() || hour.extraterrestrial_normal.is_none()).collect_vec();
     let incoming = sampled(&hours.site, lacking.iter().map(|&index| hours.records[index].interval), &GaussLegendre::new(const { NonZero::new(3).unwrap() }))?
         .into_iter()
-        .into_grouping_map_by(|&(member, _, _, _)| lacking[member])
+        .into_grouping_map_by(|&(member, ..)| lacking[member])
         .fold((HeatFluxDensity::ZERO, HeatFluxDensity::ZERO), |(on_horizontal, on_normal), &index, (_, prepared, position, duration)| {
             let arriving = extraterrestrial(&prepared) * (duration.get::<second>() / length(hours.records[index].interval).as_secs_f64());
             (on_horizontal + arriving * cos_zenith(&position), on_normal + arriving)
@@ -394,7 +394,7 @@ pub fn completed(hours: &Hours<Sun>) -> Result<Hours<Sun>, WeatherError> {
             let relative_humidity = hour.relative_humidity.or_else(|| hour.dry_bulb.zip(hour.dew_point).map(|(dry_bulb, dew_point)| relative_humidity(dry_bulb, dew_point)));
             let dew_point = match (hour.dew_point, hour.dry_bulb, relative_humidity) {
                 (None, Some(dry_bulb), Some(humidity)) => dew_point(dry_bulb, humidity)?,
-                (stated, _, _) => stated,
+                (stated, ..) => stated,
             };
             let infrared = hour.infrared.or_else(|| {
                 let tenths = hour.opaque_sky_cover.or(hour.total_sky_cover)?.get::<ratio>() * 10.0;
