@@ -1,0 +1,134 @@
+using System.Drawing;
+using System.Numerics;
+using System.Runtime.Versioning;
+using CommunityToolkit.HighPerformance;
+using Metal;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
+using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Quantization;
+using Rasm.Imaging.Tone;
+using Rasm.Imaging.Warping;
+using Rasm.Metal;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.Traversals;
+using Rhino;
+using Rhino.DocObjects;
+using Rhino.Render;
+
+namespace Rasm.RhinoCommon.Render.Effects;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record StackRun(Option<RhinoDoc> Document, EffectStack Stack) {
+
+    // --- [SETTINGS]
+
+    private static EffectFiles Shared { get; } = EffectFiles.Create();
+
+    public EffectFiles Files { get; init; } = Shared;
+    public Option<NodaTime.Duration> Time { get; init; }
+    public Option<CameraView> Camera { get; init; }
+    public Option<OutputDepth> Depth { get; init; }
+    public DisplayDevice Display { get; init; } = DisplayDevice.Srgb;
+    public Gamut Working { get; init; } = Gamut.StandardRgb;
+    public int Samples { get; init; } = 32;
+    public bool Rendering { get; init; }
+
+    private PixelContent Light => new PixelContent.Colors(AlphaConvention.Associated, new ColorEncoding(Working, new Transfer.Linear()));
+
+    // --- [CONTEXT]
+
+    public IO<EffectContext> Context(PixelExtent extent) => Scene(extent, extent, Stack.Needs.Guides);
+
+    internal IO<EffectGraph> Graph(PixelExtent source, PixelExtent size, Seq<GuideRole> held)
+        => Scene(size, source, held).Bind(context => Stack.Graph(Scaled(new PixelPass.Frame(), source, size, Sampling.Lanczos), context, Files));
+
+    private IO<EffectContext> Scene(PixelExtent size, PixelExtent source, Seq<GuideRole> held)
+        => from view in Camera.Map(static chosen => IO.pure(Some(chosen))).IfNone(() => Document.Traverse(static doc => new CameraSource.Rendered().Read(doc)).As())
+           from camera in IO.lift(view.Traverse(chosen => chosen.Sized(new Size(size.Width, size.Height)).Imaging).As())
+           let meters = view.Map(static chosen => (float)LengthUnit.Scale(chosen.Unit, LengthUnit.Meters))
+           from lights in Document.Traverse(doc => Lit(doc)).As()
+           select new EffectContext(size, Working, Display) {
+               Depth = Depth,
+               Camera = camera,
+               Lights = lights,
+               Time = Time,
+               Samples = Samples,
+               Rendering = Rendering,
+               Guides = toHashMap(Stack.Needs.Guides.Filter(role => held.Exists(kept => kept == role))
+                   .Map(role => (role, Scaled(role.Measured(new PixelPass.Guide(role), source, meters), source, size, Sampled(role))))),
+           };
+
+    private IO<SceneLights> Lit(RhinoDoc doc)
+        => (from sun in use(() => doc.Lights.Sun)
+            from lights in IO.lift(Lighting(doc, Stack.Needs.Lights, sun.Enabled ? Some(-sun.Vector) : None, LengthUnit.Scale(doc.ModelUnits, LengthUnit.Meters)))
+            select lights).Bracket();
+
+    private static Fin<SceneLights> Lighting(RhinoDoc doc, Seq<Guid> targets, Option<Vector3d> sun, double meters)
+        => (sun.Traverse(static direction => Numeric(direction, 0f)).As(),
+                targets.Choose(id => Located(doc.Lights.Find(id, ignoreDeleted: true) is >= 0 and var index ? doc.Lights[index] : doc.Objects.FindId(id), meters)
+                    .Map(target => Numeric(target.Direction, target.Weight).Map(light => (id, light)))).Traverse(identity).As())
+            .Apply(static (sun, lights) => new SceneLights(sun, toHashMap(lights)))
+            .As();
+
+    private static Option<(Vector3d Direction, float Weight)> Located(RhinoObject? target, double meters)
+        => target switch {
+            LightObject { LightGeometry: { IsEnabled: true, IsDirectionalLight: true, Direction: var direction } } => (-direction, 0f),
+            LightObject { LightGeometry: { IsEnabled: true, Location: var location } } => ((Vector3d)(location * meters), 1f),
+            PointObject { Visible: true, PointGeometry.Location: var location } => ((Vector3d)(location * meters), 1f),
+            InstanceObject { Visible: true, InsertionPoint: var location } => ((Vector3d)(location * meters), 1f),
+            _ => None,
+        };
+
+    private static Fin<Vector4> Numeric(Vector3d vector, float weight)
+        => Fault.Unless(vector.IsValid && vector.MaximumCoordinate <= float.MaxValue, RhinoReason.OutOfRange, vector)
+            .Map(_ => new Vector4((float)vector.X, (float)vector.Y, (float)vector.Z, weight));
+
+    internal static PixelPass Scaled(PixelPass pass, PixelExtent source, PixelExtent size, Sampling sampling)
+        => source.Equals(size) ? pass : new PixelPass.Filtered(pass, new ImageFilter.Scale(size, sampling));
+
+    internal static Sampling Sampled(GuideRole role)
+        => role.Map(depth: Sampling.Linear, normal: Sampling.Linear, albedo: Sampling.Linear, objectId: Sampling.Nearest, materialId: Sampling.Nearest);
+
+    // --- [PASSES]
+
+    [SupportedOSPlatform("macos")]
+    public IO<IMTLCommandBuffer> Encoded(EffectFrame<IMTLTexture> frame)
+        => from extent in IO.lift(PixelExtent.Validated(frame.Extent.Width, frame.Extent.Height))
+           let held = Stack.Needs.Guides.Filter(role => frame.Guides.ContainsKey(role.Channel.Id)).Strict()
+           from graph in Graph(extent, extent, held)
+           from gamma in Document.Traverse(Lights.PostProcessGamma).Map(static found => found.Flatten())
+           from transfer in IO.lift(gamma.Traverse(static exponent => Transfer.Gamma.Of(exponent)).As())
+           from encoder in PassEncoder.For(frame.Write.Device)
+           from buffer in encoder.Encode(
+               transfer.Filter(_ => graph.Context.Formed).Map(PixelPass (compensated) => new PixelPass.Point(graph.Root, compensated.Decode)).IfNone(graph.Root),
+               new FrameTextures(frame.Read, frame.Write, held.ToFrozenDictionary(static role => role, role => frame.Guides[role.Channel.Id])),
+               Some<IProgress<double>>(new Reporting(frame.Report)))
+           select (IMTLCommandBuffer)buffer;
+
+    public IO<PixelFrame> Rendered(RenderFrame frame, Option<PixelExtent> size = default)
+        => from pixels in frame.Size
+           from extent in IO.lift(PixelExtent.Validated(pixels.Width, pixels.Height))
+           let target = size.Map(extent.Fitted).IfNone(extent)
+           from channels in frame.Channels
+           from light in frame.Read(RenderWindow.StandardChannels.RGBA).Map(read => Framed(read, extent, Light))
+           let held = Stack.Needs.Guides.Filter(role => channels.Holds(role.Channel)).Strict()
+           from guides in held.MapM(role => frame.Read(role.Channel.Channel).Map(read => (role, Framed(read, extent, new PixelContent.Values()))))
+           from graph in Graph(extent, target, held)
+           from rendered in PassEncoder.Rendered(graph.Root, new FramePixels(target) { Frame = light, Guides = toHashMap(guides) })
+           select rendered;
+
+    private static PixelFrame Framed(Memory2D<float> read, PixelExtent extent, PixelContent content)
+        => new(default, extent, extent, content, block => read.Span.CopyTo(block));
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+file sealed class Reporting(Func<double, IO<Unit>> report) : IProgress<double> {
+    public void Report(double value) => ignore(report(value).RunSafe());
+}

@@ -1,13 +1,15 @@
 using System.Drawing;
-using Rasm.RhinoCommon.Render.Sessions;
+using Rasm.Data.Files;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Frames;
 using Rhino.Render;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Tests;
+namespace Rasm.RhinoCommon.Tests.Render.Frames;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class RenderImageTests(Fixtures fixtures) {
+public sealed class FrameFileTests(Fixtures fixtures) {
     [Fact]
     public async Task SavedDepthKeepsPixelOrderAndWidensToOpaqueGrayscale() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
@@ -23,9 +25,9 @@ public sealed class RenderImageTests(Fixtures fixtures) {
                 using (RenderWindow.Channel plane = Assert.IsType<RenderWindow.Channel>(window.OpenChannel(Channel), exactMatch: false))
                     toSeq(depth.Index()).Iter(pixel => plane.SetValue(pixel.Index % size.Width, pixel.Index / size.Width, pixel.Item));
                 window.SaveRenderImageAs(path, saveAlpha: false);
-            }).OnUiThread()
-            from image in Rimage.Open(path)
-            from pixels in image.Channel(Channel).OnUiThread()
+            }).OnMainThread
+            from image in IO.lift(FilePath.From(path)).Bind(FrameFile.Open)
+            from pixels in image.Read(Channel).OnMainThread
             select (image.Size, image.Available, Enumerable.Range(0, pixels.Height).SelectMany(row => pixels.Span.GetRowSpan(row).ToArray()).ToArray()));
 
         Assert.Equal(size, extent);
