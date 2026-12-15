@@ -7,10 +7,12 @@ namespace Rasm.UI.Editing.Quantities;
 
 public sealed record Scale(Quantity Quantity) {
     public static Scale Free { get; } = new(new Quantity.Number());
-    public static Scale Count { get; } = new(new Quantity.Number(Places: 0)) { Step = 1d };
+    public static Scale Count { get; } = new(new Quantity.Number()) { Step = 1d };
     public static Scale Percent { get; } = new(new Quantity.Unit(RatioUnit.Percent)) { Low = 0d, High = 1d, Step = 0.01d };
     public static Scale Length { get; } = new(new Quantity.Length());
     public static Scale Angle { get; } = new(new Quantity.Angle()) { Step = double.DegreesToRadians(1d) };
+
+    public Quantity Quantity { get => field.Stepped(Step); init; } = Quantity;
 
     public double Low { get; init; } = double.NegativeInfinity;
     public double High { get; init; } = double.PositiveInfinity;

@@ -92,8 +92,14 @@ public closed partial record StateShape {
             .Strict();
 
     private static Option<object> Instanced(Type type)
-        => toSeq(type.GetConstructors()).Find(static held => held.GetParameters().All(static parameter => parameter.HasDefaultValue))
-            .Map(static held => held.Invoke([.. held.GetParameters().Select(static parameter => parameter.DefaultValue)]));
+        => Defaulted(type)
+            || toSeq(type.GetConstructors()).Find(static held => held.GetParameters().All(static parameter => parameter.HasDefaultValue))
+                .Map(static held => held.Invoke([.. held.GetParameters().Select(static parameter => parameter.DefaultValue)]));
+
+    private static Option<object> Defaulted(Type type)
+        => Prelude.Optional(type.GetProperty(nameof(Member.Default), BindingFlags.Public | BindingFlags.Static))
+            .Filter(held => held.PropertyType == type)
+            .Bind(static held => Prelude.Optional(held.GetValue(null)));
 
     // --- [MEMBERS]
 
@@ -114,14 +120,11 @@ public closed partial record StateShape {
         Option<MemberInfo> info = Prelude.Optional(property.MemberInfo);
         return new(new Key.Named(property.Name), Titled(Stated<DisplayAttribute>(property, parameter), property.Name), Of(property.PropertyType.Type)) {
             Help = Stated<DescriptionAttribute>(property, parameter).Map(static held => held.Description),
-            Default = Prelude.Optional(owner.Type.GetProperty(nameof(Member.Default), BindingFlags.Public | BindingFlags.Static))
-                    .Filter(held => held.PropertyType == owner.Type)
-                    .Bind(static held => Prelude.Optional(held.GetValue(null)))
-                    .Bind(rest => info.Bind(member => Prelude.Optional(member switch {
-                        PropertyInfo held => held.GetValue(rest),
-                        FieldInfo held => held.GetValue(rest),
-                        _ => null,
-                    })))
+            Default = Defaulted(owner.Type).Bind(rest => info.Bind(member => Prelude.Optional(member switch {
+                PropertyInfo held => held.GetValue(rest),
+                FieldInfo held => held.GetValue(rest),
+                _ => null,
+            })))
                 || parameter.Filter(static held => held.HasDefaultValue).Bind(static held => Prelude.Optional(held.DefaultValue)),
             Info = info,
             Written = info.Bind(member => Cloned(owner.Type, member) || Rebuilt(owner.Type, member)),

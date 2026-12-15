@@ -17,17 +17,38 @@ public closed record Quantity {
             Length or Number or Time => None,
         };
 
+    internal Quantity Stepped(double step)
+        => step switch {
+            > 0d and < double.PositiveInfinity => (Shown.Map(unit => UnitsNet.QuantityInfoExtensions.ConvertValueFromBaseUnit(UnitsNet.Quantity.GetUnitInfo(unit), step).ToDouble()) || Some(step))
+                .Bind(static shown => toSeq(Range(0, 16)).Find(places => (float)double.Round(shown, places) == (float)shown))
+                .Map<Quantity>(places => this switch {
+                    Number number => number with { Places = places },
+                    Length length => length with { Places = places },
+                    Angle angle => angle with { Places = places },
+                    Unit unit => unit with { Places = places },
+                    Time => this,
+                })
+                .IfNone(this),
+            _ => this,
+        };
+
     public sealed record Number(int Places = 2) : Quantity {
         public string Suffix { get; init; } = "";
     }
 
-    public sealed record Length(int Dimension = 1) : Quantity;
+    public sealed record Length(int Dimension = 1) : Quantity {
+        public Option<int> Places { get; init; }
+    }
 
-    public sealed record Angle(AngleUnit Unit = AngleUnit.Degree) : Quantity;
+    public sealed record Angle(AngleUnit Unit = AngleUnit.Degree) : Quantity {
+        public Option<int> Places { get; init; }
+    }
 
     public sealed record Time(NodaTime.Duration Smallest) : Quantity;
 
-    public sealed record Unit(Enum Of) : Quantity;
+    public sealed record Unit(Enum Of) : Quantity {
+        public Option<int> Places { get; init; }
+    }
 }
 
 public sealed record QuantityFormat(CultureInfo Culture) {
@@ -44,23 +65,33 @@ public sealed record QuantityFormat(CultureInfo Culture) {
     }
 
     public (string Figure, Option<string> Unit) Parts(Quantity quantity, double value)
-        => Written(quantity, value).IfNone(() => quantity.Shown
-            .Map(unit => UnitsNet.Quantity.From(UnitsNet.UnitConverter.Default.ConvertValue(value, Based(unit), unit), unit))
-            .Map(shown => (shown.Value.ToString(Culture), Some(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(shown.UnitKey, Culture)).Filter(static unit => unit.Length > 0)))
-            .IfNone(() => (quantity switch {
-                Quantity.Number { Places: var places, Suffix: var suffix } => string.Concat(value.ToString(string.Create(CultureInfo.InvariantCulture, $"F{places}"), Culture), suffix),
-                Quantity.Time { Smallest: var smallest } => Timed.Format(Rounded(NodaTime.Duration.FromSeconds(value), smallest)),
-                Quantity.Length or Quantity.Angle or Quantity.Unit => value.ToString(Culture),
-            }, None)));
+        => Written(quantity, value).IfNone(() => quantity switch {
+            Quantity.Number { Places: var places, Suffix: var suffix } => (string.Concat(Figure(value, places), suffix), None),
+            Quantity.Time { Smallest: var smallest } => (Timed.Format(Rounded(NodaTime.Duration.FromSeconds(value), smallest)), None),
+            Quantity.Length { Places: var places } => Labeled(quantity, value, places),
+            Quantity.Angle { Places: var places } => Labeled(quantity, value, places),
+            Quantity.Unit { Places: var places } => Labeled(quantity, value, places),
+        });
 
     public Fin<double> Read(Quantity quantity, double current, string text) {
         string held = text.Trim();
         return Parsed(quantity, text).IfNone(() => (United(quantity, held) || Portion(current, held) || Computed(quantity, held)).ToFin(Fault.Of(UIReason.Unreadable, text)));
     }
 
+    private (string Figure, Option<string> Unit) Labeled(Quantity quantity, double value, Option<int> places)
+        => quantity.Shown
+            .Map(static unit => UnitsNet.Quantity.GetUnitInfo(unit))
+            .Map(unit => (
+                Figure(UnitsNet.QuantityInfoExtensions.ConvertValueFromBaseUnit(unit, value).ToDouble(), places),
+                Some(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(unit, Culture)).Filter(static abbreviation => abbreviation.Length > 0)))
+            .IfNone(() => (Figure(value, places), None));
+
+    private string Figure(double value, Option<int> places)
+        => places.Map(held => value.ToString(string.Create(CultureInfo.InvariantCulture, $"F{held}"), Culture)).IfNone(() => value.ToString(Culture));
+
     private Option<double> United(Quantity quantity, string text)
         => quantity.Shown.Bind(unit => UnitsNet.Quantity.TryParse(Culture, UnitsNet.Quantity.GetUnitInfo(unit).QuantityInfo.QuantityType, text, out UnitsNet.IQuantity? parsed)
-                ? Some(UnitsNet.UnitConverter.Default.ConvertValue(parsed.Value, parsed.UnitKey, Based(unit)).ToDouble())
+                ? Some(UnitsNet.QuantityInfoExtensions.ConvertValueToBaseUnit(parsed.QuantityInfo[parsed.UnitKey], parsed.Value).ToDouble())
                 : None)
             || quantity switch {
                 Quantity.Time => Timed.Parse(text).TryGetValue(NodaTime.Duration.Zero, out NodaTime.Duration span) ? Some(span.TotalSeconds) : None,
@@ -77,11 +108,9 @@ public sealed record QuantityFormat(CultureInfo Culture) {
             Quantity.Number { Suffix: { Length: > 0 } suffix } when text.EndsWith(suffix, StringComparison.Ordinal) => text[..^suffix.Length],
             Quantity.Number or Quantity.Length or Quantity.Angle or Quantity.Time or Quantity.Unit => text,
         })
-            .Map(number => quantity.Shown.Map(unit => UnitsNet.UnitConverter.Default.ConvertValue(number, unit, Based(unit)).ToDouble()).IfNone(number));
+            .Map(number => quantity.Shown.Map(unit => UnitsNet.QuantityInfoExtensions.ConvertValueToBaseUnit(UnitsNet.Quantity.GetUnitInfo(unit), number).ToDouble()).IfNone(number));
 
     private Option<double> Evaluated(string text) => Try.lift(() => new NCalc.Expression(text, Culture).Evaluate<double>()).Run().ToOption();
-
-    private static UnitsNet.UnitKey Based(Enum unit) => UnitsNet.Quantity.GetUnitInfo(unit).QuantityInfo.BaseUnitInfo.UnitKey;
 
     private static NodaTime.Duration Rounded(NodaTime.Duration span, NodaTime.Duration smallest)
         => smallest.TotalTicks switch {
