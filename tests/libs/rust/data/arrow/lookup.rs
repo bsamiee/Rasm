@@ -28,7 +28,7 @@ use tokio::runtime::Builder;
 use uom::si::f64::Length;
 use uom::si::length::meter;
 
-use crate::fixtures::{Failure, ItemUuid, OptionalRecord, Sample};
+use crate::fixtures::{Failure, ItemUuid, OptionalRecord, Sample, assert_refused};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -201,8 +201,7 @@ async fn lookup_refuses_missing_required_key_column() -> Result<(), Failure> {
     writer.write(&batch).await?;
     writer.close().await?;
     let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(Bytes::from(buffer))).await?;
-    let got = lookup::<KeyOnly, _, _, _>(builder, Scan::default(), "id", [ItemUuid::from_bytes([1; 16])]).await.err();
-    assert_matches!(got, Some(TablesError::Columns { columns, .. }) if columns.iter().all(|(field, error)| field.name() == "id" && matches!(error, TablesError::Absent)));
+    assert_refused!(lookup::<KeyOnly, _, _, _>(builder, Scan::default(), "id", [ItemUuid::from_bytes([1; 16])]).await.err(), [("id", TablesError::Absent)]);
     Ok(())
 }
 

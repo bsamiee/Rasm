@@ -21,7 +21,7 @@ use tokio::runtime::Builder;
 use uom::si::f64::Length;
 use uom::si::length::meter;
 
-use crate::fixtures::{Failure, ItemUuid, Sample};
+use crate::fixtures::{Failure, ItemUuid, Sample, assert_refused};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -88,11 +88,7 @@ async fn read_refuses_schema_mismatch_eagerly() -> Result<(), Failure> {
     writer.close().await?;
 
     let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(Bytes::from(buffer))).await?;
-    let outcome = read::<Sample, _>(builder).err();
-    assert_matches!(outcome, Some(TablesError::Columns { columns, .. }) if matches!(
-        &columns.iter().map(|(field, error)| (field.name().as_str(), error)).collect::<Vec<_>>(),
-        [("id", TablesError::Absent), ("recorded_at", TablesError::Absent), ("span", TablesError::Absent), ("tags", TablesError::Absent)]
-    ));
+    assert_refused!(read::<Sample, _>(builder).err(), [("id", TablesError::Absent), ("recorded_at", TablesError::Absent), ("span", TablesError::Absent), ("tags", TablesError::Absent)]);
     Ok(())
 }
 

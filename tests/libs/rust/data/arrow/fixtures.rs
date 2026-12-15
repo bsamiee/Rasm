@@ -70,3 +70,16 @@ pub(super) enum Failure {
     #[error(transparent)]
     SerdeArrow(#[from] serde_arrow::Error),
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+macro_rules! assert_refused {
+    ($refusal:expr, $columns:pat) => {
+        ::core::assert_matches!($refusal, Some(::rasm_arrow::TablesError::Columns { columns, .. }) if matches!(
+            &columns.iter().map(|(field, error)| (field.name().as_str(), error)).collect::<Vec<_>>(),
+            $columns
+        ))
+    };
+}
+
+pub(super) use assert_refused;

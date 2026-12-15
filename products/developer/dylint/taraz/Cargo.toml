@@ -16,6 +16,7 @@ publish              = false
 [lib]
 path       = "lib.rs"
 test       = false
+bench      = false
 crate-type = ["cdylib"]
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------

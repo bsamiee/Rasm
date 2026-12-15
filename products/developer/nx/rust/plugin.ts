@@ -16,7 +16,6 @@ import type { runCargo } from '#/executors/cargo/executor';
 const MANIFEST = 'Cargo.toml';
 const COMPILER_FLAGS = ['--locked', '--keep-going', '--message-format', 'json-diagnostic-rendered-ansi'] as const;
 const SOURCES = ['default', '^default'];
-const HARNESSES = ['timing', 'alloc', 'counters', 'instructions', 'paired'] as const;
 const CONFIGS = { toolchain: ['rust-toolchain.toml', 'rust-toolchain'], clippy: ['.clippy.toml', 'clippy.toml'], nextest: ['.config/nextest.toml'], mutants: ['.cargo/mutants.toml'], insta: ['.config/insta.yaml', 'insta.yaml', '.insta.yaml'] };
 const TOOLCHAIN_ENVS = ['RUSTC', 'RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER', 'RUSTDOC', 'RUSTFLAGS', 'RUSTDOCFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_ENCODED_RUSTDOCFLAGS'] as const;
 const HOST_TRIPLES: Record.ReadonlyRecord<string, string> = { 'darwin:arm64': 'aarch64-apple-darwin', 'darwin:x64': 'x86_64-apple-darwin', 'linux:x64': 'x86_64-unknown-linux-gnu', 'linux:arm64': 'aarch64-unknown-linux-gnu', 'win32:x64': 'x86_64-pc-windows-msvc', 'win32:arm64': 'aarch64-pc-windows-msvc' };
@@ -92,7 +91,6 @@ const CargoManifest = Schema.Struct({
         }),
     ),
 });
-const decodeHarness = Schema.decodeUnknownOption(Schema.Literals(HARNESSES));
 const Mutants = Schema.Struct({ output: OptStr });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -129,6 +127,8 @@ const plugin = Plugin({
     dependencies: true,
     nodes: Effect.fnUntraced(function* (missed, context) {
         const { workspaceRoot, configFiles, options, executor, nxExecutor, targetName, isProject, relativize, glob } = context;
+        const { bench } = yield* Effect.promise(() => import('#/executors/bench/executor'));
+        const decodeHarness = Schema.decodeUnknownOption(bench.Harness);
         const normalizedAll = configFiles.map(NxWorkspace.normalizeRoot);
         const allManifests = new Set(normalizedAll);
         const manifestCache = yield* Cache.make({ capacity: normalizedAll.length + 16, lookup: (file: string) => NxWorkspace.decodeFile(CargoManifest, file, { root: workspaceRoot, parse: Toml.parse }) });
@@ -292,7 +292,7 @@ const plugin = Plugin({
             const shearInputs = [...graphInputs, ...roots.map((root) => NxWorkspace.fileset(root, '**/*.rs')), { runtime: 'cargo shear --version' }];
             const shear = (fix: readonly string[]) => ({
                 executor: nxExecutor('run'),
-                options: { cwd, commands: [Array.make('cargo', 'shear', '--locked', '--deny-warnings', ...crates.flatMap(({ name }) => ['--package', name]), ...fix)] },
+                options: { cwd, commands: [Array.make('cargo', 'shear', '--locked', '--deny-warnings', ...fix)] },
                 inputs: shearInputs,
                 metadata: { help: Plugin.help('cargo shear --help', '--expand') },
             });
@@ -335,7 +335,7 @@ const plugin = Plugin({
                 const benchmarks = crate.targets.flatMap((target) => (target.kind.includes('bench') ? [{ name: target.name, profile: Option.getOrElse(decodeHarness(target.name), () => 'timing' as const) }] : []));
                 const durable = benchmarks.some((row) => row.profile !== 'timing') || crate.dependencies.some((dep) => dep.name === 'criterion' || dep.name === 'tango-bench');
                 const benchProfiles = Array.dedupe(benchmarks.map(Struct.get('profile')));
-                const preferred = HARNESSES.find((mode) => benchProfiles.includes(mode));
+                const preferred = bench.Harness.literals.find((mode) => benchProfiles.includes(mode));
                 const exampleTargets = [...(built.some((kind) => kind !== 'bin') ? ['--lib'] : []), ...(kinds.has('bin') ? ['--bins'] : []), ...crate.targets.flatMap((t) => (t.test && t.kind.includes('test') ? ['--test', t.name] : [])), ...(kinds.has('bench') ? ['--benches'] : [])];
                 const features = [...(kinds.has('example') ? exampleTargets : ['--all-targets']), '--all-features'];
                 const releaseProfile = installable && profiles.includes('dist') ? 'dist' : 'release';
@@ -435,19 +435,7 @@ const plugin = Plugin({
                         ? [
                               {
                                   verb: 'install',
-                                  target: cargoTarget('install', {
-                                      cwd,
-                                      commands: [
-                                          {
-                                              args: context.env('RUSTUP_TOOLCHAIN').pipe(
-                                                  Option.match({
-                                                      onNone: () => Array.make('install', '--path', posix.relative(cwd, root) || '.', ...COMPILER_FLAGS, '--profile', releaseProfile),
-                                                      onSome: (toolchain) => Array.make(`+${toolchain}`, 'install', '--path', posix.relative(cwd, root) || '.', ...COMPILER_FLAGS, '--profile', releaseProfile),
-                                                  }),
-                                              ),
-                                          },
-                                      ],
-                                  }),
+                                  target: cargoTarget('install', { cwd, commands: [{ args: Array.make('install', '--path', posix.relative(cwd, root) || '.', ...COMPILER_FLAGS, '--profile', releaseProfile) }] }),
                               },
                           ]
                         : []),
@@ -478,7 +466,7 @@ const plugin = Plugin({
                         metadata: { ...(nx.platforms.length > 0 && { platforms: nx.platforms }), ...Struct.pick(nx, ['host']) },
                         namedInputs: { default: [...baseDefault, ...Array.fromNullishOr(crate.declaredReadme).map((at) => NxWorkspace.fileset(at)), ...workspaceNamedInputs] },
                         implicitDependencies: [...nx.implicitDependencies.filter(Predicate.not(isForeignProject)), ...Array.dedupe(Array.intersection(crate.pathDependencies, manifestRoots)).map(NxWorkspace.projectAt)],
-                        ...(versioned && { release: { version: { versionActionsOptions: { workspace: manifest, lock: lockfile, ...(registry !== undefined && { registry }) } } } }),
+                        ...(versioned && { release: { version: { versionActionsOptions: { workspace: manifest, ...(registry !== undefined && { registry }) } } } }),
                         ...(nx.tags.length > 0 && { tags: Array.dedupe(nx.tags) }),
                         clean: root === cwd ? clean : { cwd, commands: ['dev', 'release', ...profiles].map((held) => Array.make('cargo', 'clean', '--package', name, '--profile', held, '--locked')), parallelism: false, metadata: Struct.pick(clean.metadata, ['help']) },
                         targets: [...mergedTargets, ...publishTargets],
