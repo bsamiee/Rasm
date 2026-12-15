@@ -182,7 +182,7 @@ public:
     std::shared_ptr<Defined_user_interface_object<CRhinoUserInterfaceObject>> canvas;
     std::vector<Eased> eased;
     Gesture gesture;
-    std::optional<Focus> focus;
+    std::optional<Part> focus;
     std::optional<Pointer_position> pointer;
     __weak NSEvent* _Nullable consumed_key{};
     unsigned int focus_document{};

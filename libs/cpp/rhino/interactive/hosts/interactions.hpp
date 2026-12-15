@@ -65,10 +65,6 @@ struct Held_row {
     std::reference_wrapper<const Element> row;
 };
 
-struct Focus {
-    Part part;
-};
-
 struct Hover {
     NSCursor* _Nullable cursor;
     ON_wString tooltip;
@@ -159,18 +155,12 @@ struct Key_commit {
     double value;
 };
 
-struct Key_raise {
-    std::uint32_t edit;
-};
-
-struct Key_action : std::variant<std::monostate, Key_commit, Key_raise> {
+struct Key_action : std::variant<std::monostate, Key_commit, Raised> {
     using variant::variant;
 };
 
 struct Key_stroke {
     NSEvent* _Nullable event;
-    unsigned int key;
-    std::optional<unsigned int> unmodified;
     std::uint32_t modifiers;
     std::expected<Key, values::Rhino_error> navigation;
 };
@@ -220,7 +210,7 @@ auto next_of(Stops stops, std::type_identity_t<std::optional<Stop>> current, Dir
 
 auto center_of(const CRhinoViewport& viewport) -> std::optional<ON_2iPoint>;
 
-auto key_stroke_of(Key_delivery delivery, unsigned int received, unsigned int flags, NSEvent* _Nullable event) -> std::optional<Key_stroke>;
+auto key_stroke_of(Key_delivery delivery, unsigned int received, unsigned int flags, NSEvent* _Nullable event) -> Key_stroke;
 
 auto scroll_phase_of(NSEvent* _Nullable event) -> std::optional<Scroll_phase>;
 

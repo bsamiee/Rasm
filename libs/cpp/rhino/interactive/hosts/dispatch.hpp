@@ -20,7 +20,7 @@ namespace rhino::interactive::hosts {
 
 inline auto covers(unsigned int document, std::span<const unsigned int> viewports, const CRhinoViewport& viewport) -> bool {
     return (document == CRhinoDoc::NullRuntimeSerialNumber || document == viewport.DocumentRuntimeSerialNumber())
-           && (viewports.empty() || std::ranges::contains(viewports, viewport.RuntimeSerialNumber()));
+           && (viewports.empty() || std::ranges::binary_search(viewports, viewport.RuntimeSerialNumber()));
 }
 
 inline auto covers(const CRhinoObject& object, const CRhinoViewport& viewport) -> bool {

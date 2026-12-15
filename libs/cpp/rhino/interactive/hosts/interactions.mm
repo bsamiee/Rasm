@@ -131,18 +131,11 @@ constexpr unsigned int escape = 0x1BU;
 
 constexpr auto chord_modifiers = NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand;
 
-auto binding_key(unsigned int key) -> unsigned int {
-    return key >= 'A' && key <= 'Z'                               ? key + ('a' - 'A')
-           : key == NSEnterCharacter || key == NSNewlineCharacter ? NSCarriageReturnCharacter
-           : key == NSBackspaceCharacter                          ? NSDeleteCharacter
-           : key == NSBackTabCharacter                            ? NSTabCharacter
-                                                                  : key;
-}
-
 auto single_character(NSString* _Nullable text) -> std::optional<unsigned int> { return text.length == 1U ? std::optional<unsigned int>{[text characterAtIndex:0]} : std::nullopt; }
 
 auto is_named_key(unsigned int key) -> bool {
-    return key == escape || key == NSTabCharacter || key == NSCarriageReturnCharacter || key == NSDeleteCharacter || (key >= NSUpArrowFunctionKey && key <= NSModeSwitchFunctionKey);
+    return key == escape || key == NSTabCharacter || key == NSBackTabCharacter || key == NSCarriageReturnCharacter || key == NSEnterCharacter || key == NSNewlineCharacter || key == NSDeleteCharacter
+           || (key >= NSUpArrowFunctionKey && key <= NSModeSwitchFunctionKey);
 }
 
 auto key_of(unsigned int key, unsigned int flags) -> std::expected<Key, values::Rhino_error> {
@@ -153,38 +146,31 @@ auto key_of(unsigned int key, unsigned int flags) -> std::expected<Key, values::
         values::Row{.encoded = static_cast<unsigned int>(NSLeftArrowFunctionKey), .decoded = -1.0}
     };
     const auto adjust = [&] { return adjustments.decode(key).transform([flags](double steps) { return Key{Adjust{.steps = steps * gestures::gear_of(flags)}}; }); };
-    return (flags & NSEventModifierFlagCommand) != 0U       ? std::unexpected{values::Rhino_error::declined}
-           : key == NSTabCharacter                          ? std::expected<Key, values::Rhino_error>{Traverse{(flags & NSEventModifierFlagShift) != 0U ? Direction::backward : Direction::forward}}
-           : key == escape                                  ? std::expected<Key, values::Rhino_error>{Cancel{}}
-           : key == NSCarriageReturnCharacter || key == ' ' ? std::expected<Key, values::Rhino_error>{Activate{}}
-                                                            : adjust();
+    const bool tab = key == NSTabCharacter || key == NSBackTabCharacter;
+    const bool activates = key == NSCarriageReturnCharacter || key == NSEnterCharacter || key == NSNewlineCharacter || key == ' ';
+    return (flags & NSEventModifierFlagCommand) != 0U ? std::unexpected{values::Rhino_error::declined}
+           : tab                                      ? std::expected<Key, values::Rhino_error>{Traverse{(flags & NSEventModifierFlagShift) != 0U ? Direction::backward : Direction::forward}}
+           : key == escape                            ? std::expected<Key, values::Rhino_error>{Cancel{}}
+           : activates                                ? std::expected<Key, values::Rhino_error>{Activate{}}
+                                                      : adjust();
 }
 
 }
 
-auto key_stroke_of(Key_delivery delivery, unsigned int received, unsigned int flags, NSEvent* _Nullable event) -> std::optional<Key_stroke> {
-    constexpr auto modifiers_mask = chord_modifiers | NSEventModifierFlagShift;
+auto key_stroke_of(Key_delivery delivery, unsigned int received, unsigned int flags, NSEvent* _Nullable event) -> Key_stroke {
     const bool native = event.type == NSEventTypeKeyDown;
     const auto native_character = native ? single_character(event.characters) : std::nullopt;
     const bool key_down = delivery == Key_delivery::key_down;
-    const bool from_event = native && (key_down || native_character.transform(binding_key) == binding_key(received));
+    const bool backtab = received == NSBackTabCharacter || native_character == NSBackTabCharacter;
+    const bool from_event = native && (key_down || native_character == received || backtab);
     const unsigned int character = key_down ? native_character.value_or(received) : received;
-    const bool backtab = character == NSBackTabCharacter || (from_event && native_character == NSBackTabCharacter);
-    const auto modifiers = static_cast<std::uint32_t>((from_event ? event.modifierFlags : flags) & modifiers_mask) | (backtab ? static_cast<std::uint32_t>(NSEventModifierFlagShift) : 0U);
-    const auto unmodified = from_event && modifiers != 0U ? single_character([event charactersByApplyingModifiers:0]).transform(binding_key) : std::nullopt;
+    const auto modifiers =
+        static_cast<std::uint32_t>((from_event ? event.modifierFlags : flags) & (chord_modifiers | NSEventModifierFlagShift)) | (backtab ? static_cast<std::uint32_t>(NSEventModifierFlagShift) : 0U);
+    const auto unmodified = from_event && modifiers != 0U ? single_character([event charactersByApplyingModifiers:0]) : std::nullopt;
     const bool control_alias = (modifiers & NSEventModifierFlagControl) != 0U && (character < ' ' || character == NSDeleteCharacter) && unmodified && !is_named_key(*unmodified);
-    const bool translated_chord = key_down && !native_character && unmodified && (modifiers & chord_modifiers) != 0U;
-    const unsigned int key = control_alias || translated_chord ? *unmodified : binding_key(character);
+    const unsigned int key = control_alias ? *unmodified : character;
     const bool navigation = is_named_key(unmodified.value_or(key)) || key == ' ';
-    const bool delivered = !key_down || navigation || native_character || translated_chord;
-    return delivered ? std::optional{Key_stroke{
-                           .event = from_event ? event : nil,
-                           .key = key,
-                           .unmodified = unmodified != key ? unmodified : std::nullopt,
-                           .modifiers = modifiers,
-                           .navigation = navigation ? key_of(key, modifiers) : std::unexpected{values::Rhino_error::declined}
-                       }}
-                     : std::nullopt;
+    return {.event = from_event ? event : nil, .modifiers = modifiers, .navigation = navigation ? key_of(key, modifiers) : std::unexpected{values::Rhino_error::declined}};
 }
 
 auto scroll_phase_of(NSEvent* _Nullable event) -> std::optional<Scroll_phase> {
@@ -203,7 +189,9 @@ auto key_action_of(const scene::List& list, const Target&, std::uint32_t part, A
     const rasm_rhino_input& input = list.rows->parts[part].input;
     return values::visit_enumerator(input.kind,
         values::Overloaded{
-            [&](magic_enum::enum_constant<rasm_rhino_input_kind_press>) { return std::expected<std::optional<Key_action>, values::Rhino_error>{Key_raise{input.edit}}; },
+            [&](magic_enum::enum_constant<rasm_rhino_input_kind_press>) {
+                return std::expected<std::optional<Key_action>, values::Rhino_error>{Raised{.defined = list.defined, .list = list.handle, .edit = input.edit}};
+            },
             [&](magic_enum::enum_constant<rasm_rhino_input_kind_choose>) {
                 return std::expected<std::optional<Key_action>, values::Rhino_error>{Key_commit{.part = part, .component = input.component, .value = input.choice}};
             },
@@ -379,7 +367,7 @@ auto take_focus(Overlay& overlay, Focusable& self, CRhinoDoc& document, Part par
     std::ranges::for_each(overlay.lists, [&](const std::shared_ptr<scene::List>& shown) {
         gestures::interact(*shown, now, [&](scene::Interaction& next) { next.focused = navigated && shown->handle == part.list ? std::optional{part.part} : std::nullopt; });
     });
-    overlay.focus = Focus{.part = part};
+    overlay.focus = part;
     const auto unfocused = [&self] { return values::borrowed(self.object().HasKeyboardFocus() ? nullptr : &self); };
     std::ranges::for_each(unfocused(), [&](Focusable& entered) { entered.take_keyboard_focus(document, reason); });
     const auto spoken = [&] { return navigated ? readout_of(overlay.list_of(part.list), part.part, document, now) : std::nullopt; };
@@ -505,7 +493,7 @@ auto step_scroll(Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::optio
     const CRhinoViewport* const viewport = mouse.Viewport();
     const bool cancelled = scroll.phase == Scroll_phase::cancelled;
     const bool ended = scroll.phase == Scroll_phase::ended;
-    const auto chosen = pointed.or_else([&] { return overlay.focus.transform([](const Focus& focus) { return focus.part; }); });
+    const auto chosen = pointed.or_else([&overlay] { return overlay.focus; });
     const auto shown = document != nullptr && viewport != nullptr && !cancelled ? chosen.and_then([&](Part part) { return overlay.part_of(part); }) : std::nullopt;
     const auto finish = [&](Stepping& held) { return commit_steps(overlay, std::move(held), now); };
     const auto stepping = [&overlay] { return held_as<Stepping>(overlay.gesture); };
@@ -570,7 +558,7 @@ auto handle_run_command(Overlay& overlay, scene::Scene& display, CRhinoDoc& docu
 
 auto handle_key(Overlay& overlay, Focusable& self, CRhinoDoc& document, std::span<const Target> targets, const CRhinoMouseEventArgs& mouse, const Key_stroke& stroke, scene::Clock::time_point now)
     -> bool {
-    const auto focus = overlay.focus.transform([](const Focus& held) { return held.part; });
+    const std::optional<Part> focus = overlay.focus;
     const auto list = focus ? overlay.list_of(focus->list) : nullptr;
     const auto navigate = [&](Part part) { take_focus(overlay, self, document, part, CRhinoUserInterfaceObject::FocusReason::Navigation, now); };
     const auto released = [&] {
@@ -585,7 +573,7 @@ auto handle_key(Overlay& overlay, Focusable& self, CRhinoDoc& document, std::spa
             std::ranges::for_each(elsewhere(), navigate);
             return commit(overlay, mouse, part.list, part.part, change.component, change.value, now).has_value();
         },
-        [&](Key_raise raised) { return raise(overlay, mouse, focus->list, raised.edit, now).has_value(); }
+        [&](const Raised& raised) { return run(overlay, mouse, Raising{.edits = {raised}}, now).has_value(); }
     };
     const values::Overloaded keyed{
         [&](Cancel) {

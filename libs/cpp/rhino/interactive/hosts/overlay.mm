@@ -340,24 +340,25 @@ template <std::derived_from<CRhinoUserInterfaceObject> Base>
 auto Defined_user_interface_object<Base>::on_key(Key_delivery delivery, unsigned int key, unsigned int flags, scene::Clock::time_point now) -> bool {
     const auto owner = overlay_.lock();
     return values::borrowed(owner.get())
-        .and_then([&](Overlay& shown) {
-            const auto dispatch = [&](const Key_stroke& stroke) {
+        .transform([&](Overlay& shown) {
+            const Key_stroke stroke = key_stroke_of(delivery, key, flags, NSApp.currentEvent);
+            const auto dispatch = [&] {
                 const auto mouse = mouse_at(shown, shown.focus_document);
                 return values::borrowed(mouse ? mouse->Document() : nullptr)
                     .transform([&](CRhinoDoc& document) {
                         shown.last_at = now;
-                        const bool used = handle_key(shown, *this, document, targets(), *mouse, stroke, now);
-                        const bool typed = !used && delivery == Key_delivery::character && key >= '0' && key <= '9' && stroke.modifiers == 0U && stage_of(shown.gesture) == Stage::idle;
-                        std::ranges::for_each(typed ? shown.focus : std::nullopt, [&](const Focus& focus) { return handle_double_click(shown, *mouse, focus.part, now); });
-                        return used;
+                        const auto typed = [&] {
+                            const bool digit = delivery == Key_delivery::character && key >= '0' && key <= '9' && stroke.modifiers == 0U && stage_of(shown.gesture) == Stage::idle;
+                            return digit && shown.focus && handle_double_click(shown, *mouse, *shown.focus, now)
+                                   && RhinoApp().RunScript(document.RuntimeSerialNumber(), ON_wString{static_cast<wchar_t>(key)}, 0);
+                        };
+                        return handle_key(shown, *this, document, targets(), *mouse, stroke, now) || typed();
                     })
                     .value_or(false);
             };
-            return key_stroke_of(delivery, key, flags, NSApp.currentEvent).transform([&](const Key_stroke& stroke) {
-                const bool used = (stroke.event != nil && shown.consumed_key == stroke.event) || dispatch(stroke);
-                shown.consumed_key = used && stroke.event != nil ? stroke.event : shown.consumed_key;
-                return used;
-            });
+            const bool used = (stroke.event != nil && shown.consumed_key == stroke.event) || dispatch();
+            shown.consumed_key = used && stroke.event != nil ? stroke.event : shown.consumed_key;
+            return used;
         })
         .value_or(false);
 }
@@ -366,12 +367,12 @@ namespace {
 
 auto focus_changed(Overlay& overlay, Focusable& self, CRhinoDoc& document, std::span<const Target> held, bool focused, scene::Clock::time_point now) -> void {
     overlay.last_at = now;
-    const std::optional<Part> inside = overlay.focus.and_then([&](const Focus& focus) {
+    const std::optional<Part> inside = overlay.focus.and_then([&](Part focus) {
         const bool owned = std::ranges::any_of(held, [&](const Target& target) {
             const std::shared_ptr<scene::List> list = overlay.list_of(target.list);
-            return list != nullptr && target.list == focus.part.list && owns(*list->rows, target, focus.part.part);
+            return list != nullptr && target.list == focus.list && owns(*list->rows, target, focus.part);
         });
-        return owned ? std::optional{focus.part} : std::nullopt;
+        return owned ? std::optional{focus} : std::nullopt;
     });
     const Direction direction = (gestures::modifiers() & NSEventModifierFlagShift) == 0U ? Direction::forward : Direction::backward;
     const auto entered = [&] { return focused && !inside ? next_of(stops_of(overlay, held), std::nullopt, direction) : std::nullopt; };
@@ -440,10 +441,7 @@ Overlay::Overlay(std::weak_ptr<scene::Scene> state, const Binding& bound, scene:
     : display{std::move(state)}, binding{bound}, last_at{now} {}
 
 Overlay::~Overlay() noexcept {
-    values::contain([this] {
-        focus.reset();
-        std::ranges::for_each(values::borrowed(canvas.get()), retire);
-    });
+    values::contain([this] { std::ranges::for_each(values::borrowed(canvas.get()), retire); });
 }
 
 auto Overlay::attach(const std::shared_ptr<scene::List>& list) -> std::expected<void, values::Rhino_error> {
@@ -481,7 +479,7 @@ auto Overlay::detach(rasm_rhino_handle list, std::optional<scene::Clock::time_po
     });
     const auto ending = [&] { return values::borrowed(concerned ? &gesture : nullptr); };
     std::ranges::for_each(ending(), [&](Gesture& held) { abandon(*this, held, timestamp); });
-    focus = std::exchange(focus, std::nullopt).and_then([list](Focus held) { return held.part.list == list ? std::nullopt : std::optional{std::move(held)}; });
+    focus = focus.and_then([list](Part held) { return held.list == list ? std::nullopt : std::optional{held}; });
     std::erase_if(eased, [list](const Eased& entry) { return entry.list == list; });
     std::erase(lists, ended);
     layout(*this);
@@ -528,9 +526,7 @@ auto Attachment::shows(const CRhinoViewport& viewport) const -> bool {
 
 auto Attachment::redefined() -> void {
     values::contain([this] {
-        overlay_->focus = std::exchange(overlay_->focus, std::nullopt).and_then([this](Focus held) {
-            return held.part.list == list() && !overlay_->part_of(held.part) ? std::nullopt : std::optional{std::move(held)};
-        });
+        overlay_->focus = overlay_->focus.and_then([this](Part held) { return held.list == list() && !overlay_->part_of(held) ? std::nullopt : std::optional{held}; });
         layout(*overlay_);
     });
 }

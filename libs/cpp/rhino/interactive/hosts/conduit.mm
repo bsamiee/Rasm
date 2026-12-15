@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <concepts>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -145,13 +144,13 @@ public:
         std::ranges::for_each(viewports, [&](const CRhinoViewport& viewport) { bind(*this, viewport); });
         narrow();
         Enable(settings_.document);
-        invalidate([](const CRhinoViewport&) static {});
+        invalidate(false);
     }
 
     ~Conduit() override {
         values::contain([this] {
             Disable();
-            invalidate([](const CRhinoViewport& viewport) static { std::ranges::for_each(values::borrowed(viewport.ParentView()), [](CRhinoView& view) { view.Redraw(); }); });
+            invalidate(true);
         });
     }
 
@@ -168,16 +167,13 @@ public:
         return (channel & CSupportChannels::SC_OBJECT_BASED_CHANNEL) != 0U ? execute_object(pipeline, channel) : execute_frame(pipeline, channel, scene::Clock::now());
     }
 
-    auto rebind(const CRhinoViewport& from, const CRhinoViewport& to) -> std::expected<void, values::Rhino_error> {
+    auto rebind(const CRhinoViewport& from, const CRhinoViewport& to) -> std::expected<void, values::Rhino_error> override {
         return values::require(ReplaceBinding(from, to), values::Rhino_error::declined).transform([&] {
             const unsigned int bound = to.RuntimeSerialNumber();
             std::erase(settings_.viewports, from.RuntimeSerialNumber());
             const auto at = std::ranges::lower_bound(settings_.viewports, bound);
             settings_.viewports.insert(at, at == settings_.viewports.end() || *at != bound ? 1U : 0U, bound);
-            std::ranges::for_each(std::array{std::cref(from), std::cref(to)}, [](const CRhinoViewport& viewport) static {
-                std::ranges::for_each(values::borrowed(viewport.DisplayPipeline()), [](CRhinoDisplayPipeline& pipeline) static { pipeline.ForceFrameBufferUpdate(); });
-                std::ranges::for_each(values::borrowed(viewport.ParentView()), [](CRhinoView& view) static { view.Redraw(); });
-            });
+            std::ranges::for_each(std::array{std::cref(from), std::cref(to)}, [this](const CRhinoViewport& viewport) { refresh(viewport, true); });
         });
     }
 
@@ -185,7 +181,13 @@ private:
     std::weak_ptr<scene::Scene> state_;
     Settings settings_;
 
-    auto invalidate(std::invocable<const CRhinoViewport&> auto redraw) const -> void {
+    auto refresh(const CRhinoViewport& viewport, bool redrawn) const -> void {
+        std::ranges::for_each(
+            values::borrowed(settings_.look_channels == 0U ? nullptr : viewport.DisplayPipeline()), [](CRhinoDisplayPipeline& pipeline) static { pipeline.ForceFrameBufferUpdate(); });
+        std::ranges::for_each(values::borrowed(redrawn ? viewport.ParentView() : nullptr), [](CRhinoView& view) static { view.Redraw(); });
+    }
+
+    auto invalidate(bool redrawn) const -> void {
         ON_SimpleArray<unsigned int> serials;
         const auto count = settings_.look_channels == 0U ? 0U : CRhinoViewport::GetViewportList(settings_.document, 0U, serials);
         auto visible = serials
@@ -193,10 +195,7 @@ private:
                        | std::views::transform([](unsigned int serial) { return values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(serial)); })
                        | std::views::join
                        | std::views::filter([this](const CRhinoViewport& viewport) { return shows(viewport); });
-        std::ranges::for_each(visible, [redraw](const CRhinoViewport& viewport) {
-            std::ranges::for_each(values::borrowed(viewport.DisplayPipeline()), [](CRhinoDisplayPipeline& pipeline) { pipeline.ForceFrameBufferUpdate(); });
-            redraw(viewport);
-        });
+        std::ranges::for_each(visible, [this, redrawn](const CRhinoViewport& viewport) { refresh(viewport, redrawn); });
     }
 
     auto narrow() -> void {
@@ -493,10 +492,7 @@ auto add_conduit(scene::Scene& display, rasm_rhino_handle list, const rasm_rhino
 }
 
 auto rebind(State& state, rasm_rhino_handle host, const ON_UUID& from, const ON_UUID& to) -> std::expected<void, values::Rhino_error> {
-    return values::build_from(
-        [](const std::shared_ptr<scene::Host>& held, const CRhinoViewport& old_viewport, const CRhinoViewport& new_viewport) {
-            return values::present(dynamic_cast<Conduit*>(held.get()), values::Rhino_error::mismatched).and_then([&](Conduit& conduit) { return conduit.rebind(old_viewport, new_viewport); });
-        },
+    return values::build_from([](const std::shared_ptr<scene::Host>& held, const CRhinoViewport& old_viewport, const CRhinoViewport& new_viewport) { return held->rebind(old_viewport, new_viewport); },
         state.scene->hosts.find(host),
         values::present(CRhinoViewport::FromViewportId(from), values::Rhino_error::missing),
         values::present(CRhinoViewport::FromViewportId(to), values::Rhino_error::missing));
