@@ -1,7 +1,8 @@
+using System.Runtime.CompilerServices;
+using Rasm.UI.Editing;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Plotting;
-using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using SkiaSharp;
 using Topten.RichTextKit;
@@ -64,49 +65,48 @@ internal sealed class PaintCache : IDisposable {
 
     private static readonly SKImageFilter s_source = SKImageFilter.CreateOffset(0f, 0f);
     private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
+    private readonly PaintDevice _device;
     private readonly SKImageInfo _target;
-    private readonly SKSurfaceProperties _raster;
-    private readonly Option<GRRecordingContext> _context;
-    private readonly Decoding _media;
+    private readonly SKSurfaceProperties _properties;
+    private readonly ConditionalWeakTable<Shaping, Decoding> _media = [];
     private readonly Seq<ISlot> _sceneSlots;
     private readonly Seq<ISlot> _frameSlots;
-    private Option<(Seq<LayoutNode> Roots, float Scale, HashSet<Seq<Key>> Moving, HashMap<(LayoutNode Layout, GlyphSource Source), LoadedMedia> Art)> _retained;
+    private Option<(Seq<LayoutNode> Roots, float Scale, HashSet<Seq<Key>> Moving, HashMap<(LayoutNode Layout, Icon.Art Source), LoadedMedia> Art)> _retained;
 
-    internal PaintCache(SKImageInfo target, SKSurfaceProperties raster, Shaping shaping, Option<GRRecordingContext> context) {
-        (_target, _raster, _context) = (target, raster, context);
-        _media = new Decoding(target, shaping, Offscreen);
+    internal PaintCache(PaintDevice device, SKImageInfo target, SKSurfaceProperties properties) {
+        (_device, _target, _properties) = (device, target, properties);
         Space = target.ColorSpace ?? s_srgb;
         Raster = new TextPaintOptions {
-            Edging = raster.PixelGeometry is SKPixelGeometry.Unknown ? SKFontEdging.Antialias : SKFontEdging.SubpixelAntialias,
-            Hinting = raster.IsUseDeviceIndependentFonts ? SKFontHinting.None : SKFontHinting.Slight,
+            Edging = properties.PixelGeometry is SKPixelGeometry.Unknown ? SKFontEdging.Antialias : SKFontEdging.SubpixelAntialias,
+            Hinting = properties.IsUseDeviceIndependentFonts ? SKFontHinting.None : SKFontHinting.Slight,
             SubpixelPositioning = true,
         };
-        Palettes = palette => Blends.GetOrAdd(palette, () => palette.Blended);
-        Blobs = run => TextBlobs.GetOrAdd(run, () => {
-            using SKFont font = new(run.Typeface, run.FontSize) { Edging = Raster.Edging, Hinting = Raster.Hinting, Subpixel = Raster.SubpixelPositioning };
-            using SKTextBlobBuilder builder = new();
-            builder.AddPositionedRun(run.Glyphs.Span, font, run.Positions.Span);
-            return Optional(builder.Build());
-        });
-        _sceneSlots = [Recordings, Leaves, TextOutlines, TextBlobs, Interiors, Contours, Sprites, Levels, Labels, Slopes, Arts, Decoded];
-        _frameSlots = [Filters, Brushes, Backdrops, Valued, Dots, Stamps, Fields, Shadows, Casts, Strokes, Fades, Opacities, Tints, Solids, Blends];
+        Blobs = run => TextBlobs.GetOrAdd(run, () => Blob(run));
+        _sceneSlots = [Recordings, Leaves, TextOutlines, TextBlobs, Outlines, Interiors, Contours, Sprites, Levels, Labels, Slopes, Arts, Decoded];
+        _frameSlots = [Filters, Brushes, Valued, Dots, Stamps, Fields, Shadows, Casts, Strokes, Fades, Opacities, Tints, Solids];
         Precision = target.BytesPerPixel < 8 ? SKCanvasSaveLayerRecFlags.F16ColorType : SKCanvasSaveLayerRecFlags.None;
     }
 
     internal TextPaintOptions Raster { get; }
     internal SKColorSpace Space { get; }
     internal SKCanvasSaveLayerRecFlags Precision { get; }
-    internal Func<StatePalette, SKColorF> Palettes { get; }
     internal Func<Typeset.Run, Option<SKTextBlob>> Blobs { get; }
-    internal Seq<Seq<Key>> Animated { get; private set; }
     internal HashSet<Seq<Key>> Moving => _retained.Map(static held => held.Moving).IfNone([]);
+
+    private Option<SKTextBlob> Blob(Typeset.Run run) {
+        using SKFont font = new(run.Typeface, run.FontSize) { Edging = Raster.Edging, Hinting = Raster.Hinting, Subpixel = Raster.SubpixelPositioning };
+        using SKTextBlobBuilder builder = new();
+        builder.AddPositionedRun(run.Glyphs.Span, font, run.Positions.Span);
+        return Optional(builder.Build());
+    }
 
     // --- [SLOTS]
 
-    internal Slot<(LayoutNode Layout, Context Context, float Alpha, HashSet<Seq<Key>> Live), SKDrawable> Recordings { get; } = new(static value => value.Dispose());
-    internal Slot<LayoutNode, Painter.Leaf> Leaves { get; } = new(static value => value.Dispose());
+    internal Slot<(LayoutNode Layout, PaintContext Context, float Alpha, HashSet<Seq<Key>> Live), SKDrawable> Recordings { get; } = new(static value => value.Dispose());
+    internal Slot<LayoutNode, Leaf> Leaves { get; } = new(static value => value.Dispose());
     internal Slot<Typeset, SKPath> TextOutlines { get; } = new(static value => value.Dispose());
     private Slot<Typeset.Run, Option<SKTextBlob>> TextBlobs { get; } = new(static value => value.Iter(static blob => blob.Dispose()));
+    internal Slot<OutlineKey, Outline> Outlines { get; } = new(static value => value.Dispose());
     internal Slot<MarkKey, Outline.Traced> Interiors { get; } = new(static value => value.Dispose());
     internal Slot<MarkKey, Outline.Traced> Contours { get; } = new(static value => value.Dispose());
     internal Slot<(LayoutNode Layout, Option<Marker> Marker, float Diameter, float Scale), Option<SKImage>> Sprites { get; } = new(static value => value.Iter(static image => image.Dispose()));
@@ -115,7 +115,6 @@ internal sealed class PaintCache : IDisposable {
     internal Slot<(Outline Shape, float Scale), Option<Material.Image>> Slopes { get; } = new(static value => value.Iter(static map => map.Source.Dispose()));
     internal Slot<FillKey, Option<SKImageFilter>> Filters { get; } = new(static value => value.Iter(static filter => filter.Dispose()));
     internal Slot<FillKey, Option<SKPaint>> Brushes { get; } = new(static value => value.Iter(static paint => paint.Dispose()));
-    internal Slot<FillKey, Option<SKImageFilter>> Backdrops { get; } = new(static value => value.Iter(static filter => filter.Dispose()));
     internal Slot<(LayoutNode Layout, SKImage Source, SKRect Target, SKSamplingOptions Sampling), Option<SKPaint>> Valued { get; } = new(static value => value.Iter(static paint => paint.Dispose()));
     internal Slot<(MarkKey Mark, Seq<SKPaint> Paints), SKPicture> Dots { get; } = new(static value => value.Dispose());
     internal Slot<(LayoutNode Layout, MarkKey Mark, Option<Marker> Marker, SKColorF Color), Option<SKPicture>> Stamps { get; } = new(static value => value.Iter(static picture => picture.Dispose()));
@@ -125,11 +124,10 @@ internal sealed class PaintCache : IDisposable {
     private Slot<(Shadow Shadow, SKColorF Color), SKPaint> Shadows { get; } = new(static value => value.Dispose());
     private Slot<Seq<(Shadow Shadow, SKColorF Color)>, SKPaint> Casts { get; } = new(static value => value.Dispose());
     private Slot<(Stroke Stroke, SKColorF Color, float Width, uint Ordinal, float Clock, Option<SKBlender> Blend), SKPaint> Strokes { get; } = new(static value => value.Dispose());
-    private Slot<(SKPoint From, SKPoint To, bool Before, bool After, float Edge), SKPaint> Fades { get; } = new(static value => value.Dispose());
+    private Slot<(SKPoint From, SKPoint To, float Start, float End), SKPaint> Fades { get; } = new(static value => value.Dispose());
     private Slot<(float Alpha, Option<SKImageFilter> Filter), SKPaint> Opacities { get; } = new(static value => value.Dispose());
     private Slot<(Option<SKPicture> Still, SKColorF Tint), SKPaint> Tints { get; } = new(static value => value.Dispose());
     private Slot<(SKColorF Color, Option<SKBlender> Blend), SKPaint> Solids { get; } = new(static value => value.Dispose());
-    private Slot<StatePalette, SKColorF> Blends { get; } = new(static _ => { });
 
     // --- [LAYERS]
 
@@ -165,14 +163,11 @@ internal sealed class PaintCache : IDisposable {
             };
         });
 
-    internal SKPaint FadeMask((SKPoint From, SKPoint To, bool Before, bool After, float Edge) fade)
-        => Fades.GetOrAdd(fade, () => {
-            using SKShader shader = SKShader.CreateLinearGradient(fade.From, fade.To, [fade.Before ? SKColors.Transparent : SKColors.Black, SKColors.Black, SKColors.Black, fade.After ? SKColors.Transparent : SKColors.Black],
-                [0f, fade.Edge, 1f - fade.Edge, 1f], SKShaderTileMode.Clamp);
-            return new SKPaint { Shader = shader, BlendMode = SKBlendMode.DstIn };
-        });
+    internal SKPaint FadeMask((SKPoint From, SKPoint To, float Start, float End) fade)
+        => Fades.GetOrAdd(fade, () => SKShader.CreateLinearGradient(fade.From, fade.To, [SKColors.Transparent, SKColors.Black, SKColors.Black, SKColors.Transparent],
+            [0f, fade.Start, 1f - fade.End, 1f], SKShaderTileMode.Clamp).Using(static shader => new SKPaint { Shader = shader, BlendMode = SKBlendMode.DstIn }));
 
-    internal Option<SKPaint> Tint(LoadedMedia art, GlyphSource source, Func<Option<SKColorF>> color)
+    internal Option<SKPaint> Tint(LoadedMedia art, Icon.Art source, Func<Option<SKColorF>> color)
         => source.Tinted
             ? color().Map(tint => Tints.GetOrAdd((art.Still, tint), () => {
                 using SKColorFilter washed = tint.Tinting();
@@ -201,64 +196,98 @@ internal sealed class PaintCache : IDisposable {
             held.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear), SKMatrix.CreateScaleTranslation(1f / scale, 1f / scale, frame.Left, frame.Top))));
     }
 
-    private Option<SKSurface> Offscreen(SKImageInfo info) => Optional(_context.Match(gpu => SKSurface.Create(gpu, budgeted: true, info, _raster), () => SKSurface.Create(info, _raster)));
+    private Option<SKSurface> Offscreen(SKImageInfo info)
+        => Optional(_device switch {
+            PaintDevice.Raster => SKSurface.Create(info, _properties),
+            PaintDevice.Ganesh { Context: var context } => SKSurface.Create(context, budgeted: true, info, _properties),
+            PaintDevice.Graphite { Recorder: var recorder } => SKSurface.Create(recorder, info, _properties),
+        });
 
     // --- [RETENTION]
 
-    internal Fin<Unit> Retain(Scene scene, Seq<LayoutNode> leaving, float scale) {
-        Seq<LayoutNode> roots = (scene.Drawn + leaving).Strict();
-        return _retained.Filter(held => held.Roots == roots && held.Scale.CompareTo(scale) is 0).Map(static _ => Fin.Succ(unit)).IfNone(() => Retained(scene, roots, scale));
-    }
+    internal Fin<Unit> Retain(Painting painting, float scale)
+        => Kept(painting, (painting.Root.Cons(painting.Leaving.Map(static left => left.Last)) + painting.Overlays.Values.ToSeq().Map(static held => held.Overlay)).Strict(), scale);
 
-    private Fin<Unit> Retained(Scene scene, Seq<LayoutNode> roots, float scale) {
+    private Fin<Unit> Kept(Painting painting, Seq<LayoutNode> roots, float scale)
+        => _retained.Filter(held => held.Roots == roots && held.Scale.CompareTo(scale) is 0).Map(static _ => Fin.Succ(unit)).IfNone(() => Retained(painting, roots, scale));
+
+    private Fin<Unit> Retained(Painting painting, Seq<LayoutNode> roots, float scale) {
         Seq<LayoutNode> drawn = roots.Bind(static layout => layout.Preorder).Strict();
         drawn.Iter(layout => Leaves.Find(layout));
         drawn.Choose(static layout => layout.TextNode).Bind(static text => text.Typeset.Lines).Bind(static line => line.Runs).Iter(held => TextBlobs.Find(held.Run));
         _sceneSlots.Iter(static slot => slot.Evict());
-        scene.Swept();
-        Seq<((LayoutNode Layout, GlyphSource Source) Shown, Fin<LoadedMedia> Media)> arts = (
+        Decoding media = _media.GetValue(painting.Shaping, shaping => new Decoding(_target, shaping, Offscreen));
+        Seq<((LayoutNode Layout, Icon.Art Source) Shown, Fin<LoadedMedia> Media)> arts = (
             from layout in drawn
-            from source in (layout.View.SwitchPartially(@default: static _ => Seq<GlyphSource>(), glyph: static glyph => Seq(glyph.Art))
-                + layout.Style.Inputs.Arts
-                + layout.View.Traced.ToSeq().Bind(static figure => figure.Art).Map(static marker => marker.Art)).Distinct()
-            let under = layout.Inner.Background
-            let theme = layout.Cascade.Theme
-            let key = source.Animated
-                ? (ArtKey)new ArtKey.Lottie(source, source.Shaded(under))
-                : new ArtKey.Vector(source, source.Shaded(under),
-                    source.Tinted ? None : theme.Color(layout.Style.Text, layout.Style).Map(resting => (SKColor)theme.Legible(layout.Style, under, resting, Tone.Border)),
-                    toHashMap(toSeq(source.Classes.AsIterable()).Choose(pair => theme.Color(pair.Value, layout.Style).Map(resolved => (pair.Key, (SKColor)resolved)))), theme.Chrome)
-            select (Shown: (layout, source), Media: Arts.GetOrAdd(key, () => _media.Load(key)))).Strict();
+            from art in Icons(layout).Choose(static icon => icon switch {
+                Icon.Art art => Some(art),
+                Icon.Outlined => None,
+            }).Distinct()
+            let key = Keyed(layout, art)
+            select (Shown: (layout, art), Media: Arts.GetOrAdd(key, () => media.Load(key)))).Strict();
         Seq<(Seq<Key> Path, Fin<Decoded> Frames)> images = drawn.Choose(layout =>
-            from image in layout.View.SwitchPartially(@default: static _ => Option<View.Image>.None, image: static image => Some(image))
-            from encoded in image.Source.Switch(still: static _ => Option<ImageSource.Encoded>.None, encoded: static encoded => Some(encoded))
+            from image in Imaged(layout.View)
+            from encoded in (image.Source switch {
+                ImageSource.Encoded held => Some(held),
+                ImageSource.Still => Option<ImageSource.Encoded>.None,
+            })
             let key = Decoding.Requested(layout, image, encoded, scale)
-            select (layout.Path, Frames: Decoded.GetOrAdd(key, () => _media.Decode(key)))).Strict();
-        Seq<Fin<Outline>> outlines = drawn.Filter(static layout => layout.Style.Shape is not (Shape.Rounded or Shape.Capsule)).Map(layout => Outline.Of(scene.Outlines, layout, SKRect.Create(layout.Frame.Size), 0f)).Strict();
-        return (arts.Traverse(static held => held.Media).As(), images.Traverse(static held => held.Frames).As(), outlines.Traverse(static held => held).As()).Apply((loaded, _, _) => {
-            HashMap<(LayoutNode Layout, GlyphSource Source), LoadedMedia> art = toHashMap(arts.Map(static held => held.Shown).Zip(loaded));
-            Animated = toSeq((toSeq(art.AsIterable().Filter(static shown => shown.Value.Animated).Map(static shown => shown.Key.Layout.Path)) + images.Filter(static held => held.Frames.Exists(static frames => frames.Animated)).Map(static held => held.Path)).Distinct()).Strict();
-            _retained = (roots, scale, toHashSet(drawn.Filter(static layout => layout.Timed || layout.Style.Inputs.Pointing).Map(static layout => layout.Path) + Animated), art);
-            return unit;
-        }).As();
+            select (layout.Path, Frames: Decoded.GetOrAdd(key, () => media.Decode(key)))).Strict();
+        Seq<Fin<Outline>> outlines = drawn.Filter(static layout => layout.HasBackground && Traced(layout)).Map(layout => Outline.Of(Outlines, layout, SKRect.Create(layout.Frame.Size), 0f)).Strict();
+        return (arts.Traverse(static held => held.Media).As(), images.Traverse(static held => held.Frames).As(), outlines.Traverse(static held => held).As()).Apply((loaded, _, _) =>
+            Held(roots, scale, drawn, toHashMap(arts.Map(static held => held.Shown).Zip(loaded)),
+                images.Filter(static held => held.Frames.Exists(static frames => frames.Animated)).Map(static held => held.Path))).As();
     }
 
-    internal void Framed(Painter.Pass pass) {
+    private Unit Held(Seq<LayoutNode> roots, float scale, Seq<LayoutNode> drawn, HashMap<(LayoutNode Layout, Icon.Art Source), LoadedMedia> art, Seq<Seq<Key>> played) {
+        _retained = (roots, scale, toHashSet(drawn.Filter(static layout => layout.Timed || layout.Style.Inputs.Pointing).Map(static layout => layout.Path)
+            + toSeq(art.AsIterable()).Filter(static shown => shown.Value.Animated).Map(static shown => shown.Key.Layout.Path) + played), art);
+        return unit;
+    }
+
+    private static Seq<Icon> Icons(LayoutNode layout)
+        => (layout.View switch {
+            View.Glyph { Icon: var icon } => Seq(icon),
+            View.Stack or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Opening or View.Plotted or View.Mark or View.Text
+                or View.Image or View.Native or View.Component => [],
+        }) + layout.Style.Inputs.Arts + layout.View.Traced.ToSeq().Bind(static figure => figure.Art).Map(static marker => marker.Icon);
+
+    private static Option<View.Image> Imaged(View view)
+        => view switch {
+            View.Image image => image,
+            View.Stack or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Opening or View.Plotted or View.Mark or View.Text
+                or View.Glyph or View.Native or View.Component => None,
+        };
+
+    private static bool Traced(LayoutNode layout)
+        => (layout.Style.Shape, layout.Style.Curve.Map(circular: false, continuous: true)) switch {
+            (Shape.Rounded or Shape.Capsule, false) => false,
+            (Shape.Rounded or Shape.Capsule, true) or (Shape.Outlined or Shape.Icon or Shape.Placed or Shape.Combined, _) => true,
+        };
+
+    private static ArtKey Keyed(LayoutNode layout, Icon.Art art)
+        => art.Animated
+            ? new ArtKey.Lottie(art, art.Shaded(layout.Inner.Background))
+            : new ArtKey.Vector(art, art.Shaded(layout.Inner.Background),
+                art.Tinted ? None : layout.Style.Color(layout.Style.Text).Map(static color => (SKColor)color),
+                toHashMap(toSeq(art.Classes.AsIterable()).Choose(pair => layout.Style.Color(pair.Value).Map(color => (pair.Key, (SKColor)color)))),
+                toHashMap(Decoding.Keywords.Choose(row => layout.Style.Color(row.Token).Map(color => (row.Keyword, (SKColor)color)))));
+
+    internal Unit Framed(PaintPass pass) {
         _frameSlots.Iter(static slot => slot.Evict());
-        _retained.Iter(held => toSeq(held.Art.Values).Filter(static shown => shown.Animated).Distinct().Iter(shown => shown.Seek(pass.Now)));
-        Leaves.Values.Iter(leaf => leaf.Drawn.Swap(held => held with { Pass = pass }));
+        _retained.Iter(held => toSeq(held.Art.Values).Filter(static shown => shown.Animated).Distinct().Iter(shown => shown.Seek(pass.Painting.Now)));
+        return Leaves.Values.Iter(leaf => leaf.Drawn.Swap(held => held with { Pass = pass }));
     }
 
-    internal Option<LoadedMedia> Art(LayoutNode layout, GlyphSource source) => _retained.Bind(held => held.Art.Find((layout, source)));
+    internal Option<LoadedMedia> Art(LayoutNode layout, Icon.Art source) => _retained.Bind(held => held.Art.Find((layout, source)));
 
     internal Option<SKImage> Frame(LayoutNode layout, View.Image image, NodaTime.Duration now)
-        => image.Source.Switch(
-            (Cache: this, Layout: layout, Image: image, Now: now),
-            still: static (_, still) => Some(still.Image),
-            encoded: static (held, encoded) =>
-                from kept in held.Cache._retained
-                from frames in held.Cache.Decoded.Find(Decoding.Requested(held.Layout, held.Image, encoded, kept.Scale))
-                select frames.At(held.Now));
+        => image.Source switch {
+            ImageSource.Still { Image: var still } => Some(still),
+            ImageSource.Encoded encoded => from kept in _retained
+                                           from frames in Decoded.Find(Decoding.Requested(layout, image, encoded, kept.Scale))
+                                           select frames.At(now),
+        };
 
     public void Dispose() => (_sceneSlots + _frameSlots).Iter(static slot => slot.Dispose());
 }

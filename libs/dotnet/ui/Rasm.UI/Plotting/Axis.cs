@@ -4,55 +4,17 @@ using CommunityToolkit.HighPerformance.Buffers;
 using MathNet.Numerics;
 using NodaTime;
 using NodaTime.Text;
-using Rasm.UI.Motion;
-using SuperLinq;
+using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Editing.Values;
+using Rasm.UI.Mounting;
 
 namespace Rasm.UI.Plotting;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[ComplexValueObject(SkipFactoryMethods = true, ConstructorAccessModifier = AccessModifier.Internal)]
-public sealed partial class AxisRange : IInterpolated<AxisRange> {
-    public static AxisRange Unit { get; } = new(0f, 1f);
-
-    public float From { get; }
-    public float To { get; }
-
-    internal static Seq<Lens<AxisRange, float>> Ends { get; } = [
-        Lens<AxisRange, float>.New(static range => range.From, static from => range => Validated(from, range.To).IfFail(range)),
-        Lens<AxisRange, float>.New(static range => range.To, static to => range => Validated(range.From, to).IfFail(range)),
-    ];
-
-    public float Span => To - From;
-    public float Mid => (float)(((double)From + To) / 2d);
-    public float Low => float.Min(From, To);
-    public float High => float.Max(From, To);
-
-    public bool Contains(float value) => value >= Low && value <= High;
-
-    public static Option<AxisRange> Around(float low, float high) {
-        float half = low is 0f ? 0.5f : MathF.Max(MathF.Abs(low) / 2f, float.Epsilon);
-        return (low.CompareTo(high) is 0 ? Validated(MathF.Max(-float.MaxValue, low - half), MathF.Min(float.MaxValue, low + half)) : Validated(low, high)).ToOption();
-    }
-
-    public Option<AxisRange> Scaled(float from, float to, float factor)
-        => Factor.Validated(factor).ToOption().Bind(scale => Validated((float)(to + ((double)From - from) * (float)scale), (float)(to + ((double)To - from) * (float)scale)).ToOption());
-
-    public Option<AxisRange> Shifted(float delta) => Validated(From + delta, To + delta).ToOption();
-
-    public static Fin<AxisRange> Validated(float from, float to)
-        => Fault.Unless(float.IsFinite(from) && float.IsFinite(to) && float.IsFinite(to - from) && from.CompareTo(to) is not 0, UIReason.Range, (from, to)).Map(_ => new AxisRange(from, to));
-
-    public Option<AxisRange> Toward(AxisRange to, float progress) => Validated(float.Lerp(From, to.From, progress), float.Lerp(To, to.To, progress)).ToOption();
-
-    public float Distance(AxisRange to) => float.Hypot(to.From - From, to.To - To);
-}
-
-public readonly record struct Tick(float Value, bool Major);
-
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record Axis : IInterpolated<Axis> {
+public closed record Axis : IInterpolated<Axis> {
     private const float Resolution = 0.01f;
+    private const float Tolerance = 1e-4f;
     private const float Beyond = 1e3f;
     private const double Densest = 1e6d;
     internal const int Pocket = 16;
@@ -62,8 +24,7 @@ public abstract partial record Axis : IInterpolated<Axis> {
     private Axis(AxisRange domain) => Domain = domain;
 
     public AxisRange Domain { get; private protected init; }
-    public Option<int> Places { get; init; }
-    public Option<string> Unit { get; init; }
+    public Option<Quantity> Quantity { get; init; }
 
     public int Decimals => (Places || Nice(Resolution * MathF.Abs(Domain.Span)).Map(static held => held.Places)).IfNone(0);
 
@@ -73,7 +34,9 @@ public abstract partial record Axis : IInterpolated<Axis> {
 
     public abstract Seq<Tick> Ticks(float least);
 
-    public string Spoken(float value, CultureInfo culture) => string.Join(' ', Formatted(value, culture).Cons(Unit.ToSeq()));
+    public string Spoken(float value, QuantityFormat format) => Formatted(value, format);
+
+    public static Func<Reach, Fin<Axis>> Over(Scale scale) => reach => Curved(scale, reach).Map(axis => axis with { Quantity = scale.Quantity });
 
     public virtual Option<Axis> WithDomain(AxisRange range) => Some(this with { Domain = range });
 
@@ -141,12 +104,48 @@ public abstract partial record Axis : IInterpolated<Axis> {
         return Constrained(ticks.Length is 0 ? value : ticks[int.Clamp(TensorPrimitives.IndexOfMinMagnitude<float>(apart) + steps * MathF.Sign(Domain.Span), 0, ticks.Length - 1)]);
     }
 
-    internal string Formatted(float value, CultureInfo culture) => Formatter(culture)(value);
+    internal string Formatted(float value, QuantityFormat format) => Formatter(format)(value);
 
-    internal virtual Func<float, string> Formatter(CultureInfo culture) {
-        string pattern = Pattern(Decimals);
-        return value => value.ToString(pattern, culture);
-    }
+    internal virtual Func<float, string> Formatter(QuantityFormat format)
+        => Quantity.Match(
+            Some: quantity => (Func<float, string>)(value => format.Write(quantity, value)),
+            None: () => Plain(Pattern(Decimals), format.Culture));
+
+    private static Func<float, string> Plain(string pattern, CultureInfo culture) => value => value.ToString(pattern, culture);
+
+    private Option<int> Places
+        => Quantity.Bind(static quantity => quantity switch {
+            Editing.Quantities.Quantity.Number { Places: var places } => Some(places),
+            Editing.Quantities.Quantity.Length or Editing.Quantities.Quantity.Angle or Editing.Quantities.Quantity.Time or Editing.Quantities.Quantity.Unit => Option<int>.None,
+        });
+
+    private static Fin<Axis> Curved(Scale scale, Reach reach)
+        => scale.Curve switch {
+            ScaleCurve.Linear => new Linear(Spanned(scale, reach)),
+            ScaleCurve.Power { Exponent: var exponent } => Factor.Validated((float)exponent).Map(power => (Axis)new Linear(Spanned(scale, reach)) { Exponent = power }),
+            ScaleCurve.Log { Base: var radix } => Log.Validated(Stated(scale).IfNone(() => reach.Positive.Bind(range => Powers(range, (float)radix)).IfNone(new AxisRange(1f, (float)radix))), (float)radix)
+                .Map(static log => (Axis)log),
+            ScaleCurve.SymmetricLog { Threshold: var threshold } => Factor.Validated((float)threshold).Map(constant => (Axis)new SymLog(Spanned(scale, reach)) { Constant = constant }),
+            ScaleCurve.Periodic { Period: var period } => AxisRange.Validated((float)scale.Origin, (float)(scale.Origin + period))
+                .Map(domain => (Axis)new Periodic(domain, Divisions(period, scale.Step), Divisions(period, scale.Step))),
+        };
+
+    private static AxisRange Spanned(Scale scale, Reach reach) => Stated(scale).IfNone(() => reach.Rounded);
+
+    private static Option<AxisRange> Stated(Scale scale)
+        => scale.Usual.Bind(static usual => AxisRange.Validated((float)usual.Low, (float)usual.High).ToOption()) || AxisRange.Validated((float)scale.Low, (float)scale.High).ToOption();
+
+    private static int Divisions(double period, double step)
+        => step switch {
+            > 0d => int.CreateSaturating(double.Round(period / step, MidpointRounding.ToEven)),
+            _ => 0,
+        };
+
+    private static Option<AxisRange> Powers(AxisRange range, float @base)
+        => Bracketed(@base, Math.Floor(Math.Log(range.Low, @base) + Tolerance), Math.Ceiling(Math.Log(range.High, @base) - Tolerance));
+
+    private static Option<AxisRange> Bracketed(float @base, double low, double high)
+        => AxisRange.Validated((float)Math.Max(float.Epsilon, Math.Pow(@base, low)), (float)Math.Min(float.MaxValue, Math.Pow(@base, Math.Max(low + 1d, high)))).ToOption();
 
     internal bool Resolves(float pixels) {
         float largest = MathF.Abs(float.MaxMagnitude(Domain.From, Domain.To));
@@ -241,17 +240,14 @@ public abstract partial record Axis : IInterpolated<Axis> {
     }
 
     public sealed record Log : Axis {
-        private const float Tolerance = 1e-4f;
         private const string Superscripts = "⁰¹²³⁴⁵⁶⁷⁸⁹⁻";
+        private const string Digits = "0123456789-";
 
         private Log(AxisRange domain, float @base) : base(domain) => Base = @base;
 
         public float Base { get; }
 
         public static Fin<Log> Validated(AxisRange domain, float @base) => Fault.Unless(domain.Low > 0f && @base > 1f && float.IsFinite(@base), UIReason.Range, (domain, @base)).Map(_ => new Log(domain, @base));
-
-        public static Func<Reach, Fin<Axis>> Over(float @base)
-            => reach => Validated(reach.Positive.Bind(range => Powers(range, @base)).IfNone(new AxisRange(1f, @base)), @base).Map(static log => (Axis)log);
 
         public override Option<Axis> WithDomain(AxisRange range) => Validated(range, Base).Map(_ => (Axis)(this with { Domain = range })).ToOption();
 
@@ -269,18 +265,20 @@ public abstract partial record Axis : IInterpolated<Axis> {
                           select new Tick(at, Major: multiple is 1)).ToArray());
         }
 
-        internal override Func<float, string> Formatter(CultureInfo culture) {
-            Func<float, string> plain = base.Formatter(culture);
-            string radix = Base.ToString(culture);
-            return value => {
-                float power = MathF.Log(value, Base);
-                float whole = MathF.Round(power, MidpointRounding.ToEven);
-                return value is not (> 0f and < float.PositiveInfinity) ? plain(value)
-                    : MathF.Abs(power - whole) <= Tolerance
-                    ? string.Concat(radix, string.Concat(((int)whole).ToString(CultureInfo.InvariantCulture).Select(static digit => Superscripts["0123456789-".IndexOf(digit, StringComparison.Ordinal)])))
-                    : value.ToString(Pattern(Places.IfNone(() => int.Max(0, 2 - int.CreateSaturating(MathF.Floor(MathF.Log10(value)))))), culture);
+        internal override Func<float, string> Formatter(QuantityFormat format) => Powered(base.Formatter(format), Base.ToString(format.Culture), format.Culture);
+
+        private Func<float, string> Powered(Func<float, string> plain, string radix, CultureInfo culture)
+            => value => value switch {
+                > 0f and < float.PositiveInfinity => Written(value, MathF.Log(value, Base), radix, culture),
+                _ => plain(value),
             };
-        }
+
+        private string Written(float value, float power, string radix, CultureInfo culture)
+            => MathF.Round(power, MidpointRounding.ToEven) switch {
+                var whole when MathF.Abs(power - whole) <= Tolerance
+                    => string.Concat(radix, string.Concat(((int)whole).ToString(CultureInfo.InvariantCulture).Select(static digit => Superscripts[Digits.IndexOf(digit, StringComparison.Ordinal)]))),
+                _ => value.ToString(Pattern(Places.IfNone(() => int.Max(0, 2 - int.CreateSaturating(MathF.Floor(MathF.Log10(value)))))), culture),
+            };
 
         private protected override void Transformed(Span<double> values, Span<double> room) {
             TensorPrimitives.Max(values, 0d, values);
@@ -288,12 +286,6 @@ public abstract partial record Axis : IInterpolated<Axis> {
         }
 
         private protected override void Restored(Span<double> values, Span<double> room) => TensorPrimitives.Exp(values, values);
-
-        private static Option<AxisRange> Powers(AxisRange range, float @base) {
-            double radix = Math.Log(@base);
-            (double low, double high) = (Math.Floor(Math.Log(range.Low) / radix + Tolerance), Math.Ceiling(Math.Log(range.High) / radix - Tolerance));
-            return AxisRange.Validated((float)Math.Max(float.Epsilon, Math.Pow(@base, low)), (float)Math.Min(float.MaxValue, Math.Pow(@base, Math.Max(low + 1d, high)))).ToOption();
-        }
     }
 
     public sealed record Time : Axis {
@@ -331,16 +323,16 @@ public abstract partial record Axis : IInterpolated<Axis> {
                 .ToArray());
         }
 
-        internal override Func<float, string> Formatter(CultureInfo culture) {
-            LocalDateTimePattern pattern = LocalDateTimePattern.Create(Chosen(Resolution).Unit switch {
-                PeriodUnits.Seconds => culture.DateTimeFormat.LongTimePattern,
-                PeriodUnits.Minutes or PeriodUnits.Hours => culture.DateTimeFormat.ShortTimePattern,
-                PeriodUnits.Days or PeriodUnits.Weeks => culture.DateTimeFormat.MonthDayPattern,
-                PeriodUnits.Months => culture.DateTimeFormat.YearMonthPattern,
+        internal override Func<float, string> Formatter(QuantityFormat format)
+            => Patterned(LocalDateTimePattern.Create(Chosen(Resolution).Unit switch {
+                PeriodUnits.Seconds => format.Culture.DateTimeFormat.LongTimePattern,
+                PeriodUnits.Minutes or PeriodUnits.Hours => format.Culture.DateTimeFormat.ShortTimePattern,
+                PeriodUnits.Days or PeriodUnits.Weeks => format.Culture.DateTimeFormat.MonthDayPattern,
+                PeriodUnits.Months => format.Culture.DateTimeFormat.YearMonthPattern,
                 _ => "uuuu",
-            }, culture);
-            return value => pattern.Format(Local(Constrained(value)));
-        }
+            }, format.Culture));
+
+        private Func<float, string> Patterned(LocalDateTimePattern pattern) => value => pattern.Format(Local(Constrained(value)));
 
         private (PeriodUnits Unit, int Count) Chosen(float least) {
             LocalDateTime low = Local(Domain.Low);
@@ -391,12 +383,12 @@ public abstract partial record Axis : IInterpolated<Axis> {
 
         internal override float Snapped(float value, int steps, float least) => Constrained(Indexed(MathF.Round(value, MidpointRounding.ToEven) + steps * MathF.Sign(Domain.Span)));
 
-        internal override Func<float, string> Formatter(CultureInfo culture) => value => Labels[Indexed(MathF.Round(value, MidpointRounding.ToEven))];
+        internal override Func<float, string> Formatter(QuantityFormat format) => value => Labels[Indexed(MathF.Round(value, MidpointRounding.ToEven))];
 
         private int Indexed(float value) => int.Clamp(int.CreateSaturating(value), 0, Labels.Count - 1);
     }
 
-    public sealed record Scale(AxisRange Domain, Func<float, float> Forward, Func<float, float> Inverse) : Axis(Domain) {
+    public sealed record Warped(AxisRange Domain, Func<float, float> Forward, Func<float, float> Inverse) : Axis(Domain) {
         public override Seq<Tick> Ticks(float least)
             => least > 0f ? toSeq(Range(0, int.CreateSaturating(MathF.Floor(1f / least) + 1f))).Map(index => Snapped(Value(index * least), 0, least)).Distinct().Map(static at => new Tick(at, Major: true)) : [];
 

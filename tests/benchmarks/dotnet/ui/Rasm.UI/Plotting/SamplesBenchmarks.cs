@@ -49,16 +49,19 @@ public class SamplesBenchmarks {
 
     [Benchmark]
     public SKRect Picture() {
-        using SKPicture picture = Capture.Picture(ProceduralFixtures.Required(_mount), MountFixtures.Format).ThrowIfFail();
+        using SKPicture picture = Capture.Picture(MountFixtures.Format).Run(Composed(ProceduralFixtures.Required(_mount)), 1f).Run();
         return picture.CullRect;
     }
 
     [GlobalCleanup]
     public void Verify() => DigestValidator.RequireEqual(nameof(Picture), _expected, Digest());
 
+    private static Composition Composed(Mount mount)
+        => new(mount.Panes.Fold(SKRect.Empty, static (all, pane) => SKRect.Union(all, pane.Frame)).Size, mount.Panes.Map(static pane => (pane.Painting, pane.Frame, pane.Opacity)));
+
     private ulong Digest() {
         DigestValidator.Require(nameof(Picture), !Picture().IsEmpty);
-        using SKPicture picture = Capture.Picture(ProceduralFixtures.Required(_mount), MountFixtures.Format).ThrowIfFail();
+        using SKPicture picture = Capture.Picture(MountFixtures.Format).Run(Composed(ProceduralFixtures.Required(_mount)), 1f).Run();
         using SKData data = picture.Serialize();
         return DigestValidator.RequireNonZeroDigest(nameof(Picture), DigestValidator.HashSpan(data.AsSpan()));
     }

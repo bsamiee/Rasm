@@ -5,13 +5,17 @@ using CsCheck;
 using MathNet.Numerics.LinearAlgebra;
 using NodaTime;
 using Rasm.Testing;
-using Rasm.UI.Automation;
+using Rasm.UI.Accessibility;
+using Rasm.UI.Editing;
+using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Hosting;
+using Rasm.UI.Layout;
 using Rasm.UI.Plotting;
-using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using SkiaSharp;
+using Wacton.Unicolour.Datasets;
 using Xunit.Sdk;
 
 namespace Rasm.UI.Tests;
@@ -19,6 +23,7 @@ namespace Rasm.UI.Tests;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class PlottingTests {
+    private static HostAppearance Appearance { get; } = new(new Palette(Css.White, Css.Black, Css.RoyalBlue), TextFace.Empty, 13f, 24f, 0.25f, new QuantityFormat(CultureInfo.InvariantCulture));
 
     // --- [SAMPLES_AND_SUMMARY]
 
@@ -75,7 +80,7 @@ public sealed class PlottingTests {
             Axis.Log.Validated(logRange, 10f).ThrowIfFail(),
             Axis.Time.Validated(timeRange, dstSpring, ny).ThrowIfFail(),
             Axis.Band.Validated(["A", "B", "C", "D"], Fraction.Validated(0.2f).ThrowIfFail()).ThrowIfFail(),
-            new Axis.Scale(AxisRange.Validated(0f, 10f).ThrowIfFail(), static x => x * x, MathF.Sqrt),
+            new Axis.Warped(AxisRange.Validated(0f, 10f).ThrowIfFail(), static x => x * x, MathF.Sqrt),
             new Axis.Periodic(periodicRange, Grid: 12, Snap: 24),
         ];
 
@@ -92,7 +97,7 @@ public sealed class PlottingTests {
 
         Axis.Time timeAxis = Axis.Time.Validated(timeRange, dstSpring, ny).ThrowIfFail();
         Assert.NotEmpty(timeAxis.Ticks(0.1f));
-        Assert.False(string.IsNullOrEmpty(timeAxis.Formatted(3600f, CultureInfo.InvariantCulture)));
+        Assert.False(string.IsNullOrEmpty(timeAxis.Formatted(3600f, Appearance.Format)));
     }
 
     [Fact]
@@ -115,7 +120,7 @@ public sealed class PlottingTests {
     [InlineData(float.NaN, "NaN")]
     public void LogAxisFormattedHandlesNonPositiveValuesWithoutOverflow(float badValue, string expected) {
         Axis.Log log = Axis.Log.Validated(AxisRange.Validated(1f, 1000f).ThrowIfFail(), 10f).ThrowIfFail();
-        Assert.Equal(expected, log.Formatted(badValue, CultureInfo.InvariantCulture), StringComparer.Ordinal);
+        Assert.Equal(expected, log.Formatted(badValue, Appearance.Format), StringComparer.Ordinal);
     }
 
     // --- [FUNCTION_GRAPHS]
@@ -171,7 +176,7 @@ public sealed class PlottingTests {
 
     [Fact]
     public void GraphOutsideTheVisibleDomainSkipsEvaluation() {
-        Axis.Scale horizontal = new(AxisRange.Unit,
+        Axis.Warped horizontal = new(AxisRange.Unit,
             static x => x is >= 0f and <= 1f ? x : throw FailException.ForFailure("the axis transform is defined on its display domain"),
             static x => x);
         PlotFrame frame = new PlotPlane.Cartesian(horizontal, new Axis.Linear(AxisRange.Unit)).In(SKRect.Create(256f, 128f));
@@ -211,13 +216,14 @@ public sealed class PlottingTests {
         Assert.Equal(-2f, mRecovered.Y, precision: 2);
 
         using Shaping shaping = new();
-        Host host = CoreStateTests.DefaultHost(size: new SKSize(300f, 200f));
-        View.Plot plot = new(PlotPlane.Cartesian.Unit, []) {
+        SolvedTheme solved = Theme.Of(Appearance).Solved(Appearance).ThrowIfFail();
+        View.Plotted plot = new(PlotPlane.Cartesian.Unit) {
             Guides = [new Guide(PhysicalAxis.Horizontal) { Title = "X" }, new Guide(PhysicalAxis.Vertical) { Title = "Y" }],
         };
-        Scene scene = Scene.Of(Cascade.Root(host.Theme, StyleSheet.Base, host.Root), plot, host, shaping).ThrowIfFail();
-        Assert.True(scene.Layout.Data.Width < scene.Layout.Frame.Width);
-        Assert.True(scene.Layout.Data.Height < scene.Layout.Frame.Height);
+        LayoutNode laid = Layouts.Arrange(new LayoutPass([], [], shaping, Appearance.Format, Tier.Panel, 300f), Cascade.Root(solved, solved.Over(Tier.Panel, None), Tier.Panel),
+            new Key.Named("pane"), plot, new SKSize(300f, 200f));
+        Assert.True(laid.Data.Width < laid.Frame.Width);
+        Assert.True(laid.Data.Height < laid.Frame.Height);
     }
 
     // --- [ARRANGEMENTS]
@@ -230,8 +236,11 @@ public sealed class PlottingTests {
             Hierarchy.Leaf(new Key.Named("c"), 20f).ThrowIfFail(),
         ]);
         PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(0f, 0f, 200f, 100f));
-        Seq<Arranged> rects = Arrangements.Treemap(frame, root).ThrowIfFail();
-        Seq<Figure.Region> leaves = rects.Tail.Choose(static a => a.Figure is Figure.Region r ? Some(r) : None).Strict();
+        Seq<Arranged> rects = Hierarchies.Treemap(frame, root).ThrowIfFail();
+        Seq<Figure.Region> leaves = rects.Tail.Choose(static a => a.Figure switch {
+            Figure.Region region => Some(region),
+            Figure.Path or Figure.Curve or Figure.Graph or Figure.Grid or Figure.Points or Figure.Bars or Figure.Box or Figure.Field or Figure.Label => None,
+        }).Strict();
         Assert.Equal(3, leaves.Count);
 
         float totalArea = leaves.Sum(static r => MathF.Abs(r.First.IfNone(AxisRange.Unit).Span * r.Second.IfNone(AxisRange.Unit).Span));
@@ -251,7 +260,7 @@ public sealed class PlottingTests {
                 Assert.False(overlaps);
             });
 
-        Network tree = Arrangements.Tree(frame, root);
+        Network tree = Hierarchies.Tree(frame, root);
         Assert.Equal(4, tree.Nodes.Count);
         Assert.Equal(3, tree.Links.Count);
     }
@@ -267,29 +276,29 @@ public sealed class PlottingTests {
             Flow.Validated(new Key.Named("f1"), a, b, 10f).ThrowIfFail(),
             Flow.Validated(new Key.Named("f2"), b, a, 5f).ThrowIfFail(),
         ];
-        Expect.FailedReason(Arrangements.Sankey(frame, cyclic, Fraction.Validated(0.1f).ThrowIfFail(), Fraction.Validated(0.1f).ThrowIfFail()), UIReason.Order);
+        Expect.FailedReason(Flows.Sankey(frame, cyclic, Fraction.Validated(0.1f).ThrowIfFail(), Fraction.Validated(0.1f).ThrowIfFail()), UIReason.Order);
 
         Seq<Flow> duplicate = [
             Flow.Validated(new Key.Named("dup"), a, b, 10f).ThrowIfFail(),
             Flow.Validated(new Key.Named("dup"), b, c, 5f).ThrowIfFail(),
         ];
-        Expect.FailedReason(Arrangements.Sankey(frame, duplicate, Fraction.Validated(0.1f).ThrowIfFail(), Fraction.Validated(0.1f).ThrowIfFail()), UIReason.Repeated);
+        Expect.FailedReason(Flows.Sankey(frame, duplicate, Fraction.Validated(0.1f).ThrowIfFail(), Fraction.Validated(0.1f).ThrowIfFail()), UIReason.Repeated);
 
         Seq<Flow> dag = [
             Flow.Validated(new Key.Named("e1"), a, b, 10f).ThrowIfFail(),
             Flow.Validated(new Key.Named("e2"), b, c, 10f).ThrowIfFail(),
         ];
-        Network sankey = Arrangements.Sankey(frame, dag, Fraction.Validated(0.1f).ThrowIfFail(), Fraction.Validated(0.1f).ThrowIfFail()).ThrowIfFail();
+        Network sankey = Flows.Sankey(frame, dag, Fraction.Validated(0.1f).ThrowIfFail(), Fraction.Validated(0.1f).ThrowIfFail()).ThrowIfFail();
         Assert.Equal(3, sankey.Nodes.Count);
         Assert.Equal(2, sankey.Links.Count);
 
         PlotPlane.Polar polar = new(new Axis.Periodic(AxisRange.Validated(0f, 360f).ThrowIfFail(), 12, 24), new Axis.Linear(AxisRange.Unit));
         Matrix<float> matrix = Matrix<float>.Build.DenseOfRowArrays([0f, 10f, 5f], [4f, 0f, 8f], [2f, 6f, 0f]);
-        Network chord = Arrangements.Chord(polar, [a, b, c], matrix, Fraction.Validated(0.05f).ThrowIfFail(), Fraction.Validated(0.8f).ThrowIfFail()).ThrowIfFail();
+        Network chord = Flows.Chord(polar, [a, b, c], matrix, Fraction.Validated(0.05f).ThrowIfFail(), Fraction.Validated(0.8f).ThrowIfFail()).ThrowIfFail();
         Assert.Equal(3, chord.Nodes.Count);
         Assert.Equal(3, chord.Links.Count);
 
-        Expect.FailedReason(Arrangements.Chord(polar, [a, b, c], matrix, Fraction.Validated(0.4f).ThrowIfFail(), Fraction.Validated(0.8f).ThrowIfFail()), UIReason.Range);
+        Expect.FailedReason(Flows.Chord(polar, [a, b, c], matrix, Fraction.Validated(0.4f).ThrowIfFail(), Fraction.Validated(0.8f).ThrowIfFail()), UIReason.Range);
     }
 
     [Fact]
@@ -301,13 +310,13 @@ public sealed class PlottingTests {
             let d1 = float.Hypot(c - 2.5f, r - 5f)
             let d2 = float.Hypot(c - 8.5f, r - 5f)
             select float.Max(MathF.Exp(-(d1 * d1) / 2f), MathF.Exp(-(d2 * d2) / 2f))];
-        Seq<Arranged> islands = Arrangements.Contours(PlotPlane.Cartesian.Unit, new Figure.Field(Size, Size, new Samples(twoPeaks)), [0.5f]);
+        Seq<Arranged> islands = Densities.Contours(PlotPlane.Cartesian.Unit, new Figure.Field(Size, Size, new Samples(twoPeaks)), [0.5f]);
         Assert.Equal(2, islands.Count);
         Assert.Equal(2, toHashSet(islands.Map(static a => a.Key)).Count);
         Assert.True(islands.ForAll(static a => a.Figure is Figure.Path { Holes.IsEmpty: true }));
 
         Assert.All(Seq((Valley: 0.2f, Islands: 1), (Valley: -0.2f, Islands: 2)), static saddle =>
-            Assert.Equal(saddle.Islands, Arrangements.Contours(PlotPlane.Cartesian.Unit,
+            Assert.Equal(saddle.Islands, Densities.Contours(PlotPlane.Cartesian.Unit,
                 new Figure.Field(2, 2, new Samples(new[] { 1f, saddle.Valley, saddle.Valley, 1f })), [0.5f]).Count));
 
         float[] volcano = [..
@@ -315,7 +324,7 @@ public sealed class PlottingTests {
             from c in Enumerable.Range(0, Size)
             let dist = float.Hypot(c - 5f, r - 5f)
             select dist is >= 1.5f and <= 3.5f ? 1f : 0f];
-        Seq<Arranged> donut = Arrangements.Contours(PlotPlane.Cartesian.Unit, new Figure.Field(Size, Size, new Samples(volcano)), [0.5f]);
+        Seq<Arranged> donut = Densities.Contours(PlotPlane.Cartesian.Unit, new Figure.Field(Size, Size, new Samples(volcano)), [0.5f]);
         Arranged ring = Assert.Single(donut);
         Figure.Path donutPath = Assert.IsType<Figure.Path>(ring.Figure);
         Assert.Single(donutPath.Holes);
@@ -326,11 +335,11 @@ public sealed class PlottingTests {
         PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(0f, 0f, 200f, 200f));
         Seq<Vector2> points = toSeq(Range(0, 25)).Map(static i => new Vector2(i % 5 * 0.2f + 0.1f, i / 5 * 0.2f + 0.1f)).Strict();
 
-        Seq<Arranged> bins = Arrangements.Hexbins(frame, points, Factor.Validated(15f).ThrowIfFail());
+        Seq<Arranged> bins = Densities.Hexbins(frame, points, Factor.Validated(15f).ThrowIfFail());
         Assert.Equal(points.Count, (int)bins.Sum(static b => b.Weight));
 
         Factor radius = Factor.Validated(6f).ThrowIfFail();
-        Figure.Points dodged = Arrangements.Dodged(frame, PhysicalAxis.Horizontal, [0.5f, 0.5f, 0.51f, 0.52f, 0.52f, 0.8f], radius);
+        Figure.Points dodged = Distributions.Dodged(frame, PhysicalAxis.Horizontal, [0.5f, 0.5f, 0.51f, 0.52f, 0.52f, 0.8f], radius);
         Seq<SKPoint> placed = frame.Points(dodged.At);
         Assert.All(
             from i in Enumerable.Range(0, placed.Count)
@@ -339,11 +348,11 @@ public sealed class PlottingTests {
             distance => Assert.True(distance >= 2f * (float)radius - 0.1f));
 
         Seq<Vector2> sites = [new(0.1f, 0.1f), new(0.9f, 0.1f), new(0.5f, 0.9f), new(0.5f, 0.4f)];
-        Network mesh = Arrangements.Triangulated(frame, sites);
+        Network mesh = Meshes.Triangulated(frame, sites);
         Assert.NotEmpty(mesh.Nodes);
         Assert.True(mesh.Hull.IsSome);
 
-        Seq<Arranged> voronoi = Arrangements.Voronoi(frame, sites);
+        Seq<Arranged> voronoi = Meshes.Voronoi(frame, sites);
         Assert.Equal(sites.Count, voronoi.Count);
     }
 
@@ -355,56 +364,55 @@ public sealed class PlottingTests {
         float[] points = [0.25f, 0.75f, 1.25f];
         Samples data = new(points);
 
-        Plotted plotted = Plotted.Histogram(key, "Histogram", data, [0f, 1f]).ThrowIfFail();
+        Series series = Series.Histogram(key, "Histogram", data, Some<Seq<float>>([0f, 1f])).ThrowIfFail();
 
-        Assert.Equal([2f], Assert.IsType<Figure.Bars>(plotted.Figure).Values.Values.ToArray());
-        Assert.True(Plotted.Histogram(key, "Histogram", data, [1f, 0f]).IsFail);
-        Assert.True(Plotted.Histogram(key, "Histogram", data, [0f]).IsFail);
+        Assert.Equal([2f], Assert.IsType<Figure.Bars>(series.Figure).Values.Values.ToArray());
+        Assert.True(Series.Histogram(key, "Histogram", data, Some<Seq<float>>([1f, 0f])).IsFail);
+        Assert.True(Series.Histogram(key, "Histogram", data, Some<Seq<float>>([0f])).IsFail);
     }
 
     [Fact]
-    public void PlottedStatisticsAndNormalizedStackingMatchAnalyticalOracles() {
+    public void SeriesStatisticsAndNormalizedStackingMatchAnalyticalOracles() {
         float[] histData = [0.5f, 1.5f, 1.8f, 2.5f];
-        Plotted hist = Plotted.Histogram(new Key.Named("h"), "Hist", new Samples(histData), [0f, 1f, 2f, 3f]).ThrowIfFail();
+        Series hist = Series.Histogram(new Key.Named("h"), "Hist", new Samples(histData), Some<Seq<float>>([0f, 1f, 2f, 3f])).ThrowIfFail();
         Figure.Bars histBars = Assert.IsType<Figure.Bars>(hist.Figure);
         Assert.Equal([1f, 2f, 1f], histBars.Values.Values.ToArray());
 
         float[] kdeData = [0f, 0.2f, -0.2f];
-        Plotted density = Plotted.Density(new Key.Named("d"), "KDE", new Samples(kdeData), Factor.Validated(0.5f).ThrowIfFail(), AxisRange.Validated(-2f, 2f).ThrowIfFail(), 16).ThrowIfFail();
+        Series density = Series.Density(new Key.Named("d"), "KDE", new Samples(kdeData), Factor.Validated(0.5f).ThrowIfFail(), AxisRange.Validated(-2f, 2f).ThrowIfFail(), 16).ThrowIfFail();
         Figure.Curve kdeCurve = Assert.IsType<Figure.Curve>(density.Figure);
         Assert.True(kdeCurve.Samples.Values.Span[8] > kdeCurve.Samples.Values.Span[0]);
 
         Seq<Vector2> quadratic = [new(0f, 1f), new(1f, 4f), new(2f, 9f), new(3f, 16f)];
-        Plotted regression = Plotted.Regression(new Key.Named("r"), "Fit", quadratic, order: 2).ThrowIfFail();
+        Series regression = Series.Regression(new Key.Named("r"), "Fit", quadratic, order: 2).ThrowIfFail();
         Figure.Graph fitGraph = Assert.IsType<Figure.Graph>(regression.Figure);
         Assert.Equal(25f, fitGraph.Function(4f), precision: 2);
 
         AxisRange domain = AxisRange.Validated(0f, 2f).ThrowIfFail();
         float[] s1Data = [1f, 2f, 3f];
         float[] s2Data = [3f, 2f, 1f];
-        Seq<Plotted> series = [
+        Seq<Series> series = [
             new(new Key.Named("s1"), "S1", new Figure.Bars(domain, new Samples(s1Data))),
             new(new Key.Named("s2"), "S2", new Figure.Bars(domain, new Samples(s2Data))),
         ];
-        Seq<Plotted> normalized = Stacking.Normalized.Arranged(series, PlotPlane.Cartesian.Unit).ThrowIfFail();
+        Seq<Series> normalized = Stacking.Normalized.Arranged(series, PlotPlane.Cartesian.Unit).ThrowIfFail();
         Figure.Bars topBars = Assert.IsType<Figure.Bars>(normalized[1].Figure);
         Assert.Equal([1f, 1f, 1f], topBars.Values.Values.ToArray());
     }
 
     [Fact]
     public void ChartDrawnSupportsDualTitledYAxesWithoutCrashingInDescribed() {
-        Chart chart = new(
-            PlotPlane.Cartesian.Unit,
-            [new Plotted(new Key.Named("s1"), "Series 1", new Figure.Path([new Vector2(0f, 0f), new Vector2(1f, 1f)]))]) {
-            Guides = [
+        Chart chart = new(new Series(new Key.Named("s1"), "Series 1", new Figure.Path([new Vector2(0f, 0f), new Vector2(1f, 1f)]))) {
+            Plane = PlotPlane.Cartesian.Unit,
+            Guides = Some<Seq<Guide>>([
                 new Guide(PhysicalAxis.Horizontal) { Title = "Time" },
                 new Guide(PhysicalAxis.Vertical) { Edge = Fraction.MinValue, Title = "Temperature" },
                 new Guide(PhysicalAxis.Vertical) { Edge = Fraction.MaxValue, Title = "Pressure" },
-            ],
+            ]),
         };
 
-        View drawn = chart.Drawn(CultureInfo.InvariantCulture).ThrowIfFail();
-        ChartDescription description = drawn.Accessible.Chart.IfNone(static () => throw new InvalidOperationException());
+        View drawn = chart.Drawn(new Context(Theme.Of(Appearance).Solved(Appearance).ThrowIfFail(), Phase.Of([]), Tier.Panel, Appearance.Format, 400f));
+        ChartDescription description = drawn.Spoken.Chart.IfNone(static () => throw new InvalidOperationException());
         Assert.Equal(Some("Temperature"), description.Axes[1].Title);
     }
 }

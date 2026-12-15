@@ -1,4 +1,6 @@
 using System.Numerics;
+using Rasm.UI.Editing;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Layout;
 using Rasm.UI.Styling;
 using SkiaSharp;
@@ -28,9 +30,9 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
 
     private static readonly Key s_grids = new Key.Named("grid");
     private static readonly Key s_labels = new Key.Named("guides");
-    private static readonly View s_container = new View.Box();
+    private static readonly View s_container = new View.Layers();
 
-    internal static Gutter Zero { get; } = new(Vector2.Zero, Vector2.Zero);
+    private static Gutter Zero { get; } = new(Vector2.Zero, Vector2.Zero);
 
     private static Gutter Outside(SKRect data, SKRect reach)
         => new(Vector2.Max(Vector2.Zero, (Vector2)data.Location - (Vector2)reach.Location), Vector2.Max(Vector2.Zero, new Vector2(reach.Right - data.Right, reach.Bottom - data.Bottom)));
@@ -57,17 +59,19 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
         }
     }
 
-    internal LayoutNode Plot(AvailableSpace available, View.Plot plot) {
+    internal static LayoutNode Plot(AvailableSpace available, View.Plotted plot) => Zero.Plotted(available, plot);
+
+    private LayoutNode Plotted(AvailableSpace available, View.Plotted plot) {
         (Seq<LayoutNode> generated, Seq<LayoutNode> callers) = available.Layout.Members.Partition(static member => member.Path.Last.Exists(static last => last == s_grids || last == s_labels));
         return available.Along.Switch(
             (Shared: this, Room: available, Plot: plot, Content: available.Layout.ContentBox, Generated: generated, Callers: callers),
             horizontal: static held => {
-                Seq<LayoutNode> provisional = Layouts.Pins(held.Room, held.Content, held.Callers, held.Plot.Plane.In(held.Content).Point, Layouts.Filled);
+                Seq<LayoutNode> provisional = Layouts.Pins(held.Room, held.Content, held.Callers.Zip(held.Plot.Views), held.Plot.Plane.In(held.Content).Point);
                 return held.Room.Layout with { Data = held.Content, Members = provisional + held.Generated, Children = provisional };
             },
             vertical: static held => {
                 RoleStyle tick = held.Room.Layout.Within(StyleRole.Tick);
-                float gap = tick.Metrics[Metric.Gap];
+                float gap = tick[StyleLength.Gap];
                 (Gutter reached, Seq<Marked> marks, HashMap<Seq<Key>, LayoutNode> earlier) = Seq(float.PositiveInfinity, 0f).Fold((Reached: held.Shared, Marks: Seq<Marked>(), Earlier: Pathed(held.Generated.Bind(static member => member.Members))), (pass, overlap) => {
                     SKRect box = pass.Reached.Inside(held.Content);
                     PlotFrame boxed = held.Plot.Plane.In(box);
@@ -79,9 +83,9 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
                 PlotFrame frame = held.Plot.Plane.In(data);
                 Seq<View.Mark> grids = from mark in marks
                                        from role in Seq(StyleRole.Grid, StyleRole.GridFine)
-                                       select new View.Mark(new Figure.Grid(mark.Guide.Along) { Major = role == StyleRole.Grid, Spacing = mark.Spacing }) { Role = role };
+                                       select new View.Mark(new Figure.Grid(mark.Guide.Along) { Major = role == StyleRole.Grid, Spacing = mark.Spacing }) { Style = new(role) };
                 Seq<LayoutNode> members = Contained(held.Room, s_grids, grids.Map((grid, index) => (Layout: Built(held.Room, s_grids, (uint)index, grid, earlier), Frame: data)))
-                    + Layouts.Pins(held.Room, data, held.Callers, frame.Point, (room, member) => Layouts.Framed(room.Pass, member, data))
+                    + Layouts.Pins(held.Room, data, held.Callers.Zip(held.Plot.Views), frame.Point)
                     + Contained(held.Room, s_labels, marks.Bind(mark => mark.Placements(frame, data, gap)).Map(static placed => (placed.Layout, placed.Frame)));
                 return held.Room.Layout with { Data = data, Members = members, Children = members };
             });
@@ -92,13 +96,13 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
             (Room: available, Placed: placed, Axis: axis, Line: line),
             horizontal: static held => held.Placed,
             vertical: static held => {
-                Seq<(LayoutNode Child, Option<(View.Plot View, int Line, Gutter Own)> Plot)> rows = held.Placed.Map((child, index) =>
-                    (child, Optional(child.View as View.Plot).Map(plot => (plot, held.Line(index), Outside(child.Data, child.ContentBox).Along(held.Axis)))));
+                Seq<(LayoutNode Child, Option<(View.Plotted View, int Line, Gutter Own)> Plot)> rows = held.Placed.Map((child, index) =>
+                    (child, Charted(child.View).Map(plot => (plot, held.Line(index), Outside(child.Data, child.ContentBox).Along(held.Axis)))));
                 HashMap<int, Gutter> widest = rows.Choose(static row => row.Plot).Fold(HashMap<int, Gutter>(), static (lines, plot) => lines.AddOrUpdate(plot.Line, plot.Own.Max, plot.Own));
                 return rows.Map(row => (from plot in row.Plot
                                         from shared in widest.Find(plot.Line)
                                         where shared != plot.Own
-                                        select shared.Plot(held.Room with { Layout = row.Child, Start = row.Child.ContentBox.Top, Space = row.Child.ContentBox.Height }, plot.View)).IfNone(row.Child));
+                                        select shared.Plotted(held.Room with { Layout = row.Child, Start = row.Child.ContentBox.Top, Space = row.Child.ContentBox.Height }, plot.View)).IfNone(row.Child));
             });
 
     // --- [LABELS]
@@ -106,10 +110,10 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
     private static Seq<Marked> Marks(AvailableSpace available, Seq<Guide> guides, PlotFrame frame, RoleStyle tick, float overlap, HashMap<Seq<Key>, LayoutNode> earlier)
         => guides.Choose(guide => frame.Plane.Dimension(guide.Along).Map(axis => (Guide: guide, Axis: axis))).Fold((Offset: 0u, Marks: Seq<Marked>()), (held, row) => {
             (Guide guide, Axis axis) = row;
-            Func<float, string> format = guide.Format.IfNone(() => axis.Formatter(available.Pass.Culture));
-            float spacing = tick.Metrics[Metric.Spacing];
+            Func<float, string> format = guide.Format.IfNone(() => axis.Formatter(available.Pass.Format));
+            float spacing = tick[StyleLength.Spacing];
             Seq<(float Value, LayoutNode Layout)> labels = Labels(spacing);
-            float widest = labels.Map(label => guide.Along.Of(Turned(label.Layout))).Max(0f) + tick.Metrics[Metric.Gap];
+            float widest = labels.Map(label => guide.Along.Of(Turned(label.Layout))).Max(0f) + tick[StyleLength.Gap];
             Seq<SKPoint> anchors = frame.Points(guide.Anchors(frame.Plane, labels.Map(static label => label.Value)));
             float apart = anchors.Window(2, pair => MathF.Abs(guide.Along.Of(pair[1]) - guide.Along.Of(pair[0]))).DefaultIfEmpty(float.PositiveInfinity).Min();
             (float fitted, Seq<(float Value, LayoutNode Layout)> kept) = (widest > apart + overlap, widest > spacing) switch {
@@ -117,21 +121,27 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
                 (true, false) => (widest, labels),
                 (false, _) => (spacing, labels),
             };
-            Option<LayoutNode> title = guide.Title.Map(text => Text(text, StyleRole.Caption, guide.Along.Map(horizontal: 0f, vertical: -90f), kept.Count));
+            Option<LayoutNode> title = guide.Title.Map(text => Text(text, TypeRole.Label, StyleRole.Caption, guide.Along.Map(horizontal: 0f, vertical: -90f), kept.Count));
             return (held.Offset + (uint)(kept.Count + title.Count()), held.Marks.Add(new Marked(guide, fitted, kept, title)));
 
             Seq<(float Value, LayoutNode Layout)> Labels(float least)
-                => axis.Ticks(least / frame.Pixels(guide.Along)).Filter(static at => at.Major).Map((at, index) => (at.Value, Text(format(at.Value), StyleRole.Tick, guide.Angle, index))).Strict();
+                => axis.Ticks(least / frame.Pixels(guide.Along)).Filter(static at => at.Major).Map((at, index) => (at.Value, Text(format(at.Value), TypeRole.Note, StyleRole.Tick, guide.Angle, index))).Strict();
 
-            LayoutNode Text(string text, StyleRole role, float degrees, int index)
-                => Built(available, s_labels, held.Offset + (uint)index, new View.Text([text]) {
-                    Role = role,
-                    Align = UnitPoint.Center,
-                    Transform = Some(degrees).Filter(static turn => turn is not 0f).Map(static turn => Matrix4x4.CreateRotationZ(float.DegreesToRadians(turn))),
+            LayoutNode Text(string text, TypeRole type, StyleRole role, float degrees, int index)
+                => Built(available, s_labels, held.Offset + (uint)index, new View.Text(text) {
+                    Role = type,
+                    Style = new(role) { Transform = Some(degrees).Filter(static turn => turn is not 0f).Map(static turn => SKMatrix.CreateRotationDegrees(turn)) },
                 }, earlier);
         }).Marks;
 
-    private static SKSize Turned(LayoutNode text) => text.View.Transform.Map(turn => ((SKMatrix44)turn).Matrix.MapRect(SKRect.Create(text.Intrinsic)).Size).IfNone(text.Intrinsic);
+    private static SKSize Turned(LayoutNode text) => text.View.Style.Transform.Map(turn => turn.MapRect(SKRect.Create(text.Intrinsic)).Size).IfNone(text.Intrinsic);
+
+    private static Option<View.Plotted> Charted(View view)
+        => view switch {
+            View.Plotted plotted => plotted,
+            View.Stack or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Opening or View.Mark or View.Text or View.Glyph or View.Image
+                or View.Native or View.Component => None,
+        };
 
     private static SKRect Centered(Vector2 center, SKSize size) => SKRect.Create(center.X - size.Width / 2f, center.Y - size.Height / 2f, size.Width, size.Height);
 

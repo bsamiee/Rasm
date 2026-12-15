@@ -8,7 +8,11 @@ namespace Rasm.UI.Rendering;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record OutlineKey(Shape Shape, Corners Corners, float Smoothing, SKRect Frame, float Offset, float Inset, float Turn, SKFontStyleWeight Weight);
+internal sealed record OutlineKey(Shape Shape, Corners Corners, CornerCurve Curve, SKRect Frame, float Offset, float Inset, float Turn, SKFontStyleWeight Weight) {
+    internal static OutlineKey Of(Shape shape, LayoutNode layout, SKRect frame, float offset)
+        => new(shape, layout.Corners, layout.Style.Curve, frame, offset, layout.Style[StyleLength.Inset], layout.Style.Cascaded.Turn.IfNone(0f),
+            shape.Weighted ? layout.Style.Type.Face.Combine(layout.Style.Face).Weight.IfNone(SKFontStyleWeight.Normal) : SKFontStyleWeight.Normal);
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -16,17 +20,18 @@ internal abstract class Outline : IDisposable {
 
     // --- [CONSTRUCTION]
 
-    internal static Fin<Outline> Of(Slot<OutlineKey, Outline> outlines, LayoutNode layout, SKRect frame, float offset) {
-        OutlineKey key = new(layout.Style.Shape, layout.Corners, layout.Smoothing, frame, offset, layout.Style.Metrics[Metric.Inset], layout.Style.Metrics[Metric.Turn],
-            layout.Style.Shape.Weighted ? layout.Cascade.Theme.Face.Combine(layout.Style.Face).Weight.IfNone(SKFontStyleWeight.Normal) : SKFontStyleWeight.Normal);
-        return outlines.GetOrAdd(key, () => key switch {
-            { Shape: Shape.Rounded or Shape.Capsule, Smoothing: <= 0f, Turn: 0f } => new Rounded(Radii(key.Corners, key.Frame, key.Offset)),
+    private const float Continuity = 0.6f;
+
+    internal static Fin<Outline> Of(Slot<OutlineKey, Outline> outlines, LayoutNode layout, SKRect frame, float offset) => Keyed(outlines, OutlineKey.Of(layout.Style.Shape, layout, frame, offset));
+
+    internal static Traced Of(Action<SKPathBuilder> trace) => new(Built(trace));
+
+    internal static Fin<Outline> Keyed(Slot<OutlineKey, Outline> outlines, OutlineKey key)
+        => outlines.GetOrAdd(key, () => key switch {
+            { Shape: Shape.Rounded or Shape.Capsule, Turn: 0f } when key.Curve.Map(circular: true, continuous: false) => new Rounded(Radii(key.Corners, key.Frame, key.Offset)),
             { Turn: 0f } => Lowered(key).Map(static path => (Outline)new Traced(path)),
             _ => Lowered(key).Map(path => (Outline)new Traced(path.Using(owned => Built(builder => builder.AddPath(owned, SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY)))))),
         });
-    }
-
-    internal static Traced Of(Action<SKPathBuilder> trace) => new(Built(trace));
 
     // --- [DRAWING]
 
@@ -89,46 +94,41 @@ internal abstract class Outline : IDisposable {
     // --- [LOWERING]
 
     private static Fin<SKPath> Lowered(OutlineKey key)
-        => key.Shape.Switch(
-            key,
-            rounded: static (held, _) => {
-                using SKRoundRect radii = Radii(held.Corners, held.Frame, held.Offset);
-                return Built(held.Smoothing <= 0f
-                    ? path => path.AddRoundRect(radii, SKPathDirection.Clockwise)
-                    : path => Continuous(path, radii, held.Smoothing));
-            },
-            capsule: static (held, _) => Lowered(held with { Shape = new Shape.Rounded() }),
-            outlined: static (held, outlined) => {
-                SKPath parsed = outlined.Path;
-                SKMatrix placed = ImageFit.Mapping(parsed.Bounds, held.Frame);
-                return Offset(Built(path => path.AddPath(parsed, in placed)), held.Offset);
-            },
-            icon: static (held, icon) => {
-                SKPath grid = icon.Outline.Path;
-                SKMatrix placed = ImageFit.Mapping(icon.Set.Box, ImageFit.Contain.Fitted(SKRect.Inflate(held.Frame, -held.Inset, -held.Inset), icon.Set.Box.Size));
-                float weighted = icon.Set.Stem * placed.ScaleX * ((float)held.Weight / (float)SKFontStyleWeight.Normal - 1f) / 2f;
-                return Offset(Built(path => path.AddPath(grid, in placed)), held.Offset + weighted);
-            },
-            placed: static (held, placed) =>
-                Lowered(held with {
-                    Shape = placed.Inner,
-                    Frame = SKRect.Create(held.Frame.Left + placed.Unit.Left * held.Frame.Width, held.Frame.Top + placed.Unit.Top * held.Frame.Height, placed.Unit.Width * held.Frame.Width, placed.Unit.Height * held.Frame.Height),
-                }),
-            combined: static (held, combined) => {
-                Fin<SKPath> first = Lowered(held with { Shape = combined.First, Offset = 0f });
-                Fin<SKPath> second = Lowered(held with { Shape = combined.Second, Offset = 0f });
-                using SKPath? one = first.ToOption().ValueUnsafe();
-                using SKPath? other = second.ToOption().ValueUnsafe();
-                return (first, second).Apply((left, right) => Joined(left, right, combined.Op)).As().Bind(identity).Bind(joined => Offset(joined, held.Offset));
-            });
+        => key.Shape switch {
+            Shape.Rounded or Shape.Capsule => Radii(key.Corners, key.Frame, key.Offset).Using(radii => Built(key.Curve.Map<Action<SKPathBuilder>>(
+                circular: path => path.AddRoundRect(radii, SKPathDirection.Clockwise),
+                continuous: path => Continuous(path, radii, Continuity)))),
+            Shape.Outlined outlined => Offset(Built(path => path.AddPath(outlined.Path, ImageFit.Mapping(outlined.Path.Bounds, key.Frame))), key.Offset),
+            Shape.Icon icon => Iconed(key, icon, ImageFit.Mapping(icon.Set.Box, ImageFit.Contain.Fitted(SKRect.Inflate(key.Frame, -key.Inset, -key.Inset), icon.Set.Box.Size))),
+            Shape.Placed placed => Lowered(key with {
+                Shape = placed.Inner,
+                Frame = SKRect.Create(key.Frame.Left + placed.Unit.Left * key.Frame.Width, key.Frame.Top + placed.Unit.Top * key.Frame.Height, placed.Unit.Width * key.Frame.Width,
+                    placed.Unit.Height * key.Frame.Height),
+            }),
+            Shape.Combined combined => Combined(key, combined),
+        };
 
-    private static Fin<SKPath> Offset(SKPath path, float by) {
-        SKPathOp op = by > 0f ? SKPathOp.Union : SKPathOp.Difference;
-        return by is 0f ? path : path.Using(owned => {
-            using SKPaint rim = new() { Style = SKPaintStyle.Stroke, StrokeWidth = 2f * MathF.Abs(by), StrokeJoin = SKStrokeJoin.Round };
-            using SKPath? edge = rim.GetFillPath(owned);
-            return Optional(edge).ToFin(Fault.Of(UIReason.Refused, (owned.Bounds, by))).Bind(stroked => Joined(owned, stroked, op));
-        });
+    private static Fin<SKPath> Iconed(OutlineKey key, Shape.Icon icon, SKMatrix placed)
+        => Offset(Built(path => path.AddPath(icon.Outline.Path, placed)), key.Offset + icon.Set.Stem * placed.ScaleX * ((float)key.Weight / (float)SKFontStyleWeight.Normal - 1f) / 2f);
+
+    private static Fin<SKPath> Combined(OutlineKey key, Shape.Combined combined) {
+        Fin<SKPath> first = Lowered(key with { Shape = combined.First, Offset = 0f });
+        Fin<SKPath> second = Lowered(key with { Shape = combined.Second, Offset = 0f });
+        using SKPath? one = first.ToOption().ValueUnsafe();
+        using SKPath? other = second.ToOption().ValueUnsafe();
+        return (first, second).Apply((left, right) => Joined(left, right, combined.Op)).As().Bind(identity).Bind(joined => Offset(joined, key.Offset));
+    }
+
+    private static Fin<SKPath> Offset(SKPath path, float by)
+        => by switch {
+            0f => path,
+            _ => path.Using(owned => Rimmed(owned, by)),
+        };
+
+    private static Fin<SKPath> Rimmed(SKPath owned, float by) {
+        using SKPaint rim = new() { Style = SKPaintStyle.Stroke, StrokeWidth = 2f * MathF.Abs(by), StrokeJoin = SKStrokeJoin.Round };
+        using SKPath? edge = rim.GetFillPath(owned);
+        return Optional(edge).ToFin(Fault.Of(UIReason.Refused, (owned.Bounds, by))).Bind(stroked => Joined(owned, stroked, by > 0f ? SKPathOp.Union : SKPathOp.Difference));
     }
 
     private static Fin<SKPath> Joined(SKPath first, SKPath second, SKPathOp op)
@@ -185,4 +185,5 @@ internal abstract class Outline : IDisposable {
     private static float Side(SKRect frame, int corner) => int.IsEvenInteger(corner) ? frame.Width : frame.Height;
 
     private static float Share(Seq<float> radii, int corner, int adjacent, float side) => side * radii[corner] / (radii[corner] + radii[adjacent]);
+}
 }

@@ -1,14 +1,16 @@
-using System.Globalization;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Enumerables;
 using ProjNet.CoordinateSystems.Transformations;
 using ProjNet.Geometries;
-using Rasm.UI.Motion;
+using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Editing.Values;
+using Rasm.UI.Layout;
+using Rasm.UI.Mounting;
+using Rasm.UI.Typography;
 using SkiaSharp;
 
 namespace Rasm.UI.Plotting;
@@ -17,8 +19,7 @@ namespace Rasm.UI.Plotting;
 
 public readonly record struct PlaneAxis(PhysicalAxis Along, Axis Axis);
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
+public closed record PlotPlane : IInterpolated<PlotPlane> {
     public abstract Option<Axis> Dimension(PhysicalAxis along);
 
     public Seq<PlaneAxis> Dimensions => toSeq(PhysicalAxis.Items).Choose(along => Dimension(along).Map(axis => new PlaneAxis(along, axis)));
@@ -33,10 +34,9 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
 
     public Vector2 Center => Value(new SKPoint(0.5f, 0.5f));
 
-    public PlotFrame In(SKRect content) {
-        SKRect box = Aspect.Match(Some: ratio => content.AspectFit(new SKSize((float)ratio, 1f)), None: () => content);
-        return new PlotFrame(this, SKMatrix.CreateScaleTranslation(box.Width, -box.Height, box.Left, box.Bottom));
-    }
+    public PlotFrame In(SKRect content) => Boxed(Aspect.Match(Some: ratio => content.AspectFit(new SKSize((float)ratio, 1f)), None: () => content));
+
+    private PlotFrame Boxed(SKRect box) => new(this, SKMatrix.CreateScaleTranslation(box.Width, -box.Height, box.Left, box.Bottom));
 
     public Vector2 Value(SKPoint square) {
         Span<Vector2> at = [square];
@@ -44,7 +44,7 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
         return at[0];
     }
 
-    public string Spoken(Vector2 at, CultureInfo culture) => culture.TextInfo.Listed(Dimensions.Map(held => held.Axis.Spoken(held.Along.Of(at), culture)));
+    public string Spoken(Vector2 at, QuantityFormat format) => format.Culture.TextInfo.Listed(Dimensions.Map(held => held.Axis.Spoken(held.Along.Of(at), format)));
 
     public Option<PlotPlane> Shifted(Vector2 delta) => Over((along, axis) => axis.Domain.Shifted(along.Of(delta)).Bind(axis.WithDomain));
 
@@ -320,124 +320,4 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
                 TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<XY, double>(placed.Span), MemoryMarshal.Cast<Vector2, float>(points));
             };
     }
-}
-
-public sealed record PlotFrame {
-    private readonly Option<SKMatrix> _inverse;
-
-    internal PlotFrame(PlotPlane plane, SKMatrix matrix) => (Plane, Matrix) = (plane, matrix);
-
-    public PlotPlane Plane { get; init; }
-    public SKMatrix Matrix { get; init { field = value; _inverse = value.Inverse; } }
-
-    public SKPoint Point(Vector2 value) {
-        Span<Vector2> at = [value];
-        Plane.Wrapped(at);
-        return Projected(at[0]);
-    }
-
-    public Seq<SKPoint> Points(Seq<Vector2> values) => toSeq(Placed(values));
-
-    public Option<Vector2> At(SKPoint local) => Valued(local).Map(Plane.Constrained);
-
-    public float Pixels(PhysicalAxis along) => MathF.Abs(along.Of(Scale)) * Plane.Length(along);
-
-    internal SKRect Box => Matrix.MapRect(SKRect.Create(1f, 1f));
-
-    internal bool Resolves => Plane.Dimensions.ForAll(held => held.Axis.Resolves(Pixels(held.Along)));
-
-    internal int Sign(PhysicalAxis along) => MathF.Sign(along.Of(Scale));
-
-    internal Option<Vector2> Delta(SKPoint origin, SKPoint target)
-        => from start in Valued(origin)
-           from end in Valued(target)
-           select Plane.Dimensions.Fold(Vector2.Zero, (travel, held) => held.Along.With(travel, held.Axis.Delta(held.Along.Of(start), held.Along.Of(end))));
-
-    internal Vector2 Stepped(Vector2 held, PhysicalAxis along, int steps, float least)
-        => Free(along).Map(free => free.Along.With(held, free.Axis.Snapped(free.Along.Of(held), steps, least / Pixels(free.Along)))).IfNone(held);
-
-    internal Vector2 Ended(Vector2 held, PhysicalAxis along, int sign)
-        => Free(along).Map(free => free.Along.With(held, sign > 0 ? free.Axis.Domain.To : free.Axis.Domain.From)).IfNone(held);
-
-    internal Option<int> Nearest(Vector2 raw, Seq<Vector2> detents, float reach) => Closest(detents.AsSpan(), Point(raw), None).Filter(held => held.Apart <= reach).Map(static held => held.Index);
-
-    internal Option<(int Index, float Apart)> Closest(ReadOnlySpan<Vector2> values, SKPoint local, Option<PhysicalAxis> along) {
-        int count = values.Length;
-        Vector2 measured = along.Map(static axis => axis.With(Vector2.Zero, 1f)).IfNone(Vector2.One);
-        using SpanOwner<Vector2> placed = SpanOwner<Vector2>.Allocate(count);
-        using SpanOwner<float> lanes = SpanOwner<float>.Allocate(2 * count);
-        Span<float> apart = lanes.Span[..count];
-        Span<float> up = lanes.Span[count..];
-        values.CopyTo(placed.Span);
-        Plane.Wrapped(placed.Span);
-        Mapped(placed.Span, Matrix.PostConcat(SKMatrix.CreateTranslation(-local.X, -local.Y)).PostConcat(SKMatrix.CreateScale(measured.X, measured.Y)));
-        PlotPlane.Lane(placed.Span, PhysicalAxis.Horizontal).CopyTo(apart);
-        PlotPlane.Lane(placed.Span, PhysicalAxis.Vertical).CopyTo(up);
-        TensorPrimitives.Hypot(apart, up, apart);
-        TensorPrimitives.MinNumber(apart, float.PositiveInfinity, apart);
-        return TensorPrimitives.IndexOfMin<float>(apart) switch {
-            >= 0 and var index when float.IsFinite(apart[index]) => (index, apart[index]),
-            _ => None,
-        };
-    }
-
-    internal PlotFrame Translated(SKPoint by) => this with { Matrix = Matrix.PostConcat(SKMatrix.CreateTranslation(by.X, by.Y)) };
-
-    internal SKPoint[] Placed(Seq<Vector2> values) {
-        SKPoint[] placed = new SKPoint[values.Count];
-        Span<Vector2> points = MemoryMarshal.Cast<SKPoint, Vector2>(placed.AsSpan());
-        values.AsSpan().CopyTo(points);
-        Plane.Wrapped(points);
-        Mapped(points, Matrix);
-        return placed;
-    }
-
-    internal SKPoint Projected(Vector2 fractions) {
-        Span<Vector2> at = [fractions];
-        Plane.Projected(at);
-        return Matrix.MapPoint(at[0]);
-    }
-
-    internal SKPoint[] Projected(Vector2[] fractions) {
-        SKPoint[] placed = MemoryMarshal.Cast<Vector2, SKPoint>(fractions.AsSpan()).ToArray();
-        Mapped(MemoryMarshal.Cast<SKPoint, Vector2>(placed.AsSpan()), Matrix);
-        return placed;
-    }
-
-    private void Mapped(Span<Vector2> fractions, SKMatrix matrix) {
-        Plane.Projected(fractions);
-        matrix.MapPoints(MemoryMarshal.Cast<Vector2, SKPoint>(fractions), MemoryMarshal.Cast<Vector2, SKPoint>(fractions));
-    }
-
-    internal int Density(Pen pen) => int.Max(2, int.CreateSaturating(MathF.Ceiling(MathF.Abs(float.MaxMagnitude(Matrix.ScaleX, Matrix.ScaleY)) * pen.Density)));
-
-    internal SKPoint[] Walked(Vector2[] fractions, bool closed, Pen pen) => Projected(Plane.Separable || fractions.Length is 0 ? fractions : PlotPlane.Densified(fractions, closed, Density(pen)));
-
-    internal PlotFrame Near(SKPoint local, float reach)
-        => (from inverse in _inverse.Filter(_ => Plane.Separable)
-            from across in Plane.Dimension(PhysicalAxis.Horizontal)
-            let at = inverse.MapPoint(local).X
-            let margin = (reach + 1f) / MathF.Abs(Matrix.ScaleX)
-            let low = float.Clamp(at - margin, 0f, 1f)
-            let high = float.Clamp(at + margin, 0f, 1f)
-            from shown in AxisRange.Validated(across.Value(low), across.Value(high)).ToOption()
-            from plane in Plane.WithDomain(PhysicalAxis.Horizontal, shown)
-            select new PlotFrame(plane, Matrix.PreConcat(SKMatrix.CreateScaleTranslation(high - low, 1f, low, 0f)))).IfNone(this);
-
-    internal Option<Vector2> Valued(SKPoint local) => _inverse.Map(held => Plane.Value(held.MapPoint(local)));
-
-    internal Option<Vector2[]> Valued(SKPoint[] local)
-        => _inverse.Map(held => {
-            Vector2[] square = new Vector2[local.Length];
-            held.MapPoints(MemoryMarshal.Cast<Vector2, SKPoint>(square.AsSpan()), local);
-            Plane.Unprojected(square);
-            return square;
-        });
-
-    internal bool Contains(SKPoint local, Option<AxisRange> across, Option<AxisRange> up)
-        => Valued(local).Exists(at => Plane.Contains(PhysicalAxis.Horizontal, across, at.X) && Plane.Contains(PhysicalAxis.Vertical, up, at.Y));
-
-    private Vector2 Scale => new(Matrix.ScaleX, Matrix.ScaleY);
-
-    private Option<PlaneAxis> Free(PhysicalAxis along) => Plane.Dimensions.Find(held => held.Along == along) | Plane.Dimensions.Head;
 }

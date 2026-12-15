@@ -3,6 +3,7 @@ using DelaunatorSharp;
 using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Operation.OverlayNG;
+using Rasm.UI.Editing;
 using SkiaSharp;
 using SuperLinq;
 
@@ -10,7 +11,7 @@ namespace Rasm.UI.Plotting;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static partial class Arrangements {
+public static class Meshes {
     private const double Enclosure = 2d;
 
     public static Network Triangulated(PlotFrame frame, Seq<Vector2> sites) {
@@ -23,10 +24,10 @@ public static partial class Arrangements {
         return new Network(
             toSeq(mesh.Map(static held => held.Triangles).IfNone([]).Chunk(3)).Map(corners => System.Array.ConvertAll(corners, corner => (Vector2)framed[corner])).Choose((index, ring) =>
                 Celled(frame, (uint)index, System.Array.ConvertAll(ring, static at => (SKPoint)at), (ring[0] + ring[1] + ring[2]) / 3f, MathF.Abs(Vector2.Cross(ring[1] - ring[0], ring[2] - ring[0])) / 2f)).Strict(),
-            edges.Choose((index, edge) => Unframed(frame, edge).Map(line => new Arranged(new Key.Ordinal((uint)index), Vector2.Lerp(line[0], line[1], 0.5f), SKPoint.Distance(edge[0], edge[1]), new Figure.Path(line)))).Strict()) {
+            edges.Choose((index, edge) => frame.Valued(edge).Map(static values => toSeq(values)).Map(line => new Arranged(new Key.Ordinal((uint)index), Vector2.Lerp(line[0], line[1], 0.5f), SKPoint.Distance(edge[0], edge[1]), new Figure.Path(line)))).Strict()) {
             Hull = from outline in Some(mesh.Match(Some: held => System.Array.ConvertAll(held.Hull, corner => framed[corner]), None: () => [.. framed.Take(1), .. framed.Skip(1).TakeLast(1)]))
                    where outline.Length > 1
-                   from corners in Unframed(frame, outline)
+                   from corners in frame.Valued(outline).Map(static values => toSeq(values))
                    select new Figure.Path(corners) { Closed = mesh.IsSome },
         };
     }
@@ -54,5 +55,5 @@ public static partial class Arrangements {
         => [.. frame.Placed(sites).Select(static (at, index) => (At: at, Index: index)).Where(static site => float.IsFinite(site.At.X) && float.IsFinite(site.At.Y)).DistinctBy(static site => site.At)];
 
     private static Option<Arranged> Celled(PlotFrame frame, uint key, SKPoint[] ring, Vector2 centroid, float area)
-        => from center in frame.Valued((SKPoint)centroid) from corners in Unframed(frame, ring) select new Arranged(new Key.Ordinal(key), center, area, new Figure.Path(corners) { Closed = true });
+        => from center in frame.Valued((SKPoint)centroid) from corners in frame.Valued(ring).Map(static values => toSeq(values)) select new Arranged(new Key.Ordinal(key), center, area, new Figure.Path(corners) { Closed = true });
 }

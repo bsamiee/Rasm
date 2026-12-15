@@ -1,11 +1,11 @@
+using Rasm.UI.Editing.Values;
 using SkiaSharp;
 
 namespace Rasm.UI.Media;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record PathEffect {
+public closed record PathEffect {
     internal virtual bool Timed => false;
 
     internal abstract SKPathEffect? Effect(float width, float clock);
@@ -19,8 +19,8 @@ public abstract partial record PathEffect {
         internal override bool Timed => Drift is not 0f;
 
         public static Fin<Dash> Validated(Seq<float> rhythm)
-            => Fault.Unless(rhythm.Count >= 2 && int.IsEvenInteger(rhythm.Count) && rhythm.ForAll(static beat => float.IsFinite(beat) && beat >= 0f) && rhythm.Exists(static beat => beat > 0f), UIReason.Range, rhythm)
-                .Map(_ => new Dash(rhythm));
+            => Fault.Unless(rhythm.Count >= 2 && int.IsEvenInteger(rhythm.Count) && rhythm.ForAll(static beat => float.IsFinite(beat) && beat >= 0f) && rhythm.Exists(static beat => beat > 0f),
+                UIReason.Range, rhythm).Map(_ => new Dash(rhythm));
 
         internal override SKPathEffect? Effect(float width, float clock) => SKPathEffect.CreateDash([.. Rhythm.Map(beat => beat * width)], Drift * width * clock);
     }

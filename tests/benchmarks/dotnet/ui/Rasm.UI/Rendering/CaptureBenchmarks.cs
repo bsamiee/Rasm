@@ -33,10 +33,10 @@ public class CaptureBenchmarks {
     }
 
     [Benchmark]
-    public long Pdf() => _stream.Rewritten(stream => Capture.Pdf(ProceduralFixtures.Required(_mount), stream, s_pdf, scale: 1f));
+    public long Pdf() => _stream.Rewritten(stream => Capture.Pdf(stream, s_pdf).Run(Composed(ProceduralFixtures.Required(_mount)), 1f));
 
     [Benchmark]
-    public long Svg() => _stream.Rewritten(stream => Capture.Svg(ProceduralFixtures.Required(_mount), stream));
+    public long Svg() => _stream.Rewritten(stream => Capture.Svg(stream).Run(Composed(ProceduralFixtures.Required(_mount)), 1f));
 
     [GlobalCleanup]
     public void Verify() {
@@ -45,7 +45,10 @@ public class CaptureBenchmarks {
     }
 
     private SKImage Captured()
-        => Capture.Image(ProceduralFixtures.Required(_mount), scale: 1f, MountFixtures.Format).ThrowIfFail();
+        => Capture.Image(MountFixtures.Format).Run(Composed(ProceduralFixtures.Required(_mount)), 1f).Run();
+
+    private static Composition Composed(Mount mount)
+        => new(mount.Panes.Fold(SKRect.Empty, static (all, pane) => SKRect.Union(all, pane.Frame)).Size, mount.Panes.Map(static pane => (pane.Painting, pane.Frame, pane.Opacity)));
 
     private (ulong Image, ulong Pdf, ulong Svg) Digests() {
         using SKImage image = Captured();

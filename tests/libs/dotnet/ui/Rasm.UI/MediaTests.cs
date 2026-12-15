@@ -1,6 +1,6 @@
 using Rasm.Testing;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Media;
-using Rasm.UI.Styling;
 using SkiaSharp;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
@@ -20,9 +20,7 @@ public sealed class MediaTests {
             new Stop(new ColorValue.Fixed(Css.Red), Fraction.MinValue),
             new Stop(new ColorValue.Fixed(Css.Blue), Fraction.MaxValue),
         ]);
-        Theme theme = CoreStateTests.DefaultTheme();
-        RoleStyle style = Cascade.Root(theme, StyleSheet.Empty, StyleRole.Window).Enclosing;
-        Func<ColorValue, Option<SKColorF>> resolve = value => theme.Color(value, style);
+        Func<ColorValue, Option<SKColorF>> resolve = static value => value.Literal.Map(static color => color.ToSKColorF());
 
         Seq<(Fraction At, SKColorF Color)> dense = smooth.Dense(resolve, ColourSpace.Rgb).IfNone(static () => throw FailException.ForFailure("expected dense ramp"));
         Assert.True(dense.Count >= 2);
@@ -59,7 +57,7 @@ public sealed class MediaTests {
 
         static SKColor ApplyFilter(Filter filter, SKColor source) {
             using SKColorSpace srgb = SKColorSpace.CreateSrgb();
-            PaintTarget target = new(SKRect.Create(4f, 4f), static _ => None, static m => m.Default, static _ => None);
+            PaintTarget target = new(SKRect.Create(4f, 4f), static _ => None, static _ => 0f, static _ => None);
             using SKImageFilter imageFilter = Filter.Chained([filter], target, SKRect.Create(4f, 4f)).IfNone(static () => throw new InvalidOperationException());
             using SKSurface surface = SKSurface.Create(new SKImageInfo(4, 4, SKColorType.Rgba8888, SKAlphaType.Premul, srgb));
             using SKPaint paint = new() { Color = source, ImageFilter = imageFilter };

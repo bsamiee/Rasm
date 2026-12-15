@@ -6,6 +6,9 @@ using MathNet.Numerics;
 using MathNet.Numerics.LinearAlgebra;
 using QuikGraph;
 using QuikGraph.Algorithms;
+using Rasm.UI.Editing;
+using Rasm.UI.Editing.Values;
+using Rasm.UI.Layout;
 using SkiaSharp;
 using SuperLinq;
 
@@ -27,7 +30,7 @@ public sealed record Flow {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static partial class Arrangements {
+public static class Flows {
     private const int Relaxations = 6;
 
     public static Fin<Network> Sankey(PlotFrame frame, Seq<Flow> flows, Fraction width, Fraction gap) {
@@ -92,10 +95,10 @@ public static partial class Arrangements {
         (Dictionary<Key, SKPoint> leaving, Dictionary<Key, SKPoint> entering) = (Ends(static station => station.Leaving, node), Ends(static station => station.Entering, 0f));
         return new Network(
             toSeq(columns.SelectMany((column, rank) => column.Select((station, slot) => (Station: station, Rect: SKRect.Create(left + rank * stride, tops[rank][slot], node, station.Value * scale)))))
-                .Choose(held => Rectangle(frame, held.Station.Key, held.Station.Value, held.Rect)),
+                .Choose(held => Arranged.Rectangle(frame, held.Station.Key, held.Station.Value, held.Rect)),
             flows.Choose(flow => {
                 (SKPoint from, SKPoint to, SKPoint thickness) = (leaving[flow.Key], entering[flow.Key], new SKPoint(0f, flow.Weight * scale));
-                return Unframed(frame, [from, to, to + thickness, from + thickness])
+                return frame.Valued([from, to, to + thickness, from + thickness]).Map(static values => toSeq(values))
                     .Map(link => new Arranged(flow.Key, Vector2.Lerp(link[0], link[3], 0.5f), flow.Weight, new Figure.Path(link) { Closed = true, Interpolation = Interpolation.BumpX }));
             }));
     }
@@ -138,7 +141,7 @@ public static partial class Arrangements {
     }
 
     private static Vector2[] Bend(float from, float to, float radius) {
-        (Vector2 start, Vector2 end) = (Circled(from, radius), Circled(to, radius));
+        (Vector2 start, Vector2 end) = (Arranged.Circled(from, radius), Arranged.Circled(to, radius));
         int steps = int.Max(2, int.CreateSaturating(MathF.Ceiling(float.RadiansToDegrees(Vector2.Distance(start, end)))));
         return [.. Enumerable.Range(1, steps - 1).Select(step => step / (float)steps).Select(along => {
             Vector2 at = (1f - along) * (1f - along) * start + along * along * end;

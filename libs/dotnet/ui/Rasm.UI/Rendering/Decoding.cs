@@ -18,89 +18,150 @@ namespace Rasm.UI.Rendering;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-internal abstract partial record ArtKey {
-    internal sealed record Lottie(GlyphSource Source, bool Shaded) : ArtKey;
-    internal sealed record Vector(GlyphSource Source, bool Shaded, Option<SKColor> Current, HashMap<string, SKColor> Classes, HashMap<Token, SKColorF> Chrome) : ArtKey;
+internal closed record ArtKey {
+    internal sealed record Lottie(Icon.Art Source, bool Shaded) : ArtKey;
+
+    internal sealed record Vector(Icon.Art Source, bool Shaded, Option<SKColor> Current, HashMap<string, SKColor> Classes, HashMap<string, SKColor> Keywords) : ArtKey;
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-internal abstract partial record LoadedMedia : IDisposable {
-    internal bool Animated => Switch(picture: static _ => false, smil: static smil => smil.Document.HasAnimations, lottie: static _ => true);
+internal closed record LoadedMedia : IDisposable {
 
-    internal Option<SKPicture> Still => Switch(picture: static picture => Some(picture.Art), smil: static smil => Optional(smil.Document.Picture), lottie: static _ => Option<SKPicture>.None);
+    // --- [FACTS]
 
-    private SKRect Bounds => Switch(picture: static picture => picture.Art.CullRect, smil: static smil => smil.Still.Map(static art => art.CullRect).IfNone(SKRect.Empty), lottie: static lottie => SKRect.Create(lottie.Motion.Size));
+    internal bool Animated
+        => this switch {
+            Picture => false,
+            Smil { Document.HasAnimations: var animated } => animated,
+            Lottie => true,
+        };
+
+    internal Option<SKPicture> Still
+        => this switch {
+            Picture { Art: var art } => Some(art),
+            Smil { Document: var document } => Optional(document.Picture),
+            Lottie => None,
+        };
+
+    private SKRect Bounds
+        => this switch {
+            Picture { Art: var art } => art.CullRect,
+            Smil smil => smil.Still.Map(static art => art.CullRect).IfNone(SKRect.Empty),
+            Lottie { Motion: var motion } => SKRect.Create(motion.Size),
+        };
+
+    private IDisposable Owned
+        => this switch {
+            Picture { Art: var art } => art,
+            Smil { Document: var document } => document,
+            Lottie { Motion: var motion } => motion,
+        };
 
     internal SKRect Fitted(SKRect box) => ImageFit.Contain.Fitted(box, Bounds.Size);
 
-    internal void Seek(NodaTime.Duration now)
-        => Switch(now,
-            picture: static (_, _) => { },
-            smil: static (now, smil) => smil.Document.SetAnimationTime(now.ToTimeSpan()),
-            lottie: static (now, lottie) => lottie.Motion.Seek(Decoded.Phase(now, lottie.Motion.Duration.ToDuration())));
+    // --- [PLAYBACK]
 
-    internal void Draw(SKCanvas canvas, SKRect into, Option<SKPaint> tint) {
+    internal Unit Seek(NodaTime.Duration now)
+        => this switch {
+            Picture => unit,
+            Smil { Document: var document } => Rewound(document, now),
+            Lottie { Motion: var motion } => Scrubbed(motion, now),
+        };
+
+    internal Unit Draw(SKCanvas canvas, SKRect into, Option<SKPaint> tint) {
         using SKAutoCanvasRestore restore = new(canvas);
         SKRect bounds = Bounds;
         canvas.Concat(ImageFit.Mapping(bounds, into));
-        Switch((Canvas: canvas, Tint: tint, Bounds: bounds),
-            picture: static (held, picture) => Painted(held.Canvas, held.Tint, picture.Art),
-            smil: static (held, smil) => smil.Still.Iter(art => Painted(held.Canvas, held.Tint, art)),
-            lottie: static (held, lottie) => {
-                held.Tint.Iter(washed => held.Canvas.SaveLayer(held.Bounds, washed));
-                lottie.Motion.Render(held.Canvas, held.Bounds);
-            });
-
-        static void Painted(SKCanvas canvas, Option<SKPaint> tint, SKPicture art) => tint.Match(Some: washed => canvas.DrawRect(art.CullRect, washed), None: () => canvas.DrawPicture(art));
+        return this switch {
+            Picture { Art: var art } => Painted(canvas, tint, art),
+            Smil smil => smil.Still.Iter(art => Painted(canvas, tint, art)),
+            Lottie { Motion: var motion } => Played(canvas, tint, motion, bounds),
+        };
     }
 
-    public void Dispose() => Switch(picture: static picture => picture.Art.Dispose(), smil: static smil => smil.Document.Dispose(), lottie: static lottie => lottie.Motion.Dispose());
+    public void Dispose() => Owned.Dispose();
+
+    private static Unit Rewound(SKSvg document, NodaTime.Duration now) {
+        document.SetAnimationTime(now.ToTimeSpan());
+        return unit;
+    }
+
+    private static Unit Scrubbed(Animation motion, NodaTime.Duration now) {
+        motion.Seek(Decoded.Phase(now, motion.Duration.ToDuration()));
+        return unit;
+    }
+
+    private static Unit Painted(SKCanvas canvas, Option<SKPaint> tint, SKPicture art)
+        => tint.Match(
+            Some: washed => fun(() => canvas.DrawRect(art.CullRect, washed))(),
+            None: () => fun(() => canvas.DrawPicture(art))());
+
+    private static Unit Played(SKCanvas canvas, Option<SKPaint> tint, Animation motion, SKRect bounds) {
+        tint.Iter(washed => canvas.SaveLayer(bounds, washed));
+        motion.Render(canvas, bounds);
+        return unit;
+    }
+
+    // --- [CASES]
 
     internal sealed record Picture(SKPicture Art) : LoadedMedia;
 
     internal sealed record Smil(SKSvg Document) : LoadedMedia {
         internal static Fin<LoadedMedia> Of(SvgDocument source, SKSvgSettings template, ISvgSystemColorProvider colors, string resource)
-            => Decoding.Loaded(static () => new SKSvg(), resource, loaded => {
-                template.CopyTo(loaded.Settings);
-                loaded.Settings.SystemColorProvider = colors;
-                return Optional(loaded.FromSvgDocument(source)).ToFin(Fault.Of(UIReason.Unreadable, resource)).Map<LoadedMedia>(_ => new Smil(loaded));
-            }, static _ => true);
+            => Decoding.Loaded(static () => new SKSvg(), resource, loaded => Settled(loaded, source, template, colors, resource), static _ => true);
+
+        private static Fin<LoadedMedia> Settled(SKSvg loaded, SvgDocument source, SKSvgSettings template, ISvgSystemColorProvider colors, string resource) {
+            template.CopyTo(loaded.Settings);
+            loaded.Settings.SystemColorProvider = colors;
+            return Optional(loaded.FromSvgDocument(source)).ToFin(Fault.Of(UIReason.Unreadable, resource)).Map<LoadedMedia>(_ => new Smil(loaded));
+        }
     }
 
     internal sealed record Lottie(Animation Motion) : LoadedMedia;
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-internal abstract partial class Decoded : IDisposable {
-    internal bool Animated => Switch(still: static _ => false, played: static _ => true);
+internal abstract class Decoded : IDisposable {
+    private Decoded() { }
 
-    internal SKImage At(NodaTime.Duration now) => Switch(now, still: static (_, still) => still.Image, played: static (now, played) => played.Shown(now));
+    internal abstract bool Animated { get; }
 
-    internal static double Phase(NodaTime.Duration now, NodaTime.Duration period) => period > NodaTime.Duration.Zero ? now / period - Math.Floor(now / period) : 0d;
+    internal abstract SKImage At(NodaTime.Duration now);
 
-    public void Dispose() => Switch(still: static still => still.Image.Dispose(), played: static played => played.Closed());
+    public abstract void Dispose();
+
+    internal static double Phase(NodaTime.Duration now, NodaTime.Duration period)
+        => period.TotalTicks switch {
+            > 0d => now / period - Math.Floor(now / period),
+            _ => 0d,
+        };
 
     internal sealed class Still(SKImage image) : Decoded {
-        internal SKImage Image => image;
+        internal override bool Animated => false;
+
+        internal override SKImage At(NodaTime.Duration now) => image;
+
+        public override void Dispose() => image.Dispose();
     }
 
     internal sealed class Played(Reel reel, Seq<NodaTime.Duration> ends, SKImage first) : Decoded {
         private (int Index, SKImage Image) _shown = (0, first);
 
-        internal SKImage Shown(NodaTime.Duration now) {
+        internal override bool Animated => true;
+
+        internal override SKImage At(NodaTime.Duration now) {
             NodaTime.Duration phase = ends[^1] * Phase(now, ends[^1]);
             int index = toSeq(Range(0, ends.Count)).Find(at => ends[at] > phase).IfNone(ends.Count - 1);
-            _shown = index == _shown.Index ? _shown : (index, reel.Frame(index).Map(next => {
-                _shown.Image.Dispose();
-                return next;
-            }).IfFail(_shown.Image));
+            _shown = index == _shown.Index ? _shown : (index, reel.Frame(index).Map(Replaced).IfFail(_shown.Image));
             return _shown.Image;
         }
 
-        internal void Closed() => Seq<IDisposable>(_shown.Image, reel, reel.Codec).Iter(static held => held.Dispose());
+        public override void Dispose() => Seq<IDisposable>(_shown.Image, reel, reel.Codec).Iter(static held => held.Dispose());
+
+        private SKImage Replaced(SKImage next) {
+            _shown.Image.Dispose();
+            return next;
+        }
     }
 }
 
@@ -173,11 +234,28 @@ internal sealed class Decoding {
     // --- [KEYS]
 
     internal static (ImageSource.Encoded Source, SKSizeI Pixels) Requested(LayoutNode layout, View.Image image, ImageSource.Encoded encoded, float scale)
-        => (encoded, Capture.Pixels(image.Fit.Fitted(layout.ContentBox, encoded.Info.Size).Size, scale));
+        => (encoded, Capture.Pixels(image.Rules.Fit.Fitted(layout.ContentBox, encoded.Info.Size).Size, scale));
+
+    internal static Seq<(string Keyword, ColorValue Token)> Keywords { get; } = [
+        ("Canvas", new ColorValue.Ground()), ("Window", new ColorValue.Ground()),
+        ("CanvasText", new ColorValue.Ink(Ink.Strong)), ("WindowText", new ColorValue.Ink(Ink.Strong)), ("ButtonText", new ColorValue.Ink(Ink.Strong)), ("FieldText", new ColorValue.Ink(Ink.Strong)),
+        ("GrayText", new ColorValue.Ink(Ink.Faint)),
+        ("ButtonBorder", new ColorValue.Ink(Ink.Mark)),
+        ("ButtonFace", new ColorValue.Fill()), ("Field", new ColorValue.Fill()),
+        ("AccentColor", new ColorValue.Hue(PaletteHue.Accent)), ("LinkText", new ColorValue.Hue(PaletteHue.Accent)), ("Highlight", new ColorValue.Hue(PaletteHue.Accent)),
+        ("SelectedItem", new ColorValue.Hue(PaletteHue.Accent)),
+        ("AccentColorText", Contrasted), ("HighlightText", Contrasted), ("SelectedItemText", Contrasted),
+    ];
+
+    private static ColorValue Contrasted => new ColorValue.Contrasting(new ColorValue.Hue(PaletteHue.Accent), [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]);
 
     // --- [LOADS]
 
-    internal Fin<LoadedMedia> Load(ArtKey key) => key.Switch(this, lottie: static (_, lottie) => Motion(lottie), vector: static (decoding, vector) => decoding.Vector(vector));
+    internal Fin<LoadedMedia> Load(ArtKey key)
+        => key switch {
+            ArtKey.Lottie lottie => Motion(lottie),
+            ArtKey.Vector vector => Vector(vector),
+        };
 
     internal static Fin<TResult> Loaded<T, TResult>(Func<T?> open, object source, Func<T, Fin<TResult>> decode, Func<TResult, bool> retained) where T : class, IDisposable
         => Optional(open()).ToFin(Fault.Of(UIReason.Unreadable, source)).Bind(resource => {
@@ -206,15 +284,9 @@ internal sealed class Decoding {
             .Map<LoadedMedia>(static motion => new LoadedMedia.Lottie(motion));
     }
 
-    private static readonly Seq<(string Keyword, Token Token)> s_systemColors = [
-        ("Canvas", Token.Canvas), ("Window", Token.Canvas), ("CanvasText", Token.CanvasText), ("WindowText", Token.CanvasText), ("GrayText", Token.GrayText),
-        ("AccentColor", Token.AccentColor), ("LinkText", Token.LinkText), ("AccentColorText", Token.AccentColorText),
-        ("Highlight", Token.Highlight), ("SelectedItem", Token.Highlight), ("HighlightText", Token.HighlightText), ("SelectedItemText", Token.HighlightText),
-        ("ButtonFace", Token.ButtonFace), ("ButtonText", Token.ButtonText), ("ButtonBorder", Token.ButtonBorder), ("Field", Token.Field), ("FieldText", Token.FieldText)];
-
     private Fin<LoadedMedia> Vector(ArtKey.Vector key) {
         using Stream held = key.Source.Shown(key.Shaded).AsStream();
-        SvgDictionarySystemColorProvider colors = new(s_systemColors.Choose(pair => key.Chrome.Find(pair.Token).Map(color => (pair.Keyword, Drawn((SKColor)color)))).ToDictionary(StringComparer.OrdinalIgnoreCase));
+        SvgDictionarySystemColorProvider colors = new(toSeq(key.Keywords.AsIterable()).Map(static pair => (pair.Key, Drawn(pair.Value))).ToDictionary(StringComparer.OrdinalIgnoreCase));
         using IDisposable scope = SvgSystemColorResolver.PushProvider(colors);
         SvgParameters parameters = new(
             Entities: null,

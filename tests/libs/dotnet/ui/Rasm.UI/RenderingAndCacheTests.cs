@@ -45,7 +45,7 @@ public sealed class RenderingAndCacheTests {
         using Shaping shaping = new();
         SKImageInfo infoWithoutSpace = new(64, 64, SKColorType.Rgba8888, SKAlphaType.Premul);
 
-        using PaintCache cache = new(infoWithoutSpace, new SKSurfaceProperties(SKPixelGeometry.Unknown), shaping, None);
+        using PaintCache cache = new(new PaintDevice.Raster(), infoWithoutSpace, new SKSurfaceProperties(SKPixelGeometry.Unknown));
         Assert.NotEqual(IntPtr.Zero, cache.Space.Handle);
         Assert.True(cache.Space.GammaIsCloseToSrgb);
 
@@ -56,10 +56,10 @@ public sealed class RenderingAndCacheTests {
     }
 
     [Fact]
-    public void PaintCacheRetainHandlesDuplicateGlyphSourceAcrossMultipleArtFills() {
+    public void PaintCacheRetainHandlesDuplicateIconArtAcrossMultipleArtFills() {
         using Shaping shaping = new();
         using SKData svg = SKData.CreateCopy("<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><rect width='16' height='16' fill='red'/></svg>"u8);
-        GlyphSource art = new("dup-art", svg);
+        Icon.Art art = new("dup-art", svg);
         StyleSheet sheet = new(HashMap((StyleRole.Card, new ViewStyle {
             Fills = Seq<Material>(new Material.Art(art), new Material.Art(art)),
         })));
@@ -68,7 +68,7 @@ public sealed class RenderingAndCacheTests {
         Host host = CoreStateTests.DefaultHost(size: new SKSize(64f, 64f));
         Mount mounted = Mount.Create(host, sheet, box, shaping).ThrowIfFail();
         using SKColorSpace srgb = SKColorSpace.CreateSrgb();
-        using PaintCache cache = new(new SKImageInfo(64, 64, SKColorType.Rgba8888, SKAlphaType.Premul, srgb), new SKSurfaceProperties(SKPixelGeometry.Unknown), shaping, None);
+        using PaintCache cache = new(new PaintDevice.Raster(), new SKImageInfo(64, 64, SKColorType.Rgba8888, SKAlphaType.Premul, srgb), new SKSurfaceProperties(SKPixelGeometry.Unknown));
 
         Fin<Unit> retained = cache.Retain(mounted.Scene, [], 1f);
         Assert.True(retained.IsSucc);
@@ -81,10 +81,10 @@ public sealed class RenderingAndCacheTests {
         using SKColorSpace srgb = SKColorSpace.CreateSrgb();
         SKImageInfo info = new(64, 64, SKColorType.Rgba8888, SKAlphaType.Premul, srgb);
         using SKSurface surface = SKSurface.Create(info);
-        using PaintCache cache = new(info, new SKSurfaceProperties(SKPixelGeometry.Unknown), shaping, None);
+        using PaintCache cache = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
         Host host = CoreStateTests.DefaultHost(size: info.Size);
         PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(info.Size));
-        Context context = new(SKMatrix.Identity, cache.Palettes);
+        PaintContext context = new(SKMatrix.Identity);
         float[] values = [0f, 1f];
         Figure.Field field = Figure.Field.Validated(2, 1, new Samples(values)).ThrowIfFail();
         Figure.Points points = new([new Vector2(0.25f, 0.5f), new Vector2(0.75f, 0.5f)]) { Values = field.Values };
@@ -104,7 +104,7 @@ public sealed class RenderingAndCacheTests {
                 Mount mount = Mount.Create(host, sheet, new View.Mark(figure) { Role = StyleRole.Series }, shaping).ThrowIfFail();
                 using Slot<OutlineKey, Outline> outlines = mount.Scene.Outlines;
                 surface.Canvas.Clear(SKColors.Transparent);
-                Marks.Mark(surface.Canvas, new Painter.Pass(cache, mount, [], NodaTime.Duration.Zero), mount.Scene.Layout, context, figure, frame);
+                Marks.Mark(surface.Canvas, new PaintPass(cache, new Painting(mount.Scene.Layout, shaping, NodaTime.Duration.Zero)), mount.Scene.Layout, context, figure, frame);
                 using SKPixmap pixels = surface.PeekPixels();
                 return pixels.GetPixelColor(16, 32);
             }
@@ -116,13 +116,13 @@ public sealed class RenderingAndCacheTests {
         using Shaping shaping = new();
         SKImageInfo info = new(128, 64, SKColorType.Rgba8888, SKAlphaType.Premul);
         using SKSurface surface = SKSurface.Create(info);
-        using PaintCache cache = new(info, new SKSurfaceProperties(SKPixelGeometry.Unknown), shaping, None);
+        using PaintCache cache = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
         Figure.Label label = new(new Figure.Path([new Vector2(0f, 0.5f), new Vector2(1f, 0.5f)]), ["Ink"]);
         Mount mount = Mount.Create(CoreStateTests.DefaultHost(size: info.Size), StyleSheet.Base, new View.Mark(label) { Role = StyleRole.Label }, shaping).ThrowIfFail();
         using Slot<OutlineKey, Outline> outlines = mount.Scene.Outlines;
         LayoutNode.Text layout = Assert.IsType<LayoutNode.Text>(mount.Scene.Layout);
-        Context context = new(SKMatrix.Identity, cache.Palettes) { Plot = PlotPlane.Cartesian.Unit.In(SKRect.Create(info.Size)) };
-        Painter.Pass pass = new(cache, mount, [], NodaTime.Duration.Zero);
+        PaintContext context = new(SKMatrix.Identity) { Plot = PlotPlane.Cartesian.Unit.In(SKRect.Create(info.Size)) };
+        PaintPass pass = new(cache, new Painting(mount.Scene.Layout, shaping, NodaTime.Duration.Zero));
         const float Advance = 40f;
 
         Marks.Label(surface.Canvas, pass, layout, context, label, SKColors.Black);
@@ -149,23 +149,23 @@ public sealed class RenderingAndCacheTests {
         SKImageInfo format = new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, srgb);
 
         Mount mounted = Mount.Create(host, sheet, view, shaping).ThrowIfFail();
-        using SKImage raster = Capture.Image(mounted, 1f, format).ThrowIfFail();
+        using SKImage raster = Capture.Image(format).Run(Composed(mounted), 1f).Run();
         Assert.Equal(120, raster.Width);
         Assert.Equal(80, raster.Height);
         using SKPixmap captured = raster.PeekPixels();
         Assert.NotEqual(captured.GetPixelColor(0, 0), captured.GetPixelColor(60, 40));
 
         await using MemoryStream pdfStream = new();
-        await Capture.Pdf(mounted, pdfStream, SKDocumentPdfMetadata.Default, 1f).RunAsync(TestContext.Current.CancellationToken);
+        await Capture.Pdf(pdfStream, SKDocumentPdfMetadata.Default).Run(Composed(mounted), 1f).RunAsync(TestContext.Current.CancellationToken);
         Assert.StartsWith("%PDF-", Encoding.ASCII.GetString(pdfStream.ToArray(), 0, 5), StringComparison.Ordinal);
 
         await using MemoryStream svgStream = new();
-        await Capture.Svg(mounted, svgStream).RunAsync(TestContext.Current.CancellationToken);
+        await Capture.Svg(svgStream).Run(Composed(mounted), 1f).RunAsync(TestContext.Current.CancellationToken);
         svgStream.Position = 0;
         XElement svg = await XElement.LoadAsync(svgStream, LoadOptions.None, TestContext.Current.CancellationToken);
         Assert.Single(svg.Descendants(svg.GetDefaultNamespace() + "image"));
 
-        using SKPicture picture = Capture.Picture(mounted, format).ThrowIfFail();
+        using SKPicture picture = Capture.Picture(format).Run(Composed(mounted), 1f).Run();
         Assert.False(picture.CullRect.IsEmpty);
     }
 
@@ -194,22 +194,25 @@ public sealed class RenderingAndCacheTests {
         Assert.Equal(16, decoded.At(NodaTime.Duration.Zero).Width);
 
         using SKData svgData = SKData.CreateCopy("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><circle cx='10' cy='10' r='8' fill='currentColor'/></svg>"u8);
-        GlyphSource svgGlyph = new("dot", svgData);
+        Icon.Art svgGlyph = new("dot", svgData);
         using LoadedMedia loadedSvg = decoding.Load(new ArtKey.Vector(svgGlyph, Shaded: false, Some(SKColors.Red), [], [])).ThrowIfFail();
         Assert.False(loadedSvg.Animated);
         Assert.True(loadedSvg.Still.IsSome);
 
         using SKData lottieData = JsonData("""{"v":"5.7.4","fr":30,"ip":0,"op":30,"w":24,"h":24,"layers":[]}""");
-        GlyphSource lottieGlyph = new("anim", lottieData);
+        Icon.Art lottieGlyph = new("anim", lottieData);
         using LoadedMedia loadedLottie = decoding.Load(new ArtKey.Lottie(lottieGlyph, Shaded: false)).ThrowIfFail();
         Assert.True(loadedLottie.Animated);
         loadedLottie.Seek(NodaTime.Duration.FromMilliseconds(250));
 
         using SKData zeroLottieData = JsonData("""{"v":"5.7.4","fr":30,"ip":0,"op":0,"w":24,"h":24,"layers":[]}""");
-        GlyphSource zeroLottieGlyph = new("zero-anim", zeroLottieData);
+        Icon.Art zeroLottieGlyph = new("zero-anim", zeroLottieData);
         using LoadedMedia zeroLottie = decoding.Load(new ArtKey.Lottie(zeroLottieGlyph, Shaded: false)).ThrowIfFail();
         zeroLottie.Seek(NodaTime.Duration.FromMilliseconds(100));
     }
+
+    private static Composition Composed(Mount mount)
+        => new(mount.Panes.Fold(SKRect.Empty, static (all, pane) => SKRect.Union(all, pane.Frame)).Size, mount.Panes.Map(static pane => (pane.Painting, pane.Frame, pane.Opacity)));
 
     private static SKData JsonData([StringSyntax(StringSyntaxAttribute.Json)] string json)
         => SKData.CreateCopy(Encoding.UTF8.GetBytes(json));

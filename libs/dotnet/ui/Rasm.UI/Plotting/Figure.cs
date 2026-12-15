@@ -6,8 +6,10 @@ using MathNet.Numerics;
 using MathNet.Numerics.Interpolation;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Operation.Buffer;
-using Rasm.UI.Motion;
+using Rasm.UI.Editing.Values;
+using Rasm.UI.Layout;
 using Rasm.UI.Media;
+using Rasm.UI.Mounting;
 using Rasm.UI.Rendering;
 using Rasm.UI.Typography;
 using SkiaSharp;
@@ -16,35 +18,6 @@ using SuperLinq;
 namespace Rasm.UI.Plotting;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-internal sealed record Pen(float Stroke, float Spacing) {
-    private readonly Option<SKMatrix> _inverse = Some(SKMatrix.Identity);
-
-    public static Pen Hit { get; } = new(0f, 0f);
-
-    public float Icon { get; init; }
-    public SKMatrix Device { get; init { field = value; _inverse = value.Inverse; } } = SKMatrix.Identity;
-
-    internal float Density => Device.MapRadius(1f);
-
-    internal SKPoint Snapped(SKPoint local) {
-        SKPoint device = Device.MapPoint(local);
-        return Local(new SKPoint(Grid(device.X, 0f), Grid(device.Y, 0f)), local);
-    }
-
-    internal (SKPoint From, SKPoint To) Snapped(SKPoint from, SKPoint to)
-        => (Start: Device.MapPoint(from), End: Device.MapPoint(to), Half: MathF.Round(Device.MapRadius(Stroke), MidpointRounding.ToEven) / 2f) switch {
-            var held when held.Start.X.CompareTo(held.End.X) is 0 =>
-                (Local(held.Start with { X = Grid(held.Start.X, held.Half) }, from), Local(held.End with { X = Grid(held.End.X, held.Half) }, to)),
-            var held when held.Start.Y.CompareTo(held.End.Y) is 0 =>
-                (Local(held.Start with { Y = Grid(held.Start.Y, held.Half) }, from), Local(held.End with { Y = Grid(held.End.Y, held.Half) }, to)),
-            _ => (from, to),
-        };
-
-    private static float Grid(float device, float offset) => MathF.Round(device - offset, MidpointRounding.ToEven) + offset;
-
-    private SKPoint Local(SKPoint device, SKPoint local) => _inverse.Map(held => held.MapPoint(device)).IfNone(local);
-}
 
 [SmartEnum]
 public sealed partial class Interpolation {
@@ -101,7 +74,7 @@ public sealed partial class Interpolation {
     }
 }
 
-public sealed record Marker(GlyphSource Art, float Size);
+public sealed record Marker(Icon Icon, float Size);
 
 internal sealed class Sweep {
     private const int Seed = 32;
@@ -134,24 +107,31 @@ internal sealed class Sweep {
     }
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record Floor : IInterpolated<Floor> {
-    internal Option<float> At(int index) => Switch(index, baseline: static (_, baseline) => Some(baseline.Value), lower: static (at, held) => held.Samples.At(at));
+public closed record Floor : IInterpolated<Floor> {
+    internal Option<float> At(int index)
+        => this switch {
+            Baseline { Value: var value } => Some(value),
+            Lower { Samples: var samples } => samples.At(index),
+        };
 
-    internal Reach Reach => Switch(baseline: static baseline => Reach.Of(baseline.Value), lower: static lower => lower.Samples.Reach);
+    internal Reach Reach
+        => this switch {
+            Baseline { Value: var value } => Reach.Of(value),
+            Lower { Samples: var samples } => samples.Reach,
+        };
 
     public Option<Floor> Toward(Floor to, float progress)
         => (this, to) switch {
             (Baseline source, Baseline other) => new Baseline(float.Lerp(source.Value, other.Value, progress)),
             (Lower source, Lower other) => source.Samples.Toward(other.Samples, progress).Map(static Floor (samples) => new Lower(samples)),
-            _ => None,
+            (Baseline, Lower) or (Lower, Baseline) => None,
         };
 
     public float Distance(Floor to)
         => (this, to) switch {
             (Baseline source, Baseline other) => MathF.Abs(other.Value - source.Value),
             (Lower source, Lower other) => source.Samples.Distance(other.Samples),
-            _ => 0f,
+            (Baseline, Lower) or (Lower, Baseline) => 0f,
         };
 
     public sealed record Baseline(float Value) : Floor;
@@ -159,9 +139,12 @@ public abstract partial record Floor : IInterpolated<Floor> {
     public sealed record Lower(Samples Samples) : Floor;
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
-public abstract partial record Figure : IInterpolated<Figure> {
-    public bool Continuous => Map(path: true, region: false, curve: true, graph: true, grid: false, points: false, bars: false, box: false, field: false, label: false);
+public closed record Figure : IInterpolated<Figure> {
+    public bool Continuous
+        => this switch {
+            Path or Curve or Graph => true,
+            Region or Grid or Points or Bars or Box or Field or Label => false,
+        };
 
     public virtual Seq<Datum> Data => Sampled.Map(static held => held.Values.Data(held.Domain)).IfNone([]);
 
@@ -373,15 +356,15 @@ public abstract partial record Figure : IInterpolated<Figure> {
             => Fill.Iter(floor => {
                 Samples placed = Samples.On(frame.Plane.Dimension(PhysicalAxis.Vertical));
                 Seq<(int Start, int End)> runs = placed.Runs(placed.Visible(frame.Plane, Domain));
-                Seq<(int Start, int End)> shared = floor is Floor.Lower paired ? runs.Bind(paired.Samples.Runs) : runs;
+                Seq<(int Start, int End)> shared = floor switch {
+                    Floor.Lower { Samples: var paired } => runs.Bind(paired.Runs),
+                    Floor.Baseline => runs,
+                };
                 Seq<Vector2[]> upper = Lines(frame, pen, placed, shared);
-                (Interpolation shape, Seq<Vector2[]> under) = floor.Switch(
-                    (Curve: this, Frame: frame, Pen: pen, Upper: upper, Shared: shared),
-                    baseline: static (held, baseline) => {
-                        float level = held.Frame.Plane.Fraction(PhysicalAxis.Vertical, baseline.Value);
-                        return (Interpolation.Linear, held.Upper.Map(line => (Vector2[])[line[0] with { Y = level }, line[^1] with { Y = level }]));
-                    },
-                    lower: static (held, bound) => (held.Curve.Shaping(held.Frame, held.Pen), held.Curve.Lines(held.Frame, held.Pen, bound.Samples, held.Shared)));
+                (Interpolation shape, Seq<Vector2[]> under) = floor switch {
+                    Floor.Baseline { Value: var value } => (Interpolation.Linear, Levelled(upper, frame.Plane.Fraction(PhysicalAxis.Vertical, value))),
+                    Floor.Lower { Samples: var bound } => (Shaping(frame, pen), Lines(frame, pen, bound, shared)),
+                };
                 upper.Zip(under.Map(static line => System.Array.ConvertAll(line, static at => at with { Y = Axis.Bounded(at.Y) }))).Iter(pair => {
                     using Outline.Traced forth = Outline.Of(traced => Traced(traced, frame, pen, shape, pair.Second));
                     using Outline.Traced back = Outline.Of(traced => traced.ReverseAddPath(forth.Path));
@@ -392,6 +375,8 @@ public abstract partial record Figure : IInterpolated<Figure> {
             });
 
         internal override bool Hits(PlotFrame frame, SKPoint local, float reach) => base.Hits(Shaping(frame, Pen.Hit) == Interpolation.Linear ? frame.Near(local, reach) : frame, local, reach);
+
+        private static Seq<Vector2[]> Levelled(Seq<Vector2[]> upper, float level) => upper.Map(line => (Vector2[])[line[0] with { Y = level }, line[^1] with { Y = level }]);
 
         private Seq<Vector2[]> Lines(PlotFrame frame, Pen pen, Samples samples, Seq<(int Start, int End)> runs)
             => samples.Decimated(frame.Plane, Domain, Columns(frame, pen), runs).Map(line => Step.Map<Vector2[]>(step => [

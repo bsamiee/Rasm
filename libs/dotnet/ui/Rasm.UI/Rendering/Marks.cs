@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Plotting;
@@ -40,18 +41,22 @@ internal static class Marks {
 
     // --- [MARKS]
 
-    internal static void Mark(SKCanvas canvas, Painter.Pass pass, LayoutNode layout, Context context, Figure figure, PlotFrame frame)
-        => figure.SwitchPartially(
-            (Canvas: canvas, Pass: pass, Layout: layout, Context: context, Key: new MarkKey(figure, frame, context.Pen(layout.Style)), Lead: context.Lead(layout)),
-            @default: static (held, _) => Traced(held.Canvas, held.Pass, held.Layout, held.Context, held.Key, held.Lead),
-            points: static (held, points) => Points(held.Canvas, held.Pass, held.Layout, held.Context, held.Key, points, held.Lead),
-            field: static (held, field) => Field(held.Canvas, held.Pass, held.Layout, held.Key, field, held.Lead));
+    internal static Unit Mark(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, Figure figure, PlotFrame frame)
+        => Marked(canvas, pass, layout, context, new MarkKey(figure, frame, context.Pen(layout.Style)), context.Lead(layout));
 
-    private static void Points(SKCanvas canvas, Painter.Pass pass, LayoutNode layout, Context context, MarkKey key, Figure.Points points, Option<SKColorF> lead) {
+    private static Unit Marked(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, MarkKey key, Option<SKColorF> lead)
+        => key.Figure switch {
+            Figure.Points points => Points(canvas, pass, layout, context, key, points, lead),
+            Figure.Field field => Field(canvas, pass, layout, key, field, lead),
+            Figure.Path or Figure.Region or Figure.Curve or Figure.Graph or Figure.Grid or Figure.Bars or Figure.Box or Figure.Label => Traced(canvas, pass, layout, context, key, lead),
+        };
+
+    private static Unit Points(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, MarkKey key, Figure.Points points, Option<SKColorF> lead) {
         (points is { Marker.IsNone: true, Sizes.IsNone: true, Values.IsNone: true, Opacity.IsNone: true }
             ? Some(Dots())
             : lead.Bind(color => Sprites(pass, layout, key, color, points.Marker, Placed(points, key.Frame, key.Pen))))
             .Iter(picture => canvas.DrawPicture(picture));
+        return unit;
 
         SKPicture Dots() {
             Seq<SKPaint> paints = Edged(pass, layout, context, points, key.Frame, key.Pen);
@@ -65,7 +70,7 @@ internal static class Marks {
         }
     }
 
-    private static void Traced(SKCanvas canvas, Painter.Pass pass, LayoutNode layout, Context context, MarkKey key, Option<SKColorF> lead) {
+    private static Unit Traced(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, MarkKey key, Option<SKColorF> lead) {
         (RoleStyle style, PaintCache cache, Figure figure, PlotFrame frame, Pen pen) = (layout.Style, pass.Cache, key.Figure, key.Frame, key.Pen);
         Seq<Material> materials = style.Fills;
         (materials.IsEmpty ? None : Some(cache.Interiors.GetOrAdd(key, () => Outline.Of(path => figure.Interior(path, frame, pen))))).Iter(interior => {
@@ -80,11 +85,12 @@ internal static class Marks {
         lead.Iter(color => toSeq(placements.GroupBy(static placed => placed.Marker)).Iter(group =>
             Sprites(pass, layout, key, color, Some(group.Key), toSeq(group).Map(static placed => (placed.At, placed.Degrees, Diameter: placed.Marker.Size, Value: Option<float>.None, Opacity: 1f)))
                 .Iter(picture => canvas.DrawPicture(picture))));
+        return unit;
     }
 
-    private static Seq<SKPaint> Edged(Painter.Pass pass, LayoutNode layout, Context context, Figure figure, PlotFrame frame, Pen pen) {
+    private static Seq<SKPaint> Edged(PaintPass pass, LayoutNode layout, PaintContext context, Figure figure, PlotFrame frame, Pen pen) {
         float weight = figure.Weight(frame, pen);
-        uint ordinal = layout.View.Series.Map(static held => held.Ordinal).IfNone(0u);
+        uint ordinal = layout.View.Style.Series.Map(static held => held.Ordinal).IfNone(0u);
         return layout.Style.Strokes.Choose(stroke => context.Color(stroke.Color, layout)
             .Map(color => pass.Cache.Stroke(stroke, color.WithAlpha(color.Alpha * weight), pen.Stroke, ordinal, pass.Clock, layout.Style.Cascaded.Blend))).Strict();
     }
@@ -100,22 +106,21 @@ internal static class Marks {
                    select (value - extent.From) / extent.Span,
             Opacity: points.Opacity.Bind(opacity => opacity.At(index)).IfNone(1f)));
 
-    private static Option<SKPicture> Sprites(Painter.Pass pass, LayoutNode layout, MarkKey key, SKColorF color, Option<Marker> marker,
+    private static Option<SKPicture> Sprites(PaintPass pass, LayoutNode layout, MarkKey key, SKColorF color, Option<Marker> marker,
         Seq<(SKPoint At, float Degrees, float Diameter, Option<float> Value, float Opacity)> placed)
         => pass.Cache.Stamps.GetOrAdd((layout, key, marker, color), () => Stamped(pass, layout, key.Pen.Density, color, marker, placed.Strict()));
 
-    private static Option<SKPicture> Stamped(Painter.Pass pass, LayoutNode layout, float scale, SKColorF color, Option<Marker> marker,
+    private static Option<SKPicture> Stamped(PaintPass pass, LayoutNode layout, float scale, SKColorF color, Option<Marker> marker,
         Seq<(SKPoint At, float Degrees, float Diameter, Option<float> Value, float Opacity)> placed) {
         float diameter = placed.Map(static sprite => sprite.Diameter).Max(0f);
         Option<Seq<Option<SKColorF>>> ramp = layout.Style.Cascaded.Scale.Filter(_ => placed.Exists(static sprite => sprite.Value.IsSome)).Map(held => Stops(Resolved(layout, held)));
-        SKColorType type = marker.ForAll(static shown => shown.Art.Tinted) ? SKColorType.Alpha8 : SKColorType.RgbaF16;
+        SKColorType type = marker.ForAll(static shown => shown.Icon switch {
+            Icon.Art art => art.Tinted,
+            Icon.Outlined => true,
+        }) ? SKColorType.Alpha8 : SKColorType.RgbaF16;
         return pass.Cache.Sprites.GetOrAdd((layout, marker, diameter, scale), () => pass.Cache.Rasterized(new SKSize(diameter, diameter), scale, type, canvas => _ = marker.Match(
-            Some: shown => pass.Cache.Art(layout, shown.Art).Iter(media => media.Draw(canvas, media.Fitted(SKRect.Create(diameter, diameter)), pass.Cache.Tint(media, shown.Art, static () => Some((SKColorF)SKColors.White)))),
-            None: () => {
-                using SKPaint disc = new() { IsAntialias = true, Color = SKColors.White };
-                canvas.DrawCircle(diameter / 2f, diameter / 2f, diameter / 2f, disc);
-                return unit;
-            }))).Map(image => {
+            Some: shown => Stamp(canvas, pass, layout, shown.Icon, SKRect.Create(diameter, diameter)),
+            None: () => Disc(canvas, diameter)))).Map(image => {
                 using SKPictureRecorder recorder = new();
                 SKCanvas recording = recorder.BeginRecording(Reach(placed.Map(static sprite => sprite.At), diameter));
                 placed.Iter(sprite => {
@@ -134,6 +139,19 @@ internal static class Marks {
             });
     }
 
+    private static Unit Stamp(SKCanvas canvas, PaintPass pass, LayoutNode layout, Icon icon, SKRect box)
+        => icon switch {
+            Icon.Art art => pass.Cache.Art(layout, art).Iter(media => media.Draw(canvas, media.Fitted(box), pass.Cache.Tint(media, art, static () => Some((SKColorF)SKColors.White)))),
+            Icon.Outlined { Shape: var shape } => Outline.Keyed(pass.Cache.Outlines, new OutlineKey(shape, Corners.Square, CornerCurve.Circular, box, 0f, 0f, 0f, SKFontStyleWeight.Normal))
+                .Iter(outline => outline.Draw(canvas, pass.Cache.Solid(SKColors.White, None))),
+        };
+
+    private static Unit Disc(SKCanvas canvas, float diameter) {
+        using SKPaint disc = new() { IsAntialias = true, Color = SKColors.White };
+        canvas.DrawCircle(diameter / 2f, diameter / 2f, diameter / 2f, disc);
+        return unit;
+    }
+
     private static SKRect Reach(IEnumerable<SKPoint> points, float radius) {
         SKRect bounds = points.Aggregate(new SKRect(float.PositiveInfinity, float.PositiveInfinity, float.NegativeInfinity, float.NegativeInfinity),
             static (held, at) => new SKRect(float.Min(held.Left, at.X), float.Min(held.Top, at.Y), float.Max(held.Right, at.X), float.Max(held.Bottom, at.Y)));
@@ -142,7 +160,7 @@ internal static class Marks {
 
     // --- [FIELDS]
 
-    private static void Field(SKCanvas canvas, Painter.Pass pass, LayoutNode layout, MarkKey key, Figure.Field field, Option<SKColorF> lead)
+    private static Unit Field(SKCanvas canvas, PaintPass pass, LayoutNode layout, MarkKey key, Figure.Field field, Option<SKColorF> lead)
         => pass.Cache.Fields.GetOrAdd((layout, key, lead), () => {
             Seq<Option<SKColorF>> stops = Stops(layout.Style.Cascaded.Scale.Match(
                 Some: scale => Resolved(layout, scale),
@@ -190,8 +208,7 @@ internal static class Marks {
         return s_lookup.Effect.ToShader(uniforms, children);
     }
 
-    private static Func<Fraction, Option<SKColorF>> Resolved(LayoutNode layout, ColorRamp scale)
-        => fraction => scale.At(fraction).Bind(stop => layout.Cascade.Theme.Color(stop, layout.Style));
+    private static Func<Fraction, Option<SKColorF>> Resolved(LayoutNode layout, ColorRamp scale) => fraction => scale.At(fraction).Bind(stop => layout.Style.Color(stop));
 
     private static float[] Fractions(Figure.Field field) {
         float[] fractions = new float[field.Values.Values.Length];
@@ -225,7 +242,7 @@ internal static class Marks {
 
     // --- [LABELS]
 
-    internal static void Label(SKCanvas canvas, Painter.Pass pass, LayoutNode.Text layout, Context context, Figure.Label label, SKColorF color)
+    internal static Unit Label(SKCanvas canvas, PaintPass pass, LayoutNode.Text layout, PaintContext context, Figure.Label label, SKColorF color)
         => context.Plot.Iter(frame => {
             Pen pen = context.Pen(layout.Style);
             MarkKey key = new(label.Along, frame, pen);

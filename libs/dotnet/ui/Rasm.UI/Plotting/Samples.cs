@@ -3,45 +3,13 @@ using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Helpers;
-using MathNet.Numerics.Statistics;
-using Rasm.UI.Motion;
+using Rasm.UI.Layout;
+using Rasm.UI.Mounting;
 using SuperLinq;
 
 namespace Rasm.UI.Plotting;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-public sealed record Reach {
-    private const float Tenth = 0.1f;
-
-    private readonly float _low;
-    private readonly float _high;
-    private readonly float _least;
-
-    private Reach(float low, float high, float least) => (_low, _high, _least) = (low, high, least);
-
-    public static Reach Empty { get; } = new(float.PositiveInfinity, float.NegativeInfinity, float.PositiveInfinity);
-
-    public Option<AxisRange> Range => float.IsPositiveInfinity(_high - _low) ? Some(new AxisRange(-float.MaxValue / 2f, float.MaxValue / 2f)) : AxisRange.Around(_low, _high);
-
-    public Option<AxisRange> Positive => AxisRange.Around(_least, _high);
-
-    public AxisRange Rounded => ((Cuts(Tenth) is [var low, .., var high] ? AxisRange.Validated(low, high).ToOption() : None) || Range).IfNone(AxisRange.Unit);
-
-    public static Reach Of(params ReadOnlySpan<float> values) => new Samples(values.ToArray()).Reach;
-
-    public Reach Joined(Reach other) => new(float.Min(_low, other._low), float.Max(_high, other._high), float.Min(_least, other._least));
-
-    internal Seq<float> Cuts(float share)
-        => (from range in Range
-            from nice in Axis.Nice(share * range.Span)
-            let first = Math.Floor(MathF.BitIncrement(range.Low) / nice.Step)
-            let count = (int)(Math.Ceiling(MathF.BitDecrement(range.High) / nice.Step) - first)
-            select toSeq(Enumerable.Range(0, count + 1).Select(index => (float)((first + index) * nice.Step)).ToArray())).IfNone([]);
-
-    internal static Reach Of((float Low, float High) spread, ReadOnlyMemory<float> values)
-        => new(spread.Low, spread.High, spread.Low > 0f ? spread.Low : MemoryMarshal.ToEnumerable(values).Where(static value => value is > 0f and < float.PositiveInfinity).DefaultIfEmpty(float.PositiveInfinity).Min());
-}
 
 public sealed class Samples : IInterpolated<Samples> {
     private const int Shift = 6;
@@ -190,35 +158,4 @@ public sealed class Samples : IInterpolated<Samples> {
             highs[i] = TensorPrimitives.MaxNumber(high.Span.Slice(start, count));
         }
     }
-}
-
-public readonly record struct Datum(int Index, Vector2 Value);
-
-public sealed record Nearest(Seq<Key> Plot, HashMap<Key, Datum> Data);
-
-[ComplexValueObject(SkipFactoryMethods = true)]
-public sealed partial class Summary : IInterpolated<Summary> {
-    public float Minimum { get; }
-    public float Lower { get; }
-    public float Median { get; }
-    public float Upper { get; }
-    public float Maximum { get; }
-
-    public static Fin<Summary> Validated(float minimum, float firstQuartile, float median, float thirdQuartile, float maximum)
-        => Fault.Unless(float.IsFinite(minimum) && float.IsFinite(maximum) && minimum <= firstQuartile && firstQuartile <= median && median <= thirdQuartile && thirdQuartile <= maximum, UIReason.Order, (minimum, firstQuartile, median, thirdQuartile, maximum))
-            .Map(_ => new Summary(minimum, firstQuartile, median, thirdQuartile, maximum));
-
-    public static Fin<Summary> Of(Samples samples) {
-        double[] finite = samples.Finite;
-        return Fault.Unless(finite.Length > 0, UIReason.Missing, nameof(samples)).Map(_ => {
-            double[] five = ArrayStatistics.FiveNumberSummaryInplace(finite);
-            return new Summary((float)five[0], (float)five[1], (float)five[2], (float)five[3], (float)five[4]);
-        });
-    }
-
-    public Option<Summary> Toward(Summary to, float progress)
-        => Validated(float.Lerp(Minimum, to.Minimum, progress), float.Lerp(Lower, to.Lower, progress), float.Lerp(Median, to.Median, progress), float.Lerp(Upper, to.Upper, progress), float.Lerp(Maximum, to.Maximum, progress)).ToOption();
-
-    public float Distance(Summary to)
-        => TensorPrimitives.Distance([Minimum, Lower, Median, Upper, Maximum], [to.Minimum, to.Lower, to.Median, to.Upper, to.Maximum]);
 }

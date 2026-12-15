@@ -1,5 +1,6 @@
 using System.Globalization;
 using CsCheck;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Layout;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
@@ -78,8 +79,7 @@ public sealed class TypographyTests {
         Cascade cascade = Cascade.Root(theme, StyleSheet.Base, StyleRole.Window);
 
         View.Text text = new(["This is a deliberately long sentence that cannot fit inside eighty pixels"]) {
-            MaxLines = 1,
-            Truncation = Fraction.Validated(truncation).ThrowIfFail(),
+            Layout = new TextLayout { MaxLines = 1, Truncation = Fraction.Validated(truncation).ThrowIfFail() },
         };
         Typeset set = Composed(shaping, cascade, text, CultureInfo.InvariantCulture).At(80f);
 
@@ -114,7 +114,7 @@ public sealed class TypographyTests {
         Theme theme = CoreStateTests.DefaultTheme();
         StyleSheet maskedSheet = new(HashMap((StyleRole.Field, new ViewStyle { Face = new TextFace { Replacement = '•' } })));
         Cascade cascade = Cascade.Root(theme, maskedSheet, StyleRole.Window);
-        View.Text secret = new(["a😀b"]) { Role = StyleRole.Field };
+        View.Text secret = new(["a😀b"]) { Style = new(StyleRole.Field) };
 
         Typeset masked = Composed(shaping, cascade.Entered(secret), secret, CultureInfo.InvariantCulture).At(float.PositiveInfinity);
         Typeset.Line maskedLine = Assert.Single(masked.Lines);
@@ -136,5 +136,5 @@ public sealed class TypographyTests {
     }
 
     private static Paragraph Composed(Shaping shaping, Cascade cascade, View.Text text, CultureInfo culture)
-        => new(Typesetting.Composed(shaping, cascade, text, culture).Passage);
+        => new(Typesetting.Composed(shaping, cascade, text, None, culture).Passage);
 }

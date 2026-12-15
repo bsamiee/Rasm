@@ -1,5 +1,7 @@
 using System.Numerics;
 using MathNet.Numerics.Random;
+using Rasm.UI.Editing.Values;
+using Rasm.UI.Layout;
 using SkiaSharp;
 using SuperLinq;
 
@@ -7,7 +9,7 @@ namespace Rasm.UI.Plotting;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static partial class Arrangements {
+public static class Distributions {
     private const float Slack = 1e-5f;
 
     public static Figure.Points Dodged(PlotFrame frame, PhysicalAxis along, Seq<float> values, Factor radius) {
@@ -39,7 +41,7 @@ public static partial class Arrangements {
 
     private static Figure.Points Spread(PlotFrame frame, PhysicalAxis along, float[] placed, float[] offsets) {
         float middle = along.Cross.Of(new Vector2(frame.Box.MidX, frame.Box.MidY));
-        return new Figure.Points(Unframed(frame, [.. placed.Zip(offsets, (at, offset) => (SKPoint)along.With(along.Cross.With(Vector2.Zero, middle + offset), at))]).IfNone([]));
+        return new Figure.Points(frame.Valued([.. placed.Zip(offsets, (at, offset) => (SKPoint)along.With(along.Cross.With(Vector2.Zero, middle + offset), at))]).Map(static values => toSeq(values)).IfNone([]));
     }
 
     private static float[] Positions(PlotFrame frame, PhysicalAxis along, Seq<float> values) => System.Array.ConvertAll(frame.Placed(values.Map(value => along.With(Vector2.Zero, value))), at => along.Of(at));

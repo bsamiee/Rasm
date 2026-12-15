@@ -2,6 +2,7 @@ using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using NodaTime;
 using Rasm.Benchmarking;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Plotting;
 
 namespace Rasm.UI.Benchmarks.Plotting;

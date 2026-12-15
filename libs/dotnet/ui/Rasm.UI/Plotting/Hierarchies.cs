@@ -1,4 +1,6 @@
 using System.Numerics;
+using Rasm.UI.Editing;
+using Rasm.UI.Layout;
 using SkiaSharp;
 using SuperLinq;
 
@@ -20,14 +22,14 @@ public sealed record Hierarchy {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static partial class Arrangements {
+public static class Hierarchies {
     public static Fin<Seq<Arranged>> Treemap(PlotFrame frame, Hierarchy root, float inner = 0f, float outer = 0f)
         => Fault.Unless(float.IsFinite(inner) && float.IsFinite(outer) && inner >= 0f && outer >= 0f, UIReason.Range, (inner, outer)).Map(_ => {
             float half = inner / 2f;
             return toSeq(SuperEnumerable.TraverseDepthFirst((Node: root, Rect: frame.Box), held =>
                 Squarified([.. held.Node.Members.Filter(static member => member.Weight > 0f).OrderByDescending(static member => member.Weight)], Deflated(held.Rect, outer - half))
                     .Map(section => (section.Node, Rect: Deflated(section.Rect, half)))))
-                .Choose(held => Rectangle(frame, held.Node.Key, held.Node.Weight, held.Rect));
+                .Choose(held => Arranged.Rectangle(frame, held.Node.Key, held.Node.Weight, held.Rect));
         });
 
     public static Network Tree(PlotFrame frame, Hierarchy root) {
@@ -39,7 +41,7 @@ public static partial class Arrangements {
             held.Branch.Members.Map(member => (member.Branch, held.At + new Vector2(member.Offset, 1f), Some(held.At))))).Map(static held => (held.Branch.Node, held.At, held.From)).Strict();
         return new Network(
             spots.Choose(spot => frame.Valued(Placed(spot.At)).Map(at => new Arranged(spot.Node.Key, at, spot.Node.Weight, new Figure.Points([at])))),
-            spots.Choose(spot => spot.From.Bind(from => Unframed(frame, [Placed(from), Placed(spot.At)]))
+            spots.Choose(spot => spot.From.Bind(from => frame.Valued([Placed(from), Placed(spot.At)]).Map(static values => toSeq(values)))
                 .Map(link => new Arranged(spot.Node.Key, link[1], spot.Node.Weight, new Figure.Path(link) { Interpolation = Interpolation.BumpY }))));
     }
 
