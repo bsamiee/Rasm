@@ -1,4 +1,4 @@
-#include "rhino/modeling/proximity/closest_points.h"
+#include "rhino/modeling/proximity.h"
 
 #include <algorithm>
 #include <bit>
@@ -7,6 +7,7 @@
 #include <expected>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <ranges>
 
 #include "rhino/values/decoding.hpp"
@@ -21,6 +22,20 @@ namespace rhino::modeling {
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [TREES]
+
+auto build_tree(const ON_Object& geometry, std::optional<ON_Terminator&> stop) -> std::expected<void, values::Rhino_error> {
+    auto* const cancel = stop ? &*stop : nullptr;
+    return values::as<ON_Mesh>(geometry)
+        .transform([cancel](const ON_Mesh& mesh) { return mesh.MeshTree(true, cancel) != nullptr; })
+        .or_else([&](values::Rhino_error) {
+            return values::as<ON_Curve>(geometry).transform([cancel](const ON_Curve& curve) { return !ON_Terminator::TerminationRequested(cancel) && curve.SharedCurveTree() != nullptr; });
+        })
+        .and_then([](bool built) static { return values::require(built, values::Rhino_error::declined); });
+}
+
+// --- [CLOSEST_POINTS]
 
 auto mesh_location(const ON_Mesh& mesh, const rasm_rhino_mesh_location& location) -> std::expected<rasm_rhino_point, values::Rhino_error> {
     const auto near = [](double value, double target) static { return std::abs(value - target) <= ON_SQRT_EPSILON; };
@@ -68,6 +83,19 @@ auto closest(const ON_Mesh& first, const ON_Mesh& second, double limit, bool thr
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+// --- [TREES]
+
+extern "C" rasm_rhino_status rasm_rhino_search_tree_build(const void* geometry, rasm_rhino_cancellation cancellation) noexcept {
+    return values::boundary(
+        [=](const ON_Object& lent) {
+            values::Cancellation asked{cancellation};
+            return build_tree(lent, asked.terminator());
+        },
+        values::borrowed(static_cast<const ON_Object*>(geometry)));
+}
+
+// --- [CLOSEST_POINTS]
 
 extern "C" rasm_rhino_status rasm_rhino_closest_points_read(const void* first, const void* second, double limit, bool threaded, rasm_rhino_mesh_proximity* pair) noexcept {
     return values::boundary(values::borrowed(pair), [=] {

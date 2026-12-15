@@ -29,11 +29,10 @@
 
 #include "catch2/matchers.hpp"
 #include "rhino/interactive/gestures/edge_slides.h"
-#include "rhino/modeling/breps/edits.h"
-#include "rhino/modeling/curves/edits.h"
+#include "rhino/modeling/breps.h"
+#include "rhino/modeling/curves.h"
 #include "rhino/modeling/deformation/cages.h"
-#include "rhino/modeling/deformation/controls.h"
-#include "rhino/modeling/surfaces/fits.h"
+#include "rhino/modeling/surfaces.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/records.h"
 

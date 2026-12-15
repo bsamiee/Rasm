@@ -27,6 +27,12 @@ typedef struct rasm_rhino_mesh_proximity {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [TREES]
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_search_tree_build(const void* geometry, rasm_rhino_cancellation cancellation);
+
+// --- [CLOSEST_POINTS]
+
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_closest_points_read(const void* first, const void* second, double limit, bool threaded, rasm_rhino_mesh_proximity* pair);
 
 #pragma clang assume_nonnull end
