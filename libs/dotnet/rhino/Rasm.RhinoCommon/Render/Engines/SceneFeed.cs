@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.Traversals;
 using Rhino;
@@ -8,72 +9,101 @@ using Rhino.DocObjects;
 using Rhino.Render;
 using Rhino.Render.ChangeQueue;
 
-namespace Rasm.RhinoCommon.Render.Sessions;
+namespace Rasm.RhinoCommon.Render.Engines;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record QueuePolicy(bool RespectDisplayAttributes, bool NotifyChanges) {
-    public static QueuePolicy Viewport { get; } = new(RespectDisplayAttributes: true, NotifyChanges: true);
-    public static QueuePolicy Render { get; } = new(RespectDisplayAttributes: false, NotifyChanges: false);
+public union SceneContentId(uint, Guid);
+
+public sealed record FeedPolicy(bool RespectDisplayAttributes, bool NotifyChanges) {
+    public static FeedPolicy Viewport { get; } = new(RespectDisplayAttributes: true, NotifyChanges: true);
+    public static FeedPolicy Render { get; } = new(RespectDisplayAttributes: false, NotifyChanges: false);
 
     public bool OriginalObjects { get; init; }
     public Option<ChangeQueue.BakingFunctions> Bake { get; init; }
     public Option<Func<Option<RhinoObject>, Option<RenderMaterial>, TextureType, IO<int>>> BakingSize { get; init; }
 }
 
+public closed record FeedSource {
+    public sealed record Document(RhinoDoc Value, ViewInfo View, Option<DisplayPipelineAttributes> Attributes = default) : FeedSource;
+
+    public sealed record Preview(CreatePreviewEventArgs Request) : FeedSource;
+}
+
+public sealed record SceneContent(Option<RenderMaterial> Material, Option<RenderTexture> Texture, Option<RenderEnvironment> Environment);
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class DefinedChangeFeed : ChangeQueue {
+public sealed class SceneFeed : ChangeQueue {
 
     // --- [STATE]
 
-    private readonly QueuePolicy _policy;
+    private readonly FeedPolicy _policy;
     private readonly Option<IO<Unit>> _wake;
-    private readonly Ref<Option<SceneFeed>> _feed = Ref(Some(new SceneFeed(SceneBatch.Unchanged, [], SceneBatch.Unchanged, [])));
+    private readonly Ref<Option<Batches>> _batches = Ref(Some(new Batches(SceneBatch.Unchanged, [], SceneBatch.Unchanged, [])));
 
-    private DefinedChangeFeed(RhinoDoc document, ViewInfo view, Option<DisplayPipelineAttributes> attributes, QueuePolicy policy, Option<IO<Unit>> wake)
-        : base(Session.PlugIn.Id, document.RuntimeSerialNumber, view, attributes.ValueUnsafe(), policy.RespectDisplayAttributes, policy.NotifyChanges)
+    private SceneFeed(Guid plugIn, FeedSource.Document source, FeedPolicy policy, Option<IO<Unit>> wake)
+        : base(plugIn, source.Value.RuntimeSerialNumber, source.View, source.Attributes.ValueUnsafe(), policy.RespectDisplayAttributes, policy.NotifyChanges)
         => (_policy, _wake) = (policy, wake);
 
-    private DefinedChangeFeed(CreatePreviewEventArgs preview, QueuePolicy policy, Option<IO<Unit>> wake) : base(Session.PlugIn.Id, preview)
+    private SceneFeed(Guid plugIn, FeedSource.Preview source, FeedPolicy policy, Option<IO<Unit>> wake) : base(plugIn, source.Request)
         => (_policy, _wake) = (policy, wake);
 
-    public static IO<DefinedChangeFeed> Of(RhinoDoc document, ViewInfo view, Option<DisplayPipelineAttributes> attributes, QueuePolicy policy, Option<IO<Unit>> wake)
-        => use(() => new DefinedChangeFeed(document, view, attributes, policy, wake));
+    public static IO<SceneFeed> Of(FeedSource source, FeedPolicy policy, Option<IO<Unit>> wake = default)
+        => IO.lift(Session.PlugIn).Bind(plugIn => use(() => source switch {
+            FeedSource.Document document => new SceneFeed(plugIn.Id, document, policy, wake),
+            FeedSource.Preview preview => new SceneFeed(plugIn.Id, preview, policy, wake),
+        }));
 
-    public static IO<DefinedChangeFeed> Of(CreatePreviewEventArgs preview, QueuePolicy policy, Option<IO<Unit>> wake)
-        => use(() => new DefinedChangeFeed(preview, policy, wake));
+    private sealed record Batches(SceneBatch Collecting, Seq<EnvIO> Held, SceneBatch Pending, Seq<EnvIO> Published);
 
     // --- [FEED]
 
     public IO<Unit> World => IO.lift(() => CreateWorld(bFlushWhenReady: false)) >> Drain;
 
     public IO<SceneBatch> Take
-        => from prior in _feed.Exchange(static held => held.Map(static current => current with { Pending = SceneBatch.Unchanged, Published = [] }))
+        => from prior in _batches.Exchange(static held => held.Map(static current => current with { Pending = SceneBatch.Unchanged, Published = [] }))
            from taken in IO.lift(prior.ToFin(Errors.Cancelled))
            from owned in Products.Acquired(IO.pure(taken.Published))
            select taken.Pending;
 
     private IO<Unit> Drain
         => from flushed in IO.lift(Flush)
-           from published in atomicIO(() => _feed.Swap(static held => held.Map(static current => new SceneFeed(SceneBatch.Unchanged, [], current.Pending.Combine(current.Collecting), current.Published + current.Held))))
+           from published in atomicIO(() => _batches.Swap(static held => held.Map(static current =>
+               new Batches(SceneBatch.Unchanged, [], current.Pending.Combine(current.Collecting), current.Published + current.Held))))
            from woken in Signal
            select unit;
 
-    private IO<Unit> Signal => _wake.TraverseM(static signal => signal).As().Map(static _ => unit);
+    private IO<Unit> Signal => _wake.Traverse(static signal => signal).As().Map(static _ => unit);
 
     protected override void Dispose(bool isDisposing)
-        => Session.Run(
-            from prior in _feed.Exchange(static _ => None)
+        => ignore(Session.Run(
+            from prior in _batches.Exchange(static _ => None)
             from released in Products.Each(
                 IO.lift(() => base.Dispose(isDisposing)).Cons(prior.ToSeq().Bind(static current => current.Held + current.Published).Map(static scope => IO.lift(scope.Dispose))))
-            select unit);
+            select unit));
 
-    private sealed record SceneFeed(SceneBatch Collecting, Seq<EnvIO> Held, SceneBatch Pending, Seq<EnvIO> Published);
+    // --- [CONTENT]
+
+    public IO<SceneContent> Content(SceneContentId id)
+        => IO.lift(() => id switch {
+            uint crc => new SceneContent(Optional(MaterialFromId(crc)), Optional(TextureForId(crc)), Optional(EnvironmentForid(crc))),
+            Guid instance => new SceneContent(
+                Optional(MaterialFromOriginalInstanceId(instance)), Optional(TextureFromOriginalInstanceId(instance)), Optional(EnvironmentFromOriginalInstanceId(instance))),
+        });
+
+    public IO<Seq<Guid>> Users(uint content)
+        => IO.lift(() => (Conversions.Rows(OriginalInstanceIdsFromMaterialId(content))
+                + Conversions.Rows(OriginalInstanceIdsFromTextureId(content))
+                + Conversions.Rows(OriginalInstanceIdsFromEnvironmentId(content)))
+            .Distinct());
 
     // --- [CHANGES]
 
     private static readonly Seq<RenderSettings.EnvironmentUsage> s_usages = toSeq(Enum.GetValues<RenderSettings.EnvironmentUsage>());
+
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    private static extern DisplayPipelineAttributes Copied(DisplayPipelineAttributes other);
 
     protected override void ApplyViewChange(ViewInfo viewInfo)
         => Collect(use(() => new ViewportInfo(viewInfo.Viewport)).Map(static view => new SceneBatch { View = Some(view) }));
@@ -118,7 +148,8 @@ public sealed class DefinedChangeFeed : ChangeQueue {
     protected override void ApplyMeshChanges(Guid[] deleted, List<Rhino.Render.ChangeQueue.Mesh> added)
         => Collect(toSeq(added).MapM(static source =>
                 from meshes in toSeq(source.GetMeshes()).MapM(static lent => Products.Copied(lent))
-                from mappings in toSeq(source.Mappings).MapM(static channel => Products.Acquired(Products.Of(() => channel.Mapping)).Map(mapping => new ChannelMapping(channel.Channel, mapping) { Local = Some(channel.Local) }))
+                from mappings in toSeq(source.Mappings).MapM(static channel => Products.Acquired(Products.Of(() => channel.Mapping))
+                    .Map(mapping => new TexturePlacement(channel.Channel, new TextureShape.Stored(mapping)) { Local = Some(channel.Local) }))
                 from attributes in Products.Acquired(Products.Maybe(() => source.Attributes?.Duplicate()))
                 from original in Products.Acquired(Products.Acquired(Products.Maybe(() => source.Object))
                     .Bind(static held => held.Bind(static lent => Optional(lent.Geometry)).TraverseM(static lent => Products.Of(lent.Duplicate)).As())
@@ -151,7 +182,7 @@ public sealed class DefinedChangeFeed : ChangeQueue {
         => Collect(Clipped([], changed));
 
     protected override void ApplyDisplayPipelineAttributesChanges(DisplayPipelineAttributes displayPipelineAttributes)
-        => Collect(IO.lift(() => new SceneBatch { Display = Some(new SceneDisplay(displayPipelineAttributes.Id, displayPipelineAttributes.RealtimeRenderPasses)) }));
+        => Collect(Products.Acquired(IO.lift(() => Copied(displayPipelineAttributes))).Map(static copy => new SceneBatch { Display = Some(copy) }));
 
     // --- [COPIES]
 
@@ -166,19 +197,19 @@ public sealed class DefinedChangeFeed : ChangeQueue {
 
     // --- [NOTICES]
 
-    protected override void NotifyBeginUpdates() => Session.Run(Signal);
+    protected override void NotifyBeginUpdates() => ignore(Session.Run(Signal));
 
-    protected override void NotifyEndUpdates() => Session.Run(Drain);
+    protected override void NotifyEndUpdates() => ignore(Session.Run(Drain));
 
-    protected override void NotifyDynamicUpdatesAreAvailable() => Session.Run(Drain);
+    protected override void NotifyDynamicUpdatesAreAvailable() => ignore(Session.Run(Drain));
 
     // --- [POLICIES]
 
     protected override BakingFunctions BakeFor() => _policy.Bake.IfNone(base.BakeFor);
 
-    protected override int BakingSize(RhinoObject? ro, RenderMaterial? material, TextureType type)
+    protected override int BakingSize(RhinoObject ro, RenderMaterial material, TextureType type)
         => _policy.BakingSize
-            .Bind(size => Session.Run(size(Optional(ro), Optional(material), type).Map(Some), Option<int>.None))
+            .Bind(size => Session.Run(size(Optional(ro), Optional(material), type)).ToOption())
             .IfNone(() => base.BakingSize(ro, material, type));
 
     protected override bool ProvideOriginalObject() => _policy.OriginalObjects;
@@ -186,12 +217,11 @@ public sealed class DefinedChangeFeed : ChangeQueue {
     // --- [COLLECTION]
 
     private void Collect(IO<SceneBatch> change, [CallerMemberName] string member = "")
-        => Session.Run(
-            () => Products.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
+        => ignore(Session.Run(
+            Products.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
                 from batch in change.Scoped(scope)
-                from collected in atomicIO(() => _feed.Swap(held => from state in held select state with { Collecting = state.Collecting.Combine(batch), Held = state.Held.Add(scope) }))
+                from collected in atomicIO(() => _batches.Swap(held => from state in held select state with { Collecting = state.Collecting.Combine(batch), Held = state.Held.Add(scope) }))
                 from closed in when(collected.IsNone, IO.lift(scope.Dispose)).As()
-                select unit).RunSafe(),
-            unit,
-            member);
+                select unit),
+            member));
 }

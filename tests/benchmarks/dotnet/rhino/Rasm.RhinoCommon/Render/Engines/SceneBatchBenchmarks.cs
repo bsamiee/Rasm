@@ -1,8 +1,8 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
-using Rasm.RhinoCommon.Render.Sessions;
+using Rasm.RhinoCommon.Render.Engines;
 
-namespace Rasm.RhinoCommon.Benchmarks.Render.Sessions;
+namespace Rasm.RhinoCommon.Benchmarks.Render.Engines;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -1,0 +1,167 @@
+using System.Drawing;
+using System.Runtime.CompilerServices;
+using NodaTime;
+using Rasm.RhinoCommon.Documents.Events;
+using Rhino;
+using Rhino.Display;
+using Rhino.DocObjects;
+using Rhino.Render;
+
+namespace Rasm.RhinoCommon.Render.Engines;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record RealtimeDefinition(string Product, TimeProvider Clock) {
+    public bool OpenGl { get; init; }
+    public bool FastDraw { get; init; }
+    public DisplayTechnology Technology { get; init; } = DisplayTechnology.None;
+    public FeedPolicy Feed { get; init; } = FeedPolicy.Viewport;
+    public bool Hud { get; init; } = true;
+    public bool HudControls { get; init; } = true;
+    public bool CaptureProgress { get; init; } = true;
+    public bool DynamicMeshes { get; init; }
+}
+
+public sealed record RealtimeTarget(Size Size, bool ForCapture, RenderWindow Window);
+
+public sealed record RealtimeStart(RealtimeTarget Target, RhinoDoc Document, ViewInfo View, ViewportInfo Viewport, SceneFeed Feed);
+
+public closed record RealtimeControl {
+    public sealed record Pause(bool Paused) : RealtimeControl;
+
+    public sealed record Lock(bool Locked) : RealtimeControl;
+
+    public sealed record Effects(bool Shown) : RealtimeControl;
+
+    public sealed record Limit(Option<int> Passes) : RealtimeControl;
+}
+
+public sealed record RealtimeSession(RealtimeTarget Target, Instant Started, int Pass, Option<int> Limit) {
+    public Option<uint> Frame { get; init; }
+    public Option<string> Status { get; init; }
+    public Option<Instant> PausedAt { get; init; }
+    public bool Locked { get; init; }
+    public bool Effects { get; init; } = true;
+
+    public bool Completed => !Locked && Frame.IsSome && Limit.Match(Some: limit => Pass >= limit, None: () => Target.ForCapture);
+
+    public Option<double> Progress => Limit.Map(limit => Pass >= limit ? 1d : (double)Pass / limit);
+
+    public RealtimeSession With(RealtimeControl control, Instant now)
+        => control switch {
+            RealtimeControl.Pause { Paused: false } => PausedAt.Match(
+                Some: at => this with { Started = Started + (now - at), PausedAt = None },
+                None: () => this),
+            RealtimeControl.Pause => this with { PausedAt = PausedAt | Some(now) },
+            RealtimeControl.Lock { Locked: var locked } => this with { Locked = locked },
+            RealtimeControl.Effects { Shown: var shown } => this with { Effects = shown },
+            RealtimeControl.Limit { Passes: var passes } => this with { Limit = passes },
+        };
+
+    internal RealtimeSession Restarted(Instant now) => this with { Started = now, Pass = 0, Frame = None };
+}
+
+public closed record RealtimeReport {
+    public sealed record Pass(int Number, ViewInfo View) : RealtimeReport;
+
+    public sealed record Reset : RealtimeReport;
+
+    public sealed record Status(Option<string> Text) : RealtimeReport;
+}
+
+public sealed record RealtimeWork(IO<Unit> Stop) {
+    public Option<IO<Unit>> Wake { get; init; }
+    public Option<Func<RealtimeTarget, IO<Unit>>> Resize { get; init; }
+    public Option<Func<HudEvent, IO<Unit>>> Hud { get; init; }
+    public Option<Func<DisplayPipelineAttributes, IO<Unit>>> Settings { get; init; }
+    public Option<Func<DisplayPipeline, IO<Unit>>> Framebuffer { get; init; }
+    public Option<Func<DisplayPipeline, IO<Unit>>> Middleground { get; init; }
+    public Option<Func<Seq<DynamicMesh>, IO<Unit>>> DynamicMeshes { get; init; }
+    public Option<Func<DisplayPipeline, IO<Unit>>> BeforeObjects { get; init; }
+    public Option<Func<DisplayPipeline, IO<Unit>>> AfterObjects { get; init; }
+}
+
+public sealed record DynamicMesh(Mesh Mesh, Material Material);
+
+[SmartEnum]
+public sealed partial class HudGesture {
+    public static readonly HudGesture Left = new(click: 0u, static control => control.LeftClicked);
+    public static readonly HudGesture Right = new(click: 1u, static control => control.RightClicked);
+    public static readonly HudGesture Double = new(click: 2u, static control => control.DoubleClicked);
+
+    internal uint Click { get; }
+    internal Func<HudControl, Func<RealtimeDisplayMode, HostEvent<EventArgs>>> Of { get; }
+}
+
+[SmartEnum]
+public sealed partial class HudControl {
+    public static readonly HudControl Play = new(
+        component: 1u,
+        static mode => Hud(handler => mode.HudPlayButtonLeftClicked += handler, handler => mode.HudPlayButtonLeftClicked -= handler),
+        static mode => Hud(handler => mode.HudPlayButtonRightClicked += handler, handler => mode.HudPlayButtonRightClicked -= handler),
+        static mode => Hud(handler => mode.HudPlayButtonDoubleClicked += handler, handler => mode.HudPlayButtonDoubleClicked -= handler),
+        act: new RealtimeControl.Pause(Paused: false));
+    public static readonly HudControl Pause = new(
+        component: 2u,
+        static mode => Hud(handler => mode.HudPauseButtonLeftClicked += handler, handler => mode.HudPauseButtonLeftClicked -= handler),
+        static mode => Hud(handler => mode.HudPauseButtonRightClicked += handler, handler => mode.HudPauseButtonRightClicked -= handler),
+        static mode => Hud(handler => mode.HudPauseButtonDoubleClicked += handler, handler => mode.HudPauseButtonDoubleClicked -= handler),
+        act: new RealtimeControl.Pause(Paused: true));
+    public static readonly HudControl Lock = new(
+        component: 4u,
+        static mode => Hud(handler => mode.HudLockButtonLeftClicked += handler, handler => mode.HudLockButtonLeftClicked -= handler),
+        static mode => Hud(handler => mode.HudLockButtonRightClicked += handler, handler => mode.HudLockButtonRightClicked -= handler),
+        static mode => Hud(handler => mode.HudLockButtonDoubleClicked += handler, handler => mode.HudLockButtonDoubleClicked -= handler),
+        act: new RealtimeControl.Lock(Locked: true));
+    public static readonly HudControl Unlock = new(
+        component: 5u,
+        static mode => Hud(handler => mode.HudUnlockButtonLeftClicked += handler, handler => mode.HudUnlockButtonLeftClicked -= handler),
+        static mode => Hud(handler => mode.HudUnlockButtonRightClicked += handler, handler => mode.HudUnlockButtonRightClicked -= handler),
+        static mode => Hud(handler => mode.HudUnlockButtonDoubleClicked += handler, handler => mode.HudUnlockButtonDoubleClicked -= handler),
+        act: new RealtimeControl.Lock(Locked: false));
+    public static readonly HudControl ProductName = new(
+        component: 6u,
+        static mode => Hud(handler => mode.HudProductNameLeftClicked += handler, handler => mode.HudProductNameLeftClicked -= handler),
+        static mode => Hud(handler => mode.HudProductNameRightClicked += handler, handler => mode.HudProductNameRightClicked -= handler),
+        static mode => Hud(handler => mode.HudProductNameDoubleClicked += handler, handler => mode.HudProductNameDoubleClicked -= handler),
+        act: None);
+    public static readonly HudControl StatusText = new(
+        component: 7u,
+        static mode => Hud(handler => mode.HudStatusTextLeftClicked += handler, handler => mode.HudStatusTextLeftClicked -= handler),
+        static mode => Hud(handler => mode.HudStatusTextRightClicked += handler, handler => mode.HudStatusTextRightClicked -= handler),
+        static mode => Hud(handler => mode.HudStatusTextDoubleClicked += handler, handler => mode.HudStatusTextDoubleClicked -= handler),
+        act: None);
+    public static readonly HudControl Time = new(
+        component: 8u,
+        static mode => Hud(handler => mode.HudTimeLeftClicked += handler, handler => mode.HudTimeLeftClicked -= handler),
+        static mode => Hud(handler => mode.HudTimeRightClicked += handler, handler => mode.HudTimeRightClicked -= handler),
+        static mode => Hud(handler => mode.HudTimeDoubleClicked += handler, handler => mode.HudTimeDoubleClicked -= handler),
+        act: None);
+    public static readonly HudControl PostEffectsOn = new(
+        component: 10u,
+        static mode => Hud(handler => mode.HudPostEffectsOnButtonLeftClicked += handler, handler => mode.HudPostEffectsOnButtonLeftClicked -= handler),
+        static mode => Hud(handler => mode.HudPostEffectsOnButtonRightClicked += handler, handler => mode.HudPostEffectsOnButtonRightClicked -= handler),
+        static mode => Hud(handler => mode.HudPostEffectsOnButtonDoubleClicked += handler, handler => mode.HudPostEffectsOnButtonDoubleClicked -= handler),
+        act: None);
+    public static readonly HudControl PostEffectsOff = new(
+        component: 11u,
+        static mode => Hud(handler => mode.HudPostEffectsOffButtonLeftClicked += handler, handler => mode.HudPostEffectsOffButtonLeftClicked -= handler),
+        static mode => Hud(handler => mode.HudPostEffectsOffButtonRightClicked += handler, handler => mode.HudPostEffectsOffButtonRightClicked -= handler),
+        static mode => Hud(handler => mode.HudPostEffectsOffButtonDoubleClicked += handler, handler => mode.HudPostEffectsOffButtonDoubleClicked -= handler),
+        act: None);
+
+    internal uint Component { get; }
+    internal Func<RealtimeDisplayMode, HostEvent<EventArgs>> LeftClicked { get; }
+    internal Func<RealtimeDisplayMode, HostEvent<EventArgs>> RightClicked { get; }
+    internal Func<RealtimeDisplayMode, HostEvent<EventArgs>> DoubleClicked { get; }
+    internal Option<RealtimeControl> Act { get; }
+
+    private static HostEvent<EventArgs> Hud(Action<EventHandler> add, Action<EventHandler> remove, [CallerArgumentExpression(nameof(add))] string label = "")
+        => HostEvent.Of<EventHandler, EventArgs>(add, remove, static deliver => (_, args) => deliver(args), label);
+}
+
+public closed record HudEvent {
+    public sealed record Clicked(HudControl Control, HudGesture Gesture) : HudEvent;
+
+    public sealed record MaxPassesEdited(int MaxPasses) : HudEvent;
+}

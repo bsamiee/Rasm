@@ -1,13 +1,13 @@
 using Rasm.RhinoCommon.Render.Content;
+using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
 
-namespace Rasm.RhinoCommon.Render.Sessions;
+namespace Rasm.RhinoCommon.Render.Engines;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record SceneChange<T> where T : notnull {
+public closed record SceneChange<T> where T : notnull {
     public sealed record Written(T Row) : SceneChange<T>;
 
     public sealed record Deleted : SceneChange<T>;
@@ -32,7 +32,7 @@ public sealed record SceneBatch {
     public HashMap<uint, SceneChange<SceneInstance>> Instances { get; init; }
     public Option<SceneGround> Ground { get; init; }
     public HashMap<Guid, SceneChange<SceneClip>> ClippingPlanes { get; init; }
-    public Option<SceneDisplay> Display { get; init; }
+    public Option<DisplayPipelineAttributes> Display { get; init; }
 
     public SceneBatch Combine(SceneBatch later)
         => new() {
@@ -61,7 +61,7 @@ public sealed record SceneBatch {
 
 public sealed record SceneLight(Light Data, Option<uint> MaterialId);
 
-public sealed record SceneMesh(Seq<Mesh> Meshes, Seq<ChannelMapping> Mappings, Transform OcsTransform, Option<ObjectAttributes> Attributes, Option<GeometryBase> Original);
+public sealed record SceneMesh(Seq<Mesh> Meshes, Seq<TexturePlacement> Mappings, Transform OcsTransform, Option<ObjectAttributes> Attributes, Option<GeometryBase> Original);
 
 public sealed record SceneInstance(Guid MeshId, uint MaterialId, Transform Transform, Option<Guid> RootId, Option<Guid> ParentId) {
     public Option<ObjectAttributes> Attributes { get; init; }
@@ -75,5 +75,3 @@ public sealed record SceneGround(bool Enabled, double Altitude, bool IsShadowOnl
 public sealed record SceneSkylight(bool Enabled, bool UsesCustomEnvironment, double ShadowIntensity);
 
 public sealed record SceneClip(bool IsEnabled, Plane Plane, Seq<Guid> ViewIds, Option<ObjectAttributes> Attributes);
-
-public sealed record SceneDisplay(Guid Id, int RealtimeRenderPasses);
