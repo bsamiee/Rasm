@@ -134,8 +134,8 @@ public closed record CurveDivision : IOperation<Curve, Shapes<Curve>> {
             Segments => Products.Many(curve.DuplicateSegments),
             Beziers { CubicAccuracy: var accuracy } =>
                 (from beziers in Products.Acquired(Products.Many(() => accuracy.Match(
-                     Some: tolerance => BezierCurve.CreateCubicBeziers(curve, tolerance, conditions.Tolerances.Angle).Where(static bezier => bezier is not null),
-                     None: () => BezierCurve.CreateBeziers(curve).AsEnumerable()), required: false))
+                     Some: tolerance => BezierCurve.CreateCubicBeziers(curve, tolerance, conditions.Tolerances.Angle),
+                     None: () => BezierCurve.CreateBeziers(curve))))
                  from pieces in Products.Many<Curve>(() => beziers.Map(static bezier => bezier.ToNurbsCurve()))
                  select pieces).Bracket(),
         }).Map(static pieces => new Shapes<Curve>(pieces));

@@ -35,15 +35,17 @@ internal static class PlanarCoordinates {
 
     // --- [ANALYSIS]
 
-    internal static readonly GeometryFactory Factory = NtsGeometryServices.Instance.CreateGeometryFactory();
+    internal static GeometryFactory Factory { get; } = NtsGeometryServices.Instance.CreateGeometryFactory();
 
-    internal static IO<T> Analyzed<TInput, T>(PlanarSubject subject, Func<IO<TInput>> read, Func<TInput, Fin<T>> analysis)
-        => IO.lift(() => (
-                Fault.Unless(subject.Plane.IsValid, RhinoReason.Invalid, subject.Plane),
-                Fault.Unless(!(subject.Points.IsEmpty && subject.Curves.IsEmpty && subject.Regions.IsEmpty), RhinoReason.Missing, nameof(PlanarSubject)))
-            .Apply(static (_, _) => unit)
-            .As())
-            .Bind(_ => read().Bind(input => IO.lift(analysis(input))));
+    internal static IO<T> Analyzed<TInput, T>(PlanarSubject subject, IO<TInput> read, Func<TInput, Fin<T>> analysis)
+        => from valid in IO.lift(() => (
+                   Fault.Unless(subject.Plane.IsValid, RhinoReason.Invalid, subject.Plane),
+                   Fault.Unless(!(subject.Points.IsEmpty && subject.Curves.IsEmpty && subject.Regions.IsEmpty), RhinoReason.Missing, nameof(PlanarSubject)))
+               .Apply(static (_, _) => unit)
+               .As())
+           from input in read
+           from analyzed in IO.lift(analysis(input))
+           select analyzed;
 
     // --- [INPUT]
 
@@ -52,6 +54,9 @@ internal static class PlanarCoordinates {
            from curves in Products.Each(subject.Curves.Map((curve, index) => Vertices(tolerances, subject.Plane, curve, index).Map(static vertices => Factory.CreateLineString([.. vertices]))))
            from regions in Products.Each(subject.Regions.Map((region, index) => Shape(tolerances, subject.Plane, region, index)))
            select Factory.CreateGeometryCollection([.. points, .. curves, .. regions]);
+
+    internal static IO<MultiPolygon> Polygonal(Tolerances tolerances, Plane plane, Seq<PlanarRegion> regions)
+        => Products.Each(regions.Map((region, index) => Shape(tolerances, plane, region, index))).Map(static shapes => Factory.CreateMultiPolygon([.. shapes]));
 
     internal static IO<Polygon> Shape(Tolerances tolerances, Plane plane, PlanarRegion region, int index)
         => from shell in Vertices(tolerances, plane, region.Boundary, index)

@@ -6,7 +6,15 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum ParabolaPoint { Vertex, Focus, OnCurve }
+[SmartEnum]
+public sealed partial class ParabolaPoint {
+    public static readonly ParabolaPoint Vertex = new(static (start, middle, end) => NurbsCurve.CreateParabolaFromVertex(middle, start, end));
+    public static readonly ParabolaPoint Focus = new(static (start, middle, end) => NurbsCurve.CreateParabolaFromFocus(middle, start, end));
+    public static readonly ParabolaPoint OnCurve = new(static (start, middle, end) => NurbsCurve.CreateParabolaFromPoints(start, middle, end));
+
+    [UseDelegateFromConstructor]
+    internal partial NurbsCurve? Through(Point3d start, Point3d middle, Point3d end);
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -130,12 +138,7 @@ public closed record CurveFit : IOperation<Seq<Point3d>, Shapes<Curve>> {
             Ellipse => Products.Accepted(() => (Rhino.Geometry.Ellipse.TryFitEllipseToPoints(points, out Rhino.Geometry.Ellipse fitted), fitted))
                 .Bind(fitted => Made(() => NurbsCurve.CreateFromEllipse(fitted))),
             Parabola { Middle: var middle } => points switch {
-                [var start, var inner, var end] => Made(() => middle switch {
-                    ParabolaPoint.Vertex => NurbsCurve.CreateParabolaFromVertex(inner, start, end),
-                    ParabolaPoint.Focus => NurbsCurve.CreateParabolaFromFocus(inner, start, end),
-                    ParabolaPoint.OnCurve => NurbsCurve.CreateParabolaFromPoints(start, inner, end),
-                    _ => null,
-                }),
+                [var start, var inner, var end] => Made(() => middle.Through(start, inner, end)),
                 _ => IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, points.Count)),
             },
             Catenary { Axis: var axis, Shape: var shape, Smooth: var smooth, Points: var count } => points switch {

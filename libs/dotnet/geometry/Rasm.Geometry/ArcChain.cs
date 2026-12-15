@@ -157,18 +157,27 @@ public sealed partial class ArcChain {
         return new(Arcs.Map(arc => new CircularArc(at + unit * Complex.Conjugate((arc.Center - at) / unit), at + unit * Complex.Conjugate((arc.Start - at) / unit), -arc.Sweep)).Strict(), Tolerance);
     }
 
-    public Fin<ArcChain> Offset(double distance, ArcCorner corner)
-        => (from ends in Fault.Unless(Arcs[0].Offset(distance).IsSome && Arcs[^1].Offset(distance).IsSome, GeometryReason.Range, (distance, Arcs[0].Circle.Radius, Arcs[^1].Circle.Radius))
-            let kept = Arcs.Map((arc, index) => arc.Offset(distance).Map(moved => (Arc: moved, Index: index))).Somes().Strict()
-            from joined in kept.Zip(kept.Tail).FoldM(Seq(kept[0].Arc), (made, pair) =>
-                    ((Complex.Abs(made[^1].End - pair.Second.Arc.Start) <= Tolerance, pair.Second.Index - pair.First.Index) switch {
-                        (true, 1) => Fin.Succ(Seq(made[^1], pair.Second.Arc)),
-                        (false, 1) => corner.Closed(made[^1], pair.Second.Arc, distance, Tolerance),
-                        _ => ArcCorner.Extended.Closed(made[^1], pair.Second.Arc, distance, Tolerance),
-                    }).Map(closed => made.Init + closed))
-                .As()
-            select joined)
-            .Bind(arcs => Validated(arcs, Tolerance));
+    public Fin<ArcChain> Offset(double distance, ArcCorner corner) {
+        Seq<(CircularArc Arc, int Index)> kept = Arcs.Map((arc, index) => arc.Offset(distance).Map(moved => (Arc: moved, Index: index))).Somes().Strict();
+        return from ends in Fault.Unless(
+                   IsClosed ? !kept.IsEmpty : kept.Head.Exists(static first => first.Index is 0) && kept.Last.Exists(last => last.Index == Arcs.Count - 1),
+                   GeometryReason.Range, (distance, Arcs[0].Circle.Radius, Arcs[^1].Circle.Radius))
+               from joined in kept.Zip(kept.Tail)
+                   .FoldM(Seq(kept[0].Arc), (made, pair) => Cornered(corner, made[^1], pair.Second.Index - pair.First.Index, pair.Second.Arc, distance).Map(closed => made.Init + closed))
+                   .As()
+               from seamed in IsClosed && Complex.Abs(joined[^1].End - joined[0].Start) > Tolerance
+                   ? Cornered(corner, joined[^1], kept[0].Index + Arcs.Count - kept[^1].Index, joined[0], distance).Map(closed => closed[^1].Cons(joined.Tail.Init) + closed.Init)
+                   : Fin.Succ(joined)
+               from chain in Validated(seamed, Tolerance)
+               select chain;
+    }
+
+    private Fin<Seq<CircularArc>> Cornered(ArcCorner corner, CircularArc before, int gap, CircularArc after, double distance)
+        => (Complex.Abs(before.End - after.Start) <= Tolerance, gap) switch {
+            (true, 1) => Seq(before, after),
+            (false, 1) => corner.Closed(before, after, distance, Tolerance),
+            _ => ArcCorner.Extended.Closed(before, after, distance, Tolerance),
+        };
 
     // --- [TURNS]
 
