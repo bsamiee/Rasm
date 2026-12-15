@@ -1,7 +1,9 @@
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
+using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Eto;
@@ -14,42 +16,56 @@ namespace Rasm.RhinoCommon.UI;
 
 public static class HostedGroups {
     extension<TState>(Seq<Group<TState>> groups) where TState : notnull {
-        public Child In(Func<RowScope, StateSource<TState>> state, params Seq<Command<TState>> actions)
-            => new Child.Hosted(scope => Opened(groups, scope, scope.Mode.Over(state(scope)), actions));
+        public Child In(Func<RowScope, StateSource<TState>> state, params Seq<IO<Seq<Command<TState>>>> actions) => new Grouped<TState>(groups, state, actions);
     }
 
-    public static Seq<Command<TState>> Values<TState>(HistoryBinding history) where TState : notnull
-        => Seq((Name: nameof(HistoryBinding.Undo), Run: history.Undo.Map(static _ => unit)), (Name: nameof(HistoryBinding.Redo), Run: history.Redo.Map(static _ => unit)), (Name: nameof(HistoryBinding.Clear), Run: history.Clear))
-            .Map(row => Effected<TState>(row.Name, row.Run, IconResource.Options));
+    public static IO<Seq<Command<TState>>> Values<TState>(HistoryBinding history) where TState : notnull
+        => IO.pure(Seq(
+            Effected<TState>(nameof(HistoryBinding.Undo), history.Undo.Map(static _ => unit), IconResource.Options),
+            Effected<TState>(nameof(HistoryBinding.Redo), history.Redo.Map(static _ => unit), IconResource.Options),
+            Effected<TState>(nameof(HistoryBinding.Clear), history.Clear, IconResource.Options)));
 
-    public static Seq<Command<TState>> Presets<TState>(PresetBinding presets) where TState : notnull
-        => Seq((Name: "Back", Steps: -1), (Name: "Next", Steps: 1)).Map(row => Effected<TState>(row.Name, presets.Stepped(row.Steps).Map(static _ => unit), IconResource.Presets));
+    public static IO<Seq<Command<TState>>> Presets<TState>(PresetBinding presets) where TState : notnull
+        => presets.Shelf.Map(shelf => Seq(
+                Effected<TState>("Back", presets.Stepped(-1).Map(static _ => unit), IconResource.Presets),
+                Effected<TState>("Next", presets.Stepped(1).Map(static _ => unit), IconResource.Presets))
+            + shelf.Listed.Map(preset => Effected<TState>((string)preset.Name, presets.Apply(preset).Map(static _ => unit), IconResource.Presets)));
 
     private static Command<TState> Effected<TState>(string name, IO<Unit> run, IconResource icon) where TState : notnull
-        => Row<TState>.Run(name, _ => FinSucc(run)) with { Icon = icon.Drawn.ToOption() };
+        => Row.Run<TState>(name, _ => FinSucc(run)) with { Icon = icon.Drawn.ToOption() };
+}
 
-    private static IO<Eto.Forms.Control> Opened<TState>(Seq<Group<TState>> groups, RowScope scope, StateSource<TState> source, Seq<Command<TState>> actions) where TState : notnull
-        => from control in use(() => new InterfaceControl(TimeProvider.System))
-           from store in use(Store<TState>.Open(source))
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+file sealed record Grouped<TState>(Seq<Group<TState>> Groups, Func<RowScope, StateSource<TState>> State, Seq<IO<Seq<Command<TState>>>> Actions) : Child where TState : notnull {
+    public override IO<Mounted> Mount(RowScope scope)
+        => from control in use(static () => new InterfaceControl(TimeProvider.System))
+           let source = scope.Mode.Over(State(scope))
+           let reset = Defaulted.Map(change => new Commit<TState>(nameof(Mounted.Reset), change))
+           from store in use(Store.Open(source))
            from host in use(() => new ViewportPaneHost(control.Host, scope.Document, None))
-           from layout in IO.lift(() => scope.Settings.Map(node => Preference.Of(node, new Key.Named(nameof(SessionLayout)), new SessionLayout(new Key.Named(scope.Identity.Name))).State))
-           from session in use(InterfaceSession<TState>.Open(
+           from layout in IO.lift(() => Preference.Of(scope.Settings, new Key.Named(nameof(SessionLayout)), new SessionLayout(new Key.Named(scope.Identity.Name))).State)
+           from actions in Actions.MapM(static actions => actions)
+           from session in use(InterfaceSession.Open(
                host,
                store,
                layout,
-               new Interface<TState>(new Tool<TState>(scope.Identity.Name, groups) {
-                   Actions = actions + Defaulted<TState>().Map(static change => (Command<TState>)Row<TState>.Change(nameof(Mounted.Reset), change)).ToSeq(),
+               new Interface<TState>(new Tool<TState>(scope.Identity.Name, Groups) {
+                   Actions = actions.Flatten() + reset.Map(static commit => (Command<TState>)Row.Change(commit.Name, commit.Change)).ToSeq(),
                }),
                TimeProvider.System))
-           select (Eto.Forms.Control)control;
+           select new Mounted(control) {
+               Fills = true,
+               Reset = reset.Traverse(source.Write).As().Map(static _ => unit),
+               Edited = HostEvent.Of(store.Changed).Signal,
+           };
 
-    private static Option<Func<TState, Fin<TState>>> Defaulted<TState>() where TState : notnull
-        => Fields(Group<TState>.Derived.Bind(static group => group.Rows)).Choose(static field => field.Read(new Defaults<TState>())) switch {
-            { IsEmpty: true } => None,
-            var steps => Some<Func<TState, Fin<TState>>>(state => steps.Fold(FinSucc(state), static (held, step) => held.Bind(step))),
-        };
+    private Option<Func<TState, Fin<TState>>> Defaulted
+        => Some(Fields(Groups.Bind(static group => group.Rows)).Choose(static field => field.Read(new Defaults<TState>())))
+            .Filter(static steps => !steps.IsEmpty)
+            .Map(static steps => (Func<TState, Fin<TState>>)(state => steps.FoldM(state, static (held, step) => step(held)).As()));
 
-    private static Seq<Field<TState>> Fields<TState>(Seq<Row<TState>> rows) where TState : notnull
+    private static Seq<Field<TState>> Fields(Seq<Row<TState>> rows)
         => rows.Bind(static row => row switch {
             Field<TState> field => Seq(field),
             Group<TState> group => Fields(group.Rows),

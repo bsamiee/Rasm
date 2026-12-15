@@ -24,7 +24,7 @@ internal sealed class ViewportArea : IDisposable {
 
     // --- [STATE]
 
-    private sealed record Held(HashMap<Key, (RhinoView View, nint Content)> Views) {
+    private sealed record Held(HashMap<Key, (RhinoView View, Option<nint> Content)> Views) {
         internal HashMap<Key, (Unicolour Darkest, Unicolour Lightest)> Beneath { get; init; }
         internal Seq<StageRegion> Regions { get; init; }
         internal bool Moving { get; init; }
@@ -38,7 +38,7 @@ internal sealed class ViewportArea : IDisposable {
     private readonly IO<HashMap<Key, Point3d>> _targets;
     private readonly Func<HostSignal, IO<bool>> _sent;
     private readonly EnvIO _watched = EnvIO.New(token: CancellationToken.None);
-    private readonly Atom<Held> _held = Atom(new Held(HashMap<Key, (RhinoView View, nint Content)>()));
+    private readonly Atom<Held> _held = Atom(new Held(HashMap<Key, (RhinoView View, Option<nint> Content)>()));
 
     private ViewportArea(RhinoDoc doc, PaneHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets, Func<HostSignal, IO<bool>> sent) {
         (_doc, _host, _viewports, _targets, _sent) = (doc, host, viewports, targets, sent);
@@ -84,19 +84,17 @@ internal sealed class ViewportArea : IDisposable {
 
     internal Option<Key> Of(RhinoView view) => Some<Key>(new Key.Ordinal(view.RuntimeSerialNumber)).Filter(_held.Value.Views.ContainsKey);
 
-    internal static SKPoint At(RhinoView view, StageRegion region, Point2d client) {
-        float ratio = view.ClientRectangle.Width switch {
-            > 0 and var width => region.Frame.Width / width,
-            _ => 0f,
+    internal static SKPoint At(RhinoView view, StageRegion region, Point2d client)
+        => view.ClientRectangle.Width switch {
+            > 0 and var width => new SKPoint(region.Frame.Left + (float)client.X * region.Frame.Width / width, region.Frame.Top + (float)client.Y * region.Frame.Width / width),
+            _ => region.Frame.Location,
         };
-        return new SKPoint(region.Frame.Left + (float)client.X * ratio, region.Frame.Top + (float)client.Y * ratio);
-    }
 
     // --- [COVERS]
 
     private IO<Unit> Covered
         => from views in IO.lift(() => toSeq(_doc.Views.GetViewList(ViewTypeFilter.All)).Filter(view => !view.Floating && _viewports(view))
-               .Map(view => (Key: (Key)new Key.Ordinal(view.RuntimeSerialNumber), Seat: (View: view, Content: Content(view).IfNone(nint.Zero))))
+               .Map(view => (Key: (Key)new Key.Ordinal(view.RuntimeSerialNumber), Seat: (View: view, Content: Content(view))))
                .Strict())
            let held = toHashMap(views)
            from kept in _held.SwapIO(prior => prior with {
@@ -148,15 +146,18 @@ internal sealed class ViewportArea : IDisposable {
             .Map(static icon => 2f * icon.axis_length + 4f * icon.label_radius);
 
     [SupportedOSPlatform("macos")]
-    private static IO<Unit> Covering(AppKitPaneHost host, HashMap<Key, (RhinoView View, nint Content)> views)
-        => host.Cover(toHashMap(views.AsIterable().Choose(static seat => Optional(Runtime.GetNSObject<NSView>(seat.Value.Content, owns: false)).Map(content => (seat.Key, content)))));
+    private static IO<Unit> Covering(AppKitPaneHost host, HashMap<Key, (RhinoView View, Option<nint> Content)> views)
+        => host.Cover(toHashMap(views.AsIterable().Choose(static seat => seat.Value.Content.Bind(Viewed).Map(content => (seat.Key, content)))));
+
+    [SupportedOSPlatform("macos")]
+    private static Option<NSView> Viewed(nint content) => Optional(Runtime.GetNSObject<NSView>(content, owns: false));
 
     private static Seq<SKRect> Occupied(Held held, StageRegion region, Option<float> axes)
-        => OperatingSystem.IsMacOS() switch {
-            true => held.Views.Find(region.Key).ToSeq().Bind(seat => Subviews(seat.Content, region.Frame)
-                + axes.Filter(_ => seat.View.ActiveViewport.WorldAxesVisible).Map(side => LowerLeft(seat.View, region, side)).ToSeq()),
+        => held.Views.Find(region.Key).ToSeq().Bind(seat => (OperatingSystem.IsMacOS() switch {
+            true => seat.Content.Bind(Viewed).ToSeq().Bind(view => Subviews(view, region.Frame)),
             false => [],
-        };
+        })
+            + axes.Filter(_ => seat.View.ActiveViewport.WorldAxesVisible).Map(side => LowerLeft(seat.View, region, side)).ToSeq());
 
     private static SKRect LowerLeft(RhinoView view, StageRegion region, float side) {
         int bottom = view.ClientRectangle.Height;
@@ -166,8 +167,8 @@ internal sealed class ViewportArea : IDisposable {
     }
 
     [SupportedOSPlatform("macos")]
-    private static Seq<SKRect> Subviews(nint content, SKRect frame)
-        => Optional(Runtime.GetNSObject<NSView>(content, owns: false)).ToSeq().Bind(view => toSeq(view.Subviews)
+    private static Seq<SKRect> Subviews(NSView view, SKRect frame)
+        => toSeq(view.Subviews)
             .Map(subview => view.ConvertRectFromView(subview.Bounds, subview))
             .Map(rect => SKRect.Create(
                 frame.Left + (float)rect.X,
@@ -176,7 +177,7 @@ internal sealed class ViewportArea : IDisposable {
                     false => view.Bounds.Height - rect.Bottom,
                 }),
                 (float)rect.Width,
-                (float)rect.Height)));
+                (float)rect.Height));
 
     private static (Unicolour Darkest, Unicolour Lightest) Shades(RhinoView view) {
         DisplayPipelineAttributes mode = view.ActiveViewport.DisplayMode.DisplayAttributes;

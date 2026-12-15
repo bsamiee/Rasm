@@ -17,13 +17,11 @@ public static class LocalText {
 
     public static Comparison<string> Order { get; } = Localization.LogicalSort;
 
-    public static LocalizeStringPair Of([StringSyntax(StringSyntaxAttribute.CompositeFormat)] string english, params ReadOnlySpan<object?> arguments) {
-        string local = Session.Assembly.Map(assembly => Localization.LocalizeString(english, assembly, Context)).IfFail(english);
-        return arguments.Length switch {
-            0 => new LocalizeStringPair(english, local),
-            _ => new LocalizeStringPair(string.Format(CultureInfo.InvariantCulture, english, arguments), string.Format(Culture, local, arguments)),
+    public static LocalizeStringPair Of([StringSyntax(StringSyntaxAttribute.CompositeFormat)] string english, params ReadOnlySpan<object?> arguments)
+        => Session.Assembly.Map(assembly => Localization.LocalizeString(english, assembly, Context)).IfFail(english) switch {
+            var local when arguments.IsEmpty => new LocalizeStringPair(english, local),
+            var local => new LocalizeStringPair(string.Format(CultureInfo.InvariantCulture, english, arguments), string.Format(Culture, local, arguments)),
         };
-    }
 
     public static LocalizeStringPair Option(string english) => Localized(english, Localization.LocalizeCommandOptionName);
 

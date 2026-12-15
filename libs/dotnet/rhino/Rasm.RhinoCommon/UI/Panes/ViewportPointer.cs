@@ -29,14 +29,19 @@ internal static class ViewportPointer {
 
     private static IO<Spot> Spotted(RhinoDoc doc, RhinoView view, StageRegion region, bool depth, System.Drawing.Point client)
         => from read in depth switch {
-            true => DepthReading.Read(doc, new DepthSource.Drawn(new ViewportTarget.Serial(view.RuntimeSerialNumber)),
-                reading => reading.Samples([client]).Map(static samples => samples.Head.Map(static sample => sample.Depth))),
+            true => DepthReading.Read(
+                doc,
+                new DepthSource.Drawn(new ViewportTarget.Serial(view.RuntimeSerialNumber), Region: Some(new System.Drawing.Rectangle(client, new System.Drawing.Size(1, 1)))),
+                static reading => reading.Samples([System.Drawing.Point.Empty]).Map(static samples => samples.Head.Map(static sample => sample.Depth))),
             false => IO.pure(Option<double>.None),
         }
            let at = ViewportArea.At(view, region, new Point2d(client.X, client.Y))
            select new Spot(
                new Vector2(at.X, at.Y),
-               new Vector2((at.X - region.Frame.Left) / region.Frame.Width, (at.Y - region.Frame.Top) / region.Frame.Height),
+               (region.Frame.Width, region.Frame.Height) switch {
+                   ( > 0f, > 0f) => new Vector2((at.X - region.Frame.Left) / region.Frame.Width, (at.Y - region.Frame.Top) / region.Frame.Height),
+                   _ => Vector2.Zero,
+               },
                region.Key,
                read);
 }

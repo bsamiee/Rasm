@@ -17,15 +17,17 @@ namespace Rasm.RhinoCommon.UI.Styling;
 public sealed record HostFont(Fonts.Style Style, Fonts.Size Size) {
     public IO<System.Drawing.Font> Read => IO.lift(() => Fonts.GetUiFont(Style, Size));
 
-    public IO<TextFace> Face
-        => Read.Map(static font => new TextFace {
+    public IO<TextFace> Face => Read.Map(Faced);
+
+    internal static TextFace Faced(System.Drawing.Font font)
+        => new() {
             Family = font.FontFamily.Name,
             Weight = font.Bold switch {
                 true => SKFontStyleWeight.Bold,
                 false => SKFontStyleWeight.Normal,
             },
             Italic = font.Italic,
-        });
+        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -37,7 +39,6 @@ public static class RhinoAppearance {
 
     public static IO<HostAppearance> Over(HostAppearance platform, Option<RhinoDoc> doc = default)
         => from font in s_text.Read
-           from face in s_text.Face
            from palette in IO.lift(() => AppearanceSettings.UsePaintColors switch {
                true => platform.Palette with {
                    Ground = Tone(AppearanceSettings.GetPaintColor(PaintColor.PanelBackground)),
@@ -47,7 +48,7 @@ public static class RhinoAppearance {
            })
            select platform with {
                Palette = palette,
-               Face = face,
+               Face = HostFont.Faced(font),
                TextSize = font.SizeInPoints,
                Format = doc.Map(static held => RhinoQuantities.Of(held)).IfNone(static () => new QuantityFormat(LocalText.Culture)),
            };
@@ -57,8 +58,7 @@ public static class RhinoAppearance {
            from changed in Changed.Within(_ => apply)
            from owned in owner.Traverse(control =>
                from themed in HostEvent.Of<EventArgs>(handler => control.ThemeChanged += handler, handler => control.ThemeChanged -= handler).Within(_ => apply)
-               from window in IO.lift(() => Optional(control.ParentWindow))
-               from scaled in window.Traverse(parent => HostEvent.Of<EventArgs>(handler => parent.LogicalPixelSizeChanged += handler, handler => parent.LogicalPixelSizeChanged -= handler)
+               from scaled in Optional(control.ParentWindow).Traverse(parent => HostEvent.Of<EventArgs>(handler => parent.LogicalPixelSizeChanged += handler, handler => parent.LogicalPixelSizeChanged -= handler)
                    .Within(_ => apply)).As()
                select unit).As()
            select unit;

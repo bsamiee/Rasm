@@ -1,10 +1,12 @@
+using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Eto;
 using Rasm.UI.Hosting;
+using Rasm.UI.Input;
+using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
-using Rasm.UI.Typography;
 using Rhino;
 using Rhino.Display;
 using SkiaSharp;
@@ -24,6 +26,7 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
         internal HashMap<Key, PaneChange.Painted> Paints { get; init; }
         internal HashMap<Key, PaneChange.Backed> Backs { get; init; }
         internal Option<Key> Entering { get; init; }
+        internal Option<Key> Focused { get; init; }
         internal Seq<PaneChange> Docked { get; init; }
         internal Seq<PaneChange> Tagged { get; init; }
 
@@ -39,6 +42,9 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
                 .Somes();
     }
 
+    private static readonly Seq<(HeldKey Held, KeyModifiers Modifiers)> s_modifiers =
+        [(HeldKey.Control, KeyModifiers.Primary), (HeldKey.Option, KeyModifiers.Option), (HeldKey.Shift, KeyModifiers.Shift)];
+
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
     private readonly Atom<Routed> _routed = Atom(new Routed());
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(false);
@@ -49,22 +55,26 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
 
     public IO<HostAppearance> Appearance => docked.Hosted.Appearance.Bind(platform => RhinoAppearance.Over(platform, doc));
 
-    public Shaping Shaping
-        => docked switch {
-            PaneHost.AppKit appKit when OperatingSystem.IsMacOS() => appKit.Host.Shaping,
-            PaneHost.Raster raster => raster.Host.Shaping,
-            PaneHost.AppKit => new Shaping(),
-        };
-
     // --- [SIGNALS]
 
     public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer)
         => from kept in IO.lift(() => ignore(_answer = answer))
            from registered in docked.Hosted.Listen(Rewritten)
            from followed in IO.lift(() => RhinoAppearance.Changed.Within(_ => Appearance.Bind(appeared => Sent(new HostSignal.Appeared(appeared))).Map(static _ => unit)).Run(_scope))
+           from typed in when(OperatingSystem.IsWindows() && area.IsSome, IO.lift(() => HeldKeys.Pressed.Within(Pressed).Run(_scope))).As()
            select unit;
 
     internal IO<bool> Sent(HostSignal signal) => _answer(signal);
+
+    private IO<Unit> Pressed(Rhino.UI.KeyboardKey key)
+        => from keys in HeldKeys.Read
+           let routed = _routed.Value
+           from sent in (routed.Focused || toSeq(routed.Opened.Keys).Head)
+               .Filter(_ => docked is not PaneHost.Raster { Host.Docked.HasFocus: true })
+               .Traverse(pane => Sent(new HostSignal.Received(pane, new InputEvent.Pressed((ConsoleKey)(int)key) {
+                   Modifiers = s_modifiers.Filter(row => keys.HasFlag(row.Held)).Fold(KeyModifiers.None, static (held, row) => held | row.Modifiers),
+               }))).As()
+           select unit;
 
     private IO<bool> Rewritten(HostSignal signal)
         => signal switch {
@@ -117,13 +127,15 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
                 Paints = held.Paints.Remove(pane),
                 Backs = held.Backs.Remove(pane),
                 Entering = held.Entering.Filter(entering => entering != pane),
+                Focused = held.Focused.Filter(focused => focused != pane),
             },
             PaneChange.Entering { Session: var session } => (session.Map(static entered => entered.Pane).Filter(held.Framed), held.Entering.Filter(held.Framed)) switch {
                 ( { IsSome: true } entered, _) => held with { Entering = entered, Docked = held.Docked + entered.ToSeq().Bind(held.Replayed) + Seq(change) },
                 (_, { IsSome: true } left) => held with { Entering = None, Docked = held.Docked + Seq(change) + left.ToSeq().Map(static pane => (PaneChange)new PaneChange.Closed(pane)) },
                 _ => held with { Docked = held.Docked.Add(change) },
             },
-            PaneChange.Pointing or PaneChange.Focused or PaneChange.Copied or PaneChange.Pasting or PaneChange.Browsing => held with { Docked = held.Docked.Add(change) },
+            PaneChange.Focused { Pane: var pane } => held with { Focused = pane, Docked = held.Docked.Add(change) },
+            PaneChange.Pointing or PaneChange.Copied or PaneChange.Pasting or PaneChange.Browsing => held with { Docked = held.Docked.Add(change) },
         };
 
     private static Routed Sorted(Routed held, Key pane, PaneChange change)

@@ -2,6 +2,7 @@ using System.Drawing.Imaging;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.UI.Panes;
+using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.UI.Editing;
@@ -36,40 +37,41 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
 
     // --- [LIFETIME]
 
-    internal static IO<ShownInterface<TState>> Opened(RhinoInterface<TState> declared, RhinoDoc doc, StateSource<TState> state)
+    internal static IO<ShownInterface<TState>> Opened(RhinoInterface<TState> declared, RhinoDoc doc, StateSource<TState> state, Option<HostPanel> panel)
         => from scope in IO.lift(static () => EnvIO.New(token: CancellationToken.None))
-           from shown in IO.lift(() => Acquired(declared, doc, state, scope).RunSafe(scope))
+           from shown in IO.lift(() => Acquired(declared, doc, state, panel).RunSafe(scope))
                .Catch(static _ => true, error => IO.lift(scope.Dispose).Bind(_ => IO.fail<ShownInterface<TState>>(error)))
            select shown;
 
     public void Dispose()
         => ignore(Held.SwapIO(held => held.Filter(shown => !ReferenceEquals(shown, this))).Bind(_ => IO.lift(_scope.Dispose)).RunSafe());
 
-    private static IO<ShownInterface<TState>> Acquired(RhinoInterface<TState> declared, RhinoDoc doc, StateSource<TState> state, EnvIO scope) {
-        Atom<Option<Key>> hover = Atom(Option<Key>.None);
-        Atom<Option<ViewportPaneHost>> relay = Atom(Option<ViewportPaneHost>.None);
-        return from control in use(() => new InterfaceControl(declared.Clock))
-               from model in new WidgetDefinition<TState>(declared.Model).Show(new WidgetSource<TState>.State(state, new Residence.Overlay { Document = doc, Viewports = declared.Viewports }) {
-                   Hovered = hover,
-               })
-               from area in use(ViewportArea.Open(doc, control.Host, declared.Viewports, model.Targets, signal => relay.Value.Map(host => host.Sent(signal)).IfNone(() => IO.pure(false))))
-               from host in use(() => new ViewportPaneHost(control.Host, doc, area))
-               from relayed in relay.SwapIO(_ => Some(host))
-               from store in use(Store<TState>.Open(state))
-               from layout in declared.Layout
-               from session in use(InterfaceSession<TState>.Open(host, store, layout, declared.Interface, declared.Clock))
-               from docked in DockedPane.Joined(declared.Panel.Host, doc, layout)
-               from pointed in ViewportPointer.Follow(doc, host, area, declared.PointerDepth)
-               from captured in CapturedPanes.Drawn(doc, declared.Viewports, session.Mounted, area)
-               from hovered in HostEvent.Of(session.Changed).Within(next => IO.lift(() => ignore(hover.SwapMaybe(held => Some(next.Hovered).Filter(hovered => hovered != held)))))
-               from shown in HostEvent.Of(hover).Within(next => session.Shown.Bind(held => when(held.Hovered != next, session.Show(prior => prior with { Hovered = next })).As()))
-               from sized in (HostEvent.Of(session.Changed).Signal + HostEvent.Of<EventArgs>(handler => control.SizeChanged += handler, handler => control.SizeChanged -= handler).Signal)
-                   .Within(_ => session.Mounted.Bind(mount => IO.lift(() => mount.Panes
-                       .Find(static pane => pane.Plane == PanePlane.Docked)
-                       .Bind(pane => mount.Preferred(pane.Pane, SKSize.Empty))
-                       .Iter(least => control.MinimumSize = new Eto.Drawing.Size((int)MathF.Ceiling(least.Width), (int)MathF.Ceiling(least.Height))))))
-               select new ShownInterface<TState>(session, model, control, area, scope);
-    }
+    private static IO<ShownInterface<TState>> Acquired(RhinoInterface<TState> declared, RhinoDoc doc, StateSource<TState> state, Option<HostPanel> panel)
+        => from control in use(() => new InterfaceControl(declared.Clock))
+           from hover in atomIO(Option<Key>.None)
+           from opened in atomIO(Option<(ViewportPaneHost Host, InterfaceSession<TState> Session)>.None)
+           from model in new WidgetDefinition<TState>(declared.Model).Show(new WidgetSource<TState>.State(state, new Residence.Overlay { Document = Some(doc), Views = Some(declared.Viewports) }) {
+               Hovered = hover,
+               Theme = opened.ValueIO.Bind(static held => held.Traverse(static seat => seat.Session.Mounted.Map(static mount => mount.Theme)).As()),
+           })
+           from area in use(ViewportArea.Open(doc, control.Host, declared.Viewports, model.Targets, signal => opened.ValueIO.Bind(held => held.Map(seat => seat.Host.Sent(signal)).IfNone(() => IO.pure(false)))))
+           from host in use(() => new ViewportPaneHost(control.Host, doc, area))
+           from store in use(Store.Open(state))
+           from layout in declared.Layout
+           from session in use(InterfaceSession.Open(host, store, layout, declared.Interface, declared.Clock))
+           from seated in opened.SwapIO(_ => Some((host, session)))
+           from docked in panel.Traverse(held => DockedPane.Joined(held, doc, session, layout)).As()
+           from pointed in ViewportPointer.Follow(doc, host, area, declared.PointerDepth)
+           from captured in CapturedPanes.Drawn(doc, declared.Viewports, session.Mounted, area)
+           from hovered in HostEvent.Of(session.Changed).Within(next => IO.lift(() => ignore(hover.SwapMaybe(held => Some(next.Hovered).Filter(hovered => hovered != held)))))
+           from shown in HostEvent.Of(hover).Within(next => session.Shown.Bind(held => when(held.Hovered != next, session.Show(prior => prior with { Hovered = next })).As()))
+           from sized in (HostEvent.Of(session.Changed).Signal + HostEvent.Of<EventArgs>(handler => control.SizeChanged += handler, handler => control.SizeChanged -= handler).Signal)
+               .Within(_ => session.Mounted.Bind(mount => IO.lift(() => mount.Panes
+                   .Find(static pane => pane.Plane == PanePlane.Docked)
+                   .Bind(pane => mount.Preferred(pane.Pane, SKSize.Empty))
+                   .Iter(least => control.MinimumSize = new Eto.Drawing.Size((int)MathF.Ceiling(least.Width), (int)MathF.Ceiling(least.Height))))))
+           from scope in IO.env
+           select new ShownInterface<TState>(session, model, control, area, scope);
 
     // --- [PICTURES]
 

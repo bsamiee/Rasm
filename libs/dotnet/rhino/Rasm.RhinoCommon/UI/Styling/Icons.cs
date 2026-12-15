@@ -3,7 +3,6 @@ using System.Text;
 using Eto.Forms;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
-using Rasm.Traversals;
 using Rasm.UI.Media;
 using Rhino.Resources;
 using Rhino.Runtime;
@@ -17,30 +16,19 @@ namespace Rasm.RhinoCommon.UI.Styling;
 public closed record IconResource {
     public const string Mark = "mark";
 
-    private const string Svg = ".svg";
-    private const string Shaded = "_darkmode";
+    internal static IconResource Presets { get; } = new Embedded(typeof(IconResource).Assembly, "presets.svg");
 
-    internal static IconResource Presets { get; } = new Embedded(typeof(IconResource).Assembly, $"presets{Svg}");
-
-    internal static IconResource Options { get; } = new Embedded(typeof(IconResource).Assembly, $"options{Svg}");
+    internal static IconResource Options { get; } = new Embedded(typeof(IconResource).Assembly, "options.svg");
 
     public static Option<IconResource> PlugIn(Assembly plugIn)
-        => Optional(plugIn.GetManifestResourceInfo($"{Mark}{Svg}")).Map(_ => (IconResource)new Embedded(plugIn, $"{Mark}{Svg}"));
+        => Optional(plugIn.GetManifestResourceInfo($"{Mark}.svg")).Map(_ => (IconResource)new Embedded(plugIn, $"{Mark}.svg"));
 
     public Fin<Icon> Drawn
         => this switch {
-            Embedded { Assembly: var assembly, Id: var id } => Read(assembly, id).ToFin(Fault.Of(RhinoReason.Missing, this)).Map(light => (Icon)new Icon.Art($"{assembly.GetName().Name}/{id}", light) {
-                Dark = Read(assembly, $"{Path.GetFileNameWithoutExtension(id)}{Shaded}{Path.GetExtension(id)}"),
-            }),
-            Host { Id: var id } => Optional(ImageResources.SvgFromResourceId(id, darkMode: false)).ToFin(Fault.Of(RhinoReason.Missing, this)).Map(light => (Icon)new Icon.Art(id.ToString(), Encoded(light)) {
-                Dark = Optional(ImageResources.SvgFromResourceId(id, darkMode: true)).Map(Encoded),
-            }),
+            Embedded { Assembly: var assembly, Id: var id } => Icon.Embedded(assembly, Path.GetFileNameWithoutExtension(id)),
+            Host { Id: var id } => Optional(ImageResources.SvgFromResourceId(id, darkMode: false)).ToFin(Fault.Of(RhinoReason.Missing, this))
+                .Map(light => (Icon)new Icon.Art(id.ToString("D"), Encoded(light)) { Dark = Optional(ImageResources.SvgFromResourceId(id, darkMode: true)).Map(Encoded) }),
         };
-
-    private static Option<SKData> Read(Assembly assembly, string name) {
-        using Stream? stream = assembly.GetManifestResourceStream(name);
-        return Optional(stream).Map(SKData.Create);
-    }
 
     private static SKData Encoded(string svg) => SKData.CreateCopy(Encoding.UTF8.GetBytes(svg));
 
@@ -87,9 +75,6 @@ public static class Icons {
             static assembly => assembly.EtoAssets().Icons,
             static (id, size) => ImageResources.CreateEtoIcon(id, size.Width, size.Height, adjustForDarkMode: true),
             new Eto.Drawing.Size(extent, extent)));
-
-    internal static IO<HashMap<IconResource, Eto.Drawing.Icon>> Frames(Seq<IconResource> icons, IconSlot slot)
-        => toSeq(toHashSet(icons)).MapM(icon => Frames(icon, slot).Map(frames => (icon, frames))).Map(static framed => toHashMap(framed));
 
     public static IO<Unit> Themed(IconResource icon, IconSlot slot, Option<Control> owner, Action<Eto.Drawing.Icon> write)
         => RhinoAppearance.Applied(owner, Frames(icon, slot).Bind(frames => IO.lift(() => write(frames))));
