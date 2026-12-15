@@ -429,6 +429,10 @@ const XcodeProject = {
         const [containers, failures] = Array.partition([...projectOutcomes, ...workspaceOutcomes], ([container, result]) => Result.mapError(result, (failure) => [container, formatError(failure)] as const));
         return { containers, failures: Record.fromEntries(failures) };
     }),
+    setting: Effect.fnUntraced(function* (workspaceRoot: string, xcconfig: string, name: string) {
+        const layers = yield* loadXcconfig(workspaceRoot, xcconfig, 'XCODE_XCCONFIG_FILE', name);
+        return Option.fromUndefinedOr(layers.flatMap(Struct.get('assignments')).findLast((assignment) => assignment.name === name && Record.isEmptyReadonlyRecord(assignment.conditions))?.value);
+    }),
     readVersion: Effect.fnUntraced(function* (text: string) {
         const parsed = yield* decodeJson5('project.xcproj', text, decodeProjectFile);
         const value = parsed['build-settings'][MARKETING_VERSION];

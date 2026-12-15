@@ -5,13 +5,15 @@ import PackageDescription
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 let cLanguageStandard = CLanguageStandard.c2x
-let resourceSwiftSettings: [SwiftSetting] = [
+let languageSwiftSettings: [SwiftSetting] = [
     .enableUpcomingFeature("ExistentialAny"), .enableUpcomingFeature("ImmutableWeakCaptures"), .enableUpcomingFeature("InferIsolatedConformances"), .enableUpcomingFeature("InternalImportsByDefault"),
-    .enableUpcomingFeature("MemberImportVisibility"), .enableUpcomingFeature("NonisolatedNonsendingByDefault"), .enableUpcomingFeature("ObjCAsyncBridgeImmediateTask"),
-    .enableExperimentalFeature("Lifetimes"), .enableExperimentalFeature("LiteralExpressions"), .strictMemorySafety(),
+    .enableUpcomingFeature("MemberImportVisibility"), .enableUpcomingFeature("NonisolatedNonsendingByDefault"), .enableExperimentalFeature("Lifetimes"),
+    .enableExperimentalFeature("LiteralExpressions"), .strictMemorySafety(),
     .unsafeFlags(["-Xcc", "-std=\(cLanguageStandard.rawValue)", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"]), .treatAllWarnings(as: .error),
     .treatWarning("ExplicitSendable", as: .error), .treatWarning("NoUseUnstructuredThrowingTask", as: .error), .treatWarning("StrictLanguageFeatures", as: .error)
 ]
+let suiteSwiftSettings = languageSwiftSettings + [.unsafeFlags(["-warn-soft-deprecated"])]
+let resourceSwiftSettings = languageSwiftSettings + [.treatWarning("UntypedThrows", as: .error)]
 let swiftSettings = resourceSwiftSettings + [.unsafeFlags(["-warn-soft-deprecated"])]
 let linkerSettings: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-fatal_warnings"])]
 let silencedWarnings = ["c++98-compat-pedantic", "padded", "pre-c11-compat", "pre-c23-compat", "selector-type-mismatch"]
@@ -82,7 +84,7 @@ func library(
 func suite(of subject: Target, _ dependencies: [String]) -> Target {
     .testTarget(
         name: "\(subject.name)Tests", dependencies: ([subject.name] + suiteDependencies + dependencies).map(dependency), path: subject.path.map { path in "tests/\(path)" },
-        swiftSettings: swiftSettings, linkerSettings: linkerSettings)
+        swiftSettings: suiteSwiftSettings, linkerSettings: linkerSettings)
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -208,7 +210,7 @@ let exported: [(target: Target, suite: [String]?)] = [
 ]
 let darwinExportsSuite: Target = .testTarget(
     name: "DarwinExportsTests", dependencies: (["DarwinExports", "DarwinExportsABI", "VisionRecognition"] + suiteDependencies).map(dependency), path: "tests/libs/swift/macos/DarwinExports",
-    swiftSettings: swiftSettings, linkerSettings: linkerSettings)
+    swiftSettings: suiteSwiftSettings, linkerSettings: linkerSettings)
 let plugins: [Target] = [
     .plugin(name: "InterfaceDigestPlugin", capability: .buildTool(), path: "libs/swift/system/InterfaceDigestPlugin"),
     .plugin(name: "MetalShaderPlugin", capability: .buildTool(), dependencies: [dependency("MetalCompiler")], path: "libs/swift/graphics/MetalShaderPlugin")
@@ -254,7 +256,8 @@ let unexported: [(target: Target, suite: [String]?)] = [
 
     // --- [SUPPORT]
 
-    (library("TestSupport", "tests/support/swift/TestSupport", ["Encoding"]), nil), (library("TestingSupport", "tests/support/swift/TestingSupport", ["Files", "TestSupport"]), nil)
+    (library("TestSupport", "tests/support/swift/TestSupport", ["Encoding"]), nil),
+    (library("TestingSupport", "tests/support/swift/TestingSupport", ["Files", "TestSupport"], swift: suiteSwiftSettings), nil)
 ]
 
 let package = Package(

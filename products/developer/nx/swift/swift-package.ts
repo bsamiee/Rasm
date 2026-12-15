@@ -7,6 +7,7 @@ import { Array, Cause, Config, Effect, FileSystem, Option, Record, Schema, Strin
 import { hashMultiGlobWithWorkspaceContext, multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
 import { runSanitized } from '#/run-sanitized';
+import { XcodeProject } from '#/xcode-project';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -14,7 +15,6 @@ const DEFAULT_SOURCE_DIRS = ['Sources', 'Source', 'src', 'srcs'] as const;
 const SPECIAL_DIRS: Record.ReadonlyRecord<string, string> = { test: 'Tests', plugin: 'Plugins' };
 const FIXED_MODULE_TYPES: Record.ReadonlyRecord<string, 'SystemLibraryTarget' | 'PluginTarget' | 'BinaryTarget'> = { system: 'SystemLibraryTarget', plugin: 'PluginTarget', binary: 'BinaryTarget' };
 const C_FAMILY_EXTENSIONS = new Set(['.c', '.m', '.mm', '.C', '.cc', '.cp', '.cpp', '.cxx', '.c++', '.cppm', '.ixx']);
-const CACHE_LIMIT = /^COMPILATION_CACHE_LIMIT_SIZE\s*=\s*(?<size>\S+)/mv;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -76,9 +76,8 @@ const scratch = Config.NonEmptyString('CACHE_DIR').pipe(
 );
 
 const buildCache = Effect.fnUntraced(function* (workspaceRoot: string) {
-    const fs = yield* FileSystem.FileSystem;
     const xcconfig = yield* Config.option(Config.NonEmptyString('XCODE_XCCONFIG_FILE'));
-    const limit = yield* Option.match(xcconfig, { onNone: () => Effect.succeedNone, onSome: (at) => Effect.map(fs.readFileString(resolve(workspaceRoot, at)), (text) => Option.fromNullishOr(CACHE_LIMIT.exec(text)?.groups?.['size'])) });
+    const limit = yield* Option.match(xcconfig, { onNone: () => Effect.succeedNone, onSome: (at) => XcodeProject.setting(workspaceRoot, at, 'COMPILATION_CACHE_LIMIT_SIZE') });
     return (casPath: string) => ['--enable-build-caching', '--build-cache-path', casPath, ...Option.toArray(limit).flatMap((size) => ['--build-cache-size-limit', size]), '--enable-build-cache-prefix-mapping'];
 });
 
@@ -163,7 +162,8 @@ const SwiftPackage = {
                 const targets = resolvedTargets.map((target, index) => {
                     const targetDir = targetDirs[index] ?? posix.join(folder, target.path);
                     const excluded = target.exclude.map((entry) => posix.join(targetDir, entry));
-                    const found = (fileGroups[index] ?? [])
+                    const listed = fileGroups[index] ?? [];
+                    const found = listed
                         .filter((entry) => !excluded.some((skip) => entry === skip || entry.startsWith(`${skip}/`)))
                         .map((entry) => relative(targetDir, entry))
                         .toSorted();
@@ -182,6 +182,7 @@ const SwiftPackage = {
                         moduleType,
                         path: target.path,
                         sources: found,
+                        shaders: listed.some((entry) => extname(entry) === '.metal'),
                         exclude: target.exclude,
                         publicHeadersPath: target.publicHeadersPath ?? undefined,
                         settings: Record.values(Record.union(Array.groupBy(dumped.defaultSettings, Struct.get('tool')), Array.groupBy(target.settings, Struct.get('tool')), (base, own) => own.flatMap((row) => (row.kind.defaults === undefined ? [row] : base))))

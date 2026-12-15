@@ -100,11 +100,9 @@ const describePackage = ({
     const standards = { c: decoded.cLanguageStandard, cxx: decoded.cxxLanguageStandard };
     const isBenchmarkPackage = decoded.targets.some(({ pluginUsages }) => usesPlugin(pluginUsages, 'BenchmarkPlugin'));
     const executables = decoded.products.filter(({ type }) => 'executable' in type);
-    const shaderTargets = new Set(decoded.targets.filter(({ pluginUsages }) => usesPlugin(pluginUsages, 'MetalShaderPlugin')).map(Struct.get('name')));
+    const shaderTargets = new Set(decoded.targets.filter(Struct.get('shaders')).map(Struct.get('name')));
     const targets = decoded.targets.map((target) => {
         const at = NxWorkspace.normalizeRoot(posix.join(folder, target.path));
-        const hasMetalPlugin = usesPlugin(target.pluginUsages, 'MetalShaderPlugin');
-        const shaderInputs = hasMetalPlugin ? [NxWorkspace.fileset(at, 'Metal', '**/*'), `!${NxWorkspace.fileset(at, 'Metal', '**/*.md')}`] : [];
         const debugSettings = target.settings.filter(({ condition: { config = 'debug', platformNames = [] } = {} }) => config === 'debug' && (platformNames.length === 0 || platformNames.includes('macos')));
         const flagsFor = (language: 'c' | 'cxx') =>
             debugSettings.filter(({ tool }) => tool === language).flatMap(({ kind: { define, headerSearchPath, unsafeFlags } }) => [...Array.fromNullishOr(define).map(({ value }) => `-D${value}`), ...Array.fromNullishOr(headerSearchPath).map(({ value }) => `-I${join(at, value)}`), ...(unsafeFlags?.value ?? [])]);
@@ -133,7 +131,6 @@ const describePackage = ({
             entitlements: bundled.filter((held) => held === join(at, `${target.name}.entitlements`)),
             uses: target.productDependencies,
             headerRoot,
-            hasMetalPlugin,
             host: target.type === 'test' && target.targetDependencies.some((used) => shaderTargets.has(used)) ? METAL_HOST : undefined,
             headers: Array.fromNullishOr(headerRoot).map((dir) => `-I${dir}`),
             compilerFlags,
@@ -142,7 +139,6 @@ const describePackage = ({
                 ...(target.resources.some((path) => extname(path) === '.md') ? [] : [`!${NxWorkspace.fileset(at, '**/*.md')}`]),
                 ...excluded.flatMap((row) => [`!${NxWorkspace.fileset(row)}`, `!${NxWorkspace.fileset(row, '**/*')}`]),
                 ...headerInputs,
-                ...shaderInputs,
                 ...Option.getOrElse(Record.get(options.targetInputs ?? {}, at), Array.empty).map((input) => NxWorkspace.fileset(input)),
             ],
         };
@@ -524,7 +520,7 @@ const plugin = Plugin({
                                               name: target.name,
                                               root: target.at,
                                               technology: 'swift',
-                                              bench: { host: linked ?? (links.some(({ from, to }) => from === target && 'hasMetalPlugin' in to && to.hasMetalPlugin) ? METAL_HOST : undefined) },
+                                              bench: { host: linked ?? (links.some(({ from, to }) => from === target && 'shaders' in to && to.shaders) ? METAL_HOST : undefined) },
                                               targets: [
                                                   runTarget('swift', 'build', {
                                                       inputs: suiteInputs,
