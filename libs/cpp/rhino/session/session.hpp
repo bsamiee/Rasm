@@ -15,6 +15,14 @@
 #include "rhino/values/outcomes.hpp"
 #include "rhino/values/retirement.hpp"
 
+namespace rhino::session {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Session_key : std::uintptr_t {};
+
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 namespace rhino::document {
@@ -60,10 +68,6 @@ struct rasm_rhino_session : rhino::values::Protected_region::Retire_node {
 };
 
 namespace rhino::session {
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Session_key : std::uintptr_t {};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <algorithm>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -42,14 +41,16 @@ inline auto pixels_of(CRhinoDib& dib [[clang::lifetimebound]]) -> std::expected<
 }
 
 inline auto rows_of(const rasm_rhino_pixels& pixels) {
-    const auto height = static_cast<std::size_t>(std::max(pixels.region.height, 0));
-    const std::size_t row{static_cast<std::size_t>(std::max(pixels.region.width, 0)) * pixels.pixel_size};
-    return require(pixels.data != nullptr && pixels.pixel_size != 0U && pixels.region.width >= 0 && pixels.region.height >= 0 && pixels.stride >= row, Rhino_error::invalid)
-        .and_then([&pixels, height] { return require(height == 0U || pixels.stride <= pixels.length / height, Rhino_error::out_of_range); })
+    return require(pixels.data != nullptr && pixels.pixel_size != 0U && pixels.region.width >= 0 && pixels.region.height >= 0
+                       && pixels.stride / pixels.pixel_size >= static_cast<std::size_t>(pixels.region.width),
+        Rhino_error::invalid)
+        .and_then([&pixels] { return require(pixels.region.height == 0 || pixels.stride <= pixels.length / static_cast<std::size_t>(pixels.region.height), Rhino_error::out_of_range); })
         .and_then([&pixels] { return elements_of(static_cast<std::byte*>(pixels.data), pixels.length); })
-        .transform([stride = pixels.stride, bottom_up = pixels.bottom_up, height, row](std::span<std::byte> bytes) {
-            return std::views::indices(height)
-                   | std::views::transform([bytes, stride, bottom_up, height, row](std::size_t index) { return bytes.subspan((bottom_up ? height - 1U - index : index) * stride, row); });
+        .transform([pixels](std::span<std::byte> bytes) {
+            return std::views::indices(static_cast<std::size_t>(pixels.region.height)) | std::views::transform([bytes, pixels](std::size_t index) {
+                return bytes.subspan(
+                    (pixels.bottom_up ? static_cast<std::size_t>(pixels.region.height) - 1U - index : index) * pixels.stride, static_cast<std::size_t>(pixels.region.width) * pixels.pixel_size);
+            });
         });
 }
 
