@@ -21,6 +21,15 @@ public sealed record TypeScale(TextFace Face, float Size, double Ratio = 1.125d)
     public HashMap<TypeRole, TypeStyle> Stated { get; init; }
 
     public TypeStyle this[TypeRole role] => Stated.Find(role).IfNone(() => s_standard[role]);
+
+    internal SolvedType Solved(TypeStyle style)
+        => new(
+            Face.Combine(new TextFace { Weight = (SKFontStyleWeight)style.Weight }).Combine(style.Face),
+            (float)(double.Round(Size * double.Pow(Ratio, style.Step) * 2d) / 2d),
+            style.Ink,
+            style.Tracking,
+            style.Case,
+            style.Tabular);
 }
 
 public sealed record TypeStyle(int Step, int Weight, Ink Ink) {
