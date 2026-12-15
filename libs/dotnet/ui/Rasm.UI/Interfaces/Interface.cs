@@ -111,6 +111,17 @@ public sealed record Pane<TState>(string Name, Place Place, params Seq<Group<TSt
     public bool Captured { get; init; }
 }
 
+public sealed record Question<TAnswer>(string Title, TAnswer Initial, params Seq<Group<TAnswer>> Groups) where TAnswer : notnull {
+    public Option<string> Accept { get; init; }
+    public Emphasis Emphasis { get; init; } = Emphasis.Primary;
+}
+
+public sealed record Toast(string Text) {
+    public Option<Hue> Hue { get; init; }
+    public Option<Progress> Progress { get; init; }
+    public Option<(string Name, IO<Unit> Run)> Action { get; init; }
+}
+
 public closed record Place {
     public sealed record Panel : Place;
 
