@@ -4,11 +4,13 @@ using BenchmarkDotNet.Attributes;
 using Grasshopper2.UI.Snap;
 using Grasshopper2.Undo;
 using Rasm.Benchmarking;
-using Rasm.Grasshopper.Benchmarks.Doc;
-using Rasm.Grasshopper.UI;
-using Rasm.RhinoCommon;
+using Rasm.Grasshopper.Benchmarks.Documents;
+using Rasm.Grasshopper.Canvases;
+using Rasm.Grasshopper.Documents;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Host;
 
-namespace Rasm.Grasshopper.Benchmarks.UI;
+namespace Rasm.Grasshopper.Benchmarks.Canvases;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -18,7 +20,7 @@ public sealed record PlacementsCase(string Name, int Components, ObjectPlacement
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("UI")]
+[BenchmarkCategory("Canvases")]
 public class PlacementsBenchmarks {
     private Ladder? _ladder;
     private ulong _initial;
@@ -56,7 +58,9 @@ public class PlacementsBenchmarks {
     [Benchmark]
     public bool Move() {
         Ladder ladder = ProceduralFixtures.Required(_ladder);
-        return RhinoBenchHost.Run(Placements.Arrange(ladder.Document, ladder.Objects, [Case.Placement]).OnUiThread());
+        return RhinoBenchHost.Run(DocumentEdit.Apply(ladder.Document, new VerbNoun(Case.Placement.Verb, "Objects"), new DocumentEdit.Arrange(new ObjectQuery.Ids(ladder.Objects), Case.Placement))
+            .Map(static applied => applied.Node.IsSome)
+            .OnMainThread);
     }
 
     [IterationCleanup]
