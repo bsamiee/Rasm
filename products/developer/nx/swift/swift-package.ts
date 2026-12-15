@@ -15,6 +15,8 @@ const DEFAULT_SOURCE_DIRS = ['Sources', 'Source', 'src', 'srcs'] as const;
 const SPECIAL_DIRS: Record.ReadonlyRecord<string, string> = { test: 'Tests', plugin: 'Plugins' };
 const FIXED_MODULE_TYPES: Record.ReadonlyRecord<string, 'SystemLibraryTarget' | 'PluginTarget' | 'BinaryTarget'> = { system: 'SystemLibraryTarget', plugin: 'PluginTarget', binary: 'BinaryTarget' };
 const C_FAMILY_EXTENSIONS = new Set(['.c', '.m', '.mm', '.C', '.cc', '.cp', '.cpp', '.cxx', '.c++', '.cppm', '.ixx']);
+const COMPILER_RELEASE = /Swift version (?<major>\d+)\.(?<minor>\d+)/v;
+const TOOLS_RELEASE = /^\/\/ ?swift-tools-version: ?(?<major>\d+)\.(?<minor>\d+)/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -59,7 +61,11 @@ const Dumped = Schema.Struct({
 const decodeDumped = Schema.decodeEffect(Dumped);
 const decodeTargetInfo = Schema.decodeEffect(Schema.Struct({ compilerVersion: Schema.NonEmptyString }).pipe(Schema.fromJsonString));
 
+class NewerToolsError extends Schema.TaggedError<NewerToolsError, { readonly brand: unique symbol }>()('NewerToolsError', { message: Schema.String }) {}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const released = (pattern: RegExp) => (text: string) => Option.fromNullishOr(pattern.exec(text)?.groups).pipe(Option.map(({ major, minor }) => ({ text: `${major}.${minor}`, rank: Number(major) * 1000 + Number(minor) })));
 
 const resolveTargetPath = Effect.fnUntraced(function* (workspaceRoot: string, folder: string, target: { readonly name: string; readonly type: string; readonly path?: string | null }, singleRegular: boolean) {
     const fs = yield* FileSystem.FileSystem;
@@ -103,7 +109,7 @@ const toolchain = Effect.gen(function* () {
         { concurrency: 'unbounded' },
     );
     const installed = Option.match(Option.all([developer, swift]), { onNone: Array.empty<string>, onSome: ([dev, bin]) => Array.dedupe([join(dev, '..', 'version.plist'), bin, ...Option.toArray(selected)]) });
-    return { developer, installed, stamp: hashObject([...installed.map((at) => [at, hashFile(at)]), ['compilerVersion', Option.getOrNull(compilerVersion)], ['TOOLCHAINS', Option.getOrNull(toolchains)], ['EXTERNAL_TOOLCHAINS_DIR', Option.getOrNull(externalToolchains)]]) };
+    return { developer, installed, compiler: Option.flatMap(compilerVersion, released(COMPILER_RELEASE)), stamp: hashObject([...installed.map((at) => [at, hashFile(at)]), ['compilerVersion', Option.getOrNull(compilerVersion)], ['TOOLCHAINS', Option.getOrNull(toolchains)], ['EXTERNAL_TOOLCHAINS_DIR', Option.getOrNull(externalToolchains)]]) };
 });
 
 const SwiftPackage = {
@@ -112,8 +118,9 @@ const SwiftPackage = {
     traited: (scratchDir: string, traits: readonly string[]) => Array.match(traits, { onEmpty: () => ({ scratch: scratchDir, flags: Array.empty<string>() }), onNonEmpty: (enabled) => ({ scratch: `${scratchDir}-${enabled.join('-')}`, flags: ['--traits', enabled.join(',')] }) }),
     buildCache,
     toolchain,
+    NewerToolsError,
     open: Effect.fnUntraced(function* (workspaceRoot: string, manifests: readonly string[]) {
-        const [{ developer, installed, stamp }, scratchFor, sources] = yield* Effect.all(
+        const [{ developer, installed, compiler, stamp }, scratchFor, sources] = yield* Effect.all(
             [
                 toolchain,
                 scratch,
@@ -137,6 +144,11 @@ const SwiftPackage = {
             installed,
             dump,
             read: Effect.fnUntraced(function* (file: string) {
+                const tools = released(TOOLS_RELEASE)(yield* (yield* FileSystem.FileSystem).readFileString(resolve(workspaceRoot, file)));
+                yield* Option.match(Option.all([tools, compiler]).pipe(Option.filter(([held, running]) => held.rank > running.rank)), {
+                    onNone: () => Effect.void,
+                    onSome: ([held, running]) => Effect.fail(new NewerToolsError({ message: `${file}: swift-tools-version ${held.text} exceeds the installed Swift ${running.text}` })),
+                });
                 const dumped = yield* decodeDumped(yield* dump(file));
                 const folder = dirname(file);
                 const singleRegular = dumped.targets.filter(({ type }) => type === 'regular' || type === 'executable').length === 1;

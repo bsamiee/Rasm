@@ -285,9 +285,11 @@ const plugin = Plugin({
                                 ),
                             { concurrency: 'unbounded' },
                         );
-                  const [describedPackages, packageFailures] = Array.partition(packageEntries, ([file, result]) =>
+                  const [describedPackages, failedPackages] = Array.partition(packageEntries, ([file, result]) =>
                       Result.match(result, { onFailure: (error) => Result.fail([file, error] as const), onSuccess: (entry) => Result.succeed(describePackage({ ...entry, bundled, builder: analyzedContainers.findLast(({ packages }) => packages.includes(resolve(workspaceRoot, dirname(file)))), options })) }),
                   );
+                  const newerTools = Schema.is(SwiftPackage.NewerToolsError);
+                  const [newerManifests, packageFailures] = Array.partition(failedPackages, ([file, error]) => (newerTools(error) ? Result.succeed([file, error.message] as const) : Result.fail([file, error] as const)));
                   const moduleTargets = describedPackages.flatMap(Struct.get('targets'));
                   const nativePaths = Array.dedupe(moduleTargets.filter(({ moduleType }) => isNativeTarget(moduleType)).map(Struct.get('at')));
                   const realNativePaths = new Map(
@@ -322,6 +324,7 @@ const plugin = Plugin({
                   const unavailable = [
                       ...(Array.isReadonlyArrayEmpty(reader.installed) ? manifests.slice(0, 1).map((file) => [file, `no project from ${manifests.join(', ')}: no Swift toolchain`] as const) : []),
                       ...Option.toArray(xcodeReport.missing).flatMap((warning) => containerFiles.slice(0, 1).map((file) => [file, warning] as const)),
+                      ...newerManifests,
                   ];
                   const warningsByFile = Array.groupBy(
                       [
