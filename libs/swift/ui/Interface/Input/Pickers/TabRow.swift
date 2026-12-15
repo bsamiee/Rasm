@@ -111,7 +111,7 @@ public struct TabRow<ID: Hashable & Sendable, TabLabel: View, Mark: View>: View 
     private var row: some View {
         let layout = style.distribution == .equal ? AnyLayout(EqualWidthLayout()) : AnyLayout(HStackLayout(spacing: theme.spacing.xxs))
         let shape = RoundedRectangle(cornerRadius: theme.radii.control + inset)
-        let divided = Set(items.map(\.id).adjacentPairs().lazy.filter { !isEngaged($0) && !isEngaged($1) }.map(\.1))
+        let divided = Set(items.map(\.id).adjacentPairs().lazy.filter { leading, trailing in !isEngaged(leading) && !isEngaged(trailing) }.map(\.1))
         return layout { ForEach(items) { item in tab(item, isDivided: divided.contains(item.id)) } }.motionAnimation(.snappy, value: selection.selectedIDs, fallback: .cut).geometryGroup().padding(
             inset
         ).coordinateSpace(.named(track)).background(style.track, in: shape).containerShape(shape).pointerDrag(
