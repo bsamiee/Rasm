@@ -11,6 +11,8 @@ let package = Package(
         .enableUpcomingFeature("ObjCAsyncBridgeImmediateTask"), .enableExperimentalFeature("Lifetimes"), .enableExperimentalFeature("LiteralExpressions"), .strictMemorySafety(),
         .treatAllWarnings(as: .error), .treatWarning("ExplicitSendable", as: .error), .treatWarning("NoUseUnstructuredThrowingTask", as: .error), .treatWarning("StrictLanguageFeatures", as: .error)
     ], products: [.library(name: "BenchmarkSupport", targets: ["BenchmarkSupport"])], dependencies: [.package(url: "https://github.com/ordo-one/benchmark", from: "1.43.4", traits: [])],
-    targets: [.target(name: "BenchmarkSupport", dependencies: [.product(name: "Benchmark", package: "benchmark")], path: ".", sources: ["Measurement.swift"],
+    targets: [
+        .target(
+            name: "BenchmarkSupport", dependencies: [.product(name: "Benchmark", package: "benchmark")], path: ".", sources: ["Measurement.swift"],
             swiftSettings: [.defaults, .unsafeFlags(["-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"])])
     ])
