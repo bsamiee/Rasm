@@ -9,7 +9,6 @@ using Grasshopper2.Extensions;
 using Grasshopper2.Parameters;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Documents;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;

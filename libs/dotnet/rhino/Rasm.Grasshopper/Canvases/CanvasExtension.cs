@@ -118,22 +118,23 @@ public closed record CanvasExtension {
     }
 
     private static IO<Unit> Highlighted(Canvas canvas, Func<Seq<WireEnds>> wires, float glow)
-        => IO.lift(static () => Atom(HashMap<WireEnds, WireShape>())).Bind(drawn => Painted(CanvasPass.BeforeWires.Of(canvas), (args, document) => {
-            HashMap<WireEnds, WireShape> prior = drawn.Value;
-            Type kind = WireShape.ShapeType ?? typeof(WireShapeDefault);
-            Seq<(WireEnds Ends, WireKind Kind, WireShape Shape)> shown = wires().Distinct().Choose(ends =>
-                from source in Optional(document.Objects.FindParameter(ends.Source))
-                from target in Optional(document.Objects.FindParameter(ends.Target))
-                from outlet in Optional(source.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasOutlet)
-                from inlet in Optional(target.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasInlet)
-                select (ends, WiresSkin.ResolveKind(source, target), prior.Find(ends)
-                    .Filter(shape => shape.GetType() == kind && (shape.Source, shape.Target) == (outlet.Outlet, inlet.Inlet))
-                    .IfNone(() => WireShape.Create(outlet, inlet)))).Strict();
-            drawn.Swap(_ => toHashMap(shown.Map(static wire => (wire.Ends, wire.Shape))));
-            shown.Filter(wire => wire.Shape.Bounds.Intersects(args.Canvas.VisibleFrame))
-                .GroupBy(static wire => wire.Kind, static wire => wire.Shape).AsIterable()
-                .Iter(shapes => Glowed(args, shapes.Key, shapes.AsIterable(), glow));
-        }));
+        => IO.lift(static () => Atom(HashMap<WireEnds, (WireKind Kind, WireShape Shape)>()))
+            .Bind(drawn => Painted(CanvasPass.BeforeWires.Of(canvas), (args, document) => toSeq(drawn.Swap(prior => Shaped(document, wires(), prior)).Values)
+                .Filter(wire => wire.Shape.Bounds.Intersects(args.Canvas.VisibleFrame))
+                .GroupBy(static wire => wire.Kind, static wire => wire.Shape)
+                .AsIterable()
+                .Iter(shapes => Glowed(args, shapes.Key, shapes.AsIterable(), glow))));
+
+    private static HashMap<WireEnds, (WireKind Kind, WireShape Shape)> Shaped(Document document, Seq<WireEnds> wires, HashMap<WireEnds, (WireKind Kind, WireShape Shape)> prior)
+        => toHashMap(wires.Distinct().Choose(ends =>
+            from source in Optional(document.Objects.FindParameter(ends.Source))
+            from target in Optional(document.Objects.FindParameter(ends.Target))
+            from outlet in Optional(source.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasOutlet)
+            from inlet in Optional(target.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasInlet)
+            select (ends, (WiresSkin.ResolveKind(source, target), prior.Find(ends)
+                .Map(static held => held.Shape)
+                .Filter(shape => shape.GetType() == (WireShape.ShapeType ?? typeof(WireShapeDefault)) && (shape.Source, shape.Target) == (outlet.Outlet, inlet.Inlet))
+                .IfNone(() => WireShape.Create(outlet, inlet))))));
 
     private static Unit Glowed(CanvasPaintEventArgs args, WireKind kind, IEnumerable<WireShape> shapes, float glow) {
         using Pen pen = new(args.Skin.Wires.Glow, args.Skin.Wires[kind].Outer.Width + glow);
@@ -163,8 +164,8 @@ public closed record CanvasExtension {
     private static IO<Unit> Narrowed(Func<bool> read, Action<bool> write, bool allowed)
         => IO.lift(read).Bind(held => Products.Changed(read, write, held && allowed));
 
-    private static Guard Guarded(Canvas canvas) {
-        Guard guard = new();
+    private static ResponseHooks Guarded(Canvas canvas) {
+        ResponseHooks guard = new();
         guard.KeyDownHook += args => (args.IsChar, args.Key, Typing(canvas)) switch {
             (true, Keys.Delete or Keys.Backspace, false) => fun(canvas.DeleteSelection)().Return(Response.Handled),
             _ => Response.Ignored,
@@ -180,7 +181,7 @@ public closed record CanvasExtension {
 
     private static bool Typing(Canvas canvas) => Optional(canvas.Document).Exists(static document => document.Objects.Forwards.Any(static item => item.Attributes is IResponsive { Responder.HasFocus: true }));
 
-    private static Unit Hovering(Canvas canvas, Guard guard, Atom<(Option<IResponsive> Current, Option<IResponsive> Left)> over, MouseEventArgs args) {
+    private static Unit Hovering(Canvas canvas, ResponseHooks guard, Atom<(Option<IResponsive> Current, Option<IResponsive> Left)> over, MouseEventArgs args) {
         Option<IResponsive> target = (args.Buttons, ReferenceEquals(canvas.FocusObject, guard)) switch {
             (MouseButtons.None, true) => Optional(canvas.ResponsivesBackwards.FirstOrDefault(responsive =>
                 responsive.Responder.IsCoincident(args.Location, canvas.Map(args.Location, CoordinateSystem.Control, CoordinateSystem.Content)))),
@@ -222,10 +223,4 @@ public closed record CanvasExtension {
                wire => guarded.Exists(prior => prior(wire)) || Session.Run(IO.lift(() => protect(wire.source, wire.target))).IfFail(true))
            from fixedWires in Restricted(canvas, toHashSet(Seq(CanvasPermission.ModifyWire, CanvasPermission.WireMenu)))
            select unit;
-
-    // --- [RESPONDERS]
-
-    private sealed class Guard : Responses, IResponsive {
-        public Responses Responder => this;
-    }
 }

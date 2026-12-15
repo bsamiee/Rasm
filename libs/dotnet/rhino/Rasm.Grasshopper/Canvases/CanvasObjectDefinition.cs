@@ -1,12 +1,11 @@
-using Grasshopper2.Data;
+using Eto.Drawing;
 using Grasshopper2.Doc;
-using Grasshopper2.Types;
+using Grasshopper2.Eto.Drawing;
+using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Icon;
-using Grasshopper2.Undo;
+using Grasshopper2.UI.Skinning;
 using GrasshopperIO;
-using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Objects;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.UI.Editing;
@@ -16,40 +15,10 @@ namespace Rasm.Grasshopper.Canvases;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record CanvasObjectDefinition<TState>(Guid Id, TState Initial, Func<CanvasObjectScope<TState>, Body> Content) : ObjectDefinition(Id) where TState : notnull {
-    internal override Fin<Type> Host(Type marker)
-        => Try.lift(() => typeof(CanvasObjectHost<,>).MakeGenericType(marker, typeof(TState))).Run()
-            .MapFail(error => Fault.Of(RhinoReason.Mismatched, (marker, typeof(TState)), inner: error));
+    internal override Fin<Type> Host(Type marker) => typeof(CanvasObjectHost<,>).MakeGenericType(marker, typeof(TState));
 }
 
-public sealed class CanvasObjectScope<TState> where TState : notnull {
-    private const string Element = "Value";
-
-    private readonly Name _key;
-    private readonly Preference<TState> _stored;
-    private readonly TState _initial;
-    private readonly Atom<Option<(Guid Gesture, Applied Applied)>> _last = Atom(Option<(Guid Gesture, Applied Applied)>.None);
-
-    internal CanvasObjectScope(IDocumentObject owner, Name key, Preference<TState> stored, TState initial) => (Owner, _key, _stored, _initial) = (owner, key, stored, initial);
-
-    public IDocumentObject Owner { get; }
-
-    public TState State => Session.Run(_stored.Read).IfFail(_initial);
-
-    public IO<Unit> Update(VerbNoun name, Func<TState, TState> change, Guid gesture = default)
-        => from current in _stored.Read
-           let next = change(current)
-           from written in Optional(Owner.Document).Match(
-               Some: document =>
-                   from prior in IO.lift(() => _last.Value.Filter(held => gesture != Guid.Empty && held.Gesture == gesture))
-                   from merged in prior.Traverse(held => IO.lift(() => document.Undo.Undo()).Bind(_ => held.Applied.Withdraw)).As()
-                   from applied in DocumentEdit.Apply(document, name, new DocumentEdit.Change(
-                       new ObjectQuery.Ids(Owner.InstanceId),
-                       new ObjectChange.Stored(_key.ToString(), values => values.Set(_key.ToString(), new NTuple((Element, Garden.Pear(next)))))))
-                   from kept in IO.lift(() => _last.Swap(_ => Some((gesture, applied))))
-                   select unit,
-               None: () => _stored.Write(next))
-           select unit;
-}
+public sealed record CanvasObjectScope<TState>(IDocumentObject Owner, Preference<TState> State) where TState : notnull;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -85,5 +54,17 @@ public sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomI
 
     public override SolutionData Compute(Solution solution, CallStack stack) => SolutionData.Empty(solution.Id);
 
-    protected override IAttributes CreateAttributes() => new BodyAttributes(this, s_definition.Content(new CanvasObjectScope<TState>(this, s_key, Stored, s_definition.Initial)));
+    protected override IAttributes CreateAttributes() => new BodyAttributes(new Anchor(this), s_definition.Content(new CanvasObjectScope<TState>(this, Stored)));
+
+    // --- [ATTRIBUTES]
+
+    private sealed class Anchor(IDocumentObject owner) : Attributes<IDocumentObject>(owner), IResponsive {
+        public Responses Responder { get; } = new ResponseHooks();
+
+        public override void InvalidateLayout() { }
+
+        public override void Layout(Shape shape) => Bounds = new RectangleF(Pivot, SizeF.Empty);
+
+        public override void Draw(Context context, Skin skin) { }
+    }
 }

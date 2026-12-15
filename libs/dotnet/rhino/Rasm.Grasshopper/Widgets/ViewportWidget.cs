@@ -7,7 +7,7 @@ using Grasshopper2.Parameters;
 using Grasshopper2.UI;
 using GrasshopperIO;
 using Rasm.Grasshopper.Ports;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
@@ -21,7 +21,7 @@ namespace Rasm.Grasshopper.Widgets;
 public abstract record ViewportWidget {
     internal abstract Seq<Port> Ports { get; }
 
-    internal abstract WidgetInstances Shown(IDocumentObject owner, int display, Seq<AbstractParameter> links);
+    internal abstract WidgetInstances Shown(IDocumentObject owner, int display, Seq<AbstractParameter> parameters);
 }
 
 public sealed record ViewportWidget<TState>(WidgetDefinition<TState> Widget) : ViewportWidget where TState : notnull {
@@ -31,17 +31,15 @@ public sealed record ViewportWidget<TState>(WidgetDefinition<TState> Widget) : V
 
     internal override Seq<Port> Ports => Links.Map(static link => link.Port).Strict();
 
-    internal override WidgetInstances Shown(IDocumentObject owner, int display, Seq<AbstractParameter> links)
-        => new WidgetInstances<TState>(owner, display, this, Links.Zip(links, static (link, parameter) => (link, parameter)).Strict());
+    internal override WidgetInstances Shown(IDocumentObject owner, int display, Seq<AbstractParameter> parameters)
+        => new WidgetInstances<TState>(owner, display, this, Links
+            .Choose(link => parameters.Find(parameter => string.Equals(parameter.CustomValues.Get(Wire.KeyName, string.Empty), link.Port.Key.ToString(), StringComparison.Ordinal))
+                .Map(parameter => (link, parameter)))
+            .Strict());
 }
 
 public abstract record WidgetLink<TState> where TState : notnull {
-    public static Seq<WidgetLink<TState>> Derived { get; } = Property.Derived<TState>()
-        .Choose(static property => property.GetType().GenericTypeArguments switch {
-            [_, var value] => StateShape.Of(value).Read(new Opened(property)),
-            _ => None,
-        })
-        .Strict();
+    public static Seq<WidgetLink<TState>> Derived { get; } = Property.Derived<TState>().Choose(static property => property.Open(new Opened(property))).Strict();
 
     public abstract Key Key { get; }
 
@@ -59,7 +57,7 @@ public abstract record WidgetLink<TState> where TState : notnull {
 
     private sealed record Opened(Property<TState> Property) : IShapeReader<Option<WidgetLink<TState>>> {
         public Option<WidgetLink<TState>> Read<T>() where T : notnull
-            => Conversions.Cast<Property<TState, T>>(Property).ToOption()
+            => Optional(Property as Property<TState, T>)
                 .Filter(static typed => typed.Write.IsSome)
                 .Map(static typed => (WidgetLink<TState>)new WidgetLink<TState, T>(typed));
     }

@@ -23,7 +23,7 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
 
     public static WireRoute Straight { get; } = new(static (source, target) => [source.To3d(), target.To3d()]);
 
-    public static WireRoute Orthogonal(float stub = 60f, float flat = 3f)
+    public static WireRoute Orthogonal(float stub = 60f, float flat = 3f, float slope = 0.01f)
         => new((source, target) => {
             float rise = Math.Abs(target.Y - source.Y);
             float middle = (source.X + target.X) / 2f;
@@ -31,7 +31,7 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
                 >= 0f => (source.Y + target.Y) / 2f,
                 _ => Math.Max(source.Y, target.Y) + stub,
             };
-            return (target.X >= source.X, rise < flat || rise < 0.01f * (target.X - source.X)) switch {
+            return (target.X >= source.X, rise < flat || rise < slope * (target.X - source.X)) switch {
                 (true, true) => Straight.Path(source, target),
                 (true, false) => [source.To3d(), new(middle, source.Y, 0d), new(middle, target.Y, 0d), target.To3d()],
                 (false, _) => [source.To3d(), source.Move(stub, 0f).To3d(), new(source.X + stub, track, 0d), new(target.X - stub, track, 0d), target.Move(-stub, 0f).To3d(), target.To3d()],

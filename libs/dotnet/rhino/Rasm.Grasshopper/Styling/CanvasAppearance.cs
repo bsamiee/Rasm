@@ -4,6 +4,7 @@ using Grasshopper2.Doc.Attributes;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Skinning;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.UI.Eto.Styling;
 using Rasm.UI.Hosting;
 using Rasm.UI.Typography;
 using SkiaSharp;
@@ -20,9 +21,9 @@ public static class CanvasAppearance {
     public static HostAppearance Of(HostAppearance platform, Skin skin)
         => platform with {
             Palette = platform.Palette with {
-                Ground = Tone(skin.Shades[ShadeKind.Normal].Slab),
-                Ink = Tone(skin.Shades[ShadeKind.Normal].Text),
-                Accent = Tone(skin.Shades[ShadeKind.NormalSelected].Apex),
+                Ground = EtoAppearance.Tone(skin.Shades[ShadeKind.Normal].Slab),
+                Ink = EtoAppearance.Tone(skin.Shades[ShadeKind.Normal].Text),
+                Accent = EtoAppearance.Tone(skin.Shades[ShadeKind.NormalSelected].Apex),
             },
             Face = Faced(skin.Shape.FontWord),
             TextSize = skin.Shape.FontWord.Size,
@@ -42,14 +43,12 @@ public static class CanvasAppearance {
     // --- [GROUND]
 
     public static Option<(Unicolour Darkest, Unicolour Lightest)> Beneath(Skin skin)
-        => toSeq(Seq(skin.Canvas.Background, skin.Canvas.Foreground).Map(Tone).OrderBy(static shade => shade.RelativeLuminance)) switch {
+        => toSeq(Seq(skin.Canvas.Background, skin.Canvas.Foreground).Map(EtoAppearance.Tone).OrderBy(static shade => shade.RelativeLuminance)) switch {
             [var darkest, .., var lightest] => Some((darkest, lightest)),
             _ => None,
         };
 
     // --- [CONVERSIONS]
-
-    internal static Unicolour Tone(Color color) => new(ColourSpace.Rgb, color.R, color.G, color.B, color.A);
 
     private static TextFace Faced(Font font)
         => new() {

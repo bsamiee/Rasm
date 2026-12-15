@@ -59,8 +59,8 @@ public sealed record CanvasDrag(Func<PointF, IO<Unit>> Move, IO<Unit> Restore) {
                 region => IO.lift(() => control.PopFocus(region)).Bind(_ => IO.lift(() => control.UnregisterIResponsive(region))).Bind(_ => IO.lift(() => control.Cursor = Cursors.Default)).Map(static _ => unit))
             .Map(static _ => unit);
 
-    private static Region Tracked(FlexControl control, RectangleF bounds, SizeF minimum, SizeF maximum, Func<RectangleF, IO<Unit>> placed) {
-        Region region = new() { RegionBoundary = bounds };
+    private static ResponseHooks Tracked(FlexControl control, RectangleF bounds, SizeF minimum, SizeF maximum, Func<RectangleF, IO<Unit>> placed) {
+        ResponseHooks region = new() { RegionBoundary = bounds };
         Padding bands = Bands(minimum, maximum);
         Func<RectangleF, IO<Unit>> shown = next => IO.lift(() => region.RegionBoundary = next).Bind(_ => placed(next)).Bind(_ => IO.lift(region.OnRedrawRequired));
         region.MouseOverHook += args => control.Cursor = Optional(new ResizingFrame(region.RegionBoundary, minimum, maximum).CursorAt(args.ContentLocation, bands)).IfNone(Cursors.Default);
@@ -107,10 +107,10 @@ public sealed record CanvasDrag(Func<PointF, IO<Unit>> Move, IO<Unit> Restore) {
         constraints.SnapRectangle(moved, SnappingSettings.Current, visible, out SnappingAction? horizontal, out SnappingAction? vertical);
         return (horizontal, vertical);
     }
+}
 
-    // --- [REGIONS]
+// --- [SERVICES] ------------------------------------------------------------------------
 
-    private sealed class Region : Responses, IResponsive {
-        public Responses Responder => this;
-    }
+internal sealed class ResponseHooks : Responses, IResponsive {
+    public Responses Responder => this;
 }

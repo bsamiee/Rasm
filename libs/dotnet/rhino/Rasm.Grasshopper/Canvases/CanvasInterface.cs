@@ -76,7 +76,7 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Func<Docume
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
     private readonly Atom<HashMap<Key, Framed>> _framed = Atom(HashMap<Key, Framed>());
     private readonly Atom<(bool Moving, bool Projected)> _motion = Atom((Moving: false, Projected: false));
-    private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(false);
+    private readonly Atom<Func<HostSignal, IO<bool>>> _answer = Atom<Func<HostSignal, IO<bool>>>(static _ => IO.pure(false));
 
     // --- [STAGE]
 
@@ -101,12 +101,12 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Func<Docume
     // --- [SIGNALS]
 
     public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer)
-        => from kept in IO.lift(() => ignore(_answer = answer))
+        => from kept in _answer.SwapIO(_ => answer)
            from registered in docked.Hosted.Listen(Rewritten)
-           from watched in IO.lift(() => Watches.Run(_scope))
+           from watched in Watches.Scoped(Some(_scope))
            select unit;
 
-    private IO<bool> Sent(HostSignal signal) => _answer(signal);
+    private IO<bool> Sent(HostSignal signal) => _answer.ValueIO.Bind(answer => answer(signal));
 
     private IO<bool> Rewritten(HostSignal signal)
         => signal switch {

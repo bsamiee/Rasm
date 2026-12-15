@@ -14,6 +14,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.UI.Editing;
+using Rasm.UI.Eto.Styling;
 using Rhino;
 using Wacton.Unicolour;
 
@@ -112,14 +113,17 @@ public sealed record GrasshopperTheme(string Name) {
     public Preference<bool> Active
         => Preference.Of(
             IO.lift(() => s_applied.Find(Name).IsSome),
-            active => active switch {
-                true => IO.lift(() => s_applied.Add(Name, unitIO))
-                    .Bind(_ => Applied.Bind(inverse => IO.lift(() => s_applied.SetItem(Name, inverse))).Map(static _ => unit)
-                        .Catch(error => IO.lift(() => s_applied.Remove(Name)).Bind(_ => IO.fail<Unit>(error))).As()),
-                false => IO.lift(() => s_applied.Find(Name)).Bind(held => IO.lift(() => s_applied.Remove(Name)).Bind(_ => held.IfNone(unitIO)))
+            active => IO.lift(() => s_applied.Find(Name)).Bind(held => held.Match(
+                Some: restore => when(!active, IO.lift(() => s_applied.Remove(Name))
+                    .Bind(_ => restore)
                     .Bind(_ => IO.lift(() => SkinServer.IsCurrent(Name)))
-                    .Bind(static current => when(current, GrasshopperPreferences.Setting(Settings.CanvasSkin).Write(Settings.CanvasSkin.Default)).As()),
-            },
+                    .Bind(static current => when(current, GrasshopperPreferences.Setting(Settings.CanvasSkin).Write(Settings.CanvasSkin.Default)).As())).As(),
+                None: () => when(active, IO.lift(() => s_applied.Add(Name, unitIO))
+                    .Bind(_ => Applied)
+                    .Bind(inverse => IO.lift(() => s_applied.SetItem(Name, inverse)))
+                    .Map(static _ => unit)
+                    .Catch(error => IO.lift(() => s_applied.Remove(Name)).Bind(_ => IO.fail<Unit>(error)))
+                    .As()).As())),
             Some(HostEvent.Of(GrasshopperPreferences.Setting(Settings.CanvasSkin).State.Changed)));
 
     private IO<IO<Unit>> Applied
@@ -173,7 +177,7 @@ public closed record SkinRule {
                 (PropertyId.Messaging or PropertyId.Icons, _) or (_, true) => None,
                 _ => Optional(host[id])
                     .Filter(static binding => !binding.IsInherited && binding.Kind is PropertyType.Colour)
-                    .Map(_ => Binding.Literal(SkinValue.From(Colored(new ColorModifier.Tint(neutral, accent).Of(CanvasAppearance.Tone(host.Resolve(id).ToEto())))))),
+                    .Map(_ => Binding.Literal(SkinValue.From(Colored(new ColorModifier.Tint(neutral, accent).Of(EtoAppearance.Tone(host.Resolve(id).ToEto())))))),
             },
         };
 
