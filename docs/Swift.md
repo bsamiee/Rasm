@@ -57,7 +57,7 @@ Sources of each tool and variable:
 On macOS the default shell includes `apple`. The same slice supplies `ci-apple` with Swift, C++, TypeScript and the WebAssembly tools the embedded servers need.
 - `swift`, `swift format`, and compilers `xcodebuild` runs come from the toolchain bundle, and other Swift tools go in slice `apple`
 - `flake.lock` pins SwiftLint, Sparkle tools, `app-store-connect`, and `metal-analyzer` through Forge
-- Setup step `editor` links the default shell's `editorTools` into `.cache/editor-tools`
+- The default shell links its `editorTools` at `.cache/editor-tools` on activation, where editors outside any shell run them
 
 Xcode and SwiftPM ownership:
 - Select the newest Xcode release, betas included, with `xcode-select`, as it supplies the SDK and the SwiftPM loading manifests in `xcodebuild`

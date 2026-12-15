@@ -23,7 +23,7 @@ Each pair takes one command, a source's trailing slash selecting its contents an
 - Cloud drives take their account's remote from `rclone listremotes --long` in place of a `~/Library/CloudStorage` path
 - Reads of a file `stat -f %Sf` marks `dataless` download it, so iCloud Drive copies download each file and `references/cloud.md` frees them
 - `~/MEGA` takes route [02], MEGAsync uploading it
-- Cloud browsing runs `rclone nfsmount <remote>:<path> <dir> --read-only --daemon`, `umount <dir>` after
+- Cloud browsing runs `rclone nfsmount <remote>:<path> <dir> --read-only --daemon`, `diskutil unmount force <dir>` after, which ends the daemon
 
 ## [02]-[STEPS]
 

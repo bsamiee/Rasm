@@ -78,7 +78,7 @@ Shells and setup steps:
 - Shell `default` composes every C++ slice except `unreal`, which shell `ci-unreal` composes
 - Shell `ci-cpp` composes `native-build`, `cpp-llvm`, and `cpp`, adding `cpp-format` on Linux
 - Setup step `vcpkg` creates the vcpkg cache folders under `$CACHE_DIR/vcpkg`, since vcpkg refuses a missing one
-- Setup step `editor` links the default shell's `editorTools`, `clangd` included, into `.cache/editor-tools`
+- The default shell links its `editorTools`, `clangd` included, at `.cache/editor-tools` on activation, where editors outside any shell run them
 
 Nix and vcpkg ownership:
 - `flake.lock` pins CMake, Ninja, LLVM, vcpkg and its scripts, gersemi, lldb, and the Rhino C++ SDK through Forge
