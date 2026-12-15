@@ -98,9 +98,9 @@ Every job that runs Nx tasks ends with action `job-summary`, and its page reads 
 - Failed or cancelled job without a failed task -> outcome line naming the job state, so a broken setup or a timeout never reads as idle
 - Sections -> one line each whose title answers its question, with the detail folded, the first five failures open, and the rest in a nested fold
 
-`ci.jq` draws the bar in GitHub's colors: failed, skipped, passed, and cached tasks split a fixed width by share, each present state 1+ cells:
+`ci.jq` draws failed, skipped, passed, and cached tasks in pale red, blue, green, and pink, splitting a fixed width by share, 1+ cells if present:
 - Summaries draw it as MathJax rules, with the counts as plain text beside it, so the summary reads where math does not render
-- Logs draw it as a `━` line in ANSI colors of the same states, closing each Nx command's section with the colored counts and command time
+- Logs draw it as a `━` line in 24-bit ANSI colors of the same hex values, closing each Nx command's section with the colored counts and command time
 
 | [INDEX] | [SECTION] | [LINE_ANSWERS]                            | [FOLD_HOLDS]                                              |
 | :-----: | :-------- | :---------------------------------------- | :-------------------------------------------------------- |

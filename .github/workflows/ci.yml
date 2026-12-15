@@ -70,9 +70,9 @@ jobs:
             name: ${{ case(github.event_name == 'push', 'cache', '') }}
             deployment: false
         permissions: &read-contents
-            contents: read # checks out the repository
-            actions: read # reads the workflow run of each check suite for the comparison base
-            checks: read # finds the last push where this job passed
+            contents: read
+            actions: read
+            checks: read
         env:
             BLENDER_TEST_ARTIFACTS: .artifacts/blender
             JOB_PLATFORM: linux
@@ -261,7 +261,7 @@ jobs:
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)['aarch64-linux'].runner }}
         timeout-minutes: 5
         permissions:
-            contents: read # checks out the flake
+            contents: read
         outputs:
             versions: ${{ steps.versions.outputs.versions }}
         steps:
@@ -469,7 +469,7 @@ jobs:
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
         timeout-minutes: 15
         permissions:
-            contents: read # checks out the repository
+            contents: read
         env:
             NX_PLUGINS: &unreal-plugins '["unreal"]'
         outputs:

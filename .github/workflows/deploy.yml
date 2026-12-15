@@ -40,10 +40,10 @@ jobs:
             name: deploy
             deployment: false
         permissions:
-            contents: read # checks out main with its history
-            actions: read # reads the workflow run of each check suite for the comparison base
-            checks: read # finds the last push where this job passed
-            id-token: write # authenticates with Google Cloud
+            contents: read
+            actions: read
+            checks: read
+            id-token: write
         env:
             DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
             INFRA: '@rasm/infra'

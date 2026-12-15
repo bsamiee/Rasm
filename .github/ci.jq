@@ -5,10 +5,10 @@ import "matchers/pytest" as $pytest {search: "./"};
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 def states: [
-    {state: "failed", hex: "#f85149", ansi: 31},
-    {state: "skipped", hex: "#9198a1", ansi: 37},
-    {state: "passed", hex: "#3fb950", ansi: 32},
-    {state: "cached", hex: "#59636e", ansi: 90}
+    {state: "failed", hex: "#ffaba8"},
+    {state: "skipped", hex: "#80ccff"},
+    {state: "passed", hex: "#6fdd8b"},
+    {state: "cached", hex: "#ffadda"}
 ];
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -57,7 +57,7 @@ def sgr($on; $off): "\u001b[\($on)m\(.)\u001b[\($off)m";
 
 def math($state): "$\\color{\(states[] | select(.state == $state).hex)}{\\textsf{\(.)}}$";
 
-def ansi($state): sgr(states[] | select(.state == $state).ansi; 39);
+def ansi($state): sgr(states[] | select(.state == $state).hex[1:] | ascii_downcase | explode | map(. - if . > 57 then 87 else 48 end) | [range(0; 6; 2) as $i | .[$i] * 16 + .[$i + 1]] | "38;2;\(join(";"))"; 39);
 
 def segments($cells):
     map(select(.count > 0)) | select(. != [])

@@ -55,7 +55,7 @@ jobs:
             name: release
             deployment: false
         permissions:
-            contents: write # pushes the release commit and tags, creates draft GitHub releases
+            contents: write
         outputs:
             browser: ${{ steps.release.outputs.browser }}
             commit: ${{ steps.release.outputs.commit }}
@@ -149,8 +149,8 @@ jobs:
         timeout-minutes: 60
         environment: *release
         permissions:
-            contents: write # uploads release assets
-            id-token: write # exchanges for a Chrome Web Store access token
+            contents: write
+            id-token: write
         env:
             ATTACH: ${{ fromJSON(needs.version.outputs.browser).attach }}
             PUBLISH: ${{ fromJSON(needs.version.outputs.browser).publish }}
@@ -257,9 +257,9 @@ jobs:
         timeout-minutes: 120
         environment: *release
         permissions:
-            contents: write # uploads release assets
-            actions: read # recovers retained packages from an earlier attempt of this run
-            id-token: write # exchanges for registry credentials
+            contents: write
+            actions: read
+            id-token: write
         env:
             ATTACH: ${{ fromJSON(needs.version.outputs.packages).attach }}
             PUBLISH: ${{ fromJSON(needs.version.outputs.packages).publish }}
@@ -429,7 +429,7 @@ jobs:
         timeout-minutes: 120
         environment: *release
         permissions:
-            contents: write # uploads release assets
+            contents: write
         container:
             image: ghcr.io/epicgames/unreal-engine:dev-slim-${{ matrix.engine }}
             credentials:
@@ -479,9 +479,9 @@ jobs:
         timeout-minutes: 10
         environment: *release
         permissions:
-            contents: write # publishes drafts after publishing and attestation
-            id-token: write # signs attestations through Sigstore
-            attestations: write # stores attestations
+            contents: write
+            id-token: write
+            attestations: write
         env:
             GH_REPO: ${{ github.repository }}
             GH_TOKEN: ${{ github.token }}
