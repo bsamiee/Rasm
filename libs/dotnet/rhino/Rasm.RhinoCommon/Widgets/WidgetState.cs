@@ -54,7 +54,7 @@ public sealed record WidgetState<TState> where TState : notnull {
     public Bound<T> Of<TInner, T>(Expression<Func<TState, Option<TInner>>> outer, Expression<Func<TInner, T>> member) where TInner : notnull where T : notnull
         => Of(Property.Of(outer, member));
 
-    public Seq<Bound> Derived => Property.Derived<TState>().Map(property => StateShape.Of(property.GetType().GenericTypeArguments[1]).Read(new Bounding(this, property)));
+    public Seq<Bound> Derived => Property.Derived<TState>().Map(property => property.Open(new Bounding(this, property)));
 
     private sealed record Bounding(WidgetState<TState> State, Property<TState> Property) : IShapeReader<Bound> {
         public Bound Read<T>() where T : notnull => State.Of((Property<TState, T>)Property);

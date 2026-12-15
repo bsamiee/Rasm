@@ -162,7 +162,7 @@ public static class PromptOptions {
     public static PromptOptions<T> Of<TState, T>(Seq<Property<TState>> properties, TState state, Func<Commit<TState>, IO<T>> changed, Seq<Command<TState>> commands = default)
         where TState : notnull
         => new() {
-            Rows = properties.Choose(property => StateShape.Of(property.GetType().GenericTypeArguments[^1]).Read(new Lowering<TState, T>(property, state, changed)))
+            Rows = properties.Choose(property => property.Open(new Lowering<TState, T>(property, state, changed)))
                 + commands.Choose(command => command.Read(new Commanding<TState, T>(state, changed))),
         };
 

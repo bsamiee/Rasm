@@ -114,11 +114,7 @@ public sealed record CommandRun(RhinoDoc Document, RunMode Mode, Command Command
 }
 
 file sealed record Facet<TState>(string Word, Func<Option<TState>, ScriptValue, Fin<Unit>> Admits) where TState : notnull {
-    public static Option<Facet<TState>> Opened(Property<TState> property)
-        => property.GetType().GenericTypeArguments switch {
-            [_, var value] => StateShape.Of(value).Read(new Opener(property)),
-            _ => None,
-        };
+    public static Option<Facet<TState>> Opened(Property<TState> property) => property.Open(new Opener(property));
 
     private sealed record Opener(Property<TState> Property) : IShapeReader<Option<Facet<TState>>> {
         public Option<Facet<TState>> Read<T>() where T : notnull

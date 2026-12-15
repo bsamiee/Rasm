@@ -100,10 +100,7 @@ public static class Preference {
 
     public static Preference<TState> Of<TState>(PreferenceSource source, Seq<Property<TState>> properties, TState fallback) where TState : notnull {
         Seq<Member<TState>> members = properties
-            .Choose(property => property.GetType().GenericTypeArguments switch {
-                [_, var value] => StateShape.Of(value).Read(new Opener<TState>(source, property, fallback)),
-                _ => None,
-            })
+            .Choose(property => property.Open(new Opener<TState>(source, property, fallback)))
             .Strict();
         return new(
             members.FoldM(fallback, static (state, member) => member.Recall(state)),

@@ -13,6 +13,8 @@ public abstract record Property<TState>(Key Key, string Name) where TState : not
     public Option<string> Help { get; init; }
 
     public abstract Seq<TState> Across(TState state, int count);
+
+    public abstract TResult Open<TResult>(IShapeReader<TResult> reader);
 }
 
 public sealed record Property<TState, T> : Property<TState> where TState : notnull where T : notnull {
@@ -55,6 +57,8 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
 
     public override Seq<TState> Across(TState state, int count)
         => Write.ToSeq().Bind(write => Domain(state).Spread(Read(state), count).Choose(value => write(state, value).ToOption()));
+
+    public override TResult Open<TResult>(IShapeReader<TResult> reader) => reader.Read<T>();
 }
 
 public abstract record Bound(Key Key, string Name) {
