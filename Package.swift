@@ -138,7 +138,7 @@ let exported: [(target: Target, suite: [String]?)] = [
     ),
     (
         library("Desktop", "libs/swift/macos/Desktop", ["Concurrency", "Encoding", "Host", "Keyboard", "Algorithms", "AsyncAlgorithms", "CasePaths", "OrderedCollections", "Tagged"]),
-        ["Encoding", "Interface", "PropertyBased", "Tagged"]
+        ["Encoding", "PropertyBased", "Tagged"]
     ),
     (
         library(

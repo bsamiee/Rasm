@@ -1,13 +1,31 @@
 internal import CoreGraphics
 internal import CustomDump
-internal import Desktop
 internal import Foundation
-import Interface
+internal import Interface
 internal import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
-struct RadialAndSwitcherRegressionTests {
+struct RadialStateTests {
+    @Test func tracksRingsAndClampsOriginInsideBounds() {
+        let bounds = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        let clamped = RadialMetrics.standard.origin(for: CGPoint(x: 10, y: 10), in: bounds)
+        expectNoDifference(clamped, CGPoint(x: 110, y: 110))
+
+        let initial = RadialState(origin: CGPoint(x: 500, y: 400), slotCount: 8)
+        let center = initial.moving(to: CGPoint(x: 505, y: 405))
+        expectNoDifference(center.outcome, .center)
+
+        let east = center.state.moving(to: CGPoint(x: 550, y: 400))
+        expectNoDifference(east.outcome, .slot(index: 2, ring: 0))
+
+        let ring1 = east.state.moving(to: CGPoint(x: 590, y: 400))
+        expectNoDifference(ring1.outcome, .slot(index: 2, ring: 1))
+
+        let inward = ring1.state.moving(to: CGPoint(x: 550, y: 400))
+        expectNoDifference(inward.outcome, .resumeCurrent)
+    }
+
     @Test func clampedRadialOriginTracksDisplacementFromPhysicalTriggerAndContinuesAtEdge() {
         let origin = CGPoint(x: 110, y: 110)
         let initial = RadialState(origin: origin, slotCount: 8, pointer: CGPoint(x: 10, y: 10))
