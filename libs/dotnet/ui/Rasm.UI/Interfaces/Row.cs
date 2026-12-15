@@ -31,17 +31,17 @@ public closed record Row<TState> where TState : notnull {
 
     public static Items<TState, T> Each<T>(Expression<Func<TState, Seq<T>>> member) where T : notnull => new(Property.Of(member));
 
-    public static Command<TState> Change(string name, Func<TState, Fin<TState>> change) => new Change<TState>(change) { Name = name };
+    public static Change<TState> Change(string name, Func<TState, Fin<TState>> change) => new(change) { Name = name };
 
-    public static Command<TState> Run(string name, Func<TState, Fin<IO<Unit>>> run) => new Effect<TState>(run) { Name = name };
+    public static Effect<TState> Run(string name, Func<TState, Fin<IO<Unit>>> run) => new(run) { Name = name };
 
     public static Offer<TState, T> Choose<T>(string name, Func<TState, Seq<T>> offered, Func<TState, T, Fin<TState>> change) where T : notnull
         => new(offered, change) { Name = name };
 
     public static Display<TState> At<T>(string name, Func<TState, Spot, Option<T>> reading, Option<Scale> scale = default) where T : notnull
-        => new((state, spot) => spot.Map(View (at) => new Reading<T>(new Bound<T>(new Key.Named(name), name, reading(state, at), _ => IO.fail<Unit>(Fault.Of(UIReason.Derived, name))) {
-            Domain = scale.Map(static Domain<T> (held) => new Domain<T>.Measured(held)).IfNone(() => new Domain<T>.Any()),
-        }))) { Name = name };
+        => new((state, spot) => spot.Map(View (at) => new Reading<T>(scale.Fold(
+            new Bound<T>(new Key.Named(name), name, reading(state, at), _ => IO.fail<Unit>(Fault.Of(UIReason.Derived, name))),
+            static (bound, held) => bound with { Domain = new Domain<T>.Measured(held) })))) { Name = name };
 
     public static Display<TState> Show(string name, Func<TState, View> view) => new((state, _) => Some(view(state))) { Name = name };
 
