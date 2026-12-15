@@ -1,0 +1,150 @@
+#pragma once
+
+#include <boost/scope/unique_resource.hpp>
+#include <dispatch/dispatch.h>
+
+#include <array>
+#include <concepts>
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <type_traits>
+
+#include "rhino/interactive/gestures/constraints.hpp"
+#include "rhino/interactive/gestures/pointers.hpp"
+#include "rhino/interactive/lists/formats.h"
+#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/model.hpp"
+#include "rhino/values/errors.hpp"
+
+namespace rhino::interactive::gestures {
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+// --- [LOWERING]
+
+struct Cancel_source {
+    auto operator()(dispatch_source_t source) const noexcept -> void { dispatch_source_cancel(source); }
+};
+
+class Lowering {
+public:
+    Lowering(const std::shared_ptr<scene::List>& list, std::span<const std::uint32_t> components, std::optional<std::uint32_t> part);
+
+    auto components() const noexcept -> const auto& { return edit_->components; }
+
+    auto mark(scene::Clock::time_point at) -> void;
+
+    auto stop() -> void;
+
+private:
+    struct Loop;
+    std::shared_ptr<Loop> loop_;
+    boost::scope::unique_resource<dispatch_source_t, Cancel_source> source_;
+    std::shared_ptr<scene::Active_edit> edit_;
+};
+
+// --- [GETTERS]
+
+class Defined_drag;
+
+class Subject {
+public:
+    Subject() = default;
+    Subject(Subject&&) = delete("getter holds the subject by reference");
+    auto operator=(Subject&&) -> Subject& = delete("getter holds the subject by reference");
+    virtual ~Subject();
+
+    virtual auto on_press(Defined_drag& getter, CRhinoViewport& viewport, const Pointer& pointer) -> void = 0;
+
+    virtual auto on_move(CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<std::optional<ON_Xform>, values::Rhino_error> = 0;
+
+    virtual auto on_draw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point, scene::Clock::time_point now) -> void = 0;
+
+    virtual auto grip_scales() const -> std::optional<std::array<double, scene::coordinates>> { return std::nullopt; }
+
+    virtual auto pane() const -> std::optional<Pane> = 0;
+
+    virtual auto prompt() const -> ON_wString = 0;
+};
+
+class Defined_drag final : public CRhinoGetXform {
+public:
+    static auto run(Subject& subject, std::uint32_t document, std::optional<const Settings&> pressed = std::nullopt) -> std::expected<Drag_result, values::Rhino_error>;
+
+    auto configure(const Settings& settings) -> std::expected<void, values::Rhino_error>;
+
+    auto CalculateTransform(CRhinoViewport& viewport, const ON_3dPoint& point, ON_Xform& xform) -> BOOL32 override;
+
+    auto OnMouseDown(CRhinoViewport& viewport, UINT flags, const ON_3dPoint& point, const ON_2iPoint* window) -> void override;
+
+    auto OnMouseMove(CRhinoViewport& viewport, UINT flags, const ON_3dPoint& point, const ON_2iPoint* window) -> void override;
+
+    auto DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void override;
+
+private:
+    struct Sampled {
+        Pointer pointer;
+        unsigned int viewport;
+        std::optional<std::expected<std::optional<ON_Xform>, values::Rhino_error>> motion{};
+    };
+
+    explicit Defined_drag(Subject& subject);
+
+    auto get(decltype(scene::Clock::now)& clock) -> std::expected<Drag_result, values::Rhino_error>;
+
+    auto sample(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, scene::Clock::time_point now) const -> std::expected<Sampled, values::Rhino_error>;
+
+    auto show_feedback(bool shown) -> void { const_cast<CRhinoXformObjectList&>(ObjectList()).EnableDisplayFeedback(shown); }
+
+    Subject& subject_;
+    Snap_exclusions exclusions_;
+    std::expected<Sampled, values::Rhino_error> sampled_{std::unexpect, values::Rhino_error::missing};
+};
+
+class Resolver final {
+public:
+    Resolver(const Settings& settings, std::uint32_t document);
+    Resolver(Resolver&&) = delete("the getter and preview list belong to one hold");
+    auto operator=(Resolver&&) -> Resolver& = delete("the getter and preview list belong to one hold");
+    ~Resolver();
+
+    auto configured() const noexcept -> std::expected<void, values::Rhino_error> { return configured_; }
+
+    auto at(const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> std::expected<Pointer, values::Rhino_error>;
+
+    auto preview(const ON_Xform& xform) -> void;
+
+private:
+    CRhinoGetPoint getter_;
+    CRhinoXformObjectList previews_;
+    Snap_exclusions exclusions_;
+    std::expected<void, values::Rhino_error> configured_;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SUBJECTS]
+
+auto format_of(const scene::List& list [[clang::lifetimebound]], std::uint32_t component) -> const rasm_rhino_format&;
+
+auto step_of(const scene::List& list, std::uint32_t part) -> std::optional<std::uint32_t>;
+
+// --- [ROUTES]
+
+template <std::invocable Step>
+auto settle(Step& step) -> std::invoke_result_t<Step&>::value_type {
+    auto settled = std::views::iota(std::uint64_t{0}) | std::views::transform([&step](std::uint64_t) { return std::invoke(step); }) | std::views::join;
+    return *settled.begin();
+}
+
+auto gizmo(scene::Scene& state, std::shared_ptr<scene::List> list, const CRhinoDoc& document, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+
+auto drag(scene::Scene& state, const std::shared_ptr<scene::List>& list, std::uint32_t part, const CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now)
+    -> CRhinoCommand::result;
+
+}

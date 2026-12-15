@@ -21,15 +21,26 @@
 #include <variant>
 #include <vector>
 
-#include "rhino/core/decoding.hpp"
-#include "rhino/core/interop.hpp"
-#include "rhino/core/status.hpp"
-#include "rhino/interactive/gestures/drags.hpp"
+#include "rhino/interactive/gestures/constraints.hpp"
+#include "rhino/interactive/gestures/pointers.hpp"
+#include "rhino/interactive/gestures/solvers.hpp"
+#include "rhino/interactive/gestures/transforms.hpp"
+#include "rhino/interactive/lists/formats.h"
+#include "rhino/interactive/lists/motions.h"
+#include "rhino/interactive/lists/parts.h"
+#include "rhino/interactive/lists/pools.h"
+#include "rhino/interactive/lists/rulers.h"
+#include "rhino/interactive/lists/scalars.h"
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/interactive/scene/formats.hpp"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/values/decoding.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/interop.hpp"
+#include "rhino/values/outcomes.hpp"
+#include "rhino/values/records.h"
 
-namespace rasm::rhino::input {
+namespace rhino::interactive::gestures {
 
 namespace {
 
@@ -82,9 +93,9 @@ auto resolution_of(Holding& held) -> Resolution {
 
 // --- [VIEWS]
 
-auto evaluation_at(scene::List& list, const CRhinoViewport& viewport, scene::Clock::time_point now) -> std::expected<std::reference_wrapper<scene::Evaluation>, Refusal> {
-    return require(list.evaluation(viewport.RuntimeSerialNumber()).has_value(), Refusal::declined)
-        .and_then([&viewport] { return present(viewport.DisplayPipeline(), Refusal::declined); })
+auto evaluation_at(scene::List& list, const CRhinoViewport& viewport, scene::Clock::time_point now) -> std::expected<std::reference_wrapper<scene::Evaluation>, values::Rhino_error> {
+    return values::require(list.evaluation(viewport.RuntimeSerialNumber()).has_value(), values::Rhino_error::declined)
+        .and_then([&viewport] { return values::present(viewport.DisplayPipeline(), values::Rhino_error::declined); })
         .transform([&list, now](CRhinoDisplayPipeline& pipeline) { return std::ref(scene::evaluation_of(list, pipeline, now)); });
 }
 
@@ -301,16 +312,14 @@ auto follow_motion(scene::Evaluation& evaluation, Holding& held, const Pointer& 
     const scene::Rows& rows = *list.rows;
     const scene::Reader reader{list, evaluation, drag.part};
     const scene::Reader base{drag.base.snapshot, drag.base.evaluation, drag.part};
-    const rasm_rhino_frame_kind kind = reader.row().frame_kind;
     const std::span<const rasm_rhino_motion> motions = scene::drag_slice(rows, drag.part, rows.motions, &rasm_rhino_drag::motions);
     const auto rolling = [&](const ON_3dPoint& place) {
         const ON_3dPoint pixel = evaluation.screen * place;
         return viewport->MouseTrackballVector(static_cast<int>(std::lround(pixel.x * evaluation.dpi)), static_cast<int>(std::lround(pixel.y * evaluation.dpi)));
     };
-    const bool rolls = viewport && kind != rasm_rhino_frame_kind_screen
-                       && std::ranges::any_of(motions, [](const rasm_rhino_motion& motion) { return motion.kind == rasm_rhino_motion_kind_rotate && std::popcount(motion.axes) > 1; });
+    const bool rolls = viewport && std::ranges::any_of(motions, [](const rasm_rhino_motion& motion) { return motion.kind == rasm_rhino_motion_kind_rotate && std::popcount(motion.axes) > 1; });
     const auto trackball = rolls ? std::optional{std::array{rolling(drag.sampled), rolling(pointer.point)}} : std::nullopt;
-    const bool geared = !from_start && (kind == rasm_rhino_frame_kind_screen || kind == rasm_rhino_frame_kind_facing);
+    const bool geared = !from_start && reader.row().frame_kind == rasm_rhino_frame_kind_facing;
     drag.geared = geared ? drag.geared + ((pointer.point - drag.sampled) * gear_of(pointer.modifiers)) : pointer.point;
     drag.sampled = pointer.point;
     const Resolution resolution = resolution_of(held);
@@ -327,7 +336,7 @@ auto follow_motion(scene::Evaluation& evaluation, Holding& held, const Pointer& 
                 .ray = pointer.ray,
                 .trackball = trackball,
                 .transform = from_start,
-                .constrained = pointer.snap.has_value() || drag.settings.constraint.visit(Overloaded{[](std::monostate) { return false; }, [](const auto&) { return true; }}),
+                .constrained = pointer.snap.has_value() || drag.settings.constraint.visit(values::Overloaded{[](std::monostate) { return false; }, [](const auto&) { return true; }}),
                 .snapped = pointer.snap.has_value() || from_start.has_value()
             },
             resolution.currents,
@@ -354,7 +363,7 @@ auto follow_motion(scene::Evaluation& evaluation, Holding& held, const Pointer& 
                                          : std::clamp(round_to(rows.components[component], held.increments.find(component)->second, inside, 0.0), limit.Min(), limit.Max());
             const auto captured = [&](const Magnet& magnet) {
                 const auto kept = drag.capture.and_then([&magnet](const Capture& last) { return last.magnet == magnet ? std::optional{last.name} : std::nullopt; });
-                const auto name = [&] { return name_of(reader, magnet, borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(held.document))); };
+                const auto name = [&] { return name_of(reader, magnet, values::borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(held.document))); };
                 return Capture{.at = placement_of(base, scene::slice(base.rows().motions, base.row().motions), values) * (drag.inverse * drag.start), .name = kept ? *kept : name(), .magnet = magnet};
             };
             return Resolving{
@@ -397,12 +406,14 @@ auto assign_alone(Holding& held, std::uint32_t component, double value, scene::C
 
 // --- [PRESSING]
 
-auto writes_of(const scene::Rows& rows, std::uint32_t part) -> std::expected<std::vector<std::uint32_t>, Refusal> {
+auto writes_of(const scene::Rows& rows, std::uint32_t part) -> std::expected<std::vector<std::uint32_t>, values::Rhino_error> {
     const rasm_rhino_part& row = rows.parts[part];
     std::vector<std::uint32_t> writes;
     std::ranges::set_union(rows.facts[part].writes, scene::indices_of(row.step), std::back_inserter(writes));
     const bool enabled = !magic_enum::enum_flags_test(row.flags, rasm_rhino_part_flags_disabled) && !magic_enum::enum_flags_test(rows.presence, rasm_rhino_presence_flags_disabled);
-    return require(enabled && !std::ranges::all_of(writes, std::bind_front(scene::is_locked, std::cref(rows))), Refusal::declined).transform([&writes] { return std::move(writes); });
+    return values::require(enabled && !std::ranges::all_of(writes, std::bind_front(scene::is_locked, std::cref(rows))), values::Rhino_error::declined).transform([&writes] {
+        return std::move(writes);
+    });
 }
 
 auto start_of(const scene::Reader& reader, const rasm_rhino_motion& motion, std::span<const double> initials) -> Motion_start {
@@ -418,7 +429,8 @@ auto start_of(const scene::Reader& reader, const rasm_rhino_motion& motion, std:
     };
 }
 
-auto press_at(const std::shared_ptr<scene::List>& list, std::uint32_t part, const Pointer& pointer, std::uint32_t document, std::invocable auto evaluate_at) -> std::expected<Hold, Refusal> {
+auto press_at(const std::shared_ptr<scene::List>& list, std::uint32_t part, const Pointer& pointer, std::uint32_t document, std::invocable auto evaluate_at)
+    -> std::expected<Hold, values::Rhino_error> {
     scene::List& target = *list;
     const scene::Rows& rows = *target.rows;
     const auto acquire = [&](const std::vector<std::uint32_t>& writes, scene::Evaluation& evaluation) {
@@ -465,7 +477,7 @@ auto press_at(const std::shared_ptr<scene::List>& list, std::uint32_t part, cons
             return Hold{new Holding{.list = list, .lowering = std::move(lowering), .increments = std::move(increments), .drag = std::move(drag), .document = document}};
         });
     };
-    return require(part < rows.parts.size(), Refusal::out_of_range).and_then([&] { return writes_of(rows, part); }).and_then([&](const auto& writes) {
+    return values::require(part < rows.parts.size(), values::Rhino_error::out_of_range).and_then([&] { return writes_of(rows, part); }).and_then([&](const auto& writes) {
         return std::invoke(evaluate_at).and_then([&](scene::Evaluation& evaluation) { return acquire(writes, evaluation); });
     });
 }
@@ -474,19 +486,20 @@ auto press_at(const std::shared_ptr<scene::List>& list, std::uint32_t part, cons
 
 // --- [VALUES]
 
-auto press(const std::shared_ptr<scene::List>& list, std::uint32_t part, const CRhinoViewport& viewport, const Pointer& pointer, std::uint32_t document) -> std::expected<Hold, Refusal> {
+auto press(const std::shared_ptr<scene::List>& list, std::uint32_t part, const CRhinoViewport& viewport, const Pointer& pointer, std::uint32_t document) -> std::expected<Hold, values::Rhino_error> {
     return press_at(list, part, pointer, document, [&] { return evaluation_at(*list, viewport, pointer.at); });
 }
 
-auto press(const std::shared_ptr<scene::List>& list, std::uint32_t part, const ON_3dPoint& origin, std::uint32_t document, scene::Clock::time_point now) -> std::expected<Hold, Refusal> {
-    return press_at(
-        list, part, Pointer{.point = origin, .at = now}, document, [&] { return std::expected<std::reference_wrapper<scene::Evaluation>, Refusal>{std::ref(scene::viewless(*list, now))}; });
+auto press(const std::shared_ptr<scene::List>& list, std::uint32_t part, const ON_3dPoint& origin, std::uint32_t document, scene::Clock::time_point now) -> std::expected<Hold, values::Rhino_error> {
+    return press_at(list, part, Pointer{.point = origin, .at = now}, document, [&] {
+        return std::expected<std::reference_wrapper<scene::Evaluation>, values::Rhino_error>{std::ref(scene::viewless(*list, now))};
+    });
 }
 
-auto press(const std::shared_ptr<scene::List>& list, std::span<const std::uint32_t> components, std::uint32_t document) -> std::expected<Hold, Refusal> {
+auto press(const std::shared_ptr<scene::List>& list, std::span<const std::uint32_t> components, std::uint32_t document) -> std::expected<Hold, values::Rhino_error> {
     const scene::Rows& rows = *list->rows;
-    return require(std::ranges::all_of(components, [&rows](std::uint32_t component) { return component < rows.components.size(); }), Refusal::out_of_range)
-        .and_then([&] { return require(!std::ranges::all_of(components, [&rows](std::uint32_t component) { return scene::is_locked(rows, component); }), Refusal::declined); })
+    return values::require(std::ranges::all_of(components, [&rows](std::uint32_t component) { return component < rows.components.size(); }), values::Rhino_error::out_of_range)
+        .and_then([&] { return values::require(!std::ranges::all_of(components, [&rows](std::uint32_t component) { return scene::is_locked(rows, component); }), values::Rhino_error::declined); })
         .transform([&] {
             std::flat_map<std::uint32_t, double> increments = components
                                                               | std::views::transform([&rows](std::uint32_t component) { return std::pair{component, rows.components[component].increment}; })
@@ -496,13 +509,13 @@ auto press(const std::shared_ptr<scene::List>& list, std::span<const std::uint32
         });
 }
 
-auto move(Holding& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<void, Refusal> {
-    return require(scene::drag_of(*held.list->rows, held.part()).has_value(), Refusal::declined)
+auto move(Holding& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<void, values::Rhino_error> {
+    return values::require(scene::drag_of(*held.list->rows, held.part()).has_value(), values::Rhino_error::declined)
         .and_then([&] { return evaluation_at(*held.list, viewport, pointer.at); })
         .transform([&](scene::Evaluation& evaluation) { follow_motion(evaluation, held, pointer, viewport); });
 }
 
-auto apply_move(Holding& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<ON_Xform, Refusal> {
+auto apply_move(Holding& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<ON_Xform, values::Rhino_error> {
     return move(held, viewport, pointer).transform([&] {
         const scene::Reader base{held.drag->base.snapshot, held.drag->base.evaluation, held.drag->part};
         const auto currents = std::span{held.drag->workspace}.first(held.drag->initials.size());
@@ -511,17 +524,19 @@ auto apply_move(Holding& held, const CRhinoViewport& viewport, const Pointer& po
     });
 }
 
-auto apply_move(Holding& held, const ON_Xform& from_start, scene::Clock::time_point now) -> std::expected<void, Refusal> {
-    return require(held.drag && from_start.IsValid(), Refusal::declined).and_then([&] {
+auto apply_move(Holding& held, const ON_Xform& from_start, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error> {
+    return values::require(held.drag && from_start.IsValid(), values::Rhino_error::declined).and_then([&] {
         const ON_3dPoint point = from_start * held.drag->start;
-        return require(point.IsValid(), Refusal::invalid).transform([&] { follow_motion(scene::viewless(*held.list, now), held, Pointer{.point = point, .at = now}, std::nullopt, from_start); });
+        return values::require(point.IsValid(), values::Rhino_error::invalid).transform([&] {
+            follow_motion(scene::viewless(*held.list, now), held, Pointer{.point = point, .at = now}, std::nullopt, from_start);
+        });
     });
 }
 
-auto apply_move(Holding& held, std::uint32_t component, double value, scene::Clock::time_point now) -> std::expected<void, Refusal> {
-    return require(held.increments.contains(component) && !scene::is_locked(*held.list->rows, component), Refusal::declined).and_then([value] { return valid(value); }).transform([&](double accepted) {
-        std::invoke(held.drag ? assign_joined : assign_alone, held, component, accepted, now);
-    });
+auto apply_move(Holding& held, std::uint32_t component, double value, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error> {
+    return values::require(held.increments.contains(component) && !scene::is_locked(*held.list->rows, component), values::Rhino_error::declined)
+        .and_then([value] { return values::valid(value); })
+        .transform([&](double accepted) { std::invoke(held.drag ? assign_joined : assign_alone, held, component, accepted, now); });
 }
 
 auto step_value(const scene::List& list, std::uint32_t component, double value, double steps) -> double {
@@ -551,6 +566,81 @@ auto gear_of(std::uint32_t modifiers) -> double {
         return (static_cast<NSEventModifierFlags>(modifiers) & flag) != 0U && std::isnormal(aids.m_nudge_key_step) && std::isnormal(step) ? step / aids.m_nudge_key_step : 1.0;
     };
     return ratio(NSEventModifierFlagShift, aids.m_shift_nudge_key_step) * ratio(NSEventModifierFlagCommand, aids.m_ctrl_nudge_key_step);
+}
+
+// --- [EVENTS]
+
+namespace {
+
+auto encode(const Event& event, std::span<const double> values) -> rasm_rhino_display_event {
+    return {
+        .values = values.data(),
+        .text = {.units = event.text.data(), .count = event.text.size()},
+        .replacement = event.replacement ? &*event.replacement : nullptr,
+        .value_count = values.size(),
+        .xform = std::bit_cast<rasm_rhino_xform>(event.xform),
+        .point = std::bit_cast<rasm_rhino_point>(event.point),
+        .object = event.object,
+        .component = event.component,
+        .edit = event.edit,
+        .kind = event.kind,
+        .reserved = 0U,
+        .parts = nullptr,
+        .part_count = 0U
+    };
+}
+
+auto values_for(const scene::List& list, rasm_rhino_display_event_kind kind) -> std::vector<double> {
+    return kind == rasm_rhino_display_event_kind_moved || kind == rasm_rhino_display_event_kind_dropped ? scene::values_of(list, &scene::Value::current) : std::vector<double>{};
+}
+
+auto release(Holding& held, scene::Clock::time_point now) -> void {
+    held.lowering.stop();
+    interact(*held.list, now, [&held](scene::Interaction& next) { next.pressed = next.pressed.and_then([&held](scene::Press pressed) { return held.drag ? std::nullopt : std::optional{pressed}; }); });
+    scene::settle(*held.list);
+}
+
+auto abandon(scene::List& list, std::uint32_t document) -> void {
+    scene::restore(list);
+    notify(list, {.object = {.document = document, .id = {}}, .kind = rasm_rhino_display_event_kind_canceled});
+    scene::redraw(list);
+}
+
+}
+
+auto raise(const scene::List& list, const Event& event) -> std::expected<void, values::Rhino_error> { return list.registration.ask(encode(event, values_for(list, event.kind))); }
+
+auto notify(const scene::List& list, const Event& event) -> void { list.registration.notify(encode(event, values_for(list, event.kind))); }
+
+auto result_of(const std::expected<void, values::Rhino_error>& outcome) noexcept -> CRhinoCommand::result {
+    return outcome ? CRhinoCommand::success : outcome.error() == values::Rhino_error::declined ? CRhinoCommand::cancel : CRhinoCommand::failure;
+}
+
+auto Cancel_hold::operator()(Holding* held) const noexcept -> void {
+    const std::unique_ptr<Holding> owned{held};
+    const auto now = scene::Clock::now();
+    values::contain([&owned, now] {
+        release(*owned, now);
+        abandon(*owned->list, owned->document);
+    });
+}
+
+auto drop(Hold held, scene::Clock::time_point now, std::optional<void*&> replacement) -> std::expected<void, values::Rhino_error> {
+    const std::unique_ptr<Holding> owned{held.release()};
+    scene::List& list = *owned->list;
+    release(*owned, now);
+    const auto outcome = raise(list, {.replacement = replacement, .object = {.document = owned->document, .id = {}}, .kind = rasm_rhino_display_event_kind_dropped})
+                             .or_else([&](values::Rhino_error refusal) -> std::expected<void, values::Rhino_error> {
+                                 abandon(list, owned->document);
+                                 return std::unexpected{refusal};
+                             });
+    scene::hold(list);
+    return outcome;
+}
+
+auto dismiss(Hold held, scene::Clock::time_point now) -> void {
+    const std::unique_ptr<Holding> owned{held.release()};
+    std::ranges::for_each(values::borrowed(owned.get()), [now](Holding& ended) { release(ended, now); });
 }
 
 }

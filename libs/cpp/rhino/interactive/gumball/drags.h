@@ -3,19 +3,19 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "rhino/core/runtime.h"
+#include "rhino/interactive/gumball/frames.h"
+#include "rhino/values/errors.h"
+#include "rhino/values/records.h"
 
-RASM_RHINO_BEGIN
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma clang assume_nonnull begin
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [HOST_VALUES]
-
 typedef int32_t rasm_rhino_gumball_mode;
-
-typedef int32_t rasm_rhino_gumball_scale_mode;
-
-// --- [APPEARANCE]
 
 typedef enum __attribute__((flag_enum)) rasm_rhino_gumball_control_flags : uint32_t {
     rasm_rhino_gumball_control_flags_none = 0U,
@@ -53,6 +53,8 @@ typedef enum __attribute__((flag_enum)) rasm_rhino_gumball_menu : uint32_t {
     rasm_rhino_gumball_menu_align_view = 1U << 15U
 } rasm_rhino_gumball_menu;
 
+typedef enum rasm_rhino_gumball_drag_kind : uint32_t { rasm_rhino_gumball_drag_kind_stepped, rasm_rhino_gumball_drag_kind_whole } rasm_rhino_gumball_drag_kind;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct rasm_rhino_gumball_sizes {
@@ -83,13 +85,6 @@ typedef struct rasm_rhino_gumball_appearance {
     uint32_t extend_axes;
 } rasm_rhino_gumball_appearance;
 
-typedef struct rasm_rhino_gumball_frame {
-    rasm_rhino_plane plane;
-    rasm_rhino_vector scale_grip_distance;
-    rasm_rhino_gumball_scale_mode scale_mode;
-    uint32_t reserved;
-} rasm_rhino_gumball_frame;
-
 typedef struct rasm_rhino_gumball {
     rasm_rhino_gumball_frame frame;
     rasm_rhino_gumball_appearance appearance;
@@ -101,6 +96,8 @@ typedef struct rasm_rhino_gumball {
     double turn_step;
     uint32_t document;
     rasm_rhino_gumball_menu menu;
+    rasm_rhino_gumball_drag_kind kind;
+    uint32_t reserved;
 } rasm_rhino_gumball;
 
 typedef struct rasm_rhino_gumball_drag {
@@ -112,9 +109,10 @@ typedef struct rasm_rhino_gumball_drag {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_gumball_frame_read(
-    uint32_t document, const rasm_rhino_uuid* _Nullable objects, size_t object_count, const rasm_rhino_plane* _Nullable plane, rasm_rhino_gumball_frame* frame);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_gumball_drag_run(const rasm_rhino_gumball* gumball, rasm_rhino_gumball_drag* drag, rasm_rhino_rows command_text);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_gumball_drag_run(const rasm_rhino_gumball* spec, rasm_rhino_gumball_drag* drag);
+#pragma clang assume_nonnull end
 
-RASM_RHINO_END
+#ifdef __cplusplus
+}
+#endif

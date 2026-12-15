@@ -1,3 +1,5 @@
+#include "rhino/interactive/gestures/edge_slides.h"
+
 #include <benchmark/state.h>
 
 #include <algorithm>
@@ -13,10 +15,9 @@
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
 #include "cases.hpp"
-#include "rhino/modeling/modeling.h"
 #include "rhino/runtime.hpp"
 
-namespace rasm::bench::modeling {
+namespace rasm::bench::interactive {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -44,14 +45,14 @@ namespace rasm::bench::modeling {
         }) | std::views::transform([&](auto index) {
             return static_cast<int>(edges[index]->m_id);
         }) | std::ranges::to<std::vector>();
-        std::unique_ptr<rasm_rhino_edge_slider, Releases<rasm_rhino_modeling_edge_slider_destroy>> slider;
-        const auto created = rasm_rhino_modeling_edge_slider_create(&subd, selected.data(), selected.size(), nullptr, 0U, ON_ZERO_TOLERANCE, std::out_ptr(slider));
+        std::unique_ptr<rasm_rhino_edge_slider, Releases<rasm_rhino_edge_slider_destroy>> slider;
+        const auto created = rasm_rhino_edge_slider_create(&subd, selected.data(), selected.size(), nullptr, 0U, ON_ZERO_TOLERANCE, std::out_ptr(slider));
         verify_oracle(state, created == rasm_rhino_status_done && std::ssize(selected) == sides, "could not bind the middle edge ring");
         const rasm_rhino_edge_slide slide{.amount = 0.0, .smoothness = 0.0, .across = true, .absolute = absolute, .reserved = {}};
         const auto moved = measure_batch(state, std::ssize(heights), [&] {
             return std::ranges::all_of(heights, [&](double height) {
-                rasm_rhino_edge_slider_track_result result{};
-                const auto status = rasm_rhino_modeling_edge_slider_track(slider.get(), {.x = 4.0, .y = 0.0, .z = height}, slide, &result);
+                rasm_rhino_edge_slide_track result{};
+                const auto status = rasm_rhino_edge_slider_track(slider.get(), {.x = 4.0, .y = 0.0, .z = height}, slide, &result);
                 const std::unique_ptr<ON_Geometry> geometry{static_cast<ON_Geometry*>(result.geometry)};
                 const double expected = absolute ? 1.0 : height < levels[1] ? 0.5 : 0.25;
                 return status == rasm_rhino_status_done && geometry && std::abs(std::abs(result.slide.amount) - expected) < ON_SQRT_EPSILON;

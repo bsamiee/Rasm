@@ -1,0 +1,252 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <flat_map>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <utility>
+#include <vector>
+
+#include "rhino/interactive/gestures/constraints.hpp"
+#include "rhino/interactive/gestures/pointers.hpp"
+#include "rhino/interactive/gestures/transforms.hpp"
+#include "rhino/interactive/lists/motions.h"
+#include "rhino/interactive/lists/pools.h"
+#include "rhino/interactive/lists/rulers.h"
+#include "rhino/interactive/lists/scalars.h"
+#include "rhino/interactive/lists/styles.h"
+#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/model.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/records.h"
+
+namespace rhino::interactive::gestures {
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+inline constexpr std::uint32_t hold_inputs = 1U << std::to_underlying(rasm_rhino_input_kind_hold);
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+// --- [MOTION]
+
+struct Frame {
+    ON_Plane plane;
+    std::array<ON_3dVector, scene::coordinates> directions;
+    std::array<std::size_t, scene::coordinates> slots;
+    std::size_t count;
+
+    auto axes() const [[clang::lifetimebound]] -> std::span<const std::size_t> { return std::span{slots}.first(count); }
+};
+
+struct Motion_start {
+    Frame frame;
+    ON_Xform inverse;
+    std::shared_ptr<const ON_Curve> rail{};
+    std::optional<double> length{};
+};
+
+struct Located_ruler {
+    std::uint32_t primitive;
+    std::reference_wrapper<const rasm_rhino_ruler> row;
+};
+
+struct Candidate {
+    double value;
+    std::optional<Located_ruler> ruler{};
+};
+
+struct Sample {
+    ON_Line ray;
+    std::optional<std::array<ON_3dVector, 2>> trackball;
+    std::optional<ON_Xform> transform{};
+    bool constrained{};
+    bool snapped{};
+};
+
+// --- [EVENTS]
+
+struct Event {
+    ON_Xform xform{ON_Xform::IdentityTransformation};
+    ON_3dPoint point{ON_3dPoint::Origin};
+    std::span<const std::uint16_t> text{};
+    std::optional<void*&> replacement{};
+    rasm_rhino_object object{};
+    rasm_rhino_component_index component{std::bit_cast<rasm_rhino_component_index>(ON_COMPONENT_INDEX::UnsetComponentIndex)};
+    std::uint32_t edit{};
+    rasm_rhino_display_event_kind kind;
+};
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+struct Anchor_key {
+    ON_Xform before;
+    ON_3dPoint after;
+    std::uint64_t held;
+    std::uint64_t candidates;
+
+    auto operator==(const Anchor_key&) const -> bool = default;
+};
+
+struct Anchors {
+    Anchor_key key;
+    std::vector<ON_2dPoint> points;
+};
+
+struct Caption_key {
+    ON_wString text;
+    std::shared_ptr<const scene::Rows> rows;
+    const rasm_rhino_style* style;
+    std::array<double, 2> measures;
+
+    auto operator==(const Caption_key&) const -> bool = default;
+};
+
+struct Caption {
+    Caption_key key;
+    scene::Run run;
+};
+
+struct Drag {
+    Settings settings;
+    scene::Drag_base base;
+    std::vector<double> initials;
+    std::vector<double> workspace;
+    std::vector<Motion_start> motions;
+    std::vector<rasm_rhino_motion> outer;
+    std::vector<rasm_rhino_range> frames;
+    std::vector<std::uint32_t> order;
+    std::vector<rasm_rhino_join> joins;
+    std::vector<Candidate> candidates{};
+    std::optional<Anchors> anchors{};
+    std::optional<Capture> capture{};
+    ON_Xform inverse;
+    ON_3dPoint start;
+    ON_3dPoint sampled;
+    ON_3dPoint geared;
+    std::uint32_t part;
+    std::uint32_t primary;
+    bool clamped{};
+};
+
+struct Holding {
+    std::shared_ptr<scene::List> list;
+    Lowering lowering;
+    std::flat_map<std::uint32_t, double> increments;
+    std::optional<Drag> drag{};
+    std::uint32_t document;
+
+    auto part() const -> std::optional<std::uint32_t> {
+        return drag.transform([](const Drag& held) { return held.part; });
+    }
+};
+
+struct Cancel_hold {
+    auto operator()(Holding* held) const noexcept -> void;
+};
+
+struct Hold final : std::unique_ptr<Holding, Cancel_hold> {
+    using unique_ptr::unique_ptr;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SHOWING]
+
+auto measured(std::optional<Caption>& held [[clang::lifetimebound]], const Caption_key& caption) -> const scene::Run&;
+
+template <std::invocable<scene::Interaction&> Change>
+auto interact(scene::List& list, scene::Clock::time_point now, Change change) -> void {
+    const auto changed = [&] -> std::optional<scene::Interaction> {
+        scene::Interaction next = list.interaction;
+        std::invoke(change, next);
+        return next == list.interaction ? std::nullopt : std::optional{next};
+    };
+    std::ranges::for_each(changed(), [&](const scene::Interaction& next) {
+        scene::enter(list, next, now);
+        scene::redraw(list);
+    });
+}
+
+// --- [SOLVING]
+
+inline auto signed_turn(const ON_3dVector& from, const ON_3dVector& to, const ON_3dVector& axis) noexcept -> double {
+    const ON_3dVector start = from.UnitVector();
+    const ON_3dVector end = to.UnitVector();
+    return std::atan2(ON_CrossProduct(start, end) * axis, start * end);
+}
+
+inline auto stepped(double value, double increment) noexcept -> double {
+    const double snapped = increment > 0.0 ? std::round(value / increment) * increment : value;
+    return std::isfinite(snapped) ? snapped : value;
+}
+
+auto placement_of(const scene::Reader& reader, std::span<const rasm_rhino_motion> motions, std::span<const double> values) -> ON_Xform;
+
+auto outer_of(const scene::Reader& reader) -> std::vector<rasm_rhino_motion>;
+
+inline auto rulers_of(const scene::Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part, std::uint32_t component) {
+    return scene::drag_slice(rows, part, rows.motions, &rasm_rhino_drag::motions) | std::views::filter([component](const rasm_rhino_motion& motion) {
+        return motion.kind == rasm_rhino_motion_kind_along && scene::contains(motion.components, component);
+    }) | std::views::transform([&rows](const rasm_rhino_motion& motion) {
+        return rows.rulers | std::views::transform([&rows](std::uint32_t primitive) {
+            const auto ruler = scene::as<rasm_rhino_ruler>(rows.primitives[primitive]);
+            return Located_ruler{.primitive = primitive, .row = std::cref(*ruler)};
+        }) | std::views::filter([rail = motion.rail](const Located_ruler& ruler) { return ruler.row.get().rail == rail; });
+    }) | std::views::join;
+}
+
+inline auto gauge_of(const scene::Reader& reader) -> const ON_Xform& { return reader.evaluation().screen; }
+
+auto increment_of(const scene::Reader& reader, std::uint32_t component) -> double;
+
+auto invert(const scene::Reader& reader, const Drag& drag, const Sample& sample, std::span<const double> currents, std::span<double> requested, const std::flat_map<std::uint32_t, double>& increments)
+    -> void;
+
+// --- [VALUES]
+
+auto press(const std::shared_ptr<scene::List>& list, std::uint32_t part, const CRhinoViewport& viewport, const Pointer& pointer, std::uint32_t document) -> std::expected<Hold, values::Rhino_error>;
+
+auto press(const std::shared_ptr<scene::List>& list, std::uint32_t part, const ON_3dPoint& origin, std::uint32_t document, scene::Clock::time_point now) -> std::expected<Hold, values::Rhino_error>;
+
+auto press(const std::shared_ptr<scene::List>& list, std::span<const std::uint32_t> components, std::uint32_t document) -> std::expected<Hold, values::Rhino_error>;
+
+auto move(Holding& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<void, values::Rhino_error>;
+
+auto apply_move(Holding& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<ON_Xform, values::Rhino_error>;
+
+auto apply_move(Holding& held, const ON_Xform& from_start, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+
+auto apply_move(Holding& held, std::uint32_t component, double value, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+
+auto step_value(const scene::List& list, std::uint32_t component, double value, double steps) -> double;
+
+auto increments_across(const scene::List& list, std::uint32_t component) -> double;
+
+auto rest_of(const scene::List_snapshot& list, std::uint32_t component) -> std::optional<double>;
+
+auto gear_of(std::uint32_t modifiers) -> double;
+
+// --- [EVENTS]
+
+auto raise(const scene::List& list, const Event& event) -> std::expected<void, values::Rhino_error>;
+
+auto notify(const scene::List& list, const Event& event) -> void;
+
+auto result_of(const std::expected<void, values::Rhino_error>& outcome) noexcept -> CRhinoCommand::result;
+
+auto drop(Hold held, scene::Clock::time_point now, std::optional<void*&> replacement = std::nullopt) -> std::expected<void, values::Rhino_error>;
+
+auto dismiss(Hold held, scene::Clock::time_point now) -> void;
+
+}

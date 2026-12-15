@@ -1,3 +1,5 @@
+#include "rhino/interactive/gestures/solvers.hpp"
+
 #include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
@@ -7,6 +9,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <flat_map>
 #include <functional>
 #include <numbers>
 #include <optional>
@@ -15,12 +18,15 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/interactive/gestures/drags.hpp"
+#include "rhino/interactive/lists/motions.h"
+#include "rhino/interactive/lists/rulers.h"
+#include "rhino/interactive/lists/scalars.h"
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/rulers.hpp"
+#include "rhino/interactive/scene/screens.hpp"
 
-namespace rasm::rhino::input {
+namespace rhino::interactive::gestures {
 
 namespace {
 
@@ -338,6 +344,12 @@ auto adaptive_increment(const scene::Reader& reader, std::uint32_t component) ->
     return shown == ticks.end() || (logarithmic && row.range.t0 <= 0.0) ? std::nullopt : std::optional{logarithmic ? 1.0 + (*shown / row.range.t0) : *shown};
 }
 
+}
+
+// --- [SHOWING]
+
+auto measured(std::optional<Caption>& held, const Caption_key& caption) -> const scene::Run& {
+    return scene::current(held, caption, [](const Caption_key& key) { return scene::measure(key.text, *key.rows, *key.style, key.measures[0], key.measures[1]); }).run;
 }
 
 // --- [MAPS]
