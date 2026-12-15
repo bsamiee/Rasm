@@ -38,8 +38,8 @@ it.effect('reports NoTarget before an application was attached, including names 
     Effect.gen(function* () {
         const { run } = yield* fixture();
         const { value } = yield* run(Target.current.pipe(Effect.flip, Effect.scoped));
-        assert.deepStrictEqual('reason' in value ? value.reason : undefined, { _tag: 'NoTarget', next: 'applications', showing: ['Sketchbook'] });
-        assert.strictEqual('subject' in value ? value.subject : undefined, 'target');
+        assert.deepStrictEqual('reason' in value ? value.reason : undefined, { _tag: 'NoTarget', next: 'applications open', showing: ['Sketchbook'] });
+        assert.strictEqual('subject' in value ? value.subject : undefined, 'handle');
     }),
 );
 

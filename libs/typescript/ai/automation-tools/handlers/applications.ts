@@ -54,19 +54,25 @@ const Applications = {
                 const row = yield* Effect.flatMap(UndefinedOr.match(application, { onUndefined: () => preferred, onDefined: Effect.succeed }), Target.resolve);
                 yield* handle.set(Opens, { latest: call });
                 const claim = (instance: Instance['instance']) => Effect.flatMap(handle.get(Opens), ({ latest }) => (latest === call ? Effect.asSome(Target.set({ row, instance })) : Effect.succeedNone));
-                const launched = yield* server.launch({ url: row.url, documents, ...Struct.pick(given, ['arguments', 'environment', 'new', 'opening']) }, ({ instance }) =>
-                    Effect.andThen(Target.hold([Target.Hold.Launching({ instance, name: row.name })]), Effect.ignore(claim(instance), { log: 'Warn', message: 'target not taken at launch' })),
-                );
-                const front = yield* activate ? Effect.asSome(server.activate({ instance: launched.instance }).pipe(Effect.mapError(AutomationError.normalize), Effect.result)) : Effect.succeedNone;
-                const live = yield* Effect.fromOption(yield* claim(launched.instance), () => AutomationToolsError.of({ _tag: 'TargetPreempted' }, row.name));
+                const starting = Struct.pick(given, ['arguments', 'environment', 'new', 'opening']);
+                const request = { url: row.url, documents, ...starting };
+                const named = Array.findFirst(yield* SubscriptionRef.get(server.running), (each) => each.instance === application && Instance.isAlive(each) && Array.isReadonlyArrayEmpty(documents) && Array.isReadonlyArrayEmpty(Struct.keys(starting)));
+                const opened = yield* Option.match(named, {
+                    onSome: ({ instance }) => Effect.succeed({ instance, launched: Option.none<Effect.Success<ReturnType<typeof server.launch>>>() }),
+                    onNone: () =>
+                        server
+                            .launch(request, ({ instance }) => Effect.andThen(Target.hold([Target.Hold.Launching({ instance, name: row.name })]), Effect.ignore(claim(instance), { log: 'Warn', message: 'target not taken at launch' })))
+                            .pipe(Effect.map((launched) => ({ instance: launched.instance, launched: Option.some(launched) }))),
+                });
+                const front = yield* activate ? Effect.asSome(server.activate({ instance: opened.instance }).pipe(Effect.mapError(AutomationError.normalize), Effect.result)) : Effect.succeedNone;
+                const live = yield* Effect.fromOption(yield* claim(opened.instance), () => AutomationToolsError.of({ _tag: 'TargetPreempted' }, row.name));
                 const targets = yield* Server.use(({ states }) => Stream.runHead(states(Target)));
                 const read = yield* InterfaceIndex.read({ row, live }).pipe(Effect.mapError(AutomationError.normalize), Effect.result);
                 return {
                     target: live.instance,
                     instances: [live],
                     launched: {
-                        ...Struct.pick(launched, ['created', 'replacedOnDisk', 'failed']),
-                        ...Option.match(launched.opened, { onNone: () => ({}), onSome: (reply) => ({ reply }) }),
+                        ...Option.match(opened.launched, { onNone: () => ({ created: false, failed: [] }), onSome: (launched) => ({ ...Struct.pick(launched, ['created', 'replacedOnDisk', 'failed']), ...Option.match(launched.opened, { onNone: () => ({}), onSome: (reply) => ({ reply }) }) }) }),
                         otherAgents: Option.match(targets, { onNone: () => 0, onSome: (held) => Math.max(0, Array.countBy(held, (each) => each.targets(live.instance)) - 1) }),
                     },
                     ...Option.match(front, { onNone: () => ({}), onSome: (activation) => ({ activation }) }),

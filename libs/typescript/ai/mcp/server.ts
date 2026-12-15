@@ -277,7 +277,7 @@ const openServerState = Effect.fnUntraced(function* ({
     const key = yield* Effect.orDie(Jwk.importSecret(store.secret, 'dir'));
     yield* Layer.build(metricsMiddleware);
     const retentionText = Duration.format(retention);
-    const handleArgument = Schema.Struct({ handle: Schema.optionalKey(Schema.String.annotate({ description: `Handle a result gave, omit to start one; a handle idle for ${retentionText} ends` })) });
+    const handleArgument = Schema.Struct({ handle: Schema.optionalKey(Schema.String.annotate({ description: `Handle a result gave, omit to start one; a handle idle for ${retentionText} restarts empty under the same id` })) });
     const handleProperties = Record.map(handleArgument.fields, (field) => Schema.toJsonSchemaDocument(field).schema);
     return { implementation, limit, within, retentionText, server, scope, live, handles, nextSequence, random, crypto, key, draining: signal, persisted, visibilitySnapshot, handleArgument, handleProperties };
 });
@@ -323,15 +323,23 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
             onSome: (known) =>
                 state.handles.pipe(
                     RcMap.getOption(known),
-                    Effect.flatMap(Effect.fromOption),
-                    Effect.mapError(() => McpSchema.InvalidParams.make({ message: `handle ${known}: ${isUuidV7(known) ? `expired after ${state.retentionText} idle` : 'not issued here'}, omit handle for a new one` })),
+                    Effect.flatMap(
+                        Option.match({
+                            onSome: Effect.succeed,
+                            onNone: () =>
+                                Effect.succeed(known).pipe(
+                                    Effect.filterOrFail(isUuidV7, () => McpSchema.InvalidParams.make({ message: `handle ${known}: not issued here, omit handle for a new one` })),
+                                    Effect.flatMap((issued) => RcMap.get(state.handles, issued)),
+                                ),
+                        }),
+                    ),
                 ),
         });
-        const issued = Option.isNone(wanted) || Option.exists(resumed, Struct.get('issued')) ? Option.some(id) : Option.none();
         const call = yield* Effect.acquireRelease(
             TxSubscriptionRef.modify(row, (slot): [number, HandleState] => [slot.calls + 1, { ...slot, calls: slot.calls + 1, inProgress: slot.inProgress + 1 }]),
             () => TxSubscriptionRef.update(row, (slot) => ({ ...flushHeld(slot), inProgress: slot.inProgress - 1 })),
         );
+        const issued = call === 1 || Option.exists(resumed, Struct.get('issued')) ? Option.some(id) : Option.none();
         const [blocks, asked, pace, early, callEnd] = yield* Effect.all([
             Ref.make(Array.empty<McpSchema.ContentBlock>()),
             Deferred.make<McpSchema.InputRequired>(),
@@ -404,7 +412,16 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
                             ).pipe(Option.map(Array.map(Struct.pick(['call', 'tool'])))),
                         });
                         return Option.match(Option.liftPredicate(result.structuredContent, isJsonObject), {
-                            onNone: () => McpSchema.CallToolResult.make({ ...result, content: [...(Record.isEmptyReadonlyRecord(leading) ? [] : [textBlock(Formatter.formatJson(leading))]), ...result.content, ...taken.blocks] }),
+                            onNone: () =>
+                                McpSchema.CallToolResult.make({
+                                    ...result,
+                                    content: Record.isEmptyReadonlyRecord(leading)
+                                        ? [...result.content, ...taken.blocks]
+                                        : Function.pipe(
+                                              Array.partition(result.content, (block) => (result.isError === true && block.type === 'text' ? Result.fail(block.text) : Result.succeed(block))),
+                                              ([kept, failure]) => [textBlock(Formatter.formatJson(Array.match(failure, { onEmpty: () => leading, onNonEmpty: (lines) => ({ failure: lines.join('\n'), ...leading }) }))), ...kept, ...taken.blocks],
+                                          ),
+                                }),
                             onSome: (structured) =>
                                 Function.pipe({ ...leading, ...structured }, (merged) =>
                                     McpSchema.CallToolResult.make({ ...result, structuredContent: merged, content: [textBlock(Formatter.formatJson(merged)), ...result.content.filter((block) => block.type !== 'text' || block.text !== Formatter.formatJson(structured)), ...taken.blocks] }),

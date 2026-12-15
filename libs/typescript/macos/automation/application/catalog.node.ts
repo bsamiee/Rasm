@@ -1,9 +1,10 @@
-import { isAbsolute } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isAbsolute, parse } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SearchError } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
 import { Array, Cause, Context, Effect, Equivalence, Function, HashSet, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SubscriptionRef, Tuple } from 'effect';
 import { Installation } from '#/application/installation';
+import { Instance } from '#/application/instance';
 import { AutomationClient } from '#/client.node';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -31,7 +32,8 @@ const snapshot = (listed: readonly (typeof Application.Type)[], kept: readonly (
     return { listed, kept, entries, byBundle: Record.fromIterableBy(entries, hrefOf) };
 };
 const backgroundOnly = ({ activationPolicy }: Installation) => activationPolicy === 'prohibited';
-const matchesForm = (row: Installation, query: string) => Array.containsWith(Query.default.equivalence)([row.name, row.identifier, row.url.href], query);
+const stemOf = ({ url }: Pick<Installation, 'url'>) => parse(fileURLToPath(url)).name;
+const matchesForm = (row: Installation, query: string) => Array.containsWith(Query.default.equivalence)([row.name, stemOf(row), row.identifier, row.url.href], query);
 const matchesAny = (row: typeof Application.Type, query: string) => matchesForm(row, query) || Array.containsWith(Query.default.equivalence)([row.product, ...Option.toArray(row.bundleName)], query);
 const lookup = Effect.fnUntraced(function* <E>({ rows, query, further, prefer = HashSet.empty() }: { readonly rows: readonly (typeof Application.Type)[]; readonly query: string; readonly further: Effect.Effect<readonly (typeof Application.Type)[], E>; readonly prefer?: HashSet.HashSet<string> | undefined }) {
     const isPreferred = (row: Installation) => HashSet.has(prefer, row.url.href) && matchesForm(row, query);
@@ -103,11 +105,12 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>(
     const remember = (row: typeof Application.Type) => SubscriptionRef.updateSome(state, ({ listed, kept, byBundle }) => (Record.has(byBundle, row.url.href) ? Option.none() : Option.some(snapshot(listed, [...kept, row])))).pipe(Effect.as(row));
     const find = Effect.fnUntraced(function* (given: string, prefer: HashSet.HashSet<string> = HashSet.empty()) {
         const [{ entries, byBundle }, installed, instances] = yield* Effect.all([SubscriptionRef.get(state), installations, SubscriptionRef.get(server.running)]);
-        return yield* decodeLocation(given).pipe(
+        const located = Array.findFirst(instances, (each) => each.instance === given && Instance.isAlive(each)).pipe(Option.match({ onNone: () => given, onSome: ({ url }) => url.href }));
+        return yield* decodeLocation(located).pipe(
             Option.filter(({ protocol }) => protocol === 'file:'),
             Option.match({
                 onNone: Effect.fnUntraced(function* () {
-                    const unlisted = Array.dedupeWith(Array.differenceWith<Pick<Installation, 'url'>>(sameBundle)(instances, entries), sameBundle);
+                    const unlisted = Query.default.index(Array.dedupeWith(Array.differenceWith<Pick<Instance, 'url' | 'identifier' | 'name'>>(sameBundle)(instances, entries), sameBundle), (each) => [each.identifier, ...Array.fromNullishOr(each.name), stemOf(each)]).rank(given);
                     const further = Effect.all([Effect.map(server.installations({ name: given }), Struct.get('installations')), Effect.filterMapEffect(unlisted, Function.flow(Struct.pick(['url']), server.installation, Effect.tapError(Effect.logWarning), Effect.result), { concurrency: 'unbounded' })], {
                         concurrency: 'unbounded',
                     }).pipe(Effect.map(Array.flatten), Effect.map(Record.fromIterableBy<Installation, string>(hrefOf)), Effect.map(Record.values), Effect.map(Array.differenceWith<Installation>(sameBundle)(entries)), Effect.flatMap(offer(installed)));

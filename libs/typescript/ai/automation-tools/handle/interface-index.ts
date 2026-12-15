@@ -263,7 +263,7 @@ const seek = (read: InterfaceIndex, at: number | string, recalled: Option.Option
             return HashMap.get(byRef, ref).pipe(
                 Option.map(Result.succeed),
                 Option.orElse(() => Option.map(lapsed, ({ containers }) => Array.lastNonEmpty(containers)).pipe(Option.map((shut) => Result.fromOption(again, () => refuse(read, { subject: `${ref}`, locator: shut.locator, known: caption(shut.kind, label(shut.title), Option.some(shut.ref)) }))))),
-                Option.getOrElse(() => Result.fail(miss([], { subject: 'reference' }))),
+                Option.getOrElse(() => Result.fail(AutomationError.of({ _tag: 'Absent' }, `reference ${ref}`, { values: ['in no read of this handle'] }))),
             );
         },
         onNone: () => {

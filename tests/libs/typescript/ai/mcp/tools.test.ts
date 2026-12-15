@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { Array, Effect, Layer, Number, Record, Ref, Schema, Struct } from 'effect';
+import { Array, Effect, Layer, Number, Option, Record, Ref, Schema, Struct } from 'effect';
 import { McpProtocol, McpSchema, Tool, Toolkit } from 'effect/ai';
 import { TestClock } from 'effect/testing';
 import { Fixtures } from '#/fixtures';
@@ -8,10 +8,11 @@ import { Fixtures } from '#/fixtures';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CALLS = [
-    { name: 'test_error_handling', isError: true, blocks: [{ type: 'text', text: 'This tool intentionally returns an error for testing' }] },
+    { name: 'test_error_handling', isError: true, failure: 'This tool intentionally returns an error for testing', blocks: [] },
     {
         name: 'test_multiple_content_types',
         isError: false,
+        failure: undefined,
         blocks: [
             { type: 'text', text: 'Multiple content types test:' },
             { type: 'image', mimeType: 'image/png', data: Uint8Array.fromBase64(Fixtures.PNG) },
@@ -26,6 +27,7 @@ const Asked = Schema.Struct({ result: Schema.Struct({ resultType: Schema.Literal
 const Refused = Schema.Struct({ error: Schema.Struct({ code: Schema.Int }) });
 const Listed = Schema.Struct({ result: Schema.Struct({ tools: Schema.Array(Schema.Struct({ name: Schema.String, outputSchema: Schema.optionalKey(Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Unknown) })) })) }) });
 const Called = Schema.Struct({ result: McpSchema.CallToolResult });
+const Opening = Schema.fromJsonString(Schema.Struct({ handle: Schema.String.check(Schema.isUUID(7)), failure: Schema.optionalKey(Schema.String) }));
 const Weather = Schema.Struct({ handle: Schema.String.check(Schema.isUUID(7)), temperature: Schema.Finite, conditions: Schema.String });
 const Choice = Toolkit.make(Tool.make('choice', { parameters: Schema.Struct({ item: Schema.Union([Schema.Struct({ name: Schema.String }), Schema.Struct({ label: Schema.String, count: Schema.Int })]) }), success: Schema.String }));
 
@@ -45,13 +47,13 @@ describe('results', () => {
     );
 
     it.live.each(CALLS)(
-        'answers $name with an issued handle, the declared outcome and complete payload',
-        Effect.fnUntraced(function* ({ name, isError, blocks }) {
+        'answers $name with an issued handle and its failure text in one leading block, the declared outcome and complete payload',
+        Effect.fnUntraced(function* ({ name, isError, failure, blocks }) {
             const { tool, probe } = yield* Fixtures.opened(McpProtocol.v2026_07_28);
             const { result } = yield* Effect.flatMap(tool(name), Schema.decodeUnknownEffect(Called));
             const [leading, ...content] = result.content;
-            yield* Effect.fromOption(Fixtures.issued(Fixtures.lines({ content: [leading] })[0]));
-            assert.deepStrictEqual([result.isError, result.structuredContent, content, yield* Ref.get(probe.calls)], [isError, undefined, blocks, [name]]);
+            const opening = yield* Schema.decodeUnknownEffect(Opening)(Fixtures.lines({ content: [leading] })[0]);
+            assert.deepStrictEqual([result.isError, result.structuredContent, opening.failure, content, yield* Ref.get(probe.calls)], [isError, undefined, failure, blocks, [name]]);
         }),
     );
 
@@ -79,7 +81,7 @@ describe('tool calls through the server', () => {
     );
 
     it.effect(
-        'reuses an issued handle before its idle deadline, refreshes its lifetime, and refuses it after expiry',
+        'reuses an issued handle before its idle deadline, refreshes its lifetime, and reissues it empty under the same id after expiry',
         Effect.fnUntraced(function* () {
             const { client, probe } = yield* Fixtures.connected(Layer.empty);
             const started = yield* client.callTool({ name: 'test_value', arguments: { value: 'first' } });
@@ -93,7 +95,8 @@ describe('tool calls through the server', () => {
             assert.deepStrictEqual([renewed.isError, Fixtures.lines(renewed)], [false, ['third']]);
             yield* TestClock.adjust('61 seconds');
             const expired = yield* client.callTool({ name: 'test_value', arguments: { value: 'expired', handle } });
-            assert.deepStrictEqual([expired.isError, Fixtures.lines(expired), yield* Ref.get(probe.calls)], [true, [`handle ${handle}: expired after 1m idle, omit handle for a new one`], ['test_value', 'test_value', 'test_value']]);
+            const [reissued, value] = Fixtures.lines(expired);
+            assert.deepStrictEqual([expired.isError, Fixtures.issued(reissued), value, yield* Ref.get(probe.calls)], [false, Option.some(handle), 'expired', ['test_value', 'test_value', 'test_value', 'test_value']]);
         }),
     );
 
