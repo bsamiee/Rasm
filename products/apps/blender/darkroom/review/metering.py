@@ -99,15 +99,16 @@ class Metering(bpy.types.PropertyGroup):
         return Meter(low=self.low, high=self.high, center_weight=self.center, region=Region.bounding(numpy.asarray(self.region, dtype=numpy.float64).reshape(2, 2)) if self.use_region else Region())
 
 
-class _Following(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Enabled viewport meter with its bias, agreement, and inverse pipeline with Exposure compensation, `Nothing` until the composited lattice is sampled."""
+class _Following(msgspec.Struct, frozen=True, eq=False):
+    """Inverse pipeline of the shown formation, `Nothing` until the composited lattice is sampled, and the scale dividing the Exposure gain out, with the enabled viewport meter, its bias, and agreement."""
 
+    inverse: Option[PyOpenColorIO.CPUProcessor]
+    compensation: float
     scene: Handle[bpy.types.Scene]
     meter: Meter
     bias: float
     tolerance: float
     config: PyOpenColorIO.Config
-    inverse: Option[tuple[PyOpenColorIO.CPUProcessor, float]]
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -145,8 +146,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
     def stepped(identity: Identity, handle: Handle[bpy.types.Scene], token: object) -> Outcome[Option[str]]:
         """Moves the shown chain gain toward its current agreed target while viewport following remains enabled."""
 
-        def moved(scene: bpy.types.Scene, follow: Follow, current: float, target: float) -> Outcome[Option[str]]:
-            step = follow.speed * (target - current)
+        def nudged(scene: bpy.types.Scene, step: float) -> Outcome[Option[str]]:
             return (
                 option
                 .of_optional(next((entry for entry in exposure.entries(identity, scene) if entry.enable_for_preview), None))
@@ -161,18 +161,19 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
                     )
                 )
                 .default_value(Ok(NOTHING))
-                if abs(target - current) > follow.band
+            )
+
+        def moved(scene: bpy.types.Scene, target: float, metering: Metering) -> Outcome[Option[str]]:
+            follow = metering.follow
+            return (
+                gain(identity, scene, enabled=Enabled.PREVIEW).bind(lambda current: nudged(scene, follow.speed * (target - current)) if abs(target - current) > follow.band else Ok(NOTHING))
+                if metering.use_follow
                 else Ok(NOTHING)
             )
 
         match _READINGS[identity].get(handle):
             case (held, target) if held is token:
-                return (
-                    handle
-                    .resolve()
-                    .bind(lambda scene: AutoExposure.attachment.read(identity, scene).map(lambda metering: (scene, metering)))
-                    .bind(lambda pair: gain(identity, pair[0], enabled=Enabled.PREVIEW).bind(lambda current: moved(pair[0], pair[1].follow, current, target)) if pair[1].use_follow else Ok(NOTHING))
-                )
+                return handle.resolve().bind(lambda scene: AutoExposure.attachment.read(identity, scene).bind(partial(moved, scene, target)))
             case _:
                 return Ok(NOTHING)
 
@@ -254,17 +255,8 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
                 .bind(lambda built: processor(config, PyOpenColorIO.GroupTransform([built.createGroupTransform()], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE)))
                 .map(lambda built: Some(built.getDefaultCPUProcessor()))
             )
-            return paired(inverse, gain(identity, scene, enabled=Enabled.PREVIEW) if composited else Ok(0.0)).map(
-                lambda found: Some(
-                    _Following(
-                        scene=Handle.of(scene),
-                        meter=metering.meter,
-                        bias=metering.bias,
-                        tolerance=metering.follow.tolerance,
-                        config=config,
-                        inverse=found[0].map(lambda built: (built, math.exp2(-found[1]))),
-                    )
-                )
+            return paired(inverse, gain(identity, scene, enabled=Enabled.PREVIEW).map(lambda stops: math.exp2(-stops)) if composited else Ok(1.0)).map(
+                lambda found: Some(_Following(*found, scene=Handle.of(scene), meter=metering.meter, bias=metering.bias, tolerance=metering.follow.tolerance, config=config))
             )
 
         return (
@@ -282,9 +274,9 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
                 rect = camera_frame(scene, region, view, canvas.extent) if view.view_perspective == "CAMERA" else Some(canvas.extent)
                 return (
                     state.inverse
-                    .bind(lambda held: rect.bind(reports.reported(captured)).map(lambda plane: applied(held[0], plane) * numpy.array((held[1], held[1], held[1], 1.0), numpy.float32)))
+                    .bind(lambda inverse: rect.bind(reports.reported(captured)).map(lambda plane: applied(inverse, plane) * numpy.array((*(state.compensation,) * 3, 1.0), numpy.float32)))
                     .bind(reports.reported(partial(state.meter.stops, state.config)))
-                    .bind(lambda value: value)
+                    .bind(lambda stops: stops)
                     .map(lambda value: value + state.bias)
                 )
             case _:
@@ -339,7 +331,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
 
         with (
             identity.reports.deferred(partial(self.stepped, identity)) as step,
-            Latest.invalidating(identity, _INVERSES, lambda request, _scene: any(key.is_none() for key in request.content), _SIGNAL[identity].fired) as lifecycle,
+            Latest.invalidating(identity, _INVERSES, lambda request, _scene: not request.cached, _SIGNAL[identity].fired) as lifecycle,
         ):
             yield Ok((
                 *lifecycle,

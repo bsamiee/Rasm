@@ -8,7 +8,7 @@ from typing import Annotated, ClassVar, Final
 
 from bl_ui.space_image import IMAGE_HT_header
 import bpy
-from expression import NOTHING, Ok, Option, option, Some, try_downcast
+from expression import NOTHING, Ok, Option, option, snd, Some, try_downcast
 from expression.collections import Block
 import msgspec
 import numpy
@@ -78,9 +78,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
 
         def shown(held: ResponseChart) -> Option[Chart]:
             return (
-                root_in(bpy.types.Scene, bpy.context).bind(lambda scene: _LATEST[identity].shown(scene.session_uid)).filter(lambda pair: pair[0].columns == columns).map(lambda pair: pair[1])
-                if held.shown
-                else NOTHING
+                root_in(bpy.types.Scene, bpy.context).bind(lambda scene: _LATEST[identity].shown(scene.session_uid)).filter(lambda pair: pair[0].columns == columns).map(snd) if held.shown else NOTHING
             )
 
         return root_in(bpy.types.Screen, bpy.context).map(lambda screen: _CHARTED.read(identity, screen).map(shown)).default_value(Ok(NOTHING))
@@ -124,9 +122,9 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
                         .map(PyOpenColorIO.AllocationTransform.getVars)
                         .map(lambda bounds: (bounds[0] - math.log2(GRAY), bounds[1] - math.log2(GRAY)))
                         .to_result_with(partial(Fault.of, Reason.ABSENT, PyOpenColorIO.ROLE_COMPOSITING_LOG, member=PyOpenColorIO.AllocationTransform)),
-                        accumulated(encoding(identity, scene, config).map(lambda found: found[1]) for scene, _ in active),
+                        accumulated(encoding(identity, scene, config).map(snd) for scene, _ in active),
                     ).bind(
-                        lambda parts: accumulated(requested(scene, entries, parts[0], guide) for (scene, entries), guide in zip(active, parts[1])).map(
+                        lambda parts: accumulated(requested(scene, entries, window, guide) for window, guides in (parts,) for (scene, entries), guide in zip(active, guides, strict=True)).map(
                             lambda batches: tuple(job for jobs in batches for job in jobs)
                         )
                     )
