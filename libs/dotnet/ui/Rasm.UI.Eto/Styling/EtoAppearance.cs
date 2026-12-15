@@ -13,7 +13,7 @@ namespace Rasm.UI.Eto.Styling;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class EtoAppearance {
+public static class EtoAppearance {
 
     // --- [STATE]
 
@@ -24,7 +24,7 @@ internal static class EtoAppearance {
     [SupportedOSPlatformGuard("windows")]
     internal static bool Wpf(Widget widget) => widget.Platform.IsWpf;
 
-    internal static IO<HostAppearance> Read(Control control, Shaping shaping)
+    public static IO<HostAppearance> Read(Control control, Shaping shaping)
         => IO.lift(() => {
             Font font = SystemFonts.Default();
             using TextBox probe = new();
@@ -46,7 +46,7 @@ internal static class EtoAppearance {
     [SupportedOSPlatform("windows")]
     private static NodaTime.Duration Repeated() => NodaTime.Duration.FromSeconds(1d / (2.5d + System.Windows.SystemParameters.KeyboardSpeed * 27.5d / 31d));
 
-    private static Unicolour Tone(Color color) => new(ColourSpace.Rgb, color.R, color.G, color.B, color.A);
+    public static Unicolour Tone(Color color) => new(ColourSpace.Rgb, color.R, color.G, color.B, color.A);
 
     [SupportedOSPlatform("windows")]
     private static HashSet<DisplayChoice> Chosen()
@@ -60,7 +60,7 @@ internal static class EtoAppearance {
 
     // --- [WATCHING]
 
-    internal static IO<IDisposable> Watch(Control control, IO<Unit> changed)
+    public static IO<IDisposable> Watch(Control control, IO<Unit> changed)
         => (from scope in IO.lift(static () => EnvIO.New(token: CancellationToken.None))
             from watched in IO.lift(() => Themed(control, changed).Bind(_ => Wpf(control) ? Preferred(changed) : IO.pure(unit)).Run(scope))
             select scope).Map(static IDisposable (scope) => scope);

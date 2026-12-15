@@ -130,7 +130,7 @@ public closed partial record StateShape {
 
     public static string Worded(string name) => Boundaries.Replace(name, " ");
 
-    internal Option<string> Named(object value)
+    public Option<string> Named(object value)
         => this switch {
             Choice { Items: var items } => items.Find(item => Equals(item.Item, value)).Map(static item => item.Name),
             Cases { Variants: var cases } => cases.Find(held => held.Shape.Type == value.GetType()).Map(static held => held.Name),
@@ -156,7 +156,10 @@ public closed partial record StateShape {
             })))
                 || parameter.Filter(static held => held.HasDefaultValue).Bind(static held => Optional(held.DefaultValue)),
             Info = info,
-            Read = info.Map(member => Expression.Lambda<Func<object, object>>(Expression.Convert(Expression.MakeMemberAccess(Expression.Convert(s_owner, owner.Type), member), typeof(object)), s_owner).Compile()),
+            Read = info
+                .Map(member => Expression.Lambda<Func<object, object?>>(Expression.Convert(Expression.MakeMemberAccess(Expression.Convert(s_owner, owner.Type), member), typeof(object)), s_owner).Compile())
+                .Map<Func<object, Option<object>>>(static read => held => Optional(read(held)))
+                .IfNone(static _ => None),
             Written = info.Bind(member => Cloned(owner.Type, member) || Rebuilt(owner.Type, member)),
             Range = Stated<RangeAttribute>(property, parameter)
                 .Map(static held => (Convert.ToDouble(held.Minimum, CultureInfo.InvariantCulture), Convert.ToDouble(held.Maximum, CultureInfo.InvariantCulture))),
@@ -262,8 +265,8 @@ public closed partial record StateShape {
 public sealed record StateMember(Key Key, string Name, StateShape Shape) {
     public Option<string> Help { get; init; }
     public Option<object> Default { get; init; }
+    public Func<object, Option<object>> Read { get; internal init; } = static _ => None;
     internal Option<MemberInfo> Info { get; init; }
-    internal Option<Func<object, object>> Read { get; init; }
     internal Option<Func<object, object, Fin<object>>> Written { get; init; }
     internal Option<(double Low, double High)> Range { get; init; }
 }

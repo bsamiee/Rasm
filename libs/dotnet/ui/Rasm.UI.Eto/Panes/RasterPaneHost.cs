@@ -79,10 +79,10 @@ public sealed partial class RasterPaneHost : IPaneHost {
         internal Option<Owned> Window { get; init; }
     }
 
-    private static readonly Seq<(MouseButtons Held, PointerButton Button, Touches Takes)> s_buttons = [
-        (MouseButtons.Primary, PointerButton.Primary, Touches.Press),
-        (MouseButtons.Alternate, PointerButton.Secondary, Touches.Menu),
-        (MouseButtons.Middle, PointerButton.Auxiliary, Touches.Press),
+    private static readonly Seq<(MouseButtons Held, PointerButton Button)> s_buttons = [
+        (MouseButtons.Primary, PointerButton.Primary),
+        (MouseButtons.Alternate, PointerButton.Secondary),
+        (MouseButtons.Middle, PointerButton.Auxiliary),
     ];
 
     private static readonly HashMap<Keys, KeyName> s_named = HashMap<Keys, KeyName>(
@@ -517,7 +517,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
 
     internal static SKPoint At(PointF location, SKPoint origin) => new(location.X + origin.X, location.Y + origin.Y);
 
-    internal static KeyModifiers Modifiers(Keys keys)
+    public static KeyModifiers Modifiers(Keys keys)
         => Seq(
                 (Mask: Application.Instance.CommonModifier, Flag: KeyModifiers.Primary),
                 (Mask: Application.Instance.AlternateModifier, Flag: KeyModifiers.Option),
@@ -526,7 +526,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
             .Filter(row => (keys & row.Mask) is not Keys.None)
             .Fold(KeyModifiers.None, static (held, row) => held | row.Flag);
 
-    internal static Option<(KeyName Key, KeyModifiers Modifiers)> Keyed(KeyEventArgs args)
+    public static Option<(KeyName Key, KeyModifiers Modifiers)> Keyed(KeyEventArgs args)
         => (args.Key switch {
             >= Keys.A and <= Keys.Z => Some<KeyName>((char)('a' + (args.Key - Keys.A))),
             >= Keys.D0 and <= Keys.D9 => Some<KeyName>((char)('0' + (args.Key - Keys.D0))),
@@ -534,6 +534,8 @@ public sealed partial class RasterPaneHost : IPaneHost {
             >= Keys.F13 and <= Keys.F24 => Some<KeyName>(ConsoleKey.F13 + (args.Key - Keys.F13)),
             var key => s_named.Find(key),
         }).Map(key => (key, Modifiers(args.Modifiers)));
+
+    public static Option<PointerButton> Button(MouseButtons buttons) => s_buttons.Find(row => buttons.HasFlag(row.Held)).Map(static row => row.Button);
 
     internal static Cursor Pointer(CursorShape shape)
         => Cursors.Cached(shape.Map(
@@ -551,12 +553,12 @@ public sealed partial class RasterPaneHost : IPaneHost {
                .Map(static aim => (Pane: aim.Key, aim.At));
 
     private Option<Key> Pointed(Option<Key> window, EditPhase phase, int clicks, MouseEventArgs args)
-        => s_buttons.Find(row => args.Buttons.HasFlag(row.Held)).Match(
-            Some: row => Aimed(window, args.Location, row.Takes)
+        => Button(args.Buttons).Match(
+            Some: button => Aimed(window, args.Location, button.Takes)
                 .Filter(aim => Sent(new HostSignal.Received(aim.Pane, new InputEvent.Pointer(
                     phase,
                     new PointerSample(aim.At) { Stylus = new Stylus(Fraction.Clamped(args.Pressure), Vector2.Zero, Eraser: false) },
-                    row.Button,
+                    button,
                     clicks) { Modifiers = Modifiers(args.Modifiers) })))
                 .Map(static aim => aim.Pane),
             None: () => Hovered(Aimed(window, args.Location, Touches.None), Modifiers(args.Modifiers)));

@@ -5,6 +5,7 @@ using CoreGraphics;
 using Foundation;
 using ObjCRuntime;
 using Rasm.UI.Hosting;
+using Rasm.UI.Input;
 using Rasm.UI.Layout;
 
 namespace Rasm.UI.Eto.Panes;
@@ -107,8 +108,9 @@ internal sealed class AppKitHostView : NSView {
             AppKitPaneView pane when pane.Takes(
                 pane.ConvertPointFromView(aPoint, Superview),
                 Optional(NSApplication.SharedApplication.CurrentEvent).Map(static held => held.Type switch {
-                    NSEventType.LeftMouseDown or NSEventType.OtherMouseDown => Touches.Press,
-                    NSEventType.RightMouseDown => Touches.Menu,
+                    NSEventType.LeftMouseDown => PointerButton.Primary.Takes,
+                    NSEventType.RightMouseDown => PointerButton.Secondary.Takes,
+                    NSEventType.OtherMouseDown => PointerButton.Auxiliary.Takes,
                     NSEventType.ScrollWheel => Touches.Scroll,
                     NSEventType.Magnify or NSEventType.SmartMagnify or NSEventType.Rotate or NSEventType.BeginGesture or NSEventType.EndGesture => Touches.Magnify,
                     _ => Touches.None,

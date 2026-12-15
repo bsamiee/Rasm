@@ -2,6 +2,7 @@ using System.Numerics;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
+using Rasm.UI.Hosting;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Parts;
@@ -21,9 +22,11 @@ public readonly record struct PointerSample(SKPoint At) {
 
 [SmartEnum]
 public sealed partial class PointerButton {
-    public static readonly PointerButton Primary = new();
-    public static readonly PointerButton Secondary = new();
-    public static readonly PointerButton Auxiliary = new();
+    public static readonly PointerButton Primary = new(Touches.Press);
+    public static readonly PointerButton Secondary = new(Touches.Menu);
+    public static readonly PointerButton Auxiliary = new(Touches.Press);
+
+    public Touches Takes { get; }
 }
 
 public closed record Target {

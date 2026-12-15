@@ -290,14 +290,13 @@ internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>
     private static Option<Numbers<T>> Composed()
         => from members in StateShape.Of<T>() is StateShape.Record { Members: { Count: >= 2 and <= 4 } held } ? Some(held) : None
            from parts in members.Traverse(static member =>
-               from read in member.Read
                from written in member.Written
                from scalar in Scalar(member.Shape.Type)
-               select (Read: read, Written: written, Scalar: scalar)).As()
+               select (member.Read, Written: written, Scalar: scalar)).As()
            select new Numbers<T>(
-               value => parts.Choose(part => Optional(part.Read(value)).Map(part.Scalar.Read)),
+               value => parts.Choose(part => part.Read(value).Map(part.Scalar.Read)),
                (value, numbers) => parts.Zip(numbers).FoldM((object)value, static (owner, pair) =>
-                       Optional(pair.First.Read(owner)).ToFin(Fault.Of(UIReason.Missing, owner))
+                       pair.First.Read(owner).ToFin(Fault.Of(UIReason.Missing, owner))
                            .Bind(current => pair.First.Scalar.Written(current, pair.Second))
                            .Bind(made => pair.First.Written(owner, made))).As()
                    .Bind(Typed)) {
