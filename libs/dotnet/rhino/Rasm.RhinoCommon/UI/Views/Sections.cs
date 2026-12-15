@@ -38,7 +38,7 @@ internal sealed class HostedSection : IDisposable {
 
     internal Unit Reread() => _hosted.Reread();
 
-    internal Unit Visible(bool shown) => ignore(Session.Run(_hosted.Current.Traverse(_ => _hosted.Showing(_visible.Swap(_ => shown))).As()));
+    internal Unit Visible(bool shown) => ignore(Session.Run(_visible.SwapIO(_ => shown).Bind(held => when(_hosted.Current.IsSome, _hosted.Showing(held)).As())));
 
     private IO<Unit> Listening
         => from expander in IO.lift(() => Optional(_section.Parent as Eto.Forms.Expander))

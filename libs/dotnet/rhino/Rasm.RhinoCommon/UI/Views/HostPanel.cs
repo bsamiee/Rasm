@@ -68,7 +68,6 @@ public sealed record HostPanel(Guid Id) {
             (_, Panels.FloatPanelMode.Hide) => IO.lift(() => Panels.ClosePanel(panel.Identity.GUID)),
             (_, Panels.FloatPanelMode.Toggle) => panel.Host.Visible(selected: true)
                 .Bind(shown => Show(panel, shown ? Panels.FloatPanelMode.Hide : Panels.FloatPanelMode.Show)),
-            _ => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (panel.Identity, mode))),
         };
 
     private IO<Unit> Placed(DockPlacement at)

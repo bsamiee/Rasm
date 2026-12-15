@@ -1,6 +1,9 @@
 using System.Collections.Generic;
 using System.Linq.Expressions;
+using System.Numerics;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Annotation.Styles;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.UI;
@@ -39,7 +42,7 @@ public sealed record TablePicker<T>(Bound<Picked<ComponentRef<T>>> Value) : View
                 from answer in new LayerDialog(LocalText.Of(Value.Name), doc) { Initial = Start(doc).Map(static id => (ComponentRef<Layer>)new ComponentRef<Layer>.ById(id)).ToSeq() }.Ask(Some(doc))
                 from chosen in answer.Asked
                 from address in IO.lift(() => chosen.Layers.Head.ToFin(Errors.Cancelled))
-                from layer in address.Find(doc.Layers)
+                from layer in Layers.Table.Find(doc, address)
                 select new Picked<Guid>(layer.Id, layer.Name),
             var type when type == typeof(Linetype) =>
                 from answer in new LinetypeDialog(LocalText.Of(Value.Name), doc) {
@@ -94,10 +97,10 @@ public sealed record ColorPairPicker(Bound<ColorPair> Value) : View.Component {
     public override View Drawn(Context context)
         => new FileField<ColorPair>(Value) {
             Named = Some<Func<ColorPair, string>>(static pair => LocalText.Of(
-                "{0} / {1}", Item<DisplayAndPrintColorSourceMode>.Named(unit, pair.Display.Source).Name, Item<DisplayAndPrintColorSourceMode>.Named(unit, pair.Print.Source).Name).Local),
+                "{0} / {1}", Item.Named(unit, pair.Display.Source).Name, Item.Named(unit, pair.Print.Source).Name).Local),
             Pick = Some<Func<SKRect, IO<Option<ColorPair>>>>(_ =>
-                Value.Value.Map(initial => new DocumentSource.Active().Use(doc => new StateDialog<ColorPair>(new Question<ColorPair>(Value.Name, initial, Group<ColorPair>.Derived)).Ask(Some(doc))))
-                    .IfNone(() => IO.fail<Answer<ColorPair>>(Fault.Of(RhinoReason.Missing, Value.Key)))
+                IO.lift(() => Value.Value.ToFin(Fault.Of(RhinoReason.Missing, Value.Key)))
+                    .Bind(initial => new DocumentSource.Active().Use(doc => new StateDialog<ColorPair>(new Question<ColorPair>(Value.Name, initial, Group.Derived<ColorPair>())).Ask(Some(doc))))
                     .Bind(static answer => answer.Asked)
                     .Map(static pair => Some(pair))
                 | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<ColorPair>.None))),
@@ -108,5 +111,34 @@ public sealed record ColorPairPicker(Bound<ColorPair> Value) : View.Component {
 
 public static class TablePicker {
     public static Field<TState, Picked<ComponentRef<T>>> Of<TState, T>(Expression<Func<TState, Picked<ComponentRef<T>>>> member) where TState : notnull where T : ModelComponent
-        => Row<TState>.Of(member) with { Control = new FieldForm<Picked<ComponentRef<T>>>.Drawn(static bound => new TablePicker<T>(bound)) };
+        => Row.Of(member) with { Control = new FieldForm<Picked<ComponentRef<T>>>.Drawn(static bound => new TablePicker<T>(bound)) };
+}
+
+public static class ItemPictures {
+    extension(ItemPicture) {
+        public static ItemPicture Linework(LinetypePreview lines, SKSize extent, Unicolour ink)
+            => new ItemPicture.Live((lines, extent, ink), size => Stroked(size, extent, lines.Dashes + lines.CurveShapes + lines.TextSurfaceShapes, ink));
+
+        public static ItemPicture Hatching(Seq<(Vector2 From, Vector2 To)> lines, SKSize extent, Unicolour ink)
+            => new ItemPicture.Live((lines, extent, ink), size => Stroked(size, extent, lines.Map(static line => Seq(line.From, line.To)), ink));
+
+        public static ItemPicture Solid(Unicolour ink) => new ItemPicture.Live(ink, size => Filled(size, ink));
+    }
+
+    private static IO<SKImage> Stroked(SKSizeI size, SKSize extent, Seq<Seq<Vector2>> polylines, Unicolour ink)
+        => (from surface in use(() => SKSurface.Create(new SKImageInfo(size.Width, size.Height)))
+            from paint in use(() => new SKPaint { ColorF = Inked(ink), IsAntialias = true, IsStroke = true })
+            from path in use(static () => new SKPath())
+            let target = SKRect.Create(size.Width, size.Height).AspectFit(extent)
+            from traced in IO.lift(() => polylines.Iter(line => path.AddPoly([.. line.Map(static point => new SKPoint(point.X, point.Y))], close: false)))
+            from placed in IO.lift(() => path.Transform(SKMatrix.CreateScaleTranslation(target.Width / extent.Width, target.Height / extent.Height, target.Left, target.Top)))
+            from stroked in IO.lift(() => surface.Canvas.DrawPath(path, paint))
+            select surface.Snapshot()).Bracket();
+
+    private static IO<SKImage> Filled(SKSizeI size, Unicolour ink)
+        => (from surface in use(() => SKSurface.Create(new SKImageInfo(size.Width, size.Height)))
+            from cleared in IO.lift(() => surface.Canvas.Clear(Inked(ink)))
+            select surface.Snapshot()).Bracket();
+
+    private static SKColorF Inked(Unicolour ink) => new((float)ink.Rgb.R, (float)ink.Rgb.G, (float)ink.Rgb.B, (float)ink.Alpha.A);
 }

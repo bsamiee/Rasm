@@ -43,7 +43,7 @@ public closed record Notice {
 
     public sealed record TextWindow(LocalizeStringPair Title, string Text) : Notice;
 
-    public sealed record Tray(Presentation Presentation, Seq<Seq<CommandItem<IO<Unit>>>> Groups, RowScope Scope) : Notice {
+    public sealed record Tray(Presentation Presentation, Seq<Seq<CommandItem<IO<Unit>>>> Groups) : Notice {
         public Option<CommandItem<IO<Unit>>.Run> Primary { get; init; }
     }
 
@@ -61,7 +61,7 @@ public closed record Notice {
                 .Map(static _ => Quiet),
             Toast toast => Toasted(toast).Map(static _ => Quiet),
             Posted posted => Raised(posted).Map(static raised => new Notified(Some(raised))),
-            TextWindow { Title: var title, Text: var text } => StockDialog<Unit>.Attended >> IO.lift(() => Dialogs.ShowTextDialog(text, title.Local)).Map(static _ => Quiet),
+            TextWindow { Title: var title, Text: var text } => StockDialog.Attended >> IO.lift(() => Dialogs.ShowTextDialog(text, title.Local)).Map(static _ => Quiet),
             Tray tray => Trayed(tray).Map(static _ => Quiet),
         };
 
@@ -102,7 +102,7 @@ public closed record Notice {
     private static IO<Unit> Trayed(Tray tray)
         => from indicator in use(() => new Eto.Forms.TrayIndicator { Title = tray.Presentation.Text })
            from themed in tray.Presentation.Drawn.Traverse(icon => Icons.Themed(icon, IconSlot.Small, None, frames => indicator.Image = frames)).As()
-           from menu in MenuDialog.Menu(tray.Groups, tray.Scope)
+           from menu in MenuDialog.Menu(tray.Groups)
            from assigned in IO.lift(() => indicator.Menu = menu)
            from activated in tray.Primary.Traverse(primary =>
                HostEvent.Of<EventArgs>(h => indicator.Activated += h, h => indicator.Activated -= h).Within(_ => primary.Action)).As()

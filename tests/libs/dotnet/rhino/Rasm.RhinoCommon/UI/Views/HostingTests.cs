@@ -2,12 +2,12 @@ using System.Runtime.InteropServices;
 using Eto.Forms;
 using Microsoft.Extensions.Logging.Abstractions;
 using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Settings;
-using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.UI.Interfaces;
+using Rasm.UI.Editing;
 using Rhino;
 using Rhino.PlugIns;
 using Rhino.UI;
@@ -34,6 +34,16 @@ public sealed class ProbePanel(RhinoDoc document) : DefinedPanel<ProbePanel>(doc
     internal static string Trace(RhinoDoc doc) => string.Concat(Optional(doc.Strings.GetValue(nameof(ProbePanel))).ToSeq());
 
     internal static Unit Record(RhinoDoc doc, string @event) => ignore(doc.Strings.SetString(nameof(ProbePanel), Trace(doc) + @event));
+}
+
+internal sealed record ProbeDraft(StateSource<ProbeState> Source) : Child {
+    public override IO<Mounted> Mount(RowScope scope)
+        => from content in use(static () => new Panel())
+           let drafted = scope.Mode.Over(Source)
+           select new Mounted(content) {
+               Listen = HostEvent.Of(drafted.Changed).Within(static _ => unitIO),
+               Reset = drafted.Write(new Commit<ProbeState>(nameof(Mounted.Reset), static _ => ProbeState.Default)),
+           };
 }
 
 internal sealed record ProbeChild : Child {
@@ -101,7 +111,7 @@ public sealed class HostingTests {
                 Presentation = new Presentation("Probe preferences"),
                 Kind = PageDialog.DocumentProperties,
                 Commit = PageCommit.Deferred,
-                Children = [Group<ProbeState>.Derived.In(_ => preference.State)],
+                Children = [new ProbeDraft(preference.State)],
             }
             from verified in IO.lift(() => {
                 DefinedOptionsPage page = new(definition, Some(doc));

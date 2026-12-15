@@ -23,5 +23,5 @@ public sealed record ObjectPicker<T>(Bound<Picked<T>> Value, Func<RhinoDoc, IO<P
 
 public static class ObjectPicker {
     public static Field<TState, Picked<T>> Of<TState, T>(Expression<Func<TState, Picked<T>>> member, Func<RhinoDoc, IO<Picked<T>>> pick) where TState : notnull where T : notnull
-        => Row<TState>.Of(member) with { Control = new FieldForm<Picked<T>>.Drawn(bound => new ObjectPicker<T>(bound, pick)) };
+        => Row.Of(member) with { Control = new FieldForm<Picked<T>>.Drawn(bound => new ObjectPicker<T>(bound, pick)) };
 }

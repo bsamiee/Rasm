@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -30,7 +31,7 @@ namespace Rasm.RhinoCommon.UI.Views;
 public sealed partial class HelpTopic {
     public IO<Unit> Show => Products.Accepted(() => RhinoHelp.Show(_value));
 
-    internal static Option<HelpTopic> Of(Option<HelpTopic> declared) => declared || ViewCatalog.Current.Definition.Help;
+    internal static Option<HelpTopic> Of(Option<HelpTopic> declared) => declared || ViewCatalog.Current.ToOption().Bind(static catalog => catalog.Definition.Help);
 
     internal static IO<Unit> Shown(Option<HelpTopic> declared) => Of(declared).Traverse(static topic => topic.Show).As().Map(static _ => unit);
 
@@ -72,15 +73,15 @@ public closed record HostView {
         public HostPanel Host => new(Identity.GUID);
 
         public CommandDefinition Command
-            => new(Presentation.Name, new CommandInput.Document(run => (run.Mode switch {
-                RunMode.Scripted => Prompt.Of(
+            => new(Presentation.Name, new CommandInput.Document(run => iff(
+                run.Mode is RunMode.Scripted,
+                Prompt.Of(
                     Presentation.Caption,
                     new ValueRequest<Panels.FloatPanelMode>(new Domain<Panels.FloatPanelMode>.Offered(toSeq(Enum.GetValues<Panels.FloatPanelMode>()))) {
                         Default = Panels.FloatPanelMode.Toggle,
                     },
                     static entered => IO.pure(entered.Value)).Ask(run.Document),
-                _ => IO.pure(Panels.FloatPanelMode.Toggle),
-            }).Bind(mode => HostPanel.Show(this, mode)))) { Help = Help };
+                IO.pure(Panels.FloatPanelMode.Toggle)).As().Bind(mode => HostPanel.Show(this, mode)))) { Help = Help };
     }
 
     public sealed record Window : HostView {
@@ -139,6 +140,10 @@ public closed record HostView {
 
 public abstract record Child {
     public abstract IO<Mounted> Mount(RowScope scope);
+
+    public sealed record Hosted(Func<RowScope, IO<Eto.Forms.Control>> Open) : Child {
+        public override IO<Mounted> Mount(RowScope scope) => Open(scope).Map(static control => new Mounted(control) { Fills = true });
+    }
 }
 
 public sealed record Mounted(Eto.Forms.Control Content) {
@@ -163,7 +168,7 @@ public sealed record Mounted(Eto.Forms.Control Content) {
 public sealed record RowScope(Type Identity, Option<RhinoDoc> Document, CommitMode Mode) {
     public IO<RhinoDoc> DocumentIO => IO.lift(() => Conversions.Required(Document, subject: Identity));
 
-    public SettingsNode Settings => SettingsNode.Current.IfFail(SettingsNode.Application).Child(Identity.GUID.ToString("D", System.Globalization.CultureInfo.InvariantCulture));
+    public SettingsNode Settings => SettingsNode.Current.Map(node => node.Child(Identity.GUID.ToString("D", CultureInfo.InvariantCulture))).ThrowIfFail();
 
     public Source<bool> Applied
         => Mode switch {
@@ -193,13 +198,12 @@ public closed record CommitMode {
     public StateSource<T> Over<T>(StateSource<T> source) where T : notnull
         => this switch {
             Deferred { Applied: var applied } => StateSource.Deferred(source, applied),
-            Revertible { Applied: var applied } => Restoring(source, applied),
+            Revertible { Applied: var applied } => Restoring(source, applied, Atom(Option<Seq<T>>.None)),
             Immediate or Targets or Contents => source,
         };
 
-    private static StateSource<T> Restoring<T>(StateSource<T> source, Source<bool> applied) where T : notnull {
-        Atom<Option<Seq<T>>> opening = Atom(Option<Seq<T>>.None);
-        return source with {
+    private static StateSource<T> Restoring<T>(StateSource<T> source, Source<bool> applied, Atom<Option<Seq<T>>> opening) where T : notnull
+        => source with {
             Changed = Source.merge(source.Changed, new Source<Unit>(applied.runSource.Bind(kept =>
                 from held in opening.SwapIO(static _ => None)
                 from restored in when(!kept, held.Traverse(first =>
@@ -214,7 +218,6 @@ public closed record CommitMode {
                 from written in source.Write(commit)
                 select unit,
         };
-    }
 }
 
 public sealed record RowRule(Func<RowScope, IO<bool>> Holds) {
@@ -222,6 +225,8 @@ public sealed record RowRule(Func<RowScope, IO<bool>> Holds) {
 
     public static RowRule Over<T>(Func<RowScope, Preference<T>> store, Func<T, bool> holds) where T : notnull
         => new(scope => store(scope).Read.Map(holds)) { Changed = scope => HostEvent.Of(store(scope).State.Changed) };
+
+    internal static IO<bool> Applies(Option<RowRule> rule, RowScope scope) => rule.Map(held => held.Holds(scope)).IfNone(IO.pure(true));
 
     public static RowRule operator &(RowRule left, RowRule right)
         => new(scope => left.Holds(scope).Bind(held => iff(held, right.Holds(scope), IO.pure(false)).As())) { Changed = scope => left.Changed(scope) + right.Changed(scope) };

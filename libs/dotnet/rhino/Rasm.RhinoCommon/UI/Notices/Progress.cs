@@ -82,5 +82,9 @@ public static class Progresses {
             >> IO.lift(() => StatusBar.UpdateProgressMeter(serial, text, running.Bind(static held => held.Work).Map(counts => Position(counts.Done, total)).IfNone(RhinoMath.UnsetIntIndex), absolute: true))
                 .Map(static _ => unit);
 
-    private static int Position(long done, long total) => total <= int.MaxValue ? (int)done : (int)((decimal)done * int.MaxValue / total);
+    private static int Position(long done, long total)
+        => total switch {
+            > int.MaxValue => (int)((decimal)done * int.MaxValue / total),
+            _ => (int)done,
+        };
 }

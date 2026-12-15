@@ -10,7 +10,6 @@ using Rhino;
 using Rhino.Render;
 using Rhino.UI;
 using Rhino.UI.Controls;
-using SuperLinq;
 
 namespace Rasm.RhinoCommon.UI.Views;
 
@@ -22,8 +21,7 @@ public sealed record ViewCatalog(PlugInDefinition Definition, Seq<HostView> Rows
 
     private static readonly Atom<Option<ViewCatalog>> s_loaded = Atom(Option<ViewCatalog>.None);
 
-    internal static ViewCatalog Current
-        => s_loaded.Value.IfNone(static () => Fault.Of(RhinoReason.Unavailable, typeof(ViewCatalog)).Throw<ViewCatalog>());
+    internal static Fin<ViewCatalog> Current => s_loaded.Value.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(ViewCatalog)));
 
     internal static IO<Unit> Load(ViewCatalog catalog)
         => from published in s_loaded.SwapIO(_ => Some(catalog))
@@ -33,33 +31,31 @@ public sealed record ViewCatalog(PlugInDefinition Definition, Seq<HostView> Rows
                        .Bind(icon => IO.lift(() => Panels.RegisterPanel(plugIn, panel.Identity, panel.Title.Local, icon.ValueUnsafe(), panel.Kind.IfNone(PanelType.PerDoc)))))).Map(static _ => unit),
                when(catalog.Rows.Exists(static view => view is HostView.ContentSection),
                    HostEvent.Of<AddCustomUISectionsEventArgs>(static h => AddCustomUISections.OnAddCustomUISections += h, static h => AddCustomUISections.OnAddCustomUISections -= h)
-                       .Within(static args => IO.lift(() => Current.Listed<HostView.ContentSection>().Iter(section => args.ExpandableContentUI.AddSection(new DefinedContentSection(section)))))).As(),
+                       .Within(static args => Loaded<HostView.ContentSection>().Bind(sections => IO.lift(() => sections.Iter(section => args.ExpandableContentUI.AddSection(new DefinedContentSection(section))))))).As(),
                when(catalog.Rows.Exists(static view => view is HostView.Panel),
                    HostEvent.Of<Eto.Forms.NotificationEventArgs>(static h => Eto.Forms.Application.Instance.NotificationActivated += h, static h => Eto.Forms.Application.Instance.NotificationActivated -= h)
                        .Choose(static args => parseGuid(args.UserData))
-                       .Within(static id => Current.Listed<HostView.Panel>().Find(panel => panel.Identity.GUID == id).Traverse(static panel => HostPanel.Show(panel, Panels.FloatPanelMode.Show)).As().Map(static _ => unit))).As())))
+                       .Within(static id => Loaded<HostView.Panel>().Bind(panels =>
+                           panels.Find(panel => panel.Identity.GUID == id).Traverse(static panel => HostPanel.Show(panel, Panels.FloatPanelMode.Show)).As().Map(static _ => unit)))).As())))
                .As()
            select unit;
 
-    internal Seq<TCase> Listed<TCase>() where TCase : HostView => Rows.Choose(static view => Optional(view as TCase));
-
-    internal static Seq<HostView> Tree(HostView view)
-        => toSeq(SuperEnumerable.TraverseDepthFirst(view, static held => Optional(held as HostView.Page).ToSeq().Bind(static page => page.SubPages.Map(static HostView (sub) => sub))));
-
     public static IO<Unit> ResetMessageBoxes
-        => IO.lift(static () => Current.Rows.Bind(Tree).Choose(static view => Optional(view as HostView.Dialog)).Choose(static dialog => dialog.Suppression))
-            .Bind(static suppressions => suppressions.MapM(static shows => shows.Write(true)))
-            .Map(static _ => unit);
+        => Loaded<HostView.Dialog>().Bind(static dialogs => dialogs.Choose(static dialog => dialog.Suppression).MapM(static shows => shows.Write(true))).Map(static _ => unit);
+
+    internal Seq<TCase> Listed<TCase>() where TCase : HostView => toSeq(Rows.OfType<TCase>());
+
+    private static IO<Seq<TCase>> Loaded<TCase>() where TCase : HostView => IO.lift(static () => Current.Map(static catalog => catalog.Listed<TCase>()));
 
     // --- [REGISTRATION]
 
     internal static IO<Unit> Pages(PageDialog dialog, Option<RhinoDoc> document, ICollection<OptionsDialogPage> pages)
-        => IO.lift(static () => Current.Listed<HostView.Page>())
+        => Loaded<HostView.Page>()
             .Bind(listed => listed.Filter(page => page.Kind == dialog).MapM(page => Page(page, new RowScope(page.Identity, document, new CommitMode.Immediate()))))
             .Bind(built => IO.lift(() => built.Somes().Iter(pages.Add)));
 
     internal static IO<Option<OptionsDialogPage>> Page(HostView.Page page, RowScope scope)
-        => page.Visible.Map(rule => rule.Holds(scope)).IfNone(IO.pure(true)).Bind(shown => iff(shown,
+        => RowRule.Applies(page.Visible, scope).Bind(shown => iff(shown,
             from built in IO.lift(() => new DefinedOptionsPage(page, scope.Document))
             from children in page.SubPages.MapM(sub => Page(sub, scope with { Identity = sub.Identity }))
             from added in IO.lift(() => built.Children.AddRange(children.Somes()))
@@ -67,8 +63,7 @@ public sealed record ViewCatalog(PlugInDefinition Definition, Seq<HostView> Rows
             IO.pure(Option<OptionsDialogPage>.None)).As());
 
     internal static IO<Unit> ObjectPages(ObjectPropertiesPageCollection collection)
-        => IO.lift(static () => Current.Listed<HostView.PropertiesPage>())
-            .Bind(listed => IO.lift(() => listed.Iter(page => collection.Add(new DefinedPropertiesPage(page)))));
+        => Loaded<HostView.PropertiesPage>().Bind(listed => IO.lift(() => listed.Iter(page => collection.Add(new DefinedPropertiesPage(page)))));
 
     internal static IO<Unit> Sections(Seq<HostView.Section> sections, ICollection<ICollapsibleSection> into)
         => IO.lift(() => sections.Iter(section => into.Add(new DefinedSection(section, held =>
@@ -77,14 +72,14 @@ public sealed record ViewCatalog(PlugInDefinition Definition, Seq<HostView> Rows
             select mounted))));
 
     internal static IO<Unit> RenderTabs(RenderTabs tabs)
-        => IO.lift(static () => Current.Listed<HostView.Tab>())
+        => Loaded<HostView.Tab>()
             .Bind(listed => listed.MapM(tab => Registered(tab, plugIn =>
                 tab.Presentation.Icon.Traverse(static art => Icons.DrawingIcon(art, IconSlot.RenderTab)).As()
                     .Bind(icon => IO.lift(() => tabs.RegisterTab(plugIn, tab.Identity, tab.Scope.TabEngineId(), tab.Title.Local, icon.ValueUnsafe()))))))
             .Map(static _ => unit);
 
     internal static IO<Unit> RenderPanes(RenderPanels panes)
-        => IO.lift(static () => Current.Listed<HostView.Pane>())
+        => Loaded<HostView.Pane>()
             .Bind(listed => listed.MapM(pane => Registered(pane, plugIn => IO.lift(() => panes.RegisterPanel(
                 plugIn, RenderPanelType.RenderWindow, pane.Identity, pane.Scope.TabEngineId(), pane.Title.Local, pane.Scope.AlwaysShow, pane.InitialShow, pane.Position)))))
             .Map(static _ => unit);

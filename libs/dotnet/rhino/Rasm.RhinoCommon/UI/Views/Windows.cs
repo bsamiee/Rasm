@@ -62,7 +62,7 @@ internal static class Windows {
 
     internal static IO<Answer<Unit>> Asked(HostView.Dialog dialog, RhinoDoc doc)
         => dialog.Suppression.Match(
-            Some: shows => StockDialog<Unit>.Suppressing(shows, box => Presented(dialog, doc, Some(box))),
+            Some: shows => StockDialog.Suppressing(shows, box => Presented(dialog, doc, Some(box))),
             None: () => Presented(dialog, doc, None).Map(static Answer<Unit> (_) => new Answer<Unit>.Given(unit)));
 
     private static IO<Unit> Presented(HostView.Dialog dialog, RhinoDoc doc, Option<Eto.Forms.CheckBox> box)
@@ -86,20 +86,20 @@ internal static class Windows {
                dialog.Redraw.Match(
                    Some: redraw => Commits.Commit(doc, dialog.Title.Local, applied.Post(true), redraw).Map(static _ => unit),
                    None: () => applied.Post(true)),
-               applied.Post(false))
+               applied.Post(false)).Finally(applied.Complete())
            select presented;
 
     internal static IO<Unit> Commanded(
         Option<RhinoDoc> owner, IO<Mounted> mounting, Func<Eto.Forms.Control, CommandDialog> made, Func<CommandDialog, IO<Unit>> attached, IO<Unit> applied, IO<Unit> reverted)
-        => (from attended in StockDialog<Unit>.Attended
+        => (from attended in StockDialog.Attended
             from mounted in mounting
             from shown in use(() => made(mounted.Content))
             from styled in IO.lift(shown.UseRhinoStyle)
             from attach in attached(shown)
             from listened in mounted.Listen
             from ended in IO.lift(() => owner.Match(
-                    Some: doc => shown.ShowSemiModal(doc, StockDialog<Unit>.Parent(owner)),
-                    None: () => shown.ShowModal(StockDialog<Unit>.Parent(owner))).ToFin(shown.Title))
+                    Some: doc => shown.ShowSemiModal(doc, StockDialog.Parent(owner)),
+                    None: () => shown.ShowModal(StockDialog.Parent(owner))).ToFin(shown.Title))
                 | @catch(static error => error.Is(Errors.Cancelled), error => reverted >> IO.fail<Unit>(error))
             from done in applied
             select unit).Bracket();

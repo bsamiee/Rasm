@@ -77,7 +77,7 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
                     PageSubject.Objects => base.ShouldDisplay(e),
                     PageSubject.Viewport { ViewportTypes: var types } => Optional(e.Viewport).Exists(port => types.Contains(port.ViewportType)),
                 })
-                from shown in iff(subject, _page.Visible.Map(rule => rule.Holds(Scope(Optional(e.Document)))).IfNone(IO.pure(true)), IO.pure(false)).As()
+                from shown in iff(subject, RowRule.Applies(_page.Visible, Scope(Optional(e.Document))), IO.pure(false)).As()
                 select shown)
             .IfFail(false);
 
