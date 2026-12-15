@@ -66,7 +66,7 @@ constexpr std::array present_modes{Present_mode{.name = "hardware_linear", .soft
 [[gnu::aligned(128)]] auto present_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, const Present_mode& mode) -> void {
     const Extent extent = extent_of(state);
     run_workload(state, context, [&](const Compute_harness& harness) {
-        return joined(uploaded_value(harness, Present_uniforms{.opacity = 1.0F, .flipped = 0U, .software_linear = mode.software_linear}),
+        return joined(uploaded_value(harness, Present_uniforms{.opacity = 1.0F, .flipped = 0U, .software_linear = mode.software_linear, .half_plane = {}}),
             plane_of(harness, extent, MTLPixelFormatRGBA16Float, render_usage),
             image_of(harness, extent, 0U),
             image_of(harness, extent, 1U))

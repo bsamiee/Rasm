@@ -12,13 +12,18 @@ constexpr metal::sampler linear(metal::filter::linear);
 struct Present_vertex {
     float4 position [[position]];
     float2 at;
+    float side [[clip_distance]];
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[vertex]] Present_vertex present_vertex(constant Present_uniforms& uniforms [[buffer(0)]], const uint id [[vertex_id]]) {
     const float2 corner = float2((id << 1U) & 2U, id & 2U);
-    return {float4(metal::fma(corner, float2(2.0F, -2.0F), float2(-1.0F, 1.0F)), 0.0F, 1.0F), float2(corner.x, uniforms.flipped != 0U ? 1.0F - corner.y : corner.y)};
+    return {
+        float4(metal::fma(corner, float2(2.0F, -2.0F), float2(-1.0F, 1.0F)), 0.0F, 1.0F),
+        float2(corner.x, uniforms.flipped != 0U ? 1.0F - corner.y : corner.y),
+        metal::dot(float3(uniforms.half_plane), float3(corner, 1.0F))
+    };
 }
 
 [[fragment]] float4 present_fragment(const Present_vertex in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Present_uniforms& uniforms [[buffer(0)]]) {

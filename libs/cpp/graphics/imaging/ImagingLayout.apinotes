@@ -436,6 +436,7 @@ Tags:
   SwiftName: PresentationUniforms
   Fields:
   - {Name: software_linear, SwiftName: softwareLinear}
+  - {Name: half_plane, SwiftName: halfPlane}
 
 Enumerators:
 - {Name: separation_code_mono, SwiftName: monochrome}
