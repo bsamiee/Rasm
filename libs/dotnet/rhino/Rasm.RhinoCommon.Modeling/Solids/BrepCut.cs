@@ -89,10 +89,12 @@ public closed record BrepCut : IOperation<Brep, BrepPieces> {
                 })
                 from parts in Products.Transfer(Seq(Products.Many(() => cut.Kept, required: false), Products.Many(() => cut.Away, required: false)))
                 select new BrepPieces(parts[0]) { CutAway = parts[1] },
-            IntoPieces { By: BrepPartition.Disjoint } =>
-                from split in Products.Many(() => (Brep.SplitDisjointPieces(brep, out List<int[]> map), map), required: false)
-                from oriented in IO.lift(() => split.Values.Filter(static piece => piece.SolidOrientation is BrepSolidOrientation.Inward).Iter(static piece => piece.Flip()))
-                select new BrepPieces(split.Values) { Sources = toSeq(split.Out ?? []).Map(static faces => toSeq(faces)).Strict() },
+            IntoPieces { By: BrepPartition.Disjoint } => Products.Many(() => (Brep.SplitDisjointPieces(brep, out List<int[]> map), map), required: false)
+                .Bind(static split => split.Values switch {
+                    [var whole] => IO.lift(whole.Dispose).Map(static _ => new BrepPieces()),
+                    var parts => IO.lift(() => parts.Filter(static piece => piece.SolidOrientation is BrepSolidOrientation.Inward).Iter(static piece => piece.Flip()))
+                        .Map(_ => new BrepPieces(parts) { Sources = toSeq(split.Out ?? []).Map(static faces => toSeq(faces)).Strict() }),
+                }),
             IntoPieces { By: BrepPartition.Tangent { Angle: var angle } } =>
                 Products.Many(() => brep.GetTangentConnectedComponents(angle.IfNone(conditions.Tolerances.Angle), includeMeshes: false), required: false)
                     .Map(static pieces => new BrepPieces(pieces)),

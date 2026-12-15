@@ -62,21 +62,33 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
             }).BracketFail();
 
     private unsafe IO<MeshBooleanShapes> Completed(Conditions conditions, Operands<Mesh> meshes)
-        => (from made in use(static () => new SimpleArrayMeshPointer())
-            from shapes in (from facts in IO.env.Bind(environment => IO.lift(() => Native.Cancelable(environment.Token, cancellation =>
-                                Native.Rows<rasm_rhino_mesh_boolean_fact, rasm_rhino_mesh_boolean_fact>(Operation, static fact => fact, rows => Created(meshes, made, *rows, new() {
-                                    kind = Operation.Map(
-                                        union: rasm_rhino_mesh_boolean_kind.union,
-                                        intersection: rasm_rhino_mesh_boolean_kind.intersection,
-                                        difference: rasm_rhino_mesh_boolean_kind.difference,
-                                        split: rasm_rhino_mesh_boolean_kind.split),
-                                    completes_open_cuts = true,
-                                    resolves_self_intersections = ResolveSelfIntersections,
-                                    tolerance = conditions.Tolerances.MeshIntersection,
-                                    overlap_tolerance = conditions.Tolerances.MeshIntersection,
-                                    cancellation = cancellation,
-                                }), meshes.First, meshes.Second))))
-                            from held in Products.Acquired(Products.Many(made.ToNonConstArray, required: false))
+        => (from first in Pointed(meshes.First)
+            from second in Pointed(meshes.Second)
+            from made in use(static () => new SimpleArrayMeshPointer())
+            from token in cancelToken
+            from facts in IO.lift(() => Native.Cancelable(token, cancellation => Native.Rows<rasm_rhino_mesh_boolean_fact, rasm_rhino_mesh_boolean_fact>(
+                Operation,
+                static fact => fact,
+                rows => Created(
+                    (void*)first.ConstPointer(),
+                    meshes.Second.IsEmpty ? null : (void*)second.ConstPointer(),
+                    (void*)made.NonConstPointer(),
+                    *rows,
+                    new() {
+                        kind = Operation.Map(
+                            union: rasm_rhino_mesh_boolean_kind.union,
+                            intersection: rasm_rhino_mesh_boolean_kind.intersection,
+                            difference: rasm_rhino_mesh_boolean_kind.difference,
+                            split: rasm_rhino_mesh_boolean_kind.split),
+                        completes_open_cuts = true,
+                        resolves_self_intersections = ResolveSelfIntersections,
+                        tolerance = conditions.Tolerances.MeshIntersection,
+                        overlap_tolerance = conditions.Tolerances.MeshIntersection,
+                        cancellation = cancellation,
+                    }),
+                meshes.First,
+                meshes.Second)))
+            from shapes in (from held in Products.Acquired(Products.Many(made.ToNonConstArray, required: false))
                             from changed in IO.lift(Fault.Unless(!facts.Exists(static fact => fact.kind is rasm_rhino_mesh_boolean_fact_kind.unchanged), RhinoReason.Nothing, Operation))
                             select new MeshBooleanShapes(held) {
                                 OpenCutEnds = facts.Filter(static fact => fact.kind is rasm_rhino_mesh_boolean_fact_kind.open_cut_end).Map(static fact => fact.point).Strict(),
@@ -86,12 +98,9 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
                             }).BracketFail()
             select shapes).Bracket();
 
-    private static unsafe rasm_rhino_status Created(Operands<Mesh> meshes, SimpleArrayMeshPointer made, rasm_rhino_rows rows, rasm_rhino_mesh_boolean boolean) {
-        using SimpleArrayMeshPointer first = new();
-        using SimpleArrayMeshPointer second = new();
-        meshes.First.Iter(mesh => first.Add(mesh, asConst: true));
-        meshes.Second.Iter(mesh => second.Add(mesh, asConst: true));
-        return ModelingNative.rasm_rhino_mesh_boolean_create(
-            (void*)first.ConstPointer(), meshes.Second.IsEmpty ? null : (void*)second.ConstPointer(), &boolean, (void*)made.NonConstPointer(), rows);
-    }
+    private static IO<SimpleArrayMeshPointer> Pointed(Seq<Mesh> meshes)
+        => use(static () => new SimpleArrayMeshPointer()).Bind(array => IO.lift(() => meshes.Iter(mesh => array.Add(mesh, asConst: true))).Map(_ => array));
+
+    private static unsafe rasm_rhino_status Created(void* first, void* second, void* made, rasm_rhino_rows rows, rasm_rhino_mesh_boolean boolean)
+        => ModelingNative.rasm_rhino_mesh_boolean_create(first, second, &boolean, made, rows);
 }

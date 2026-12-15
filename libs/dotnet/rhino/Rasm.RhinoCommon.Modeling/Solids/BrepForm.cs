@@ -64,11 +64,9 @@ public sealed record BrepConversion : IOperation<GeometryBase, Shapes<Brep>> {
         => Products.OnGeometry([subject], subject switch {
             Extrusion extrusion => Products.Of(() => extrusion.ToBrep(SplitKinkyFaces)),
             Mesh mesh => Products.Of(() => Brep.CreateFromMesh(mesh, TrimMeshTriangles)),
-            SubD subd => (from options in use(static () => new SubDToBrepOptions())
-                          from packed in IO.lift(() => options.PackFaces = PackFaces)
-                          from processed in IO.lift(() => ExtraordinaryVertices.Iter(process => options.ExtraordinaryVertexProcess = process))
-                          from made in Products.Of(() => subd.ToBrep(options))
-                          select made).Bracket(),
+            SubD subd => use(() => ExtraordinaryVertices.Map(process => new SubDToBrepOptions(PackFaces, process)).IfNone(() => new SubDToBrepOptions { PackFaces = PackFaces }))
+                .Bind(options => Products.Of(() => subd.ToBrep(options)))
+                .Bracket(),
             _ => Products.Of(() => Brep.TryConvertBrep(subject)),
         }).Map(static made => new Shapes<Brep>(made));
 }
@@ -116,11 +114,9 @@ public closed record FaceExtrusion : IOperation<BrepFace, Shapes<Brep>> {
     public IO<Shapes<Brep>> Run(Conditions conditions, BrepFace face)
         => Products.OnGeometry([face.Brep], this switch {
             Along { Path: var path, Cap: var cap, Loop: var loop } => loop
-                .Map(index => IO.lift(() => face.Brep.Within(ComponentIndexType.BrepLoop, [index]).Bind(_ => face.Brep.Loops[index] switch {
-                        { Face.FaceIndex: var owner } held when owner == face.FaceIndex => Fin.Succ(held),
-                    _ => Fault.Of(RhinoReason.Mismatched, (Loop: index, Face: face.FaceIndex)),
-                }))
-                    .Bind(held => Products.Of(() => held.CreateExtrusion(path, cap))))
+                .Map(index => IO.lift(() => face.Brep.Within(ComponentIndexType.BrepLoop, [index])
+                        .Bind(_ => Fault.Unless(face.Brep.Loops[index].Face.FaceIndex == face.FaceIndex, RhinoReason.Mismatched, (Loop: index, Face: face.FaceIndex))))
+                    .Bind(_ => Products.Of(() => face.Brep.Loops[index].CreateExtrusion(path, cap))))
                 .IfNone(() => Products.Of(() => face.CreateExtrusion(path, cap))),
             ToPoint { Apex: var apex } => Products.Of(() => face.CreateExtrusionToPoint(apex))
                 .Bind(static made => when(made.SolidOrientation is BrepSolidOrientation.Inward, IO.lift(made.Flip)).As().Map(_ => made)),

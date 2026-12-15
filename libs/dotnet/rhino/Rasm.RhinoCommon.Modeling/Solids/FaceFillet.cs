@@ -185,7 +185,7 @@ public sealed record FaceFillet(FilletSection Section) : IOperation<FilletContac
                 (Brep.CreateFilletSurfaceCurve(curve.Face.Face, curve.Face.At, curve.Curve, curve.At, settings, out Brep.FilletSurfaceResults? results), results, None)),
         });
 
-    private IO<FilletShapes> Refused(object subject) => IO.fail<FilletShapes>(Fault.Of(RhinoReason.Unsupported, subject));
+    private static IO<FilletShapes> Refused(object subject) => IO.fail<FilletShapes>(Fault.Of(RhinoReason.Unsupported, subject));
 
     private IO<FilletShapes> Settled(
         Conditions conditions, double radius, Option<double> second,
