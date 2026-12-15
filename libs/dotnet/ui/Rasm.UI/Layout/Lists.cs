@@ -21,15 +21,15 @@ internal static partial class Layouts {
         Lattice lattice = Listed(layout, list);
         SKRect shown = pass.Shown.Find(layout.Path).IfNone(SKRect.Create(pass.Width, pass.Width));
         Vector2 offset = shown.Location - layout.ContentBox.Location;
-        Vector2 viewport = new(shown.Width, shown.Height);
+        Vector2 viewport = shown.Size.ToPoint();
+        Vector2 low = offset - viewport;
+        Vector2 high = offset + 2f * viewport;
         return (from extent in lattice.Line
                 let step = extent + Gap(layout)
-                let first = lattice.LineAt(step, list.Axis.Of(offset) - list.Axis.Of(viewport))
-                let last = lattice.LineAt(step, list.Axis.Of(offset) + 2f * list.Axis.Of(viewport))
-                let low = list.Axis.Cross.Of(offset) - list.Axis.Cross.Of(viewport)
-                let high = list.Axis.Cross.Of(offset) + 2f * list.Axis.Cross.Of(viewport)
+                let first = lattice.LineAt(step, list.Axis.Of(low))
+                let last = lattice.LineAt(step, list.Axis.Of(high))
                 let definite = lattice.Definite
-                let tracks = toSeq(Range(0, lattice.Tracks.Count)).Filter(track => definite.Map(ruler => ruler.At(track)).ForAll(held => held.Start + held.Extent >= low && held.Start <= high)).Strict()
+                let tracks = toSeq(Range(0, lattice.Tracks.Count)).Filter(track => definite.Map(ruler => ruler.At(track)).ForAll(held => held.Start + held.Extent >= list.Axis.Cross.Of(low) && held.Start <= list.Axis.Cross.Of(high))).Strict()
                 select toSeq(from line in toSeq(Range(first, last - first + 1)) from track in tracks select line * lattice.Tracks.Count + track)
                     .Choose(index => list.Keys.At(index).Map(key => (Key: key, Index: index)))).IfNone([]);
     }

@@ -1,5 +1,4 @@
 using Rasm.UI.Editing;
-using Rasm.UI.Editing.Values;
 using Rasm.UI.Typography;
 
 namespace Rasm.UI.Layout;
@@ -19,15 +18,14 @@ internal static partial class Layouts {
     // --- [CANDIDATES]
 
     private static LayoutNode Chosen(AvailableSpace available, View.Fitted fitted)
-        => available.Along == fitted.Along.IfNone(PhysicalAxis.Horizontal)
-            ? (available.Layout.Members.Find(candidate => (candidate.Sized(available.Along).Stretches && available.Along == PhysicalAxis.Horizontal ? IntrinsicSize.MinContent : IntrinsicSize.MaxContent)
-                .Reach(candidate, available.Along) <= available.Space) | available.Layout.Members.Last)
+        => (available.Along == fitted.Along.IfNone(PhysicalAxis.Horizontal), available.Along == PhysicalAxis.Horizontal) switch {
+            (true, var horizontal) => (available.Layout.Members.Find(candidate => (candidate.Sized(available.Along).Stretches && horizontal ? IntrinsicSize.MinContent : IntrinsicSize.MaxContent)
+                    .Reach(candidate, available.Along) <= available.Space) | available.Layout.Members.Last)
                 .Map(chosen => available.Layout with { Children = [Filled(available, chosen)] })
-                .IfNone(available.Layout)
-            : available.Along.Switch(
-                available,
-                horizontal: static held => Shown(held.Layout, held.Layout.Members.Map(member => Filled(held, member)).Strict()),
-                vertical: static held => held.Layout with { Children = held.Layout.Children.Map(child => Filled(held, child)).Strict() });
+                .IfNone(available.Layout),
+            (false, true) => Shown(available.Layout, available.Layout.Members.Map(member => Filled(available, member)).Strict()),
+            (false, false) => available.Layout with { Children = available.Layout.Children.Map(child => Filled(available, child)).Strict() },
+        };
 
     // --- [OVERFLOW]
 
@@ -46,15 +44,12 @@ internal static partial class Layouts {
     }
 
     private static LayoutNode Collapsed(AvailableSpace available, View.Overflowing view)
-        => available.Along == view.Axis
-            ? available.Layout.Members.At(view.Views.Count).Map(rest => Fitted(available, view, available.Layout.Members.Take(view.Views.Count).Strict(), rest)).IfNone(available.Layout)
-            : available.Along.Switch(
-                (Room: available, view.Views.Count),
-                horizontal: static held => {
-                    Seq<LayoutNode> placed = Across(held.Room, held.Room.Layout.Members, None, 0f);
-                    return held.Room.Layout with { Members = placed, Children = placed.Take(held.Count).Strict() };
-                },
-                vertical: static held => held.Room.Layout with { Children = Across(held.Room, held.Room.Layout.Children, None, 0f) });
+        => (available.Along == view.Axis, available.Along == PhysicalAxis.Horizontal) switch {
+            (true, _) => available.Layout.Members.At(view.Views.Count).Map(rest => Fitted(available, view, available.Layout.Members.Take(view.Views.Count).Strict(), rest)).IfNone(available.Layout),
+            (false, true) when Across(available, available.Layout.Members, None, available.Along.Of(view.Align)) is var placed
+                => available.Layout with { Members = placed, Children = placed.Take(view.Views.Count).Strict() },
+            (false, _) => available.Layout with { Children = Across(available, available.Layout.Children, None, available.Along.Of(view.Align)) },
+        };
 
     private static LayoutNode Fitted(AvailableSpace available, View.Overflowing view, Seq<LayoutNode> items, LayoutNode rest) {
         (LayoutNode layout, PhysicalAxis along, float gap) = (available.Layout, available.Along, Gap(available.Layout));
@@ -69,7 +64,7 @@ internal static partial class Layouts {
         Option<(Key At, LayoutNode Layout)> shown = view.From.Map(start: hidden.Head, end: hidden.Last).Map(at => (at, Triggered(available, view, hidden, rest)));
         return layout with {
             Members = items.Add(rest) + shown.Map(static held => held.Layout).ToSeq(),
-            Children = Along(available, measured.Choose(item => shown.Filter(held => held.At == item.Key).Map(static held => held.Layout) || Some(item.Item).Filter(_ => !dropped.Contains(item.Key))).Strict(), UnitPoint.Start),
+            Children = Along(available, measured.Choose(item => shown.Filter(held => held.At == item.Key).Map(static held => held.Layout) || Some(item.Item).Filter(_ => !dropped.Contains(item.Key))).Strict(), view.Align),
         };
     }
 

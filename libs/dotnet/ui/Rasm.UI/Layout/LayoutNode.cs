@@ -277,7 +277,7 @@ internal static partial class Layouts {
     }
 
     internal static SKSize Preferred(LayoutPass pass, LayoutNode layout, SKSize offered) {
-        LayoutNode wide = Placed(pass, layout, PhysicalAxis.Horizontal, 0f, float.Min(Basis(layout, PhysicalAxis.Horizontal, offered.Width), offered.Width));
+        LayoutNode wide = Placed(pass with { Columns = Lattice.Columns(layout) }, layout, PhysicalAxis.Horizontal, 0f, float.Min(Basis(layout, PhysicalAxis.Horizontal, offered.Width), offered.Width));
         return new SKSize(wide.Frame.Width, float.Min(Basis(wide, PhysicalAxis.Vertical, offered.Height), offered.Height));
     }
 
@@ -458,13 +458,13 @@ internal static partial class Layouts {
             View.Grid grid => Shown(available.Layout, Lattice.Of(available.Layout, grid).Guttered(available)),
             View.List list => Shown(available.Layout, Listed(available.Layout, list).Arranged(available)),
             View.Scroll scroll => Scroller.Arranged(available, scroll),
-            View.Layers or View.Component => Shown(available.Layout, available.Layout.Members.Match(
+            View.Layers layers => Shown(available.Layout, available.Layout.Members.Match(
                 Empty: static () => Seq<LayoutNode>(),
-                Tail: (first, rest) => Filled(available, first).Cons(rest.Map(member => Aligned(available, member, available.Start, available.Space, 0f))).Strict())),
+                Tail: (first, rest) => Filled(available, first).Cons(rest.Map(member => Aligned(available, member, available.Start, available.Space, available.Along.Of(layers.Align)))).Strict())),
             View.Fitted fitted => Chosen(available, fitted),
             View.Overflowing overflowing => Collapsed(available, overflowing),
             View.Plotted plotted => Gutter.Plot(available with { Pass = available.Pass with { Mirrors = false } }, plotted),
-            View.Opening or View.Mark or View.Text or View.Glyph or View.Image or View.Native
+            View.Component or View.Opening or View.Mark or View.Text or View.Glyph or View.Image or View.Native
                 => Shown(available.Layout, available.Layout.Members.Map(member => Filled(available, member)).Strict()),
         };
 }
