@@ -8,7 +8,7 @@
 
 #include "data/handles/pool.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/handles.h"
+#include "rhino/values/records.h"
 
 namespace rhino::render {
 

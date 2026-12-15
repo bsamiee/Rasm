@@ -1,5 +1,3 @@
-#include "rhino/render/windows/channels.h"
-
 #include <benchmark/state.h>
 
 #include <array>
@@ -16,8 +14,7 @@
 #include "rhino/render/windows/windows.h"
 #include "rhino/runtime.hpp"
 #include "rhino/values/errors.h"
-#include "rhino/values/objects.h"
-#include "rhino/values/pixels.h"
+#include "rhino/values/records.h"
 
 namespace rasm::bench::render {
 

@@ -5,8 +5,8 @@
 #include "rhino/render/state.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/handles.h"
-#include "rhino/values/objects.hpp"
+#include "rhino/values/interop.hpp"
+#include "rhino/values/records.h"
 
 namespace rhino::render {
 
@@ -24,8 +24,9 @@ auto State::pause(std::int32_t expected_changes, bool wait_cursor) -> std::expec
 }
 
 auto State::release(rasm_rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
-    return handle.pool != pauses_.serial() ? std::expected<void, values::Rhino_error>{std::unexpect, values::Rhino_error::mismatched}
-                                           : values::require(::RhinoIsMainThread(), values::Rhino_error::declined).and_then([&] { return pauses_.remove(handle); });
+    return values::all(values::require(handle.pool == pauses_.serial(), values::Rhino_error::mismatched), values::require(values::on_main_thread(), values::Rhino_error::declined)).and_then([&] {
+        return pauses_.remove(handle);
+    });
 }
 
 }

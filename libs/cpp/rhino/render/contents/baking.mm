@@ -14,9 +14,9 @@
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
+#include "rhino/values/interop.hpp"
 #include "rhino/values/outcomes.hpp"
-#include "rhino/values/rows.h"
-#include "rhino/values/text.hpp"
+#include "rhino/values/records.h"
 
 namespace rhino::render {
 
@@ -83,7 +83,7 @@ auto bake_texture(const rasm_rhino_bake_request& request, const rasm_rhino_rows&
                 return values::require(canceled || (baked && (request.asynchronous || !name.IsEmpty())), values::Rhino_error::declined).transform([&] {
                     const auto state = canceled ? rasm_rhino_bake_state_canceled : request.asynchronous ? rasm_rhino_bake_state_submitted : rasm_rhino_bake_state_written;
                     values::Text_rows texts;
-                    const std::array rows{texts.view({name.Array(), static_cast<std::size_t>(name.Length())})};
+                    const std::array rows{texts.view(name)};
                     values::deliver(filename, std::span{rows}.first(state == rasm_rhino_bake_state_written ? rows.size() : 0UZ));
                     return state;
                 });

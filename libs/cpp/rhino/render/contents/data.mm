@@ -14,7 +14,7 @@
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/outcomes.hpp"
-#include "rhino/values/rows.h"
+#include "rhino/values/records.h"
 
 namespace rhino::render {
 
@@ -73,12 +73,12 @@ extern "C" rasm_rhino_status rasm_rhino_content_data_register(rasm_rhino_content
 extern "C" rasm_rhino_status rasm_rhino_content_data_read(const void* content, rasm_rhino_content_data_key key, rasm_rhino_rows bytes) noexcept {
     return values::boundary(
         [bytes, owner = std::bit_cast<ON_UUID>(key.plugin), id = std::bit_cast<ON_UUID>(key.key)](const CRhRdkContent& target) {
-            return values::present(target.CustomUserData(id), values::Rhino_error::declined).and_then([&](const CRhRdkContent::ICustomUserData& data) {
+            return values::present(target.CustomUserData(id), values::Rhino_error::missing).and_then([&](const CRhRdkContent::ICustomUserData& data) {
                 return values::require(data.PlugInId() == owner, values::Rhino_error::mismatched).transform([&] {
                     CRhRdkVariant held;
                     data.Write(held);
                     const ON_String text{held.AsString()};
-                    values::deliver(bytes, std::span{text.Array(), static_cast<std::size_t>(text.Length())});
+                    values::deliver(bytes, std::span{text.Array(), text.UnsignedLength()});
                 });
             });
         },
