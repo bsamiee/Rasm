@@ -56,6 +56,6 @@
 |  [05]   | `sd`        | `-A` matches across lines, `-F` takes fixed strings, `--` precedes an argument opening with `-`                    |
 |  [06]   | `hyperfine` | `-S` runs each command in `sh`, `--metrics time_wall_clock,instructions` counts instructions beside time           |
 |  [07]   | `duckdb`    | `duckdb -c '<sql>'` queries CSV, Parquet, and JSON files in place, `-json` for machine output                      |
-|  [08]   | `xh`        | Exits 4 or 5 on a 4xx or 5xx, `Name:value` sets a header, `k==v` a query, `k=v` a JSON body sent by POST           |
+|  [08]   | `xh`        | `-I` keeps piped stdin out of the body, 4xx and 5xx exit 4 and 5, `Name:value` header, `k==v` query, `k=v` JSON    |
 |  [09]   | `gh`        | `gh run watch <id> --exit-status` waits for a workflow run and exits with its result                               |
 |  [10]   | `mq`        | `mq '.h2' <file.md>` reads Markdown nodes by selector, `.code("<lang>")` code blocks, `-F json` with positions     |
