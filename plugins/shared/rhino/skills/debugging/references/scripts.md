@@ -66,7 +66,7 @@ Sessions run in order:
 2. `session` `attach` with language `python`, `address` `127.0.0.1:<port>`, and breakpoints in `<script.py>` answers `state: running`
 3. `rhinocode` runs `<driver.py>`, then `resume` `wait` answers the stop
 
-## [03]-[GRASSHOPPER]
+## [03]-[GRASSHOPPER_2]
 
 Script components run their Run build under the same engines:
 - DNCDbg and debugpy stop in the Run build, as a component's Debug build runs only while its script editor shows

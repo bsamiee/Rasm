@@ -1,17 +1,17 @@
 ---
 name: host
-description: "Use when driving a Rhino document, .3dm file, Grasshopper 2 canvas or Grasshopper 1 Compute job, or writing C++ against the Rhino SDK"
+description: "Use when driving a Rhino document, .3dm file, Grasshopper 2 canvas or Rhino.Compute request, or writing C++ against the Rhino SDK"
 ---
 
 # [RHINO_HOST]
 
-Use `rhino-mcp-platform` for Rhino documents and Grasshopper 2 canvases. Use Compute for Grasshopper 1 HTTP jobs. Leave applications in the background.
+Use `rhino-mcp-platform` for Rhino documents and Grasshopper 2 canvases. Use Rhino.Compute for HTTP geometry calls. Leave applications in the background.
 
 [REFERENCES]:
 - [01]-[CPP_SDK](references/cpp-sdk.md): Build settings, types, ownership, threads, and interop of the C++ SDK
 
 [SCRIPTS]:
-- [01]-[INSTANCES](scripts/Instances.cs): Documents, slots, and Grasshopper definitions of each Rhino the router reaches
+- [01]-[INSTANCES](scripts/Instances.cs): Documents, slots, and Grasshopper 2 documents of each Rhino the router reaches
 - [02]-[STARTHOPS](scripts/StartHops.csx): Direct Mac worker for an unpatched Hops installation with a confirmed proxy startup failure
 
 ## [01]-[TOOLS]
@@ -28,7 +28,7 @@ Members come from installed assemblies, with `/Applications/Rhino 9.app/Contents
 ## [02]-[SESSION]
 
 Sessions run in order:
-1. `dotnet run scripts/Instances.cs` lists each Rhino with its slots, documents, and Grasshopper definitions
+1. `dotnet run scripts/Instances.cs` lists each Rhino with its slots, documents, and Grasshopper 2 documents
 2. With none listed, `open -g -a "Rhino 9" --args -nosplash` opens an untitled document in the background, which the router adopts as a slot
 3. `close_doc` saves the task's document to `path` or discards it, and Rhino then quits with no prompt
 
@@ -48,25 +48,19 @@ Slots can change owners, and writes check their document:
 - Match `rhinocode list --json` to the process role and document path. A lone `compute.geometry` entry belongs to the worker
 - GH2 edits target the active canvas. Record its document and existing wires before replacing connections
 
-## [03]-[GRASSHOPPER_COMPUTE]
+## [03]-[GRASSHOPPER_2]
 
-Hops and Compute run GH1 definitions with named inputs and outputs:
-- Read the `/io` schema before posting trees to `/grasshopper`
-- Hops with Rhino 9 on both ends carries Model Objects and their attributes through Grasshopper serialization
-- Review returned objects, then open the working file for an explicit Content Cache push
+- Use `g2_get_canvas_graph` to identify the current graph, document objects and wires before changing the active canvas
+- Use `g2_describe_component` for port order and accepted types. Apply connected components together with `g2_apply_graph`. Read diagnostics from `g2_solve_canvas` after edits
+- Save the definition as `.ghz`. For a batch, load it into a Rhino process with Grasshopper 2 available. Duplicate it into an inert document and expose the inner graph as a cluster
+- Bind `Listen` and `Shout` by unique, case-sensitive user name. Preserve tree paths, nulls, units and tolerances across the boundary. Treat a missing output separately from an empty tree
+- Check solution phase, messages and the actual geometric invariant before publishing. A completed solution can still produce overlapping rooms
 
-On Rhino 9.2 or later for Mac, open GH1 with Hops 9.0.2 or later and the local instance enabled.
-Use the proxy on localhost, normally port 6500. Hops starts and replaces its children.
+## [04]-[COMPUTE]
 
-- `/activechildren` can return zero while idle. `/version` can start Rhino, and `/healthcheck` only establishes proxy health
-- On macOS 27 use the managed proxy correction for Hops 9.0.2 when a live child answers but the proxy times out
-- For an unpatched Mac with that failure, disable local mode and set one HTTP loopback server with a free port
-- Restart Rhino after changing servers. For direct mode alone, open GH1 and run `_-ScriptEditor _R "<absolute path to scripts/StartHops.csx>"`
+Hops 9.0.2 manages a local Rhino.Compute proxy and its geometry workers. Its definition endpoint cannot evaluate a Grasshopper 2 `.ghz`. Use a live Grasshopper 2 host for graph work and call HTTP geometry methods separately.
 
-A definition key can survive a child restart in the same user's disk cache. Send the source to a different host.
-
-- For native Model Objects use Hops **Export → REST API → Last Solve request**. The Python sample exports legacy values
-- Send a self-contained graph as reviewed GH bytes in `algo` (base64), with `pointer` cleared and `cachesolve` off
-- Keep referenced files of linked definitions in their original layout
-- Compare decoded geometry and units against the source, as equivalent Grasshopper archives can differ in compressed bytes
-- Keep requested model units apart from the response envelope
+- Use the configured loopback proxy, normally port 6500. `/healthcheck` covers the proxy, `/activechildren` can report zero while idle, and `/version` can start Rhino
+- On macOS 27 use the managed Hops 9.0.2 correction when a child answers but the proxy times out. Confirm a solve through the proxy before relying on it
+- For direct recovery on an unpatched Mac, turn off local mode, set a single HTTP loopback server with a free port, restart Rhino and load Hops. Run `_-ScriptEditor _R "<absolute path to scripts/StartHops.csx>"`
+- Remote clients send the request to the licensed host. Compare the returned geometry, identifiers, units and attributes against the source. Compressed byte equality alone cannot establish a correct result

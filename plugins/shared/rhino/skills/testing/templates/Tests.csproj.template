@@ -62,7 +62,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino SDK">
-        <PackageReference Include="Grasshopper;Grasshopper2;RhinoCommon" ExcludeAssets="runtime" />
+        <PackageReference Include="Grasshopper2;RhinoCommon" ExcludeAssets="runtime" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Host">

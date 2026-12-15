@@ -70,7 +70,7 @@ Compiled plug-in sessions run in order:
 4. `resume` `wait` answers the stop, and `rhino-mcp-platform` answers again once a `resume` runs Rhino on
 5. Evaluations read fields and locals, as a method call runs inside Rhino and goes on running there after a timeout
 
-## [04]-[GRASSHOPPER]
+## [04]-[GRASSHOPPER_2]
 
 Compiled Grasshopper 2 components take `[03]` with their own trigger and reads:
 - `Grasshopper2.UI.Editor.Instance.Canvas.Document.Solution.Start` with `SolutionMode.Headless` solves the open canvas and returns `Task<Solution>`

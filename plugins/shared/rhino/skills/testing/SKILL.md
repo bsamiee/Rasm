@@ -1,14 +1,14 @@
 ---
 name: testing
-description: "Use when writing, running, or debugging tests of code that calls RhinoCommon, Grasshopper, or Grasshopper 2, covering in-process hosts, macOS setup, CI, and test design"
+description: "Use when writing, running, or debugging tests of code that calls RhinoCommon or Grasshopper 2, covering in-process hosts, macOS setup, CI, and test design"
 ---
 
 # [RHINO_TESTING]
 
-Covers tests that load an installed Rhino into the test process and drive documents, plug-ins, and Grasshopper solutions through RhinoCommon. Every test touching a RhinoCommon type needs an installed, licensed Rhino, as RhinoCommon geometry calls native Rhino libraries.
+Covers tests that load an installed Rhino into the test process and drive documents, plug-ins, and Grasshopper 2 solutions through RhinoCommon. Every test touching a RhinoCommon type needs an installed, licensed Rhino, as RhinoCommon geometry calls native Rhino libraries.
 
 [REFERENCES]:
-- [01]-[GRASSHOPPER](references/grasshopper.md): Grasshopper 1 and 2 documents, components, inputs, solutions, and file fixtures under test
+- [01]-[GRASSHOPPER_2](references/grasshopper-2.md): Grasshopper 2 documents, components, inputs, solutions, and file fixtures under test
 - [02]-[CI](references/ci.md): Runner choice, licensing, Rhino installation, step order, and failures of Rhino test jobs
 
 [TEMPLATES]:
@@ -31,7 +31,7 @@ Pick host by platform and by what the code under test touches:
 | [INDEX] | [HOST]             | [PLATFORMS]    | [FRAMEWORK] | [USE]                                                     |
 | :-----: | :----------------- | :------------- | :---------- | :-------------------------------------------------------- |
 |  [01]   | Template host      | Windows, macOS | `xunit.v3`  | Documents, plug-ins, Grasshopper 2, per-test Rhino checks |
-|  [02]   | Rhino.Testing      | Windows, Linux | `NUnit`     | McNeel's harness, Grasshopper 1 `.gh` assertion files     |
+|  [02]   | Rhino.Testing      | Windows, Linux | `NUnit`     | McNeel's in-process NUnit fixture and host settings     |
 |  [03]   | Rhino-free project | Any            | Any         | Logic with no RhinoCommon type in its signatures or body  |
 |  [04]   | Running Rhino      | Windows, macOS | None        | Commands, views, dialogs, and anything needing user input |
 
@@ -75,7 +75,7 @@ Exit codes decide what to read next:
 ### [01.3]-[RHINO_TESTING]
 
 Rhino.Testing is McNeel's NUnit harness, configured by `Rhino.Testing.Configs.xml` beside the test assembly (`CopyToOutputDirectory`):
-- `<Settings>` takes `RhinoSystemDirectory`, `LoadGrasshopper`, `LoadGrasshopper2`, `LoadEto`, `LoadRDK`, `CreateRhinoDoc`, and `CreateRhinoView`
+- `<Settings>` takes `RhinoSystemDirectory`, `LoadGrasshopper2`, `LoadEto`, `LoadRDK`, `CreateRhinoDoc`, and `CreateRhinoView`
 - `<LoadPlugins><Plugin Location="..."/></LoadPlugins>` lists plug-ins to load
 - `RhinoSystemDirectory` takes an absolute path, and an empty or missing one lets Rhino.Inside find the install
 - Every machine reading the file gets the same values, as elements take no platform condition
@@ -160,7 +160,7 @@ Boot on macOS:
 
 Boot on Windows:
 - `Resolver.Initialize` takes the parent folder of `CoreDllPath`
-- Rhino.Inside resolves from `System`, `System\netcore`, and `Plug-ins\Grasshopper`, and the host from other .NET folders under `Plug-ins`
+- Rhino.Inside resolves the Windows system assemblies. The host adds the managed plug-in directories, including the installed Grasshopper 2 folder
 - Main thread pushes one `DispatcherFrame` on the WPF dispatcher Eto installs, and the run's completion clears its `Continue` from any thread
 - `ComponentDispatcher.ThreadIdle` calls `RhinoCore.DoIdle()`, and `Dispatcher.Yield` at `ApplicationIdle` repeats it while idle work remains
 - Exceptions from `DoIdle` join the faults `OnExceptionReport` collects, failing the running test
@@ -202,7 +202,6 @@ Rhino SDK packages build on every OS with no Rhino installed, and the installed 
 `Directory.Packages.props` versions each SDK package by one property, and the template names packages without versions:
 
 ```xml
-<PackageVersion Include="Grasshopper"  Version="$(RhinoSdkLine)" />
 <PackageVersion Include="Grasshopper2" Version="$(RhinoSdkLine)" />
 <PackageVersion Include="RhinoCommon"  Version="$(RhinoSdkLine)" />
 ```
@@ -222,7 +221,7 @@ Template project holds every other setting:
 
 | [INDEX] | [SETTING]                                       | [VALUE]                          | [EFFECT]                                            |
 | :-----: | :---------------------------------------------- | :------------------------------- | :-------------------------------------------------- |
-|  [01]   | `RhinoCommon`, `Grasshopper`, `Grasshopper2`    | `ExcludeAssets="runtime"`        | Installed copies load, as a second one splits types |
+|  [01]   | `RhinoCommon`, `Grasshopper2`    | `ExcludeAssets="runtime"`        | Installed copies load, as a second one splits types |
 |  [02]   | `RhinoSdkLine` lower bound                      | `RhinoSdkBuild`, `RhinoSdkMajor` | Oldest Rhino accepted, app it resolves              |
 |  [03]   | `TargetFrameworks`, `EnableWindowsTargeting`    | `net10.0;net10.0-windows`        | Rhino 9's runtime, both built on every OS           |
 |  [04]   | `IsTestProject`, `IsTestingPlatformApplication` | `false` off framework's OS       | `net10.0` tests on macOS, `-windows` on Windows     |
@@ -290,7 +289,7 @@ Tests prove the code under test decides correctly, RhinoCommon's own behavior is
 
 - Tests run serially: command window, active document, plug-in registry, and exception reports are process-wide
 - Class or collection fixtures load what a group of tests needs (Grasshopper 2, a plug-in)
-- Test data (`.3dm`, `.gh`, `.ghz`) sits beside the tests with `CopyToOutputDirectory` and loads from `AppContext.BaseDirectory`
+- Test data (`.3dm`, `.ghz`) sits beside the tests with `CopyToOutputDirectory` and loads from `AppContext.BaseDirectory`
 - Properties sample on one thread (`CsCheck_Threads` `1` as a `RuntimeEnvironmentVariable`)
 - Property failures are defects the code always held: rerun the printed seed, pin the shrunk input as a `[Fact]`, fix the cause
 - Properties that mutate a document create a headless document per sample, as a shared one keeps state into later samples and shrinks

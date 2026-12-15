@@ -51,7 +51,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino SDK">
-        <PackageVersion Include="Grasshopper"                                             Version="$(RhinoSdkLine)" />                   <!-- Grasshopper 1 reference assemblies Grasshopper and GH_IO -->
+        <PackageVersion Include="Grasshopper"                                             Version="$(RhinoSdkLine)" />                   <!-- Keep Rhino.Inside's transitive host dependency on the same SDK line -->
         <PackageVersion Include="Grasshopper2"                                            Version="$(RhinoSdkLine)" />                   <!-- Grasshopper 2 reference assemblies Grasshopper2 and GrasshopperIO -->
         <PackageVersion Include="Krafs.Publicizer"                                        Version="2.3.2" />                             <!-- Compiles calls to internal and private members of a referenced assembly -->
         <PackageVersion Include="Rhino3dm"                                                Version="9.3.0-beta.0" />                      <!-- Reads and writes 3dm files through openNURBS with no Rhino installed -->

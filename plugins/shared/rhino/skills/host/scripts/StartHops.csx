@@ -21,7 +21,7 @@ static bool Listening(int port) {
 
 static string Start(Uri server) {
     var directory = Path.GetDirectoryName(AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(static assembly => assembly.GetName().Name == "Hops")?.Location)
-        ?? throw new InvalidOperationException("Open Grasshopper 1 with the Hops package installed.");
+        ?? throw new InvalidOperationException("Load the installed Hops package before starting its worker.");
     var contents = Path.GetDirectoryName(Path.GetDirectoryName(Environment.ProcessPath)) ?? throw new InvalidOperationException("Open the Mac app bundle.");
     var worker = new ProcessStartInfo(Path.Combine(directory, "compute.geometry", "compute.geometry")) {
         WorkingDirectory = directory,

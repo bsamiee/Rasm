@@ -1,8 +1,8 @@
-# [GRASSHOPPER]
+# [GRASSHOPPER_2]
 
-Rhino 9 includes Grasshopper 1 (`Grasshopper.dll`, `GH_IO.dll`) and Grasshopper 2 (`Grasshopper2.dll`, `GrasshopperIO.dll`) as plug-ins. NuGet package `Grasshopper2` also holds `GrasshopperIO`.
+The `Grasshopper2` NuGet package supplies references for `Grasshopper2.dll` and `GrasshopperIO.dll`. The running Rhino host supplies both implementations.
 
-## [01]-[GRASSHOPPER_2]
+## [01]-[DOCUMENT_TESTS]
 
 ### [01.1]-[DOCUMENTS]
 
@@ -15,7 +15,7 @@ Rhino 9 includes Grasshopper 1 (`Grasshopper.dll`, `GH_IO.dll`) and Grasshopper 
 |  [05]   | `Differences(Document a, Document b)`                                 | `Count`, `All`, `Some(DiffType)` per object, wire, data |
 
 - `DocumentIO` defaults `trackFiles`, `reportErrors`, and `resolvePlugins` to `true`, and `resolvePlugins` opens a modal dialog for a missing plug-in
-- Grasshopper 2 fixtures are `.ghz` files, as `.gh` and `.ghx` open through a migration dialog
+- Use `.ghz` fixtures with explicit plug-in requirements so a missing component fails before the solve
 - `Differences` of a document and its reopened save holds no `Object`, `Data`, or `Wire` entry when components store their state
 
 ### [01.2]-[COMPONENTS]
@@ -60,42 +60,17 @@ Every document object exposes `State` (`ObjectSolutionState`) after a solution:
 - `IDataAccess.AddError`, `AddWarning`, `AddRemark`, and the `Verify*` and `Rectify*` members add messages with `Text` and `Level`
 - `.ghz` fixtures assert through `AssertParameter` objects of `G2ScriptComponents.rhp`: every item `true`, and no object above `MessageLevel.Remark`
 
-## [02]-[GRASSHOPPER_1]
+## [02]-[NAMED_INPUTS]
 
-### [02.1]-[LOADING]
+Evaluate a saved graph with a duplicate inside a `Cluster` on a fresh inert document. Set `RelayMessages` and call `EnsureMaps` before binding inputs.
 
-- `PlugIn.LoadPlugIn(PlugIn.IdFromName(nameof(Grasshopper)))` loads Grasshopper 1
-- `RunHeadless()` of the `GH_RhinoScriptInterface` that `RhinoApp.GetPlugInObject(nameof(Grasshopper))` returns starts it with no window
-- `.gha` files of the plug-in under test load through Rhino.Testing `RhinoSetupFixture.LoadGHA`, which calls the private `GH_ComponentServer.LoadGHA`
-- Installed `.gha` libraries load with Grasshopper, and a clean component set replaces `Instances.ComponentServer` before parsing chosen assemblies
-- Grasshopper 1 solves on Rhino's main thread, and a worker expires a solution through `RhinoApp.InvokeOnUiThread`
-
-### [02.2]-[SOLVING]
-
-One component without a document:
-- Build each input parameter (`Param_Number`), call `CreateAttributes()`, and append values to `PersistentData`
-- `component.Params.Input[<i>].AddSource(<param>)` connects each one
-- `component.ExpireSolution(true)`, then `component.Params.Output[<i>].CollectData()` and read `VolatileData`
-
-Components in a document:
-- `new GH_Document { Enabled = true }`, `AddObject(<object>, false)`, then `AddSource` per connection
-- `document.NewSolution(true, GH_SolutionMode.Silent)` solves synchronously without a progress window
-- `GH_ActiveObject.RuntimeMessages(GH_RuntimeMessageLevel.Error)` lists errors of each object in `document.ActiveObjects()`
-- `VolatileData.AllData(true)` lists items, `GH_Structure.TopologyDescription` and `DataDescription` state tree shape for one assertion
-
-Components as functions:
-- `Rhino.NodeInCode.Components.FindComponent(<name>)` gives a function, `Evaluate` returns outputs and messages, `Invoke` throws on the first warning
-
-### [02.3]-[FILES]
-
-- `GH_DocumentIO io = new(); io.Open(<path>)` then `io.Document`, with `Enabled = true` before `NewSolution`
-- `GH_NumberSlider.TrySetSliderValue` sets a slider found by `NickName`, then `CollectData` and `ComputeData` on its targets
-- Rhino.Testing `TestGrasshopper` passes when Context Bake, Context Print, and Assert components hold at least one `GH_Boolean`, each `true`
-- `RunGrasshopper` solves a `.gh` file and returns a `GHReport` of component messages
-- Round trip through `GH_DocumentIO.SaveQuiet(<path>)` and a reopen, or `GH_Archive.AppendObject` and `ExtractObject`, proves component serialization
+- Pair each inner `Listen` and `Shout` with its outer parameter by index. Preserve gaps in both maps. Use exact `UserName` values as keys and reject duplicates
+- Supply `ITree` values through the outer parameter's `PersistentDataWeak`. Check unknown inputs before mutating the document
+- Read the output parameter state only after the solution ends. Distinguish no mapped output, no tree, an empty branch and a null item
+- Exercise cancellation during a solve and release both documents on failure. Keep a fixture with two reordered branches to catch output code that mistakes a branch index for part identity
 
 ## [03]-[FIXTURES]
 
 - Fixture files hold their scenario: inputs on named sliders or panels, assert components, and an outcome in the file name (`test_<case>_error.ghz`)
-- One fixture per behavior, small enough that a diff of `Differences` or an `.ghx` text diff names the change
+- Keep each fixture small enough for `Differences` to identify the changed object, wire or data
 - Components that solve need an installed Rhino, and Rhino-free tests cover types outside RhinoCommon

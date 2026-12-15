@@ -2,15 +2,6 @@
   "version": 1,
   "dependencies": {
     "net10.0": {
-      "Grasshopper": {
-        "type": "Direct",
-        "requested": "[9.3.26342.14001-rc, )",
-        "resolved": "9.3.26342.14001-rc",
-        "contentHash": "dimShGFXUAphShmoKSiW6noU58JgA3aYic0PXCwPQrIwy3ynI1YFiOMk4/Fyqlu2sJ6puxx8045Ma3bDfqa5KQ==",
-        "dependencies": {
-          "RhinoCommon": "[9.3.26342.14001-rc]"
-        }
-      },
       "Grasshopper2": {
         "type": "Direct",
         "requested": "[9.3.26342.14001-rc, )",

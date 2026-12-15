@@ -1,5 +1,4 @@
 #!/usr/bin/env -S dotnet --
-#:package Grasshopper@9.3.26342.14001-rc
 #:package Grasshopper2@9.3.26342.14001-rc
 #:package LanguageExt.Core@5.0.0-beta-78
 #:package ModelContextProtocol.Core@2.4.1
@@ -14,7 +13,6 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
-using Grasshopper;
 using Grasshopper2.UI;
 using LanguageExt;
 using LanguageExt.Common;
@@ -51,7 +49,6 @@ internal static class Listing {
             TryGetPortFor(host: null, document, out int port) && slots.TryGetValue(port, out string? slot) ? $"slot={slot}" : null,
             document.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber ? "active" : null))),
         .. Loaded(nameof(Grasshopper2)) ? Canvases() : [],
-        .. Loaded(nameof(Grasshopper)) ? Definitions() : [],
     ]));
 
     private static string Line(params IEnumerable<string?> facts) => string.Join(", ", facts.OfType<string>());
@@ -66,11 +63,6 @@ internal static class Listing {
     private static IEnumerable<string> Canvases() => Section(
         Line("Grasshopper 2 definitions", Editor.Instance is { Visible: true } ? "editor open" : null),
         Editor.Instance?.Documents.All.Select(static stack => Entry(Path.GetFileName(stack.Root.File.Path), stack.Root.Modified)) ?? []);
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static IEnumerable<string> Definitions() => Section(
-        "Grasshopper 1 definitions",
-        Instances.DocumentServer.Select(static definition => Entry(Path.GetFileName(definition.FilePath), definition.IsModified)));
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = nameof(TryGetPortFor))]
     private static extern bool TryGetPortFor([UnsafeAccessorType("Rhino.AI.RhinoAIHost, RhinoAI")] object? host, RhinoDoc document, out int port);
