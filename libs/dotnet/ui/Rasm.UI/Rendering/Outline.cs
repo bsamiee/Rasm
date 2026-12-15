@@ -12,6 +12,8 @@ internal sealed record OutlineKey(Shape Shape, Corners Corners, CornerCurve Curv
     internal static OutlineKey Of(Shape shape, LayoutNode layout, SKRect frame, float offset)
         => new(shape, layout.Corners, layout.Style.Curve, frame, offset, layout.Style[StyleLength.Inset], layout.Style.Cascaded.Turn.IfNone(0f),
             shape.Weighted ? layout.Style.Type.Face.Combine(layout.Style.Face).Weight.IfNone(SKFontStyleWeight.Normal) : SKFontStyleWeight.Normal);
+
+    internal static OutlineKey Glyph(Shape.Icon shape, LayoutNode layout, SKRect box) => Of(shape, layout, box, 0f) with { Inset = 0f, Turn = 0f };
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

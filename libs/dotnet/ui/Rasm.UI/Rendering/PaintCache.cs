@@ -84,7 +84,7 @@ internal sealed class PaintCache : IDisposable {
         };
         Blobs = run => TextBlobs.GetOrAdd(run, () => Blob(run));
         _sceneSlots = [Recordings, Leaves, TextOutlines, TextBlobs, Outlines, Interiors, Contours, Sprites, Levels, Labels, Slopes, Arts, Decoded];
-        _frameSlots = [Filters, Brushes, Valued, Dots, Stamps, Fields, Shadows, Casts, Strokes, Fades, Opacities, Tints, Solids];
+        _frameSlots = [Filters, Brushes, Valued, Dots, Stamps, Fields, Glyphs, Shadows, Casts, Strokes, Fades, Opacities, Tints, Solids];
         Precision = target.BytesPerPixel < 8 ? SKCanvasSaveLayerRecFlags.F16ColorType : SKCanvasSaveLayerRecFlags.None;
     }
 
@@ -121,6 +121,7 @@ internal sealed class PaintCache : IDisposable {
     internal Slot<(MarkKey Mark, Seq<SKPaint> Paints), SKPicture> Dots { get; } = new(static value => value.Dispose());
     internal Slot<(LayoutNode Layout, MarkKey Mark, Option<Marker> Marker, SKColorF Color), Option<SKPicture>> Stamps { get; } = new(static value => value.Iter(static picture => picture.Dispose()));
     internal Slot<(LayoutNode Layout, MarkKey Mark, Option<SKColorF> Lead), Option<SKPicture>> Fields { get; } = new(static value => value.Iter(static picture => picture.Dispose()));
+    private Slot<(OutlineKey Key, SKColorF Color), SKPicture> Glyphs { get; } = new(static value => value.Dispose());
     private Slot<ArtKey, LoadedMedia> Arts { get; } = new(static value => value.Dispose());
     private Slot<(ImageSource.Encoded Source, SKSizeI Pixels), Decoded> Decoded { get; } = new(static value => value.Dispose());
     private Slot<(Shadow Shadow, SKColorF Color), SKPaint> Shadows { get; } = new(static value => value.Dispose());
@@ -180,7 +181,16 @@ internal sealed class PaintCache : IDisposable {
 
     internal SKPaint Solid(SKColorF color, Option<SKBlender> blend) => Solids.GetOrAdd((color, blend), () => new SKPaint { IsAntialias = true, ColorF = color, Blender = blend.ValueUnsafe() });
 
+    internal Option<SKPicture> Glyph(OutlineKey key, SKColorF color)
+        => Outline.Keyed(Outlines, key).ToOption().Map(outline => Glyphs.GetOrAdd((key, color), () => Recorded(key.Frame, canvas => outline.Draw(canvas, Solid(color, None)))));
+
     // --- [OFFSCREENS]
+
+    internal static SKPicture Recorded(SKRect cull, Action<SKCanvas> draw) {
+        using SKPictureRecorder recorder = new();
+        draw(recorder.BeginRecording(cull));
+        return recorder.EndRecording();
+    }
 
     internal Option<SKImage> Rasterized(SKSize size, float scale, SKColorType type, Action<SKCanvas> draw) {
         SKSizeI pixels = Capture.Pixels(size, scale);
@@ -270,7 +280,10 @@ internal sealed class PaintCache : IDisposable {
             : new ArtKey.Vector(art, art.Shaded(layout.Inner.Background),
                 art.Tinted ? None : layout.Style.Color(layout.Style.Text).Map(static color => (SKColor)color),
                 toHashMap(toSeq(art.Classes.AsIterable()).Choose(pair => layout.Style.Color(pair.Value).Map(color => (pair.Key, (SKColor)color)))),
-                toHashMap(Decoding.Keywords.Choose(row => layout.Style.Color(row.Token).Map(color => (row.Keyword, (SKColor)color)))));
+                toHashMap(from row in Decoding.Keywords
+                          from color in layout.Style.Color(row.Token).ToSeq()
+                          from keyword in row.Keywords
+                          select (keyword, (SKColor)color)));
 
     internal Unit Framed(PaintPass pass) {
         _frameSlots.Iter(static slot => slot.Evict());
@@ -289,4 +302,14 @@ internal sealed class PaintCache : IDisposable {
         };
 
     public void Dispose() => (_sceneSlots + _frameSlots).Iter(static slot => slot.Dispose());
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class Disposables {
+    extension<T>(T resource) where T : IDisposable {
+        internal TResult Using<TResult>(Func<T, TResult> use) {
+            using (resource) return use(resource);
+        }
+    }
 }

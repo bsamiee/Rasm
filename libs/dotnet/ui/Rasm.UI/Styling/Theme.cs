@@ -1,7 +1,7 @@
 using MathNet.Numerics.RootFinding;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Hosting;
-using Rasm.UI.Motion;
-using Rasm.UI.Rendering;
+using Rasm.UI.Media;
 using Rasm.UI.Typography;
 using SkiaSharp;
 using Wacton.Unicolour;
@@ -106,4 +106,170 @@ public sealed record Elevation(float Drop, float Spread, float Strength);
 
 public sealed record Wash(float Height, float Strength) {
     public static Wash None { get; } = new(0f, 0f);
+}
+
+public sealed record Palette(Unicolour Ground, Unicolour Ink, Unicolour Accent) {
+    public Option<Hue> Changed { get; init; }
+    public Hue Good { get; init; } = new(150d);
+    public Hue Warning { get; init; } = new(64d);
+    public Hue Failed { get; init; } = new(29d);
+    public (double Strong, double Soft, double Mark) Contrast { get; init; } = (7d, 4.5d, 3d);
+    public (double Strong, double Soft, double Mark) MoreContrast { get; init; } = (10d, 7d, 4.5d);
+    public double Distinction { get; init; } = 0.02d;
+    public (int Rest, int Hover, int Press) Fills { get; init; } = (2, 4, 6);
+    public Fraction Faint { get; init; } = new(0.38f);
+    public Configuration Gamut { get; init; } = Configuration.Default;
+
+    public bool Dark => Ground.Oklch.L < Ink.Oklch.L;
+}
+
+public readonly record struct Hue(double Degrees);
+
+[SmartEnum]
+public sealed partial class PaletteHue {
+    public static readonly PaletteHue Accent = new(), Changed = new(), Good = new(), Warning = new(), Failed = new();
+}
+
+[SmartEnum]
+public sealed partial class Ink {
+    public static readonly Ink Strong = new(), Soft = new(), Mark = new(), Faint = new();
+}
+
+public sealed record Metrics(float Control, double Ratio = 1.5d) {
+    public double First { get; init; } = 1d / 6d;
+    public double Icon { get; init; } = 2d / 3d;
+    public double Label { get; init; } = 0.4d;
+    public double Compact { get; init; } = 0.8d;
+    public HashMap<Gap, float> Stated { get; init; }
+
+    public float this[Gap gap] => Stated.Find(gap).IfNone(() => float.Round((float)(Control * First * double.Pow(Ratio, gap.Step))));
+}
+
+[SmartEnum]
+public sealed partial class Gap {
+    public static readonly Gap Row = new(0), Cell = new(1), Inner = new(2), Float = new(3), Inset = new(4), Group = new(4), Margin = new(5);
+
+    public int Step { get; }
+}
+
+public closed record Length {
+    public sealed record Gaps(Measure Measure) : Length;
+
+    public sealed record Controls(float Times) : Length;
+
+    public sealed record Icons(float Times) : Length;
+
+    public sealed record Stems(float Times) : Length;
+
+    public sealed record Points(float Value) : Length;
+
+    public static implicit operator Length(Gap gap) => new Gaps(gap);
+
+    public static implicit operator Length(Measure measure) => new Gaps(measure);
+}
+
+public sealed record Rounding(float Share) {
+    public static Rounding Standard { get; } = new(0.25f);
+
+    public float Most { get; init; } = float.PositiveInfinity;
+    public CornerCurve Curve { get; init; } = CornerCurve.Continuous;
+}
+
+[SmartEnum]
+public sealed partial class CornerCurve {
+    public static readonly CornerCurve Circular = new(), Continuous = new();
+}
+
+public sealed record TypeScale(TextFace Face, float Size, double Ratio = 1.125d) {
+    private static readonly HashMap<TypeRole, TypeStyle> s_standard = [
+        (TypeRole.Title, new TypeStyle(0, (int)SKFontStyleWeight.SemiBold, Ink.Strong)),
+        (TypeRole.Heading, new TypeStyle(1, (int)SKFontStyleWeight.SemiBold, Ink.Strong)),
+        (TypeRole.Label, new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Soft)),
+        (TypeRole.Body, new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Strong)),
+        (TypeRole.Value, new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Strong) { Tabular = true }),
+        (TypeRole.Note, new TypeStyle(-1, (int)SKFontStyleWeight.Normal, Ink.Soft) { Tabular = true }),
+        (TypeRole.Reading, new TypeStyle(1, (int)SKFontStyleWeight.SemiBold, Ink.Strong) { Tabular = true }),
+        (TypeRole.Figure, new TypeStyle(5, (int)SKFontStyleWeight.Normal, Ink.Strong) { Tabular = true }),
+        (TypeRole.Code, new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Strong) { Face = TextFace.Tabular }),
+    ];
+
+    public HashMap<TypeRole, TypeStyle> Stated { get; init; }
+
+    public TypeStyle this[TypeRole role] => Stated.Find(role).IfNone(() => s_standard[role]);
+
+    internal SolvedType Solved(TypeStyle style)
+        => new(
+            Face.Combine(new TextFace { Weight = (SKFontStyleWeight)style.Weight }).Combine(style.Face),
+            (float)(double.Round(Size * double.Pow(Ratio, style.Step) * 2d) / 2d),
+            style.Ink,
+            style.Tracking,
+            style.Case,
+            style.Tabular);
+}
+
+public sealed record TypeStyle(int Step, int Weight, Ink Ink) {
+    public float Tracking { get; init; }
+    public TextCase Case { get; init; } = TextCase.Written;
+    public bool Tabular { get; init; }
+    public TextFace Face { get; init; } = TextFace.Empty;
+}
+
+[SmartEnum]
+public sealed partial class TypeRole {
+    public static readonly TypeRole Title = new(), Heading = new(), Label = new(), Body = new(), Value = new(), Note = new(), Reading = new(), Figure = new(), Code = new();
+}
+
+[SmartEnum]
+public sealed partial class TextCase {
+    public static readonly TextCase Written = new(), Upper = new(), Lower = new();
+}
+
+[SmartEnum]
+public sealed partial class Tier {
+    public static readonly Tier Panel = new(StyleRole.Panel),
+        Card = new(StyleRole.Card),
+        Strip = new(StyleRole.Strip),
+        Tag = new(StyleRole.Tag),
+        Menu = new(StyleRole.Menu),
+        Modal = new(StyleRole.Dialog),
+        Body = new(StyleRole.Body);
+
+    public StyleRole Role { get; }
+}
+
+public sealed record TierStyle(Backdrop Backdrop, Gap Inset) {
+    private static readonly Backdrop.Blur s_frost = new(Gap.Margin) { Saturation = 1.8d };
+
+    public static HashMap<Tier, TierStyle> Standard { get; } = [
+        (Tier.Panel, new TierStyle(new Backdrop.Solid(), Gap.Inset)),
+        (Tier.Card, new TierStyle(s_frost, Gap.Inset) { Elevation = 1f }),
+        (Tier.Strip, new TierStyle(s_frost, Gap.Row) { Elevation = 1f }),
+        (Tier.Tag, new TierStyle(s_frost with { Radius = Gap.Float }, Gap.Inner) { Elevation = 0.5f }),
+        (Tier.Menu, new TierStyle(s_frost, Gap.Row) { Elevation = 1f }),
+        (Tier.Modal, new TierStyle(s_frost, Gap.Inset) { Elevation = 1.5f }),
+        (Tier.Body, new TierStyle(new Backdrop.Solid(), Gap.Cell)),
+    ];
+
+    public float Elevation { get; init; }
+    public Fraction Least { get; init; }
+}
+
+public closed record Backdrop {
+    public sealed record Solid : Backdrop;
+
+    public sealed record Blur(Measure Radius) : Backdrop {
+        public double Saturation { get; init; } = 1d;
+        public Seq<Filter> Filters { get; init; }
+    }
+
+    public sealed record Glass(GlassStyle Style) : Backdrop {
+        public Measure Spacing { get; init; } = Gap.Float;
+        public Option<float> Refraction { get; init; }
+        public Seq<Filter> Filters { get; init; }
+    }
+}
+
+[SmartEnum]
+public sealed partial class GlassStyle {
+    public static readonly GlassStyle Regular = new(), Clear = new();
 }

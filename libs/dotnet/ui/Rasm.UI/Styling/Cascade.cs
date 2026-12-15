@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using Rasm.UI.Media;
-using Rasm.UI.Motion;
 using Rasm.UI.Typography;
 using SkiaSharp;
 using SuperLinq;
@@ -24,7 +23,7 @@ internal sealed record RoleStyle {
         (Solved, Colors, Role, Enclosing) = (theme, colors, role, enclosing);
         Accent = (tint || enclosing.Map(static held => held.Accent)).IfNone(() => new Hue(theme.Theme.Palette.Accent.Oklch.H));
         MotionLevel inherited = enclosing.Map(static over => over.Motion).IfNone(theme.Motion);
-        Motion = motion.Map(level => MotionLevel.Get(int.Min(level.Key, inherited.Key))).IfNone(inherited);
+        Motion = motion.Map(level => level.Lower(inherited)).IfNone(inherited);
         States = stated
             .Union(enclosing.Map(static held => held.States.Filter(static state => state.Inherited)).IfNone([]))
             .Union(theme.Host.Choices.Map(static choice => choice.Map(

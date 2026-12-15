@@ -137,6 +137,8 @@ internal closed record LayoutNode {
 
     internal RoleStyle Within(StyleRole role) => Inner.Resolve(role, States);
 
+    internal SKRect Pictured(View.Image image) => image.Rules.Fit.Fitted(ContentBox, Layouts.Points(image));
+
     internal SKMatrix Turned(SKMatrix turn, SKPoint origin) {
         SKPoint pivot = new(origin.X + Frame.Width / 2f, origin.Y + Frame.Height / 2f);
         return SKMatrix.CreateTranslation(-pivot.X, -pivot.Y).PostConcat(turn).PostConcat(SKMatrix.CreateTranslation(pivot.X, pivot.Y));
@@ -166,7 +168,7 @@ internal closed record LayoutNode {
                 Members = Members.Map((member, index) => children.At(index).Filter(child => ReferenceEquals(child.Was, member)).Map(static child => child.Now).IfNone(member)).Strict(),
                 Settled = (
                     (HasBackground, inside.IsEmpty) switch {
-                        (true, _) => Some(corners.Radii.Max()),
+                        (true, _) => Some(corners.Largest),
                         (false, true) => None,
                         (false, false) => Some(inside.Max(0f)),
                     },
@@ -382,7 +384,7 @@ internal static partial class Layouts {
                     View.Scroll => Widest(Scroller.Panes(box), along),
                     View.Opening => Widest(box.Children, along),
                     View.Glyph => box.Style[StyleLength.Icon],
-                    View.Image { Source.Info.Size: var size, Rules.Density: var density } => along.Of(size) / (float)density,
+                    View.Image image => along.Of(Points(image)),
                     View.Plotted or View.Mark or View.Text or View.Native => 0f,
                 },
             });
@@ -390,6 +392,8 @@ internal static partial class Layouts {
                 : float.Max(layout.Style[StyleLength.Extent], this == MaxContent && along == PhysicalAxis.Horizontal ? float.Min(boxed, layout.Style[StyleLength.Measure]) : boxed);
         }
     }
+
+    internal static SKSize Points(View.Image image) => new(image.Source.Info.Width / (float)image.Rules.Density, image.Source.Info.Height / (float)image.Rules.Density);
 
     private static float IntrinsicHeight(LayoutNode layout, float width) => Aspect(layout.View).Map(aspect => width / (float)aspect).IfNone(() => IntrinsicSize.MaxContent.Boxed(layout, PhysicalAxis.Vertical, width));
 

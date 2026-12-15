@@ -72,6 +72,7 @@ public readonly partial struct Corners {
     public float BottomRight => Clockwise.Z;
     public float BottomLeft => Clockwise.W;
     public Option<float> Uniform => Clockwise == new Vector4(TopLeft) ? Some(TopLeft) : None;
+    public float Largest => float.Max(float.Max(TopLeft, TopRight), float.Max(BottomRight, BottomLeft));
 
     internal float[] Radii => [TopLeft, TopRight, BottomRight, BottomLeft];
 

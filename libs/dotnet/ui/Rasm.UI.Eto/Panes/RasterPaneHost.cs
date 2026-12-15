@@ -373,7 +373,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
 
     [SupportedOSPlatform("windows")]
     private static bool Backdropped(nint window, Seq<BackdropShape> shapes) {
-        float most = shapes.Map(static shape => shape.Corners.Clockwise).Map(static radii => float.Max(float.Max(radii.X, radii.Y), float.Max(radii.Z, radii.W))).Max(0f);
+        float most = shapes.Map(static shape => shape.Corners.Largest).Max(0f);
         DWM_WINDOW_CORNER_PREFERENCE corner = s_corners.MinBy(row => float.Abs(row.Radius - most)).Corner;
         ignore(DwmSetWindowAttribute(window, DWMWINDOWATTRIBUTE.WINDOW_CORNER_PREFERENCE, (int)corner, sizeof(int)));
         return shapes.Exists(static shape => shape.Backdrop switch { Backdrop.Solid => false, Backdrop.Blur or Backdrop.Glass => true })

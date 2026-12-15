@@ -66,7 +66,7 @@ internal sealed class AppKitBackdrop : IDisposable {
 
     private static NSView Hosted(CALayer layer, BackdropShape shape, Seq<NSObject> filters) {
         layer.SetValueForKey(NSArray.FromNSObjects([.. filters]), new NSString("filters"));
-        (layer.CornerRadius, layer.CornerCurve, layer.MasksToBounds) = (Radius(shape.Corners), shape.Curve.Map(circular: CACornerCurve.Circular, continuous: CACornerCurve.Continuous), true);
+        (layer.CornerRadius, layer.CornerCurve, layer.MasksToBounds) = (shape.Corners.Largest, shape.Curve.Map(circular: CACornerCurve.Circular, continuous: CACornerCurve.Continuous), true);
         layer.MaskedCorners = Seq(
                 (Radius: shape.Corners.TopLeft, Corner: CACornerMask.MinXMaxYCorner),
                 (Radius: shape.Corners.TopRight, Corner: CACornerMask.MaxXMaxYCorner),
@@ -82,10 +82,8 @@ internal sealed class AppKitBackdrop : IDisposable {
     private static NSGlassEffectView Glassed(BackdropShape shape, GlassStyle style)
         => new() {
             Style = style.Map(regular: NSGlassEffectViewStyle.Regular, clear: NSGlassEffectViewStyle.Clear),
-            CornerRadius = Radius(shape.Corners),
+            CornerRadius = shape.Corners.Largest,
         };
-
-    private static float Radius(Corners corners) => float.Max(float.Max(corners.TopLeft, corners.TopRight), float.Max(corners.BottomRight, corners.BottomLeft));
 
     // --- [RELEASE]
 

@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Numerics.Tensors;
 using MathNet.Numerics;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
@@ -130,7 +129,7 @@ internal static class Backdrops {
     // --- [SLOPES]
 
     private static Option<Material.Image> Sloped(FillContext held, Outline shape, float scale, GlassOptics optics) {
-        float sigma = float.Max(1f, TensorPrimitives.Max(held.Layout.Corners.Radii)) / FilterFunction.Blur.Reach;
+        float sigma = float.Max(1f, held.Layout.Corners.Largest) / FilterFunction.Blur.Reach;
         float density = float.Min(scale, optics.Detail / sigma);
         float margin = sigma + 2f / density;
         SKSize size = new(held.Frame.Width + 2f * margin, held.Frame.Height + 2f * margin);

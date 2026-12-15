@@ -2,7 +2,7 @@ using MathNet.Numerics.RootFinding;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Hosting;
 using Rasm.UI.Media;
-using Rasm.UI.Motion;
+using Rasm.UI.Rendering;
 using Rasm.UI.Typography;
 using SkiaSharp;
 using SuperLinq;
@@ -25,11 +25,11 @@ public sealed record SolvedTheme {
         (Theme, Host, Floors, Ground, Inks, Accent, Types, Stem) = (theme, host, floors, ground, inks, accent, types, stem);
         Fills = [(StyleState.Rest, fills.Rest), (StyleState.Hovered, fills.Hover), (StyleState.Pressed, fills.Press), (StyleState.Dragged, fills.Press), (StyleState.Disabled, 0d)];
         Control = theme.Metrics.Control;
-        Motion = MotionLevel.Get(int.Min(theme.Motion.Key, host.Choices.Contains(DisplayChoice.LessMotion) switch {
-            true => MotionLevel.Less.Key,
-            false => MotionLevel.Full.Key,
-        }));
-        Timing = theme.Timing.At(Motion);
+        Motion = theme.Motion.Lower(host.Choices.Contains(DisplayChoice.LessMotion) switch {
+            true => MotionLevel.Less,
+            false => MotionLevel.Full,
+        });
+        Timing = (theme.Timing with { Repeat = host.Repeat }).At(Motion);
         Seq<Unicolour> hues = s_categorical.Map(colour => new Unicolour(theme.Palette.Gamut, ColourSpace.Oklch, colour.Oklch switch {
             { IsAchromatic: true } => (accent.Oklch.L, 0d, 0d),
             var hued => (accent.Oklch.L, accent.Oklch.C, hued.H),

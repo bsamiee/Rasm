@@ -61,10 +61,7 @@ internal static class Marks {
         Seq<SKPaint> paints = Edged(pass, layout, context, key);
         return pass.Cache.Dots.GetOrAdd((key, paints), () => {
             SKPoint[] at = key.Frame.Placed(points.At);
-            using SKPictureRecorder recorder = new();
-            SKCanvas recording = recorder.BeginRecording(Reach(at, key.Pen.Stroke));
-            paints.Iter(paint => recording.DrawPoints(SKPointMode.Points, at, paint));
-            return recorder.EndRecording();
+            return PaintCache.Recorded(Reach(at, key.Pen.Stroke), recording => paints.Iter(paint => recording.DrawPoints(SKPointMode.Points, at, paint)));
         });
     }
 
@@ -113,29 +110,24 @@ internal static class Marks {
         }) ? SKColorType.Alpha8 : SKColorType.RgbaF16;
         return pass.Cache.Sprites.GetOrAdd((layout, marker, diameter, scale), () => pass.Cache.Rasterized(new SKSize(diameter, diameter), scale, type, canvas => _ = marker.Match(
             Some: shown => Stamp(canvas, pass, layout, shown.Icon, SKRect.Create(diameter, diameter)),
-            None: () => Disc(canvas, diameter)))).Map(image => {
-                using SKPictureRecorder recorder = new();
-                SKCanvas recording = recorder.BeginRecording(Reach(placed.Map(static sprite => sprite.At), diameter));
-                placed.Iter(sprite => {
-                    float shrunk = sprite.Diameter / (diameter * scale);
-                    using SKAutoCanvasRestore turned = new(recording);
-                    recording.Translate(sprite.At);
-                    recording.RotateDegrees(sprite.Degrees);
-                    recording.DrawImage(image, SKRect.Create(-sprite.Diameter / 2f, -sprite.Diameter / 2f, image.Width * shrunk, image.Height * shrunk), new SKSamplingOptions(SKFilterMode.Linear),
-                        pass.Cache.Solid((from at in sprite.Value
-                                          where at is >= 0f and <= 1f
-                                          from stops in ramp
-                                          from mapped in stops[Step(at)]
-                                          select mapped).IfNone(color).WithAlpha(color.Alpha * sprite.Opacity), layout.Style.Cascaded.Blend));
-                });
-                return recorder.EndRecording();
-            });
+            None: () => Disc(canvas, diameter)))).Map(image => PaintCache.Recorded(Reach(placed.Map(static sprite => sprite.At), diameter), recording => placed.Iter(sprite => {
+                float shrunk = sprite.Diameter / (diameter * scale);
+                using SKAutoCanvasRestore turned = new(recording);
+                recording.Translate(sprite.At);
+                recording.RotateDegrees(sprite.Degrees);
+                recording.DrawImage(image, SKRect.Create(-sprite.Diameter / 2f, -sprite.Diameter / 2f, image.Width * shrunk, image.Height * shrunk), new SKSamplingOptions(SKFilterMode.Linear),
+                    pass.Cache.Solid((from at in sprite.Value
+                                      where at is >= 0f and <= 1f
+                                      from stops in ramp
+                                      from mapped in stops[Step(at)]
+                                      select mapped).IfNone(color).WithAlpha(color.Alpha * sprite.Opacity), layout.Style.Cascaded.Blend));
+            })));
     }
 
     private static Unit Stamp(SKCanvas canvas, PaintPass pass, LayoutNode layout, Icon icon, SKRect box)
         => icon switch {
             Icon.Art art => pass.Cache.Art(layout, art).Iter(media => media.Draw(canvas, media.Fitted(box), pass.Cache.Tint(media, art, static () => Some((SKColorF)SKColors.White)))),
-            Icon.Outlined { Shape: var shape } => Outline.Keyed(pass.Cache.Outlines, OutlineKey.Of(shape, layout, box, 0f) with { Inset = 0f, Turn = 0f })
+            Icon.Outlined { Shape: var shape } => Outline.Keyed(pass.Cache.Outlines, OutlineKey.Glyph(shape, layout, box))
                 .Iter(outline => outline.Draw(canvas, pass.Cache.Solid(SKColors.White, None))),
         };
 
@@ -172,20 +164,14 @@ internal static class Marks {
         using SKShader raw = values.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Nearest), frame.Matrix.PreConcat(SKMatrix.CreateScale(1f / field.Columns, 1f / field.Rows)));
         using SKShader shader = Looked(raw, colors, s_coverage);
         using SKPaint paint = new() { IsAntialias = true, Shader = shader };
-        using SKPictureRecorder recorder = new();
-        interior.Draw(recorder.BeginRecording(interior.Path.Bounds), paint);
-        return recorder.EndRecording();
+        return PaintCache.Recorded(interior.Path.Bounds, recording => interior.Draw(recording, paint));
     }
 
-    private static Option<SKPicture> Levelled(Seq<Option<SKColorF>> stops, Seq<(int Step, Outline.Traced Cells)> levels) {
-        using SKPictureRecorder recorder = new();
-        SKCanvas recording = recorder.BeginRecording(levels.Fold(SKRect.Empty, static (held, level) => SKRect.Union(held, level.Cells.Path.Bounds)));
-        levels.Iter(level => stops[level.Step].Iter(color => {
+    private static Option<SKPicture> Levelled(Seq<Option<SKColorF>> stops, Seq<(int Step, Outline.Traced Cells)> levels)
+        => PaintCache.Recorded(levels.Fold(SKRect.Empty, static (held, level) => SKRect.Union(held, level.Cells.Path.Bounds)), recording => levels.Iter(level => stops[level.Step].Iter(color => {
             using SKPaint flat = new() { ColorF = color };
             level.Cells.Draw(recording, flat);
-        }));
-        return recorder.EndRecording();
-    }
+        })));
 
     internal static Option<SKPaint> Valued(LayoutNode layout, ColorRamp scale, SKImage source, SKRect target, SKSamplingOptions sampling)
         => Ramp(Stops(Resolved(layout, scale))).Map(ramp => {

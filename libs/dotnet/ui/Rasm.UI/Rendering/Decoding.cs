@@ -224,20 +224,17 @@ internal sealed class Decoding {
     // --- [KEYS]
 
     internal static (ImageSource.Encoded Source, SKSizeI Pixels) Requested(LayoutNode layout, View.Image image, ImageSource.Encoded encoded, float scale)
-        => (encoded, Capture.Pixels(image.Rules.Fit.Fitted(layout.ContentBox, new SKSize(encoded.Info.Width / (float)image.Rules.Density, encoded.Info.Height / (float)image.Rules.Density)).Size, scale));
+        => (encoded, Capture.Pixels(layout.Pictured(image).Size, scale));
 
-    internal static Seq<(string Keyword, ColorValue Token)> Keywords { get; } = [
-        ("Canvas", new ColorValue.Ground()), ("Window", new ColorValue.Ground()),
-        ("CanvasText", new ColorValue.Ink(Ink.Strong)), ("WindowText", new ColorValue.Ink(Ink.Strong)), ("ButtonText", new ColorValue.Ink(Ink.Strong)), ("FieldText", new ColorValue.Ink(Ink.Strong)),
-        ("GrayText", new ColorValue.Ink(Ink.Faint)),
-        ("ButtonBorder", new ColorValue.Ink(Ink.Mark)),
-        ("ButtonFace", new ColorValue.Fill()), ("Field", new ColorValue.Fill()),
-        ("AccentColor", new ColorValue.Hue(PaletteHue.Accent)), ("LinkText", new ColorValue.Hue(PaletteHue.Accent)), ("Highlight", new ColorValue.Hue(PaletteHue.Accent)),
-        ("SelectedItem", new ColorValue.Hue(PaletteHue.Accent)),
-        ("AccentColorText", Contrasted), ("HighlightText", Contrasted), ("SelectedItemText", Contrasted),
+    internal static Seq<(ColorValue Token, Seq<string> Keywords)> Keywords { get; } = [
+        (new ColorValue.Ground(), ["Canvas", "Window"]),
+        (new ColorValue.Ink(Ink.Strong), ["CanvasText", "WindowText", "ButtonText", "FieldText"]),
+        (new ColorValue.Ink(Ink.Faint), ["GrayText"]),
+        (new ColorValue.Ink(Ink.Mark), ["ButtonBorder"]),
+        (new ColorValue.Fill(), ["ButtonFace", "Field"]),
+        (new ColorValue.Hue(PaletteHue.Accent), ["AccentColor", "LinkText", "Highlight", "SelectedItem"]),
+        (new ColorValue.Contrasting(new ColorValue.Hue(PaletteHue.Accent), [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]), ["AccentColorText", "HighlightText", "SelectedItemText"]),
     ];
-
-    private static ColorValue Contrasted => new ColorValue.Contrasting(new ColorValue.Hue(PaletteHue.Accent), [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]);
 
     // --- [LOADS]
 
