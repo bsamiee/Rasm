@@ -265,12 +265,12 @@ class Damage(CompositorRecord, frozen=True, kw_only=True):
 
                 return marks(seed, clock, found).bind(woven).bind(gated)
 
-            settings = paired(
+            return paired(
+                pixels(source),
                 value(values, Seed, SEED),
                 decoded(Clock(), values, _CLOCK.key).map(lambda held: held.timed(stage.scene)),
                 paired(part(_SPECKLES, Speckles()), part(_SCRATCHES, Scratches()), part(_HAIRS, Hairs()), part(_WEAVE, Weave()), part(_GATE, Gate())),
-            )
-            return paired(pixels(source), settings).bind(lambda held: damaged(held[0], *held[1]))
+            ).bind(lambda held: damaged(*held))
 
         return prepared
 

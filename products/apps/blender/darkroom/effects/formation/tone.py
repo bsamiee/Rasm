@@ -410,9 +410,12 @@ def download_tony_tables(call: Call[Empty]) -> Outcome[Answer]:
             catch(httpx2.get, exception=httpx2.HTTPError)(url, timeout=60.0)
             .bind(lambda response: catch(response.raise_for_status, exception=httpx2.HTTPError)())
             .map_error(partial(Fault.of, Reason.UNREADABLE, url))
-            .map(lambda response: (response.content, hashlib.sha256(response.content).hexdigest()))
-            .filter_with(lambda pair: pair[1] == digest, lambda pair: Fault.of(Reason.INVALID, url, f"Its SHA-256 {pair[1]} differs from the pinned {digest}"))
-            .bind(lambda pair: committed(stage / name, pair[0]))
+            .map(lambda response: response.content)
+            .filter_with(
+                lambda content: hashlib.sha256(content).hexdigest() == digest,
+                lambda content: Fault.of(Reason.INVALID, url, f"Its SHA-256 {hashlib.sha256(content).hexdigest()} differs from the pinned {digest}"),
+            )
+            .bind(partial(committed, stage / name))
         )
 
     return (
@@ -451,15 +454,16 @@ def _measured(config: PyOpenColorIO.Config, plane: NDArray[numpy.float32]) -> Ou
     )
 
 
+def _contrast(white: float, a: float, b: float, c: float, e: float, f: float, /) -> float:
+    """Hable normalization at a linear white under shoulder strength `a`, linear strength `b`, linear angle `c`, toe numerator `e`, and toe denominator `f`."""
+    return white * a * (f - e) + b * (c * f - e)
+
+
 def _contrasted(values: Mapping[Key, Value], stops: float) -> Outcome[float]:
     """Keeps a Hable white in stops whose normalization holds nonzero contrast under the coefficients the values hold."""
-    white = 2.0**stops
     return (
         accumulated(value(values, float, socket) for socket in (_A, _B, _C, _E, _F))
-        .filter_with(
-            lambda held: white * held[0] * (held[4] - held[3]) + held[1] * (held[2] * held[4] - held[3]) != 0.0,
-            lambda _: Fault.of(Reason.OUTSIDE, path_key(_SCENE_WHITE), stops, member="scene white holding nonzero contrast"),
-        )
+        .filter_with(lambda held: _contrast(2.0**stops, *held) != 0.0, lambda _: Fault.of(Reason.OUTSIDE, path_key(_SCENE_WHITE), stops, member="scene white holding nonzero contrast"))
         .map(lambda _: stops)
     )
 
