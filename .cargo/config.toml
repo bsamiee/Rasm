@@ -51,6 +51,7 @@ gitoxide            = true
 public-dependency   = true
 
 # --- [BUILD]
+# `fine-grain-locking` stays unset: concurrent Nx checks of one workspace deadlock on it (cargo#17508, whose design upstream calls unsound), until that issue closes
 
 checksum-freshness         = true
 hint-min-opt-level         = true # Applies `[hints] min-opt-level` dependency hints
