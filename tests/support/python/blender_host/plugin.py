@@ -29,6 +29,7 @@ from rasm.blender.data import Declarations, Identity, Registration, Snapshot
 from rasm.blender.render import CompositorEffect, CompositorRecord, Entry, Mix, PreviewScene
 from rasm.blender_host.archive import read_manifest
 from rasm.blender_host.bench.cycles_log import CyclesMetrics, parse_cycles_log
+from rasm.blender_host.runner import GpuBackend, RunMode
 from rasm.records import Outcome
 from rasm.testing import settled
 
@@ -284,8 +285,8 @@ def pytest_addoption(parser: pytest.Parser, pluginmanager: pytest.PytestPluginMa
     group.addoption("--blender-archive", action="store", default=None, help="Path to the packed Blender extension .zip archive installed for this session.")
     group.addoption("--blender-extension", action="store", default=None, help="Fully-qualified enabled extension module name (bl_ext.user_default.<id>).")
     group.addoption("--blender-artifacts", action="store", default=None, help="Directory for test artifacts and failure evidence dumps.")
-    group.addoption("--blender-mode", action="store", default="headless", choices=("headless", "ui", "bench", "viewport"), help="Host execution mode active inside Blender.")
-    group.addoption("--blender-gpu-backend", action="store", default=None, choices=("metal", "vulkan", "opengl"), help="GPU backend passed to Blender.")
+    group.addoption("--blender-mode", action="store", type=RunMode, default=RunMode.HEADLESS, choices=tuple(RunMode), help="Host execution mode active inside Blender.")
+    group.addoption("--blender-gpu-backend", action="store", type=GpuBackend, default=None, choices=tuple(GpuBackend), help="GPU backend passed to Blender.")
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -299,7 +300,7 @@ def pytest_configure(config: pytest.Config) -> None:
         case _:
             pass
     match config.getoption("--blender-mode"):
-        case "bench" | "viewport" if active := tuple(name for name in ("randomly", "timeout") if config.pluginmanager.has_plugin(name)):
+        case RunMode(measured=True) if active := tuple(name for name in ("randomly", "timeout") if config.pluginmanager.has_plugin(name)):
             raise pytest.UsageError(f"Blender benchmarks must disable measurement-distorting plugins: {active!r}")
         case _:
             pass
@@ -324,7 +325,7 @@ def pytest_pycollect_makeitem(collector: pytest.Module | pytest.Class, name: str
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Selects the cases of the mode's window kind, which `-m` narrows and never widens, and excludes GPU-only cases without a hardware backend."""
-    windowed = config.getoption("--blender-mode") in {"ui", "viewport"}
+    windowed = config.getoption("--blender-mode").windowed
     gpu = config.getoption("--blender-gpu-backend") is not None
     kept = {item: (item.get_closest_marker("blender_ui") is not None) == windowed and (gpu or item.get_closest_marker("blender_gpu") is None) for item in items}
     config.hook.pytest_deselected(items=[item for item, keep in kept.items() if not keep])
@@ -454,7 +455,7 @@ def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
     def restore() -> None:
         handler_leaks = tuple(message for name, entries in _handler_lists().items() if (message := _drain_handler(name, entries)) is not None)
         runtime_scenes = tuple(scene.name for scene in bpy.data.scenes if scene.is_runtime_data and scene.session_uid not in baseline_runtime_scenes)
-        benchmark_leaks = _datablock_leaks(baseline_datablocks, datablock_counts()) if request.config.getoption("--blender-mode") in {"bench", "viewport"} else ""
+        benchmark_leaks = _datablock_leaks(baseline_datablocks, datablock_counts()) if request.config.getoption("--blender-mode").measured else ""
         _reset_scene()
         reset_leaks = _datablock_leaks(baseline_datablocks, datablock_counts())
         leaks = (

@@ -1,7 +1,6 @@
 """Startup module with a debugpy endpoint on SIGUSR2 or a BLENDER_DEBUGPY_PORT launch, and stack dumps on SIGUSR1 and fatal signals."""
 
 import atexit
-from collections import deque
 import faulthandler
 import os
 from pathlib import Path
@@ -31,13 +30,15 @@ def listen(port: int, /) -> None:
 def watch(reader: int, /) -> None:
     """Opens the endpoint once a signal.SIGUSR2 dump arrives, as a main thread idle in Blender's event loop runs no Python signal handler."""
     match os.read(reader, 1):
-        case data if data:
+        case b"":
+            pass
+        case _:
             listen(0)
 
 
-def release() -> None:
+def release() -> tuple[None, ...]:
     """Removes the files of a process that exits normally."""
-    deque(map(Path.unlink, RECORD.parent.glob(f"{RECORD.name}.*")), maxlen=0)
+    return tuple(map(Path.unlink, RECORD.parent.glob(f"{RECORD.name}.*")))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -70,6 +71,8 @@ def register() -> None:
                     signal.signal(signal.SIGUSR2, signal.SIG_IGN)
     arming.replace(RECORD.with_suffix(".stacks"))
     match port:
-        case value if value:
+        case "":
+            pass
+        case value:
             listen(int(value))
             debugpy.wait_for_client()

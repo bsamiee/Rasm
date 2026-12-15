@@ -19,6 +19,7 @@ from types import MappingProxyType, TracebackType
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
+from opentelemetry.logs import SeverityNumber
 import psutil
 
 from rasm.blender_host.archive import InstalledOrigins
@@ -27,12 +28,38 @@ from rasm.blender_host.archive import InstalledOrigins
 
 
 class RunMode(StrEnum):
-    """Execution mode selecting Blender windowing and default marker filters."""
+    """Execution mode selecting Blender windowing, measurement, collected cases, and the session deadline."""
 
     HEADLESS = "headless"
     UI = "ui"
     BENCH = "bench"
     VIEWPORT = "viewport"
+
+    @property
+    def windowed(self) -> bool:
+        """Whether Blender opens a window, which selects the `blender_ui` cases."""
+        return self in {RunMode.UI, RunMode.VIEWPORT}
+
+    @property
+    def measured(self) -> bool:
+        """Whether the session measures, pinning its environment and loading the benchmark plugins."""
+        return self in {RunMode.BENCH, RunMode.VIEWPORT}
+
+    @property
+    def window(self) -> tuple[str, ...]:
+        """Blender windowing arguments of this mode."""
+        match self:
+            case RunMode.HEADLESS | RunMode.BENCH:
+                return ("--background",)
+            case RunMode.UI:
+                return ("--enable-event-simulate", "--no-window-focus")
+            case RunMode.VIEWPORT:
+                return ("--no-window-focus",)
+
+    @property
+    def deadline(self) -> int:
+        """Seconds a session of this mode runs before its process tree is stopped, doubled for measured modes."""
+        return 600 if self.measured else 300
 
 
 class GpuBackend(StrEnum):
@@ -47,7 +74,6 @@ class GpuBackend(StrEnum):
 
 _BOOTSTRAP = Path(__file__).with_name("bootstrap.py")
 _INSTALL_FAILURE = re.compile(r"^(?:(?:[0-9:.]+ +[\w.-]+ +\| +)?(?:ERROR|FATAL)\b|\w*Error:|Traceback \(most recent call last\):|Exception in )", re.MULTILINE)
-_SEVERITY_FAULT = re.compile(r'"severity_number"\s*:\s*(?:1[7-9]|2[0-4])\b')
 _STRIPPED_ENV_KEYS = frozenset({"VIRTUAL_ENV", "__PYVENV_LAUNCHER__"})
 _BENCH_PINNED_ENV: Mapping[str, str] = MappingProxyType({
     "PYTHONHASHSEED": "0",
@@ -59,6 +85,15 @@ _BENCH_PINNED_ENV: Mapping[str, str] = MappingProxyType({
 })
 
 # --- [MODELS] ---------------------------------------------------------------------------
+
+
+class _LogRecord(msgspec.Struct, frozen=True):
+    """OpenTelemetry JSON log line, which a profile fault holds at `SeverityNumber.ERROR` or above."""
+
+    severity_number: SeverityNumber = SeverityNumber.UNSPECIFIED
+
+
+_LOG_RECORD = catch(msgspec.json.Decoder(_LogRecord).decode, exception=msgspec.DecodeError)
 
 
 class SessionVerdict(msgspec.Struct, frozen=True, kw_only=True):
@@ -89,7 +124,7 @@ class SessionOptions(msgspec.Struct, frozen=True, kw_only=True):
     gpu_backend: GpuBackend | None = None
     blender_bin: str | None = None
     expected_build: str | None = None
-    timeout: int = 300
+    timeout: int | None = None
     debug_cycles: bool = False
 
 
@@ -165,7 +200,7 @@ def _run_process(arguments: Sequence[str], cwd: Path, environment: Mapping[str, 
 
 
 def collect_profile_faults(profile: Path, artifacts: Path) -> tuple[str, ...]:
-    """Copies profile `.log` and `.crash.txt` files into `artifacts/profile-logs` and returns every crash or severity >= 17 log record."""
+    """Copies profile `.log` and `.crash.txt` files into `artifacts/profile-logs` and returns every crash and every log record at `SeverityNumber.ERROR` or above."""
     logs, crashes = (tuple(sorted(profile.rglob(kind))) for kind in ("*.log", "*.crash.txt"))
     copies = {source: artifacts / "profile-logs" / source.relative_to(profile) for source in (*logs, *crashes)}
 
@@ -177,7 +212,12 @@ def collect_profile_faults(profile: Path, artifacts: Path) -> tuple[str, ...]:
     seq.iter(copy_log)(copies.items())
     return (
         *(str(copies[source]) for source in crashes),
-        *(f"{copies[source]}: {line}" for source in logs for line in source.read_text(encoding="utf-8", errors="replace").splitlines() if _SEVERITY_FAULT.search(line)),
+        *(
+            f"{copies[source]}: {line}"
+            for source in logs
+            for line in source.read_text(encoding="utf-8", errors="replace").splitlines()
+            if _LOG_RECORD(line).to_option().filter(lambda record: record.severity_number >= SeverityNumber.ERROR).is_some()
+        ),
     )
 
 
@@ -190,12 +230,6 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
         case found:
             binary = Path(found).resolve()
     expected_build = options.expected_build if options.expected_build is not None else (os.environ.get("BLENDER_BUILD_HASH") or None)
-    window, measured = {
-        RunMode.HEADLESS: (("--background",), False),
-        RunMode.UI: (("--enable-event-simulate", "--no-window-focus"), False),
-        RunMode.BENCH: (("--background",), True),
-        RunMode.VIEWPORT: (("--no-window-focus",), True),
-    }[options.mode]
     startup = ("--offline-mode", "--factory-startup", "-noaudio")
     gpu = ("--gpu-backend", options.gpu_backend.value, "--debug-gpu-backend-no-fallback") if options.gpu_backend is not None else ()
     cycles = ("--debug-cycles", "--verbose", "2") if options.debug_cycles else ()
@@ -205,7 +239,7 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
     with TemporaryDirectory(prefix="rasm-blender-pytest-") as temporary:
         resources, isolated = isolated_profile(Path(temporary))
         profile = resources.parent
-        environment = {**isolated, **_BENCH_PINNED_ENV} if measured else isolated
+        environment = {**isolated, **_BENCH_PINNED_ENV} if options.mode.measured else isolated
         artifacts = options.artifacts.resolve() if options.artifacts is not None else Path(mkdtemp(prefix="rasm-blender-evidence-"))
         artifacts.mkdir(parents=True, exist_ok=True)
         seq.iter(partial(Path.unlink, missing_ok=True))(map(artifacts.joinpath, ("session-exit.json", "metrics.json")))
@@ -242,6 +276,7 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
                 str(verdict_path),
                 "--mode",
                 options.mode.value,
+                *(("--measured",) if options.mode.measured else ()),
                 *(token for entry in site_paths for token in ("--site-path", entry)),
                 *(("--expected-build", expected_build) if expected_build is not None else ()),
                 *(("--archive", str(copied_archive)) if copied_archive is not None else ()),
@@ -256,8 +291,8 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
                 "--console-crash-handler",
                 "--python-exit-code",
                 "1",
-                *window,
-                *(("--python-use-system-env",) if measured else ()),
+                *options.mode.window,
+                *(("--python-use-system-env",) if options.mode.measured else ()),
                 *gpu,
                 *cycles,
                 "--python",
@@ -266,7 +301,7 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
                 *bootstrap_args,
             )
             blender_log = artifacts / "blender.log"
-            process_status = _run_process(command, Path.cwd(), environment, blender_log, timeout=options.timeout, echo=echo)
+            process_status = _run_process(command, Path.cwd(), environment, blender_log, timeout=options.timeout or options.mode.deadline, echo=echo)
             verdict = catch(verdict_path.read_bytes, exception=FileNotFoundError)().map(lambda raw: msgspec.json.decode(raw, type=SessionVerdict)).to_option().to_optional()
 
         exit_code = process_status or (verdict.exit_code if verdict is not None else 1) or int(bool(profile_faults))
@@ -292,11 +327,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--gpu-backend", type=GpuBackend, choices=tuple(GpuBackend), default=None, help="GPU backend override passed to Blender.")
     parser.add_argument("--blender-bin", default=None, help="Blender executable path or name (default: BLENDER_BIN or blender on PATH).")
     parser.add_argument("--expected-build", default=None, help="Expected Blender build hash (default: BLENDER_BUILD_HASH when set).")
-    parser.add_argument("--timeout", type=int, default=None, help="Session timeout in seconds (default: 300 for tests, 600 for bench/viewport).")
+    parser.add_argument("--timeout", type=int, default=None, help=f"Session timeout in seconds (default: {', '.join(f'{mode} {mode.deadline}' for mode in RunMode)}).")
     parser.add_argument("--debug-cycles", action="store_true", help="Pass --debug-cycles --verbose 2 to Blender.")
     parsed, remainder = parser.parse_known_args(argv)
     pytest_args = tuple(remainder[1:] if remainder and remainder[0] == "--" else remainder)
-    timeout = parsed.timeout if parsed.timeout is not None else (600 if parsed.mode in {RunMode.BENCH, RunMode.VIEWPORT} else 300)
     options = SessionOptions(
         pytest_args=pytest_args,
         archive=parsed.archive,
@@ -306,7 +340,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         gpu_backend=parsed.gpu_backend,
         blender_bin=parsed.blender_bin,
         expected_build=parsed.expected_build,
-        timeout=timeout,
+        timeout=parsed.timeout,
         debug_cycles=parsed.debug_cycles,
     )
     result = run_blender_pytest(options)

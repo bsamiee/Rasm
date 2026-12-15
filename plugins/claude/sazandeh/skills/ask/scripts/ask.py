@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --locked --script
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["expression", "msgspec", "psutil", "pygments", "pyromark", "pyyaml", "regex", "unidiff", "wcwidth"]
+# dependencies = ["expression", "msgspec", "psutil", "pygments", "pyromark", "pyyaml", "regex", "types-psutil", "types-pygments", "types-pyyaml", "types-regex", "types-unidiff", "unidiff", "wcwidth"]
 #
 # [tool.uv]
 # prerelease = "allow"
@@ -67,7 +67,6 @@ _NEXT = "More options"
 _PICK = "Let me pick"
 _DIFF = ("diff", "--no-color", "--no-ext-diff")
 _EMOJI_PATTERN = r"\p{Emoji_Presentation}|\ufe0f"
-_HIDDEN_PATTERN = r"[[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2800]--[\n\t\u200c-\u200f\u061c\ufe00-\ufe0e\u180b-\u180f]]"
 _COPY: frozendict[_Change, _Verdict] = frozendict({
     _Change.ADDED: ("Save new {noun} {path}?", ("Save", "Writes the file"), ("Skip", "Writes nothing")),
     _Change.MODIFIED: ("Apply this edit to {noun} {path}?", ("Apply edit", "Writes the change"), ("Leave as is", "Changes nothing")),
@@ -117,6 +116,8 @@ class _Decide(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
         match len({frozenset(facts) for _, facts, _ in self.options.values()}) > 1:
             case True:
                 raise ValueError(f"facts_keys, {', '.join(f'{name} {_quoted(" ".join(facts))}' for name, (_, facts, _) in self.options.items())}")
+            case _:
+                pass
 
 
 class _Select(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
@@ -159,6 +160,8 @@ class _Changes(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=
         match self.into, self.range:
             case Path(), str():
                 raise ValueError("into_range")
+            case _:
+                pass
 
 
 _FORMS: frozendict[str, type[_Ask]] = frozendict({"decide": _Decide, "select": _Select, "consent": _Consent, "review": _Review, "changes": _Changes})
@@ -285,7 +288,12 @@ def _md_options(*, document: bool = False) -> pyromark.Options:
 
 
 def _clean(text: str, /) -> str:
-    return regex.sub(_HIDDEN_PATTERN, "", wcwidth.strip_sequences(text.replace("\r\n", "\n")), flags=regex.V1)
+    return regex.sub(
+        r"[[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2800]--[\n\t\u200c-\u200f\u061c\ufe00-\ufe0e\u180b-\u180f]]",
+        "",
+        wcwidth.strip_sequences(text.replace("\r\n", "\n")),
+        flags=regex.V1,
+    )
 
 
 def _units(text: str, /) -> int:
@@ -388,7 +396,7 @@ def _yaml(node: str | yaml.Node | None, /) -> object:
 
             def key(node: yaml.Node, /) -> str:
                 match _yaml(node):
-                    case str() as name:
+                    case str(name):
                         return name
                     case invalid:
                         raise yaml.YAMLError(f"unhashable key {invalid!r}")
@@ -434,6 +442,8 @@ def _clean_map(key_fn: Callable[[object], str], val_fn: Callable[[object], objec
             match len(cleaned) < len(raw):
                 case True:
                     raise ValueError("key_repeated")
+                case _:
+                    pass
             return cleaned
         case _:
             return raw
@@ -553,6 +563,8 @@ def _ends(repo: Path, revision: str | None, /) -> tuple[str, ...]:
         case None:
             tip = catch(_git, exception=_RefusedError)(repo, "rev-parse", "--verify", "@{upstream}").default_with(lambda _: _git(repo, "rev-parse", "--verify", "HEAD"))
             return (tip.strip(),)
+        case _:
+            pass
     match sorted(_git(repo, "rev-parse", "--revs-only", "--end-of-options", revision).split(), key=lambda line: line.startswith("^")):
         case [tip, base] if base.startswith("^"):
             return base[1:], tip
@@ -574,6 +586,8 @@ def _paired(old: str, new: str, box: _Box, /, *, markdown: bool) -> tuple[tuple[
                 for eq, g, c in spans
             )
             return ((False, f"◆ {s}"),)
+        case _:
+            pass
 
     def drawn(w: int, /) -> str:
         return "~" + "".join(
@@ -598,6 +612,8 @@ def _patched(diff: str | Sequence[unidiff.PatchedFile], source: _Row | None, box
     match files:
         case []:
             raise _RefusedError("diff_empty")
+        case _:
+            pass
 
     def drawn(file: unidiff.PatchedFile, n: int, hunk: unidiff.Hunk, /) -> str:
         runs = [(k, [ln.value.rstrip("\n").expandtabs() for ln in ls]) for k, ls in groupby((ln for ln in hunk if ln.line_type in {" ", "-", "+"}), key=lambda ln: ln.line_type)]
@@ -632,6 +648,8 @@ def _decoded(path: Path, source: _Row, raw: bytes, /) -> _Document | None:
     match b"\0" in raw:
         case True:
             return None
+        case _:
+            pass
     match catch(raw.decode, exception=UnicodeDecodeError)():
         case Error():
             return None
@@ -640,6 +658,8 @@ def _decoded(path: Path, source: _Row, raw: bytes, /) -> _Document | None:
     match _lexer(path.name):
         case str(fence):
             return _Document(path=path, body=_Cut(pieces=tuple(text.strip("\n").splitlines()), noun="lines", source=source, fence=fence))
+        case _:
+            pass
 
     def metadata(active: str, event: object, /) -> str:
         match event:
@@ -700,6 +720,8 @@ def _shown(show: _Show | None, box: _Box, /) -> tuple[_Block, ...]:
             match banned:
                 case str() if banned:
                     raise _RefusedError("markdown_source", source=banned)
+                case _:
+                    pass
             return (source,)
         case _Show(fields=frozendict() as fields):
             return (_Rows((("", tuple(fields.items())),), "rows"),)
@@ -713,6 +735,10 @@ def _shown(show: _Show | None, box: _Box, /) -> tuple[_Block, ...]:
                     match box.fits(head):
                         case True:
                             return (_Cut(pieces=tuple(body), noun="records", head=(head, f"| {' | '.join('-' * w for w in widths)} |")),)
+                        case _:
+                            pass
+                case _:
+                    pass
             return (_Rows(tuple((next(iter(r.values())), tuple(r.items())[1:]) for r in records), "records"),)
         case _Show(steps=tuple(steps)):
             w = max(map(wcwidth.width, steps))
@@ -778,11 +804,11 @@ def _changed(ask: _Changes, box: _Box, /) -> _Built:
 
     def batch_blobs() -> dict[str, bytes]:
         data = "".join(f"{spec}\0" for spec in specs).encode("utf-8", "surrogateescape")
-        match catch(subprocess.run, exception=subprocess.CalledProcessError)(("git", "-C", ask.changes, "cat-file", "--batch", "-Z"), input=data, capture_output=True, check=True):
-            case Ok(ok=subprocess.CompletedProcess(stdout=bytes(out))):
+        match subprocess.run(("git", "-C", ask.changes, "cat-file", "--batch", "-Z"), input=data, capture_output=True, check=False):
+            case subprocess.CompletedProcess(returncode=0, stdout=out):
                 pass
-            case Error(error=error):
-                raise _RefusedError("git", command="git cat-file --batch -Z", cause=error.stderr.decode(errors="replace").strip()) from None
+            case failed:
+                raise _RefusedError("git", command="git cat-file --batch -Z", cause=failed.stderr.decode(errors="replace").strip())
 
         def blob(held: tuple[int, bytes], spec: str, /) -> tuple[int, bytes]:
             start = held[0]
@@ -871,6 +897,8 @@ def _section(title: str, rows: tuple[_Row, ...], code: frozenset[str] | None, /)
     match code:
         case _ if code is None or code.isdisjoint(key for key, _ in rows):
             return "\n".join((*((f"{title}:" if code is None else f"[{title}]",) if title else ()), *(f"{wcwidth.ljust(k, w)} = {v}" for k, v in rows)))
+        case _:
+            pass
     spans = (f"{_spanned(k)}{' ' * (w - wcwidth.width(k))} = {_escaped(v)}" for k, v in rows if k in code)
     plain = [f"{wcwidth.ljust(k, w)} = {v}" for k, v in rows if k not in code]
     return "\n".join((*((f"**{_escaped(title)}**",) if title else ()), *spans, *((_fenced("ini", plain),) if plain else ())))
@@ -912,6 +940,8 @@ def _cards(asked: _Asked, code: frozenset[str], box: _Box, /) -> tuple[str, list
             text, cuts = _fit((*asked.shared, *(*(f"{o.name}:", *o.show) for o in asked.offers if o.show)), None, _PREVIEW_UNITS)
             fences = _fences(text)
             return "\n\n".join(filter(None, (asked.question, "\n".join(ln for n, ln in enumerate(text.split("\n")) if fences.get(n, "") is not None)))), [], cuts, []
+        case _:
+            pass
     owns = [o.blocks for o in asked.offers] if not asked.multiple and (asked.shared or any(o.show or o.facts for o in asked.offers)) else []
     shared, cuts = _fit(asked.shared, code, _PREVIEW_UNITS - max((_units(_drawn(bs, code, sys.maxsize)[0]) + 2 for bs in owns), default=0)) if asked.shared else ("", [])
     fitted = [_fit(bs, code, _PREVIEW_UNITS - _units(shared) - 2 * bool(shared)) for bs in owns]
@@ -920,6 +950,8 @@ def _cards(asked: _Asked, code: frozenset[str], box: _Box, /) -> tuple[str, list
         case True:
             rx = r"(?m)^ {0,3}`{3,}[^`]*$"
             cards = [c if re.search(rx, c) else "\n\n".join(filter(None, (_fenced("text", (_flat(h, squash=True),)), r.lstrip("\n")))) for c in cards for h, _, r in (c.partition("\n"),)]
+        case _:
+            pass
     return asked.question, cards, cuts, [c for _, c in fitted]
 
 
@@ -1019,9 +1051,13 @@ def _batches(asks: Iterable[_Built], /) -> Iterator[tuple[tuple[str, str] | None
                         match gate:
                             case None:
                                 raise _RefusedError("when_label", header=target, label=label)
+                            case _:
+                                pass
         match header in headed:
             case True:
                 raise _RefusedError("header_repeated", header=header)
+            case _:
+                pass
         keys = dict.fromkeys(step.after or gate for step in steps)
         grouped = {after: (*batches.get(after, ()), *(step for step in steps if (step.after or gate) == after)) for after in keys}
         return headed | ({header: steps} if header else {}), batches | grouped
@@ -1034,6 +1070,8 @@ def _batches(asks: Iterable[_Built], /) -> Iterator[tuple[tuple[str, str] | None
     match repeated(step.question for steps in batches.values() for step in steps):
         case str(question):
             raise _RefusedError("question_repeated", question=question)
+        case _:
+            pass
 
     def validated(after: tuple[str, str] | None, batch: tuple[_Asked, ...], /) -> tuple[tuple[str, str] | None, tuple[_Asked, ...]]:
         match repeated(step.header for step in batch):

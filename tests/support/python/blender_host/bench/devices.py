@@ -8,6 +8,7 @@ import bpy
 from expression.collections import seq
 
 from rasm.blender.data import RnaPath, Snapshot, Value
+from rasm.blender_host.runner import GpuBackend
 from rasm.testing import settled
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -97,14 +98,14 @@ def available_backends() -> tuple[ComputeBackend, ...]:
     return (ComputeBackend.CPU, *(backend for backend in ComputeBackend if backend.device_type in supported and (backend is not ComputeBackend.METAL_RT or all(supported[backend.device_type]))))
 
 
-def resolve_backend(gpu_flag: str | None, available: tuple[ComputeBackend, ...], /) -> ComputeBackend:
+def resolve_backend(gpu_flag: GpuBackend | None, available: tuple[ComputeBackend, ...], /) -> ComputeBackend:
     """Selects an available Cycles compute device for the requested Blender graphics-host profile."""
     match gpu_flag:
-        case "metal" if ComputeBackend.METAL_RT in available:
+        case GpuBackend.METAL if ComputeBackend.METAL_RT in available:
             return ComputeBackend.METAL_RT
-        case "metal" if ComputeBackend.METAL in available:
+        case GpuBackend.METAL if ComputeBackend.METAL in available:
             return ComputeBackend.METAL
-        case "vulkan":
+        case GpuBackend.VULKAN:
             return next((backend for backend in (ComputeBackend.OPTIX, ComputeBackend.CUDA, ComputeBackend.HIP, ComputeBackend.ONEAPI) if backend in available), ComputeBackend.CPU)
         case _:
             return ComputeBackend.CPU

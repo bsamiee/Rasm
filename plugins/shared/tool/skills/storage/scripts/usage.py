@@ -123,7 +123,7 @@ class _Usage(msgspec.Struct, frozen=True, gc=False):
 
     @staticmethod
     def file(allocated: int, private: int, logical: int, flags: int, /, *, regular: bool, broken: bool) -> tuple[int, ...]:
-        return 1, allocated, private, logical, allocated * bool(flags & int(_Flag.PURGEABLE)), logical * bool(flags & int(_Flag.DATALESS)), regular and not logical, broken
+        return 1, allocated, private, logical, allocated * bool(flags & _Flag.PURGEABLE), logical * bool(flags & _Flag.DATALESS), regular and not logical, broken
 
     @classmethod
     def over(cls, rows: Iterable[tuple[int, ...]], /) -> _Usage:
@@ -503,15 +503,21 @@ def _report(
             codes = Counter(errno.errorcode.get(code, str(code)) for _, code in refused)
             yield _row(f"refused: {len(refused)}", **codes, rerun=f"`{shlex.join(('sudo', '-H', sys.executable, *sys.argv))}`" if codes["EACCES"] else "")
             yield from (_row(f"  {relative(path)}", code=errno.errorcode.get(code, str(code))) for path, code in refused[:_TOP])
+        case _:
+            pass
     match ranked(lambda usage: usage.allocated):
         case top_folders if top_folders:
             yield f"folders: {len(top_folders)} of {len(folders)}"
             yield from (_row(f"  {relative(path)}", usage) for path, usage in top_folders)
+        case _:
+            pass
     match files:
         case _ if files:
             yield f"files: {min(_TOP, len(files))} of {whole.files}"
             top = heapq.nlargest(_TOP, files, key=lambda f: f.allocated)
             yield from (_row(f"  {relative(f.path)}", f, modified=f"{datetime.fromtimestamp(f.modified).astimezone():%F}", flags=",".join(f"{fl.name}".lower() for fl in _Flag(f.flags))) for f in top)
+        case _:
+            pass
 
     def duplicate_rows(group: tuple[_File, ...], /) -> Iterator[str]:
         streams = {stream: idx for idx, stream in enumerate(dict.fromkeys(item.stream for item in group), 1)}
@@ -522,10 +528,14 @@ def _report(
         case _ if groups:
             yield _row(f"duplicates: {min(_TOP, len(groups))} of {len(groups)}", redundant=_Bytes(sum(map(_redundant, groups))), floor=floor)
             yield from chain.from_iterable(map(duplicate_rows, groups[:_TOP]))
+        case _:
+            pass
     match ranked(lambda usage: usage.empty_files + usage.empty_folders + usage.broken_links):
         case litter if litter:
             yield _row(f"litter: {len(litter)} of {len(folders)}", empty_files=whole.empty_files, empty_folders=whole.empty_folders, broken_links=whole.broken_links)
             yield from (_row(f"  {relative(path)}", empty_files=usage.empty_files, empty_folders=usage.empty_folders, broken_links=usage.broken_links) for path, usage in litter)
+        case _:
+            pass
 
 
 # --- [CLONES]
@@ -584,6 +594,8 @@ def _restore(original: int, staged: int, before: os.stat_result, /) -> None:
     ):
         case False:
             raise OSError("clone could not preserve destination metadata")
+        case _:
+            pass
 
 
 def _publish(directory: int, parent: int, name: str, before: os.stat_result, staged: os.stat_result, /) -> None:
@@ -591,6 +603,8 @@ def _publish(directory: int, parent: int, name: str, before: os.stat_result, sta
     match _revision(current) == _revision(before) and current.st_nlink == 1:
         case False:
             raise OSError("clone destination changed during preparation")
+        case _:
+            pass
     rename, encoded = _libc().renameatx_np, os.fsencode(name)
     _checked(rename(directory, b"file", parent, encoded, _RENAME_SWAP))
     displaced = os.stat("file", dir_fd=directory, follow_symlinks=False)
@@ -602,6 +616,8 @@ def _publish(directory: int, parent: int, name: str, before: os.stat_result, sta
             match _revision(published)[:-1] == _revision(staged)[:-1] and published.st_nlink == 1:
                 case True:
                     _checked(rename(directory, b"file", parent, encoded, _RENAME_SWAP))
+                case _:
+                    pass
             raise OSError("clone destination changed during exchange")
 
 
@@ -620,6 +636,8 @@ def _stage_clone(source: int, original: int, directory: int, parent: int, name: 
             match _equal(staged, original) and _same_attribute(staged, original, _RESOURCE_FORK):
                 case False:
                     raise OSError("clone source and destination differ")
+                case _:
+                    pass
             _restore(original, staged, before)
             _publish(directory, parent, name, before, os.fstat(staged))
 
@@ -633,6 +651,8 @@ def _clone_file(kept: _File, item: _File, /) -> None:
         match _matches(kept, source_info) and _matches(item, before) and not (before.st_flags | source_info.st_flags) & _HELD_FLAGS:
             case False:
                 raise OSError("clone source or destination changed since the walk")
+            case _:
+                pass
         stage = f".clone-{secrets.token_hex(16)}"
         os.mkdir(stage, 0o700, dir_fd=parent)
 
@@ -656,6 +676,8 @@ def _clone(root: str, groups: Sequence[tuple[_File, ...]], unread: int, status: 
     match bool(groups):
         case False:
             return status
+        case _:
+            pass
     cf, vp = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"), ctypes.c_void_p
     cf.CFURLCreateFromFileSystemRepresentation.argtypes, cf.CFURLCreateFromFileSystemRepresentation.restype = (vp, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint8), vp
     cf.CFURLCopyResourcePropertyForKey.argtypes, cf.CFURLCopyResourcePropertyForKey.restype, cf.CFRelease.argtypes = (vp, vp, ctypes.POINTER(vp), vp), ctypes.c_bool, (vp,)

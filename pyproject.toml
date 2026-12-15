@@ -440,7 +440,7 @@ enable_error_code  = ["exhaustive-match", "redundant-self", "truthy-bool", "unus
 # --- [MODULES]
 
 overrides             = [{ module = ["bidi.*", "flip_evaluator.*", "fontTools.*", "icu.*", "ots.*", "pathops.*", "pvlib.*", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*"], follow_untyped_imports = true }, { module = ["pathops"], implicit_reexport = true }]
-untyped_calls_exclude = ["flip_evaluator", "fontTools", "OpenImageIO.ColorConfig", "opentelemetry.distro", "opentelemetry.sdk._configuration", "ots", "pvlib", "skimage.metrics._structural_similarity.structural_similarity", "skimage.transform._geometric.ProjectiveTransform", "ufo2ft"] # Definitions these packages ship unannotated, OpenImageIO types `ColorConfig.get_cicp` only in releases newer than the one Blender bundles
+untyped_calls_exclude = ["flip_evaluator", "fontTools", "OpenImageIO.ColorConfig", "opentelemetry.distro", "opentelemetry.sdk._configuration", "ots", "pvlib", "pygit2.repository.BaseRepository.checkout_tree", "skimage.metrics._structural_similarity.structural_similarity", "skimage.transform._geometric.ProjectiveTransform", "ufo2ft"] # Definitions these packages ship unannotated, OpenImageIO types `ColorConfig.get_cicp` only in releases newer than the one Blender bundles
 
 [tool.pydantic-mypy]
 init_forbid_extra             = true
@@ -863,10 +863,6 @@ cache_dir                        = ".cache/pytest"
 collect_imported_tests           = false
 empty_parameter_set_mark         = "fail_at_collect"
 filterwarnings                   = ["error"]
-markers                          = [
-    "limit_memory: native and Python peak memory budget enforced by pytest-memray",
-    "limit_leaks: native and Python leak budget enforced by pytest-memray",
-]
 parametrize_long_str_id_strategy = "disallow"
 strict                           = true
 timeout                          = "30"

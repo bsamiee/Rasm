@@ -71,16 +71,11 @@ const pack = executor(
         const store = path.resolve(root, wheelStore);
         const manifest = path.join(project.data.root, Manifest.file);
         const pyprojectFile = path.join(project.data.root, Pyproject.file);
-        const lockFile = path.join(owner, 'uv.lock');
         const text = yield* fs.readFileString(path.join(root, manifest));
         const declared = yield* NxWorkspace.decode(Manifest, manifest, Manifest.decoding)(text);
-        const python = yield* Effect.flatMap(NxWorkspace.read(path.join(root, pyprojectFile)), (found) =>
-            found.pipe(
-                Option.map((content) => Effect.all({ table: NxWorkspace.decode(Pyproject, pyprojectFile, { parse: Toml.parse })(content), lock: NxWorkspace.decodeFile(Manifest.Lock, lockFile, { parse: Toml.parse }) })),
-                Effect.transposeOption,
-            ),
-        );
-        const derived = declared.locked(Option.getOrUndefined(python)?.lock);
+        const lock = yield* UndefinedOr.match(workspace, { onUndefined: () => Effect.undefined, onDefined: (at) => NxWorkspace.decodeFile(Manifest.Lock, path.join(root, at, 'uv.lock'), { parse: Toml.parse }) });
+        const python = yield* Effect.flatMap(NxWorkspace.read(path.join(root, pyprojectFile)), (found) => found.pipe(Option.map(NxWorkspace.decode(Pyproject, pyprojectFile, { parse: Toml.parse })), Effect.transposeOption));
+        const derived = declared.locked(lock);
         const platforms = yield* UndefinedOr.match(platform, {
             onUndefined: () => Effect.succeed(derived),
             onDefined: (requested) => (derived?.includes(requested) === true ? Effect.succeed([requested]) : Effect.fail(NxError.of({ _tag: 'Unsupported', expected: `one of ${derived?.join(', ') ?? 'no platform the extension declares'}`, actual: requested }, manifest))),
@@ -94,12 +89,12 @@ const pack = executor(
         ]);
         const bundled = yield* Option.match(python, {
             onNone: () => Effect.succeed({ wheels: Array.empty<string>(), interpreter: Option.none<string>() }),
-            onSome: Effect.fnUntraced(function* ({ table, lock }) {
+            onSome: Effect.fnUntraced(function* (table) {
                 const uv = (args: readonly string[]) => Effect.map(run(['uv', '--color', 'never', ...args], { cwd: owner }), Struct.get('stdout'));
                 const pylock = ['export', '--locked', '--format', 'pylock.toml', '--project', '.', '--no-emit-project'];
                 const selection = ['--no-default-groups', ...Array.fromNullishOr(table.project?.name).flatMap((name) => ['--package', name])];
                 const whole = yield* uv([...pylock, ...selection]).pipe(Effect.map(Toml.parse), Effect.flatMap(Effect.fromResult), Effect.flatMap(decodeLocked));
-                const pinned = new Set((lock.manifest?.constraints ?? []).map(Struct.get('name')));
+                const pinned = new Set((lock?.manifest?.constraints ?? []).map(Struct.get('name')));
                 const omitted = Array.dedupe(whole.packages.map(Struct.get('name')).filter((name) => pinned.has(name)));
                 const registryPackages = whole.packages.filter(({ name, directory }) => directory === undefined && !pinned.has(name));
                 const [work, vendor] = yield* Effect.all([fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped()]);
@@ -156,7 +151,7 @@ const pack = executor(
                           { discard: true },
                       )
                     : Effect.void;
-                const glibc = lock.options?.['minimum-libc-version']?.glibc;
+                const glibc = lock?.options?.['minimum-libc-version']?.glibc;
                 const records = yield* Effect.forEach(
                     registryPackages.length === 0 ? [] : Manifest.targets.filter((each) => platforms?.includes(each.platform) ?? true),
                     Effect.fnUntraced(function* ({ platform: each, triple }) {

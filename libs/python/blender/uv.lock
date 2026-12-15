@@ -1331,6 +1331,7 @@ dependencies = [
     { name = "msgspec" },
     { name = "numpy" },
     { name = "openimageio" },
+    { name = "opentelemetry-api" },
     { name = "psutil" },
     { name = "pytest" },
     { name = "rasm-extension" },

@@ -83,7 +83,7 @@ const plugin = Plugin({
             const projectName = nameOf(root) ?? declared.id;
             const owner = ownerOf(root);
             const ownerRef = NxWorkspace.projectAt(root);
-            const supported = declared.locked(owner === undefined || !Array.isReadonlyArrayNonEmpty(matched(root, Pyproject.file)) ? undefined : locks.get(owner));
+            const supported = declared.locked(owner === undefined ? undefined : locks.get(owner));
             const platforms = Manifest.hosts(supported ?? []);
             const source = input(root);
             const outputPath = resolveOutput(options.outputPath, root, projectName);

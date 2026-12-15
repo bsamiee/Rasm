@@ -58,19 +58,33 @@ type _Route = tuple[_Obj, _Obj, str, str | None, ipaddress.IPv4Network | None, t
 _WIFI_CMD = ("/usr/bin/osascript", "-l", "JavaScript", str(Path(__file__).resolve().parent / "wifi.js"))
 _WAN_V4, _WAN_V6, _LOOPBACK = "1.1.1.1", "2606:4700:4700::1111", frozenset({"127.0.0.1", "::1", "[::1]", "localhost"})
 _LAT_KEYS = ("min_ms", "p50_ms", "avg_ms", "p95_ms", "p99_ms", "max_ms", "jitter_ms", "spike_threshold_ms")
-_TCP_SYSCTLS = ("ecn", "ecn_setup_percentage", "l4s", "accurate_ecn", "delayed_ack", "doautorcvbuf", "autorcvbufmax", "autosndbufmax", "path_mtu_discovery", "fastopen", "tso", "sack")
-_SYSCTL_KEYS = (*(f"net.inet.tcp.{k}" for k in _TCP_SYSCTLS), "net.classq.fq_codel.enable_l4s", "net.classq.fq_codel.enable_ecn", "kern.ipc.maxsockbuf")
-_BONJOUR_A = frozenset({"_airplay._tcp", "_androidtvremote2._tcp", "_companion-link._tcp", "_googlecast._tcp", "_hap._tcp", "_ipp._tcp", "_matter._tcp", "_matterc._udp"})
-_BONJOUR_INSPECT = _BONJOUR_A | {"_meshcop._udp", "_nv_shield_remote._tcp", "_printer._tcp", "_raop._tcp", "_smb._tcp", "_spotify-connect._tcp", "_ssh._tcp"}
-_REC_LABELS = (*((f"ghz5{k}Width{w}", f"5GHz {lbl} {w}MHz") for k, lbl in (("NonDfs", "non-DFS"), ("Dfs", "DFS")) for w in (80, 160)), ("ghz6Width160", "6GHz 160MHz"))
-_LINUX_PROBE = (
-    "{ printf '===A===\\n';ip -j addr||echo '[]';printf '\\n===R4===\\n';ip -j -4 route||echo '[]';printf '\\n===R6===\\n';ip -j -6 route||echo '[]';printf '\\n===Q===\\n';tc -j -s qdisc show||echo '[]';"
-    'printf \'\\n===N===\\n\';NIC=$(ip -4 route show default|awk \'{for(i=1;i<=NF;i++)if($i=="dev"){print $(i+1);exit}}\');echo "$NIC";printf \'===E===\\n\';[ -n "$NIC" ]&&ethtool -k "$NIC";'
-    "printf '===S===\\n';sysctl net.ipv4.tcp_congestion_control net.core.default_qdisc net.core.rmem_max net.core.wmem_max net.ipv4.tcp_mtu_probing net.ipv4.tcp_slow_start_after_idle "
-    "net.ipv4.ip_forward net.ipv6.conf.all.forwarding net.ipv4.conf.all.rp_filter;printf '===L===\\n';ss -H -tulnp||ss -H -tuln;printf '===D===\\n';cat /proc/net/dev;printf '===SN===\\n';"
-    "cat /proc/net/softnet_stat;printf '===CT===\\n';for f in count max buckets;do printf '%s=' \"$f\";cat /proc/sys/net/netfilter/nf_conntrack_$f||echo;done;printf '===F===\\n';nft list tables;"
-    "echo '---U---';ufw status;printf '===T===\\n';tailscale status --json; } 2>/dev/null;true"
+_SYSCTL_KEYS = (
+    *(
+        f"net.inet.tcp.{k}"
+        for k in ("ecn", "ecn_setup_percentage", "l4s", "accurate_ecn", "delayed_ack", "doautorcvbuf", "autorcvbufmax", "autosndbufmax", "path_mtu_discovery", "fastopen", "tso", "sack")
+    ),
+    "net.classq.fq_codel.enable_l4s",
+    "net.classq.fq_codel.enable_ecn",
+    "kern.ipc.maxsockbuf",
 )
+_BONJOUR_INSPECT = frozenset({
+    "_airplay._tcp",
+    "_androidtvremote2._tcp",
+    "_companion-link._tcp",
+    "_googlecast._tcp",
+    "_hap._tcp",
+    "_ipp._tcp",
+    "_matter._tcp",
+    "_matterc._udp",
+    "_meshcop._udp",
+    "_nv_shield_remote._tcp",
+    "_printer._tcp",
+    "_raop._tcp",
+    "_smb._tcp",
+    "_spotify-connect._tcp",
+    "_ssh._tcp",
+})
+_REC_LABELS = (*((f"ghz5{k}Width{w}", f"5GHz {lbl} {w}MHz") for k, lbl in (("NonDfs", "non-DFS"), ("Dfs", "DFS")) for w in (80, 160)), ("ghz6Width160", "6GHz 160MHz"))
 _DEVICE_RULES: tuple[tuple[str, frozenset[str], str | None], ...] = (
     ("tv_media", frozenset({"_googlecast._tcp", "_androidtvremote2._tcp", "_nv_shield_remote._tcp"}), r"roku|webostv|appletv|chromecast|sonos|homepod|androidtv|\b(?:shield|tv)\b"),
     ("iot", frozenset({"_matter._tcp", "_matterc._udp", "_meshcop._udp", "_hap._tcp", "_ipp._tcp", "_printer._tcp"}), None),
@@ -234,8 +248,13 @@ async def _attempt[T](operation: Awaitable[T], /) -> Result[T, OSError]:
 
 
 async def _run_cmd(args: Sequence[str], /) -> _Out[str]:
-    result = (await _attempt(anyio.run_process(args, check=False))).map_error(_Failure.io)
-    return result.map(lambda p: p.stdout.decode(errors="replace") if p.returncode == 0 else _Failure(p.stderr.decode(errors="replace").strip() or f"exit {p.returncode}")).merge()
+    match await _attempt(anyio.run_process(args, check=False)):
+        case Ok(ok=subprocess.CompletedProcess(returncode=0, stdout=out)):
+            return out.decode(errors="replace")
+        case Ok(ok=done):
+            return _Failure(done.stderr.decode(errors="replace").strip() or f"exit {done.returncode}")
+        case Error(error=error):
+            return _Failure.io(error)
 
 
 def _now_iso() -> str:
@@ -317,6 +336,8 @@ def _parse_wdutil(res: _Out[str], /) -> _Obj:
     match res:
         case _Failure(message):
             return frozendict(error=message or "wdutil failed")
+        case _:
+            pass
     secs = dict(zip((p := re.split(r"(?m)^—+\n([A-Z0-9 ]+)\n—+\n", res))[1::2], p[2::2], strict=True))
     w, a, nil = *({k.strip(): v.strip() for k, v in re.findall(r"(?m)^\s{4}([A-Za-z0-9 .]+?)\s+:\s*(.*)$", secs.get(s, ""))} for s in ("WIFI", "AWDL")), {None, "", "n/a", "None"}
     i_s = (("rssi_dbm", "RSSI"), ("noise_dbm", "Noise"), ("cca_pct", "CCA"), ("mcs_index", "MCS Index"), ("nss", "NSS"), ("guard_interval_ns", "Guard Interval"))
@@ -394,6 +415,8 @@ async def _run_fping(targets: Sequence[str], /, *, count: int | None, interval_m
     match opened:
         case None | Error():
             return tuple(_summarize_latency(host, (), interval_ms, (0, 0, 100.0)) for host in unique)
+        case _:
+            pass
     proc = opened.ok
 
     async def interrupt(signals: AsyncIterator[signal.Signals], /) -> None:
@@ -410,6 +433,8 @@ async def _run_fping(targets: Sequence[str], /, *, count: int | None, interval_m
                     case write if write is not None and started is not None:
                         await write(frozendict(kind="ping", timestamp=_now_iso(), elapsed_s=round(time.monotonic() - started, 3), host=host, seq=seq, rtt_ms=ms, timeout=ms is None))
                 return host, (seq, ms)
+            case _:
+                pass
         return None
 
     async with proc, AsyncExitStack() as cleanup:
@@ -419,6 +444,8 @@ async def _run_fping(targets: Sequence[str], /, *, count: int | None, interval_m
                 group = await cleanup.enter_async_context(anyio.create_task_group())
                 signals = cleanup.enter_context(anyio.open_signal_receiver(signal.SIGINT, signal.SIGTERM))
                 cleanup.callback(group.start_soon(interrupt, aiter(signals)).cancel)
+            case _:
+                pass
         events = [entry async for raw in _lines(proc.stdout) if (entry := await sample(raw)) is not None]
         await proc.wait()
     summaries = {host: value for host, value in events if len(value) == 3}
@@ -438,13 +465,15 @@ async def _run_speed(*, run_nq: bool, run_cf: bool, max_seconds: int, interface:
             dl_rm, ul_rm, ep = *(round(v, 1) if (v := _flt(d, k)) is not None else None for k in ("dl_responsiveness", "ul_responsiveness")), _str(d, "test_endpoint")
             p_dl, p_ul = (round(mv, 2) if (mv := max((v for x in _seq(d, f"lud_self_{s}_h2_req_resp") if (v := _flt(x)) is not None), default=None)) is not None else None for s in ("dl", "ul"))
             pr, ec, l4 = (max(((x, _flt(v) or 0.0) for x, v in _map(d, "other", s).items()), key=lambda p: p[1], default=(None, 0.0))[0] for s in ("protocols_seen", "ecn_values", "l4s_enablement"))
-            nq = frozendict(dl_mbps=dl_m, ul_mbps=ul_m, base_rtt_ms=br, dl_rpm=dl_rm, ul_rpm=ul_rm, peak_dl_ms=p_dl, peak_ul_ms=p_ul, protocol=pr, ecn=ec, l4s=l4, endpoint=ep, error=None)
+            nq = frozendict[str, object](dl_mbps=dl_m, ul_mbps=ul_m, base_rtt_ms=br, dl_rpm=dl_rm, ul_rpm=ul_rm, peak_dl_ms=p_dl, peak_ul_ms=p_ul, protocol=pr, ecn=ec, l4s=l4, endpoint=ep, error=None)
 
     async def cf(fam: str, /) -> _Obj:
         cf_r = _decode(await _run_cmd(("cfspeedtest", "-o", "json", f"--{fam}", "-n", "2", "-m", "10m")), dict[str, object])
         match cf_r:
             case _Failure(message):
                 return frozendict(family=fam, error=message)
+            case _:
+                pass
         rows = [_map(item) for item in _seq(cf_r, "speed_measurements")]
         dl, ul = (max(((_int(r, "payload_size") or 0, m) for r in rows if r.get("test_type") == k and (m := _flt(r, "median")) is not None), default=(0, None))[1] for k in ("Download", "Upload"))
         avg_ms, dl_m, ul_m = (round(v, 2) if v is not None else None for v in (_flt(cf_r, "latency_measurement", "avg_latency_ms"), dl, ul))
@@ -462,12 +491,16 @@ async def _collect_tailscale(*, include_dns: bool = True) -> tuple[_Obj, msgspec
     match shutil.which("tailscale"):
         case None:
             return frozendict(state="not_installed"), None, ()
+        case _:
+            pass
     ts_c = ("status --json", "netcheck --format json-line", "get --json", "metrics print", "serve status --json", "funnel status --json", "lock status --json")
     st_r, nc_r, get_r, met_r, sv_r, fn_r, lk_r, *dns_rest = await anyio.amap(_run_cmd, [("tailscale", *s.split()) for s in (*ts_c, *(("dns status --json",) if include_dns else ()))])
     st = _decode(st_r, dict[str, object])
     match st:
         case _Failure(message):
             return frozendict(state="error", error=message), None, ()
+        case _:
+            pass
     nc, cfg, sv, fn, lk = (_map(_decode(r, dict[str, object])) for r in (nc_r, get_r, sv_r, fn_r, lk_r))
     dns_raw = _raw_json(dns_rest[0]) if dns_rest and _ok(dns_rest[0]).strip() else None
     m_rows = re.findall(r'(?m)^tailscaled_([a-z0-9_]+?)(?:_total|_packets)?(?:\{[a-zA-Z0-9_]+="([^"]+)"\})?\s+(-?\d+(?:\.\d+)?)$', _ok(met_r))
@@ -521,11 +554,15 @@ async def _udp_ptr_batch(ips: Sequence[str], server: str, port: int, timeout_s: 
     match sock:
         case None:
             return {}
+        case _:
+            pass
     async with sock:
         sent = (await _attempt(sock.sendto(question(name, txid), server, port)) for name, txid in queries)
         match await anext((failure async for failure in sent if isinstance(failure, Error)), None):
             case Error():
                 return {}
+            case _:
+                pass
         deadline = anyio.current_time() + timeout_s
 
         async def receive() -> dict[str, str | None] | None:
@@ -610,6 +647,8 @@ def _classify_tailscale(ts: _Obj, /, *, probes: Sequence[_Obj] = (), api: _Obj |
     match ts:
         case {"state": "not_installed" | "Stopped" | "error"}:
             return ()
+        case _:
+            pass
     nc, cfg, pc, met, pol = _map(ts, "netcheck"), _map(ts, "prefs"), _map(ts, "peers", "counts"), _map(ts, "metrics"), _map(api, "policy")
     fn, hw, p_derp = _seq(ts, "exposure", "funnel"), _seq(ts, "warnings"), tuple(str(p["peer"]) for p in probes if p.get("ok") is True and p.get("path") == "derp")
     exp = tuple(dict.fromkeys((*(str(x) for x in _seq(ts, "peers", "expiring")), *(str(x) for x in _seq(api, "devices", "expiring")))))
@@ -719,6 +758,8 @@ async def _cmd_tailscale(ns: argparse.Namespace, /) -> _Out[object]:
             case ():
                 err = res.error if isinstance(res, _Failure) else (res.strip() or "no pong received")
                 return frozendict(peer=peer, target=target, ok=False, path="unreachable", endpoint=None, rtt_ms=None, attempts=0, upgraded_from_derp=False, error=err)
+            case _:
+                pass
         route, rtt = pongs[-1]
         path = "derp" if route.startswith("DERP(") else "peer_relay" if route.startswith("peer-relay") else ("direct_ipv6" if route.startswith("[") else "direct_ipv4")
         upg = any(r.startswith("DERP(") for r, _ in pongs[:-1]) and path != "derp"
@@ -728,10 +769,14 @@ async def _cmd_tailscale(ns: argparse.Namespace, /) -> _Out[object]:
         match shutil.which("tscli"):
             case None:
                 return frozendict(error="tscli not installed")
+            case _:
+                pass
         dev_r, dns_r, pol_r = await anyio.amap(_run_cmd, [("tscli", *s.split()) for s in ("list devices --all -o json", "get dns configuration -o json", "get policy --json")])
         match dev_r, dns_r, pol_r:
             case _Failure(dev), _Failure(dns), _Failure(pol):
                 return frozendict(error=dev or dns or pol or "tscli failed")
+            case _:
+                pass
         devs, pol = tuple(map(_map, _seq(_decode(dev_r, list[object])))), _map(_decode(pol_r, dict[str, object]))
         grants, named, now = [_map(g) for g in _seq(pol, "grants")], [((_str(d, "name") or "").partition(".")[0] or (_str(d, "hostname") or "unknown"), d) for d in devs], datetime.now(UTC)
         unauth, outd = tuple(n for n, d in named if d.get("authorized") is False), tuple(n for n, d in named if d.get("updateAvailable") is True)
@@ -743,7 +788,7 @@ async def _cmd_tailscale(ns: argparse.Namespace, /) -> _Out[object]:
         pol_d = frozendict(uses_grants=bool(grants), uses_legacy_acls=bool(pol.get("acls")), has_ssh_rules=bool(pol.get("ssh")), has_wildcard_grant=wild, has_danger_all=d_all, tag_owners=owners)
         return frozendict(devices=dev_d, dns=_raw_json(dns_r), policy=pol_d, error=None)
 
-    summary, dns_st, peer_infos = await _collect_tailscale(include_dns=True)
+    summary, dns_st, peer_infos = await _collect_tailscale()
     by_name = {str(p["name"]).lower(): p for p in peer_infos}
     sel = [p for p in peer_infos if p.get("online") is True] if not ns.peers else [by_name.get(req.lower()) or frozendict(name=req, ips=(req,)) for req in ns.peers]
     targets = tuple((str(p["name"]), str(ips[0]) if (ips := _seq(p, "ips")) else str(p["name"])) for p in sel) if (ns.probe or ns.peers) and summary.get("state") == "Running" else ()
@@ -767,6 +812,8 @@ async def _cmd_monitor(ns: argparse.Namespace, /) -> _Out[object]:
                     async with lock:
                         await sink.write(encoder.encode_lines((obj,)))
                         await sink.flush()
+                case _:
+                    pass
 
         async def sample(raw: bytes, /) -> _Obj:
             ts, elapsed = _now_iso(), round(time.monotonic() - started_mono, 3)
@@ -788,10 +835,10 @@ async def _cmd_monitor(ns: argparse.Namespace, /) -> _Out[object]:
                     cleanup.callback(catch(radio.terminate, exception=ProcessLookupError))
                     readings = tasks.start_soon(watch_wifi, radio.stdout)
                 case _:
-                    readings = None
+                    readings = (await cleanup.enter_async_context(anyio.create_task_group())).start_soon(watch_wifi, None)
             lat_rows = await _run_fping(chosen, count=count, interval_ms=ns.interval_ms, started=started_mono, emit=emit_ndjson if sink is not None else None)
         dur_s, findings = round(time.monotonic() - started_mono, 2), _dedupe(_classify_latency(lat_rows, gw))
-        report = frozendict(started_at=started_iso, duration_s=dur_s, interval_ms=ns.interval_ms, targets=lat_rows, wifi_samples=await readings if readings is not None else (), findings=findings)
+        report = frozendict(started_at=started_iso, duration_s=dur_s, interval_ms=ns.interval_ms, targets=lat_rows, wifi_samples=await readings, findings=findings)
         await emit_ndjson(report)
         return report
 
@@ -801,6 +848,8 @@ async def _cmd_audit(ns: argparse.Namespace, /) -> _Out[object]:
     match rt:
         case _Failure():
             return rt
+        case _:
+            pass
     gw, tag, dom = _str(rt[0], "gateway"), f"{time.monotonic_ns() & 0xFFFFFFFF:x}", ns.dns_domain
     srv, ping_t = gw or "system", tuple(t for t in (gw, _WAN_V4, _WAN_V6) if t is not None)
 
@@ -873,6 +922,8 @@ async def _cmd_lan(ns: argparse.Namespace, loaded: _LanBaseline | None, /) -> _O
             match state_change:
                 case ServiceStateChange.Added | ServiceStateChange.Updated:
                     found.add((service_type, name))
+                case _:
+                    pass
 
         async with AsyncZeroconf(interfaces=[iface_ip]) if iface_ip is not None else AsyncZeroconf() as azc:
             await azc.zeroconf.async_wait_for_start()
@@ -984,10 +1035,27 @@ async def _cmd_lan(ns: argparse.Namespace, loaded: _LanBaseline | None, /) -> _O
 
 
 async def _cmd_remote(ns: argparse.Namespace, /) -> _Out[object]:
-    res = await _run_cmd(("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", ns.host, _LINUX_PROBE))
+    res = await _run_cmd((
+        "ssh",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=5",
+        ns.host,
+        (
+            "{ printf '===A===\\n';ip -j addr||echo '[]';printf '\\n===R4===\\n';ip -j -4 route||echo '[]';printf '\\n===R6===\\n';ip -j -6 route||echo '[]';printf '\\n===Q===\\n';tc -j -s qdisc show||echo '[]';"
+            'printf \'\\n===N===\\n\';NIC=$(ip -4 route show default|awk \'{for(i=1;i<=NF;i++)if($i=="dev"){print $(i+1);exit}}\');echo "$NIC";printf \'===E===\\n\';[ -n "$NIC" ]&&ethtool -k "$NIC";'
+            "printf '===S===\\n';sysctl net.ipv4.tcp_congestion_control net.core.default_qdisc net.core.rmem_max net.core.wmem_max net.ipv4.tcp_mtu_probing net.ipv4.tcp_slow_start_after_idle "
+            "net.ipv4.ip_forward net.ipv6.conf.all.forwarding net.ipv4.conf.all.rp_filter;printf '===L===\\n';ss -H -tulnp||ss -H -tuln;printf '===D===\\n';cat /proc/net/dev;printf '===SN===\\n';"
+            "cat /proc/net/softnet_stat;printf '===CT===\\n';for f in count max buckets;do printf '%s=' \"$f\";cat /proc/sys/net/netfilter/nf_conntrack_$f||echo;done;printf '===F===\\n';nft list tables;"
+            "echo '---U---';ufw status;printf '===T===\\n';tailscale status --json; } 2>/dev/null;true"
+        ),
+    ))
     match res:
         case _Failure(message):
             return _Failure(f"remote SSH probe failed for {ns.host}: {message}")
+        case _:
+            pass
     secs = dict(zip((p := re.split(r"(?m)^===([A-Z0-9]+)===$\n?", res))[1::2], p[2::2], strict=True))
     nic = secs.get("N", "").strip() or None
     qdiscs = map(_map, _seq(_decode(secs.get("Q", ""), list[object])))

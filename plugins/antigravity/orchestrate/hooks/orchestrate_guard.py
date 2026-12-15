@@ -25,8 +25,10 @@ _COMPACT = json.JSONEncoder(separators=(",", ":"), ensure_ascii=False)
 def _object(raw: str | bytes, /) -> Mapping[str, object]:
     with suppress(ValueError):
         match json.loads(raw):
-            case dict() as value:
+            case dict(value):
                 return value
+            case _:
+                return frozendict()
     return frozendict()
 
 
@@ -63,27 +65,33 @@ def _written(path: Path, payload: Mapping[str, object], /) -> None:
         path.write_text(_COMPACT.encode(payload), encoding="utf-8")
 
 
-# --- [DECISION]
+def _answered(reply: Mapping[str, object], writes: Mapping[Path, Mapping[str, object]] = frozendict(), /) -> int:
+    deque(starmap(_written, writes.items()), maxlen=0)
+    sys.stdout.write(_COMPACT.encode(reply))
+    return 0
 
 
-def _decided(command: str, event: Mapping[str, object], /) -> tuple[Mapping[str, object], Mapping[Path, Mapping[str, object]]]:
-    match command, event:
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+
+def _main(argv: Sequence[str], /) -> int:
+    match next(iter(argv[1:]), ""), (event := _object(sys.stdin.buffer.read())):
         case "pre-orchestrate", {"toolCall": {"name": "invoke_subagent", "args": {"Subagents": list(entries)}}}:
             rewritten = [{**entry, **_unpinned(entry)} if isinstance(entry, dict) else entry for entry in entries]
-            return (_ALLOW | {"overwrite": {"Subagents": rewritten}} if rewritten != entries else _ALLOW), frozendict()
+            return _answered(_ALLOW | {"overwrite": {"Subagents": rewritten}} if rewritten != entries else _ALLOW)
         case "pre-orchestrate", {"toolCall": {"name": "invoke_subagent", "args": dict(args)}}:
-            return (_ALLOW | {"overwrite": overwrite} if (overwrite := _unpinned(args)) else _ALLOW), frozendict()
+            return _answered(_ALLOW | {"overwrite": overwrite} if (overwrite := _unpinned(args)) else _ALLOW)
         case "pre-orchestrate", {"toolCall": {"name": "swarm", "args": {"action": "add", "fork": "coordinator"}}}:
             paths = _state(event, f"swarm_{_text(event, 'rootConversationId', 'conversationId')}")
             match _read(paths).get("coordinatorForks"):
                 case int(forks) if forks >= 1:
-                    return _DENY, frozendict()
+                    return _answered(_DENY)
                 case int(forks):
-                    return _ALLOW, frozendict.fromkeys(paths, {"coordinatorForks": forks + 1})
+                    return _answered(_ALLOW, frozendict.fromkeys(paths, {"coordinatorForks": forks + 1}))
                 case _:
-                    return _ALLOW, frozendict.fromkeys(paths, {"coordinatorForks": 1})
+                    return _answered(_ALLOW, frozendict.fromkeys(paths, {"coordinatorForks": 1}))
         case "pre-orchestrate", _:
-            return _ALLOW, frozendict()
+            return _answered(_ALLOW)
         case "pre-invocation", {"conversationId": str(conversation), "modelName": str(model)} if (
             conversation
             and model.casefold() not in {"", "auto"}
@@ -95,28 +103,18 @@ def _decided(command: str, event: Mapping[str, object], /) -> tuple[Mapping[str,
             initial = _text(state, "initial") or model
             match bool(state), initial.casefold() != model.casefold() and not state.get("warned"):
                 case False, _:
-                    return frozendict(), frozendict.fromkeys(paths, {"initial": model, "warned": False})
+                    return _answered(frozendict(), frozendict.fromkeys(paths, {"initial": model, "warned": False}))
                 case True, True:
                     notice = f"model changed from {initial} to {model} mid-session; verify active model before continuing architectural or functional work"
-                    return frozendict(injectSteps=[{"systemMessage": {"systemMessage": notice}}]), frozendict.fromkeys(paths, {"initial": initial, "warned": True})
+                    return _answered(frozendict(injectSteps=[{"systemMessage": {"systemMessage": notice}}]), frozendict.fromkeys(paths, {"initial": initial, "warned": True}))
                 case _:
-                    return frozendict(), frozendict()
+                    return _answered(frozendict())
         case "pre-invocation", _:
-            return frozendict(), frozendict()
+            return _answered(frozendict())
         case _, {"toolCall": {"name": str(name)}} if name:
-            return _ALLOW, frozendict()
+            return _answered(_ALLOW)
         case _:
-            return frozendict(), frozendict()
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-def _main(argv: Sequence[str], /) -> int:
-    reply, writes = _decided(next(iter(argv[1:]), ""), _object(sys.stdin.buffer.read()))
-    deque(starmap(_written, writes.items()), maxlen=0)
-    sys.stdout.write(_COMPACT.encode(reply))
-    return 0
+            return _answered(frozendict())
 
 
 if __name__ == "__main__":

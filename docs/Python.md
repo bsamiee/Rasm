@@ -150,12 +150,12 @@ Distribution rules:
 Blender extension manifests:
 - `blender_manifest.toml` beside a virtual `pyproject.toml` declares a Python-backed extension
 - `blender_manifest.toml` holds `version` and `license`, and the extension's `pyproject.toml` holds `version = "0.0.0"`, which nothing reads
-- Python-backed manifests state no `platforms` and no `[build]` table, as `pack` derives both from the owning lock
+- Manifests a uv root owns state no `platforms` and no `[build]` table, as `pack` derives both from its lock
 - Manifests under `tests/`, or beside `test_*.py` or `bench_*.py`, are probes, which get no `install` or release
 
 PEP 723 scripts outside the workspace:
 - Executable scripts open with `#!/usr/bin/env -S uv run --locked --script`
-- Headers declare the root `requires-python`, unversioned dependencies, and `[tool.uv] prerelease = "allow"`
+- Headers declare the root `requires-python`, unversioned dependencies with their stub packages, and `[tool.uv] prerelease = "allow"`
 - Headers add `[tool.ty.*]` tables where a script's environment departs from root `[tool.ty]`
 - `<script>.py.lock` beside each script holds its resolution
 

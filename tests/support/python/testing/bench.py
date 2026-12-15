@@ -471,9 +471,10 @@ def _measured(item: pytest.Item, /) -> bool:
 
 @pytest.hookimpl(trylast=True)
 def pytest_configure(config: pytest.Config) -> None:
-    """Declares the pytest-memray budget markers a session without its plugin leaves undeclared, which strict collection refuses."""
-    declared = frozenset(line.split(":")[0].split("(")[0].strip() for line in config.getini("markers"))
-    seq.iter(partial(config.addinivalue_line, "markers"))(f"{name}: pytest-memray budget, enforced where pytest-memray runs" for name in _BUDGETS if name not in declared)
+    """Declares the pytest-memray budget markers in a session whose pytest-memray configure registered no `memray_manager`, as strict collection refuses undeclared markers."""
+    seq.iter(partial(config.addinivalue_line, "markers"))(
+        f"{name}: pytest-memray budget, enforced where pytest-memray runs" for name in (() if config.pluginmanager.has_plugin("memray_manager") else _BUDGETS)
+    )
 
 
 @pytest.hookimpl(tryfirst=True)

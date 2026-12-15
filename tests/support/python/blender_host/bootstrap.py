@@ -58,6 +58,7 @@ def main() -> None:
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--verdict", type=Path, required=True)
     parser.add_argument("--mode", required=True)
+    parser.add_argument("--measured", action="store_true")
     parser.add_argument("--gpu-backend", default=None)
     parsed = parser.parse_args(own_args)
     site_paths = tuple(str(entry) for entry in parsed.site_path)
@@ -66,12 +67,12 @@ def main() -> None:
     artifacts: Path = parsed.artifacts
     verdict_path: Path = parsed.verdict
     mode: str = parsed.mode
+    measured: bool = parsed.measured
     gpu_backend: str | None = parsed.gpu_backend
 
     build = bpy.app.build_hash.decode("ascii")
     preferences = bpy.context.preferences
     raw_resource = os.environ.get("BLENDER_USER_RESOURCES") or ""
-    measured = mode in {"bench", "viewport"}
     pre_checks = (
         (bool(expected_build) and build != expected_build, f"Blender build {build}, expected {expected_build}"),
         (bpy.app.online_access, "Blender launched with online access enabled"),
@@ -273,7 +274,7 @@ def main() -> None:
                             return UiActive(index=index, active=current.obj(**funcargs), item=current, started=time.perf_counter())
                         case False:
                             _teardown(current, index)
-                case _ if config.getoption("--blender-mode") == "viewport":
+                case _ if measured:
                     raise RuntimeError(f"Viewport benchmark {current.nodeid} must be a blender_ui generator yielding to Blender's event loop")
                 case _:
                     current.ihook.pytest_runtest_protocol(item=current, nextitem=_next_item(index))

@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --locked --script
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["expression", "msgspec", "portalocker", "pygit2", "pyromark", "pyyaml"]
+# dependencies = ["expression", "msgspec", "portalocker", "pygit2", "pyromark", "pyyaml", "types-pyyaml"]
 #
 # [tool.uv]
 # prerelease = "allow"
@@ -44,7 +44,6 @@ _LOCK_NAME = ".dreamweave.lock"
 _FRONTMATTER_LIMIT = 30
 _DESCRIPTION_LIMIT = 150
 _RECALL_BYTES = 4096
-_INDEX_LIMITS = ((200, "lines"), (25_000, "characters"))
 _ENCODER = msgspec.json.Encoder()
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -147,6 +146,8 @@ def _write_atomic(target: Path, held: str, text: str, /) -> None:
                 mode = catch(target.stat, exception=FileNotFoundError)().map(lambda info: info.st_mode).default_value(0o644)
                 staged.chmod(mode)
                 staged.replace(target)
+        case _:
+            pass
 
 
 # --- [VALIDATION]
@@ -211,6 +212,8 @@ def _wikilink_findings(body: str, stems: Container[str], /) -> Iterator[tuple[bo
                     ("#" not in dest and dest not in stems, line, f"link [[{dest}]]: no memory file"),
                 )
             )
+        case _:
+            pass
 
 
 def _read_entry(stems: Container[str], listed: Mapping[str, str], path: Path, /) -> tuple[str, tuple[_Finding, ...], _Kind | None]:
@@ -252,7 +255,7 @@ def _build_index(memory: Path, /) -> tuple[str, str, tuple[_Finding, ...]]:
     text = "\n".join(heading + "".join(f"{line}\n" for *_, line in group) for heading, group in groupby(entries, key=lambda entry: entry[0]))
     sized = (
         _Finding(_INDEX_NAME, 1, f"index: {size} {unit}, {f'load limit {limit}' if size > limit else f'compaction from {limit * 4 // 5}'}", blocking=size > limit)
-        for size, (limit, unit) in zip((text.count("\n"), len(text.strip().encode("utf-16-le")) // 2), _INDEX_LIMITS, strict=True)
+        for size, (limit, unit) in zip((text.count("\n"), len(text.strip().encode("utf-16-le")) // 2), ((200, "lines"), (25_000, "characters")), strict=True)
         if size * 5 >= limit * 4
     )
     return previous, text, tuple(sorted((*foreign, *(*found for *_, found, _ in read), *sized)))
@@ -326,6 +329,8 @@ def _run_default(memory: Path, /, *, source: str, reverts: str, since: str | Non
         match fresh:
             case True:
                 repo.config["commit.gpgsign"] = False
+            case _:
+                pass
         _ensure_excludes(repo)
         previous, text, findings = _build_index(memory)
         _write_atomic(memory / _INDEX_NAME, previous, text)
@@ -342,6 +347,10 @@ def _run_default(memory: Path, /, *, source: str, reverts: str, since: str | Non
                 match repo.head_is_unborn or repo.head.peel(pygit2.Tree).id != tree_id:
                     case True:
                         _commit(repo, tree_id, f"Update {subject}", source=source, reverts=reverts)
+                    case _:
+                        pass
+            case _:
+                pass
         return _emit(*issues, *changes, *_head(repo))
 
 
@@ -352,6 +361,8 @@ def _run_undo(memory: Path, /) -> int:
     match (memory / ".git").exists():
         case False:
             return _emit(_Refusal(f"undo: no git repository in {memory}"))
+        case _:
+            pass
     with _locked(memory):
         repo = pygit2.Repository(memory)
         _ensure_excludes(repo)
@@ -360,6 +371,8 @@ def _run_undo(memory: Path, /) -> int:
                 return _emit(_Refusal("undo: repository has no commits"))
             case _, [_, *_] as dirty:
                 return _emit(_Refusal(f"undo: working tree has uncommitted changes: {', '.join(dirty)}"))
+            case _:
+                pass
         head = repo.head.peel(pygit2.Commit)
         newest = repo.walk(head.id, pygit2.enums.SortMode.TOPOLOGICAL | pygit2.enums.SortMode.TIME)
         walked = accumulate(newest, lambda held, commit: (held[0] | {commit.message_trailers.get("Reverts", "").lower()}, commit), initial=(frozenset[str](), head))
@@ -367,6 +380,8 @@ def _run_undo(memory: Path, /) -> int:
         match target:
             case None:
                 return _emit(_Refusal("undo: no un-reverted dream commit found"))
+            case _:
+                pass
         before = target.parents[0].tree if target.parents else repo[repo.TreeBuilder().write()].peel(pygit2.Tree)
         undone = frozenset(delta.new_file.path for delta in before.diff_to_tree(target.tree).deltas if delta.new_file.path != _INDEX_NAME)
         match sorted(undone & {delta.new_file.path for delta in target.tree.diff_to_tree(head.tree).deltas}), undone:
@@ -374,6 +389,8 @@ def _run_undo(memory: Path, /) -> int:
                 return _emit(_Refusal(f"undo: drifted since {target.short_id}: {', '.join(drifted)}"))
             case _, paths if paths:
                 repo.checkout_tree(before, strategy=pygit2.enums.CheckoutStrategy.SAFE | pygit2.enums.CheckoutStrategy.DISABLE_PATHSPEC_MATCH, paths=[*paths])
+            case _:
+                pass
         previous, text, findings = _build_index(memory)
         _write_atomic(memory / _INDEX_NAME, previous, text)
         repo.index.add_all()

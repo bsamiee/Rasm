@@ -17,7 +17,7 @@ import re
 import sys
 from typing import final
 lazy import argparse
-lazy from collections import Counter, defaultdict, deque
+lazy from collections import Counter
 lazy from collections.abc import AsyncGenerator, Callable, Generator, Iterable, Iterator, Sequence
 lazy import ctypes
 lazy from difflib import SequenceMatcher
@@ -31,7 +31,7 @@ lazy import tempfile
 lazy from types import TracebackType
 lazy from uuid import uuid4
 
-from expression import Error, Ok
+from expression import Error, Ok, Result
 from expression.extra.result import catch
 import msgspec
 lazy import anyio
@@ -72,8 +72,6 @@ _RECORD = re.compile(rf"\[{_RECORDER_NAME}\] \$\.ui\.log \(to debug\): PREVIEW \
 _MODULE = re.compile(r"hooks module (?P<plugin>\S+)@inline (?P<verdict>(?:loaded|failed to load|reloaded).*)", re.DOTALL)
 _BROKE = re.compile(r"\b(?:skipped|refused|threw|failed|did not load)\b")
 _MEASURES = re.compile(r" in \d+(?:\.\d+)?ms|\(\d+ more times?\)|plugin-toast-\S+")
-_SSE_HEAD = b'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_preview","type":"message","role":"assistant","model":"preview","content":[],"usage":{"input_tokens":1,"output_tokens":1}}}\n\n'
-_SSE_TAIL = b'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\nevent: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"%b"},"usage":{"output_tokens":1}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n'
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -196,19 +194,6 @@ class _Log:
     def __init__(self, stream: anyio.AsyncFile[str], name: str, /) -> None:
         self.stream, self.name, self.pending, self.chunks, self.entries, self.active = stream, name, "", list[str](), list[tuple[str, str] | _Record](), float("-inf")
 
-    def _record(self, hit: re.Match[str], /) -> None:
-        text = _DECODE_STR.decode(hit["quoted"]) if hit["quoted"] else hit["text"].rstrip("\n")
-        chunk = _RECORD.match(text)
-        self.active = anyio.current_time() if chunk or self.name in text else self.active
-        match chunk:
-            case None:
-                self.entries.append((hit["level"], text))
-            case re.Match() if chunk["more"] == "0":
-                self.entries.append(_DECODE_RECORD.decode("".join((*self.chunks, chunk["chunk"]))))
-                self.chunks.clear()
-            case re.Match():
-                self.chunks.append(chunk["chunk"])
-
     async def read(self, *, final: bool = False) -> None:
         match await self.stream.read(), final:
             case "", False:
@@ -216,7 +201,28 @@ class _Log:
             case data, _:
                 whole = re.split(r"\n(?=\d{4}-\d\d-\d\dT)", self.pending + data)
                 self.pending = "" if final else whole.pop()
-                deque((self._record(hit) for line in whole if (hit := _ENTRY.match(line)) is not None), maxlen=0)
+                pieces = tuple(
+                    (hit["level"], text, _RECORD.match(text))
+                    for line in whole
+                    if (hit := _ENTRY.match(line)) is not None
+                    for text in (_DECODE_STR.decode(hit["quoted"]) if hit["quoted"] else hit["text"].rstrip("\n"),)
+                )
+                folded = tuple(
+                    accumulate(
+                        pieces,
+                        lambda held, piece: (
+                            ((), (_DECODE_RECORD.decode("".join((*held[0], piece[2]["chunk"]))),))
+                            if piece[2] is not None and piece[2]["more"] == "0"
+                            else ((*held[0], piece[2]["chunk"]), ())
+                            if piece[2] is not None
+                            else (held[0], ((piece[0], piece[1]),))
+                        ),
+                        initial=(tuple(self.chunks), tuple(self.entries[:0])),
+                    )
+                )
+                self.chunks = list(folded[-1][0])
+                self.entries.extend(entry for _, emitted in folded for entry in emitted)
+                self.active = anyio.current_time() if any(chunk or self.name in text for _, text, chunk in pieces) else self.active
 
 
 class _Terminal:
@@ -253,6 +259,8 @@ class _Terminal:
             match heard, until:
                 case False, re.Pattern():
                     heard, seen = any(until.search(e[1]) for e in self.log.entries[seen:] if isinstance(e, tuple)), len(self.log.entries)
+                case _:
+                    pass
             last = max(self.drawn, self.log.active)
             return last > since and anyio.current_time() - last >= quiet and heard
 
@@ -261,6 +269,8 @@ class _Terminal:
             match result:
                 case True:
                     return "settled"
+                case _:
+                    pass
         return "unsettled" if max(self.drawn, self.log.active) > since else "unchanged"
 
 
@@ -297,7 +307,7 @@ class _Headless:
         req_id = uuid4().hex
         heard = await self.send({"type": "control_request", "request_id": req_id, "request": {"subtype": subtype, **request}}, "control_response", request_id=req_id)
         match heard.get("response"):
-            case {"subtype": "success", "response": dict() as inner}:
+            case {"subtype": "success", "response": dict(inner)}:
                 return msgspec.convert(inner, dict[str, object])
             case {"error": error}:
                 return {"error": error}
@@ -349,9 +359,11 @@ def _labeled(label: str, leaves: Iterable[str], /) -> str:
 
 
 def _grouped(rows: Iterable[tuple[str, str, str]], /, *, fault: bool = False) -> tuple[_Fact, ...]:
-    held = defaultdict[tuple[str, str], dict[str, None]](dict)
-    deque((held[label, value].update({surface: None}) for label, surface, value in rows), maxlen=0)
-    return tuple(_Fact(_labeled(f"{label} {' '.join(surfaces)}", (value,)), fault=fault) for (label, value), surfaces in held.items())
+    keyed = tuple(((label, value), surface) for label, surface, value in rows)
+    return tuple(
+        _Fact(_labeled(f"{label} {' '.join(dict.fromkeys(surface for held, surface in keyed if held == (label, value)))}", (value,)), fault=fault)
+        for label, value in dict.fromkeys(held for held, _ in keyed)
+    )
 
 
 # --- [SCREEN]
@@ -373,6 +385,8 @@ def _apply_sgr(state: _SgrState, seq: str, /) -> _SgrState:
         match i < next_index:
             case True:
                 return held
+            case _:
+                pass
         colon = token.startswith(("38:", "48:"))
         code = int(token[:2]) if colon else 0 if not token else int(token) if token.isascii() and token.isdecimal() else -1
         match code:
@@ -520,13 +534,11 @@ def _pid_exists(pid: int, /) -> bool:
 
 @contextmanager
 def _workspace(name: str, /) -> Generator[Path]:
-    def purge(path: Path) -> None:
-        subprocess.run(("claude", "purge", str(path), "--yes"), capture_output=True, check=False)
-        catch(shutil.rmtree, exception=FileNotFoundError)(path)
+    def purge(*paths: Path) -> tuple[tuple[subprocess.CompletedProcess[bytes], Result[None, FileNotFoundError]], ...]:
+        return tuple((subprocess.run(("claude", "purge", str(path), "--yes"), capture_output=True, check=False), catch(shutil.rmtree, exception=FileNotFoundError)(path)) for path in paths)
 
     root = Path(tempfile.gettempdir()).resolve() / "mod-preview"
-    stale = (left for left in root.glob("*") for _, delimiter, token in (left.name.rpartition("-"),) if delimiter and token.isascii() and token.isdecimal() and not _pid_exists(int(token)))
-    deque(map(purge, stale), maxlen=0)
+    purge(*(left for left in root.glob("*") for _, delimiter, token in (left.name.rpartition("-"),) if delimiter and token.isascii() and token.isdecimal() and not _pid_exists(int(token))))
     work = root / f"{name}-{os.getpid()}"
     work.mkdir(parents=True)
     with ExitStack() as cleanup:
@@ -540,11 +552,15 @@ async def _model(bodies: list[bytes], /) -> AsyncGenerator[str]:
         match body:
             case b"":
                 return b"application/json", b"{}"
+            case _:
+                pass
         bodies.append(body)
         asked = _DECODE_DICT.decode(body)
         match asked.get("stream"):
             case value if not value:
                 return b"application/json", b'{"input_tokens":1}'
+            case _:
+                pass
         raw = asked.get("messages")
         msgs = [(r, c) for m in (raw if isinstance(raw, list) else ()) if isinstance(m, dict) and isinstance(r := m.get("role"), str) and isinstance(c := m.get("content"), (str, list))]
         items = [(r, b) for r, c in msgs for b in ([{"type": "text", "text": c}] if isinstance(c, str) else c) if isinstance(b, dict)]
@@ -556,7 +572,13 @@ async def _model(bodies: list[bytes], /) -> AsyncGenerator[str]:
         blk = {"type": "tool_use", "id": f"toolu_{uuid4().hex}", "name": tool, "input": {}} if tool else {"type": "text", "text": ""}
         dlt = {"type": "input_json_delta", "partial_json": given} if tool else {"type": "text_delta", "text": given}
         pair = (_ENCODE_JSON.encode({"type": "content_block_start", "index": 0, "content_block": blk}), _ENCODE_JSON.encode({"type": "content_block_delta", "index": 0, "delta": dlt}))
-        return b"text/event-stream", _SSE_HEAD + b"event: content_block_start\ndata: %b\n\nevent: content_block_delta\ndata: %b\n\n" % pair + _SSE_TAIL % (b"tool_use" if tool else b"end_turn")
+        return (
+            b"text/event-stream",
+            b'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_preview","type":"message","role":"assistant","model":"preview","content":[],"usage":{"input_tokens":1,"output_tokens":1}}}\n\n'
+            + b"event: content_block_start\ndata: %b\n\nevent: content_block_delta\ndata: %b\n\n" % pair
+            + b'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\nevent: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"%b"},"usage":{"output_tokens":1}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n'
+            % (b"tool_use" if tool else b"end_turn"),
+        )
 
     async def serve(stream: SocketStream) -> None:
         collector = _HttpCollector()
@@ -577,6 +599,8 @@ async def _model(bodies: list[bytes], /) -> AsyncGenerator[str]:
                 case None, 2:
                     collector.expect = 0
                     await stream.send(b"HTTP/1.1 100 Continue\r\n\r\n")
+                case _:
+                    pass
             return False
 
         async with stream:
@@ -618,6 +642,8 @@ async def _run_layout(plan: _Plan, watch_env: dict[str, str], layout: _Layout, /
                     facts.append(_Fact(_labeled("watch", (f"exit={code}", opened.stderr.decode().strip()))))
                 case _, data if pane_id := data.decode().strip():
                     await anyio.run_process((*zellij, "action", "mute-pane", "--pane-id", pane_id), env=watch_env, check=False)
+                case _:
+                    pass
 
         async with anyio.create_task_group() as group:
 
@@ -631,6 +657,8 @@ async def _run_layout(plan: _Plan, watch_env: dict[str, str], layout: _Layout, /
                     match exited:
                         case False:
                             await terminal.send("kill-server")
+                        case _:
+                            pass
                     group.cancel_scope.cancel()
                     await log.read(final=True)
 
@@ -655,6 +683,8 @@ async def _run_layout(plan: _Plan, watch_env: dict[str, str], layout: _Layout, /
                 match plan.watch:
                     case str() if plan.watch:
                         await watched()
+                    case _:
+                        pass
                 taken = tuple([await captured(step) for step in (_Step(label="start", until=re.compile(r"session\.start: raised|hooks modules not loaded")), *plan.steps)])
         exit_row = ("exit", "settled" if exited else "killed", anyio.current_time() - since, len(log.entries), ())
     missing = () if any((h := _MODULE.match(e[1])) and h["plugin"] == plan.name for e in log.entries if isinstance(e, tuple)) else (_Fact("load: none", fault=True),)
@@ -763,6 +793,8 @@ async def _staged(plan: _Plan, layouts: tuple[_Layout, ...], source: Path, bodie
 
             with anyio.move_on_after(_ANSWER):
                 await anext(n async for n in count() if await ready())
+        case _:
+            pass
     results = await anyio.amap(partial(_run_layout, plan, outside), layouts) if layouts else []
     live, records = [fact for fact, _ in results], [record for _, batch in results for record in batch]
     renders = [record for record in records if record.event == "ui.render"]
@@ -808,17 +840,15 @@ async def _staged(plan: _Plan, layouts: tuple[_Layout, ...], source: Path, bodie
 
 async def _run(bundle: Path, steps: tuple[_Step, ...], layouts: tuple[_Layout, ...], size: tuple[int, int], limit: float, watch: str, /) -> int:
     began, source, manifest_path = anyio.current_time(), (src := await anyio.Path(bundle).resolve()), src / ".claude-plugin" / "plugin.json"
-    manifest = None
-    with _handled(OSError, lambda error: sys.stderr.write(f"error: {manifest_path}: {error}\n")):
-        manifest = catch(_DECODE_DICT.decode, exception=msgspec.DecodeError)(await manifest_path.read_bytes())
-    match manifest:
-        case None:
-            return 1
-        case Ok(ok={"name": str(name)}):
+    loaded = await anyio.to_thread.run_sync(catch(Path.read_bytes, exception=OSError), Path(manifest_path))
+    match loaded.map(catch(_DECODE_DICT.decode, exception=msgspec.DecodeError)):
+        case Ok(ok=Ok(ok={"name": str(name)})):
             pass
-        case result:
-            detail = result.error if isinstance(result, Error) else "missing plugin name"
-            sys.stderr.write(f"error: {manifest_path}: {detail}\n")
+        case Error(error=error) | Ok(ok=Error(error=error)):
+            sys.stderr.write(f"error: {manifest_path}: {error}\n")
+            return 1
+        case _:
+            sys.stderr.write(f"error: {manifest_path}: missing plugin name\n")
             return 1
     checked = await anyio.run_process(("claude", "plugin", "validate", "--json", str(source)), check=False)
     match catch(_DECODE_DICT.decode, exception=msgspec.DecodeError)(checked.stdout):
@@ -836,14 +866,15 @@ async def _run(bundle: Path, steps: tuple[_Step, ...], layouts: tuple[_Layout, .
     hooks = tuple((_values(k.get("component")), "".join(_values(k.get("requestId"))[:1])) if isinstance(m := h.get("matcher"), dict) and isinstance(k := m.get("has"), dict) else ((), "") for h in hs)
     match ok:
         case True:
-            dts = ""
-            with _handled(FileNotFoundError):
-                dts = await (source / ".claude-plugin" / "types" / "claude-code" / "index.d.ts").read_text(encoding="utf-8")
+            read = catch(partial(Path.read_text, encoding="utf-8"), exception=FileNotFoundError)
+            dts = (await anyio.to_thread.run_sync(read, Path(source, ".claude-plugin", "types", "claude-code", "index.d.ts"))).default_value("")
             pat = r"Raised on (?:every attached surface|the (?P<surfaces>[a-z, ]+?) surfaces? only)\.\s*\*/\s*(?P<component>\w+)\??:"
             raised, bodies = frozendict({h["component"]: tuple(s for s in _SURFACES if h["surfaces"] is None or s in h["surfaces"]) for h in re.finditer(pat, dts)}), list[bytes]()
             with _workspace(name) as work:
                 async with _model(bodies) as model:
                     facts += await _staged(_Plan(work, name, steps, size, limit, model, watch, hooks, raised), layouts, Path(source), bodies)
+        case _:
+            pass
     faults = {fault for fact in facts for fault in fact.faults()}
     sys.stdout.write(f"preview {name}: {f'failed faults={len(faults)}' if faults else 'passed'} seconds={anyio.current_time() - began:.1f}\n")
     sys.stdout.writelines(line for fact in facts for line in fact.lines())
@@ -865,6 +896,8 @@ def main(argv: Sequence[str] | None = None, /) -> int:
     match not ns.bundle.is_dir() or any(n <= 0 for n in ns.size) or ns.limit <= _QUIET:
         case True:
             parser.error(f"invalid arguments: bundle={ns.bundle} size={ns.size[0]}x{ns.size[1]} limit={ns.limit} (need dir, size>0, limit>{_QUIET})")
+        case _:
+            pass
 
     def parsed(raw: str, /) -> _Step:
         kind, _, val = raw.partition(":")
@@ -881,6 +914,8 @@ def main(argv: Sequence[str] | None = None, /) -> int:
                         _DECODE_DICT.decode(val.removeprefix(head))
                     case "say":
                         _spoken(val)
+                    case _:
+                        pass
                 typed = val if kind == "type" else raw
                 return _Step(label=raw, typed=typed, sends=(("send-keys", "-l", typed), ("send-keys", "Enter")))
             case _:

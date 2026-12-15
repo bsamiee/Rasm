@@ -1,14 +1,11 @@
 """Captures the Metal work of one call in a Blender launched with MTL_CAPTURE_ENABLED=1 into a .gputrace file."""
 
+from collections.abc import Callable
 from contextlib import ExitStack
 import ctypes
 import os
 
 import bpy
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-GPU_TRACE_DOCUMENT = ctypes.c_long(2)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -28,7 +25,7 @@ OBJC.objc_getClass.restype = OBJC.sel_registerName.restype = METAL.MTLCreateSyst
 
 def send(receiver: Id, selector: str, /, *arguments: Id | ctypes.c_long | ctypes.c_char_p) -> Id:
     """Returns the answer of one Objective-C message typed by its arguments."""
-    message = ctypes.CFUNCTYPE(Id, Id, Id, *(type(argument) for argument in arguments))(("objc_msgSend", OBJC))
+    message: Callable[[Id, Id, *tuple[Id | ctypes.c_long | ctypes.c_char_p, ...]], Id] = ctypes.CFUNCTYPE(Id, Id, Id, *(type(argument) for argument in arguments))(("objc_msgSend", OBJC))
     return message(receiver, OBJC.sel_registerName(selector.encode()), *arguments)
 
 
@@ -42,13 +39,15 @@ match os.environ.get("MTL_CAPTURE_ENABLED"):
 manager = send(OBJC.objc_getClass(b"MTLCaptureManager"), "sharedCaptureManager")
 descriptor = send(OBJC.objc_getClass(b"MTLCaptureDescriptor"), "new")
 send(descriptor, "setCaptureObject:", METAL.MTLCreateSystemDefaultDevice())
-send(descriptor, "setDestination:", GPU_TRACE_DOCUMENT)
+send(descriptor, "setDestination:", ctypes.c_long(2))
 send(descriptor, "setOutputURL:", send(OBJC.objc_getClass(b"NSURL"), "fileURLWithPath:", send(OBJC.objc_getClass(b"NSString"), "stringWithUTF8String:", ctypes.c_char_p(b"<absolute file>.gputrace"))))
 error = Id()
 send(manager, "startCaptureWithDescriptor:error:", descriptor, ctypes.cast(ctypes.pointer(error), Id))
-match error:
-    case failed if failed:
-        raise RuntimeError(ctypes.string_at(send(send(failed, "localizedDescription"), "UTF8String")).decode())
+match error.value:
+    case None:
+        pass
+    case _:
+        raise RuntimeError(ctypes.string_at(send(send(error, "localizedDescription"), "UTF8String")).decode())
 with ExitStack() as capture:
     capture.callback(send, manager, "stopCapture")
     bpy.ops.render.render()

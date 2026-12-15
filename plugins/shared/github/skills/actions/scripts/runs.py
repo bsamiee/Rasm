@@ -13,7 +13,7 @@ import os
 import re
 import sys
 lazy import argparse
-lazy from collections import Counter, deque
+lazy from collections import Counter
 lazy from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 lazy from contextlib import ExitStack
 lazy from functools import partial, reduce
@@ -43,7 +43,6 @@ _FAILED = frozenset({"failure", "timed_out", "startup_failure"})
 _ARCHIVED = frozenset({"read", "expired"})
 _SHOWN = 20
 _LISTED = 1000
-_RETRIES = 2
 _WAITED = 60.0
 _EARLY = timedelta(seconds=1)
 _LATE = timedelta(seconds=2)
@@ -324,17 +323,6 @@ def _decoded[T](response: httpx2.Response, decoder: msgspec.json.Decoder[T], /, 
     raise _ApiError(str(response.url), response.status_code, str(failed.error)) from failed.error
 
 
-def _refused(response: httpx2.Response, /) -> str:
-    stated = ""
-    with _Caught(msgspec.DecodeError):
-        stated = msgspec.json.decode(response.content, type=_Message).message.strip()
-    return stated or response.text.strip()[:200] or response.reason_phrase
-
-
-def _delay(header: str, attempt: int, /) -> float:
-    return delay if header.replace(".", "", 1).isdigit() and 0.0 <= (delay := float(header)) <= _WAITED else float(attempt)
-
-
 class _GitHub:
     __slots__ = ("_client", "_limiter", "host")
 
@@ -365,18 +353,22 @@ class _GitHub:
             async with self._limiter:
                 response = await self._client.get(url, params=params)
         match response:
-            case None | httpx2.Response() if attempt < _RETRIES and (
+            case None | httpx2.Response() if attempt < 2 and (
                 response is None
                 or response.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR
                 or response.status_code == HTTPStatus.TOO_MANY_REQUESTS
                 or (response.status_code == HTTPStatus.FORBIDDEN and "retry-after" in response.headers)
             ):
-                await anyio.sleep(_delay(response.headers.get("retry-after", "") if response is not None else "", attempt + 1))
+                header = response.headers.get("retry-after", "") if response is not None else ""
+                await anyio.sleep(delay if header.replace(".", "", 1).isdigit() and 0.0 <= (delay := float(header)) <= _WAITED else float(attempt + 1))
                 return await self.request(url, params=params, attempt=attempt + 1)
             case httpx2.Response(is_error=False):
                 return response
             case httpx2.Response(status_code=code):
-                raise _ApiError(url, code, _refused(response))
+                fallback = response.text.strip()[:200] or response.reason_phrase
+                with _Caught(msgspec.DecodeError):
+                    raise _ApiError(url, code, msgspec.json.decode(response.content, type=_Message).message.strip() or fallback)
+                raise _ApiError(url, code, fallback)
             case None:
                 raise _ApiError(url, 0, str(failed.error)) from failed.error
 
@@ -540,13 +532,11 @@ def _trace(archive: zipfile.ZipFile, job: _Job, ran: tuple[_Step, ...], members:
     )
 
 
-def _log_name(name: str, /) -> str:
-    return re.sub(r'[\\/:*?"<>|]', "_", name).encode("utf-16-le")[: 90 * 2].decode("utf-16-le", "replace").strip()
-
-
 def _logs(raw: bytes, attempt: int, jobs: Iterable[_Job], /) -> _Logs:
     running = tuple(
-        (_log_name(job.name), job, ran) for job in jobs if (ran := tuple(step for step in job.steps if step.conclusion != "skipped" and step.started_at)) and job.created_at - job.started_at <= _SKEW
+        (re.sub(r'[\\/:*?"<>|]', "_", job.name).encode("utf-16-le")[: 90 * 2].decode("utf-16-le", "replace").strip(), job, ran)
+        for job in jobs
+        if (ran := tuple(step for step in job.steps if step.conclusion != "skipped" and step.started_at)) and job.created_at - job.started_at <= _SKEW
     )
     named = Counter(name for name, _, _ in running)
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
@@ -582,19 +572,20 @@ def _write_atomic(target: Path, data: bytes, /) -> None:
         cleanup.pop_all()
 
 
-def _kept(run: _Run, path: Path, /, *, wanted: bool) -> tuple[bool, bytes | None]:
+def _kept(run: _Run, path: Path, /, *, wanted: bool) -> tuple[bool, _Record | None]:
     with _Caught(FileNotFoundError, KeyError, msgspec.DecodeError):
         raw = path.read_bytes()
         top = _RAW_MAP.decode(raw)
         same = msgspec.json.decode(_RAW_MAP.decode(top["run"]).get("run_attempt", b"1"), type=int) == run.run_attempt
         archives = msgspec.json.decode(top.get("archives", b"null"), type=tuple[dict[str, msgspec.Raw], ...] | None) if wanted and same else None
-        return same and (not wanted or (archives is not None and all(msgspec.json.decode(entry["logs"], type=str) in _ARCHIVED for entry in archives))), raw
+        fresh = same and (not wanted or (archives is not None and all(msgspec.json.decode(entry["logs"], type=str) in _ARCHIVED for entry in archives)))
+        return fresh, None if fresh else msgspec.json.decode(raw, type=_Record)
     return False, None
 
 
-def _partition_cached(directory: Path, runs: Sequence[_Run], logs: int, /) -> tuple[list[str], list[tuple[_Run, Path, bool, bytes | None]]]:
+def _partition_cached(directory: Path, runs: Sequence[_Run], logs: int, /) -> tuple[list[str], list[tuple[_Run, Path, bool, _Record | None]]]:
     checked = tuple((run, path, wanted, *_kept(run, path, wanted=wanted)) for index, run in enumerate(runs) for path, wanted in ((directory / f"{run.id}.json", index < logs),))
-    return [f"{path}" for _, path, _, fresh, _ in checked if fresh], [(run, path, wanted, raw) for run, path, wanted, fresh, raw in checked if not fresh]
+    return [f"{path}" for _, path, _, fresh, _ in checked if fresh], [(run, path, wanted, kept) for run, path, wanted, fresh, kept in checked if not fresh]
 
 
 async def _tried[T](call: Awaitable[T], /) -> T | _ApiError:
@@ -618,10 +609,7 @@ async def _attempt_jobs(gh: _GitHub, path: str, attempt: int, /) -> tuple[_Job, 
     return tuple(msgspec.structs.replace(job, run_attempt=attempt) for job in jobs)
 
 
-async def _fetch_record(gh: _GitHub, run: _Run, path: Path, /, *, wanted: bool, raw: bytes | None = None) -> str:
-    kept = None
-    with _Caught(msgspec.DecodeError):
-        kept = msgspec.json.decode(raw, type=_Record) if raw is not None else None
+async def _fetch_record(gh: _GitHub, run: _Run, path: Path, /, *, wanted: bool, kept: _Record | None) -> str:
     url = f"repos/{run.repository.full_name}/actions/runs/{run.id}"
     listed = kept.jobs if kept is not None and kept.run.run_attempt == run.run_attempt else await gh.paged(f"{url}/jobs", tuple[_Job, ...], key="jobs", params={"filter": "all"})
     attempted = (
@@ -684,9 +672,8 @@ def _shapes(keys: Iterable[str], /) -> dict[str, str]:
     return reduce(widened, range(max(map(len, split.values()), default=0)), dict.fromkeys(split, ""))
 
 
-def _pruned(directory: Path, /) -> None:
-    older = sorted(int(path.stem) for path in directory.glob("*.json") if path.stem.isdigit())[:-_LISTED]
-    deque(((directory / f"{run_id}.json").unlink(missing_ok=True) for run_id in older), maxlen=0)
+def _pruned(directory: Path, /) -> tuple[None, ...]:
+    return tuple(map(partial(Path.unlink, missing_ok=True), sorted((path for path in directory.glob("*.json") if path.stem.isdigit()), key=lambda path: int(path.stem))[:-_LISTED]))
 
 
 async def _listed(gh: _GitHub, path: str, count: int, filters: Mapping[str, str], /) -> tuple[tuple[_Run, ...], int]:
@@ -721,7 +708,7 @@ async def _history(gh: _GitHub, repo: str, workflow: str, count: int, logs: int,
     store = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "github-actions"
     directory = (store if gh.host == "github.com" else store / gh.host) / info.full_name
     hits, misses = await anyio.to_thread.run_sync(_partition_cached, directory, runs, logs)
-    fetched = await anyio.amap(lambda item: _tried(_fetch_record(gh, item[0], item[1], wanted=item[2], raw=item[3])), misses)
+    fetched = await anyio.amap(lambda item: _tried(_fetch_record(gh, item[0], item[1], wanted=item[2], kept=item[3])), misses)
     refused = Counter((noun, outcome.status) for noun, outcome in chain(zip(repeat("runs"), fetched), (("caches", caches), ("usage", usage), ("limit", limit))) if isinstance(outcome, _ApiError))
     gap = [{"gap": noun, "n": n, "cause": "refused", "status": status} for (noun, status), n in refused.items()]
     head = {"repo": info.full_name, "workflow": workflow, **filters, "n": len(runs), "total": f"{total}{'+' * (total >= _LISTED)}" if total > len(runs) else "", "gap": gap}
@@ -730,14 +717,15 @@ async def _history(gh: _GitHub, repo: str, workflow: str, count: int, logs: int,
     match files:
         case []:
             return _lines("runs", head)
+        case _:
+            pass
     with duckdb.connect(config={"TimeZone": "UTC"}) as database:
-        settings = (("failed", sorted(_FAILED)), ("private", info.private), ("ref", f"refs/heads/{info.default_branch}"))
-        deque((database.execute(f"SET VARIABLE {name} = $1", [value]) for name, value in settings), maxlen=0)
+        database.execute("SET VARIABLE failed = $1", [sorted(_FAILED)]).execute("SET VARIABLE private = $1", [info.private]).execute("SET VARIABLE ref = $1", [f"refs/heads/{info.default_branch}"])
         database.execute(
             "CREATE TABLE records AS FROM read_json($files, columns = $columns) SELECT * REPLACE (if(list_contains($wanted, run.id), archives, NULL) AS archives)",
             {"files": files, "wanted": [run.id for run in runs[:logs]], "columns": {field.name: _column(msgspec.inspect.type_info(field.type)) for field in msgspec.structs.fields(_Record)}},
         )
-        deque((database.sql(query).create(name) for name, query in _TABLES.items()), maxlen=0)
+        database.execute(";".join(f"CREATE TABLE {name} AS {query}" for name, query in _TABLES.items()))
         database.execute(f"CREATE TABLE caches AS SELECT unnest($1::{_column(msgspec.inspect.type_info(tuple[_Cache, ...]))}, max_depth := 2)", [msgspec.to_builtins(entries)])
         shapes = _shapes(key for (key,) in database.sql("FROM caches SELECT key UNION FROM events SELECT key").fetchall())
         database.execute("CREATE TABLE shapes AS SELECT unnest($1::VARCHAR[]) AS key, unnest($2::VARCHAR[]) AS shape", [list(shapes), list(shapes.values())])

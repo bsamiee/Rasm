@@ -13,6 +13,7 @@ dependencies = [
     "msgspec",                         # Frozen configuration, manifest, and session verdict records
     "numpy",                           # Image arrays and .npz failure evidence dumps
     "openimageio",                     # Scene-linear EXR readback for pixel assertions
+    "opentelemetry-api",               # Severity numbers that mark a profile log record a fault
     "psutil",                          # Process-tree termination when a Blender session times out
     "pytest",                          # Fixtures, markers, hooks, and in-Blender test execution
     "rasm-extension",                  # Extension identity and scoped registration lifecycle
