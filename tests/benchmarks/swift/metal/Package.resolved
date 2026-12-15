@@ -1,5 +1,5 @@
 {
-  "originHash" : "176bd538c76a0331b7d12392a83215591e950fce2323598437c17debe960f14b",
+  "originHash" : "1c3907c6fc02ac73cb566aabd8dc8fb48126b39d5fd4c2807112a1a4b3079d91",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ordo-one/benchmark",
       "state" : {
-        "revision" : "c49e4fc361e44bd55ff9817b5809bbb88c092fa1",
-        "version" : "1.43.4"
+        "revision" : "3abf6d03a59db6e787fe5ee0e54a8efc251d8a35",
+        "version" : "1.44.0"
       }
     },
     {
@@ -33,8 +33,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/sparkle-project/Sparkle",
       "state" : {
-        "revision" : "fe39eb7ab115306b3e543b9035fd521f3dc71112",
-        "version" : "2.11.0-beta.2"
+        "revision" : "bef2743ccad93e1c04e70c44cd80252d90d2637f",
+        "version" : "2.11.0"
       }
     },
     {
@@ -87,8 +87,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/pointfreeco/swift-case-paths",
       "state" : {
-        "revision" : "cb4cba6a8a46a86db0d37dbe09935ead6b24c91a",
-        "version" : "1.10.0"
+        "revision" : "8cf1baa777366e5f4bf911a5fb653da5a7b121f2",
+        "version" : "1.11.0"
       }
     },
     {
@@ -222,8 +222,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-nio-extras.git",
       "state" : {
-        "revision" : "4534b6f4cbe78fb0948613f9c141c7f2542e5664",
-        "version" : "1.35.4"
+        "revision" : "ecd5c62e799b2a9e1d23c23b20c74f826cc7dcd8",
+        "version" : "1.35.5"
       }
     },
     {

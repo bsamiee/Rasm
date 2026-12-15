@@ -25,7 +25,7 @@ let catalog: [(dependency: Package.Dependency, products: [String])] = [
     // --- [LANGUAGE]
 
     (.package(url: "https://github.com/apple/swift-algorithms", from: "1.2.1"), ["Algorithms"]), (.package(url: "https://github.com/apple/swift-async-algorithms", from: "1.1.7"), ["AsyncAlgorithms"]),
-    (.package(url: "https://github.com/pointfreeco/swift-case-paths", from: "1.10.0"), ["CasePaths", "CasePathsCore"]),
+    (.package(url: "https://github.com/pointfreeco/swift-case-paths", from: "1.11.0"), ["CasePaths", "CasePathsCore"]),
     (.package(url: "https://github.com/apple/swift-collections", from: "1.7.7"), ["DequeModule", "HashTreeCollections", "HeapModule", "OrderedCollections", "_RopeModule"]),
     (.package(url: "https://github.com/pointfreeco/swift-concurrency-extras", from: "1.4.3"), ["ConcurrencyExtras"]),
     (.package(url: "https://github.com/pointfreeco/swift-identified-collections", from: "1.1.1"), ["IdentifiedCollections"]),
@@ -50,7 +50,7 @@ let catalog: [(dependency: Package.Dependency, products: [String])] = [
 
     // --- [DISTRIBUTION]
 
-    (.package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.0-beta.2"), ["Sparkle"]),
+    (.package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.0"), ["Sparkle"]),
 
     // --- [TESTING]
 
