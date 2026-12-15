@@ -15,6 +15,7 @@ import type { runCargo } from '#/executors/cargo/executor';
 
 const MANIFEST = 'Cargo.toml';
 const COMPILER_FLAGS = ['--locked', '--keep-going', '--message-format', 'json-diagnostic-rendered-ansi'] as const;
+const FEATURES = ['--all-features'] as const;
 const SOURCES = ['default', '^default'];
 const CONFIGS = { toolchain: ['rust-toolchain.toml', 'rust-toolchain'], clippy: ['.clippy.toml', 'clippy.toml'], nextest: ['.config/nextest.toml'], mutants: ['.cargo/mutants.toml'], insta: ['.config/insta.yaml', 'insta.yaml', '.insta.yaml'] };
 const TOOLCHAIN_ENVS = ['RUSTC', 'RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER', 'RUSTDOC', 'RUSTFLAGS', 'RUSTDOCFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_ENCODED_RUSTDOCFLAGS'] as const;
@@ -335,7 +336,7 @@ const plugin = Plugin({
                 const benchProfiles = Array.dedupe(benchmarks.map(Struct.get('profile')));
                 const preferred = bench.Harness.literals.find((mode) => benchProfiles.includes(mode));
                 const exampleTargets = [...(built.some((kind) => kind !== 'bin') ? ['--lib'] : []), ...(kinds.has('bin') ? ['--bins'] : []), ...crate.targets.flatMap((t) => (t.test && t.kind.includes('test') ? ['--test', t.name] : [])), ...(kinds.has('bench') ? ['--benches'] : [])];
-                const features = [...(kinds.has('example') ? exampleTargets : ['--all-targets']), '--all-features'];
+                const features = [...(kinds.has('example') ? exampleTargets : ['--all-targets']), ...FEATURES];
                 const releaseProfile = installable && profiles.includes('dist') ? 'dist' : 'release';
                 const reached = new Set(graph.reach([root]));
                 const linked = crates.filter((other) => other !== crate && reached.has(other.root));
@@ -395,11 +396,11 @@ const plugin = Plugin({
                 });
                 const buildConfigs = Record.map({ ...Record.fromIterableBy(profiles, Function.identity), release: releaseProfile }, (held) => ({ commands: [{ args: Array.make('build', ...COMPILER_FLAGS, '--profile', held) }], outputs: outputs(products, held) }));
                 const nextestCmd = {
-                    args: Array.make('nextest', 'run', '--locked', '--cargo-message-format', 'json-diagnostic-rendered-ansi', '--message-format', 'libtest-json-plus', '--message-format-version', '0.1'),
+                    args: Array.make('nextest', 'run', '--locked', ...FEATURES, '--cargo-message-format', 'json-diagnostic-rendered-ansi', '--message-format', 'libtest-json-plus', '--message-format-version', '0.1'),
                     env: { NEXTEST_EXPERIMENTAL_LIBTEST_JSON: '1', NEXTEST_FAILURE_OUTPUT: 'never' },
                     expectTestSuites: true,
                 };
-                const testCommands = nextested ? Array.make(nextestCmd, ...(doctested ? [{ args: Array.make('test', '--doc', '--locked') }] : [])) : Array.make({ args: nextest.length > 0 ? Array.make('test', '--doc', '--locked') : Array.make('test', '--locked') });
+                const testCommands = nextested ? Array.make(nextestCmd, ...(doctested ? [{ args: Array.make('test', '--doc', '--locked', ...FEATURES) }] : [])) : Array.make({ args: nextest.length > 0 ? Array.make('test', '--doc', '--locked', ...FEATURES) : Array.make('test', '--locked', ...FEATURES) });
                 const mutantsConfig = Option.match(mutation, {
                     onNone: () => ({}),
                     onSome: ({ folder }) => {
@@ -419,15 +420,15 @@ const plugin = Plugin({
                     },
                 });
                 const testInputs = [...SOURCES, ...snapshots, ...mutation.pipe(Option.map(Struct.get('input')), Option.toArray), ...(nextested ? [...nextest.map((at) => NxWorkspace.fileset(at)), { env: 'NEXTEST_PROFILE' }, { runtime: 'cargo nextest --version' }] : [])];
-                const snapConfig = { commands: [{ args: Array.make('tree', '--locked', '--depth', '0') }, { args: Array.make('insta', 'test', '--test-runner', 'nextest', '--disable-nextest-doctest', '--check', '--unreferenced', 'reject') }] };
+                const snapConfig = { commands: [{ args: Array.make('tree', '--locked', '--depth', '0') }, { args: Array.make('insta', 'test', ...FEATURES, '--test-runner', 'nextest', '--disable-nextest-doctest', '--check', '--unreferenced', 'reject') }] };
                 const testConfigs = { ...(nextested && snapshots.length > 0 && { snapshots: snapConfig }), ...mutantsConfig };
                 const checkConfigs = { clippy: { commands: [{ args: Array.make('clippy', ...selection) }] }, ...Record.fromIterableWith(released.has(root) ? strategies : [], (panicked) => [panicked, { commands: lint([...features, '--profile', panicked, ...COMPILER_FLAGS]) }]) };
                 const packInputs = [...SOURCES, ...Array.fromNullishOr(crate.packReadme).map((at) => NxWorkspace.fileset(at))];
                 const rows: readonly Plugin['TargetRow'][] = [
                     ...benchRows,
-                    ...(built.length > 0 ? [{ verb: 'build', target: cargoTarget('build', { ...selected, commands: [{ args: Array.make('build', ...COMPILER_FLAGS) }], outputs: outputs(products, 'debug') }, { ...(artifacts.length > 0 && { cache: true }), configurations: buildConfigs }) }] : []),
+                    ...(built.length > 0 ? [{ verb: 'build', target: cargoTarget('build', { ...selected, commands: [{ args: Array.make('build', ...FEATURES, ...COMPILER_FLAGS) }], outputs: outputs(products, 'debug') }, { ...(artifacts.length > 0 && { cache: true }), configurations: buildConfigs }) }] : []),
                     ...(tested || doctested ? [{ verb: 'test', target: cargoTarget(nextested ? 'nextest run' : 'test', { ...selected, commands: testCommands }, { cache: true, inputs: testInputs, configurations: testConfigs }) }] : []),
-                    { verb: 'check', target: cargoTarget('clippy', { ...dylintSelected, commands: [...lint(selection), ...(built.length > 0 ? [{ args: Array.make('doc', '--no-deps', '--all-features', ...COMPILER_FLAGS) }] : [])] }, { cache: true, inputs: checkInputs, configurations: checkConfigs }) },
+                    { verb: 'check', target: cargoTarget('clippy', { ...dylintSelected, commands: [...lint(selection), ...(built.length > 0 ? [{ args: Array.make('doc', '--no-deps', ...FEATURES, ...COMPILER_FLAGS) }] : [])] }, { cache: true, inputs: checkInputs, configurations: checkConfigs }) },
                     { verb: 'fix', target: cargoTarget('clippy --fix', { ...dylintSelected, commands: lint(['--allow-dirty', ...selection], ['--fix']) }, { inputs: checkInputs }) },
                     ...(installable ? [{ verb: 'install', target: cargoTarget('install', { cwd, commands: [{ args: Array.make('install', '--path', posix.relative(cwd, root) || '.', ...COMPILER_FLAGS, '--profile', releaseProfile) }] }) }] : []),
                     ...(packed.length > 0 ? [{ verb: 'pack', release: true, target: cargoTarget('package', { cwd, packages: bundle, batchGroup: name, commands: [{ args: Array.make('package', '--no-verify', '--locked') }] }, { cache: true, inputs: packInputs, outputs: packed }) }] : []),

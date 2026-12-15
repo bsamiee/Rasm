@@ -77,9 +77,9 @@ Task scheduling:
 - Nx reuses local Xcode test products when their stamp matches the cached one. Otherwise it runs `build-for-testing` first
 - Xcode runs the built `.xctestrun` with `test-without-building`, so test execution never needs to resolve the workspace again
 - `clean -c cache` runs `nx reset` in `postTasksExecution`, after Nx writes the clean task's terminal output
-- Nx shares task outputs and their database under `~/.nx/<id>/`. Each checkout keeps its graph in `.nx/workspace-data`
+- Task outputs sit in `.cache/nx/cache`, which `nx.json` `cacheDirectory` names, so Nx keeps nothing under `~/.nx/<id>/`
+- Graph, database, and plugin state sit in `.cache/nx/workspace-data`, which the flake and the Windows CI job set as `NX_WORKSPACE_DATA_DIRECTORY`
 - To isolate a run, set `NX_WORKSPACE_DATA_DIRECTORY="$dir/workspace-data"` and `NX_CACHE_DIRECTORY="$dir/cache"` under one scratch directory
-- Setting only the workspace data directory disables sharing and sends task output to `.nx/cache`, even with `--skipNxCache`
 
 ## [05]-[REMOTE_CACHE]
 

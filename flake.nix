@@ -107,7 +107,7 @@
                   FOUNDRY_CACHE_DIR = "@root@/.cache/foundry";
                   HK_CACHE_DIR = "@root@/.cache/hk";
                   HYPOTHESIS_STORAGE_DIRECTORY = "@root@/.cache/hypothesis";
-                  NODE_COMPILE_CACHE = "@root@/.cache/node";
+                  NX_WORKSPACE_DATA_DIRECTORY = "@root@/.cache/nx/workspace-data";
                   RYL_SCHEMA_ALLOWED_ORIGINS = "https://www.schemastore.org";
                   RYL_SCHEMA_CACHE_DIR = "@root@/.cache/ryl/schemas";
                   TOMBI_CACHE_HOME = "@root@/.cache/tombi";
@@ -236,7 +236,7 @@
                   DOTNET_DbgEnableMiniDump = "1";
                   DOTNET_DbgMiniDumpType = "1";
                   DOTNET_EnableCrashReport = "1";
-                  DOTNET_DbgMiniDumpName.command = "mkdir -p .artifacts/dotnet && printf %s @root@/.artifacts/dotnet/%e-%p.dmp";
+                  DOTNET_DbgMiniDumpName.command = "mkdir -p .artifacts/dotnet && printf %s @root@/.artifacts/dotnet/%e.dmp";
                 };
               };
               dotnet = {

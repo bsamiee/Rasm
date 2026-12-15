@@ -141,7 +141,7 @@ class SessionResult(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def isolated_profile(root: Path, /) -> tuple[Path, Mapping[str, str]]:
-    """Creates Blender's isolated user resources and system extensions and returns the user path and child environment."""
+    """Creates Blender's isolated user resources and system extensions and returns the user path and child environment, whose home holds the thumbnails Blender writes under it."""
     root = root.resolve()
     resources, system = root / "user", root / "system-extensions"
     seq.iter(partial(Path.mkdir, parents=True, exist_ok=True))((resources / "config", resources / "extensions" / "user_default", system))
@@ -149,7 +149,7 @@ def isolated_profile(root: Path, /) -> tuple[Path, Mapping[str, str]]:
         **{key: value for key, value in os.environ.items() if not key.startswith(("BLENDER_", "PYTHON")) and key not in _STRIPPED_ENV_KEYS},
         "BLENDER_USER_RESOURCES": str(resources),
         "BLENDER_SYSTEM_EXTENSIONS": str(system),
-        **dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(root)),
+        **dict.fromkeys(("HOME", "TMPDIR", "TMP", "TEMP"), str(root)),
     }
 
 

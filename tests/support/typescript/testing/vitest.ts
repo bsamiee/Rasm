@@ -7,7 +7,7 @@ import { defaultExclude, mergeConfig, type Plugin, type TestProjectInlineConfigu
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ISOLATED = ['nx', '@nx/devkit'];
+const ISOLATED = ['nx', '@nx/devkit', '@rasm/testing-nx'];
 const LONG = ['testcontainers', '@testcontainers/postgresql', '@testcontainers/clickhouse', '@modelcontextprotocol/conformance'];
 
 // --- [MODELS] --------------------------------------------------------------------------

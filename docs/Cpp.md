@@ -49,7 +49,7 @@ Generated paths, which Git ignores:
 |  [08]   | `.cache/vcpkg/{archives,downloads,registries}/`  | Binary cache, sources, and registries of vcpkg    |
 |  [09]   | `.cache/vcpkg/<preset>/{buildtrees,packages}/`   | Port staging of one preset                        |
 |  [10]   | `.cache/llvm/lto/`                               | ThinLTO cache of `release` and `xcode` links      |
-|  [11]   | `.nx/workspace-data/cpp/`                        | Configure records and tree lock of `@rasm/nx-cpp` |
+|  [11]   | `.cache/nx/workspace-data/cpp/`                  | Configure records and tree lock of `@rasm/nx-cpp` |
 |  [12]   | `CMakeUserPresets.json`                          | Local presets one machine adds                    |
 
 Layout rules:
