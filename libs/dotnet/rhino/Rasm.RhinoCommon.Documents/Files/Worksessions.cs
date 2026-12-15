@@ -27,10 +27,10 @@ public static class Worksessions {
     // --- [SESSIONS]
 
     public static IO<Seq<WorksessionModel>> Models(RhinoDoc doc, bool checkUpdates = true)
-        => IO.lift(() => Conversions.Rows(doc.Worksession.GetModels(checkUpdates)));
+        => IO.lift(() => Conversions.Rows(doc.Worksession.GetModels(checkUpdates))).OnMainThread;
 
     public static IO<RhinoDoc> Change(RhinoDoc doc, WorksessionChange change)
-        => change switch {
+        => (change switch {
             WorksessionChange.Attach { Paths: var paths } => IO.lift(() => Fault.Unless(
                     doc.Worksession.Attach(paths.Map(static path => path.To())) >= paths.Count, RhinoReason.Declined, paths))
                 .Map(_ => doc),
@@ -44,15 +44,15 @@ public static class Worksessions {
                     Some: target => doc.Worksession.SaveAs(target),
                     None: () => doc.Worksession.Save()))
                 .Map(_ => doc),
-        };
+        }).OnMainThread;
 
     public static IO<Option<string>> LockedBy(FilePath model) => IO.lift(() => Conversions.Present(Worksession.GetLockInformation(model)));
 
     // --- [FILES]
 
     public static IO<T> Use<T>(FilePath path, Func<WorksessionFile, IO<T>> body)
-        => IO.lift(() => Fault.Unless(File.Exists(path), RhinoReason.Missing, path))
-            .Bind(_ => use(IO.lift(() => Optional(WorksessionFile.Read(path)).ToFin(Fault.Of(RhinoReason.Unreadable, path)))))
+        => path.Existing
+            .Bind(static held => use(IO.lift(() => Optional(WorksessionFile.Read(held)).ToFin(Fault.Of(RhinoReason.Unreadable, held)))))
             .Bind(body)
             .Bracket();
 

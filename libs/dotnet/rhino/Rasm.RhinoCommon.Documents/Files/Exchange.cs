@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
 using Rhino;
+using Rhino.Collections;
 using Rhino.DocObjects;
 using Rhino.FileIO;
 using Rhino.PlugIns;
@@ -34,12 +35,11 @@ public closed record WriteTarget {
 }
 
 public sealed record FileWritten(FilePath Path, Option<DocumentSave> Facts) {
-    public IO<ContentHash> Hash => IO.lift(() => ContentHash.CreateFromFile(Path));
+    public IO<ContentHash> Hash => IO.lift(() => Conversions.Required(ContentHash.CreateFromFile(Path), subject: Path));
 }
 
 public sealed record FileTypeRow(Guid PlugIn, string Description, Seq<FileExtension> Extensions) {
-    public bool Accepts(FilePath path)
-        => path.Extension.Exists(extension => Extensions.Exists(accepted => string.Equals(accepted.To(), extension.To(), StringComparison.OrdinalIgnoreCase)));
+    public bool Accepts(FilePath path) => Accepts(Extensions, path);
 
     public static Seq<FileTypeRow> Of(PlugInInfo info)
         => toSeq(info.FileTypeDescriptions)
@@ -50,6 +50,9 @@ public sealed record FileTypeRow(Guid PlugIn, string Description, Seq<FileExtens
                     .Choose(static pattern => FileExtension.From(pattern.TrimStart('*')).ToOption())
                     .Strict()))
             .Strict();
+
+    internal static bool Accepts(Seq<FileExtension> extensions, FilePath path)
+        => path.Extension.Exists(extension => extensions.Exists(accepted => string.Equals(accepted.To(), extension.To(), StringComparison.OrdinalIgnoreCase)));
 }
 
 public sealed record ConversionOutput(WriteTarget Target, WriteFormat Format = default, Option<ObjectTarget> Scope = default);
@@ -68,6 +71,12 @@ public closed record ConversionProgress(int Index, int Count, FileConversion Ite
 
 public static class Exchange {
 
+    // --- [PATHS]
+
+    extension(FilePath path) {
+        internal IO<FilePath> Existing => IO.lift(() => Fault.Unless(File.Exists(path), RhinoReason.Missing, path).Map(_ => path));
+    }
+
     // --- [FORMATS]
 
     public static IO<Seq<FileTypeRow>> FileTypes(PlugInType direction)
@@ -81,28 +90,29 @@ public static class Exchange {
 
     public static IO<Seq<Guid>> Read(
         RhinoDoc doc, FilePath path, ReadFormat format = default, UnitScaling scaling = UnitScaling.ToDocument, ReadMode mode = ReadMode.Import)
-        => from present in IO.lift(() => Fault.Unless(File.Exists(path), RhinoReason.Missing, path))
-           from next in IO.lift(static () => RhinoObject.NextRuntimeSerialNumber)
-           from read in (mode, scaling, format.Reading) switch {
-               (ReadMode.Import, UnitScaling.ToDocument, Reading.Direct direct) => IO.lift(() => direct.Read(doc, path)),
-               (ReadMode.Import, UnitScaling.ToDocument, Reading.Document { Dialogs: false } document) => Products.Accepted(() => doc.Import(path, document.Options)),
-               (_, _, Reading.Document document) => Opened(doc, path, mode, scaling, document),
-               (_, _, Reading.Direct) => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (Mode: mode, Scaling: scaling, Format: format))),
-           }
-           from added in IO.lift(() => Conversions.Rows(doc.Objects.AllObjectsSince(next - 1u)).Map(static found => found.Id).Strict())
-           select added;
+        => (from present in path.Existing
+            from next in IO.lift(static () => RhinoObject.NextRuntimeSerialNumber)
+            from read in (mode, scaling, format.Reading) switch {
+                (ReadMode.Import, UnitScaling.ToDocument, Reading.Direct { Read: var direct }) => IO.lift(() => direct(doc, path)),
+                (ReadMode.Import, UnitScaling.ToDocument, Reading.Document { Options: var options }) => Products.Accepted(() => doc.Import(path, options)),
+                (_, _, Reading.Document { Options: var options }) => Opened(doc, path, mode, scaling, options, batch: true),
+                (_, _, Reading.Prompted) => Opened(doc, path, mode, scaling, new ArchivableDictionary(), batch: false),
+                (_, _, Reading.Direct) => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (Mode: mode, Scaling: scaling, Format: format))),
+            }
+            from added in IO.lift(() => Conversions.Rows(doc.Objects.AllObjectsSince(next - 1u)).Map(static found => found.Id).Strict())
+            select added).OnMainThread;
 
-    private static IO<Unit> Opened(RhinoDoc doc, FilePath path, ReadMode mode, UnitScaling scaling, Reading.Document document)
+    private static IO<Unit> Opened(RhinoDoc doc, FilePath path, ReadMode mode, UnitScaling scaling, ArchivableDictionary dictionary, bool batch)
         => from active in IO.lift(() => Fault.Unless(Conversions.Serial(RhinoDoc.ActiveDoc) == Some(doc.RuntimeSerialNumber), RhinoReason.Unsupported, doc.RuntimeSerialNumber))
            from read in use(() => new FileReadOptions {
                ImportMode = mode is ReadMode.Import,
                InsertMode = mode is ReadMode.Insert,
                ImportReferenceMode = mode is ReadMode.Reference,
-               BatchMode = !document.Dialogs,
+               BatchMode = batch,
                UseScaleGeometry = true,
                ScaleGeometry = scaling is UnitScaling.ToDocument,
            })
-               .Bind(options => Products.Accepted(() => options.OptionsDictionary.ReplaceContentsWith(document.Options))
+               .Bind(options => Products.Accepted(() => options.OptionsDictionary.ReplaceContentsWith(dictionary))
                    .Bind(_ => Products.Accepted(() => RhinoDoc.ReadFile(path, options))))
                .Bracket()
            select read;
@@ -111,30 +121,30 @@ public static class Exchange {
 
     public static IO<FileWritten> Write(DocumentSource source, WriteTarget target, WriteFormat format = default, Option<ObjectTarget> scope = default)
         => (source, target, format.Writing, scope.IsSome) switch {
-            (DocumentSource.Holding held, WriteTarget.Copy { Path: var path }, Writing.Model model, false) => Archived(held, path, model.Format),
-            (DocumentSource.Holding held, WriteTarget.SaveAs { Path: var path }, Writing.Model model, false) => Archived(held, path, model.Format),
+            (DocumentSource.Holding held, WriteTarget.Copy { Path: var path }, Writing.Model { Format: var model }, false) => Archived(held, path, model),
+            (DocumentSource.Holding held, WriteTarget.SaveAs { Path: var path }, Writing.Model { Format: var model }, false) => Archived(held, path, model),
             _ => source.Use(doc => Written(doc, target, format, scope)),
         };
 
     private static IO<FileWritten> Archived(DocumentSource.Holding held, FilePath path, ModelFormat format)
-        => from mapped in IO.lift(Fault.Unless(
-               format with { Version = ModelFormat.Default.Version, RenderMeshes = ModelFormat.Default.RenderMeshes, PlugInData = ModelFormat.Default.PlugInData } == ModelFormat.Default,
-               RhinoReason.Unsupported,
-               (Source: held, Format: format)))
+        => from refused in IO.lift((
+                   Fault.Unless(FileTypeRow.Accepts([ModelFormat.Extension], path), RhinoReason.Mismatched, (Path: path, Format: format)),
+                   Fault.Unless(
+                       ModelFormat.Default with { Version = format.Version, RenderMeshes = format.RenderMeshes, PlugInData = format.PlugInData } == format,
+                       RhinoReason.Unsupported,
+                       (Source: held, Format: format)))
+               .Apply(static (_, _) => unit)
+               .As())
            from written in use(static () => new File3dm())
                .Bind(model =>
-                   from units in IO.lift(() => held.Units.Iter(units => {
-                       model.Settings.ModelUnits = units.Length;
-                       model.Settings.ModelAbsoluteTolerance = units.Tolerances.Absolute;
-                       model.Settings.ModelRelativeTolerance = units.Tolerances.Relative;
-                       model.Settings.ModelAngleToleranceRadians = units.Tolerances.Angle;
-                       model.Settings.ModelDistanceDisplayMode = units.Display;
-                       model.Settings.ModelDistanceDisplayPrecision = units.Precision;
-                   }))
+                   from units in IO.lift(() => held.Units.Iter(units => (
+                           model.Settings.ModelUnits, model.Settings.ModelAbsoluteTolerance, model.Settings.ModelRelativeTolerance, model.Settings.ModelAngleToleranceRadians,
+                           model.Settings.ModelDistanceDisplayMode, model.Settings.ModelDistanceDisplayPrecision) = (
+                           units.Length, units.Tolerances.Absolute, units.Tolerances.Relative, units.Tolerances.Angle, units.Display, units.Precision)))
                    from added in GeometryPair.WithAttributes(static () => new ObjectAttributes(), held.Members, (geometry, attributes) => IO.lift(() => Products.Each(
                        geometry.Zip(attributes),
                        (pair, index) => Fault.Unless(model.Objects.Add(pair.First, pair.Second) != Guid.Empty, RhinoReason.Declined, pair.First, index))))
-                   from options in IO.lift(() => new File3dmWriteOptions { Version = format.Version.IfNone(0), SaveUserData = format.PlugInData })
+                   let options = new File3dmWriteOptions { Version = format.Version.IfNone(0), SaveUserData = format.PlugInData }
                    from meshes in IO.lift(fun(() => options.EnableRenderMeshes(ObjectType.AnyObject, format.RenderMeshes)))
                    from published in Archives.Write(model, path, Some(options))
                    select new FileWritten(path, None))
@@ -143,100 +153,93 @@ public static class Exchange {
 
     private static IO<FileWritten> Written(RhinoDoc doc, WriteTarget target, WriteFormat format, Option<ObjectTarget> scope)
         => from path in IO.lift(() => Located(doc, target))
-           from refused in IO.lift(() => (
+           from refused in IO.lift((
                    Fault.Unless(!doc.IsReadOnly || !Conversions.Present(doc.Path).Exists(own => Same(path, own)), RhinoReason.Unwritable, path),
-                   Fault.Unless(
-                       format.Extensions.IsEmpty || path.Extension.Exists(extension => format.Extensions.Exists(accepted =>
-                           string.Equals(accepted.To(), extension.To(), StringComparison.OrdinalIgnoreCase))),
-                       RhinoReason.Mismatched,
-                       (Path: path, Format: format)),
-                   Fault.Unless(Paired(target, format, path), RhinoReason.Unsupported, (Target: target, Format: format)))
+                   Fault.Unless(format.Extensions.IsEmpty || FileTypeRow.Accepts(format.Extensions, path), RhinoReason.Mismatched, (Path: path, Format: format)),
+                   Fault.Unless(Paired(target, format, path, scope.IsSome), RhinoReason.Unsupported, (Target: target, Format: format, Scope: scope)))
                .Apply(static (_, _, _) => unit)
                .As())
-           from written in (target, format.Writing) switch {
-               (WriteTarget.Template, var writing) => Templated(doc, path, writing),
-               (_, Writing.Direct direct) => scope.Match(
-                       Some: objects =>
-                           from found in objects.In(doc)
-                           from units in DocumentUnits.Read(doc)
-                           from written in new DocumentSource.Holding(found.Map(static item => new GeometryPair(item.Geometry, Some(item.Attributes))), Some(units))
-                               .Use(copy => IO.lift(() => direct.Write(copy, path)))
-                           select written,
-                       None: () => IO.lift(() => direct.Write(doc, path)))
-                   .Map(_ => new FileWritten(path, None)),
-               (_, var writing) => Selected(doc, scope, Optioned(doc, path, target, writing, scope.IsSome)),
+           from written in target switch {
+               WriteTarget.Template => Observed(doc, path, selected: false, () => (format.Writing switch {
+                   Writing.Model { Format.Version: var version } => version,
+                   Writing.Document or Writing.Prompted or Writing.Direct => Option<int>.None,
+               }).Match(Some: version => doc.SaveAsTemplate(path, version), None: () => doc.SaveAsTemplate(path))),
+               WriteTarget.Copy or WriteTarget.SaveAs or WriteTarget.Save => scope.Match(
+                   Some: objects => (format.Writing, objects) switch {
+                       (Writing.Document { Options.Count: 0 }, ObjectTarget.Definition { Id: var id }) => Exported(doc, path, id),
+                       (Writing.Document or Writing.Prompted or Writing.Model or Writing.Direct, ObjectTarget.Definition)
+                           or (Writing.Direct, _) => Held(doc, objects, copy => Unscoped(copy, path, target, format.Writing)),
+                       (Writing.Document or Writing.Prompted or Writing.Model, _) => Selected(doc, objects, Optioned(doc, path, target, format.Writing, selected: true)),
+                   },
+                   None: () => Unscoped(doc, path, target, format.Writing)),
            }
            select written;
 
-    private static IO<FileWritten> Templated(RhinoDoc doc, FilePath path, Writing writing)
+    private static IO<FileWritten> Unscoped(RhinoDoc doc, FilePath path, WriteTarget target, Writing writing)
         => writing switch {
-            Writing.Model { Format: var format } when format with { Version = ModelFormat.Default.Version } != ModelFormat.Default
-                => IO.fail<FileWritten>(Fault.Of(RhinoReason.Unsupported, (Target: path, Format: format))),
-            Writing.Model { Format: var format } => Observed(doc, path, selected: false, () => format.Version.Match(
-                Some: version => doc.SaveAsTemplate(path, version),
-                None: () => doc.SaveAsTemplate(path))),
-            Writing.Document or Writing.Direct => Observed(doc, path, selected: false, () => doc.SaveAsTemplate(path)),
+            Writing.Direct { Write: var direct } => IO.lift(() => direct(doc, path)).Map(_ => new FileWritten(path, None)).OnMainThread,
+            Writing.Document or Writing.Prompted or Writing.Model => Optioned(doc, path, target, writing, selected: false),
         };
+
+    private static IO<FileWritten> Exported(RhinoDoc doc, FilePath path, Guid definition)
+        => IO.lift(() => Conversions.Required(doc.InstanceDefinitions.Find(definition, ignoreDeletedInstanceDefinitions: true), subject: definition))
+            .Bind(found => Products.Accepted(() => doc.InstanceDefinitions.Export(found.Index, path)))
+            .Map(_ => new FileWritten(path, None))
+            .OnMainThread;
+
+    private static IO<FileWritten> Held(RhinoDoc doc, ObjectTarget objects, Func<RhinoDoc, IO<FileWritten>> write)
+        => from found in objects.In(doc)
+           from units in DocumentUnits.Read(doc)
+           from written in new DocumentSource.Holding(found.Map(static item => new GeometryPair(item.Geometry, Some(item.Attributes))), Some(units)).Use(write)
+           select written;
 
     private static IO<FileWritten> Optioned(RhinoDoc doc, FilePath path, WriteTarget target, Writing writing, bool selected)
         => use(() => new FileWriteOptions {
-            SuppressDialogBoxes = writing is not Writing.Document { Dialogs: true },
-            SuppressAllInput = writing is not Writing.Document { Dialogs: true },
-            AllowUserInterfaceWithHeadlessDocument = writing is Writing.Document { Dialogs: true },
+            SuppressDialogBoxes = writing is not Writing.Prompted,
+            SuppressAllInput = writing is not Writing.Prompted,
+            AllowUserInterfaceWithHeadlessDocument = writing is Writing.Prompted,
             UpdateDocumentPath = target is WriteTarget.SaveAs or WriteTarget.Save,
             WriteSelectedObjectsOnly = selected,
         })
-            .Bind(options => Lowered(options, writing).Bind(_ => (Native.Available, writing, target) switch {
-                (true, var held, _) => DocumentSave.Written(doc, path, options, held switch {
-                    Writing.Model { Format.Flags: var flags } => flags,
-                    Writing.Document or Writing.Direct => (rasm_rhino_write_flags.none, rasm_rhino_write_flags.none),
-                })
-                    .Bind(written => Finished(path, written.Accepted, written.Facts)),
-                (false, Writing.Model { Format: { Textures.IsSome: true, TemporaryFile.IsNone: true, Autosave.IsNone: true } format }, WriteTarget.SaveAs)
-                    => Observed(doc, path, selected, () => doc.SaveAs(
-                        path,
-                        format.Version.IfNone(options.FileVersion),
-                        saveSmall: !format.RenderMeshes,
-                        saveTextures: format.Textures.Exists(static on => on),
-                        saveGeometryOnly: format.GeometryOnly,
-                        savePluginData: format.PlugInData,
-                        useCompression: format.Compressed)),
-                (false, Writing.Model { Format.Flags.Stated: not rasm_rhino_write_flags.none } held, _) => IO.fail<FileWritten>(Fault.Of(RhinoReason.Unavailable, held)),
-                (false, _, _) => Observed(doc, path, selected, () => doc.WriteFile(path, options)),
-            }))
+            .Bind(options => (writing switch {
+                Writing.Document { Options: var held } => Products.Accepted(() => options.OptionsDictionary.ReplaceContentsWith(held)),
+                Writing.Model { Format: var model } => model.Lower(options),
+                Writing.Prompted or Writing.Direct => IO.pure(unit),
+            })
+                .Bind(_ => (Native.Available, writing, target) switch {
+                    (true, Writing.Model { Format.Flags: var flags }, _) => DocumentSave.Written(doc, path, options, flags)
+                        .Bind(written => Finished(path, written.Accepted, written.Facts)),
+                    (true, Writing.Document or Writing.Prompted or Writing.Direct, _) => DocumentSave.Written(doc, path, options, default)
+                        .Bind(written => Finished(path, written.Accepted, written.Facts)),
+                    (false, Writing.Model { Format: var model }, WriteTarget.SaveAs)
+                        when model.Textures.IsSome && model.RenderMeshes == model.PreviewImage && ModelFormat.Default with {
+                            Version = model.Version,
+                            Compressed = model.Compressed,
+                            GeometryOnly = model.GeometryOnly,
+                            RenderMeshes = model.RenderMeshes,
+                            PreviewImage = model.PreviewImage,
+                            Textures = model.Textures,
+                            PlugInData = model.PlugInData,
+                        } == model
+                        => Observed(doc, path, selected, () => doc.SaveAs(
+                            path,
+                            model.Version.IfNone(options.FileVersion),
+                            saveSmall: !model.RenderMeshes,
+                            saveTextures: model.Textures.Exists(static on => on),
+                            saveGeometryOnly: model.GeometryOnly,
+                            savePluginData: model.PlugInData,
+                            useCompression: model.Compressed)),
+                    (false, Writing.Model { Format: { Flags.Stated: not rasm_rhino_write_flags.none } model }, _) => IO.fail<FileWritten>(Fault.Of(RhinoReason.Unavailable, model)),
+                    (false, Writing.Document or Writing.Prompted or Writing.Model or Writing.Direct, _) => Observed(doc, path, selected, () => doc.WriteFile(path, options)),
+                }))
             .Bracket();
 
-    private static IO<Unit> Lowered(FileWriteOptions options, Writing writing)
-        => writing switch {
-            Writing.Document document => Products.Accepted(() => options.OptionsDictionary.ReplaceContentsWith(document.Options)),
-            Writing.Model { Format: var format } => IO.lift(() => {
-                options.UseCompression = format.Compressed;
-                options.WriteGeometryOnly = format.GeometryOnly;
-                options.IncludeRenderMeshes = format.RenderMeshes;
-                options.IncludePreviewImage = format.PreviewImage;
-                options.IncludeBitmapTable = format.Bitmaps;
-                options.WriteUserData = format.PlugInData;
-                options.IncludeHistory = format.History;
-                options.CreateBackupFiles = format.Backups.IsSome;
-                format.Version.Iter(version => options.FileVersion = version);
-                format.Placement.Iter(placement => options.Xform = placement);
-                format.Backups.Iter(backups => {
-                    options.CreateOtherBackupFiles = backups.OtherFormats;
-                    backups.Folder.Iter(folder => options.BackupFileFolder = folder);
-                });
-            }),
-            Writing.Direct => IO.pure(unit),
-        };
-
-    private static IO<T> Selected<T>(RhinoDoc doc, Option<ObjectTarget> scope, IO<T> body)
-        => scope.Match(
-            Some: objects =>
-                from before in Selection.Read(doc)
-                from found in objects.In(doc)
-                from chosen in new Selection(found.Map(static item => (item.Id, ObjectSelection.Selected)), [], []).Select(doc, SelectionChange.Replaced)
-                from written in body.Finally(before.Select(doc, SelectionChange.Replaced))
-                select written,
-            None: () => body);
+    private static IO<FileWritten> Selected(RhinoDoc doc, ObjectTarget objects, IO<FileWritten> write)
+        => from before in Selection.Read(doc)
+           from found in objects.In(doc)
+           from chosen in new Selection(found.Map(static item => (item.Id, ObjectSelection.Selected)), [], []).Select(doc, SelectionChange.Replaced)
+           from written in write.Finally(before.Select(doc, SelectionChange.Replaced))
+           select written;
 
     private static IO<FileWritten> Observed(RhinoDoc doc, FilePath path, bool selected, Func<bool> write)
         => (from captured in atomIO(Option<DocumentSave>.None)
@@ -262,11 +265,15 @@ public static class Exchange {
             WriteTarget.Save => Conversions.Present(doc.Path).ToFin(Fault.Of(RhinoReason.Missing, doc.RuntimeSerialNumber)).Bind(static held => FilePath.From(held)),
         };
 
-    private static bool Paired(WriteTarget target, WriteFormat format, FilePath path)
-        => (target, format) switch {
-            (WriteTarget.Copy, _) or (_, ModelFormat) or (WriteTarget.Save, null) => true,
-            (WriteTarget.SaveAs or WriteTarget.Template, null) => ModelFormat.Accepts(path),
-            _ => false,
+    private static bool Paired(WriteTarget target, WriteFormat format, FilePath path, bool scoped)
+        => (target, scoped) switch {
+            (WriteTarget.Copy, _) => true,
+            (WriteTarget.Save or WriteTarget.SaveAs or WriteTarget.Template, true) => false,
+            (WriteTarget.Save, false) => format is null or ModelFormat,
+            (WriteTarget.SaveAs, false) => format is ModelFormat || (format is null && FileTypeRow.Accepts([ModelFormat.Extension], path)),
+            (WriteTarget.Template, false) => format is ModelFormat model
+                ? ModelFormat.Default with { Version = model.Version } == model
+                : format is null && FileTypeRow.Accepts([ModelFormat.Extension], path),
         };
 
     private static bool Same(FilePath target, SaveDestination destination)

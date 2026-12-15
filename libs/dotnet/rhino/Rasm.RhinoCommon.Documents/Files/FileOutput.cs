@@ -82,7 +82,7 @@ public sealed record FileOutput(OutputFolder Folder, Stem Stem, FileWriteMode Mo
     public Option<OutputConvention> Convention { get; init; }
 
     public Fin<Seq<OutputName>> Names(FileExtension extension, int count)
-        => toSeq(Range(SequenceNumber.MinValue.To(), count))
+        => toSeq(Enumerable.Range(SequenceNumber.MinValue.To(), count))
             .Traverse(position => Conversions.Present(count > 1, position)
                 .Traverse(static number => SequenceNumber.From(number))
                 .As()

@@ -47,7 +47,7 @@ public sealed record DocumentSave(
         RhinoDoc doc, FilePath target, FileWriteOptions options, (rasm_rhino_write_flags Stated, rasm_rhino_write_flags Values) flags)
         => IO.lift(() => Native.Sent(target, text => Native.Rows<rasm_rhino_document_write, (bool Accepted, DocumentSave Facts)>(
                     target,
-                    row => (row.accepted is not 0, Fact(doc.RuntimeSerialNumber, row)),
+                    row => (row.accepted, Fact(doc.RuntimeSerialNumber, row)),
                     rows => {
                         rasm_rhino_write_request request = new() {
                             options = (void*)Interop.FileWriteOptionsConstPointer(options),
@@ -77,9 +77,9 @@ public sealed record DocumentSave(
                     },
                     Fail: _ => new SaveDestination.Reported(text)),
             },
-            Automatic: row.autosave is not 0,
-            Selected: row.selected is not 0,
-            Batch: row.batch is not 0,
+            Automatic: row.autosave,
+            Selected: row.selected,
+            Batch: row.batch,
             Some((WriteState)row.state),
             Conversions.Present(row.failure is not 0, (Code: row.failure, Reason: Native.Text(row.reason))));
 }

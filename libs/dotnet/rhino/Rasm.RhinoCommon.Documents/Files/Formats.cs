@@ -18,7 +18,7 @@ public sealed record Backups(Option<FolderPath> Folder = default, bool OtherForm
 public sealed record ModelFormat {
     private ModelFormat() { }
 
-    internal static FileExtension Native { get; } = FileExtension.Create(".3dm");
+    internal static FileExtension Extension { get; } = FileExtension.Create(".3dm");
 
     public static ModelFormat Default { get; } = Read();
 
@@ -55,7 +55,14 @@ public sealed record ModelFormat {
                 Stated: stated.Stated | row.Flag,
                 Values: on ? stated.Values | row.Flag : stated.Values)));
 
-    internal static bool Accepts(FilePath path) => path.Extension.Exists(static extension => string.Equals(extension.To(), Native.To(), StringComparison.OrdinalIgnoreCase));
+    internal IO<Unit> Lower(FileWriteOptions options)
+        => IO.lift(() => ignore((
+                options.UseCompression, options.WriteGeometryOnly, options.IncludeRenderMeshes, options.IncludePreviewImage, options.IncludeBitmapTable,
+                options.WriteUserData, options.IncludeHistory, options.FileVersion, options.Xform, options.CreateBackupFiles, options.CreateOtherBackupFiles,
+                options.BackupFileFolder) = (
+                Compressed, GeometryOnly, RenderMeshes, PreviewImage, Bitmaps, PlugInData, History, Version.IfNone(options.FileVersion), Placement.IfNone(options.Xform),
+                Backups.IsSome, Backups.Map(static backups => backups.OtherFormats).IfNone(options.CreateOtherBackupFiles),
+                Backups.Bind(static backups => backups.Folder).Map(static folder => folder.To()).IfNone(options.BackupFileFolder))));
 
     private static ModelFormat Read() {
         using FileWriteOptions options = new();
@@ -87,45 +94,46 @@ public readonly union WriteFormat(
 
     private (Seq<FileExtension> Extensions, Writing Writing) Lowered
         => this switch {
-            null => ([], new Writing.Document(new ArchivableDictionary(), Dialogs: false)),
-            Prompted => ([], new Writing.Document(new ArchivableDictionary(), Dialogs: true)),
-            ModelFormat model => ([], new Writing.Model(model)),
-            PlugInFormat plugIn => ([], new Writing.Document(plugIn.Options, Dialogs: false)),
+            null => ([], new Writing.Document(new ArchivableDictionary())),
+            Prompted => ([], new Writing.Prompted()),
+            ModelFormat model => ([ModelFormat.Extension], new Writing.Model(model)),
+            PlugInFormat plugIn => ([plugIn.Extension], new Writing.Document(plugIn.Options)),
             FileObjWriteOptions options => (Named(".obj"), new Writing.Direct((doc, path) => Answered(FileObj.Write(path, doc, options), path))),
             FilePlyWriteOptions options => (Named(".ply"), new Writing.Direct((doc, path) => Answered(FilePly.Write(path, doc, options), path))),
             FileSlcWriteOptions options => (Named(".slc"), new Writing.Direct((doc, path) => Fault.Unless(FileSlc.Write(path, doc, options), RhinoReason.Declined, path))),
-            File3dsWriteOptions options => (Named(".3ds"), Typed(options.ToDictionary())),
-            File3mfWriteOptions options => (Named(".3mf"), Typed(options.ToDictionary())),
-            FileAiWriteOptions options => (Named(".ai"), Typed(options.ToDictionary())),
-            FileAmfWriteOptions options => (Named(".amf"), Typed(options.ToDictionary())),
-            FileCdWriteOptions options => (Named(".cd"), Typed(options.ToDictionary())),
-            FileCsvWriteOptions options => (Named(".csv"), Typed(options.ToDictionary())),
-            FileDwgWriteOptions options => (Named(".dwg", ".dxf"), Typed(options.ToDictionary())),
-            FileFbxWriteOptions options => (Named(".fbx"), Typed(options.ToDictionary())),
-            FileGltfWriteOptions options => (Named(".gltf", ".glb"), Typed(options.ToDictionary())),
-            FileGtsWriteOptions options => (Named(".gts"), Typed(options.ToDictionary())),
-            FileIgsWriteOptions options => (Named(".igs", ".iges"), Typed(options.ToDictionary())),
-            FileLwoWriteOptions options => (Named(".lwo"), Typed(options.ToDictionary())),
-            FileNwdWriteOptions options => (Named(".nwd"), Typed(options.ToDictionary())),
-            FilePovWriteOptions options => (Named(".pov"), Typed(options.ToDictionary())),
-            FileRawWriteOptions options => (Named(".raw"), Typed(options.ToDictionary())),
-            FileSatWriteOptions options => (Named(".sat"), Typed(options.ToDictionary())),
-            FileSkpWriteOptions options => (Named(".skp"), Typed(options.ToDictionary())),
-            FileStlWriteOptions options => (Named(".stl"), Typed(options.ToDictionary())),
-            FileStpWriteOptions options => (Named(".stp", ".step"), Typed(options.ToDictionary())),
-            FileTxtWriteOptions options => (Named(".txt"), Typed(options.ToDictionary())),
-            FileUdoWriteOptions options => (Named(".udo"), Typed(options.ToDictionary())),
-            FileUsdWriteOptions options => (Named(".usd", ".usda", ".usdc", ".usdz"), Typed(options.ToDictionary())),
-            FileVdaWriteOptions options => (Named(".vda"), Typed(options.ToDictionary())),
-            FileVrmlWriteOptions options => (Named(".wrl"), Typed(options.ToDictionary())),
-            FileX3dvWriteOptions options => (Named(".x3dv"), Typed(options.ToDictionary())),
-            FileX_TWriteOptions options => (Named(".x_t"), Typed(options.ToDictionary())),
-            FileXamlWriteOptions options => (Named(".xaml"), Typed(options.ToDictionary())),
+            File3dsWriteOptions options => Typed(options.ToDictionary(), ".3ds"),
+            File3mfWriteOptions options => Typed(options.ToDictionary(), ".3mf"),
+            FileAiWriteOptions options => Typed(options.ToDictionary(), ".ai"),
+            FileAmfWriteOptions options => Typed(options.ToDictionary(), ".amf"),
+            FileCdWriteOptions options => Typed(options.ToDictionary(), ".cd"),
+            FileCsvWriteOptions options => Typed(options.ToDictionary(), ".csv"),
+            FileDwgWriteOptions options => Typed(options.ToDictionary(), ".dwg", ".dxf"),
+            FileFbxWriteOptions options => Typed(options.ToDictionary(), ".fbx"),
+            FileGltfWriteOptions options => Typed(options.ToDictionary(), ".gltf", ".glb"),
+            FileGtsWriteOptions options => Typed(options.ToDictionary(), ".gts"),
+            FileIgsWriteOptions options => Typed(options.ToDictionary(), ".igs", ".iges"),
+            FileLwoWriteOptions options => Typed(options.ToDictionary(), ".lwo"),
+            FileNwdWriteOptions options => Typed(options.ToDictionary(), ".nwd"),
+            FilePovWriteOptions options => Typed(options.ToDictionary(), ".pov"),
+            FileRawWriteOptions options => Typed(options.ToDictionary(), ".raw"),
+            FileSatWriteOptions options => Typed(options.ToDictionary(), ".sat"),
+            FileSkpWriteOptions options => Typed(options.ToDictionary(), ".skp"),
+            FileStlWriteOptions options => Typed(options.ToDictionary(), ".stl"),
+            FileStpWriteOptions options => Typed(options.ToDictionary(), ".stp", ".step"),
+            FileTxtWriteOptions options => Typed(options.ToDictionary(), ".txt"),
+            FileUdoWriteOptions options => Typed(options.ToDictionary(), ".udo"),
+            FileUsdWriteOptions options => Typed(options.ToDictionary(), ".usd", ".usda", ".usdc", ".usdz"),
+            FileVdaWriteOptions options => Typed(options.ToDictionary(), ".vda"),
+            FileVrmlWriteOptions options => Typed(options.ToDictionary(), ".wrl"),
+            FileX3dvWriteOptions options => Typed(options.ToDictionary(), ".x3dv"),
+            FileX_TWriteOptions options => Typed(options.ToDictionary(), ".x_t"),
+            FileXamlWriteOptions options => Typed(options.ToDictionary(), ".xaml"),
         };
 
     private static Seq<FileExtension> Named(params ReadOnlySpan<string> extensions) => toSeq(extensions.ToArray()).Map(FileExtension.Create).Strict();
 
-    private static Writing Typed(ArchivableDictionary options) => new Writing.Document(options, Dialogs: false);
+    private static (Seq<FileExtension> Extensions, Writing Writing) Typed(ArchivableDictionary options, params ReadOnlySpan<string> extensions)
+        => (Named(extensions), new Writing.Document(options));
 
     private static Fin<Unit> Answered(WriteFileResult result, FilePath path)
         => result switch {
@@ -141,49 +149,51 @@ public readonly union ReadFormat(
     FileGHSReadOptions, FileLwoReadOptions, FileObjReadOptions, FilePdfReadOptions, FilePlyReadOptions, FileRawReadOptions, FileSkpReadOptions,
     FileStlReadOptions, FileStpReadOptions, FileSvgReadOptions, FileSwReadOptions, FileTxtReadOptions, FileVrmlReadOptions) {
     public IO<RhinoDoc> OpenHeadless(FilePath path)
-        => from present in IO.lift(() => Fault.Unless(File.Exists(path), RhinoReason.Missing, path))
-           from rows in Exchange.FileTypes(PlugInType.FileImport)
-           from accepted in IO.lift(() => Fault.Unless(
-               this is not Prompted && (ModelFormat.Accepts(path) || rows.Exists(row => row.Accepts(path))), RhinoReason.Unsupported, (Path: path, Format: this)))
-           from opened in Reading switch {
-               Reading.Document document => IO.lift(() => Optional(RhinoDoc.OpenHeadless(path, document.Options)).ToFin(Fault.Of(RhinoReason.Unreadable, path))),
-               Reading.Direct direct => IO.lift(static () => Conversions.Required(RhinoDoc.CreateHeadless(null)))
-                   .Bind(doc => IO.lift(() => direct.Read(doc, path)).Map(_ => doc) | @catch(error => IO.lift(doc.Dispose) >> IO.fail<RhinoDoc>(error))),
+        => from reading in IO.pure(Reading)
+           from present in path.Existing
+           from accepted in FileTypeRow.Accepts([ModelFormat.Extension], path)
+               ? IO.pure(true)
+               : Exchange.FileTypes(PlugInType.FileImport).Map(rows => rows.Exists(row => row.Accepts(path)))
+           from opened in (reading, accepted) switch {
+               (Reading.Document { Options: var options }, true) => IO.lift(() => Optional(RhinoDoc.OpenHeadless(path, options)).ToFin(Fault.Of(RhinoReason.Unreadable, path))),
+               (Reading.Direct { Read: var read }, true) => IO.lift(static () => Conversions.Required(RhinoDoc.CreateHeadless(null)))
+                   .Bind(doc => IO.lift(() => read(doc, path)).Map(_ => doc) | @catch(error => IO.lift(doc.Dispose) >> IO.fail<RhinoDoc>(error))),
+               (Reading.Prompted, _) or (_, false) => IO.fail<RhinoDoc>(Fault.Of(RhinoReason.Unsupported, (Path: path, Format: reading))),
            }
            select opened;
 
     internal Reading Reading
         => this switch {
-            null => new Reading.Document(new ArchivableDictionary(), Dialogs: false),
-            Prompted => new Reading.Document(new ArchivableDictionary(), Dialogs: true),
-            PlugInFormat plugIn => new Reading.Document(plugIn.Options, Dialogs: false),
+            null => new Reading.Document(new ArchivableDictionary()),
+            Prompted => new Reading.Prompted(),
+            PlugInFormat plugIn => new Reading.Document(plugIn.Options),
             FileObjReadOptions options => new Reading.Direct((doc, path) => Fault.Unless(FileObj.Read(path, doc, options), RhinoReason.Declined, path)),
-            File3dsReadOptions options => Typed(options.ToDictionary()),
-            FileAiReadOptions options => Typed(options.ToDictionary()),
-            FileDgnReadOptions options => Typed(options.ToDictionary()),
-            FileDstReadOptions options => Typed(options.ToDictionary()),
-            FileDwgReadOptions options => Typed(options.ToDictionary()),
-            FileEpsReadOptions options => Typed(options.ToDictionary()),
-            FileFbxReadOptions options => Typed(options.ToDictionary()),
-            FileGHSReadOptions options => Typed(options.ToDictionary()),
-            FileLwoReadOptions options => Typed(options.ToDictionary()),
-            FilePdfReadOptions options => Typed(options.ToDictionary()),
-            FilePlyReadOptions options => Typed(options.ToDictionary()),
-            FileRawReadOptions options => Typed(options.ToDictionary()),
-            FileSkpReadOptions options => Typed(options.ToDictionary()),
-            FileStlReadOptions options => Typed(options.ToDictionary()),
-            FileStpReadOptions options => Typed(options.ToDictionary()),
-            FileSvgReadOptions options => Typed(options.ToDictionary()),
-            FileSwReadOptions options => Typed(options.ToDictionary()),
-            FileTxtReadOptions options => Typed(options.ToDictionary()),
-            FileVrmlReadOptions options => Typed(options.ToDictionary()),
+            File3dsReadOptions options => new Reading.Document(options.ToDictionary()),
+            FileAiReadOptions options => new Reading.Document(options.ToDictionary()),
+            FileDgnReadOptions options => new Reading.Document(options.ToDictionary()),
+            FileDstReadOptions options => new Reading.Document(options.ToDictionary()),
+            FileDwgReadOptions options => new Reading.Document(options.ToDictionary()),
+            FileEpsReadOptions options => new Reading.Document(options.ToDictionary()),
+            FileFbxReadOptions options => new Reading.Document(options.ToDictionary()),
+            FileGHSReadOptions options => new Reading.Document(options.ToDictionary()),
+            FileLwoReadOptions options => new Reading.Document(options.ToDictionary()),
+            FilePdfReadOptions options => new Reading.Document(options.ToDictionary()),
+            FilePlyReadOptions options => new Reading.Document(options.ToDictionary()),
+            FileRawReadOptions options => new Reading.Document(options.ToDictionary()),
+            FileSkpReadOptions options => new Reading.Document(options.ToDictionary()),
+            FileStlReadOptions options => new Reading.Document(options.ToDictionary()),
+            FileStpReadOptions options => new Reading.Document(options.ToDictionary()),
+            FileSvgReadOptions options => new Reading.Document(options.ToDictionary()),
+            FileSwReadOptions options => new Reading.Document(options.ToDictionary()),
+            FileTxtReadOptions options => new Reading.Document(options.ToDictionary()),
+            FileVrmlReadOptions options => new Reading.Document(options.ToDictionary()),
         };
-
-    private static Reading Typed(ArchivableDictionary options) => new Reading.Document(options, Dialogs: false);
 }
 
 internal closed record Writing {
-    internal sealed record Document(ArchivableDictionary Options, bool Dialogs) : Writing;
+    internal sealed record Document(ArchivableDictionary Options) : Writing;
+
+    internal sealed record Prompted : Writing;
 
     internal sealed record Model(ModelFormat Format) : Writing;
 
@@ -191,7 +201,9 @@ internal closed record Writing {
 }
 
 internal closed record Reading {
-    internal sealed record Document(ArchivableDictionary Options, bool Dialogs) : Reading;
+    internal sealed record Document(ArchivableDictionary Options) : Reading;
+
+    internal sealed record Prompted : Reading;
 
     internal sealed record Direct(Func<RhinoDoc, FilePath, Fin<Unit>> Read) : Reading;
 }
