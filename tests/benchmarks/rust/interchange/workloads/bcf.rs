@@ -1,11 +1,12 @@
 use core::iter;
 use std::io::{Cursor, Write as _};
 
+use criterion::Throughput;
 use itertools::{Either, Itertools as _, iproduct};
 use nalgebra::Vector3;
 use newtype_uuid::TypedUuid;
 use rasm_bcf::{IfcGuid, Issues, Projection, Topic, Uuid, Viewpoint, merge, newest, read, write};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use strum::VariantArray as _;
 use uom::si::angle::degree;
 use uom::si::length::meter;

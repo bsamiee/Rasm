@@ -8,11 +8,11 @@ import { ResvgRenderer } from '#/rendition/renderer.node';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const AppleIcons = {
-    write: Effect.fn('AppleIcons.write')(function* ({ iconsDir, stem, documents, extent, stroke }: { readonly iconsDir: string; readonly stem: string; readonly documents: readonly string[]; readonly extent: number; readonly stroke: number }) {
+    write: Effect.fn('AppleIcons.write')(function* ({ iconsDir, stem, documents, ...options }: { readonly iconsDir: string; readonly stem: string; readonly documents: readonly string[] } & Parameters<typeof IconComposer.build>[1]) {
         const fs = yield* FileSystem.FileSystem;
         const files = Record.toEntries(
             yield* Icon.fromDirectory(iconsDir, stem).pipe(
-                Effect.flatMap((icon) => IconComposer.build(icon, { extent, stroke })),
+                Effect.flatMap((icon) => IconComposer.build(icon, options)),
                 Effect.flatMap((composed) => composed.files()),
                 Effect.provide(Layer.merge(ResvgRenderer.layer, Digest.layerWebCrypto)),
             ),

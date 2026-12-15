@@ -2,13 +2,14 @@ use core::f64::consts::{PI, TAU};
 use core::iter;
 
 use bounded_integer::BoundedU16;
+use criterion::Throughput;
 use itertools::{Itertools as _, iproduct};
 use manifold_rust::types::{Error, OpType};
 use meshopt::SimplifyVertex;
 use nalgebra::{Affine3, Isometry3, Point2, Point3, Translation3};
 use parry3d_f64::math::Vector;
 use parry3d_f64::shape::TriMesh;
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_mesh::{
     Contour, Csg, Extrusion, Import, MeshError, Minkowski, Operation, Reduction, Refinement, Smoothing, Solid, boolean, contours, curvature, decompose, export, minkowski, reduce, refine, segments,
     transform,

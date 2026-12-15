@@ -68,6 +68,7 @@ const OxlintNodeSchema: Schema.Codec<OxlintNode> = Schema.suspend(() =>
 );
 const OxlintReply = Schema.Struct({ oxlint: OxlintNodeSchema });
 const StylelintReply = Schema.Struct({ specifiers: Schema.Array(Schema.String) });
+const BenchReply = Schema.Struct({ modes: Schema.Record(Schema.String, Schema.Literals(['gated', 'update', 'diagnostic'])) });
 const OxlintJsonRaw = Schema.Struct({
     jsPlugins: Schema.Union([Schema.String, Schema.Struct({ specifier: Schema.String })]).pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
     extends: Schema.Array(Schema.String).pipe(Schema.optionalKey),
@@ -83,6 +84,11 @@ const decodeExecutableFiles = Schema.decodeUnknownOption(Schema.Array(Schema.Str
 
 const isPublishable = (manifest: Partial<PackageJson>): boolean => manifest.version !== undefined && manifest.private !== true;
 const pluginSpecifiers = (plugins: (typeof OxlintJsonRaw.Type)['jsPlugins']) => (plugins ?? []).map((entry) => (Predicate.isString(entry) ? entry : entry.specifier));
+const benchConfigurations = (modes: (typeof BenchReply.Type)['modes'], baseRef: string) =>
+    Record.fromEntries([
+        ...Record.toEntries(Record.remove(modes, 'default')).flatMap(([mode, role]) => [[mode, { args: [`--mode=${mode}`] }] as const, ...(role === 'update' ? [[`${mode}-force`, { args: [`--mode=${mode}`, '--forceBaselineReset'] }] as const] : [])]),
+        ...(modes['default'] === 'gated' ? [['paired', { args: [`--base-ref=${baseRef}`] }] as const] : []),
+    ]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -565,9 +571,14 @@ const plugin = Plugin({
                     .map((at) => posix.join(root, at));
                 const hasTs = tsRoots.has(root);
                 const publint = publishable && !hasTs ? NxWorkspace.findManifest('publint', join(workspaceRoot, file)) : undefined;
-                const harness = Option.fromUndefinedOr(context.options.benchHarness).pipe(
+                const harnessEntry = Option.fromUndefinedOr(context.options.benchHarness).pipe(
                     Option.filter(({ package: library }) => manifest !== undefined && Option.exists(decodeDependencies(manifest), (deps) => NxWorkspace.Dependencies.names(deps).includes(library))),
                     Option.map(Struct.get('entry')),
+                );
+                const harness = yield* harnessEntry.pipe(
+                    Option.filter((entry) => existsSync(join(workspaceRoot, root, entry))),
+                    Option.map((entry) => evaluate({ worker: import.meta.resolve('#/worker'), reply: BenchReply, source: { workspaceRoot, file: posix.join(root, entry) }, task: { kind: 'bench' } }).pipe(Effect.map((declared) => ({ entry, ...declared })))),
+                    Effect.transposeOption,
                 );
                 const stylelint = hasTs ? emptyStylelint : stylelintTargets(root, dependsOn, false);
                 const cloudflare = posix.join(root, 'cloudflare.config.ts');
@@ -655,20 +666,15 @@ const plugin = Plugin({
                         Option.map(({ target }) => ({ verb: 'typegen', technology: 'cloudflare', target })),
                         Option.toArray,
                     ),
-                    ...harness
-                        .pipe(
-                            Option.filter((entry) => existsSync(join(workspaceRoot, root, entry))),
-                            Option.toArray,
-                        )
-                        .map((entry) =>
-                            Plugin.bench(context, {
-                                executor: 'nx:run-commands',
-                                description: `Measures the suites of benchmark harness ${entry} against the committed baseline`,
-                                help: `node ${entry} --help`,
-                                options: { command: ['node', entry], cwd: root },
-                                configurations: { ...Record.fromIterableWith(['update', 'smoke'], (mode) => [mode, { args: [`--mode=${mode}`] }]), 'update-force': { args: ['--mode=update', '--forceBaselineReset'] }, paired: { args: [`--base-ref=${getBaseRef(context.nxJsonConfiguration)}`] } },
-                            }),
-                        ),
+                    ...Option.toArray(harness).map(({ entry, modes }) =>
+                        Plugin.bench(context, {
+                            executor: 'nx:run-commands',
+                            description: `Measures the suites of benchmark harness ${entry} against the committed baseline`,
+                            help: `node ${entry} --help`,
+                            options: { command: ['node', entry], cwd: root },
+                            configurations: benchConfigurations(modes, getBaseRef(context.nxJsonConfiguration)),
+                        }),
+                    ),
                 ];
                 const technologies = [...(hasTs && manifest !== undefined ? ['typescript'] : []), ...(publishable ? ['npm'] : []), ...worker.pipe(Option.as('cloudflare'), Option.toArray)];
                 return {
@@ -682,8 +688,9 @@ const plugin = Plugin({
                         ...(catalogDigest === undefined ? [] : catalogFiles.map(escapeGlob)),
                         ...stylelint.sources,
                         ...Option.toArray(worker).flatMap(({ sources }) => sources.map(escapeGlob)),
+                        ...Option.toArray(harness).flatMap(({ loaded }) => loaded.map(escapeGlob)),
                     ]),
-                    listings: Option.toArray(harness).map((entry) => escapeGlob(posix.join(root, entry))),
+                    listings: Option.toArray(harnessEntry).map((entry) => escapeGlob(posix.join(root, entry))),
                     installed: Array.dedupe([...Option.toArray(worker).flatMap(Struct.get('installed')), ...stylelint.installed, ...Array.fromNullishOr(publint)]),
                 };
             }),

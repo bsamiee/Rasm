@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
 use std::{io, process};
 
+use criterion::Throughput;
 use itertools::{Itertools as _, iproduct};
 use opentelemetry::logs::Severity;
 use opentelemetry::metrics::Histogram;
@@ -32,7 +33,7 @@ use opentelemetry_semantic_conventions::metric::RPC_SERVER_CALL_DURATION;
 use prost::Message as _;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, decoded, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, decoded, digest, must};
 use rasm_telemetry::Call;
 use rasm_telemetry::export::Providers;
 use rasm_telemetry::logs::Json;

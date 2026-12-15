@@ -2,8 +2,9 @@ use core::iter;
 use std::io::{self, BufRead as _, BufReader, PipeReader, PipeWriter, Write as _};
 use std::process::{Child, Command, Stdio};
 
+use criterion::Throughput;
 use itertools::iproduct;
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, decoded, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, decoded, digest, must};
 use serde::{Deserialize, Serialize};
 use strum::{IntoStaticStr, VariantArray};
 

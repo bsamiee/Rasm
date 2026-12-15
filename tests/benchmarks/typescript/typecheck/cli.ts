@@ -1,7 +1,6 @@
 import { basename, dirname, join, relative } from 'node:path';
 import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { BenchCli } from '@rasm/bench/cli';
 import { run } from '@rasm/process/child/run';
@@ -19,27 +18,28 @@ const decodeSolution = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.S
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-runMain(
-    BenchCli.run({
-        name: 'typecheck-bench',
-        description: 'Count type instantiations, types, and symbols of every TypeScript library program with a fresh build info file',
-        ecosystem: 'typescript',
-        project: import.meta.dirname,
-        suites: ['typecheck'],
-        modes: { default: 'gated', update: 'update', smoke: 'diagnostic' },
-        measure: Effect.fnUntraced(function* ({ workspace }) {
-            const fs = yield* FileSystem.FileSystem;
-            const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-typecheck-' });
-            const configs = yield* fs.glob(['libs/typescript/**/tsconfig*.json', '!**/{node_modules,dist}/**', '!**/tsconfig.base.json'], { root: workspace });
-            const programs = yield* Effect.filter(configs, (config) => Effect.map(fs.readFileString(join(workspace, config)), (text) => Option.isNone(decodeSolution(text))));
-            return yield* Effect.forEach(programs, (config, index) =>
-                run([execPath, TSC, '-p', join(workspace, config), '--extendedDiagnostics', '--pretty', 'false', '--tsBuildInfoFile', join(scratch, `${index}.tsbuildinfo`), '--outDir', join(scratch, String(index))], { cwd: workspace }).pipe(
-                    Effect.map(({ stdout }) => ({
-                        name: `${relative('libs/typescript', dirname(config))} ${basename(config, '.json')}`,
-                        metrics: Record.getSomes(Record.map(COUNTS, (pattern) => Option.map(Option.fromNullishOr(pattern.exec(stdout)?.groups?.['count']), (count) => ({ samples: Array.of(Number(count)), unit: 'count', budget: 'instructions' as const, sampling: 'exact' as const })))),
-                    })),
-                ),
-            );
-        }, Effect.scoped),
-    }).pipe(Effect.provide(layer)),
-);
+const Harness = BenchCli.make(import.meta, {
+    name: 'typecheck-bench',
+    description: 'Count type instantiations, types, and symbols of every TypeScript library program with a fresh build info file',
+    ecosystem: 'typescript',
+    suites: ['typecheck'],
+    modes: { default: 'gated', update: 'update', smoke: 'diagnostic' },
+    measure: Effect.fnUntraced(function* ({ workspace }) {
+        const fs = yield* FileSystem.FileSystem;
+        const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-typecheck-' });
+        const configs = yield* fs.glob(['libs/typescript/**/tsconfig*.json', '!**/{node_modules,dist}/**', '!**/tsconfig.base.json'], { root: workspace });
+        const programs = yield* Effect.filter(configs, (config) => Effect.map(fs.readFileString(join(workspace, config)), (text) => Option.isNone(decodeSolution(text))));
+        return yield* Effect.forEach(programs, (config, index) =>
+            run([execPath, TSC, '-p', join(workspace, config), '--extendedDiagnostics', '--pretty', 'false', '--tsBuildInfoFile', join(scratch, `${index}.tsbuildinfo`), '--outDir', join(scratch, String(index))], { cwd: workspace }).pipe(
+                Effect.map(({ stdout }) => ({
+                    name: `${relative('libs/typescript', dirname(config))} ${basename(config, '.json')}`,
+                    metrics: Record.getSomes(Record.map(COUNTS, (pattern) => Option.map(Option.fromNullishOr(pattern.exec(stdout)?.groups?.['count']), (count) => ({ samples: Array.of(Number(count)), unit: 'count', budget: 'instructions' as const, sampling: 'exact' as const })))),
+                })),
+            ),
+        );
+    }, Effect.scoped),
+})(Effect.provide(layer));
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { Harness };

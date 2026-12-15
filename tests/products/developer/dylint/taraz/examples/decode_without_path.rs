@@ -55,6 +55,14 @@ fn converted(value: serde_json::Value) -> Result<Port, serde_json::Error> { Port
 
 fn text(value: &serde_json::Value) -> Result<&str, serde_json::Error> { <&str>::deserialize(value) }
 
+fn turbofished(text: &str) -> Result<Port, serde_json::Error> { serde_json::from_str::<Port>(text) } //~ decode_without_path decodes `Port`
+
+fn passed(values: Vec<serde_json::Value>) -> Result<Vec<Port>, serde_json::Error> { values.into_iter().map(serde_json::from_value::<Port>).collect() } //~ decode_without_path decodes `Port`
+
+fn document(text: &str) -> Result<serde_json::Value, serde_json::Error> { serde_json::from_str::<serde_json::Value>(text) }
+
+fn documents(texts: &[&str]) -> Result<Vec<serde_json::Value>, serde_json::Error> { texts.iter().copied().map(serde_json::from_str::<serde_json::Value>).collect() }
+
 fn tracked(text: &str) -> Result<Wrapped, serde_path_to_error::Error<serde_json::Error>> { serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(text)) } //~ trailing_json
 
 fn dynamic(bytes: &[u8]) -> Result<serde_json::Value, serde_json::Error> { serde_json::Value::deserialize(&mut serde_json::Deserializer::from_slice(bytes)) } //~ trailing_json
@@ -135,6 +143,10 @@ fn main() {
         converted(serde_json::Value::Null).map(read),
         tracked("{}").map(|Wrapped(port)| read(port)),
         text(&serde_json::Value::Null).map(str::len),
+        turbofished("{}").map(read),
+        passed(vec![serde_json::Value::Null]),
+        document("null"),
+        documents(&["null"]),
         dynamic(b"null"),
         manually_tracked("{}").map(read),
         named(b"{\"number\":42} trailing").map(read),

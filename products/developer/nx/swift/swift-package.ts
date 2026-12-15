@@ -2,12 +2,12 @@ import { dirname, extname, join, posix, relative, resolve } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { hashFile, hashObject } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
+import { Xcconfig } from '@rasm/nx/xcconfig';
 import { run } from '@rasm/process/child/run';
 import { Array, Cause, Config, Effect, FileSystem, Option, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import { hashMultiGlobWithWorkspaceContext, multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
 import { runSanitized } from '#/run-sanitized';
-import { XcodeProject } from '#/xcode-project';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -77,7 +77,7 @@ const scratch = Config.NonEmptyString('CACHE_DIR').pipe(
 
 const buildCache = Effect.fnUntraced(function* (workspaceRoot: string) {
     const xcconfig = yield* Config.option(Config.NonEmptyString('XCODE_XCCONFIG_FILE'));
-    const limit = yield* Option.match(xcconfig, { onNone: () => Effect.succeedNone, onSome: (at) => XcodeProject.setting(workspaceRoot, at, 'COMPILATION_CACHE_LIMIT_SIZE') });
+    const limit = yield* Option.match(xcconfig, { onNone: () => Effect.succeedNone, onSome: (at) => Xcconfig.setting(workspaceRoot, at, 'COMPILATION_CACHE_LIMIT_SIZE') });
     return (casPath: string) => ['--enable-build-caching', '--build-cache-path', casPath, ...Option.toArray(limit).flatMap((size) => ['--build-cache-size-limit', size]), '--enable-build-cache-prefix-mapping'];
 });
 

@@ -1,5 +1,6 @@
 import { join, posix, relative, sep } from 'node:path';
 import { arch, platform, versions } from 'node:process';
+import { runMain } from '@effect/platform-node/NodeRuntime';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
 import type { Policy } from '@rasm/benchmark/policy';
@@ -17,32 +18,33 @@ const DEFAULT_THRESHOLDS = { minDeltaRatio: 0.05, noiseFloorNs: 1_000_000, tailR
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const BenchCli = {
-    run: <const Name extends string, const Mode extends string, E, R>({
-        name,
-        description,
-        ecosystem,
-        project,
-        suites,
-        modes,
-        measure,
-        install = DEFAULT_INSTALL,
-        thresholds,
-        host,
-    }: {
-        readonly name: string;
-        readonly description: string;
-        readonly ecosystem: string;
-        readonly project: string;
-        readonly suites: readonly Name[];
-        readonly modes: Readonly<Record<Mode | 'default', keyof typeof ROLES>>;
-        readonly measure: (context: { readonly workspace: string; readonly suite: Name; readonly mode: Mode | 'default'; readonly paired: boolean }) => Effect.Effect<(typeof Suite.Encoded)['benchmarks'], E, R>;
-        readonly install?: readonly [string, ...string[]] | null;
-        readonly thresholds?: ConstructorParameters<typeof Policy>[0];
-        readonly host?: Partial<NonNullable<Suite['host']>>;
-    }) => {
-        const workspace = searchForWorkspaceRoot(project);
-        const root = relative(workspace, project).split(sep).join(posix.sep);
-        return Command.make(
+    make: <const Name extends string, const Mode extends string, E, R>(
+        meta: Pick<ImportMeta, 'dirname' | 'main'>,
+        {
+            name,
+            description,
+            ecosystem,
+            suites,
+            modes,
+            measure,
+            install = DEFAULT_INSTALL,
+            thresholds,
+            host,
+        }: {
+            readonly name: string;
+            readonly description: string;
+            readonly ecosystem: string;
+            readonly suites: readonly Name[];
+            readonly modes: Readonly<Record<Mode | 'default', keyof typeof ROLES>>;
+            readonly measure: (context: { readonly workspace: string; readonly suite: Name; readonly mode: Mode | 'default'; readonly paired: boolean }) => Effect.Effect<(typeof Suite.Encoded)['benchmarks'], E, R>;
+            readonly install?: readonly [string, ...string[]] | null;
+            readonly thresholds?: ConstructorParameters<typeof Policy>[0];
+            readonly host?: Partial<NonNullable<Suite['host']>>;
+        },
+    ) => {
+        const workspace = searchForWorkspaceRoot(meta.dirname);
+        const root = relative(workspace, meta.dirname).split(sep).join(posix.sep);
+        const program = Command.make(
             name,
             {
                 suite: Flag.Literals('suite', ['all', ...suites]).pipe(Flag.withDefault('all'), Flag.withDescription('Suite to measure')),
@@ -84,6 +86,10 @@ const BenchCli = {
                 );
             }),
         ).pipe(Command.withDescription(description), Command.run({ version: '0.1.0' }));
+        return (provide: (cli: typeof program) => Effect.Effect<unknown, unknown>) => {
+            [program].filter(() => meta.main).forEach((cli) => runMain(provide(cli)));
+            return { modes };
+        };
     },
 };
 

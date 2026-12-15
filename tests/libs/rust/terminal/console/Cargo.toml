@@ -31,14 +31,13 @@ tokio              = { workspace = true, features = ["rt"] }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
-csv                 = { workspace = true }
-insta               = { workspace = true }
-rasm-testing        = { workspace = true }
-rstest              = { workspace = true }
-serde_json          = { workspace = true }
-serde_path_to_error = { workspace = true }
-tempfile            = { workspace = true }
-tokio               = { workspace = true, features = ["io-util", "macros", "process", "time"] }
+csv          = { workspace = true }
+insta        = { workspace = true }
+rasm-testing = { workspace = true }
+rstest       = { workspace = true }
+serde_json   = { workspace = true }
+tempfile     = { workspace = true }
+tokio        = { workspace = true, features = ["io-util", "macros", "process", "time"] }
 
 [target."cfg(unix)".dev-dependencies]
 nix = { workspace = true, features = ["signal"] }

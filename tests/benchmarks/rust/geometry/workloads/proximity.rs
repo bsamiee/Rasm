@@ -2,6 +2,7 @@ use core::iter;
 use core::num::NonZero;
 use core::ops::RangeFull;
 
+use criterion::Throughput;
 use itertools::{Itertools as _, iproduct};
 use nalgebra::{Isometry3, Point3, Rotation3, Unit, Vector3};
 use nonempty_collections::NESlice;
@@ -9,7 +10,7 @@ use parry3d_f64::partitioning::{Bvh, BvhBuildStrategy};
 use parry3d_f64::shape::SharedShape;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Allocation, Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Allocation, Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_proximity::rays::{self, Hit};
 use rasm_proximity::{Assembly, Cloud, Icp, Interference, Metric, Neighborhood, Projection, Target, clashes, containing, nearest, normals, project, register};
 use rasm_stats::OpenUnitInterval;

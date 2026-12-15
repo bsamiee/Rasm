@@ -26,15 +26,9 @@ fn command(folder: &TempDir) -> Command {
     command
 }
 
-fn parsed(bytes: &[u8]) -> Result<Value, Failure> {
-    let mut input = serde_json::Deserializer::from_slice(bytes);
-    let decoded = serde_path_to_error::deserialize(&mut input)?;
-    input.end().map(|()| decoded).map_err(Failure::from)
-}
-
 async fn invoked(command: &mut Command) -> Result<Value, Failure> {
     match timeout(PATIENCE, command.output()).await?? {
-        Output { status, stdout, .. } if status.success() => parsed(&stdout),
+        Output { status, stdout, .. } if status.success() => Ok(serde_json::from_slice(&stdout)?),
         refused => Err(Failure::Exited(refused)),
     }
 }
@@ -149,7 +143,7 @@ async fn registered_signals_reach_work(#[case] signal: nix::sys::signal::Signal)
     let mut child = command(&folder).args(["--required", "go", "--wait"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let mut lines = BufReader::new(child.stdout.take().ok_or(Failure::Missing(Missing::Stdout))?).lines();
     let ready = timeout(PATIENCE, lines.next_line()).await??.ok_or(Failure::Missing(Missing::Ready))?;
-    let actual = parsed(ready.as_bytes())?;
+    let actual = serde_json::from_str::<Value>(&ready)?;
     assert_eq!(actual["required"], "go");
     let pid = child.id().and_then(|id| i32::try_from(id).ok()).ok_or(Failure::Missing(Missing::Pid))?;
     nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), signal)?;

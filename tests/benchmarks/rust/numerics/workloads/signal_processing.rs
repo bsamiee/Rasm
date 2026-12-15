@@ -3,12 +3,13 @@ use core::iter;
 use core::num::NonZero;
 use core::range::{Range, RangeInclusive};
 
+use criterion::Throughput;
 use itertools::{Itertools as _, iproduct};
 use ndarray::{Array1, Axis};
 use num_complex::Complex;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_signal_processing::{
     Average, Band, Boundary, Decay, Direction, Lundeby, Pass, Product, Rate, Samples, Scaling, Series, Spectrum, Stage, Taper, Welch, banded, bands, bank, convolve, deconvolve, estimate, filter,
     interaural, reverberation, signal, spectrum,

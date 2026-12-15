@@ -1,6 +1,6 @@
-import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, posix, resolve } from 'node:path';
 import { NxWorkspace } from '@rasm/nx/workspace';
+import { Xcconfig } from '@rasm/nx/xcconfig';
 import { Array, Cause, Effect, FileSystem, Function, Glob, Match, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Json5, Xml } from 'effect/encoding';
 
@@ -21,11 +21,7 @@ interface Reference {
     readonly path?: string | undefined;
 }
 
-interface Assignment {
-    readonly name: string;
-    readonly conditions: Record.ReadonlyRecord<string, string>;
-    readonly value: string;
-}
+type Assignment = ReturnType<typeof Xcconfig.assignments>[number];
 
 interface BuiltProject {
     readonly configuration: string;
@@ -39,11 +35,6 @@ const BRACE_DELTA: Record.ReadonlyRecord<string, number> = { '{': 1, '}': -1 };
 const RESOLVED_SETTINGS = ['INFOPLIST_FILE', 'CODE_SIGN_ENTITLEMENTS'] as const;
 const APPLICATION_TYPES = new Set(['application', 'com.apple.product-type.application']);
 const VIRTUAL_PREFIXES = ['<PRODUCTS>/', '<DEVELOPER>/', '<SDK>/', '<SOURCE_ROOT>/'] as const;
-const ASSIGNMENT_KEY = /^(?<name>[A-Z_a-z]\w*)(?<conditions>(?:\[[^=\]]+=[^\]]*\])*)$/v;
-const CONDITION_PAIR = /\[(?<key>[^=\]]+)=(?<value>[^\]]*)\]/gvy;
-const INCLUDE_LINE = /^\s*#include(?<optional>\?)?\s*"(?<path>[^"]+)"\s*$/v;
-const ASSIGNMENT_LINE = /^\s*(?<key>[A-Z_a-z]\w*(?:\[[^\]]*\])*)\s*=\s*(?:(?<value>\S(?:.*?\S)??)\s*)??(?:;\s*)?$/v;
-const MACRO_REF = /\$[\(\{](?<name>\w*)[\)\}]/gv;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -79,26 +70,11 @@ const decodeTestPlan = Schema.decodeUnknownEffect(Schema.Struct({ testTargets: S
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const joinPath = (base: string, rel: string): string => {
-    const expanded = rel.replace(/^~(?=\/|$)/v, homedir());
-    const normalized = isAbsolute(expanded) ? posix.normalize(expanded) : posix.normalize(posix.join(base, expanded));
-    return normalized.replace(/(?<=[^\n\r\/\u{2028}\u{2029}]|(?:^|[\n\r\u{2028}\u{2029}])\/)\/+$/v, '') || '.';
-};
 const stemOf = (path: string) => basename(path, extname(path));
 const formatError = (error: unknown): string => (Error.isError(error) ? error.message : globalThis.String(error));
 const failWith = (origin: string, verb: string) => (error: unknown) => new Cause.UnknownError(error, `${origin} ${verb} ${formatError(error)}`);
 const decodeJson5 = <A, E, R>(file: string, text: string, decode: (value: unknown) => Effect.Effect<A, E, R>) => Json5.parse(text).pipe(Effect.fromResult, Effect.flatMap(decode), Effect.mapError(failWith(file, 'undecodable')));
-const WORKSPACE_LOCATIONS: Record.ReadonlyRecord<string, (groupDir: string, root: string, rawPath: string) => string> = { group: (groupDir, _, rawPath) => joinPath(groupDir, rawPath), container: (_, root, rawPath) => joinPath(root, rawPath), absolute: (_, __, rawPath) => posix.normalize(rawPath) };
-
-const parseAssignment = (key: string, raw: string | readonly string[]): readonly Assignment[] => {
-    const matched = ASSIGNMENT_KEY.exec(key)?.groups;
-    return matched?.['name'] === undefined ? [] : [{ name: matched['name'], conditions: Record.fromEntries([...(matched['conditions'] ?? '').matchAll(CONDITION_PAIR)].map(({ groups }) => [groups?.['key'] ?? '', groups?.['value'] ?? ''] as const)), value: Predicate.isString(raw) ? raw : raw.join(' ') }];
-};
-
-const settingsAssignments = (settings: Record.ReadonlyRecord<string, string | readonly string[]>): readonly Assignment[] =>
-    Record.toEntries(settings)
-        .toSorted(([a], [b]) => String.Order(a, b))
-        .flatMap(([key, value]) => parseAssignment(key, value));
+const WORKSPACE_LOCATIONS: Record.ReadonlyRecord<string, (groupDir: string, root: string, rawPath: string) => string> = { group: (groupDir, _, rawPath) => Xcconfig.locate(groupDir, rawPath), container: (_, root, rawPath) => Xcconfig.locate(root, rawPath), absolute: (_, __, rawPath) => posix.normalize(rawPath) };
 
 const parseXml = (file: string, text: string) => Stream.make(text).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.runCollect, Effect.mapError(failWith(file, 'undecodable')));
 const selectXml = (events: readonly Xml.Event[], ...path: readonly string[]) => Stream.fromIterable(events).pipe(Stream.pipeThroughChannel(Xml.elements(path)), Stream.runCollect);
@@ -114,44 +90,25 @@ const readPlistString = Effect.fnUntraced(function* (file: string, text: string,
     return value?.name === 'string' ? value.children.filter(Predicate.isString).join('') : undefined;
 });
 
-const loadXcconfig = Effect.fnUntraced(function* (
-    workspaceRoot: string,
-    file: string | undefined,
-    owner: string,
-    setting: string,
-    seen: ReadonlySet<string> = new Set(),
-): Effect.fn.Return<readonly { readonly reference: Reference; readonly assignments: readonly Assignment[] }[], Cause.UnknownError, FileSystem.FileSystem> {
-    const fs = yield* FileSystem.FileSystem;
-    const missing = file !== undefined && seen.has(file) ? [] : [{ reference: { owner, setting, path: file }, assignments: [] }];
-    const present = file !== undefined && !seen.has(file) && (yield* fs.exists(resolve(workspaceRoot, file)).pipe(Effect.orElseSucceed(Function.constFalse)));
-    return yield* present
-        ? Effect.gen(function* () {
-              const text = yield* fs.readFileString(resolve(workspaceRoot, file)).pipe(Effect.mapError(failWith(file, 'unreadable')));
-              const lines = text.split(/\r?\n/v).map((line) => (line.includes('//') ? line.slice(0, line.indexOf('//')) : line));
-              const nextSeen = seen.union(new Set([file]));
-              const includes = yield* Effect.forEach(
-                  lines.flatMap((line) => Array.fromNullishOr(INCLUDE_LINE.exec(line)?.groups).flatMap(({ optional, path }) => (path === undefined ? [] : [{ optional: optional !== undefined, target: joinPath(posix.dirname(file), path) }]))),
-                  ({ optional, target }) => (optional ? fs.exists(resolve(workspaceRoot, target)).pipe(Effect.orElseSucceed(Function.constFalse)) : Effect.succeed(true)).pipe(Effect.flatMap((found) => (found ? loadXcconfig(workspaceRoot, target, file, '#include', nextSeen) : Effect.succeed([])))),
-              );
-              const own = lines.flatMap((line) => Array.fromNullishOr(ASSIGNMENT_LINE.exec(line)?.groups).flatMap(({ key, value }) => (key === undefined ? [] : parseAssignment(key, value ?? ''))));
-              return [...includes.flat(), { reference: { owner, setting, path: file }, assignments: own }];
-          })
-        : Effect.succeed(missing);
-});
+const loadXcconfig = (workspaceRoot: string, file: string | undefined, owner: string, setting: string) =>
+    UndefinedOr.match(file, {
+        onUndefined: () => Effect.succeed([{ reference: { owner, setting, path: undefined } satisfies Reference, assignments: Array.empty<Assignment>() }]),
+        onDefined: (at) => Effect.map(Xcconfig.layers(workspaceRoot, at), Array.map(({ path, includer, assignments }) => ({ reference: (includer === undefined ? { owner, setting, path } : { owner: includer, setting: '#include', path }) satisfies Reference, assignments }))),
+    });
 
 const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, container: string, built: ReadonlyMap<string, BuiltProject>) {
     const fs = yield* FileSystem.FileSystem;
-    const sharedDir = joinPath(container, 'xcshareddata/xcschemes');
+    const sharedDir = Xcconfig.locate(container, 'xcshareddata/xcschemes');
     const entries = (yield* fs.exists(resolve(workspaceRoot, sharedDir))) ? (yield* fs.readDirectory(resolve(workspaceRoot, sharedDir))).filter((entry) => extname(entry) === '.xcscheme').toSorted() : [];
     const root = posix.dirname(container);
-    const place = (ref: string) => joinPath(root, ref.startsWith('container:') ? ref.slice('container:'.length) : ref);
+    const place = (ref: string) => Xcconfig.locate(root, ref.startsWith('container:') ? ref.slice('container:'.length) : ref);
     const childBuildables = (parent: Xml.Element) =>
         parent.children.filter((child): child is Xml.Element => !Predicate.isString(child) && child.name === 'BuildableReference').flatMap(({ attributes: { ReferencedContainer: ref, BlueprintIdentifier: target } }) => (ref !== undefined && target !== undefined ? [{ container: place(ref), target }] : []));
 
     return yield* Effect.forEach(
         entries,
         Effect.fnUntraced(function* (entry) {
-            const file = joinPath(sharedDir, entry);
+            const file = Xcconfig.locate(sharedDir, entry);
             const events = yield* fs.readFileString(resolve(workspaceRoot, file)).pipe(
                 Effect.mapError(failWith(file, 'unreadable')),
                 Effect.flatMap((text) => parseXml(file, text)),
@@ -227,7 +184,7 @@ const checkReferences = Effect.fnUntraced(function* <C extends { readonly path: 
 
 const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, container: string) {
     const fs = yield* FileSystem.FileSystem;
-    const file = joinPath(container, 'project.xcproj');
+    const file = Xcconfig.locate(container, 'project.xcproj');
     const decoded = yield* fs.readFileString(resolve(workspaceRoot, file)).pipe(
         Effect.mapError(failWith(file, 'unreadable')),
         Effect.flatMap((text) => decodeJson5(container, text, decodeProjectFile)),
@@ -238,10 +195,10 @@ const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, conta
             const raw = node.path;
             const location = Match.value(raw).pipe(
                 Match.when(Predicate.isUndefined, () => groupDir),
-                Match.when(String.startsWith('<PROJECT>/'), (p) => joinPath(root, p.slice('<PROJECT>/'.length))),
+                Match.when(String.startsWith('<PROJECT>/'), (p) => Xcconfig.locate(root, p.slice('<PROJECT>/'.length))),
                 Match.when((p) => VIRTUAL_PREFIXES.some((tag) => p.startsWith(tag)), Function.constUndefined),
                 Match.when(isAbsolute, posix.normalize),
-                Match.orElse((p) => UndefinedOr.map(groupDir, (dir) => joinPath(dir, p))),
+                Match.orElse((p) => UndefinedOr.map(groupDir, (dir) => Xcconfig.locate(dir, p))),
             );
             const stripped = raw === undefined ? '' : raw.replace(/^<[A-Z_]+>\//v, '');
             const nextNames = [...prefix, node.name ?? (stripped === '' ? '' : posix.basename(stripped))];
@@ -252,8 +209,8 @@ const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, conta
     const byName = new Map(flat.toReversed().map(({ names, path }) => [names, path] as const));
     const lookup = (ref: string) => (byId.has(ref) ? byId.get(ref) : byName.get(ref));
     const builtFiles = Array.dedupe(flat.filter(Struct.get('built')).flatMap(({ path }) => Array.fromNullishOr(path))).toSorted();
-    const pathOf = (ref: typeof GroupTreeRef.Type) => (Predicate.isString(ref) ? lookup(ref) : UndefinedOr.map(lookup(ref.anchor), (base) => (ref['relative-path'] === undefined ? base : joinPath(base, ref['relative-path']))));
-    const locals = decoded.packages.flatMap((pkg) => (pkg.kind === 'local' && pkg.path !== undefined ? [{ identity: posix.basename(pkg.path).toLowerCase(), path: joinPath(root, pkg.path) }] : []));
+    const pathOf = (ref: typeof GroupTreeRef.Type) => (Predicate.isString(ref) ? lookup(ref) : UndefinedOr.map(lookup(ref.anchor), (base) => (ref['relative-path'] === undefined ? base : Xcconfig.locate(base, ref['relative-path']))));
+    const locals = decoded.packages.flatMap((pkg) => (pkg.kind === 'local' && pkg.path !== undefined ? [{ identity: posix.basename(pkg.path).toLowerCase(), path: Xcconfig.locate(root, pkg.path) }] : []));
     const linkedByPackage = Array.groupBy(
         decoded.targets.flatMap((t) => [...t['package-product-members'], ...t.dependencies.flatMap((dep) => (!Predicate.isString(dep) && dep['product-name'] !== undefined ? [{ package: dep.package, 'product-name': dep['product-name'] }] : []))]),
         ({ package: pkg }) => (pkg ?? '').toLowerCase(),
@@ -269,13 +226,13 @@ const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, conta
             (pairs) => new Map(pairs),
         );
     const projectBase = yield* loadBaseConfigs(decoded.configurations, 'project');
-    const projectAssignments = settingsAssignments(decoded['build-settings']);
+    const projectAssignments = Xcconfig.assignments(decoded['build-settings']);
     const evaluatedTargets = yield* Effect.forEach(
         decoded.targets,
         Effect.fnUntraced(function* (target) {
             const owner = `target ${target.name}`;
             const targetBase = yield* loadBaseConfigs(target['specialized-configurations'] ?? target.configurations ?? [], owner);
-            const targetAssignments = settingsAssignments(target['build-settings']);
+            const targetAssignments = Xcconfig.assignments(target['build-settings']);
             const perConfig = yield* Effect.forEach(
                 configurations,
                 Effect.fnUntraced(function* (configuration) {
@@ -290,21 +247,11 @@ const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, conta
                                 return Array.fromNullishOr((matching.findLast((a) => Record.keys(a.conditions).length > 0) ?? matching.at(-1))?.value);
                             })
                             .at(0);
-                    const expand = (text: string, depth: number = 8): string | undefined => {
-                        const names = Array.dedupe([...text.matchAll(MACRO_REF)].map(({ groups }) => groups?.['name'] ?? ''));
-                        const expandedMap = new Map(
-                            names.flatMap((name) => {
-                                const inner = name === '' || depth <= 0 ? undefined : (builtins[name] ?? valueOf(name) ?? defaults[name]);
-                                const expanded = name === '' ? '' : UndefinedOr.map(inner, (v) => expand(v, depth - 1));
-                                return expanded === undefined ? [] : [[name, expanded] as const];
-                            }),
-                        );
-                        return expandedMap.size === names.length ? text.replaceAll(MACRO_REF, (_, name: string) => expandedMap.get(name) ?? '') : undefined;
-                    };
-                    const resolved = (name: string) => Option.fromUndefinedOr(valueOf(name)).pipe(Option.map((raw) => expand(raw)));
+                    const expand = (text: string) => Xcconfig.expand(text, (name) => builtins[name] ?? valueOf(name) ?? defaults[name]);
+                    const resolved = (name: string) => Option.fromUndefinedOr(valueOf(name)).pipe(Option.map(expand));
                     const resolvedEntries = RESOLVED_SETTINGS.flatMap((setting) => {
                         const value = resolved(setting);
-                        return Option.isNone(value) || value.value === '' ? [] : [{ setting, ref: { owner, setting, path: UndefinedOr.map(value.value, (at) => joinPath(root, at)) } satisfies Reference }];
+                        return Option.isNone(value) || value.value === '' ? [] : [{ setting, ref: { owner, setting, path: UndefinedOr.map(value.value, (at) => Xcconfig.locate(root, at)) } satisfies Reference }];
                     });
                     const plistPath = resolvedEntries.find(({ setting }) => setting === 'INFOPLIST_FILE')?.ref.path;
                     const installable = target['product-type'] !== undefined && APPLICATION_TYPES.has(target['product-type']) && Option.getOrUndefined(resolved('SKIP_INSTALL')) !== 'YES';
@@ -353,7 +300,7 @@ const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, conta
 const XcodeProject = {
     analyze: Effect.fnUntraced(function* (workspaceRoot: string, containerFiles: readonly string[]) {
         const fs = yield* FileSystem.FileSystem;
-        const distinct = Array.dedupe(containerFiles.map((file) => joinPath('.', posix.dirname(file)))).toSorted();
+        const distinct = Array.dedupe(containerFiles.map((file) => Xcconfig.locate('.', posix.dirname(file)))).toSorted();
         const projectAnalyses = yield* Effect.forEach(
             distinct.filter((at) => extname(at) === '.xcodeproj'),
             (container) =>
@@ -397,7 +344,7 @@ const XcodeProject = {
             distinct.filter((at) => extname(at) === '.xcworkspace'),
             (container) =>
                 Effect.gen(function* () {
-                    const dataFile = joinPath(container, 'contents.xcworkspacedata');
+                    const dataFile = Xcconfig.locate(container, 'contents.xcworkspacedata');
                     const [rootEl] = yield* fs.readFileString(resolve(workspaceRoot, dataFile)).pipe(
                         Effect.mapError(failWith(dataFile, 'unreadable')),
                         Effect.flatMap((text) => parseXml(dataFile, text)),
@@ -428,10 +375,6 @@ const XcodeProject = {
         );
         const [containers, failures] = Array.partition([...projectOutcomes, ...workspaceOutcomes], ([container, result]) => Result.mapError(result, (failure) => [container, formatError(failure)] as const));
         return { containers, failures: Record.fromEntries(failures) };
-    }),
-    setting: Effect.fnUntraced(function* (workspaceRoot: string, xcconfig: string, name: string) {
-        const layers = yield* loadXcconfig(workspaceRoot, xcconfig, 'XCODE_XCCONFIG_FILE', name);
-        return Option.fromUndefinedOr(layers.flatMap(Struct.get('assignments')).findLast((assignment) => assignment.name === name && Record.isEmptyReadonlyRecord(assignment.conditions))?.value);
     }),
     readVersion: Effect.fnUntraced(function* (text: string) {
         const parsed = yield* decodeJson5('project.xcproj', text, decodeProjectFile);

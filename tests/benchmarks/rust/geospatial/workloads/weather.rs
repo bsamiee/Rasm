@@ -5,11 +5,12 @@ use core::range::Range;
 use std::io::Cursor;
 
 use bounded_integer::BoundedU8;
+use criterion::Throughput;
 use itertools::{Itertools as _, iproduct};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ToSpan as _, civil};
 use nalgebra::UnitQuaternion;
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_site::{Elevation, Place, Position};
 use rasm_solar_geometry::{Refraction, Sun, patches};
 use rasm_weather::{Hour, Hours, Matrix, Model, Sky, epw, gridded, irradiance, matrix};

@@ -8,7 +8,9 @@ import { Metal } from '#/metal';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct({ ...Struct.Record(['outputPath', 'productsDir'] as const, Schema.optionalKey(Schema.NonEmptyString)), ...Struct.Record(['manifests', 'includes', 'headers', 'checks'] as const, Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey)) })) {}
+class Options extends Schema.Opaque<Options>()(
+    Schema.Struct({ ...Struct.Record(['outputPath', 'productsDir'] as const, Schema.optionalKey(Schema.NonEmptyString)), ...Struct.Record(['manifests', 'includes', 'headers'] as const, Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey)), checks: Schema.Array(Schema.NonEmptyString) }),
+) {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -21,10 +23,7 @@ const plugin = Plugin({
         platform === 'darwin'
             ? Effect.gen(function* () {
                   const { options, workspaceRoot, glob, executor, resolveOutput } = context;
-                  const checkPatterns = options.checks ?? ['**/*.metal'];
-                  const [environment, manifestGlobs, shaderGlobs] = yield* Effect.all([Metal.configuration, options.manifests === undefined ? glob(['**/Package.swift']) : Effect.succeed([options.manifests]), checkPatterns.length > 0 ? glob(checkPatterns) : Effect.succeed(Array.empty<readonly string[]>())], {
-                      concurrency: 'unbounded',
-                  });
+                  const [environment, manifestGlobs, shaderGlobs] = yield* Effect.all([Metal.configuration, options.manifests === undefined ? glob(['**/Package.swift']) : Effect.succeed([options.manifests]), glob(options.checks)], { concurrency: 'unbounded' });
                   const manifests = Array.dedupe(manifestGlobs.flat()).toSorted();
                   const groups = Metal.groups(workspaceRoot, yield* Metal.readManifests(workspaceRoot, manifests), { probes: Array.dedupe(shaderGlobs.flat()).toSorted(), includes: options.includes ?? [], headers: options.headers ?? [] }).filter(({ units }) => units.length > 0);
                   return (configFile: string) => {
@@ -84,7 +83,7 @@ const plugin = Plugin({
                       return {
                           projects,
                           sources: Array.dedupe([escapeGlob(configFile), ...manifests.map(escapeGlob)]),
-                          listings: Array.dedupe([...checkPatterns, ...groups.flatMap(Struct.get('headers')).filter(NxWorkspace.isWorkspacePath), ...(options.manifests === undefined ? ['**/Package.swift'] : [])]),
+                          listings: Array.dedupe([...options.checks, ...groups.flatMap(Struct.get('headers')).filter(NxWorkspace.isWorkspacePath), ...(options.manifests === undefined ? ['**/Package.swift'] : [])]),
                           environment: [...Metal.variables, 'CACHE_DIR'],
                       };
                   };

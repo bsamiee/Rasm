@@ -2,13 +2,14 @@ use core::f64::consts::TAU;
 use core::iter;
 use std::borrow::Cow;
 
+use criterion::Throughput;
 use geo_types::{LineString, MultiPoint, MultiPolygon, Point, Polygon};
 use geographiclib_rs::{Geodesic, PolygonArea, Winding};
 use itertools::{Itertools as _, iproduct};
 use nalgebra::Point3;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_site::{Boundary, Context, Crs, Position, Transformation, measure};
 use strum::VariantArray as _;
 use uom::si::angle::degree;

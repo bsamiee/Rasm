@@ -16,24 +16,10 @@
         "vite": "catalog:"
     },
     "nx": {
-        "tags": [
-            "bench:headless"
-        ],
         "metadata": {
             "technologies": [
                 "hyperfine"
             ]
-        },
-        "targets": {
-            "bench": {
-                "configurations": {
-                    "profile": {
-                        "args": [
-                            "--mode=profile"
-                        ]
-                    }
-                }
-            }
         }
     }
 }

@@ -21,24 +21,10 @@
         "vite": "catalog:"
     },
     "nx": {
-        "tags": [
-            "bench:headless"
-        ],
         "metadata": {
             "technologies": [
                 "nx"
             ]
-        },
-        "targets": {
-            "bench": {
-                "configurations": {
-                    "profile": {
-                        "args": [
-                            "--mode=profile"
-                        ]
-                    }
-                }
-            }
         }
     }
 }

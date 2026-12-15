@@ -12,7 +12,6 @@
         "@rasm/http": "workspace:*",
         "@rasm/webhooks": "workspace:*",
         "@types/node": "catalog:",
-        "cloudevents": "catalog:",
         "effect": "catalog:",
         "standardwebhooks": "catalog:",
         "vitest": "catalog:"

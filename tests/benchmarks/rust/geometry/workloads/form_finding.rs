@@ -4,11 +4,12 @@ use core::num::NonZero;
 use core::range::RangeInclusive;
 
 use bounded_integer::BoundedU32;
+use criterion::Throughput;
 use itertools::{Itertools as _, iproduct, izip};
 use nalgebra::{DMatrix, DVector, Point3, Vector3};
 use nlopt::Algorithm;
 use nonempty_collections::{NEBTreeMap, nebtm};
-use rasm_bench::{Case, Id, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refused, Size, digest, must};
 use rasm_form_finding::relaxation::{Member, Response};
 use rasm_form_finding::{Goal, Measure, Network, Node, densities, optima, relaxation};
 use rasm_optimization::{Optimizer, Settings};

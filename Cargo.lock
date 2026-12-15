@@ -10752,6 +10752,7 @@ dependencies = [
  "backon",
  "bytes",
  "clap",
+ "criterion",
  "dap-types",
  "derang",
  "futures",
@@ -10783,6 +10784,7 @@ version = "0.0.0"
 dependencies = [
  "arrow",
  "bytes",
+ "criterion",
  "futures",
  "gungraun",
  "itertools 0.16.0",
@@ -10804,6 +10806,7 @@ dependencies = [
  "calamine",
  "color",
  "comemo",
+ "criterion",
  "fontdb 0.23.0",
  "gungraun",
  "image",
@@ -10844,6 +10847,7 @@ dependencies = [
 name = "rasm-bench-drawing"
 version = "0.0.0"
 dependencies = [
+ "criterion",
  "enum-map",
  "gungraun",
  "indexmap 2.15.0",
@@ -10875,6 +10879,7 @@ version = "0.0.0"
 dependencies = [
  "bounded-integer",
  "cavalier_contours",
+ "criterion",
  "fidget",
  "gungraun",
  "itertools 0.16.0",
@@ -10905,6 +10910,7 @@ name = "rasm-bench-geospatial"
 version = "0.0.0"
 dependencies = [
  "bounded-integer",
+ "criterion",
  "gauss-quad",
  "geo-types",
  "geographiclib-rs",
@@ -10931,6 +10937,7 @@ dependencies = [
 name = "rasm-bench-graphs"
 version = "0.0.0"
 dependencies = [
+ "criterion",
  "dugong",
  "enum-map",
  "gungraun",
@@ -10956,6 +10963,7 @@ name = "rasm-bench-interchange"
 version = "0.0.0"
 dependencies = [
  "acadrust",
+ "criterion",
  "gungraun",
  "itertools 0.16.0",
  "kurbo",
@@ -10984,6 +10992,7 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "bytes",
+ "criterion",
  "futures",
  "gungraun",
  "http-body-util",
@@ -11008,6 +11017,7 @@ dependencies = [
  "average",
  "bounded-integer",
  "clarabel",
+ "criterion",
  "datasketches",
  "diffsol",
  "good_lp",
@@ -11041,6 +11051,7 @@ dependencies = [
 name = "rasm-bench-runtime"
 version = "0.0.0"
 dependencies = [
+ "criterion",
  "futures",
  "gungraun",
  "itertools 0.16.0",
@@ -11069,6 +11080,7 @@ name = "rasm-bench-terminal"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "criterion",
  "crossterm",
  "csv",
  "futures",
@@ -11195,7 +11207,6 @@ dependencies = [
  "rstest",
  "serde",
  "serde_json",
- "serde_path_to_error",
  "sysexits",
  "tempfile",
  "thiserror 2.0.21",
@@ -12418,7 +12429,6 @@ dependencies = [
  "regex",
  "rstest",
  "serde_json",
- "serde_path_to_error",
  "sysinfo",
  "tempfile",
  "thiserror 2.0.21",

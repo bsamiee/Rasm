@@ -22,7 +22,7 @@ Files of the C++ workspace, each the one place to edit what it owns:
 |  [12]   | `libs/cpp/<category>/<package>/CMakeLists.txt` | Gate, targets, file sets, and links of one member                          |
 |  [13]   | `tests/libs/cpp/<category>/<package>/`         | Suites of one member, `package/` installing and consuming it               |
 |  [14]   | `tests/benchmarks/cpp/<category>/<suite>/`     | Benchmark executables                                                      |
-|  [15]   | `tests/support/cpp/catch2/`                    | `rasm-test-catch2-main`, `rasm_test`, and `rasm_fuzz_test`                 |
+|  [15]   | `tests/support/cpp/catch2/`                    | `rasm-test-catch2`, `rasm_test`, and `rasm_fuzz_test`                      |
 |  [16]   | `tests/support/cpp/metal/`                     | `rasm-test-metal` and `rasm_test_metallib`                                 |
 |  [17]   | `tests/support/cpp/package/`                   | `test_package` and the `test_consumer` every package consumer calls        |
 |  [18]   | `tests/support/cpp/{bench,rhino,background}/`  | `rasm-bench`, `rasm-rhino-bench`, and `rasm-background`                    |
@@ -292,8 +292,8 @@ Hand runs from the flake shell use the same trees: `cmake --preset <preset>`, `c
 ## [06]-[TESTING]
 
 Suites sit at `tests/libs/cpp/<category>/<package>/` and return before `project(<member>-tests)` where the member is no target or a feature they read is unselected:
-- `rasm-test-catch2-main` supplies `main`, string makers, and matchers, and suites link it
-- `rasm_test(<target> [GPU] [TIMEOUT <seconds>])` registers each Catch2 case at test time as `<target>::<case>` with tags as labels
+- `rasm-test-catch2` supplies string makers and matchers, and `rasm_test` links it with Catch2's own `main`
+- `rasm_test(<target> [GPU] [TIMEOUT <seconds>])` registers each Catch2 case at test time as `<target>::<case>` with tags as labels, failing a case that asserts nothing
 - `rasm_test` runs each Catch2 case as its own CTest process, isolating main-loop startup, and `SKIP_IS_FAILURE` fails a skipped case
 - Suites running GPU work take `GPU`, which runs them one at a time under Metal API and shader validation, where a validation error ends the case
 - `rasm_test_metallib(<target> [DEFINITION <macro>] SOURCES <files> ...)` compiles Metal with `.config/metal.cfg` into `<target>.metallib`

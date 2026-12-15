@@ -6,6 +6,7 @@ use core::range::RangeInclusive;
 use std::sync::LazyLock;
 
 use average::Variance;
+use criterion::Throughput;
 use datasketches::tdigest::TDigest;
 use itertools::{Itertools as _, iproduct};
 use nalgebra::DMatrix;
@@ -13,7 +14,7 @@ use nonempty_collections::{NEBTreeMap, NEVec, nebtm};
 use nuts_rs::DiagNutsSettings;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_stats::descriptive::{Dependence, dependence, quantile};
 use rasm_stats::{Bounds, Interval, Levels, Morris, OpenUnitInterval, Saltelli, Summary, Window, bootstrap, calibrate, convergence};
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};

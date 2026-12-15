@@ -28,7 +28,6 @@ pub use alloc::alloc;
 pub use allocation::{CountingAlloc, Reallocation, Tally};
 pub use case::{Allocation, Case, Held, Id, Pairing, Refuse, Refused, Size, Threads};
 pub use counters::counters;
-pub use criterion::Throughput;
 pub use decode::decoded;
 pub use digest::digest;
 pub use error::{BenchError, must};

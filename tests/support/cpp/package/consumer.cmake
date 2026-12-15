@@ -1,5 +1,5 @@
 include_guard(GLOBAL)
-include("${CMAKE_CURRENT_LIST_DIR}/../../../../.config/cmake/digest.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../../../../.config/cmake/package.cmake")
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
@@ -61,7 +61,6 @@ function(test_consumer package)
     endif()
 
     enable_testing()
-    add_compile_options(-Weverything -Wno-c++98-compat-pedantic -Wno-nullability-extension -Wno-pre-c23-compat)
     set(includes ${inventory})
     list(TRANSFORM includes REPLACE "^(.+)$" "#include \"\\1\"")
     list(JOIN includes "\n" declarations)

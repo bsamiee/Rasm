@@ -6,6 +6,7 @@ use arrow::array::{ArrayRef, DictionaryArray, Int64Array, LargeListArray, Struct
 use arrow::datatypes::{DataType, Field, Fields, Int32Type, Int64Type, Schema, SchemaRef};
 use arrow::record_batch::RecordBatch;
 use bytes::Bytes;
+use criterion::Throughput;
 use futures::executor::block_on;
 use futures::{TryStreamExt as _, stream};
 use itertools::{Itertools as _, iproduct};
@@ -19,7 +20,7 @@ use rand::rngs::ChaCha8Rng;
 use rand::seq::index;
 use rand::{RngExt as _, SeedableRng as _};
 use rasm_arrow::{Column as _, Key, Record, Scan, TablesError, decode, lookup, read, write};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;

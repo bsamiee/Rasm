@@ -24,7 +24,7 @@
             }
         },
         { "plugin": "@rasm/nx-swift", "options": { "outputPath": ".artifacts/swift/{projectName}", "swiftlint": ".config/swiftlint.yml", "targetInputs": { "libs/cpp/graphics/denoising": [".config/cmake/digest.cmake"] } } },
-        { "plugin": "@rasm/nx-metal", "options": { "includes": ["libs/cpp"], "headers": ["{libs/cpp/graphics/{effects,imaging,shading,vector},tests/libs/cpp/graphics,tests/support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,tpp}"] } },
+        { "plugin": "@rasm/nx-metal", "options": { "checks": ["**/*.metal"], "includes": ["libs/cpp"], "headers": ["{libs/cpp/graphics/{effects,imaging,shading,vector},tests/libs/cpp/graphics,tests/support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,tpp}"] } },
         "@rasm/nx-rust",
         { "plugin": "@rasm/nx-cpp", "options": { "outputPath": ".artifacts/cmake/projects/{projectName}", "hostPackages": { "rhino_sdk_cpp": "rhino" } } },
         { "plugin": "@rasm/nx-dotnet", "options": { "workloads": ".config/dotnet/workloads.json" } },

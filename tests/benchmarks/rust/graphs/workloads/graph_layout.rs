@@ -1,13 +1,14 @@
 use core::iter;
 use std::collections::BTreeSet;
 
+use criterion::Throughput;
 use itertools::{Either, Itertools as _, iproduct};
 use kurbo::Rect;
 use petgraph::stable_graph::{NodeIndex, StableDiGraph};
 use petgraph::visit::{EdgeRef as _, IntoEdgeReferences as _};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_graph_layout::{Drawing, Extent, Format, Node, force, layered, write};
 use strum::{IntoStaticStr, VariantArray};
 use uom::si::f64::Length;

@@ -1,4 +1,4 @@
-if(NOT TARGET rasm-handles OR NOT TARGET rasm-test-catch2-main)
+if(NOT TARGET rasm-handles OR NOT TARGET rasm-test-catch2)
     return()
 endif()
 
@@ -16,7 +16,7 @@ target_link_libraries(rasm-handles-model PRIVATE rasm-handles magic_enum::magic_
 
 add_executable(rasm-handles-tests handles_test.cpp)
 target_compile_definitions(rasm-handles-tests PRIVATE RASM_HANDLES_SEED_CORPUS="${CMAKE_CURRENT_SOURCE_DIR}/handles_fuzzer_seed_corpus")
-target_link_libraries(rasm-handles-tests PRIVATE rasm-handles rasm-handles-model rasm-test-catch2-main)
+target_link_libraries(rasm-handles-tests PRIVATE rasm-handles rasm-handles-model)
 rasm_test(rasm-handles-tests)
 
 rasm_fuzz_test(rasm-handles-fuzzer SEEDS "${CMAKE_CURRENT_SOURCE_DIR}/handles_fuzzer_seed_corpus" LIBRARIES rasm-handles-model OPTIONS -max_len=64 -rss_limit_mb=0 -malloc_limit_mb=2048)

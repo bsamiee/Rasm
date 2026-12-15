@@ -4,6 +4,7 @@ use core::num::NonZero;
 use core::range::Range;
 use std::collections::HashMap;
 
+use criterion::Throughput;
 use gauss_quad::GaussLegendre;
 use itertools::{Itertools as _, iproduct};
 use jiff::tz::TimeZone;
@@ -14,7 +15,7 @@ use parry3d_f64::partitioning::BvhBuildStrategy;
 use parry3d_f64::shape::SharedShape;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_proximity::Assembly;
 use rasm_site::{Elevation, Place, Position};
 use rasm_solar_geometry::{Envelope, Occlusion, Refraction, Sensor, SkyMeasure, Sun, envelope, position, sampled, windows};

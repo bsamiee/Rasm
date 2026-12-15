@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use color::{OpaqueColor, Srgb};
+use criterion::Throughput;
 use image::RgbaImage;
 use image_compare::Algorithm;
 use itertools::{Either, iproduct, join};
@@ -21,7 +22,7 @@ use pdf_oxide::editor::SaveOptions;
 use pdf_oxide::layout::TextSpan;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_drawing::pages::{Layer, Page};
 use rasm_drawing::{Color, Element, Glyph, GlyphRun, Path, Pen, Placement, PositiveLength, Region, Resolution, Target};
 use rasm_pdf::{Document, Options, Part, Raster, Standard, Standards, Verdict, assemble, author, compare, convert, extract, fields, overlay, paths, render, save, set_fields, validate};

@@ -1,6 +1,7 @@
 use core::iter;
 use std::collections::BTreeMap;
 
+use criterion::Throughput;
 use itertools::{Itertools as _, iproduct};
 use nalgebra::Point3;
 use nonempty_collections::{NEVec, nev};
@@ -8,7 +9,7 @@ use parry3d_f64::shape::TriMeshFlags;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
 use rasm_bcf::Uuid;
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_drawing::PositiveLength;
 use rasm_ifc::alignment::{Alignment, Evaluation, LinearReference};
 use rasm_ifc::composition::compose;

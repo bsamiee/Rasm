@@ -29,7 +29,6 @@ endforeach()
 
 add_executable(denoiser denoiser.mm)
 target_link_libraries(denoiser PRIVATE rasm-denoising::rasm-denoising OpenImageDenoise::OpenImageDenoise "${metal_framework}" "${foundation_framework}")
-target_compile_options(denoiser PRIVATE -fobjc-arc)
 
 add_test(
     NAME runtime

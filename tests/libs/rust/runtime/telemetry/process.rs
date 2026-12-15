@@ -15,7 +15,7 @@ use crate::{Failure, Missing, directory};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn decode(output: &Output) -> Result<Vec<Value>, Failure> { output.stderr.split(|&byte| byte == b'\n').filter(|line| !line.is_empty()).map(crate::json).collect() }
+fn decode(output: &Output) -> serde_json::Result<Vec<Value>> { output.stderr.split(|&byte| byte == b'\n').filter(|line| !line.is_empty()).map(serde_json::from_slice).collect() }
 
 #[rstest]
 #[case::empty("", None)]
@@ -65,7 +65,7 @@ async fn file_target_flushes_ndjson_and_mirrors_only_warning_text_to_stderr() ->
     let output = rasm_testing::isolated(env!("CARGO_BIN_EXE_telemetry-fixture"), dir.path()).arg("--folder").arg(dir.path()).output().await?;
     assert!(output.status.success(), "fixture status {}; stderr {}", output.status, String::from_utf8_lossy(&output.stderr));
     let file = fs_err::tokio::read_to_string(dir.path().join("telemetry-fixture.log")).await?;
-    let records = file.lines().map(|line| crate::json(line.as_bytes())).try_collect::<Vec<_>>()?;
+    let records = file.lines().map(serde_json::from_str::<Value>).try_collect::<Vec<_>>()?;
     assert_eq!(records.iter().filter_map(|record| record["body"].as_str()).collect::<Vec<_>>(), vec![
         "visible before reload",
         "external warning",
@@ -99,14 +99,14 @@ async fn fixture_exports_trace_and_logs_over_otlp_http_json_with_remote_parent()
     assert!(output.status.success(), "fixture status {}; stderr {}", output.status, String::from_utf8_lossy(&output.stderr));
     let received = server.received_requests().await.ok_or(Failure::Missing(Missing::OtlpRequests))?;
     let traces = received.iter().find(|request| request.url.path() == "/v1/traces").ok_or(Failure::Missing(Missing::OtlpTraceRequest))?;
-    let trace: Value = crate::json(&traces.body)?;
+    let trace: Value = serde_json::from_slice(&traces.body)?;
     let span = &trace["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
     assert_eq!(
         (&span["name"], &span["traceId"], &span["parentSpanId"]),
         (&serde_json::json!("request"), &serde_json::json!("0123456789abcdef0123456789abcdef"), &serde_json::json!("fedcba9876543210"))
     );
     let log_request = received.iter().find(|request| request.url.path() == "/v1/logs").ok_or(Failure::Missing(Missing::OtlpLogRequest))?;
-    let records: Value = crate::json(&log_request.body)?;
+    let records: Value = serde_json::from_slice(&log_request.body)?;
     let request = records["resourceLogs"]
         .as_array()
         .ok_or(Failure::Missing(Missing::ResourceLogs))?

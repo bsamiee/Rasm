@@ -46,6 +46,6 @@ target_sources(rasm-test-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES comput
 target_link_libraries(rasm-test-metal PUBLIC rasm-test-metal-compute rasm-test-catch2)
 
 add_executable(rasm-test-metal-tests compute_harness_test.mm)
-target_link_libraries(rasm-test-metal-tests PRIVATE rasm-test-metal rasm-test-catch2-main)
+target_link_libraries(rasm-test-metal-tests PRIVATE rasm-test-metal)
 rasm_test_metallib(rasm-test-metal-tests SOURCES compute_probe.metal)
 rasm_test(rasm-test-metal-tests GPU TIMEOUT 60)

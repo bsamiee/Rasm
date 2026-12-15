@@ -3,13 +3,14 @@ use core::net::Ipv4Addr;
 use core::time::Duration;
 use std::process::Stdio;
 
+use criterion::Throughput;
 use dap_types::messages::{Events, Message, Request, Response};
 use dap_types::requests::{Attach, Initialize, Request as _, SetBreakpoints, Threads};
 use dap_types::{Breakpoint, Capabilities, SetBreakpointsArguments, SetBreakpointsResponse, SourceBreakpoint, Thread, ThreadsResponse};
 use futures::future::OptionFuture;
 use futures::{TryStreamExt as _, stream};
 use itertools::Itertools as _;
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, decoded, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, decoded, digest, must};
 use rmcp::model::{CallToolResult, object};
 use serde_json::{Value, json};
 use strum::VariantArray;

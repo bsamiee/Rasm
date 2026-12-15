@@ -5,7 +5,6 @@ use std::path::Path;
 use std::process::Output;
 
 use rasm_testing::isolated;
-use serde::de::DeserializeOwned;
 use tokio::process::Command;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -25,8 +24,6 @@ enum Failure {
     Io(#[from] std::io::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
-    #[error(transparent)]
-    JsonPath(#[from] serde_path_to_error::Error<serde_json::Error>),
     #[error(transparent)]
     Csv(#[from] csv::Error),
     #[error(transparent)]
@@ -52,14 +49,6 @@ fn command(directory: &Path, args: &[&str]) -> Command {
 async fn output(args: &[&str]) -> Result<Output, Failure> {
     let directory = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
     Ok(tokio::time::timeout(Duration::from_secs(15), command(directory.path(), args).output()).await??)
-}
-
-fn decoded<T>(bytes: &[u8]) -> Result<T, Failure>
-where T: DeserializeOwned {
-    let mut reader = serde_json::Deserializer::from_slice(bytes);
-    let value = serde_path_to_error::deserialize(&mut reader)?;
-    reader.end()?;
-    Ok(value)
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

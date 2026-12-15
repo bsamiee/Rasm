@@ -13,9 +13,6 @@
         "vite": "catalog:"
     },
     "nx": {
-        "tags": [
-            "bench:headless"
-        ],
         "targets": {
             "bench": {
                 "dependsOn": [

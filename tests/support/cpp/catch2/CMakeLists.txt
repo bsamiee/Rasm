@@ -6,7 +6,7 @@ project(rasm-test-catch2 LANGUAGES CXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-find_package(Catch2 3 CONFIG REQUIRED)
+find_package(Catch2 3 CONFIG REQUIRED GLOBAL)
 find_package(magic_enum CONFIG REQUIRED GLOBAL)
 include(Catch)
 
@@ -15,9 +15,6 @@ include(Catch)
 add_library(rasm-test-catch2 INTERFACE)
 target_sources(rasm-test-catch2 INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES corpus.hpp string_makers.hpp matchers.hpp)
 target_link_libraries(rasm-test-catch2 INTERFACE Catch2::Catch2 magic_enum::magic_enum)
-
-add_library(rasm-test-catch2-main STATIC main.cpp)
-target_link_libraries(rasm-test-catch2-main PUBLIC rasm-test-catch2)
 
 # --- [DISCOVERY] ------------------------------------------------------------------------
 
@@ -30,7 +27,8 @@ function(rasm_test target)
     if(DEFINED test_TIMEOUT)
         list(APPEND properties TIMEOUT "${test_TIMEOUT}")
     endif()
-    catch_discover_tests(${target} DISCOVERY_MODE PRE_TEST TEST_PREFIX "${target}::" ADD_TAGS_AS_LABELS SKIP_IS_FAILURE PROPERTIES ${properties})
+    target_link_libraries(${target} PRIVATE rasm-test-catch2 Catch2::Catch2WithMain)
+    catch_discover_tests(${target} DISCOVERY_MODE PRE_TEST TEST_PREFIX "${target}::" EXTRA_ARGS --warn=NoAssertions ADD_TAGS_AS_LABELS SKIP_IS_FAILURE PROPERTIES ${properties})
     if(test_GPU)
         set(validation "${CMAKE_CURRENT_BINARY_DIR}/${target}-metal-validation.cmake")
         file(

@@ -70,7 +70,7 @@ Layout rules:
 - `libraries/macos/provider.config.ts` records instruction counts and performance-core ratio. Benchmark targets own its code generation dependencies
 - Hosts keep a top-level folder named for the host, with no `hosts/` level, and headless packages of a host stay in their category
 - Products keep one project each, as products differ in dependencies, fixtures, and harness kind
-- Harnesses outside Vitest call `BenchCli` from `cli.ts`, and `@rasm/nx-typescript` infers their `bench` target from it
+- Harnesses outside Vitest export a `BenchCli.make` declaration from `cli.ts`, and `@rasm/nx-typescript` infers their `bench` configurations from the modes it declares
 - Support modules sit in `@rasm/bench/*`, so a category project holds benchmark files and fixtures alone
 
 Series identities come from names, and renaming any level starts a new series:
@@ -130,10 +130,9 @@ Noise sources and their control:
 |  [02]   | JIT tiering mid-run              | Any           | Warmup iterations, fresh-process rounds                   |
 |  [03]   | Efficiency-core scheduling       | Apple silicon | `p_core_ratio` floor, runner job at interactive QoS       |
 |  [04]   | Thermal and frequency scaling    | Mac and Linux | Timing in `paired` sessions alone                         |
-|  [05]   | Shared vCPUs and neighbors       | Linux runners | Smoke and exact counts there, timing on owner's Mac       |
-|  [06]   | V8 compile cache across rounds   | Linux         | `NODE_DISABLE_COMPILE_CACHE=1` in benchmark `test.env`    |
-|  [07]   | Coarse `performance.now()`       | Chromium      | Batches of a millisecond or longer per sample             |
-|  [08]   | Event loop work from other tests | Any           | Vitest benchmark groups run one worker and task at a time |
+|  [05]   | V8 compile cache across rounds   | Any           | `NODE_DISABLE_COMPILE_CACHE=1` in benchmark `test.env`    |
+|  [06]   | Coarse `performance.now()`       | Chromium      | Batches of a millisecond or longer per sample             |
+|  [07]   | Event loop work from other tests | Any           | Vitest benchmark groups run one worker and task at a time |
 
 ## [04]-[MEASUREMENTS]
 
@@ -179,7 +178,7 @@ Measurement rules:
 
 Use `docs/benchmarks/gate.md` for metric classes, statistics, thresholds, baseline keys, the ledger, and hosts.
 
-`@rasm/nx-vitest` infers `bench` on any project holding `*.bench.ts`, with executor `@rasm/nx-vitest:bench`, `cache: false`, `parallelism: false`, and tag `bench:headless`, or `bench:host` where `metadata.host` is set:
+`@rasm/nx-vitest` infers `bench` on any project holding `*.bench.ts`, with executor `@rasm/nx-vitest:bench`, `cache: false`, `parallelism: false`, and tag `bench:host` where `metadata.host` is set, else `bench:headless`:
 
 | [INDEX] | [RUN]                                | [EFFECT]                                                        | [RECORDS]   |
 | :-----: | :----------------------------------- | :-------------------------------------------------------------- | :---------- |
@@ -213,15 +212,6 @@ Paired configuration:
 - `nx` and `adobe` pair one hyperfine call or host session per side per round, under the gate's process floor
 
 Harnesses pass no thresholds, as the gate holds them and its process floor covers hyperfine and host rows.
-
-Runners per configuration:
-
-| [INDEX] | [RUNNER]                      | [CONFIGURATIONS]                                                           |
-| :-----: | :---------------------------- | :------------------------------------------------------------------------- |
-|  [01]   | Hosted `ubuntu-26.04`, x86-64 | `smoke` of affected `bench:headless`, heap counts, `@rasm/bench-typecheck` |
-|  [02]   | Owner's Mac, `macbook-hosts`  | `paired`, heap counts with `instructions`, `adobe` host                    |
-
-Hosted `ubuntu-26.04-arm` and Derby run no TypeScript configuration, as heap counts run on x86-64 and `proc_pid_rusage` exists on macOS alone.
 
 ## [06]-[PATTERNS]
 

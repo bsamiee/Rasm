@@ -48,8 +48,8 @@ One benchmark project holds every process-level suite, as the suites share one t
 
 ```text
 tests/benchmarks/shell/commands/   @rasm/bench-commands: published commands and hooks, headless
-├── package.json                   profile configuration and tags
-├── cli.ts                         entry: shared bench CLI call with suites
+├── package.json                   measured toolchains in metadata.technologies
+├── cli.ts                         entry: BenchCli declaration of suites and modes
 ├── suites.ts                      suite rows: argv, parameters, setup, prepare, oracle
 └── inputs/                        recorded protocol and hook messages
 tests/support/typescript/bench/command.ts             CommandSession: scratch folder, fixed env, oracle output
@@ -58,7 +58,7 @@ tests/support/typescript/bench/command.ts             CommandSession: scratch fo
 Project shape follows the bench layout rule, one project per build unit a host or toolchain separates, with suites as the inner axis:
 - `Hyperfine.measure` builds each hyperfine call here and in `@rasm/bench-nx` with named host metrics and `extendEnv: false`
 - `CommandSession` holds the scratch folder, fixed environment, and oracle output files
-- `cli.ts` calls `BenchCli` from `@rasm/bench/cli`, so the project holds its suite table alone
+- `cli.ts` exports its `BenchCli.make` declaration from `@rasm/bench/cli`, which runs the CLI when `cli.ts` is the process entry, so the project holds its suite table alone
 - Drivers stay TypeScript, as `BenchGate`, `Suite`, and `Policy` are TypeScript and Rasm manifests hold no `scripts` or `project.json`
 
 Names inside the project:
@@ -137,10 +137,9 @@ Measurements outside the gate:
 Use `docs/benchmarks/gate.md` for metric classes, statistics, thresholds, baseline keys, the ledger, and hosts.
 
 `@rasm/nx-typescript` infers `bench` on every project depending on the `benchHarness` package and holding its `cli.ts` entry, as for `@rasm/bench-nx`:
-- Inferred configurations: `smoke`, `update`, and `update-force` pass `--mode`, and `paired` passes `--base-ref` with the workspace base
-- `package.json` adds `profile` (`--mode=profile`) to the inferred target
+- Configurations follow the modes `cli.ts` declares: each mode but `default` passes `--mode`, an update mode adds `<mode>-force` with `--forceBaselineReset`, and a gated `default` adds `paired` with `--base-ref` at the workspace base
 - Drivers build each measured command before its oracle run
-- Tags: `bench:headless`, with `metadata.technologies` naming the measured toolchains
+- Tags: `bench:headless`, as every measured command runs without an application process and the project sets no `metadata.host`, with `metadata.technologies` naming the measured toolchains
 
 | [INDEX] | [RUN]                                           | [EFFECT]                                                        | [RECORDS]                |
 | :-----: | :---------------------------------------------- | :-------------------------------------------------------------- | :----------------------- |
@@ -164,15 +163,6 @@ Paired runs:
 - One round is one fresh `hyperfine` call per side and row, each row's value the median of its `--runs`
 - Rounds run in ABBA order, and pairs with differing row lists or `--runs` are refused
 - Pairs number `n ≥ max(6, ⌊log₂(2m / alpha)⌋ + 1)` for m timed series in the suite, per gate.md [03]
-
-Runners per configuration:
-
-| [INDEX] | [RUNNER]                      | [CONFIGURATIONS]                         |
-| :-----: | :---------------------------- | :--------------------------------------- |
-|  [01]   | Hosted `ubuntu-26.04`, x86-64 | `smoke`                                  |
-|  [02]   | Owner's Mac, `macbook-hosts`  | `paired`, default run of suite `startup` |
-
-Shell suites need no `bench:host` tag, as every measured command runs without an application process.
 
 ## [06]-[PATTERNS]
 

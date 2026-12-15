@@ -38,6 +38,7 @@ harness = false
 calamine                   = { workspace = true }
 color                      = { workspace = true }
 comemo                     = { workspace = true }
+criterion                  = { workspace = true }
 fontdb                     = { workspace = true }
 gungraun                   = { workspace = true }
 image                      = { workspace = true }

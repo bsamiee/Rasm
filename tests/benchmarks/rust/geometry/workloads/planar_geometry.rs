@@ -2,11 +2,12 @@ use core::f64::consts::{PI, TAU};
 use core::iter;
 
 use cavalier_contours::polyline::{BooleanOp, PlineSource as _};
+use criterion::Throughput;
 use itertools::{Either, Itertools as _, iproduct};
 use nalgebra::{Point2, Vector2};
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_planar_geometry::{Closure, Polyline, Region, Station, Triangulation, boolean, intersections, region, voronoi};
 use spade::RefinementParameters;
 use strum::{IntoStaticStr, VariantArray};

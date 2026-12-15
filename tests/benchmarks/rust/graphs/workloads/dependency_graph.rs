@@ -2,6 +2,7 @@ use core::cmp::Reverse;
 use core::iter;
 use std::collections::{BTreeSet, HashMap};
 
+use criterion::Throughput;
 use enum_map::EnumMap;
 use itertools::{Itertools as _, iproduct};
 use petgraph::Direction;
@@ -9,7 +10,7 @@ use petgraph::acyclic::Acyclic;
 use petgraph::algo::is_cyclic_directed;
 use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph};
 use petgraph::visit::{Dfs, EdgeRef as _, IntoEdgeReferences as _, Visitable as _, Walker as _};
-use rasm_bench::{Allocation, Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Allocation, Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_dependency_graph::cycles::{self, Torn};
 use rasm_dependency_graph::{Connected, Event, Float, Inputs, Outcome, Precedence, Schedule, connect, evaluation, propagate, redundant, schedule, topological};
 use strum::{IntoStaticStr, VariantArray};

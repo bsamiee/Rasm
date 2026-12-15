@@ -36,6 +36,7 @@ harness = false
 
 [dev-dependencies]
 bounded-integer     = { workspace = true }
+criterion           = { workspace = true }
 gauss-quad          = { workspace = true }
 geo-types           = { workspace = true }
 geographiclib-rs    = { workspace = true }

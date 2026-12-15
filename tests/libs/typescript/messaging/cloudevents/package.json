@@ -7,7 +7,6 @@
         "@effect/vitest": "catalog:",
         "@rasm/cloudevents": "workspace:*",
         "@types/node": "catalog:",
-        "cloudevents": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"
     }

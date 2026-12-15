@@ -3,13 +3,14 @@ use core::iter;
 use core::num::NonZero;
 use core::range::RangeInclusive;
 
+use criterion::Throughput;
 use itertools::iproduct;
 use nalgebra::{DMatrix, DVector, Matrix2xX};
 use ndarray::{Array1, Array2, Array3};
 use nonempty_collections::nev;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_numerical_analysis::{
     Domain, Extrapolation, GridAxis, Interpolant, Kernel, Method, Observations, Prediction, Reading, Settings, Spline, curve, evaluate, grid, integrate, interpolate, krige, predict, roots,
     triangulate,

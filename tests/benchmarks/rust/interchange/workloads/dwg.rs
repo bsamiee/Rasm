@@ -7,9 +7,10 @@ use acadrust::entities::{EntityType, Insert, Line, Spline, SplineFlags, Viewport
 use acadrust::objects::{Layout, ObjectType, PlotPaperUnits};
 use acadrust::tables::BlockRecord;
 use acadrust::{CadDocument, DwgReadOptions, DxfVersion, ReadOutcome, Vector3};
+use criterion::Throughput;
 use itertools::{Itertools as _, iproduct};
 use kurbo::{PathEl, Rect, Shape as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_drawing::pages::Layer;
 use rasm_drawing::{Element, Path, PositiveLength};
 use rasm_dwg::linework::{Authoring, Projection, drawing, layers};

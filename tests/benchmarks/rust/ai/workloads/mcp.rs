@@ -5,12 +5,13 @@ use std::io;
 use std::sync::Arc;
 
 use bytes::Bytes;
+use criterion::Throughput;
 use futures::future::{join, join_all};
 use futures::{FutureExt as _, stream};
 use itertools::{Itertools as _, iproduct};
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_mcp::{Connection, Hub, McpError, Report, ResourceRouter, Router, Routers, Row, Server, Settings};
 use reqwest::{Client, StatusCode};
 use rmcp::handler::server::tool::{IntoCallToolResult as _, ToolRoute, ToolRouter};

@@ -32,8 +32,6 @@ enum Failure {
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error(transparent)]
-    JsonField(#[from] serde_path_to_error::Error<serde_json::Error>),
-    #[error(transparent)]
     Toml(#[from] toml::de::Error),
     #[error(transparent)]
     Utf8(#[from] core::str::Utf8Error),

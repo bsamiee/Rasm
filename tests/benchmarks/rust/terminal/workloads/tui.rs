@@ -3,6 +3,7 @@ use std::io::{self, PipeReader};
 use std::os::fd::{AsFd as _, OwnedFd};
 use std::process::{Child, Command};
 
+use criterion::Throughput;
 use itertools::iproduct;
 use nix::errno::Errno;
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
@@ -11,7 +12,7 @@ use nix::pty::{OpenptyResult, Winsize, openpty};
 use nix::unistd::{read, write};
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use strum::{IntoStaticStr, VariantArray};
 
 // --- [TYPES] ---------------------------------------------------------------------------

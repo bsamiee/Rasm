@@ -2,6 +2,7 @@ use core::iter;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
+use criterion::Throughput;
 use itertools::{Itertools as _, iproduct, izip};
 use leiden_rs::{LeidenConfig, QualityType};
 use petgraph::algo::{dijkstra, dinics, maximum_matching};
@@ -10,7 +11,7 @@ use petgraph::stable_graph::{NodeIndex, StableDiGraph, StableUnGraph};
 use petgraph::visit::{Bfs, EdgeRef, IntoEdgeReferences as _, Walker as _};
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_network_analysis::{Cardinality, Catchment, Centrality, Communities, Flow, Route, catchment, communities, geodesic, matching, maximum, min_cut, route};
 use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;

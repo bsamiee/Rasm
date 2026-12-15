@@ -37,6 +37,7 @@ harness = false
 [dev-dependencies]
 bounded-integer        = { workspace = true }
 cavalier_contours      = { workspace = true }
+criterion              = { workspace = true }
 fidget                 = { workspace = true }
 gungraun               = { workspace = true }
 itertools              = { workspace = true }

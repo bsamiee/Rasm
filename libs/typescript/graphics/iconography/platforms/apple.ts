@@ -28,6 +28,7 @@ const SHAPES = { circles: ['watchOS'], squares: ['iOS', 'macOS'] } as const;
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Weights = Schema.Struct(Struct.Record(['extent', 'stroke'], Schema.Finite.check(Schema.isGreaterThan(0))));
+const Options = Weights.mapFields(Struct.assign({ theme: Schema.optionalKey(Schema.Union([Theme, Theme.Schemes])), background: Schema.optionalKey(Schema.Union([Color.FromInput, Schema.Struct(Struct.Record(['light', 'dark'], Color.FromInput))])) }));
 const Alpha = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const Tone = Schema.Union([
     Schema.TemplateLiteralParser([Schema.Literals(Struct.keys(SPACES)), ':', Schema.Finite, ',', Schema.Finite, ',', Schema.Finite, ',', Alpha]).pipe(
@@ -91,10 +92,11 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
 
     static readonly Document = Document;
     static readonly Color = Tone;
+    static readonly Options = Options;
 
     // --- [CONSTRUCTORS]
 
-    static readonly build = Effect.fn('IconComposer.build')(function* (icon: Icon, { extent, stroke, theme, background }: { readonly extent: number; readonly stroke: number; readonly theme?: Theme | typeof Theme.Schemes.Type; readonly background?: Color | { readonly light: Color; readonly dark: Color } }) {
+    static readonly build = Effect.fn('IconComposer.build')(function* (icon: Icon, { extent, stroke, theme, background }: typeof Options.Type) {
         const subject = Master.subject(icon.largest);
         yield* decodeWeights({ extent, stroke }).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: Number.isFinite(extent) && extent > 0 ? 'stroke' : 'extent', value: `${Number.isFinite(extent) && extent > 0 ? stroke : extent}` }, subject)));
         const ink = yield* (yield* Renderer).ink(icon);

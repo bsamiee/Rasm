@@ -757,7 +757,7 @@ local configured: Mapping<String, Step> = new {
   when (macOS) {
     ["metal"] = new Dependent {
       local metal = pluginOptions("@rasm/nx-metal")
-      local checks = metal.getPropertyOrNull("checks")?.toList() ?? List("**/*.metal")
+      local checks = metal.checks.toList()
       local runner = "products/developer/nx/metal/metal.ts"
       local config = ".config/metal.cfg"
       local manifest = "Package.swift"

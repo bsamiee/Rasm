@@ -1,10 +1,11 @@
+use criterion::Throughput;
 use enum_map::EnumMap;
 use itertools::{Itertools as _, iproduct};
 use kurbo::{BezPath, ParamCurve as _, Point, Rect, Shape as _};
 use nalgebra::{Isometry3, Orthographic3, Point2, Unit, UnitVector3, Vector3};
 use parry3d_f64::math::Vector;
 use parry3d_f64::shape::TriMesh;
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_drawing::{Class, Deflection, Edge, EdgeKind, Linetype, Pen, Visibility};
 use rasm_drawing_views::{Body, Projection, View, edges, faces, sections, shadows, strokes};
 use rasm_mesh::{Extrusion, Solid};

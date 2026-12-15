@@ -15,7 +15,7 @@ Plugin rules, globs, metadata, `targetDefaults`, and what Nx does with each:
 - Nx resolves workspace-plugin executors from source outside `node_modules`, so `executors.json` keeps published `./dist` paths with no setup build
 - Nx's `package-json` plugin adds `@nx/js:release-publish` to non-private manifests, and a row naming another executor replaces the inferred target
 - `targetDefaults["@nx/js:release-publish"]` restamps executor `@rasm/nx:release-publish` with `dependsOn: ["..."]` as a merge guard
-- Projects carry only tags conformance option `allowedTags` lists, `release` marking versioned projects
+- Projects carry only tags conformance option `allowedTags` lists, `release` marking versioned projects and `bench:host` or `bench:headless` marking each `bench` owner by its `metadata.host`
 - OS, technology, host, and engine facts live in project `metadata` (`platforms`, `technologies`, `host`, `engines`)
 - Plugin globs match only project marker files, and plugins read side files inside `createNodes` and hash them into their cache key
 - Graph plugins parse manifests and project files in TypeScript, and start a toolchain only for facts its evaluation alone decides

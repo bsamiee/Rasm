@@ -6,10 +6,11 @@ use std::process::Stdio;
 
 use backon::{ConstantBuilder, Retryable as _};
 use bytes::Bytes;
+use criterion::Throughput;
 use futures::future::join_all;
 use futures::{StreamExt as _, TryStreamExt as _, stream};
 use itertools::iproduct;
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use reqwest::{Client, Response};
 use rmcp::model::{CallToolRequestMethod, ConstString as _, object};
 use serde_json::json;

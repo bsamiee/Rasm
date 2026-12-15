@@ -41,6 +41,7 @@ bench = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
+criterion                          = { workspace = true }
 futures                            = { workspace = true }
 gungraun                           = { workspace = true }
 itertools                          = { workspace = true }

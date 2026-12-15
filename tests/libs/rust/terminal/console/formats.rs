@@ -3,7 +3,7 @@ use core::str;
 use rstest::rstest;
 use serde_json::{Value, json};
 
-use crate::{Failure, decoded, output};
+use crate::{Failure, output};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -14,14 +14,14 @@ use crate::{Failure, decoded, output};
 async fn json_is_one_complete_array(#[case] count: &str, #[case] length: usize) -> Result<(), Failure> {
     let got = output(&["--format", "json", "rows", "--count", count]).await?;
     let expected = Vec::from_fn(length, |id| json!({"id": id, "label": "oak"}));
-    assert_eq!((got.status.code(), decoded::<Vec<Value>>(&got.stdout)?), (Some(0), expected));
+    assert_eq!((got.status.code(), serde_json::from_slice::<Value>(&got.stdout)?), (Some(0), Value::from(expected)));
     Ok(())
 }
 
 #[tokio::test]
 async fn default_json_lines_keep_every_record_across_batch_boundary() -> Result<(), Failure> {
     let got = output(&["rows", "--count", "257"]).await?;
-    let rows = str::from_utf8(&got.stdout)?.lines().map(|line| decoded::<Value>(line.as_bytes())).try_collect::<Vec<_>>()?;
+    let rows = str::from_utf8(&got.stdout)?.lines().map(serde_json::from_str::<Value>).try_collect::<Vec<_>>()?;
     let expected = Vec::from_fn(257, |id| json!({"id": id, "label": "oak"}));
     assert_eq!((got.status.code(), rows), (Some(0), expected));
     Ok(())
@@ -44,7 +44,7 @@ async fn csv_writes_one_header_and_all_rows_across_batches() -> Result<(), Failu
 async fn json_rejects_only_bad_item_without_corrupting_array(#[case] scenario: &str) -> Result<(), Failure> {
     let got = output(&["--format", "json", scenario]).await?;
     assert_eq!(got.status.code(), Some(65));
-    assert_eq!(decoded::<Value>(&got.stdout)?, json!([{"id": 1, "label": "before"}, {"id": 3, "label": "after"}]));
+    assert_eq!(serde_json::from_slice::<Value>(&got.stdout)?, json!([{"id": 1, "label": "before"}, {"id": 3, "label": "after"}]));
     Ok(())
 }
 
@@ -55,7 +55,7 @@ async fn json_rejects_only_bad_item_without_corrupting_array(#[case] scenario: &
 async fn jsonl_rejects_only_bad_item_without_emitting_partial_line(#[case] scenario: &str) -> Result<(), Failure> {
     let got = output(&["--format", "jsonl", scenario]).await?;
     assert_eq!(got.status.code(), Some(65));
-    let rows = str::from_utf8(&got.stdout)?.lines().map(|line| decoded::<Value>(line.as_bytes())).try_collect::<Vec<_>>()?;
+    let rows = str::from_utf8(&got.stdout)?.lines().map(serde_json::from_str::<Value>).try_collect::<Vec<_>>()?;
     assert_eq!(rows, [json!({"id": 1, "label": "before"}), json!({"id": 3, "label": "after"})]);
     Ok(())
 }

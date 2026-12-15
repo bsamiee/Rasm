@@ -4,6 +4,7 @@ use core::sync::atomic::AtomicBool;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use criterion::Throughput;
 use diffsol::{
     FaerContext, FaerSparseMat, FaerVec, NonLinearOp as _, OdeEquations as _, OdeEquationsAdjoint, OdeEquationsImplicitAdjoint, OdeEquationsImplicitSens, OdeSolverProblem, Vector as _,
     VectorCommon as _,
@@ -16,7 +17,7 @@ use petgraph::graph::{EdgeIndex, NodeIndex, UnGraph};
 use petgraph::visit::EdgeRef as _;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Allocation, Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Allocation, Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_dynamic_simulation::master::{self, Subsystem};
 use rasm_dynamic_simulation::ode::{self, Method};
 use rasm_dynamic_simulation::{Connection, DynamicsError, Endpoint, Grid, Network, Node, Options, Parameter, Port, Trajectory, fmu, instance, parameters, problem, steady};

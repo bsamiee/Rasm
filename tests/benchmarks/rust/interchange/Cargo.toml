@@ -36,6 +36,7 @@ harness = false
 
 [dev-dependencies]
 acadrust             = { workspace = true }
+criterion            = { workspace = true }
 gungraun             = { workspace = true }
 itertools            = { workspace = true }
 kurbo                = { workspace = true }

@@ -39,7 +39,6 @@ rasm-testing          = { workspace = true }
 regex                 = { workspace = true }
 rstest                = { workspace = true }
 serde_json            = { workspace = true }
-serde_path_to_error   = { workspace = true }
 sysinfo               = { workspace = true }
 tempfile              = { workspace = true }
 thiserror             = { workspace = true }

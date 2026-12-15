@@ -37,6 +37,7 @@ harness = false
 [dev-dependencies]
 axum           = { workspace = true }
 bytes          = { workspace = true }
+criterion      = { workspace = true }
 futures        = { workspace = true }
 gungraun       = { workspace = true }
 http-body-util = { workspace = true }

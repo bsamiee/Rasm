@@ -1,11 +1,12 @@
 use core::{array, iter};
 
 use calamine::{Data, ExcelDateTime, ExcelDateTimeType, Range, RangeDeserializerBuilder, Reader as _};
+use criterion::Throughput;
 use itertools::iproduct;
 use jiff::{SignedDuration, civil};
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_workbooks::{fill, open, recalculate, records, writing};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;

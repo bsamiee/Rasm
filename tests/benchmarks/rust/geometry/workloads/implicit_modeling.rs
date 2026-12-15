@@ -3,13 +3,14 @@ use core::iter;
 use core::num::NonZero;
 use core::range::RangeInclusive;
 
+use criterion::Throughput;
 use fidget::context::Tree;
 use itertools::{Itertools as _, iproduct};
 use nalgebra::{Matrix3, Point3, Vector3};
 use parry3d_f64::mass_properties::details::trimesh_signed_volume_and_center_of_mass;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_implicit_modeling::{Boundary, Domain, Evaluation, Field, Lattice, Shape, UnitCell, bounds, lattice, mesh, project, sample};
 use strum::{IntoStaticStr, VariantArray};
 

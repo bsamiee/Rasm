@@ -5,11 +5,12 @@ use core::time::Duration;
 use std::io;
 use std::process::Stdio;
 
+use criterion::Throughput;
 use futures::future::join_all;
 use itertools::iproduct;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use strum::{IntoStaticStr, VariantArray};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::process::Command;

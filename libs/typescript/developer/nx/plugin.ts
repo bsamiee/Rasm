@@ -83,6 +83,7 @@ const SCOPED_EXECUTORS = new Set(['run', 'clean', 'upgrade'].map((n) => `${NxWor
 const SPREAD_OPTION_KEYS = new Set(['commands', 'directories', 'folders', 'patterns', 'cacheCommands', 'cacheFolders', 'cachePatterns']);
 const CLEAN_TARGET_FIELDS = ['configurations', 'dependsOn', 'parallelism', 'metadata'] as const;
 const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as const;
+const BENCH_TAGS = { hosted: 'bench:host', headless: 'bench:headless' } as const;
 const DECLARATION_FILE = /\.d\.[cm]?ts$/v;
 const TS_SOURCE = /\.[cm]?tsx?$/v;
 const TYPE_ONLY_IMPORT = /^[\s--[\n\r\u{2028}\u{2029}]]*(?:export|import)\s+(?:type\s+(?:(?!\s)[\s\S]*?from\s+)?|\{\s*type\s[^,\}]+(?:,\s*type\s[^,\}]+)*(?:,\s*)?\}\s*from\s+)["'][^"']+["']\s*;?/gmv;
@@ -91,11 +92,15 @@ const TYPE_ONLY_IMPORT = /^[\s--[\n\r\u{2028}\u{2029}]]*(?:export|import)\s+(?:t
 
 const ProjectName = Schema.Struct({ name: Schema.NonEmptyString });
 const PackageName = Schema.Union([Schema.Struct({ nx: ProjectName }), ProjectName]);
+const HostMetadata = Schema.Struct({ metadata: Schema.Struct({ host: Schema.NonEmptyString }) });
+const DeclaredHost = Schema.Union([Schema.Struct({ nx: HostMetadata }), HostMetadata]);
 const DeclaredTargets = Schema.Struct({ targets: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
 const PackageTargets = Schema.Struct({ nx: DeclaredTargets.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ targets: {} }))) });
 const DigestEntry = Schema.Struct({ files: Schema.Array(Schema.String), hashes: Schema.String.pipe(Schema.NullOr, Schema.Array), manifest: Schema.optionalKey(Schema.String), manifestHash: Schema.String, code: Schema.String });
 const decodeTargetOverrides = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.NonEmptyString));
 const decodeDigestCache = Schema.decodeUnknownOption(DigestEntry);
+const decodeHost = Schema.decodeUnknownOption(HostMetadata);
+const decodeDeclaredHost = Schema.decodeUnknownOption(DeclaredHost);
 const decodeStatedOutputs = Schema.decodeUnknownOption(Schema.Struct({ outputs: Schema.Array(Schema.Unknown) }));
 const decodePlatforms = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown));
 const isPlatform = Schema.is(NxWorkspace.Platform);
@@ -614,7 +619,7 @@ const Plugin = Object.assign(
                         const explicitEmpty = quoted.inputs !== undefined && Array.isReadonlyArrayEmpty(quoted.inputs);
                         const declaredInputs = explicitEmpty ? quoted.inputs : (quoted.inputs ?? (moduleInputs.length > 0 || external.length > 0 ? ['default', '^default'] : undefined));
                         const narrowed = !explicitEmpty && (quoted.executor ?? quoted.command) !== undefined && (quoted.inputs !== undefined || external.length > 0) && declaredInputs?.some(Predicate.hasProperty('externalDependencies')) === false;
-                        const inputs = declaredInputs === undefined ? undefined : [...declaredInputs, ...(explicitEmpty ? [] : [...(narrowed ? [{ externalDependencies: external }] : []), ...moduleInputs])];
+                        const inputs = declaredInputs === undefined ? undefined : joinInputs([...declaredInputs, ...(explicitEmpty ? [] : [...(narrowed ? [{ externalDependencies: external }] : []), ...moduleInputs])]);
                         const configured: TargetConfiguration = hasRelease && name === RELEASE_PUBLISH ? { ...quoted, configurations: { release: {}, ...quoted.configurations } } : quoted;
                         const tech = spec.technology !== undefined && !suppressed.has(name) && configured.metadata?.technologies === undefined ? { metadata: { technologies: [spec.technology], ...configured.metadata } } : {};
                         return { name, target: { ...configured, ...(inputs !== undefined && { inputs }), ...tech } satisfies TargetConfiguration, ownModules };
@@ -636,7 +641,12 @@ const Plugin = Object.assign(
                     const described: NonNullable<ProjectConfiguration['metadata']> = { ...Struct.omit(metadata ?? {}, ['platforms']), ...Option.match(platforms, { onNone: () => ({}), onSome: (h) => ({ platforms: h }) }) };
                     const rest = { ...Struct.omit(project, ['targets', 'clean', 'release', 'metadata']), ...(Struct.keys(described).length > 0 && { metadata: described }) };
                     const techMeta = spec.technology !== undefined && rest.metadata?.technologies === undefined ? { metadata: { technologies: [spec.technology], ...rest.metadata } } : {};
-                    const out: Omit<ProjectConfiguration, 'root'> = { ...rest, ...(hasRelease && { tags: Array.dedupe([...(rest.tags ?? []), 'release']), release: resolvedRelease }), ...techMeta, ...(Struct.keys(targets).length > 0 && { targets }) };
+                    const benchTags =
+                        resolveTargetName(raw, 'bench') in targets
+                            ? [Option.isSome(decodeHost({ metadata })) || PROJECT_MANIFESTS.some((manifest) => Option.isSome(Option.liftThrowable(readJsonFile)(join(workspaceRoot, root, manifest)).pipe(Option.flatMap(decodeDeclaredHost)))) ? BENCH_TAGS.hosted : BENCH_TAGS.headless]
+                            : [];
+                    const tags = Array.dedupe([...(rest.tags ?? []), ...(hasRelease ? ['release'] : []), ...benchTags]);
+                    const out: Omit<ProjectConfiguration, 'root'> = { ...rest, ...(tags.length > 0 && { tags }), ...(hasRelease && { release: resolvedRelease }), ...techMeta, ...(Struct.keys(targets).length > 0 && { targets }) };
                     return { root, moduleFiles: Array.dedupe(finalizedRows.flatMap(Struct.get('ownModules'))), project: out };
                 });
                 const configured = Record.fromEntries(own.map(({ root, project }) => [root, project] as const));

@@ -1,6 +1,7 @@
 use core::f64::consts::FRAC_PI_4;
 use core::iter;
 
+use criterion::Throughput;
 use itertools::{Itertools as _, iproduct};
 use kurbo::{Affine, BezPath, Cap, Join, Line, ParamCurve as _, ParamCurveArclen as _, PathEl, PathSeg, Point, Rect, Shape as _, Vec2};
 use linesweeper::topology::ContourIdx;
@@ -8,7 +9,7 @@ use linesweeper::{BinaryOp, FillRule};
 use nonempty_collections::nev;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_drawing::{
     Alignment, Dashes, Deflection, Descriptor, Element, Family, Linetype, MiterLimit, Path, Pattern, Pen, Placement, Region, Side, Target, cleanup, hatches, regions, strokes, transform,
 };

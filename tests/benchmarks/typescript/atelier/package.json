@@ -16,9 +16,6 @@
         "vite": "catalog:"
     },
     "nx": {
-        "tags": [
-            "bench:host"
-        ],
         "metadata": {
             "host": "adobe"
         }

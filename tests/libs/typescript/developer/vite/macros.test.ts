@@ -40,15 +40,13 @@ it.for([
     expect(Schema.decodeSync(Receipt)(stdout)).toStrictEqual({ count: 38, label: 'macro.mjs' });
 });
 
-it('does not initialize the macro runner for ordinary imports or code without attributes', async () => {
+it('does not load macro modules for ordinary imports or code without attributes', async () => {
     using folder = mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-macros-'));
     const entry = join(folder.path, 'entry.js');
-    const init = vi.fn<() => void>();
-    const resolve = vi.fn<() => string>(() => 'unused');
-    const load = vi.fn<() => { readonly label: string }>(() => ({ label: 'wrong' }));
+    const load = vi.fn<(path: string) => Promise<Readonly<Record<string, unknown>>>>(() => Promise.resolve({ label: 'wrong' }));
     await Promise.all([writeFile(join(folder.path, 'module.js'), 'export const label = "ordinary";'), writeFile(entry, 'import { label } from "./module.js"; console.log(JSON.stringify({ count: 17, label }));')]);
-    await build({ configFile: false, root: folder.path, logLevel: 'silent', plugins: [macros({ runner: { init, resolve, import: load } })], build: { rolldownOptions: { input: entry, output: { entryFileNames: 'receipt.mjs' } } } });
+    await build({ configFile: false, root: folder.path, logLevel: 'silent', plugins: [macros({ load })], build: { rolldownOptions: { input: entry, output: { entryFileNames: 'receipt.mjs' } } } });
 
     expect(Schema.decodeSync(Receipt)(execFileSync(execPath, [join(folder.path, 'dist', 'receipt.mjs')], { encoding: 'utf-8' }))).toStrictEqual({ count: 17, label: 'ordinary' });
-    expect([init.mock.calls, resolve.mock.calls, load.mock.calls]).toStrictEqual([[], [], []]);
+    expect(load.mock.calls).toStrictEqual([]);
 });

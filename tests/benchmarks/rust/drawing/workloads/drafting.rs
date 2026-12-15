@@ -4,6 +4,7 @@ use core::num::NonZero;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use criterion::Throughput;
 use enum_map::EnumMap;
 use indexmap::IndexMap;
 use itertools::{Itertools as _, iproduct};
@@ -13,7 +14,7 @@ use nonempty_collections::NEVec;
 use parlance::{FontFamily, GenericFamily};
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_drafting::dimensions::{self, Dimension, Measure, Orientation};
 use rasm_drafting::notation::{self, Denominator, Inches, Increment, Sign, Subdivision};
 use rasm_drafting::{Annotation, Arrowhead, Head, IncludedAngle, Label, Layer, Lettering, Note, Output, Set, Sheet, Style, Terminator, Typesetter, Viewport, compose, draw, leaders};
