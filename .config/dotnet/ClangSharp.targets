@@ -37,7 +37,16 @@
         </ItemGroup>
     </Target>
 
-    <Target Name="PrepareBindingSets" DependsOnTargets="ListBindingSets" Condition="'@(BindingHeader)' != '' and '$(DesignTimeBuild)' != 'true'">
+    <Target Name="ListBindingHelpers" DependsOnTargets="ListBindingSets" Condition="'@(BindingHeader)' != '' and '$(DesignTimeBuild)' != 'true'" Outputs="%(_BindingSet.Namespace)">
+        <PropertyGroup>
+            <_BindingNamespaceSets>@(_BindingSet)</_BindingNamespaceSets>
+        </PropertyGroup>
+        <ItemGroup>
+            <_BindingHelper Include="$([System.Text.RegularExpressions.Regex]::Match('$(_BindingNamespaceSets)', '^[^;]+').Value)" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="PrepareBindingSets" DependsOnTargets="ListBindingHelpers" Condition="'@(BindingHeader)' != '' and '$(DesignTimeBuild)' != 'true'">
         <ItemGroup>
             <_BindingOrphan Include="@(_BindingRemap)" />
             <_BindingOrphan Remove="@(_BindingSet)" MatchOnMetadata="MethodClassName" />
@@ -53,8 +62,9 @@
             <Output TaskParameter="ConsoleOutput" ItemName="_BindingToolVersion" />
         </Exec>
         <ItemGroup>
-            <_BindingArgument Include="@(_BindingSet->'--language $(_BindingLanguage) --std $(_BindingStandard) --additional -Werror --resource-directory &quot;$(_BindingResources)&quot; --config types=unix --generate helper-types --generate generated-code=type --generate enum-member-type-name=false --generate file-scoped-namespaces --log exclusions')" KeepMetadata="MethodClassName" />
+            <_BindingArgument Include="@(_BindingSet->'--language $(_BindingLanguage) --std $(_BindingStandard) --additional -Werror --resource-directory &quot;$(_BindingResources)&quot; --config types=unix --generate generated-code=type --generate enum-member-type-name=false --generate file-scoped-namespaces --log exclusions')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingFlag->'--additional %(Identity)')" MethodClassName="%(_BindingSet.Identity)" />
+            <_BindingArgument Include="@(_BindingHelper->'--generate helper-types')" MethodClassName="%(_BindingHelper.Identity)" />
             <_BindingArgument Include="@(_BindingLibrary->'--generate disable-runtime-marshalling --library-path &quot;%(LibraryPath)&quot;')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingSet->HasMetadata('IncludeDirectory')->'--include-directory &quot;%(IncludeDirectory)&quot;')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(BindingHeader->'--file &quot;%(FullPath)&quot;')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
