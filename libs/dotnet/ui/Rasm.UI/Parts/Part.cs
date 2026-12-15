@@ -190,7 +190,7 @@ public closed record Part {
         private Tracking<(Selection Value, Seq<Key> Order, Option<Figure> Outline)> Picking(Key hit, HitTarget aim, Seq<(Key Key, SKRect Frame)> tiles)
             => Tracking(Reordering.IsSome ? CursorShape.Grab : CursorShape.Default) with {
                 Step = (start, next) => next is Gesture.Press moved ? Some(Picked(start, moved, hit, aim, tiles)) : None,
-                Lifted = state => Lifted.Map(_ => (Transfer)new Transfer.Keys(Paths(aim.Owner.Layout, Moving(state.Value, hit)))),
+                Lifted = state => Lifted.Map(lift => lift(Moving(state.Value, hit))),
             };
 
         private (Selection Value, Seq<Key> Order, Option<Figure> Outline) Picked((Selection Value, Seq<Key> Order, Option<Figure> Outline) start, Gesture.Press moved, Key hit, HitTarget aim, Seq<(Key Key, SKRect Frame)> tiles)
@@ -722,7 +722,7 @@ public closed record Part {
             => new(effects + Selection.Map(bound => bound.Write(EditPhase.Preview, selection)).ToSeq(),
                 Some(new Track(_ => Session(aim, selection, []), static _ => [], () => [Text.Write(EditPhase.Commit, selection.Text)]) {
                     Cursor = CursorShape.Text,
-                    Entering = new TextSession(aim.Tree.Pane, Text.Key, selection, Rules) { Bounds = (start, end) => Spanned(aim, start, end) },
+                    Entering = new TextSession(aim.Tree.Pane, new Key.Path(aim.Owner.Path), selection, Rules) { Bounds = (start, end) => Spanned(aim, start, end) },
                 }));
 
         private static SKRect Spanned(HitTarget aim, int start, int end)
@@ -736,18 +736,17 @@ public closed record Part {
     public sealed record Chord(Bound<Shortcut> Value) : Part {
         internal Option<Reply> Recorded(Gesture gesture)
             => gesture switch {
-                Gesture.Typed { Text: [var key, ..] } typed => Some(Struck(new Shortcut.Pressed(key) { Modifiers = typed.Modifiers }, None)),
                 Gesture.Perform perform when perform.Act == Act.Cancel => Some(new Reply(Dropped, None)),
                 Gesture.Press or Gesture.Scroll or Gesture.Magnify or Gesture.Rotate or Gesture.Perform or Gesture.Typed or Gesture.Composing => None,
             };
 
-        internal Reply Struck(Shortcut.Pressed stroke, Option<Shortcut.Pressed> recorded)
+        internal (Shortcut.Pressed Chord, Reply Reply) Struck(Shortcut.Pressed stroke, Option<Shortcut.Pressed> recorded)
             => Recording(recorded.Map(held => Appended(held, stroke)).IfNone(stroke));
 
         private Seq<IO<Unit>> Dropped => [Value.Edited(new Edit<Shortcut>(EditPhase.Cancel, static held => held))];
 
-        private Reply Recording(Shortcut.Pressed chord)
-            => new([Value.Write(EditPhase.Step, chord)], Some(new Track(_ => Recording(chord), _ => [Value.Write(EditPhase.Commit, chord)], () => Dropped)));
+        private (Shortcut.Pressed Chord, Reply Reply) Recording(Shortcut.Pressed chord)
+            => (chord, new Reply([Value.Write(EditPhase.Step, chord)], Some(new Track(_ => Recording(chord).Reply, _ => [Value.Write(EditPhase.Commit, chord)], () => Dropped))));
 
         private static Shortcut.Pressed Appended(Shortcut.Pressed held, Shortcut.Pressed stroke)
             => held with { Then = held.Then.Map(next => Appended(next, stroke)).IfNone(stroke) };
@@ -877,7 +876,7 @@ internal sealed record Tracking<TState>(TState Start, Seq<Receiver<TState>> Rece
     internal Func<TState, TState> Released { get; init; } = static state => state;
     internal Func<TState, Option<Vector2>> Detent { get; init; } = static _ => None;
     internal Func<TState, Option<Figure>> Preview { get; init; } = static _ => None;
-    internal Func<TState, Option<Transfer>> Lifted { get; init; } = static _ => None;
+    internal Func<TState, Option<IO<Transfer>>> Lifted { get; init; } = static _ => None;
 
     private TState Last { get; init; } = Start;
     private bool Dragging { get; init; }

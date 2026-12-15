@@ -1,3 +1,4 @@
+using System.Numerics;
 using Rasm.Traversals;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
@@ -24,7 +25,16 @@ public sealed partial class PanePlane {
     public static readonly PanePlane Docked = new(), Above = new(), Window = new(), Framed = new();
 }
 
-public readonly record struct TouchShape(SKRect Frame, Corners Corners, Touches Takes);
+public readonly record struct TouchShape(SKRect Frame, Corners Corners, Touches Takes) {
+    private static readonly Seq<Vector2> s_outward = [new(-1f, -1f), new(1f, -1f), new(1f, 1f), new(-1f, 1f)];
+
+    public bool Holds(SKPoint at) {
+        Vector2 local = new(at.X - Frame.MidX, at.Y - Frame.MidY);
+        Vector2 half = new(Frame.Width / 2f, Frame.Height / 2f);
+        return Frame.Contains(at) && toSeq(Corners.Fitted(Frame.Size).Radii).Zip(s_outward).ForAll(corner =>
+            Vector2.Max(corner.Second * local - half + new Vector2(corner.First), Vector2.Zero).LengthSquared() <= corner.First * corner.First);
+    }
+}
 
 public sealed record BackdropShape(Backdrop Backdrop, SKRect Frame, Corners Corners, CornerCurve Curve, Unicolour Tint) {
     public float Radius { get; init; }

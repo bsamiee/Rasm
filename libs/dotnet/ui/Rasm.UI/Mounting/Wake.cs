@@ -16,6 +16,7 @@ public closed record Wake {
 public sealed record Waits {
     public NodaTime.Duration Rest { get; init; } = NodaTime.Duration.FromMilliseconds(700);
     public NodaTime.Duration Chord { get; init; } = NodaTime.Duration.FromSeconds(2);
+    public NodaTime.Duration Held { get; init; } = NodaTime.Duration.FromMilliseconds(500);
     public (NodaTime.Duration Least, NodaTime.Duration Each) Reading { get; init; } = (NodaTime.Duration.FromSeconds(3), NodaTime.Duration.FromMilliseconds(60));
 }
 
@@ -47,15 +48,17 @@ internal sealed record Timers {
     internal HashMap<Seq<Key>, Countdown> Hovers { get; init; }
     internal Option<(Seq<Key> Node, Countdown Countdown)> Rest { get; init; }
     internal Option<(Seq<Key> Node, Countdown Countdown)> Repeats { get; init; }
+    internal Option<(Seq<Key> Node, Countdown Countdown)> Held { get; init; }
     internal Option<Countdown> Chord { get; init; }
 
     internal Option<NodaTime.Duration> Due
-        => (toSeq(Expiries.Values) + toSeq(Hovers.Values) + Rest.Map(static held => held.Countdown).ToSeq() + Repeats.Map(static held => held.Countdown).ToSeq() + Chord.ToSeq())
+        => (toSeq(Expiries.Values) + toSeq(Hovers.Values) + Rest.Map(static held => held.Countdown).ToSeq() + Repeats.Map(static held => held.Countdown).ToSeq() + Held.Map(static held => held.Countdown).ToSeq() + Chord.ToSeq())
             .Choose(static countdown => countdown.Deadline)
             .Min<Seq, NodaTime.Duration>();
 
     internal Timers Rearmed(HitMap map, Option<(Key Pane, SKPoint At)> pointer, HashMap<Seq<Key>, NodaTime.Duration> hovering,
-        Option<(Seq<Key> Node, NodaTime.Duration Wait)> resting, Option<(Seq<Key> Node, NodaTime.Duration Wait)> repeating, Option<NodaTime.Duration> chord, NodaTime.Duration now)
+        Option<(Seq<Key> Node, NodaTime.Duration Wait)> resting, Option<(Seq<Key> Node, NodaTime.Duration Wait)> repeating, Option<(Seq<Key> Node, NodaTime.Duration Wait)> holding,
+        Option<NodaTime.Duration> chord, NodaTime.Duration now)
         => this with {
             Expiries = toHashMap(map.Panes.Bind(static pane => pane.Tree.Expiring.Map(layout => (Tree: pane.Tree, Layout: layout))).Choose(held => held.Layout.View.Behavior.Expires.Map(expiry => (held.Layout.Path,
                 Expiries.Find(held.Layout.Path).IfNone(() => Countdown.Started(expiry.Lifetime, now))
@@ -63,6 +66,7 @@ internal sealed record Timers {
             Hovers = hovering.Map((path, delay) => Hovers.Find(path).IfNone(() => Countdown.Started(delay, now))),
             Rest = Armed(Rest, resting, now),
             Repeats = Armed(Repeats, repeating, now),
+            Held = Armed(Held, holding, now),
             Chord = chord.Map(static due => new Countdown(NodaTime.Duration.Zero, Some(due))),
         };
 

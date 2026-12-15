@@ -33,7 +33,7 @@ public closed record Shortcut(KeyName Key) {
 
     internal bool Struck(KeyName key, KeyModifiers modifiers) => modifiers == Modifiers && Canonical(key).Equals(Typed);
 
-    private static KeyName Canonical(KeyName key)
+    internal static KeyName Canonical(KeyName key)
         => key switch {
             char glyph when char.IsControl(glyph) => s_controls.Find(glyph).Map(static KeyName (named) => named).IfNone(key),
             char glyph => char.ToLowerInvariant(glyph),

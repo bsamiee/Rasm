@@ -73,13 +73,11 @@ internal sealed record PaneTree {
     internal HashMap<Seq<Key>, Scroller> Scrollers => toHashMap(Bearing(NodeTrait.Scrolling).Choose(layout => ScrollerAt(layout.Path).Map(scroller => (layout.Path, scroller))));
 
     internal HashMap<Seq<Key>, SKRect> Shown
-        => toHashMap(Listing.Choose(layout => At(layout.Path).Map(static held => (held.Layout.Path, Seen: NodePlace.Absolute(SKRect.Intersect(held.Frame, held.Place.Clip), SKPoint.Empty - held.Frame.Location))))
+        => toHashMap(Bearing(NodeTrait.Listing).Choose(layout => At(layout.Path).Map(static held => (held.Layout.Path, Seen: NodePlace.Absolute(SKRect.Intersect(held.Frame, held.Place.Clip), SKPoint.Empty - held.Frame.Location))))
             .Filter(static held => !held.Seen.IsEmpty));
 
     internal HashMap<Seq<Key>, SKPoint> Shifts
         => toHashMap(Index.Values.ToSeq().Filter(static layout => layout.Shifting).Bind(parent => parent.Children.Map(child => (child.Path, Shift: Shift(parent, child)))).Filter(static held => !held.Shift.IsEmpty));
-
-    private Seq<LayoutNode> Listing => Index.Values.ToSeq().Filter(static layout => layout.View is View.List);
 
     private Seq<LayoutNode> Bearing(NodeTrait trait) => Layout.Bearing(trait).Choose(Index.Find).Strict();
 
@@ -155,17 +153,6 @@ internal sealed record PaneTree {
     internal Option<SKRect> Visible(Seq<Key> path) => At(path).Map(static held => held.Place.Transform.MapRect(SKRect.Intersect(held.Frame, held.Place.Clip))).Filter(static shown => !shown.IsEmpty);
 
     internal SKSize Preferred(SKSize offered) => Layouts.Preferred(_pass with { Prior = [] }, Layout, offered);
-
-    internal LayoutPass Listed(LayoutPass pass) {
-        LayoutPass shown = pass with { Shown = Shown };
-        return shown with { Prior = Index.RemoveRange(Stale(shown).Bind(static path => path.Inits)) };
-    }
-
-    internal Seq<Seq<Key>> Stale(LayoutPass pass)
-        => Listing.Choose(layout => layout.View switch {
-            View.List list when Layouts.Visible(pass, layout, list).Map(static held => held.Key) != layout.Members.Choose(static member => member.Path.Last) => Some(layout.Path),
-            View => None,
-        }).Strict();
 
     internal Option<PlacedNode> FocusRing(Seq<Key> path) => At(path).Map(static held => held with { Style = held.Layout.Styled(StyleRole.FocusRing) });
 

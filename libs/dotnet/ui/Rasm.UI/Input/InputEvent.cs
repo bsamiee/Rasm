@@ -1,8 +1,10 @@
 using System.Numerics;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Parts;
+using Rasm.UI.Typography;
 using SkiaSharp;
 
 namespace Rasm.UI.Input;
@@ -67,4 +69,8 @@ public closed record InputEvent {
     public sealed record Pasted(Transfer Transfer) : InputEvent;
 
     public sealed record Picked(Key Field, Option<string> Path) : InputEvent;
+}
+
+public sealed record TextSession(Key Pane, Key Field, TextSelection Selection, TextRules Rules) {
+    public required Func<int, int, SKRect> Bounds { get; init; }
 }

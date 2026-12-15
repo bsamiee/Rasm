@@ -20,6 +20,7 @@ internal sealed record PaneAsk(Key Pane, Place Place, Tier Tier, Sizing Width, F
 
 internal sealed record PaneFrame(Key Pane, SKRect Frame, PanePlane Plane, Side Nearest) {
     internal Option<Key> Region { get; init; }
+    internal SKRect Room { get; init; }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -57,7 +58,7 @@ internal static class PaneLayout {
                     let frame = SKRect.Create(
                         float.Clamp(cleared.Left, target.Room.Left, float.Max(target.Room.Left, target.Room.Right - size.Width)),
                         float.Clamp(cleared.Top, target.Room.Top, float.Max(target.Room.Top, target.Room.Bottom - size.Height)), size.Width, size.Height)
-                    let pane = new PaneFrame(ask.Pane, frame, PanePlane.Above, Nearest(frame, stage, culture)) { Region = target.Region }
+                    let pane = new PaneFrame(ask.Pane, frame, PanePlane.Above, Nearest(frame, stage, culture)) { Region = target.Region, Room = target.Room }
                     select (Stacked: state.Stacked.AddOrUpdate((at, target.Region), offset + size.Height + margin), Laid: state.Laid.AddOrUpdate(ask.Pane, frames => frames.Add(pane), Seq(pane))))
                     .IfNone(state)),
                 Place.Panel or Place.Beside or Place.Pointer or Place.Modal => held,

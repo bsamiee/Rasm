@@ -547,7 +547,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
            || _pressed.Bind(key => _panes.Find(key).Map(pane => (key, At(location, SKPoint.Empty - Seated(pane).Local))))
            || toSeq(_panes.Where(static held => held.Value.Window.IsNone).OrderByDescending(static held => held.Value.Order))
                .Map(held => (held.Key, At: At(location, SKPoint.Empty - Seated(held.Value).Local), held.Value.Touches))
-               .Find(aim => aim.Touches.Exists(shape => shape.Takes.HasFlag(takes) && PaneHost.Holds(shape, aim.At)))
+               .Find(aim => aim.Touches.Exists(shape => shape.Takes.HasFlag(takes) && shape.Holds(aim.At)))
                .Map(static aim => (aim.Key, aim.At));
 
     private Option<Key> Pointed(Option<Key> window, EditPhase phase, int clicks, MouseEventArgs args)

@@ -34,6 +34,13 @@ internal static partial class Layouts {
                     .Choose(index => list.Keys.At(index).Map(key => (Key: key, Index: index)))).IfNone([]);
     }
 
+    internal static bool Listed(LayoutPass pass, LayoutNode layout)
+        => layout.Bearing(NodeTrait.Listing).ForAll(path => pass.Prior.Find(path).ForAll(held => held.View switch {
+            View.List list => Visible(pass, held, list).Map(static row => row.Key) == held.Members.Choose(static member => member.Path.Last),
+            View.Stack or View.Grid or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Opening or View.Plotted
+                or View.Mark or View.Text or View.Glyph or View.Image or View.Native or View.Component => true,
+        }));
+
     internal static Option<SKRect> Reserved(LayoutNode layout, View.List list, Key key)
         => from index in list.Keys.Position(key)
            let lattice = Listed(layout, list)

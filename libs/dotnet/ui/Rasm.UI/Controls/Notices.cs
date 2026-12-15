@@ -3,7 +3,6 @@ using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
-using Rasm.UI.Mounting;
 using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
@@ -12,7 +11,7 @@ namespace Rasm.UI.Controls;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record Notices(Seq<(Key Key, Toast Toast)> Shown, Func<Key, IO<Unit>> Dismissed) : View.Component {
+public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifetime)> Shown, Func<Key, IO<Unit>> Dismissed) : View.Component {
 
     // --- [STATE]
 
@@ -22,7 +21,6 @@ public sealed record Notices(Seq<(Key Key, Toast Toast)> Shown, Func<Key, IO<Uni
         Removed = static (_, _) => Some((Value: false, Renames: HashMap((s_surface, Option<Key>.None)))),
         DraggedOut = true,
     };
-    private static readonly (NodaTime.Duration Least, NodaTime.Duration Each) s_reading = new Waits().Reading;
 
     public int Limit { get; init; } = 3;
 
@@ -33,13 +31,13 @@ public sealed record Notices(Seq<(Key Key, Toast Toast)> Shown, Func<Key, IO<Uni
             new Bound<bool>(held.Key, held.Toast.Text, Some(true), edit => edit.Phase == EditPhase.Commit && edit.Change(true).ToOption().Exists(static shown => !shown) ? Dismissed(held.Key) : unitIO) {
                 Settable = true,
             },
-            s_swiped).Drawn(PlotPlane.Cartesian.Unit, Faced(held.Key, held.Toast)) with {
+            s_swiped).Drawn(PlotPlane.Cartesian.Unit, Faced(held.Key, held.Toast, held.Lifetime)) with {
             Key = held.Key,
         })) {
             Gap = Gap.Float,
         };
 
-    private View Faced(Key key, Toast toast)
+    private View Faced(Key key, Toast toast, NodaTime.Duration lifetime)
         => new View.Stack(PhysicalAxis.Horizontal,
             toast.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ProgressStyle.Ring }).ToSeq()
             + Seq<View>(new View.Text(toast.Text).Stretched(PhysicalAxis.Horizontal))
@@ -57,7 +55,7 @@ public sealed record Notices(Seq<(Key Key, Toast Toast)> Shown, Func<Key, IO<Uni
                     Progress.Done => true,
                     Progress.Waiting or Progress.Running or Progress.Failed => false,
                 })
-                    ? Some(new Expiry(NodaTime.Duration.Max(s_reading.Least, s_reading.Each * toast.Text.Length), Dismissed(key)))
+                    ? Some(new Expiry(lifetime, Dismissed(key)))
                     : None,
             },
             Spoken = Accessible.Derived with { Role = AccessRole.Status, Interrupts = Some(false) },

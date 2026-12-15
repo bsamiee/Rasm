@@ -68,7 +68,7 @@ internal sealed record FocusOrder(Seq<Seq<AccessibilityNode>> Stops) {
 
     private static Seq<Seq<AccessibilityNode>> Stopped(AccessibilityNode node)
         => node.Role.Composite switch {
-            true => new AccessibilityTree(node.Children).Flattened.Filter(Focusable) switch {
+            true => (AccessibilityTree.Empty with { Roots = node.Children }).Flattened.Filter(Focusable) switch {
                 { IsEmpty: true } when Focusable(node) => [[node]],
                 { IsEmpty: true } => [],
                 var members => [members],

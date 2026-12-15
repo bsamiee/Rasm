@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Runtime.Versioning;
 using AppKit;
 using CoreGraphics;
@@ -6,6 +5,7 @@ using Foundation;
 using ObjCRuntime;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Input;
 using Rasm.UI.Styling;
 using SkiaSharp;
@@ -43,7 +43,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     // --- [SPEECH]
 
-    internal Unit Voiced(AccessibilityNode node, NSObject parent, SKPoint origin, Seq<NSObject> children, bool secret) {
+    internal Unit Voiced(AccessibilityNode node, NSObject parent, SKPoint origin, Seq<NSObject> children, bool secret, QuantityFormat format) {
         (AccessibilityParent, AccessibilityFrameInParentSpace) = (parent, new CGRect(node.Frame.Left - origin.X, node.Frame.Top - origin.Y, node.Frame.Width, node.Frame.Height));
         Option<AccessValue> value = node.Spoken.Value.Filter(_ => !secret);
         Option<AccessValue.Ranged> ranged = value.Bind(static held => held switch {
@@ -54,11 +54,11 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
         AccessibilitySubrole = s_roles.Find(node.Role).Bind(static held => held.Subrole).Map(static subrole => subrole.ToString()).ValueUnsafe();
         (AccessibilityLabel, AccessibilityHelp) = (node.Spoken.Label.ValueUnsafe(), node.Spoken.Help.ValueUnsafe());
         (AccessibilityEnabled, AccessibilityFocused, AccessibilitySelected) = (!node.Phase.Has(StyleState.Disabled), node.Phase.Has(StyleState.Focused), node.Phase.Has(StyleState.Chosen));
-        AccessibilityValue = value.Map(static NSObject (held) => held switch {
+        AccessibilityValue = value.Map(NSObject (held) => held switch {
             AccessValue.Ranged spanned => NSNumber.FromDouble(spanned.Value),
-            AccessValue.Text or AccessValue.Point => new NSString(held.Spoken(CultureInfo.CurrentUICulture)),
+            AccessValue.Text or AccessValue.Point => new NSString(held.Spoken(format)),
         }).ValueUnsafe();
-        AccessibilityValueDescription = value.Map(static held => held.Spoken(CultureInfo.CurrentUICulture)).ValueUnsafe();
+        AccessibilityValueDescription = value.Map(held => held.Spoken(format)).ValueUnsafe();
         AccessibilityMinValue = ranged.Map(static NSObject (held) => NSNumber.FromDouble(held.Min)).ValueUnsafe();
         AccessibilityMaxValue = ranged.Map(static NSObject (held) => NSNumber.FromDouble(held.Max)).ValueUnsafe();
         node.Spoken.Expanded.Iter(expanded => AccessibilityExpanded = expanded);

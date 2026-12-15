@@ -139,7 +139,7 @@ internal sealed class AppKitPaneView : NSView {
 
     internal Unit Touched(Seq<TouchShape> shapes) => ignore(_touches = shapes);
 
-    internal bool Takes(CGPoint at, Touches needed) => _touches.Exists(shape => shape.Takes.HasFlag(needed) && PaneHost.Holds(shape, new SKPoint((float)at.X, (float)at.Y)));
+    internal bool Takes(CGPoint at, Touches needed) => _touches.Exists(shape => shape.Takes.HasFlag(needed) && shape.Holds(new SKPoint((float)at.X, (float)at.Y)));
 
     internal Unit Spoke(AccessibilityTree tree, Seq<AccessibilityNotice> notices) {
         HashMap<Key, AppKitAccessibility> kept = toHashMap(tree.Flattened.Map(node => (node.Key, _elements.Find(node.Key).IfNone(() => new AppKitAccessibility(act => Sent(new InputEvent.Perform(act, new Target.Element(node.Key))))))));
@@ -150,7 +150,7 @@ internal sealed class AppKitPaneView : NSView {
         (_tree, _elements, _spoken) = (tree, kept, tree.Roots.Map(element));
         tree.Flattened.Iter(node => {
             (NSObject parent, SKPoint origin) = parents.Find(node.Key).IfNone((this, SKPoint.Empty));
-            kept[node.Key].Voiced(node, parent, origin, node.Children.Map(element), secret == Some(node.Key));
+            kept[node.Key].Voiced(node, parent, origin, node.Children.Map(element), secret == Some(node.Key), tree.Format);
         });
         return notices.Iter(notice => ignore(AppKitAccessibility.Posted(notice, this, key => kept.Find(key).Map(static NSObject (held) => held))));
     }

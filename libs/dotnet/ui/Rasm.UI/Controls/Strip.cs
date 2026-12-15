@@ -73,7 +73,7 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
             Command<TState> command => Some(command),
             Field<TState> or Display<TState> or Group<TState> => None,
         }).Head.Match(
-            Some: first => new View.Opening(Pressing(first, Ran(first, State)), new Lazy<View>(() => new Menu<TState>(group.Rows, State))) { Trigger = new Trigger.Secondary() },
+            Some: first => new View.Opening(Pressing(first, Ran(first, State)), new Lazy<View>(() => new Menu<TState>(group.Rows, State))) { Trigger = new Trigger.Held() },
             None: () => new View.Opening(Glyphed(Glyph(group)), new Lazy<View>(() => new Menu<TState>(group.Rows, State))));
 
     private static View Glyphed(View face)

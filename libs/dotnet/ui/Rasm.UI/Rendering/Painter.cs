@@ -1,5 +1,6 @@
 using System.Numerics;
 using Rasm.UI.Editing;
+using Rasm.UI.Input;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Plotting;
@@ -35,6 +36,7 @@ public sealed record Painting {
     internal Option<(PlacedNode Node, float Weight)> Ring { get; init; }
     internal Option<(Seq<Key> Path, SKPoint At)> Pointer { get; init; }
     internal HashSet<Seq<Key>> Backed { get; init; }
+    internal Option<TextSession> Entering { get; init; }
 }
 
 internal sealed record Tweened {
@@ -124,7 +126,8 @@ internal sealed record PaintContext(SKMatrix Device) {
 }
 
 internal sealed record PaintPass(PaintCache Cache, Painting Painting) {
-    internal HashSet<Seq<Key>> Live { get; } = Cache.Moving.Union(Painting.Tweens.Keys).Union(Painting.Tones.Keys);
+    internal HashSet<Seq<Key>> Live { get; } = Cache.Moving.Union(Painting.Tweens.Keys).Union(Painting.Tones.Keys)
+        .Union(Painting.Entering.Bind(session => Painting.Root.Preorder.Find(layout => new Key.Path(layout.Path) == session.Field)).Map(static layout => layout.Path).ToSeq());
 
     internal float Clock => (float)Painting.Now.TotalSeconds;
 
@@ -334,7 +337,9 @@ public sealed class Painter : IDisposable {
 
     private static Unit Content(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, SKRect local)
         => layout switch {
-            LayoutNode.Text text => Written(canvas, pass, text, context),
+            LayoutNode.Text text => pass.Painting.Entering.Filter(session => session.Field == new Key.Path(text.Path)).Match(
+                Some: session => Drafted(canvas, pass, text, context, session.Selection),
+                None: () => Written(canvas, pass, text, context)),
             LayoutNode.Box => layout.View switch {
                 View.Native => fun(() => canvas.DrawRect(local, s_clearPaint))(),
                 View.Mark mark => context.Plot.Iter(plot => Marks.Mark(canvas, pass, layout, context, pass.Painting.Tweens.Find(layout.Path).Bind(static held => held.Figure).IfNone(mark.Figure), plot)),
@@ -361,6 +366,19 @@ public sealed class Painter : IDisposable {
             None: () => text.Inking.Stroked.Match(
                 Some: width => Outlined(canvas, pass, text, color, width),
                 None: () => fun(() => Typesetting.Paint(canvas, text.Typeset, text.Inking, text.Origin, pass.Cache.Raster, color, pass.Cache.Blobs))())));
+
+    private static Unit Drafted(SKCanvas canvas, PaintPass pass, LayoutNode.Text text, PaintContext context, TextSelection draft) {
+        (Passage passage, Inking inking) = Typesetting.Composed(pass.Painting.Shaping, text.Inner, text.Written with { Spans = [draft.Text] }, Some(draft), text.Cascade.Theme.Host.Format.Culture);
+        Typeset set = new Paragraph(passage).At(text.Typeset.Width);
+        return context.Color(text.Style.Text, text).Iter(color => {
+            Typesetting.Paint(canvas, set, inking, text.Origin, pass.Cache.Raster, color, pass.Cache.Blobs);
+            SKRect caret = set.Source.GetCaretInfo(new Topten.RichTextKit.CaretPosition(draft.Focus)).CaretRectangle;
+            return (draft.Anchor == draft.Focus) switch {
+                true => fun(() => canvas.DrawLine(text.Origin.X + caret.Left, text.Origin.Y + caret.Top, text.Origin.X + caret.Left, text.Origin.Y + caret.Bottom, pass.Cache.Solid(color, None)))(),
+                false => unit,
+            };
+        });
+    }
 
     private static Unit Outlined(SKCanvas canvas, PaintPass pass, LayoutNode.Text text, SKColorF color, float width) {
         using SKAutoCanvasRestore placed = new(canvas);

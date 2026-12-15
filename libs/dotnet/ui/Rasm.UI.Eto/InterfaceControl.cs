@@ -26,15 +26,6 @@ public closed record PaneHost {
 
     public IPaneHost Hosted => this switch { AppKit appKit => appKit.Host, Raster raster => raster.Host };
 
-    internal static bool Holds(TouchShape shape, SKPoint at) {
-        using SKRoundRect rounded = new();
-        rounded.SetRectRadii(shape.Frame, [new SKPoint(shape.Corners.TopLeft, shape.Corners.TopLeft), new SKPoint(shape.Corners.TopRight, shape.Corners.TopRight),
-            new SKPoint(shape.Corners.BottomRight, shape.Corners.BottomRight), new SKPoint(shape.Corners.BottomLeft, shape.Corners.BottomLeft)]);
-        using SKPath outline = new();
-        outline.AddRoundRect(rounded);
-        return outline.Contains(at.X, at.Y);
-    }
-
     internal static Option<(UnitPoint Edge, SKRect Frame)> Edged(SKRect union, SKRect docked)
         => Seq(
                 (Touches: docked.Left >= union.Right, Edge: new UnitPoint(Fraction.MaxValue, Fraction.Half)),

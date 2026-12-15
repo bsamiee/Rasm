@@ -26,6 +26,7 @@ internal sealed partial class NodeTrait {
     public static readonly NodeTrait Watching = new(static layout => layout.View is { Behavior.Part.IsSome: true } or View.Plotted { Hovered.IsSome: true } or View.Plotted { Pointed.IsSome: true });
     public static readonly NodeTrait Highlighted = new(static layout => layout.View.Style.States.Contains(StyleState.Highlighted));
     public static readonly NodeTrait Scrolling = new(static layout => layout.View.Scrolling.IsSome);
+    public static readonly NodeTrait Listing = new(static layout => layout.View is View.List);
     public static readonly NodeTrait Hosting = new(static layout => layout.View is View.Native || (layout.View.Style.Role.IsSome && layout.Style.Backdrop.IsSome));
     public static readonly NodeTrait Transiting = new(static layout => layout.Style.Transition.Exists(static curve => curve.Animates));
     public static readonly NodeTrait Shortcut = new(static layout => layout.View.Spoken.Shortcut.IsSome);
@@ -295,7 +296,7 @@ internal static partial class Layouts {
 
     internal static LayoutNode Built(LayoutPass pass, Cascade cascade, Seq<Key> path, View node, Option<LayoutNode> prior) {
         HashSet<StyleState> live = pass.Live.Find(path).IfNone(HashSet<StyleState>());
-        return prior.Filter(kept => kept.View.Equals(node) && kept.Cascade.Equals(cascade) && kept.Live.Equals(live)).IfNone(() => {
+        return prior.Filter(kept => kept.View.Equals(node) && kept.Cascade.Equals(cascade) && kept.Live.Equals(live) && Listed(pass, kept)).IfNone(() => {
             Cascade inner = cascade.Entered(node with { Style = node.Style with { States = node.Style.States.Union(live) } });
             LayoutNode shell = node.Written.Match(
                 Some: text => {

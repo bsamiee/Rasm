@@ -52,6 +52,16 @@ public sealed record Accessible : Monoid<Accessible> {
         };
 }
 
+public sealed record ChartDescription(string Title, Seq<AxisDescription> Axes, Seq<SeriesDescription> Series) {
+    public Option<string> Summary { get; init; }
+}
+
+public sealed record AxisDescription(Option<string> Title, Axis Axis) {
+    public Seq<float> Gridlines { get; init; }
+}
+
+public sealed record SeriesDescription(string Label, Figure Figure);
+
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class AccessRole {
     public static readonly AccessRole Text = new(namedByContents: true);

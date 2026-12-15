@@ -111,7 +111,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
             Role = TypeRole.Note,
             Style = new(StyleRole.Caption) { States = [StyleState.Refused] },
         }, columns))).ToSeq();
-        return Filter.Terms.IsEmpty || Filter.Matches(name, culture) || control.Spoken.Value.Exists(value => Filter.Matches(value.Spoken(culture), culture))
+        return Filter.Terms.IsEmpty || Filter.Matches(name, culture) || control.Spoken.Value.Exists(value => Filter.Matches(value.Spoken(context.Format), culture))
             ? Seq(line) + note
             : [];
     }

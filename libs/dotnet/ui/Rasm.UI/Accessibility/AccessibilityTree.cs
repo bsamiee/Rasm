@@ -1,4 +1,6 @@
+using System.Globalization;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Input;
 using Rasm.UI.Layout;
 using Rasm.UI.Mounting;
@@ -14,8 +16,8 @@ public sealed record AccessibilityNode(Key Key, AccessRole Role, Accessible Spok
     internal Seq<Key> Path { get; init; }
 }
 
-public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots) {
-    public static AccessibilityTree Empty { get; } = new(Seq<AccessibilityNode>());
+public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFormat Format) {
+    public static AccessibilityTree Empty { get; } = new(Seq<AccessibilityNode>(), new QuantityFormat(CultureInfo.InvariantCulture));
 
     public Seq<AccessibilityNode> Flattened => Roots.Bind(static root => toSeq(SuperEnumerable.TraverseDepthFirst(root, static node => node.Children)));
 
@@ -25,8 +27,8 @@ public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots) {
 
     internal static AccessibilityTree Of(HitMap map, PaneTree tree, HashSet<Seq<Key>> open)
         => map.Inert(tree.Pane) switch {
-            true => Empty,
-            false => new(new Projection(map, tree, open).Projected([tree.Layout], None, Accessible.Derived).Run()),
+            true => Empty with { Format = tree.Layout.Cascade.Theme.Host.Format },
+            false => new(new Projection(map, tree, open).Projected([tree.Layout], None, Accessible.Derived).Run(), tree.Layout.Cascade.Theme.Host.Format),
         };
 
     internal static bool Presents(HitMap map, Seq<Key> path)

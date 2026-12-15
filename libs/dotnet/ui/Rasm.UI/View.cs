@@ -260,20 +260,20 @@ public closed record Trigger {
     internal bool AtPointer
         => this switch {
             Secondary => true,
-            Hover or Press or Typed => false,
+            Hover or Press or Typed or Held => false,
         };
 
     internal Option<AccessRole> AnchorRole
         => this switch {
             Press => AccessRole.PopUpButton,
-            Hover or Secondary or Typed => None,
+            Hover or Secondary or Typed or Held => None,
         };
 
     internal Option<NodaTime.Duration> Hovered
         => this switch {
             Hover { Delay: var delay } => delay,
             Press { Delay: var delay } => delay,
-            Secondary or Typed => None,
+            Secondary or Typed or Held => None,
         };
 
     public sealed record Hover(NodaTime.Duration Delay) : Trigger([]);
@@ -285,4 +285,6 @@ public closed record Trigger {
     public sealed record Secondary() : Trigger([Act.ShowMenu]);
 
     public sealed record Typed() : Trigger([]);
+
+    public sealed record Held() : Trigger([Act.ShowMenu]);
 }

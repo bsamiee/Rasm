@@ -24,6 +24,7 @@ public sealed record PaneContent(Key Pane, Place Place, Tier Tier, View Content)
     public Sizing Width { get; init; } = Sizing.Content;
     public Option<Entrance> Entrance { get; init; }
     public bool Captured { get; init; }
+    public Func<Func<SessionLayout, SessionLayout>, IO<Unit>> Relaid { get; init; } = static _ => unitIO;
 }
 
 public sealed record MountedPane(Key Pane, PanePlane Plane, SKRect Frame, SKRect Clip, float Opacity, Painting Painting) {
@@ -36,6 +37,7 @@ public sealed record Output(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, Wake
     public static Output Empty { get; } = new([], [], new Wake.Event());
 
     public bool Taken { get; init; }
+    public Seq<IO<PaneChange>> Lifted { get; init; }
 
     public Output Combine(Output rhs)
         => new(Changes + rhs.Changes, Effects + rhs.Effects, (Wake, rhs.Wake) switch {
@@ -44,7 +46,7 @@ public sealed record Output(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, Wake
             (Wake.At first, Wake.Event) => first,
             (Wake.Event, Wake.At second) => second,
             (Wake.Event, Wake.Event) => new Wake.Event(),
-        }) { Taken = Taken || rhs.Taken };
+        }) { Taken = Taken || rhs.Taken, Lifted = Lifted + rhs.Lifted };
 }
 
 public sealed record Mount {
@@ -61,6 +63,7 @@ public sealed record Mount {
         static (next, prior, _) => next.Listing(prior),
         static (next, prior, _) => next.Pruning(prior),
         static (next, prior, _) => next.Layering(prior),
+        static (next, _, _) => next.Committing(),
         static (next, prior, _) => next.Hovering(prior),
         static (next, prior, _) => next.Nearing(prior),
         static (next, prior, _) => next.Fragmenting(prior),
@@ -197,9 +200,12 @@ public sealed record Mount {
 
     private PaneAsk Asking(HitMap map, Seq<OpenedView> views, PaneContent content) {
         PaneAsk ask = new(content.Pane, content.Place, content.Tier, content.Width, width => Fitted(content, width)) { Source = Source(map, views, content) };
-        return views.Find(view => view.Pane == content.Pane).Match(
+        PaneAsk opened = views.Find(view => view.Pane == content.Pane).Match(
             Some: view => ask with { Side = view.Opening.Side, Flips = view.Opening.Flips, Gap = view.Opening.Gap },
             None: () => ask);
+        return Routing.Grip.Filter(grip => grip.Owner.Head == Some(content.Pane)).Match(
+            Some: grip => opened with { Moved = grip.At, Width = grip.Width.Map(static width => (Sizing)new Sizing.Fixed(new Length.Points(width))).IfNone(opened.Width) },
+            None: () => opened);
     }
 
     private Option<SKRect> Source(HitMap map, Seq<OpenedView> views, PaneContent content)
@@ -234,7 +240,7 @@ public sealed record Mount {
                 Theme.Host.Format,
                 content.Tier,
                 width),
-            static (pass, tree) => tree.Listed(pass));
+            static (pass, tree) => pass with { Prior = tree.Index, Shown = tree.Shown });
 
     private Option<(Unicolour Darkest, Unicolour Lightest)> Beneath(SKRect frame) {
         Seq<(Unicolour Darkest, Unicolour Lightest)> under = Stage.Regions.Filter(region => region.Frame.IntersectsWith(frame)).Choose(static region => region.Beneath).Strict();
@@ -260,10 +266,11 @@ public sealed record Mount {
                     | Closing.Find(pane.Frame.Pane).Map(was => held.Pane(pane.Frame.Pane, new Tween(was.Frame, Fraction.MaxValue), now))
                     | Entered(map, pane.Frame, pane.Content, pane.Laid.Tree.Layout),
                 new Tween(pane.Frame.Frame, Fraction.MaxValue),
-                (Frames.Exists(frame => frame.Pane == pane.Frame.Pane) || Closing.ContainsKey(pane.Frame.Pane), Thrown(pane.Content)) switch {
-                    (true, true) => Tweens.Timed(pane.Laid.Tree.Layout).Throw,
-                    (true, false) => Tweens.Timed(pane.Laid.Tree.Layout).Move,
-                    (false, _) => Curve(pane.Content, pane.Frame, pane.Laid.Tree.Layout),
+                (Frames.Exists(frame => frame.Pane == pane.Frame.Pane) || Closing.ContainsKey(pane.Frame.Pane), Thrown(pane.Content), Routing.Grip.Exists(grip => grip.Owner.Head == Some(pane.Frame.Pane))) switch {
+                    (_, _, true) => new TimingCurve.Instant(),
+                    (true, true, false) => Tweens.Timed(pane.Laid.Tree.Layout).Throw,
+                    (true, false, false) => Tweens.Timed(pane.Laid.Tree.Layout).Move,
+                    (false, _, false) => Curve(pane.Content, pane.Frame, pane.Laid.Tree.Layout),
                 },
                 now));
         Tweens tweens = flights.Fold(toSeq(leaving.Values).Fold(entered, (held, frame) => Trees.Find(frame.Pane).Match(
@@ -434,7 +441,7 @@ public sealed record Mount {
 
     private Mount Copied(Gesture gesture, Reply reply)
         => gesture switch {
-            Gesture.Perform { Act: var act } when act == Act.Copy || act == Act.Cut => reply.Track.Bind(static track => track.Lifted).Map(transfer => Asked(new PaneChange.Copied(transfer))).IfNone(this),
+            Gesture.Perform { Act: var act } when act == Act.Copy || act == Act.Cut => reply.Track.Bind(static track => track.Lifted).Map(lifted => Lifting(lifted.Map(static PaneChange (transfer) => new PaneChange.Copied(transfer)))).IfNone(this),
             Gesture => this,
         };
 
@@ -481,11 +488,31 @@ public sealed record Mount {
             Modifiers = pointer.Modifiers,
             Trail = [new StrokePoint(new Vector2(at.X, at.Y), now) { Stylus = pointer.Sample.Stylus }],
         };
-        return (from top in hits.Head
+        Option<(PaneFrame Frame, PaneTree Tree)> movable = Movable(map, pane).Filter(_ => pointer.Button == PointerButton.Primary);
+        return movable.Bind(held => Edge(held.Frame, held.Tree, at).Map(edge => Grabbed(pane, held.Frame, at, Some(edge))))
+            || (from top in hits.Head
                 from scroller in Thumb(map, top)
                 select (this with { Routing = Routing with { Capture = new PointerCapture.Handle(top, at, scroller.Value) } }).Handled)
-            || Chained(map, map.Chain(hits), hits.Head, Act.Press, Staged(map, pane, at), (owner, over) => PressBegan(map, owner, over, press));
+            || Chained(map, map.Chain(hits), hits.Head, Act.Press, Staged(map, pane, at), (owner, over) => PressBegan(map, owner, over, press))
+            || movable.Map(held => Grabbed(pane, held.Frame, at, None));
     }
+
+    private Mount Grabbed(Key pane, PaneFrame frame, SKPoint at, Option<UnitPoint> edge)
+        => (this with { Routing = Routing with { Capture = new PointerCapture.Pane(Seq(pane), frame.Frame.Location + at, frame, edge) } }).Handled;
+
+    private Option<(PaneFrame Frame, PaneTree Tree)> Movable(HitMap map, Key pane)
+        => from content in Asked.Find(pane)
+           where content.Place is Place.Floating { Movable: true }
+           from frame in map.Frame(pane)
+           from tree in Trees.Find(pane)
+           select (frame, tree);
+
+    private static Option<UnitPoint> Edge(PaneFrame frame, PaneTree tree, SKPoint at)
+        => (at.X <= tree.Layout.Style[StyleLength.Reach], at.X >= frame.Frame.Width - tree.Layout.Style[StyleLength.Reach]) switch {
+            (true, _) => Some(new UnitPoint(Fraction.MinValue, Fraction.Half)),
+            (false, true) => Some(new UnitPoint(Fraction.MaxValue, Fraction.Half)),
+            (false, false) => None,
+        };
 
     private Option<Mount> PressBegan(HitMap map, PartOwner owner, Seq<Key> over, Gesture.Press press)
         => owner.Part switch {
@@ -505,15 +532,48 @@ public sealed record Mount {
         return Routing.Capture.Map(capture => capture switch {
             PointerCapture.Part part => held.Dragged(pane, part, pointer, now),
             PointerCapture.Handle handle => held.Slid(handle, pointer.Sample.At),
+            PointerCapture.Pane grip => held.Shifted(pane, grip, pointer, now),
         }).IfNone(this);
     }
+
+    private Mount Shifted(Key pane, PointerCapture.Pane grip, InputEvent.Pointer pointer, NodaTime.Duration now) {
+        HitMap map = Map;
+        PointerCapture.Pane moved = Staged(map, pane, pointer.Sample.At)
+            .Map(at => grip.Dragged(at, grip.Owner.Head.Bind(Trees.Find).Map(static tree => tree.Layout.Least.Value).IfNone(0f)))
+            .IfNone(grip);
+        return (pointer.Phase == EditPhase.Commit) switch {
+            true => Kept(moved).Handled,
+            false => (this with { Routing = Routing with { Capture = moved } }).Arranged(now).IfFail(this).Handled,
+        };
+    }
+
+    private Mount Kept(PointerCapture.Pane grip)
+        => (from pane in grip.Owner.Head
+            from content in Asked.Find(pane)
+            from floating in content.Place switch {
+                Place.Floating held => Some(held),
+                Place.Panel or Place.Beside or Place.Pointer or Place.Modal => Option<Place.Floating>.None,
+            }
+            let kept = content with {
+                Place = floating with { At = grip.At },
+                Width = grip.Width.Map(static width => (Sizing)new Sizing.Fixed(new Length.Points(width))).IfNone(content.Width),
+            }
+            select (this with { Contents = Contents.Map(held => held.Pane == pane ? kept : held), Asked = Asked.SetItem(pane, kept) })
+                .WithEffects([content.Relaid(layout => layout with {
+                    Moved = layout.Moved.AddOrUpdate(pane, grip.At),
+                    Sized = grip.Width.Fold(layout.Sized, (sized, width) => sized.AddOrUpdate(pane, width)),
+                })]))
+            .IfNone(this);
 
     private Mount Dragged(Key pane, PointerCapture.Part part, InputEvent.Pointer pointer, NodaTime.Duration now) {
         HitMap map = Map;
         float slop = map.Tree(part.Owner).Bind(tree => tree.Index.Find(part.Owner)).Map(static layout => layout.Style[StyleLength.Slop]).IfNone(0f);
         Gesture.Press press = part.Press.Updated(pointer.Sample, slop, now) with { Modifiers = pointer.Modifiers, Ended = pointer.Phase == EditPhase.Commit };
         return press switch {
-            { Ended: true } => Ran(Some(part.Owner), part.Track.Released(press) + part.Track.Lifted.Bind(transfer => Received(map, pane, press.At, transfer, Some(part.Owner))).ToSeq()).Handled
+            { Ended: true } => Ran(Some(part.Owner), (part.Opened switch {
+                true => part.Track.Cancelled(),
+                false => part.Track.Released(press),
+            }) + part.Track.Lifted.Bind(lifted => Received(map, pane, press.At, lifted, Some(part.Owner))).ToSeq()).Handled
                 .Then(next => press.Dragged.Match(Some: _ => next, None: () => next.Picked(map, part.Owner))),
             var same when same == part.Press => Handled,
             _ => Tracked(part with { Press = press }, part.Track.Moved(press)).Then(next => next.Exited(map, pane, press, now).IfNone(next)),
@@ -522,10 +582,11 @@ public sealed record Mount {
 
     private Option<Mount> Exited(HitMap map, Key pane, Gesture.Press press, NodaTime.Duration now)
         => from part in Routing.Part
-           from transfer in part.Track.Lifted
+           from lifted in part.Track.Lifted
            where Aimed(map, pane, press.At).IsNone
+           let preview = Previewed(map, part).Map(view => Painted(pane, view, now))
            select (this with { Routing = Routing with { Capture = None } }).WithEffects(part.Track.Released(press))
-               .Asked(new PaneChange.Lifted(pane, transfer, press.At) { Preview = Previewed(map, part).Map(view => Painted(pane, view, now)) });
+               .Lifting(lifted.Map(PaneChange (transfer) => new PaneChange.Lifted(pane, transfer, press.At) { Preview = preview }));
 
     private Painting Painted(Key pane, View view, NodaTime.Duration now) {
         LayoutPass pass = new([], [], Shaping, Theme.Host.Format, Tier.Tag, Stage.Bounds.Width);
@@ -739,7 +800,7 @@ public sealed record Mount {
                from series in held.View.Key
                from figure in held.View.Traced
                from datum in figure.Stepped(was.Find(series), toward.Granularity.Distance(1f, int.Max(1, figure.Shown(plot.Plane))).Map(static stride => (int)stride), toward.Sign)
-               from spoken in Accessible.Joined(held.View.Spoken.Label.ToSeq().Add(plot.Plane.Spoken(datum.Value, Theme.Host.Format.Culture)))
+               from spoken in Accessible.Joined(held.View.Spoken.Label.ToSeq().Add(plot.Plane.Spoken(datum.Value, Theme.Host.Format)))
                select (Series: series, Datum: datum, Spoken: spoken))
            where !read.IsEmpty
            select (this with { Nearest = Some(new Nearest(focus, toHashMap(read.Map(static held => (held.Series, held.Datum))))) })
@@ -816,7 +877,7 @@ public sealed record Mount {
         HitMap map = Map;
         return (drop.Phase == EditPhase.Cancel) switch {
             true => this with { Refusal = None },
-            false => Accepted(map, pane, drop.At, drop.Transfer, None).Match(
+            false => Accepting(map, pane, drop.At, None).Map(accept => accept(drop.Transfer)).Match(
                 Some: accepted => accepted.Match(
                     Succ: effect => (this with { Refusal = None }).WithEffects((drop.Phase == EditPhase.Commit) switch {
                         true => [effect],
@@ -827,16 +888,15 @@ public sealed record Mount {
         };
     }
 
-    private static Option<Fin<IO<Unit>>> Accepted(HitMap map, Key pane, SKPoint at, Transfer transfer, Option<Seq<Key>> source)
+    private static Option<Func<Transfer, Fin<IO<Unit>>>> Accepting(HitMap map, Key pane, SKPoint at, Option<Seq<Key>> source)
         => from aim in map.Dropped(pane, at, source)
            from drop in map.Tree(aim.Target).Bind(tree => tree.Index.Find(aim.Target)).Bind(static layout => layout.View.Behavior.Drop)
-           select drop.Accepted(transfer, aim.Child, aim.Placement);
+           select (Func<Transfer, Fin<IO<Unit>>>)(transfer => drop.Accepted(transfer, aim.Child, aim.Placement));
 
-    private static Option<IO<Unit>> Received(HitMap map, Key pane, SKPoint at, Transfer transfer, Option<Seq<Key>> source)
+    private static Option<IO<Unit>> Received(HitMap map, Key pane, SKPoint at, IO<Transfer> lifted, Option<Seq<Key>> source)
         => from aimed in Aimed(map, pane, at)
-           from accepted in Accepted(map, aimed.Pane, aimed.At, transfer, source)
-           from effect in accepted.ToOption()
-           select effect;
+           from accept in Accepting(map, aimed.Pane, aimed.At, source)
+           select lifted.Bind(transfer => accept(transfer).IfFail(unitIO));
 
     private Mount Pasted(Transfer transfer) {
         HitMap map = Map;
@@ -880,10 +940,16 @@ public sealed record Mount {
                Part.Chord recording => Some(recording),
                Part => None,
            }
-           select (pressed.Key is ConsoleKey.Escape) switch {
-               true => (this with { Routing = Routing with { Focus = None } }).Handled,
-               false => WithEffects([chord.Value.Write(EditPhase.Commit, new Shortcut.Pressed(pressed.Key) { Modifiers = pressed.Modifiers })]).Handled,
-           };
+           let held = Routing.Recording.Filter(recording => recording.Field == owner.Path)
+           let struck = chord.Struck(new Shortcut.Pressed(pressed.Key) { Modifiers = pressed.Modifiers }, held.Map(static recording => recording.Chord))
+           from recorded in (Shortcut.Canonical(pressed.Key), pressed.Modifiers, held.IsSome) switch {
+               (ConsoleKey.Escape, _, _) => Some((this with { Routing = Routing with { Focus = None, Recording = None } }).WithEffects(held.Map(static recording => recording.Track.Cancelled()).IfNone([]))),
+               (ConsoleKey.Enter, KeyModifiers.None, true) => Some((this with { Routing = Routing with { Recording = None } }).WithEffects(held.Map(static recording => recording.Track.Released(new Gesture.Perform(Act.Confirm))).IfNone([]))),
+               (ConsoleKey.Enter, KeyModifiers.None, false) => None,
+               _ when pressed.Repeated => Some(this),
+               _ => Some(Replied(struck.Reply, track => Routing with { Recording = track.Map(live => (owner.Path, struck.Chord, live)) })),
+           }
+           select recorded.Handled;
 
     private Option<Mount> Followed(HitMap map, InputEvent.Pressed pressed)
         => from pending in Routing.Pending
@@ -902,7 +968,7 @@ public sealed record Mount {
             .Bind(bound => bound.Shortcut switch {
                 Shortcut.Pressed { Then: { IsSome: true } then } => then.Map(next => (this with { Routing = Routing with { Pending = Some((next, bound.Target, now + Waits.Chord)) } }).Handled),
                 Shortcut.Pressed => Addressed(map, new Gesture.Perform(Act.Press), bound.Target),
-                Shortcut.Held => (this with { Routing = Routing with { Held = Routing.Held.AddOrUpdate(pressed.Key, bound.Target) } }).Addressed(map, new Gesture.Perform(Act.Press), bound.Target),
+                Shortcut.Held => (this with { Routing = Routing with { Held = Routing.Held.AddOrUpdate(Shortcut.Canonical(pressed.Key), bound.Target) } }).Addressed(map, new Gesture.Perform(Act.Press), bound.Target),
             });
 
     private Option<Mount> Acted(Key pane, InputEvent.Pressed pressed)
@@ -911,7 +977,7 @@ public sealed record Mount {
     private Mount Unpressed(InputEvent.Released released) {
         HitMap map = Map;
         Mount held = Remodified(released.Modifiers);
-        return held.Routing.Held.Find(released.Key).Map(node => (held with { Routing = held.Routing with { Held = held.Routing.Held.Remove(released.Key) } })
+        return held.Routing.Held.Find(Shortcut.Canonical(released.Key)).Map(node => (held with { Routing = held.Routing with { Held = held.Routing.Held.Remove(Shortcut.Canonical(released.Key)) } })
             .Addressed(map, new Gesture.Perform(Act.Press), node).IfNone(held)).IfNone(held);
     }
 
@@ -976,7 +1042,7 @@ public sealed record Mount {
 
     private Mount Listing(Mount prior)
         => Relaid(Frames.Choose(frame => Trees.Find(frame.Pane)).Filter(tree => !prior.Trees.Find(tree.Pane).Exists(held => ReferenceEquals(held, tree)))
-            .Filter(tree => Asked.Find(tree.Pane).Exists(content => !tree.Stale(Pass(None, content, tree.Window.Width) with { Shown = tree.Shown }).IsEmpty))
+            .Filter(tree => Asked.Find(tree.Pane).Exists(content => !Layouts.Listed(Pass(Some(tree), content, tree.Window.Width), tree.Layout)))
             .Map(static tree => tree.Pane));
 
     private Mount Revealing(Mount prior)
@@ -989,6 +1055,7 @@ public sealed record Mount {
         Option<PointerCapture> captured = Routing.Capture.Filter(held => held switch {
             PointerCapture.Part part => map.EnabledPartAt(part.Owner).IsSome,
             PointerCapture.Handle handle => map.Tree(handle.Owner).Bind(tree => tree.ScrollerAt(handle.Owner)).IsSome,
+            PointerCapture.Pane grip => grip.Owner.Head.Exists(pane => Frames.Exists(frame => frame.Pane == pane)),
         });
         Option<Latch> latched = Routing.Latch.Filter(held => held switch {
             Latch.Part part => map.EnabledPartAt(part.Owner).IsSome,
@@ -1028,6 +1095,11 @@ public sealed record Mount {
             },
         }).Refocused(entered | returned | Routing.Focus).Then(next => next.Closed(left));
     }
+
+    private Mount Committing()
+        => Routing.Recording.Filter(recording => !FocusedPath.Exists(focus => focus.StartsWith(recording.Field)))
+            .Map(recording => (this with { Routing = Routing with { Recording = None } }).WithEffects(recording.Track.Released(new Gesture.Perform(Act.Confirm))))
+            .IfNone(this);
 
     private Mount Hovering(Mount prior) {
         HitMap map = Map;
@@ -1110,6 +1182,11 @@ public sealed record Mount {
                     Part.Press press => press.Repeats,
                     Part => None,
                 }).Map(every => (part.Owner, every))),
+                from part in Routing.Part
+                where part.Press.Dragged.IsNone && !part.Opened
+                let triggered = Openings.Triggered(map)
+                from view in part.Owner.Inits.Rev().Choose(prefix => triggered.Find(held => held.Anchor == prefix && held.Opening.Trigger is Trigger.Held)).Head
+                select (view.Anchor, Waits.Held),
                 Routing.Pending.Map(static pending => pending.Due),
                 now),
             LastTick = now,
@@ -1123,6 +1200,7 @@ public sealed record Mount {
         HashMap<Seq<Key>, Countdown> opened = Timers.Hovers.Filter(countdown => countdown.Elapsed(now));
         Option<Seq<Key>> rested = Timers.Rest.Filter(held => held.Countdown.Elapsed(now)).Map(static held => held.Node);
         Option<Seq<Key>> repeated = Timers.Repeats.Filter(held => held.Countdown.Elapsed(now)).Map(static held => held.Node);
+        Option<Seq<Key>> pressing = Timers.Held.Filter(held => held.Countdown.Elapsed(now)).Map(static held => held.Node);
         bool chorded = Timers.Chord.Exists(countdown => countdown.Elapsed(now));
         HashSet<Key> closed = toHashSet(Closing.Keys.Filter(pane => ticked.Closed(pane, now)));
         Seq<Seq<Key>> landed = Flights.Filter((pane, _) => closed.Contains(pane)).Values.ToSeq().Strict();
@@ -1137,6 +1215,7 @@ public sealed record Mount {
                 Hovers = Timers.Hovers.RemoveRange(opened.Keys),
                 Rest = Timers.Rest.Filter(_ => rested.IsNone),
                 Repeats = Timers.Repeats.Filter(_ => repeated.IsNone),
+                Held = Timers.Held.Filter(_ => pressing.IsNone),
                 Chord = Timers.Chord.Filter(_ => !chorded),
             },
             Routing = Routing with { Pending = Routing.Pending.Filter(_ => !chorded) },
@@ -1148,6 +1227,9 @@ public sealed record Mount {
         return drawn.WithEffects(expired.Keys.ToSeq().Choose(path => map.Tree(path).Bind(tree => tree.Index.Find(path)).Bind(static layout => layout.View.Behavior.Expires)).Map(static expiry => expiry.Elapsed))
             .Then(next => rested.Bind(node => Helped(map, node).Map(view => next with { Help = Some((node, view)) })).IfNone(next))
             .Then(next => repeated.Bind(node => map.EnabledPartAt(node).Bind(owner => next.Performed(map, owner, node, new Gesture.Perform(Act.Press)))).IfNone(next))
+            .Then(next => pressing.Bind(anchor => Openings.Triggered(map).Find(view => view.Anchor == anchor)).Map(view => next.Toggled(map, view, None)).Map(static opened => opened with {
+                Routing = opened.Routing with { Capture = opened.Routing.Part.Map(static part => (PointerCapture)(part with { Opened = true })) | opened.Routing.Capture },
+            }).IfNone(next))
             .Then(next => next with { Openings = next.Openings with { Open = opened.Keys.ToSeq().Fold(next.Openings.Open, static (held, path) => held.TryAdd(path, None)) } })
             .Then(next => next.Coasted(now));
     }
@@ -1184,10 +1266,12 @@ public sealed record Mount {
             })
             + fresh.Filter(tree => prior.Trees.Find(tree.Pane).Map(static held => held.Placed).IfNone([]) != tree.Placed)
                 .Map(static PaneChange (tree) => new PaneChange.Placed(tree.Pane, tree.Placed))
-            + Frames.Choose(frame => spoken.Find(frame.Pane).Map(tree => (Pane: frame.Pane, Tree: tree,
-                    Notices: AccessibilityNotice.Between(frame.Pane, prior.Spoken.Find(frame.Pane).IfNone(AccessibilityTree.Empty), tree, Theme.Host.Format.Culture) + Noticed.Find(frame.Pane).IfNone([]))))
-                .Filter(held => !prior.Spoken.Find(held.Pane).Exists(spokenBefore => ReferenceEquals(spokenBefore, held.Tree)) || !held.Notices.IsEmpty)
-                .Map(static PaneChange (held) => new PaneChange.Spoken(held.Pane, held.Tree, held.Notices))
+            + Frames.Choose(frame => spoken.Find(frame.Pane).Map(tree => (Pane: frame.Pane, Tree: tree, Prior: prior.Spoken.Find(frame.Pane), Notices: Noticed.Find(frame.Pane).IfNone([]))))
+                .Choose(held => (held.Prior.Exists(before => ReferenceEquals(before, held.Tree)), held.Notices.IsEmpty) switch {
+                    (true, true) => Option<PaneChange>.None,
+                    (true, false) => Some<PaneChange>(new PaneChange.Spoken(held.Pane, held.Tree, held.Notices)),
+                    (false, _) => Some<PaneChange>(new PaneChange.Spoken(held.Pane, held.Tree, AccessibilityNotice.Between(held.Pane, held.Prior.IfNone(AccessibilityTree.Empty), held.Tree, Theme.Host.Format) + held.Notices)),
+                })
             + ((cursor == prior.Cursor) switch {
                 true => [],
                 false => Seq<PaneChange>(new PaneChange.Pointing(cursor)),
@@ -1200,8 +1284,7 @@ public sealed record Mount {
                 true => [],
                 false => Seq<PaneChange>(new PaneChange.Focused(KeyPane)),
             })
-            + Turn.Changes.Filter(static change => change is PaneChange.Lifted)
-            + Turn.Changes.Filter(static change => change is not PaneChange.Lifted)
+            + Turn.Changes
             + gone.Map(static PaneChange (pane) => new PaneChange.Closed(pane));
         Wake wake = (shown && (Tweens.Running || !Clocks().IsEmpty || !Closing.IsEmpty || !Coasts.IsEmpty || !Busy.IsEmpty)) switch {
             true => new Wake.Frame(),
@@ -1209,7 +1292,7 @@ public sealed record Mount {
         };
         return (
             this with { Panes = panes, Spoken = spoken, Cursor = cursor, Turn = Output.Empty, Damaged = [], Noticed = [] },
-            new Output(changes, Turn.Effects + gone.Choose(pane => prior.Trees.Find(pane)).Map(static tree => IO.lift(fun(tree.Outlines.Dispose))), wake) { Taken = Turn.Taken });
+            new Output(changes, Turn.Effects + gone.Choose(pane => prior.Trees.Find(pane)).Map(static tree => IO.lift(fun(tree.Outlines.Dispose))), wake) { Taken = Turn.Taken, Lifted = Turn.Lifted });
     }
 
     private MountedPane Mounted(PaneFrame frame, PaneTree tree, NodaTime.Duration now) {
@@ -1233,6 +1316,7 @@ public sealed record Mount {
                 .Bind(focus => tree.FocusRing(focus.Node).Map(ring => (ring, Tweens.Fades.Find(new LiveState(focus.Node, StyleState.Focused)).Map(fade => (float)fade.At(now)).IfNone(1f)))),
             Pointer = from at in Routing.At(tree.Pane) from path in Hover.Head select (path, at),
             Backed = toHashSet(tree.Index.Values.ToSeq().Filter(static layout => layout.Style.Backdrop.IsSome).Map(static layout => layout.Path)),
+            Entering = Entering.Filter(session => session.Pane == tree.Pane),
         };
 
     private HashMap<Seq<Key>, Tweened> Landing(HashMap<Seq<Key>, Tweened> tweened, Key pane)
@@ -1243,7 +1327,7 @@ public sealed record Mount {
             .Filter(layout => layout.HasBackground && !layout.Path.Inits.Exists(prefix => prefix.Count > 0 && prefix.Count < layout.Path.Count && tree.Index.Find(prefix).Exists(static above => above.HasBackground)))
             .Choose(layout => from frame in tree.Frame(layout.Path)
                               let inner = layout.Preorder
-                              let menu = inner.Exists(static held => !held.View.Behavior.Menu.IsEmpty || held.View is View.Opening { Trigger: Trigger.Secondary })
+                              let menu = inner.Exists(static held => !held.View.Behavior.Menu.IsEmpty || held.View is View.Opening { Trigger: Trigger.Secondary or Trigger.Held })
                               let scroll = inner.Exists(static held => held.View.Scrolling.IsSome || held.View.Behavior.Part.Exists(static part => part is Part.Navigate))
                               let zoom = inner.Exists(static held => held.View.Behavior.Part.Exists(static part => part is Part.Navigate))
                               select new TouchShape(frame, layout.Corners, Touches.Press | (menu ? Touches.Menu : Touches.None) | (scroll ? Touches.Scroll : Touches.None) | (zoom ? Touches.Magnify : Touches.None)));
@@ -1252,8 +1336,16 @@ public sealed record Mount {
         => Refusal.Match(
             Some: static _ => CursorShape.NotAllowed,
             None: () => Routing.Capture.Match(
-                Some: _ => Routing.ActiveTrack.Map(static track => track.Cursor).IfNone(CursorShape.Default),
-                None: () => (from path in Hover.Head from at in Routing.Pointer select Prospective(map, path, at.At)).IfNone(CursorShape.Default)));
+                Some: static capture => capture switch {
+                    PointerCapture.Part part => part.Track.Cursor,
+                    PointerCapture.Handle => CursorShape.Default,
+                    PointerCapture.Pane grip => grip.Cursor,
+                },
+                None: () => ((from at in Routing.Pointer
+                              from held in Movable(map, at.Pane)
+                              where Edge(held.Frame, held.Tree, at.At).IsSome
+                              select CursorShape.Resizing(PhysicalAxis.Horizontal))
+                    | (from path in Hover.Head from at in Routing.Pointer select Prospective(map, path, at.At))).IfNone(CursorShape.Default)));
 
     private CursorShape Prospective(HitMap map, Seq<Key> path, SKPoint pointer)
         => (Thumb(map, path).IsSome, path.Inits.Rev().Choose(map.PartAt).Head.Exists(static owner => !owner.Enabled)) switch {
@@ -1329,6 +1421,8 @@ public sealed record Mount {
         => node.Filter(_ => !effects.IsEmpty).Map(path => this with { Busy = Busy.TryAdd(path) }).IfNone(this).WithEffects(effects);
 
     private Mount Asked(PaneChange change) => this with { Turn = Turn with { Changes = Turn.Changes.Add(change) } };
+
+    private Mount Lifting(IO<PaneChange> change) => this with { Turn = Turn with { Lifted = Turn.Lifted.Add(change) } };
 
     private Mount Told(Key pane, AccessibilityNotice notice) => this with { Noticed = Noticed.AddOrUpdate(pane, held => held.Add(notice), () => [notice]) };
 

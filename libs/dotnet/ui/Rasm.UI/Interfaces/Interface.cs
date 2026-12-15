@@ -4,6 +4,7 @@ using Rasm.UI.Editing.Values;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Motion;
+using Rasm.UI.Mounting;
 using Rasm.UI.Styling;
 
 namespace Rasm.UI.Interfaces;
@@ -61,7 +62,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
         => Tools.Map(static Seq<Row<TState>> (tool) => [.. tool.Groups, .. tool.Actions])
             + Panes.Map(static Seq<Row<TState>> (pane) => [.. pane.Groups, .. pane.Open.ToSeq()]);
 
-    private static Seq<Row<TState>> Within(Seq<Row<TState>> rows)
+    internal static Seq<Row<TState>> Within(Seq<Row<TState>> rows)
         => rows.Bind(static row => row switch {
             Group<TState> group => Seq<Row<TState>>(group) + Within(Members(group)),
             Field<TState> field => Seq<Row<TState>>(field) + Within(field.Read(s_opened).Inner),
@@ -122,6 +123,8 @@ public sealed record Toast(string Text) {
     public Option<Hue> Hue { get; init; }
     public Option<Progress> Progress { get; init; }
     public Option<(string Name, IO<Unit> Run)> Action { get; init; }
+
+    internal NodaTime.Duration Lifetime(Waits waits) => NodaTime.Duration.Max(waits.Reading.Least, waits.Reading.Each * Text.Length);
 }
 
 public closed record Place {
