@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using Rasm.Imaging.Effects.Parameters;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
@@ -12,7 +13,7 @@ namespace Rasm.Imaging.Effects.Film;
 public sealed record SensorNoise(
     [property: Description("Photon noise deviation at middle gray")] float Shot,
     [property: Description("Noise floor deviation that no light level changes")] float Read,
-    [property: Description("0 draws one noise for every channel, 1 its own noise per channel")] float Chroma,
+    [property: Description("0 draws one noise for every channel, 1 its own noise per channel"), Range(0f, 1f)] float Chroma,
     int Seed) : IEffect<SensorNoise> {
     public static SensorNoise Default { get; } = new(0.046875f * float.Sqrt(Metering.MiddleGray), 0f, 0f, 0);
 

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Imaging.Effects.Parameters;
 using Rasm.Imaging.Filtering;
@@ -11,15 +12,15 @@ namespace Rasm.Imaging.Effects.Film;
 
 public sealed record FilmGrain(
     [property: Description("Deviation of the grain each light is multiplied by")] float Intensity,
-    ShortSideLength Size,
-    [property: Description("0 draws one grain for every channel, 1 its own grain per channel")] float Chroma,
+    [property: Description("Deviation of the blur that sizes drawn grain")] ShortSideLength Size,
+    [property: Description("0 draws one grain for every channel, 1 its own grain per channel"), Range(0f, 1f)] float Chroma,
     int Seed,
-    float Shadows,
-    float Midtones,
-    float Highlights,
-    float ShadowEdge,
-    float MidtoneSpan,
-    float HighlightSpan,
+    [property: Description("Weight of grain in shadows")] float Shadows,
+    [property: Description("Weight of grain in midtones")] float Midtones,
+    [property: Description("Weight of grain in highlights")] float Highlights,
+    [property: Description("Exposed light over which shadow grain gives way to midtone grain")] float ShadowEdge,
+    [property: Description("Exposed light past the shadow edge that midtone grain holds alone")] float MidtoneSpan,
+    [property: Description("Exposed light over which midtone grain gives way to highlight grain")] float HighlightSpan,
     [property: Description("Grain scan whose normal scores replace drawn grain")] Option<string> Scan,
     [property: Description("Width a grain scan spans across a picture")] ShortSideLength ScanSpan) : IEffect<FilmGrain> {
     public static FilmGrain Default { get; } = new(
