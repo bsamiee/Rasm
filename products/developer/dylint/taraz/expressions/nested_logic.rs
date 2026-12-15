@@ -17,7 +17,7 @@ const LEVELS: usize = 3;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-lint!(NESTED_LOGIC: "function bodies nesting closures, blocks, branch and arm bodies, and loops past three levels");
+lint!(NESTED_LOGIC: "function bodies nesting closures, blocks, branch and arm bodies, and loops past 3 levels");
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

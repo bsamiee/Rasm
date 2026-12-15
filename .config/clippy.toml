@@ -210,38 +210,18 @@ disallowed-methods          = [
     { path = "tokio::fs::DirBuilder::create", replacement = "fs_err::tokio::DirBuilder::create", reason = "`io::Error` names no path" },
     { path = "tokio::fs::symlink_dir", replacement = "fs_err::tokio::symlink_dir", reason = "`io::Error` names no path", allow-invalid = true },
     { path = "tokio::fs::symlink_file", replacement = "fs_err::tokio::symlink_file", reason = "`io::Error` names no path", allow-invalid = true },
+    { path = "plist::from_file", replacement = "fs_err::File::open", reason = "`io::Error` names no path, decode the opened file through `plist::Deserializer`" },
+    { path = "plist::Value::from_file", replacement = "fs_err::File::open", reason = "`io::Error` names no path, use `plist::Value::from_reader`" },
+    { path = "plist::to_file_binary", replacement = "fs_err::File::create", reason = "`io::Error` names no path, use `plist::to_writer_binary`" },
+    { path = "plist::to_file_xml", replacement = "fs_err::File::create", reason = "`io::Error` names no path, use `plist::to_writer_xml`" },
+    { path = "plist::Value::to_file_binary", replacement = "fs_err::File::create", reason = "`io::Error` names no path, use `plist::Value::to_writer_binary`" },
+    { path = "plist::Value::to_file_xml", replacement = "fs_err::File::create", reason = "`io::Error` names no path, use `plist::Value::to_writer_xml`" },
 
     # --- [UTF_8]
 
     { path = "std::path::Path::to_str", replacement = "camino::Utf8Path::from_path", reason = "Each consumer rechecks UTF-8, camino checks once" },
     { path = "std::path::Path::to_string_lossy", replacement = "camino::Utf8Path::from_path", reason = "Replaces non-UTF-8 bytes silently" },
     { path = "std::ffi::OsStr::to_string_lossy", replacement = "std::ffi::OsStr::to_str", reason = "Replaces non-UTF-8 bytes silently" },
-
-    # --- [DESERIALIZATION]
-
-    { path = "serde_json::from_str", replacement = "serde_path_to_error::deserialize", reason = "Track the failing field and call `Deserializer::end()` after a successful decode" },
-    { path = "serde_json::from_slice", replacement = "serde_path_to_error::deserialize", reason = "Track the failing field and call `Deserializer::end()` after a successful decode" },
-    { path = "serde_json::from_reader", replacement = "serde_path_to_error::deserialize", reason = "Track the failing field and call `Deserializer::end()` after a successful decode" },
-    { path = "serde_json::from_value", replacement = "serde_path_to_error::deserialize", reason = "Decode errors name no field path" },
-    { path = "serde_urlencoded::from_str", replacement = "serde_path_to_error::deserialize", reason = "Decode errors name no field path" },
-    { path = "serde_urlencoded::from_bytes", replacement = "serde_path_to_error::deserialize", reason = "Decode errors name no field path" },
-    { path = "serde_urlencoded::from_reader", replacement = "serde_path_to_error::deserialize", reason = "Decode errors name no field path" },
-    { path = "rmp_serde::from_slice", replacement = "serde_path_to_error::deserialize", reason = "Decode errors name no field path" },
-    { path = "rmp_serde::from_read", replacement = "serde_path_to_error::deserialize", reason = "Decode errors name no field path" },
-    { path = "rmp_serde::from_read_ref", replacement = "serde_path_to_error::deserialize", reason = "Decode errors name no field path" },
-    { path = "cbor4ii::serde::from_slice", replacement = "serde_path_to_error::deserialize", reason = "Decode errors name no field path" },
-    { path = "plist::from_bytes", replacement = "serde_path_to_error::deserialize", reason = "Decode errors name no field path" },
-    { path = "plist::from_file", replacement = "serde_path_to_error::deserialize", reason = "Decode errors name no field path and `io::Error` names no path, read through `fs_err`" },
-    { path = "plist::from_reader", replacement = "serde_path_to_error::deserialize", reason = "Decode errors name no field path" },
-    { path = "plist::from_reader_ascii", replacement = "serde_path_to_error::deserialize", reason = "Decode errors name no field path" },
-    { path = "plist::from_reader_xml", replacement = "serde_path_to_error::deserialize", reason = "Decode errors name no field path" },
-    { path = "plist::from_value", replacement = "serde_path_to_error::deserialize", reason = "Decode errors name no field path" },
-    { path = "serde_saphyr::from_str", replacement = "serde_saphyr::with_deserializer_from_str", reason = "Decode errors name no field path, call `serde_path_to_error::deserialize` in the closure" },
-    { path = "serde_saphyr::from_str_with_options", replacement = "serde_saphyr::with_deserializer_from_str_with_options", reason = "Decode errors name no field path, call `serde_path_to_error::deserialize` in the closure" },
-    { path = "serde_saphyr::from_slice", replacement = "serde_saphyr::with_deserializer_from_slice", reason = "Decode errors name no field path, call `serde_path_to_error::deserialize` in the closure" },
-    { path = "serde_saphyr::from_slice_with_options", replacement = "serde_saphyr::with_deserializer_from_slice_with_options", reason = "Decode errors name no field path, call `serde_path_to_error::deserialize` in the closure" },
-    { path = "serde_saphyr::from_reader", replacement = "serde_saphyr::with_deserializer_from_reader", reason = "Decode errors name no field path, call `serde_path_to_error::deserialize` in the closure" },
-    { path = "serde_saphyr::from_reader_with_options", replacement = "serde_saphyr::with_deserializer_from_reader_with_options", reason = "Decode errors name no field path, call `serde_path_to_error::deserialize` in the closure" },
 
     # --- [TELEMETRY]
 

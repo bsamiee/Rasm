@@ -1,3 +1,4 @@
+use core::fmt::Display;
 use std::io;
 
 use crate::{Allocation, Id, Refused, Tally};
@@ -47,4 +48,16 @@ pub(crate) enum InvalidCase {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[error("read process hardware counters that stood still or ran backwards")]
     CounterUnavailable,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#[track_caller]
+#[expect(clippy::panic, reason = "A benchmark entry or a harness callback typed as infallible fails the process on a refused measurement")]
+pub fn must<T, E>(result: Result<T, E>) -> T
+where E: Display {
+    match result {
+        Ok(value) => value,
+        Err(error) => panic!("{error}"),
+    }
 }

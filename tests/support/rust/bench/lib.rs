@@ -1,20 +1,6 @@
 #![feature(current_thread_id, default_field_values, integer_casts, thread_id_value)]
 #![cfg_attr(target_os = "linux", feature(array_try_map))]
 
-use core::fmt::Display;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[track_caller]
-#[expect(clippy::panic, reason = "A benchmark entry or a harness callback typed as infallible fails the process on a refused measurement")]
-pub fn must<T, E>(result: Result<T, E>) -> T
-where E: Display {
-    match result {
-        Ok(value) => value,
-        Err(error) => panic!("{error}"),
-    }
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod alloc;
@@ -45,7 +31,7 @@ pub use counters::counters;
 pub use criterion::Throughput;
 pub use decode::decoded;
 pub use digest::digest;
-pub use error::BenchError;
+pub use error::{BenchError, must};
 pub use paired::paired;
 #[cfg(target_os = "linux")]
 use perf::Counters;

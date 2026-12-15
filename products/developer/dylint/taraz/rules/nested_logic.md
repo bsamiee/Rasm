@@ -1,10 +1,10 @@
 # [NESTED_LOGIC]
 
-Reports function bodies nesting closures, blocks, branch and arm bodies, and loops past three levels.
+Reports function bodies nesting closures, blocks, branch and arm bodies, and loops past 3 levels.
 
 ## [01]-[REASON]
 
-Bodies nesting closures, blocks, branches, arms, and loops past three levels hide their flow, where one flat chain reads in one pass.
+Deep bodies hide their flow, where one flat chain reads in one pass.
 
 ## [02]-[REWRITE]
 

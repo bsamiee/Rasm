@@ -24,5 +24,6 @@ struct Arguments {
 fn main() { run(&Arguments::parse().path) }
 ```
 
-- Calls and paths taken as function values are reported alike, and paths inside a macro another crate defines stay silent, as the call site cannot change them, so a benchmark runner's `main!` reads its own arguments
+- Calls and paths taken as function values are reported alike
+- Paths inside a macro another crate defines stay silent, as the call site cannot change them (a benchmark runner's `main!`)
 - Diagnostics state the rewrite in their help, with no automatic fix

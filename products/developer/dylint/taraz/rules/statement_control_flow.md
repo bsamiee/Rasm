@@ -27,5 +27,5 @@ fn first_even(values: &[u32]) -> Option<u32> { values.iter().copied().find(|valu
 - Gate effects with `bool::then` or `Option::filter` and choose results with `?` or a tail `match`
 - Refusals yield `Err` from their arm, and one `?` applies to the `match` (`match x { P(v) => Ok(v), _ => Err(e) }?`)
 - Inline `FnOnce` callbacks with fixed unit or boolean output can transfer one value through a captured local
-- Visitor closures passed by `&mut` can update a captured bound on a branch yielding one variant of their verdict enum when a branch yielding another variant tests that bound
+- Visitor closures passed by `&mut` can update a captured bound in one verdict arm when another verdict arm tests that bound
 - Diagnostics state the rewrite in their help, with no automatic fix

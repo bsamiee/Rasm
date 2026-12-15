@@ -22,5 +22,15 @@ fn trimmed(values: &mut Vec<u32>) -> usize {
 }
 ```
 
-- `rustc` `let_underscore_drop` and `let_underscore_lock` own values with a destructor, Clippy `let_unit_value` owns `()`, Clippy `let_underscore_future` owns futures, and `DISCARDED_ERROR` owns `Result`s
-- `cargo dylint --fix` applies the rewrite to untyped statements, and a statement with a type annotation takes it as a suggestion, as inference can read the annotation
+- `cargo dylint --fix` rewrites unannotated statements, and annotated statements get a suggestion, as inference can read the annotation
+
+## [03]-[OWNERS]
+
+Excluded values belong to other lints:
+
+| [INDEX] | [VALUE]    | [OWNER]                                              |
+| :-----: | :--------- | :--------------------------------------------------- |
+|  [01]   | Destructor | `rustc` `let_underscore_drop`, `let_underscore_lock` |
+|  [02]   | `()`       | Clippy `let_unit_value`                              |
+|  [03]   | Future     | Clippy `let_underscore_future`                       |
+|  [04]   | `Result`   | `DISCARDED_ERROR`                                    |

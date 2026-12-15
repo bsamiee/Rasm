@@ -10,14 +10,14 @@ Serde reads one value from a deserializer. `end()` checks that only whitespace r
 
 ```rust
 let mut input = serde_json::Deserializer::from_slice(bytes);
-let value: Value = serde_path_to_error::deserialize(&mut input)?;
+let port: Port = serde_path_to_error::deserialize(&mut input)?;
 ```
 
 ## [03]-[ACCEPTED]
 
 ```rust
 let mut input = serde_json::Deserializer::from_slice(bytes);
-let value: Value = serde_path_to_error::deserialize(&mut input)?;
+let port: Port = serde_path_to_error::deserialize(&mut input)?;
 input.end()?;
 ```
 
