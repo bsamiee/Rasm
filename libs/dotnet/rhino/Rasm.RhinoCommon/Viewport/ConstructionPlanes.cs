@@ -52,11 +52,10 @@ public sealed class ConstructionPlanes : NamedTable {
 
     protected override IO<Unit> Rename(File3dm file, NamedEntry entry, StateName name)
         => Row(file, entry.Name).Bind(plane =>
-            Products.Accepted(() => file.AllNamedConstructionPlanes.Delete(plane))
-            >> IO.lift(() => {
-                plane.Name = name;
-                file.AllNamedConstructionPlanes.Add(plane);
-            }));
+            from deleted in Products.Accepted(() => file.AllNamedConstructionPlanes.Delete(plane))
+            from named in IO.lift(() => { plane.Name = name; })
+            from added in IO.lift(() => file.AllNamedConstructionPlanes.Add(plane))
+            select added);
 
     protected override IO<NamedWrite> Delete(RhinoDoc doc, NamedEntry entry) => Written(doc, entry.Name, None);
 
@@ -69,9 +68,7 @@ public sealed class ConstructionPlanes : NamedTable {
 
     protected override Option<Func<RhinoDoc, FilePath, Option<Seq<StateName>>, IO<NamedWrite>>> Import => Some(Merged);
 
-    protected override Option<Func<RhinoDoc, Seq<NamedEntry>, File3dm, IO<Unit>>> Archive
-        => Some<Func<RhinoDoc, Seq<NamedEntry>, File3dm, IO<Unit>>>(static (doc, entries, archive) =>
-            entries.MapM(entry => Found(doc, entry.Name).Bind(plane => IO.lift(() => archive.AllNamedConstructionPlanes.Add(plane)))).Map(unit));
+    protected override Option<Func<RhinoDoc, Seq<NamedEntry>, File3dm, IO<Unit>>> Archive => Some(Archived);
 
     public override Option<Func<RhinoDoc, Guid, IO<Option<NamedEntry>>>> Current => Some(Shown);
 
@@ -143,6 +140,9 @@ public sealed class ConstructionPlanes : NamedTable {
     private static IO<NamedWrite> Merged(RhinoDoc doc, FilePath path, Option<Seq<StateName>> names)
         => Table.Imported(doc, path, names, static archive => archive.AllNamedConstructionPlanes, static plane => plane.Name,
             (plane, scaling) => Move(plane, scaling) >> Written(doc, plane.Name, plane, nameof(NamedChange.Import)));
+
+    private static IO<Unit> Archived(RhinoDoc doc, Seq<NamedEntry> entries, File3dm archive)
+        => entries.MapM(entry => Found(doc, entry.Name).Bind(plane => IO.lift(() => archive.AllNamedConstructionPlanes.Add(plane)))).Map(unit);
 
     internal static IO<Unit> Move(ConstructionPlane plane, Transform xform)
         => from dilation in IO.lift(Dilation(xform))

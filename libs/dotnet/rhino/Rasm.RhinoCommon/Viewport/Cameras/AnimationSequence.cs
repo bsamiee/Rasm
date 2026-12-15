@@ -37,7 +37,7 @@ public closed record AnimationPath {
         };
 
     internal static AnimationPath Of(Guid curve, Point3d[] points)
-        => Conversions.Present(curve).Match<AnimationPath>(Some: static id => new FromCurve(id), None: () => new FromPoints(toSeq(points)));
+        => Conversions.Present(curve).Map<AnimationPath>(static id => new FromCurve(id)).IfNone(() => new FromPoints(toSeq(points)));
 }
 
 public closed record AnimationKind {
@@ -94,7 +94,7 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, string Vi
             AnimationKind.Flythrough { Path: var path } => ignore((held.CaptureType, (held.CameraPathId, held.CameraPoints)) = (AnimationProperties.CaptureTypes.Flythrough, path.Stored)),
             AnimationKind.Sun { Place: var place, North: var north, Window: var window } => ignore((
                 (held.Latitude, held.Longitude, held.NorthAngle) = (place.Latitude.Degrees.ToDouble(), place.Longitude.Degrees.ToDouble(), north.Degrees.ToDouble()),
-                fun(window.Write)(held))),
+                window.Write(held))),
         };
 
     private static Fin<Option<AnimationKind>> Decoded(AnimationProperties held)

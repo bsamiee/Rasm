@@ -26,7 +26,7 @@ public closed record ViewportTarget {
 
     public sealed record Serial(uint ViewSerial) : ViewportTarget;
 
-    public static ViewportTarget Of(Option<Guid> viewport) => viewport.Match<ViewportTarget>(Some: static id => new Id(id), None: static () => new Active());
+    public static ViewportTarget Of(Option<Guid> viewport) => viewport.Map<ViewportTarget>(static id => new Id(id)).IfNone(static () => new Active());
 }
 
 public closed record ViewportSet {
@@ -105,8 +105,9 @@ public sealed record ViewportDrawing {
 
     public IO<T> During<T>(RhinoDoc doc, ViewportTarget target, IO<T> body)
         => Viewports.With(doc, target, row =>
-            from ids in Objects.Traverse(objects => objects.Each(doc, static _ => true)).As()
-            from applied in when(Flags is not rasm_rhino_viewport_flags.none, Applied(row.Viewport.Id, ids.ToSeq().Flatten().Map(id => new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = id }).Strict()).Map(static _ => unit)).As()
+            from found in Objects.Traverse(objects => objects.In(doc)).As()
+            let pinned = found.ToSeq().Flatten().Map(held => new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = held.Id }).Strict()
+            from applied in when(Flags is not rasm_rhino_viewport_flags.none, Applied(row.Viewport.Id, pinned).Map(static _ => unit)).As()
             from value in body
             select value);
 
@@ -140,7 +141,7 @@ public sealed class ViewportRef : IDisposable {
 
     internal Option<DetailViewObject> Pending { get; }
 
-    internal IO<Unit> Commit => Pending.Match(Some: static detail => Products.Accepted(detail.CommitViewportChanges), None: static () => unitIO);
+    internal IO<Unit> Commit => Pending.Traverse(static detail => Products.Accepted(detail.CommitViewportChanges)).As().Map(static _ => unit);
 
     public void Dispose() => Viewport.Dispose();
 }
@@ -188,7 +189,7 @@ public static class Viewports {
             ViewportSet.Every { Filter: var filter, Details: var details } => Products.Acquired(IO.lift(() => toSeq(doc.Views.GetViewList(filter)).Strict())
                 .Map(views => (views.Filter(static view => view is not RhinoPageView).Map(Main) + Members(Pages(views.OfType<RhinoPageView>()), details)).Strict())),
             ViewportSet.Group { Address: var address, Details: var details } =>
-                PageViewGroups.Members(doc, address).Bind(pages => Products.Acquired(IO.lift(() => Members(Pages(pages), details)))),
+                PageViewGroups.Members(doc, address).Bind(pages => Products.Acquired(IO.lift(() => Members(pages, details)))),
         };
 
     public static IO<T> With<T>(RhinoDoc doc, ViewportTarget target, Func<ViewportRef, IO<T>> body) => Resolve(doc, target).Bind(body).Bracket();
@@ -197,6 +198,8 @@ public static class Viewports {
 
     internal static IO<Unit> Activate(RhinoPageView page, Option<Guid> detail)
         => detail.Match(Some: id => Products.Accepted(() => page.SetActiveDetail(id)), None: () => IO.lift(page.SetPageAsActive));
+
+    internal static Seq<RhinoView> Views(Seq<ViewportRef> rows) => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber)).Strict();
 
     private static ViewportRef Main(RhinoView view) => new(view, view.MainViewport, None);
 
@@ -238,7 +241,7 @@ public static class Viewports {
 
     internal static IO<NamedWrite> Restored(RhinoDoc doc, ViewportSet set, IO<NamedWrite> hold, Func<RhinoViewport, IO<Unit>> edit)
         => from held in hold
-           from restored in held.OrUndo(Edit(doc, set, edit, new Redraw.Silent()))
+           from restored in Edit(doc, set, edit, new Redraw.Silent()).Catch(error => Products.Each(Seq(held.Revert, held.Release)).Bind(_ => IO.fail<Seq<Guid>>(error))).As()
            select held;
 
     // --- [STORES]

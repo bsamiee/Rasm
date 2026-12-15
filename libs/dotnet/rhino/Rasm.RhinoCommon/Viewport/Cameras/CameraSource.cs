@@ -29,9 +29,7 @@ public closed record CameraSource {
             Stored { View: var view } => IO.lift(() => Viewed(view, doc.ModelUnits)),
             Projected { Projection: var projection, Pixels: var pixels } => IO.lift(() => Viewed(projection, pixels, doc.ModelUnits, None)),
             Named { View: var name } => NamedViews.Read(doc, name, view => IO.lift(Viewed(view, doc.ModelUnits))),
-            Rendered { View: var chosen } => chosen.Match(
-                Some: view => RenderSettingsSource.Within(doc, [view.Chosen], Sourced(doc)),
-                None: () => Sourced(doc)),
+            Rendered { View: var chosen } => chosen.Map(view => RenderSettingsSource.Within(doc, [view.Chosen], Sourced(doc))).IfNone(() => Sourced(doc)),
         };
 
     private static IO<CameraView> Sourced(RhinoDoc doc)
@@ -66,6 +64,7 @@ public closed record CameraFit {
             Box { Shown: var box } => Fitted(row.Viewport, camera => Fault.Unless(camera.Extents(camera.CameraAngle, box), RhinoReason.Declined, box)),
             Standard { Projection: var projection } => Posed(row.Viewport, copy => Fault.Unless(copy.SetProjection(projection, null, false), RhinoReason.Declined, projection)),
             Isometric { From: var from } => Posed(row.Viewport, copy => Fault.Unless(copy.SetProjection(from, null, false), RhinoReason.Declined, from)),
+            Photograph { Pairs.Count: < 6 and var count } => IO.fail<CameraPose>(Fault.Of(RhinoReason.OutOfRange, count)),
             Photograph { Pairs: var pairs } => Matched(row.View, pairs),
         });
 

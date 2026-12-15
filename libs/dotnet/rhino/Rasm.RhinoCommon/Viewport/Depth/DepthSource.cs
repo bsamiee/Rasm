@@ -46,10 +46,13 @@ public closed record DepthSource {
                     && (long)area.Width * area.Height <= System.Array.MaxLength, RhinoReason.OutOfRange, (extent, area)))
                 from read in IO.lift(Read(row.View.ActiveViewportID, pipeline, extent, area))
                 from projection in Products.Acquired(IO.lift(() => new ViewportInfo(row.Viewport) {
-                    ScreenPort = new Rectangle(-area.X, -area.Y, extent.Width, extent.Height),
+                    ScreenPort = new Rectangle(System.Drawing.Point.Empty, extent),
                     FrustumAspect = (double)extent.Width / extent.Height,
                 }))
-                select new DepthReading(new DepthContent.Grid(new ReadOnlyMemory2D<double>(read.Depths, area.Height, area.Width), None, color, projection) { Range = read.Range }))
+                select new DepthReading(new DepthContent.Grid(new ReadOnlyMemory2D<double>(read.Depths, area.Height, area.Width), None, color, projection) {
+                    Origin = area.Location,
+                    Range = read.Range,
+                }))
                 .OnMainThread,
             Captured { Viewport: var target, Steps: var steps } => (
                 from row in Viewports.Resolve(doc, target)
@@ -122,7 +125,10 @@ public closed record DepthSource {
     private static Option<(int Hits, double Near, double Far)> Ranged(double[] depths, Option<(double Near, double Far)> stored)
         => depths.Aggregate(
                 (Hits: 0, Near: double.PositiveInfinity, Far: double.NegativeInfinity),
-                static (held, depth) => depth is < 1d and > double.NegativeInfinity ? (held.Hits + 1, double.Min(held.Near, depth), double.Max(held.Far, depth)) : held) switch {
+                static (held, depth) => depth switch {
+                    < 1d and > double.NegativeInfinity => (held.Hits + 1, double.Min(held.Near, depth), double.Max(held.Far, depth)),
+                    _ => held,
+                }) switch {
             { Hits: 0 } => None,
                     var (hits, near, far) => Some((hits, stored.Map(static extremes => extremes.Near).IfNone(near), stored.Map(static extremes => extremes.Far).IfNone(far))),
                 };

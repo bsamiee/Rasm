@@ -14,6 +14,8 @@ namespace Rasm.RhinoCommon.Viewport.Depth;
 
 internal closed record DepthContent {
     public sealed record Grid(ReadOnlyMemory2D<double> Depths, Option<ReadOnlyMemory2D<uint>> Ids, Option<Bitmap> Color, ViewportInfo Projection) : DepthContent {
+        public System.Drawing.Point Origin { get; init; }
+
         public Option<(int Hits, double Near, double Far)> Range { get; init; }
     }
 
@@ -68,31 +70,30 @@ public sealed class DepthReading {
     public IO<Seq<(System.Drawing.Point Pixel, double Depth, Point3d World)>> Samples(Seq<System.Drawing.Point> pixels)
         => (_content switch {
             DepthContent.Grid grid => IO.lift(() => grid.Projection.GetXform(CoordinateSystem.Screen, CoordinateSystem.World)).Map(toWorld => (
-                Size: new Size(grid.Depths.Width, grid.Depths.Height),
-                Depth: (Func<System.Drawing.Point, double>)(pixel => grid.Depths.Span[pixel.Y, pixel.X]),
+                Area: new Rectangle(grid.Origin, new Size(grid.Depths.Width, grid.Depths.Height)),
+                Depth: (Func<System.Drawing.Point, double>)(pixel => grid.Depths.Span[pixel.Y - grid.Origin.Y, pixel.X - grid.Origin.X]),
                 World: (Func<System.Drawing.Point, double, Point3d>)((pixel, depth) => toWorld * new Point3d(pixel.X, pixel.Y, depth)))),
             DepthContent.Buffer { Capture: var capture, Size: var size } => IO.pure((
-                Size: size,
+                Area: new Rectangle(System.Drawing.Point.Empty, size),
                 Depth: (Func<System.Drawing.Point, double>)(pixel => capture.ZValueAt(pixel.X, pixel.Y)),
                 World: (Func<System.Drawing.Point, double, Point3d>)((pixel, _) => capture.WorldPointAt(pixel.X, pixel.Y)))),
         })
-            .Bind(probe => IO.lift(() => Products.Each(pixels, (pixel, index) => Fault.Unless(new Rectangle(System.Drawing.Point.Empty, probe.Size).Contains(pixel), RhinoReason.OutOfRange, pixel, index)
+            .Bind(probe => IO.lift(() => Products.Each(pixels, (pixel, index) => Fault.Unless(probe.Area.Contains(pixel), RhinoReason.OutOfRange, pixel, index)
                 .Map(_ => probe.Depth(pixel))
                 .Map(depth => (Pixel: pixel, Depth: depth, World: probe.World(pixel, depth))))));
 
     public static IO<T> Read<T>(RhinoDoc doc, DepthSource source, Func<DepthReading, IO<T>> body) => source.Open(doc).Bind(body).Bracket();
 
     private static Bitmap Shaded(DepthContent.Grid grid) {
-        int[] argb = [.. grid.Depths.ToArray().Cast<double>().Select(depth => grid.Range
-            .Filter(_ => depth is < 1d and > double.NegativeInfinity)
-            .Map(range => (range.Far - range.Near) switch {
-                > 0d and var span => double.Clamp((range.Far - depth) / span, 0d, 1d),
-                _ => 1d,
+        (double Far, double Span) scale = grid.Range.Map(static range => (range.Far, Span: range.Far - range.Near)).IfNone((0d, 0d));
+        int[] argb = [.. grid.Depths.ToArray().Cast<double>()
+            .Select(depth => (depth, scale.Span) switch {
+                (< 1d and > double.NegativeInfinity, > 0d) => double.Clamp((scale.Far - depth) / scale.Span, 0d, 1d),
+                (< 1d and > double.NegativeInfinity, _) => 1d,
+                _ => 0d,
             })
-            .Map(static share => (int)double.Round(share * byte.MaxValue))
-            .Map(static gray => System.Drawing.Color.FromArgb(gray, gray, gray))
-            .IfNone(System.Drawing.Color.Black)
-            .ToArgb())];
+            .Select(static share => (int)double.Round(share * byte.MaxValue))
+            .Select(static gray => System.Drawing.Color.FromArgb(gray, gray, gray).ToArgb())];
         Bitmap bitmap = new(grid.Depths.Width, grid.Depths.Height, PixelFormat.Format32bppArgb);
         BitmapData data = bitmap.LockBits(new Rectangle(System.Drawing.Point.Empty, bitmap.Size), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
         Marshal.Copy(argb, 0, data.Scan0, argb.Length);

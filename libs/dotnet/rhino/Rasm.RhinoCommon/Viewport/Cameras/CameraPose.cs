@@ -56,7 +56,10 @@ public closed record CameraLens {
                     Func<double, Vector3d> turned = Turned(near.Up, far.Up);
                     return progress => new TwoPoint(double.Lerp(near.Radians, far.Radians, progress), turned(progress));
                 })
-            .IfNone(() => progress => progress > 0d ? to : this);
+            .IfNone(() => progress => progress switch {
+                > 0d => to,
+                _ => this,
+            });
 
     private static Func<double, Vector3d> Turned(Vector3d from, Vector3d to) {
         Vector3d cross = Vector3d.CrossProduct(from, to);
@@ -86,15 +89,20 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
         (Point3d near, Point3d far) = (Local, to.Local);
         Func<double, Quaternion> turn = Shortest(Quaternion.Rotation(Plane.WorldXY, Frame), Quaternion.Rotation(Plane.WorldXY, to.Frame));
         Func<double, CameraLens> lens = Lens.Toward(to.Lens);
-        return progress => Fault.Unless(turn(progress).GetRotation(out Plane turned), RhinoReason.Invalid, progress).Map(_ => {
-            Plane aimed = turned with { Origin = Target + progress * (to.Target - Target) };
-            return new CameraPose(aimed with { Origin = aimed.PointAt(double.Lerp(near.X, far.X, progress), double.Lerp(near.Y, far.Y, progress), double.Lerp(near.Z, far.Z, progress)) }, aimed.Origin, lens(progress));
-        });
+        return progress => Fault.Unless(turn(progress).GetRotation(out Plane turned), RhinoReason.Invalid, progress)
+            .Map(_ => turned with { Origin = Target + progress * (to.Target - Target) })
+            .Map(aimed => new CameraPose(
+                aimed with { Origin = aimed.PointAt(double.Lerp(near.X, far.X, progress), double.Lerp(near.Y, far.Y, progress), double.Lerp(near.Z, far.Z, progress)) },
+                aimed.Origin,
+                lens(progress)));
     }
 
     public Fin<Seq<CameraPose>> Frames(CameraPose to, int count, Func<double, double> progress) {
         Func<double, Fin<CameraPose>> at = Toward(to);
-        return toSeq(Enumerable.Range(0, int.Max(count, 1))).Traverse(frame => at(progress(count > 1 ? frame / (double)(count - 1) : 1d))).As();
+        return toSeq(Enumerable.Range(0, int.Max(count, 1))).Traverse(frame => at(progress(count switch {
+            > 1 => frame / (double)(count - 1),
+            _ => 1d,
+        }))).As();
     }
 
     private Point3d Local => Transform.PlaneToPlane(Frame with { Origin = Target }, Plane.WorldXY) * Frame.Origin;
@@ -132,10 +140,12 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
     internal static Fin<CameraPose> Of(ViewportInfo camera)
         => from frame in Fault.Unless(camera.GetCameraFrame(out Point3d location, out Vector3d x, out Vector3d y, out _), RhinoReason.Invalid, camera.CameraLocation)
                .Map(_ => new Plane(location, x, y))
-           from lens in camera.IsParallelProjection
-               ? Fault.Unless(camera.GetFrustum(out double left, out double right, out double bottom, out double top, out _, out _), RhinoReason.Invalid, camera.FrustumAspect)
-                   .Map(_ => (CameraLens)new CameraLens.Parallel(Math.Min(Math.Max(right, -left), Math.Max(top, -bottom)), camera.GetViewScale() is [_, _, < 0d]))
-               : camera.IsTwoPointPerspectiveProjection ? (CameraLens)new CameraLens.TwoPoint(camera.CameraAngle, camera.CameraUp) : new CameraLens.Perspective(camera.CameraAngle)
+           from lens in (camera.IsParallelProjection, camera.IsTwoPointPerspectiveProjection) switch {
+               (true, _) => Fault.Unless(camera.GetFrustum(out double left, out double right, out double bottom, out double top, out _, out _), RhinoReason.Invalid, camera.FrustumAspect)
+                   .Map(_ => (CameraLens)new CameraLens.Parallel(Math.Min(Math.Max(right, -left), Math.Max(top, -bottom)), camera.GetViewScale() is [_, _, < 0d])),
+               (false, true) => Fin.Succ<CameraLens>(new CameraLens.TwoPoint(camera.CameraAngle, camera.CameraUp)),
+               (false, false) => Fin.Succ<CameraLens>(new CameraLens.Perspective(camera.CameraAngle)),
+           }
            select new CameraPose(frame, camera.TargetPoint, lens);
 
     public static IO<Seq<Guid>> Move(RhinoDoc doc, ViewportSet viewports, Func<RhinoViewport, IO<CameraPose>> pose, Redraw redraw)
