@@ -53,7 +53,11 @@ const Inspect = {
                 Match.value(node).pipe(
                     Match.when({ live: true, element: { _tag: 'control', kind: 'collection' } }, ({ element }) => Option.some({ _tag: 'rows' as const, ref: element.ref, from, count: Tools.rows })),
                     Match.when({ live: true, element: { _tag: 'control', kind: 'text' } }, ({ element }) => Option.some({ _tag: 'text' as const, ref: element.ref })),
-                    Match.when({ live: true, element: { _tag: 'control', kind: (held: (typeof Element.cases.control.Type)['kind']) => held !== 'choice', opens: Match.number } }, ({ element }) => Option.some({ _tag: 'menu' as const, ref: element.ref })),
+                    Match.whenOr(
+                        { live: true, element: { _tag: 'control', kind: (held: (typeof Element.cases.control.Type)['kind']) => held !== 'choice', opens: Match.number } },
+                        { live: true, element: { _tag: 'control', opensPopup: true }, containers: (held: Array.NonEmptyReadonlyArray<typeof Element.cases.container.Type>) => Array.lastNonEmpty(held).kind === 'menuBar' },
+                        ({ element }) => Option.some({ _tag: 'menu' as const, ref: element.ref }),
+                    ),
                     Match.when({ live: true }, ({ containers }) => Option.some({ _tag: 'container' as const, ref: Array.lastNonEmpty(containers).ref })),
                     Match.orElse(() => Option.none()),
                 ),
