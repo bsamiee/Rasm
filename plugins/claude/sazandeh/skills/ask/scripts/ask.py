@@ -13,7 +13,7 @@ from functools import cache, partial, reduce
 import os
 from pathlib import Path
 import sys
-from typing import Annotated, Self
+from typing import Annotated, get_args, Self
 lazy import argparse
 lazy from bisect import bisect_left
 lazy from collections import Counter
@@ -25,7 +25,7 @@ lazy import re
 lazy import shlex
 lazy import subprocess
 
-from expression import Error, Ok, Result
+from expression import Error, fst, Ok, Result, snd
 from expression.extra.result import catch
 import msgspec
 lazy import psutil
@@ -47,12 +47,8 @@ class _Change(StrEnum):
     DELETED = "D"
 
 
-type _Row = tuple[str, str]
-type _Verdict = tuple[str, _Row, _Row]
 type _Block = str | _Rows | _Cut
 type _Ask = _Decide | _Select | _Consent | _Review | _Changes
-type _Built = tuple[tuple[_Asked, ...], str, frozendict[str, str] | None, tuple[str, ...]]
-type _Fault = tuple[tuple[str | int, ...], str]
 type _Single = Annotated[frozendict[str, str], msgspec.Meta(min_length=1, max_length=1)]
 type _Lines = Annotated[frozendict[str, str], msgspec.Meta(min_length=2)]
 type _NonEmptyFacts = Annotated[frozendict[str, str], msgspec.Meta(min_length=1)]
@@ -67,20 +63,22 @@ _NEXT = "More options"
 _PICK = "Let me pick"
 _DIFF = ("diff", "--no-color", "--no-ext-diff")
 _EMOJI_PATTERN = r"\p{Emoji_Presentation}|\ufe0f"
-_COPY: frozendict[_Change, _Verdict] = frozendict({
-    _Change.ADDED: ("Save new {noun} {path}?", ("Save", "Writes the file"), ("Skip", "Writes nothing")),
-    _Change.MODIFIED: ("Apply this edit to {noun} {path}?", ("Apply edit", "Writes the change"), ("Leave as is", "Changes nothing")),
-    _Change.DELETED: ("Delete {noun} {path}?", ("Delete", "Deletes the file"), ("Keep", "Keeps the file")),
-})
-_TREE: frozendict[_Change, _Verdict] = frozendict({
-    _Change.ADDED: ("Keep new {noun} {path}?", ("Keep", "Keeps the new file"), ("Undo", "Deletes the file")),
-    _Change.MODIFIED: ("Keep this edit to {noun} {path}?", ("Keep", "Keeps the edit"), ("Undo", "Restores the file as of the base")),
-    _Change.DELETED: ("Keep {noun} {path} deleted?", ("Delete", "Leaves the file deleted"), ("Restore", "Restores the file")),
-})
-_HISTORY: frozendict[_Change, _Verdict] = frozendict({
-    _Change.ADDED: ("Keep new {noun} {path} from {range}?", ("Keep", "Leaves the commits as they are"), ("Revert", "Stages the file's removal for a commit")),
-    _Change.MODIFIED: ("Keep the edit to {noun} {path} from {range}?", ("Keep", "Leaves the commits as they are"), ("Revert", "Stages the file as of the base for a commit")),
-    _Change.DELETED: ("Keep the deletion of {noun} {path} from {range}?", ("Keep", "Leaves the commits as they are"), ("Revert", "Stages the file's return for a commit")),
+_VERDICTS: frozendict[tuple[bool, bool], frozendict[_Change, tuple[str, tuple[str, str], tuple[str, str]]]] = frozendict({
+    (True, False): frozendict({
+        _Change.ADDED: ("Save new {noun} {path}?", ("Save", "Writes the file"), ("Skip", "Writes nothing")),
+        _Change.MODIFIED: ("Apply this edit to {noun} {path}?", ("Apply edit", "Writes the change"), ("Leave as is", "Changes nothing")),
+        _Change.DELETED: ("Delete {noun} {path}?", ("Delete", "Deletes the file"), ("Keep", "Keeps the file")),
+    }),
+    (False, False): frozendict({
+        _Change.ADDED: ("Keep new {noun} {path}?", ("Keep", "Keeps the new file"), ("Undo", "Deletes the file")),
+        _Change.MODIFIED: ("Keep this edit to {noun} {path}?", ("Keep", "Keeps the edit"), ("Undo", "Restores the file as of the base")),
+        _Change.DELETED: ("Keep {noun} {path} deleted?", ("Delete", "Leaves the file deleted"), ("Restore", "Restores the file")),
+    }),
+    (False, True): frozendict({
+        _Change.ADDED: ("Keep new {noun} {path} from {range}?", ("Keep", "Leaves the commits as they are"), ("Revert", "Stages the file's removal for a commit")),
+        _Change.MODIFIED: ("Keep the edit to {noun} {path} from {range}?", ("Keep", "Leaves the commits as they are"), ("Revert", "Stages the file as of the base for a commit")),
+        _Change.DELETED: ("Keep the deletion of {noun} {path} from {range}?", ("Keep", "Leaves the commits as they are"), ("Revert", "Stages the file's return for a commit")),
+    }),
 })
 _REVIEW: frozendict[str, frozendict[str, str]] = frozendict({
     "diff": frozendict({"Apply edit": "Writes the change", "Leave as is": "Changes nothing"}),
@@ -113,11 +111,11 @@ class _Decide(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
     show: _Show | None = None
 
     def __post_init__(self) -> None:
-        match len({frozenset(facts) for _, facts, _ in self.options.values()}) > 1:
-            case True:
-                raise ValueError(f"facts_keys, {', '.join(f'{name} {_quoted(" ".join(facts))}' for name, (_, facts, _) in self.options.items())}")
+        match tuple(dict.fromkeys(frozenset(facts) for _, facts, _ in self.options.values())):
+            case () | (_,):
+                return
             case _:
-                pass
+                raise ValueError(f"facts_keys, {', '.join(f'{name} {_quoted(" ".join(facts))}' for name, (_, facts, _) in self.options.items())}")
 
 
 class _Select(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
@@ -158,31 +156,31 @@ class _Changes(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=
 
     def __post_init__(self) -> None:
         match self.into, self.range:
-            case Path(), str():
-                raise ValueError("into_range")
+            case (None, _) | (_, None):
+                return
             case _:
-                pass
+                raise ValueError("into_range")
 
 
-_FORMS: frozendict[str, type[_Ask]] = frozendict({"decide": _Decide, "select": _Select, "consent": _Consent, "review": _Review, "changes": _Changes})
+_FORMS: frozendict[str, type[_Ask]] = frozendict({name: form for form in get_args(_Ask.__value__) for name, *_ in (form.__struct_fields__,)})
 
 
 # --- [CARDS]
 
 
 class _Rows(msgspec.Struct, frozen=True):
-    sections: tuple[tuple[str, tuple[_Row, ...]], ...]
+    sections: tuple[tuple[str, tuple[tuple[str, str], ...]], ...]
     noun: str = ""
 
     @property
     def size(self) -> int:
-        return (len(self.sections) if self.sections[0][0] else len(self.sections[0][1])) if self.noun else 0
+        return (len(self.sections) if any(title for title, _ in self.sections[:1]) else sum(len(rows) for _, rows in self.sections[:1])) if self.noun else 0
 
 
 class _Cut(msgspec.Struct, frozen=True, kw_only=True):
     pieces: tuple[str, ...]
     noun: str
-    source: _Row | None = None
+    source: tuple[str, str] | None = None
     fence: str | None = None
     head: tuple[str, ...] = ()
 
@@ -194,7 +192,7 @@ class _Cut(msgspec.Struct, frozen=True, kw_only=True):
 class _Offer(msgspec.Struct, frozen=True):
     name: str
     does: str
-    facts: tuple[_Row, ...] = ()
+    facts: tuple[tuple[str, str], ...] = ()
     show: tuple[_Block, ...] = ()
     recommended: bool = False
     runs: str = ""
@@ -217,15 +215,22 @@ class _Asked(msgspec.Struct, frozen=True, kw_only=True):
     after: tuple[str, str] | None = None
 
 
+class _Built(msgspec.Struct, frozen=True):
+    steps: tuple[_Asked, ...]
+    header: str = ""
+    when: frozendict[str, str] | None = None
+    notes: tuple[str, ...] = ()
+
+
 class _Document(msgspec.Struct, frozen=True, kw_only=True):
     path: Path
     body: _Cut
-    leaves: tuple[_Row, ...] = ()
+    leaves: tuple[tuple[str, str], ...] = ()
     paths: frozenset[str] = frozenset()
     names: frozenset[str] = frozenset()
 
-    def rows(self, keys: tuple[str, ...], /) -> tuple[_Row, ...]:
-        return tuple(leaf for key in keys for leaf in self.leaves if f"{leaf[0]}.".startswith(f"{key}.")) if keys else self.leaves
+    def rows(self, keys: tuple[str, ...], /) -> tuple[tuple[str, str], ...]:
+        return tuple((name, value) for key in keys for name, value in self.leaves if f"{name}.".startswith(f"{key}.")) if keys else self.leaves
 
 
 class _Box(msgspec.Struct, frozen=True, gc=False):
@@ -271,9 +276,9 @@ class _Box(msgspec.Struct, frozen=True, gc=False):
 
 
 class _RefusedError(Exception):
-    def __init__(self, kind: str = "", /, *, faults: tuple[_Fault, ...] = (), **facts: object) -> None:
-        self.faults: tuple[_Fault, ...] = faults or (((), ", ".join((kind, *(f"{k} {_quoted(v)}" for k, v in facts.items())))),)
-        super().__init__(self.faults[0][1])
+    def __init__(self, kind: str = "", /, *, faults: tuple[tuple[tuple[str | int, ...], str], ...] = (), **facts: object) -> None:
+        self.faults = faults or (((), ", ".join((kind, *(f"{k} {_quoted(v)}" for k, v in facts.items())))),)
+        super().__init__(next(detail for _, detail in self.faults))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -366,20 +371,19 @@ def _height(line: str, width: int, /) -> int:
         index, word = entry
         rows, used = placed(state, 1) if index else state
         size = wcwidth.width(word)
-        match size <= width:
-            case True:
-                return placed((rows, used), size) if used and size else (rows, used + size)
-            case False:
-                start = (rows + 1, 0) if (size - 1) // width < 1 + (size - (width - used) - 1) // width else (rows, used)
-                return reduce(placed, map(wcwidth.width, word), start)
+        return (
+            (placed((rows, used), size) if used and size else (rows, used + size))
+            if size <= width
+            else reduce(placed, map(wcwidth.width, word), (rows + 1, 0) if (size - 1) // width < 1 + (size - (width - used) - 1) // width else (rows, used))
+        )
 
-    return reduce(wrapped, enumerate(line.split(" ")), (1, 0))[0]
+    return fst(reduce(wrapped, enumerate(line.split(" ")), (1, 0)))
 
 
 def _extent(markdown: str, width: int, /) -> tuple[int, int]:
     fences = _fences(markdown)
-    lines = [(fences.get(n), line if n in fences else _flat(line)) for n, line in enumerate(markdown.split("\n")) if fences.get(n, "") is not None]
-    shown = lines[: next((end for end in range(len(lines), 0, -1) if lines[end - 1][1].strip()), 0)]
+    lines = tuple((fences.get(n), line if n in fences else _flat(line)) for n, line in enumerate(markdown.split("\n")) if fences.get(n, "") is not None)
+    shown = lines[: max((n for n, (_, line) in enumerate(lines, 1) if line.strip()), default=0)]
     return sum(_height(line, width) for _, line in shown), max((wcwidth.width(line) for info, line in shown if info in {"", "text"} or (info is None and line.startswith("|"))), default=0)
 
 
@@ -402,49 +406,41 @@ def _yaml(node: str | yaml.Node | None, /) -> object:
                         raise yaml.YAMLError(f"unhashable key {invalid!r}")
 
             names = tuple(key(key_node) for key_node, _ in pairs)
-            first = {name: index for index, name in reversed(list(enumerate(names)))}
-            match next((name for index, name in enumerate(names) if first[name] < index), None):
+            match next((name for index, name in enumerate(names) if name in names[:index]), None):
                 case str(duplicate):
                     raise yaml.YAMLError(f"duplicate key {duplicate!r}")
-                case _:
+                case None:
                     return {name: _yaml(value_node) for name, (_, value_node) in zip(names, pairs, strict=True)}
         case _:
             return None
 
 
 def _line(text: object, /, *, limit: int = 0, label: bool = False, fact: bool = False) -> str:
-    match text:
-        case str() if regex.search(_EMOJI_PATTERN, text) is not None:
+    match text, _flat(text, squash=True) if isinstance(text, str) else "":
+        case str(), _ if regex.search(_EMOJI_PATTERN, text) is not None:
             raise ValueError(f"emoji, line {_quoted(text)}")
-        case str():
-            cleaned = _flat(text, squash=True)
+        case str(), "":
+            raise ValueError("string_too_short, min_length 1")
+        case str(), cleaned if limit and len(cleaned) > limit:
+            raise ValueError(f"string_too_long, max_length {limit}")
+        case str(), cleaned if fact and "=" in cleaned:
+            raise ValueError(f"string_pattern_mismatch, pattern {_quoted(r'^[^=]+$')}")
+        case str(), cleaned if label and (", " in cleaned or cleaned.casefold() in {_NEXT.casefold(), _PICK.casefold(), "other"}):
+            raise ValueError(f"label_{'comma' if ', ' in cleaned else 'reserved'}, label {_quoted(cleaned)}")
+        case str(), cleaned if label and (cells := wcwidth.width(cleaned)) > _LABEL_CELLS:
+            raise ValueError(f"label_cells, cells {cells}, limit {_LABEL_CELLS}")
+        case str(), cleaned:
+            return cleaned
         case _:
             raise ValueError(f"Expected `str`, got `{type(text).__name__}`")
-    match cleaned:
-        case "":
-            raise ValueError("string_too_short, min_length 1")
-        case _ if limit and len(cleaned) > limit:
-            raise ValueError(f"string_too_long, max_length {limit}")
-        case _ if fact and "=" in cleaned:
-            raise ValueError(f"string_pattern_mismatch, pattern {_quoted(r'^[^=]+$')}")
-        case _ if label and (", " in cleaned or cleaned.casefold() in {_NEXT.casefold(), _PICK.casefold(), "other"}):
-            raise ValueError(f"label_{'comma' if ', ' in cleaned else 'reserved'}, label {_quoted(cleaned)}")
-        case _ if label and (cells := wcwidth.width(cleaned)) > _LABEL_CELLS:
-            raise ValueError(f"label_cells, cells {cells}, limit {_LABEL_CELLS}")
-        case _:
-            return cleaned
 
 
 def _clean_map(key_fn: Callable[[object], str], val_fn: Callable[[object], object], raw: object, /) -> object:
     match raw:
-        case dict():
-            cleaned = {key_fn(key): val_fn(val) for key, val in raw.items()}
-            match len(cleaned) < len(raw):
-                case True:
-                    raise ValueError("key_repeated")
-                case _:
-                    pass
+        case dict() if len(cleaned := {key_fn(key): val_fn(val) for key, val in raw.items()}) == len(raw):
             return cleaned
+        case dict():
+            raise ValueError("key_repeated")
         case _:
             return raw
 
@@ -463,42 +459,41 @@ def _norm_show(raw: object, /) -> object:
     match raw:
         case None | "null":
             return None
-        case dict() if len(raw) == 1 and next(iter(raw.values())) is not None:
-            key, value = next(iter(raw.items()))
+        case dict() if len(raw) == 1 and None not in raw.values():
+            match next(iter(raw.items())):
+                case "diff", dict(diff) if diff.keys() != {"path", "before", "after"}:
+                    raise ValueError("diff_form")
+                case "diff", {"path": str(path), "before": before, "after": after} if name := path.strip():
+                    return {"diff": (name, before, after)}
+                case "diff", dict():
+                    raise ValueError("string_too_short, min_length 1")
+                case "git", {"range": revision} as git if git.keys() <= {"range", "repo", "paths"}:
+                    return {"git": (_path(git.get("repo"), directory=True) if "repo" in git else Path(), revision, git.get("paths", ()))}
+                case "git", dict():
+                    raise ValueError("git_form")
+                case "fields", fields:
+                    return {"fields": _clean_map(partial(_line, fact=True), _line, fields)}
+                case "records", list(records):
+                    return {"records": [_clean_map(partial(_line, fact=True), _line, record) for record in records]}
+                case "steps", list(steps):
+                    return {"steps": list(map(_line, steps))}
+                case "file", file:
+                    return {"file": _path(file)}
+                case _:
+                    return raw
         case dict() if raw.keys() <= set(_Show.__struct_fields__):
             raise ValueError(f"show_form, expected {_quoted(' '.join(_Show.__struct_fields__))}")
         case _:
             return raw
-    match key, value:
-        case "diff", dict() if value.keys() != {"path", "before", "after"}:
-            raise ValueError("diff_form")
-        case "diff", {"path": str(path), "before": before, "after": after} if name := path.strip():
-            return {key: (name, before, after)}
-        case "diff", dict():
-            raise ValueError("string_too_short, min_length 1")
-        case "git", {"range": revision} as git if git.keys() <= {"range", "repo", "paths"}:
-            return {key: (_path(git.get("repo"), directory=True) if "repo" in git else Path(), revision, git.get("paths", ()))}
-        case "git", dict():
-            raise ValueError("git_form")
-        case "fields", _:
-            return {key: _clean_map(partial(_line, fact=True), _line, value)}
-        case "records", list(records):
-            return {key: [_clean_map(partial(_line, fact=True), _line, record) for record in records]}
-        case "steps", list(steps):
-            return {key: list(map(_line, steps))}
-        case "file", _:
-            return {key: _path(value)}
-        case _:
-            return raw
 
 
-def _accepted[T](results: Iterable[Result[T, tuple[_Fault, ...]]], /) -> tuple[T, ...]:
+def _accepted[T](results: Iterable[Result[T, tuple[tuple[tuple[str | int, ...], str], ...]]], /) -> tuple[T, ...]:
     held = tuple(results)
-    match tuple(((index, *location), detail) for index, result in enumerate(held) if isinstance(result, Error) for location, detail in result.error):
+    match tuple(((index, *location), detail) for index, result in enumerate(held) for location, detail in result.swap().default_value(())):
         case (first, *rest):
             raise _RefusedError(faults=(first, *rest))
         case _:
-            return tuple(result.ok for result in held if isinstance(result, Ok))
+            return tuple(*result.to_option().to_list() for result in held)
 
 
 def _ask(item: object, /) -> _Ask:
@@ -521,7 +516,7 @@ def _ask(item: object, /) -> _Ask:
             model = _FORMS[key]
             nullable = {"when", "show", "actions", "range", "into"} | (set() if model is _Consent else {"recommended"})
             rules: dict[str, Callable[[object], object]] = (
-                dict.fromkeys(("decide", "select", "consent", "review", "noun"), _line)
+                dict.fromkeys((*_FORMS, "noun"), _line)
                 | dict.fromkeys(("action", "safe", "actions"), lines)
                 | dict.fromkeys(("changes", "into"), partial(_path, directory=True))
                 | {"header": head, "when": partial(_clean_map, head, _line), "recommended": label, "show": _norm_show, "facts": facts}
@@ -536,10 +531,10 @@ def _ask(item: object, /) -> _Ask:
 # --- [CONTENT]
 
 
-def _git(repo: Path, /, *arguments: str) -> str:
+def _git(repo: Path, /, *arguments: str, data: bytes | None = None) -> str:
     @catch(exception=subprocess.CalledProcessError)
     def output() -> bytes:
-        return subprocess.run(("git", "-C", repo, *arguments), capture_output=True, check=True).stdout
+        return subprocess.run(("git", "-C", repo, *arguments), input=data, capture_output=True, check=True).stdout
 
     match output():
         case Ok(ok=out):
@@ -548,19 +543,15 @@ def _git(repo: Path, /, *arguments: str) -> str:
             raise _RefusedError("git", command=shlex.join(("git", *arguments)), cause=error.stderr.decode(errors="replace").strip()) from None
 
 
-def _ends(repo: Path, revision: str | None, /) -> tuple[str, ...]:
-    match revision:
-        case None:
-            tip = catch(_git, exception=_RefusedError)(repo, "rev-parse", "--verify", "@{upstream}").default_with(lambda _: _git(repo, "rev-parse", "--verify", "HEAD"))
-            return (tip.strip(),)
-        case _:
-            pass
-    match sorted(_git(repo, "rev-parse", "--revs-only", "--end-of-options", revision).split(), key=lambda line: line.startswith("^")):
-        case [tip, base] if base.startswith("^"):
+def _ends(repo: Path, revision: str | None, /) -> tuple[str] | tuple[str, str]:
+    match revision, sorted(_git(repo, "rev-parse", "--revs-only", "--end-of-options", revision).split(), key=lambda line: line.startswith("^")) if revision is not None else []:
+        case None, _:
+            return (catch(_git, exception=_RefusedError)(repo, "rev-parse", "--verify", "@{upstream}").default_with(lambda _: _git(repo, "rev-parse", "--verify", "HEAD")).strip(),)
+        case _, [tip, base] if base.startswith("^"):
             return base[1:], tip
-        case [tip] if not tip.startswith("^"):
+        case _, [tip] if not tip.startswith("^"):
             return next(iter(_git(repo, "rev-parse", "--revs-only", f"{tip}^").split()), None) or _git(repo, "hash-object", "-t", "tree", os.devnull).strip(), tip
-        case ends:
+        case _, ends:
             raise _RefusedError("range", range=revision, revisions=len(ends))
 
 
@@ -568,30 +559,17 @@ def _lexer(path: str, /) -> str | None:
     return "text" if (x := find_lexer_class_for_filename(Path(path).name)) is None else None if issubclass(x, MarkdownLexer) else next(iter(x.aliases), "text")
 
 
-def _patched(diff: str | Sequence[unidiff.PatchedFile], source: _Row | None, box: _Box, /) -> tuple[_Block, ...]:
-    files = [f for f in unidiff.PatchSet(_clean(diff)) if f] if isinstance(diff, str) else diff
-    match files:
-        case []:
-            raise _RefusedError("diff_empty")
-        case _:
-            pass
+def _patched(diff: str | Sequence[unidiff.PatchedFile], source: tuple[str, str] | None, box: _Box, /) -> tuple[_Block, ...]:
+    files = tuple(f for f in unidiff.PatchSet(_clean(diff)) if f) if isinstance(diff, str) else tuple(diff)
 
     def drawn(file: unidiff.PatchedFile, n: int, hunk: unidiff.Hunk, /) -> str:
-        runs = [(k, [ln.value.rstrip("\n").expandtabs() for ln in ls]) for k, ls in groupby((ln for ln in hunk if ln.line_type in {" ", "-", "+"}), key=lambda ln: ln.line_type)]
-        paired = {i for i, ((k, g), (k2, c)) in enumerate(pairwise(runs)) if (k, k2) == ("-", "+") and len(g) == len(c)}
+        runs = tuple((kind, tuple(ln.value.rstrip("\n").expandtabs() for ln in lines)) for kind, lines in groupby((ln for ln in hunk if ln.line_type in {" ", "-", "+"}), key=lambda ln: ln.line_type))
+        neighbors = tuple(pairwise((*runs, ("", ()))))
+        merges = tuple((kind, after) == ("-", "+") and len(values) == len(following) for (kind, values), (after, following) in neighbors)
         head, ctx = f"@@ -{hunk.source_start},{hunk.source_length} +{hunk.target_start},{hunk.target_length} @@", f" {t}" if (t := hunk.section_header.strip()) else ""
         md, top = _lexer(file.path) is None, head + (ctx if box.fits(head + ctx) else f"{wcwidth.clip(ctx, 0, max(0, box.width - wcwidth.width(head) - 1))}…")
-        words = {
-            (old, new): tuple(
-                (tag == "equal", "".join(before[start:stop]), "".join(after[first:last]))
-                for tag, start, stop, first, last in difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes()
-            )
-            for i in paired
-            for old, new in zip(runs[i][1], runs[i + 1][1], strict=True)
-            for before, after in ((re.findall(r"\s+|\S+", old), re.findall(r"\s+|\S+", new)),)
-        }
         inline = {
-            pair: (
+            (old, new): (
                 "◆ "
                 + "".join(
                     _escaped(g)
@@ -618,89 +596,104 @@ def _patched(diff: str | Sequence[unidiff.PatchedFile], source: _Row | None, box
                     if not width or box.fits(view)
                 )
             )
-            for pair, spans in words.items()
-            if not box.fits(f"-{pair[0]}", f"+{pair[1]}") and sum(max(len(g), len(c)) for same, g, c in spans if not same) <= 0.4 * max(map(len, pair))
+            for ((_, values), (_, following)), merge in zip(neighbors, merges, strict=True)
+            if merge
+            for old, new in zip(values, following, strict=True)
+            if not box.fits(f"-{old}", f"+{new}")
+            for before, after in ((re.findall(r"\s+|\S+", old), re.findall(r"\s+|\S+", new)),)
+            for spans in (
+                tuple(
+                    (tag == "equal", "".join(before[start:stop]), "".join(after[first:last]))
+                    for tag, start, stop, first, last in difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes()
+                ),
+            )
+            if sum(max(len(g), len(c)) for same, g, c in spans if not same) <= 0.4 * max(len(old), len(new))
         }
         body = (
             (True, top),
             *(
-                *(
-                    (line for pair in zip(vs, runs[i + 1][1], strict=True) for line in (((not md, inline[pair]),) if pair in inline else ((True, f"-{pair[0]}"), (True, f"+{pair[1]}"))))
-                    if i in paired
-                    else ((True, f"{k}{v}") for v in vs)
+                line
+                for ((kind, values), (_, following)), merge, merged in zip(neighbors, merges, (False, *merges), strict=False)
+                if not merged
+                for line in (
+                    (row for old, new in zip(values, following, strict=True) for row in (((not md, inline[old, new]),) if (old, new) in inline else ((True, f"-{old}"), (True, f"+{new}"))))
+                    if merge
+                    else ((True, f"{kind}{value}") for value in values)
                 )
-                for i, (k, vs) in enumerate(runs)
-                if i - 1 not in paired
             ),
         )
-        text = "\n\n".join(_fenced("diff", (t for _, t in grp)) if inside else "\n".join(t for _, t in grp) for inside, grp in groupby(body, key=lambda x: x[0]))
+        text = "\n\n".join(_fenced("diff", map(snd, grp)) if inside else "\n".join(map(snd, grp)) for inside, grp in groupby(body, key=fst))
         return f"▸ {_spanned(file.path)} · +{file.added} \N{MINUS SIGN}{file.removed}\n\n{text}" if len(files) > 1 and n == 0 else text
 
-    pieces = tuple(drawn(file, n, hunk) for file in files for n, hunk in enumerate(file))
-    named = _spanned(files[0].path) if len(files) == 1 else f"{len(files)} files"
-    return f"{named} · +{sum(f.added for f in files)} \N{MINUS SIGN}{sum(f.removed for f in files)}", _Cut(pieces=pieces, noun="hunks", source=source)
-
-
-def _leaves(tree: object, prefix: str = "", /) -> Iterator[_Row]:
-    return (
-        leaf
-        for k, v in (tree.items() if isinstance(tree, dict) else ())
-        for leaf in (_leaves(v, f"{prefix}{k}.") if isinstance(v, dict) else ((f"{prefix}{k}", _flat(f"[{', '.join(map(str, v))}]" if isinstance(v, list) else str(v), squash=True)),))
-    )
-
-
-def _decoded(path: Path, source: _Row, raw: bytes, /) -> _Document | None:
-    match b"\0" in raw:
-        case True:
-            return None
+    match files:
+        case (first, *rest):
+            return (
+                f"{f'{len(files)} files' if rest else _spanned(first.path)} · +{sum(f.added for f in files)} \N{MINUS SIGN}{sum(f.removed for f in files)}",
+                _Cut(pieces=tuple(drawn(file, n, hunk) for file in files for n, hunk in enumerate(file)), noun="hunks", source=source),
+            )
         case _:
-            pass
-    match catch(raw.decode, exception=UnicodeDecodeError)():
-        case Error():
+            raise _RefusedError("diff_empty")
+
+
+def _leaves(tree: object, prefix: str = "", /) -> Iterator[tuple[str, str]]:
+    match tree, prefix:
+        case dict(), _:
+            return (leaf for k, v in tree.items() for leaf in _leaves(v, f"{prefix}{k}."))
+        case _, "":
+            return iter(())
+        case list(), _:
+            return iter(((prefix.removesuffix("."), _flat(f"[{', '.join(map(str, tree))}]", squash=True)),))
+        case _:
+            return iter(((prefix.removesuffix("."), _flat(str(tree), squash=True)),))
+
+
+def _decoded(path: Path, source: tuple[str, str], raw: bytes, /) -> _Document | None:
+    match b"\0" in raw, catch(raw.decode, exception=UnicodeDecodeError)().map(lambda decoded: _clean(decoded).expandtabs()), _lexer(path.name):
+        case (True, _, _) | (_, Error(), _):
             return None
-        case Ok(ok=decoded):
-            text = _clean(decoded).expandtabs()
-    match _lexer(path.name):
-        case str(fence):
+        case _, Ok(ok=text), str(fence):
             return _Document(path=path, body=_Cut(pieces=tuple(text.strip("\n").splitlines()), noun="lines", source=source, fence=fence))
-        case _:
-            pass
+        case _, Ok(ok=text), None:
 
-    def metadata(active: str, event: object, /) -> str:
-        match event:
-            case {"Start": {"MetadataBlock": _}}:
-                return "MetadataBlock"
-            case {"End": {"MetadataBlock": _}}:
-                return ""
-            case _:
-                return active
+            def metadata(active: str, event: object, /) -> str:
+                match event:
+                    case {"Start": {"MetadataBlock": _}}:
+                        return "MetadataBlock"
+                    case {"End": {"MetadataBlock": _}}:
+                        return ""
+                    case _:
+                        return active
 
-    def destinations(event: object, /) -> tuple[str, str, bool]:
-        match event:
-            case {"Start": ({"Link": {"link_type": {"WikiLink": _}, "dest_url": str(dest)}} | {"Image": {"link_type": {"WikiLink": _}, "dest_url": str(dest)}})}:
-                return "", dest.partition("#")[0].strip(), False
-            case {"Start": {"Link": {"dest_url": str(dest)}}}:
-                relative = dest.partition("#")[0]
-                return (os.path.normpath(path.parent / relative) if relative and "://" not in relative else ""), "", False
-            case {"Start": {"MetadataBlock": _}}:
-                return "", "", False
-            case {"Start": _} | "Rule":
-                return "", "", True
-            case _:
-                return "", "", False
+            def destinations(event: object, /) -> tuple[str, str, bool]:
+                match event:
+                    case {"Start": ({"Link": {"link_type": {"WikiLink": _}, "dest_url": str(dest)}} | {"Image": {"link_type": {"WikiLink": _}, "dest_url": str(dest)}})}:
+                        return "", dest.partition("#")[0].strip(), False
+                    case {"Start": {"Link": {"dest_url": str(dest)}}}:
+                        relative, _, _ = dest.partition("#")
+                        return (os.path.normpath(path.parent / relative) if relative and "://" not in relative else ""), "", False
+                    case {"Start": {"MetadataBlock": _}}:
+                        return "", "", False
+                    case {"Start": _} | "Rule":
+                        return "", "", True
+                    case _:
+                        return "", "", False
 
-    raw_utf8 = text.encode("utf-8")
-    ranged = tuple(pyromark.events_with_range(text, options=_md_options(document=True)))
-    events = tuple(event for event, _ in ranged)
-    depth = accumulate((("Start" in event) - ("End" in event) if isinstance(event, dict) else 0 for event in events), initial=0)
-    addressed = tuple(map(destinations, events))
-    pieces = tuple(raw_utf8[rng["start"] : rng["end"]].decode("utf-8").strip("\n") for (_, rng), level, (_, _, block) in zip(ranged, depth, addressed, strict=False) if level == 0 and block)
-    meta = "".join(
-        content for event, active in zip(events, accumulate(events, metadata, initial=""), strict=False) if active and isinstance(event, dict) and isinstance(content := event.get("Text"), str)
-    )
-    paths, names = (frozenset(entry[i] for entry in addressed if entry[i]) for i in (0, 1))
-    leaves = tuple(_leaves(_yaml(meta))) if meta else ()
-    return _Document(path=path, body=_Cut(pieces=pieces, noun="blocks", source=source), leaves=leaves, paths=paths, names=names)
+            raw_utf8 = text.encode("utf-8")
+            ranged = tuple(pyromark.events_with_range(text, options=_md_options(document=True)))
+            events = tuple(event for event, _ in ranged)
+            depth = accumulate((("Start" in event) - ("End" in event) if isinstance(event, dict) else 0 for event in events), initial=0)
+            addressed = tuple(map(destinations, events))
+            pieces = tuple(raw_utf8[rng["start"] : rng["end"]].decode("utf-8").strip("\n") for (_, rng), level, (_, _, block) in zip(ranged, depth, addressed, strict=False) if level == 0 and block)
+            meta = "".join(
+                content for event, active in zip(events, accumulate(events, metadata, initial=""), strict=False) if active and isinstance(event, dict) and isinstance(content := event.get("Text"), str)
+            )
+            return _Document(
+                path=path,
+                body=_Cut(pieces=pieces, noun="blocks", source=source),
+                leaves=tuple(_leaves(_yaml(meta))),
+                paths=frozenset(target for target, _, _ in addressed if target),
+                names=frozenset(name for _, name, _ in addressed if name),
+            )
 
 
 def _shown(show: _Show | None, box: _Box, /) -> tuple[_Block, ...]:
@@ -721,30 +714,25 @@ def _shown(show: _Show | None, box: _Box, /) -> tuple[_Block, ...]:
                     case _:
                         return ""
 
-            banned = next((kind for event in pyromark.events(source, options=_md_options()) if (kind := prohibited(event))), "") if (hit := regex.search(_EMOJI_PATTERN, source)) is None else hit[0]
-            match banned:
-                case str() if banned:
+            match hit[0] if (hit := regex.search(_EMOJI_PATTERN, source)) is not None else next((kind for event in pyromark.events(source, options=_md_options()) if (kind := prohibited(event))), ""):
+                case "":
+                    return (source,)
+                case banned:
                     raise _RefusedError("markdown_source", source=banned)
-                case _:
-                    pass
-            return (source,)
         case _Show(fields=frozendict() as fields):
             return (_Rows((("", tuple(fields.items())),), "rows"),)
-        case _Show(records=tuple(records)):
-            keys = tuple(records[0])
-            match len(records) > 1 and all(tuple(r) == keys for r in records):
-                case True:
-                    cells = (tuple(map(_escaped, keys)), *(tuple(map(_escaped, r.values())) for r in records))
-                    widths = tuple(max(3, *(wcwidth.width(row[i]) for row in cells)) for i in range(len(keys)))
-                    head, *body = (f"| {' | '.join(map(wcwidth.ljust, row, widths, strict=True))} |" for row in cells)
-                    match box.fits(head):
-                        case True:
-                            return (_Cut(pieces=tuple(body), noun="records", head=(head, f"| {' | '.join('-' * w for w in widths)} |")),)
-                        case _:
-                            pass
-                case _:
-                    pass
-            return (_Rows(tuple((next(iter(r.values())), tuple(r.items())[1:]) for r in records), "records"),)
+        case _Show(records=(first, *rest) as records):
+            return next(
+                (
+                    (_Cut(pieces=tuple(body), noun="records", head=(head, f"| {' | '.join('-' * w for w in widths)} |")),)
+                    for cells in ((tuple(map(_escaped, first)), *(tuple(map(_escaped, r.values())) for r in records)),)
+                    if rest and all(tuple(r) == tuple(first) for r in rest)
+                    for widths in (tuple(max(3, *map(wcwidth.width, column)) for column in zip(*cells, strict=True)),)
+                    for head, *body in ((f"| {' | '.join(map(wcwidth.ljust, row, widths, strict=True))} |" for row in cells),)
+                    if box.fits(head)
+                ),
+                (_Rows(tuple((name, tuple(rows)) for r in records for (_, name), *rows in (tuple(r.items()),)), "records"),),
+            )
         case _Show(steps=tuple(steps)):
             w = max(map(wcwidth.width, steps))
             boxes = [(f"┌{'─' * (n + 2)}┐", f"│ {s} │", f"└{'─' * (n + 2)}┘") for s in steps for n in (wcwidth.width(s),)]
@@ -767,36 +755,47 @@ def _shown(show: _Show | None, box: _Box, /) -> tuple[_Block, ...]:
 # --- [CHANGES]
 
 
-def _commands(ask: _Changes, ends: tuple[str, ...], change: _Change, path: str, /) -> tuple[str, str]:
+def _commands(ask: _Changes, ends: tuple[str] | tuple[str, str], change: _Change, path: str, /) -> tuple[str, str]:
     tree, base = ask.changes / path, ("git", "-C", str(ask.changes))
     mk = () if (d := (ask.into / path).parent if ask.into is not None else tree.parent).is_dir() else (shlex.join(("mkdir", "-p", "--", str(d))),)
-    match ask.into, change:
-        case Path() as into, _Change.ADDED:
+    match ask.into, change, ends:
+        case Path() as into, _Change.ADDED, _:
             return " && ".join((*mk, shlex.join(("cp", "--", str(tree), str(into / path))))), ""
-        case Path() as into, _Change.MODIFIED:
+        case Path() as into, _Change.MODIFIED, _:
             return f"{shlex.join((*base, *_DIFF, '--relative', '--end-of-options', *ends, '--', path))} | {shlex.join(('git', '-C', str(into), 'apply'))}", ""
-        case Path() as into, _Change.DELETED:
+        case Path() as into, _Change.DELETED, _:
             return shlex.join(("rm", "--", str(into / path))), ""
-        case None, _Change.ADDED:
+        case None, _Change.ADDED, _:
             return "", f"{shlex.join((*base, 'rm', '-q', '--cached', '--ignore-unmatch', '--', path))} && {shlex.join(('rm', '-f', '--', str(tree)))}"
-        case _:
-            return "", " && ".join((*mk, f"{shlex.join((*base, 'show', f'{ends[0]}:./{path}'))} > {shlex.quote(str(tree))}", shlex.join((*base, "add", "--", path))))
+        case _, _, (start, *_):
+            return "", " && ".join((*mk, f"{shlex.join((*base, 'show', f'{start}:./{path}'))} > {shlex.quote(str(tree))}", shlex.join((*base, "add", "--", path))))
 
 
-def _together(ask: _Changes, ends: tuple[str, ...], header: str, members: tuple[_Document, ...], /) -> tuple[_Asked, _Asked]:
+def _together(ask: _Changes, ends: tuple[str] | tuple[str, str], header: str, members: tuple[_Document, ...], /) -> tuple[_Asked, _Asked]:
+    hub, *_ = (doc.path.as_posix() for doc in members)
     files = f"{len(members)} new {f'{ask.noun} files' if ask.noun != 'file' else 'files'}"
-    linked, (_, (approve, _), (decline, _)) = f"{files} linked by {members[0].path.as_posix()}", (_COPY if ask.into is not None else _TREE if ask.range is None else _HISTORY)[_Change.ADDED]
-    commands = [_commands(ask, ends, _Change.ADDED, doc.path.as_posix()) for doc in members]
+    linked, (_, (approve, _), (decline, _)) = f"{files} linked by {hub}", _VERDICTS[ask.into is not None, ask.range is not None][_Change.ADDED]
+    commands = tuple(_commands(ask, ends, _Change.ADDED, doc.path.as_posix()) for doc in members)
     approving, declining = (" && ".join(filter(None, runs)) for runs in zip(*commands, strict=True))
     offers = (
         _Offer(f"{approve} all", f"{approve}s all {len(members)} files", recommended=True, runs=approving),
         _Offer(_PICK, "Opens one checkbox per file"),
         _Offer(f"{decline} all", "Writes nothing" if ask.into is not None else f"Removes all {len(members)} files", runs=declining),
     )
-    shared = (f"{files} · linked by {_spanned(members[0].path.as_posix())}", *(*(_Rows(((d.path.as_posix(), d.rows(ask.keys)),)), d.body) for d in members))
+    shared = (f"{files} · linked by {_spanned(hub)}", *(*(_Rows(((d.path.as_posix(), d.rows(ask.keys)),)), d.body) for d in members))
     picks = tuple(_Offer(d.path.as_posix(), " · ".join(v for _, v in d.rows(ask.keys)) or d.path.name, runs=a or dec) for d, (a, dec) in zip(members, commands, strict=True))
     asked = _Asked(question=f"{approve} {linked}?", header=header, offers=offers, shared=shared)
     return asked, _Asked(question=f"{approve if ask.into is not None else decline} which of the {linked}?", header="Pick", offers=picks, multiple=True, after=(asked.question, _PICK))
+
+
+def _blob(out: bytes, held: tuple[int, bytes], spec: str, /) -> tuple[int, bytes]:
+    start, _ = held
+    nul = out.index(b"\0", start)
+    match (header := out[start:nul].decode(errors="replace")).rsplit(" ", 2):
+        case [_, "blob", size]:
+            return (end := nul + 1 + int(size)) + 1, out[nul + 1 : end]
+        case _:
+            raise _RefusedError("git", command=shlex.join(("git", "show", spec)), cause=header)
 
 
 # --- [PREVIEWS]
@@ -812,16 +811,12 @@ def _forms(asked: Iterable[_Asked], /) -> tuple[frozenset[str], tuple[str, ...]]
     )
 
 
-def _drawn(blocks: tuple[_Block, ...], code: frozenset[str] | None, kept: int, /) -> tuple[str, list[str]]:
-    def display(block: _Block, size: int, start: int, /) -> tuple[str, str, str]:
-
-        share = min(size, max(0, kept - start))
-        source: _Row | None
+def _drawn(blocks: tuple[_Block, ...], code: frozenset[str] | None, kept: int, /) -> tuple[str, tuple[str, ...]]:
+    def rendered(block: _Block, share: int, /) -> tuple[str, str, tuple[str, str] | None]:
         match block:
             case str():
-                text, noun, source = block, "", None
+                return block, "", None
             case _Rows(sections=sections, noun=noun):
-                cut = [(t, rs if t or not noun else rs[:share]) for t, rs in (sections[:share] if noun and sections[0][0] else sections)]
                 drawn = [
                     (
                         "\n".join((*((f"{t}:" if code is None else f"[{t}]",) if t else ()), *(f"{wcwidth.ljust(k, w)} = {v}" for k, v in rs)))
@@ -833,110 +828,95 @@ def _drawn(blocks: tuple[_Block, ...], code: frozenset[str] | None, kept: int, /
                         )),
                         ini,
                     )
-                    for t, rs in cut
+                    for t, all_rows in (sections[:share] if noun and any(title for title, _ in sections[:1]) else sections)
+                    for rs in (all_rows if t or not noun else all_rows[:share],)
                     if t or rs
                     for ini in (code is not None and code.isdisjoint(k for k, _ in rs),)
                     for w in (max((wcwidth.width(k) for k, _ in rs), default=0),)
                 ]
                 whole = bool(drawn) and all(ini for _, ini in drawn)
                 body = "\n\n".join(_fenced("ini", (t,)) if ini and not whole else t for t, ini in drawn)
-                text, source = _fenced("ini", (body,)) if whole else body, None
+                return _fenced("ini", (body,)) if whole else body, noun, None
             case _Cut(pieces=pieces, head=head, fence=fence, noun=noun, source=source):
                 body = ("\n" if head or fence is not None else "\n\n").join((*head, *pieces[:share]))
-                text = _fenced(fence, (body,)) if fence is not None and body else body
-        cut = f"{size - share} of {size} {noun}" if share < size else ""
-        return (text, f"✂ {cut} cut{f' · full: {_spanned(source[0])}' if source is not None else ''}" if cut else "", f"cut {cut}{f', full {source[1]}' if source is not None else ''}" if cut else "")
+                return _fenced(fence, (body,)) if fence is not None and body else body, noun, source
 
-    sizes = [0 if isinstance(block, str) else block.size for block in blocks]
-    displays = tuple(map(display, blocks, sizes, accumulate(sizes, initial=0), strict=False))
-    return "\n\n".join(part for text, annotation, _ in displays for part in (text, annotation) if part), [cut for _, _, cut in displays if cut]
+    sizes = tuple(0 if isinstance(block, str) else block.size for block in blocks)
+    displays = tuple(
+        (text, f"✂ {cut} cut{f' · full: {_spanned(fst(source))}' if source is not None else ''}" if cut else "", f"cut {cut}{f', full {snd(source)}' if source is not None else ''}" if cut else "")
+        for block, size, start in zip(blocks, sizes, accumulate(sizes, initial=0), strict=False)
+        for share in (min(size, max(0, kept - start)),)
+        for text, noun, source in (rendered(block, share),)
+        for cut in (f"{size - share} of {size} {noun}" if share < size else "",)
+    )
+    return "\n\n".join(part for text, annotation, _ in displays for part in (text, annotation) if part), tuple(cut for _, _, cut in displays if cut)
 
 
-def _fit(blocks: tuple[_Block, ...], code: frozenset[str] | None, room: int, /) -> tuple[str, list[str]]:
+def _fit(blocks: tuple[_Block, ...], code: frozenset[str] | None, room: int, /) -> tuple[str, tuple[str, ...]]:
     total = sum(0 if isinstance(b, str) else b.size for b in blocks)
-    return full if _units((full := _drawn(blocks, code, total))[0]) <= room else _drawn(blocks, code, bisect_left(range(1, total), x=True, key=lambda k: _units(_drawn(blocks, code, k)[0]) > room))
+    return full if _units(fst(full := _drawn(blocks, code, total))) <= room else _drawn(blocks, code, bisect_left(range(1, total), x=True, key=lambda k: _units(fst(_drawn(blocks, code, k))) > room))
 
 
-def _cards(asked: _Asked, code: frozenset[str], box: _Box, /) -> tuple[str, list[str], list[str], list[list[str]]]:
-    match box.previews:
-        case False:
+def _cards(asked: _Asked, code: frozenset[str], box: _Box, /) -> tuple[str, tuple[str, ...], tuple[str, ...], tuple[tuple[str, ...], ...]]:
+    match box:
+        case _Box(previews=False):
             text, cuts = _fit((*asked.shared, *(*(f"{o.name}:", *o.show) for o in asked.offers if o.show)), None, _PREVIEW_UNITS)
             fences = _fences(text)
-            return "\n\n".join(filter(None, (asked.question, "\n".join(ln for n, ln in enumerate(text.split("\n")) if fences.get(n, "") is not None)))), [], cuts, []
+            return "\n\n".join(filter(None, (asked.question, "\n".join(ln for n, ln in enumerate(text.split("\n")) if fences.get(n, "") is not None)))), (), cuts, ()
         case _:
-            pass
-    owns = [o.blocks for o in asked.offers] if not asked.multiple and (asked.shared or any(o.show or o.facts for o in asked.offers)) else []
-    shared, cuts = _fit(asked.shared, code, _PREVIEW_UNITS - max((_units(_drawn(bs, code, sys.maxsize)[0]) + 2 for bs in owns), default=0)) if asked.shared else ("", [])
-    fitted = [_fit(bs, code, _PREVIEW_UNITS - _units(shared) - 2 * bool(shared)) for bs in owns]
-    cards = ["\n\n".join(filter(None, (t, shared))) for t, _ in fitted]
-    match box.webview:
-        case True:
-            rx = r"(?m)^ {0,3}`{3,}[^`]*$"
-            cards = [c if re.search(rx, c) else "\n\n".join(filter(None, (_fenced("text", (_flat(h, squash=True),)), r.lstrip("\n")))) for c in cards for h, _, r in (c.partition("\n"),)]
-        case _:
-            pass
-    return asked.question, cards, cuts, [c for _, c in fitted]
+            owns = tuple(o.blocks for o in asked.offers) if not asked.multiple and (asked.shared or any(o.show or o.facts for o in asked.offers)) else ()
+            shared, cuts = _fit(asked.shared, code, _PREVIEW_UNITS - max((_units(fst(_drawn(bs, code, sys.maxsize))) + 2 for bs in owns), default=0)) if asked.shared else ("", ())
+            fitted = tuple(_fit(bs, code, _PREVIEW_UNITS - _units(shared) - 2 * bool(shared)) for bs in owns)
+            cards = tuple(
+                card if not box.webview or re.search(r"(?m)^ {0,3}`{3,}[^`]*$", card) else "\n\n".join(filter(None, (_fenced("text", (_flat(h, squash=True),)), r.lstrip("\n"))))
+                for text, _ in fitted
+                for card in ("\n\n".join(filter(None, (text, shared))),)
+                for h, _, r in (card.partition("\n"),)
+            )
+            return asked.question, cards, cuts, tuple(map(snd, fitted))
 
 
 # --- [ASKS]
 
 
 def _paged(question: str, header: str, recommended: str | None, offers: Iterable[_Offer], shared: tuple[_Block, ...] = (), /) -> tuple[_Asked, ...]:
-    first, *rest = sorted((msgspec.structs.replace(o, recommended=o.name == recommended) for o in offers), key=lambda o: not o.recommended)
-    match recommended, first:
-        case str(), _Offer(recommended=False):
+    ordered = tuple(sorted((msgspec.structs.replace(o, recommended=o.name == recommended) for o in offers), key=lambda o: not o.recommended))
+    bounds = tuple(pairwise((*range(0, math.ceil(max(0, len(ordered) - _OPTIONS) / (_OPTIONS - 1)) * (_OPTIONS - 1) + 1, _OPTIONS - 1), len(ordered))))
+    spans = tuple(f"options {s + 1} to {e} of {len(ordered)}" if e - s > 1 else f"option {e} of {len(ordered)}" for s, e in bounds)
+    titles = (question, *(f"{question} ({span})" for span in spans[1:]))
+    match recommended, ordered:
+        case str(), (_Offer(recommended=False), *_):
             raise _RefusedError("recommended_unknown", label=recommended)
-        case _ if (cells := wcwidth.width(first.label)) > _LABEL_CELLS:
+        case _, (first, *_) if (cells := wcwidth.width(first.label)) > _LABEL_CELLS:
             raise _RefusedError("label_cells", label=first.label, cells=cells, limit=_LABEL_CELLS)
-    ordered, page, count = (first, *rest), _OPTIONS - 1, 1 + len(rest)
-    bounds = [*pairwise((*range(0, math.ceil(max(0, count - _OPTIONS) / page) * page + 1, page), count))]
-    spans = [f"options {s + 1} to {e} of {count}" if e - s > 1 else f"option {e} of {count}" for s, e in bounds]
-    titles = [question, *(f"{question} ({span})" for span in spans[1:])]
-    return tuple(
-        _Asked(question=title, header=header, offers=(*ordered[s:e], *(_Offer(_NEXT, f"Shows {sp}") for sp in spans[n + 1 : n + 2])), shared=shared, after=(titles[n - 1], _NEXT) if n else None)
-        for n, (title, (s, e)) in enumerate(zip(titles, bounds, strict=True))
-    )
+        case _:
+            return tuple(
+                _Asked(
+                    question=title, header=header, offers=(*ordered[s:e], *(_Offer(_NEXT, f"Shows {sp}") for sp in spans[n + 1 : n + 2])), shared=shared, after=(titles[n - 1], _NEXT) if n else None
+                )
+                for n, (title, (s, e)) in enumerate(zip(titles, bounds, strict=True))
+            )
 
 
 def _asked(box: _Box, ask: _Ask, /) -> _Built:
     match ask:
         case _Changes():
-            ends, verdicts = _ends(ask.changes, ask.range), _COPY if ask.into is not None else _TREE if ask.range is None else _HISTORY
+            ends = _ends(ask.changes, ask.range)
+            start, *tip = ends
             status = _git(ask.changes, "diff", "--name-status", "-z", "--no-renames", "--relative", "--diff-filter=AMTD", "--end-of-options", *ends, "--", *ask.paths).split("\0")
             untracked = _git(ask.changes, "ls-files", "-z", "--others", "--exclude-standard", "--", *ask.paths).split("\0") if ask.range is None else ()
             listed = sorted({*((_Change(c.replace("T", "M")), p) for c, p in batched(status[:-1], 2, strict=True)), *((_Change.ADDED, p) for p in untracked if p)})
-            revisions = [(ch, p, ends[0] if ch is _Change.DELETED else next(iter(ends[1:]), None)) for ch, p in listed]
-            specs = [f"{rev}:./{p}" for _, p, rev in revisions if rev is not None]
-
-            def batch_blobs() -> dict[str, bytes]:
-                data = "".join(f"{spec}\0" for spec in specs).encode("utf-8", "surrogateescape")
-                match subprocess.run(("git", "-C", ask.changes, "cat-file", "--batch", "-Z"), input=data, capture_output=True, check=False):
-                    case subprocess.CompletedProcess(returncode=0, stdout=out):
-                        pass
-                    case failed:
-                        raise _RefusedError("git", command="git cat-file --batch -Z", cause=failed.stderr.decode(errors="replace").strip())
-
-                def blob(held: tuple[int, bytes], spec: str, /) -> tuple[int, bytes]:
-                    start = held[0]
-                    nul = out.index(b"\0", start)
-                    header = out[start:nul].decode(errors="replace")
-                    match header.rsplit(" ", 2):
-                        case [_, "blob", size]:
-                            end = nul + 1 + int(size)
-                            return end + 1, out[nul + 1 : end]
-                        case _:
-                            raise _RefusedError("git", command=shlex.join(("git", "show", spec)), cause=header)
-
-                return {spec: payload for spec, (_, payload) in zip(specs, islice(accumulate(specs, blob, initial=(0, b"")), 1, None), strict=True)}
-
-            blobs = batch_blobs() if specs else {}
-            reads = [
+            revisions = tuple((ch, p, start if ch is _Change.DELETED else next(iter(tip), None)) for ch, p in listed)
+            specs = tuple(f"{rev}:./{p}" for _, p, rev in revisions if rev is not None)
+            out = _git(ask.changes, "cat-file", "--batch", "-Z", data="".join(f"{spec}\0" for spec in specs).encode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape") if specs else b""
+            blobs = dict(zip(specs, map(snd, islice(accumulate(specs, partial(_blob, out), initial=(0, b"")), 1, None)), strict=True))
+            reads = tuple(
                 (ch, p, _decoded(Path(p), (p, str((ask.changes / p).resolve()) if rev is None else f"git show {rev[:9]}:{p}"), raw), len(raw))
                 for ch, p, rev in revisions
                 for raw in ((ask.changes / p).read_bytes() if rev is None else blobs[f"{rev}:./{p}"],)
-            ]
-            files = [(ch, doc) for ch, _, doc, _ in reads if doc is not None]
-            added = [doc for ch, doc in files if ask.group and ch is _Change.ADDED]
+            )
+            files = tuple((ch, doc) for ch, _, doc, _ in reads if doc is not None)
+            added = tuple(doc for ch, doc in files if ask.group and ch is _Change.ADDED)
             paths = {doc.path.as_posix(): n for n, doc in enumerate(added)}
             named = {
                 (n, name): [o for o, _ in fnd if added[o].path.parent == d.path.parent] or [o for o, _ in fnd]
@@ -944,107 +924,113 @@ def _asked(box: _Box, ask: _Ask, /) -> _Built:
                 for name in sorted(d.names)
                 if (fnd := [(o, t) for o, t in enumerate(added) if name in {t.path.stem, t.path.with_suffix("").as_posix()}])
             }
-            edges = [e for e in (*((n, paths[ln]) for n, d in enumerate(added) for ln in d.paths & paths.keys()), *((n, f[0]) for (n, _), f in named.items() if len(f) == 1)) if e[0] != e[1]]
-            linking, linked = Counter(s for s, _ in edges), Counter(e for _, e in edges)
-            components = reduce(
-                lambda gs, e: [*(g for g in gs if g.isdisjoint(e)), frozenset[int]().union(*(g for g in gs if not g.isdisjoint(e)))], edges, [frozenset({n}) for n in range(len(added))]
+            edges = tuple(
+                (source, target)
+                for source, target in (
+                    *((n, paths[ln]) for n, d in enumerate(added) for ln in d.paths & paths.keys()),
+                    *((n, only) for (n, _), found in named.items() if len(found) == 1 for only in found),
+                )
+                if source != target
             )
-            trials = [
-                (members, next(iter(cuts), box.hidden(q, max((_extent(c, box.width)[0] for c in cards), default=0), multi=len(files) > 1)[1]))
-                for comp in sorted(sorted(c, key=lambda n: (-linking[n], -linked[n], added[n].path)) for c in components if len(c) > 1)
-                for members in (tuple(added[n] for n in comp),)
-                for asked in (_together(ask, ends, "", members)[0],)
-                for q, cards, cuts, _ in (_cards(asked, _forms((asked,))[0], box),)
-            ]
-            kept = [m for m, reason in trials if not reason]
-            grouped, repo = {d.path for m in kept for d in m}, ask.changes
-            loose = sorted(((ch, d) for ch, d in files if d.path not in grouped), key=lambda item: (tuple(_Change).index(item[0]), item[1].path))
-            mod = tuple(d.path.as_posix() for ch, d in loose if ch is _Change.MODIFIED)
+            linking, linked = Counter(map(fst, edges)), Counter(map(snd, edges))
+            components = reduce(
+                lambda groups, edge: (*(g for g in groups if g.isdisjoint(edge)), frozenset[int]().union(*(g for g in groups if not g.isdisjoint(edge)))),
+                edges,
+                tuple(frozenset({n}) for n in range(len(added))),
+            )
+            trials = tuple(
+                (members, next(iter(cuts), box.hidden(question, max((fst(_extent(card, box.width)) for card in cards), default=0), multi=len(files) > 1)[1]))
+                for component in sorted(sorted(c, key=lambda n: (-linking[n], -linked[n], added[n].path)) for c in components if len(c) > 1)
+                for members in (tuple(added[n] for n in component),)
+                for asked in (fst(_together(ask, ends, "", members)),)
+                for question, cards, cuts, _ in (_cards(asked, fst(_forms((asked,))), box),)
+            )
+            kept = tuple(members for members, reason in trials if not reason)
+            grouped = {d.path for members in kept for d in members}
+            loose = sorted(((ch, d) for ch, d in files if d.path not in grouped), key=lambda item: (tuple(_Change).index(fst(item)), snd(item).path))
+            modified = tuple(d.path.as_posix() for ch, d in loose if ch is _Change.MODIFIED)
             patches = (
-                {f.path: f for f in unidiff.PatchSet(_clean(_git(repo, "-c", "core.quotepath=false", *_DIFF, "--unified=1", "--relative", "--end-of-options", *ends, "--", *mod))) if f} if mod else {}
+                {f.path: f for f in unidiff.PatchSet(_clean(_git(ask.changes, "-c", "core.quotepath=false", *_DIFF, "--unified=1", "--relative", "--end-of-options", *ends, "--", *modified))) if f}
+                if modified
+                else {}
             )
             total, cap = len(kept) + len(loose), ask.noun.capitalize()
-            headers = [f"{cap[: _HEADER_CHARACTERS - len(s)].rstrip()}{s}" for n in range(1, total + 1) for s in (f" {n}/{total}" if total > 1 else "",)]
+            headers = tuple(f"{cap[: _HEADER_CHARACTERS - len(s)].rstrip()}{s}" for n in range(1, total + 1) for s in (f" {n}/{total}" if total > 1 else "",))
 
             def checked(header: str, change: _Change, doc: _Document, /) -> _Asked:
                 path, rows = doc.path.as_posix(), (_Rows((("", leaves),)),) if (leaves := doc.rows(ask.keys)) else ()
-                ask_text, (approve, does), (decline, undone) = verdicts[change]
+                ask_text, (approve, does), (decline, undone) = _VERDICTS[ask.into is not None, ask.range is not None][change]
                 approving, declining = _commands(ask, ends, change, path)
                 cmd, head = shlex.join(("git", "diff", *(end[:9] for end in ends), "--", path)), f"{_spanned(path)} · {'new' if change is _Change.ADDED else 'deleted'} {ask.noun}"
                 shared = (*rows, *_patched((patches[path],) if path in patches else (), (cmd, cmd), box)) if change is _Change.MODIFIED else (head, *rows, doc.body)
                 offers = (_Offer(approve, does, recommended=True, runs=approving), _Offer(decline, undone, runs=declining))
                 return _Asked(question=ask_text.format(noun=ask.noun, path=path, range=ask.range), header=header, offers=offers, shared=shared)
 
-            steps = (
-                *(*_together(ask, ends, header, members) for header, members in zip(headers, kept, strict=False)),
-                *(checked(header, change, doc) for header, (change, doc) in zip(headers[len(kept) :], loose, strict=True)),
+            return _Built(
+                (
+                    *(*_together(ask, ends, header, members) for header, members in zip(headers, kept, strict=False)),
+                    *(checked(header, change, doc) for header, (change, doc) in zip(headers[len(kept) :], loose, strict=True)),
+                ),
+                notes=(
+                    *(f"{_quoted(path)}: skipped, binary {size} bytes" for _, path, doc, size in reads if doc is None),
+                    *(f"keys: {_quoted(key)} names no front matter leaf" for key in ask.keys if files and not any(doc.rows((key,)) for _, doc in files)),
+                    *(f"{_quoted(added[n].path.as_posix())}: link {_quoted(name)} matches {len(fnd)} files" for (n, name), fnd in named.items() if len(fnd) > 1),
+                    *(f"{_quoted(hub.path.as_posix())}: group split, {reason}" for (hub, *_), reason in trials if reason),
+                    *(() if reads else (f"{_quoted(ask.changes)}: no changes",)),
+                ),
             )
-            notes = (
-                *(f"{_quoted(path)}: skipped, binary {size} bytes" for _, path, doc, size in reads if doc is None),
-                *(f"keys: {_quoted(key)} names no front matter leaf" for key in ask.keys if files and not any(doc.rows((key,)) for _, doc in files)),
-                *(f"{_quoted(added[n].path.as_posix())}: link {_quoted(name)} matches {len(fnd)} files" for (n, name), fnd in named.items() if len(fnd) > 1),
-                *(f"{_quoted(members[0].path.as_posix())}: group split, {reason}" for members, reason in trials if reason),
-                *(() if reads else (f"{_quoted(ask.changes)}: no changes",)),
-            )
-            return steps, "", None, notes
         case _Select(select=q, header=header, options=options):
-            offers, c = list(starmap(_Offer, options.items())), math.ceil(len(options) / _OPTIONS)
-            steps = tuple(
-                _Asked(question=f"{q} ({i} of {c})" if c > 1 else q, header=f"{header[: _HEADER_CHARACTERS - len(s)].rstrip()}{s}", offers=tuple(offers[a:b]), multiple=True)
-                for i, (a, b) in enumerate(pairwise(len(offers) * k // c for k in range(c + 1)), 1)
-                for s in (f" {i}/{c}" if c > 1 else "",)
-            )
-            return steps, header, ask.when, ()
-        case _Decide(decide=q, header=header, options=options):
-            return (
-                _paged(q, header, ask.recommended, (_Offer(k, does, tuple(facts.items()), _shown(show, box)) for k, (does, facts, show) in options.items()), _shown(ask.show, box)),
+            offers, c = tuple(starmap(_Offer, options.items())), math.ceil(len(options) / _OPTIONS)
+            return _Built(
+                tuple(
+                    _Asked(question=f"{q} ({i} of {c})" if c > 1 else q, header=f"{header[: _HEADER_CHARACTERS - len(s)].rstrip()}{s}", offers=offers[a:b], multiple=True)
+                    for i, (a, b) in enumerate(pairwise(len(offers) * k // c for k in range(c + 1)), 1)
+                    for s in (f" {i}/{c}" if c > 1 else "",)
+                ),
                 header,
                 ask.when,
-                (),
+            )
+        case _Decide(decide=q, header=header, options=options):
+            return _Built(
+                _paged(q, header, ask.recommended, (_Offer(k, does, tuple(facts.items()), _shown(show, box)) for k, (does, facts, show) in options.items()), _shown(ask.show, box)), header, ask.when
             )
         case _Consent(consent=q, header=header, facts=facts):
-            return (
+            return _Built(
                 _paged(q, header, ask.recommended, starmap(_Offer, (ask.action | ask.safe).items()), (*((_Rows((("", tuple(facts.items())),)),) if facts else ()), *_shown(ask.show, box))),
                 header,
                 ask.when,
-                (),
             )
         case _Review(review=q, header=header, show=show):
-            choices, g = ask.actions or _REVIEW.get(next(k for k in show.__struct_fields__ if getattr(show, k) is not None), _REVIEW[""]), show.git if ask.actions is None else None
-            rev = f"{shlex.join(('git', '-C', str(g[0]), *_DIFF, '--binary', '--end-of-options', *_ends(g[0], g[1]), '--', *g[2]))} | " if g is not None else ""
-            rev = f"{rev}{shlex.join(('git', '-C', _git(g[0], 'rev-parse', '--show-toplevel').strip(), 'apply', '-R', '--index'))}" if g is not None else ""
-            return _paged(q, header, ask.recommended or next(iter(choices)), (_Offer(k, d, runs=rev if i else "") for i, (k, d) in enumerate(choices.items())), _shown(show, box)), header, ask.when, ()
+            choices = ask.actions or _REVIEW.get(next(k for k in show.__struct_fields__ if getattr(show, k) is not None), _REVIEW[""])
+            runs = "".join(
+                f"{shlex.join(('git', '-C', str(repo), *_DIFF, '--binary', '--end-of-options', *_ends(repo, revision), '--', *paths))} | "
+                f"{shlex.join(('git', '-C', _git(repo, 'rev-parse', '--show-toplevel').strip(), 'apply', '-R', '--index'))}"
+                for repo, revision, paths in ((show.git,) if ask.actions is None and show.git is not None else ())
+            )
+            return _Built(
+                _paged(q, header, ask.recommended or next(iter(choices)), (_Offer(k, d, runs=runs if i else "") for i, (k, d) in enumerate(choices.items())), _shown(show, box)), header, ask.when
+            )
 
 
 def _queued(
-    held: tuple[dict[str, tuple[_Asked, ...]], dict[tuple[str, str] | None, tuple[_Asked, ...]]], built: _Built, /
-) -> tuple[dict[str, tuple[_Asked, ...]], dict[tuple[str, str] | None, tuple[_Asked, ...]]]:
+    held: tuple[frozendict[str, tuple[_Asked, ...]], frozendict[tuple[str, str] | None, tuple[_Asked, ...]]], built: _Built, /
+) -> tuple[frozendict[str, tuple[_Asked, ...]], frozendict[tuple[str, str] | None, tuple[_Asked, ...]]]:
     headed, batches = held
-    steps, header, when, _ = built
-    match next(iter(when.items()), None) if when is not None else None:
-        case None:
-            gate = None
-        case target, label:
-            match headed.get(target):
-                case None:
-                    raise _RefusedError("when_unknown", header=target)
-                case (_Asked(multiple=True), *_):
-                    raise _RefusedError("when_multiple", header=target)
-                case previous:
-                    gate = next(((step.question, option.label) for step in previous for option in step.offers if option.name == label), None)
-                    match gate:
-                        case None:
-                            raise _RefusedError("when_label", header=target, label=label)
-                        case _:
-                            pass
-    match header in headed:
-        case True:
-            raise _RefusedError("header_repeated", header=header)
+    target, label = next(iter(built.when.items())) if built.when is not None else ("", "")
+    gate = next(((step.question, option.label) for step in headed.get(target, ()) for option in step.offers if option.name == label), None)
+    match headed.get(target), gate, built.header in headed:
+        case None, _, _ if target:
+            raise _RefusedError("when_unknown", header=target)
+        case (_Asked(multiple=True), *_), _, _:
+            raise _RefusedError("when_multiple", header=target)
+        case _, None, _ if target:
+            raise _RefusedError("when_label", header=target, label=label)
+        case _, _, True:
+            raise _RefusedError("header_repeated", header=built.header)
         case _:
-            pass
-    keys = dict.fromkeys(step.after or gate for step in steps)
-    grouped = {after: (*batches.get(after, ()), *(step for step in steps if (step.after or gate) == after)) for after in keys}
-    return headed | ({header: steps} if header else {}), batches | grouped
+            return headed | ({built.header: built.steps} if built.header else {}), batches | {
+                after: (*batches.get(after, ()), *(step for step in built.steps if (step.after or gate) == after)) for after in dict.fromkeys(step.after or gate for step in built.steps)
+            }
 
 
 def _repeated(items: Iterable[str], /) -> str | None:
@@ -1064,34 +1050,19 @@ def main(argv: Sequence[str] | None = None, /) -> int:
     box = _Box.of(plain=plain)
 
     def built() -> tuple[tuple[dict[str, object], ...], tuple[str, ...]]:
-        match _yaml(sys.stdin.read() if spec == "-" else Path(spec).read_text(encoding="utf-8")):
-            case []:
-                raise _RefusedError("too_short", min_length=1)
-            case list(items):
-                asks = _accepted(catch(_ask, exception=ValueError)(item).map_error(lambda error: (((), str(error)),)) for item in items)
-            case _:
-                raise _RefusedError("list_type")
-        made = _accepted(catch(_asked, exception=_RefusedError)(box, ask).map_error(lambda error: error.faults) for ask in asks)
-        queued = reduce(_queued, made, (dict[str, tuple[_Asked, ...]](), dict[tuple[str, str] | None, tuple[_Asked, ...]]({None: ()})))[1]
-        batches = tuple((after, batch, *_forms(batch)) for after, steps in queued.items() for batch in batched(steps, _OPTIONS, strict=False))
-        drafts = tuple((after, why, len(batch) > 1, tuple((step, _cards(step, code, box)) for step in batch)) for after, batch, code, why in batches)
-        shown = tuple((step.header, cards) for *_, steps in drafts for step, (_, cards, _, _) in steps)
-        match (
-            _repeated(step.question for _, batch, _, _ in batches for step in batch),
-            next((header for _, batch, _, _ in batches for header in (_repeated(step.header for step in batch),) if header is not None), None),
-            next((header for header, cards in shown if any(regex.search(r"… \[\+\d+ graphemes\]|\p{M}{9,}", card) is not None for card in cards)), None),
-            next(((header, most) for header, cards in shown if (most := max(map(_units, cards), default=0)) > _PREVIEW_UNITS), None),
-        ):
-            case str(question), _, _, _:
-                raise _RefusedError("question_repeated", question=question)
-            case None, str(header), _, _:
-                raise _RefusedError("header_repeated", header=header)
-            case None, None, str(header), _:
-                raise _RefusedError("preview_withheld", header=header)
-            case None, None, None, (header, most):
-                raise _RefusedError("preview_units", header=header, units=most, limit=_PREVIEW_UNITS, route="artifact page the question links")
-            case _:
-                pass
+        items = msgspec.convert(_yaml(sys.stdin.read() if spec == "-" else Path(spec).read_text(encoding="utf-8")), Annotated[tuple[object, ...], msgspec.Meta(min_length=1)])
+        made = _accepted(
+            catch(_asked, exception=_RefusedError)(box, ask).map_error(lambda error: error.faults)
+            for ask in _accepted(catch(_ask, exception=ValueError)(item).map_error(lambda error: (((), str(error)),)) for item in items)
+        )
+        queued = snd(reduce(_queued, made, (frozendict[str, tuple[_Asked, ...]](), frozendict[tuple[str, str] | None, tuple[_Asked, ...]]({None: ()}))))
+        drafts = tuple(
+            (after, why, len(batch) > 1, tuple((step, _cards(step, code, box)) for step in batch))
+            for after, steps in queued.items()
+            for batch in batched(steps, _OPTIONS, strict=False)
+            for code, why in (_forms(batch),)
+        )
+        shown = tuple((step.header, cards) for *_, carded in drafts for step, (_, cards, _, _) in carded)
         calls = tuple(
             (
                 after,
@@ -1099,12 +1070,12 @@ def main(argv: Sequence[str] | None = None, /) -> int:
                 tuple(
                     (step.question, wire, notes)
                     for step, (question, cards, cuts, owned) in steps
-                    for extents in ([_extent(card, box.width) for card in cards],)
-                    for tallest in (max((height for height, _ in extents), default=0),)
-                    for first in (box.hidden(question, tallest, multi=multi)[0],)
+                    for extents in (tuple(_extent(card, box.width) for card in cards),)
+                    for tallest in (max(map(fst, extents), default=0),)
+                    for first in (fst(box.hidden(question, tallest, multi=multi)),)
                     for lines, hidden in (box.hidden(f"{question} Enlarge the pane to show {first} hidden lines." if first else question, tallest, multi=multi),)
-                    for widths in ([(offer.label, cells) for offer, (_, cells) in zip(step.offers, extents, strict=False) if cells > box.width],)
-                    for alike in (len(widths) == len(cards) and len({cells for _, cells in widths}) == 1,)
+                    for widths in (tuple((offer.label, cells) for offer, (_, cells) in zip(step.offers, extents, strict=False) if cells > box.width),)
+                    for alike in (len(widths) == len(cards) and len(set(map(snd, widths))) == 1,)
                     for previews in (({"preview": card} for card in cards) if cards else ({} for _ in step.offers),)
                     for wire in (
                         {
@@ -1130,21 +1101,38 @@ def main(argv: Sequence[str] | None = None, /) -> int:
             )
             for after, why, multi, steps in drafts
         )
-        titles = {question: str(wire["question"]).partition("\n")[0] for _, _, batch in calls for question, wire, _ in batch}
-        rows = (
-            *(
-                *(*((f"call {index}: after {_quoted(titles[after[0]])} answers {_quoted(after[1])}",) if after is not None else ()), *why, *(line for _, _, held in batch for line in held))
-                for index, (after, why, batch) in enumerate(calls, 1)
-            ),
-            *(line for _, _, _, notes in made for line in notes),
-        )
-        requests: tuple[dict[str, object], ...] = tuple({"questions": [wire for _, wire, _ in batch]} for _, _, batch in calls)
-        return requests, rows
+        titles = {question: title for _, _, batch in calls for question, wire, _ in batch for title, _, _ in (str(wire["question"]).partition("\n"),)}
+        match (
+            _repeated(step.question for *_, carded in drafts for step, _ in carded),
+            next((header for *_, carded in drafts if (header := _repeated(step.header for step, _ in carded)) is not None), None),
+            next((header for header, cards in shown if any(regex.search(r"… \[\+\d+ graphemes\]|\p{M}{9,}", card) is not None for card in cards)), None),
+            next(((header, most) for header, cards in shown if (most := max(map(_units, cards), default=0)) > _PREVIEW_UNITS), None),
+        ):
+            case str(question), _, _, _:
+                raise _RefusedError("question_repeated", question=question)
+            case None, str(header), _, _:
+                raise _RefusedError("header_repeated", header=header)
+            case None, None, str(header), _:
+                raise _RefusedError("preview_withheld", header=header)
+            case None, None, None, (header, most):
+                raise _RefusedError("preview_units", header=header, units=most, limit=_PREVIEW_UNITS, route="artifact page the question links")
+            case _:
+                return tuple({"questions": [wire for _, wire, _ in batch]} for _, _, batch in calls), (
+                    *(
+                        *(
+                            *(f"call {index}: after {_quoted(titles[question])} answers {_quoted(label)}" for question, label in ((after,) if after is not None else ())),
+                            *why,
+                            *(line for _, _, held in batch for line in held),
+                        )
+                        for index, (after, why, batch) in enumerate(calls, 1)
+                    ),
+                    *(line for built in made for line in built.notes),
+                )
 
-    def decoded() -> Result[tuple[tuple[dict[str, object], ...], tuple[str, ...]], OSError | yaml.YAMLError | _RefusedError]:
+    def decoded() -> Result[tuple[tuple[dict[str, object], ...], tuple[str, ...]], OSError | yaml.YAMLError | msgspec.ValidationError | _RefusedError]:
         try:
             return Ok(built())
-        except (OSError, yaml.YAMLError, _RefusedError) as error:
+        except (OSError, yaml.YAMLError, msgspec.ValidationError, _RefusedError) as error:
             return Error(error)
 
     match decoded():
@@ -1158,12 +1146,8 @@ def main(argv: Sequence[str] | None = None, /) -> int:
             calls, rows = output
             sys.stdout.buffer.writelines(msgspec.json.encode(call) + b"\n" for call in calls)
             notes = rows if box.previews else (*rows, f"previews: none, {'flag --plain' if plain else f'host {box.entrypoint}'}")
-            match len(calls), notes:
-                case 1, ():
-                    return 0
-                case _:
-                    sys.stderr.writelines((f"ask: calls {len(calls)}\n", *(f"  {row}\n" for row in notes)))
-                    return 0
+            sys.stderr.writelines(() if (len(calls), notes) == (1, ()) else (f"ask: calls {len(calls)}\n", *(f"  {row}\n" for row in notes)))
+            return 0
 
 
 if __name__ == "__main__":
