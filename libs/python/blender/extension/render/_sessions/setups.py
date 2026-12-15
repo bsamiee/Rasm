@@ -11,7 +11,7 @@ from expression.collections import seq
 import msgspec
 from typing_extensions import TypeForm
 
-from rasm.records import accumulated, content_hash, Fault, Name, Outcome, paired, Reason
+from rasm.records import accumulated, combined, content_hash, Fault, joined, Name, Outcome, paired, Reason
 
 from ...commands.operators import Answer, Call, Done, Operator, Placement, tallied, Unchanged
 from ...data._lifecycle.identity import Identity, Key
@@ -140,11 +140,11 @@ class _Locking[K](msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def lock_toggle(self, call: Call[LockRequest]) -> Outcome[Done]:
         """Toggles a key's lock on the holder its button drew, in the holder scene's lock store."""
         store, pointer = self.stored(call.identity), call.identity.identifier(self.owner)
-        return (
-            paired(_held(getattr(call.context, pointer, None)).to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member=pointer)), self.parsed(call.properties.key))
-            .bind(lambda parts: _locked(store, scene=parts[0][0]).bind(lambda locks: store.write(parts[0][0], locks.toggled(parts[0][1], parts[1]))))
-            .map(lambda _: Done())
-        )
+        return joined(
+            lambda scene, key: _locked(store, scene=scene[0]).bind(lambda locks: store.write(scene[0], locks.toggled(scene[1], key))),
+            _held(getattr(call.context, pointer, None)).to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member=pointer)),
+            self.parsed(call.properties.key),
+        ).map(lambda _: Done())
 
     def toggles(self, identity: Identity) -> Toggle[K]:
         """Binds the lock store once into the draw of any key's locked or unlocked toggle on the drawn holder."""
@@ -239,11 +239,12 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def captured(self, members: Members, scene: bpy.types.Scene, /) -> Outcome[EffectSetup]:
         """Captures scene and view layer category settings and owned entries."""
         layers = members.selected(bpy.types.ViewLayer)
-        return paired(
+        return combined(
+            lambda capture, layer_captures, effects: EffectSetup(settings=CategorySettings(scene=capture, layers=dict(layer_captures)), effects=effects),
             Snapshot.capture(scene, Some(members.selected(bpy.types.Scene))),
             accumulated(Snapshot.capture(layer, Some(layers)).map(lambda snapshot: (layer.name, snapshot)) for layer in scene.view_layers) if layers else Ok(()),
             recorded(self.effects, members.identity, scene),
-        ).map(lambda values: EffectSetup(settings=CategorySettings(scene=values[0], layers=dict(values[1])), effects=values[2]))
+        )
 
     @staticmethod
     def projected(members: Members, scene: bpy.types.Scene, recipe: EffectSetup, current: EffectSetup, /) -> Outcome[tuple[EffectSetup, EffectSetup]]:
@@ -251,21 +252,22 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def held(locks: _Locks[RnaPath]) -> Outcome[tuple[CategorySettings, CategorySettings]]:
             layers = tuple(layer for layer in members.unlocked(scene.view_layers) if layer.name in recipe.settings.layers and layer.name in current.settings.layers)
-            return paired(
+            return combined(
+                lambda scene_pair, layer_pairs: (
+                    CategorySettings(scene=scene_pair[0], layers={name: pair[0] for name, pair in layer_pairs}),
+                    CategorySettings(scene=scene_pair[1], layers={**current.settings.layers, **{name: pair[1] for name, pair in layer_pairs}}),
+                ),
                 recipe.settings.scene.projected(scene, current.settings.scene, locks.of(_SCENE_HOLDER)),
                 accumulated(recipe.settings.layers[layer.name].projected(layer, current.settings.layers[layer.name], locks.of(layer.name)).map(lambda pair: (layer.name, pair)) for layer in layers),
-            ).map(
-                lambda values: (
-                    CategorySettings(scene=values[0][0], layers={name: pair[0] for name, pair in values[1]}),
-                    CategorySettings(scene=values[0][1], layers={**current.settings.layers, **{name: pair[1] for name, pair in values[1]}}),
-                )
             )
 
-        return paired(SETTING_LOCKS.read(members.identity, scene).bind(held), ENTRY_LOCKS.read(members.identity, scene)).map(
-            lambda parts: (
-                EffectSetup(settings=parts[0][0], effects=recipe.effects),
-                EffectSetup(settings=parts[0][1], effects=projected(current.effects, recipe.effects, locked=parts[1].whole(WHOLE), fields=parts[1].held)),
-            )
+        return combined(
+            lambda settings, locked: (
+                EffectSetup(settings=settings[0], effects=recipe.effects),
+                EffectSetup(settings=settings[1], effects=projected(current.effects, recipe.effects, locked=locked.whole(WHOLE), fields=locked.held)),
+            ),
+            SETTING_LOCKS.read(members.identity, scene).bind(held),
+            ENTRY_LOCKS.read(members.identity, scene),
         )
 
     def applied(self, members: Members, scene: bpy.types.Scene, sparse: EffectSetup, /) -> Outcome[None]:

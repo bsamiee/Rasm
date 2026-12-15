@@ -16,7 +16,7 @@ from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
 
-from rasm.records import accumulated, Case, Fault, Finite, NonNegative, Outcome, paired, Reason, Unit, words
+from rasm.records import accumulated, Case, Fault, Finite, joined, NonNegative, Outcome, Reason, Unit, words
 
 from ..commands.invocations import Open
 from ..commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
@@ -244,7 +244,9 @@ def shaded(held: bpy.types.Material, setup: _ShadingSetup, identity: Identity) -
             )
     method = "BOTH" if isinstance(setup, Textured) and setup.displacement is not None else _DISPLACEMENT_METHOD.prop.default
     return (
-        paired(lowered(bpy.types.ShaderNodeTree, *roots), tree_of(held)).bind(lambda found: reconciled(*found, identity)).bind(lambda _: _DISPLACEMENT_METHOD.write(held, method)).map(lambda _: held)
+        joined(lambda graph, tree: reconciled(graph, tree, identity), lowered(bpy.types.ShaderNodeTree, *roots), tree_of(held))
+        .bind(lambda _: _DISPLACEMENT_METHOD.write(held, method))
+        .map(lambda _: held)
     )
 
 
@@ -264,8 +266,10 @@ def stored(identity: Identity) -> Stored[_ShadingSetup]:
 
 def referenced(scene: bpy.types.Scene, context: bpy.types.Context) -> Outcome[tuple[Applied, ...]]:
     """Enables rest position attribute on every scene object."""
-    return paired(reconciler(ObjectState(values=Some(Snapshot.of(bpy.types.Object, {("add_rest_position_attribute",): True})))), targets(Scenes(names=(scene.name,)), context)).bind(
-        lambda pair: accumulated(starmap(*pair))
+    return joined(
+        lambda reconcile, pairs: accumulated(starmap(reconcile, pairs)),
+        reconciler(ObjectState(values=Some(Snapshot.of(bpy.types.Object, {("add_rest_position_attribute",): True})))),
+        targets(Scenes(names=(scene.name,)), context),
     )
 
 
@@ -298,12 +302,11 @@ def texture_setup(call: Call[Empty]) -> Outcome[Answer]:
             .map(dict[_MapKind, str])
             .bind(
                 lambda maps: (
-                    paired(
+                    joined(
+                        _ACTIVE_MATERIAL.write,
                         option.of_optional(call.context.active_object).to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active_object")),
                         material(Textured(maps=maps), call.identity, Some(rollback)),
-                    )
-                    .bind(lambda pair: _ACTIVE_MATERIAL.write(*pair))
-                    .map(lambda _: Done(notes=tuple(("INFO", f"{PurePath(path).name} matches no map kind") for path in paths if path not in maps.values())))
+                    ).map(lambda _: Done(notes=tuple(("INFO", f"{PurePath(path).name} matches no map kind") for path in paths if path not in maps.values())))
                     if maps
                     else Ok(Unchanged(reason="No chosen file matches a map kind"))
                 )

@@ -24,7 +24,7 @@ from rasm.imaging.files.images import emitted, ImageFile, Subimage
 from rasm.imaging.files.multilayer import Layer, Multilayer
 from rasm.imaging.geometry.frames import Raster, Region
 from rasm.imaging.sampling.integration import Estimate, Precision
-from rasm.records import accumulated, content_hash, Fault, Outcome, paired, reached, Reason, removed
+from rasm.records import accumulated, content_hash, Fault, joined, Outcome, paired, reached, Reason, removed
 
 from ...commands.operators import called
 from ...data._ids.images import loaded, Tag
@@ -392,14 +392,14 @@ class _Job:
                         lambda value: (spec.get_string_attribute("view"), value, rasters)
                     )
 
-                return paired(checked(OpenImageIO.ImageBuf(str(path), layer.part, 0)), geometry.plane(metadata, ("R", "G", "B", "A"))).bind(lambda pair: prepared(*pair))
+                return joined(prepared, checked(OpenImageIO.ImageBuf(str(path), layer.part, 0)), geometry.plane(metadata, ("R", "G", "B", "A")))
 
             return accumulated(map(view, file.layers)).bind(lambda found: self.published(target, owners[-1], found))
 
         def ready(found: tuple[tuple[_Owner, ...], bpy.types.NodeTree]) -> Outcome[_Authored]:
             owners, tree = found
             return self.values(owners, reading, tree).bind(
-                lambda values: paired(Multilayer.read(path), Multilayer.read(path.with_stem(f"{path.stem}_geometry"))).bind(lambda files: views(*files, owners, values))
+                lambda values: joined(lambda frame, geometry: views(frame, geometry, owners, values), Multilayer.read(path), Multilayer.read(path.with_stem(f"{path.stem}_geometry")))
             )
 
         return self.resolved(target[0], target[1][0]).bind(ready)
@@ -444,7 +444,7 @@ class _Job:
                     rasters=Some(rasters),
                 ).map(lambda group: msgspec.structs.replace(group, key=f"{group.key}_{name}", name=f"{group.name} {name}", single=False, saved=Saved.NEVER))
 
-            def combined(groups: tuple[NodeGroup, ...]) -> Outcome[bpy.types.NodeTree]:
+            def composed(groups: tuple[NodeGroup, ...]) -> Outcome[bpy.types.NodeTree]:
                 outputs = tuple(
                     (name, functions.placed(group, {**relayed(group_input, group.interface), **members}, COLOR_RESULT.key)) for (name, _, _, members), group in zip(plan, groups, strict=True)
                 )
@@ -459,7 +459,7 @@ class _Job:
                 )
 
             with bpy.context.temp_override(scene=self.scene):
-                return accumulated(view(name, buffer, rasters) for name, buffer, rasters, _ in plan).bind(combined)
+                return accumulated(view(name, buffer, rasters) for name, buffer, rasters, _ in plan).bind(composed)
 
         def placed(tree: bpy.types.NodeTree) -> Outcome[_Authored]:
             wrote = (
@@ -539,9 +539,7 @@ class _Job:
 
                         return (self.passes(group) if demand else Ok(None)).bind(lambda _: created(tree, bpy.types.CompositorNodeGroup).bind(connected))
 
-                    return paired(source, built.map(lambda group: msgspec.structs.replace(group, single=False, saved=Saved.NEVER)).bind(lambda group: made(group, self.identity))).bind(
-                        lambda pair: placed(*pair)
-                    )
+                    return joined(placed, source, built.map(lambda group: msgspec.structs.replace(group, single=False, saved=Saved.NEVER)).bind(lambda group: made(group, self.identity)))
 
                 def selected(found: tuple[tuple[_Owner, ...], bpy.types.NodeTree]) -> Outcome[None]:
                     owners, tree = found

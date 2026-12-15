@@ -17,7 +17,7 @@ from rasm.imaging.color.processors import DisplayView
 from rasm.imaging.files.buffers import fitted
 from rasm.imaging.files.images import ImageFile
 from rasm.imaging.files.multilayer import Multilayer
-from rasm.records import accumulated, content_hash, ContentHash, Dated, Fault, files_copied, History, Outcome, paired, Reason, RecordFile, removed, Retention
+from rasm.records import accumulated, content_hash, ContentHash, Dated, Fault, files_copied, History, joined, Outcome, paired, Reason, RecordFile, removed, Retention
 
 from ...data._ids.ownership import Ownership, released, Saved
 from ...data._lifecycle.identity import Identity, Key
@@ -148,14 +148,16 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
     @staticmethod
     def source(identity: Identity, key: ContentHash, config: PyOpenColorIO.Config, *, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
         """Returns the captured raw source, absent for an entry without its metadata."""
-        return paired(RenderHistory.held(identity), Multilayer.read(RenderHistory.frame(identity, key))).bind(
-            lambda found: (
+        return joined(
+            lambda stored, frame: (
                 option
-                .of_optional(found[0].origins.get(key.hex()))
+                .of_optional(stored.origins.get(key.hex()))
                 .bind(lambda origin: option.of_optional(origin[1]))
                 .to_result_with(lambda: Fault.of(Reason.ABSENT, RenderHistory.frame(identity, key), member="recorded raw source"))
-                .bind(lambda raw: source_image(found[1], config, raw, view=view))
-            )
+                .bind(lambda raw: source_image(frame, config, raw, view=view))
+            ),
+            RenderHistory.held(identity),
+            Multilayer.read(RenderHistory.frame(identity, key)),
         )
 
     @staticmethod
@@ -249,7 +251,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
             )
         )
         space = completed.space.to_result_with(partial(Fault.of, Reason.ABSENT, path, member="captured output encoding"))
-        return paired(content, space, self.held(identity), retention).bind(lambda found: stored(*found)).map(lambda _: NOTHING)
+        return joined(stored, content, space, self.held(identity), retention).map(lambda _: NOTHING)
 
     # --- [REGISTRATION]
 

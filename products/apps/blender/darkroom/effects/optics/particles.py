@@ -22,7 +22,7 @@ from rasm.imaging.geometry.frames import Region
 from rasm.imaging.geometry.lenses import Aperture, fringed
 from rasm.imaging.sampling.integration import Estimate, Population, Precision, transmitted
 from rasm.imaging.sampling.tiles import Seed, stream, uniforms
-from rasm.records import accumulated, AtLeastOne, Fault, Finite, NonNegative, Outcome, paired, Positive, Reason, Unit
+from rasm.records import accumulated, AtLeastOne, combined, Fault, Finite, NonNegative, Outcome, Positive, Reason, Unit
 
 from .bases import based, bases, Basis, drawn, Perlin, Voronoi
 from .emission import colored, Emission, emission, Incandescence, spectra, SPECTRUM, Spectrum, spectrum, Tint
@@ -118,7 +118,7 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
             case 0.0, _:
                 return Ok(0.0)
             case _, Voronoi(cell_color=True) as wind:
-                return paired(wind.cut.bounds(), wind.feature_cells.color_bounds()).map(lambda spans: _swing(numpy.multiply.outer(*spans, dtype=numpy.float32)))
+                return combined(lambda bounds, color_bounds: _swing(numpy.multiply.outer(bounds, color_bounds, dtype=numpy.float32)), wind.cut.bounds(), wind.feature_cells.color_bounds())
             case _, wind:
                 return wind.cut.bounds().map(_swing)
 
@@ -258,10 +258,11 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
                             seq.iter(partial(scatter, numpy.split(occluding, numpy.cumsum(pairs)[:-1]), numpy.split(twinkling, numpy.cumsum(sizes)[:-1])))(enumerate(active))
 
                         return (
-                            paired(
+                            combined(
+                                spread,
                                 moved(numpy.concatenate(list(map(numpy.repeat, nearer, sizes))), numpy.concatenate([numpy.tile(held_times, len(near)) for near, held_times in zip(nearer, kept)])),
                                 modulated(numpy.repeat(active, sizes), numpy.concatenate(kept)),
-                            ).map(lambda found: spread(*found))
+                            )
                             if len(active)
                             else Ok(None)
                         )
@@ -312,8 +313,7 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
                 return msgspec.structs.replace(record, coverage=coverage.to_optional(), emission=light.to_optional(), wind=wind)
 
             return (
-                paired(decoded(self, stage.values), covered, lit, based(stage.values, self.wind, _WIND))
-                .map(lambda found: assembled(*found))
+                combined(assembled, decoded(self, stage.values), covered, lit, based(stage.values, self.wind, _WIND))
                 .bind(
                     lambda particles: particles.applied(
                         stage.identity,

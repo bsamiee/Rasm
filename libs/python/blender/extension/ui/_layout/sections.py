@@ -11,7 +11,7 @@ from expression.collections import seq
 import msgspec
 import rna_prop_ui
 
-from rasm.records import Outcome, paired
+from rasm.records import combined, Outcome, paired
 
 from ...commands.operators import PopupKind, PopupTarget
 from ...data._lifecycle.identity import Identity, Key
@@ -138,17 +138,19 @@ class Section(msgspec.Struct, Generic[_T_co], frozen=True, kw_only=True):  # ruf
                 Opens(target=PopupTarget(store.panel, PopupKind.PANEL), keywords={"text": ""}, icon=Some("PRESET")),
                 OperatorButton(target=store.commands[StoreCommand.RESET], keywords={"text": ""}),
             )
-            return paired(store.attachment.bound(identity), host, realized(buttons, identity), realized(field_rows(store.attachment.form, store.attachment.key, store.fields), identity)).map(
-                lambda parts: (
-                    parts[0],
-                    lambda holder, context: (
-                        parts[1]
-                        .map(lambda held: held.at(holder, context).bind(lambda at: Some(found) if isinstance(found := getattr(*at), owner) else NOTHING))
-                        .default_with(lambda: (Some(holder) if isinstance(holder, owner) else NOTHING).or_else_with(lambda: root_in(owner, context)))
+            return combined(
+                lambda bound, host, buttons, fields: (
+                    bound,
+                    lambda holder, context: host.map(lambda held: held.at(holder, context).bind(lambda at: Some(found) if isinstance(found := getattr(*at), owner) else NOTHING)).default_with(
+                        lambda: (Some(holder) if isinstance(holder, owner) else NOTHING).or_else_with(lambda: root_in(owner, context))
                     ),
-                    parts[2],
-                    parts[3],
-                )
+                    buttons,
+                    fields,
+                ),
+                store.attachment.bound(identity),
+                host,
+                realized(buttons, identity),
+                realized(field_rows(store.attachment.form, store.attachment.key, store.fields), identity),
             )
 
         enable = self.enable.map(
@@ -156,8 +158,14 @@ class Section(msgspec.Struct, Generic[_T_co], frozen=True, kw_only=True):  # ruf
         ).default_value(Ok(NOTHING))
         store = self.store.map(lambda held: stored(held).map(Some)).default_value(Ok(NOTHING))
         drawn = paired(realized(self.header, identity), realized(self.rows, identity), realized(self.absent, identity))
-        return paired(enable, store, drawn, holding()).map(
-            lambda found: SectionDraws(section=self, name=identity.identifier(self.key), enable=found[0], store=found[1], header=found[2][0], rows=found[2][1], absent=found[2][2], reach=found[3])
+        return combined(
+            lambda enable, store, drawn, reach: SectionDraws(
+                section=self, name=identity.identifier(self.key), enable=enable, store=store, header=drawn[0], rows=drawn[1], absent=drawn[2], reach=reach
+            ),
+            enable,
+            store,
+            drawn,
+            holding(),
         )
 
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:

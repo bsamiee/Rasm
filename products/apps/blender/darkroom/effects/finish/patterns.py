@@ -55,7 +55,7 @@ from rasm.blender.render import (
     with_alpha,
 )
 from rasm.imaging.sampling.tiles import stream
-from rasm.records import Outcome, paired
+from rasm.records import joined, Outcome
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -211,11 +211,11 @@ class Palette(CompositorRecord, frozen=True, kw_only=True):
             return switched(shell.input(_GRADIENT), posterized, ramp)
 
         forward = PyOpenColorIO.TRANSFORM_DIR_FORWARD
-        return (
-            paired(hsy(shell.config, forward, source), hsy(shell.config, forward, rounded))
-            .bind(lambda pair: hsy(shell.config, PyOpenColorIO.TRANSFORM_DIR_INVERSE, rgba(pair[0]["Red"], pair[1]["Green"], pair[1]["Blue"])))
-            .map(finished)
-        )
+        return joined(
+            lambda source_hsy, rounded_hsy: hsy(shell.config, PyOpenColorIO.TRANSFORM_DIR_INVERSE, rgba(source_hsy["Red"], rounded_hsy["Green"], rounded_hsy["Blue"])),
+            hsy(shell.config, forward, source),
+            hsy(shell.config, forward, rounded),
+        ).map(finished)
 
 
 class Pattern(CompositorRecord, frozen=True, kw_only=True):

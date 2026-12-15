@@ -45,7 +45,7 @@ from rasm.imaging.files import buffers, images
 from rasm.imaging.files.buffers import Depth, located, pixels, unassociated
 from rasm.imaging.geometry.arithmetic import Elementwise, gaussian, Namespace
 from rasm.imaging.sampling.tiles import stream
-from rasm.records import accumulated, Count, Outcome, paired
+from rasm.records import accumulated, combined, Count, joined, Outcome
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -350,9 +350,9 @@ class Emulation(CompositorRecord, frozen=True, kw_only=True):
 
                 return pixels(source).map(unassociated).bind(straight)
 
-            taped = toggled(values, lambda: paired(value(values, int, _LINES), value(values, float, _TAPE, _JITTER_PERIOD)).bind(lambda held: fitted(*held)), _TAPE)
+            taped = toggled(values, lambda: joined(fitted, value(values, int, _LINES), value(values, float, _TAPE, _JITTER_PERIOD)), _TAPE)
             compressed = toggled(values, lambda: decoded(Compression(), values, _COMPRESSION.key).bind(coded), _COMPRESSION)
-            return paired(taped, compressed).map(lambda parts: parts[1])
+            return combined(lambda _taped, compressed: compressed, taped, compressed)
 
         return prepared
 

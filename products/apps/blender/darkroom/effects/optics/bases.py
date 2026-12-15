@@ -12,7 +12,7 @@ import msgspec
 from rasm.blender.data import Key, Value
 from rasm.blender.nodes import decoded, Expr, Interface, InterfacePanel, item_key, math, MenuItem, MenuItems, menus, Scalar, Socket, switched, Term, textures, vector, xyz
 from rasm.blender.render import chosen, GraphInputs, origin, path_key, Step
-from rasm.records import Case, Outcome, paired, Positive
+from rasm.records import Case, joined, Outcome, Positive
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -119,9 +119,7 @@ def based(values: Mapping[Key, Value], current: Basis, /, *path: Step) -> Outcom
         def rebuilt(texture: msgspec.Struct, cut: textures.MapRange) -> Outcome[Basis]:
             return decoded(msgspec.structs.replace(case, texture=texture, cut=cut), values, item_key(prefix, type(case)))
 
-        return paired(decoded(case.texture, values, item_key(prefix, type(case), type(case).texture)), decoded(case.cut, values, item_key(prefix, type(case), type(case).cut))).bind(
-            lambda found: rebuilt(*found)
-        )
+        return joined(rebuilt, decoded(case.texture, values, item_key(prefix, type(case), type(case).texture)), decoded(case.cut, values, item_key(prefix, type(case), type(case).cut)))
 
     return chosen(values, _KINDS, *path, _TEXTURE).map(lambda kind: current if isinstance(current, kind) else kind()).bind(read)
 

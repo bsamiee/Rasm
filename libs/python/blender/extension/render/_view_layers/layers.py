@@ -16,7 +16,7 @@ import mathutils
 import networkx
 import numpy
 
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, combined, Fault, joined, Outcome, Reason
 from rasm.rendering.outputs import Fields, NumberKey, OutputName, TextKey
 
 from ...commands.operators import Answer, answered, Call, Done, Empty, Operator, Placement, Unchanged
@@ -249,14 +249,11 @@ def collection_state(call: Call[CollectionState]) -> Outcome[Answer]:
 def view_layer_copy(call: Call[Clipboard]) -> Outcome[Answer]:
     """Copy active view layer settings or its collection states."""
     part = _Part[call.properties.part]
-    return (
-        paired(
-            rooted(bpy.types.ViewLayer, call.context).bind(lambda layer: Snapshot.capture(layer if part is _Part.LAYER else layer.layer_collection, owned=call.identity.owns)),
-            rooted(bpy.types.WindowManager, call.context),
-        )
-        .map(lambda pair: pair[0].copied(pair[1]))
-        .map(lambda _: Done())
-    )
+    return combined(
+        lambda view_layer, window_manager: view_layer.copied(window_manager),
+        rooted(bpy.types.ViewLayer, call.context).bind(lambda layer: Snapshot.capture(layer if part is _Part.LAYER else layer.layer_collection, owned=call.identity.owns)),
+        rooted(bpy.types.WindowManager, call.context),
+    ).map(lambda _: Done())
 
 
 @Operator.of(Clipboard)
@@ -272,11 +269,12 @@ def view_layer_paste(call: Call[Clipboard]) -> Outcome[Answer]:
             case _PasteScope.ALL:
                 return tuple(scene.view_layers)
 
-    return (
-        paired(rooted(bpy.types.WindowManager, call.context), rooted(bpy.types.Scene, call.context), rooted(bpy.types.ViewLayer, call.context))
-        .bind(lambda found: Snapshot.pasted(found[0], tuple(owner for layer in reached(found[1], found[2]) for owner in (layer, layer.layer_collection))))
-        .bind(lambda outcomes: answered(Applied.join(outcomes), "View layers match clipboard"))
-    )
+    return joined(
+        lambda window_manager, scene, view_layer: Snapshot.pasted(window_manager, tuple(owner for layer in reached(scene, view_layer) for owner in (layer, layer.layer_collection))),
+        rooted(bpy.types.WindowManager, call.context),
+        rooted(bpy.types.Scene, call.context),
+        rooted(bpy.types.ViewLayer, call.context),
+    ).bind(lambda outcomes: answered(Applied.join(outcomes), "View layers match clipboard"))
 
 
 @Operator.of(Empty)
@@ -325,8 +323,7 @@ def view_layer_rename(call: Call[Renaming]) -> Outcome[Answer]:
             scenes = rooted(bpy.types.BlendData, call.context).map(lambda data: tuple(data.scenes))
 
     return (
-        paired(OutputName.of(call.properties.template), scenes)
-        .bind(lambda pair: accumulated(renamed(pair[0], scene) for scene in pair[1]))
+        joined(lambda output_name, scenes: accumulated(renamed(output_name, scene) for scene in scenes), OutputName.of(call.properties.template), scenes)
         .map(sum)
         .map(lambda count: Done(notes=(("INFO", f"Renamed {count} view layers"),)) if count else Unchanged(reason="View layers hold their composed names"))
     )
@@ -336,11 +333,13 @@ def view_layer_rename(call: Call[Renaming]) -> Outcome[Answer]:
 def view_layer_tint(call: Call[Tinting]) -> Outcome[Answer]:
     """Set view layer tags from palette in list order."""
     held = call.properties
-    return paired(rooted(bpy.types.Scene, call.context), LAYER_TAG.bound(call.identity)).bind(
-        lambda pair: accumulated(
-            written(pair[1].struct(layer), ("color",), color)
-            for layer, color in zip(pair[0].view_layers, colors(len(pair[0].view_layers), _Palette[held.palette], saturation=held.saturation, value=held.value))
-        ).map(lambda priors: Done() if any(prior.is_some() for prior in priors) else Unchanged(reason=f"View layers of {pair[0].name} hold palette tags"))
+    return joined(
+        lambda reason, bound: accumulated(
+            written(bound.struct(layer), ("color",), color)
+            for layer, color in zip(reason.view_layers, colors(len(reason.view_layers), _Palette[held.palette], saturation=held.saturation, value=held.value))
+        ).map(lambda priors: Done() if any(prior.is_some() for prior in priors) else Unchanged(reason=f"View layers of {reason.name} hold palette tags")),
+        rooted(bpy.types.Scene, call.context),
+        LAYER_TAG.bound(call.identity),
     )
 
 

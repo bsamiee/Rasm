@@ -17,7 +17,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import rna_keymap_ui
 
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, combined, Fault, Outcome, Reason
 
 from ..data._lifecycle.identity import Identity
 from ..data._lifecycle.registration import acquired_rows, Acquisitions, Declaration, Tier
@@ -142,7 +142,7 @@ class Keymap:
                 self._items = tuple(pair for pair, _ in made)
                 yield accumulated(fill for _, fill in made).map(lambda _: None)
 
-        return paired(nesting(self.keymap), resolved(identity, self.bindings)).map(lambda pair: ((Tier.KEYMAP_ITEMS, held(*pair)),))
+        return combined(lambda nest, bindings: ((Tier.KEYMAP_ITEMS, held(nest, bindings)),), nesting(self.keymap), resolved(identity, self.bindings))
 
     # --- [USER_ITEMS]
 

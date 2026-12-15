@@ -12,7 +12,7 @@ import OpenImageIO
 from scipy.ndimage import gaussian_filter, map_coordinates, sobel
 from skimage.transform import ProjectiveTransform
 
-from rasm.records import Count, Fault, Finite, Frozen, Outcome, paired, Reason
+from rasm.records import Count, Fault, Finite, Frozen, joined, Outcome, Reason
 
 from ..files.buffers import checked, pixels
 
@@ -195,11 +195,11 @@ class StMap(Frozen, frozen=True, kw_only=True, eq=False):
         )
         st = OpenImageIO.ImageBuf(numpy.ascontiguousarray((self.plane[..., :3] * size + margin) / (size + 2.0 * margin), dtype=numpy.float32))
         roi = OpenImageIO.ROI(0, self.plane.shape[1], 0, self.plane.shape[0], 0, 1, 0, channels)
-        return (
-            paired(checked(OpenImageIO.ImageBufAlgo.st_warp(source, st, filtername, filterwidth, flip_t=True, roi=roi)), checked(OpenImageIO.ImageBufAlgo.channels(st, (2,) * channels)))
-            .bind(lambda buffers: checked(OpenImageIO.ImageBufAlgo.mul(*buffers)))
-            .bind(pixels)
-        )
+        return joined(
+            lambda warped, weights: checked(OpenImageIO.ImageBufAlgo.mul(warped, weights)),
+            checked(OpenImageIO.ImageBufAlgo.st_warp(source, st, filtername, filterwidth, flip_t=True, roi=roi)),
+            checked(OpenImageIO.ImageBufAlgo.channels(st, (2,) * channels)),
+        ).bind(pixels)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

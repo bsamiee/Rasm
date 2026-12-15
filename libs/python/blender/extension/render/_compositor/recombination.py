@@ -8,7 +8,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
-from rasm.records import accumulated, Case, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, Case, combined, Fault, Outcome, Reason
 
 from ...data._lifecycle.identity import Key
 from ...data._rna.descriptors import Descriptor
@@ -135,9 +135,9 @@ class Recombined(Case, frozen=True, kw_only=True):
         def total(terms: tuple[Expr, ...], requested: Key) -> Outcome[Expr]:
             return Ok(sum(terms[1:], terms[0])) if terms else Error(Fault.of(Reason.ABSENT, tuple(offered), member=requested))
 
-        def finished(terms: tuple[tuple[Key, Expr, Option[Family]], ...], combined: Callable[[Mapping[Key, Expr]], Outcome[Expr]]) -> Outcome[Expr]:
+        def finished(terms: tuple[tuple[Key, Expr, Option[Family]], ...], recombine: Callable[[Mapping[Key, Expr]], Outcome[Expr]]) -> Outcome[Expr]:
             picked = filtered.map(lambda term: {key: term(key, source, family, render) for key, source, family in terms}).default_with(lambda: {key: source for key, source, _ in terms})
-            return paired(socket("Alpha"), combined(picked)).map(lambda parts: with_alpha(parts[1], parts[0]))
+            return combined(lambda alpha, color: with_alpha(color, alpha), socket("Alpha"), recombine(picked))
 
         match self.recombination:
             case Lobes():

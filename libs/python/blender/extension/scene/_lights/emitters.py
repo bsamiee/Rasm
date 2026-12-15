@@ -13,7 +13,7 @@ from mathutils import Color
 import msgspec
 import numpy
 
-from rasm.records import accumulated, Fault, Outcome, paired, reached, Retention, typed
+from rasm.records import accumulated, Fault, joined, Outcome, paired, reached, Retention, typed
 
 from ...commands.operators import Call, Done, Operator
 from ...data._ids.ownership import kept_block, Ownership, Saved
@@ -172,12 +172,13 @@ def _lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outco
     return (
         typed(bpy.types.Mesh, f"{item!r}.data", item.data)
         .bind(
-            lambda mesh: paired(
+            lambda mesh: joined(
+                lambda lowered, vertices: shaped(mesh, vertices, numpy.arange(4).reshape(1, 4)).map(lambda _: lowered),
                 functions.lowered(
                     bpy.types.ShaderNodeTree, Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Surface", sides if record.single_sided else emission),), members={"is_active_output": True})
                 ),
                 vertices,
-            ).bind(lambda prepared: shaped(mesh, prepared[1], numpy.arange(4).reshape(1, 4)).map(lambda _: prepared[0]))
+            )
         )
         .bind(
             lambda wanted: _MeshLights.material.made(
@@ -205,8 +206,7 @@ def mesh_light_add(call: Call[MeshLight]) -> Outcome[Done]:
     """Adds an emissive square at the 3D cursor."""
     record, identity = call.properties, call.identity
 
-    def made(pair: tuple[bpy.types.Scene, bpy.types.Collection]) -> Outcome[bpy.types.Object]:
-        scene, collection = pair
+    def made(scene: bpy.types.Scene, collection: bpy.types.Collection) -> Outcome[bpy.types.Object]:
 
         def configured(item: bpy.types.Object) -> Outcome[bpy.types.Object]:
             return (
@@ -223,7 +223,7 @@ def mesh_light_add(call: Call[MeshLight]) -> Outcome[Done]:
             lambda mesh: _MeshLights.light.made(identity, lambda: spawned("Mesh Light", Some(mesh), collection), filled=configured),
         )
 
-    return paired(rooted(bpy.types.Scene, call.context), rooted(bpy.types.Collection, call.context)).bind(made).map(lambda item: Done(notes=(("INFO", f"Added {item.name}"),)))
+    return joined(made, rooted(bpy.types.Scene, call.context), rooted(bpy.types.Collection, call.context)).map(lambda item: Done(notes=(("INFO", f"Added {item.name}"),)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

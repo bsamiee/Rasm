@@ -15,7 +15,7 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, combined, Fault, Outcome, Reason
 
 from ...commands.operators import Command, idname, Operation, Placement, PopupKind, PopupTarget
 from ...data._lifecycle.identity import Identity, Key
@@ -220,7 +220,7 @@ def _menu(identity: Identity, key: Key, title: str, description: str, drawing: C
     entry = OperatorButton(target=Placement(bpy.ops.wm.search_single_menu, {"menu_idname": name}), keywords={"text": "Search..."}, icon=Some("VIEWZOOM"))
     heading = realized((entry,), identity).map(Some) if search else Ok(NOTHING)
     members = {"bl_idname": name, "bl_label": title, "bl_description": description, "bl_options": {"SEARCH_ON_KEY_PRESS"} if search else set(), **polled(condition)}
-    return paired(heading, drawing()).map(lambda pair: (type(name, (bpy.types.Menu,), {**members, "draw": layout_method(partial(_headed, *pair))}),))
+    return combined(lambda heading, drawn: (type(name, (bpy.types.Menu,), {**members, "draw": layout_method(partial(_headed, heading, drawn))}),), heading, drawing())
 
 
 def _preset_menu[S: msgspec.Struct](identity: Identity, entries: tuple[RowContent, ...], listing: Listing[S]) -> Outcome[tuple[type, ...]]:

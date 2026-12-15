@@ -49,7 +49,7 @@ from rasm.imaging.color.processors import processor
 from rasm.imaging.files.buffers import applied
 from rasm.imaging.files.images import ImageFile
 from rasm.imaging.geometry.frames import Quad, Region
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, combined, Fault, Outcome, Reason
 
 from ..catalog import chain
 from ..effects.grade.exposure import exposure, gain, STOPS
@@ -259,8 +259,12 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
                 .bind(lambda built: processor(config, PyOpenColorIO.GroupTransform([built.createGroupTransform()], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE)))
                 .map(lambda built: Some(built.getDefaultCPUProcessor()))
             )
-            return paired(inverse, gain(identity, scene, enabled=Enabled.PREVIEW).map(lambda stops: math.exp2(-stops)) if composited else Ok(1.0)).map(
-                lambda found: Some(_Following(*found, scene=Handle.of(scene), meter=metering.meter, bias=metering.bias, tolerance=metering.follow.tolerance, config=config))
+            return combined(
+                lambda inverse, compensation: Some(
+                    _Following(inverse, compensation, scene=Handle.of(scene), meter=metering.meter, bias=metering.bias, tolerance=metering.follow.tolerance, config=config)
+                ),
+                inverse,
+                gain(identity, scene, enabled=Enabled.PREVIEW).map(lambda stops: math.exp2(-stops)) if composited else Ok(1.0),
             )
 
         return (

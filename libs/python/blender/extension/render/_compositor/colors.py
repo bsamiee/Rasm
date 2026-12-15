@@ -10,7 +10,7 @@ from expression import Ok, option, Some
 import PyOpenColorIO
 
 from rasm.imaging.color.processors import lin_to_log, luma
-from rasm.records import Fault, Outcome, paired, Reason
+from rasm.records import combined, Fault, Outcome, Reason
 
 from ...data._lifecycle.identity import Key
 from ...nodes import functions
@@ -40,14 +40,16 @@ def space_item(config: PyOpenColorIO.Config, name: str) -> Outcome[str]:
 
 def converted_color(key: Key, config: PyOpenColorIO.Config, source: str, target: str, entering: Term) -> Outcome[Expr]:
     """Converts straight RGB between colorspaces, scene-linear role resolved live."""
-    return paired(space_item(config, source), space_item(config, target)).map(
-        lambda pair: Expr(
+    return combined(
+        lambda source_space, target_space: Expr(
             kind=bpy.types.CompositorNodeConvertColorSpace,
             inputs=(("Image", entering),),
-            members={"from_color_space": pair[0], "to_color_space": pair[1]},
+            members={"from_color_space": source_space, "to_color_space": target_space},
             socket="Image",
             socket_type=bpy.types.NodeSocketColor,
-        ).keyed(key)
+        ).keyed(key),
+        space_item(config, source),
+        space_item(config, target),
     )
 
 

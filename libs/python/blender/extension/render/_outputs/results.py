@@ -14,7 +14,7 @@ from types import MappingProxyType
 from typing import Final, Literal, Self
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, fst, NOTHING, Ok, Option, option, Some
 from expression.collections import Map, seq
 from expression.extra.result import catch
 import msgspec
@@ -269,7 +269,7 @@ class _Job(msgspec.Struct, frozen=True, kw_only=True):
                         .bind(lambda _: RENDER_ORIGINS[identity].finished(scene, Written.scene(scene, ((path, NOTHING),)), identity))
                         .bind(lambda _: read_codes(path))
                     )
-                return paired(answer, restored).map(lambda held: held[0])
+                return paired(answer, restored).map(fst)
 
             return Snapshot.capture(scene, Some(settings.selection(scene)), inactive=True).bind(exported)
 

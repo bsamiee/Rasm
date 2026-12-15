@@ -22,7 +22,7 @@ import PyOpenColorIO
 from rasm.imaging.color.processors import DisplayView
 from rasm.imaging.files.multilayer import Multilayer
 from rasm.imaging.geometry.frames import Raster, Region
-from rasm.records import accumulated, Case, Fault, NonNegative, Outcome, paired, Reason
+from rasm.records import accumulated, Case, combined, Fault, joined, NonNegative, Outcome, paired, Reason
 from rasm.rendering.outputs import Output
 
 from ...data._ids.images import filled, loaded, Tag
@@ -303,7 +303,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 ),
             )
 
-        return paired(captured, previewed).map(lambda values: effective(*values))
+        return combined(effective, captured, previewed)
 
     def input_built(self, identity: Identity, pixels: NDArray[numpy.float32]) -> Outcome[bpy.types.NodeTree]:
         """Returns the group reading pixels through a runtime image."""
@@ -335,7 +335,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         rasters = Some(staging.rasters.default_with(lambda: (raster := Raster(bounds=Region(right=width / greater, top=height / greater), shape=(height, width)), raster)))
 
         def copied(held: bpy.types.SceneCompositorEffect, entry: bpy.types.SceneCompositorEffect) -> Outcome[None]:
-            return paired(inputs_of(held).bind(Snapshot.capture), inputs_of(entry)).bind(lambda pair: pair[0].apply(pair[1]).outcome).map(lambda _: None)
+            return joined(lambda snapshot, inputs: snapshot.apply(inputs).outcome, inputs_of(held).bind(Snapshot.capture), inputs_of(entry)).map(lambda _: None)
 
         with bpy.context.temp_override(scene=scene):
             return (
@@ -507,8 +507,8 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             def read(key: _Capture, channels: tuple[str, ...]) -> Outcome[NDArray[numpy.float32]]:
                 return Multilayer.read(paths[key]).bind(lambda file: file.picked(("",), channels))
 
-            sampled = paired(read(_Capture.VALUE, ("R",)), read(_Capture.COVERAGE, ("R",))).map(lambda pair: Some(covered(*pair))) if staging.value else Ok(NOTHING)
-            return paired(read(_Capture.IMAGE, ("R", "G", "B", "A")), sampled).map(lambda pair: Readback(plane=pair[0], colorspace=bpy.data.colorspace.working_space, values=pair[1]))
+            sampled = combined(lambda value, coverage: Some(covered(value, coverage)), read(_Capture.VALUE, ("R",)), read(_Capture.COVERAGE, ("R",))) if staging.value else Ok(NOTHING)
+            return combined(lambda plane, sampled: Readback(plane=plane, colorspace=bpy.data.colorspace.working_space, values=sampled), read(_Capture.IMAGE, ("R", "G", "B", "A")), sampled)
 
         def captured(scene: bpy.types.Scene) -> Outcome[Readback]:
             paths = {key: Path(bpy.app.tempdir, f"{scene.session_uid}_{self.capture.key}_{key}.exr") for key in _Capture}

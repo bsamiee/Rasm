@@ -47,7 +47,7 @@ from rasm.blender.ui import (
 from rasm.imaging.analysis.metering import Clipping
 from rasm.imaging.color.processors import converted_image, DisplayView
 from rasm.imaging.files.images import ImageFile
-from rasm.records import accumulated, Outcome, paired
+from rasm.records import accumulated, combined, Outcome, paired
 
 from ..effects.formation.display import current_view
 from ..effects.grade.exposure import gain
@@ -196,7 +196,7 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 _charts: Final = FrameCharts()
-history: Final = HistoryBrowser(icon="SPLIT_VERTICAL", view=lambda identity, scene: paired(current_view(identity, scene), gain(identity, scene)).map(lambda found: DisplayView.exposed(*found)))
+history: Final = HistoryBrowser(icon="SPLIT_VERTICAL", view=lambda identity, scene: combined(DisplayView.exposed, current_view(identity, scene), gain(identity, scene)))
 rows: Final = (
     _charts,
     Append(target=IMAGE_PT_view_histogram, rows=(_charts.clips,)),

@@ -10,7 +10,7 @@ import msgspec
 import numpy
 
 from rasm.imaging.sampling.tiles import SEED_BOUND
-from rasm.records import accumulated, Count, Fault, NonNegative, Outcome, paired, Reason
+from rasm.records import accumulated, Count, Fault, joined, NonNegative, Outcome, Reason
 
 from ...data._lifecycle.identity import Identity, Key
 from ...data._rna import animation
@@ -101,8 +101,7 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
         lengths = animation.sampled(scene.render, ("motion_blur_shutter",), frames)
         opening = Shutter.of(scene).opening
 
-        def baked(parts: tuple[tuple[float, ...], Mapping[Key, str]]) -> Outcome[tuple[Animation, ...]]:
-            lengths, identifiers = parts
+        def baked(lengths: tuple[float, ...], identifiers: Mapping[Key, str]) -> Outcome[tuple[Animation, ...]]:
             moments = tuple(tuple(frame + (opening + side) * length for frame, length in zip(frames, lengths)) for side in range(2))
             sources = {socket.key: addressed(entry, identifiers, socket.key) for socket in self.sockets}
 
@@ -114,15 +113,16 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
                 )
 
             return accumulated(
-                paired(
+                joined(
+                    lambda source, path: sampled(source, path, side),
                     sources[socket.key],
                     addressed(entry, identifiers, self.key(side, socket.key)).bind(lambda target: id_path(target).to_result_with(lambda: Fault.of(Reason.ABSENT, target, member="value"))),
-                ).bind(lambda held: sampled(*held, side))
+                )
                 for socket in self.sockets
                 for side in range(2)
             ).map(lambda channels: tuple(channel for held in channels for channel in held))
 
-        return paired(lengths, keyed(identity, entry).map(lambda held: held[1])).bind(baked) if self.sockets else lengths.map(lambda _: ())
+        return joined(baked, lengths, keyed(identity, entry).map(lambda held: held[1])) if self.sockets else lengths.map(lambda _: ())
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

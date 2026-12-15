@@ -12,7 +12,7 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Block, Map
 import msgspec
 
-from rasm.records import accumulated, Fault, Outcome, paired, Reason, Retention, transfer
+from rasm.records import accumulated, combined, Fault, joined, Outcome, paired, Reason, Retention, transfer
 
 from ...commands.invocations import Popup
 from ...commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
@@ -223,7 +223,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
             )
 
         def captured(layer: bpy.types.ViewLayer) -> Outcome[PassPreset]:
-            return paired(Snapshot.capture(layer, selection), Snapshot.capture(self.routing.struct(layer))).map(lambda pair: PassPreset(flags=pair[0], routing=pair[1]))
+            return combined(lambda flags, routing: PassPreset(flags=flags, routing=routing), Snapshot.capture(layer, selection), Snapshot.capture(self.routing.struct(layer)))
 
         def same(current: PassPreset, value: PassPreset) -> bool:
             return not transfer(current.flags.tree, value.flags.tree) and not transfer(current.routing.tree, value.routing.tree)
@@ -247,8 +247,12 @@ class RoutingRow(ConditionalRow, frozen=True):
     @staticmethod
     def bound(identity: Identity) -> Outcome[PassRouting]:
         """Binds attachments and the lobe group."""
-        return paired(ROUTING.bound(identity), ScenePaths().bound(identity), LAYER_TAG.bound(identity), lobe_group()).map(
-            lambda parts: PassRouting(identity=identity, routing=parts[0], pathed=parts[1], layers=parts[2], lobe=parts[3])
+        return combined(
+            lambda routing, pathed, layers, lobe: PassRouting(identity=identity, routing=routing, pathed=pathed, layers=layers, lobe=lobe),
+            ROUTING.bound(identity),
+            ScenePaths().bound(identity),
+            LAYER_TAG.bound(identity),
+            lobe_group(),
         )
 
     def written(self, scene: bpy.types.Scene, frame: int, identity: Identity, animation: Option[bool]) -> Outcome[tuple[Written, ...]]:
@@ -355,17 +359,13 @@ def _unlisted(identity: Identity, context: bpy.types.Context) -> Outcome[tuple[F
             )
         )
 
-    return paired(RoutingRow.bound(identity), rooted(bpy.types.ViewLayer, context), rooted(bpy.types.Scene, context)).bind(lambda found: searched(*found))
+    return joined(searched, RoutingRow.bound(identity), rooted(bpy.types.ViewLayer, context), rooted(bpy.types.Scene, context))
 
 
 @Operator.of(Empty)
 def passes_update(call: Call[Empty]) -> Outcome[Answer]:
     """Reconcile scene pass routing and File Output nodes."""
-    return (
-        paired(RoutingRow.bound(call.identity), rooted(bpy.types.Scene, call.context))
-        .bind(lambda pair: pair[0].reconciled(pair[1], call.context, pair[0].pathed.path(pair[1], today())))
-        .map(lambda _: Done())
-    )
+    return joined(lambda row, scene: row.reconciled(scene, call.context, row.pathed.path(scene, today())), RoutingRow.bound(call.identity), rooted(bpy.types.Scene, call.context)).map(lambda _: Done())
 
 
 def pass_file_add(call: Call[bpy.types.PropertyGroup]) -> Outcome[Answer]:

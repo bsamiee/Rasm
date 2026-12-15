@@ -9,7 +9,7 @@ from expression import NOTHING, Ok, Option
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, Fault, Outcome, paired
+from rasm.records import accumulated, Fault, joined, Outcome
 
 from ..data._lifecycle.identity import Identity, Key
 from ..data._lifecycle.reports import Refusal
@@ -91,8 +91,10 @@ class Placed(msgspec.Struct, frozen=True, kw_only=True):
         """Retypes the item, reading it again under its refined class, then moves it under its panel."""
 
         def moved(live: InterfaceKeys, parent: Option[Key], position: int) -> Outcome[None]:
-            return paired(live.item(self.key, bpy.types.NodeTreeInterfaceItem), parent.map(lambda key: live.item(key, bpy.types.NodeTreeInterfacePanel)).default_value(Ok(None))).bind(
-                lambda pair: catch(interface_of(live.tree).move_to_parent, exception=TypeError)(pair[0], pair[1], position).map_error(partial(Fault.of, Refusal.REFUSED, interface_of(live.tree)))
+            return joined(
+                lambda item, panel: catch(interface_of(live.tree).move_to_parent, exception=TypeError)(item, panel, position).map_error(partial(Fault.of, Refusal.REFUSED, interface_of(live.tree))),
+                live.item(self.key, bpy.types.NodeTreeInterfaceItem),
+                parent.map(lambda key: live.item(key, bpy.types.NodeTreeInterfacePanel)).default_value(Ok(None)),
             )
 
         retyped = self.kind.map(

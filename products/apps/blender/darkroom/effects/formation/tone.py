@@ -50,7 +50,7 @@ from rasm.imaging.color.luts import Lattice, Logarithmic
 from rasm.imaging.color.processors import GRAY, processor, REC709_SCENE, rendering_basis, staged
 from rasm.imaging.files.buffers import pixels
 from rasm.imaging.files.images import ImageFile
-from rasm.records import accumulated, committed, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, committed, Fault, joined, Outcome, Reason
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -292,7 +292,7 @@ class Tony(CompositorRecord, frozen=True, kw_only=True):
 
         def sampled(config: PyOpenColorIO.Config) -> Outcome[Expr]:
             stated = config.getColorSpace(_TONY).getTransform(PyOpenColorIO.COLORSPACE_DIR_FROM_REFERENCE)
-            return paired(stage(PyOpenColorIO.AllocationTransform, stated), stage(PyOpenColorIO.ColorSpaceTransform, stated)).bind(lambda found: tabled(config, *found))
+            return joined(partial(tabled, config), stage(PyOpenColorIO.AllocationTransform, stated), stage(PyOpenColorIO.ColorSpaceTransform, stated))
 
         return (
             Ok(folder / _TONY_CONFIG)

@@ -18,7 +18,7 @@ from rasm.imaging.files.images import read_file
 from rasm.imaging.geometry.arithmetic import gaussian
 from rasm.imaging.sampling import tiles
 from rasm.imaging.sampling.tiles import rng, stream
-from rasm.records import content_hash, ContentHash, Outcome, paired
+from rasm.records import combined, content_hash, ContentHash, Outcome
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -139,7 +139,7 @@ class Grain(CompositorRecord, frozen=True, kw_only=True):
         def built(level: Expr, factor: Expr) -> Expr:
             return shell.menu(_MEDIUM, cases={_FILM.item: filmed(factor, level), _SENSOR.item: sensored(level)})
 
-        return paired(luminance(shell.config, source), space_item(shell.config, PyOpenColorIO.ROLE_DATA).bind(fielded)).map(lambda parts: built(*parts))
+        return combined(built, luminance(shell.config, source), space_item(shell.config, PyOpenColorIO.ROLE_DATA).bind(fielded))
 
     requested = staticmethod(precise)
 

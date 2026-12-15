@@ -8,12 +8,12 @@ from functools import cached_property, partial
 from typing import Annotated, ClassVar, Final, TYPE_CHECKING, TypeGuard
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, fst, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, content_hash, Fault, Outcome, paired, Reason, Retention
+from rasm.records import accumulated, combined, content_hash, Fault, joined, Outcome, paired, Reason, Retention
 
 from ...commands import operators
 from ...commands.invocations import Popup
@@ -214,8 +214,11 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def bound(self, identity: Identity) -> Outcome[RenderBinding]:
         """Binds override store, frame size, pass routing, and recovery."""
-        return paired(self.override.bound(identity), FrameSize().bound(identity), RoutingRow.bound(identity)).map(
-            lambda parts: RenderBinding(*parts, Recovery.before_after(identity, "render_restore"))
+        return combined(
+            lambda override, size, routing: RenderBinding(override, size, routing, Recovery.before_after(identity, "render_restore")),
+            self.override.bound(identity),
+            FrameSize().bound(identity),
+            RoutingRow.bound(identity),
         )
 
     def render_slot(self, bound: RenderBinding, call: Call[Launch]) -> Outcome[Done]:
@@ -239,8 +242,8 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             images = tuple(image for image in bpy.data.images if image.type == "RENDER_RESULT")
             member = chosen.default_value(scene.name)
 
-            def prepared(values: tuple[Snapshot, tuple[int, OutputPath]]) -> Outcome[None]:
-                captured, (version, path) = values
+            def prepared(captured: Snapshot, versioned: tuple[int, OutputPath]) -> Outcome[None]:
+                version, path = versioned
                 override = bound.held.struct(scene)
                 presets = self.presets.loaded(identity, override.preset).map(lambda snapshot: (snapshot,)) if override.use_preset else Ok(())
                 writes = (
@@ -305,9 +308,11 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             with ExitStack() as rollback:
                 outcome = retained(
-                    paired(Snapshot.capture(scene, owned=identity.owns), bound.routing.pathed.path(scene, day).map(lambda path: (bound.routing.pathed.attached.struct(scene).version, path)))
-                    .bind(lambda values: prepared(values).bind(lambda _: slotted(rollback, values[1][0])))
-                    .bind(rendered),
+                    joined(
+                        lambda captured, versioned: prepared(captured, versioned).bind(lambda _: slotted(rollback, versioned[0])),
+                        Snapshot.capture(scene, owned=identity.owns),
+                        bound.routing.pathed.path(scene, day).map(lambda path: (bound.routing.pathed.attached.struct(scene).version, path)),
+                    ).bind(rendered),
                     rollback,
                 )
             return outcome.or_else_with(lambda faults: paired(Error(faults), bound.restored(day, scene)).map(lambda _: Done()))
@@ -384,7 +389,7 @@ def engined[T](sources: tuple[bpy.types.Scene, ...], engine: str, body: Callable
         rollback.callback(restore)
         answer = accumulated(assigned(render, {member: engine}) for render, _ in held).bind(lambda _: body())
         rollback.pop_all()
-    return paired(answer, restore()).map(lambda pair: pair[0])
+    return paired(answer, restore()).map(fst)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -15,7 +15,7 @@ import PyOpenColorIO
 
 from rasm.imaging.color.calibration import Calibration, Colors
 from rasm.imaging.color.luts import LutOutput
-from rasm.records import Fault, Outcome, paired
+from rasm.records import Fault, joined, Outcome
 
 from ...commands.invocations import Save
 from ...commands.operators import Answer, Call, Done, Empty, Notes, Operator
@@ -167,7 +167,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             return Calibration.fit(tuple(zip(source, goal, strict=True))).bind(lambda fit: selected(fit).map(lambda calibration: Calibrated(chosen=chosen, calibration=calibration, fit=fit)))
 
-        return held(chosen.source, "source").bind(lambda pair: paired(samples(pair), aimed(pair[1])).bind(lambda rows: fitted(*pair, *rows)))
+        return held(chosen.source, "source").bind(lambda pair: joined(lambda sampled, aim: fitted(*pair, sampled, aim), samples(pair), aimed(pair[1])))
 
     def fitting[T: bpy.types.PropertyGroup](self, call: Call[T]) -> Outcome[Calibrated]:
         """Returns the calling scene's calibration choices with the calibration they fit and its fit."""

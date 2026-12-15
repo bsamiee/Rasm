@@ -15,7 +15,7 @@ from rasm.imaging.analysis.metering import Samples
 from rasm.imaging.color.colorimetry import WhitePoint
 from rasm.imaging.color.processors import basis
 from rasm.imaging.files.images import ImageFile
-from rasm.records import Fault, Faults, Outcome, paired, Reason
+from rasm.records import combined, Fault, Faults, joined, Outcome, Reason
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -88,20 +88,22 @@ class Primaries(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Switches at the remap menu between the matrix form of the mixer weights and a colorspace conversion of the record's spaces."""
         red, green, blue = map(shell.input, MIXER.inputs)
-        return paired(space_item(shell.config, self.source), space_item(shell.config, self.target)).map(
-            lambda named: shell.menu(
+        return combined(
+            lambda source_space, target_space: shell.menu(
                 REMAP,
                 cases={
                     MIXER.item: matrixed(shell.color, (red, green, blue), xyz()),
                     _CONVERSION: Expr(
                         kind=bpy.types.CompositorNodeConvertColorSpace,
                         inputs=(("Image", shell.color),),
-                        members={"from_color_space": named[0], "to_color_space": named[1]},
+                        members={"from_color_space": source_space, "to_color_space": target_space},
                         socket="Image",
                         socket_type=bpy.types.NodeSocketColor,
                     ),
                 },
-            )
+            ),
+            space_item(shell.config, self.source),
+            space_item(shell.config, self.target),
         )
 
 
@@ -134,11 +136,11 @@ def white_pick(identity: Identity, _scene: bpy.types.Scene, entry: bpy.types.Sce
     """Measure the source white from the stage input's covered mean."""
     config = PyOpenColorIO.GetCurrentConfig()
     temperature, tint = _WHITES[0].inputs
-    return (
-        paired(Samples.of(config, file.pixels).bind(lambda samples: samples.mean().to_result_with(partial(unread, entry))), basis(config, PyOpenColorIO.ROLE_SCENE_LINEAR))
-        .bind(lambda pair: WhitePoint.of(pair[1] @ pair[0]).to_result_with(partial(unread, entry)))
-        .bind(lambda white: entered(identity, entry, {temperature.key: white.temperature, tint.key: tint_of(white)}))
-    )
+    return joined(
+        lambda mean, to_linear: WhitePoint.of(to_linear @ mean).to_result_with(partial(unread, entry)),
+        Samples.of(config, file.pixels).bind(lambda samples: samples.mean().to_result_with(partial(unread, entry))),
+        basis(config, PyOpenColorIO.ROLE_SCENE_LINEAR),
+    ).bind(lambda white: entered(identity, entry, {temperature.key: white.temperature, tint.key: tint_of(white)}))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

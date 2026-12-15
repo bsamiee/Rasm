@@ -18,7 +18,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.records import Case, committed, Fault, Outcome, paired, Reason
+from rasm.records import Case, combined, committed, Fault, joined, Outcome, Reason
 
 from .buffers import checked, Coded, Coding, Depth, pixels, unassociated
 
@@ -276,7 +276,9 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             )
             return (Subimage(spec=OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.TypeDesc(storage.depth.basetype)), attributes=attributes, pixels=lambda: storage.stored(self.pixels)),)
 
-        return paired(Format.of(path).bind(lambda row: row.stored(storage.depth)), profile(config, self.colorspace)).bind(lambda found: emitted(path, functools.partial(subimages, found[1])))
+        return joined(
+            lambda _format, icc_profile: emitted(path, functools.partial(subimages, icc_profile)), Format.of(path).bind(lambda row: row.stored(storage.depth)), profile(config, self.colorspace)
+        )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -329,7 +331,7 @@ def read_file(
             .map(PyOpenColorIO.ColorSpace.getName)
             .to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName(), member=requested))
         )
-        return paired(resolved, read_pixels(path, image, spec, subimage=subimage, channels=channels)).map(lambda pair: ImageFile(pixels=pair[1], colorspace=pair[0], header=spec))
+        return combined(lambda resolved, pixels: ImageFile(pixels=pixels, colorspace=resolved, header=spec), resolved, read_pixels(path, image, spec, subimage=subimage, channels=channels))
 
     return opened(path, decoded, options=options)
 

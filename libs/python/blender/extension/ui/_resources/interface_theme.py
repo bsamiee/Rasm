@@ -22,7 +22,7 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 
-from rasm.records import accumulated, Case, Fault, Outcome, paired, Reason, typed
+from rasm.records import accumulated, Case, combined, Fault, Outcome, Reason, typed
 
 from ...commands.operators import called
 from ...data._rna.descriptors import Value
@@ -337,8 +337,11 @@ def installed(context: bpy.types.Context, theme: _InterfaceTheme, name: str, /) 
         target = Path(folder) / f"{name}.xml"
         with ExitStack() as stack:
             written = (
-                paired(rooted(bpy.types.Preferences, context), _roots(context).bind(lambda roots: accumulated(map(Snapshot.capture, roots))))
-                .map(lambda held: stack.callback(_restored, context, held[0], held[1], held[0].themes[0].filepath, dirty=held[0].is_dirty))
+                combined(
+                    lambda preferences, snapshots: stack.callback(_restored, context, preferences, snapshots, preferences.themes[0].filepath, dirty=preferences.is_dirty),
+                    rooted(bpy.types.Preferences, context),
+                    _roots(context).bind(lambda roots: accumulated(map(Snapshot.capture, roots))),
+                )
                 .bind(
                     lambda _: (
                         option

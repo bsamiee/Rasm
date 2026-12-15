@@ -8,7 +8,7 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Block, seq
 
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, combined, Fault, Outcome, Reason
 
 from ...data._lifecycle.identity import Identity
 from ...data._lifecycle.registration import acquired_rows, Acquisitions
@@ -44,7 +44,7 @@ class SettingsTable(ConditionalRow, frozen=True, kw_only=True):
 
         named = option.of_optional(rna_definition(owner_type).name_property).to_result_with(lambda: Fault.of(Reason.ABSENT, owner_type, member="name_property"))
         settings = accumulated(Descriptor.resolve(owner_type, path, bpy.types.Property) for path in self.settings).map(lambda found: tuple(leaf for each in found for leaf in each.leaves(kinds)))
-        return paired(named, settings.bind(lambda found: accumulated(map(celled, found)))).map(lambda parts: partial(self.shown, identity, *parts))
+        return combined(partial(partial, self.shown, identity), named, settings.bind(lambda found: accumulated(map(celled, found))))
 
     def shown(self, identity: Identity, name: bpy.types.StringProperty, held: tuple[tuple[Descriptor, RowDraw], ...], layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
         """Draws owner names over one row of cells per setting across the scope's owners, labelled with the setting name or its mark while owner values differ."""

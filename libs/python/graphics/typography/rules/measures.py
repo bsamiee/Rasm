@@ -10,7 +10,7 @@ lazy from expression.collections import Block
 lazy from expression.extra.result import catch, traverse
 lazy from fontTools.misc.transform import Offset, Transform
 
-lazy from rasm.records import Fault, Outcome, paired, Reason
+lazy from rasm.records import combined, Fault, Outcome, Reason
 
 from ..faces.names import Form, GlyphName
 lazy from ..faces.glyphs import Anchor, Component, Glyph, Joinings, Letter, Point, role, Side, Source
@@ -84,13 +84,14 @@ def mapped(source: Source, matrices: Mapping[str, Transform], /) -> Source:
 
 def placement(source: Source, original: Binary, stem: int, /) -> Outcome[tuple[Glyph, paths.Box, Transform]]:
     """Acquires the source stem, its outline box and the map from its original height and foot together."""
-    return paired(
+    return combined(
+        lambda bounded, extent: (*bounded, Transform(scale := bounded[1].height / extent.height, 0, 0, scale, 0, bounded[1].ymin - scale * extent.ymin)),
         bounded_glyph(source, stem),
         option
         .of_optional(original.encoded.get(stem))
         .bind(lambda name: option.of_optional(original.extent(name)))
         .to_result_with(lambda: Fault.of(Reason.ABSENT, "original", member=f"outline of {_key(stem)}")),
-    ).map(lambda pair: (*pair[0], Transform(scale := pair[0][1].height / pair[1].height, 0, 0, scale, 0, pair[0][1].ymin - scale * pair[1].ymin)))
+    )
 
 
 def text_outline(original: Binary, text: str, /) -> tuple[tuple[Point, ...], ...]:

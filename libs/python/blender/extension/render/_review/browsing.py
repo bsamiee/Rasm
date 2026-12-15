@@ -17,7 +17,7 @@ from rasm.imaging.analysis.comparison import Comparison, Metric, Severity, Thres
 from rasm.imaging.color.processors import converted_image, DisplayView
 from rasm.imaging.files.buffers import rgba
 from rasm.imaging.files.images import ImageFile
-from rasm.records import ContentHash, Deleted, diff, Edit, Fault, Inserted, Moved, Outcome, paired, Reason
+from rasm.records import combined, ContentHash, Deleted, diff, Edit, Fault, Inserted, joined, Moved, Outcome, paired, Reason
 
 from ...commands.invocations import Popup
 from ...commands.operators import Answer, answered, Call, called, Done, Empty, Operator
@@ -132,19 +132,23 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def browsed(self, identity: Identity, context: bpy.types.Context) -> Outcome[Browsing]:
         """Returns the window manager's browser."""
-        return paired(self.browsing.bound(identity), rooted(bpy.types.WindowManager, context)).map(lambda pair: pair[0].struct(pair[1]))
+        return combined(lambda bound, window_manager: bound.struct(window_manager), self.browsing.bound(identity), rooted(bpy.types.WindowManager, context))
 
     def chosen(self, identity: Identity, context: bpy.types.Context) -> Outcome[tuple[Renders, ContentHash]]:
         """Returns renders and the stored render the browser draws as before frame, absent fault while none is stored."""
-        return paired(self.browsed(identity, context), self.history.held(identity)).bind(
-            lambda pair: pair[1].before(pair[0].picked).map(lambda key: (pair[1], key)).to_result_with(partial(Fault.of, Reason.ABSENT, self.history.record(identity).path, member="stored render"))
+        return joined(
+            lambda browsed, held: held.before(browsed.picked).map(lambda key: (held, key)).to_result_with(partial(Fault.of, Reason.ABSENT, self.history.record(identity).path, member="stored render")),
+            self.browsed(identity, context),
+            self.history.held(identity),
         )
 
     def caption(self, identity: Identity, context: bpy.types.Context) -> Outcome[str]:
         """Returns the shown frame's history name, the image's own name for a frame the history holds no entry of."""
         image = rooted(bpy.types.SpaceImageEditor, context).bind(lambda space: option.of_optional(space.image).to_result_with(partial(Fault.of, Reason.ABSENT, space, member="image")))
-        return paired(image, self.history.held(identity)).map(
-            lambda pair: self.history.stored.marked(identity, pair[0]).bind(lambda mark: mark.content).bind(lambda key: option.of_optional(pair[1].names.get(key))).default_value(pair[0].name)
+        return combined(
+            lambda image, held: self.history.stored.marked(identity, image).bind(lambda mark: mark.content).bind(lambda key: option.of_optional(held.names.get(key))).default_value(image.name),
+            image,
+            self.history.held(identity),
         )
 
     def note(self, identity: Identity, context: bpy.types.Context) -> tuple[str, ...]:
@@ -156,12 +160,16 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def read(self, identity: Identity, context: bpy.types.Context) -> Outcome[tuple[bpy.types.Image, ImageFile, CompletedRender]]:
         """Reads the explicitly opened history image from its owned immutable file and frozen encoding."""
         config = PyOpenColorIO.GetCurrentConfig()
-        return paired(rooted(bpy.types.SpaceImageEditor, context), self.history.selected(identity, context)).bind(
-            lambda found: (
-                paired(found[1].read(), found[1].encoding)
-                .bind(lambda source: converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, source[0], source=source[1]))
-                .bind(lambda file: option.of_optional(found[0].image).map(lambda image: (image, file, found[1])).to_result_with(partial(Fault.of, Reason.ABSENT, found[0], member="image")))
-            )
+        return joined(
+            lambda space_image_editor, selected: joined(
+                lambda frame, encoding: converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, frame, source=encoding), selected.read(), selected.encoding
+            ).bind(
+                lambda file: (
+                    option.of_optional(space_image_editor.image).map(lambda image: (image, file, selected)).to_result_with(partial(Fault.of, Reason.ABSENT, space_image_editor, member="image"))
+                )
+            ),
+            rooted(bpy.types.SpaceImageEditor, context),
+            self.history.selected(identity, context),
         )
 
     def side(
@@ -174,19 +182,27 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         match baseline:
             case Baseline.STORED_RENDER:
-                return paired(self.chosen(identity, context), self.caption(identity, context), projection).bind(
-                    lambda found: self.history.output(identity, found[0][1], config, view=view).bind(
-                        lambda file: found[2].form(config, rgba(file.pixels), file.colorspace).map(lambda plane: (plane, found[0][0].names[found[0][1]], found[1], found[2]))
-                    )
+                return joined(
+                    lambda chosen, caption, projection: self.history.output(identity, chosen[1], config, view=view).bind(
+                        lambda file: projection.form(config, rgba(file.pixels), file.colorspace).map(lambda plane: (plane, chosen[0].names[chosen[1]], caption, projection))
+                    ),
+                    self.chosen(identity, context),
+                    self.caption(identity, context),
+                    projection,
                 )
             case Baseline.VIEW_LAYER:
                 formation = rooted(bpy.types.Scene, context).bind(partial(self.view, identity))
-                return paired(shown[2].source(view=view), shown[2].source_encoding, formation, self.caption(identity, context), projection).bind(
-                    lambda found: (
-                        converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, found[0], source=found[1])
-                        .bind(lambda file: found[2].form(config, rgba(file.pixels), file.colorspace))
-                        .map(lambda plane: (plane, "Before effects", found[3], found[4]))
-                    )
+                return joined(
+                    lambda source, encoding, formation, caption, projection: (
+                        converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, source, source=encoding)
+                        .bind(lambda file: formation.form(config, rgba(file.pixels), file.colorspace))
+                        .map(lambda plane: (plane, "Before effects", caption, projection))
+                    ),
+                    shown[2].source(view=view),
+                    shown[2].source_encoding,
+                    formation,
+                    self.caption(identity, context),
+                    projection,
                 )
 
     def before(self, identity: Identity) -> Outcome[Option[Texture[tuple[str, str]]]]:
@@ -208,7 +224,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def compared(self, identity: Identity, context: bpy.types.Context) -> Outcome[Comparison]:
         """Compares the browser's before frame with the shown buffer through the selected OCIO viewing pipeline."""
-        return paired(self.browsed(identity, context), self.read(identity, context)).bind(lambda found: self.measured(identity, context, Baseline[found[0].baseline], found[1]))
+        return joined(lambda browsed, frame: self.measured(identity, context, Baseline[browsed.baseline], frame), self.browsed(identity, context), self.read(identity, context))
 
     def measured(self, identity: Identity, context: bpy.types.Context, baseline: Baseline, shown: tuple[bpy.types.Image, ImageFile, CompletedRender]) -> Outcome[Comparison]:
         """Compares the shown frame with its baseline in the editor's display encoding."""
@@ -218,7 +234,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             before, _, _, view = side
             output = view.display_colorspace(config).or_else_with(lambda: view.colorspace(config).filter(lambda space: not space.isData()))
             colorspace = output.to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName() or config, member=f"{view.display}/{view.view}"))
-            return paired(view.form(config, rgba(shown[1].pixels), shown[1].colorspace), colorspace).bind(lambda formed: Comparison.of(before, formed[0], config, formed[1].getName(), data_range=1.0))
+            return joined(lambda form, colorspace: Comparison.of(before, form, config, colorspace.getName(), data_range=1.0), view.form(config, rgba(shown[1].pixels), shown[1].colorspace), colorspace)
 
         return self.side(identity, context, baseline, shown).bind(compared)
 

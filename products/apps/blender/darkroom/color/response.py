@@ -20,7 +20,7 @@ from rasm.blender.settings import Attachment
 from rasm.blender.ui import Append, AreaQuery, Chart, DrawingPart, GRID, image_type, Label, Layer, Layout, Member, Metrics, overlaid, Property, ruled, Signal, TRACE
 from rasm.imaging.color.processors import GRAY, staged
 from rasm.imaging.files.buffers import applied
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, Fault, joined, Outcome, Reason
 
 from ..catalog import tones
 from ..effects.formation.display import encoding, formation
@@ -104,7 +104,10 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
             wanted = frozenset(Handle.of(scene) for scene, _ in active)
             return signal.fired(changed=latest.cleared(lambda request: request.sampling.scene not in wanted)).bind(
                 lambda _: (
-                    paired(
+                    joined(
+                        lambda window, guides: accumulated(requested(scene, entries, window, guide) for (scene, entries), guide in zip(active, guides, strict=True)).map(
+                            lambda batches: tuple(job for jobs in batches for job in jobs)
+                        ),
                         option
                         .of_optional(config.getColorSpace(PyOpenColorIO.ROLE_COMPOSITING_LOG))
                         .map(lambda space: space.getTransform(PyOpenColorIO.COLORSPACE_DIR_FROM_REFERENCE))
@@ -113,10 +116,6 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
                         .map(lambda bounds: (bounds[0] - math.log2(GRAY), bounds[1] - math.log2(GRAY)))
                         .to_result_with(partial(Fault.of, Reason.ABSENT, PyOpenColorIO.ROLE_COMPOSITING_LOG, member=PyOpenColorIO.AllocationTransform)),
                         accumulated(encoding(identity, scene, config).map(snd) for scene, _ in active),
-                    ).bind(
-                        lambda parts: accumulated(requested(scene, entries, window, guide) for window, guides in (parts,) for (scene, entries), guide in zip(active, guides, strict=True)).map(
-                            lambda batches: tuple(job for jobs in batches for job in jobs)
-                        )
                     )
                     if active
                     else Ok(())

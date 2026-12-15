@@ -19,7 +19,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, existing, Fault, Outcome, paired, Reason, removed
+from rasm.records import accumulated, existing, Fault, joined, Outcome, Reason, removed
 from rasm.rendering.outputs import Field, Fields, NumberField, NumberKey, Output, OutputName, stepped, TextField, TextKey
 
 from ...commands.invocations import Suppressible
@@ -151,7 +151,7 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
                 )
             )
 
-        return paired(OutputName.of(outputs.template), OutputName.of(outputs.stem)).bind(lambda pair: built(*pair))
+        return joined(built, OutputName.of(outputs.template), OutputName.of(outputs.stem))
 
     def _filled(self, layer: str, output: Output, item: Option[str]) -> Fields:
         return Fields(
@@ -505,8 +505,8 @@ def output_version(call: Call[Bump]) -> Outcome[Answer]:
 @Operator.of(Empty, icon=Some("ADD"))
 def output_take(call: Call[Empty]) -> Outcome[Answer]:
     """Set scene take past matching written files."""
-    return paired(ScenePaths().bound(call.identity), rooted(bpy.types.Scene, call.context)).bind(
-        lambda pair: pair[0].took(pair[1], today()).map(lambda version: Done(notes=(("INFO", f"Version {version}"),)))
+    return joined(
+        lambda paths, scene: paths.took(scene, today()).map(lambda version: Done(notes=(("INFO", f"Version {version}"),))), ScenePaths().bound(call.identity), rooted(bpy.types.Scene, call.context)
     )
 
 

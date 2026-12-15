@@ -44,7 +44,7 @@ from rasm.imaging.color.processors import GRAY
 from rasm.imaging.geometry.arithmetic import smoothstep
 from rasm.imaging.sampling.integration import placement, Population
 from rasm.imaging.sampling.tiles import stream
-from rasm.records import Outcome, paired
+from rasm.records import combined, Outcome
 
 from ..grade.exposure import LATER, later
 from .bases import bases, Basis, Perlin, textured
@@ -318,8 +318,8 @@ class Displacement(CompositorRecord, frozen=True, kw_only=True):
                 case MapReading.GRADIENT | MapReading.LUMA:
                     return luminance(shell.config, plane).map(leveled)
 
-        def composed(parts: tuple[Expr, tuple[Expr, Scalar]]) -> Expr:
-            luminance, (map_offset, map_coverage) = parts
+        def composed(luminance: Expr, reading: tuple[Expr, Scalar]) -> Expr:
+            map_offset, map_coverage = reading
             height = _lifted(luminance, shell.input(LATER))
             luma, bubbles = partial(shell.input, _LUMA), partial(shell.input, _BUBBLES)
             angle, span = luma(_LUMA_DIRECTION), bubbles(_SPAN)
@@ -339,7 +339,7 @@ class Displacement(CompositorRecord, frozen=True, kw_only=True):
             dropped = sample(drop_source, frame.point - offset - inside, coverage)
             return switched(shell.input(_RAINDROPS), seen, with_alpha(mixed(drop_coverage, seen, dropped), mixed(drop_coverage, seen["Alpha"], dropped["Alpha"])))
 
-        return paired(luminance(shell.config, color), mapped(self.map_reading)).map(composed)
+        return combined(composed, luminance(shell.config, color), mapped(self.map_reading))
 
     requested = staticmethod(precise)
 

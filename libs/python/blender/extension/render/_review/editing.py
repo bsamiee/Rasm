@@ -18,7 +18,7 @@ from rasm.imaging.color.calibration import ChartPlacement, Clipped, Finding, Pub
 from rasm.imaging.files.images import ImageFile
 from rasm.imaging.geometry.frames import Quad, StMap
 from rasm.imaging.geometry.panoramas import PanoramaView
-from rasm.records import accumulated, content_hash, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, content_hash, Fault, joined, Outcome, Reason
 
 from ...commands.invocations import Popup
 from ...commands.operators import Answer, Call, Done, Empty, Invoke, Operator, Placement, Unchanged
@@ -130,7 +130,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return placement.bind(lambda held: self.charting.placed.write(chart.struct(image), PlacedChart(placement=held)))
 
         images = self.charting.shown(call.identity, call.context).to_result_with(partial(Fault.of, Reason.ABSENT, call.context.space_data, member="image"))
-        return paired(images, self.charting.charts.bound(call.identity), displayed_aspect(call.context)).bind(lambda found: placed(*found)).map(lambda _: Done())
+        return joined(placed, images, self.charting.charts.bound(call.identity), displayed_aspect(call.context)).map(lambda _: Done())
 
     def sample_chart(self, call: Call[Empty]) -> Outcome[Answer]:
         """Measure each patch's mean color, reporting the chart's placement findings."""
@@ -150,10 +150,12 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def kept(image: bpy.types.Image, record: PlacedChart, chart: Attached[ChartImage], file: ImageFile) -> Outcome[Answer]:
             means = record.placement.means(file.pixels).bind(lambda found: found.to_result_with(lambda: Fault.of(Need.PLACED, image.name)))
-            return paired(means, displayed_aspect(call.context).bind(record.placement.findings)).bind(
-                lambda found: self.charting.placed.write(chart.struct(image), msgspec.structs.replace(record, samples=found[0][1], colorspace=file.colorspace)).map(
-                    lambda _: Done(notes=(("INFO", f"Sampled {image.name}"), *(("WARNING", described(finding, record.placement.chart)) for held in found[1].to_list() for finding in held)))
-                )
+            return joined(
+                lambda means, notes: self.charting.placed.write(chart.struct(image), msgspec.structs.replace(record, samples=means[1], colorspace=file.colorspace)).map(
+                    lambda _: Done(notes=(("INFO", f"Sampled {image.name}"), *(("WARNING", described(finding, record.placement.chart)) for held in notes.to_list() for finding in held)))
+                ),
+                means,
+                displayed_aspect(call.context).bind(record.placement.findings),
             )
 
         return self.located(call.identity, call.context).bind(lambda found: self.charting.read(call.identity, found[0], config).bind(lambda file: kept(*found, file)))

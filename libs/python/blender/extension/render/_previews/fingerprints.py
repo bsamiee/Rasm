@@ -14,7 +14,7 @@ import networkx
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records import accumulated, content_hash, ContentHash, Fault, Outcome, paired, Tree
+from rasm.records import accumulated, combined, content_hash, ContentHash, Fault, Outcome, Tree
 
 from ...data._ids.images import pixels
 from ...data._ids.store import IdName
@@ -66,18 +66,20 @@ def fingerprinted(owner: _Subject | tuple[_Subject, ...], *, weighted: bool = Fa
             )
             for captured in captures
         )
-        return paired(held, accumulated(map(hashed, needs))).map(
-            lambda parts: (
-                Some((*(upstream for _, hashes in parts[0] for upstream in hashes), *parts[1]))
+        return combined(
+            lambda held, needed: (
+                Some((*(upstream for _, hashes in held for upstream in hashes), *needed))
                 .filter(lambda hashes: NOTHING not in hashes)
                 .map(
                     lambda hashes: reduce(
                         partial(content_hash, type(subject)),
                         (key for upstream in hashes for key in upstream.to_list()),
-                        content_hash(type(subject), *(record for record, _ in parts[0]), *records, arrays=arrays),
+                        content_hash(type(subject), *(record for record, _ in held), *records, arrays=arrays),
                     )
                 )
-            )
+            ),
+            held,
+            accumulated(map(hashed, needs)),
         )
 
     def references[T](struct: Native, tree: Tree[T, RnaPath, RnaPath]) -> Iterable[bpy.types.ID | None]:
@@ -129,7 +131,7 @@ def fingerprinted(owner: _Subject | tuple[_Subject, ...], *, weighted: bool = Fa
                 members = Descriptor.saved(block, lambda prop: prop != bpy.types.Image.bl_rna.properties["pixels"])
                 settings = msgspec.msgpack.encode((block.type, block.is_float))
                 packed = tuple(numpy.frombuffer(file.data, numpy.uint8) for part in block.packed_files for file in option.of_optional(part.packed_file).to_list())
-                return paired(pixels(block), Snapshot.capture(block, Some(members))).map(lambda pair: Some(content_hash(bpy.types.Image, pair[1], settings, arrays=(pair[0], *packed))))
+                return combined(lambda arrays, snapshot: Some(content_hash(bpy.types.Image, snapshot, settings, arrays=(arrays, *packed))), pixels(block), Snapshot.capture(block, Some(members)))
 
     def graph(owner: bpy.types.NodeTree | bpy.types.Node, tree: bpy.types.NodeTree, nodes: Iterable[bpy.types.Node]) -> Outcome[Option[ContentHash]]:
         ordered = sorted(nodes, key=lambda node: node.name)

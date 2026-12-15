@@ -11,7 +11,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
-from rasm.records import accumulated, content_hash, Fault, Outcome, paired, Reason, RecordFile, typed
+from rasm.records import accumulated, combined, content_hash, Fault, joined, Outcome, paired, Reason, RecordFile, typed
 from rasm.rendering.batch import supervision
 from rasm.rendering.batch.notices import Test
 from rasm.rendering.batch.queue import Ending, FixedCamera, Liveness, MarkedCamera, Progress, RenderFrames
@@ -77,9 +77,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
                 return accumulated(scene_of(scope.scene).map(lambda scene: ranged(scene).numbers) for scope in plan.scopes).map(counted_frames)
 
-            return paired(dispatcher.planned(context, properties, datetime.datetime.now(datetime.UTC), revising=dispatcher.planning), dispatcher.preference.read(dispatcher.identity)).bind(
-                lambda pair: counted(*pair)
-            )
+            return joined(counted, dispatcher.planned(context, properties, datetime.datetime.now(datetime.UTC), revising=dispatcher.planning), dispatcher.preference.read(dispatcher.identity))
 
         return Operator.of(
             Dispatch,
@@ -111,8 +109,14 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
     def bound(self, identity: Identity) -> Outcome[Dispatcher]:
         """Binds dispatcher to identity stores, render sets, routing, render, planning, and queue preference."""
-        return paired(self.sets.bound(identity), FrameSize().bound(identity), RoutingRow.bound(identity), QueueRun.record.attachment.bound(identity)).map(
-            lambda parts: Dispatcher(identity, QUEUES[identity], *parts, self.render, self.planning, self.preparing.or_else(self.planning), self.preference, self.temporal)
+        return combined(
+            lambda sets, size, routing, run: Dispatcher(
+                identity, QUEUES[identity], sets, size, routing, run, self.render, self.planning, self.preparing.or_else(self.planning), self.preference, self.temporal
+            ),
+            self.sets.bound(identity),
+            FrameSize().bound(identity),
+            RoutingRow.bound(identity),
+            QueueRun.record.attachment.bound(identity),
         )
 
     @staticmethod
@@ -230,11 +234,14 @@ def dispatch(dispatcher: Dispatcher, call: Call[Dispatch]) -> Outcome[Done]:
             .map(lambda _: Done(notes=(("INFO", f"{len(plan.scopes)} jobs preparing, logs in {identity.reports.logs}"),)))
         )
 
-    return (
-        paired(dispatcher.planned(context, call.properties, moment, revising=dispatcher.preparing), dispatcher.preference.read(identity), rooted(bpy.types.WindowManager, context))
-        .bind(lambda parts: paired(file_audit(), accumulated(scene_of(scope.scene).bind(partial(audited, scope)) for scope in parts[0].scopes)).bind(lambda _: written(*parts)))
-        .bind(lambda done: dispatcher.watched().map(lambda _: done))
-    )
+    return joined(
+        lambda planned, preference, window_manager: paired(file_audit(), accumulated(scene_of(scope.scene).bind(partial(audited, scope)) for scope in planned.scopes)).bind(
+            lambda _: written(planned, preference, window_manager)
+        ),
+        dispatcher.planned(context, call.properties, moment, revising=dispatcher.preparing),
+        dispatcher.preference.read(identity),
+        rooted(bpy.types.WindowManager, context),
+    ).bind(lambda done: dispatcher.watched().map(lambda _: done))
 
 
 # --- [RUN_CONTROL]
@@ -252,7 +259,7 @@ def resume(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
             else Error(Fault.of(Reason.OUTSIDE, dispatcher.host.path(run.command.stem, RunFile.PROGRESS), phase.name, member=", ".join(value.name for value in resumable)))
         )
 
-    return paired(dispatcher.local_run(call.context), dispatcher.preference.read(call.identity)).bind(lambda pair: resent(*pair)).bind(lambda done: dispatcher.watched().map(lambda _: done))
+    return joined(resent, dispatcher.local_run(call.context), dispatcher.preference.read(call.identity)).bind(lambda done: dispatcher.watched().map(lambda _: done))
 
 
 def stop(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:

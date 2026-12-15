@@ -15,7 +15,7 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, combined, Fault, joined, Outcome, paired, Reason
 
 from ...commands._modal import Gesture, Modal, Travel
 from ...commands.operators import Answer, Call, Done, Empty, Operator
@@ -106,8 +106,12 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
             tip = _member(self.tip, collection.descriptor.prop.fixed_type)
             keywords = {**self.keywords, **({"sort_lock": True} if _dragging(self.move, collection) else {})}
             tipped = tip.map(lambda held: {**keywords, **held.map(lambda bound: {"item_dyntip_propname": bound.descriptor.prop.identifier}).default_value({})})
-            return paired(selection.resolved(bpy.types.IntProperty), tipped, realized(self.side, identity), realized(self.absent, identity)).map(
-                lambda parts: partial(self.shown, collection, parts[0], identity.name(bpy.types.UIList, self.key), *parts[1:])
+            return combined(
+                lambda selected, *rest: partial(self.shown, collection, selected, identity.name(bpy.types.UIList, self.key), *rest),
+                selection.resolved(bpy.types.IntProperty),
+                tipped,
+                realized(self.side, identity),
+                realized(self.absent, identity),
             )
 
         return self._resolved(identity).bind(lambda parts: built(parts[0], parts[2]))
@@ -151,21 +155,23 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
             shared = isinstance(listing.root, type(bpy.types.ID)) and pointing.map(lambda member: (member.root, member.reach) == (listing.root, listing.reach)).default_value(value=True)
 
             active: Outcome[Option[ResolvedMember]] = pointing.map(lambda member: member.resolved().map(Some)).default_value(Ok(NOTHING))
-            return paired(listing.resolved(bpy.types.CollectionProperty), active).map(
-                lambda found: (
-                    found[0],
-                    active := found[1],
+            return combined(
+                lambda collection, active: (
+                    collection,
+                    active,
                     active
                     .filter(lambda held: isinstance(held.descriptor.prop, bpy.types.IntProperty))
                     .bind(lambda _: pointing)
                     .default_with(
                         lambda: Member[type[Struct]](root=listing.root if shared else bpy.types.WindowManager, path=(identity.identifier(self.key),), reach=listing.reach if shared else NOTHING)
                     ),
-                )
+                ),
+                listing.resolved(bpy.types.CollectionProperty),
+                active,
             )
 
         pointing: Outcome[Option[Member[type[Struct]]]] = self.active.map(lambda member: member.located(identity).map(Some)).default_value(Ok(NOTHING))
-        return paired(self.collection.located(identity), pointing).bind(lambda pair: resolved(*pair))
+        return joined(resolved, self.collection.located(identity), pointing)
 
     # --- [REGISTRATION]
 
@@ -404,14 +410,15 @@ def _began[O: Struct](where: Option[_Predicate[O]], name: str, items: str, index
         selected = Ok(origin).filter_with(lambda held: 0 <= held < len(members), lambda _: Fault.of(Reason.ABSENT, items, member=f"{index} {origin}"))
         return paired(visible, selected).map(lambda _: _Drag(origin=origin, pitch=pitch, items=(data, items), selection=(chosen, index)))
 
-    return paired(
+    return joined(
+        state,
         option
         .of_optional(context.ui_list)
         .to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member="ui_list"))
         .filter_with(lambda held: not held.filter_name, lambda held: Fault.of(Refusal.REQUIRED, f"{held.list_id} without name filter")),
         pointer(name),
         pointer(_active(name)),
-    ).bind(lambda parts: state(*parts))
+    )
 
 
 def _previewed(move: Option[Callable[[bpy.types.Context, int, int], Outcome[None]]], context: bpy.types.Context, state: _Drag, travel: Travel) -> Outcome[Option[str]]:

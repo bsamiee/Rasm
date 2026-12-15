@@ -20,7 +20,7 @@ from rasm.imaging.files.documents import Document, LayerGroup, PixelLayer
 from rasm.imaging.files.images import Deflate, Storage
 from rasm.imaging.files.multilayer import Matte, Multilayer, Pass, PassRole
 from rasm.imaging.sampling.tiles import rng
-from rasm.records import accumulated, content_hash, Fault, Faults, Outcome, paired, Reason
+from rasm.records import accumulated, combined, content_hash, Fault, Faults, joined, Outcome, Reason
 from rasm.rendering.outputs import Output
 
 from ...commands.operators import Answer, Call, Done, Operator, Unchanged
@@ -240,14 +240,11 @@ def exported(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outco
     def matted(path: OutputPath, matte: Matte) -> Outcome[str]:
         return _located(scene, matte, file.layer).bind(lambda pair: painted(path, matte, *pair))
 
-    return (
-        paired(
-            ScenePaths().bound(identity).bind(lambda pathed: pathed.path(scene, today())),
-            Multilayer.read(Path(file.path)).bind(lambda frame: Matte.found(frame, header=next(iter(frame.parts.values())))),
-        )
-        .bind(lambda found: accumulated(matted(found[0], matte) for matte in found[1]))
-        .map(lambda _: None)
-    )
+    return joined(
+        lambda bound, mattes: accumulated(matted(bound, matte) for matte in mattes),
+        ScenePaths().bound(identity).bind(lambda pathed: pathed.path(scene, today())),
+        Multilayer.read(Path(file.path)).bind(lambda frame: Matte.found(frame, header=next(iter(frame.parts.values())))),
+    ).map(lambda _: None)
 
 
 def document(_identity: Identity, scene: bpy.types.Scene, frame: Multilayer, depth: Depth) -> Outcome[Document]:
@@ -267,8 +264,8 @@ def document(_identity: Identity, scene: bpy.types.Scene, frame: Multilayer, dep
             return accumulated(cover(name, color) for name, _, color in _named(layer, entity))
 
         def layered(name: str, color: tuple[float, float, float], plane: NDArray[numpy.float32]) -> Outcome[PixelLayer]:
-            return paired(depth.coded(numpy.broadcast_to(numpy.asarray(color, dtype=numpy.float32), (*size, 3))), depth.coded(plane)).map(
-                lambda codes: PixelLayer(name=name, color=codes[0], alpha=codes[1])
+            return combined(
+                lambda coded, alpha: PixelLayer(name=name, color=coded, alpha=alpha), depth.coded(numpy.broadcast_to(numpy.asarray(color, dtype=numpy.float32), (*size, 3))), depth.coded(plane)
             )
 
         return _located(scene, matte).bind(
@@ -390,7 +387,7 @@ def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, 
             if role is Role.DATA or carrier is not bpy.types.NodeSocketColor
             else Output.BEAUTY
         )
-        return paired(oriented(name), dimensions).map(lambda pair: sourced(pair[0], key(type(live), socket.identifier), name, carrier, classed, pair[1]))
+        return combined(lambda expr, dimensions: sourced(expr, key(type(live), socket.identifier), name, carrier, classed, dimensions), oriented(name), dimensions)
 
     def totaled(family: Family) -> Outcome[tuple[FileSocket, ...]]:
         return (

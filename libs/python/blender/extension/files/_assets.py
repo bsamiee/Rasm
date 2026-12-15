@@ -16,7 +16,7 @@ from expression.collections import Block, seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, committed, Fault, folder_made, Outcome, paired, Reason
+from rasm.records import accumulated, committed, Fault, folder_made, joined, Outcome, Reason
 
 from ..data._ids.ownership import tracked
 from ..data._lifecycle.identity import Identity, Key
@@ -161,9 +161,11 @@ class UserLibrary(msgspec.Struct, frozen=True, kw_only=True):
                 return tracked(lifetime, rows.remove, found)
 
             yield (
-                paired(folder_made(self.located(identity)), rooted(bpy.types.Preferences, bpy.context))
-                .bind(lambda pair: held(pair[0], pair[1].filepaths.asset_libraries).map(lambda row: (pair[0], row)))
-                .bind(lambda pair: assigned(pair[1], {("name",): self.title, ("path",): str(pair[0]), ("import_method",): self.method.default_value(pair[1].import_method)}))
+                joined(
+                    lambda folder, preferences: held(folder, preferences.filepaths.asset_libraries).map(lambda row: (folder, row)),
+                    folder_made(self.located(identity)),
+                    rooted(bpy.types.Preferences, bpy.context),
+                ).bind(lambda pair: assigned(pair[1], {("name",): self.title, ("path",): str(pair[0]), ("import_method",): self.method.default_value(pair[1].import_method)}))
             )
 
 
@@ -350,7 +352,7 @@ def bundled[T: bpy.types.ID](kind: type[T], name: str) -> Outcome[T]:
             )
         )
     )
-    return paired(found, _essential()).bind(lambda pair: blocks_loaded(pair[0], kind, (name,), **_loading(pair[1], relative=True))).map(lambda blocks: blocks[0])
+    return joined(lambda found, method: blocks_loaded(found, kind, (name,), **_loading(method, relative=True)), found, _essential()).map(lambda blocks: blocks[0])
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

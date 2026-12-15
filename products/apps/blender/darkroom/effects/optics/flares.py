@@ -35,7 +35,7 @@ from rasm.blender.render import (
 from rasm.blender.scene import camera_type
 from rasm.imaging.geometry.lenses import Aperture, fringed
 from rasm.imaging.sampling.tiles import stream
-from rasm.records import accumulated, Outcome, paired
+from rasm.records import accumulated, combined, Outcome, paired
 
 from .bases import bases, Basis, Perlin, textured
 from .emission import Emission, emission, emitted, Gradient, Tint
@@ -214,16 +214,15 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
         graded = math("DIVIDE", along - first, last - first, clamp=True)
         head, *tail = (slot if self.grading is Grading.INSTANCE else graded for _, slot in images)
 
-        def summed(lights: tuple[tuple[tuple[Expr, ...], ...], tuple[Expr, ...]]) -> Expr:
-            section_lights, ghost_lights = lights
+        def summed(section_lights: tuple[tuple[Expr, ...], ...], ghost_lights: tuple[Expr, ...]) -> Expr:
             first_light, *lighted = (switched(read(panel), (0.0, 0.0, 0.0), vector("SCALE", light, weight)) for (panel, _, weight, _), (light, *_) in zip(sections, section_lights))
             first_glow, *glows = (vector("MULTIPLY", mask, light) for (mask, _), light in zip(images, ghost_lights))
             total = sum((*lighted, switched(read(_GHOSTS), (0.0, 0.0, 0.0), sum(glows, first_glow))), first_light)
             return mixed(1.0, shell.color, vector("SCALE", total, visible), blend="ADD")
 
-        return paired(
-            accumulated(emitted(shell, panel.panel(_LIGHT), light, (tone,)) for panel, light, _, tone in sections), emitted(shell, _GHOSTS.panel(_LIGHT), self.ghosts_emission, (head, *tail))
-        ).map(summed)
+        return combined(
+            summed, accumulated(emitted(shell, panel.panel(_LIGHT), light, (tone,)) for panel, light, _, tone in sections), emitted(shell, _GHOSTS.panel(_LIGHT), self.ghosts_emission, (head, *tail))
+        )
 
     requested = staticmethod(depth_precise)
 

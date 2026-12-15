@@ -17,7 +17,7 @@ import PyOpenColorIO
 
 from rasm.imaging.geometry.frames import Raster
 from rasm.imaging.sampling.integration import Estimate, Precision
-from rasm.records import accumulated, Case, Fault, Name, Outcome, paired, Reason, typed
+from rasm.records import accumulated, Case, combined, Fault, joined, Name, Outcome, Reason, typed
 
 from ...data._ids.ownership import Mark, Ownership, retained, Saved
 from ...data._ids.store import IdName
@@ -343,13 +343,15 @@ class CompositorEffect(msgspec.Struct, frozen=True, kw_only=True):
         """Runs the scene check, then names the scene's first rendered view layer the group reads and makes its pass request."""
         layer = Block.of_seq(used(scene)).try_head().map(lambda held: held.name).to_result_with(partial(Fault.of, Reason.ABSENT, scene.view_layers, member="used view layer"))
         request = option.of_optional(record.requested)
-        return paired(self.checked(identity, source.default_value(scene), entry), layer).bind(
-            lambda pair: (
+        return joined(
+            lambda _checked, layer: (
                 request
-                .map(lambda requested: requested(pair[1]).bind(lambda found: required(scene, bpy.context, (found,)).map(lambda _: Some(found))))
+                .map(lambda requested: requested(layer).bind(lambda found: required(scene, bpy.context, (found,)).map(lambda _: Some(found))))
                 .default_value(Ok(NOTHING))
-                .map(lambda found: (pair[1], found))
-            )
+                .map(lambda found: (layer, found))
+            ),
+            self.checked(identity, source.default_value(scene), entry),
+            layer,
         )
 
     def built(
@@ -402,7 +404,7 @@ class CompositorEffect(msgspec.Struct, frozen=True, kw_only=True):
         def split(graphed: Expr | ResultOverBase) -> Outcome[tuple[Expr, Option[Expr]]]:
             match graphed:
                 case ResultOverBase(result=result, base=base):
-                    return paired(leaving("space_out", result), leaving("space_base", base)).map(lambda parts: (parts[0], Some(parts[1])))
+                    return combined(lambda space_out, space_base: (space_out, Some(space_base)), leaving("space_out", result), leaving("space_base", base))
                 case _:
                     return leaving("space_out", graphed).map(lambda result: (result, NOTHING))
 
@@ -430,7 +432,7 @@ class CompositorEffect(msgspec.Struct, frozen=True, kw_only=True):
         def associated(parts: tuple[Expr, Option[Expr]]) -> Outcome[tuple[Expr, Option[Expr]]]:
             result, base = parts
             color = pointwise_color("color", entering, lambda _: Ok(result))
-            return base.map(lambda held: paired(color, pointwise_color("color_base", original, lambda _: Ok(held))).map(lambda pair: (pair[0], Some(pair[1])))).default_with(
+            return base.map(lambda held: combined(lambda color, color_base: (color, Some(color_base)), color, pointwise_color("color_base", original, lambda _: Ok(held)))).default_with(
                 lambda: color.map(lambda held: (held, NOTHING))
             )
 

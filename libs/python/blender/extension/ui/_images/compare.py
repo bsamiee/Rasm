@@ -14,7 +14,7 @@ from mathutils import Matrix
 import msgspec
 import numpy
 
-from rasm.records import Outcome, paired
+from rasm.records import combined, Outcome
 
 from ...commands.operators import Answer, Call, Done, Empty, Operator
 from ...data._lifecycle.identity import Identity, Key
@@ -300,7 +300,7 @@ class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
 
         refreshes = self.refreshes(identity)
-        return paired(self.state.bound(identity), refreshes if isinstance(refreshes, Ok | Error) else Ok(refreshes)).map(lambda found: rows(*found))
+        return combined(rows, self.state.bound(identity), refreshes if isinstance(refreshes, Ok | Error) else Ok(refreshes))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

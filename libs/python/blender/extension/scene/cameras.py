@@ -14,7 +14,7 @@ from mathutils import Matrix, Vector
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records import accumulated, Fault, Outcome, paired, Reason, typed
+from rasm.records import accumulated, Fault, joined, Outcome, paired, Reason, typed
 
 from ..commands.operators import PopupKind, PopupTarget
 from ..data._lifecycle.identity import Identity
@@ -166,10 +166,12 @@ def framed(item: bpy.types.Object, coordinates: NDArray[numpy.float32], depsgrap
         .map_error(partial(Fault.of, Reason.OUTSIDE, f"{item!r} framing", member="triples of world coordinates"))
         .filter_with(lambda points: len(points) > 1 and bool(numpy.isfinite(points).all()), lambda points: Fault.of(Reason.OUTSIDE, f"{item!r} framing", points, member="two or more finite points"))
     )
-    return paired(typed(bpy.types.Camera, f"{item!r}.data", item.data), points).bind(
-        lambda values: (
-            catch(item.camera_fit_coords, exception=RuntimeError)(depsgraph, values[1].ravel().tolist()).map_error(partial(Fault.of, Refusal.REFUSED, item)).bind(lambda fit: fitted(*values, fit))
-        )
+    return joined(
+        lambda camera, points: (
+            catch(item.camera_fit_coords, exception=RuntimeError)(depsgraph, points.ravel().tolist()).map_error(partial(Fault.of, Refusal.REFUSED, item)).bind(lambda fit: fitted(camera, points, fit))
+        ),
+        typed(bpy.types.Camera, f"{item!r}.data", item.data),
+        points,
     )
 
 

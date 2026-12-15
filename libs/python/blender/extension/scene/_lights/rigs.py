@@ -18,7 +18,7 @@ import PyOpenColorIO
 
 from rasm.imaging.analysis.lighting import LightingReading
 from rasm.imaging.sampling.tiles import SEED_BOUND
-from rasm.records import accumulated, content_hash, Fault, Outcome, paired, Positive, Reason, Retention, typed
+from rasm.records import accumulated, combined, content_hash, Fault, joined, Outcome, paired, Positive, Reason, Retention, typed
 from rasm.rendering.lighting.references import Gel, ReferenceDistribution, ReferenceImage, REFERENCES
 from rasm.rendering.lighting.rigs import Arranged, Disk, PlacedLight, PlacedRig, Point, Rig, RIGS, Spot, Sun
 
@@ -245,8 +245,8 @@ def _restated[T: bpy.types.PropertyGroup](call: Call[T], change: Callable[[bpy.t
         rooted(bpy.types.ViewLayer, call.context)
         .bind(lambda layer: _resolved(layer, call.identity))
         .bind(
-            lambda rig: paired(_LightRig.setup.read(call.identity, rig), _states(call.identity, rig)).bind(
-                lambda held: change(rig, held[0], held[1][1]).bind(lambda state: held[1][0].write(rig, state))
+            lambda rig: joined(
+                lambda setup, states: change(rig, setup, states[1]).bind(lambda state: states[0].write(rig, state)), _LightRig.setup.read(call.identity, rig), _states(call.identity, rig)
             )
         )
         .map(lambda _: Done())
@@ -327,8 +327,7 @@ def _rigged(target: bpy.types.Object, existing: Option[bpy.types.Object], contex
                 reach = Vector(tuple(max(abs(lower), abs(upper)) for lower, upper in zip((low - center)[:], (high - center)[:], strict=True)))
                 return converted_value(reach.length, Positive, f"{target!r}.bound_box {low[:]} to {high[:]}").map(lambda radius: (Matrix.LocRotScale(center[:], frame, None).freeze(), radius))
 
-            def prepared(found: tuple[tuple[Matrix, float], Option[LightingReading]]) -> Outcome[tuple[tuple[Matrix, float], PlacedRig]]:
-                frame, measurement = found
+            def prepared(frame: tuple[Matrix, float], measurement: Option[LightingReading]) -> Outcome[tuple[tuple[Matrix, float], PlacedRig]]:
                 return (
                     state.rig
                     .placements(config, frame[1], measurement)
@@ -345,10 +344,10 @@ def _rigged(target: bpy.types.Object, existing: Option[bpy.types.Object], contex
                         else Error(Fault.of(Reason.ABSENT, target, member="bound_box"))
                     )
                 )
-                .bind(lambda bounds: paired(centered(*bounds), framed()).map(lambda pair: (bounds, *pair)))
+                .bind(lambda bounds: combined(lambda center, frame: (bounds, center, frame), centered(*bounds), framed()))
                 .bind(bounded)
             )
-            return paired(frame, lighting(setup.reference, config)).bind(prepared)
+            return joined(prepared, frame, lighting(setup.reference, config))
 
         def lights(rig: bpy.types.Object, home: bpy.types.Collection, placed: PlacedRig, *, alone: bool) -> Outcome[tuple[bpy.types.Object, ...]]:
             aim = Snapshot.of(bpy.types.TrackToConstraint, {("target",): IdName.of(rig), ("track_axis",): "TRACK_NEGATIVE_Z", ("up_axis",): "UP_Y"})
@@ -437,12 +436,12 @@ def _rigged(target: bpy.types.Object, existing: Option[bpy.types.Object], contex
             )
 
         source = existing.default_value(target)
-        return paired(_LightRig.setup.bound(identity), _states(identity, source)).bind(
-            lambda found: measured(found[0].struct(source), found[1][1]).bind(lambda planned: built(found[0], *found[1], planned))
-        )
+        return joined(lambda bound, states: measured(bound.struct(source), states[1]).bind(lambda planned: built(bound, *states, planned)), _LightRig.setup.bound(identity), _states(identity, source))
 
     with ExitStack() as rollback:
-        return retained(paired(rooted(bpy.types.Scene, context), rooted(bpy.types.ViewLayer, context)).bind(lambda found: placing(*found, PyOpenColorIO.GetCurrentConfig(), rollback)), rollback)
+        return retained(
+            joined(lambda scene, view_layer: placing(scene, view_layer, PyOpenColorIO.GetCurrentConfig(), rollback), rooted(bpy.types.Scene, context), rooted(bpy.types.ViewLayer, context)), rollback
+        )
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -483,28 +482,23 @@ def rig_arrange(call: Call[Empty]) -> Outcome[Done]:
 @Operator.of(Empty)
 def rig_remove(call: Call[Empty]) -> Outcome[Done]:
     """Removes the resolved rig's lights, empty, and collection."""
-    return (
-        paired(
-            rooted(bpy.types.ViewLayer, call.context)
-            .bind(lambda layer: _resolved(layer, call.identity))
-            .filter_with(lambda rig: _LightRig.empty.marked(call.identity, rig).is_some(), lambda rig: Fault.of(Reason.ABSENT, rig, member=_LightRig.empty.key)),
-            rooted(bpy.types.Scene, call.context),
-        )
-        .bind(
-            lambda pair: (
-                reverted(_LightRig.world, pair[1], call.identity)
-                .bind(
-                    lambda _: released((
-                        *_LightRig.lights.serving(call.identity, pair[0]),
-                        pair[0],
-                        *(held for target in Mark.read(call.identity, pair[0]).bind(lambda mark: mark.of).to_list() for held in _LightRig.collection.serving(call.identity, target)),
-                    ))
-                )
-                .bind(lambda count: accumulated((_LightRig.data.removed(call.identity), _LightRig.reference.removed(call.identity))).map(lambda counts: count + sum(counts)))
+    return joined(
+        lambda view_layer, scene: (
+            reverted(_LightRig.world, scene, call.identity)
+            .bind(
+                lambda _: released((
+                    *_LightRig.lights.serving(call.identity, view_layer),
+                    view_layer,
+                    *(held for target in Mark.read(call.identity, view_layer).bind(lambda mark: mark.of).to_list() for held in _LightRig.collection.serving(call.identity, target)),
+                ))
             )
-        )
-        .map(lambda count: Done(notes=(("INFO", f"Removed {count} rig data-blocks"),)))
-    )
+            .bind(lambda count: accumulated((_LightRig.data.removed(call.identity), _LightRig.reference.removed(call.identity))).map(lambda counts: count + sum(counts)))
+        ),
+        rooted(bpy.types.ViewLayer, call.context)
+        .bind(lambda layer: _resolved(layer, call.identity))
+        .filter_with(lambda rig: _LightRig.empty.marked(call.identity, rig).is_some(), lambda rig: Fault.of(Reason.ABSENT, rig, member=_LightRig.empty.key)),
+        rooted(bpy.types.Scene, call.context),
+    ).map(lambda count: Done(notes=(("INFO", f"Removed {count} rig data-blocks"),)))
 
 
 @Operator.of(ReferencePick, invoke=Some(Popup(partial(bpy.types.WindowManager.invoke_search_popup))), primary=Some("name"))

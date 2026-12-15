@@ -10,7 +10,7 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.records import Frozen, Outcome, paired, Percent, Unit
+from rasm.records import combined, Frozen, Outcome, Percent, Unit
 
 from ..color.colorimetry import chromaticities, coordinates
 from ..color.processors import converted, DisplayView, GRAY, luma, xyz
@@ -161,8 +161,7 @@ class _Vectorscope(Frozen, frozen=True, kw_only=True, eq=False):
     def of(cls, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], cells: tuple[int, int], zoom: float = 1.0) -> Outcome["_Vectorscope"]:
         """Returns covered Cb/Cr counts with full-range YCbCr-to-RGB matrix of working luminance weights."""
 
-        def traced(pair: tuple[Samples, NDArray[numpy.float64]]) -> _Vectorscope:
-            samples, coefficients = pair
+        def traced(samples: Samples, coefficients: NDArray[numpy.float64]) -> _Vectorscope:
             weights = coefficients[[0, 2]]
             values = numpy.asarray(colour.RGB_to_YCbCr(samples.color[samples.covered].astype(numpy.float64), K=weights, in_legal=False, out_legal=False, out_int=False), dtype=numpy.float64)
             reach = 0.5 / zoom
@@ -172,7 +171,7 @@ class _Vectorscope(Frozen, frozen=True, kw_only=True, eq=False):
                 inverse=numpy.asarray(colour.matrix_YCbCr(K=weights, is_legal=False, is_int=False), dtype=numpy.float64),
             )
 
-        return paired(Samples.of(config, plane), luma(config)).map(traced)
+        return combined(traced, Samples.of(config, plane), luma(config))
 
 
 class Clipping(Frozen, frozen=True, kw_only=True, eq=False):
@@ -222,13 +221,12 @@ class Chromaticity(Frozen, frozen=True, kw_only=True, eq=False):
     def of(cls, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], view: DisplayView, cells: tuple[int, int], extent: NDArray[numpy.float64]) -> Outcome["Chromaticity"]:
         """Returns xy counts over `cells` spanning the diagram frame from the origin to the `extent` corner, or every fault."""
 
-        def built(parts: tuple[NDArray[numpy.float32], NDArray[numpy.float64], Option[NDArray[numpy.float64]]]) -> Chromaticity:
-            tristimulus, working, display = parts
+        def built(tristimulus: NDArray[numpy.float32], working: NDArray[numpy.float64], display: Option[NDArray[numpy.float64]]) -> Chromaticity:
             points = coordinates(tristimulus[..., :3][(plane[..., 3:] > 0.0).all(axis=-1)])
             return cls(trace=numpy.histogram2d(points[:, 0], points[:, 1], bins=cells, range=numpy.stack((numpy.zeros(2), extent), axis=-1))[0], working=working, display=display)
 
         shown = view.colorspace(config).filter(lambda space: not space.isData()).map(lambda space: chromaticities(config, space.getName()).map(Some)).default_value(Ok(NOTHING))
-        return paired(converted(config, xyz(config, PyOpenColorIO.ROLE_SCENE_LINEAR), plane), chromaticities(config, PyOpenColorIO.ROLE_SCENE_LINEAR), shown).map(built)
+        return combined(built, converted(config, xyz(config, PyOpenColorIO.ROLE_SCENE_LINEAR), plane), chromaticities(config, PyOpenColorIO.ROLE_SCENE_LINEAR), shown)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

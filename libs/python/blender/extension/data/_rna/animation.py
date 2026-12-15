@@ -14,7 +14,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records import accumulated, Case, Fault, Outcome, paired, Reason, typed
+from rasm.records import accumulated, Case, Fault, joined, Outcome, Reason, typed
 
 from .._lifecycle.reports import Refusal
 from .descriptors import Descriptor, differing, DTYPES, Value, written
@@ -184,14 +184,16 @@ class Animation(msgspec.Struct, frozen=True, kw_only=True):
             case Driven() as source:
                 content, curve_of = Ok(partial(driven, source)), driver
 
-        return paired(self.channel(block), content).bind(
-            lambda found: (
+        return joined(
+            lambda channel, content: (
                 struct_at(block, ("animation_data",), bpy.types.AnimData)
                 .or_else_with(lambda: option.of_optional(block.animation_data_create()))
                 .to_result_with(partial(Fault.of, Reason.ABSENT, block, member="animation_data"))
-                .bind(lambda data: curve_of(data, *found[0]))
-                .bind(lambda curve: accumulated((found[1](curve), written(curve, ("mute",), value=False).map(lambda wrote: wrote.is_some()), modified(curve))).map(any))
-            )
+                .bind(lambda data: curve_of(data, *channel))
+                .bind(lambda curve: accumulated((content(curve), written(curve, ("mute",), value=False).map(lambda wrote: wrote.is_some()), modified(curve))).map(any))
+            ),
+            self.channel(block),
+            content,
         )
 
     def clear(self, block: bpy.types.ID) -> Outcome[None]:

@@ -15,7 +15,7 @@ from expression.collections import Block, seq
 from expression.extra.result import traverse
 import msgspec
 
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, Fault, joined, Outcome, Reason
 
 from ...data._ids.ownership import retained, tracked
 from ...data._ids.store import Handle, holder
@@ -191,10 +191,12 @@ def inserted(
 
             links = tuple(link for link in links_of(source) if link.is_valid)
             targets = dict.fromkeys(endpoints(link)[3] for link in links)
-            return paired(socket(node.inputs), socket(node.outputs)).bind(
-                lambda pair: linked_into(pair[0], ((source, False),)).bind(
-                    lambda _: accumulated(linked_into(target, tuple((pair[1], link.is_muted) if link in links else link for link in links_of(target))) for target in targets).map(lambda _: None)
-                )
+            return joined(
+                lambda input_socket, output_socket: linked_into(input_socket, ((source, False),)).bind(
+                    lambda _: accumulated(linked_into(target, tuple((output_socket, link.is_muted) if link in links else link for link in links_of(target))) for target in targets).map(lambda _: None)
+                ),
+                socket(node.inputs),
+                socket(node.outputs),
             )
 
         def activated(_: object) -> bpy.types.Node:

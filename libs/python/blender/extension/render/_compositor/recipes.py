@@ -9,7 +9,7 @@ import bpy
 from expression import Error, Ok, Option, option, Some
 import msgspec
 
-from rasm.records import accumulated, Fault, Name, Outcome, paired
+from rasm.records import accumulated, combined, Fault, joined, Name, Outcome, paired
 
 from ...data._lifecycle.identity import Identity, Key
 from ...data._lifecycle.reports import Refusal
@@ -50,8 +50,10 @@ class Valued(msgspec.Struct, Generic[_T_co], frozen=True, kw_only=True, omit_def
 def recorded(rows: OfferedEffects, identity: Identity, scene: bpy.types.Scene) -> Outcome[dict[Name, Valued[Entry]]]:
     """Reads owned entry records, input values, and enables by name in stack order."""
     return accumulated(
-        paired(held.row.read(identity, held.entry), captured(identity, held.entry)).map(
-            lambda pair: (held.entry.name, Valued(structure=pair[0], values=pair[1], enables=frozenset(enabled for enabled in Enabled if enabled.descriptor.read(held.entry) is True)))
+        combined(
+            lambda structure, values: (held.entry.name, Valued(structure=structure, values=values, enables=frozenset(enabled for enabled in Enabled if enabled.descriptor.read(held.entry) is True))),
+            held.row.read(identity, held.entry),
+            captured(identity, held.entry),
         )
         for held in rows.owned(identity, scene)
     ).map(dict[Name, Valued[Entry]])
@@ -119,7 +121,11 @@ def applied(
             for name in requested
         )
         return (
-            Ok(None) if not requested else paired(names, paired(accumulated(rows.offering(type(value.structure.record)) for value in requested.values()), restores)).bind(lambda pair: write(*pair[1]))
+            Ok(None)
+            if not requested
+            else joined(
+                lambda _names, offerings, restorations: write(offerings, restorations), names, accumulated(rows.offering(type(value.structure.record)) for value in requested.values()), restores
+            )
         )
 
     return recorded(rows, identity, scene).bind(merged)

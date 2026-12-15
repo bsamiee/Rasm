@@ -14,7 +14,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
 import msgspec
 
-from rasm.records import accumulated, Fault, Outcome, paired, Reason, removed, Retention
+from rasm.records import accumulated, combined, Fault, joined, Outcome, paired, Reason, removed, Retention
 
 from ...commands import invocations, operators
 from ...commands.operators import Command, Placement
@@ -178,7 +178,7 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
             return self.applied(call.context, stored[next(((index + step) % len(stored) for index, matched in enumerate(marks) if matched), 0 if step > 0 else -1)])
 
         return (
-            paired(accumulated(values), self.matches(call.context, tuple(held for value in values for held in value.to_option().to_list()))).bind(lambda pair: stepped(*pair))
+            joined(stepped, accumulated(values), self.matches(call.context, tuple(held for value in values for held in value.to_option().to_list())))
             if values
             else Ok(operators.Unchanged(reason="No presets"))
         )
@@ -210,7 +210,7 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
 
     def replace_preset(self, call: operators.Call[_Named]) -> Outcome[operators.Answer]:
         """Replaces the saved preset with the current values."""
-        return paired(_user(self.preset, call.identity, call.properties.stem), self.current(call.context)).bind(lambda pair: self.preset.written(*pair)).map(lambda _: operators.Done())
+        return joined(self.preset.written, _user(self.preset, call.identity, call.properties.stem), self.current(call.context)).map(lambda _: operators.Done())
 
     def rename_preset(self, call: operators.Call[_Renamed]) -> Outcome[operators.Answer]:
         """Renames the saved preset file, a case change of its own name included."""
@@ -218,7 +218,7 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
         free = Ok(name).filter_with(
             lambda held: _claimed(self.preset, identity, held).filter(lambda pair: pair[0] != stem).is_none(), partial(Fault.of, Refusal.TAKEN, name, member=self.preset.folder(identity))
         )
-        return paired(_user(self.preset, identity, stem), free).bind(lambda pair: self.preset.renamed(*pair)).map(lambda _: operators.Done())
+        return joined(self.preset.renamed, _user(self.preset, identity, stem), free).map(lambda _: operators.Done())
 
     # --- [DRAWING]
 
@@ -388,32 +388,30 @@ class Store(ConditionalRow, Generic[_T_co], frozen=True, kw_only=True, dict=True
 
     def copy_values(self, call: operators.Call[operators.Empty]) -> Outcome[operators.Answer]:
         """Copies the values to the clipboard."""
-        return (
-            paired(self._held(call.identity, call.context).bind(lambda held: Snapshot.capture(held[0].struct(held[1]))), rooted(bpy.types.WindowManager, call.context))
-            .map(lambda pair: pair[0].copied(pair[1]))
-            .map(lambda _: operators.Done())
-        )
+        return combined(
+            lambda snapshot, window_manager: snapshot.copied(window_manager),
+            self._held(call.identity, call.context).bind(lambda held: Snapshot.capture(held[0].struct(held[1]))),
+            rooted(bpy.types.WindowManager, call.context),
+        ).map(lambda _: operators.Done())
 
     def paste_values(self, call: operators.Call[operators.Empty]) -> Outcome[operators.Answer]:
         """Pastes clipboard values over every scope owner, the host alone while no scope is stated."""
         context = call.context
 
         def pasted(attached: Attached[_T_co], host: Host) -> Outcome[Option[operators.Done]]:
-            return (
-                paired(self.scope.map(lambda scope: scope.owners(context)).default_value(Ok((host,))), rooted(bpy.types.WindowManager, context))
-                .bind(lambda pair: Snapshot.pasted(pair[1], tuple(map(attached.struct, pair[0]))))
-                .map(lambda outcomes: Some(operators.Done()).filter(lambda _: any(outcome.written for outcome in outcomes)))
-            )
+            return joined(
+                lambda owners, window_manager: Snapshot.pasted(window_manager, tuple(map(attached.struct, owners))),
+                self.scope.map(lambda scope: scope.owners(context)).default_value(Ok((host,))),
+                rooted(bpy.types.WindowManager, context),
+            ).map(lambda outcomes: Some(operators.Done()).filter(lambda _: any(outcome.written for outcome in outcomes)))
 
         return self._recorded(call.identity, context, pasted)
 
     def restore_values(self, call: operators.Call[_Offset]) -> Outcome[operators.Answer]:
         """Restores the value set the offset names in history, older ones positive."""
-        return (
-            paired(self._held(call.identity, call.context), self._kept(call.identity))
-            .bind(lambda pair: pair[0][0].stepped(pair[0][1], call.properties.offset, datetime.datetime.now(datetime.UTC), pair[1]))
-            .map(_concluded)
-        )
+        return joined(
+            lambda held, kept: held[0].stepped(held[1], call.properties.offset, datetime.datetime.now(datetime.UTC), kept), self._held(call.identity, call.context), self._kept(call.identity)
+        ).map(_concluded)
 
     def forget_values(self, call: operators.Call[_Offset]) -> Outcome[operators.Answer]:
         """Removes a value set from history."""
@@ -435,10 +433,8 @@ class Store(ConditionalRow, Generic[_T_co], frozen=True, kw_only=True, dict=True
 
     def _recorded(self, identity: Identity, context: bpy.types.Context, write: Callable[[Attached[_T_co], Host], Outcome[Option[operators.Done]]]) -> Outcome[operators.Answer]:
         """Runs an edit, adding the prior value set to history when it changes a value."""
-        return (
-            paired(self._held(identity, context), self._kept(identity))
-            .bind(lambda pair: pair[0][0].recorded(pair[0][1], lambda: write(*pair[0]), datetime.datetime.now(datetime.UTC), pair[1]))
-            .map(lambda change: change.default_value(operators.Unchanged(reason="No value changed")))
+        return joined(lambda held, kept: held[0].recorded(held[1], lambda: write(*held), datetime.datetime.now(datetime.UTC), kept), self._held(identity, context), self._kept(identity)).map(
+            lambda change: change.default_value(operators.Unchanged(reason="No value changed"))
         )
 
     # --- [DRAWING]
@@ -451,7 +447,7 @@ class Store(ConditionalRow, Generic[_T_co], frozen=True, kw_only=True, dict=True
             for buttons in (tuple(OperatorButton(target=commands[command]) for command in (StoreCommand.COPY, StoreCommand.PASTE)), _steps(commands[StoreCommand.RESTORE], 1))
         )
         listing = self.listing(identity).bind(lambda found: found.map(lambda held: realized((held,), identity).map(Some)).default_value(Ok(NOTHING)))
-        return paired(self.attachment.bound(identity), listing, lines).map(lambda parts: partial(self.shown, identity, *parts))
+        return combined(partial(partial, self.shown, identity), self.attachment.bound(identity), listing, lines)
 
     def shown(
         self,

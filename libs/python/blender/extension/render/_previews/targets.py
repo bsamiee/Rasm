@@ -14,7 +14,7 @@ import msgspec
 import networkx
 import PyOpenColorIO
 
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, Fault, joined, Outcome, Reason
 
 from ...data._ids.ownership import Ownership, Saved
 from ...data._ids.store import Handle
@@ -289,7 +289,7 @@ def rendered(identity: Identity, preview: PreviewScene, target: PreviewTarget, s
             editor.held().bind(lambda root: editor.tree(root).to_result_with(partial(Fault.of, Reason.ABSENT, editor, member=target.node))).bind(lambda tree: _node(tree, target.node))
         )
         material = SWATCH.created(identity, bpy.data.materials.new, "Swatch")
-        return paired(found, material).bind(lambda parts: paired(graph(parts[0], aov), tree_of(parts[1])).bind(lambda pair: reconciled(*pair, identity)).map(lambda _: parts[1]))
+        return joined(lambda found, material: joined(lambda graphed, tree: reconciled(graphed, tree, identity), graph(found, aov), tree_of(material)).map(lambda _: material), found, material)
 
     def routed[H: Holder](holder: H, copies: ExitStack) -> Outcome[tuple[H, bpy.types.NodeSocket]]:
         def exposed(inner: bpy.types.NodeTree, source: bpy.types.NodeSocket) -> Outcome[str]:
@@ -328,29 +328,31 @@ def rendered(identity: Identity, preview: PreviewScene, target: PreviewTarget, s
                     socket_at(node.inputs, "Material").bind(lambda socket: written(socket, ("default_value",), material)),
                 )).map(lambda _: None)
 
-            return paired(active_output(group), created(group, bpy.types.GeometryNodeSetMaterial)).bind(lambda pair: connected(*pair))
+            return joined(connected, active_output(group), created(group, bpy.types.GeometryNodeSetMaterial))
 
         def prepared(source: bpy.types.Object, held: tuple[Holder, bpy.types.NodeSocket], material: bpy.types.Material) -> Outcome[bpy.types.Object]:
             holder, socket = held
-            return paired(tree_of(holder), _copied(identity, source, copies)).bind(
-                lambda pair: accumulated((
-                    written(pair[1], ("hide_render",), value=False),
-                    written(pair[1], ("hide_viewport",), value=False),
-                    written(modifier := pair[1].modifiers[editor.modifier], ("node_group",), pair[0]),
+            return joined(
+                lambda group, copied: accumulated((
+                    written(copied, ("hide_render",), value=False),
+                    written(copied, ("hide_viewport",), value=False),
+                    written(modifier := copied.modifiers[editor.modifier], ("node_group",), group),
                     written(modifier, ("show_viewport",), value=True),
                     written(modifier, ("show_render",), value=True),
                     *(
                         written(later, (member,), value=False)
-                        for later in itertools.dropwhile(lambda modifier: modifier.name != editor.modifier, pair[1].modifiers)
+                        for later in itertools.dropwhile(lambda modifier: modifier.name != editor.modifier, copied.modifiers)
                         if later.name != editor.modifier
                         for member in ("show_viewport", "show_render")
                     ),
-                    material_set(pair[0], socket, material),
-                )).map(lambda _: pair[1])
+                    material_set(group, socket, material),
+                )).map(lambda _: copied),
+                tree_of(holder),
+                _copied(identity, source, copies),
             )
 
         clay = CLAY.created(identity, bpy.data.materials.new, "Clay").bind(lambda material: shaded(material, Clay(), identity))
-        return paired(editor.item.resolve(), editor.held().bind(lambda group: routed(group, copies)), clay).bind(lambda parts: prepared(*parts))
+        return joined(prepared, editor.item.resolve(), editor.held().bind(lambda group: routed(group, copies)), clay)
 
     def sourced(scene: bpy.types.Scene) -> Outcome[Readback]:
         with intermediate(identity, scene), ExitStack() as copies:

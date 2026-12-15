@@ -7,7 +7,7 @@ from itertools import chain, repeat, starmap
 from typing import Annotated, Final
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression import Error, NOTHING, Ok, Option, option, snd, Some, try_downcast
 from expression.collections import seq
 from expression.extra.result import catch
 from mathutils import Matrix
@@ -15,7 +15,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records import accumulated, Fault, Outcome, paired, Reason, typed
+from rasm.records import accumulated, combined, Fault, Outcome, paired, Reason, typed
 
 from ..commands.operators import Answer, answered, Call, called, Operator
 from ..data._ids.ownership import kept_block, Ownership, retained
@@ -281,7 +281,7 @@ def reconciler(state: ObjectState) -> Outcome[Callable[[bpy.types.Object, tuple[
                     Ok(value).filter_with(choices[key].__contains__, partial(Fault.of, Reason.OUTSIDE, stack, member=", ".join(choices[key]))) for _, held in rows for key, value in held.items()
                 ),
                 move.map(lambda mover: (*planned, *starmap(partial, ((mover, *indices) for indices in moves)))) if moves else Ok(planned),
-            ).map(lambda pair: pair[1])
+            ).map(snd)
 
         refused = partial(Fault.of, Refusal.REFUSED, item)
         unchanged: Outcome[tuple[_Step, ...]] = Ok(())
@@ -398,7 +398,7 @@ def targets(scope: Scope, context: bpy.types.Context) -> Outcome[tuple[tuple[bpy
         case Scenes(names=names) | ViewLayers(scenes=names):
             return ViewLayers(scenes=names).owners(context).map(reaching)
         case Selection() | Objects():
-            return paired(scope.owners(context), rooted(bpy.types.ViewLayer, context)).map(lambda pair: tuple((item, (pair[1],)) for item in pair[0]))
+            return combined(lambda owners, view_layer: tuple((item, (view_layer,)) for item in owners), scope.owners(context), rooted(bpy.types.ViewLayer, context))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

@@ -14,7 +14,7 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.imaging.color.processors import called
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, Fault, joined, Outcome, Reason
 
 from ...commands.invocations import Popup
 from ...commands.operators import Answer, Call, Done, Operator, Placement, PopupKind, PopupTarget
@@ -159,7 +159,7 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 )
                 return retained(placed, rollback).map(lambda _: Done(notes=(("INFO", f"Added {effect.title} to {strip.name}"),)))
 
-        return paired(target, offered).bind(lambda pair: pair[1].seeded(pair[0][0]).bind(lambda record: built(*pair[0], pair[1], record)))
+        return joined(lambda target, offered: offered.seeded(target[0]).bind(lambda record: built(*target, offered, record)), target, offered)
 
     def acquisitions(self, _identity: Identity) -> Acquisitions:
         """Returns strip group ownerships, the placement command, its menu with the stock strip modifier add menu opening it, and the asset save command."""
@@ -206,7 +206,7 @@ def save_effect(call: Call[Saving]) -> Outcome[Answer]:
     return (
         catch(lambda: AssetMark(key=save_effect.key, catalog=chosen.catalog), exception=msgspec.ValidationError)()
         .map_error(partial(Fault.of, Reason.INVALID, chosen.catalog))
-        .bind(lambda mark: paired(group, folder).bind(lambda pair: stored(mark, *pair)))
+        .bind(lambda mark: joined(partial(stored, mark), group, folder))
     )
 
 

@@ -4,7 +4,7 @@ import bpy
 import PyOpenColorIO
 
 from rasm.imaging.color.processors import DisplayView
-from rasm.records import Outcome, paired
+from rasm.records import combined, Outcome
 
 from ...data._rna.paths import rooted
 from .spaces import viewed
@@ -32,7 +32,7 @@ def editor_view(context: bpy.types.Context, image: bpy.types.Image, config: PyOp
             else DisplayView(display=view.display, view=config.getDefaultView(view.display))
         )
 
-    return paired(rooted(bpy.types.Scene, context), rooted(bpy.types.SpaceImageEditor, context)).map(lambda found: selected(*found))
+    return combined(selected, rooted(bpy.types.Scene, context), rooted(bpy.types.SpaceImageEditor, context))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

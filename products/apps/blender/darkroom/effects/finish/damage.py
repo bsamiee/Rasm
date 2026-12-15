@@ -19,7 +19,7 @@ from rasm.imaging.geometry.arithmetic import smoothstep
 from rasm.imaging.geometry.frames import Raster
 from rasm.imaging.sampling.integration import Estimate, footprint, Population, Precision
 from rasm.imaging.sampling.tiles import Seed, stream, uniforms
-from rasm.records import accumulated, AtLeastOne, NonNegative, Outcome, paired, Positive, Unit
+from rasm.records import accumulated, AtLeastOne, joined, NonNegative, Outcome, paired, Positive, Unit
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -265,12 +265,13 @@ class Damage(CompositorRecord, frozen=True, kw_only=True):
 
                 return marks(seed, clock, found).bind(woven).bind(gated)
 
-            return paired(
+            return joined(
+                damaged,
                 pixels(source),
                 value(values, Seed, SEED),
                 decoded(Clock(), values, _CLOCK.key).map(lambda held: held.timed(stage.scene)),
                 paired(part(_SPECKLES, Speckles()), part(_SCRATCHES, Scratches()), part(_HAIRS, Hairs()), part(_WEAVE, Weave()), part(_GATE, Gate())),
-            ).bind(lambda held: damaged(*held))
+            )
 
         return prepared
 

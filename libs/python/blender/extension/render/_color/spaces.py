@@ -17,7 +17,7 @@ import PyOpenColorIO
 from rasm.imaging.color.authoring import ConfigBuild
 from rasm.imaging.color.colorimetry import WhitePoint
 from rasm.imaging.color.processors import called, DisplayView, hdr, pq
-from rasm.records import accumulated, committed, Fault, files_copied, folder_made, Name, Outcome, paired, Reason
+from rasm.records import accumulated, committed, Fault, files_copied, folder_made, joined, Name, Outcome, Reason
 
 from ...commands.operators import Call, Done, Empty, Operator
 from ...data._lifecycle.identity import Identity
@@ -139,10 +139,11 @@ class ConfigInstall(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return prior.map(lambda installed: build.keeping(config, installed)).default_value(Ok(build)).map(lambda held: (config, held))
 
         return called(PyOpenColorIO.Config.CreateFromFile, base, base).bind(
-            lambda config: paired(
+            lambda config: joined(
+                partial(kept, config),
                 accumulated(view.view_transform() for view in self.views),
                 Some(earlier).filter(lambda path: Path(path).is_file()).map(lambda path: called(PyOpenColorIO.Config.CreateFromFile, path, path).map(Some)).default_value(Ok(NOTHING)),
-            ).bind(lambda parts: kept(config, *parts))
+            )
         )
 
     def staged(self, stage: Path) -> Outcome[PyOpenColorIO.Config]:

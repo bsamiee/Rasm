@@ -48,7 +48,7 @@ from rasm.blender.render import (
 from rasm.imaging.files.images import ImageFile, Storage
 from rasm.imaging.geometry.frames import Raster, StMap
 from rasm.imaging.geometry.lenses import Aperture, Radial
-from rasm.records import Fault, Outcome, paired, Reason
+from rasm.records import Fault, joined, Outcome, paired, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -220,7 +220,7 @@ def match_camera_iris(call: Call[Named]) -> Outcome[Answer]:
         camera = option.of_optional(scene.camera).bind(
             lambda held: option.of_optional(try_downcast(bpy.types.Camera, held.data)).bind(lambda data: option.of_optional(data.dof)).map(lambda dof: (held.name, dof))
         )
-        return paired(camera.to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="camera")), defocus.named(call.identity, scene, call.properties.name)).bind(lambda found: copied(*found))
+        return joined(copied, camera.to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="camera")), defocus.named(call.identity, scene, call.properties.name))
 
     return rooted(bpy.types.Scene, call.context).bind(matched)
 
@@ -252,7 +252,7 @@ def export_st_map(call: Call[Named]) -> Outcome[Done]:
     def ready(scene: bpy.types.Scene) -> Outcome[Done]:
         held = distortion.named(call.identity, scene, call.properties.name).bind(lambda entry: captured(call.identity, entry)).map(valued).bind(read)
         framing = FrameSize().bound(call.identity).map(lambda framed: framed.read(scene, Some(Whole()))).bind(lambda found: found.rendered()).map(lambda found: found[0].rasters(found[0])[1])
-        return paired(held, framing).bind(lambda parts: baked(*parts))
+        return joined(baked, held, framing)
 
     return rooted(bpy.types.Scene, call.context).bind(ready)
 

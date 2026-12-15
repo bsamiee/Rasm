@@ -18,7 +18,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.records import accumulated, content_hash, ContentHash, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, combined, content_hash, ContentHash, Fault, Outcome, Reason
 
 from .images import Deflate, emitted, ImageFile, opened, read_file, read_pixels, Storage, Subimage
 
@@ -113,7 +113,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
                 for kind, channels in itertools.groupby(range(spec.nchannels), spec.channelformat)
                 for run in (tuple(channels),)
             )
-            return paired(attributes, planes).map(lambda parts: content_hash(type(self), index, header.to_xml(), tuple(map(str, spec.channelformats)), *parts))
+            return combined(partial(content_hash, type(self), index, header.to_xml(), tuple(map(str, spec.channelformats))), attributes, planes)
 
         return opened(self.path, lambda image: accumulated(hashed(image, *part) for part in self.parts.items()).map(lambda hashes: content_hash(type(self), *hashes)))
 

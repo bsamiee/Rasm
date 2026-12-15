@@ -11,7 +11,7 @@ from expression.collections import seq
 import msgspec
 import PyOpenColorIO
 
-from rasm.records import accumulated, committed, content_hash, files_copied, Outcome, paired
+from rasm.records import accumulated, combined, committed, content_hash, files_copied, joined, Outcome
 
 from .luts import LutFormat
 from .processors import called, processor
@@ -134,16 +134,19 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
             config.setWorkingDir(str(stage.absolute()))
             return config
 
-        return paired(called(authored, stage), accumulated(called(PyOpenColorIO.Config.CreateFromFile, path, str(path)) for path in self.sources)).bind(
-            lambda held: paired(
-                called(merged, stage, held[0][0], held[1]),
+        return joined(
+            lambda authored_parts, configs: combined(
+                lambda config, *_: config,
+                called(merged, stage, authored_parts[0], configs),
                 files_copied((
                     *((pathlib.Path(working), stage) for working in (base.getWorkingDir(),) if working),
                     *((folder, stage / folder.name) for folder in self.luts),
-                    *((path.parent / folder, stage / folder) for path, source in zip(self.sources, held[1], strict=True) for folder in source.getSearchPaths()),
+                    *((path.parent / folder, stage / folder) for path, source in zip(self.sources, configs, strict=True) for folder in source.getSearchPaths()),
                 )),
-                accumulated(committed(stage / name, text.encode()) for name, text in dict(held[0][1]).items()),
-            ).map(lambda parts: parts[0])
+                accumulated(committed(stage / name, text.encode()) for name, text in dict(authored_parts[1]).items()),
+            ),
+            called(authored, stage),
+            accumulated(called(PyOpenColorIO.Config.CreateFromFile, path, str(path)) for path in self.sources),
         )
 
     def archived(self, base: PyOpenColorIO.Config, path: pathlib.Path) -> Outcome[pathlib.Path]:

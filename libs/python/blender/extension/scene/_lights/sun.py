@@ -18,7 +18,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records import accumulated, Fault, Outcome, paired, Reason, Retention
+from rasm.records import accumulated, combined, Fault, Outcome, paired, Reason, Retention
 from rasm.rendering.lighting.solar import Daylight, Polar, Site, SolarDay, Study, SunPaths, SunPosition
 
 from ...commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
@@ -105,8 +105,7 @@ class _SolarCaption(ConditionalRow, frozen=True, kw_only=True):
         """Returns caption draw, `unregistered` fault for a refused attachment name."""
 
         def lines(setup: SunSetup) -> Outcome[tuple[str, ...]]:
-            def text(pair: tuple[SolarDay, SunPosition]) -> tuple[str, ...]:
-                day, position = pair
+            def text(day: SolarDay, position: SunPosition) -> tuple[str, ...]:
                 sun = f"Azimuth {math.degrees(float(position.azimuth[0])):.2f}°, elevation {math.degrees(float(position.elevation[0])):.2f}°"
                 match day.light:
                     case Daylight(sunrise=sunrise, sunset=sunset):
@@ -115,7 +114,7 @@ class _SolarCaption(ConditionalRow, frozen=True, kw_only=True):
                         return (f"Solar noon {day.noon:%H:%M}", f"Polar {polar.name.lower()}", sun)
 
             return _sited(setup).bind(
-                lambda held: paired(SolarDay.of(held[0], held[1].start.date()), msgspec.structs.replace(held[1], frames=1).positions(held[0], refraction=setup.refraction)).map(text)
+                lambda held: combined(text, SolarDay.of(held[0], held[1].start.date()), msgspec.structs.replace(held[1], frames=1).positions(held[0], refraction=setup.refraction))
             )
 
         def shown(attached: Attached[SunSetup], layout: bpy.types.UILayout, _holder: Native, context: bpy.types.Context) -> None:

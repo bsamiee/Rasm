@@ -8,7 +8,7 @@ import bpy
 from expression import Error, Ok, Option, option, Some, try_downcast
 import msgspec
 
-from rasm.records import accumulated, Outcome, paired
+from rasm.records import accumulated, joined, Outcome, paired
 
 from ...commands.operators import Answer, answered, Call, Done, Empty, Operator, Unchanged
 from ...data._lifecycle.identity import Identity
@@ -144,12 +144,14 @@ def light_solo(call: Call[Empty]) -> Outcome[Answer]:
 @Operator.of(Empty)
 def light_unsolo(call: Call[Empty]) -> Outcome[Answer]:
     """Restores the emitters solo hid."""
-    return paired(rooted(bpy.types.Scene, call.context), _LightList.solo.bound(call.identity)).bind(
-        lambda pair: (
-            accumulated(_restored(item, pair[1]) for item in hidden).map(lambda _: Done())
-            if (hidden := tuple(item for item in pair[0].objects if pair[1].stored(item) if pair[1].struct(item).hidden))
+    return joined(
+        lambda scene, solo: (
+            accumulated(_restored(item, solo) for item in hidden).map(lambda _: Done())
+            if (hidden := tuple(item for item in scene.objects if solo.stored(item) if solo.struct(item).hidden))
             else Ok(Unchanged(reason="Solo hides no emitter"))
-        )
+        ),
+        rooted(bpy.types.Scene, call.context),
+        _LightList.solo.bound(call.identity),
     )
 
 
@@ -188,15 +190,13 @@ def light_bulk(call: Call[Bulk]) -> Outcome[Answer]:
 @Operator.of(Emissives)
 def emissives_select(call: Call[Emissives]) -> Outcome[Answer]:
     """Selects emissive objects in scope."""
-    return (
-        paired(rooted(bpy.types.ViewLayer, call.context), chosen(call.properties))
-        .bind(
-            lambda pair: (
-                pair[1].owners(call.context).bind(lambda reached: picked(frozenset(item for owner in reached for item in emitters(owner) if not isinstance(item.data, bpy.types.Light)), pair[0]))
-            )
-        )
-        .map(lambda _: Done())
-    )
+    return joined(
+        lambda view_layer, choice: choice.owners(call.context).bind(
+            lambda reached: picked(frozenset(item for owner in reached for item in emitters(owner) if not isinstance(item.data, bpy.types.Light)), view_layer)
+        ),
+        rooted(bpy.types.ViewLayer, call.context),
+        chosen(call.properties),
+    ).map(lambda _: Done())
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

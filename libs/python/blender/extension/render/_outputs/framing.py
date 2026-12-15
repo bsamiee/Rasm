@@ -15,7 +15,7 @@ import numpy
 import OpenImageIO
 
 from rasm.imaging.geometry.frames import Raster, Region
-from rasm.records import accumulated, Case, Fault, NonNegative, Outcome, paired, Reason
+from rasm.records import accumulated, Case, Fault, joined, NonNegative, Outcome, paired, Reason
 
 from ...commands.operators import Answer, answered, Call, Empty, Operator
 from ...data._lifecycle.identity import Identity, Key
@@ -312,7 +312,7 @@ def capacity(scene: bpy.types.Scene, size: tuple[int, int]) -> Outcome[None]:
 @Operator.of(Empty, condition=Some(_CAMERA_VIEW))
 def camera_border(call: Call[Empty]) -> Outcome[Answer]:
     """Set render region to camera frame."""
-    return paired(rooted(bpy.types.Scene, call.context), FrameSize().bound(call.identity)).bind(lambda pair: pair[1].bordered(pair[0], Region()))
+    return joined(lambda scene, size: size.bordered(scene, Region()), rooted(bpy.types.Scene, call.context), FrameSize().bound(call.identity))
 
 
 @Operator.of(Empty, condition=Some(_CAMERA_VIEW & Count(collection=Descriptor(root=bpy.types.ViewLayer, owner=("objects",), prop=bpy.types.LayerObjects.bl_rna.properties["selected"]))))

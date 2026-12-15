@@ -17,7 +17,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.imaging.geometry.frames import Quad, Region
-from rasm.records import Fault, Outcome, paired, Reason
+from rasm.records import Fault, joined, Outcome, paired, Reason
 
 from ...commands.invocations import Pick
 from ...commands.operators import Answer, Call, called, Done, Empty, Operator
@@ -66,7 +66,7 @@ class RenderView(msgspec.Struct, frozen=True, kw_only=True):
         def queued(at: Located, sidebar: EditorState, tab: tuple[EditorState, ...]) -> Outcome[None]:
             return call.identity.reports.queued(Arrangement(at=at, steps=(sidebar, *tab)))
 
-        return paired(revealed(call.context), EditorState.of(bpy.types.SpaceImageEditor, {("show_region_ui",): True}), tabbed).bind(lambda found: queued(*found)).map(lambda _: Done())
+        return joined(queued, revealed(call.context), EditorState.of(bpy.types.SpaceImageEditor, {("show_region_ui",): True}), tabbed).map(lambda _: Done())
 
     def acquisitions(self, _identity: Identity) -> Acquisitions:
         """Returns the command revealing the view."""

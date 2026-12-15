@@ -14,7 +14,7 @@ import psdtags
 import PyOpenColorIO
 import tifffile
 
-from rasm.records import Fault, Finite, Outcome, paired, Reason
+from rasm.records import Fault, Finite, joined, Outcome, Reason
 
 from ..geometry.lenses import Optics
 from .buffers import Coded
@@ -117,8 +117,8 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         tagged = catch(source.tifftag, exception=struct.error)(compression=psdtags.PsdCompressionType.ZIP, maxworkers=tifffile.TIFF.MAXWORKERS).map_error(
             functools.partial(Fault.of, Reason.UNWRITABLE, path)
         )
-        return paired(tagged, profile(config, self.colorspace)).bind(
-            lambda pair: written(
+        return joined(
+            lambda tagged, iccprofile: written(
                 path,
                 functools.partial(
                     tifffile.imwrite,
@@ -128,16 +128,18 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     extrasamples=(tifffile.EXTRASAMPLE.UNASSALPHA,),
                     compression=tifffile.COMPRESSION.ADOBE_DEFLATE,
                     predictor=tifffile.PREDICTOR.HORIZONTAL if numpy.issubdtype(self.composite.dtype, numpy.integer) else tifffile.PREDICTOR.NONE,
-                    iccprofile=pair[1].to_optional(),
+                    iccprofile=iccprofile.to_optional(),
                     resolution=(self.density * 0.0254, self.density * 0.0254),
                     resolutionunit=tifffile.RESUNIT.INCH,
                     byteorder=source.byteorder,
                     metadata=None,
                     software=False,
                     bigtiff=False,
-                    extratags=[pair[0]],
+                    extratags=[tagged],
                 ),
-            )
+            ),
+            tagged,
+            profile(config, self.colorspace),
         )
 
 

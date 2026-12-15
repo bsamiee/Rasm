@@ -18,7 +18,7 @@ from rasm.imaging.analysis.lighting import LightingReading
 from rasm.imaging.analysis.metering import Samples
 from rasm.imaging.color.processors import luma, processor
 from rasm.imaging.files.buffers import applied
-from rasm.records import accumulated, Bearing, Case, Fault, Finite, Inclination, NonNegative, Outcome, paired, Positive, Reason, Rgb, Unit
+from rasm.records import accumulated, Bearing, Case, combined, Fault, Finite, Inclination, joined, NonNegative, Outcome, Positive, Reason, Rgb, Unit
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -276,20 +276,22 @@ class Rig(msgspec.Struct, frozen=True, kw_only=True):
                 )().map_error(partial(Fault.of, Reason.FAILED, color))
 
             def light_at(light: Light) -> Outcome[PlacedLight]:
-                return paired(graded(light.color), _scaled((self.irradiance,), light.stops)).map(
-                    lambda found: PlacedLight(light=msgspec.structs.replace(light, color=found[0]), reach=reach, irradiance=found[1])
+                return combined(
+                    lambda color, scaled: PlacedLight(light=msgspec.structs.replace(light, color=color), reach=reach, irradiance=scaled), graded(light.color), _scaled((self.irradiance,), light.stops)
                 )
 
             def world(ambient: AmbientLight) -> Outcome[Option[Background]]:
-                return paired(graded(ambient.color), _scaled((self.irradiance, 1.0 / math.pi), ambient.stops)).map(lambda found: Some(Background(color=found[0], strength=found[1])))
+                return combined(lambda color, strength: Some(Background(color=color, strength=strength)), graded(ambient.color), _scaled((self.irradiance, 1.0 / math.pi), ambient.stops))
 
-            return paired(accumulated(light_at(light) for light in arranged.lights), option.of_optional(arranged.ambient).map(world).default_value(Ok(NOTHING))).map(
-                lambda found: Some(PlacedRig(lights=found[0], background=found[1]))
+            return combined(
+                lambda lights, background: Some(PlacedRig(lights=lights, background=background)),
+                accumulated(light_at(light) for light in arranged.lights),
+                option.of_optional(arranged.ambient).map(world).default_value(Ok(NOTHING)),
             )
 
         return self.arranged(reading).bind(
             lambda arranged: arranged.map(
-                lambda layout: paired(luma(config).bind(lambda weights: processor(config, transform(weights.tolist()))), _scaled((self.distance, radius))).bind(lambda found: placed(layout, *found))
+                lambda layout: joined(partial(placed, layout), luma(config).bind(lambda weights: processor(config, transform(weights.tolist()))), _scaled((self.distance, radius)))
             ).default_value(Ok(NOTHING))
         )
 

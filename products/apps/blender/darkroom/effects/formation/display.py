@@ -19,7 +19,7 @@ from rasm.blender.render import ColorManagement, CompositorEffect, CompositorRec
 from rasm.imaging.analysis.metering import Samples
 from rasm.imaging.color.processors import converted, DisplayView
 from rasm.imaging.files.images import ImageFile
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, combined, Fault, Outcome, Reason
 
 from ..grade.exposure import exposed
 
@@ -137,10 +137,11 @@ def displayed_frame(identity: Identity, scene: bpy.types.Scene, plane: NDArray[n
     """Returns display values of a written frame: a formation entry's frame tagged with its view's colorspace, else formed through the scene view."""
 
     def tagged(view: DisplayView) -> Outcome[ImageFile]:
-        return paired(
+        return combined(
+            lambda pixels, colorspace: ImageFile(pixels=pixels, colorspace=colorspace.getName()),
             converted(config, PyOpenColorIO.ColorSpaceTransform(src=source, dst=PyOpenColorIO.ROLE_SCENE_LINEAR), plane),
             view.colorspace(config).to_result_with(partial(Fault.of, Reason.ABSENT, config, member=f"{view.display}/{view.view}")),
-        ).map(lambda found: ImageFile(pixels=found[0], colorspace=found[1].getName()))
+        )
 
     return formed_view(identity, scene).bind(lambda held: held.map(tagged).default_with(lambda: viewed(scene).image(config, plane, source)))
 

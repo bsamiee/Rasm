@@ -13,7 +13,7 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.imaging.color import processors
-from rasm.records import accumulated, amended, Fault, Lens, Outcome, paired, Reason, typed
+from rasm.records import accumulated, amended, combined, Fault, joined, Lens, Outcome, paired, Reason, typed
 from rasm.rendering.outputs import Output
 
 from ...commands.operators import called
@@ -113,7 +113,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
     def selected(self, context: bpy.types.Context) -> Outcome[Selection]:
         """Returns head entry, owned stack, record, and screen selection."""
         held = rooted(bpy.types.Scene, context).bind(self.head).bind(lambda found: self.read(found[1]).map(lambda record: (*found, record)))
-        return paired(held, rooted(bpy.types.Screen, context).map(self.view.struct)).map(lambda parts: Selection(entry=parts[0][0], tree=parts[0][1], record=parts[0][2], active=parts[1].active))
+        return combined(lambda held, active: Selection(entry=held[0], tree=held[1], record=held[2], active=active.active), held, rooted(bpy.types.Screen, context).map(self.view.struct))
 
     # --- [VALUES]
 
@@ -121,7 +121,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
         """Joins the layer rows, which own each layer's name, flags, and order, with the structure the group stores under each row's key, an empty stack before the first store."""
         rows = tuple(self.layer_rows.struct(tree).layers)
 
-        def joined(stored: Mapping[Key, StoredLayer]) -> LayerStack:
+        def restacked(stored: Mapping[Key, StoredLayer]) -> LayerStack:
             return LayerStack(
                 layers=tuple(
                     StackLayer(key=row.key, name=row.name, visible=row.visible, solo=row.solo, matte=row.matte, source=part.source, effects=part.effects, blend=part.blend)
@@ -130,7 +130,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
                 )
             )
 
-        return self.store.read(tree).map(lambda held: joined(held.default_value({})))
+        return self.store.read(tree).map(lambda held: restacked(held.default_value({})))
 
     def written(self, tree: bpy.types.NodeTree, record: LayerStack) -> Outcome[None]:
         """Stores layer structure by key and moves existing native rows without reassigning their keys."""
@@ -257,7 +257,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
                     for prepare in option.of_optional(entry.record.prepared).to_list()
                 )
             )
-            return paired(nested, entries).map(lambda held: (*held[0], *held[1]))
+            return combined(lambda nested, entries: (*nested, *entries), nested, entries)
 
         return self.read(tree).bind(lambda record: accumulated(map(targets, record.layers))).map(lambda layers: tuple(itertools.chain.from_iterable(layers)))
 
@@ -354,14 +354,14 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
                         return Ok(Expr(kind=bpy.types.NodeReroute, inputs=(("Input", base),), socket="Output", socket_type=bpy.types.NodeSocketColor))
                     case RenderPass(output=output) | NodeSource(output=output) as source:
                         found = option.of_optional(sockets.get(output)).to_result_with(partial(Fault.of, Reason.ABSENT, layer.node, member=output))
-                        return paired(found, _sourced(layer_key, source, scene)).map(lambda parts: parts[1].at(parts[0], bpy.types.NodeSocketColor))
+                        return combined(lambda found, sourced: sourced.at(found, bpy.types.NodeSocketColor), found, _sourced(layer_key, source, scene))
                     case Recombined() as source:
 
                         def inner(field: Key) -> Expr:
                             return group_input(item_key(layer_key, StackLayer.source, field))
 
                         filtered = self.filtering.map(lambda filtering: filtering.built(layer, source, luminance)).default_value(Ok(NOTHING))
-                        return paired(filtered, _sourced(layer_key, source, scene)).bind(lambda parts: source.recombined(inner, parts[1], scene, sockets, self.flags, lobe, parts[0]))
+                        return joined(lambda filtered, sourced: source.recombined(inner, sourced, scene, sockets, self.flags, lobe, filtered), filtered, _sourced(layer_key, source, scene))
 
             def grouped(prefix: Key, entry: Entry) -> Outcome[tuple[Key, CompositorEffect, NodeGroup]]:
                 return self.rows.offering(type(entry.record)).bind(lambda row: row.grouped(self.identity, scene, entry, config).map(lambda group: (prefix, row, group)))
@@ -397,7 +397,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
                     mixing = mixed_back(layer_key, base, content, outer(StackLayer.blend, MODE.key), weight).map(Some) if layer_key in shown else Ok(NOTHING)
                     return mixing.map(lambda mixed: _Unit(content=with_alpha(content, weight, masked=True), composite=mixed, parts=items, panel=panel))
 
-                return paired(keyed, matted).bind(lambda parts: weighed((*parts[0].to_list(), *parts[1].to_list())))
+                return joined(lambda keyed, matted: weighed((*keyed.to_list(), *matted.to_list())), keyed, matted)
 
             def transformed(content: Expr) -> Expr:
                 space = FrameSpace.of(content, aspect, scale)
@@ -419,7 +419,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
             def built(source: Expr, entries: tuple[tuple[Key, CompositorEffect, NodeGroup], ...]) -> Outcome[_Unit]:
                 return chained(source, entries).map(transformed).bind(lambda content: covered(source, content, layer_panel(entries)))
 
-            return paired(entering(), accumulated(map(grouped, layer.places, layer.effects))).bind(lambda parts: built(*parts))
+            return joined(built, entering(), accumulated(map(grouped, layer.places, layer.effects)))
 
         def folded(luminance: NodeGroup, lobe: NodeGroup) -> Outcome[tuple[tuple[_Unit, ...], Expr]]:
             return reduce(
@@ -455,14 +455,17 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
             backdrop = lowered(bpy.types.CompositorNodeTree, canvas).map(lambda body: frozenset(body.nodes))
             claimed = backdrop.bind(lambda shared: accumulated(lowered(bpy.types.CompositorNodeTree, *held).map(lambda body: frozenset(body.nodes) - shared - {INPUTS}) for held in roots))
             interface = Interface(inputs=(COLOR_INPUT, *FRAME), outputs=(COLOR_RESULT,), panels=tuple(held.panel for held in units))
-            return paired(
+            return combined(
+                enframed,
                 functions.built(
                     OWNERSHIP.key, interface, {COLOR_RESULT.key: composite.keeping(canvas, files, *(root for held in roots for root in held))}, bpy.types.CompositorNodeTree, name=Some(TITLE)
                 ),
                 claimed,
-            ).map(lambda parts: enframed(*parts))
+            )
 
-        return paired(luminance_group(config), lobe_group()).bind(lambda groups: paired(folded(*groups), OutputFormat.exr(Output.DATA, layered=True)).bind(lambda parts: built(*parts[0], parts[1])))
+        return joined(
+            lambda luminance, lobe: joined(lambda groups, entries: built(*groups, entries), folded(luminance, lobe), OutputFormat.exr(Output.DATA, layered=True)), luminance_group(config), lobe_group()
+        )
 
     def refreshed(self) -> Outcome[Option[str]]:
         """Reconciles each scene stack, naming the undo step when any changed."""

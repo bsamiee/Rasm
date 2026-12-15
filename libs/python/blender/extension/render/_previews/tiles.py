@@ -17,7 +17,7 @@ import PyOpenColorIO
 from rasm.imaging.color.processors import converted_image, DisplayView
 from rasm.imaging.files.images import ImageFile
 from rasm.imaging.geometry.frames import Raster
-from rasm.records import accumulated, content_hash, ContentHash, Fault, Faults, Outcome, paired, Reason, typed
+from rasm.records import accumulated, content_hash, ContentHash, Fault, Faults, joined, Outcome, Reason, typed
 
 from ...data._ids.store import Handle, retained
 from ...data._lifecycle.events import updated
@@ -179,8 +179,10 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
     def rendered(self, identity: Identity, record: Tiled, side: int, scene: bpy.types.Scene) -> Outcome[NDArray[numpy.float32]]:
         """Renders a tiled record over the render proxy fitted to `side`, over the preview surface without a proxy, the source's updates during the render marked as its own."""
         lighting = PreviewLighting()
-        return paired(self._planned(identity, scene, record, self.routed(identity, scene)), lighting.prepared()).bind(
-            lambda pair: self._rendered(identity, pair[0], side, scene, self.states[identity][Handle.of(scene)].proxy, lighting, pair[1][0])
+        return joined(
+            lambda plan, prepared: self._rendered(identity, plan, side, scene, self.states[identity][Handle.of(scene)].proxy, lighting, prepared[0]),
+            self._planned(identity, scene, record, self.routed(identity, scene)),
+            lighting.prepared(),
         )
 
     def _rendered(
@@ -312,7 +314,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             context(slot[0]).bind(lambda captured: self._planned(identity, captured[0], record, routes(slot[0])).map(lambda plan: (slot, side, plan, captured[1], sources[slot[0]].proxy)))
             for slot, record, side in requested
         )
-        return paired(erased, plans, lighting.prepared()).bind(lambda parts: scheduled(parts[1], parts[2]))
+        return joined(lambda _erased, plans, staged: scheduled(plans, staged), erased, plans, lighting.prepared())
 
     # --- [REGISTRATION]
 

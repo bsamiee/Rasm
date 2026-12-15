@@ -11,14 +11,14 @@ from types import MappingProxyType
 from typing import Annotated, ClassVar, Generic, Never, TYPE_CHECKING, TypeVar
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression import Error, fst, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import Block, seq
 from expression.extra.result import catch
 from idprop.types import IDPropertyGroup
 import msgspec
 from structlog.stdlib import LEVEL_TO_NAME
 
-from rasm.records import accumulated, Dated, Fault, History, merge, Outcome, paired, Reason, Retention, transfer, Tree, typed
+from rasm.records import accumulated, Dated, Fault, History, joined, merge, Outcome, paired, Reason, Retention, transfer, Tree, typed
 from rasm.telemetry import LogSettings
 from rasm.telemetry.otlp import Collector
 
@@ -81,7 +81,7 @@ class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
             return catch(reading.decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.OUTSIDE, request, member=self.decoder.type))
 
         def found(held: IDPropertyGroup) -> Outcome[T]:
-            return paired(typed(IDPropertyGroup, request, held.get(self.references_key)), typed(bytes, request, held.get(self.data_key))).bind(lambda pair: unpacked(*pair))
+            return joined(unpacked, typed(IDPropertyGroup, request, held.get(self.references_key)), typed(bytes, request, held.get(self.data_key)))
 
         return (
             custom_read(host, self.name)
@@ -154,7 +154,7 @@ class Recovery[T](msgspec.Struct, frozen=True, kw_only=True):
 
             def finished(after: NativeTree) -> Outcome[None]:
                 latest = prior.map(lambda ends: ends[1].merged(merge(merge(current, transfer(current, ends[1])), transfer(current, after)))).default_value(after)
-                return paired(persisted(before), persisted(latest)).bind(lambda pair: self.stored.write(holder, held(BeforeAfter(before=pair[0], after=pair[1]))))
+                return joined(lambda stored_before, stored_after: self.stored.write(holder, held(BeforeAfter(before=stored_before, after=stored_after))), persisted(before), persisted(latest))
 
             def changed(_: None) -> Outcome[tuple[Applied, ...]]:
                 applied = tuple(snapshot.apply(owner) for owner, snapshot in writes)
@@ -162,7 +162,7 @@ class Recovery[T](msgspec.Struct, frozen=True, kw_only=True):
 
             return persisted(before).bind(lambda kept: self.stored.write(holder, held(BeforeAfter(before=kept)))).bind(changed)
 
-        return paired(captured(), prior()).bind(lambda pair: written(*pair))
+        return joined(written, captured(), prior())
 
     def reverted(self, holder: Host) -> Outcome[bool]:
         """Restores members still at their after values, every before value of a record never completed, then removes the record.
@@ -265,8 +265,8 @@ class Attached(msgspec.Struct, Generic[_G_co], frozen=True, kw_only=True):  # ru
     def projected(self, host: Host, preset: Snapshot) -> Outcome[tuple[Snapshot, Snapshot, Snapshot]]:
         """Returns the held group, the preset's members neither locked nor skipped in presets, and the group they would leave."""
         group = self.struct(host)
-        return paired(Snapshot.capture(group), self.locks(host)).bind(
-            lambda pair: preset.projected(group, pair[0], frozenset((key,) for key in pair[1]) | _skipped(group)).map(lambda ends: (pair[0], *ends))
+        return joined(
+            lambda capture, locks: preset.projected(group, capture, frozenset((key,) for key in locks) | _skipped(group)).map(lambda ends: (capture, *ends)), Snapshot.capture(group), self.locks(host)
         )
 
     def applied(self, host: Host, preset: Snapshot) -> Outcome[bool]:
@@ -289,7 +289,7 @@ class Attached(msgspec.Struct, Generic[_G_co], frozen=True, kw_only=True):  # ru
                 )
             )
 
-        return paired(Snapshot.capture(self.struct(host)), self.history(host)).bind(lambda pair: recorded(*pair))
+        return joined(recorded, Snapshot.capture(self.struct(host)), self.history(host))
 
     def stepped(self, host: Host, offset: int, moment: datetime.datetime, retention: Retention) -> Outcome[Option[None]]:
         """Undoes for positive offset, redoes for negative, a refused write keeping both branches, the current snapshot on the branch opposite the target."""
@@ -297,11 +297,11 @@ class Attached(msgspec.Struct, Generic[_G_co], frozen=True, kw_only=True):  # ru
         def navigated(record: Snapshot, history: History[Snapshot]) -> Outcome[Option[None]]:
             def moved(target: Snapshot, arrived: History[Snapshot], kept: History[Snapshot]) -> Outcome[Option[None]]:
                 answer = target.apply(self.struct(host)).outcome
-                return paired(answer, self.history_store.write(self.struct(host), answer.map(lambda _: arrived).default_value(kept))).map(lambda pair: Some(pair[0]))
+                return paired(answer, self.history_store.write(self.struct(host), answer.map(lambda _: arrived).default_value(kept))).map(fst).map(Some)
 
             return history.step(offset, Dated(moment=moment, value=record), retention).map(lambda found: moved(*found)).default_value(Ok(NOTHING))
 
-        return paired(Snapshot.capture(self.struct(host)), self.history(host)).bind(lambda pair: navigated(*pair))
+        return joined(navigated, Snapshot.capture(self.struct(host)), self.history(host))
 
     def forgotten(self, host: Host, offset: int) -> Outcome[Option[Snapshot]]:
         """Removes the snapshot at signed one-based offset, `Nothing` past either end, leaving the live group unchanged."""

@@ -11,7 +11,7 @@ from expression.collections import seq
 import msgspec
 import numpy
 
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, combined, Fault, Outcome, Reason
 
 from ...commands.operators import called, Operation, Setting
 from ...data._rna.conditions import Condition, satisfied
@@ -40,7 +40,7 @@ class Located(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def current(cls, context: bpy.types.Context) -> Outcome[Self]:
         """Returns context window, area, and region, accumulating absences of the first two."""
-        return paired(rooted(bpy.types.Window, context), rooted(bpy.types.Area, context)).map(lambda pair: cls(window=pair[0], area=pair[1], region=option.of_optional(context.region)))
+        return combined(lambda window, area: cls(window=window, area=area, region=option.of_optional(context.region)), rooted(bpy.types.Window, context), rooted(bpy.types.Area, context))
 
     @classmethod
     def found(cls, window: bpy.types.Window, pointer: int) -> Option[Self]:

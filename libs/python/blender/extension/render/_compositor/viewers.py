@@ -15,7 +15,7 @@ import PyOpenColorIO
 from rasm.imaging.color.processors import called, captured_scene_source, converted_image
 from rasm.imaging.files.images import ImageFile
 from rasm.imaging.geometry.frames import Region
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, Fault, joined, Outcome, Reason
 
 from ...commands import operators
 from ...data._ids.ownership import Mark, retained, tracked
@@ -118,10 +118,11 @@ class _ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True
                 .bind(lambda found: _connected(identity, entry, keyed, source).bind(lambda _: captured_input(identity, scene, entry, original, found[0])).map(partial(queued, found[1])))
             )
 
-        return paired(
+        return joined(
+            lambda config, nodes: prepared(config, *nodes),
             called(PyOpenColorIO.GetCurrentConfig, entry.name),
             grouped(entry).bind(lambda tree: (keyed := OwnedNodes.of(tree, identity)).socket(INPUTS, COLOR_INPUT.key, output=True).map(lambda source: (tree, keyed, source))),
-        ).bind(lambda pair: prepared(pair[0], *pair[1]))
+        )
 
     def delivered(self, identity: Identity, handle: Handle[bpy.types.Scene], pending: _PendingRead, file: ImageFile) -> Outcome[Option[str]]:
         """Consumes captured pixels while the capture is the scene's pending read."""
@@ -216,26 +217,25 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
             return entering.bind(partial(_connected, call.identity, entry, keyed))
 
-        return paired(
-            EditorState.of(bpy.types.SpaceNodeEditor, {("node_tree_sub_type",): "SCENE", ("show_backdrop",): True}),
-            rooted(bpy.types.Scene, call.context).bind(lambda scene: self.entry(call.identity, scene, chosen.name)),
-        ).bind(
-            lambda pair: (
-                grouped(pair[1][0])
+        return joined(
+            lambda editor, scene_entry: (
+                grouped(scene_entry[0])
                 .map(lambda tree: OwnedNodes.of(tree, call.identity))
-                .bind(partial(viewed, pair[1][0]))
+                .bind(partial(viewed, scene_entry[0]))
                 .bind(
                     lambda _: rooted(bpy.types.WindowManager, call.context).bind(
                         lambda manager: (
                             Block
                             .of_seq(query.located(manager.windows))
                             .try_head()
-                            .map(lambda at: pair[0].applied(at).map(lambda _: operators.Done()))
+                            .map(lambda at: editor.applied(at).map(lambda _: operators.Done()))
                             .default_value(Ok(operators.Done(notes=(("INFO", "No compositor Node Editor open"),))))
                         )
                     )
                 )
-            )
+            ),
+            EditorState.of(bpy.types.SpaceNodeEditor, {("node_tree_sub_type",): "SCENE", ("show_backdrop",): True}),
+            rooted(bpy.types.Scene, call.context).bind(lambda scene: self.entry(call.identity, scene, chosen.name)),
         )
 
     def clear_viewer(self, call: operators.Call[Named]) -> Outcome[operators.Answer]:

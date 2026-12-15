@@ -16,7 +16,7 @@ from rasm.imaging.files.buffers import rgba
 from rasm.imaging.files.images import ImageFile
 from rasm.imaging.geometry.frames import Homography, Quad
 from rasm.imaging.geometry.panoramas import PanoramaView
-from rasm.records import Fault, Outcome, paired, Reason
+from rasm.records import Fault, joined, Outcome, Reason
 
 from ...data._ids.images import normalized
 from ...data._ids.ownership import Ownership, Saved
@@ -136,7 +136,7 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
             .opened(identity, image, config)
             .bind(
                 lambda held: held.map(
-                    lambda frame: paired(frame.source(), frame.source_encoding).bind(lambda found: converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, found[0], source=found[1]))
+                    lambda frame: joined(lambda source, encoding: converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, source, source=encoding), frame.source(), frame.source_encoding)
                 ).default_with(
                     lambda: (
                         Error(Fault.of(Reason.UNMET, image, member="explicit captured file and pass source"))
@@ -193,20 +193,23 @@ class _Patches(msgspec.Struct, frozen=True, kw_only=True):
 
             def colored(shown: tuple[bpy.types.Image, ImageFile], reference: Colors, placement: ChartPlacement) -> Outcome[Option[tuple[Layer, Layer]]]:
                 return editor_view(context, shown[0], config).bind(
-                    lambda view: paired(view.form(config, rgba(shown[1].pixels), shown[1].colorspace), view.form(config, numpy.asarray(reference, numpy.float32))).bind(
-                        lambda formed: placement.means(formed[0]).map(lambda measured: measured.map(lambda sample: batched(*sample, formed[1])))
+                    lambda view: joined(
+                        lambda form, samples: placement.means(form).map(lambda measured: measured.map(lambda sample: batched(*sample, samples))),
+                        view.form(config, rgba(shown[1].pixels), shown[1].colorspace),
+                        view.form(config, numpy.asarray(reference, numpy.float32)),
                     )
                 )
 
             return record.placement.viewed.map(
-                lambda quad: paired(
+                lambda quad: joined(
+                    lambda opened, reference: colored((shown, opened), reference, msgspec.structs.replace(record.placement, quad=quad, panorama=None)),
                     RenderHistory.opened(identity, shown, config).bind(
                         lambda held: held.map(
-                            lambda frame: paired(frame.read(), frame.encoding).bind(lambda found: converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, found[0], source=found[1]))
+                            lambda frame: joined(lambda frame, source: converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, frame, source=source), frame.read(), frame.encoding)
                         ).default_with(lambda: normalized(shown, config))
                     ),
                     record.placement.chart.values(config),
-                ).bind(lambda found: colored((shown, found[0]), found[1], msgspec.structs.replace(record.placement, quad=quad, panorama=None)))
+                )
             ).default_value(Ok(NOTHING))
 
         return charting.charted(identity, context).bind(lambda found: found.map(lambda held: layered(*held)).default_value(Ok(NOTHING)))

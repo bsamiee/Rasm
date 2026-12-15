@@ -18,7 +18,7 @@ import msgspec
 from typing_extensions import TypeForm
 
 from rasm.imaging.geometry.frames import Raster
-from rasm.records import accumulated, Fault, Outcome, paired, Reason, typed
+from rasm.records import accumulated, Fault, joined, Outcome, paired, Reason, typed
 
 from ...commands.invocations import Open
 from ...commands.operators import Answer, Call, Done, Empty, Operator, Placement, PopupKind, PopupTarget, Unchanged
@@ -215,7 +215,7 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             self
             .row(identity, entry)
             .to_result_with(partial(Fault.of, Reason.ABSENT, entry.name, member="offered effect"))
-            .bind(lambda row: paired(row.read(identity, entry), captured(identity, entry)).bind(lambda pair: plain(row, pair[0], valued(pair[1]))))
+            .bind(lambda row: joined(lambda record, capture: plain(row, record, valued(capture)), row.read(identity, entry), captured(identity, entry)))
         )
 
     # --- [PLACEMENT]

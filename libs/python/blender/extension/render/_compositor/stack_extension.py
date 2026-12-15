@@ -21,7 +21,7 @@ from rasm.imaging.color.processors import called, DisplayView
 from rasm.imaging.files.buffers import Coded, Depth, unassociated
 from rasm.imaging.files.documents import Document, DocumentLayers, LayerGroup, PixelLayer
 from rasm.imaging.files.multilayer import Multilayer
-from rasm.records import accumulated, Fault, Outcome, paired, Reason, typed
+from rasm.records import accumulated, combined, Fault, joined, Outcome, paired, Reason, typed
 
 from ...commands.invocations import Open, Popup
 from ...commands.operators import Answer, BoundBody, Call, Command, Done, Empty, Invoke, Operator, Placement, PopupKind, PopupTarget, Unchanged
@@ -256,7 +256,7 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
 
         def write(handle: Handle[bpy.types.Scene]) -> Outcome[Option[str]]:
-            return handle.resolve().bind(lambda scene: paired(self.looking.read(identity, scene), self.bound(identity)).bind(lambda parts: applied(scene, *parts)))
+            return handle.resolve().bind(lambda scene: joined(partial(applied, scene), self.looking.read(identity, scene), self.bound(identity)))
 
         with identity.reports.deferred(write) as deferred:
             yield lambda owner, _context: id_data(bpy.types.Scene, owner).map(lambda scene: deferred(Handle.of(scene))).to_optional()
@@ -324,16 +324,18 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def bound(self, identity: Identity) -> Outcome[LayerStackService]:
         """Binds the store of each layer's structure, the layer rows and view attachments, and pass flags of an extension."""
-        return paired(self.layered.bound(identity), VIEW.bound(identity)).map(
-            lambda parts: LayerStackService(
+        return combined(
+            lambda layer_rows, view: LayerStackService(
                 identity=identity,
                 rows=self.rows,
                 filtering=self.filtering,
                 store=Stored.keyed(identity, OWNERSHIP.key, msgspec.msgpack.Decoder(GenericAlias(Mapping, (Key, GenericAlias(StoredLayer, (self.rows.form,)))))),
-                layer_rows=parts[0],
-                view=parts[1],
+                layer_rows=layer_rows,
+                view=view,
                 flags=PassFlags.of(),
-            )
+            ),
+            self.layered.bound(identity),
+            VIEW.bound(identity),
         )
 
     # --- [DOCUMENTS]
@@ -382,16 +384,21 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                         visible = layer.key in shown
 
                         def grouped(inner: bpy.types.NodeTree) -> Outcome[LayerGroup]:
-                            return paired(stacking.read(inner), blend(layer)).bind(
-                                lambda parts: read_tree(inner, parts[0], at, partial(grouped_value, identity, inner, nodes[layer.node])).map(
-                                    lambda held: LayerGroup(name=layer.name, layers=held[0], mode=photoshop(str(parts[1][0])), opacity=parts[1][1], visible=visible)
-                                )
+                            return joined(
+                                lambda record, mode: read_tree(inner, record, at, partial(grouped_value, identity, inner, nodes[layer.node])).map(
+                                    lambda held: LayerGroup(name=layer.name, layers=held[0], mode=photoshop(str(mode[0])), opacity=mode[1], visible=visible)
+                                ),
+                                stacking.read(inner),
+                                blend(layer),
                             )
 
                         def pictured() -> Outcome[PixelLayer]:
                             mask = raw(layer.mask_part).bind(lambda pixels: depth.coded(pixels[..., 0])).map(Some) if layer.blend.masks or layer.matte else Ok(NOTHING)
-                            return paired(color(layer.key), mask, blend(layer)).map(
-                                lambda parts: PixelLayer(name=layer.name, color=parts[0][0], alpha=parts[0][1], mask=parts[1], mode=photoshop(str(parts[2][0])), opacity=parts[2][1], visible=visible)
+                            return combined(
+                                lambda alpha, mask, mode: PixelLayer(name=layer.name, color=alpha[0], alpha=alpha[1], mask=mask, mode=photoshop(str(mode[0])), opacity=mode[1], visible=visible),
+                                color(layer.key),
+                                mask,
+                                blend(layer),
                             )
 
                         match layer.source:
@@ -407,14 +414,19 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             def composed(entry: bpy.types.SceneCompositorEffect, tree: bpy.types.NodeTree, record: LayerStack, at: int) -> Outcome[Document]:
                 density = scene.render.ppm_factor / scene.render.ppm_base
                 space = view.colorspace(config).to_result_with(partial(Fault.of, Reason.ABSENT, config, member=f"{view.display}/{view.view}"))
-                return paired(read_tree(tree, record, at, partial(entry_value, identity, entry)), space).bind(
-                    lambda parts: depth.coded(parts[0][1]).map(lambda composite: Document(layers=parts[0][0], composite=composite, colorspace=parts[1].getName(), density=density))
+                return joined(
+                    lambda layered, space: depth.coded(layered[1]).map(lambda composite: Document(layers=layered[0], composite=composite, colorspace=space.getName(), density=density)),
+                    read_tree(tree, record, at, partial(entry_value, identity, entry)),
+                    space,
                 )
 
-            return stacking.head(scene).bind(lambda held: paired(stacking.read(held[1]), number).bind(lambda parts: composed(held[0], held[1], *parts)))
+            return stacking.head(scene).bind(lambda held: joined(partial(composed, held[0], held[1]), stacking.read(held[1]), number))
 
-        return paired(self.bound(identity), self.view(identity, scene), called(PyOpenColorIO.GetCurrentConfig, frame.path)).bind(
-            lambda parts: layered(parts[0], parts[2], parts[1].default_with(lambda: viewed(scene)))
+        return joined(
+            lambda bound, view, config: layered(bound, config, view.default_with(lambda: viewed(scene))),
+            self.bound(identity),
+            self.view(identity, scene),
+            called(PyOpenColorIO.GetCurrentConfig, frame.path),
         )
 
     # --- [SECTIONS]
@@ -447,8 +459,10 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def drawn(self, identity: Identity) -> Outcome[RowDraw]:
         """Returns the draw of the layer list, then the selected layer's source, inputs, and node editors, and one panel per layer effect."""
         return self.bound(identity).bind(
-            lambda stacking: paired(self._layer_list(stacking).drawn(identity), realized((Opens(target=PopupTarget(_ADD_EFFECT, PopupKind.MENU), icon=Some("ADD")),), identity)).map(
-                lambda parts: partial(self._editor_drawn, stacking, *parts)
+            lambda stacking: combined(
+                partial(partial, self._editor_drawn, stacking),
+                self._layer_list(stacking).drawn(identity),
+                realized((Opens(target=PopupTarget(_ADD_EFFECT, PopupKind.MENU), icon=Some("ADD")),), identity),
             )
         )
 

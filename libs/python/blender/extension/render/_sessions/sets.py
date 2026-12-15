@@ -13,7 +13,7 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, Fault, Outcome, paired
+from rasm.records import accumulated, combined, Fault, Outcome
 
 from ...commands.invocations import Popup, Suppressible
 from ...commands.operators import Answer, BoundBody, Call, confirmed, Done, Empty, Operator, PopupKind, PopupTarget, Unchanged
@@ -97,10 +97,14 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
             ).map(lambda found: (category, found))
             for category in self.categories
         )
-        return paired(self.record.attachment.bound(identity), self.scenes.bound(identity), self.layers.bound(identity), selections).map(
-            lambda joined: Members(
-                identity=identity, sets=joined[0], scenes=joined[1], layers=joined[2], categories=MappingProxyType(dict(joined[3])), recovery=Recovery.before_after(identity, "render_set_sync")
-            )
+        return combined(
+            lambda sets, scenes, layers, selections: Members(
+                identity=identity, sets=sets, scenes=scenes, layers=layers, categories=MappingProxyType(dict(selections)), recovery=Recovery.before_after(identity, "render_set_sync")
+            ),
+            self.record.attachment.bound(identity),
+            self.scenes.bound(identity),
+            self.layers.bound(identity),
+            selections,
         )
 
     # --- [COMMANDS]
@@ -224,7 +228,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
         """Holds deferred edit transfer while registered, with the commands, the rows the section draws, and the preset menus over the extension's members."""
         with ExitStack() as stack:
 
-            def joined(members: Members) -> Acquisitions:
+            def acquired(members: Members) -> Acquisitions:
                 deferred = stack.enter_context(identity.reports.deferred(partial(propagated, members)))
 
                 def edited(scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
@@ -270,7 +274,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
                     ),
                 )
 
-            yield self.bound(identity).map(joined)
+            yield self.bound(identity).map(acquired)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

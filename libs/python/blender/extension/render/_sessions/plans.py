@@ -17,7 +17,7 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 
-from rasm.records import accumulated, Fault, Faults, Outcome, paired, Reason, RecordFile
+from rasm.records import accumulated, Fault, Faults, joined, Outcome, paired, Reason, RecordFile
 from rasm.rendering.batch.notices import Endpoint, Listener, Notice, published
 from rasm.rendering.batch.queue import Ending, FixedCamera, Frames, JobCamera, MarkedCamera, Marker, observed, Progress, RenderQueue
 from rasm.rendering.batch.supervision import cleared, HostCommands, LocalMachine, Run, RunCommand, RunFile
@@ -351,14 +351,16 @@ class Dispatcher(msgspec.Struct, frozen=True):
         def read(plan: str) -> Outcome[Observed]:
             found: Outcome[Option[Sent]] = RecordFile(path=self.host.path(plan, RunFile.SENT), decoder=SENT_DECODER).found()
             refused: Outcome[Option[Refused]] = RecordFile(path=self.host.path(plan, RunFile.REFUSED), decoder=REFUSED_DECODER).found()
-            return paired(found, refused).bind(
-                lambda pair: (
-                    pair[0]
+            return joined(
+                lambda found, refused: (
+                    found
                     .bind(lambda record: record.local(self.host))
                     .map(local)
                     .default_value(Ok((NOTHING, False)))
-                    .map(lambda held: Observed(plan=plan, sent=pair[0], progress=held[0], active=held[1], refused=pair[1].map(lambda item: item.messages).default_value(())))
-                )
+                    .map(lambda held: Observed(plan=plan, sent=found, progress=held[0], active=held[1], refused=refused.map(lambda item: item.messages).default_value(())))
+                ),
+                found,
+                refused,
             )
 
         return rooted(bpy.types.WindowManager, context).bind(lambda manager: self.queued.struct(manager).dispatched.map(lambda plan: read(plan).map(Some)).default_value(Ok(NOTHING)))

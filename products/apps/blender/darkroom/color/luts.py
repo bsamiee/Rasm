@@ -15,7 +15,7 @@ from rasm.blender.render import Baking, ConfigInstall, ConfigView, extension, la
 from rasm.blender.settings import Attachment
 from rasm.blender.ui import Append, OperatorButton
 from rasm.imaging.color.processors import DisplayView
-from rasm.records import Fault, Outcome, paired
+from rasm.records import Fault, joined, Outcome
 
 from ..catalog import chain, tones
 from ..effects.formation.display import formation
@@ -107,7 +107,7 @@ def install_tone_view(call: Call[Empty]) -> Outcome[Answer]:
         )
 
     settings = rooted(bpy.types.WindowManager, call.context).bind(lambda manager: _TONE_VIEW.read(call.identity, manager))
-    return paired(rooted(bpy.types.Scene, call.context), settings).bind(lambda parts: installed(*parts))
+    return joined(installed, rooted(bpy.types.Scene, call.context), settings)
 
 
 _luts: Final = LutExport()

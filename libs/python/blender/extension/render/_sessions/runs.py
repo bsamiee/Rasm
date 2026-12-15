@@ -15,7 +15,7 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, Fault, Faults, Outcome, paired, Reason, RecordFile
+from rasm.records import accumulated, combined, Fault, Faults, joined, Outcome, paired, Reason, RecordFile
 from rasm.rendering.batch import supervision
 from rasm.rendering.batch.notices import Cancelled, Completed, Estimated, Failed, Started
 from rasm.rendering.batch.queue import Ending, FixedCamera, FrameTime, Job, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderFrames, RenderQueue
@@ -102,7 +102,7 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
 
             def recorded(saved_file: Path) -> Outcome[Job]:
                 digest = catch(get_hasher(), exception=OSError)(saved_file).map_error(partial(Fault.of, Reason.UNREADABLE, saved_file))
-                return paired(outputs, digest).map(lambda parts: made(saved_file, *parts))
+                return combined(partial(made, saved_file), outputs, digest)
 
             return saved(file, bpy.ops.wm.save_mainfile, compress=True, relative_remap=True).bind(recorded)
 
@@ -262,22 +262,24 @@ def commanded(dispatcher: Dispatcher, arguments: Run | RenderFrames, trailing: t
                                 raw = dispatcher.temporal.to_result_with(lambda: Fault.of(Reason.ABSENT, job.file, member="temporal reconstruction")).map(
                                     lambda held: RawStore(job=queue.jobs[producer], identity=identity).following(held)
                                 )
-                        return paired(scene_of(job.scene), raw).bind(
-                            lambda pair: _frames(
+                        return joined(
+                            lambda scene, raw: _frames(
                                 dispatcher,
-                                pair[0],
+                                scene,
                                 tuple(frame for _, frame in steps),
                                 lambda frame, elapsed: appended(FrameTime(job=part, frame=frame, elapsed=elapsed)),
                                 layer=option.of_optional(job.layer),
-                                raw=pair[1],
-                            )
+                                raw=raw,
+                            ),
+                            scene_of(job.scene),
+                            raw,
                         )
                     case _:
                         return Ok(())
 
             return supervision.worked(run, key, dispatcher.host, lambda: records.read().bind(runs))
 
-        return paired(RecordFile(path=Path(run.queue), decoder=RENDER_QUEUE_DECODER).read(), dispatcher.preference.read(identity)).bind(lambda pair: ran(*pair))
+        return joined(ran, RecordFile(path=Path(run.queue), decoder=RENDER_QUEUE_DECODER).read(), dispatcher.preference.read(identity))
 
     match arguments:
         case Run():

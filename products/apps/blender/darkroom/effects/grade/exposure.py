@@ -37,7 +37,7 @@ from rasm.imaging.analysis.metering import Samples
 from rasm.imaging.color.processors import GRAY
 from rasm.imaging.files.images import ImageFile
 from rasm.imaging.sampling.tiles import stream
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, combined, Fault, Outcome, Reason
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -140,10 +140,11 @@ def later(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneComp
     frames = tuple(map(float, range(scene.frame_start, scene.frame_end + 1)))
     ordered = tuple(scene.compositor_effects)
     following = ordered[ordered.index(entry) + 1 :]
-    return paired(
+    return combined(
+        lambda path, source: (Animation(path=(*path, "value"), source=Keys(points=tuple(zip(frames, map(float, source))))),),
         entry_input(identity, entry, LATER).bind(lambda held: id_path(held).to_result_with(lambda: Fault.of(Reason.ABSENT, held, member="value"))),
         _products(identity, (held for held in exposure.entries(identity, scene) if held in following), frames),
-    ).map(lambda pair: (Animation(path=(*pair[0], "value"), source=Keys(points=tuple(zip(frames, map(float, pair[1]))))),))
+    )
 
 
 def gain(identity: Identity, scene: bpy.types.Scene, *, enabled: Enabled = Enabled.RENDER) -> Outcome[float]:

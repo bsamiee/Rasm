@@ -12,7 +12,7 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, Fault, joined, Outcome, paired, Reason
 
 from ..data._ids.ownership import Mark, Ownership, Saved
 from ..data._lifecycle.identity import Identity, Key
@@ -151,8 +151,10 @@ class Connected(msgspec.Struct, frozen=True, kw_only=True):
 
     def applied(self, keyed: OwnedNodes, _identity: Identity) -> Outcome[None]:
         """Links the two ends, a target its node's members leave unavailable taking no link."""
-        return paired(keyed.socket(self.link.source.node, self.link.source.socket, output=True), keyed.socket(self.link.target.node, self.link.target.socket, output=False)).bind(
-            lambda pair: linked_sockets(keyed.interface.tree, *pair, verify_limits=False).map(lambda _: None) if pair[1].enabled else Ok(None)
+        return joined(
+            lambda source, target: linked_sockets(keyed.interface.tree, source, target, verify_limits=False).map(lambda _: None) if target.enabled else Ok(None),
+            keyed.socket(self.link.source.node, self.link.source.socket, output=True),
+            keyed.socket(self.link.target.node, self.link.target.socket, output=False),
         )
 
 
@@ -171,9 +173,7 @@ class Reordered(msgspec.Struct, frozen=True, kw_only=True):
                 lambda desired: ordered(target, desired)
             )
 
-        return paired(keyed.socket(self.target.node, self.target.socket, output=False), accumulated(keyed.socket(source.node, source.socket, output=True) for source in self.sources)).bind(
-            lambda pair: reordered(*pair)
-        )
+        return joined(reordered, keyed.socket(self.target.node, self.target.socket, output=False), accumulated(keyed.socket(source.node, source.socket, output=True) for source in self.sources))
 
 
 class Valued(msgspec.Struct, frozen=True, kw_only=True):

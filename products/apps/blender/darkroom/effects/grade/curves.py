@@ -21,7 +21,7 @@ from rasm.blender.render import CompositorEffect, CompositorRecord, curved, Grap
 from rasm.imaging.analysis.metering import Samples
 from rasm.imaging.color.processors import converted, lin_to_log, luma
 from rasm.imaging.files.images import ImageFile
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, Fault, joined, Outcome, Reason
 
 from .colorimetry import unread
 
@@ -138,7 +138,7 @@ class Curves(_CurveGrade, frozen=True, kw_only=True):
                 .map(lambda stops: dict(zip(channels, map(float, entering))) | {master: float(stops[0])})
             )
 
-        return paired(converted(raw, log, mean), luma(config)).bind(lambda pair: solved(*pair))
+        return joined(solved, converted(raw, log, mean), luma(config))
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:

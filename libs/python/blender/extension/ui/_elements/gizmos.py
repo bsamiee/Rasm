@@ -13,7 +13,7 @@ from expression.extra.result import catch
 import mathutils
 import msgspec
 
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, combined, Fault, Outcome, paired, Reason
 
 from ...commands._modal import Press, Travel
 from ...commands.keymaps import Location, nesting
@@ -184,7 +184,7 @@ class GizmoGroup[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=Tru
         bound = accumulated(part.bound(identity) for part in self.gizmos)
         located = self.keymap.map(lambda name: nesting(name).map(lambda found: Some(found[0]))).default_value(Ok(NOTHING))
         shapes = tuple(part.kind for part in self.gizmos if isinstance(part.kind, Shape))
-        return paired(bound, located).map(lambda held: (*shapes, (Tier.INTERFACE, Classes(build=partial(_grouped, self, identity, *held)))))
+        return combined(lambda bound, located: (*shapes, (Tier.INTERFACE, Classes(build=partial(_grouped, self, identity, bound, located)))), bound, located)
 
     # --- [LINKING]
 

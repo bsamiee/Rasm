@@ -11,7 +11,7 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
 
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, Fault, joined, Outcome, Reason
 
 from ...commands.operators import Command, filled, idname, Operator, Pairs, Placement, PopupTarget
 from ...data._lifecycle.identity import Identity
@@ -133,7 +133,7 @@ class Property(Iconed, frozen=True, kw_only=True):
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
         """Locates and binds the target and search items, the icon resolved once for every redraw."""
         located = accumulated(member.located(identity) for member in (self.target, *self.search.to_list()))
-        return paired(Icons.value(identity, self.icon), located).bind(lambda parts: bound(identity, parts[1], partial(self.shown, identity, parts[0])))
+        return joined(lambda value, located: bound(identity, located, partial(self.shown, identity, value)), Icons.value(identity, self.icon), located)
 
     def shown(self, identity: Identity, icon: Option[IconValue], held: LocatedMembers, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
         """Draws the function at the located owner and search items, or at the located struct, under the scope's label ahead of the stated keywords and the icon tinted for the button."""

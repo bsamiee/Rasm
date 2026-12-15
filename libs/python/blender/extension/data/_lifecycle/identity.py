@@ -16,7 +16,7 @@ from expression import NOTHING, Option, Some
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import Fault, Outcome, paired, Reason
+from rasm.records import combined, Fault, Outcome, Reason
 
 from .._rna.paths import addon_preferences, root_in, Struct
 from .reports import Refusal, Reports
@@ -127,7 +127,9 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             .filter(bool, Fault.of(Reason.UNWRITABLE, package, "host created no user folder"))
             .map(Path)
         )
-        return paired(manifest, folder).map(lambda pair: cls(package=package, manifest=pair[0], folder=pair[1], reports=Reports(package, pair[1], extension=pair[0].id, version=pair[0].version)))
+        return combined(
+            lambda manifest, folder: cls(package=package, manifest=manifest, folder=folder, reports=Reports(package, folder, extension=manifest.id, version=manifest.version)), manifest, folder
+        )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

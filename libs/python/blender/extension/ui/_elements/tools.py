@@ -14,7 +14,7 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, combined, Fault, Outcome, paired, Reason
 
 from ...commands.invocations import Pick
 from ...commands.keymaps import Bindings, resolved, Row
@@ -143,7 +143,7 @@ class Tools[S = None](msgspec.Struct, frozen=True, kw_only=True):
             return type(name, (bpy.types.WorkSpaceTool,), native)
 
         drawn = paired(realizing(tool.settings), realizing(tool.widget_settings), realizing(tool.extra_settings))
-        return paired(resolved(identity, tool.bindings), drawn, icon).map(lambda parts: built(*parts))
+        return combined(built, resolved(identity, tool.bindings), drawn, icon)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -11,7 +11,7 @@ from expression.collections import Block
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, Fault, Outcome, paired, Reason, typed
+from rasm.records import accumulated, Fault, joined, Outcome, Reason, typed
 
 from ...commands.operators import Answer, Call, Done, Empty, Unchanged
 from ...data._ids.images import loaded, Tag
@@ -96,7 +96,7 @@ def remove_stack(stacking: LayerStackService, call: Call[Empty]) -> Outcome[Answ
 
 def switch_stack(stacking: LayerStackService, call: Call[Switched]) -> Outcome[Answer]:
     """Edit another stack."""
-    return paired(rooted(bpy.types.Scene, call.context), stacking.named(call.properties.stack)).bind(lambda parts: stacking.switched(*parts, call.context)).map(lambda _: Done())
+    return joined(lambda scene, named: stacking.switched(scene, named, call.context), rooted(bpy.types.Scene, call.context), stacking.named(call.properties.stack)).map(lambda _: Done())
 
 
 def edit_nested_stack(stacking: LayerStackService, call: Call[Empty]) -> Outcome[Answer]:
@@ -104,7 +104,7 @@ def edit_nested_stack(stacking: LayerStackService, call: Call[Empty]) -> Outcome
     inner = stacking.selected(call.context).bind(
         lambda held: held.layer.bind(lambda layer: nested_tree(stacking.identity, held.tree, layer).to_result_with(partial(Fault.of, Reason.ABSENT, TITLE, member=layer.node)))
     )
-    return paired(rooted(bpy.types.Scene, call.context), inner).bind(lambda parts: stacking.switched(*parts, call.context)).map(lambda _: Done())
+    return joined(lambda scene, inner: stacking.switched(scene, inner, call.context), rooted(bpy.types.Scene, call.context), inner).map(lambda _: Done())
 
 
 # --- [LAYERS]
@@ -252,11 +252,11 @@ def _noded(stacking: LayerStackService, kind: type[bpy.types.Node], setup: Calla
 
 def add_mask(stacking: LayerStackService, call: Call[LayerEdit]) -> Outcome[Answer]:
     """Add mask to layer or effect blend."""
-    return (
-        paired(_targeted(call.properties), stacking.selected(call.context))
-        .bind(lambda parts: parts[1].record.masked(parts[0], 1).bind(lambda record: stacking.replaced(call.context, parts[1], record, parts[0].layer)))
-        .map(lambda _: Done())
-    )
+    return joined(
+        lambda targeted, selected: selected.record.masked(targeted, 1).bind(lambda record: stacking.replaced(call.context, selected, record, targeted.layer)),
+        _targeted(call.properties),
+        stacking.selected(call.context),
+    ).map(lambda _: Done())
 
 
 def edit_layer(stacking: LayerStackService, call: Call[LayerEdit]) -> Outcome[Answer]:
@@ -303,22 +303,20 @@ def edit_layer(stacking: LayerStackService, call: Call[LayerEdit]) -> Outcome[An
                 return within(index).bind(lambda layer: reindexed(scene, held, target, item_key(layer.key, StackLayer.blend, Blend.masks), layer.blend.masks))
             case EffectMaskAt(layer=index, entry=entry):
                 blend = held.record.blended(target).to_result_with(partial(Fault.of, Reason.ABSENT, TITLE, member=entry))
-                return paired(within(index), blend).bind(lambda parts: reindexed(scene, held, target, item_key(parts[0].key, EFFECTS, entry + 1, Entry.blend, Blend.masks), parts[1].masks))
+                return joined(lambda slot, blend: reindexed(scene, held, target, item_key(slot.key, EFFECTS, entry + 1, Entry.blend, Blend.masks), blend.masks), within(index), blend)
 
-    return (
-        paired(rooted(bpy.types.Scene, context), stacking.selected(context), _targeted(call.properties))
-        .bind(lambda parts: applied(*parts))
-        .map(lambda changed: Done() if changed else Unchanged(reason=f"{bpy.path.display_name(edit.name.lower())} changes nothing"))
+    return joined(applied, rooted(bpy.types.Scene, context), stacking.selected(context), _targeted(call.properties)).map(
+        lambda changed: Done() if changed else Unchanged(reason=f"{bpy.path.display_name(edit.name.lower())} changes nothing")
     )
 
 
 def add_effect_to_layer(stacking: LayerStackService, call: Call[Choice]) -> Outcome[Answer]:
     """Add chosen effect to selected layer."""
-    return (
-        paired(stacking.rows.offering(call.properties.kind).bind(lambda found: rooted(bpy.types.Scene, call.context).bind(found.seeded)), stacking.selected(call.context))
-        .bind(lambda parts: stacking.appended(call.context, parts[1], Entry(record=parts[0])))
-        .map(lambda _: Done())
-    )
+    return joined(
+        lambda record, selected: stacking.appended(call.context, selected, Entry(record=record)),
+        stacking.rows.offering(call.properties.kind).bind(lambda found: rooted(bpy.types.Scene, call.context).bind(found.seeded)),
+        stacking.selected(call.context),
+    ).map(lambda _: Done())
 
 
 def _targeted(properties: LayerEdit) -> Outcome[StackTarget]:

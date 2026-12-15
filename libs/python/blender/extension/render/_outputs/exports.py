@@ -21,7 +21,7 @@ from rasm.imaging.files.buffers import Depth, fitted
 from rasm.imaging.files.documents import Document, LinearRaw
 from rasm.imaging.files.images import Compression, Format, ImageFile, read_file, Storage
 from rasm.imaging.files.multilayer import Multilayer
-from rasm.records import Case, Fault, Outcome, paired, Reason
+from rasm.records import Case, Fault, joined, Outcome, Reason
 
 from ...commands.invocations import Save
 from ...commands.operators import Call, Done, Operator
@@ -185,7 +185,10 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 source.raw
                 .to_result_with(partial(Fault.of, Reason.ABSENT, source.file.path, member="raw render source"))
                 .bind(
-                    lambda raw: paired(
+                    lambda raw: joined(
+                        lambda file, exposure, optics, interchange: LinearRaw(make="Blender", model=bpy.app.version_string, exposure=exposure.exposure, optics=optics).written(
+                            target, file.pixels[..., :3], interchange
+                        ),
                         source.source(view=call.properties.selected_view).bind(
                             lambda file: source.source_encoding.filter_with(option.is_some, lambda _: Fault.of(Refusal.REQUIRED, "color encoding for Linear Raw DNG")).bind(
                                 lambda program: converted_image(source.config, PyOpenColorIO.ROLE_INTERCHANGE_SCENE, file, source=program)
@@ -194,7 +197,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                         option.of_optional(raw.view).to_result_with(partial(Fault.of, Reason.ABSENT, source.file.path, member="captured source exposure")),
                         raw.optics,
                         basis(source.config, PyOpenColorIO.ROLE_INTERCHANGE_SCENE),
-                    ).bind(lambda facts: LinearRaw(make="Blender", model=bpy.app.version_string, exposure=facts[1].exposure, optics=facts[2]).written(target, facts[0].pixels[..., :3], facts[3]))
+                    )
                 )
                 .map(lambda _: Done.wrote((target,)))
             )
@@ -234,8 +237,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
 
         def rendered(source: CompletedRender) -> Outcome[ImageFile]:
-            def selected(found: tuple[ImageFile, Option[PyOpenColorIO.Processor]]) -> Outcome[ImageFile]:
-                file, program = found
+            def selected(file: ImageFile, program: Option[PyOpenColorIO.Processor]) -> Outcome[ImageFile]:
                 formation = (
                     Ok(source.view)
                     if source.scene.is_some()
@@ -246,12 +248,12 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 )
                 return formation.bind(lambda view: image(file, program, view))
 
-            return paired(source.read(view=properties.selected_view), source.encoding).bind(selected)
+            return joined(selected, source.read(view=properties.selected_view), source.encoding)
 
         def native(native: bpy.types.Image) -> Outcome[ImageFile]:
             space = config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR if native.use_view_as_render else PyOpenColorIO.ROLE_DATA).getName()
             formation = rooted(bpy.types.Scene, call.context).map(lambda scene: Some(viewed(scene))) if native.use_view_as_render else Ok(NOTHING)
-            return paired(read(native, space), captured_scene_source(config, space), formation).bind(lambda found: image(*found))
+            return joined(image, read(native, space), captured_scene_source(config, space), formation)
 
         return (
             (

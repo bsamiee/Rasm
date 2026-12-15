@@ -15,7 +15,7 @@ from expression.collections import Block
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, Case, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, Case, combined, Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -120,7 +120,8 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True):
                     return Error(Fault.of(Reason.OUTSIDE, template, (name, spec, conversion), member="known text fields or number fields with a width, without conversions"))
 
         def parsed(pieces: tuple[tuple[str, str | None, str | None, str | None], ...]) -> Outcome[Self]:
-            return paired(
+            return combined(
+                lambda parts, *_: cls(parts=tuple(chain.from_iterable(parts))),
                 accumulated(starmap(parted, pieces)),
                 Ok(pieces[1:]).filter_with(
                     lambda later: all(_SEPARATOR.search(text) for text, name, _, _ in later if name is not None),
@@ -129,7 +130,7 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True):
                 Ok(tuple(dict.fromkeys((name, spec) for _, name, spec, _ in pieces if name is not None and name in NumberKey))).filter_with(
                     lambda counts: len(counts) == len({name for name, _ in counts}), functools.partial(Fault.of, Reason.OUTSIDE, template, member="one width per count field")
                 ),
-            ).map(lambda found: cls(parts=tuple(chain.from_iterable(found[0]))))
+            )
 
         return catch(tuple, exception=ValueError)(string.Formatter().parse(template)).map_error(functools.partial(Fault.of, Reason.INVALID, template)).bind(parsed)
 

@@ -40,7 +40,7 @@ from rasm.blender.render import (
 from rasm.imaging.color.luts import corrections, cube_split, Lattice, LutFormat, LutOutput, Rational
 from rasm.imaging.color.processors import bracketed, converted, processor
 from rasm.imaging.files.buffers import located, pixels
-from rasm.records import Fault, Outcome, paired, Reason, typed
+from rasm.records import combined, Fault, joined, Outcome, Reason, typed
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -142,9 +142,13 @@ class Lookup(CompositorRecord, frozen=True, kw_only=True):
 
 def _correction(values: Mapping[Key, Value]) -> Outcome[PyOpenColorIO.CDLTransform]:
     """Fresh OCIO CDL operation of the entry's slope, offset, power, and saturation."""
-    return paired(
-        value(values, tuple[float, float, float], _SLOPE), value(values, tuple[float, float, float], _OFFSET), value(values, tuple[float, float, float], _POWER), value(values, float, _SATURATION)
-    ).map(lambda held: PyOpenColorIO.CDLTransform(slope=list(held[0]), offset=list(held[1]), power=list(held[2]), sat=held[3]))
+    return combined(
+        lambda slope, offset, power, sat: PyOpenColorIO.CDLTransform(slope=list(slope), offset=list(offset), power=list(power), sat=sat),
+        value(values, tuple[float, float, float], _SLOPE),
+        value(values, tuple[float, float, float], _OFFSET),
+        value(values, tuple[float, float, float], _POWER),
+        value(values, float, _SATURATION),
+    )
 
 
 def _named(identity: Identity, operator: Imported, _context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
@@ -163,15 +167,13 @@ def import_cdl(call: Call[Imported]) -> Outcome[Answer]:
         )
 
     entry = rooted(bpy.types.Scene, call.context).bind(lambda scene: cdl.named(call.identity, scene, properties.name))
-    return (
-        paired(reloaded(call.identity, path, PyOpenColorIO.GetCurrentConfig()).bind(lambda resolved: corrections(Path(resolved))).bind(chosen), entry)
-        .bind(
-            lambda pair: entered(
-                call.identity, pair[1], {_SLOPE.key: tuple(pair[0].getSlope()), _OFFSET.key: tuple(pair[0].getOffset()), _POWER.key: tuple(pair[0].getPower()), _SATURATION.key: pair[0].getSat()}
-            )
-        )
-        .map(lambda changed: Done() if changed else Unchanged(reason=f"{properties.name} holds the chosen correction"))
-    )
+    return joined(
+        lambda correction, entry: entered(
+            call.identity, entry, {_SLOPE.key: tuple(correction.getSlope()), _OFFSET.key: tuple(correction.getOffset()), _POWER.key: tuple(correction.getPower()), _SATURATION.key: correction.getSat()}
+        ),
+        reloaded(call.identity, path, PyOpenColorIO.GetCurrentConfig()).bind(lambda resolved: corrections(Path(resolved))).bind(chosen),
+        entry,
+    ).map(lambda changed: Done() if changed else Unchanged(reason=f"{properties.name} holds the chosen correction"))
 
 
 def export_cdl(call: Call[Exported]) -> Outcome[Answer]:

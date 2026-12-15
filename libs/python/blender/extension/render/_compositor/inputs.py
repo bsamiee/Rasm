@@ -17,7 +17,7 @@ from typing_extensions import TypeForm
 
 from rasm.imaging.color.processors import called, processor
 from rasm.imaging.geometry.frames import Raster, Region
-from rasm.records import accumulated, Fault, Outcome, Owner, paired, Reason, Tree, typed
+from rasm.records import accumulated, combined, Fault, joined, Outcome, Owner, Reason, Tree, typed
 
 from ...data._lifecycle.events import updated
 from ...data._lifecycle.identity import Identity, Key
@@ -378,7 +378,7 @@ def captured(identity: Identity, entry: bpy.types.SceneCompositorEffect, prefix:
         named: Mapping[RnaPath, RnaPath] = {(identifier,): (key,) for key, identifier in keys.items() if _under(prefix, key)}
         return regrouped(snapshot, {named[at]: owner for at, owner in snapshot.tree.rows if at in named})
 
-    return paired(inputs_of(entry).bind(Snapshot.capture), keyed(identity, entry)).map(lambda pair: renamed(pair[0], pair[1][1]))
+    return combined(lambda snapshot, keys: renamed(snapshot, keys[1]), inputs_of(entry).bind(Snapshot.capture), keyed(identity, entry))
 
 
 def rebased(values: Snapshot, source: Key, target: Key) -> Snapshot:
@@ -400,7 +400,7 @@ def restored(identity: Identity, entry: bpy.types.SceneCompositorEffect, values:
         applied = regrouped(values, {(keys[rna(key)],): owner for key, owner in values.tree.rows if key and rna(key) in keys}).apply(inputs)
         return applied.outcome.map(lambda _: bool(applied.written))
 
-    return paired(inputs_of(entry), keyed(identity, entry)).bind(lambda pair: placed(pair[0], pair[1][1]))
+    return joined(lambda inputs, keys: placed(inputs, keys[1]), inputs_of(entry), keyed(identity, entry))
 
 
 def defaulted(identity: Identity, entry: bpy.types.SceneCompositorEffect, prefix: Key = "") -> Outcome[bool]:

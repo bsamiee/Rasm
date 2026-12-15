@@ -22,7 +22,7 @@ import sys
 import threading
 from typing import Annotated, Final
 
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, fst, NOTHING, Ok, Option, Some
 from expression.collections import Seq, seq
 from expression.extra.result import catch
 import msgspec
@@ -559,7 +559,7 @@ def awake[T](operation: Callable[[], Outcome[T]], /) -> Outcome[T]:
         unheld = partial(Fault.of, Reason.FAILED, mode.result.mode_name if mode.result.method is None else mode.result.method.name)
         answer = operation() if mode.active else Error(unheld(mode.result.get_failure_text(style="inline")))
         release = stack.pop_all().close
-    return paired(answer, catch(release, exception=RuntimeError)().map_error(unheld)).map(lambda pair: pair[0])
+    return paired(answer, catch(release, exception=RuntimeError)().map_error(unheld)).map(fst)
 
 
 def shutdown() -> Outcome[None]:

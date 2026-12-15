@@ -55,7 +55,7 @@ from rasm.blender.scene import camera_type
 from rasm.imaging.geometry.frames import Homography, Quad
 from rasm.imaging.geometry.panoramas import Equirectangular, folded, from_polar, Panoramas, to_polar
 from rasm.imaging.sampling.tiles import stream
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, combined, Fault, Outcome, paired, Reason
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -243,7 +243,7 @@ def _pin_quad(values: Mapping[Key, Value]) -> Outcome[Option[Quad]]:
     """Corner pin quad of entry input values while the pin is on."""
     top_left, top_right, bottom_right, bottom_left = (value(values, tuple[float, float], _CORNER_PIN, corner) for corner in _CORNERS)
     corners = paired(top_left, top_right, bottom_right, bottom_left)
-    return paired(value(values, bool, _CORNER_PIN), corners).map(lambda read: Some(Quad(corners=read[1])) if read[0] else NOTHING)
+    return combined(lambda corner_pin, corners: Some(Quad(corners=corners)) if corner_pin else NOTHING, value(values, bool, _CORNER_PIN), corners)
 
 
 def _pinned_rows(identity: Identity, _scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[Mapping[Key, Value]]:

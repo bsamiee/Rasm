@@ -17,7 +17,7 @@ import PyOpenColorIO
 from rasm.imaging.analysis.metering import Bands, Chromaticity, Histogram
 from rasm.imaging.color import colorimetry
 from rasm.imaging.color.processors import DisplayView
-from rasm.records import Outcome, paired
+from rasm.records import combined, Outcome
 
 from .._resources.theme import CLEAR, Color, Metrics, Spacing
 from .canvas import Align, Blend, Canvas, draw_batch, FontStyle, Program, Rect
@@ -158,7 +158,7 @@ def histogram(metrics: Metrics, config: PyOpenColorIO.Config, plane: NDArray[num
             caption=(config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName(),),
         )
 
-    return paired(Histogram.of(config, plane), Bands.of(config, view, stops)).map(lambda found: plotted(*found))
+    return combined(plotted, Histogram.of(config, plane), Bands.of(config, view, stops))
 
 
 def chromaticity(metrics: Metrics, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], view: DisplayView, *, extent: Option[NDArray[numpy.float64]] = NOTHING) -> Outcome[Chart]:

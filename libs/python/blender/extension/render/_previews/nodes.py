@@ -19,7 +19,7 @@ import PyOpenColorIO
 from rasm.imaging.color.processors import DisplayView
 from rasm.imaging.files.buffers import Depth
 from rasm.imaging.files.images import Format, ImageFile, read_file, Storage
-from rasm.records import accumulated, content_hash, ContentHash, Fault, Outcome, paired, Reason, removed, Retention
+from rasm.records import accumulated, combined, content_hash, ContentHash, Fault, joined, Outcome, Reason, removed, Retention
 
 from ...commands.invocations import Save
 from ...commands.keymaps import Chord, Keymap
@@ -128,12 +128,14 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def export_node_preview(self, call: Call[ThumbnailExport]) -> Outcome[Answer]:
         """Write the active node thumbnail to an image file in the scene display space."""
-        shown = paired(rooted(bpy.types.SpaceNodeEditor, call.context), rooted(bpy.types.Scene, call.context)).bind(
-            lambda found: Editor.of(*found).bind(
+        shown = joined(
+            lambda space_node_editor, scene: Editor.of(space_node_editor, scene).bind(
                 lambda editor: editor.bind(
-                    lambda held: option.of_optional(found[0].edit_tree).bind(lambda tree: option.of_optional(tree.nodes.active).map(lambda node: (held, tree, node)))
+                    lambda held: option.of_optional(space_node_editor.edit_tree).bind(lambda tree: option.of_optional(tree.nodes.active).map(lambda node: (held, tree, node)))
                 ).to_result_with(partial(Fault.of, Reason.ABSENT, "SpaceNodeEditor.edit_tree.nodes", member="active"))
-            )
+            ),
+            rooted(bpy.types.SpaceNodeEditor, call.context),
+            rooted(bpy.types.Scene, call.context),
         )
 
         def chosen(editor: Editor, tree: bpy.types.NodeTree, node: bpy.types.Node, settings: NodePreviews) -> Outcome[PreviewTarget]:
@@ -146,15 +148,16 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def wrote(target: PreviewTarget, settings: NodePreviews) -> Outcome[Path]:
             path = call.paths[0]
             lighting = target.kind.lighting(settings.lighting)
-            return paired(lighting.prepared(), Format.of(path)).bind(
-                lambda pair: rendered(call.identity, self.preview, target, call.properties.size, lighting, pair[0][0]).bind(
-                    lambda readback: ImageFile(pixels=readback.plane, colorspace=readback.colorspace).written(path, Storage(depth=pair[1].depths[-1]), {}, PyOpenColorIO.GetCurrentConfig())
-                )
+            return joined(
+                lambda staged, depth: rendered(call.identity, self.preview, target, call.properties.size, lighting, staged[0]).bind(
+                    lambda readback: ImageFile(pixels=readback.plane, colorspace=readback.colorspace).written(path, Storage(depth=depth.depths[-1]), {}, PyOpenColorIO.GetCurrentConfig())
+                ),
+                lighting.prepared(),
+                Format.of(path),
             )
 
         return (
-            paired(shown, NODE_PREVIEWS.read(call.identity))
-            .bind(lambda parts: chosen(*parts[0], parts[1]).bind(lambda target: wrote(target, parts[1])))
+            joined(lambda shown, node_previews: chosen(*shown, node_previews).bind(lambda target: wrote(target, node_previews)), shown, NODE_PREVIEWS.read(call.identity))
             .bind(lambda name: loaded(str(name), Tag()).map(lambda _: name) if call.properties.opened else Ok(name))
             .map(lambda name: Done.wrote((name,)))
         )
@@ -317,7 +320,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
                     return tuple(itertools.starmap(each, found))
 
-                return paired(enclosing(space), targets(identity, editor, tree, settings)).map(lambda found: rows(*found))
+                return combined(rows, enclosing(space), targets(identity, editor, tree, settings))
 
             def hashed(candidates: tuple[tuple[bpy.types.Node, bpy.types.NodeSocket, PreviewTarget, int, tuple[bpy.types.Node, ...], bpy.types.Scene, Rank], ...]) -> Outcome[tuple[Job, ...]]:
                 roots = tuple(dict.fromkeys(root for node, _socket, _target, _size, nested, _scene, _rank in candidates for root in (node, *nested)))
