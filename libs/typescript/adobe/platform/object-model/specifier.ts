@@ -3,24 +3,17 @@ import { Array, Effect, Match, Option, Predicate, Schema, SchemaGetter, SchemaIs
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const RANGE = ' to ';
-const QUOTE = /["\\]/gu;
-const ESCAPE = /\\(?:u(?<code>[\dA-Fa-f]{4})|(?<character>[\s\S]))/gu;
-const STEP = /(?<separator>\/\/?)(?<kind>@?[A-Za-z][\w-]*)(?:\[(?:(?<index>-?\d+)|@(?<key>[^="\]]+)=(?:(?<number>-?\d+)|"(?<value>(?:[^"\\]|\\[\s\S])*)"))\])?/guy;
+const QUOTE = /["\\]/gv;
+const ESCAPE = /\\(?:u(?<code>[\dA-Fa-f]{4})|(?<character>[\s\S]))/gv;
+const STEP = /(?<separator>\/\/?)(?<kind>@?[A-Za-z][\w\-]*)(?:\[(?:(?<index>-?\d+)|@(?<key>[^"=\]]+)=(?:(?<number>-?\d+)|"(?<value>(?:[^"\\]|\\[\s\S])*)"))\])?/gvy;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Selector = Schema.TaggedUnion({
-    Index: { index: Schema.Int },
-    Key: { key: Schema.String.check(Schema.isPattern(/^[^="\]]+$/u)), value: Schema.Union([Schema.Int, Schema.String]) },
-});
-class Step extends Schema.Opaque<Step>()(Schema.Struct({ separator: Schema.Literals(['/', '//']), kind: Schema.String.check(Schema.isPattern(/^@?[A-Za-z][\w-]*$/u)), selector: Schema.optionalKey(Selector) })) {}
+const Selector = Schema.TaggedUnion({ Index: { index: Schema.Int }, Key: { key: Schema.String.check(Schema.isPattern(/^[^"=\]]+$/v)), value: Schema.Union([Schema.Int, Schema.String]) } });
+class Step extends Schema.Opaque<Step>()(Schema.Struct({ separator: Schema.Literals(['/', '//']), kind: Schema.String.check(Schema.isPattern(/^@?[A-Za-z][\w\-]*$/v)), selector: Schema.optionalKey(Selector) })) {}
 
 class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol }>('Specifier')(
-    Schema.Struct({ steps: Schema.Array(Step), end: Step.pipe(Schema.NonEmptyArray, Schema.optionalKey) }).check(
-        Schema.makeFilter(({ steps, end }) => end === undefined || Array.isReadonlyArrayNonEmpty(steps), {
-            expected: 'range specifier with non-empty start steps',
-        }),
-    ),
+    Schema.Struct({ steps: Schema.Array(Step), end: Step.pipe(Schema.NonEmptyArray, Schema.optionalKey) }).check(Schema.makeFilter(({ steps, end }) => end === undefined || Array.isReadonlyArrayNonEmpty(steps), { expected: 'range specifier with non-empty start steps' })),
 ) {
     static readonly Selector = Selector;
     static readonly Reference = Schema.Struct({ type: Schema.String, specifier: Schema.String, name: Schema.OptionFromOptionalKey(Schema.String), valid: Schema.Boolean });
@@ -82,10 +75,7 @@ class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const formatSelector = Selector.match({
-    Index: ({ index }) => `[${index}]`,
-    Key: ({ key, value }) => `[@${key}=${Predicate.isNumber(value) ? value : `"${value.replaceAll(QUOTE, globalThis.String.raw`\$&`)}"`}]`,
-});
+const formatSelector = Selector.match({ Index: ({ index }) => `[${index}]`, Key: ({ key, value }) => `[@${key}=${Predicate.isNumber(value) ? value : `"${value.replaceAll(QUOTE, globalThis.String.raw`\$&`)}"`}]` });
 const formatStep = ({ kind, selector }: Step): string => (selector === undefined ? kind : `${kind}${formatSelector(selector)}`);
 const formatSteps = (steps: readonly Step[]): string => (Array.isReadonlyArrayEmpty(steps) ? '/' : Array.map(steps, (step) => `${step.separator}${formatStep(step)}`).join(''));
 const format = ({ steps, end }: typeof Specifier.Encoded): string => (end === undefined ? formatSteps(steps) : `(${formatSteps(steps)}${RANGE}${formatSteps(end)})`);

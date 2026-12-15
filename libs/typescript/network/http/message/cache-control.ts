@@ -6,7 +6,7 @@ import { parseDictionary, serializeDictionary, Token } from 'structured-headers'
 const Delta = Schema.Natural.pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.transform({ decode: Duration.seconds, encode: flow(Duration.toSeconds, Math.floor) })), Schema.optionalKey);
 const Flag = Schema.Literal(true).pipe(Schema.optionalKey);
 const Argument = Schema.Union([Schema.Finite, Schema.String, Schema.Boolean]);
-const Qualified = Schema.Union([Schema.Literal(true), Schema.String.pipe(Schema.decodeTo(Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^[\w!#$%&'*+.^`|~-]+$/u))), SchemaTransformation.transform({ decode: flow(String.split(','), Array.map(String.trim)), encode: (names) => names.join(', ') })))]).pipe(
+const Qualified = Schema.Union([Schema.Literal(true), Schema.String.pipe(Schema.decodeTo(Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^[\w!#$%&'*+\-.^`\|~]+$/v))), SchemaTransformation.transform({ decode: flow(String.split(','), Array.map(String.trim)), encode: (names) => names.join(', ') })))]).pipe(
     Schema.optionalKey,
 );
 
@@ -28,21 +28,7 @@ class CacheControl extends Schema.Opaque<CacheControl>()(
             }),
         ),
         Schema.decodeTo(
-            Schema.Struct({
-                public: Flag,
-                private: Qualified,
-                'max-age': Delta,
-                's-maxage': Delta,
-                'stale-while-revalidate': Delta,
-                'stale-if-error': Delta,
-                'no-cache': Qualified,
-                'no-store': Flag,
-                'no-transform': Flag,
-                'must-revalidate': Flag,
-                'proxy-revalidate': Flag,
-                'must-understand': Flag,
-                immutable: Flag,
-            }),
+            Schema.Struct({ public: Flag, private: Qualified, 'max-age': Delta, 's-maxage': Delta, 'stale-while-revalidate': Delta, 'stale-if-error': Delta, 'no-cache': Qualified, 'no-store': Flag, 'no-transform': Flag, 'must-revalidate': Flag, 'proxy-revalidate': Flag, 'must-understand': Flag, immutable: Flag }),
         ),
     ),
 ) {

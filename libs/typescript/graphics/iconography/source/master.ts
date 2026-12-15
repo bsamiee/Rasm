@@ -27,7 +27,7 @@ const EVENT_ATTRIBUTES = new Set(
     ).flatMap((attributes) => [...attributes]),
 );
 const ACTIVE = { javascript: Function.constTrue, vbscript: Function.constTrue, data: ({ pathname }: URL) => Option.exists(Option.fromNullOr(MIMEType.parse(Array.headNonEmpty(String.split(pathname, ',')))), (media) => media.isHTML() || media.isXML()) } as const;
-const URI_ESCAPE = /[\t\r\n%#<>"{}|\\^`]/gu;
+const URI_ESCAPE = /[\t\n\r"#%<>\\^`\{\|\}]/gv;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -108,7 +108,7 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
         }));
         const paints = [...painted.flatMap(({ declarations }) => declarations), ...elements.filter(({ localName }) => localName === 'style').flatMap((element) => declarationsIn(parse(textOf(element))))].map(Struct.get('paint'));
         const classes = pipe(
-            elements.flatMap((element) => Option.toArray(Xml.attribute(element, '', 'class')).flatMap((value) => value.split(/\s+/u).filter(String.isNonEmpty))),
+            elements.flatMap((element) => Option.toArray(Xml.attribute(element, '', 'class')).flatMap((value) => value.split(/\s+/v).filter(String.isNonEmpty))),
             Array.dedupe,
             Array.sort(Order.String),
         );

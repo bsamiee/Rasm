@@ -7,16 +7,16 @@ import { CloudEventError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ATOM = String.raw`\w.~!$&'()*+,;=`;
+const URIC = String.raw`[\w!$&'\(\)*+,\-.\/:;=?@~]`;
 const ESCAPED = String.raw`%[\dA-Fa-f]{2}`;
-const PCHAR = `(?:[${ATOM}:@-]|${ESCAPED})`;
+const PCHAR = String.raw`(?:[${URIC}--[\/?]]|${ESCAPED})`;
 const SEGMENTS = `(?:/${PCHAR}*)*`;
-const QUERY = `(?:[${ATOM}:@/?-]|${ESCAPED})`;
+const QUERY = `(?:${URIC}|${ESCAPED})`;
 const URI_REFERENCE = new RegExp(
-    String.raw`^(?:(?<scheme>[A-Za-z][A-Za-z\d+.-]*):)?(?://(?:(?:[${ATOM}:-]|${ESCAPED})*@)?(?:\[(?:[\dA-Fa-f:.]+|[Vv][\dA-Fa-f]+\.[${ATOM}:-]+)\]|(?:[${ATOM}-]|${ESCAPED})*)(?::\d*)?${SEGMENTS}|/(?:${PCHAR}+${SEGMENTS})?|(?<=:)${PCHAR}+${SEGMENTS}|(?<!:)(?:[${ATOM}@-]|${ESCAPED})+${SEGMENTS})?(?:\?${QUERY}*)?(?:#${QUERY}*)?$`,
-    'u',
+    String.raw`^(?:(?<scheme>[A-Za-z][\d+\-.A-Za-z]*):)?(?://(?:(?:[${URIC}--[\/?@]]|${ESCAPED})*@)?(?:\[(?:[\d.:A-Fa-f]+|[Vv][\dA-Fa-f]+\.[${URIC}--[\/?@]]+)\]|(?:[${URIC}--[\/:?@]]|${ESCAPED})*)(?::\d*)?${SEGMENTS}|/(?:${PCHAR}+${SEGMENTS})?|(?<=:)${PCHAR}+${SEGMENTS}|(?<!:)(?:[${URIC}--[\/:?]]|${ESCAPED})+${SEGMENTS})?(?:\?${QUERY}*)?(?:#${QUERY}*)?$`,
+    'v',
 );
-const TIMESTAMP = /^(?<date>\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))T(?:[01]\d|2[0-3]):[0-5]\d:(?:[0-5]\d|(?<leap>60))(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u;
+const TIMESTAMP = /^(?<date>\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))T(?:[01]\d|2[0-3]):[0-5]\d:(?:[0-5]\d|(?<leap>60))(?:\.\d+)?(?:Z|[+\-](?:[01]\d|2[0-3]):[0-5]\d)$/v;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 
@@ -24,7 +24,7 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 
 const MediaType = Schema.Literals(['Unspecified', 'Json', 'Text', 'Protobuf', 'Binary']);
 const JsonText = Schema.fromJsonString(Schema.Unknown);
-const Text = Schema.String.check(Schema.isPattern(/^[^\p{Cc}\p{Cs}\p{Noncharacter_Code_Point}]*$/u, { expected: 'CloudEvents String without control characters, surrogates, or noncharacters' }));
+const Text = Schema.String.check(Schema.isPattern(/^[^\p{Cc}\p{Cs}\p{Noncharacter_Code_Point}]*$/v, { expected: 'CloudEvents String without control characters, surrogates, or noncharacters' }));
 const NonEmptyString = Text.check(Schema.isNonEmpty());
 const Integer = Schema.Finite.check(Schema.isInt32());
 const UriReference = Schema.String.check(Schema.isNonEmpty(), Schema.isPattern(URI_REFERENCE, { expected: 'RFC 3986 URI-reference' }));
@@ -62,7 +62,7 @@ const attributes = {
     subject: Schema.optionalKey(NonEmptyString),
     time: Schema.optionalKey(Timestamp),
 };
-const AttributeName = Schema.String.check(Schema.isPattern(/^[a-z\d]+$/u), Schema.makeFilter(Schema.Literals(['data', ...Struct.keys(attributes)]).pipe(Schema.is, Predicate.not), { expected: 'extension attribute name' }));
+const AttributeName = Schema.String.check(Schema.isPattern(/^[\da-z]+$/v), Schema.makeFilter(Schema.Literals(['data', ...Struct.keys(attributes)]).pipe(Schema.is, Predicate.not), { expected: 'extension attribute name' }));
 const decodeJson = Schema.decodeResult(JsonText);
 const encodeJson = Schema.encodeUnknownResult(JsonText);
 const decodeString = Schema.decodeUnknownResult(Schema.String);
@@ -92,7 +92,7 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
     static readonly UriReference = UriReference;
     static readonly Timestamp = Timestamp;
     static readonly AttributeName = AttributeName;
-    static readonly RecommendedAttributeName = AttributeName.check(Schema.isPattern(/^[a-z]/u), Schema.isMaxLength(20));
+    static readonly RecommendedAttributeName = AttributeName.check(Schema.isPattern(/^[a-z]/v), Schema.isMaxLength(20));
     static readonly AttributeValue = AttributeValue;
     static readonly JsonText = JsonText;
     static readonly encodeAttributes = Schema.encodeResult(Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Integer, Text, Schema.Uint8ArrayFromBase64, Schema.DateTimeUtcFromString])));
@@ -106,10 +106,7 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
                 Option.flatMap((type) =>
                     Record.findFirst({ Json: type.essence === 'application/json' || type.essence === 'text/json' || type.subtype.endsWith('+json'), Protobuf: type.essence === 'application/protobuf' || type.subtype.endsWith('+protobuf'), Text: type.type === 'text' || type.isXML() }, Function.identity),
                 ),
-                Option.match({
-                    onNone: () => (contentType === undefined ? ('Unspecified' as const) : ('Binary' as const)),
-                    onSome: ([tag]) => tag,
-                }),
+                Option.match({ onNone: () => (contentType === undefined ? ('Unspecified' as const) : ('Binary' as const)), onSome: ([tag]) => tag }),
             ),
     });
 
@@ -180,13 +177,7 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
     static readonly CurrentTraceState = Context.Reference<Option.Option<string>>('@rasm/cloudevents/event/CurrentTraceState', { defaultValue: Option.none });
 
     get spanAttributes(): Record.ReadonlyRecord<string, string> {
-        return {
-            [ATTR_CLOUDEVENTS_EVENT_ID]: this.id,
-            [ATTR_CLOUDEVENTS_EVENT_SOURCE]: this.source,
-            [ATTR_CLOUDEVENTS_EVENT_SPEC_VERSION]: this.specversion,
-            [ATTR_CLOUDEVENTS_EVENT_TYPE]: this.type,
-            ...Record.getSomes({ [ATTR_CLOUDEVENTS_EVENT_SUBJECT]: Option.fromUndefinedOr(this.subject) }),
-        };
+        return { [ATTR_CLOUDEVENTS_EVENT_ID]: this.id, [ATTR_CLOUDEVENTS_EVENT_SOURCE]: this.source, [ATTR_CLOUDEVENTS_EVENT_SPEC_VERSION]: this.specversion, [ATTR_CLOUDEVENTS_EVENT_TYPE]: this.type, ...Record.getSomes({ [ATTR_CLOUDEVENTS_EVENT_SUBJECT]: Option.fromUndefinedOr(this.subject) }) };
     }
 
     get traceContext() {

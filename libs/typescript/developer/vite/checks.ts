@@ -5,7 +5,7 @@ import { normalizePath, type Plugin, type Rolldown, searchForWorkspaceRoot } fro
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const NODE_MODULES = /(?:^|[\\/])node_modules(?:[\\/]|$)/u;
+const NODE_MODULES = /(?:^|[\/\\])node_modules(?:[\/\\]|$)/v;
 const LOCAL_CODES: ReadonlySet<Rolldown.RolldownLog['code']> = new Set(['CIRCULAR_DEPENDENCY', 'EVAL', 'MODULE_LEVEL_DIRECTIVE']);
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -51,7 +51,7 @@ const checks = (): Plugin => ({
     },
     resolveId: {
         order: 'pre',
-        filter: { id: /^#[^?]+\?.+/u },
+        filter: { id: /^#[^?]+\?.+/v },
         handler(source, importer, options) {
             const [path, ...query] = String.split(source, '?');
             return this.resolve(path, importer, { ...options, skipSelf: true }).then((resolved) => (resolved?.external === false ? { ...resolved, id: `${resolved.id}${resolved.id.includes('?') ? '&' : '?'}${query.join('?')}` } : resolved));

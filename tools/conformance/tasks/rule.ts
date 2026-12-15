@@ -14,7 +14,7 @@ import { Machine } from '#/machine';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const WINDOWS_EXTERNAL = /^(?:[A-Za-z]:[/\\]|\\\\)/u;
+const WINDOWS_EXTERNAL = /^(?:[A-Za-z]:[\/\\]|\\\\)/v;
 const CLEANER = `${NxWorkspace.library.name}:clean`;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -37,7 +37,7 @@ const collectStrings = (value: unknown, at: string): readonly (readonly [at: str
 const literalFolder = (pattern: string) => {
     const normalized = posix.normalize(normalizePath(pattern));
     const segments = Array.takeWhile(normalized.split('/'), (segment) => escapeGlob(segment) === segment);
-    return posix.normalize(segments.join('/') || posix.parse(normalized).root).replace(/(?<=.)\/$/u, '');
+    return posix.normalize(segments.join('/') || posix.parse(normalized).root).replace(/(?<=.)\/$/v, '');
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -79,14 +79,7 @@ const rule = createConformanceRule({
                     ),
                 }));
             const configured = cached.flatMap(({ node, target, configuration, id }) =>
-                Record.collect({ '': {}, ...configuration.configurations }, (named, options) => ({
-                    node,
-                    configuration,
-                    id,
-                    label: createTaskId(node.name, target, named),
-                    options,
-                    outputs: getOutputsForTargetAndConfiguration({ project: node.name, target, configuration: named }, {}, node),
-                })),
+                Record.collect({ '': {}, ...configuration.configurations }, (named, options) => ({ node, configuration, id, label: createTaskId(node.name, target, named), options, outputs: getOutputsForTargetAndConfiguration({ project: node.name, target, configuration: named }, {}, node) })),
             );
             const configuredOutputFolders = configured.flatMap(({ node, id, label, outputs }) => {
                 const included = outputs.filter((output) => !output.startsWith('!'));

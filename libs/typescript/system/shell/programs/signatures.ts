@@ -39,12 +39,12 @@ const shell = { roles: ['shell'] } as const;
 const script = { roles: ['script'] } as const;
 const scripts = { ...script, count: 'rest' } as const;
 const command = { roles: ['command'], count: 'rest' } as const;
-const paths = /\{(?:\/{1,2}|\/?\.)?\}/u;
-const replacements = /\{\d*(?:\/{1,2}|\/?\.)\}|\{\d+\}|\{[#%]\}|\{\d*=[\s\S]*?=\}/u;
+const paths = /\{(?:\/{1,2}|\/?\.)?\}/v;
+const replacements = /\{\d*(?:\/{1,2}|\/?\.)\}|\{\d+\}|\{[#%]\}|\{\d*=[\s\S]*?=\}/v;
 const placeholders = {
     fd: new RegExp(globalThis.String.raw`(?<literal>${paths.source}(?=\})|\{(?=\{)|\}(?=\}))[{}]|${paths.source}`, 'u'),
     parallel: new RegExp(globalThis.String.raw`\{\}|${replacements.source}`, 'u'),
-    plus: /\{\d*(?:\+\/|\+\.{1,3}|\.{2,3}|\/\.{2,3}|##|0[#%]|slot-1|seq-1|choose_k|uniq|slot|sshlogin|host|agrp|hgrp)\}|\{(?::-|:\d|[#%/^,])[^}]+\}/u,
+    plus: /\{\d*(?:\+\/|\+\.{1,3}|\.{2,3}|\/\.{2,3}|##|0[#%]|agrp|choose_k|hgrp|host|seq-1|slot|slot-1|sshlogin|uniq)\}|\{(?::-|:\d|[#%,\/^])[^\}]+\}/v,
 } as const;
 const wrapper = { operands: [command], interspersed: false } as const;
 
@@ -62,7 +62,7 @@ const interpret = (codes: readonly string[], ...rest: readonly Slot[]) => ({ ope
 
 // --- [SIGNATURES] ----------------------------------------------------------------------
 
-const findExec = { roles: ['command'], ends: [';', '+'], holes: /\{\}/u } as const;
+const findExec = { roles: ['command'], ends: [';', '+'], holes: /\{\}/v } as const;
 const findOk = { ...findExec, ends: [';'] } as const;
 const fdExec = { ...findOk, holes: placeholders.fd, appends: true } as const;
 const cargoFmt = { flags: flag({ none: '--check --all', one: '-p|--package --manifest-path --message-format' }), values: { '--manifest-path': file } } as const;
@@ -242,10 +242,7 @@ const signatures: readonly Row[] = [
     { name: 'pytest', aliases: ['ty'], operands: [trees] },
     { name: 'mypy', aliases: ['refurb'], flags: flag({ one: '--cache-dir --config-file --python-version' }), operands: [trees] },
     { name: 'vitest', flags: flag({ one: '-c|--config -r|--root -t|--testNamePattern --dir --exclude --mode --project --repeats --reporter --shard' }) },
-    {
-        name: 'playwright',
-        flags: flag({ one: '-c|--config -g|--grep -G|--grep-invert -j|--workers --add-reporter --browser --global-timeout --last-failed-file --max-failures --output --project --repeat-each --reporter --retries --shard --test-list --test-list-invert --timeout --trace --tsconfig' }),
-    },
+    { name: 'playwright', flags: flag({ one: '-c|--config -g|--grep -G|--grep-invert -j|--workers --add-reporter --browser --global-timeout --last-failed-file --max-failures --output --project --repeat-each --reporter --retries --shard --test-list --test-list-invert --timeout --trace --tsconfig' }) },
     { name: 'analyzeHeadless', flags: flag({ one: '-import -process -log -scriptlog -scriptPath -propertiesPath -preScript -postScript -processor -cspec -loader -analysisTimeoutPerFile -keystore -max-cpu -librarySearchPaths' }) },
     { name: 'stubgen', flags: flag({ one: '-o|--output' }), values: { '-o': folder }, operands: [files] },
     { name: 'tsc', values: { '-p': file, '--outDir': folder }, operands: [files] },

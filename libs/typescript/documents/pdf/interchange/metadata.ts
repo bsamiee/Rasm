@@ -28,14 +28,11 @@ const FRESH: readonly Xml.Event[] = [
     ...Xml.toEvents({ name: 'x:xmpmeta', namespace: NAMESPACES.x, localName: 'xmpmeta', attributes: { 'xmlns:x': NAMESPACES.x }, children: [{ name: 'rdf:RDF', namespace: NAMESPACES.rdf, localName: 'RDF', attributes: { 'xmlns:rdf': NAMESPACES.rdf }, children: [] }] }),
     PACKET.end,
 ];
-const DATE = /^(?:D:)?(?<year>\d{4})(?<month>\d{2})?(?<day>\d{2})?(?<hour>\d{2})?(?<minute>\d{2})?(?<second>\d{2})?(?:(?<zone>[+\-Z])(?<zoneHour>\d{2})?'?(?<zoneMinute>\d{2})?'?)?$/u;
+const DATE = /^(?:D:)?(?<year>\d{4})(?<month>\d{2})?(?<day>\d{2})?(?<hour>\d{2})?(?<minute>\d{2})?(?<second>\d{2})?(?:(?<zone>[+\-Z])(?<zoneHour>\d{2})?'?(?<zoneMinute>\d{2})?'?)?$/v;
 const ZONES: Record.ReadonlyRecord<string, number> = { '+': 1, '-': -1, Z: 0 };
 const PERMISSIONS = { print: true, copy: true, edit: true, annotate: true, form: true, accessibility: true, assemble: true, 'print-hq': true } as const satisfies Record<DocumentPermission, true>;
 const CONTAINERS = { Alt: { 'xml:lang': 'x-default' }, Seq: {}, Bag: {} } as const satisfies Record<string, Record.ReadonlyRecord<string, string>>;
-const ENTRIES = {
-    Text: { read: PdfObject.text, write: (document: PDFDocument, value: string) => document.newString(value) },
-    Name: { read: PdfObject.named, write: (document: PDFDocument, value: string) => document.newName(value) },
-} as const;
+const ENTRIES = { Text: { read: PdfObject.text, write: (document: PDFDocument, value: string) => document.newString(value) }, Name: { read: PdfObject.named, write: (document: PDFDocument, value: string) => document.newName(value) } } as const;
 const FIELDS = {
     Title: { prefix: 'dc', name: 'title', container: Option.some('Alt'), entry: 'Text' },
     Author: { prefix: 'dc', name: 'creator', container: Option.some('Seq'), entry: 'Text' },
@@ -50,7 +47,7 @@ const FIELDS = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const seconds = (instant: DateTime.Utc) => instant.pipe(DateTime.startOf('second'), DateTime.formatIso).replace(/\.\d+(?=Z$)/u, '');
+const seconds = (instant: DateTime.Utc) => instant.pipe(DateTime.startOf('second'), DateTime.formatIso).replace(/\.\d+(?=Z$)/v, '');
 
 const PdfDate = Schema.String.pipe(
     Schema.decodeTo(Schema.DateTimeUtc, {
@@ -64,7 +61,7 @@ const PdfDate = Schema.String.pipe(
                 Effect.mapError(() => new SchemaIssue.InvalidValue({ expected: 'ISO 32000-2 date' }, text, options)),
             ),
         ),
-        encode: SchemaGetter.transform((instant) => `D:${seconds(instant).replaceAll(/[-:T]/gu, '')}`),
+        encode: SchemaGetter.transform((instant) => `D:${seconds(instant).replaceAll(/[\-:T]/gv, '')}`),
     }),
 );
 
@@ -90,14 +87,7 @@ const Entries = PdfDate.pipe(spelled, Schema.Struct);
 const Statements = XmpDate.pipe(spelled, Schema.Struct);
 
 class OutputIntent extends Schema.Opaque<OutputIntent>()(
-    Schema.Struct({
-        subtype: Schema.String,
-        condition: Schema.Option(Schema.String),
-        identifier: Schema.Option(Schema.String),
-        registry: Schema.Option(Schema.String),
-        info: Schema.Option(Schema.String),
-        profile: Schema.Option(Schema.Struct({ components: Schema.Int })),
-    }),
+    Schema.Struct({ subtype: Schema.String, condition: Schema.Option(Schema.String), identifier: Schema.Option(Schema.String), registry: Schema.Option(Schema.String), info: Schema.Option(Schema.String), profile: Schema.Option(Schema.Struct({ components: Schema.Int })) }),
 ) {}
 
 class Properties extends Schema.Opaque<Properties>()(
@@ -116,14 +106,7 @@ class Properties extends Schema.Opaque<Properties>()(
     }),
 ) {}
 
-class Changes extends Schema.Opaque<Changes>()(
-    Schema.Struct({
-        info: Schema.optionalKey(Info),
-        language: Schema.optionalKey(Locale),
-        claims: Standard.pipe(Schema.Array, Schema.optionalKey),
-        displayTitle: Schema.optionalKey(Schema.Boolean),
-    }),
-) {}
+class Changes extends Schema.Opaque<Changes>()(Schema.Struct({ info: Schema.optionalKey(Info), language: Schema.optionalKey(Locale), claims: Standard.pipe(Schema.Array, Schema.optionalKey), displayTitle: Schema.optionalKey(Schema.Boolean) })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -168,17 +151,10 @@ const bindings = (scope: Xml.Namespaces | undefined): Record.ReadonlyRecord<stri
 const binding = (scope: Record.ReadonlyRecord<string, string>, namespace: string, prefix: string): { readonly prefix: string; readonly declarations: Record.ReadonlyRecord<string, string> } =>
     Option.match(
         Record.findFirst(scope, (uri, bound) => uri === namespace && String.isNonEmpty(bound)),
-        {
-            onSome: ([bound]) => ({ prefix: bound, declarations: {} }),
-            onNone: () => ({ prefix, declarations: { [prefix]: namespace } }),
-        },
+        { onSome: ([bound]) => ({ prefix: bound, declarations: {} }), onNone: () => ({ prefix, declarations: { [prefix]: namespace } }) },
     );
 
-const declared = (holder: Xml.Element, declarations: Record.ReadonlyRecord<string, string>): Xml.Element => ({
-    ...holder,
-    attributes: { ...holder.attributes, ...Record.mapKeys(declarations, (prefix) => ['xmlns', prefix].filter(String.isNonEmpty).join(':')) },
-    namespaces: { declarations, parent: holder.namespaces },
-});
+const declared = (holder: Xml.Element, declarations: Record.ReadonlyRecord<string, string>): Xml.Element => ({ ...holder, attributes: { ...holder.attributes, ...Record.mapKeys(declarations, (prefix) => ['xmlns', prefix].filter(String.isNonEmpty).join(':')) }, namespaces: { declarations, parent: holder.namespaces } });
 
 const moved = (namespaces: Xml.Namespaces | undefined) => {
     const bound = bindings(namespaces);
@@ -245,32 +221,21 @@ const identifications = (described: readonly Xml.Element[]) =>
 
 const strike =
     (namespace: string, name: Option.Option<string>) =>
-    (description: Xml.Element): Xml.Element => ({
-        ...description,
-        attributes: Record.filter(description.attributes, (_, key) => !Option.exists(resolved(description, key), named(namespace, name))),
-        children: description.children.filter(Predicate.not(child(namespace, name))),
-    });
+    (description: Xml.Element): Xml.Element => ({ ...description, attributes: Record.filter(description.attributes, (_, key) => !Option.exists(resolved(description, key), named(namespace, name))), children: description.children.filter(Predicate.not(child(namespace, name))) });
 
 const unpacked = (events: readonly Xml.Event[]) =>
     Stream.fromIterable(events).pipe(
         Stream.pipeThroughChannel(Xml.elements(['*'])),
         Stream.runHead,
         Effect.flatMap(Effect.fromOption),
-        Effect.map((root) => ({
-            prolog: Array.takeWhile(events, Predicate.not(Predicate.isTagged('StartElement'))),
-            root,
-            epilog: pipe(events, Array.reverse, Array.takeWhile(Predicate.not(Predicate.isTagged('EndElement'))), Array.reverse),
-        })),
+        Effect.map((root) => ({ prolog: Array.takeWhile(events, Predicate.not(Predicate.isTagged('StartElement'))), root, epilog: pipe(events, Array.reverse, Array.takeWhile(Predicate.not(Predicate.isTagged('EndElement'))), Array.reverse) })),
     );
 
 const current = Effect.fnUntraced(function* (document: PDFDocument) {
     const { stored, entries } = yield* Effect.try({
         try: () => {
             const trailer = document.getTrailer();
-            return {
-                stored: Option.liftPredicate(trailer.get('Root', 'Metadata'), (stream) => stream.isStream()).pipe(Option.map((stream) => stream.readStream().asUint8Array())),
-                entries: Record.getSomes(Record.map(FIELDS, ({ entry }, key) => ENTRIES[entry].read(trailer.get('Info', key)))),
-            };
+            return { stored: Option.liftPredicate(trailer.get('Root', 'Metadata'), (stream) => stream.isStream()).pipe(Option.map((stream) => stream.readStream().asUint8Array())), entries: Record.getSomes(Record.map(FIELDS, ({ entry }, key) => ENTRIES[entry].read(trailer.get('Info', key)))) };
         },
         catch: PdfError.from(ENGINE, 'document information'),
     });
@@ -413,10 +378,7 @@ const Metadata = {
                     namespace: NAMESPACES[field.prefix],
                     prefix: field.prefix,
                     name: field.name,
-                    value: Option.match(field.container, {
-                        onNone: () => value,
-                        onSome: (kind) => ({ kind, items: (bound: string, namespaces: Xml.Namespaces | undefined) => [{ name: `${bound}:li`, namespace: NAMESPACES.rdf, localName: 'li', attributes: CONTAINERS[kind], namespaces, children: [value] }] }),
-                    }),
+                    value: Option.match(field.container, { onNone: () => value, onSome: (kind) => ({ kind, items: (bound: string, namespaces: Xml.Namespaces | undefined) => [{ name: `${bound}:li`, namespace: NAMESPACES.rdf, localName: 'li', attributes: CONTAINERS[kind], namespaces, children: [value] }] }) }),
                 })),
                 ...claimed.flatMap(({ claim }) => Record.toEntries(claim.properties).map(([name, value]) => ({ namespace: claim.namespace, prefix: claim.prefix, name, value }))),
                 ...Option.toArray(schemas)

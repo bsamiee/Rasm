@@ -13,7 +13,7 @@ const MANIFEST = 'manifest.yml';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const packageName = (archive: string) => /^(?<name>[\w-]+)-\d+\./u.exec(archive)?.groups?.['name']?.toLowerCase();
+const packageName = (archive: string) => /^(?<name>[\w\-]+)-\d+\./v.exec(archive)?.groups?.['name']?.toLowerCase();
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -23,9 +23,7 @@ const packYak = executor(
         outputPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative directory receiving the new Yak archives in place of earlier ones' }),
         platform: executor.defaulted(Schema.Literals(['mac', 'win', 'any']), 'any', 'Yak --platform target derived from MSBuild SupportedPlatform'),
         outputs: executor.outputs,
-    }).annotate({
-        description: "Builds a Rhino Yak archive from the project's publish directory for its supported platforms",
-    }),
+    }).annotate({ description: "Builds a Rhino Yak archive from the project's publish directory for its supported platforms" }),
     function* ({ source, outputPath, platform, __unparsed__ }, { files, project, root }) {
         const fs = yield* FileSystem.FileSystem;
         const published = yield* UndefinedOr.match(source, {
@@ -43,10 +41,7 @@ const packYak = executor(
             Effect.mapError(() => new Cause.NoSuchElementError(`${published}: ${MANIFEST} missing in publish output`)),
         );
         const stage = yield* fs.makeTempDirectoryScoped();
-        yield* Effect.tryPromise({
-            try: () => cp(published, stage, { recursive: true, dereference: true, filter: (at) => extname(at).toLowerCase() !== '.yak' }),
-            catch: (cause) => new Cause.UnknownError(cause, `Failed to stage Yak package from ${published}`),
-        });
+        yield* Effect.tryPromise({ try: () => cp(published, stage, { recursive: true, dereference: true, filter: (at) => extname(at).toLowerCase() !== '.yak' }), catch: (cause) => new Cause.UnknownError(cause, `Failed to stage Yak package from ${published}`) });
         yield* run(['yak', 'build', '--platform', platform, ...__unparsed__], { cwd: stage });
         const [built] = yield* fs.glob(YAK_ARCHIVES, { root: stage }).pipe(Effect.filterOrFail(Predicate.isTupleOf(1), () => new Cause.NoSuchElementError(`yak build must write one .yak archive from ${published}`)));
         const name = yield* Effect.fromNullishOr(packageName(built)).pipe(Effect.mapError(() => new Cause.IllegalArgumentError(`Invalid Yak archive filename: ${built}`)));

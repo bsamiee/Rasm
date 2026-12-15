@@ -20,26 +20,16 @@ type Source = { readonly document: PDFDocument; readonly index: number } | Displ
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const STEXT = {
-    character: { Strikeout: 1, Underline: 2, Synthetic: 4, Bold: 8, Filled: 16, Stroked: 32, Clipped: 64, UnicodeIsCid: 128, UnicodeIsGid: 256, SyntheticLarge: 512, Highlight: 1024 },
-    joined: 1,
-    visual: 3,
-} as const;
-const MARK = /\p{M}/u;
-const MARKS = new RegExp(MARK, 'gu');
-const SPACE = /\s+/u;
+const STEXT = { character: { Strikeout: 1, Underline: 2, Synthetic: 4, Bold: 8, Filled: 16, Stroked: 32, Clipped: 64, UnicodeIsCid: 128, UnicodeIsGid: 256, SyntheticLarge: 512, Highlight: 1024 }, joined: 1, visual: 3 } as const;
+const MARK = /\p{M}/v;
+const MARKS = new RegExp(MARK, 'gv');
+const SPACE = /\s+/v;
 const AXIS = { rows: ({ minY, maxY }: Box) => ({ start: minY, end: maxY }), columns: ({ minX, maxX }: Box) => ({ start: minX, end: maxX }) } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Bounds = Schema.TemplateLiteralParser([Schema.Finite, ' ', Schema.Finite, ' ', Schema.Finite, ' ', Schema.Finite]).pipe(
-    Schema.decodeTo(
-        Box,
-        SchemaTransformation.transform({
-            decode: ([minX, , minY, , maxX, , maxY]) => Struct.pick(Box.fromBounds({ minX, minY, maxX, maxY }), ['x', 'y', 'width', 'height']),
-            encode: ({ x, y, width, height }) => [x, ' ', y, ' ', x + width, ' ', y + height] as const,
-        }),
-    ),
+    Schema.decodeTo(Box, SchemaTransformation.transform({ decode: ([minX, , minY, , maxX, , maxY]) => Struct.pick(Box.fromBounds({ minX, minY, maxX, maxY }), ['x', 'y', 'width', 'height']), encode: ({ x, y, width, height }) => [x, ' ', y, ' ', x + width, ' ', y + height] as const })),
 );
 
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
@@ -62,13 +52,10 @@ const Justification = Schema.Literals(['Unknown', 'Left', 'Center', 'Right', 'Fu
 
 const ReadingOrder = Schema.Literals(['Content', 'Structure', 'Geometric']);
 
-const HexNumber = Schema.String.check(Schema.isPattern(/^#?[\da-f]+$/u)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.transform({ decode: (text) => Number.Number.parseInt(text.replace('#', ''), 16), encode: (value) => value.toString(16) })));
+const HexNumber = Schema.String.check(Schema.isPattern(/^#?[\da-f]+$/v)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.transform({ decode: (text) => Number.Number.parseInt(text.replace('#', ''), 16), encode: (value) => value.toString(16) })));
 
 const Positions = Schema.String.pipe(
-    Schema.decodeTo(Schema.Array(Schema.FiniteFromString).pipe(Schema.refine(Array.isReadonlyArrayNonEmpty)), {
-        decode: SchemaGetter.transform((text: string) => text.split(' ').filter(String.isNonEmpty)),
-        encode: SchemaGetter.transform((values: readonly string[]) => values.join(' ')),
-    }),
+    Schema.decodeTo(Schema.Array(Schema.FiniteFromString).pipe(Schema.refine(Array.isReadonlyArrayNonEmpty)), { decode: SchemaGetter.transform((text: string) => text.split(' ').filter(String.isNonEmpty)), encode: SchemaGetter.transform((values: readonly string[]) => values.join(' ')) }),
 );
 
 const Bit = Schema.Literals(['0', '1']).transform([false, true]);
@@ -107,7 +94,7 @@ class StextLine extends Schema.Opaque<StextLine>()(
             Schema.Union([
                 Schema.Struct({ name: Schema.String, ...FontFields }),
                 Schema.Struct({
-                    name: Schema.String.check(Schema.isPattern(/^(?:[\dA-F]{2})*$/u)).pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transform({ decode: (hex) => new TextDecoder().decode(Uint8Array.fromHex(hex)), encode: (name) => new TextEncoder().encode(name).toHex().toUpperCase() }))),
+                    name: Schema.String.check(Schema.isPattern(/^(?:[\dA-F]{2})*$/v)).pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transform({ decode: (hex) => new TextDecoder().decode(Uint8Array.fromHex(hex)), encode: (name) => new TextEncoder().encode(name).toHex().toUpperCase() }))),
                     ...FontFields,
                 }).pipe(Schema.encodeKeys({ name: 'hexname' })),
             ]),
@@ -115,26 +102,13 @@ class StextLine extends Schema.Opaque<StextLine>()(
     }),
 ) {}
 
-class Run extends Schema.Class<Run, { readonly brand: unique symbol }>('Run')({
-    direction: TextDirection,
-    font: Schema.Struct({ name: Schema.String, size: Schema.Finite }),
-    color: Color,
-    bounds: Box,
-    characters: Schema.NonEmptyArray(Character),
-}) {
+class Run extends Schema.Class<Run, { readonly brand: unique symbol }>('Run')({ direction: TextDirection, font: Schema.Struct({ name: Schema.String, size: Schema.Finite }), color: Color, bounds: Box, characters: Schema.NonEmptyArray(Character) }) {
     text(): string {
         return this.characters.map(Struct.get('text')).join('');
     }
 }
 
-class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')({
-    bounds: Box,
-    writing: Writing,
-    baseline: Point,
-    joined: Schema.Boolean,
-    runs: Schema.Array(Run),
-    segmenter: Segmenter,
-}) {
+class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')({ bounds: Box, writing: Writing, baseline: Point, joined: Schema.Boolean, runs: Schema.Array(Run), segmenter: Segmenter }) {
     static readonly fromStext = ({ bbox, wmode, dir, flags, children }: StextLine, base: Option.Option<TextDirection>, segmenter: Intl.Segmenter): Line => {
         const stream = Array.flatMap(children, ({ name, size, children: characters }) => Array.map(characters, (character) => ({ ...character, font: { name, size } })));
         const content = stream.some(({ bidi }) => bidi === STEXT.visual)
@@ -330,24 +304,13 @@ class StextOptions extends Schema.Opaque<StextOptions>()(
     }),
 ) {}
 
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({
-        ...StextOptions.fields,
-        direction: Schema.optionalKey(TextDirection),
-        order: Schema.optionalKey(ReadingOrder),
-        locale: Schema.optionalKey(Locale),
-    }),
-) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct({ ...StextOptions.fields, direction: Schema.optionalKey(TextDirection), order: Schema.optionalKey(ReadingOrder), locale: Schema.optionalKey(Locale) })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeStextNode = Schema.decodeUnknownEffect(StextTree);
 
-const encoded = (xml: Xml.Element): Readonly<Record<string, unknown>> => ({
-    ...xml.attributes,
-    _tag: xml.name,
-    children: xml.children.filter((node): node is Xml.Element => !Predicate.isString(node)).map(encoded),
-});
+const encoded = (xml: Xml.Element): Readonly<Record<string, unknown>> => ({ ...xml.attributes, _tag: xml.name, children: xml.children.filter((node): node is Xml.Element => !Predicate.isString(node)).map(encoded) });
 
 const decoded = (children: readonly unknown[]): Effect.Effect<readonly (typeof StextTree.Type)[], Schema.SchemaError> => Effect.forEach(children, (child) => decodeStextNode(child));
 

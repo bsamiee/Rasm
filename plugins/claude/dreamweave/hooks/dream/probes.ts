@@ -5,26 +5,17 @@ import { Memories } from '#/hooks/state/memories';
 
 const STALE_TRIED_AGE = Duration.days(60);
 const ENCODER = new TextEncoder();
-const FENCED_CODE = /^```[^\n]*\n[\s\S]*?^```/gmu;
-const WIKILINK = /\[\[(?<raw>[^[\]\n]+)\]\]/gu;
-const SOURCED_BLOCK = /\(sourced:(?<entries>[^)\n]+)\)/gu;
-const TRIED_DATE = /\(tried\s+(?<date>\d{4}-\d{2}-\d{2})\)/gu;
-const RETIRED_TRIGGERS = /^triggers:/mu;
-const TOP_LEVEL_TYPE = /^type:/mu;
-const REQUIRED_METADATA = [/^[ \t]+node_type:/mu, /^[ \t]+modified:/mu, /^[ \t]+originSessionId:/mu] as const;
+const FENCED_CODE = /^```[^\n]*\n[\s\S]*?^```/gmv;
+const WIKILINK = /\[\[(?<raw>[^\n\[\]]+)\]\]/gv;
+const SOURCED_BLOCK = /\(sourced:(?<entries>[^\n\)]+)\)/gv;
+const TRIED_DATE = /\(tried\s+(?<date>\d{4}-\d{2}-\d{2})\)/gv;
+const RETIRED_TRIGGERS = /^triggers:/mv;
+const TOP_LEVEL_TYPE = /^type:/mv;
+const REQUIRED_METADATA = [/^[\t ]+node_type:/mv, /^[\t ]+modified:/mv, /^[\t ]+originSessionId:/mv] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const analyze = Effect.fnUntraced(function* (
-    folder: string,
-    {
-        repoRoot,
-        recallStats,
-    }: {
-        readonly repoRoot: Option.Option<string>;
-        readonly recallStats: { readonly total: number; readonly counts: Record.ReadonlyRecord<string, number> };
-    },
-) {
+const analyze = Effect.fnUntraced(function* (folder: string, { repoRoot, recallStats }: { readonly repoRoot: Option.Option<string>; readonly recallStats: { readonly total: number; readonly counts: Record.ReadonlyRecord<string, number> } }) {
     const [memories, fs, path, now] = yield* Effect.all([Memories, FileSystem.FileSystem, Path.Path, DateTime.now]);
     const files = yield* memories.listFiles(folder);
     const stems = new Set(files.map(Struct.get('stem')));
@@ -37,7 +28,7 @@ const analyze = Effect.fnUntraced(function* (
         Effect.fnUntraced(function* ({ stem, fullPath }) {
             const raw = yield* fs.readFileString(fullPath);
             const bytes = ENCODER.encode(raw).byteLength;
-            const lines = raw.split(/\r?\n/u);
+            const lines = raw.split(/\r?\n/v);
             const closing = lines[0] === '---' ? lines.slice(1, 30).indexOf('---') : -1;
             const frontmatter = closing === -1 ? '' : lines.slice(1, closing + 1).join('\n');
             const body = closing === -1 ? raw : lines.slice(closing + 2).join('\n');
@@ -49,14 +40,14 @@ const analyze = Effect.fnUntraced(function* (
             const candidates = Array.dedupe(
                 [...prose.matchAll(SOURCED_BLOCK)].flatMap(({ groups }) =>
                     (groups?.['entries'] ?? '')
-                        .split(/[,;]/u)
+                        .split(/[,;]/v)
                         .map((part) =>
                             part
                                 .trim()
-                                .replaceAll(/^`|`$/gu, '')
-                                .replace(/:L?\d+(?:-L?\d+)?$/u, ''),
+                                .replaceAll(/^`|`$/gv, '')
+                                .replace(/:L?\d+(?:-L?\d+)?$/v, ''),
                         )
-                        .filter((candidate) => candidate !== '' && !/^(?:https?:\/\/|@|\/)/u.test(candidate) && candidate.includes('/') && !candidate.includes(' ') && !candidate.includes('*')),
+                        .filter((candidate) => candidate !== '' && !/^(?:https?:\/\/|@|\/)/v.test(candidate) && candidate.includes('/') && !candidate.includes(' ') && !candidate.includes('*')),
                 ),
             );
             const deadPaths = yield* Option.match(repoRoot, {
@@ -80,17 +71,7 @@ const analyze = Effect.fnUntraced(function* (
                 const date = groups?.['date'] ?? '';
                 return Option.exists(DateTime.make(date), (parsed) => parsed.pipe(DateTime.distance(now), Duration.isGreaterThan(STALE_TRIED_AGE))) ? [{ stem, date }] : [];
             });
-            return {
-                stem,
-                bytes,
-                oversized: bytes > 4096,
-                brokenLinks,
-                deadPaths,
-                missingMetadata: REQUIRED_METADATA.some((pattern) => !pattern.test(frontmatter)),
-                retiredTriggers: RETIRED_TRIGGERS.test(frontmatter),
-                topLevelType: TOP_LEVEL_TYPE.test(frontmatter),
-                staleTried,
-            };
+            return { stem, bytes, oversized: bytes > 4096, brokenLinks, deadPaths, missingMetadata: REQUIRED_METADATA.some((pattern) => !pattern.test(frontmatter)), retiredTriggers: RETIRED_TRIGGERS.test(frontmatter), topLevelType: TOP_LEVEL_TYPE.test(frontmatter), staleTried };
         }),
         { concurrency: 'unbounded' },
     );

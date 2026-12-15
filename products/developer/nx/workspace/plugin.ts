@@ -97,7 +97,7 @@ const plugin = Plugin({
                           ),
                       );
                       const conformanceProjects = Array.dedupe([...ruleFolders.flatMap((folders) => Array.fromNullishOr(folders.find(isProject))), ...pluginFolders].map((folder) => readProjectName(folder)));
-                      const ecosystemInputs = registeredPlugins.flatMap((specifier) => PLUGIN_CONFORMANCE_INPUTS[specifier.replace(/^(?:@[^/]+\/)?nx-/u, '')] ?? []);
+                      const ecosystemInputs = registeredPlugins.flatMap((specifier) => PLUGIN_CONFORMANCE_INPUTS[specifier.replace(/^(?:@[^\/]+\/)?nx-/v, '')] ?? []);
                       const commands = [
                           ...(flake ? [{ apply: Array.make('nix', 'flake', 'update'), preview: Array.make('nix', 'flake', 'update', '--output-lock-file', '/dev/stdout') }] : []),
                           ...(workflows.length > 0 ? [{ apply: Array.make('bash', '-c', UPDATE_ACTIONS, 'actions', 'apply', ...workflows), preview: Array.make('bash', '-c', UPDATE_ACTIONS, 'actions', 'preview', ...workflows) }] : []),
@@ -162,7 +162,7 @@ const plugin = Plugin({
             const results = Record.values(taskResults);
             yield* Effect.forEach(
                 results.filter(({ status }) => status === 'failure' || status === 'stopped'),
-                ({ task: { id }, status, code }) => Console.log(`::error title=${id.replaceAll(/[%\r\n:,]/gu, encodeURIComponent)}::${`${id} ended in ${status} with exit code ${code}`.replaceAll(/[%\r\n]/gu, encodeURIComponent)}`),
+                ({ task: { id }, status, code }) => Console.log(`::error title=${id.replaceAll(/[\n\r%,:]/gv, encodeURIComponent)}::${`${id} ended in ${status} with exit code ${code}`.replaceAll(/[\n\r%]/gv, encodeURIComponent)}`),
                 { discard: true },
             ).pipe(Effect.when(Config.withDefault(Config.Boolean('GITHUB_ACTIONS'), false)));
             const clean = results.find(({ status, task: { projectRoot, target } }) => status === 'success' && projectRoot === '.' && target.target === targetName('clean') && target.configuration === 'cache');

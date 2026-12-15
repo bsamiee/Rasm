@@ -12,7 +12,7 @@ import { Csv } from 'effect/encoding';
 
 const PAIRED_SAMPLES = 500;
 const P_CORE_FLOOR = 0.98;
-const CALLGRIND_CASE = /^case_(?<index>\d+)$/u;
+const CALLGRIND_CASE = /^case_(?<index>\d+)$/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -89,7 +89,7 @@ const readCriterion = (directory: string) =>
             ),
         ),
     );
-const listTango = (binary: string, cwd: string) => run([binary, 'list'], { cwd }).pipe(Effect.map(({ stdout }) => stdout.trim().split(/\r?\n/u).filter(String.isNonEmpty).toSorted()));
+const listTango = (binary: string, cwd: string) => run([binary, 'list'], { cwd }).pipe(Effect.map(({ stdout }) => stdout.trim().split(/\r?\n/v).filter(String.isNonEmpty).toSorted()));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -98,7 +98,7 @@ const bench = Object.assign(
         Schema.Struct({
             cwd: Schema.NonEmptyString.annotate({ description: 'Cargo workspace root relative to the Nx workspace root' }),
             package: Schema.NonEmptyString.annotate({ description: 'Selected Cargo package' }),
-            targets: Schema.NonEmptyArray(Schema.Struct({ name: Schema.NonEmptyString.check(Schema.isPattern(/^(?!\.{1,2}$)[^\\/]+$/u)), profile: Harness })).annotate({ description: 'Benchmark targets with instrumented or timing harness profiles' }),
+            targets: Schema.NonEmptyArray(Schema.Struct({ name: Schema.NonEmptyString.check(Schema.isPattern(/^(?!\.{1,2}$)[^\/\\]+$/v)), profile: Harness })).annotate({ description: 'Benchmark targets with instrumented or timing harness profiles' }),
             outputDir: Schema.NonEmptyString.annotate({ description: 'Directory relative to the workspace root for fresh raw benchmark reports' }),
             profile: executor.defaulted(Schema.Literals([...Harness.literals, 'smoke']), 'timing', 'Harness profile measured, smoke running the timing targets once ungated'),
             pairedBaseline: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Tango binary relative to the workspace root measured as the paired base in place of the merge-base build' }),
@@ -165,7 +165,7 @@ const bench = Object.assign(
                 });
 
                 const runInstructions = Effect.fnUntraced(function* () {
-                    const ids = yield* run([...prefix, '--bench', 'timing', '--', '--list'], { cwd: directory, stderr: 'inherit' }).pipe(Effect.map(({ stdout }) => Array.filterMap(stdout.split(/\r?\n/u), (line) => Result.fromNullishOr(/^(?<id>.+): benchmark$/u.exec(line)?.groups?.['id'], () => undefined))));
+                    const ids = yield* run([...prefix, '--bench', 'timing', '--', '--list'], { cwd: directory, stderr: 'inherit' }).pipe(Effect.map(({ stdout }) => Array.filterMap(stdout.split(/\r?\n/v), (line) => Result.fromNullishOr(/^(?<id>.+): benchmark$/v.exec(line)?.groups?.['id'], () => undefined))));
                     yield* run([...command, '--', ...__unparsed__], { ...inherited, env: { GUNGRAUN_HOME: folder, GUNGRAUN_SAVE_SUMMARY: 'json' } });
                     const decodeSummary = Effect.fnUntraced(function* (file: string) {
                         const { id, profiles } = yield* readJson(CallgrindSummary, file);
@@ -198,10 +198,7 @@ const bench = Object.assign(
                             decoded.map(({ entry, digest, threads, values, ratio }): Suite['benchmarks'][number] => {
                                 const rules = NATIVE_RULES[mode].flatMap(([key, budget, unit, pooled]): readonly (readonly [string, Metric])[] => {
                                     const exact = mode === 'alloc' && threads === 'one' && (key === 'alloc_count' || key === 'alloc_bytes' || key === 'realloc_count');
-                                    return UndefinedOr.match(values[key], {
-                                        onUndefined: () => [],
-                                        onDefined: (samples) => [[key, { samples, polarity: 'lower', budget: threads === 'pool' ? (pooled ?? budget) : budget, ...(exact && { sampling: 'exact' }), ...(unit !== undefined && { unit }) }]],
-                                    });
+                                    return UndefinedOr.match(values[key], { onUndefined: () => [], onDefined: (samples) => [[key, { samples, polarity: 'lower', budget: threads === 'pool' ? (pooled ?? budget) : budget, ...(exact && { sampling: 'exact' }), ...(unit !== undefined && { unit }) }]] });
                                 });
                                 return {
                                     name: entry,

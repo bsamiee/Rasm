@@ -26,7 +26,7 @@ const install = executor(Schema.Struct({}).annotate({ description: 'Installs the
     yield* Effect.forEach(
         found,
         Effect.fnUntraced(function* ({ manifest, folder }) {
-            const entries = files.flatMap((source) => Option.firstSomeOf([Option.liftPredicate(posix.relative(folder, source), NxWorkspace.isContained), Option.fromNullishOr(/(?<=^|\/)[^/]*\.uxpaddon(?=\/|$).*/u.exec(source)?.[0])]).pipe(Option.product(Option.some(path.join(root, source))), Option.toArray));
+            const entries = files.flatMap((source) => Option.firstSomeOf([Option.liftPredicate(posix.relative(folder, source), NxWorkspace.isContained), Option.fromNullishOr(/(?<=^|\/)[^\/]*\.uxpaddon(?=\/|$).*/v.exec(source)?.[0])]).pipe(Option.product(Option.some(path.join(root, source))), Option.toArray));
             const [{ target, registries, earlier }, payload, staged] = yield* Effect.all([UxpPackage.planInstall(manifest), deliver.stage(entries), fs.makeTempDirectoryScoped()]);
             const written = yield* Effect.forEach(
                 registries,

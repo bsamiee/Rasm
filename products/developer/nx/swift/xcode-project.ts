@@ -39,11 +39,11 @@ const BRACE_DELTA: Record.ReadonlyRecord<string, number> = { '{': 1, '}': -1 };
 const RESOLVED_SETTINGS = ['INFOPLIST_FILE', 'CODE_SIGN_ENTITLEMENTS'] as const;
 const APPLICATION_TYPES = new Set(['application', 'com.apple.product-type.application']);
 const VIRTUAL_PREFIXES = ['<PRODUCTS>/', '<DEVELOPER>/', '<SDK>/', '<SOURCE_ROOT>/'] as const;
-const ASSIGNMENT_KEY = /^(?<name>[A-Za-z_]\w*)(?<conditions>(?:\[[^\]=]+=[^\]]*\])*)$/u;
-const CONDITION_PAIR = /\[(?<key>[^\]=]+)=(?<value>[^\]]*)\]/gu;
-const INCLUDE_LINE = /^\s*#include(?<optional>\?)?\s*"(?<path>[^"]+)"\s*$/u;
-const ASSIGNMENT_LINE = /^\s*(?<key>[A-Za-z_]\w*(?:\[[^\]]*\])*)\s*=\s*(?<value>.*?)\s*;?\s*$/u;
-const MACRO_REF = /\$[({](?<name>[A-Za-z0-9_]*)[)}]/gu;
+const ASSIGNMENT_KEY = /^(?<name>[A-Z_a-z]\w*)(?<conditions>(?:\[[^=\]]+=[^\]]*\])*)$/v;
+const CONDITION_PAIR = /\[(?<key>[^=\]]+)=(?<value>[^\]]*)\]/gvy;
+const INCLUDE_LINE = /^\s*#include(?<optional>\?)?\s*"(?<path>[^"]+)"\s*$/v;
+const ASSIGNMENT_LINE = /^\s*(?<key>[A-Z_a-z]\w*(?:\[[^\]]*\])*)\s*=\s*(?:(?<value>\S(?:.*?\S)??)\s*)??(?:;\s*)?$/v;
+const MACRO_REF = /\$[\(\{](?<name>\w*)[\)\}]/gv;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -80,19 +80,15 @@ const decodeTestPlan = Schema.decodeUnknownEffect(Schema.Struct({ testTargets: S
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const joinPath = (base: string, rel: string): string => {
-    const expanded = rel.replace(/^~(?=\/|$)/u, homedir());
+    const expanded = rel.replace(/^~(?=\/|$)/v, homedir());
     const normalized = isAbsolute(expanded) ? posix.normalize(expanded) : posix.normalize(posix.join(base, expanded));
-    return normalized.replace(/(?<=.)\/+$/u, '') || '.';
+    return normalized.replace(/(?<=[^\n\r\/\u{2028}\u{2029}]|(?:^|[\n\r\u{2028}\u{2029}])\/)\/+$/v, '') || '.';
 };
 const stemOf = (path: string) => basename(path, extname(path));
 const formatError = (error: unknown): string => (Error.isError(error) ? error.message : globalThis.String(error));
 const failWith = (origin: string, verb: string) => (error: unknown) => new Cause.UnknownError(error, `${origin} ${verb} ${formatError(error)}`);
 const decodeJson5 = <A, E, R>(file: string, text: string, decode: (value: unknown) => Effect.Effect<A, E, R>) => Json5.parse(text).pipe(Effect.fromResult, Effect.flatMap(decode), Effect.mapError(failWith(file, 'undecodable')));
-const WORKSPACE_LOCATIONS: Record.ReadonlyRecord<string, (groupDir: string, root: string, rawPath: string) => string> = {
-    group: (groupDir, _, rawPath) => joinPath(groupDir, rawPath),
-    container: (_, root, rawPath) => joinPath(root, rawPath),
-    absolute: (_, __, rawPath) => posix.normalize(rawPath),
-};
+const WORKSPACE_LOCATIONS: Record.ReadonlyRecord<string, (groupDir: string, root: string, rawPath: string) => string> = { group: (groupDir, _, rawPath) => joinPath(groupDir, rawPath), container: (_, root, rawPath) => joinPath(root, rawPath), absolute: (_, __, rawPath) => posix.normalize(rawPath) };
 
 const parseAssignment = (key: string, raw: string | readonly string[]): readonly Assignment[] => {
     const matched = ASSIGNMENT_KEY.exec(key)?.groups;
@@ -131,7 +127,7 @@ const loadXcconfig = Effect.fnUntraced(function* (
     return yield* present
         ? Effect.gen(function* () {
               const text = yield* fs.readFileString(resolve(workspaceRoot, file)).pipe(Effect.mapError(failWith(file, 'unreadable')));
-              const lines = text.split(/\r?\n/u).map((line) => (line.includes('//') ? line.slice(0, line.indexOf('//')) : line));
+              const lines = text.split(/\r?\n/v).map((line) => (line.includes('//') ? line.slice(0, line.indexOf('//')) : line));
               const nextSeen = seen.union(new Set([file]));
               const includes = yield* Effect.forEach(
                   lines.flatMap((line) => Array.fromNullishOr(INCLUDE_LINE.exec(line)?.groups).flatMap(({ optional, path }) => (path === undefined ? [] : [{ optional: optional !== undefined, target: joinPath(posix.dirname(file), path) }]))),
@@ -247,7 +243,7 @@ const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, conta
                 Match.when(isAbsolute, posix.normalize),
                 Match.orElse((p) => UndefinedOr.map(groupDir, (dir) => joinPath(dir, p))),
             );
-            const stripped = raw === undefined ? '' : raw.replace(/^<[A-Z_]+>\//u, '');
+            const stripped = raw === undefined ? '' : raw.replace(/^<[A-Z_]+>\//v, '');
             const nextNames = [...prefix, node.name ?? (stripped === '' ? '' : posix.basename(stripped))];
             return [{ names: nextNames.join('/'), id: node.id, path: location, built: node.kind !== 'group' && (node['target-membership']?.length ?? 0) > 0 }, ...flatten(node.children ?? [], location, nextNames)];
         });
@@ -440,11 +436,11 @@ const XcodeProject = {
     }),
     writeVersion: Effect.fnUntraced(function* (text: string, version: string) {
         yield* decodeJson5('project.xcproj', text, decodeProjectFile);
-        const hasDuplicate = [...text.matchAll(/"build-settings"\s*:\s*\{/gu)].some((start) => {
+        const hasDuplicate = [...text.matchAll(/"build-settings"\s*:\s*\{/gv)].some((start) => {
             const body = text.slice(start.index + start[0].length);
             return (
-                Array.reduce([...body.matchAll(/"(?:\\.|[^"\\])*"|[{}]/gu)], { depth: 1, matches: 0 }, ({ depth, matches }, token) =>
-                    depth <= 0 ? { depth, matches } : { depth: depth + (BRACE_DELTA[token[0]] ?? 0), matches: matches + Number(depth === 1 && token[0] === `"${MARKETING_VERSION}"` && /^\s*:/u.test(body.slice(token.index + token[0].length))) },
+                Array.reduce([...body.matchAll(/"(?:\\.|[^"\\])*"|[\{\}]/gv)], { depth: 1, matches: 0 }, ({ depth, matches }, token) =>
+                    depth <= 0 ? { depth, matches } : { depth: depth + (BRACE_DELTA[token[0]] ?? 0), matches: matches + Number(depth === 1 && token[0] === `"${MARKETING_VERSION}"` && /^\s*:/v.test(body.slice(token.index + token[0].length))) },
                 ).matches > 1
             );
         });

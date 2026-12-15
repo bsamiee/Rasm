@@ -16,20 +16,17 @@ const ALLOWED_TAGS = ['release', 'docker', 'npm:public', 'npm:private'] as const
 
 const checked = Conformance.report(workspaceRule, { allowedTags: ALLOWED_TAGS });
 const checkedOnDisk = Conformance.onDisk(workspaceRule, { allowedTags: ALLOWED_TAGS });
-const installed = (packages: Record.ReadonlyRecord<string, string>) => Record.mapEntries(packages, (version, key) => [`npm:${key}`, { type: 'npm' as const, name: `npm:${key}` as const, data: { packageName: key.replace(/@[^@/]+$/u, ''), version } }]);
+const installed = (packages: Record.ReadonlyRecord<string, string>) => Record.mapEntries(packages, (version, key) => [`npm:${key}`, { type: 'npm' as const, name: `npm:${key}` as const, data: { packageName: key.replace(/@[^\/@]+$/v, ''), version } }]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('workspace', () => {
     it('reports schema errors in release configuration alongside tag violations', async () => {
-        const violations = await checked({
-            files: { 'nx.json': { release: null } },
-            projects: { lib: { tags: ['unregistered'] } },
-        });
+        const violations = await checked({ files: { 'nx.json': { release: null } }, projects: { lib: { tags: ['unregistered'] } } });
 
         expect(violations).toHaveLength(2);
         expect(violations[0]?.file).toBe('nx.json');
-        expect(violations[0]?.message).toMatch(/^nx\.json\/release /u);
+        expect(violations[0]?.message).toMatch(/^nx\.json\/release /v);
         expect(violations[1]).toStrictEqual({ sourceProject: 'lib', message: 'carries unapproved tag unregistered, use an allowed tag or project metadata instead' });
     });
 
@@ -61,9 +58,9 @@ describe('workspace', () => {
         expect(violations).toHaveLength(4);
         expect(violations.every(({ sourceProject }) => sourceProject === 'plugin')).toBe(true);
         expect(violations.every(({ file: violationFile }) => violationFile === file)).toBe(true);
-        expect(violations[0]?.message).toMatch(/^entry "invalid" has invalid collection entry/u);
+        expect(violations[0]?.message).toMatch(/^entry "invalid" has invalid collection entry/v);
         expect(violations[1]?.message).toBe('entry "missingImpl" names missing implementation ./dist/executors/missing/executor#run');
-        expect(violations[2]?.message).toMatch(/^entry "badSchema" has invalid JSON Schema at libs\/plugin\/schema-bad\.json/u);
+        expect(violations[2]?.message).toMatch(/^entry "badSchema" has invalid JSON Schema at libs\/plugin\/schema-bad\.json/v);
         expect(violations[3]?.message).toBe('entry "directory" names missing schema libs/plugin/directory.json');
     });
 
@@ -78,11 +75,7 @@ describe('workspace', () => {
                     'libs/lib/executors/run/schema.json': { type: 'object' },
                 },
                 externalNodes: installed({ nx: '24.2.0', '@nx/devkit': '24.2.0', '@nx/conformance': '24.2.0', '@nx/key': '5.0.0', 'nx-cloud': '19.1.0', effect: '4.2.0' }),
-                projects: {
-                    lib: { tags: ['release', 'npm:public'], metadata: { technologies: ['typescript'] } },
-                    cli: { tags: ['npm:private'], release: { version: {} } },
-                    app: { tags: ['docker'], metadata: { platforms: ['darwin'], host: 'rhino' }, release: {} },
-                },
+                projects: { lib: { tags: ['release', 'npm:public'], metadata: { technologies: ['typescript'] } }, cli: { tags: ['npm:private'], release: { version: {} } }, app: { tags: ['docker'], metadata: { platforms: ['darwin'], host: 'rhino' }, release: {} } },
             }),
         ).resolves.toStrictEqual([]);
     });
@@ -128,17 +121,12 @@ describe('workspace', () => {
 
         expect(violations).toHaveLength(1);
         expect(violations[0]?.file).toBe('nx.json');
-        expect(violations[0]?.message).toMatch(/^release RELEASE_GROUP_MATCHES_NO_PROJECTS/u);
+        expect(violations[0]?.message).toMatch(/^release RELEASE_GROUP_MATCHES_NO_PROJECTS/v);
     });
 
     it('reports git-tracked files matched by .gitignore without flagging regular tracked files or git submodules', async () => {
         const violations = await checkedOnDisk({
-            files: {
-                'nx.json': { release: { projects: ['tag:release'] } },
-                '.gitignore': 'ignored/\n',
-                'ignored/leaked.txt': 'cached\n',
-                'libs/lib/entry.ts': 'export const value = 1;\n',
-            },
+            files: { 'nx.json': { release: { projects: ['tag:release'] } }, '.gitignore': 'ignored/\n', 'ignored/leaked.txt': 'cached\n', 'libs/lib/entry.ts': 'export const value = 1;\n' },
             projects: { lib: { tags: ['release'], projectFiles: ['entry.ts'] } },
             setup: (root) => {
                 execFileSync('git', ['init', '-q'], { cwd: root });
@@ -155,12 +143,8 @@ describe('workspace', () => {
         const violations = await checked({
             files: {
                 'nx.json': {
-                    namedInputs: {
-                        xcode: [{ runtime: 'sw_vers -buildVersion' }, { runtime: 'xcodebuild -version' }, { runtime: 'uname -sm' }, { runtime: 'uname -n' }],
-                    },
-                    targetDefaults: {
-                        build: { inputs: [{ runtime: '/nix/store/abc-tool/bin/tool --version' }, { runtime: 'hostname' }, { runtime: 'whoami' }, { runtime: 'id -un' }, { runtime: '/opt/homebrew/bin/tool' }, { runtime: '/Users/dev/bin/tool' }] },
-                    },
+                    namedInputs: { xcode: [{ runtime: 'sw_vers -buildVersion' }, { runtime: 'xcodebuild -version' }, { runtime: 'uname -sm' }, { runtime: 'uname -n' }] },
+                    targetDefaults: { build: { inputs: [{ runtime: '/nix/store/abc-tool/bin/tool --version' }, { runtime: 'hostname' }, { runtime: 'whoami' }, { runtime: 'id -un' }, { runtime: '/opt/homebrew/bin/tool' }, { runtime: '/Users/dev/bin/tool' }] } },
                 },
             },
             projects: {},

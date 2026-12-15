@@ -52,12 +52,9 @@ const SigV4 = {
                 const path = [bucket, ...target.key.split('/')]
                     .map(encodeURIComponent)
                     .join('/')
-                    .replaceAll(/[!'()*]/gu, (char) => `%${(char.codePointAt(0) ?? 0).toString(16).toUpperCase()}`);
-                const location = pipe(at, Url.setPathname(`${at.pathname.replace(/\/?$/u, '/')}${path}`), Url.setUrlParams({ ...query, 'X-Amz-Expires': `${Math.floor(Duration.toSeconds(duration))}` }));
-                const { url } = yield* Effect.tryPromise({
-                    try: () => signer.sign(location, { method: target.method, headers: { ...headers, ...signed }, aws: { signQuery: true, allHeaders: true } }),
-                    catch: ObjectStorageError.of({ _tag: 'Unavailable' }, 'sign', target.key),
-                });
+                    .replaceAll(/[!'\(\)*]/gv, (char) => `%${(char.codePointAt(0) ?? 0).toString(16).toUpperCase()}`);
+                const location = pipe(at, Url.setPathname(`${at.pathname.replace(/\/?$/v, '/')}${path}`), Url.setUrlParams({ ...query, 'X-Amz-Expires': `${Math.floor(Duration.toSeconds(duration))}` }));
+                const { url } = yield* Effect.tryPromise({ try: () => signer.sign(location, { method: target.method, headers: { ...headers, ...signed }, aws: { signQuery: true, allHeaders: true } }), catch: ObjectStorageError.of({ _tag: 'Unavailable' }, 'sign', target.key) });
                 return Presigned.make({ url, headers });
             }),
         };

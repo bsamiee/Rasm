@@ -9,8 +9,8 @@
             "type": "array",
             "minItems": 1,
             "description": "Benchmark targets with instrumented or timing harness profiles",
-            "items": [{ "type": "object", "properties": { "name": { "type": "string", "minLength": 1, "pattern": "^(?!\\.{1,2}$)[^/\\\\]+$" }, "profile": { "type": "string", "enum": ["timing", "alloc", "counters", "instructions", "paired"] } }, "required": ["name", "profile"], "additionalProperties": true }],
-            "additionalItems": { "type": "object", "properties": { "name": { "type": "string", "minLength": 1, "pattern": "^(?!\\.{1,2}$)[^/\\\\]+$" }, "profile": { "type": "string", "enum": ["timing", "alloc", "counters", "instructions", "paired"] } }, "required": ["name", "profile"], "additionalProperties": true }
+            "items": [{ "type": "object", "properties": { "name": { "type": "string", "minLength": 1, "pattern": "^(?!\\.{1,2}$)[^\\/\\\\]+$" }, "profile": { "type": "string", "enum": ["timing", "alloc", "counters", "instructions", "paired"] } }, "required": ["name", "profile"], "additionalProperties": true }],
+            "additionalItems": { "type": "object", "properties": { "name": { "type": "string", "minLength": 1, "pattern": "^(?!\\.{1,2}$)[^\\/\\\\]+$" }, "profile": { "type": "string", "enum": ["timing", "alloc", "counters", "instructions", "paired"] } }, "required": ["name", "profile"], "additionalProperties": true }
         },
         "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root for fresh raw benchmark reports" },
         "profile": { "type": "string", "enum": ["timing", "alloc", "counters", "instructions", "paired", "smoke"], "description": "Harness profile measured, smoke running the timing targets once ungated", "default": "timing" },

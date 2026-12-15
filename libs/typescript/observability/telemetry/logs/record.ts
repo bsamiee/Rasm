@@ -4,11 +4,11 @@ import type { OtlpResource } from 'effect/observability';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const STACK_FRAME = /(?<=\(|at (?:async )?)(?!async )(?<file>[^()\r\n]+?):(?<line>\d+):(?<column>\d+)(?=\)|\r?$)/gmu;
-const NEEDS_QUOTING = /[\s"=\p{Cc}]/u;
-const INVALID_KEY_CHAR = new RegExp(NEEDS_QUOTING.source, 'gu');
-const VALID_TRACE_ID = /^(?!0{32}$)[\da-f]{32}$/iu;
-const VALID_SPAN_ID = /^(?!0{16}$)[\da-f]{16}$/iu;
+const STACK_FRAME = /(?<=\(|at (?:async )?)(?!async )(?<file>[^\n\r\(\)]+?):(?<line>\d+):(?<column>\d+)(?=\)|\r?$)/gmv;
+const NEEDS_QUOTING = /[\s\p{Cc}"=]/v;
+const INVALID_KEY_CHAR = new RegExp(NEEDS_QUOTING.source, 'gv');
+const VALID_TRACE_ID = /^(?!0{32}$)[\da-f]{32}$/iv;
+const VALID_SPAN_ID = /^(?!0{16}$)[\da-f]{16}$/iv;
 const SEVERITY_NUMBERS: Record.ReadonlyRecord<LogLevel.LogLevel, number> = { All: 0, Trace: 1, Debug: 5, Info: 9, Warn: 13, Error: 17, Fatal: 21, None: 0 };
 
 // --- [MODELS] --------------------------------------------------------------------------

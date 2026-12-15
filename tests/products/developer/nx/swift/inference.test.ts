@@ -44,7 +44,7 @@ const test = it.extend('fixture', { scope: 'file' }, ({ fileWorkspace }, { onCle
             mkdirSync(scratch, { recursive: true });
             Object.assign(env, { TMPDIR: scratch });
             onCleanup(() => {
-                Option.match(temporary, { onNone: () => delete env['TMPDIR'], onSome: (at) => Object.assign(env, { TMPDIR: at }) });
+                Option.match(temporary, { onNone: () => Reflect.deleteProperty(env, 'TMPDIR'), onSome: (at) => Object.assign(env, { TMPDIR: at }) });
                 Fixture.unregisterLaunchServices(fileWorkspace.root);
             });
             vi.stubEnv('XCODE_XCCONFIG_FILE', join(fileWorkspace.root, SHARED));
@@ -95,7 +95,7 @@ describe('SwiftPM packages as swift package describe reports them', () => {
 
     test('hashes every source file SwiftPM compiles for a package and each local package it depends on, and no source of another package', ({ fixture: { graph, workspace } }) => {
         const compiled = [...compiledBy(workspace, 'packages/consumer'), ...compiledBy(workspace, 'packages/kit')];
-        const inputs = (graph.nodes['Consumer']?.data.targets?.['build']?.inputs ?? []).flatMap((input) => (Predicate.isString(input) ? [input.replace(/^\{workspaceRoot\}\//u, '')] : []));
+        const inputs = (graph.nodes['Consumer']?.data.targets?.['build']?.inputs ?? []).flatMap((input) => (Predicate.isString(input) ? [input.replace(/^\{workspaceRoot\}\//v, '')] : []));
         const covered = (file: string) => inputs.some((input) => matchesGlob(file, input));
 
         expect({ compiled: compiled.length, uncovered: compiled.filter((file) => !covered(file)), foreign: ['apps/Tool/main.swift', 'packages/signer/Sources/Signer/main.swift'].filter(covered) }).toStrictEqual({ compiled: 2, uncovered: [], foreign: [] });
@@ -111,13 +111,7 @@ describe('SwiftPM packages as swift package describe reports them', () => {
             packHashesPlist: signer?.targets?.['pack']?.inputs?.includes('{workspaceRoot}/packages/signer/Sources/Signer/Info.plist'),
             version: signer?.release?.version?.versionActionsOptions,
             tags: signer?.tags,
-        }).toStrictEqual({
-            product: 'signer-cli',
-            entitled: true,
-            packHashesPlist: true,
-            version: { manifest: 'Sources/Signer/Info.plist' },
-            tags: ['release'],
-        });
+        }).toStrictEqual({ product: 'signer-cli', entitled: true, packHashesPlist: true, version: { manifest: 'Sources/Signer/Info.plist' }, tags: ['release'] });
     });
 });
 
@@ -126,13 +120,7 @@ describe('Xcode projects and their shared schemes', () => {
         const viewer = Option.getOrThrow(Record.get(graph.nodes, 'Viewer'));
         const { runs } = await Workspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'build' });
 
-        expect({
-            technologies: viewer.data.metadata?.technologies?.toSorted(),
-            platforms: readPlatforms(viewer.data.metadata),
-            tags: viewer.data.tags,
-            tools: runs.map(([tool]) => tool),
-            hasCheck: 'check' in (viewer.data.targets ?? {}),
-        }).toStrictEqual({
+        expect({ technologies: viewer.data.metadata?.technologies?.toSorted(), platforms: readPlatforms(viewer.data.metadata), tags: viewer.data.tags, tools: runs.map(([tool]) => tool), hasCheck: 'check' in (viewer.data.targets ?? {}) }).toStrictEqual({
             technologies: ['swift', 'xcode'],
             platforms: ['darwin'],
             tags: ['release'],
@@ -192,11 +180,7 @@ describe('Xcode projects and their shared schemes', () => {
         const packReleaseOutputs = Workspace.outputs({ graph, project: 'Viewer', target: 'pack', configuration: 'release' });
         const buildReleaseOutputs = Workspace.outputs({ graph, project: 'Viewer', target: 'build', configuration: 'release' });
 
-        expect({
-            tasks: Record.keys(tasks.tasks).toSorted(),
-            packReleaseOutputs,
-            buildReleaseOutputs,
-        }).toStrictEqual({
+        expect({ tasks: Record.keys(tasks.tasks).toSorted(), packReleaseOutputs, buildReleaseOutputs }).toStrictEqual({
             tasks: ['Viewer:attach:release', 'Viewer:build:release', 'Viewer:pack:release'],
             packReleaseOutputs: ['dist/packages/Viewer/*.dmg'],
             buildReleaseOutputs: ['.cache/swiftpm/apps/Viewer/.build/out/Products/Release/Probe', 'dist/archives/Viewer/Viewer.xcarchive'],
@@ -228,11 +212,7 @@ describe('a package a workspace scheme lists', () => {
     test('runs the sync generator writing the scheme from SwiftPM before the build and test of the scheme, and before no task of an application scheme', ({ fixture: { root, graph } }) => {
         const synced = (project: string, target: string) => [...collectEnabledTaskSyncGeneratorsFromTaskGraph(Workspace.taskGraph({ graph, projects: [project], targets: [target] }), graph, readNxJson(root))];
 
-        expect({ build: synced('Fixture-Package', 'build'), test: synced('Fixture-Package', 'test'), application: synced('Viewer', 'build') }).toStrictEqual({
-            build: ['@rasm/nx-swift:package-schemes'],
-            test: ['@rasm/nx-swift:package-schemes'],
-            application: [],
-        });
+        expect({ build: synced('Fixture-Package', 'build'), test: synced('Fixture-Package', 'test'), application: synced('Viewer', 'build') }).toStrictEqual({ build: ['@rasm/nx-swift:package-schemes'], test: ['@rasm/nx-swift:package-schemes'], application: [] });
     });
 
     test('rebuilds and tests the scheme when even an untested module changes', ({ fixture: { graph } }) => {
@@ -242,10 +222,7 @@ describe('a package a workspace scheme lists', () => {
     });
 
     test('gives an executable module its install, pack, attach, and clean targets, and a library module no target', ({ fixture: { graph } }) => {
-        expect({ Tool: Record.keys(graph.nodes['Tool']?.data.targets ?? {}).toSorted(), Core: Record.keys(graph.nodes['Core']?.data.targets ?? {}) }).toStrictEqual({
-            Tool: ['attach', 'clean', 'install', 'pack'],
-            Core: [],
-        });
+        expect({ Tool: Record.keys(graph.nodes['Tool']?.data.targets ?? {}).toSorted(), Core: Record.keys(graph.nodes['Core']?.data.targets ?? {}) }).toStrictEqual({ Tool: ['attach', 'clean', 'install', 'pack'], Core: [] });
         expect(graph.nodes['Tool']?.data.targets?.['clean']?.executor).toBe('@rasm/nx:clean');
     });
 
@@ -275,15 +252,8 @@ describe('a package a workspace scheme lists', () => {
         const upgrades = Record.collect(graph.nodes, (name, { data }) => ({ name, dependsOn: data.targets?.['upgrade']?.dependsOn ?? [] })).filter(({ dependsOn }) => dependsOn.length > 0);
         const packageOptions = await Workspace.targetOptions(upgrade.options, { graph, project: 'Fixture-Package', target: 'upgrade' });
 
-        expect({
-            dependencies: Record.fromIterableWith(upgrades, ({ name, dependsOn }) => [name, dependsOn]),
-            packages: packageOptions.packages,
-            requirements: packageOptions.requirements,
-            seeds: packageOptions.containers?.map(({ seed }) => seed),
-        }).toStrictEqual({
-            dependencies: {
-                Viewer: [{ projects: ['Fixture-Package'], target: 'upgrade', params: 'forward' }],
-            },
+        expect({ dependencies: Record.fromIterableWith(upgrades, ({ name, dependsOn }) => [name, dependsOn]), packages: packageOptions.packages, requirements: packageOptions.requirements, seeds: packageOptions.containers?.map(({ seed }) => seed) }).toStrictEqual({
+            dependencies: { Viewer: [{ projects: ['Fixture-Package'], target: 'upgrade', params: 'forward' }] },
             packages: ['.'],
             requirements: [],
             seeds: ['Package.resolved'],
@@ -431,9 +401,7 @@ describe('ClangTarget, MetalShaderPlugin host tests, and standalone SwiftPM chec
             'Suite.xcworkspace/xcshareddata/xcschemes/MetalSuite-Package.xcscheme': `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7"><BuildAction><BuildActionEntries><BuildActionEntry buildForRunning="YES">${Fixture.PACKAGED('Effects')}</BuildActionEntry></BuildActionEntries></BuildAction><TestAction buildConfiguration="Debug"><Testables><TestableReference>${Fixture.PACKAGED('EffectsTests')}</TestableReference></Testables></TestAction></Scheme>\n`,
         });
 
-        const graph = await workspace.graph(swiftPlugin, {
-            targetInputs: { 'libs/cpp/graphics/vector': ['tools/interface.cmake'] },
-        });
+        const graph = await workspace.graph(swiftPlugin, { targetInputs: { 'libs/cpp/graphics/vector': ['tools/interface.cmake'] } });
         const suiteBuildInputs = graph.nodes['MetalSuite-Package']?.data.targets?.['build']?.inputs ?? [];
         const effectsTests = graph.nodes['EffectsTests']?.data;
 
@@ -442,12 +410,7 @@ describe('ClangTarget, MetalShaderPlugin host tests, and standalone SwiftPM chec
             hasMetalGlob: suiteBuildInputs.includes('{workspaceRoot}/libs/swift/ui/Effects/Metal/**/*'),
             excludesMetalMd: suiteBuildInputs.includes('!{workspaceRoot}/libs/swift/ui/Effects/Metal/**/*.md'),
             hasTestHost: 'test-host' in (effectsTests?.targets ?? {}),
-        }).toStrictEqual({
-            interfaceOwners: ['MetalSuite-Package'],
-            hasMetalGlob: true,
-            excludesMetalMd: true,
-            hasTestHost: true,
-        });
+        }).toStrictEqual({ interfaceOwners: ['MetalSuite-Package'], hasMetalGlob: true, excludesMetalMd: true, hasTestHost: true });
         expect(effectsTests?.metadata).toMatchObject({ host: 'metal' });
     });
 });

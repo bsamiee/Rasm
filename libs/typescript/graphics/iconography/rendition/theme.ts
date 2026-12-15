@@ -15,13 +15,8 @@ const PROPERTIES = Schema.decodeUnknownOption(Schema.Struct({ properties: Schema
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
-const PartName = Schema.String.check(Schema.isPattern(/^-?[_a-zA-Z][\w-]*$/u));
-class Part extends Schema.Opaque<Part>()(
-    Schema.Struct({
-        ...Struct.Record(Struct.keys(PAINTS), Schema.optionalKey(Color.FromInput)),
-        ...Struct.Record(OPACITIES, Schema.optionalKey(Unit)),
-    }).check(Schema.isMinProperties(1)),
-) {}
+const PartName = Schema.String.check(Schema.isPattern(/^-?[A-Z_a-z][\w\-]*$/v));
+class Part extends Schema.Opaque<Part>()(Schema.Struct({ ...Struct.Record(Struct.keys(PAINTS), Schema.optionalKey(Color.FromInput)), ...Struct.Record(OPACITIES, Schema.optionalKey(Unit)) }).check(Schema.isMinProperties(1))) {}
 class Schemes extends Schema.Opaque<Schemes>()(
     Schema.Struct(
         Struct.Record(
@@ -30,16 +25,7 @@ class Schemes extends Schema.Opaque<Schemes>()(
         ),
     ),
 ) {}
-const Finding = Schema.TaggedUnion({
-    Contrast: {
-        part: Schema.Option(PartName),
-        property: Schema.Literals(Struct.keys(PAINTS)),
-        backdrop: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-        algorithm: Schema.Literals(Struct.keys(Color.Contrast.fields)),
-        contrast: Schema.Finite,
-        minimum: Schema.Finite,
-    },
-});
+const Finding = Schema.TaggedUnion({ Contrast: { part: Schema.Option(PartName), property: Schema.Literals(Struct.keys(PAINTS)), backdrop: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), algorithm: Schema.Literals(Struct.keys(Color.Contrast.fields)), contrast: Schema.Finite, minimum: Schema.Finite } });
 
 class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Theme')({
     color: Color.FromInput,
@@ -131,13 +117,7 @@ const painted: Serialize = (value) => Option.some(Predicate.isNumber(value) ? `$
 const rule = (selector: readonly CssNodePlain[], declarations: readonly { readonly property: string; readonly value: string }[]): readonly CssNodePlain[] =>
     Array.match(declarations, {
         onEmpty: () => [],
-        onNonEmpty: (declared) => [
-            {
-                type: 'Rule',
-                prelude: { type: 'SelectorList', children: [{ type: 'Selector', children: [...selector] }] },
-                block: { type: 'Block', children: declared.map(({ property, value }) => ({ type: 'Declaration', important: false, property, value: { type: 'Raw', value } })) },
-            },
-        ],
+        onNonEmpty: (declared) => [{ type: 'Rule', prelude: { type: 'SelectorList', children: [{ type: 'Selector', children: [...selector] }] }, block: { type: 'Block', children: declared.map(({ property, value }) => ({ type: 'Declaration', important: false, property, value: { type: 'Raw', value } })) } }],
     });
 
 const paints = (light: Part, dark: Part, serialize: Serialize) =>

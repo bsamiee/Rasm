@@ -8,20 +8,11 @@ import { SshError } from '#/errors';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const maxUint64 = 0xff_ff_ff_ff_ff_ff_ff_ffn;
-const publicKeyLine = /^[a-z][a-z0-9-]+(?:@[a-z0-9.-]+)? [A-Za-z0-9+/]+={0,2}(?: [^\p{Cc}\p{Cs}\s](?:[^\p{Cc}\p{Cs}\u2028\u2029]*[^\p{Cc}\p{Cs}\s])?)?$/u;
-const printableToken = /^[^\p{Cc}\p{Cs}\u2028\u2029]+$/u;
+const publicKeyLine = /^[a-z][\-0-9a-z]+(?:@[\-.0-9a-z]+)? [+\/0-9A-Za-z]+={0,2}(?: [^\s\p{Cc}\p{Cs}](?:[^\p{Cc}\p{Cs}\u{2028}\u{2029}]*[^\s\p{Cc}\p{Cs}])?)?$/v;
+const printableToken = /^[^\p{Cc}\p{Cs}\u{2028}\u{2029}]+$/v;
 const isPort = Schema.is(Schema.Port);
-const digestAlgorithms = {
-    sha256: Digest.sha256,
-    sha512: Digest.sha512,
-} as const satisfies Record<SshDigestAlgorithm, Digest.Algorithm>;
-const defaultUserExtensions: Record.ReadonlyRecord<string, string> = {
-    'permit-X11-forwarding': '',
-    'permit-agent-forwarding': '',
-    'permit-port-forwarding': '',
-    'permit-pty': '',
-    'permit-user-rc': '',
-};
+const digestAlgorithms = { sha256: Digest.sha256, sha512: Digest.sha512 } as const satisfies Record<SshDigestAlgorithm, Digest.Algorithm>;
+const defaultUserExtensions: Record.ReadonlyRecord<string, string> = { 'permit-X11-forwarding': '', 'permit-agent-forwarding': '', 'permit-port-forwarding': '', 'permit-pty': '', 'permit-user-rc': '' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -71,9 +62,7 @@ const SshKey = {
     }),
     generate: Effect.fn('SshKey.generate')(function* (algorithm: 'ed25519' | 'ecdsa-p256' | 'ecdsa-p384' | 'ecdsa-p521' | { readonly name: 'rsa'; readonly modulusLength?: 2048 | 3072 | 4096 } = 'ed25519') {
         const pair = yield* tryKey('key generation', () => SSH.createKeyPair(algorithm));
-        const [privatePem, publicKey, digest] = yield* Effect.all([tryKey('private key export', () => pair.privateKey.toSSH()), tryKey('public key export', () => pair.publicKey.toSSH()), tryKey('key fingerprint', () => pair.publicKey.thumbprint('sha256'))], {
-            concurrency: 'unbounded',
-        });
+        const [privatePem, publicKey, digest] = yield* Effect.all([tryKey('private key export', () => pair.privateKey.toSSH()), tryKey('public key export', () => pair.publicKey.toSSH()), tryKey('key fingerprint', () => pair.publicKey.thumbprint('sha256'))], { concurrency: 'unbounded' });
         return { privateKey: Redacted.make(privatePem), publicKey, fingerprint: formatDigest('sha256', digest) };
     }),
     parseCertificate: Effect.fn('SshKey.parseCertificate')(function* (certificate: string) {
@@ -171,29 +160,17 @@ const SshKey = {
             Record.every(parsed.criticalOptions, (_, name) => knownCritical.has(name));
         return policyPassed ? yield* tryKey('certificate verification', () => parsed.verify(caPublic, getCrypto())) : false;
     }),
-    scan: Effect.fn('SshKey.scan')(function* (
-        host: string,
-        options?: {
-            readonly port?: number | undefined;
-            readonly types?: readonly ('ed25519' | 'ecdsa' | 'rsa' | 'ed25519-sk' | 'ecdsa-sk')[] | undefined;
-            readonly timeout?: Duration.Input | undefined;
-        },
-    ) {
+    scan: Effect.fn('SshKey.scan')(function* (host: string, options?: { readonly port?: number | undefined; readonly types?: readonly ('ed25519' | 'ecdsa' | 'rsa' | 'ed25519-sk' | 'ecdsa-sk')[] | undefined; readonly timeout?: Duration.Input | undefined }) {
         const target = yield* Host.hostFromString(host).pipe(Effect.fromResult, Effect.mapError(SshError.from({ _tag: 'Protocol', detail: 'invalid host' }, host)));
         const port = yield* Result.transposeMapOption(Option.fromUndefinedOr(options?.port), (value) => (isPort(value) && value > 0 ? Result.succeed(value) : Result.fail(SshError.of({ _tag: 'Protocol', detail: 'invalid port' }, host)))).pipe(Effect.fromResult);
         const timeout = yield* Result.transposeMapOption(Option.fromUndefinedOr(options?.timeout), (input) => Duration.fromInput(input).pipe(Option.filter(Duration.isPositive), Result.fromOption(SshError.from({ _tag: 'Protocol', detail: 'invalid timeout' }, host)))).pipe(Effect.fromResult);
         const seconds = pipe(timeout, Option.filter(Duration.isFinite), Option.map(flow(Duration.toSeconds, Math.ceil, Order.clamp(Order.Number)({ minimum: 1, maximum: 2_147_483_647 }))));
         const types = options?.types === undefined ? [] : Array.dedupe(options.types);
         const args = Array.make('ssh-keyscan', '-q', ...Option.match(port, { onNone: () => [], onSome: (value) => ['-p', `${value}`] }), ...(types.length > 0 ? ['-t', types.join(',')] : []), ...Option.match(seconds, { onNone: () => [], onSome: (value) => ['-T', `${value}`] }), '--', Host.formatHost(target));
-        const { stdout, stderr } = yield* run(args, { within: Option.getOrUndefined(timeout) }).pipe(
-            Effect.catchTags({
-                ExitError: (exit) => SshError.of({ _tag: 'Unreachable', output: exit.stderr }, host, exit),
-                TimeoutError: SshError.from({ _tag: 'Unreachable' }, host),
-            }),
-        );
+        const { stdout, stderr } = yield* run(args, { within: Option.getOrUndefined(timeout) }).pipe(Effect.catchTags({ ExitError: (exit) => SshError.of({ _tag: 'Unreachable', output: exit.stderr }, host, exit), TimeoutError: SshError.from({ _tag: 'Unreachable' }, host) }));
         const keys = Iterator.from(String.linesIterator(stdout))
             .filter((line) => !line.trimStart().startsWith('#'))
-            .map((line) => line.trim().split(/\s+/u).slice(1).join(' '))
+            .map((line) => line.trim().split(/\s+/v).slice(1).join(' '))
             .filter((candidate) => Result.isSuccess(parseValidPublicKey(candidate)))
             .toArray();
         return Array.isArrayNonEmpty(keys) ? keys : yield* SshError.of({ _tag: 'Unreachable', output: String.hasNonWhitespace(stderr) ? stderr : 'no host keys returned' }, host);

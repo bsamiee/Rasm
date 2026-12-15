@@ -40,11 +40,11 @@ const DEFAULT_SOURCE_DIRS = ['Sources', 'Source', 'src', 'srcs'] as const;
 const SPECIAL_DIRS: Record.ReadonlyRecord<string, string> = { test: 'Tests', plugin: 'Plugins' };
 const SPECIAL_MODULES: Record.ReadonlyRecord<string, 'SystemLibraryTarget' | 'PluginTarget'> = { system: 'SystemLibraryTarget', plugin: 'PluginTarget' };
 const CLANG_EXTENSIONS = new Set(['.c', '.m', '.mm', '.C', '.cc', '.cp', '.cpp', '.cxx', '.c++', '.cppm', '.ixx', '.h', '.H', '.hh', '.hpp', '.hxx', '.h++']);
-const DEFINITION = /^define [^@]*@(?<name>"[^"]+"|[\w$.]+)\([^\n]* !dbg (?<scope>!\d+) [^]*?^\}/gmu;
-const CALL = /\bcall\b[^@\n]*@(?<name>"[^"]+"|[\w$.]+)\(/gu;
-const SUBPROGRAM = /^(?<scope>!\d+) = distinct !DISubprogram\([^\n]*? file: (?<file>!\d+), line: (?<line>\d+)/gmu;
-const SOURCE = /^(?<file>!\d+) = !DIFile\(filename: "(?<path>[^"]+)"/gmu;
-const DIAGNOSTIC_SPLIT = /(?<!^In file included from [^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029]))(?=^(?:In file included from |[^\r\n\u2028\u2029]+:\d+:\d+: (?:fatal )?(?:error|warning): |\d+ (?:error|warning)s? generated\.$))/mu;
+const DEFINITION = /^define [^@]*@(?<name>"[^"]+"|[\w$.]+)\([^\n]* !dbg (?<scope>!\d+) [\s\S]+?^\}/gmv;
+const CALL = /\bcall\b[^\n@]*@(?<name>"[^"]+"|[\w$.]+)\(/gv;
+const SUBPROGRAM = /^(?<scope>!\d+) = distinct !DISubprogram\([^\n]*? file: (?<file>!\d+), line: (?<line>\d+)/gmv;
+const SOURCE = /^(?<file>!\d+) = !DIFile\(filename: "(?<path>[^"]+)"/gmv;
+const DIAGNOSTIC_SPLIT = /(?<!^In file included from [^\n\r\u{2028}\u{2029}]*(?:\r\n|[\n\r\u{2028}\u{2029}]))(?=^(?:In file included from |[^\n\r\u{2028}\u{2029}]+:\d+:\d+: (?:fatal )?(?:error|warning): |\d+ (?:error|warning)s? generated\.$))/mv;
 const debug = debuglog('metal');
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -86,7 +86,7 @@ const splitNullPaths = (cwd: string, value: string) =>
         .map((at) => relative(cwd, resolve(cwd, at)));
 
 const parseDependencyRules = (cwd: string, files: readonly string[], report: string) => {
-    const units = report.split(/^shader: /mu).slice(1);
+    const units = report.split(/^shader: /mv).slice(1);
     const entries = units.map((unit) =>
         unit
             .split('\n\n')
@@ -99,7 +99,7 @@ const parseDependencyRules = (cwd: string, files: readonly string[], report: str
                         rule
                             .trimEnd()
                             .slice(0, -1)
-                            .replaceAll(/\\(?<escaped>[ #\t])|\$\$/gu, (_, escaped: string | undefined) => escaped ?? '$'),
+                            .replaceAll(/\\(?<escaped>[\t #])|\$\$/gv, (_, escaped: string | undefined) => escaped ?? '$'),
                     ),
                 ),
             ),
@@ -215,10 +215,10 @@ const Metal = {
                             return existsSync(manifest)
                                 ? [
                                       ...readFileSync(manifest, 'utf-8')
-                                          .replaceAll(/#[^\r\n]*/gu, '')
-                                          .matchAll(/\bBASE_DIRS\s+(?<base>"[^"]+"|[^\s)]+)/gu),
+                                          .replaceAll(/#[^\n\r]*/gv, '')
+                                          .matchAll(/\bBASE_DIRS\s+(?<base>"[^"]+"|[^\s\)]+)/gv),
                                   ]
-                                      .map(({ groups }) => relative(workspace, resolve(dir, (groups?.['base'] ?? '').replaceAll(/^"|"$/gu, ''))))
+                                      .map(({ groups }) => relative(workspace, resolve(dir, (groups?.['base'] ?? '').replaceAll(/^"|"$/gv, ''))))
                                       .filter(isDirectory)
                                 : [];
                         }),
@@ -368,7 +368,7 @@ const Metal = {
                 diagnostics
                     .split(DIAGNOSTIC_SPLIT)
                     .filter(Boolean)
-                    .map((block) => [block.replace(/^(?:In file included from [^\n]*\n)+/u, ''), block] as const),
+                    .map((block) => [block.replace(/^(?:In file included from [^\n]*\n)+/v, ''), block] as const),
             ),
         );
         return { diagnostics: [...uniqueDiagnostics.values()].join(''), passed: reports.every(({ passed }) => passed) };

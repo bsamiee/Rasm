@@ -21,7 +21,7 @@ const VENDORED = fileURLToPath(import.meta.resolve('#/executors/pack/vendored.py
 
 const decodeLocked = Schema.decodeUnknownEffect(
     Schema.Struct({
-        'requires-python': Schema.String.check(Schema.isPattern(/^==\d+\.\d+\.\*$/u, { expected: 'single Python minor as ==<major>.<minor>.*, the one interpreter the bundled wheels load in' })),
+        'requires-python': Schema.String.check(Schema.isPattern(/^==\d+\.\d+\.\*$/v, { expected: 'single Python minor as ==<major>.<minor>.*, the one interpreter the bundled wheels load in' })),
         packages: Schema.Array(
             Schema.Struct({ name: Schema.String, version: Schema.optionalKey(Schema.String), directory: Schema.optionalKey(Schema.Struct({ path: Schema.String })), wheels: Schema.Struct({ url: Schema.String, hashes: Schema.Struct({ sha256: Schema.String }) }).pipe(Schema.Array, Schema.optionalKey) }),
         ),
@@ -37,7 +37,7 @@ const VendoredWheels = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Sc
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const distributionName = (name: string) => name.toLowerCase().replaceAll(/[-_.]+/gu, '-');
+const distributionName = (name: string) => name.toLowerCase().replaceAll(/[\-._]+/gv, '-');
 
 const identifyWheel = (stem: string, tags: readonly string[]) => {
     const [name = '', version = ''] = stem.split('-', 2);

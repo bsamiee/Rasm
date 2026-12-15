@@ -9,14 +9,8 @@ import { uv } from '#/uv';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const VERSIONED = 'from packaging.version import Version\n\n\ndef parsed(text: str) -> Version:\n    return Version(text)\n';
-const DECLARING = {
-    'proj/declaring/pyproject.toml': `[project]\nname = "declaring"\nversion = "0.1.0"\nrequires-python = ">=3.13"\ndependencies = ["packaging"]\n${uv.built}`,
-    'proj/declaring/src/declaring/__init__.py': VERSIONED,
-};
-const IMPORTING = {
-    'proj/importing/pyproject.toml': `[project]\nname = "importing"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${uv.built}`,
-    'proj/importing/src/importing/__init__.py': VERSIONED,
-};
+const DECLARING = { 'proj/declaring/pyproject.toml': `[project]\nname = "declaring"\nversion = "0.1.0"\nrequires-python = ">=3.13"\ndependencies = ["packaging"]\n${uv.built}`, 'proj/declaring/src/declaring/__init__.py': VERSIONED };
+const IMPORTING = { 'proj/importing/pyproject.toml': `[project]\nname = "importing"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${uv.built}`, 'proj/importing/src/importing/__init__.py': VERSIONED };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -61,7 +55,7 @@ describe('checker targets', () => {
 
         const passed = await check({ graph, project: 'library', target: 'check' });
 
-        expect([passed, [...workspace.files('.venv')].some((file) => /^tmp\/environments\/library\/[^/]+\/dev\/pyvenv\.cfg$/u.test(file))]).toStrictEqual([true, true]);
+        expect([passed, [...workspace.files('.venv')].some((file) => /^tmp\/environments\/library\/[^\/]+\/dev\/pyvenv\.cfg$/v.test(file))]).toStrictEqual([true, true]);
     });
 
     test('runs check of member whose optional dependencies only hold mypy, as uv run --all-extras installs every extra of member', async ({ workspace, check }) => {
@@ -84,8 +78,8 @@ describe('checker targets', () => {
             workspace
                 .files('.venv')
                 .values()
-                .filter((file) => /^tmp\/environments\/uv-tutorial\/[^/]+\/dev\/.*\.dist-info\/METADATA$/u.test(file))
-                .map((file) => posix.basename(posix.dirname(file)).replace(/-[^-]+\.dist-info$/u, '')),
+                .filter((file) => /^tmp\/environments\/uv-tutorial\/[^\/]+\/dev\/.*\.dist-info\/METADATA$/v.test(file))
+                .map((file) => posix.basename(posix.dirname(file)).replace(/-[^\-]+\.dist-info$/v, '')),
         );
 
         expect([passed, installed.has('ty'), installed.has('iniconfig')]).toStrictEqual([true, true, false]);
@@ -103,9 +97,7 @@ describe('checker targets', () => {
         workspace.write({ 'proj/application/src/application/result.py': 'def label() -> str:\n    return 12\n' });
         const subject: unknown = expect.stringContaining('ty check');
 
-        await expect(workspace.execute(runCommands, task)).rejects.toMatchObject({
-            errors: [{ subject, reason: { _tag: 'Exited', code: 1 } }],
-        });
+        await expect(workspace.execute(runCommands, task)).rejects.toMatchObject({ errors: [{ subject, reason: { _tag: 'Exited', code: 1 } }] });
     });
 
     test('checks and hashes shared sources in the uv workspace that supplies their dependencies', async ({ workspace }) => {
@@ -127,11 +119,7 @@ describe('checker targets', () => {
     test('respects configured mypy arguments when Refurb uses a separate cache', async ({ workspace }) => {
         const files = uv.workspace(['refurb']);
         const invalid = 'def incomplete(\n';
-        uv.lock(workspace, {
-            ...files,
-            'pyproject.toml': `${files['pyproject.toml']}\n[tool.refurb]\nmypy_args = ["--exclude", "generated[.]py$"]\n`,
-            'proj/library/src/library/generated.py': invalid,
-        });
+        uv.lock(workspace, { ...files, 'pyproject.toml': `${files['pyproject.toml']}\n[tool.refurb]\nmypy_args = ["--exclude", "generated[.]py$"]\n`, 'proj/library/src/library/generated.py': invalid });
         const graph = await workspace.graph(python);
         const task = { graph, project: 'library', target: 'check' };
 

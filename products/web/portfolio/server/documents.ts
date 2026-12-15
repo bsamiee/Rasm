@@ -18,7 +18,7 @@ import { Site } from '#/site/page';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const { documents, generatedPaths, guardStorage, references } = Tables;
-const TREE_SEGMENT = /\.(?<key>[^.[]+)|\[(?<index>\d+)\]/gu;
+const TREE_SEGMENT = /\.(?<key>[^.\[]+)|\[(?<index>\d+)\]/gv;
 const SITE_CSP = {
     'default-src': ["'self'"],
     'connect-src': ["'self'"],
@@ -72,11 +72,7 @@ const readDocument = Effect.fn('readDocument')(
 );
 const storeDraft = SqlSchema.findOne({
     Request: Schema.Struct({ body: documents.schema.fields.body, publish: Schema.Boolean, revision: documents.schema.fields.revision }),
-    Result: Schema.Struct({
-        revision: documents.schema.fields.revision,
-        stored: Schema.BooleanFromBit,
-        unplaced: Schema.Struct({ path: TreePath, assetId: Api.PlacementConflictError.fields.placements.value.fields.assetId }).pipe(Schema.Array, Schema.fromJsonString),
-    }),
+    Result: Schema.Struct({ revision: documents.schema.fields.revision, stored: Schema.BooleanFromBit, unplaced: Schema.Struct({ path: TreePath, assetId: Api.PlacementConflictError.fields.placements.value.fields.assetId }).pipe(Schema.Array, Schema.fromJsonString) }),
     execute: ({ body, publish, revision }) =>
         SqlClient.SqlClient.use((sql) => {
             const draft = sql`(SELECT 'draft' AS state, ${body} AS body)`;
@@ -129,14 +125,7 @@ const Documents = {
             const [{ data }, session] = yield* Effect.all([readDocument('published'), Identity.session], { concurrency: 'unbounded' });
             const request = yield* HttpServerRequest.HttpServerRequest;
             const contentSecurity = import.meta.env.PROD && session === 'allowed' ? ResponsePolicy.mergeContentSecurity(SITE_CSP, { 'connect-src': [(yield* ObjectStorage.use(({ endpoint }) => endpoint)).origin] }) : SITE_CSP;
-            return yield* Renderer.render(
-                Site,
-                { published: data, session },
-                {
-                    includeProps: true,
-                    ...(import.meta.env.PROD && { responses: ResponsePolicy.make({ contentSecurity }) }),
-                },
-            ).pipe(Effect.provide(AtomRegistry.layerOptions({ initialValues: [Appearance.initial(request)] })));
+            return yield* Renderer.render(Site, { published: data, session }, { includeProps: true, ...(import.meta.env.PROD && { responses: ResponsePolicy.make({ contentSecurity }) }) }).pipe(Effect.provide(AtomRegistry.layerOptions({ initialValues: [Appearance.initial(request)] })));
         }, guardStorage),
     ),
 } as const;

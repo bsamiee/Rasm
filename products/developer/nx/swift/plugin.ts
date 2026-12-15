@@ -41,7 +41,7 @@ const WORKSPACE_SCHEME_GLOB = '**/{*.xcworkspace/contents.xcworkspacedata,*.xcwo
 const APPLE_TOOLCHAIN = [{ runtime: 'xcrun --sdk macosx swift-frontend -print-target-info | plutil -extract compilerVersion raw - && xcrun --sdk macosx --show-sdk-build-version && uname -sm' }, { env: 'TOOLCHAINS' }, { env: 'EXTERNAL_TOOLCHAINS_DIR' }] as const;
 const SANITIZERS = { asan: ['-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES'], tsan: ['-enableThreadSanitizer', 'YES'] } as const;
 const GRAPH_ENVIRONMENT = ['DEVELOPER_DIR', 'TOOLCHAINS', 'EXTERNAL_TOOLCHAINS_DIR', 'XCODE_XCCONFIG_FILE', 'CACHE_DIR'] as const;
-const STANDARD_FLAG = /^--?std=/u;
+const STANDARD_FLAG = /^--?std=/v;
 const C_FAMILY_SOURCES = [
     { extensions: ['.c'], language: 'c', flags: [] },
     { extensions: ['.m'], language: 'c', flags: ['-fobjc-arc', '-fmodules'] },
@@ -57,12 +57,7 @@ const HEADER_ROOTS: Record.ReadonlyRecord<string, (at: string, publicHeadersPath
 
 const SparkleOptions = Schema.Struct({ remote: Schema.NonEmptyString, credentials: Schema.String.pipe(Schema.Array, Schema.optionalKey), env: Schema.Record(Schema.String, Schema.String).pipe(Schema.optionalKey) });
 class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({
-        outputPath: Schema.optionalKey(Schema.NonEmptyString),
-        exportOptions: Schema.optionalKey(Schema.NonEmptyString),
-        targetInputs: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.NonEmptyString)).pipe(Schema.optionalKey),
-        sparkle: Schema.optionalKey(SparkleOptions),
-    }),
+    Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString), exportOptions: Schema.optionalKey(Schema.NonEmptyString), targetInputs: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.NonEmptyString)).pipe(Schema.optionalKey), sparkle: Schema.optionalKey(SparkleOptions) }),
 ) {}
 const PackageFiles = Schema.fromJsonString(Schema.Struct({ files: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
 const decodeBuildFiles = Schema.decodeUnknownOption(Schema.Struct({ buildFiles: Schema.NonEmptyArray(Schema.String) }));
@@ -279,10 +274,7 @@ const plugin = Plugin({
                             { concurrency: 'unbounded' },
                         );
                   const [describedPackages, packageFailures] = Array.partition(packageEntries, ([file, result]) =>
-                      Result.match(result, {
-                          onFailure: (error) => Result.fail([file, error] as const),
-                          onSuccess: (entry) => Result.succeed(describePackage({ ...entry, bundled, builder: analyzedContainers.findLast(({ packages }) => packages.includes(resolve(workspaceRoot, dirname(file)))), options })),
-                      }),
+                      Result.match(result, { onFailure: (error) => Result.fail([file, error] as const), onSuccess: (entry) => Result.succeed(describePackage({ ...entry, bundled, builder: analyzedContainers.findLast(({ packages }) => packages.includes(resolve(workspaceRoot, dirname(file)))), options })) }),
                   );
                   const moduleTargets = describedPackages.flatMap(Struct.get('targets'));
                   const nativePaths = Array.dedupe(moduleTargets.filter(({ moduleType }) => isNativeTarget(moduleType)).map(Struct.get('at')));
@@ -703,9 +695,9 @@ const plugin = Plugin({
                                                 credentials: [...(sparkle.credentials ?? ['SPARKLE_ED_PRIVATE_KEY'])],
                                                 commands: Array.flatMap(feeds, (raw) => {
                                                     const url = new URL(raw);
-                                                    const prefix = posix.dirname(url.pathname).replace(/^\/+/u, '');
+                                                    const prefix = posix.dirname(url.pathname).replace(/^\/+/v, '');
                                                     const filename = posix.basename(url.pathname);
-                                                    const remoteDir = prefix === '' ? sparkle.remote.replace(/\/+$/u, '') : `${sparkle.remote.replace(/\/+$/u, '')}/${prefix}`;
+                                                    const remoteDir = prefix === '' ? sparkle.remote.replace(/(?<!\/)\/+$/v, '') : `${sparkle.remote.replace(/(?<!\/)\/+$/v, '')}/${prefix}`;
                                                     const outputArgs = filename === 'appcast.xml' ? [] : ['-o', `{args.scratch}/${filename}`];
                                                     return Array.make(
                                                         ['rclone', 'sync', remoteDir, '{args.scratch}'] as const,
@@ -902,7 +894,7 @@ const plugin = Plugin({
                                       .filter((input) => !input.startsWith('!'))
                                       .flatMap(NxWorkspace.ancestorsOrSelf),
                               );
-                              return rows.some(({ target }) => target.inputs !== undefined) ? [...Array.dedupe(stated.filter((input) => !Predicate.isString(input) || !input.startsWith('!') || !held.has(input.slice(1).replace(/\/\*\*\/\*$/u, '')))), ...APPLE_TOOLCHAIN] : undefined;
+                              return rows.some(({ target }) => target.inputs !== undefined) ? [...Array.dedupe(stated.filter((input) => !Predicate.isString(input) || !input.startsWith('!') || !held.has(input.slice(1).replace(/\/\*\*\/\*$/v, '')))), ...APPLE_TOOLCHAIN] : undefined;
                           },
                       );
                       return {
@@ -923,7 +915,7 @@ const plugin = Plugin({
                                           new Set(
                                               stated
                                                   .filter((input) => input.startsWith('!') === negated)
-                                                  .map((input) => posix.relative('{workspaceRoot}', input.replace(/^!/u, '').replace('{projectRoot}', NxWorkspace.fileset(root))))
+                                                  .map((input) => posix.relative('{workspaceRoot}', input.replace(/^!/v, '').replace('{projectRoot}', NxWorkspace.fileset(root))))
                                                   .filter(NxWorkspace.isContained)
                                                   .flatMap((pattern) => matched.getOrInsertComputed(pattern, () => symlinks.filter(({ entry }) => Glob.match(Glob.make(pattern, { dot: true }), entry)))),
                                           );

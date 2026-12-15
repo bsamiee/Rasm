@@ -52,8 +52,8 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
             packExcludesSpec: true,
             testExcludesMedia: true,
             imagedByTest: ['.artifacts/playwright/e2e/test-results'],
-            imagedByPack: [expect.stringMatching(/^\.artifacts\/playwright\/e2e\/media\/[^/]+\/tile\.png$/u)],
-            cachedByPack: [expect.stringMatching(/^\.artifacts\/playwright\/e2e\/media\/[^/]+\/tile\.png$/u)],
+            imagedByPack: [expect.stringMatching(/^\.artifacts\/playwright\/e2e\/media\/[^\/]+\/tile\.png$/v)],
+            cachedByPack: [expect.stringMatching(/^\.artifacts\/playwright\/e2e\/media\/[^\/]+\/tile\.png$/v)],
             cachedByTest: [],
         });
     });
@@ -168,7 +168,7 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
         const { success } = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'pack' });
 
         expect({
-            targets: Record.keys(graph.nodes['e2e']?.data.targets ?? {}).filter((name) => /^(?:test|pack)$/u.test(name)),
+            targets: Record.keys(graph.nodes['e2e']?.data.targets ?? {}).filter((name) => /^(?:pack|test)$/v.test(name)),
             success,
             imaged: workspace
                 .files('node_modules', 'tmp')

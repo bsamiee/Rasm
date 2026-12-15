@@ -14,7 +14,7 @@ import { Ini, Toml } from 'effect/encoding';
 
 const MANIFEST = 'pyproject.toml';
 const LOCK = 'uv.lock';
-const SEPARATORS = /[-_.]+/gu;
+const SEPARATORS = /[\-._]+/gv;
 const PYTEST = { 'pytest.toml': [], '.pytest.toml': [], 'pytest.ini': [], '.pytest.ini': [], [MANIFEST]: ['tool', 'pytest'], 'tox.ini': ['pytest'], 'setup.cfg': ['tool:pytest'] } as const;
 const CLAUSES = new RegExp(RANGE_PATTERN, 'giu');
 const STUBS = '*.pyi';
@@ -280,7 +280,7 @@ const plugin = Plugin({
                     const declaredClosure = reachDeclared(entryIds);
                     const pytestFound = Array.findFirst(Array.cartesian(ancestors, Record.toEntries(PYTEST)), ([at, [file, keys]]) => decodePytest(keys.reduce<unknown>((h, k) => (Predicate.hasProperty(h, k) ? h[k] : undefined), tables.get(posix.join(at, file)))));
                     const pytestSettings = Option.map(pytestFound, ({ pytest, ini_options, ...settings }) => ({ ...pytest, ...ini_options, ...settings }));
-                    const patterns = pytestSettings.pipe(Option.flatMapNullishOr(Struct.get('python_files')), Option.match({ onNone: () => ['test_*.py', '*_test.py'], onSome: (h) => (Predicate.isString(h) ? h.split(/\s+/u).filter(String.isNonEmpty) : h) }));
+                    const patterns = pytestSettings.pipe(Option.flatMapNullishOr(Struct.get('python_files')), Option.match({ onNone: () => ['test_*.py', '*_test.py'], onSome: (h) => (Predicate.isString(h) ? h.split(/\s+/v).filter(String.isNonEmpty) : h) }));
                     const { classifiers = [], dynamic = [], scripts = {}, 'gui-scripts': guiScripts = {}, version, 'requires-python': range = rootRange } = manifests[member.id]?.project ?? {};
                     const packaged = pkg?.source?.directory !== undefined || pkg?.source?.editable !== undefined;
                     const versioned = packaged && version !== undefined && !dynamic.includes('version');
@@ -421,7 +421,7 @@ const plugin = Plugin({
                     const tasks = {
                         test: check(['pytest'], {
                             ...pytest,
-                            list: (f) => [...f, '-o', `cache_dir=${posix.join('$NX_WORKSPACE_ROOT', cachePath('pytest'))}`, ...f.flatMap((at) => ['', '*'].map((n) => `--ignore-glob=${posix.join(at.replaceAll(/[[?*]/gu, '[$&]'), n, BENCHMARKS)}`))],
+                            list: (f) => [...f, '-o', `cache_dir=${posix.join('$NX_WORKSPACE_ROOT', cachePath('pytest'))}`, ...f.flatMap((at) => ['', '*'].map((n) => `--ignore-glob=${posix.join(at.replaceAll(/[*?\[]/gv, '[$&]'), n, BENCHMARKS)}`))],
                             matches: patterns,
                             ignore: [BENCHMARKS],
                             select: (g) => Option.orElse(environment('pytest', g, 'test'), () => environment('pytest', g)),

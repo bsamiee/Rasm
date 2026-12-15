@@ -6,7 +6,7 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
     static readonly filename = 'CMakeLists.txt';
 
     get #tokens() {
-        const match = /(?<bracket>#?\[(?<equals>=*)\[)|(?<trivia>#[^\r\n]*|[\t \r\n]+)|(?<quoted>"(?:\\[\s\S]|[^"\\])*")|(?<paren>[()])|(?<bare>(?:\\[\s\S]|[^\t \r\n()#"\\])+)/uy;
+        const match = /(?<bracket>#?\[(?<equals>=*)\[)|(?<trivia>#[^\n\r]*|[\t\n\r ]+)|(?<quoted>"(?:\\[\s\S]|[^"\\])*")|(?<paren>[\(\)])|(?<bare>(?:\\[\s\S]|[^\t\n\r "#\(\)\\])+)/vy;
         const spans = Iterable.unfold(Number(this.text.startsWith('\uFEFF')), (at) => {
             match.lastIndex = at;
             const token = match.exec(this.text);
@@ -14,7 +14,7 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
             const end = match.lastIndex;
             const closing = bracket === undefined ? '' : `]${equals ?? ''}]`;
             const close = closing === '' ? end : this.text.indexOf(closing, end);
-            const first = bracket === undefined ? at : end + (/^\r?\n/u.exec(this.text.slice(end, end + 2))?.[0].length ?? 0);
+            const first = bracket === undefined ? at : end + (/^\r?\n/v.exec(this.text.slice(end, end + 2))?.[0].length ?? 0);
             const start = first + Number(quoted !== undefined);
             const stop = close - Number(quoted !== undefined);
             return token === null || close < 0 ? Option.none() : Option.some([trivia !== undefined || bracket?.startsWith('#') === true ? undefined : { bare: bare !== undefined, paren, start, end: stop }, close + closing.length]);

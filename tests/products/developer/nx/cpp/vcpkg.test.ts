@@ -48,7 +48,7 @@ describe('vcpkg overlay ports', () => {
 
         const graph = await configuredGraph(workspace.write(ported(cacheVariables, configuration)));
 
-        expect([graph.nodes['fixture-port']?.data.root, Workspace.outputs({ graph, project: 'fixture-port', target: 'build' })]).toStrictEqual(['ports/fixture-port', expect.arrayContaining([expect.stringMatching(/^build\/default\/vcpkg_installed\/[^/]+\/share\/fixture-port\/copyright$/u)])]);
+        expect([graph.nodes['fixture-port']?.data.root, Workspace.outputs({ graph, project: 'fixture-port', target: 'build' })]).toStrictEqual(['ports/fixture-port', expect.arrayContaining([expect.stringMatching(/^build\/default\/vcpkg_installed\/[^\/]+\/share\/fixture-port\/copyright$/v)])]);
     });
 
     it('maps imported targets owned by an overlay port to a static edge, hashes active overlay triplets, and wires upgrade with install root and lock wait', async ({ workspace }) => {

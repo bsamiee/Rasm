@@ -21,13 +21,13 @@ const MODES = {
     smoke: { environment: 'smoke', traits: [], flags: [] },
     stacks: { environment: 'counted', traits: ['AllocationCounting'], flags: ['--allocation-stacks'] },
 } as const satisfies Record<string, { readonly environment: string; readonly traits: readonly string[]; readonly flags: readonly string[] }>;
-const REFUSAL = /^refused: (?<reason>.+)$/u;
+const REFUSAL = /^refused: (?<reason>.+)$/v;
 const EXPORT_FLAGS = ['--format', 'histogramSamples', '--time-units', 'nanoseconds', '--no-progress', '--quiet'] as const;
-const EXPORT_NAME = /^[^.]+\.(?<target>[^.]+)\.(?<name>.+)\.(?<metric>[^.]+)\.histogram\.samples\.tsv$/u;
-const UNIT_LABEL = / \((?<label>[^()]+)\)$/u;
-const METRIC_SUFFIX = /(?<!_per)_(?<suffix>[a-z]+)$/u;
-const FAILED_ENTRY = /^(?<target>[^/]+)\/(?<name>.+)$/u;
-const EXPORT_FAILURE = /^(?:Failed to (?:write to file|open file|close fd for)|Lacking permissions to write to) /u;
+const EXPORT_NAME = /^[^.]+\.(?<target>[^.]+)\.(?<name>.+)\.(?<metric>[^.]+)\.histogram\.samples\.tsv$/v;
+const UNIT_LABEL = / \((?<label>[^\(\)]+)\)$/v;
+const METRIC_SUFFIX = /(?<!_per)_(?<suffix>[a-z]+)$/v;
+const FAILED_ENTRY = /^(?<target>[^\/]+)\/(?<name>.+)$/v;
+const EXPORT_FAILURE = /^(?:Failed to (?:close fd for|open file|write to file)|Lacking permissions to write to) /v;
 const UNITS: Record.ReadonlyRecord<string, 'ns' | 'bytes'> = { ns: 'ns', bytes: 'bytes' };
 const METRICS: Record.ReadonlyRecord<string, { readonly name: string; readonly unit?: 'ns' | 'bytes'; readonly budget: 'latency' | 'ceiling' | 'instructions' | 'zero-tolerance'; readonly modes: readonly (keyof typeof MODES)[] }> = {
     wallClock: { name: 'wall_ns', unit: 'ns', budget: 'latency', modes: ['timed', 'smoke'] },
@@ -46,13 +46,13 @@ const REQUIRED = Record.map(MODES, (_, mode) => Record.values(METRICS).flatMap((
 
 const decodeDisplays = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ SPDisplaysDataType: Schema.NonEmptyArray(Schema.Struct({ sppci_model: Schema.NonEmptyString, sppci_cores: Schema.NonEmptyString })) })));
 const decodeExportName = Schema.decodeUnknownEffect(Schema.Struct({ target: Schema.NonEmptyString, name: Schema.NonEmptyString, metric: Schema.NonEmptyString }));
-const decodeValues = Schema.decodeUnknownEffect(Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^\d+$/u)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString))));
+const decodeValues = Schema.decodeUnknownEffect(Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^\d+$/v)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString))));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const gpuIdentity = run(['system_profiler', 'SPDisplaysDataType', '-json']).pipe(
     Effect.flatMap(({ stdout }) => decodeDisplays(stdout)),
-    Effect.mapBoth({ onSuccess: ({ SPDisplaysDataType: [{ sppci_model, sppci_cores }] }) => `${String.toLowerCase(sppci_model).replaceAll(/[^a-z0-9]+/gu, '-')}-${sppci_cores}-core`, onFailure: NxError.from({ _tag: 'Unavailable' }, 'GPU model and core count') }),
+    Effect.mapBoth({ onSuccess: ({ SPDisplaysDataType: [{ sppci_model, sppci_cores }] }) => `${String.toLowerCase(sppci_model).replaceAll(/[^0-9a-z]+/gv, '-')}-${sppci_cores}-core`, onFailure: NxError.from({ _tag: 'Unavailable' }, 'GPU model and core count') }),
 );
 
 const instrumentation = Effect.forEach(['MTL_DEBUG_LAYER', 'MTL_SHADER_VALIDATION', 'MTL_CAPTURE_ENABLED', 'MTL_HUD_ENABLED'] as const, (name) => Config.String(name).pipe(Config.option, Effect.map(Option.filter((v) => v !== '' && v !== '0')), Effect.map(Option.map((v) => `${name}=${v}`)))).pipe(
@@ -85,7 +85,7 @@ const decodeRun = Effect.fnUntraced(function* ({ mode, folder, output }: { reado
     const failed = Array.findFirstIndex(output, String.startsWith('The following benchmarks failed:')).pipe(
         Option.map((at) => Array.takeWhile(Array.dropWhile(output.slice(at + 1), String.isEmpty), (line) => String.isNonEmpty(line) && !line.startsWith('Writing to '))),
         Option.getOrElse(Array.empty<string>),
-        Array.map((line) => `${line.replace(FAILED_ENTRY, (_, target: string, name: string) => `${target}/${name.replaceAll(/[ /]/gu, '_')}`)}: failed in ${label} run`),
+        Array.map((line) => `${line.replace(FAILED_ENTRY, (_, target: string, name: string) => `${target}/${name.replaceAll(/[ \/]/gv, '_')}`)}: failed in ${label} run`),
     );
     yield* Array.match([...output.filter((line) => EXPORT_FAILURE.test(line)), ...failed], { onEmpty: () => Effect.void, onNonEmpty: (findings) => Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'Swift benchmark run was incomplete', findings }, label)) });
     const files = (yield* NxWorkspace.list(folder)).filter((file) => EXPORT_NAME.exec(file)?.groups?.['metric'] !== 'throughput').toSorted();

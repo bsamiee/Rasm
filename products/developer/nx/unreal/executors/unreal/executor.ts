@@ -109,8 +109,8 @@ const validateFab = Effect.fnUntraced(function* ({ root, dir, descriptor, base, 
     const at = posix.dirname(descriptor);
     const sources = (yield* Effect.tryPromise({ try: () => globWithWorkspaceContext(root, [posix.join(escapeGlob(at), '**')]), catch: NxError.from({ _tag: 'Unavailable' }, descriptor) })).map((file) => posix.relative(at, file));
     const uncopyrighted = yield* Effect.filter(
-        sources.filter((file) => /\.(?:[ch](?:pp|xx)?|cc|hh|cs|i(?:nl|pp)|mm?)$/u.test(file)),
-        (file) => Effect.map(fs.readFileString(join(dir, file)), (content) => !/^\/\/ Copyright (?!.*Epic Games)(?=.*\b\d{4}\b)/u.test(content)),
+        sources.filter((file) => /\.(?:[ch](?:pp|xx)?|cc|cs|hh|i(?:nl|pp)|mm?)$/v.test(file)),
+        (file) => Effect.map(fs.readFileString(join(dir, file)), (content) => !/^\/\/ Copyright (?!.*Epic Games)(?=.*\b\d{4}\b)/v.test(content)),
         { concurrency: 'unbounded' },
     );
     const { FilterPlugin } = yield* decodeFilter(sources.includes('Config/FilterPlugin.ini') ? Ini.parse(yield* fs.readFileString(join(dir, 'Config', 'FilterPlugin.ini'))) : {});
@@ -137,9 +137,9 @@ const validateFab = Effect.fnUntraced(function* ({ root, dir, descriptor, base, 
             const segments = archived.map((file) => file.split('/'));
             const findings = [
                 ...stated,
-                ...archived.flatMap((file) => (/\.(?:exe|msi)$/iu.test(file) ? [`${file} is an .exe or .msi (Fab 4.3.6.1.e)`] : [])),
-                ...Array.dedupe(segments.flatMap((parts) => (parts[1] === 'Source' && parts[2] === 'ThirdParty' ? [] : parts))).flatMap((segment) => (/^\w+(?:\.\w+)*$/u.test(segment) ? [] : [`${segment} holds a character other than an English letter, digit, or underscore (Fab 4.3.7.1.c)`])),
-                ...archived.flatMap((file) => (/^[^/]+\/(?:Binaries|Build|Intermediate|Saved)\//u.test(file) ? [`${file} is build output (Fab 4.3.7.3.a)`] : [])),
+                ...archived.flatMap((file) => (/\.(?:exe|msi)$/iv.test(file) ? [`${file} is an .exe or .msi (Fab 4.3.6.1.e)`] : [])),
+                ...Array.dedupe(segments.flatMap((parts) => (parts[1] === 'Source' && parts[2] === 'ThirdParty' ? [] : parts))).flatMap((segment) => (/^\w+(?:\.\w+)*$/v.test(segment) ? [] : [`${segment} holds a character other than an English letter, digit, or underscore (Fab 4.3.7.1.c)`])),
+                ...archived.flatMap((file) => (/^[^\/]+\/(?:Binaries|Build|Intermediate|Saved)\//v.test(file) ? [`${file} is build output (Fab 4.3.7.3.a)`] : [])),
                 ...Array.dedupe(segments.flatMap((segment) => (segment.length > 2 ? segment.slice(1, 2) : []))).flatMap((folder) =>
                     FAB_FOLDERS.has(folder) || Record.has(FilterPlugin, `/${folder}/...`) ? [] : [`${folder} is no Config, Content, Resources, or Source folder and Config/FilterPlugin.ini lists no /${folder}/... (Fab 4.3.7.3.b)`],
                 ),

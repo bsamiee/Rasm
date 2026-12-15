@@ -6,8 +6,8 @@ type Value = string | { readonly [name: string]: Value };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ESCAPED = /\\(?<escaped>.)/gu;
-const TOKEN = /(?<token>\/(?<name>(?:\\.|[^\s\\/{}[\]<>])*)|(?<open>\{)|(?<close>\})|\[\s*\d+(?!\d)(?<bytes>[\da-f\s]*)\]|<\s*\d+(?!\d)(?<bytes>[\da-f\s]*)>|\((?<text>(?:\\.|[^\\)])*)\)|(?<word>[^\s/{}[\]()<>]+)|(?<invalid>\S))\s*/giuy;
+const ESCAPED = /\\(?<escaped>.)/gv;
+const TOKEN = /(?<token>\/(?<name>(?:\\.|[^\s\/<>\[\\\]\{\}])*)|(?<open>\{)|(?<close>\})|\[\s*\d+(?!\d)(?<bytes>[\s\da-f]*)\]|<\s*\d+(?!\d)(?<bytes>[\s\da-f]*)>|\((?<text>(?:\\.|[^\)\\])*)\)|(?<word>[^\s\(\)\/<>\[\]\{\}]+)|(?<invalid>\S))\s*/givy;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -38,7 +38,7 @@ const entries = (tokens: Iterator<RegExpExecArray, undefined>, end: 'eof' | 'bra
                                           name === undefined || value === undefined || value['close'] !== undefined || value['invalid'] !== undefined
                                               ? Result.fail(`${head.groups?.['token'] ?? head[0]} stands where a /name and its value belong`)
                                               : Result.map(
-                                                    value['open'] === undefined ? Result.succeed<Value>(value['bytes']?.replaceAll(/\s/gu, '') ?? (value['text'] ?? value['name'])?.replaceAll(ESCAPED, '$<escaped>') ?? value['word'] ?? '') : entries(tokens, 'brace'),
+                                                    value['open'] === undefined ? Result.succeed<Value>(value['bytes']?.replaceAll(/\s/gv, '') ?? (value['text'] ?? value['name'])?.replaceAll(ESCAPED, '$<escaped>') ?? value['word'] ?? '') : entries(tokens, 'brace'),
                                                     (parsed) => [name.replaceAll(ESCAPED, '$<escaped>'), parsed] as const,
                                                 ),
                                   };

@@ -9,25 +9,15 @@ import { PulumiProject } from '#/project';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({
-    dryRun: executor.dryRun,
-}).annotate({
+const Options = Schema.Struct({ dryRun: executor.dryRun }).annotate({
     description: `Moves ${PulumiProject.file} package versions and nx.metadata.pulumi asset URLs with digests to the newest GitHub release, and Terraform provider versions to the newest their registry lists, prereleases counting unless they name a commit build or predate the pinned release`,
 });
 
 const Manifest = Schema.fromJsonString(PulumiProject.Package);
-const decodeProvider = Schema.decodeUnknownResult(Schema.Tuple([Schema.String.check(Schema.isPattern(/^(?:[^/]+\/)?[^/]+\/[^/]+$/u)), Schema.String]));
+const decodeProvider = Schema.decodeUnknownResult(Schema.Tuple([Schema.String.check(Schema.isPattern(/^(?:[^\/]+\/)?[^\/]+\/[^\/]+$/v)), Schema.String]));
 const Discovery = Schema.Struct({ 'providers.v1': Schema.String });
 class Asset extends Schema.Opaque<Asset>()(Schema.Struct({ name: Schema.String, url: Schema.String, digest: Schema.String })) {}
-const Listing = Schema.Struct({
-    versions: Schema.Array(
-        Schema.Struct({
-            version: Schema.String,
-            discovered: Schema.optionalKey(Schema.DateTimeUtcFromString),
-            assets: Schema.Array(Asset).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        }),
-    ),
-});
+const Listing = Schema.Struct({ versions: Schema.Array(Schema.Struct({ version: Schema.String, discovered: Schema.optionalKey(Schema.DateTimeUtcFromString), assets: Schema.Array(Asset).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) })) });
 const decodePages = Schema.decodeEffect(Listing.pipe(Schema.fromJsonString, Schema.Array));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -56,7 +46,7 @@ const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
     const terraform = Record.collect(
         Record.filterMap(packages, ({ parameters }) => decodeProvider(parameters)),
         (name, [address, from]) => {
-            const { host, pathname, href } = new URL(`https://${address.replace(/^[^/]+\/[^/]+$/u, 'registry.opentofu.org/$&')}`);
+            const { host, pathname, href } = new URL(`https://${address.replace(/^[^\/]+\/[^\/]+$/v, 'registry.opentofu.org/$&')}`);
             const listing = http.get(new URL('/.well-known/terraform.json', href)).pipe(
                 Effect.flatMap(HttpClientResponse.schemaBodyJson(Discovery)),
                 Effect.map((services) => new URL(services['providers.v1'], href)),

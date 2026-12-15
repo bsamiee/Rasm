@@ -1,5 +1,5 @@
 diff --git a/dist/Array.js b/dist/Array.js
-index d313d27..9d69897 100644
+index d313d27c9a0da3420dab57f8542d97be1a3027e9..9d698977ac37740d9124376e1df7345cbdb362df 100644
 --- a/dist/Array.js
 +++ b/dist/Array.js
 @@ -2476,10 +2476,12 @@ export const pad = /*#__PURE__*/dual(3, (self, n, fill) => {
@@ -48,8 +48,21 @@ index d313d27..9d69897 100644
  /**
   * Groups consecutive equal elements using `Equal.asEquivalence()`.
   *
+diff --git a/dist/Schema.js b/dist/Schema.js
+index a20dd7bc3d0fb7f1108b1ab31a11cd4a1059048a..b085b6a151fcd3b8b9582249343ee5b4750ae088 100644
+--- a/dist/Schema.js
++++ b/dist/Schema.js
+@@ -3623,7 +3623,7 @@ export function isTrimmed(annotations) {
+ export function isPattern(regExp, annotations) {
+   const source = regExp.source;
+   const flags = regExp.flags;
+-  const canExport = /^[dg]*uy?$/.test(flags);
++  const canExport = /^[dg]*[uv]y?$/.test(flags) && (flags.includes("u") || Result_.isSuccess(Result_.try(() => new RegExp(source, "u"))));
+   return SchemaAST.isPattern(regExp, {
+     toJsonSchema: () => canExport ? {
+       pattern: flags.endsWith("y") ? `^(?:${source})` : source
 diff --git a/dist/rpc/RpcSerialization.js b/dist/rpc/RpcSerialization.js
-index f22dc11..62b1031 100644
+index f22dc1166c130549354010cf8ce99628772fed72..51c1f345a098d1ce161b0d4eeb35183677940df8 100644
 --- a/dist/rpc/RpcSerialization.js
 +++ b/dist/rpc/RpcSerialization.js
 @@ -120,17 +120,19 @@ export const makeNdjson = options => {
@@ -77,7 +90,7 @@ index f22dc11..62b1031 100644
              position = nlIndex + 1;
              if (line.length > 0) {
                try {
-@@ -148,10 +150,9 @@ export const makeNdjson = options => {
+@@ -148,12 +150,11 @@ export const makeNdjson = options => {
                  onDecodeError(error);
                }
              }
@@ -90,8 +103,10 @@ index f22dc11..62b1031 100644
            }
 +          buffer += text.slice(position);
            return items;
+         },
+         encode: response => {
 diff --git a/dist/ui/html/HtmlHead.d.ts b/dist/ui/html/HtmlHead.d.ts
-index ab53de5..3bd6472 100644
+index ab53de507cdc65fadb6bbc9b42f0d89eda76e4a5..3bd6472d0119b0436619af0b16bfee8433de2bcb 100644
 --- a/dist/ui/html/HtmlHead.d.ts
 +++ b/dist/ui/html/HtmlHead.d.ts
 @@ -45,6 +45,7 @@ export interface LinkAttributes {

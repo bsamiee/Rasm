@@ -26,8 +26,8 @@ type Declared = { readonly cache?: Partial<App['cache']>; readonly responses?: A
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const APP_NAME = /^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
-const ENV_VARIABLE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/u;
+const APP_NAME = /^[a-z](?:[\-0-9a-z]{0,61}[0-9a-z])?$/v;
+const ENV_VARIABLE = /^[A-Z][0-9A-Z]*(?:_[0-9A-Z]+)*$/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -49,10 +49,7 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
 
     static readonly Binding = Data.taggedEnum<Binding>();
     static readonly clustered = Predicate.or(App.Binding.$is('Queue'), Predicate.or(App.Binding.$is('Workflow'), App.Binding.$is('DurableObject')));
-    static readonly environments = {
-        production: { suffix: '', protect: true },
-        preview: { suffix: '-preview', protect: false },
-    } as const;
+    static readonly environments = { production: { suffix: '', protect: true }, preview: { suffix: '-preview', protect: false } } as const;
     static readonly Bucket = Schema.Struct({
         abortMultipartUpload: PositiveDuration,
         expire: Schema.optionalKey(Schema.Struct(Record.map(App.environments, () => Schema.optionalKey(BucketAges)))),

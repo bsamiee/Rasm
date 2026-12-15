@@ -29,8 +29,8 @@ type Unit = { readonly start: number; readonly end: number; readonly container: 
 
 const positionError = (): Refused => ({ kind: 'Position' });
 const hole = '\0';
-const escaping = /(?<!\\)(?:\\\\)*[\\$]$/u;
-const verbatim = /(?<plain>[\s\S])/gu;
+const escaping = /(?<!\\)(?:\\\\)*[$\\]$/v;
+const verbatim = /(?<plain>[\s\S])/gv;
 const emptyFragment: Fragment = { source: '', redacted: [] };
 const emptiable: ReadonlySet<Node['type']> = new Set(['File', 'CmdSubst', 'ProcSubst', 'CaseItem']);
 const evaluators: ReadonlySet<number> = new Set([BinTestOperator.TsEql, BinTestOperator.TsNeq, BinTestOperator.TsLeq, BinTestOperator.TsGeq, BinTestOperator.TsLss, BinTestOperator.TsGtr, UnTestOperator.TsVarSet, UnTestOperator.TsRefVar]);
@@ -111,20 +111,12 @@ class Editor {
                         texts: (word) =>
                             Option.match(Expansion.text(Expansion.expand(word, at.dialect).expansion), {
                                 onNone: () => [Option.none()],
-                                onSome: (written) =>
-                                    Option.match(Option.fromNullishOr(whole.exec(written)?.[1]), {
-                                        onSome: (held) => (raw[Number.Number(held)] ?? []).map(Option.some),
-                                        onNone: () => [Option.some(written.replaceAll(pattern, (_, held: string) => raw[Number.Number(held)]?.join(' ') ?? ''))],
-                                    }),
+                                onSome: (written) => Option.match(Option.fromNullishOr(whole.exec(written)?.[1]), { onSome: (held) => (raw[Number.Number(held)] ?? []).map(Option.some), onNone: () => [Option.some(written.replaceAll(pattern, (_, held: string) => raw[Number.Number(held)]?.join(' ') ?? ''))] }),
                             }),
                     },
                     leaf,
                 ),
-                (code) => ({
-                    order,
-                    quoting: code ? Option.none() : quotingAt({ tree, dialect: at.dialect }, leaf, { shape: (word) => shapeOf(word).replace(found, hole), preceding: strings[order] ?? '' }),
-                    words: tree.path(leaf).flatMap(({ node }) => (node.type === 'Word' ? [{ order, word: node }] : [])),
-                }),
+                (code) => ({ order, quoting: code ? Option.none() : quotingAt({ tree, dialect: at.dialect }, leaf, { shape: (word) => shapeOf(word).replace(found, hole), preceding: strings[order] ?? '' }), words: tree.path(leaf).flatMap(({ node }) => (node.type === 'Word' ? [{ order, word: node }] : [])) }),
             ),
         );
         const quotings = new Map(sites.map(({ order, quoting }) => [order, quoting]));
@@ -435,10 +427,7 @@ class Editor {
             const fragment = concatFragments.combineAll(pieces);
             const covered = units.slice(change.start, change.end);
             const runs = Array.isReadonlyArrayNonEmpty(covered) ? Array.groupWith(covered, (left, right) => left.container === right.container) : [];
-            const changes = Array.match(runs, {
-                onEmpty: () => [insert(point, fragment)],
-                onNonEmpty: Array.map((run, at) => ({ start: Array.headNonEmpty(run).start, end: Array.lastNonEmpty(run).end, fragment: at === 0 ? fragment : emptyFragment })),
-            });
+            const changes = Array.match(runs, { onEmpty: () => [insert(point, fragment)], onNonEmpty: Array.map((run, at) => ({ start: Array.headNonEmpty(run).start, end: Array.lastNonEmpty(run).end, fragment: at === 0 ? fragment : emptyFragment })) });
             return yield* this.#kept(tree.path(word), changes);
         });
     }
@@ -488,33 +477,19 @@ const concatFragments = Reducer.make<Fragment>(
         Match.value([left, right] as const).pipe(
             Match.when([isEmptyFragment, Match.any], ([, second]) => second),
             Match.when([Match.any, isEmptyFragment], ([first]) => first),
-            Match.orElse(([first, second]) => ({
-                source: `${first.source}${second.source}`,
-                redacted: [...first.redacted, ...second.redacted.map((span) => ({ ...span, start: span.start + first.source.length, end: span.end + first.source.length }))],
-            })),
+            Match.orElse(([first, second]) => ({ source: `${first.source}${second.source}`, redacted: [...first.redacted, ...second.redacted.map((span) => ({ ...span, start: span.start + first.source.length, end: span.end + first.source.length }))] })),
         ),
     emptyFragment,
 );
-const fragmentOf = (source: string, word: CommandLine.Word = source): Fragment => ({
-    source,
-    redacted: Redacted.isRedacted(word) ? [{ start: 0, end: source.length, shown: word }] : [],
-});
-const sliceFragment = (fragment: Fragment, start: number, end: number): Fragment => ({
-    source: fragment.source.slice(start, end),
-    redacted: fragment.redacted.map((span) => ({ ...span, start: Math.max(span.start, start) - start, end: Math.min(span.end, end) - start })).filter((span) => span.start < span.end),
-});
+const fragmentOf = (source: string, word: CommandLine.Word = source): Fragment => ({ source, redacted: Redacted.isRedacted(word) ? [{ start: 0, end: source.length, shown: word }] : [] });
+const sliceFragment = (fragment: Fragment, start: number, end: number): Fragment => ({ source: fragment.source.slice(start, end), redacted: fragment.redacted.map((span) => ({ ...span, start: Math.max(span.start, start) - start, end: Math.min(span.end, end) - start })).filter((span) => span.start < span.end) });
 const wrapFragment = (fragment: Fragment, prefix: string, suffix: string): Fragment => concatFragments.combineAll([fragmentOf(prefix), fragment, fragmentOf(suffix)]);
 
 // --- [QUOTING]
 
 const reveal = (word: CommandLine.Word) => (Redacted.isRedacted(word) ? Redacted.value(word) : word);
 const shapeOf = (word: Word, target?: WordPart, text = hole) => word.parts.map((part) => Option.getOrElse(part === target ? Option.some(text) : Option.none(), () => (part.type === 'Lit' ? part.value : '\u0001'))).join('');
-const grammarOf = Quoting.$match({
-    Unquoted: () => backslash.Unquoted.units,
-    Double: () => backslash.Double.units,
-    Single: () => verbatim,
-    Heredoc: ({ expands }) => (expands ? backslash.Heredoc.units : verbatim),
-});
+const grammarOf = Quoting.$match({ Unquoted: () => backslash.Unquoted.units, Double: () => backslash.Double.units, Single: () => verbatim, Heredoc: ({ expands }) => (expands ? backslash.Heredoc.units : verbatim) });
 const breaks = (script: Pick<Script, 'tree' | 'dialect' | 'source'>, word: Word, changes: readonly Change[]): Option.Option<Refusal> => {
     const { tree, dialect, source } = script;
     const build = (node: Node) => {
@@ -536,15 +511,15 @@ const breaks = (script: Pick<Script, 'tree' | 'dialect' | 'source'>, word: Word,
                 const { body, spans } = build(quoted);
                 const opening = body.indexOf('{');
                 const closing = body.lastIndexOf('}');
-                return spans.length > 0 && opening !== -1 && closing > opening && /,|\.\./u.test(body.slice(opening + 1, closing));
+                return spans.length > 0 && opening !== -1 && closing > opening && /,|\.\./v.test(body.slice(opening + 1, closing));
             })
                 ? Option.some('Braces' as const)
                 : Option.none(),
         onSome: ({ redirect, strips }) => {
             const { body, spans } = build(word);
-            const text = strips ? body.replace(/(?<=\n|^)\t+$/u, '') : body;
-            const lines = new Set(Array.dropRight(text.split('\n'), 1).map((line) => (strips ? line.replace(/^\t+/u, '') : line)));
-            const tabbed = spans.some(([from, to]) => text.slice(from, to + 1).includes('\n\t') || (text[from] === '\t' && /^\t*$/u.test(text.slice(from === 0 ? 0 : text.lastIndexOf('\n', from - 1) + 1, from))));
+            const text = strips ? body.replace(/(?<=\n|^)\t+$/v, '') : body;
+            const lines = new Set(Array.dropRight(text.split('\n'), 1).map((line) => (strips ? line.replace(/^\t+/v, '') : line)));
+            const tabbed = spans.some(([from, to]) => text.slice(from, to + 1).includes('\n\t') || (text[from] === '\t' && /^\t*$/v.test(text.slice(from === 0 ? 0 : text.lastIndexOf('\n', from - 1) + 1, from))));
             const delimiter = Option.flatMap(Option.fromNullOr(redirect.word), (closing) => Expansion.text(Expansion.expand(closing, dialect).expansion));
             const closed = tree.located(word.end) === tree.end(word) || text === '' || text.endsWith('\n');
             return !closed || (strips && tabbed) || !Option.exists(delimiter, (closing) => !lines.has(closing)) ? Option.some('Delimiter' as const) : Option.none();
@@ -576,7 +551,7 @@ const quotingAt = (script: Pick<Script, 'tree' | 'dialect'>, node: Node, site: {
             Match.orElse(() => Option.some(context(false))),
         ),
     );
-    const braced = !dialect.options.literalBraces && shaped.matchAll(/\{[^{},]*\}/gu).some(([pair]) => pair.includes(hole));
+    const braced = !dialect.options.literalBraces && shaped.matchAll(/\{[^,\{\}]*\}/gv).some(([pair]) => pair.includes(hole));
     const escapes = escaping.test(site.preceding);
     const refused = (leaf?.type === 'SglQuoted' && leaf.dollar) || (leaf?.type === 'Lit' && parent?.type !== 'Word' && parent?.type !== 'DblQuoted') || path.some((link) => link.node.type === 'CmdSubst' && link.node.backquotes);
     const sound = Quoting.$match({ Unquoted: () => !braced && !escapes, Double: () => !escapes, Single: Function.constTrue, Heredoc: ({ expands }) => !expands || !escapes });
@@ -683,10 +658,7 @@ const group = (script: Script, list: boolean): Fragment => {
     const single = Option.filter(Array.head(tree.syntax.stmts), (stmt) => tree.syntax.stmts.length === 1 && !lined && !stmt.background && !stmt.coprocess && (list || (!stmt.negated && stmt.cmd?.type !== 'BinaryCmd')));
     const closed = Option.exists(Array.last(tree.syntax.stmts), (last) => last.background || last.semicolon.line > 0);
     const closing = closed ? ' }' : '; }';
-    return Option.match(single, {
-        onSome: (stmt) => sliceFragment(script, tree.start(stmt), tree.body(stmt)),
-        onNone: () => (lined ? wrapFragment(script, '{ ', '\n}') : wrapFragment(sliceFragment(script, 0, script.source.trimEnd().length), '{ ', closing)),
-    });
+    return Option.match(single, { onSome: (stmt) => sliceFragment(script, tree.start(stmt), tree.body(stmt)), onNone: () => (lined ? wrapFragment(script, '{ ', '\n}') : wrapFragment(sliceFragment(script, 0, script.source.trimEnd().length), '{ ', closing)) });
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

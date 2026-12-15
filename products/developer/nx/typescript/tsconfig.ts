@@ -13,13 +13,13 @@ import { findImports } from 'nx/src/native';
 
 const TSCONFIG = 'tsconfig.json';
 const JSON_MODULES = new Set(['nodenext', 'node16', 'node18', 'node20', 'preserve']);
-const GLOB_MAGIC = /[*?{[]/u;
+const GLOB_MAGIC = /[*?\[\{]/v;
 const TS_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.d.ts', '.d.mts', '.d.cts', '.js', '.jsx', '.mjs', '.cjs', '.json'] as const;
 const ESM_REWRITES: readonly (readonly [RegExp, readonly string[]])[] = [
-    [/\.js$/u, ['.ts', '.tsx', '.d.ts', '.js']],
-    [/\.jsx$/u, ['.tsx', '.jsx']],
-    [/\.mjs$/u, ['.mts', '.d.mts', '.mjs']],
-    [/\.cjs$/u, ['.cts', '.d.cts', '.cjs']],
+    [/\.js$/v, ['.ts', '.tsx', '.d.ts', '.js']],
+    [/\.jsx$/v, ['.tsx', '.jsx']],
+    [/\.mjs$/v, ['.mts', '.d.mts', '.mjs']],
+    [/\.cjs$/v, ['.cts', '.d.cts', '.cjs']],
 ];
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -192,7 +192,7 @@ const Tsconfig = {
                                                     Match.when({ magic: false, ext: '' }, () => (rel === '.' ? `**/*.{${extList}}` : `${escapeGlob(rel)}/**/*.{${extList}}`)),
                                                     Match.when(
                                                         ({ ext, path }) => ext === '' && (path.endsWith('/**/*') || path.endsWith('/**') || path === '**/*' || path === '**'),
-                                                        () => `${rel.replace(/\/?\*\*\/?\*?$/u, (match) => (match.startsWith('/') ? '/**' : '**'))}/*.{${extList}}`,
+                                                        () => `${rel.replace(/\/?\*\*\/?\*?$/v, (match) => (match.startsWith('/') ? '/**' : '**'))}/*.{${extList}}`,
                                                     ),
                                                     Match.when({ ext: '', base: '*' }, () => `${rel}.{${extList}}`),
                                                     Match.orElse(() => rel),

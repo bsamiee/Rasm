@@ -790,10 +790,7 @@ auto folded(std::optional<int> value) -> int { return value ? *value : 0; }
     },
 ]
     .filter(({ unit }) => !unit.endsWith('.mm') || process.platform === 'darwin')
-    .map((entry) => ({
-        ...entry,
-        sdk: entry.unit.endsWith('.mm') ? ['-fobjc-arc', '-isysroot', execFileSync('xcrun', ['--sdk', 'macosx', '--show-sdk-path'], { encoding: 'utf-8' }).trim()] : [],
-    }));
+    .map((entry) => ({ ...entry, sdk: entry.unit.endsWith('.mm') ? ['-fobjc-arc', '-isysroot', execFileSync('xcrun', ['--sdk', 'macosx', '--show-sdk-path'], { encoding: 'utf-8' }).trim()] : [] }));
 
 describe('custom Clang-tidy diagnostics', () => {
     it.for(CLANG_TIDY_CASES)('reports the $rule violations in $unit', ({ rule, unit, source, sdk }) => {
@@ -804,7 +801,7 @@ describe('custom Clang-tidy diagnostics', () => {
             .map((line, index) => ({ line, number: String(index + 1) }))
             .filter(({ line }) => line.endsWith('// diagnostic'))
             .map(({ number }) => ({ line: number, check }));
-        const findings = [...result.stdout.matchAll(/^.+?:(?<line>\d+):\d+: error: .+ \[(?<check>[^\]]+)\]$/gmu)].map(({ groups }) => ({ line: groups?.['line'], check: groups?.['check'] }));
+        const findings = [...result.stdout.matchAll(/^.+?:(?<line>\d+):\d+: error: .+ \[(?<check>[^\]]+)\]$/gmv)].map(({ groups }) => ({ line: groups?.['line'], check: groups?.['check'] }));
 
         expect({ status: result.status, findings }).toStrictEqual({ status: expectedStatus(expected), findings: expected });
     });
@@ -856,7 +853,7 @@ typedef void (*Received)(const SignedRecord*);
         },
     ])('distinguishes redundant names from their contracts in $unit', ({ unit, source }) => {
         const result = withUnit(unit, source, (cwd) => spawnSync('ast-grep', ['scan', '--config', AST_GREP_CONFIG, '--rule', ALIAS_RULE, '--json=compact', unit], { cwd, encoding: 'utf-8' }));
-        const expected = source.split('\n').flatMap((line, index) => Array.fromNullishOr(/\/\/ (?<ruleId>no-[\w-]+)$/u.exec(line)?.groups?.['ruleId']).map((ruleId) => `${index}:${ruleId}`));
+        const expected = source.split('\n').flatMap((line, index) => Array.fromNullishOr(/\/\/ (?<ruleId>no-[\w\-]+)$/v.exec(line)?.groups?.['ruleId']).map((ruleId) => `${index}:${ruleId}`));
         const findings = readAstGrep(result.stdout).map(({ range, ruleId }) => `${range.start.line}:${ruleId}`);
 
         expect([result.status, findings.toSorted()]).toStrictEqual([expectedStatus(expected), expected.toSorted()]);

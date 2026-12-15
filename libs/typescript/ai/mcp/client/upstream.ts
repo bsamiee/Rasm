@@ -25,8 +25,8 @@ type Forward<P> = <B, E, R>(at: string, given: Record.ReadonlyRecord<string, unk
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PROTOCOLS = Array.filter(Server.protocols, (adapter) => adapter.protocolVersion !== McpProtocol.v2024_11_05.protocolVersion);
-const URI_TEMPLATE_SEGMENT = /\{(?<operator>[#&+./;?])?(?<names>[^{}]+)\}|[^{]+/gu;
-const URI_TEMPLATE_MODIFIER = /\*$|:\d+$/u;
+const URI_TEMPLATE_SEGMENT = /\{(?<operator>[#&+.\/;?])?(?<names>[^\{\}]+)\}|[^\{]+/gv;
+const URI_TEMPLATE_MODIFIER = /\*$|:\d+$/v;
 const URI_TEMPLATE_OPERATORS: Record.ReadonlyRecord<string, string> = { '+': '*', '#': '*', '?': '', '&': '' };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -63,10 +63,7 @@ class Upstream<P = unknown> extends Data.Class<
         },
     >(
         changes: Stream.Stream<readonly Session[]>,
-        options: {
-            readonly label: (peer: Session) => string;
-            readonly events?: (peer: Session) => Stream.Stream<UpstreamEvent, RpcClientError.RpcClientError | Error>;
-        },
+        options: { readonly label: (peer: Session) => string; readonly events?: (peer: Session) => Stream.Stream<UpstreamEvent, RpcClientError.RpcClientError | Error> },
     ): Stream.Stream<readonly Upstream<Session['identity']>[]> =>
         Stream.mapAccumEffect(
             changes,
@@ -260,17 +257,7 @@ const completionHandler =
         Server.orInternalError(forward(at, given, (source) => source.complete({ ref, argument: { name, value }, context })));
 const register = Effect.fnUntraced(function* <A, P>(
     route: Route<P>,
-    {
-        items,
-        key,
-        current,
-        add,
-    }: {
-        readonly items: (source: Upstream<P>) => readonly A[];
-        readonly key: (item: A) => string;
-        readonly current: () => readonly (readonly [string, Context.Context<never>])[];
-        readonly add: (forward: Forward<P>, item: A, annotations: Context.Context<never>) => Effect.Effect<void>;
-    },
+    { items, key, current, add }: { readonly items: (source: Upstream<P>) => readonly A[]; readonly key: (item: A) => string; readonly current: () => readonly (readonly [string, Context.Context<never>])[]; readonly add: (forward: Forward<P>, item: A, annotations: Context.Context<never>) => Effect.Effect<void> },
 ) {
     const [entries, routes] = yield* Effect.all([Ref.make<Record.ReadonlyRecord<string, { readonly item: A; readonly annotations: Context.Context<never> }>>({}), Ref.make<Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<Upstream<P>>>>({})]);
     const forward: Forward<P> = Effect.fnUntraced(function* (at, given, use) {
@@ -383,18 +370,7 @@ const serveUpstreams = Effect.fnUntraced(function* <Target, R>(sources: Array.No
     );
     yield* events({
         stream: Stream.fromQueue(eventQueue),
-        route: ({ label, event }) =>
-            Option.some({
-                notice: {
-                    event: {
-                        upstream: label,
-                        ...Result.match(event, {
-                            onSuccess: ({ name, target, detail }) => ({ event: name, ...Record.getSomes({ target, detail }) }),
-                            onFailure: ({ message }) => ({ events: 'ended', failure: message }),
-                        }),
-                    },
-                },
-            }),
+        route: ({ label, event }) => Option.some({ notice: { event: { upstream: label, ...Result.match(event, { onSuccess: ({ name, target, detail }) => ({ event: name, ...Record.getSomes({ target, detail }) }), onFailure: ({ message }) => ({ events: 'ended', failure: message }) }) } } }),
     });
 });
 const exposeNamed = <A extends { readonly name: string }>(prefix: string, items: readonly A[], filter: Filter | undefined) => Record.fromEntries(Array.filterMap(items, (item) => (allows(item.name, filter) ? Result.succeed(Tuple.make(`${prefix}${item.name}`, item)) : Result.failVoid)));

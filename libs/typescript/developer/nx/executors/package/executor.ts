@@ -39,7 +39,7 @@ const packageArchive = executor(
               });
         yield* ZipArchive.write(
             destination,
-            listed.filter(([entry, at]) => !earlier.includes(at) && !entry.endsWith(archiveExt) && !exclude.some((pattern) => (pattern.startsWith('.') && !/[*?[\]/]/u.test(pattern) ? entry.endsWith(pattern) : matchesGlob(entry, pattern)))),
+            listed.filter(([entry, at]) => !earlier.includes(at) && !entry.endsWith(archiveExt) && !exclude.some((pattern) => (pattern.startsWith('.') && !/[*\/?\[\]]/v.test(pattern) ? entry.endsWith(pattern) : matchesGlob(entry, pattern)))),
         );
     },
 );

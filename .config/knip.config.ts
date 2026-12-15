@@ -13,7 +13,7 @@ import type { KnipConfiguration } from 'knip';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BUILTIN_IGNORED = new Set(['@types/node', 'knip', 'typescript']);
-const COLLECTION = /^(?<collection>[^:]+):/u;
+const COLLECTION = /^(?<collection>[^:]+):/v;
 const PRUNED_DIRS = new Set(['node_modules', '.git', '.cache', '.artifacts', '.nx', '.venv', 'assets', 'dist', 'target', '.build', '.tmp', 'DerivedData', 'TestResults']);
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -21,21 +21,7 @@ const PRUNED_DIRS = new Set(['node_modules', '.git', '.cache', '.artifacts', '.n
 const NxConfig = Schema.fromJsonString(
     Schema.Struct({
         conformance: Schema.optionalKey(Schema.Struct({ rules: Schema.Array(Schema.Struct({ rule: Schema.String })) })),
-        plugins: Schema.Array(
-            Schema.Union([
-                Schema.String,
-                Schema.Struct({
-                    plugin: Schema.String,
-                    options: Schema.optionalKey(
-                        Schema.Struct({
-                            compiler: Schema.optionalKey(Schema.String),
-                            oxlintConfig: Schema.optionalKey(Schema.String),
-                            stylelintConfig: Schema.optionalKey(Schema.String),
-                        }),
-                    ),
-                }),
-            ]),
-        ),
+        plugins: Schema.Array(Schema.Union([Schema.String, Schema.Struct({ plugin: Schema.String, options: Schema.optionalKey(Schema.Struct({ compiler: Schema.optionalKey(Schema.String), oxlintConfig: Schema.optionalKey(Schema.String), stylelintConfig: Schema.optionalKey(Schema.String) })) })])),
         sync: Schema.optionalKey(Schema.Struct({ globalGenerators: Schema.String.pipe(Schema.Array, Schema.optionalKey) })),
         targetDefaults: Schema.optionalKey(
             Schema.Record(
@@ -47,20 +33,7 @@ const NxConfig = Schema.fromJsonString(
 );
 
 const PackageManifest = Schema.fromJsonString(
-    Schema.Struct({
-        nx: Schema.optionalKey(
-            Schema.Struct({
-                targets: Schema.optionalKey(
-                    Schema.Record(
-                        Schema.String,
-                        Schema.Struct({
-                            inputs: Schema.Union([Schema.String, Schema.Struct({ externalDependencies: Schema.String.pipe(Schema.Array, Schema.optionalKey) })]).pipe(Schema.Array, Schema.optionalKey),
-                        }),
-                    ),
-                ),
-            }),
-        ),
-    }),
+    Schema.Struct({ nx: Schema.optionalKey(Schema.Struct({ targets: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ inputs: Schema.Union([Schema.String, Schema.Struct({ externalDependencies: Schema.String.pipe(Schema.Array, Schema.optionalKey) })]).pipe(Schema.Array, Schema.optionalKey) }))) })) }),
 );
 
 const PnpmWorkspace = Schema.Struct({ pnpmfile: Schema.optionalKey(Schema.String) });
@@ -75,14 +48,7 @@ const knip = () =>
     Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const top = dirname(import.meta.dirname);
-        const suffixes = {
-            manifests: Mod.manifest,
-            packages: 'package.json',
-            hostings: 'hosting.config.ts',
-            tsconfigs: 'tsconfig.json',
-            vitestConfigs: 'vitest.config.ts',
-            corpora: 'fixtures/README.md',
-        } as const;
+        const suffixes = { manifests: Mod.manifest, packages: 'package.json', hostings: 'hosting.config.ts', tsconfigs: 'tsconfig.json', vitestConfigs: 'vitest.config.ts', corpora: 'fixtures/README.md' } as const;
         const [nxConfig, { pnpmfile }] = yield* Effect.all(
             [
                 fs.readFileString(join(top, 'nx.json')).pipe(Effect.flatMap(decodeNxConfig)),
@@ -170,14 +136,12 @@ const knip = () =>
             stylelint: { config: optionOf('stylelintConfig') },
             compilers: {
                 css: (text: string) =>
-                    [...text.replaceAll(/\/\*[\s\S]*?\*\//gu, '').matchAll(/@import\s+(?:url\(\s*)?(?:['"](?<imp>[^'"]+)['"]|(?<impBare>[^'"\s)]+))\s*\)?|url\(\s*['"]?(?<asset>(?:@[^/'")\s]+\/|(?!data:|https?:|[./#])[^'"/)\s.:]+\/)[^'")\s]+)['"]?\s*\)/gu)]
+                    [...text.replaceAll(/\/\*[\s\S]*?\*\//gv, '').matchAll(/@import\s+(?:url\(\s*)?(?:["'](?<imp>[^"']+)["']|(?<impBare>[^\s"'\)]+))\s*\)?|url\(\s*["']?(?<asset>(?:@[^\s"'\)\/]+\/|(?!data:|https?:|[#.\/])[^\s"'\).\/:]+\/)[^\s"'\)]+)["']?\s*\)/gv)]
                         .flatMap(({ groups }) => Array.fromNullishOr(groups?.['imp'] ?? groups?.['impBare'] ?? groups?.['asset']))
                         .map((specifier) => `import '${specifier}';`)
                         .join('\n'),
             },
-            ignoreIssues: {
-                'products/apps/chrome/{mezrab,varaq}/package.json': ['subpaths'],
-            },
+            ignoreIssues: { 'products/apps/chrome/{mezrab,varaq}/package.json': ['subpaths'] },
             wrangler: { entry: ['cloudflare.config.ts', '**/*.worker.ts', '**/*.entry.ts'] },
             workspaces: Record.union(
                 {

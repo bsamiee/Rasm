@@ -20,21 +20,21 @@ type Invalidation = Data.TaggedEnum<
 
 const TARGETS = ['check', 'build', 'test'];
 const CATCH_ALL = new Set(['*', '**']);
-const FIXTURE = /(?:^|\/)fixtures\//u;
+const FIXTURE = /(?:^|\/)fixtures\//v;
 
 const ECOSYSTEMS = {
-    typescript: { technologies: new Set(['typescript', 'vite', 'vitest', 'playwright', 'chrome', 'uxp', 'cloudflare']), source: /\.[cm]?ts$/u, test: /\.(?:test|spec|bench|media)\.[cm]?ts$/u, manifest: /(?:^|\/)package\.json$/u },
-    python: { technologies: new Set(['python', 'uv', 'blender']), source: /\.py$/u, test: /(?:^|\/)(?:(?:test|case|ui|bench)_[^/]+|[^/]+_test|conftest)\.py$/u, manifest: /(?:^|\/)pyproject\.toml$/u },
-    rust: { technologies: new Set(['rust', 'cargo']), source: /\.rs$/u, test: /(?:^|\/)(?:tests|benches)\//u, manifest: /(?:^|\/)Cargo\.toml$/u },
-    dotnet: { technologies: new Set(['dotnet', 'csharp']), source: /\.cs$/u, test: /(?:Tests?|Benchmarks?)\.cs$/u, manifest: /\.csproj$/u },
-    cpp: { technologies: new Set(['cpp', 'cmake']), source: /\.(?:cpp|cc|cxx|hpp|h|mm|m)$/u, test: /(?:test|bench)[^/]*\.(?:cpp|cc|cxx|mm)$/iu, manifest: /(?:^|\/)CMakeLists\.txt$/u },
-    swift: { technologies: new Set(['swift', 'xcode', 'apple']), source: /\.swift$/u, test: /(?:Tests?|Benchmarks?)\.swift$/u, manifest: /(?:^|\/)Package\.swift$/u },
+    typescript: { technologies: new Set(['typescript', 'vite', 'vitest', 'playwright', 'chrome', 'uxp', 'cloudflare']), source: /\.[cm]?ts$/v, test: /\.(?:bench|media|spec|test)\.[cm]?ts$/v, manifest: /(?:^|\/)package\.json$/v },
+    python: { technologies: new Set(['python', 'uv', 'blender']), source: /\.py$/v, test: /(?:^|\/)(?:(?:bench|case|test|ui)_[^\/]+|[^\/]+_test|conftest)\.py$/v, manifest: /(?:^|\/)pyproject\.toml$/v },
+    rust: { technologies: new Set(['rust', 'cargo']), source: /\.rs$/v, test: /(?:^|\/)(?:benches|tests)\//v, manifest: /(?:^|\/)Cargo\.toml$/v },
+    dotnet: { technologies: new Set(['dotnet', 'csharp']), source: /\.cs$/v, test: /(?:Benchmarks?|Tests?)\.cs$/v, manifest: /\.csproj$/v },
+    cpp: { technologies: new Set(['cpp', 'cmake']), source: /\.(?:cc|cpp|cxx|h|hpp|m|mm)$/v, test: /(?:bench|test)[^\/]*\.(?:cc|cpp|cxx|mm)$/iv, manifest: /(?:^|\/)CMakeLists\.txt$/v },
+    swift: { technologies: new Set(['swift', 'xcode', 'apple']), source: /\.swift$/v, test: /(?:Benchmarks?|Tests?)\.swift$/v, manifest: /(?:^|\/)Package\.swift$/v },
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const verb = (target: string, name: string) => target === name || target.startsWith(`${name}--`);
-const normalizePattern = (pattern: string, projectRoot: string) => pattern.replace('{workspaceRoot}/', '').replace('{projectRoot}', escapeGlob(projectRoot)).replace(/^\.\//u, '');
+const normalizePattern = (pattern: string, projectRoot: string) => pattern.replace('{workspaceRoot}/', '').replace('{projectRoot}', escapeGlob(projectRoot)).replace(/^\.\//v, '');
 
 const closure = (graph: ProjectGraph) => {
     const built = Reach(
@@ -53,13 +53,7 @@ const Invalidation = {
         const projects = Record.toEntries(graph.nodes)
             .filter(([, { data }]) => data.root !== '.')
             .toSorted(Order.mapInput(Order.String, ([name]) => name))
-            .map(([project, { data }]) => ({
-                project,
-                data,
-                held: (files[project] ?? []).map(Struct.get('file')),
-                allowedProjects: within([project], 'incoming').add(project).values().toArray().toSorted(Order.String),
-                cacheable: Record.values(data.targets ?? {}).some(({ cache }) => cache === true),
-            }));
+            .map(([project, { data }]) => ({ project, data, held: (files[project] ?? []).map(Struct.get('file')), allowedProjects: within([project], 'incoming').add(project).values().toArray().toSorted(Order.String), cacheable: Record.values(data.targets ?? {}).some(({ cache }) => cache === true) }));
         const selectFirst = <Tag extends Exclude<Invalidation['_tag'], 'Readme'>>({ _tag, ecosystem, candidates, accept }: { readonly _tag: Tag; readonly ecosystem: keyof typeof ECOSYSTEMS; readonly candidates: typeof projects; readonly accept: (file: string) => boolean }) =>
             Array.findFirst(candidates.toSorted(Order.mapInput(Order.flip(Order.Boolean), Struct.get('cacheable'))), ({ project, held, allowedProjects }) =>
                 Option.liftPredicate(held.filter(accept), Array.isReadonlyArrayNonEmpty<string>).pipe(
@@ -93,26 +87,11 @@ const Invalidation = {
                         _tag: 'LeafSource',
                         ecosystem,
                         candidates: owned.filter(({ allowedProjects, data }) => allowedProjects.length === 1 && !isTestTree(data.root)),
-                        accept: (file) => source.test(file) && !test.test(file) && !isTestTree(file) && !FIXTURE.test(file) && !/\.fuzz\./u.test(file) && !/(?:^|\/)(?:Package\.swift|build\.rs|setup\.py)$|\.config\.[cm]?ts$/u.test(file),
+                        accept: (file) => source.test(file) && !test.test(file) && !isTestTree(file) && !FIXTURE.test(file) && !/\.fuzz\./v.test(file) && !/(?:^|\/)(?:Package\.swift|build\.rs|setup\.py)$|\.config\.[cm]?ts$/v.test(file),
                     }),
-                    selectFirst({
-                        _tag: 'TestFile',
-                        ecosystem,
-                        candidates: owned.filter(({ data }) => Record.keys(data.targets ?? {}).some((target) => verb(target, 'test'))).toSorted(dependents),
-                        accept: (file) => source.test(file) && test.test(file) && !FIXTURE.test(file),
-                    }),
-                    selectFirst({
-                        _tag: 'SharedLib',
-                        ecosystem,
-                        candidates: shared,
-                        accept: (file) => source.test(file) && !test.test(file) && !isTestTree(file),
-                    }),
-                    selectFirst({
-                        _tag: 'Manifest',
-                        ecosystem,
-                        candidates: shared,
-                        accept: (file) => manifest.test(file),
-                    }),
+                    selectFirst({ _tag: 'TestFile', ecosystem, candidates: owned.filter(({ data }) => Record.keys(data.targets ?? {}).some((target) => verb(target, 'test'))).toSorted(dependents), accept: (file) => source.test(file) && test.test(file) && !FIXTURE.test(file) }),
+                    selectFirst({ _tag: 'SharedLib', ecosystem, candidates: shared, accept: (file) => source.test(file) && !test.test(file) && !isTestTree(file) }),
+                    selectFirst({ _tag: 'Manifest', ecosystem, candidates: shared, accept: (file) => manifest.test(file) }),
                 ]);
             }),
             ...Array.getSomes([
@@ -170,13 +149,13 @@ const Invalidation = {
                     const exactSelf = extractPatternsFromFileSets(taskInputs.selfInputs)
                         .filter((pattern) => !pattern.startsWith('!'))
                         .map((pattern) => normalizePattern(pattern, taskRoot))
-                        .filter((pattern) => !/[*?{[]/u.test(pattern));
+                        .filter((pattern) => !/[*?\[\{]/v.test(pattern));
                     const exactDeps = within([targetTask.target.project], 'outgoing').has(probe.project)
                         ? taskInputs.depsFilesets
                               .map(({ fileset }) => fileset)
                               .filter((pattern) => !pattern.startsWith('!'))
                               .map((pattern) => normalizePattern(pattern, node.data.root))
-                              .filter((pattern) => !/[*?{[]/u.test(pattern))
+                              .filter((pattern) => !/[*?\[\{]/v.test(pattern))
                         : [];
                     const declared = new Set([...projectPatterns, ...exactSelf, ...exactDeps]);
                     return (
@@ -205,11 +184,7 @@ const Invalidation = {
                             Match.exhaustive,
                         );
                     })
-                    .map((task) => ({
-                        taskId: task.id,
-                        ...task.target,
-                        reason: Array.match(explanation.affected[task.id] ?? explanation.upstream[task.id] ?? [], { onEmpty: () => 'affected without explanation', onNonEmpty: (reasons) => reasons.map((reason) => formatAffectedReason(reason)).join('; ') }),
-                    }));
+                    .map((task) => ({ taskId: task.id, ...task.target, reason: Array.match(explanation.affected[task.id] ?? explanation.upstream[task.id] ?? [], { onEmpty: () => 'affected without explanation', onNonEmpty: (reasons) => reasons.map((reason) => formatAffectedReason(reason)).join('; ') }) }));
                 return { probe, totalTasks: cacheable.length, affectedTasks: invalidated.length, cacheHitRatePct: cacheable.length === 0 ? 100 : Number.round((1 - invalidated.length / cacheable.length) * 100, 2), falseInvalidations };
             }),
         );

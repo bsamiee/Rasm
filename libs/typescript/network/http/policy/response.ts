@@ -11,16 +11,13 @@ type Nonces = { readonly [K in keyof typeof nonceTargets]: Option.Option<typeof 
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const nonceTargets = {
-    script: { primary: 'script-src', candidates: ['script-src-elem', 'script-src'] },
-    style: { primary: 'style-src', candidates: ['style-src-elem'] },
-} as const;
+const nonceTargets = { script: { primary: 'script-src', candidates: ['script-src-elem', 'script-src'] }, style: { primary: 'style-src', candidates: ['style-src-elem'] } } as const;
 const contentSecurityHeaders = { 'Content-Security-Policy': 'contentSecurity', 'Content-Security-Policy-Report-Only': 'contentSecurityReportOnly' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Sources = Schema.String.check(Schema.isPattern(/^[[!-~]--[;,]]+$/v)).pipe(Schema.Array, Schema.optionalKey);
-const Nonce = Schema.String.check(Schema.isPattern(/^[\w+/-]+={0,2}$/u)).pipe(Schema.brand('Nonce'));
+const Sources = Schema.String.check(Schema.isPattern(/^[[!-~]--[,;]]+$/v)).pipe(Schema.Array, Schema.optionalKey);
+const Nonce = Schema.String.check(Schema.isPattern(/^[\w+\-\/]+={0,2}$/v)).pipe(Schema.brand('Nonce'));
 const DictionaryKey = Schema.String.check(Schema.makeFilter(isValidKeyStr, { expected: 'RFC 8941 dictionary key' }));
 const AllowlistKeyword = Schema.Literals(['self', '*']);
 
@@ -31,9 +28,9 @@ class ContentSecurity extends Schema.Opaque<ContentSecurity>()(
             Sources,
         ),
         'require-trusted-types-for': Sources,
-        sandbox: Schema.Union([Schema.Boolean, Schema.Array(Schema.String.check(Schema.isPattern(/^[a-z-]+$/u)))]).pipe(Schema.optionalKey),
+        sandbox: Schema.Union([Schema.Boolean, Schema.Array(Schema.String.check(Schema.isPattern(/^[\-a-z]+$/v)))]).pipe(Schema.optionalKey),
         'upgrade-insecure-requests': Schema.Boolean.pipe(Schema.optionalKey),
-        'report-to': Schema.String.check(Schema.isPattern(/^[\w!#$%&'*+.^`|~-]+$/u)).pipe(Schema.optionalKey),
+        'report-to': Schema.String.check(Schema.isPattern(/^[\w!#$%&'*+\-.^`\|~]+$/v)).pipe(Schema.optionalKey),
     }),
 ) {}
 
@@ -49,11 +46,7 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
     originAgentCluster: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true)), Schema.withConstructorDefault(Effect.succeed(true))),
     hsts: Schema.Union([
         Schema.Literal(false),
-        Schema.Struct({
-            maxAge: Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMaximum: true })),
-            includeSubDomains: Schema.Boolean.pipe(Schema.optionalKey),
-            preload: Schema.Boolean.pipe(Schema.optionalKey),
-        }),
+        Schema.Struct({ maxAge: Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMaximum: true })), includeSubDomains: Schema.Boolean.pipe(Schema.optionalKey), preload: Schema.Boolean.pipe(Schema.optionalKey) }),
     ]).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false as const)), Schema.withConstructorDefault(Effect.succeed(false as const))),
     permissionsPolicy: Schema.Record(DictionaryKey, Schema.Array(Schema.Union([AllowlistKeyword, Schema.TemplateLiteral([Schema.Literals(['https', 'http']), '://', Schema.String])]))).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
     reportingEndpoints: Schema.Record(DictionaryKey, Schema.URLFromString).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
@@ -143,10 +136,7 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
     // --- [OPERATIONS]
 
     headers(scheme: NonNullable<HttpServerRequest.HttpServerRequest['protocol']>, nonces: Nonces = ResponsePolicy.#unissued): Record.ReadonlyRecord<string, string> {
-        return {
-            ...this.#headers[scheme],
-            ...Record.getSomes(Record.map(contentSecurityHeaders, (field) => Option.map(Option.fromUndefinedOr(this[field]), (directives) => ResponsePolicy.#serialize(directives, nonces)))),
-        };
+        return { ...this.#headers[scheme], ...Record.getSomes(Record.map(contentSecurityHeaders, (field) => Option.map(Option.fromUndefinedOr(this[field]), (directives) => ResponsePolicy.#serialize(directives, nonces)))) };
     }
 
     issue(): Effect.Effect<{ readonly headers: Record.ReadonlyRecord<string, string>; readonly nonces: Nonces }, never, SecureRandom.SecureRandom> {

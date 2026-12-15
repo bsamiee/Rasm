@@ -117,9 +117,9 @@ const RustVersionActions: versionActions['Class'] = versionActions({
             yield* Effect.filter(updates, (row) => {
                 const rangeText = row.current
                     .split(',')
-                    .map((c) => c.trim().replace(/^(?=[\d*])/u, '^'))
+                    .map((c) => c.trim().replace(/^(?=[\d*])/v, '^'))
                     .join(' ');
-                const parsed = Result.getSuccess(Result.all([SemVerRange.parse(rangeText), SemVer.parse(row.value.replace(/^[~^=]\s*/u, ''))]));
+                const parsed = Result.getSuccess(Result.all([SemVerRange.parse(rangeText), SemVer.parse(row.value.replace(/^[=^~]\s*/v, ''))]));
                 const checked = Option.filter(parsed, ([range]) => preserve.has(row.kind) && range.pipe(SemVerRange.format, SemVer.parse, Result.isFailure));
                 const mismatch = new Cause.UnknownError(row, `"preserveMatchingDependencyRanges" is enabled for "${row.kind}" and the new version "${row.value}" is outside the current range "${row.current}" for "${row.key}" in manifest "${row.file}". Please update the range before releasing.`);
                 return Option.match(checked, { onNone: () => Effect.succeed(true), onSome: ([range, version]) => (SemVerRange.matches(range, version) ? Effect.succeed(false) : Effect.fail(mismatch)) });

@@ -44,20 +44,7 @@ const blankElement = ({
     readonly alt?: Option.Option<string>;
     readonly namespace?: Option.Option<string>;
     readonly attributes?: readonly (typeof Structure.Attribute.Type)[];
-}): typeof Structure.Element.Type =>
-    Structure.Element.make({
-        name,
-        role,
-        namespace,
-        title: Option.none(),
-        alt,
-        actualText: Option.none(),
-        expansion: Option.none(),
-        language: Option.none(),
-        id,
-        attributes,
-        kids,
-    });
+}): typeof Structure.Element.Type => Structure.Element.make({ name, role, namespace, title: Option.none(), alt, actualText: Option.none(), expansion: Option.none(), language: Option.none(), id, attributes, kids });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -71,15 +58,7 @@ describe('Metadata Info/XMP sync, multi-language preservation, claims, and date 
             const bytes = yield* Fixtures.singlePage('Dated');
             const { properties, dates, xmp } = yield* Document.open(bytes).pipe(
                 Effect.tap((doc) => Metadata.write(doc, { info: { CreationDate: created, ModDate: modified } })),
-                Effect.flatMap((doc) =>
-                    Metadata.read(doc).pipe(
-                        Effect.map((read) => ({
-                            properties: read,
-                            dates: [doc.getTrailer().get('Info', 'CreationDate').asString(), doc.getTrailer().get('Info', 'ModDate').asString()],
-                            xmp: DECODER.decode(doc.getTrailer().get('Root', 'Metadata').readStream().asUint8Array()),
-                        })),
-                    ),
-                ),
+                Effect.flatMap((doc) => Metadata.read(doc).pipe(Effect.map((read) => ({ properties: read, dates: [doc.getTrailer().get('Info', 'CreationDate').asString(), doc.getTrailer().get('Info', 'ModDate').asString()], xmp: DECODER.decode(doc.getTrailer().get('Root', 'Metadata').readStream().asUint8Array()) })))),
                 Effect.scoped,
             );
             assert.isTrue(Equal.equals(properties.info.CreationDate, created));
@@ -88,7 +67,7 @@ describe('Metadata Info/XMP sync, multi-language preservation, claims, and date 
             const modifiedIso = DateTime.toDateUtc(modified).toISOString().replace('.000Z', 'Z');
             assert.deepStrictEqual(
                 dates,
-                [createdIso, modifiedIso].map((value) => `D:${value.replaceAll(/[-:T]/gu, '')}`),
+                [createdIso, modifiedIso].map((value) => `D:${value.replaceAll(/[\-:T]/gv, '')}`),
             );
             assert.include(xmp, `<xmp:CreateDate>${createdIso}</xmp:CreateDate>`);
             assert.include(xmp, `<xmp:ModifyDate>${modifiedIso}</xmp:ModifyDate>`);
@@ -120,22 +99,8 @@ describe('Metadata Info/XMP sync, multi-language preservation, claims, and date 
                             .put('Metadata', doc.addStream(ENCODER.encode(initialXmp), { Type: 'Metadata', Subtype: 'XML' }));
                     }),
                 ),
-                Effect.tap((doc) =>
-                    Metadata.write(doc, {
-                        info: { Title: 'Updated Title', Author: 'Bardia', Subject: 'Spec', Keywords: 'pdf,xmp', Creator: 'Rasm', Producer: 'Rasm PDF', Trapped: 'False' },
-                        language: new Intl.Locale('en-US'),
-                        displayTitle: true,
-                        claims: ['2b', 'ua1'],
-                    }),
-                ),
-                Effect.flatMap((doc) =>
-                    Metadata.read(doc).pipe(
-                        Effect.map((read) => ({
-                            properties: read,
-                            xmp: new TextDecoder().decode(doc.getTrailer().get('Root', 'Metadata').readStream().asUint8Array()),
-                        })),
-                    ),
-                ),
+                Effect.tap((doc) => Metadata.write(doc, { info: { Title: 'Updated Title', Author: 'Bardia', Subject: 'Spec', Keywords: 'pdf,xmp', Creator: 'Rasm', Producer: 'Rasm PDF', Trapped: 'False' }, language: new Intl.Locale('en-US'), displayTitle: true, claims: ['2b', 'ua1'] })),
+                Effect.flatMap((doc) => Metadata.read(doc).pipe(Effect.map((read) => ({ properties: read, xmp: new TextDecoder().decode(doc.getTrailer().get('Root', 'Metadata').readStream().asUint8Array()) })))),
                 Effect.scoped,
             );
 
@@ -162,16 +127,7 @@ describe('Attachments /AF relationships and portfolio Collection contracts', () 
             const outcome = yield* Document.open(bytes).pipe(
                 Effect.flatMap((doc) =>
                     Effect.gen(function* () {
-                        yield* Attachments.add(doc, {
-                            name: 'spec.json',
-                            media: new MIMEType('application/json'),
-                            bytes: payload,
-                            created,
-                            modified: created,
-                            description: 'Machine schema',
-                            relationship: 'Alternative',
-                            checksum: true,
-                        });
+                        yield* Attachments.add(doc, { name: 'spec.json', media: new MIMEType('application/json'), bytes: payload, created, modified: created, description: 'Machine schema', relationship: 'Alternative', checksum: true });
                         const listed = yield* Attachments.list(doc);
                         const readBack = yield* Attachments.read(doc, 'spec.json');
                         const afCountBefore = doc.getTrailer().get('Root', 'AF').length;
@@ -319,31 +275,9 @@ describe('Role bijection and Structure read/write/autotag invariants', () => {
                             height: bitmap.height,
                             rotation: 0,
                             blocks: [
-                                Recognition.Block.cases.Heading.make({
-                                    level: 3,
-                                    lines: [
-                                        Recognition.Line.make({
-                                            confidence: 0.99,
-                                            words: [Recognition.Word.make({ text: 'Main Heading', quad: Quad.fromBox(Box.make({ x: 20, y: 20, width: 300, height: 60 })), confidence: 0.99 })],
-                                        }),
-                                    ],
-                                }),
-                                Recognition.Block.cases.Paragraph.make({
-                                    lines: [
-                                        Recognition.Line.make({
-                                            confidence: 0.99,
-                                            words: [Recognition.Word.make({ text: 'Body paragraph text', quad: Quad.fromBox(Box.make({ x: 20, y: 90, width: 300, height: 60 })), confidence: 0.99 })],
-                                        }),
-                                    ],
-                                }),
-                                Recognition.Block.cases.Artifact.make({
-                                    lines: [
-                                        Recognition.Line.make({
-                                            confidence: 0.99,
-                                            words: [Recognition.Word.make({ text: 'Page 1 Footer', quad: Quad.fromBox(Box.make({ x: 20, y: 250, width: 300, height: 45 })), confidence: 0.99 })],
-                                        }),
-                                    ],
-                                }),
+                                Recognition.Block.cases.Heading.make({ level: 3, lines: [Recognition.Line.make({ confidence: 0.99, words: [Recognition.Word.make({ text: 'Main Heading', quad: Quad.fromBox(Box.make({ x: 20, y: 20, width: 300, height: 60 })), confidence: 0.99 })] })] }),
+                                Recognition.Block.cases.Paragraph.make({ lines: [Recognition.Line.make({ confidence: 0.99, words: [Recognition.Word.make({ text: 'Body paragraph text', quad: Quad.fromBox(Box.make({ x: 20, y: 90, width: 300, height: 60 })), confidence: 0.99 })] })] }),
+                                Recognition.Block.cases.Artifact.make({ lines: [Recognition.Line.make({ confidence: 0.99, words: [Recognition.Word.make({ text: 'Page 1 Footer', quad: Quad.fromBox(Box.make({ x: 20, y: 250, width: 300, height: 45 })), confidence: 0.99 })] })] }),
                             ],
                         }),
                     ),
@@ -353,11 +287,7 @@ describe('Role bijection and Structure read/write/autotag invariants', () => {
                 Effect.flatMap((doc) =>
                     Structure.autotag(doc, { resolution: 72, languages: [new Intl.Locale('en')] }).pipe(
                         Effect.provide(fakeRecognizer),
-                        Effect.zipWith(Structure.read(doc), (res, roots) => ({
-                            pages: res.pages,
-                            roots,
-                            streamText: DECODER.decode(doc.findPage(0).get('Contents').readStream().asUint8Array()),
-                        })),
+                        Effect.zipWith(Structure.read(doc), (res, roots) => ({ pages: res.pages, roots, streamText: DECODER.decode(doc.findPage(0).get('Contents').readStream().asUint8Array()) })),
                     ),
                 ),
                 Effect.scoped,
@@ -393,26 +323,8 @@ describe('Annotations, Forms, and Navigation contracts', () => {
             const outcome = yield* Document.open(bytes).pipe(
                 Effect.flatMap((doc) =>
                     Effect.gen(function* () {
-                        yield* Annotations.add(
-                            doc,
-                            { page: 0 },
-                            Annotations.Annotation.cases.Square.make({
-                                rect: Box.make({ x: 10, y: 10, width: 50, height: 30 }),
-                                contents: 'Box note',
-                                author: 'Reviewer',
-                                color: [1, 0, 0],
-                                border: { width: 2, style: 'Dashed', dashes: [4, 2] },
-                            }),
-                        );
-                        yield* Annotations.add(
-                            doc,
-                            { page: 0 },
-                            Annotations.Annotation.cases.Line.make({
-                                line: [Point.of(20, 20), Point.of(80, 20)],
-                                endings: { start: 'Circle', end: 'ClosedArrow' },
-                                contents: 'Pointer',
-                            }),
-                        );
+                        yield* Annotations.add(doc, { page: 0 }, Annotations.Annotation.cases.Square.make({ rect: Box.make({ x: 10, y: 10, width: 50, height: 30 }), contents: 'Box note', author: 'Reviewer', color: [1, 0, 0], border: { width: 2, style: 'Dashed', dashes: [4, 2] } }));
+                        yield* Annotations.add(doc, { page: 0 }, Annotations.Annotation.cases.Line.make({ line: [Point.of(20, 20), Point.of(80, 20)], endings: { start: 'Circle', end: 'ClosedArrow' }, contents: 'Pointer' }));
                         const added = yield* Annotations.list(doc, 0);
                         const removedCount = yield* Annotations.remove(doc, 0, ({ _tag }) => _tag === 'Line');
                         const remaining = yield* Annotations.list(doc, 0);
@@ -420,10 +332,7 @@ describe('Annotations, Forms, and Navigation contracts', () => {
                         yield* Annotations.redact(doc, 0, { areas: [Box.make({ x: 30, y: 155, width: 160, height: 40 })], blackBoxes: true });
                         const afterRedactText = (yield* Text.extract({ document: doc, index: 0 })).text();
 
-                        yield* Annotations.stamp(doc, [0], {
-                            content: Annotations.Content.cases.Text.make({ text: 'APPROVED', font: 'Helvetica', size: 18, color: [0, 0.5, 0] }),
-                            placement: Box.make({ x: 200, y: 20, width: 140, height: 40 }),
-                        });
+                        yield* Annotations.stamp(doc, [0], { content: Annotations.Content.cases.Text.make({ text: 'APPROVED', font: 'Helvetica', size: 18, color: [0, 0.5, 0] }), placement: Box.make({ x: 200, y: 20, width: 140, height: 40 }) });
                         const afterStampText = (yield* Text.extract({ document: doc, index: 0 })).text();
 
                         yield* Annotations.flatten(doc, { annotations: true });
@@ -514,14 +423,7 @@ describe('Annotations, Forms, and Navigation contracts', () => {
                                 title: 'Part I',
                                 target: Navigation.Target.cases.Internal.make({ page: 0, view: Navigation.View.cases.Fit.make({}) }),
                                 open: true,
-                                children: [
-                                    Navigation.Item.make({
-                                        title: 'External Ref',
-                                        target: Navigation.Target.cases.External.make({ uri: new URL('https://example.org/docs') }),
-                                        open: false,
-                                        children: [],
-                                    }),
-                                ],
+                                children: [Navigation.Item.make({ title: 'External Ref', target: Navigation.Target.cases.External.make({ uri: new URL('https://example.org/docs') }), open: false, children: [] })],
                             }),
                         ];
                         yield* Navigation.setOutline(doc, tree);
@@ -532,14 +434,8 @@ describe('Annotations, Forms, and Navigation contracts', () => {
                         yield* Navigation.setLabels(doc, [Navigation.Range.make({ start: 0, style: 'RomanLower', prefix: 'p-' }), Navigation.Range.make({ start: 1, style: 'Decimal', first: 5 })]);
                         const readLabels = yield* Navigation.labels(doc);
 
-                        yield* Navigation.link(doc, 0, {
-                            bounds: Box.make({ x: 20, y: 20, width: 80, height: 20 }),
-                            target: Navigation.Target.cases.Internal.make({ page: 1, view: Navigation.View.cases.Fit.make({}) }),
-                        });
-                        yield* Navigation.link(doc, 0, {
-                            bounds: Box.make({ x: 20, y: 60, width: 80, height: 20 }),
-                            target: Navigation.Target.cases.External.make({ uri: new URL('https://example.com') }),
-                        });
+                        yield* Navigation.link(doc, 0, { bounds: Box.make({ x: 20, y: 20, width: 80, height: 20 }), target: Navigation.Target.cases.Internal.make({ page: 1, view: Navigation.View.cases.Fit.make({}) }) });
+                        yield* Navigation.link(doc, 0, { bounds: Box.make({ x: 20, y: 60, width: 80, height: 20 }), target: Navigation.Target.cases.External.make({ uri: new URL('https://example.com') }) });
                         const readLinks = yield* Navigation.links(doc, 0);
                         return { readOutline, dupLabels, readLabels, readLinks };
                     }),

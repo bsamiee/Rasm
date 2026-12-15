@@ -19,7 +19,7 @@ import { Rank } from '#/rank';
 const STRIP = { heroWidth: 224, neighborScale: 0.825, heroGap: 14, outerGap: 10, coupledGap: 4, defaultWidth: 1040, padding: 32, popupSlots: 200, bounds: { minimum: 1, maximum: 5 } } as const;
 const SESSION_OPTIONS = KeyboardSession.Options.make({ armDelay: Duration.millis(Defaults.armDelayMs) });
 const DECORATIVE_ALT = Alt.cases.Decorative.make({});
-const PRINTABLE = /^[\p{L}\p{Nd}/:.\-_]$/u;
+const PRINTABLE = /^[\p{L}\p{Nd}\-.\/:_]$/v;
 const BARE_MODIFIERS = new Set(['Alt', 'Control', 'Meta', 'Shift']);
 const INPUT_BASE = { type: 'text', autocomplete: 'off', spellcheck: 'false' } as const;
 const HIDDEN = { 'aria-hidden': 'true' } as const;

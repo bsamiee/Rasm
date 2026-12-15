@@ -19,10 +19,7 @@ import { Sftp } from '#/protocol/sftp';
 const posixEnv = { SHELL: undefined };
 const shutdownTimeout = Duration.seconds(5);
 const decodeConfigToken = Schema.decodeEffect(Destination.ConfigToken);
-const dialects = {
-    posix: { bin: 'sh', flag: '-c', enter: (place: string) => `cd -- ${place} || exit $?\n`, exec: 'exec ' },
-    powershell: { bin: 'powershell', flag: '-Command', enter: (place: string) => `Set-Location -LiteralPath ${place} -ErrorAction Stop; `, exec: '' },
-} as const;
+const dialects = { posix: { bin: 'sh', flag: '-c', enter: (place: string) => `cd -- ${place} || exit $?\n`, exec: 'exec ' }, powershell: { bin: 'powershell', flag: '-Command', enter: (place: string) => `Set-Location -LiteralPath ${place} -ErrorAction Stop; `, exec: '' } } as const;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -98,7 +95,7 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
                 const format = Match.value(options.shell).pipe(
                     Match.withReturnType<CommandLine.Format>(),
                     Match.when(
-                        (value) => Predicate.isString(value) && /(?:^|[/\\])(?:pwsh|powershell)(?:\.exe)?$/iu.test(value),
+                        (value) => Predicate.isString(value) && /(?:^|[\/\\])(?:powershell|pwsh)(?:\.exe)?$/iv.test(value),
                         () => 'powershell',
                     ),
                     Match.when(Predicate.isString, () => 'posix'),
@@ -240,7 +237,7 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
                 const sendEnv = yield* Effect.fromResult(
                     Result.liftPredicate(
                         Record.keys(Record.filter(options?.env ?? {}, Predicate.isNotUndefined)),
-                        (names) => !/[\0\s=]/u.test(names.join('')),
+                        (names) => !/[\s\0=]/v.test(names.join('')),
                         () => new Cause.IllegalArgumentError('environment variable name contains invalid characters'),
                     ),
                 );
@@ -280,7 +277,7 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const folder = yield* Result.liftPredicate(
             prefix ?? 'ssh-',
-            (text) => !/[/\\]|\.\./u.test(text),
+            (text) => !/[\/\\]|\.\./v.test(text),
             (text) => new Cause.IllegalArgumentError(`prefix: ${text} must not contain path separators or '..'`),
         ).pipe(
             Effect.fromResult,
@@ -317,10 +314,7 @@ const mapSpawnerError =
             CommandLineError: (invalid) => badArg(invalid.message, invalid),
         });
 const exitCodeOf = Effect.flatMap(
-    Match.typeTags<ChildProcessSpawner.ExitStatus>()({
-        Exited: ({ code }) => Effect.succeed(code),
-        Signaled: ({ signal }) => PlatformError.systemError({ _tag: 'Unknown', module: 'ChildProcessSpawner', method: 'exitCode', description: `Process interrupted due to receipt of signal: '${signal}'` }),
-    }),
+    Match.typeTags<ChildProcessSpawner.ExitStatus>()({ Exited: ({ code }) => Effect.succeed(code), Signaled: ({ signal }) => PlatformError.systemError({ _tag: 'Unknown', module: 'ChildProcessSpawner', method: 'exitCode', description: `Process interrupted due to receipt of signal: '${signal}'` }) }),
 );
 const isStdinConfig = (value: ChildProcess.CommandOptions['stdin']): value is ChildProcess.StdinConfig => Predicate.isObject(value) && !Stream.isStream(value);
 const isOutputConfig = (value: ChildProcess.CommandOptions['stdout']): value is ChildProcess.StdoutConfig => Predicate.isObject(value) && !Sink.isSink(value);

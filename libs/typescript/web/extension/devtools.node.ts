@@ -50,7 +50,7 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
     static readonly #header = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['Status: ', Schema.String]));
     static readonly status = (controls: readonly Control[]) => Array.findFirst(controls, ({ name }) => Option.map(DevTools.#header(name), ([, state]) => state));
     static readonly image = ({ id, url }: Control) =>
-        Effect.fromOption(Option.fromNullishOr(url), () => new Cause.NoSuchElementError(`image ${id} states no URL`)).pipe(Effect.map(String.replace(/[=][\w-]+$/u, '=s0')), Effect.flatMap(HttpClient.get), Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(Struct.get('arrayBuffer')));
+        Effect.fromOption(Option.fromNullishOr(url), () => new Cause.NoSuchElementError(`image ${id} states no URL`)).pipe(Effect.map(String.replace(/[=][\w\-]+$/v, '=s0')), Effect.flatMap(HttpClient.get), Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(Struct.get('arrayBuffer')));
     static readonly open = (url: string) =>
         Effect.acquireRelease(
             Effect.flatMap(DevTools.invoke('new_page', url, '--background', ...LOAD), ({ pages = [] }) =>

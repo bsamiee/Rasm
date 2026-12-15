@@ -18,11 +18,7 @@ type Finding = Data.TaggedEnum<{
 
 type Toned = { readonly [Mode in keyof typeof ROOM]: Color };
 
-type Options = Partial<Pick<ColorScheme, 'contrast' | 'distinction' | 'viewing'>> & {
-    readonly seeds?: Partial<typeof Seeds.Encoded> | undefined;
-    readonly variant?: typeof ColorScheme.fields.variant.Encoded | undefined;
-    readonly gamut?: (typeof Color.gamuts)[keyof typeof Color.gamuts] | undefined;
-};
+type Options = Partial<Pick<ColorScheme, 'contrast' | 'distinction' | 'viewing'>> & { readonly seeds?: Partial<typeof Seeds.Encoded> | undefined; readonly variant?: typeof ColorScheme.fields.variant.Encoded | undefined; readonly gamut?: (typeof Color.gamuts)[keyof typeof Color.gamuts] | undefined };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -42,17 +38,13 @@ const ROLES = {
 
 const GROUNDS = [...ROLES.grounds.planes, ...ROLES.grounds.raised] as const;
 
-const KINDS = {
-    ...ROLES.inks,
-    ...Struct.Record(Struct.keys(ROLES.labels), 'text' as const),
-    ...Struct.Record(ROLES.series, 'ui' as const),
-} satisfies Record<string, keyof typeof Color.levels>;
+const KINDS = { ...ROLES.inks, ...Struct.Record(Struct.keys(ROLES.labels), 'text' as const), ...Struct.Record(ROLES.series, 'ui' as const) } satisfies Record<string, keyof typeof Color.levels>;
 
-const LINE_START = /^/gmu;
+const LINE_START = /^/gmv;
 
-const SAFE_SELECTOR = /^(?=.*\S)[^;{}\r\n]+$/u;
+const SAFE_SELECTOR = /^(?=.*\S)[^\n\r;\{\}]+$/v;
 
-const LAYER_NAME = /^[a-zA-Z_-][\w-]*(?:\.[a-zA-Z_-][\w-]*)*$/u;
+const LAYER_NAME = /^[\-A-Z_a-z][\w\-]*(?:\.[\-A-Z_a-z][\w\-]*)*$/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -63,10 +55,7 @@ class Seeds extends Schema.Opaque<Seeds>()(
 ) {}
 
 class Roles extends Schema.Opaque<Roles>()(
-    Schema.Struct({
-        ...Struct.Record([...GROUNDS, ...Struct.keys(ROLES.washes), ...Struct.keys(ROLES.shadows), ...Struct.keys(ROLES.inks), ...Struct.keys(ROLES.labels), ...Record.values(ROLES.labels).flat(), ...ROLES.decorative], Color),
-        ...Struct.Record(ROLES.series, Schema.NonEmptyArray(Color)),
-    }),
+    Schema.Struct({ ...Struct.Record([...GROUNDS, ...Struct.keys(ROLES.washes), ...Struct.keys(ROLES.shadows), ...Struct.keys(ROLES.inks), ...Struct.keys(ROLES.labels), ...Record.values(ROLES.labels).flat(), ...ROLES.decorative], Color), ...Struct.Record(ROLES.series, Schema.NonEmptyArray(Color)) }),
 ) {
     // --- [CONSTRUCTORS]
 
@@ -331,19 +320,12 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
     }
 
     toPalette(name?: string): Palette {
-        return Palette.make({
-            ...(name !== undefined && { name }),
-            groups: MODES.map((mode) => ({ name: mode, swatches: tokens(this[mode]).map(({ name: swatch, color }) => ({ name: swatch, value: { _tag: 'Color', color }, kind: 'global' }) as const) })),
-        });
+        return Palette.make({ ...(name !== undefined && { name }), groups: MODES.map((mode) => ({ name: mode, swatches: tokens(this[mode]).map(({ name: swatch, color }) => ({ name: swatch, value: { _tag: 'Color', color }, kind: 'global' }) as const) })) });
     }
 
     toCss({ layer, selector = ':root', declarations = 'registered' }: { readonly layer?: string | undefined; readonly selector?: string | undefined; readonly declarations?: keyof typeof PRELUDES | undefined } = {}): Result.Result<string, ColorError> {
         return Result.map(
-            Result.all({
-                validSelector: validCss(selector, SAFE_SELECTOR, 'selector'),
-                validLayer: UndefinedOr.match(layer, { onUndefined: () => Result.succeed(undefined), onDefined: (name) => validCss(name, LAYER_NAME, 'layer') }),
-                cascaded: cascade(this),
-            }),
+            Result.all({ validSelector: validCss(selector, SAFE_SELECTOR, 'selector'), validLayer: UndefinedOr.match(layer, { onUndefined: () => Result.succeed(undefined), onDefined: (name) => validCss(name, LAYER_NAME, 'layer') }), cascaded: cascade(this) }),
             ({ validSelector, validLayer, cascaded: [base, ...overrides] }) => {
                 const rules = [cssBlock(validSelector, [...adaptive(base.values), `color-scheme: ${MODES.join(' ')};`]), ...overrides.flatMap(({ queries, values }) => (values.size === 0 ? [] : [cssBlock(`@media ${[...queries].join(' and ')}`, [cssBlock(validSelector, adaptive(values))])]))];
                 return [...PRELUDES[declarations](base.values), ...UndefinedOr.match(validLayer, { onUndefined: () => rules, onDefined: (params) => [cssBlock(`@layer ${params}`, rules)] })].join('\n');
@@ -375,20 +357,14 @@ const adaptive = (values: ReadonlyMap<string, Toned>): readonly string[] => Arra
 
 const cssBlock = (header: string, lines: readonly string[]): string => `${header} {\n${lines.map((line) => line.replaceAll(LINE_START, '  ')).join('\n')}\n}`;
 
-const PRELUDES = {
-    registered: (values: ReadonlyMap<string, Toned>) => Array.map([...values], ([prop, { dark }]) => cssBlock(`@property ${prop}`, ["syntax: '<color>';", 'inherits: true;', `initial-value: ${dark.toCss()};`])),
-    inline: () => Array.empty<string>(),
-} as const;
+const PRELUDES = { registered: (values: ReadonlyMap<string, Toned>) => Array.map([...values], ([prop, { dark }]) => cssBlock(`@property ${prop}`, ["syntax: '<color>';", 'inherits: true;', `initial-value: ${dark.toCss()};`])), inline: () => Array.empty<string>() } as const;
 
 const verifyScheme = Function.memoize((scheme: ColorScheme): readonly Finding[] => {
     const { promoted } = levels(scheme.contrast);
     const sides = MODES.map((mode) => ({ mode, roles: scheme[mode], grounds: backdrops(scheme[mode]), viewing: scheme.viewing[mode], view: scheme.viewing[mode].view() }));
     return [
         ...Array.cartesian(sides, Record.toEntries(KINDS)).flatMap(([{ mode, roles, grounds, view }, [role, kind]]) => {
-            const behind = Option.match(Record.get<string, (typeof ROLES.labels)[keyof typeof ROLES.labels]>(ROLES.labels, role), {
-                onNone: () => grounds,
-                onSome: (fills) => fills.map((fill) => ({ layers: [fill], color: roles[fill] })),
-            });
+            const behind = Option.match(Record.get<string, (typeof ROLES.labels)[keyof typeof ROLES.labels]>(ROLES.labels, role), { onNone: () => grounds, onSome: (fills) => fills.map((fill) => ({ layers: [fill], color: roles[fill] })) });
             const level = Record.toEntries(promoted[kind]);
             return Array.ensure<Color>(roles[role]).flatMap((color, index) =>
                 behind.flatMap((backdrop) =>
@@ -413,51 +389,32 @@ const extremes = (canvas: Color, pole: Color) => (canvas.luminance() > pole.lumi
 const short = (measured: number, minimum: number) => toPrecision(measured, defaults.precision) < minimum;
 
 const resolve = ({ seeds = {}, variant = { _tag: 'Fidelity' }, contrast = { _tag: 'Standard' }, distinction = Color.jnd, gamut = Color.gamuts.sRGB, viewing }: Options) =>
-    Result.map(
-        Result.all({
-            decodedSeeds: Result.mapError(decodeSeeds(seeds), ColorError.from({ _tag: 'Parse' }, 'seeds')),
-            resolvedVariant: Result.mapError(decodeVariant(variant), ColorError.from({ _tag: 'Parse' }, 'variant')),
-        }),
-        ({ decodedSeeds, resolvedVariant }) => {
-            const given = Seeds.make(decodedSeeds);
-            const tuned = Record.map(
-                ColorScheme.fields.variant.match(resolvedVariant, {
-                    Fidelity: () => given,
-                    Tonal: (tonal) => {
-                        const surfaceHue = given.accent.to(spaces.OKLCH).coords.at(2);
-                        return {
-                            ...given,
-                            ...Record.map(Struct.pick(given, MODES), (seed) => seed.withOklch({ hue: (hue) => surfaceHue ?? hue }, gamut.space)),
-                            ...Struct.pick(tonal, ['accent']),
-                        };
-                    },
-                    Vibrant: () => ({
-                        ...given,
-                        ...Record.map(Struct.omit(given, MODES), (seed) => {
-                            const [lightness, , hue] = seed.to(spaces.OKLCH).coords;
-                            return Color.of(gamut.oklch, [lightness, 1, hue]);
-                        }),
+    Result.map(Result.all({ decodedSeeds: Result.mapError(decodeSeeds(seeds), ColorError.from({ _tag: 'Parse' }, 'seeds')), resolvedVariant: Result.mapError(decodeVariant(variant), ColorError.from({ _tag: 'Parse' }, 'variant')) }), ({ decodedSeeds, resolvedVariant }) => {
+        const given = Seeds.make(decodedSeeds);
+        const tuned = Record.map(
+            ColorScheme.fields.variant.match(resolvedVariant, {
+                Fidelity: () => given,
+                Tonal: (tonal) => {
+                    const surfaceHue = given.accent.to(spaces.OKLCH).coords.at(2);
+                    return { ...given, ...Record.map(Struct.pick(given, MODES), (seed) => seed.withOklch({ hue: (hue) => surfaceHue ?? hue }, gamut.space)), ...Struct.pick(tonal, ['accent']) };
+                },
+                Vibrant: () => ({
+                    ...given,
+                    ...Record.map(Struct.omit(given, MODES), (seed) => {
+                        const [lightness, , hue] = seed.to(spaces.OKLCH).coords;
+                        return Color.of(gamut.oklch, [lightness, 1, hue]);
                     }),
-                    Monochrome: () => Record.map(given, (seed) => seed.withOklch({ chroma: Function.constant(0) }, gamut.space)),
                 }),
-                (seed) => (seed.inGamut(gamut.space) ? seed : seed.toGamut({ space: gamut.space })),
-            );
-            const { white, adapting, background, surround, glare } = ViewingConditions.srgb;
-            const luminance = adapting / background;
-            const viewed = viewing ?? Record.map(Struct.pick(tuned, MODES), (canvas) => ViewingConditions.of({ white, luminance, surround: surround * luminance, glare }, ViewingConditions.srgb.seen(canvas)));
-            const hues = Struct.omit(tuned, MODES);
-            return {
-                given,
-                variant: resolvedVariant,
-                contrast,
-                distinction,
-                gamut,
-                viewed,
-                hues,
-                sides: Record.map({ light: tuned.dark, dark: tuned.light }, (pole, mode) => ({ canvas: tuned[mode], pole, hues, contrast, gamut, distinction, viewing: viewed[mode] })),
-            };
-        },
-    );
+                Monochrome: () => Record.map(given, (seed) => seed.withOklch({ chroma: Function.constant(0) }, gamut.space)),
+            }),
+            (seed) => (seed.inGamut(gamut.space) ? seed : seed.toGamut({ space: gamut.space })),
+        );
+        const { white, adapting, background, surround, glare } = ViewingConditions.srgb;
+        const luminance = adapting / background;
+        const viewed = viewing ?? Record.map(Struct.pick(tuned, MODES), (canvas) => ViewingConditions.of({ white, luminance, surround: surround * luminance, glare }, ViewingConditions.srgb.seen(canvas)));
+        const hues = Struct.omit(tuned, MODES);
+        return { given, variant: resolvedVariant, contrast, distinction, gamut, viewed, hues, sides: Record.map({ light: tuned.dark, dark: tuned.light }, (pole, mode) => ({ canvas: tuned[mode], pole, hues, contrast, gamut, distinction, viewing: viewed[mode] })) };
+    });
 
 const levels = (contrast: ColorScheme['contrast']) => {
     const ranked = Array.sortWith(Struct.keys(Color.levels), (kind) => Color.levels[kind], Order.Struct({ WCAG21: Number.Order, APCA: Number.Order }));
@@ -480,13 +437,10 @@ const standard = Function.memoize((scheme: typeof ColorScheme) => Result.getOrTh
 
 const cascade = Function.memoize((scheme: ColorScheme) =>
     pipe(
-        Array.prepend(
-            ColorScheme.fields.contrast.match(scheme.contrast, {
-                Standard: () => [{ queries: ['(prefers-contrast: more)'], contrast: ColorScheme.fields.contrast.cases.High.make({}) }],
-                High: Array.empty<{ readonly queries: readonly string[]; readonly contrast: ColorScheme['contrast'] }>,
-            }),
-            { queries: Array.empty<string>(), contrast: scheme.contrast },
-        ),
+        Array.prepend(ColorScheme.fields.contrast.match(scheme.contrast, { Standard: () => [{ queries: ['(prefers-contrast: more)'], contrast: ColorScheme.fields.contrast.cases.High.make({}) }], High: Array.empty<{ readonly queries: readonly string[]; readonly contrast: ColorScheme['contrast'] }> }), {
+            queries: Array.empty<string>(),
+            contrast: scheme.contrast,
+        }),
         Array.flatMap((axis) =>
             Array.map(
                 [

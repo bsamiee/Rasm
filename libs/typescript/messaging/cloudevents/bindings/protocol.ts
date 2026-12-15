@@ -5,22 +5,17 @@ import { CloudEvent } from '#/event';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const HEADER_WHITESPACE = /^[ \t]+|(?<![ \t])[ \t]+$/gu;
-const QUOTED_STRING = /^"(?<quoted>(?:[\t !#-[\]-~\u{80}-\u{10FFFF}]|\\[\t -~\u{80}-\u{10FFFF}])*)"$/u;
-const QUOTED_PAIR = /\\(?<char>.)/gsu;
-const PERCENT_UNSAFE = /[^!#$&-~]+/gu;
-const STRUCTURED = /^application\/cloudevents(?<batched>-batch)?\+./u;
+const HEADER_WHITESPACE = /^[\t ]+|(?<![\t ])[\t ]+$/gv;
+const QUOTED_STRING = /^"(?<quoted>(?:[\t !#-\[\]-~\u{80}-\u{10FFFF}]|\\[\t -~\u{80}-\u{10FFFF}])*)"$/v;
+const QUOTED_PAIR = /\\(?<char>.)/gsv;
+const PERCENT_UNSAFE = /[^!#$&-~]+/gv;
+const STRUCTURED = /^application\/cloudevents(?<batched>-batch)?\+./v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Values = Schema.Literals(['Percent', 'Plain', 'Native']);
 
-class ProtocolBinding extends Data.Class<{
-    readonly prefixes: Array.NonEmptyReadonlyArray<string>;
-    readonly normalize: (key: string) => string;
-    readonly values: typeof Values.Type;
-    readonly prefixedContentType: boolean;
-}> {
+class ProtocolBinding extends Data.Class<{ readonly prefixes: Array.NonEmptyReadonlyArray<string>; readonly normalize: (key: string) => string; readonly values: typeof Values.Type; readonly prefixedContentType: boolean }> {
     // --- [BINDINGS]
 
     static readonly Values = Values;
@@ -127,10 +122,7 @@ class ProtocolBinding extends Data.Class<{
                 Option.orElse(() => Option.fromUndefinedOr(event.datacontenttype)),
             );
             const values = encodeValues({ ...Struct.omit(event.attributes, ['datacontenttype']), ...Record.getSomes({ datacontenttype: this.prefixedContentType ? contentType : Option.none() }) });
-            return Result.map(values, (encoded) => ({
-                headers: { ...Record.mapKeys(encoded, (name) => `${Array.headNonEmpty(this.prefixes)}${name}`), ...Record.getSomes({ 'content-type': this.prefixedContentType ? Option.none() : contentType }) },
-                body: Option.map(body, Struct.get('bytes')),
-            }));
+            return Result.map(values, (encoded) => ({ headers: { ...Record.mapKeys(encoded, (name) => `${Array.headNonEmpty(this.prefixes)}${name}`), ...Record.getSomes({ 'content-type': this.prefixedContentType ? Option.none() : contentType }) }, body: Option.map(body, Struct.get('bytes')) }));
         });
     }
 }

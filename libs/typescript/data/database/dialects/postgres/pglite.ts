@@ -8,7 +8,7 @@ import { Engine } from '#/engine';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const timestamptz = /^(?<year>\d{4,})-(?<month>\d{2})-(?<day>\d{2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2})(?:\.(?<millisecond>\d{1,3})\d*)?(?<sign>[+-])(?<offsetHours>\d{2})(?::(?<offsetMinutes>\d{2})(?::(?<offsetSeconds>\d{2}))?)?(?<era> BC)?$/u;
+const timestamptz = /^(?<year>\d{4,})-(?<month>\d{2})-(?<day>\d{2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2})(?:\.(?<millisecond>\d{1,3})\d*)?(?<sign>[+\-])(?<offsetHours>\d{2})(?::(?<offsetMinutes>\d{2})(?::(?<offsetSeconds>\d{2}))?)?(?<era> BC)?$/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

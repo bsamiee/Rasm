@@ -27,14 +27,11 @@ const DEFINITION_ELEMENTS = new Set(['defs', ...['nonRendering', 'paintServer'].
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const SymbolName = Schema.String.check(Schema.isPattern(/^[\w.-]+$/u));
+const SymbolName = Schema.String.check(Schema.isPattern(/^[\w\-.]+$/v));
 const decodeSymbolName = Schema.decodeOption(Schema.Tuple([SymbolName, SpriteSymbol.fields.id]));
 const decodePrefix = Schema.decodeOption(Schema.Union([Schema.Literal(''), SpriteSymbol.fields.id]));
 
-class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique symbol }>('SpriteSheet')({
-    svg: Schema.NonEmptyString,
-    symbols: Schema.Record(SymbolName, SpriteSymbol).check(Schema.isMinProperties(1)),
-}) {
+class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique symbol }>('SpriteSheet')({ svg: Schema.NonEmptyString, symbols: Schema.Record(SymbolName, SpriteSymbol).check(Schema.isMinProperties(1)) }) {
     // --- [CONSTRUCTORS]
 
     static readonly build = Effect.fn('SpriteSheet.build')(function* (masters: Record.ReadonlyRecord<string, Master>, { prefix = '', optimize = false }: { readonly prefix?: string; readonly optimize?: boolean } = {}) {
@@ -102,11 +99,7 @@ class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique sym
                             defs: Array.isReadonlyArrayNonEmpty(defs) && styles.values().some(([, scopesHoisted]) => scopesHoisted) ? [{ name: 'g', attributes: { id: ctx.hoistedGroup }, children: defs }] : defs,
                             symbol: {
                                 name: 'symbol',
-                                attributes: {
-                                    id: symbolId,
-                                    viewBox: master.viewBox.toViewBox(),
-                                    ...Record.filterMap(root.attributes, (value, key) => (SYMBOL_ATTRIBUTES.has(key) ? Result.succeed(rewriteAttributeValue(root, ctx)(value, key)) : Result.failVoid)),
-                                },
+                                attributes: { id: symbolId, viewBox: master.viewBox.toViewBox(), ...Record.filterMap(root.attributes, (value, key) => (SYMBOL_ATTRIBUTES.has(key) ? Result.succeed(rewriteAttributeValue(root, ctx)(value, key)) : Result.failVoid)) },
                                 children: rewriteChildren(retained, ctx, styles),
                             },
                         };
@@ -139,7 +132,7 @@ const isKeyframeToken = (node: CssNode): node is Identifier | StringNode => node
 const readKeyframeName = (node: Identifier | StringNode): string => (node.type === 'Identifier' ? ident.decode(node.name) : node.value);
 const writeKeyframeName = (node: Identifier | StringNode, { prefix }: RewriteContext): CssNode => (node.type === 'Identifier' ? { ...node, name: `${prefix}${node.name}` } : { ...node, value: `${prefix}${node.value}` });
 const uniqueString = (candidateAt: (salt: string) => string, collides: Predicate.Predicate<string>, attempt = 0): string => Option.getOrElse(Option.liftPredicate(candidateAt(attempt === 0 ? '' : `_${attempt}`), Predicate.not(collides)), () => uniqueString(candidateAt, collides, attempt + 1));
-const tokensOf = (value: string): readonly string[] => value.match(/\S+/gu) ?? [];
+const tokensOf = (value: string): readonly string[] => value.match(/\S+/gv) ?? [];
 const idOf = (element: Xml.Element) => Option.filter(Xml.attribute(element, '', 'id'), (id) => id.length > 0);
 const unprefixSvg = ({ name, namespace, localName }: Xml.Element): string => (namespace === SVG_NS ? (localName ?? name) : name);
 const bindingsOf = (scope: Xml.Namespaces | undefined): Record.ReadonlyRecord<string, string> => UndefinedOr.match(scope, { onUndefined: () => ({}), onDefined: ({ declarations, parent }) => ({ ...bindingsOf(parent), ...declarations }) });
@@ -152,12 +145,9 @@ const rewriteHref = (value: string, { idMap }: RewriteContext): string =>
         Option.match({ onNone: () => value, onSome: (mapped) => `#${mapped}` }),
     );
 const rewriteTiming = (value: string, { idMap }: RewriteContext): string =>
-    value.replaceAll(/(?:\\.|[^\\;])+/gsu, (item) =>
-        item.replace(/^(?<space>\s*)(?<id>(?!(?:\\[+-])?\\?\d)(?:\\.|[^\\\s.;()+-])+)(?=\.)/su, (prefix, space: string, id: string) =>
-            UndefinedOr.match(idMap.get(id.replaceAll(/\\(?<character>.)/gsu, '$<character>')), {
-                onUndefined: () => prefix,
-                onDefined: (mapped) => space + mapped.replaceAll(/[\\.;()+-]/gu, String.raw`\$&`),
-            }),
+    value.replaceAll(/(?:\\.|[^;\\])+/gsv, (item) =>
+        item.replace(/^(?<space>\s*)(?<id>(?!(?:\\[+\-])?\\?\d)(?:\\.|[^\s\(\)+\-.;\\])+)(?=\.)/sv, (prefix, space: string, id: string) =>
+            UndefinedOr.match(idMap.get(id.replaceAll(/\\(?<character>.)/gsv, '$<character>')), { onUndefined: () => prefix, onDefined: (mapped) => space + mapped.replaceAll(/[\(\)+\-.;\\]/gv, String.raw`\$&`) }),
         ),
     );
 
@@ -268,7 +258,7 @@ const rewriteAttributeValue =
                     Option.match({
                         onSome: () => rewriteHref(value, ctx),
                         onNone: () =>
-                            /url\(/iu.test(value)
+                            /url\(/iv.test(value)
                                 ? Result.try(() => {
                                       const css = parse(value, { context: 'value', positions: true });
                                       const [end, pieces] = Array.mapAccum(
@@ -287,14 +277,7 @@ const rewriteAttributeValue =
         });
 const rewriteChildren = (children: Xml.Element['children'], ctx: RewriteContext, styles: ReadonlyMap<Xml.Element, ReturnType<typeof rewriteCssAst>>): Xml.Element['children'] =>
     children.map((child) =>
-        Predicate.isString(child)
-            ? child
-            : {
-                  ...child,
-                  name: unprefixSvg(child),
-                  attributes: Record.map(child.attributes, rewriteAttributeValue(child, ctx)),
-                  children: UndefinedOr.match(styles.get(child), { onUndefined: () => rewriteChildren(child.children, ctx, styles), onDefined: ([css]) => [css] }),
-              },
+        Predicate.isString(child) ? child : { ...child, name: unprefixSvg(child), attributes: Record.map(child.attributes, rewriteAttributeValue(child, ctx)), children: UndefinedOr.match(styles.get(child), { onUndefined: () => rewriteChildren(child.children, ctx, styles), onDefined: ([css]) => [css] }) },
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

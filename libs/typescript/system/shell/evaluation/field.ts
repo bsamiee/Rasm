@@ -9,16 +9,11 @@ type SegmentInput = Data.TaggedEnum<{ Unknown: { origin: Origin }; Text: { text:
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const separator = '';
-const magic = /[*?[\]()<>|#^~]/u;
+const magic = /[#\(\)*<>?\[\]^\|~]/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-type Piece = Data.TaggedEnum<{
-    Text: { readonly text: string };
-    Wild: { readonly text: string };
-    Secret: { readonly text: Redacted.Redacted<string> };
-    Unknown: { readonly origin: Origin };
-}>;
+type Piece = Data.TaggedEnum<{ Text: { readonly text: string }; Wild: { readonly text: string }; Secret: { readonly text: Redacted.Redacted<string> }; Unknown: { readonly origin: Origin } }>;
 type Matching = Data.TaggedEnum<{ Paths: { readonly glob: Option.Option<Glob.Glob>; readonly unmatched: 'Kept' | 'Dropped' | 'Refused' }; Strings: { readonly glob: Option.Option<Glob.Glob> } }>;
 const Piece = Data.taggedEnum<Piece>();
 const Matching = Data.taggedEnum<Matching>();
@@ -60,7 +55,7 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
             this.pieces,
             Array.last,
             Option.filter(Equal.equals(Piece.Wild({ text: '/**' }))),
-            Option.map(() => this.prefix.replace(/(?<!\/)\/+$/u, '') || '/'),
+            Option.map(() => this.prefix.replace(/(?<!\/)\/+$/v, '') || '/'),
         );
     }
 
@@ -80,7 +75,7 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
             onNone: () => Option.map(this.text, (text) => text === candidate),
             onSome: Matching.$match({
                 Paths: ({ glob }) => Option.map(glob, Glob.match(candidate)),
-                Strings: ({ glob }) => (/^\.\.?$/u.test(candidate) || candidate.includes(separator) ? Option.none() : Option.map(glob, (held) => (candidate === '' ? /^\**$/u.test(held.pattern) : Glob.match(held, candidate.replaceAll('/', separator))))),
+                Strings: ({ glob }) => (/^\.\.?$/v.test(candidate) || candidate.includes(separator) ? Option.none() : Option.map(glob, (held) => (candidate === '' ? /^\**$/v.test(held.pattern) : Glob.match(held, candidate.replaceAll('/', separator))))),
             }),
         });
     }
@@ -111,17 +106,7 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         const text = `${joined.startsWith('/') ? `/${Chunk.join(segments, '/')}${closing}` : joined.slice(0, cut)}${joined.slice(cut)}`;
         const head = Glob.escape(own.map(Struct.get('text')).join('')).length;
         const whole = rooted || directory.pieces.every(Piece.$is('Text'));
-        const matching = Option.map(
-            this.matching,
-            Matching.$match({
-                Paths: ({ glob, unmatched }) =>
-                    Matching.Paths({
-                        glob: whole ? Option.map(glob, (held) => Glob.make(`${Glob.escape(text)}${held.pattern.slice(head)}`, { dot: held.dot })) : Option.none(),
-                        unmatched,
-                    }),
-                Strings: (strings) => strings,
-            }),
-        );
+        const matching = Option.map(this.matching, Matching.$match({ Paths: ({ glob, unmatched }) => Matching.Paths({ glob: whole ? Option.map(glob, (held) => Glob.make(`${Glob.escape(text)}${held.pattern.slice(head)}`, { dot: held.dot })) : Option.none(), unmatched }), Strings: (strings) => strings }));
         const pieces = text === '' ? rest : [Piece.Text({ text }), ...rest];
         return Option.exists(Array.head(this.pieces), Predicate.or(Piece.$is('Unknown'), Piece.$is('Secret'))) || Option.contains(this.text, '') ? this : new Field({ pieces, matching });
     }
@@ -148,7 +133,7 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         const paths = Option.contains(glob, 'Paths');
         const active = segments.flatMap((segment) => (segment._tag === 'Text' && segment.glob ? [segment.text] : [])).join('');
         const bracket = active.indexOf('[');
-        const globbed = Option.isSome(glob) && (!paths || options.glob) && (/[*?]/u.test(active) || (zsh && active.includes('(')) || (bracket !== -1 && active.lastIndexOf(']') > bracket + 1));
+        const globbed = Option.isSome(glob) && (!paths || options.glob) && (/[*?]/v.test(active) || (zsh && active.includes('(')) || (bracket !== -1 && active.lastIndexOf(']') > bracket + 1));
         const pieces = segments.map(
             Match.type<SegmentInput>().pipe(
                 Match.tag('Unknown', ({ origin }) => Piece.Unknown({ origin })),
@@ -157,15 +142,15 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
                 Match.orElse(({ text }) => Piece.Text({ text })),
             ),
         );
-        const unsupported = !globbed || options.nocaseglob || (zsh && (options.extendedglob ? /[()|^#~]|\*{3}/u : /[()|]|\*{3}/u).test(active)) || (paths && !options.globskipdots && /(?:^|\/)\./u.test(active));
+        const unsupported = !globbed || options.nocaseglob || (zsh && (options.extendedglob ? /[#\(\)^\|~]|\*{3}/v : /[\(\)\|]|\*{3}/v).test(active)) || (paths && !options.globskipdots && /(?:^|\/)\./v.test(active));
         const pattern = unsupported
             ? Option.none()
             : pipe(
-                  pieces.map(Piece.$match({ Text: ({ text }) => Option.some(Glob.escape(text)), Wild: ({ text }) => Option.some(text.replaceAll(/[{}]/gu, globalThis.String.raw`\$&`)), Secret: () => Option.none(), Unknown: () => Option.none() })),
+                  pieces.map(Piece.$match({ Text: ({ text }) => Option.some(Glob.escape(text)), Wild: ({ text }) => Option.some(text.replaceAll(/[\{\}]/gv, globalThis.String.raw`\$&`)), Secret: () => Option.none(), Unknown: () => Option.none() })),
                   Option.all,
                   Option.map((parts) => {
                       const text = parts.join('');
-                      const normalized = paths && (zsh || !options.globstar) ? text.replaceAll(/(?<escaped>\\.)|\*{2,}(?<slash>\/)?/gsu, (_found, escaped: string | undefined, slash: string | undefined) => escaped ?? `${zsh && slash !== undefined ? '**' : '*'}${slash ?? ''}`) : text;
+                      const normalized = paths && (zsh || !options.globstar) ? text.replaceAll(/(?<escaped>\\.)|\*{2,}(?<slash>\/)?/gsv, (_found, escaped: string | undefined, slash: string | undefined) => escaped ?? `${zsh && slash !== undefined ? '**' : '*'}${slash ?? ''}`) : text;
                       return Glob.make(paths ? normalized : normalized.replaceAll('/', separator), { dot: !paths || options.dotglob });
                   }),
               );

@@ -7,14 +7,11 @@ import { Array, Config, Effect, FileSystem, Formatter, Option, type Record, Sche
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ENTRY = /^"(?<name>[^"]+)"$[^]*?^!air\.(?<stage>kernel|visible) = /mu;
-const UNBOUND = /^!air\.(?:function_constants|visible_function_references) = /mu;
-const SECTION = /__(?:compute|visible)\s+(?<size>[\da-f]+)/u;
-const BUNDLED_METALLIB = /^[^/]+\.bundle\/.*\.metallib$/u;
-const SCRIPTS: Record.ReadonlyRecord<string, (reference: string) => object> = {
-    kernel: (reference) => ({ pipelines: { compute_pipelines: [{ compute_function: reference }] } }),
-    visible: (reference) => ({ functions: { visible_functions: [{ function: reference }] } }),
-};
+const ENTRY = /^"(?<name>[^"]+)"$[\s\S]+?^!air\.(?<stage>kernel|visible) = /mv;
+const UNBOUND = /^!air\.(?:function_constants|visible_function_references) = /mv;
+const SECTION = /__(?:compute|visible)\s+(?<size>[\da-f]+)/v;
+const BUNDLED_METALLIB = /^[^\/]+\.bundle\/.*\.metallib$/v;
+const SCRIPTS: Record.ReadonlyRecord<string, (reference: string) => object> = { kernel: (reference) => ({ pipelines: { compute_pipelines: [{ compute_function: reference }] } }), visible: (reference) => ({ functions: { visible_functions: [{ function: reference }] } }) };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -24,7 +21,7 @@ const decodeDisplays = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({
 
 const entriesOf = (disassembly: string) =>
     disassembly
-        .split(/^source_filename = /mu)
+        .split(/^source_filename = /mv)
         .filter((unit) => !UNBOUND.test(unit))
         .flatMap((unit) => Array.fromNullishOr(ENTRY.exec(unit)?.groups))
         .flatMap(({ name = '', stage = '' }) => Array.fromNullishOr(SCRIPTS[stage]).map((script) => ({ name, script: script(`alias:library#${name}`) })));
@@ -46,7 +43,7 @@ const translateEntry = Effect.fnUntraced(function* ({ library, arch, name, scrip
 const ShaderCode = {
     gpuIdentity: run(['system_profiler', 'SPDisplaysDataType', '-json']).pipe(
         Effect.flatMap(({ stdout }) => decodeDisplays(stdout)),
-        Effect.mapBoth({ onSuccess: ({ SPDisplaysDataType: [{ sppci_model, sppci_cores }] }) => `${String.toLowerCase(sppci_model).replaceAll(/[^a-z0-9]+/gu, '-')}-${sppci_cores}-core`, onFailure: BenchmarkError.from({ _tag: 'Missing', expected: 'GPU model and core count' }, 'metal') }),
+        Effect.mapBoth({ onSuccess: ({ SPDisplaysDataType: [{ sppci_model, sppci_cores }] }) => `${String.toLowerCase(sppci_model).replaceAll(/[^0-9a-z]+/gv, '-')}-${sppci_cores}-core`, onFailure: BenchmarkError.from({ _tag: 'Missing', expected: 'GPU model and core count' }, 'metal') }),
     ),
     instrumentation: Effect.forEach(['MTL_DEBUG_LAYER', 'MTL_SHADER_VALIDATION', 'MTL_CAPTURE_ENABLED', 'MTL_HUD_ENABLED'] as const, (name) => Config.String(name).pipe(Config.option, Effect.map(Option.filter((v) => v !== '' && v !== '0')), Effect.map(Option.map((v) => `${name}=${v}`)))).pipe(
         Effect.map(Array.getSomes),

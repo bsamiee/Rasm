@@ -14,11 +14,11 @@ const MODULE_FILTER = new RegExp(`^${RegExp.escape(MODULE)}$`, 'u');
 
 const RESOLVED_FILTER = new RegExp(`^${RegExp.escape(RESOLVED)}$`, 'u');
 
-const CSS_FILTER = /\.css(?:$|\?)/u;
+const CSS_FILTER = /\.css(?:$|\?)/v;
 
-const CUSTOM_MEDIA_QUERY = /@media\b[^{;]*\(\s*--/iu;
+const CUSTOM_MEDIA_QUERY = /@media\b[^;\{]*\(\s*--/iv;
 
-const CUSTOM_MEDIA_DEFINITION = /@custom-media\b/iu;
+const CUSTOM_MEDIA_DEFINITION = /@custom-media\b/iv;
 
 const DEFAULT_TARGETS = { chrome: 158 << 16 } as const satisfies Targets;
 
@@ -46,14 +46,7 @@ const ThemePlugin = (theme: Theme, options?: { readonly targets?: Targets | unde
                 const local = CUSTOM_MEDIA_DEFINITION.test(code) ? parse(code).nodes.find((node) => node.type === 'atrule' && node.name.toLowerCase() === 'custom-media') : undefined;
                 const source = local?.source?.input.css ?? code;
                 const offset = local?.source?.start?.offset ?? source.length;
-                return DECODER.decode(
-                    transform({
-                        filename: id,
-                        code: ENCODER.encode(`${source.slice(0, offset)}\n${customMedia}\n${source.slice(offset)}`),
-                        drafts: { customMedia: true },
-                        targets,
-                    }).code,
-                );
+                return DECODER.decode(transform({ filename: id, code: ENCODER.encode(`${source.slice(0, offset)}\n${customMedia}\n${source.slice(offset)}`), drafts: { customMedia: true }, targets }).code);
             },
         },
     };

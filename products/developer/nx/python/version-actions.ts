@@ -11,8 +11,8 @@ import { Toml } from 'effect/encoding';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MANIFEST = 'pyproject.toml';
-const SEPARATORS = /[-_.]+/gu;
-const REQUIREMENT = /^\s*(?<name>[a-z0-9]+(?:[._-]+[a-z0-9]+)*)\s*(?:\[[^\]]*\])?/iu;
+const SEPARATORS = /[\-._]+/gv;
+const REQUIREMENT = /^\s*(?<name>[0-9a-z]+(?:[\-._]+[0-9a-z]+)*)\s*(?:\[[^\]]*\])?/iv;
 const CLAUSE = new RegExp(RANGE_PATTERN, 'iu');
 const EXACT_OPERATORS = new Set(['==', '===']);
 const LOWER_BOUNDS = EXACT_OPERATORS.union(new Set(['~=', '>=']));

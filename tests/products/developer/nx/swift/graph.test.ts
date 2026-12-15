@@ -51,13 +51,7 @@ const test = it
             rmSync(folder, { recursive: true, force: true });
         });
         const calls = () => (existsSync(join(folder, 'calls.log')) ? readFileSync(join(folder, 'calls.log'), 'utf-8').split('\n').filter(Boolean) : []);
-        return {
-            shim,
-            calls,
-            compiles: () => calls().filter((call) => call.startsWith('build ')),
-            dumped: () => calls().filter((call) => call.startsWith('package ') && call.includes(' dump-package')),
-            described: () => calls().filter((call) => call.startsWith('package ') && call.includes(' describe ')),
-        };
+        return { shim, calls, compiles: () => calls().filter((call) => call.startsWith('build ')), dumped: () => calls().filter((call) => call.startsWith('package ') && call.includes(' dump-package')), described: () => calls().filter((call) => call.startsWith('package ') && call.includes(' describe ')) };
     })
     .extend('warned', ({}) => vi.spyOn(console, 'warn').mockReturnValue(undefined));
 
@@ -76,18 +70,7 @@ describe('graph cache', () => {
         const afterUpgrade = swift.dumped().length;
         const { entries } = Schema.decodeSync(Stored)(readFileSync(join(workspaceDataDirectoryForWorkspace(workspace.root), 'rasm-nx-swift.hash'), 'utf-8'));
 
-        expect({
-            afterCold,
-            afterWarm,
-            afterEdit,
-            afterUpgrade,
-            described: swift.described().length,
-            compiles: swift.compiles().length,
-            cold: Record.keys(cold.nodes).toSorted(),
-            warm: Record.keys(warm.nodes).toSorted(),
-            upgraded: Record.keys(upgraded.nodes).toSorted(),
-            stored: Record.size(entries),
-        }).toStrictEqual({
+        expect({ afterCold, afterWarm, afterEdit, afterUpgrade, described: swift.described().length, compiles: swift.compiles().length, cold: Record.keys(cold.nodes).toSorted(), warm: Record.keys(warm.nodes).toSorted(), upgraded: Record.keys(upgraded.nodes).toSorted(), stored: Record.size(entries) }).toStrictEqual({
             afterCold: 1,
             afterWarm: 1,
             afterEdit: 2,
@@ -118,20 +101,10 @@ describe('graph cache', () => {
         const second = await workspace.write({ 'unrelated/Dummy.plist': Fixture.VERSIONED }).graph(plugin);
         const dumpsAfterUnrelated = swift.dumped().length;
         const afterXcconfig = await workspace
-            .write({
-                'apps/Viewer/Configs/Signing.xcconfig': 'CODE_SIGN_ENTITLEMENTS = Support/$(TARGET_NAME).entitlements\nSPARKLE_FEED_URL = https:/$()/updates.example.com/Viewer/appcast.xml\n',
-                'apps/Viewer/Support/Info.plist': Fixture.FEED_PLIST,
-            })
+            .write({ 'apps/Viewer/Configs/Signing.xcconfig': 'CODE_SIGN_ENTITLEMENTS = Support/$(TARGET_NAME).entitlements\nSPARKLE_FEED_URL = https:/$()/updates.example.com/Viewer/appcast.xml\n', 'apps/Viewer/Support/Info.plist': Fixture.FEED_PLIST })
             .graph(plugin, { outputPath: 'dist' });
 
-        expect({
-            dumpsAfterFirst,
-            dumpsAfterUnrelated,
-            stableNodes: Record.keys(second.nodes).toSorted(),
-            firstNodes: Record.keys(first.nodes).toSorted(),
-            updatedFeed: afterXcconfig.nodes['Viewer']?.data.release?.version?.versionActionsOptions,
-            described: swift.described().length,
-        }).toStrictEqual({
+        expect({ dumpsAfterFirst, dumpsAfterUnrelated, stableNodes: Record.keys(second.nodes).toSorted(), firstNodes: Record.keys(first.nodes).toSorted(), updatedFeed: afterXcconfig.nodes['Viewer']?.data.release?.version?.versionActionsOptions, described: swift.described().length }).toStrictEqual({
             dumpsAfterFirst: 2,
             dumpsAfterUnrelated: 2,
             stableNodes: Record.keys(first.nodes).toSorted(),
@@ -159,35 +132,27 @@ describe('graph cache', () => {
         vi.stubEnv('XCODE_XCCONFIG_FILE', '');
         const cleared = await workspace.graph(plugin);
 
-        expect({
-            first: configured(first),
-            switched: configured(switched),
-            cleared: configured(cleared),
-            clearedHasRoot: cleared.nodes['Proj-Package']?.data.targets?.['build']?.inputs?.includes('{workspaceRoot}'),
-            dumped: swift.dumped().length,
-        }).toStrictEqual({ first: ['One.xcconfig'], switched: ['Two.xcconfig'], cleared: [], clearedHasRoot: false, dumped: 1 });
+        expect({ first: configured(first), switched: configured(switched), cleared: configured(cleared), clearedHasRoot: cleared.nodes['Proj-Package']?.data.targets?.['build']?.inputs?.includes('{workspaceRoot}'), dumped: swift.dumped().length }).toStrictEqual({
+            first: ['One.xcconfig'],
+            switched: ['Two.xcconfig'],
+            cleared: [],
+            clearedHasRoot: false,
+            dumped: 1,
+        });
     });
 
     test('invalidates a cached SwiftPM package node when a new workspace scheme adopts it', async ({ workspace }) => {
         workspace.write({ 'Package.swift': PACKAGE, 'Sources/Lib/Lib.swift': 'public let lib = 1\n' });
         const standalone = await workspace.graph(plugin);
 
-        const adopted = await workspace
-            .write({
-                'Fixture.xcworkspace/contents.xcworkspacedata': '<?xml version="1.0" encoding="UTF-8"?>\n<Workspace version="1.0"><FileRef location="group:"/></Workspace>\n',
-                'Fixture.xcworkspace/xcshareddata/xcschemes/Proj-Package.xcscheme': PACKAGED('Lib'),
-            })
-            .graph(plugin);
+        const adopted = await workspace.write({ 'Fixture.xcworkspace/contents.xcworkspacedata': '<?xml version="1.0" encoding="UTF-8"?>\n<Workspace version="1.0"><FileRef location="group:"/></Workspace>\n', 'Fixture.xcworkspace/xcshareddata/xcschemes/Proj-Package.xcscheme': PACKAGED('Lib') }).graph(plugin);
 
-        expect({ standalone: Record.keys(standalone.nodes).toSorted(), adopted: Record.keys(adopted.nodes).toSorted() }).toStrictEqual({
-            standalone: ['Lib', 'Proj'],
-            adopted: ['Lib', 'Proj-Package'],
-        });
+        expect({ standalone: Record.keys(standalone.nodes).toSorted(), adopted: Record.keys(adopted.nodes).toSorted() }).toStrictEqual({ standalone: ['Lib', 'Proj'], adopted: ['Lib', 'Proj-Package'] });
     });
 
     test('refuses a manifest swift package dump-package rejects on every graph, naming the package and the exit', async ({ workspace, swift }) => {
         workspace.write({ 'broken/Package.swift': `${Fixture.TOOLS}let package = Package(name: \n` });
-        const refusal = /^swift package --package-path broken .*dump-package exited 1/u;
+        const refusal = /^swift package --package-path broken .*dump-package exited 1/v;
 
         await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(refusal));
         await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(refusal));
@@ -197,8 +162,8 @@ describe('graph cache', () => {
 
 describe('Xcode containers the pure TypeScript parser cannot read', () => {
     test.for([
-        { case: 'undecodable project.xcproj', files: { 'Viewer.xcodeproj/project.xcproj': 'not json at all' }, refusal: /^Viewer\.xcodeproj undecodable /u },
-        { case: 'project.pbxproj with no project.xcproj beside it', files: { 'Legacy.xcodeproj/project.pbxproj': '// !$*UTF8*$!\n{}\n' }, refusal: /^Legacy\.xcodeproj\/project\.pbxproj: no project\.xcproj beside it$/u },
+        { case: 'undecodable project.xcproj', files: { 'Viewer.xcodeproj/project.xcproj': 'not json at all' }, refusal: /^Viewer\.xcodeproj undecodable /v },
+        { case: 'project.pbxproj with no project.xcproj beside it', files: { 'Legacy.xcodeproj/project.pbxproj': '// !$*UTF8*$!\n{}\n' }, refusal: /^Legacy\.xcodeproj\/project\.pbxproj: no project\.xcproj beside it$/v },
     ])('refuses $case, naming the container', async ({ files, refusal }, { workspace }) => {
         workspace.write(files);
 
@@ -213,7 +178,7 @@ describe('hosts lacking a tool the plugin reads', () => {
         workspace.write({ 'App.xcodeproj/project.xcproj': PROJECT('App'), 'version.plist': '<plist/>', 'Developer/usr/bin/marker': '' });
         symlinkSync('xcodebuild', join(workspace.root, 'Developer/usr/bin/xcodebuild'));
 
-        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(/ELOOP|too many levels of symbolic links/iu));
+        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(/eloop|too many levels of symbolic links/iv));
     });
 
     test('presents no project and warns once where swift is absent', async ({ workspace, warned }) => {
@@ -235,20 +200,15 @@ describe('hosts lacking a tool the plugin reads', () => {
         const graph = await workspace.graph(plugin);
         const viewer = graph.nodes['Viewer']?.data;
 
-        expect({
-            swiftTargets: 'build' in (viewer?.targets ?? {}),
-            technologies: viewer?.metadata?.technologies,
-            xcodeOnly: 'Other' in graph.nodes,
-            warnings: warned.mock.calls,
-        }).toStrictEqual({
+        expect({ swiftTargets: 'build' in (viewer?.targets ?? {}), technologies: viewer?.metadata?.technologies, xcodeOnly: 'Other' in graph.nodes, warnings: warned.mock.calls }).toStrictEqual({
             swiftTargets: true,
             technologies: ['swift'],
             xcodeOnly: false,
-            warnings: [[expect.stringMatching(new RegExp(`^no Xcode target from ${CONTAINERS}: xcodebuild absent`, 'u'))]],
+            warnings: [[expect.stringMatching(new RegExp(`^no Xcode target from ${CONTAINERS}: xcodebuild absent`, 'v'))]],
         });
 
         vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', 'true');
 
-        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(/xcodebuild absent/u));
+        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(/xcodebuild absent/v));
     });
 });

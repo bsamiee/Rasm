@@ -14,14 +14,14 @@ const BM25 = { k1: 1.2, b: 0.75, floor: 1.2, window: 16, stride: 4, smallCorpus:
 const FIELDS = Struct.keys(BM25.weights);
 const LIMITS = { bytes: 65_536, chars: 65_536, files: 2000, description: 150 } as const;
 const STOPWORDS = HashSet.fromIterable(stopwords);
-const MARKS = /\p{M}/gu;
-const GROUP = /[cCfFgG](?:\+\+|#)|[\p{L}\p{N}]+(?:[-'_./:][\p{L}\p{N}]+)*/gu;
-const CONNECTOR = /[-_/:]|(?<!\p{N})\.|\.(?!\p{N})/u;
-const CAMEL = /(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll}{2})/u;
-const SIGNIFICANT = /\p{L}|\p{N}\.\p{N}/u;
-const LATIN_WORD = /^[a-z]+$/u;
-const FRONTMATTER = /^\uFEFF?---\r?\n(?<yaml>[\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/u;
-const HEADING = /^#[ \t]+(?<heading>\S.*)$/mu;
+const MARKS = /\p{M}/gv;
+const GROUP = /[CFGcfg](?:\+\+|#)|[\p{L}\p{N}]+(?:['\-.\/:_][\p{L}\p{N}]+)*/gv;
+const CONNECTOR = /[\-\/:_]|(?<!\p{N})\.|\.(?!\p{N})/v;
+const CAMEL = /(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll}{2})/v;
+const SIGNIFICANT = /\p{L}|\p{N}\.\p{N}/v;
+const LATIN_WORD = /^[a-z]+$/v;
+const FRONTMATTER = /^\u{FEFF}?---\r?\n(?<yaml>[\s\S]*?)\r?\n---[\t ]*(?:\r?\n|$)/v;
+const HEADING = /^#[\t ]+(?<heading>\S.*)$/mv;
 const ZERO_COUNTS = Record.map(BM25.weights, () => 0);
 const SCORE = Struct.makeReducer({ value: Number.ReducerSum, curated: Boolean.ReducerOr });
 
@@ -75,7 +75,7 @@ const indexFile = (file: TopicFile, raw: string) => {
             Option.map(Struct.get('description')),
             Option.getOrElse(() => HEADING.exec(body)?.groups?.['heading']?.trim() ?? ''),
         )
-        .replaceAll(/\s+/gu, ' ')
+        .replaceAll(/\s+/gv, ' ')
         .slice(0, LIMITS.description)
         .trimEnd();
     const fields = Record.map({ stem: file.stem, description, body }, (value) => terms(value).flat());
@@ -135,17 +135,7 @@ const buildCorpus = (folder: string, files: HashMap.HashMap<string, ReturnType<t
                             group,
                             hits: group
                                 .flatMap(({ whole, parts }) => [whole, ...parts])
-                                .reduce(
-                                    (matched, term) =>
-                                        postings.pipe(
-                                            HashMap.get(term),
-                                            Option.match({
-                                                onNone: () => matched,
-                                                onSome: (indexed) => (HashSet.size(indexed) > maxInformativeDf ? matched : HashSet.union(matched, indexed)),
-                                            }),
-                                        ),
-                                    HashSet.empty<string>(),
-                                ),
+                                .reduce((matched, term) => postings.pipe(HashMap.get(term), Option.match({ onNone: () => matched, onSome: (indexed) => (HashSet.size(indexed) > maxInformativeDf ? matched : HashSet.union(matched, indexed)) })), HashSet.empty<string>()),
                         },
                     ] as const,
             );

@@ -43,26 +43,13 @@ const XmlTextDefault = XmlText.pipe(Schema.withDecodingDefaultKey(Effect.succeed
 const XmlName = XmlTextDefault.pipe(Schema.decodeTo(Schema.Option(Schema.String), { decode: SchemaGetter.transform(Option.liftPredicate((text: string) => text.length > 0)), encode: SchemaGetter.forbiddenEncoding }));
 const xmlList = <K extends string, S extends Schema.Top>(key: K, element: S) =>
     Schema.Union([Schema.Literal(''), Schema.Record(Schema.Literal(key), Schema.ArrayEnsure(element).pipe(Schema.withDecodingDefaultTypeKey(Effect.sync(Array.empty))))]).pipe(
-        Schema.decodeTo(element.pipe(Schema.toType, Schema.Array), {
-            decode: SchemaGetter.transform((container) => (container === '' ? Array.empty() : container[key])),
-            encode: SchemaGetter.forbiddenEncoding,
-        }),
+        Schema.decodeTo(element.pipe(Schema.toType, Schema.Array), { decode: SchemaGetter.transform((container) => (container === '' ? Array.empty() : container[key])), encode: SchemaGetter.forbiddenEncoding }),
     );
 const xmlNode = <const F extends Schema.Struct.Fields>(fields: F, defaults: { readonly [K in keyof F]: F[K]['Type'] }) => {
     const struct = Schema.Struct({ '#value': XmlTextDefault, ...fields });
-    return Schema.Union([struct, XmlText]).pipe(
-        Schema.decodeTo(Schema.toType(struct), {
-            decode: SchemaGetter.transform((value) => (Predicate.isString(value) ? { '#value': value, ...defaults } : value)),
-            encode: SchemaGetter.forbiddenEncoding,
-        }),
-    );
+    return Schema.Union([struct, XmlText]).pipe(Schema.decodeTo(Schema.toType(struct), { decode: SchemaGetter.transform((value) => (Predicate.isString(value) ? { '#value': value, ...defaults } : value)), encode: SchemaGetter.forbiddenEncoding }));
 };
-const CoreModule = Schema.Struct({
-    RegisterConnectionHandler: fn<(handler: Handler) => void>(),
-    UnregisterConnectionHandler: fn<(handler: Handler) => void>(),
-    ResolveApplicationSpecifier: fn<(partial: string) => string>(),
-    IsApplicationRunning: fn<(specifier: string) => boolean>(),
-});
+const CoreModule = Schema.Struct({ RegisterConnectionHandler: fn<(handler: Handler) => void>(), UnregisterConnectionHandler: fn<(handler: Handler) => void>(), ResolveApplicationSpecifier: fn<(partial: string) => string>(), IsApplicationRunning: fn<(specifier: string) => boolean>() });
 const ProtocolModule = Schema.Struct({
     Connect: fn<(specifier: string, timeout: number) => Promise<unknown>>(),
     SetBreakpoints: fn<(specifier: string, placement: BreakpointSet) => Promise<void>>(),
@@ -76,13 +63,7 @@ const ProtocolModule = Schema.Struct({
 const isDirectMessage = Schema.is(Schema.Struct({ sender: Schema.String, body: Schema.String }));
 const Engines = Schema.Struct({ engines: xmlList('engine', Schema.Struct({ '@name': XmlText })) });
 const HostBreakpoints = Schema.Struct({ breakpoints: xmlList('breakpoint', Schema.Struct({ '@file': XmlText, '@line': Schema.Finite })) });
-class Stopped extends Schema.Opaque<Stopped>()(
-    Schema.Struct({
-        '@engine': XmlName,
-        stack: xmlList('frameinfo', XmlText).pipe(Schema.withDecodingDefaultTypeKey(Effect.sync(Array.empty))),
-        error: Schema.OptionFromOptionalKey(xmlNode({ '@id': XmlTextDefault }, { '@id': '' })),
-    }),
-) {}
+class Stopped extends Schema.Opaque<Stopped>()(Schema.Struct({ '@engine': XmlName, stack: xmlList('frameinfo', XmlText).pipe(Schema.withDecodingDefaultTypeKey(Effect.sync(Array.empty))), error: Schema.OptionFromOptionalKey(xmlNode({ '@id': XmlTextDefault }, { '@id': '' })) })) {}
 const decodeOutput = Schema.decodeUnknownEffect(xmlNode({ '@engine': XmlName }, { '@engine': Option.none() }));
 const Renamed = Schema.Struct({ '@old': XmlTextDefault, '@new': XmlName });
 const HostFrame = Schema.Struct({ '@type': Schema.String, '@file': XmlTextDefault, '@line': Schema.Finite.pipe(Schema.withDecodingDefaultKey(Effect.succeed(1))), '@name': Schema.OptionFromOptionalKey(XmlText), source: XmlTextDefault });
@@ -149,14 +130,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
             (body: unknown): void => {
                 Queue.offerUnsafe(messages, build({ body }));
             };
-        const listener: Listener = {
-            OnESTKBreak: enqueue(HostMessage.Break),
-            OnESTKPrint: enqueue(HostMessage.Print),
-            OnESTKEngineName: enqueue(HostMessage.Renamed),
-            OnESTKExit: Function.constVoid,
-            OnESTKLaunchConnectRequest: Function.constVoid,
-            OnESTKBreakConnectRequest: Function.constVoid,
-        };
+        const listener: Listener = { OnESTKBreak: enqueue(HostMessage.Break), OnESTKPrint: enqueue(HostMessage.Print), OnESTKEngineName: enqueue(HostMessage.Renamed), OnESTKExit: Function.constVoid, OnESTKLaunchConnectRequest: Function.constVoid, OnESTKBreakConnectRequest: Function.constVoid };
         const handler: Handler = {
             handleDebugProtocolMessage: (_, message) => {
                 [message]
@@ -188,10 +162,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
             const { specifier, engine } = yield* requireHost;
             const outcome = yield* query(`evaluation in ${specifier}`, () => protocol.Eval(specifier, engine, { source: expression, debug: 0 }), OptionalEvaluated);
             const decoded = yield* Effect.fromOption(outcome, ObjectModelError.refused(`evaluation of ${expression} in ${specifier}`));
-            return yield* Evaluated.match(decoded, {
-                Value: ({ value }) => Effect.succeed({ value: value['#value'], type: value['@type'] }),
-                Error: ({ error }) => ObjectModelError.thrown(`${expression}: ${error['#value']}`, error['@line'])(),
-            });
+            return yield* Evaluated.match(decoded, { Value: ({ value }) => Effect.succeed({ value: value['#value'], type: value['@type'] }), Error: ({ error }) => ObjectModelError.thrown(`${expression}: ${error['#value']}`, error['@line'])() });
         });
         const describeVariable = ({ frame, object, value, type }: { readonly frame: Option.Option<number>; readonly object: Option.Option<string>; readonly value: string; readonly type: string }) => ({
             value,
@@ -243,12 +214,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                 const [decoded, { host }] = yield* Effect.all([decodeRename(body), Ref.get(state)]);
                 yield* host.pipe(
                     Option.filter(({ engine }) => engine === decoded['@old']),
-                    Option.map((held): Effect.Effect<unknown> =>
-                        Option.match(decoded['@new'], {
-                            onSome: (engine) => patch({ host: Option.some({ ...held, engine }) }),
-                            onNone: () => Effect.andThen(end, held.mode === 'attach' ? Effect.sync(() => emit(new TerminatedEvent())) : Effect.void),
-                        }),
-                    ),
+                    Option.map((held): Effect.Effect<unknown> => Option.match(decoded['@new'], { onSome: (engine) => patch({ host: Option.some({ ...held, engine }) }), onNone: () => Effect.andThen(end, held.mode === 'attach' ? Effect.sync(() => emit(new TerminatedEvent())) : Effect.void) })),
                     Effect.transposeOption,
                 );
             }),
@@ -309,10 +275,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                 const { breakpoints: active } = yield* query(`breakpoints of ${specifier}`, () => protocol.GetBreakpoints(specifier, engine), HostBreakpoints);
                 return {
                     breakpoints: Array.map(entries, ({ id, line }): DebugProtocol.Breakpoint =>
-                        Option.match(hostLine(session, source.path, line), {
-                            onNone: () => ({ id, verified: false, line }),
-                            onSome: (host) => ({ id, verified: active.some((breakpoint) => breakpoint['@file'] === source.path && breakpoint['@line'] === host), line: clientLine(session, source.path, host) }),
-                        }),
+                        Option.match(hostLine(session, source.path, line), { onNone: () => ({ id, verified: false, line }), onSome: (host) => ({ id, verified: active.some((breakpoint) => breakpoint['@file'] === source.path && breakpoint['@line'] === host), line: clientLine(session, source.path, host) }) }),
                     ),
                 };
             }),
@@ -366,9 +329,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                         return Option.some(names);
                     },
                 });
-                return {
-                    scopes: [new Scope(Option.isSome(bindings) ? 'Script' : 'Local', variables.create({ frame: Option.some(frameId), object: Option.none(), bindings })), new Scope('Global', variables.create({ frame: Option.some(frameId), object: Option.some('$.global'), bindings: Option.none() }), true)],
-                };
+                return { scopes: [new Scope(Option.isSome(bindings) ? 'Script' : 'Local', variables.create({ frame: Option.some(frameId), object: Option.none(), bindings })), new Scope('Global', variables.create({ frame: Option.some(frameId), object: Option.some('$.global'), bindings: Option.none() }), true)] };
             }, withFrameLock),
             variables: Effect.fnUntraced(function* ({ variablesReference }) {
                 const [{ specifier, engine }, { frame, object, bindings }] = yield* Effect.all([requireHost, resolveVariable(variablesReference)]);
@@ -378,12 +339,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                 return {
                     variables: listed.map((property) => {
                         const expression = propertyExpression(object, property['@name']);
-                        return {
-                            name: property['@name'],
-                            evaluateName: expression,
-                            ...describeVariable({ frame, object: Option.some(expression), value: property['#value'], type: property['@type'] }),
-                            ...(property['@readonly'] && { presentationHint: { attributes: ['readOnly'] } }),
-                        };
+                        return { name: property['@name'], evaluateName: expression, ...describeVariable({ frame, object: Option.some(expression), value: property['#value'], type: property['@type'] }), ...(property['@readonly'] && { presentationHint: { attributes: ['readOnly'] } }) };
                     }),
                 };
             }, withFrameLock),
@@ -466,15 +422,9 @@ const buildBreakpointSet = (session: SessionState, engine: string) => ({
             requested,
             Filter.fromPredicateOption(({ line, condition, hitCondition, logMessage }) =>
                 Option.map(hostLine(session, file, line), (target) => {
-                    const parts = logMessage?.split(/\{(?<expression>[^{}]*)\}/u).map((part, index) => (index % 2 === 0 ? Formatter.formatJson(part) : `(${part})`));
+                    const parts = logMessage?.split(/\{(?<expression>[^\{\}]*)\}/v).map((part, index) => (index % 2 === 0 ? Formatter.formatJson(part) : `(${part})`));
                     const expressions = [...(condition !== undefined && condition.length > 0 ? [parts === undefined ? condition : `(${condition})`] : []), ...(parts === undefined ? [] : [`($.writeln(${parts.join(' + ')}), false)`])];
-                    return {
-                        '@file': file,
-                        '@line': target,
-                        '@enabled': true as const,
-                        ...(expressions.length > 0 && { '#value': expressions.join(' && ') }),
-                        ...(hitCondition !== undefined && { '@hits': hitCondition, '@count': 0 as const }),
-                    };
+                    return { '@file': file, '@line': target, '@enabled': true as const, ...(expressions.length > 0 && { '#value': expressions.join(' && ') }), ...(hitCondition !== undefined && { '@hits': hitCondition, '@count': 0 as const }) };
                 }),
             ),
         ),

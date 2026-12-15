@@ -10,32 +10,17 @@ import { Content } from '#/message/content';
 
 type KeyInput<Material> = Material | { readonly keyid?: string | undefined; readonly key: Material };
 type SignOptions = { readonly nonce?: string | undefined; readonly request?: HttpServerRequest.HttpServerRequest | undefined };
-type Verifier = {
-    readonly keyid: string | undefined;
-    readonly algorithm: MessageSignature['algorithm'];
-    readonly verify: (signature: Uint8Array, data: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>;
-    readonly digest: Digest.Digest['Service'];
-};
-type Key = Data.TaggedEnum<{
-    Signing: Verifier & { readonly sign: (data: Uint8Array) => Effect.Effect<Uint8Array, CryptoError.CryptoError> };
-    Verifying: Verifier;
-}>;
+type Verifier = { readonly keyid: string | undefined; readonly algorithm: MessageSignature['algorithm']; readonly verify: (signature: Uint8Array, data: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>; readonly digest: Digest.Digest['Service'] };
+type Key = Data.TaggedEnum<{ Signing: Verifier & { readonly sign: (data: Uint8Array) => Effect.Effect<Uint8Array, CryptoError.CryptoError> }; Verifying: Verifier }>;
 const Key = Data.taggedEnum<Key>();
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const isDigestAlgorithm = (value: keyof typeof digestAlgorithms | false): value is keyof typeof digestAlgorithms => value !== false;
 const encoder = new TextEncoder();
-const asymmetricAlgorithms = {
-    ed25519: Signature.ed25519,
-    'ecdsa-p256-sha256': Signature.ecdsaP256,
-    'ecdsa-p384-sha384': Signature.ecdsaP384,
-    'ml-dsa-44': Signature.mlDsa44,
-    'rsa-pss-sha512': Signature.rsaPssSha512,
-    'rsa-v1_5-sha256': Signature.rsaPkcs1v15Sha256,
-} as const;
+const asymmetricAlgorithms = { ed25519: Signature.ed25519, 'ecdsa-p256-sha256': Signature.ecdsaP256, 'ecdsa-p384-sha384': Signature.ecdsaP384, 'ml-dsa-44': Signature.mlDsa44, 'rsa-pss-sha512': Signature.rsaPssSha512, 'rsa-v1_5-sha256': Signature.rsaPkcs1v15Sha256 } as const;
 const digestAlgorithms = { 'sha-256': Digest.sha256, 'sha-512': Digest.sha512 } as const;
-const pemLabel = /-----BEGIN (?<label>[^\n\r-]+)-----/u;
+const pemLabel = /-----BEGIN (?<label>[^\n\r\-]+)-----/v;
 const pemDecoders: Record.ReadonlyRecord<string, (spec: Signature.Algorithm, text: string) => Effect.Effect<Signature.PrivateKey | Signature.PublicKey, CryptoError.CryptoError>> = {
     'PUBLIC KEY': (spec, text) => KeyFormat.decodePublic(KeyFormat.pem(KeyFormat.spki), spec, text),
     'PRIVATE KEY': (spec, text) => KeyFormat.decodePrivate(KeyFormat.pem(KeyFormat.pkcs8), spec, text),

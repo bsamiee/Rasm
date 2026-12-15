@@ -23,12 +23,7 @@ const argumentsMatch = (words: Invocation['words'], args: readonly string[]): bo
         onEmpty: () => args.length === 0,
         onNonEmpty: ([word, ...rest]) =>
             !word.node.pipe(
-                Option.flatMap(({ parts }) =>
-                    Array.match(parts, {
-                        onEmpty: Option.none,
-                        onNonEmpty: ([first, ...tail]) => Option.liftPredicate(first.type === 'Lit' ? first.value : '', (text) => tail.length === 0 && /^[\w./-]+$/u.test(text)),
-                    }),
-                ),
+                Option.flatMap(({ parts }) => Array.match(parts, { onEmpty: Option.none, onNonEmpty: ([first, ...tail]) => Option.liftPredicate(first.type === 'Lit' ? first.value : '', (text) => tail.length === 0 && /^[\w\-.\/]+$/v.test(text)) })),
                 Option.exists((text) => !Option.contains(word.text, text)),
             ) && (word.exact ? Option.exists(Array.head(args), (arg) => covers(word.field, arg) && argumentsMatch(rest, args.slice(1))) : Array.range(0, args.length).some((count) => args.slice(0, count).every((arg) => covers(word.field, arg)) && argumentsMatch(rest, args.slice(count)))),
     });
@@ -100,10 +95,7 @@ class Oracle extends Context.Service<Oracle>()('@rasm/test-shell/oracle', {
                                 (invocation) =>
                                     invocation.program._tag === 'External' &&
                                     invocation.program.name === record.program &&
-                                    Invocation.Place.$match(invocation.place, {
-                                        Remote: () => true,
-                                        Local: ({ cwd }) => Option.isSome(cwd.text) && (covers(cwd, record.cwd) || covers(cwd, record.cwd.replace(/^\/private(?=\/(?:tmp|var)\b)/u, ''))),
-                                    }) &&
+                                    Invocation.Place.$match(invocation.place, { Remote: () => true, Local: ({ cwd }) => Option.isSome(cwd.text) && (covers(cwd, record.cwd) || covers(cwd, record.cwd.replace(/^\/private(?=\/(?:tmp|var)\b)/v, ''))) }) &&
                                     argumentsMatch(invocation.words.slice(1), record.args) &&
                                     !Option.exists(
                                         Invocation.Stdin.$match(invocation.stdin, {

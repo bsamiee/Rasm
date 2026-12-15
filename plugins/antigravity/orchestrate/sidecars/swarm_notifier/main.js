@@ -19,7 +19,7 @@ const boardPatterns = boardLayouts.map((layout) => join(...layout));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const validDir = (raw) => (typeof raw === 'string' && raw.trim() === raw && !raw.includes('\u0000') && !/[,;]/u.test(raw) && isAbsolute(raw) ? resolve(raw) : null);
+const validDir = (raw) => (typeof raw === 'string' && raw.trim() === raw && !raw.includes('\u0000') && !/[,;]/v.test(raw) && isAbsolute(raw) ? resolve(raw) : null);
 
 const parseJson = (raw) => {
     try {
@@ -38,7 +38,7 @@ const report = (context) => (error) => {
 const rawCooldown = Number(env.SWARM_NOTIFIER_COOLDOWN_MS);
 const cooldown = Number.isFinite(rawCooldown) && rawCooldown > 0 ? Math.round(rawCooldown) : 30_000;
 const execDir = validDir(env.ANTIGRAVITY_EXECUTABLE_DATA_DIR);
-const execParent = execDir === null ? undefined : /^(?<parent>.*)\/sidecar_data(?:\/|$)/u.exec(execDir)?.groups?.parent;
+const execParent = execDir === null ? undefined : /^(?<parent>.*)\/sidecar_data(?:\/|$)/v.exec(execDir)?.groups?.parent;
 const roots =
     process.platform === 'darwin' ? [...new Set([validDir(env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR), execParent === '' ? '/' : execParent].flatMap((dir) => (dir ? [join(dir, 'brain')] : [])).concat(['antigravity', 'antigravity-cli', 'antigravity-ide'].map((name) => join(homedir(), '.gemini', name, 'brain'))))] : [];
 
@@ -72,8 +72,8 @@ const inspectBoard = (boardPath, initial = false) =>
                 .filter((msg) => typeof msg?.text === 'string')
                 .flatMap(({ agent, text: raw }) => {
                     const text = raw.trim();
-                    const stall = /\[stall\]/iu.test(text);
-                    const done = agent === 'coordinator' && /^\[done\](?=$|[\s:—-])/iu.test(text) && !/(?:^|[\s([])(?:@[a-z0-9][\w-]*|@#[a-z][a-z0-9-]*)(?=$|[\s.,:;!?)\]])/iu.test(text);
+                    const stall = /\[stall\]/iv.test(text);
+                    const done = agent === 'coordinator' && /^\[done\](?=$|[\s\-:—])/iv.test(text) && !/(?:^|[\s\(\[])(?:@[0-9a-z][\w\-]*|@#[a-z][\-0-9a-z]*)(?=$|[\s!\),.:;?\]])/iv.test(text);
                     return stall || done ? [{ agent: typeof agent === 'string' ? agent : '', text, stall, done }] : [];
                 })
                 .toArray();
@@ -92,15 +92,15 @@ const inspectBoard = (boardPath, initial = false) =>
                 .map(({ agent, text, stall, done }) => {
                     const role = members?.[agent]?.role;
                     const canInferMonitor = typeof role !== 'string' || role === '' || role === 'worker';
-                    const monitorStall = stall && (role === 'monitor' || (canInferMonitor && /^monitor(?:-\d+)?$/u.test(agent)));
+                    const monitorStall = stall && (role === 'monitor' || (canInferMonitor && /^monitor(?:-\d+)?$/v.test(agent)));
                     const heading = monitorStall ? 'Antigravity Swarm Stall' : 'Antigravity Swarm Done';
                     return { text, heading, key: JSON.stringify([swarmId, heading]), isNotice: monitorStall || done };
                 })
                 .filter(({ isNotice, key }, index, notices) => isNotice && isOwned && !signal.aborted && !cooldowns.has(key) && notices.findIndex((notice) => notice.isNotice && notice.key === key) === index)
                 .forEach(({ text, heading, key }) => {
                     cooldowns.set(key, now);
-                    const clean = text.replaceAll(/\s+/gu, ' ').trim();
-                    const message = clean.length > 140 ? `${clean.slice(0, 139).replace(/[\uD800-\uDBFF]$/u, '')}…` : clean;
+                    const clean = text.replaceAll(/\s+/gv, ' ').trim();
+                    const message = clean.length > 140 ? `${clean.slice(0, 139).replace(/[\u{D800}-\u{DBFF}]$/v, '')}…` : clean;
                     execFile('osascript', ['-e', 'on run argv\n  display notification (item 3 of argv) with title (item 1 of argv) subtitle (item 2 of argv)\nend run', heading, subtitle, message], { signal }, (error, _stdout, stderr) =>
                         error && error.name !== 'AbortError' && error.code !== 'ABORT_ERR' ? report(`osascript failed${typeof stderr === 'string' && stderr.trim().length > 0 ? ` (${stderr.trim()})` : ''}`)(error) : undefined,
                     );

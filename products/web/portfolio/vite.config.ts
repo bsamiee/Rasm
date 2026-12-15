@@ -15,16 +15,12 @@ import theme from '#/theme.config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const devTools: PluginOption = DevToolsVite.plugin({
-    dispatch: true,
-    overlay: { webMcp: { dispatch: true } },
-    workbench: { cases: '/site/**/*.cases.ts', setup: ['virtual:@rasm/web-ui/theme.css', '/site/theme.css'] },
-});
+const devTools: PluginOption = DevToolsVite.plugin({ dispatch: true, overlay: { webMcp: { dispatch: true } }, workbench: { cases: '/site/**/*.cases.ts', setup: ['virtual:@rasm/web-ui/theme.css', '/site/theme.css'] } });
 
 export default defineConfig({
     devtools: { apply: 'serve' },
     build: { target: 'esnext', sourcemap: true },
-    environments: { client: { build: { rolldownOptions: { output: { codeSplitting: { groups: [{ name: 'effect-ui', test: /[\\/]node_modules[\\/]effect[\\/]dist[\\/]ui[\\/]/u, minShareCount: 2 }] } } } } } },
+    environments: { client: { build: { rolldownOptions: { output: { codeSplitting: { groups: [{ name: 'effect-ui', test: /[\/\\]node_modules[\/\\]effect[\/\\]dist[\/\\]ui[\/\\]/v, minShareCount: 2 }] } } } } } },
     plugins: [
         checks(),
         ThemePlugin(theme),

@@ -13,7 +13,7 @@ import { imageSize } from 'image-size';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BUNDLE = /(?<=\.app)(?:\/.*)?$|(?<=[^/])$/u;
+const BUNDLE = /(?<=\.app)(?:\/.*)?$|(?<=[^\/])$/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -29,11 +29,7 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
 
     static readonly Entry = Schema.Struct({ isEntry: Schema.Literal(true), url: Schema.Union([Schema.String, Schema.URL]) });
     static readonly Collection = Schema.Struct({ length: Schema.Int });
-    static readonly Application = UxpHost.Entry.mapFields(
-        Struct.assign({
-            url: Schema.Union([Schema.URLFromString, Schema.URL]).pipe(Schema.decode({ decode: SchemaGetter.transform((url: URL) => Url.setPathname(url, url.pathname.replace(BUNDLE, '/'))), encode: SchemaGetter.passthrough() })),
-        }),
-    );
+    static readonly Application = UxpHost.Entry.mapFields(Struct.assign({ url: Schema.Union([Schema.URLFromString, Schema.URL]).pipe(Schema.decode({ decode: SchemaGetter.transform((url: URL) => Url.setPathname(url, url.pathname.replace(BUNDLE, '/'))), encode: SchemaGetter.passthrough() })) }));
 
     // --- [OPERATIONS]
 
@@ -79,14 +75,10 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
             const line = Predicate.hasProperty(cause, 'stack') && Predicate.isString(cause.stack) ? Option.fromUndefinedOr(lines.get(cause)) : Option.none();
             return ObjectModelError.thrown(Inspectable.toStringUnknown(Predicate.hasProperty(cause, 'message') ? cause.message : cause, 0), line)(cause);
         };
-        const body = yield* Effect.try({
-            try: (): unknown => Reflect.apply(new globalThis.Function(`{ ${Record.keys(scope).join(', ')} }`, 'return eval(arguments[1])'), undefined, [scope, `${code}\n//# sourceURL=${url}`]),
-            catch: toObjectModelError,
-        }).pipe(Effect.filterOrFail(Predicate.isFunction, (value) => ObjectModelError.invalid(`code evaluates to ${typeof value}, not a body function`)()));
-        return {
-            run: Effect.try({ try: (): unknown => Reflect.apply(body, undefined, []), catch: toObjectModelError }),
-            settle: (value: unknown) => Effect.tryPromise({ try: (): Promise<unknown> => Promise.resolve(value), catch: toObjectModelError }),
-        };
+        const body = yield* Effect.try({ try: (): unknown => Reflect.apply(new globalThis.Function(`{ ${Record.keys(scope).join(', ')} }`, 'return eval(arguments[1])'), undefined, [scope, `${code}\n//# sourceURL=${url}`]), catch: toObjectModelError }).pipe(
+            Effect.filterOrFail(Predicate.isFunction, (value) => ObjectModelError.invalid(`code evaluates to ${typeof value}, not a body function`)()),
+        );
+        return { run: Effect.try({ try: (): unknown => Reflect.apply(body, undefined, []), catch: toObjectModelError }), settle: (value: unknown) => Effect.tryPromise({ try: (): Promise<unknown> => Promise.resolve(value), catch: toObjectModelError }) };
     });
     static readonly execute = Effect.fnUntraced(function* <E = never, R = never>(containment: Containment, code: string, step: (call: Effect.Effect<unknown, ObjectModelError>) => Effect.Effect<unknown, ObjectModelError | E, R> = Function.identity) {
         const resolve = flow(

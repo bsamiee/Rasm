@@ -56,7 +56,7 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
     // --- [SELECTING]
 
     refer(scope: Scope): Parameter {
-        return this.content._tag === 'Scalar' && (Scope.identifier.test(this.content.text) || /^(?:\d+|[@*#])$/u.test(this.content.text)) ? this.adopt(Parameter.read(this.content.text, scope)) : this.obscure({ many: false });
+        return this.content._tag === 'Scalar' && (Scope.identifier.test(this.content.text) || /^(?:\d+|[#*@])$/v.test(this.content.text)) ? this.adopt(Parameter.read(this.content.text, scope)) : this.obscure({ many: false });
     }
 
     first(): Parameter {
@@ -64,12 +64,7 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
     }
 
     spread(spread: boolean): Parameter {
-        return Content.$match(this.content, {
-            Unset: () => this.#hold(Content.List({ items: [], spread })),
-            Scalar: ({ text }) => this.#hold(Content.List({ items: [text], spread })),
-            List: ({ items }) => this.#hold(Content.List({ items, spread })),
-            Unknown: () => this.obscure({ many: true }),
-        });
+        return Content.$match(this.content, { Unset: () => this.#hold(Content.List({ items: [], spread })), Scalar: ({ text }) => this.#hold(Content.List({ items: [text], spread })), List: ({ items }) => this.#hold(Content.List({ items, spread })), Unknown: () => this.obscure({ many: true }) });
     }
 
     index(position: Integer, { zsh, options: { ksharrays } }: Dialect): Parameter {
@@ -152,7 +147,7 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
 
     flag(written: string, quoted: boolean): Option.Option<Parameter> {
         const letters = written
-            .matchAll(/(?<letter>[ULf@])|(?<letter>[sj])(?:\((?<held>[^)]*)\)|\[(?<held>[^\]]*)\]|\{(?<held>[^}]*)\}|<(?<held>[^>]*)>|(?<edge>[^([{<])(?<held>.*?)\k<edge>)|.+/gsu)
+            .matchAll(/(?<letter>[@LUf])|(?<letter>[js])(?:\((?<held>[^\)]*)\)|\[(?<held>[^\]]*)\]|\{(?<held>[^\}]*)\}|<(?<held>[^>]*)>|(?<edge>[^\(<\[\{])(?<held>.*?)\k<edge>)|.+/gsv)
             .map(({ groups: { letter, held = '' } = {} }: RegExpExecArray) => Option.map(Option.fromUndefinedOr(letter), (flag) => [flag, held] as const));
         return Option.map(Option.all(letters), (entries) => {
             const { U, L, f, j, s, '@': apart } = Record.fromEntries(entries.toReversed());
@@ -189,13 +184,13 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const ascii = Option.liftPredicate((text: string) => /^\p{ASCII}*$/u.test(text));
-const finalComponent = /(?<!\/)(?:\/+|^)(?<name>[^/]+)\/*$/u;
+const ascii = Option.liftPredicate((text: string) => /^\p{ASCII}*$/v.test(text));
+const finalComponent = /(?<!\/)(?:\/+|^)(?<name>[^\/]+)\/*$/v;
 const modifiers: Record.ReadonlyRecord<string, (text: string, pwd: Option.Option<string>) => Option.Option<string>> = {
     t: (text) => Option.some(finalComponent.exec(text)?.groups?.['name'] ?? ''),
     h: (text) => Option.some(text.slice(0, finalComponent.exec(text)?.index ?? 0) || (text.startsWith('/') ? '/' : '.')),
-    r: (text) => Option.some(text.replace(/\.[^./]*$/u, '')),
-    e: (text) => Option.some(/(?<=\.)[^./]*$/u.exec(text)?.[0] ?? ''),
+    r: (text) => Option.some(text.replace(/\.[^.\/]*$/v, '')),
+    e: (text) => Option.some(/(?<=\.)[^.\/]*$/v.exec(text)?.[0] ?? ''),
     l: (text) => Option.map(ascii(text), String.toLowerCase),
     u: (text) => Option.map(ascii(text), String.toUpperCase),
     a: (text, pwd) => Option.flatMap(text.startsWith('/') || text === '' ? Option.some('/') : pwd, (base) => Field.known(text).resolve(Field.known(base)).text),

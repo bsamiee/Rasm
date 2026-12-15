@@ -95,8 +95,8 @@ const Mutants = Schema.Struct({ output: OptStr });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isForeignProject = (entry: string) => !/^[\p{XID_Start}_][\p{XID_Continue}-]*$/u.test(entry) && !/^!|[*|{}()[:]/u.test(entry);
-const globMatchers = (patterns: readonly string[] = []) => patterns.map((pattern) => Glob.make(pattern.replace(/\/+$/u, '')));
+const isForeignProject = (entry: string) => !/^[\p{XID_Start}_][\p{XID_Continue}\-]*$/v.test(entry) && !/^!|[\(\)*:\[\{\|\}]/v.test(entry);
+const globMatchers = (patterns: readonly string[] = []) => patterns.map((pattern) => Glob.make(pattern.replace(/(?<!\/)\/+$/v, '')));
 const isExcluded = (rel: string, excludes: readonly Glob.Glob[]) => excludes.some((glob) => Glob.match(glob, rel) || NxWorkspace.ancestors(rel).some((anc) => anc !== '.' && Glob.match(glob, anc)));
 
 const extractDependencies = (manifest: typeof CargoManifest.Type, root: string, cwd: string, wsDeps: NonNullable<NonNullable<(typeof CargoManifest.Type)['workspace']>['dependencies']> = {}) =>
@@ -290,14 +290,9 @@ const plugin = Plugin({
             const cargoTarget = (help: string, opts: (typeof runCargo)['options']['Encoded'], extra: Partial<TargetConfiguration> = {}): TargetConfiguration => ({ executor: executor('cargo'), options: opts, inputs: SOURCES, metadata: { help: Plugin.help(`cargo ${help} --help`, '--verbose') }, ...extra });
             const graphInputs = [...Array.dedupe([...crates.map(Struct.get('manifestPath')), manifest]), lockfile, ...configs].map((at) => NxWorkspace.fileset(at));
             const shearInputs = [...graphInputs, ...roots.map((root) => NxWorkspace.fileset(root, '**/*.rs')), { runtime: 'cargo shear --version' }];
-            const shear = (fix: readonly string[]) => ({
-                executor: nxExecutor('run'),
-                options: { cwd, commands: [Array.make('cargo', 'shear', '--locked', '--deny-warnings', ...fix)] },
-                inputs: shearInputs,
-                metadata: { help: Plugin.help('cargo shear --help', '--expand') },
-            });
+            const shear = (fix: readonly string[]) => ({ executor: nxExecutor('run'), options: { cwd, commands: [Array.make('cargo', 'shear', '--locked', '--deny-warnings', ...fix)] }, inputs: shearInputs, metadata: { help: Plugin.help('cargo shear --help', '--expand') } });
             const lintInputs = [{ env: 'CLIPPY_CONF_DIR' }, ...(dylint ? [...localLints.flatMap(Struct.get('inputs')), { env: 'DYLINT_RUSTFLAGS' }, { runtime: 'cargo dylint --version' }] : [])];
-            const targetScopes = Array.dedupe([...Array.fromNullishOr(HOST_TRIPLES[`${process.platform}:${process.arch}`]), ...config.targets.flatMap(Struct.get('folder'))]).map((triple) => `CARGO_TARGET_${triple.toUpperCase().replaceAll(/[-.]/gu, '_')}`);
+            const targetScopes = Array.dedupe([...Array.fromNullishOr(HOST_TRIPLES[`${process.platform}:${process.arch}`]), ...config.targets.flatMap(Struct.get('folder'))]).map((triple) => `CARGO_TARGET_${triple.toUpperCase().replaceAll(/[\-.]/gv, '_')}`);
             const envList = Array.dedupe([...TOOLCHAIN_ENVS, ...CargoConfig.envVars.filter((v) => !v.endsWith('_DIR')), ...Array.cartesianWith(targetScopes, ['LINKER', 'RUNNER', 'RUSTFLAGS', 'RUSTDOCFLAGS'], (s, k) => `${s}_${k}`)]);
             const workspaceNamedInputs = [...Array.dedupe([lockfile, manifest, ...configs]).map((at) => NxWorkspace.fileset(at)), { runtime: 'rustc -vV' }, ...envList.map((env) => ({ env }))];
             const cleanMeta = { description: 'Removes the build folder of the workspace, and under configuration cache every registry and git download of CARGO_HOME', help: Plugin.help('cargo clean --help', '--dry-run') };
@@ -431,14 +426,7 @@ const plugin = Plugin({
                     ...(tested || doctested ? [{ verb: 'test', target: cargoTarget(nextested ? 'nextest run' : 'test', { ...selected, commands: testCommands }, { cache: true, inputs: testInputs, configurations: testConfigs }) }] : []),
                     { verb: 'check', target: cargoTarget('clippy', { ...dylintSelected, commands: [...lint(selection), ...(built.length > 0 ? [{ args: Array.make('doc', '--no-deps', '--all-features', ...COMPILER_FLAGS) }] : [])] }, { cache: true, inputs: checkInputs, configurations: checkConfigs }) },
                     { verb: 'fix', target: cargoTarget('clippy --fix', { ...dylintSelected, commands: lint(['--allow-dirty', ...selection], ['--fix']) }, { inputs: checkInputs }) },
-                    ...(installable
-                        ? [
-                              {
-                                  verb: 'install',
-                                  target: cargoTarget('install', { cwd, commands: [{ args: Array.make('install', '--path', posix.relative(cwd, root) || '.', ...COMPILER_FLAGS, '--profile', releaseProfile) }] }),
-                              },
-                          ]
-                        : []),
+                    ...(installable ? [{ verb: 'install', target: cargoTarget('install', { cwd, commands: [{ args: Array.make('install', '--path', posix.relative(cwd, root) || '.', ...COMPILER_FLAGS, '--profile', releaseProfile) }] }) }] : []),
                     ...(packed.length > 0 ? [{ verb: 'pack', release: true, target: cargoTarget('package', { cwd, packages: bundle, batchGroup: name, commands: [{ args: Array.make('package', '--no-verify', '--locked') }] }, { cache: true, inputs: packInputs, outputs: packed }) }] : []),
                     ...(root === cwd ? workspaceTargets(true) : []),
                 ];
@@ -479,11 +467,7 @@ const plugin = Plugin({
             const sources = Array.dedupe([...staticSources, ...(workspace?.members ?? []).map((pattern) => posix.join(escapeGlob(cwd), pattern, MANIFEST)), ...candidates]);
             const listings = Array.dedupe(listingDirs.map((dir) => posix.join(dir, '{src/main.rs,src/lib.rs,src/bin/*.rs,src/bin/*/main.rs,examples/*.rs,examples/*/main.rs,tests/*.rs,tests/*/main.rs,benches/*.rs,benches/*/main.rs,build.rs,README,README.md,README.txt}')));
             const foreignEdges = crates.flatMap(({ root, metadata }) => (metadata?.nx?.implicitDependencies ?? []).flatMap((target) => (isForeignProject(target) ? [{ source: root, target, type: DependencyType.implicit } satisfies RawProjectGraphDependency] : [])));
-            return {
-                manifest,
-                manifests: [manifest, ...crates.map(Struct.get('manifestPath'))],
-                result: { projects: { ...(isProject(cwd) && !roots.includes(cwd) && { [cwd]: { clean, targets: workspaceTargets(false) } }), ...projects }, edges: foreignEdges, sources, listings, environment: CargoConfig.envVars },
-            };
+            return { manifest, manifests: [manifest, ...crates.map(Struct.get('manifestPath'))], result: { projects: { ...(isProject(cwd) && !roots.includes(cwd) && { [cwd]: { clean, targets: workspaceTargets(false) } }), ...projects }, edges: foreignEdges, sources, listings, environment: CargoConfig.envVars } };
         });
 
         const findOwner = Effect.fnUntraced(function* (file: string) {
@@ -522,12 +506,7 @@ const plugin = Plugin({
             );
         const evaluated = yield* Effect.forEach(Array.dedupe(owned.map(([, owner]) => owner)), evalOne, { concurrency: 'unbounded' });
         const readings = Record.fromEntries(
-            evaluated.flatMap(([owner, reading]) =>
-                Result.match(reading, {
-                    onFailure: () => Array.dedupe([owner, ...owned.flatMap(([file, held]) => (held === owner ? [file] : []))]).map((at) => [at, reading] as const),
-                    onSuccess: ({ manifests }) => manifests.map((at) => [at, reading] as const),
-                }),
-            ),
+            evaluated.flatMap(([owner, reading]) => Result.match(reading, { onFailure: () => Array.dedupe([owner, ...owned.flatMap(([file, held]) => (held === owner ? [file] : []))]).map((at) => [at, reading] as const), onSuccess: ({ manifests }) => manifests.map((at) => [at, reading] as const) })),
         );
         const unclaimed = owned.flatMap(([file]) => (file in readings ? [] : [file]));
         const byFile = { ...readings, ...Record.fromEntries(yield* Effect.forEach(unclaimed, evalOne, { concurrency: 'unbounded' })) };

@@ -83,9 +83,9 @@ const SCOPED_EXECUTORS = new Set(['run', 'clean', 'upgrade'].map((n) => `${NxWor
 const SPREAD_OPTION_KEYS = new Set(['commands', 'directories', 'folders', 'patterns', 'cacheCommands', 'cacheFolders', 'cachePatterns']);
 const CLEAN_TARGET_FIELDS = ['configurations', 'dependsOn', 'parallelism', 'metadata'] as const;
 const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as const;
-const DECLARATION_FILE = /\.d\.[cm]?ts$/u;
-const TS_SOURCE = /\.[cm]?tsx?$/u;
-const TYPE_ONLY_IMPORT = /^\s*(?:import|export)\s+(?:type\s+(?:[\s\S]*?from\s+)?|\{\s*(?:type\s+[^,}]+(?:\s*,\s*type\s+[^,}]+)*,?\s*)\}\s*from\s+)['"][^'"]+['"]\s*;?/gmu;
+const DECLARATION_FILE = /\.d\.[cm]?ts$/v;
+const TS_SOURCE = /\.[cm]?tsx?$/v;
+const TYPE_ONLY_IMPORT = /^[\s--[\n\r\u{2028}\u{2029}]]*(?:export|import)\s+(?:type\s+(?:(?!\s)[\s\S]*?from\s+)?|\{\s*type\s[^,\}]+(?:,\s*type\s[^,\}]+)*(?:,\s*)?\}\s*from\s+)["'][^"']+["']\s*;?/gmv;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -144,7 +144,7 @@ const isPluginDisabled = (name: string): boolean =>
             .split(',')
             .map(String.trim)
             .filter(String.isNonEmpty)
-            .some((d) => d === name || d === NxWorkspace.slug(name) || d === name.replace(/^(?:@[^/]+\/)?nx-/u, '')),
+            .some((d) => d === name || d === NxWorkspace.slug(name) || d === name.replace(/^(?:@[^\/]+\/)?nx-/v, '')),
     );
 const hashFileMemo = (at: string): string | null => memory().hashes.getOrInsertComputed(at, () => hashFile(at));
 const realpathMemo = (at: string): string => memory().realpaths.getOrInsertComputed(at, () => UndefinedOr.liftThrowable((f: string) => realpathSync(f))(at) ?? at);
@@ -241,7 +241,7 @@ const imports = (input: { readonly workspaceRoot: string; readonly file?: string
         const resolutions = (from: string) =>
             scan([from]).flatMap(([, found]) =>
                 [...found.static, ...found.dynamic]
-                    .filter((s) => !isBuiltin(s) && (/^(?:[.#/]|file:)/u.test(s) || Option.exists(Option.fromUndefinedOr(manifestOf(s, from)), (m) => follows(m) || follows(realpathOf(m)))))
+                    .filter((s) => !isBuiltin(s) && (/^(?:[#.\/]|file:)/v.test(s) || Option.exists(Option.fromUndefinedOr(manifestOf(s, from)), (m) => follows(m) || follows(realpathOf(m)))))
                     .map((s) => state.targets.getOrInsertComputed(from, () => new Map()).getOrInsertComputed(s, () => Result.try({ try: () => createRequire(from).resolve(s), catch: () => manifestOf(s.startsWith('#') ? pathToFileURL(from).href : s, from) }))),
             );
         const scannedFiles = follow === false ? entryFiles : Reach.from(entryFiles, (current) => Array.getSuccesses(resolutions(current)).filter((r) => isAbsolute(r) && !DECLARATION_FILE.test(r) && follows(r)));
@@ -256,7 +256,7 @@ const imports = (input: { readonly workspaceRoot: string; readonly file?: string
                   );
         const resolvePkgs = (edges: readonly (readonly [string, string])[]): PackageClosure => {
             const manifests = Reach.from(
-                edges.filter(([s]) => !isBuiltin(s) && !/^[#.]/u.test(s)).flatMap(([s, from]) => Array.fromNullishOr(manifestOf(s, from))),
+                edges.filter(([s]) => !isBuiltin(s) && !/^[#.]/v.test(s)).flatMap(([s, from]) => Array.fromNullishOr(manifestOf(s, from))),
                 (at) => (NxWorkspace.isWorkspacePath(NxWorkspace.relativize(realRoot, realpathOf(at))) ? Record.keys(readJsonFile<PackageJson>(realpathOf(at)).dependencies ?? {}).flatMap((d) => Array.fromNullishOr(manifestOf(d, realpathOf(at)))) : []),
             );
             const [workspace, packages] = Array.partition(Array.dedupe(manifests.map(realpathOf)), (real) => {
@@ -340,7 +340,7 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
             () => fallback ?? (NxWorkspace.normalizeRoot(root) === '.' ? basename(workspaceRoot) : posix.basename(NxWorkspace.normalizeRoot(root))),
         );
     const inputOf = (root: string): 'production' | 'default' => ('production' in getNamedInputs(resolve(workspaceRoot, root), context) ? 'production' : 'default');
-    const resolveOutput = (template: string, root: string, projectName?: string) => NxWorkspace.normalizeRoot(interpolate(normalizePath(template).replace(/^\/+/u, ''), { workspaceRoot: '.', projectRoot: NxWorkspace.normalizeRoot(root), projectName: projectName ?? readProjectName(root) })).replace(/^\/+/u, '');
+    const resolveOutput = (template: string, root: string, projectName?: string) => NxWorkspace.normalizeRoot(interpolate(normalizePath(template).replace(/^\/+/v, ''), { workspaceRoot: '.', projectRoot: NxWorkspace.normalizeRoot(root), projectName: projectName ?? readProjectName(root) })).replace(/^\/+/v, '');
     return {
         ...context,
         configFiles: files,
@@ -351,7 +351,7 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
         readProjectName,
         resolveOutput,
         exec: () => readExec(context),
-        execWords: () => readExec(context).split(/\s+/u).filter(String.isNonEmpty),
+        execWords: () => readExec(context).split(/\s+/v).filter(String.isNonEmpty),
         executor: (n: string) => `${pluginName}:${n}`,
         nxExecutor: (n: string) => `${NxWorkspace.library.name}:${n}`,
         targetName: (v: string, t?: string) => resolveTargetName(raw, v, t),

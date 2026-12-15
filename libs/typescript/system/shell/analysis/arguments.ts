@@ -20,7 +20,7 @@ type Reading = Pick<Arguments, 'subcommands' | 'flags' | 'ambiguous'> & { readon
 const arities = { none: { attached: 0, following: 0 }, optional: { attached: 1, following: 0 }, one: { attached: 1, following: 1 }, rest: { attached: 1, following: Number.POSITIVE_INFINITY } } as const;
 const counts = { one: { least: 1, most: 1 }, optional: { least: 0, most: 1 }, rest: { least: 0, most: Number.POSITIVE_INFINITY } } as const;
 const effects = { reads: ['read', 'execute'], writes: ['write', 'create'], deletes: ['delete'] } as const;
-const valued = /^--?[^-=][^=]*=/u;
+const valued = /^--?[^\-=][^=]*=/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -46,14 +46,7 @@ class CommandWord extends Data.Class<WordInput> {
     }
 }
 
-class FlagBinding extends Data.Class<{
-    readonly spellings: Flag['spellings'];
-    readonly spelling: string;
-    readonly spelled: CommandWord;
-    readonly values: readonly CommandWord[];
-    readonly slot: Option.Option<Slot>;
-    readonly depth: number;
-}> {
+class FlagBinding extends Data.Class<{ readonly spellings: Flag['spellings']; readonly spelling: string; readonly spelled: CommandWord; readonly values: readonly CommandWord[]; readonly slot: Option.Option<Slot>; readonly depth: number }> {
     spells(...names: readonly string[]): boolean {
         return this.spellings.some((spelling) => names.includes(spelling));
     }
@@ -81,7 +74,7 @@ class Arguments extends Data.Class<{
             .map(toWord)
             .reduce(
                 (prior: Reading, word): Reading => {
-                    const state = Struct.evolve(prior, { doubted: Function.constFalse, ambiguous: (ambiguous) => ambiguous || (prior.doubted && !word.test(/^-/u)) });
+                    const state = Struct.evolve(prior, { doubted: Function.constFalse, ambiguous: (ambiguous) => ambiguous || (prior.doubted && !word.test(/^-/v)) });
                     const isLong = (name: string) => name.startsWith('--') || Option.exists(state.usage.flag(name), ({ spellings }) => spellings.includes(`-${name}`));
                     const dynamic = Option.isNone(word.text);
                     const longLead = Option.filter(Option.fromNullishOr(valued.exec(word.field.prefix)?.[0]), (opening) => dynamic && isLong(opening.slice(0, -1)));
@@ -124,16 +117,7 @@ class Arguments extends Data.Class<{
             const taken = Math.min(fitting.length, counts[slot.count].most, Math.max(counts[slot.count].least, left.length - reserved));
             return [left.slice(taken), { slot, words: left.slice(0, taken) }];
         });
-        return new Arguments({
-            usage: Option.as(usage, read.usage),
-            subcommands: read.subcommands,
-            flags: read.flags,
-            positional,
-            extras,
-            rest: Option.match(read.dashed, { onNone: () => [], onSome: (at) => read.operands.slice(at) }),
-            ambiguous: read.ambiguous,
-            cwd,
-        });
+        return new Arguments({ usage: Option.as(usage, read.usage), subcommands: read.subcommands, flags: read.flags, positional, extras, rest: Option.match(read.dashed, { onNone: () => [], onSome: (at) => read.operands.slice(at) }), ambiguous: read.ambiguous, cwd });
     }
 
     // --- [WORDS]

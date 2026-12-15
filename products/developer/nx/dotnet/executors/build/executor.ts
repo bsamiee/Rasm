@@ -8,14 +8,7 @@ import { Analyzer } from '#/analyzer';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const decodeOutcomes = Schema.decodeEffect(
-    Schema.fromJsonString(
-        Schema.Struct({
-            projects: Schema.Record(Schema.String, Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, startTime: Schema.Finite, endTime: Schema.Finite })),
-            batchErrors: Schema.String,
-        }),
-    ),
-);
+const decodeOutcomes = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ projects: Schema.Record(Schema.String, Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, startTime: Schema.Finite, endTime: Schema.Finite })), batchErrors: Schema.String })));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -25,12 +18,8 @@ const build = executor.batch(
         command: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Arguments of dotnet, its verb first' }),
         outputs: executor.outputs,
         artifacts: Schema.optionalKey(Schema.String).annotate({ description: 'MSBuild ArtifactsPath of the project, relative to the workspace root, whose logs folder keeps the binary log of a failed task' }),
-        solution: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({
-            description: 'Configuration|Platform of each project file the build reaches, passed as CurrentSolutionConfigurationContents',
-        }),
-    }).annotate({
-        description: 'Runs a dotnet verb, or the MSBuild target -t names, over batched projects of one command in one MSBuild run, each decided by the binary log',
-    }),
+        solution: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({ description: 'Configuration|Platform of each project file the build reaches, passed as CurrentSolutionConfigurationContents' }),
+    }).annotate({ description: 'Runs a dotnet verb, or the MSBuild target -t names, over batched projects of one command in one MSBuild run, each decided by the binary log' }),
     (tasks, { root, taskGraph }) => {
         const byId = new Map(tasks.map((task) => [task.id, task] as const));
         const ordered = Reach(
@@ -43,11 +32,7 @@ const build = executor.batch(
             const at = grouped.findIndex((group, index) => index >= after && Equal.equals(Struct.omit(Array.headNonEmpty(group).options, ['project', 'outputs', 'artifacts']), Struct.omit(task.options, ['project', 'outputs', 'artifacts'])));
             return Option.getOrElse(Array.modify(grouped, at, Array.append(task)), () => [...grouped, Array.of(task)]);
         });
-        return Effect.all({
-            enableCheck: Config.withDefault(Config.Boolean('NX_DOTNET_BUILDCHECK'), true),
-            enableBinlog: Config.option(Config.Boolean('NX_DOTNET_BINLOG')),
-            maxCpuCount: Config.option(Config.schema(Schema.Int.check(Schema.isGreaterThan(0)), 'NX_DOTNET_MAX_CPU_COUNT')),
-        }).pipe(
+        return Effect.all({ enableCheck: Config.withDefault(Config.Boolean('NX_DOTNET_BUILDCHECK'), true), enableBinlog: Config.option(Config.Boolean('NX_DOTNET_BINLOG')), maxCpuCount: Config.option(Config.schema(Schema.Int.check(Schema.isGreaterThan(0)), 'NX_DOTNET_MAX_CPU_COUNT')) }).pipe(
             Effect.flatMap(({ enableCheck, enableBinlog, maxCpuCount }) => {
                 const wantsBinlog = (group: (typeof batches)[number]) => Option.getOrElse(enableBinlog, () => group.length > 1 || Array.headNonEmpty(group).options.__unparsed__.length > 0);
                 const cpuSwitch = Option.match(maxCpuCount, { onNone: () => '-m', onSome: (count) => `-m:${count}` });
@@ -66,8 +51,8 @@ const build = executor.batch(
                                         __unparsed__,
                                     } = Array.headNonEmpty(group).options;
                                     const withCheck = enableCheck && !__unparsed__.some((arg) => arg === '-check' || arg === '/check');
-                                    const withBinlog = wantsBinlog(group) && Option.isSome(analyzer) && !__unparsed__.some((arg) => /^[-/](?:bl|binaryLogger)(?:[:=]|$)/iu.test(arg));
-                                    const hasMaxCpu = [...switches, ...__unparsed__].some((arg) => /^[-/](?:m|maxcpucount)(?:[:=]|$)/iu.test(arg));
+                                    const withBinlog = wantsBinlog(group) && Option.isSome(analyzer) && !__unparsed__.some((arg) => /^[\-\/](?:binarylogger|bl)(?:[:=]|$)/iv.test(arg));
+                                    const hasMaxCpu = [...switches, ...__unparsed__].some((arg) => /^[\-\/](?:m|maxcpucount)(?:[:=]|$)/iv.test(arg));
                                     yield* fs.writeFileString(join(folder, 'projects'), projects.join('\n'));
                                     const properties = yield* Array.match(
                                         Record.collect(solution, (project, configuration) => ({ name: 'ProjectConfiguration', attributes: { Project: project, AbsolutePath: resolve(root, project) }, children: [configuration] })),

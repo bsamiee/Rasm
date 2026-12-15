@@ -49,7 +49,7 @@ const modes: Partial<Record<RedirOperator, Redirection['modes']>> = {
     [RedirOperator.AppAllClob]: ['write', 'append'],
 };
 const status = '?';
-const identifier = /[A-Za-z_]\w*/gu;
+const identifier = /[A-Z_a-z]\w*/gv;
 const specials = ['PWD', 'OLDPWD', 'HOME', 'IFS'] as const;
 const arithmetic: ReadonlySet<string | undefined> = new Set(['ArithmCmd', 'ArithmExp', 'BinaryArithm', 'CallArithm', 'CStyleLoop', 'FlagsArithm', 'LetClause', 'ParenArithm', 'UnaryArithm'] satisfies readonly Node['type'][]);
 const subscripts: ReadonlySet<string | null> = new Set(['index', 'offset', 'length', 'subscripts']);
@@ -63,10 +63,7 @@ const escapes: Record.ReadonlyRecord<string, string> = { '%%': '%', '\\\\': '\\'
 type Reading = Data.TaggedEnum<{ Missing: object; Opaque: object; Text: { readonly text: string } }>;
 const Reading = Data.taggedEnum<Reading>();
 
-const rebindStatus = ({ zero, nonzero }: Pick<FlowFields, 'zero' | 'nonzero'>) => ({
-    zero: Option.map(zero, (state) => state.bind(status, Binding.Known({ value: '0' }))),
-    nonzero: Option.map(nonzero, (state) => state.bind(status, Binding.Unknown({ origins: HashSet.empty() }))),
-});
+const rebindStatus = ({ zero, nonzero }: Pick<FlowFields, 'zero' | 'nonzero'>) => ({ zero: Option.map(zero, (state) => state.bind(status, Binding.Known({ value: '0' }))), nonzero: Option.map(nonzero, (state) => state.bind(status, Binding.Unknown({ origins: HashSet.empty() }))) });
 const reached = Option.makeReducer(Combiner.make((self: State, that: State) => self.join(that)));
 const channels = Struct.Record(['zero', 'nonzero', 'breaks', 'continues', 'returns', 'exits'], reached);
 const flowReducer = Struct.makeReducer(channels);
@@ -188,18 +185,7 @@ class Context extends Data.Class<{
         const { files, read } = this.hosts;
         return Effect.gen(function* () {
             const cached = HashMap.get(yield* Ref.get(files), file);
-            return yield* Option.match(cached, {
-                onSome: Effect.succeed,
-                onNone: () =>
-                    Effect.map(
-                        read(file),
-                        Reading.$match({
-                            Missing: () => missing,
-                            Opaque: () => Option.none(),
-                            Text: ({ text }) => Option.some(text),
-                        }),
-                    ),
-            });
+            return yield* Option.match(cached, { onSome: Effect.succeed, onNone: () => Effect.map(read(file), Reading.$match({ Missing: () => missing, Opaque: () => Option.none(), Text: ({ text }) => Option.some(text) })) });
         });
     }
 
@@ -213,15 +199,7 @@ class Context extends Data.Class<{
     }
 }
 
-class SimpleCommand extends Data.Class<{
-    readonly stmt: Stmt;
-    readonly words: readonly CommandWord[];
-    readonly assigns: Invocation['assigns'];
-    readonly redirections: readonly Redirection[];
-    readonly scope: Scope;
-    readonly state: State;
-    readonly context: Context;
-}> {
+class SimpleCommand extends Data.Class<{ readonly stmt: Stmt; readonly words: readonly CommandWord[]; readonly assigns: Invocation['assigns']; readonly redirections: readonly Redirection[]; readonly scope: Scope; readonly state: State; readonly context: Context }> {
     get operands(): Option.Option<readonly string[]> {
         return Option.all(this.words.slice(1).map(Struct.get('text')));
     }
@@ -273,12 +251,7 @@ const redirect = (stmt: Stmt, scope: Scope, context: Context): readonly Redirect
         const text = Option.flatMap(expanded, Expansion.text).pipe(Option.map((body) => (hdoc === null ? `${body}\n` : body)));
         const held = modes[op] ?? [];
         const cwd = context.cwd(scope);
-        return {
-            modes: held,
-            descriptor: Option.map(Option.fromNullOr(n), ({ value }) => value),
-            target: held.includes('duplicate') ? written : Option.map(written, (field) => field.resolve(cwd)),
-            text,
-        };
+        return { modes: held, descriptor: Option.map(Option.fromNullOr(n), ({ value }) => value), target: held.includes('duplicate') ? written : Option.map(written, (field) => field.resolve(cwd)), text };
     });
 const supply = (redirections: readonly Redirection[], inherited: Invocation['stdin']): Invocation['stdin'] =>
     Option.match(
@@ -512,7 +485,7 @@ const transfers: Record.ReadonlyRecord<string, Transfer> = {
         keep,
     ),
     shift: end(({ state, operands }) => {
-        const places = Option.flatMap(operands, ([written = '1']) => Option.liftPredicate(written, (value) => /^\d+$/u.test(value)).pipe(Option.flatMap(Number.parse), Option.filter(Number.Number.isSafeInteger)));
+        const places = Option.flatMap(operands, ([written = '1']) => Option.liftPredicate(written, (value) => /^\d+$/v.test(value)).pipe(Option.flatMap(Number.parse), Option.filter(Number.Number.isSafeInteger)));
         return Option.some(state.position(Option.flatMap(state.positional, (held) => Option.map(places, (dropped) => held.slice(dropped)))));
     }, keep),
     source: include,
@@ -521,10 +494,7 @@ const transfers: Record.ReadonlyRecord<string, Transfer> = {
         const { context, state } = simple;
         const raw = Option.map(simple.operands, (given) => (given[0] === '--' ? given.slice(1) : given).join(' '));
         const fresh = Option.filter(raw, (source) => !context.saw(context.remote, source));
-        const parsed = yield* Option.match(fresh, {
-            onNone: () => Effect.succeedNone,
-            onSome: (source) => Effect.option(context.hosts.parse(source, context.script.dialect)),
-        });
+        const parsed = yield* Option.match(fresh, { onNone: () => Effect.succeedNone, onSome: (source) => Effect.option(context.hosts.parse(source, context.script.dialect)) });
         return yield* Option.match(parsed, {
             onNone: () => Effect.succeed(Flow.havoc(state, [invocation, new SimpleCommand({ ...simple, words: [], assigns: [] }).invoke(Invocation.Program.Unknown({ origin: Origin.Script() }))])),
             onSome: (script) => Effect.map(run(script.tree.syntax.stmts, state, context.open(script, context.remote).enter(Invocation.Within.Eval())), (flow) => flow.prepend([invocation])),
@@ -541,18 +511,15 @@ const transfers: Record.ReadonlyRecord<string, Transfer> = {
             {
                 onEmpty: () =>
                     spawn(([format = '', ...args]) => {
-                        const tokens = format.split(/(?<token>%%|%s|\\[\\nt])/u);
+                        const tokens = format.split(/(?<token>%%|%s|\\[\\nt])/v);
                         const slots = tokens.filter((token) => token === '%s').length;
                         const rounds = slots === 0 ? 1 : Math.max(1, Math.ceil(args.length / slots));
                         const printed = Array.makeBy(rounds, (round) => Array.mapAccum(tokens, round * slots, (at, token) => (token === '%s' ? [at + 1, args[at] ?? ''] : [at, escapes[token] ?? token]))[1].join(''));
-                        return !format.startsWith('-') && tokens.every((token, at) => at % 2 === 1 || !/[%\\]/u.test(token)) ? Option.some(printed.join('')) : Option.none();
+                        return !format.startsWith('-') && tokens.every((token, at) => at % 2 === 1 || !/[%\\]/v.test(token)) ? Option.some(printed.join('')) : Option.none();
                     })(simple, invocation),
                 onNonEmpty: (targets) => {
                     const named = Option.all(targets.map(({ text }) => text));
-                    const next = Option.match(named, {
-                        onNone: () => simple.state.havoc(),
-                        onSome: (names) => names.reduce((held, name) => held.bind(name, Binding.Unknown({ origins: HashSet.empty() })), simple.state),
-                    });
+                    const next = Option.match(named, { onNone: () => simple.state.havoc(), onSome: (names) => names.reduce((held, name) => held.bind(name, Binding.Unknown({ origins: HashSet.empty() })), simple.state) });
                     return Effect.succeed(Flow.status(Option.some(next), Option.some(next), [invocation]));
                 },
             },
@@ -660,12 +627,7 @@ const forms: { readonly [T in Command['type']]: (form: Extract<Command, { readon
                     stmt.redirs.reduce((start, redirection) => Math.min(start, tree.start(redirection)), tree.start(expr)),
                     (from, item) => [item.end, `${source.slice(from, item.start)}${item.written}`],
                 );
-                return context.hosts.parse(`${pieces.join('')}${source.slice(rest, tree.body(stmt))}`, dialect).pipe(
-                    Effect.matchEffect({
-                        onFailure: () => direct,
-                        onSuccess: (script) => run(script.tree.syntax.stmts, state, context.read(script, [], items.map(Struct.get('name')))),
-                    }),
-                );
+                return context.hosts.parse(`${pieces.join('')}${source.slice(rest, tree.body(stmt))}`, dialect).pipe(Effect.matchEffect({ onFailure: () => direct, onSuccess: (script) => run(script.tree.syntax.stmts, state, context.read(script, [], items.map(Struct.get('name')))) }));
             },
         });
     },
@@ -697,10 +659,7 @@ const forms: { readonly [T in Command['type']]: (form: Extract<Command, { readon
         Array.isArrayEmpty(clause.cond)
             ? run(clause.then, state, context)
             : Effect.flatMap(run(clause.cond, state, context), (tested) =>
-                  tested.branch({
-                      zero: (met) => run(clause.then, met, context),
-                      nonzero: (unmet) => Option.match(Option.fromNullOr(clause.else), { onNone: () => Effect.succeed(Flow.status(Option.some(unmet), Option.none())), onSome: (other) => dispatch(other)(stmt, unmet, context) }),
-                  }),
+                  tested.branch({ zero: (met) => run(clause.then, met, context), nonzero: (unmet) => Option.match(Option.fromNullOr(clause.else), { onNone: () => Effect.succeed(Flow.status(Option.some(unmet), Option.none())), onSome: (other) => dispatch(other)(stmt, unmet, context) }) }),
               ),
     WhileClause: (clause) => (_, state, context) =>
         iterate(state, limit(clause, state, context), (head) =>
@@ -791,8 +750,8 @@ const forms: { readonly [T in Command['type']]: (form: Extract<Command, { readon
             state,
             context,
         )((scope) => {
-            const exports = clause.variant?.value === 'export' || clause.args.some(({ name, value }) => name === null && value?.parts[0]?.type === 'Lit' && /^-[^-]*x/u.test(value.parts[0].value));
-            const dynamic = clause.args.some(({ name, value }) => name === null && value !== null && (value.parts[0]?.type !== 'Lit' || !/^[-+]/u.test(value.parts[0].value)));
+            const exports = clause.variant?.value === 'export' || clause.args.some(({ name, value }) => name === null && value?.parts[0]?.type === 'Lit' && /^-[^\-]*x/v.test(value.parts[0].value));
+            const dynamic = clause.args.some(({ name, value }) => name === null && value !== null && (value.parts[0]?.type !== 'Lit' || !/^[+\-]/v.test(value.parts[0].value)));
             const next = clause.args.reduce(
                 (held, declared) =>
                     Option.match(Option.fromNullOr(declared.name), {

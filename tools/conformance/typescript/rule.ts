@@ -32,19 +32,19 @@ interface Catalogs {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const TSCONFIG_FILE = /^tsconfig(?:\..+)?\.json$/u;
+const TSCONFIG_FILE = /^tsconfig(?:\..+)?\.json$/v;
 const TS_DEFAULT_EXCLUDES = ['node_modules', 'bower_components', 'jspm_packages'] as const;
 const PASSTHROUGH_EXPORTS = new Set(['./package.json', './tsconfig.base.json', './executors.json', './generators.json', './*.css', './**/*.css']);
-const TRAILING_GLOBSTAR = /\/\*\*$/u;
-const NODE_CODEGEN = /\b(?:node|tsdown)\b/u;
-const SOURCE_EXPORT = /^\.\/(?<stem>.+)\.(?:[cm]?ts|tsx)$/u;
-const PACKED_SOURCE = /^\.\/(?<path>.+)(?<!\.d)\.(?:(?<module>[cm])ts|tsx?)$/u;
-const CSS_EXPORT = /^\.\/[^*]+\.css$/u;
-const WASM_TYPES_EXPORT = /^\.\/dist\/.+\.d\.mts$/u;
-const WASM_DEFAULT_EXPORT = /^\.\/dist\/.+\.mjs$/u;
-const ROOT_SOURCE_EXPORT = /^\.\/(?!index\.ts$)[^/*]+\.(?:[cm]?ts|tsx)$/u;
-const SUBPATH_EXPORT = /^\.\/[^*]+$/u;
-const ALLOWED_DEP_SPECIFIER = /^(?:catalog:|workspace:|link:|file:)/u;
+const TRAILING_GLOBSTAR = /\/\*\*$/v;
+const NODE_CODEGEN = /\b(?:node|tsdown)\b/v;
+const SOURCE_EXPORT = /^\.\/(?<stem>.+)\.(?:[cm]?ts|tsx)$/v;
+const PACKED_SOURCE = /^\.\/(?<path>.+)(?<!\.d)\.(?:(?<module>[cm])ts|tsx?)$/v;
+const CSS_EXPORT = /^\.\/[^*]+\.css$/v;
+const WASM_TYPES_EXPORT = /^\.\/dist\/.+\.d\.mts$/v;
+const WASM_DEFAULT_EXPORT = /^\.\/dist\/.+\.mjs$/v;
+const ROOT_SOURCE_EXPORT = /^\.\/(?!index\.ts$)[^*\/]+\.(?:[cm]?ts|tsx)$/v;
+const SUBPATH_EXPORT = /^\.\/[^*]+$/v;
+const ALLOWED_DEP_SPECIFIER = /^(?:catalog:|workspace:|link:|file:)/v;
 const LEGACY_ENTRY_FIELDS = ['main', 'module', 'types', 'typings'] as const;
 const STRICT_SUBFLAGS = new Set(['noImplicitAny', 'noImplicitThis', 'strictBindCallApply', 'strictFunctionTypes', 'strictNullChecks', 'strictPropertyInitialization', 'useUnknownInCatchVariables']);
 const PATH_OPTIONS = new Set(['outDir', 'declarationDir', 'rootDir', 'tsBuildInfoFile']);
@@ -86,15 +86,9 @@ class TsConfigRaw extends Schema.Opaque<TsConfigRaw>()(
     }),
 ) {}
 
-const PnpmWorkspaceSchema = Schema.Struct({
-    catalog: Schema.Record(Schema.String, Schema.String).pipe(Schema.optionalKey),
-    catalogs: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)).pipe(Schema.optionalKey),
-});
+const PnpmWorkspaceSchema = Schema.Struct({ catalog: Schema.Record(Schema.String, Schema.String).pipe(Schema.optionalKey), catalogs: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)).pipe(Schema.optionalKey) });
 
-const FixAction = Schema.TaggedUnion({
-    DropTsconfigPath: { file: Schema.NonEmptyString, path: Schema.NonEmptyArray(Schema.NonEmptyString) },
-    NormalizeExports: { file: Schema.NonEmptyString },
-});
+const FixAction = Schema.TaggedUnion({ DropTsconfigPath: { file: Schema.NonEmptyString, path: Schema.NonEmptyArray(Schema.NonEmptyString) }, NormalizeExports: { file: Schema.NonEmptyString } });
 
 const decodePackageManifest = Schema.decodeUnknownResult(PackageManifest);
 const decodeCompilerOptions = Schema.decodeUnknownOption(CompilerOptionsRecord);
@@ -150,7 +144,7 @@ const isValidSourceExport = Match.type<{ readonly key: string; readonly target: 
 );
 
 const matchesFilePattern = (rel: string, rawPattern: string): boolean => {
-    const pattern = rawPattern.replace(/^\.\//u, '').replace(/\/$/u, '');
+    const pattern = rawPattern.replace(/^\.\//v, '').replace(/\/$/v, '');
     return rel === pattern || rel.startsWith(`${pattern}/`) || posix.matchesGlob(rel, pattern) || (pattern.includes('**/*') && posix.matchesGlob(rel, pattern.replace('**/*', '*')));
 };
 
@@ -304,7 +298,7 @@ const check = {
                           const [positives, negations] = Array.partition(files, (entry) => (entry.startsWith('!') ? Result.fail(entry.slice(1)) : Result.succeed(entry)));
                           return exportTargets
                               .filter((target) => {
-                                  const probe = target.replace(PACKED_SOURCE, './dist/$<path>.$<module>js').replace(/^\.\//u, '').replaceAll('*', 'x');
+                                  const probe = target.replace(PACKED_SOURCE, './dist/$<path>.$<module>js').replace(/^\.\//v, '').replaceAll('*', 'x');
                                   return target !== './package.json' && (!positives.some((pattern) => matchesFilePattern(probe, pattern)) || negations.some((pattern) => matchesFilePattern(probe, pattern)));
                               })
                               .map((target) => ({ message: `publishable package files omits export target ${target}` }));
@@ -362,21 +356,9 @@ const rule = createConformanceRule<Options>({
                                 new API({
                                     cwd: tree.root,
                                     fs: {
-                                        directoryExists: (abs) =>
-                                            Option.match(workspaceRel(abs), {
-                                                onNone: () => serverFS.useOS,
-                                                onSome: (rel) => rel === '' || (tree.exists(rel) && !tree.isFile(rel)),
-                                            }),
-                                        fileExists: (abs) =>
-                                            Option.match(workspaceRel(abs), {
-                                                onNone: () => serverFS.useOS,
-                                                onSome: (rel) => rel !== '' && tree.isFile(rel),
-                                            }),
-                                        readFile: (abs) =>
-                                            Option.match(workspaceRel(abs), {
-                                                onNone: () => serverFS.useOS,
-                                                onSome: (rel) => (rel !== '' && tree.isFile(rel) ? (tree.read(rel, 'utf-8') ?? undefined) : undefined),
-                                            }),
+                                        directoryExists: (abs) => Option.match(workspaceRel(abs), { onNone: () => serverFS.useOS, onSome: (rel) => rel === '' || (tree.exists(rel) && !tree.isFile(rel)) }),
+                                        fileExists: (abs) => Option.match(workspaceRel(abs), { onNone: () => serverFS.useOS, onSome: (rel) => rel !== '' && tree.isFile(rel) }),
+                                        readFile: (abs) => Option.match(workspaceRel(abs), { onNone: () => serverFS.useOS, onSome: (rel) => (rel !== '' && tree.isFile(rel) ? (tree.read(rel, 'utf-8') ?? undefined) : undefined) }),
                                         getAccessibleEntries: (abs) => (Option.isSome(workspaceRel(abs)) ? { files: [], directories: [], symlinks: undefined } : serverFS.useOS),
                                         realpath: (abs) => (Option.isSome(workspaceRel(abs)) ? serverFS.identity : serverFS.useOS),
                                         stat: (abs) => (Option.isSome(workspaceRel(abs)) ? serverFS.fakeStat : serverFS.useOS),
@@ -389,12 +371,7 @@ const rule = createConformanceRule<Options>({
                     const rawCache = new Map<string, Option.Option<TsConfigRaw>>();
                     const resolveParent = (fromAbs: string, spec: string): Option.Option<string> =>
                         spec.startsWith('.') || spec.startsWith('/')
-                            ? Array.findFirst([resolve(dirname(fromAbs), spec), `${resolve(dirname(fromAbs), spec)}.json`, join(resolve(dirname(fromAbs), spec), 'tsconfig.json')], (candidate) =>
-                                  Option.match(workspaceRel(candidate), {
-                                      onSome: (rel) => tree.isFile(rel),
-                                      onNone: () => existsSync(candidate),
-                                  }),
-                              )
+                            ? Array.findFirst([resolve(dirname(fromAbs), spec), `${resolve(dirname(fromAbs), spec)}.json`, join(resolve(dirname(fromAbs), spec), 'tsconfig.json')], (candidate) => Option.match(workspaceRel(candidate), { onSome: (rel) => tree.isFile(rel), onNone: () => existsSync(candidate) }))
                             : Result.getSuccess(Result.try(() => createRequire(fromAbs).resolve(spec)));
                     const collectAncestors = (abs: string, seen: ReadonlySet<string>): readonly (readonly [string, TsConfigRaw])[] => {
                         const normalized = normalizePath(abs);
@@ -403,10 +380,7 @@ const rule = createConformanceRule<Options>({
                             : Option.match(
                                   rawCache.getOrInsertComputed(abs, () =>
                                       workspaceRel(abs).pipe(
-                                          Option.match({
-                                              onSome: (rel) => Option.fromNullishOr(tree.isFile(rel) ? tree.read(rel, 'utf-8') : null),
-                                              onNone: () => Option.fromNullishOr(existsSync(abs) ? readFileSync(abs, 'utf-8') : null),
-                                          }),
+                                          Option.match({ onSome: (rel) => Option.fromNullishOr(tree.isFile(rel) ? tree.read(rel, 'utf-8') : null), onNone: () => Option.fromNullishOr(existsSync(abs) ? readFileSync(abs, 'utf-8') : null) }),
                                           Option.flatMap((content) => Result.getSuccess(Result.try((): unknown => parseJson(content)).pipe(Result.flatMap(decodeTsConfigRaw)))),
                                       ),
                                   ),
@@ -466,10 +440,7 @@ const rule = createConformanceRule<Options>({
                         yield* Effect.forEach(
                             uniqueParentKeys,
                             (key) =>
-                                Effect.tryPromise({
-                                    try: () => api.parseJsonConfigFileContent({ extends: key.split('\0'), files: [] }, { configDirectory: tree.root }),
-                                    catch: Function.constVoid,
-                                }).pipe(
+                                Effect.tryPromise({ try: () => api.parseJsonConfigFileContent({ extends: key.split('\0'), files: [] }, { configDirectory: tree.root }), catch: Function.constVoid }).pipe(
                                     Effect.map((base) => [key, decodeCompilerOptions(base.options)] as const),
                                     Effect.orElseSucceed(() => [key, Option.none<Record.ReadonlyRecord<string, unknown>>()] as const),
                                 ),
@@ -526,14 +497,7 @@ const rule = createConformanceRule<Options>({
                 ...configFailures,
                 ...manifestFailures,
                 ...alignedGroupViolations,
-                ...configs.flatMap((entry) =>
-                    check.tsconfig(tree.root, entry, rootBase !== undefined).map(({ message, fix }) => ({
-                        sourceProject: entry.name,
-                        file: entry.file,
-                        message,
-                        ...(fix !== undefined && { fixGeneratorData: fix }),
-                    })),
-                ),
+                ...configs.flatMap((entry) => check.tsconfig(tree.root, entry, rootBase !== undefined).map(({ message, fix }) => ({ sourceProject: entry.name, file: entry.file, message, ...(fix !== undefined && { fixGeneratorData: fix }) }))),
                 ...Array.dedupeWith(
                     configs.flatMap(({ name, root, parsed: { options } }) =>
                         Array.fromNullishOr(options.outDir)
@@ -554,12 +518,7 @@ const rule = createConformanceRule<Options>({
                         ).flat(),
                     ];
                     return [...check.manifest(tree, entry, { ...ruleOptions, concreteConfigs: projectConfigs.filter(({ isConcrete }) => isConcrete), catalogs }), ...check.exports(tree, entry, { hasTsconfig: projectConfigs.length > 0, produced })].map(
-                        ({ message, fix }: { readonly message: string; readonly fix?: typeof FixAction.Type }) => ({
-                            sourceProject: entry.node.name,
-                            file: entry.file,
-                            message,
-                            ...(fix !== undefined && { fixGeneratorData: fix }),
-                        }),
+                        ({ message, fix }: { readonly message: string; readonly fix?: typeof FixAction.Type }) => ({ sourceProject: entry.node.name, file: entry.file, message, ...(fix !== undefined && { fixGeneratorData: fix }) }),
                     );
                 }),
             ];
