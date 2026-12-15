@@ -122,7 +122,7 @@ let exported: [(target: Target, suite: [String]?)] = [
         library(
             "Applications", "libs/swift/macos/Applications",
             ["CDarwin", "Containers", "Encoding", "Files", "Privacy", "Processes", "Search", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Logging", "OrderedCollections"]),
-        ["Encoding", "Processes", "Search", "CasePathsCore", "PropertyBased"]
+        ["Encoding", "Search", "CasePathsCore", "PropertyBased"]
     ),
     (
         library(
@@ -138,7 +138,7 @@ let exported: [(target: Target, suite: [String]?)] = [
     ),
     (
         library("Desktop", "libs/swift/macos/Desktop", ["Concurrency", "Encoding", "Host", "Keyboard", "Algorithms", "AsyncAlgorithms", "CasePaths", "OrderedCollections", "Tagged"]),
-        ["Encoding", "Interface", "PropertyBased", "Tagged"]
+        ["Encoding", "PropertyBased", "Tagged"]
     ),
     (
         library(
@@ -219,7 +219,7 @@ let unexported: [(target: Target, suite: [String]?)] = [
 
     // --- [NATIVE]
 
-    (.systemLibrary(name: "CDarwin", path: "libs/swift/system/CDarwin"), []), (.systemLibrary(name: "Denoising", path: "libs/cpp/graphics/denoising"), nil),
+    (.systemLibrary(name: "CDarwin", path: "libs/swift/system/CDarwin"), nil), (.systemLibrary(name: "Denoising", path: "libs/cpp/graphics/denoising"), nil),
     (.systemLibrary(name: "EffectsLayout", path: "libs/cpp/graphics/effects"), nil),
     (
         .target(

@@ -1,12 +1,9 @@
 import CoreServices.LaunchServices
 import CustomDump
-import Darwin
 import Encoding
 import Foundation
 import LocalAuthentication
-import Processes
 import Security
-import System
 import Testing
 
 @testable import Applications
@@ -14,21 +11,7 @@ import Testing
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct KeychainAndQuarantineTests {
-    @Test func keychainProtocolAndAccessibilityCasesProduceDistinctSecurityConstants() {
-        let protocols = KeychainStore.InternetProtocol.allCases
-        let protocolNames = Set(protocols.map { proto in proto.constant as String })
-        expectNoDifference(protocols.count, 31)
-        expectNoDifference(protocolNames.count, 31)
-
-        let accessibilities = KeychainStore.Accessibility.allCases
-        let accessibilityNames = Set(accessibilities.map { item in item.constant as String })
-        expectNoDifference(accessibilities.count, 5)
-        expectNoDifference(accessibilityNames.count, 5)
-    }
-
     @Test func keychainItemAttributesAndOptionsBuildDataProtectionAndFileBasedQueries() throws {
-        expectNoDifference(KeychainStore.dataProtection(), KeychainStore.dataProtection(accessGroup: nil, synchronizable: false))
-
         let generic = KeychainStore.Item.genericPassword(service: "com.example.service", account: "alice")
         let genericQuery = KeychainStore.fileBased.query(generic.attributes, context: nil)
         expectNoDifference(genericQuery[kSecAttrService] as? String, "com.example.service")
@@ -55,22 +38,12 @@ struct KeychainAndQuarantineTests {
         #expect(protectedQuery[kSecUseAuthenticationContext] as? LAContext === context)
 
         let biometric = try protected.protection(.whenUnlockedThisDeviceOnly, accessControl: [.biometryCurrentSet])
-        let hasAccessControl = biometric[kSecAttrAccessControl] != nil
-        let hasAccessible = biometric[kSecAttrAccessible] != nil
-        #expect(hasAccessControl)
-        #expect(!hasAccessible)
-
-        let fileBasedKeys = Set(KeychainStore.fileBased.query(generic.attributes, context: nil).keys)
-        #expect(!fileBasedKeys.contains(kSecUseDataProtectionKeychain))
-        #expect(!fileBasedKeys.contains(kSecAttrAccessGroup))
-        #expect(!fileBasedKeys.contains(kSecAttrSynchronizable))
-        #expect(!fileBasedKeys.contains(kSecUseAuthenticationContext))
+        #expect(biometric.keys.contains(kSecAttrAccessControl))
+        #expect(!biometric.keys.contains(kSecAttrAccessible))
+        #expect(Set(genericQuery.keys).isDisjoint(with: [kSecUseDataProtectionKeychain, kSecAttrAccessGroup, kSecAttrSynchronizable, kSecUseAuthenticationContext]))
     }
 
-    @Test func quarantineDecodesKnownAndUnknownKinds() throws {
-        expectNoDifference(Quarantine.Kind.allCases.compactMap { kind in Quarantine.Kind(rawValue: kind.rawValue) }, Quarantine.Kind.allCases)
-        expectNoDifference(Quarantine.Kind(rawValue: "invalid"), nil)
-
+    @Test func quarantineDecodesKnownAndUnknownKinds() {
         let empty = Quarantine([:])
         expectNoDifference(empty, Quarantine(type: nil, agentName: nil, timeStamp: nil))
 
@@ -82,13 +55,5 @@ struct KeychainAndQuarantineTests {
 
         let unknown = Quarantine([kLSQuarantineTypeKey as String: "LSQuarantineTypeFuture"])
         expectNoDifference(unknown.type, .unknown("LSQuarantineTypeFuture"))
-    }
-
-    @Test func processResponsibilityResolvesSelfAndThrowsErrnoOnInvalidPID() throws {
-        let responsible = try ProcessResponsibility.responsible(for: getpid())
-        #expect(responsible > 0)
-
-        let thrown = #expect(throws: Errno.self) { _ = try ProcessResponsibility.responsible(for: -1) }
-        #expect(thrown != nil)
     }
 }

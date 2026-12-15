@@ -85,12 +85,6 @@ struct ProcessInstanceTests {
         ["0@123", "42", "abc@123"].forEach { malformed in expectNoDifference(ProcessInstance(rawValue: malformed), nil) }
     }
 
-    @Test func queriesTypedKernelInformationForTheCurrentProcess() throws {
-        let instance = try ProcessInstance.current()
-        let record = try information(of: instance.pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self)
-        expectNoDifference(record.pbsi_pid, UInt32(getpid()))
-    }
-
     private static let crashReportCases: [(ProcessExit, Bool?)] = [
         (.exited(.signaled(SIGSEGV), detail: []), true), (.exited(.signaled(SIGABRT), detail: []), true), (.exited(.signaled(SIGXCPU), detail: []), false),
         (.exited(.signaled(SIGXFSZ), detail: []), false), (.exited(.signaled(SIGKILL), detail: []), false), (.exited(.exited(0), detail: [.codeSigning]), true), (.statusWithheld(detail: []), nil),

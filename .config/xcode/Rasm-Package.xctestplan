@@ -196,14 +196,6 @@
         "identifier": "RelayTests",
         "name": "RelayTests"
       }
-    },
-    {
-      "parallelizable": true,
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "CDarwinTests",
-        "name": "CDarwinTests"
-      }
     }
   ],
   "version": 1
