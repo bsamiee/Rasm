@@ -446,6 +446,7 @@ internal import os
             case (let selected?, nil) where selected.signIn != nil && login?.isNew == true: launchUsage(selected)
             default: break
             }
+            [previous].compactMap(\.self).filter { previous in previous !== selected }.forEach(launchUsage)
             refresh([previous, selected].compactMap(\.self))
         } catch {
             switch error.cause.reason {

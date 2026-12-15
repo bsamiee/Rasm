@@ -22,11 +22,12 @@ One store owns every trigger and account state change, views call it and provide
 - Account identity is account id with organization id, every identity check compares both
 - Failures needing a new sign-in mark the account for sign-in and its reading stale, every other failure logs and leaves its card connected
 - Accounts marked for sign-in read no usage until their own store holds a matching login that has not expired
-- Store reads alone mark an account for sign-in: no login, a login its tool ended, a past end date, or another account in an inactive store
+- Four causes alone mark an account for sign-in: no login, a login its tool ended, a past end date, or another account in an inactive store
 - Active store reads mark an account named beside an ended login, and a new login in that store starts a usage read to clear its mark
 - Active stores holding another account move the active account and mark none
 - Failed active store reads keep the active account and hold their provider's usage reads, as its private store would read as signed out
 - Outside sign-ins replace the active login, and Relay saves the login of its last active store read into the outgoing private store
+- Accounts an outside change moves out of the active store read usage at once, as a sign-out ends their saved login too
 - Outgoing private stores keep a login renewed later than the one Relay last read
 - Launches under a moved accounts directory rename Claude Keychain items before any read and record the directory in `accounts.json` after all succeed
 - Usage reads follow their last attempt by 3 minutes for an active account, 30 minutes for an inactive one, or at its next window reset
@@ -85,11 +86,14 @@ Relay drives `codex app-server` over JSON lines on stdio, one server per `CODEX_
 - `codex` resolves from the login shell's `PATH`, then from the Codex desktop app's bundled `codex-cli`
 - Active account uses the active `CODEX_HOME`, every other account a private home under `Accounts/<id>/Codex`
 - Switch requires `config/read` to report `cli_auth_credentials_store` unset or `file` and `forced_chatgpt_workspace_id` unset
-- Switches hold Codex's exclusive lock on `auth.lock`, save the active `auth.json` into the outgoing home, then write the incoming file byte for byte
+- Switches hold Codex's exclusive locks, `auth.lock` then `auth.json.lock`, as a sign-in or sign-out commits under the second alone
+- Switches save the active `auth.json` into the outgoing home, then write the incoming file byte for byte
 - Codex refreshes tokens by compare-and-swap on `auth.json`, so a running session keeps its account and never overwrites a switch
 - Running sessions keep their account until they restart: CLI sessions on their next start, IDE extensions on a window reload
 - Shared `codex app-server` daemons restart after a switch only while `daemon version` answers, since `restart` starts an absent one
-- `codex login` revokes the login its home holds before it signs in, so a second OpenAI account is added through Relay
+- `codex login` and a sign-out revoke the login their home holds at OpenAI, ending every saved copy, so accounts are added and renewed through Relay
+- Usage reads refused with an internal error ask `account/read` to refresh, and no account beside `requiresOpenaiAuth` marks the login as ended
+- Servers restart when their home's `auth.json` changes, as a running server keeps the login it started with
 - Sign-in runs in a fresh home, subscribes before `account/login/start`, and cancels a pending login by its returned `loginId`
 - Usage reads prefer weekly limits:
   - Partial responses keep omitted meters as previous readings for the same user and workspace

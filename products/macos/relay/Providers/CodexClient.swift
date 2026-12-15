@@ -33,7 +33,7 @@ actor CodexClient: ProviderClient {
     private let locations: FileLocations
     private let environment: [Environment.Key: String]
     private let logger = Logger(label: String(reflecting: CodexClient.self))
-    private var servers: [URL: (connection: Connection<CodexProtocol.Method, AccountError>, task: Task<Void, Never>, identity: AccountIdentity?)] = [:]
+    private var servers: [URL: (connection: Connection<CodexProtocol.Method, AccountError>, task: Task<Void, Never>, login: Data?)] = [:]
     private var loginStorage = LoginStorage.unchecked
 
     init(locations: FileLocations, environment: [Environment.Key: String]) {
@@ -69,14 +69,18 @@ actor CodexClient: ProviderClient {
         case (true, .unchecked): try await checkSwitch()
         case (true, .file): break
         }
-        let lock = activeHome.appending(path: "auth.lock")
-        return try await AccountError.catching {
-            try await OwnedFileDescriptor(FileDescriptor.open(lock.filePath, .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite)).closing(
-                { descriptor async throws(AccountError) in
-                    try await AccountError.catching { try await descriptor.lock(.exclusive) }
-                    return try await work()
-                }, mapClose: { code in AccountError(.file(FileError(.system(code, at: lock.filePath)))) }, combine: { operation, release in operation.releasing(.failure(release)) })
-        }
+        let locks = [activeHome.appending(path: "auth.lock"), CodexAuthFile.file(in: activeHome).resolvingSymlinksInPath().appendingPathExtension("lock")]
+        return try await locks.reversed().reduce(work) { held, lock in
+            { @Sendable () async throws(AccountError) -> Value in
+                try await AccountError.catching {
+                    try await OwnedFileDescriptor(FileDescriptor.open(lock.filePath, .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite)).closing(
+                        { descriptor async throws(AccountError) in
+                            try await AccountError.catching { try await descriptor.lock(.exclusive) }
+                            return try await held()
+                        }, mapClose: { code in AccountError(.file(FileError(.system(code, at: lock.filePath)))) }, combine: { operation, release in operation.releasing(.failure(release)) })
+                }
+            }
+        }()
     }
 
     func releaseStore(id: UUID) async throws(AccountError) { await stopServer(locations.codexHome(id)) }
@@ -158,15 +162,23 @@ actor CodexClient: ProviderClient {
     func usage(of account: Account, in store: LoginStore) async throws(AccountError) -> @Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage) {
         _ = try read(store).login(of: account, in: store)
         let connection = try await connection(for: home(of: store))
+        let state: @Sendable (Bool) async -> CodexProtocol.AccountRead? = { refreshToken in
+            await Result { () async throws(AccountError) in
+                try await connection.request(.accountRead, params: CodexProtocol.AccountReadParams(refreshToken: refreshToken), returning: CodexProtocol.AccountRead.self)
+            }[case: \.success]
+        }
         return { () async throws(AccountError) in
-            async let profile = Result { () async throws(AccountError) in
-                try await connection.request(.accountRead, params: CodexProtocol.AccountReadParams(refreshToken: false), returning: CodexProtocol.AccountRead.self)
-            }
-            let report = try await connection.request(
-                .accountRateLimitsRead, params: CodexProtocol.RateLimitsReadParams(excludeResetCreditDetails: true), returning: CodexProtocol.AccountRateLimits.self)
-            let info = await profile[case: \.success]
+            async let profile = state(false)
+            let report =
+                switch await Result(catching: { () async throws(AccountError) in
+                    try await connection.request(.accountRateLimitsRead, params: CodexProtocol.RateLimitsReadParams(excludeResetCreditDetails: true), returning: CodexProtocol.AccountRateLimits.self)
+                }) {
+                case .success(let report): report
+                case .failure(let error) where error.isInternalRefusal: throw await state(true)?.signIn.map { cause in AccountError(.signInRequired(.openAI, cause)) } ?? error
+                case .failure(let error): throw error
+                }
             let current = try await self.read(store).login(of: account, in: store).identity
-            return (info?.enrich(current) ?? current, try report.usage(identity: current, observedAt: Date()))
+            return (await profile?.enrich(current) ?? current, try report.usage(identity: current, observedAt: Date()))
         }
     }
 
@@ -200,9 +212,9 @@ actor CodexClient: ProviderClient {
     }
 
     private func connection(for home: URL) async throws(AccountError) -> Connection<CodexProtocol.Method, AccountError> {
-        let identity = try CodexAuthFile.read(in: home).login?.identity
+        let login = try CodexAuthFile.read(in: home).login?.data
         switch servers[home] {
-        case let server? where server.identity == identity && !server.connection.isClosed: return server.connection
+        case let server? where server.login == login && !server.connection.isClosed: return server.connection
         default: await stopServer(home)
         }
         let executable = try await resolveExecutable()
@@ -249,7 +261,7 @@ actor CodexClient: ProviderClient {
         }
         switch outcome {
         case .success(let connection):
-            servers[home] = (connection, task, identity)
+            servers[home] = (connection, task, login)
             return connection
         case .failure(let error):
             task.cancel()

@@ -275,11 +275,13 @@ nonisolated extension AccountError {
 
     var isCancellation: Bool { cause.reason.is(\.cancelled) }
 
+    var isInternalRefusal: Bool { cause.reason[case: \.rpc]?.reason[case: \.refused]?.code == JSONRPCError.ErrorObject.Code.internalError }
+
     var isTransient: Bool {
         switch cause.reason {
         case .usageUnavailable, .timedOut: true
         case .process(let failure): failure.reason.is(\.timedOut)
-        case .rpc(let failure): failure.reason.is(\.timedOut) || failure.reason[case: \.refused]?.code == JSONRPCError.ErrorObject.Code.internalError
+        case .rpc(let failure): failure.reason.is(\.timedOut) || isInternalRefusal
         default: false
         }
     }

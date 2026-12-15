@@ -81,6 +81,8 @@ nonisolated enum CodexProtocol {
         let workspaceRouting: WorkspaceRouting?
         let requiresOpenaiAuth: Bool
 
+        var signIn: SignInCause? { account == nil && requiresOpenaiAuth ? .ended : nil }
+
         func enrich(_ identity: AccountIdentity) -> AccountIdentity {
             switch (account, userId, workspaceRouting?.chatgptAccountId) {
             case (let account?, let user?, let workspace?) where account.type == .known(.chatgpt) && user == identity.accountID && workspace == identity.organizationID:
