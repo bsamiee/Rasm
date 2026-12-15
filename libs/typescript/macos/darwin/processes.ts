@@ -188,7 +188,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 const variables = strings.slice(count, -1);
                 const end = variables.indexOf('');
                 const environment = Record.fromEntries(Array.filterMap(variables.slice(0, end).toReversed(), (variable) => Result.liftPredicate(variable.indexOf('='), (equals) => equals > 0, Function.constVoid).pipe(Result.map((equals) => [variable.slice(0, equals), variable.slice(equals + 1)] as const))));
-                return { arguments: strings.slice(0, count), environment: end === -1 ? Option.none() : Option.some(environment) };
+                return { executable: filled.toString('utf-8', Int32Array.BYTES_PER_ELEMENT, zero), arguments: strings.slice(0, count), environment: end === -1 ? Option.none() : Option.some(environment) };
             }),
             workingDirectory: (process: ProcessIdentity) => readPidInfo(PROC_PIDVNODEPATHINFO, sdk.structs.proc_vnodepathinfo.size)(process, 'workingDirectory').pipe(Effect.map(flow(Ffi.decodeStruct(sdk.structs.proc_vnodepathinfo.fields), Struct.get('pvi_cdir.vip_path')))),
             architecture: (process: ProcessIdentity) =>

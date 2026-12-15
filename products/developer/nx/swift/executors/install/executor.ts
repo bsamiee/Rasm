@@ -3,7 +3,7 @@ import { basename, dirname, join, normalize, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Console, Effect, Equal, FileSystem, Option, PathFilter, Schema, Stream, UndefinedOr } from 'effect';
+import { Array, Cause, Console, Effect, Equal, FileSystem, Option, PathFilter, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
 
@@ -104,7 +104,7 @@ const install = executor(
                   );
                   const running = yield* processes.list;
                   const prior = new Map(running.map(({ pid, started }) => [pid, started]));
-                  const folders = new Set(running.flatMap(({ executable }) => Option.toArray(executable).map(dirname)));
+                  const folders = new Set(Array.getSomes(yield* Effect.forEach(running, (process) => Option.match(process.executable, { onSome: Effect.succeedSome, onNone: () => processes.invocation(process).pipe(Effect.map(Struct.get('executable')), Effect.option) }))).map(dirname));
                   yield* delivery.install([...bundles.flatMap(({ pairs }) => pairs), ...executables], signProduct);
                   yield* Effect.forEach(
                       bundles.filter(({ agents }) => agents.length > 0),
