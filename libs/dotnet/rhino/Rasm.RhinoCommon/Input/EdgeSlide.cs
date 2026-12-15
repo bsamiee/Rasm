@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices.Marshalling;
 using Microsoft.Win32.SafeHandles;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -86,12 +87,24 @@ internal sealed unsafe class EdgeSlider : SafeHandleZeroOrMinusOneIsInvalid {
            select new EdgeSlider(created);
 
     public Fin<(Point3d At, EdgeSlide Slide, TGeometry Geometry)> Tracked<TGeometry>(EdgeSlide slide, Point3d point) where TGeometry : GeometryBase
-        => Native.Value<rasm_rhino_edge_slide_track>(point, track => HostNative.rasm_rhino_edge_slider_track((rasm_rhino_edge_slider*)handle, point, slide.Lowered, track), this)
+        => Native.Value<rasm_rhino_edge_slide_track>(point, track => Held(slider => HostNative.rasm_rhino_edge_slider_track((rasm_rhino_edge_slider*)slider, point, slide.Lowered, track)))
             .Bind(track => Conversions.Cast<TGeometry>(Interop.CreateFromNativePointer((nint)track.geometry), point)
                 .Map(geometry => (At: track.point, Slide: EdgeSlide.Of(track.slide), Geometry: geometry)));
 
     public Fin<TGeometry> Slid<TGeometry>(EdgeSlide slide) where TGeometry : GeometryBase
-        => Native.Geometry<TGeometry>(slide, made => HostNative.rasm_rhino_edge_slider_apply((rasm_rhino_edge_slider*)handle, slide.Lowered, (void**)made), this);
+        => Native.Geometry<TGeometry>(slide, made => Held(slider => HostNative.rasm_rhino_edge_slider_apply((rasm_rhino_edge_slider*)slider, slide.Lowered, (void**)made)));
+
+    private rasm_rhino_status Held(Func<nint, rasm_rhino_status> call) {
+        SafeHandleMarshaller<EdgeSlider>.ManagedToUnmanagedIn held = new();
+        try {
+            held.FromManaged(this);
+            return call(held.ToUnmanaged());
+        } catch (ObjectDisposedException) when (IsClosed) {
+            return rasm_rhino_status.missing;
+        } finally {
+            held.Free();
+        }
+    }
 
     private static rasm_rhino_status Created(GeometryBase geometry, int[] edges, int[] vertices, double minimumEdgeLength, nint* made) {
         fixed (int* edge = edges, vertex = vertices) {

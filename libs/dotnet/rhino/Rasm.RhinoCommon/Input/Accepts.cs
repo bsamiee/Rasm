@@ -1,6 +1,5 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport;
@@ -36,7 +35,7 @@ public sealed record Accepts<T> {
 }
 
 public sealed record AcceptedValue<T> {
-    internal AcceptedValue(GetResult result, Func<GetBaseClass, RhinoDoc, IO<Unit>> enable, Func<GetBaseClass, RhinoDoc, IO<T>> read)
+    private AcceptedValue(GetResult result, Func<GetBaseClass, RhinoDoc, IO<Unit>> enable, Func<GetBaseClass, RhinoDoc, IO<T>> read)
         => (Result, Enable, Read) = (result, enable, read);
 
     internal GetResult Result { get; }
@@ -46,46 +45,41 @@ public sealed record AcceptedValue<T> {
     internal AcceptedValue<TOut> Bind<TOut>(Func<T, IO<TOut>> next) => new(Result, Enable, (getter, doc) => Read(getter, doc).Bind(next));
 
     public static AcceptedValue<T> Of<TValue>(Domain<TValue> domain, Func<TValue, IO<T>> then, Option<TValue> @default = default) where TValue : notnull
-        => domain switch {
-            Domain<TValue>.Measured { Scale: var scale } => new(
+        => (domain, then, @default) switch {
+            (Domain<TValue>.Measured { Scale: var scale }, _, _) => new(
                 GetResult.Number,
-                (getter, doc) => IO.lift(() => getter.AcceptNumber(enable: true, scale.Low <= 0d && scale.High >= 0d))
-                    .Bind(_ => @default.Bind(Domain<TValue>.Number).Traverse(based =>
-                        IO.lift(() => getter.SetDefaultNumber(scale.Quantity.Shown(based, Viewports.Units(doc, None))))).As())
+                (getter, doc) => IO.lift(() => getter.AcceptNumber(enable: true, acceptZero: scale.Low <= 0d && scale.High >= 0d))
+                    .Bind(_ => @default.Bind(static held => Domain.Number(held))
+                        .Traverse(based => IO.lift(() => getter.SetDefaultNumber(scale.Dimension.Shown(based, Viewports.Units(doc, None)))))
+                        .As())
                     .Map(static _ => unit),
                 (getter, doc) =>
-                    from unit in IO.lift(() => Viewports.Units(doc, Optional(getter.View()).Map(static view => view.ActiveViewport)))
+                    from length in IO.lift(() => Viewports.Units(doc, Optional(getter.View()).Map(static view => view.ActiveViewport)))
                     from number in IO.lift(getter.Number)
-                    from value in IO.lift(Domain<TValue>.Numbered(@default, scale.Quantity.Based(number, unit)).ToFin(Fault.Of(RhinoReason.Mismatched, number)).Bind(static made => made))
+                    from value in IO.lift(Domain.Numbered(@default, scale.Dimension.Based(number, length)).ToFin(Fault.Of(RhinoReason.Mismatched, number)).Bind(static made => made))
                     from answer in then(value)
                     select answer),
-            Domain<TValue>.Any or Domain<TValue>.Offered or Domain<TValue>.Text or Domain<TValue>.File
-                => s_entries.Find(typeof(TValue)).Match(
-                    Some: entry => new AcceptedValue<T>(
-                        entry.Result,
-                        (getter, _) => IO.lift(() => entry.Accept(getter)).Bind(_ => @default.Traverse(held => IO.lift(() => entry.Seed(getter, held))).As()).Map(static _ => unit),
-                        (getter, doc) => entry.Read(getter, doc).Bind(read => read is TValue value ? then(value) : IO.fail<T>(Fault.Of(RhinoReason.Mismatched, read.GetType())))),
-                    None: () => new AcceptedValue<T>(
-                        GetResult.NoResult,
-                        static (_, _) => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, typeof(TValue))),
-                        static (_, _) => IO.fail<T>(Fault.Of(RhinoReason.Mismatched, typeof(TValue))))),
+            (_, Func<string, IO<T>> text, Option<string> held) => new(
+                GetResult.String,
+                (getter, _) => IO.lift(() => getter.AcceptString(enable: true)).Bind(_ => held.Traverse(value => IO.lift(() => getter.SetDefaultString(value))).As()).Map(static _ => unit),
+                (getter, _) => IO.lift(getter.StringResult).Bind(text)),
+            (_, Func<System.Drawing.Color, IO<T>> color, Option<System.Drawing.Color> held) => new(
+                GetResult.Color,
+                (getter, _) => IO.lift(() => getter.AcceptColor(enable: true)).Bind(_ => held.Traverse(value => IO.lift(() => getter.SetDefaultColor(value))).As()).Map(static _ => unit),
+                (getter, _) => IO.lift(getter.Color).Bind(color)),
+            (_, Func<PointPick, IO<T>> pick, Option<PointPick> held) => new(
+                GetResult.Point,
+                (getter, _) => IO.lift(() => getter.AcceptPoint(enable: true)).Bind(_ => held.Traverse(value => IO.lift(() => getter.SetDefaultPoint(value.Point))).As()).Map(static _ => unit),
+                (getter, doc) => PointPick.Of(getter, doc).Bind(pick)),
+            (_, Func<Point3d, IO<T>> point, Option<Point3d> held) => new(
+                GetResult.Point,
+                (getter, _) => IO.lift(() => getter.AcceptPoint(enable: true)).Bind(_ => held.Traverse(value => IO.lift(() => getter.SetDefaultPoint(value))).As()).Map(static _ => unit),
+                (getter, _) => IO.lift(getter.Point).Bind(point)),
+            (Domain<TValue>.Any or Domain<TValue>.Offered or Domain<TValue>.Text or Domain<TValue>.File, _, _) => new(
+                GetResult.NoResult,
+                static (_, _) => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, typeof(TValue))),
+                static (_, _) => IO.fail<T>(Fault.Of(RhinoReason.Mismatched, typeof(TValue)))),
         };
-
-    private static readonly HashMap<Type, Entry> s_entries = toHashMap(Seq(
-        (typeof(string), new Entry(GetResult.String, static getter => getter.AcceptString(enable: true),
-            static (getter, held) => getter.SetDefaultString(Conversions.Unset(Optional(held as string))),
-            static (getter, _) => IO.lift(() => (object)getter.StringResult()))),
-        (typeof(System.Drawing.Color), new Entry(GetResult.Color, static getter => getter.AcceptColor(enable: true),
-            static (getter, held) => getter.SetDefaultColor(held is System.Drawing.Color color ? color : System.Drawing.Color.Empty),
-            static (getter, _) => IO.lift(() => (object)getter.Color()))),
-        (typeof(Point3d), new Entry(GetResult.Point, static getter => getter.AcceptPoint(enable: true),
-            static (getter, held) => getter.SetDefaultPoint(held is Point3d point ? point : Point3d.Unset),
-            static (getter, _) => IO.lift(() => (object)getter.Point()))),
-        (typeof(PointPick), new Entry(GetResult.Point, static getter => getter.AcceptPoint(enable: true),
-            static (getter, held) => getter.SetDefaultPoint(held is PointPick pick ? pick.Point : Point3d.Unset),
-            static (getter, doc) => PointPick.Of(getter, doc).Map(static pick => (object)pick)))));
-
-    private sealed record Entry(GetResult Result, Action<GetBaseClass> Accept, Action<GetBaseClass, object> Seed, Func<GetBaseClass, RhinoDoc, IO<object>> Read);
 }
 
 public sealed record NothingEntry<T>(Option<string> Shown, IO<T> Then);
@@ -96,39 +90,43 @@ public sealed record ChangedEntry<T>(HostEvent<Unit> Signal, IO<T> Then);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class QuantityEntry {
-    extension(Quantity quantity) {
+internal static class Dimensions {
+    extension(Dimension dimension) {
         public double Shown(double based, LengthUnit length)
-            => quantity switch {
-                Quantity.Length => Quantities.As(UnitsNet.Length.FromMeters(Quantities.Exact(based)), length),
-                Quantity.Angle { Unit: var unit } => UnitsNet.QuantityInfoExtensions.ConvertValueFromBaseUnit(UnitsNet.Quantity.GetUnitInfo(unit), Quantities.Exact(based)).ToDouble(),
-                Quantity.Unit { Of: var unit } => UnitsNet.QuantityInfoExtensions.ConvertValueFromBaseUnit(UnitsNet.Quantity.GetUnitInfo(unit), Quantities.Exact(based)).ToDouble(),
-                Quantity.Number or Quantity.Time => based,
+            => dimension switch {
+                Dimension.Length { Power: var power } => based * double.Pow(PerMeter(length), power),
+                Dimension.Angle { Unit: var unit } => Info(unit).ConversionFromBase.Evaluate(based).ToDouble(),
+                Dimension.Physical { Of: var unit } => Info(unit).ConversionFromBase.Evaluate(based).ToDouble(),
+                Dimension.Number or Dimension.Time => based,
             };
 
         public double Based(double shown, LengthUnit length)
-            => quantity switch {
-                Quantity.Length => Quantities.From(shown, length).Meters.ToDouble(),
-                Quantity.Angle { Unit: var unit } => UnitsNet.QuantityInfoExtensions.ConvertValueToBaseUnit(UnitsNet.Quantity.GetUnitInfo(unit), Quantities.Exact(shown)).ToDouble(),
-                Quantity.Unit { Of: var unit } => UnitsNet.QuantityInfoExtensions.ConvertValueToBaseUnit(UnitsNet.Quantity.GetUnitInfo(unit), Quantities.Exact(shown)).ToDouble(),
-                Quantity.Number or Quantity.Time => shown,
+            => dimension switch {
+                Dimension.Length { Power: var power } => shown / double.Pow(PerMeter(length), power),
+                Dimension.Angle { Unit: var unit } => Info(unit).ConversionToBase.Evaluate(shown).ToDouble(),
+                Dimension.Physical { Of: var unit } => Info(unit).ConversionToBase.Evaluate(shown).ToDouble(),
+                Dimension.Number or Dimension.Time => shown,
             };
 
         public Option<string> Symbol(LengthUnit length)
-            => quantity switch {
-                Quantity.Length => Some(length.Symbol),
-                Quantity.Angle { Unit: var unit } => Some(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(UnitsNet.Quantity.GetUnitInfo(unit), LocalText.Culture)),
-                Quantity.Unit { Of: var unit } => Some(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(UnitsNet.Quantity.GetUnitInfo(unit), LocalText.Culture)),
-                Quantity.Number { Suffix: var suffix } => Conversions.Present(suffix),
-                Quantity.Time => None,
+            => dimension switch {
+                Dimension.Length { Power: 1 } => Some(length.Symbol),
+                Dimension.Angle { Unit: var unit } => Some(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(Info(unit), LocalText.Culture)),
+                Dimension.Physical { Of: var unit } => Some(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(Info(unit), LocalText.Culture)),
+                Dimension.Number { Suffix: var suffix } => Conversions.Present(suffix),
+                Dimension.Length or Dimension.Time => None,
             };
 
         public rasm_rhino_number_format Format
-            => quantity switch {
-                Quantity.Length => rasm_rhino_number_format.distance,
-                Quantity.Angle { Unit: UnitsNet.Units.AngleUnit.Radian } => rasm_rhino_number_format.radians,
-                Quantity.Angle => rasm_rhino_number_format.degrees,
-                Quantity.Number or Quantity.Time or Quantity.Unit => rasm_rhino_number_format.general,
+            => dimension switch {
+                Dimension.Length { Power: 1 } => rasm_rhino_number_format.distance,
+                Dimension.Angle { Unit: UnitsNet.Units.AngleUnit.Radian } => rasm_rhino_number_format.radians,
+                Dimension.Angle { Unit: UnitsNet.Units.AngleUnit.Degree } => rasm_rhino_number_format.degrees,
+                Dimension.Length or Dimension.Angle or Dimension.Physical or Dimension.Number or Dimension.Time => rasm_rhino_number_format.general,
             };
     }
+
+    private static double PerMeter(LengthUnit length) => Quantities.As(UnitsNet.Length.FromMeters(1), length);
+
+    private static UnitsNet.UnitInfo Info(Enum unit) => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit);
 }

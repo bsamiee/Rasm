@@ -198,9 +198,9 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
             from framed in IO.lift(() => gumball.Frame = Frame)
             from conduit in use(static () => new GumballDisplayConduit())
             from based in IO.lift(() => conduit.SetBaseGumball(gumball, Appearance.Settings))
-            from enabled in Products.Changed(() => conduit.Enabled, on => conduit.Enabled = on, true)
+            from enabled in Products.Changed(() => conduit.Enabled, enabled => conduit.Enabled = enabled, true)
             from answer in new PointRequest {
-        On = PickMoment.Release,
+                On = PickMoment.Release,
                 Handlers = [
                     PointHandler.MouseDown((args, _) => when(conduit.PickResult.Mode is GumballMode.None, Picks.Within(doc, new PickRequest(
                         new ViewportTarget.Id(args.Viewport.Id),
@@ -218,6 +218,6 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
             }.Ask(doc, asked, _ => answered(Moved(conduit)))
             select answer).Bracket();
 
-private static GumballMove Moved(GumballDisplayConduit conduit)
-    => new(conduit.TotalTransform, conduit.Gumball.Frame, Left<GumballMode, Vector3d>(conduit.PickResult.Mode));
+    private static GumballMove Moved(GumballDisplayConduit conduit)
+        => new(conduit.TotalTransform, conduit.Gumball.Frame, Left<GumballMode, Vector3d>(conduit.PickResult.Mode));
 }

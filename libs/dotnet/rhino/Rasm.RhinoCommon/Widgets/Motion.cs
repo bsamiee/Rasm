@@ -1,6 +1,7 @@
 using System.Numerics;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Input;
+using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Styling;
@@ -11,12 +12,12 @@ namespace Rasm.RhinoCommon.Widgets;
 
 [Flags]
 public enum CurveSnaps : uint {
-    None = rasm_rhino_snap_curve_flags.none,
-    Near = rasm_rhino_snap_curve_flags.near,
-    Tangent = rasm_rhino_snap_curve_flags.tangent,
-    Perpendicular = rasm_rhino_snap_curve_flags.perpendicular,
-    Quadrant = rasm_rhino_snap_curve_flags.quadrant,
-    Drawn = rasm_rhino_snap_curve_flags.drawn,
+    None = (uint)rasm_rhino_snap_curve_flags.none,
+    Near = (uint)rasm_rhino_snap_curve_flags.near,
+    Tangent = (uint)rasm_rhino_snap_curve_flags.tangent,
+    Perpendicular = (uint)rasm_rhino_snap_curve_flags.perpendicular,
+    Quadrant = (uint)rasm_rhino_snap_curve_flags.quadrant,
+    Drawn = (uint)rasm_rhino_snap_curve_flags.drawn,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -113,7 +114,7 @@ public closed record Motion {
     }
 
     public Motion Times(Scalar factor)
-        => this with { Spans = BoundComponents.Of(By).Bind(codec => codec.Rows(By)).Map(rows => rows.Map(row => (factor * row.Range.T0, factor * row.Range.T1))).IfFail(Seq<(Scalar, Scalar)>()) };
+        => this with { Spans = BoundComponents.For(By).Bind(codec => codec.Rows(By)).Map(rows => rows.Map(row => (factor * row.Range.T0, factor * row.Range.T1))).IfFail(Seq<(Scalar, Scalar)>()) };
 
     internal Plane Frame
         => this switch {
@@ -124,7 +125,7 @@ public closed record Motion {
     // --- [PLACEMENT]
 
     private Fin<Seq<(Interval Range, double Value)>> Held(ScalarScope scope)
-        => BoundComponents.Of(By).Bind(codec => codec.Rows(By)).Map(rows => rows.Map((row, index) => (row.Range, Value: scope.Component(By, index))));
+        => BoundComponents.For(By).Bind(codec => codec.Rows(By)).Map(rows => rows.Map((row, index) => (row.Range, Value: scope.Component(By, index))));
 
     private double Mapped(ScalarScope scope, int index, Interval range, double value)
         => Spans.At(index).Map(span => span.From.Value(scope) + (span.To.Value(scope) - span.From.Value(scope)) * (range.Length switch {
@@ -163,11 +164,10 @@ public closed record Motion {
             Translate { Plane: var plane, Axes: var axes } => Fin.Succ(axes.Along(plane)
                 .Zip(held)
                 .Map((pair, index) => pair.Second.Value + (to - from) * pair.First / Slope(scope, index, pair.Second.Range))),
-            Rotate { Plane: var plane, Axes: var axes } => held.Head.ToFin(Fault.Of(RhinoReason.Missing, By.Key)).Map(row => {
-                Vector3d axis = axes.Along(plane).Head.IfNone(plane.ZAxis);
-                Point3d center = Origin.Map(origin => origin.Value(scope)).IfNone(plane.Origin);
-                return Seq(row.Value + Vector3d.VectorAngle(from - center, to - center, new Plane(center, axis)) / Slope(scope, 0, row.Range));
-            }),
+            Rotate { Plane: var plane, Axes: var axes } => from row in held.Head.ToFin(Fault.Of(RhinoReason.Missing, By.Key))
+                                                           let axis = axes.Along(plane).Head.IfNone(plane.ZAxis)
+                                                           let center = Origin.Map(origin => origin.Value(scope)).IfNone(plane.Origin)
+                                                           select Seq(row.Value + Vector3d.VectorAngle(@from - center, to - center, new Plane(center, axis)) / Slope(scope, 0, row.Range)),
             Scale { Plane: var plane } => Fin.Succ((from - plane.Origin).Length switch {
                 0d => held.Map(static row => row.Value),
                 var reach => held.Map(row => row.Value * (to - plane.Origin).Length / reach),
@@ -203,7 +203,9 @@ public closed record Motion {
 }
 
 public sealed record Drag(params Seq<Motion> Motions) {
-    public Guide Guide { get; init; } = new();
+    private static readonly Guide s_guide = new();
+
+    public Guide Guide { get; init; } = s_guide;
     public Option<ScalarPoint> Base { get; init; }
     public Option<double> Distance { get; init; }
     public Seq<(Scalar Low, Scalar High)> Limits { get; init; }
@@ -216,10 +218,41 @@ public sealed record Drag(params Seq<Motion> Motions) {
     public Option<Bound> Pressure { get; init; }
 
     public static implicit operator Drag(Motion motion) => new(motion);
+
+    public Drag Under(Drag shared)
+        => this with {
+            Guide = Guide == s_guide ? shared.Guide : Guide,
+            Base = Base | shared.Base,
+            Distance = Distance | shared.Distance,
+            Limits = Limits + shared.Limits,
+            Joins = Joins + shared.Joins,
+            Snaps = Snaps + shared.Snaps,
+            SnapPoints = SnapPoints + shared.SnapPoints,
+            SnapCurves = SnapCurves + shared.SnapCurves,
+            ConstructionPoints = ConstructionPoints + shared.ConstructionPoints,
+            Previews = Previews + shared.Previews,
+            Pressure = Pressure | shared.Pressure,
+        };
+
+    // --- [WRITES]
+
+    internal Fin<Seq<IO<Unit>>> Written(ScalarScope scope, Point3d from, Point3d to, EditPhase phase)
+        => Motions.Traverse(static motion => BoundComponents.For(motion.By).Map(codec => (Motion: motion, Codec: codec))).As()
+            .Bind(held => held.Zip(held.Scan(0, static (offset, row) => offset + row.Codec.Count))
+                .Traverse(row => from values in row.First.Motion.Moved(scope, from, to)
+                                 from rows in row.First.Codec.Rows(row.First.Motion.By)
+                                 from write in row.First.Codec.Written(row.First.Motion.By, values.Map((value, index) => Limited(scope, row.Second + index, rows.At(index), value)).ToArray(), phase)
+                                 select write)
+                .As());
+
+    private double Limited(ScalarScope scope, int component, Option<(Interval Range, Interval Soft, double Increment, double Origin, Option<double> Rest, ReadoutFormat Format, rasm_rhino_component_flags Flags)> row, double value)
+        => Limits.At(component)
+            .Map(limit => (Low: limit.Low.Value(scope), High: limit.High.Value(scope)))
+            .Fold(row.Map(static held => double.Clamp(value, held.Range.Min, held.Range.Max)).IfNone(value), static (held, limit) => double.Clamp(held, limit.Low, double.Max(limit.Low, limit.High)));
 }
 
 public sealed record SnapCurve(Rail Rail) {
     public CurveExtent Extent { get; init; } = CurveExtent.Segment;
     public CurveSnaps Snaps { get; init; } = CurveSnaps.Near;
-    public InferenceKinds Inference { get; init; }
+    public Inference Inference { get; init; }
 }

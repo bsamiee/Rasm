@@ -60,17 +60,15 @@ public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame>
             GetPoint point =>
                 from picked in Picked(point, doc)
                 from start in IO.lift(() => Conversions.Present(point.TryGetBasePoint(out Point3d held), held))
-                from on in Products.Acquired(Products.Maybe(() => point.PointOnObject()))
+                from touched in Products.Acquired(Products.Maybe(() => point.PointOnObject()))
                 from snap in PointSnap.Read(point, picked.Point)
-                select picked with { Base = start, On = on,
-            Snap = snap
-        },
+                select picked with { Base = start, On = touched, Snap = snap },
             _ => Picked(getter, doc),
         };
 
-private static IO<PointPick> Picked(GetBaseClass getter, RhinoDoc doc)
-    => IO.lift(() => Optional(getter.View()).Map(static view => view.ActiveViewport))
-        .Map(viewport => new PointPick(getter.Point(), Viewports.Units(doc, viewport), viewport.Map(ViewFrame.Of)) { GotDefault = getter.GotDefault() });
+    private static IO<PointPick> Picked(GetBaseClass getter, RhinoDoc doc)
+        => IO.lift(() => Optional(getter.View()).Map(static view => view.ActiveViewport))
+            .Map(viewport => new PointPick(getter.Point(), Viewports.Units(doc, viewport), viewport.Map(ViewFrame.Of)) { GotDefault = getter.GotDefault() });
 }
 
 public sealed record WindowPick(Either<System.Drawing.Point, System.Drawing.Rectangle> At, Option<ViewFrame> View);
@@ -182,7 +180,7 @@ public sealed class PointHandler {
 
     private static PointHandler Moving(Func<GetPoint, GetPointMouseEventArgs, IO<Unit>> handle)
         => On(static getter => HostEvent.Of<GetPointMouseEventArgs>(handler => getter.MouseMove += handler, handler => getter.MouseMove -= handler),
-            (getter, args) => IO.lift(getter.InterruptMouseMove).Bind(interrupted => interrupted ? unitIO : handle(getter, args)));
+            (getter, args) => IO.lift(getter.InterruptMouseMove).Bind(interrupted => unless(interrupted, handle(getter, args)).As()));
 
     private static PointHandler Drawing(Func<GetPoint, GetPointDrawEventArgs, IO<Unit>> handle)
         => On(static getter => HostEvent.Of<GetPointDrawEventArgs>(handler => getter.DynamicDraw += handler, handler => getter.DynamicDraw -= handler), handle);
@@ -199,25 +197,28 @@ internal sealed class TransformGetter(RhinoDoc document, Func<RhinoViewport, Poi
 }
 
 internal sealed class MouseHook(Action<MouseEvent> deliver) : MouseCallback {
-    protected override void OnMouseMove(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.Move, e));
+    protected override void OnMouseMove(MouseCallbackEventArgs e) => Raised(MouseEventKind.Move, e);
 
-    protected override void OnEndMouseMove(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.EndMove, e));
+    protected override void OnEndMouseMove(MouseCallbackEventArgs e) => Raised(MouseEventKind.EndMove, e);
 
-    protected override void OnMouseDown(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.Down, e));
+    protected override void OnMouseDown(MouseCallbackEventArgs e) => Raised(MouseEventKind.Down, e);
 
-    protected override void OnEndMouseDown(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.EndDown, e));
+    protected override void OnEndMouseDown(MouseCallbackEventArgs e) => Raised(MouseEventKind.EndDown, e);
 
-    protected override void OnMouseUp(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.Up, e));
+    protected override void OnMouseUp(MouseCallbackEventArgs e) => Raised(MouseEventKind.Up, e);
 
-    protected override void OnEndMouseUp(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.EndUp, e));
+    protected override void OnEndMouseUp(MouseCallbackEventArgs e) => Raised(MouseEventKind.EndUp, e);
 
-    protected override void OnMouseDoubleClick(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.DoubleClick, e));
+    protected override void OnMouseDoubleClick(MouseCallbackEventArgs e) => Raised(MouseEventKind.DoubleClick, e);
 
-    protected override void OnMouseEnter(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.Enter, e));
+    protected override void OnMouseEnter(MouseCallbackEventArgs e) => Raised(MouseEventKind.Enter, e);
 
-    protected override void OnMouseHover(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.Hover, e));
+    protected override void OnMouseHover(MouseCallbackEventArgs e) => Raised(MouseEventKind.Hover, e);
 
-    protected override void OnMouseLeave(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.Leave, e));
+    protected override void OnMouseLeave(MouseCallbackEventArgs e) => Raised(MouseEventKind.Leave, e);
+
+    private void Raised(MouseEventKind kind, MouseCallbackEventArgs args)
+        => ignore(Try.lift(() => deliver(new MouseEvent(kind, args))).Run().IfFail(static error => Session.Failed(error, nameof(Pointer.Events))));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -225,7 +226,8 @@ internal sealed class MouseHook(Action<MouseEvent> deliver) : MouseCallback {
 public static class Pointer {
     public static DocumentEvent<MouseEvent> Events { get; } = new(
         nameof(Events),
-        static deliver => use(() => new MouseHook(deliver) { Enabled = true }, static hook => hook.Enabled = false).Map(static _ => unit),
+        static deliver => Products.Acquired(IO.lift(() => new MouseHook(deliver) { Enabled = true }), static hook => IO.lift(() => hook.Enabled = false).Map(static _ => unit))
+            .Map(static _ => unit),
         static raised => Conversions.Serial(raised.Args.View?.Document));
 
     public static IO<Point2d> Location => IO.lift(static () => MouseCursor.Location);
