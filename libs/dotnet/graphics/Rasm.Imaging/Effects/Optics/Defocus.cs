@@ -42,7 +42,9 @@ public closed record Defocus : IEffect<Defocus> {
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
         => this switch {
-            Uniform => new PointSpread.Bokeh(Aperture, Fringe, new Vector4((float)Radius.Pixels(context.Extent))).Convolved(input, context.Extent, WrapMode.Clamp).Map(static pass => Some(pass)),
+            Uniform => new PointSpread.Bokeh(Aperture, Fringe, new Vector4((float)Radius.Pixels(context.Extent)))
+                .Convolved(input, context.Extent, WrapMode.Clamp)
+                .Map(static pass => Some(pass)),
             Depth => (from guide in context.Guide(GuideRole.Depth)
                       from camera in context.Camera
                       select (Guide: guide, Camera: camera))
@@ -58,7 +60,6 @@ public closed record Defocus : IEffect<Defocus> {
             _ => Fin.Succ<DistanceField>(new DistanceField.Box(new Vector2(float.PositiveInfinity, extent), 0f)),
         }
            from focal in Bokeh.Focal(
-               input, Aperture, Fringe, frame, region, DistanceField.Frame(frame, frame.Point(placement.Center.Vector) + new Vector2(0.5f), placement.Rotation), feather, power,
-               (float)Radius.Pixels(frame))
+               input, Aperture, Fringe, frame, region, Matrix3x2.CreateTranslation(new Vector2(-0.5f)) * placement.Frame(frame), feather, power, (float)Radius.Pixels(frame))
            select Some(focal);
 }

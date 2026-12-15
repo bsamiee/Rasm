@@ -15,7 +15,7 @@ public sealed record Halation(
     public static Halation Default { get; } = new();
 
     public ShortSideLength Radius { get; init; } = ShortSideLength.Of(64d * 0.2d, PixelExtent.Reference);
-    public Unicolour Color { get; init; } = new(ColourSpace.Rgb, 1d, 0x59 / 255d, 0d);
+    public Unicolour Color { get; init; } = new("#FF5900");
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
         => Glare.Spread(input, Threshold, Knee,
