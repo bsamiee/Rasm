@@ -71,9 +71,9 @@ auto loft_curve_of(const rasm_rhino_loft_section& section) -> std::expected<std:
             return held;
         },
         values::as<ON_Curve>(section.curve),
-        values::decode_optional(values::borrowed(static_cast<const ON_Object*>(section.brep)),
-            [&](const ON_Object& host) {
-                return values::as<ON_Brep>(host).and_then([&](const ON_Brep& brep) { return values::present(brep.Trim(section.trim), values::Rhino_error::out_of_range); });
+        values::decode_optional(section.brep == nullptr ? std::nullopt : std::optional<const rasm_rhino_loft_section&>{section},
+            [](const rasm_rhino_loft_section& held) static {
+                return values::as<ON_Brep>(held.brep).and_then([&held](const ON_Brep& brep) { return values::present(brep.Trim(held.trim), values::Rhino_error::out_of_range); });
             }),
         values::decode_optional(section.planar ? std::optional<const rasm_rhino_plane&>{section.plane} : std::nullopt, values::plane_of));
 }
@@ -86,7 +86,7 @@ auto arguments_of(const rasm_rhino_loft& loft) -> std::expected<CArgsRhinoLoftEx
                 std::invoke(condition, arguments, decoded);
                 std::invoke(direction, arguments, tangent);
                 std::invoke(match, arguments, end.matches_tangent);
-                std::invoke(use, arguments, static_cast<int>(end.has_point));
+                std::invoke(use, arguments, end.has_point ? 1 : 0);
                 std::ranges::for_each(through, [&](const ON_3dPoint& at) { std::invoke(point, arguments, at); });
             },
             loft_conditions.decode(end.condition),
@@ -131,20 +131,16 @@ auto arguments_of(const rasm_rhino_loft& loft) -> std::expected<CArgsRhinoLoftEx
 
 auto make_loft(std::span<const rasm_rhino_loft_section> sections, CArgsRhinoLoftEx arguments, ON_SimpleArray<ON_Geometry*>& geometries) -> std::expected<void, values::Rhino_error> {
     ON_SimpleArray<ON_Geometry*> made;
-    auto discard = boost::scope::scope_exit{[&] { std::ranges::for_each(made, [](ON_Geometry* geometry) { const std::unique_ptr<ON_Geometry> released{geometry}; }); }};
+    const auto discard = boost::scope::scope_exit{[&made] { std::ranges::for_each(made, std::default_delete<ON_Geometry>{}); }};
     return values::require(sections.size() >= 2U, values::Rhino_error::out_of_range)
         .and_then([&] { return values::traverse(sections, loft_curve_of); })
         .and_then([&](const std::vector<std::unique_ptr<CRhinoLoftCurve>>& curves) {
-            ON_SimpleArray<const CRhinoLoftCurve*> inputs;
-            std::ranges::for_each(curves, [&](const std::unique_ptr<CRhinoLoftCurve>& curve) { inputs.Append(curve.get()); });
             arguments.SetAllowStartTangent(curves.front()->m_trim != nullptr);
             arguments.SetAllowEndTangent(curves.back()->m_trim != nullptr);
-            return values::require(RhinoSdkLoftEx(arguments, inputs, made) && made.Count() > 0, values::Rhino_error::declined);
+            return values::simple_array_of(curves, [](const std::unique_ptr<CRhinoLoftCurve>& curve) static -> const CRhinoLoftCurve* { return curve.get(); });
         })
-        .transform([&] {
-            geometries = std::move(made);
-            discard.set_active(false);
-        });
+        .and_then([&](ON_SimpleArray<const CRhinoLoftCurve*> inputs) { return values::require(RhinoSdkLoftEx(arguments, inputs, made) && made.Count() > 0, values::Rhino_error::declined); })
+        .transform([&] { geometries = std::move(made); });
 }
 
 }

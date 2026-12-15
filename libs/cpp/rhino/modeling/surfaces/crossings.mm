@@ -6,6 +6,7 @@
 #include <expected>
 #include <optional>
 #include <ranges>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -51,10 +52,9 @@ auto intersection(const ON_Surface& first, const ON_Surface& second, const rasm_
                                && std::ranges::all_of(limits, [](const std::optional<ON_Interval>& held) static { return !held || held->IsIncreasing(); }),
         values::Rhino_error::invalid)
         .and_then([&] {
-            const auto& [a_u, a_v, b_u, b_v] = limits;
             ON_ClassArray<ON_SSX_EVENT> crossings;
-            const auto count = first.IntersectSurface(
-                &second, crossings, options.tolerance, options.overlap, options.fitting, a_u ? &*a_u : nullptr, a_v ? &*a_v : nullptr, b_u ? &*b_u : nullptr, b_v ? &*b_v : nullptr);
+            const auto count =
+                std::apply([&](const auto&... held) { return first.IntersectSurface(&second, crossings, options.tolerance, options.overlap, options.fitting, (held ? &*held : nullptr)...); }, limits);
             const bool complete = count == crossings.Count() && std::ranges::all_of(crossings, [](const ON_SSX_EVENT& event) static {
                 return !event.IsCurveEvent() || (event.m_curve3d != nullptr && event.m_curveA != nullptr && event.m_curveB != nullptr);
             });

@@ -7,7 +7,6 @@
 #include <bit>
 #include <expected>
 #include <memory>
-#include <utility>
 
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
@@ -38,19 +37,15 @@ auto make_patches(const ON_SimpleArray<const ON_Curve*>& boundaries, const rasm_
 
 auto blend(const ON_SimpleArray<const ON_Curve*>& boundaries, const rasm_rhino_multi_blend& options, ON_SimpleArray<ON_Geometry*>& result) -> std::expected<void, values::Rhino_error> {
     ON_SimpleArray<ON_NurbsSurface*> patches;
-    const auto cleanup = boost::scope::scope_exit{[&] { std::ranges::for_each(patches, [](ON_NurbsSurface* surface) { const std::unique_ptr<ON_NurbsSurface> released{surface}; }); }};
+    const auto discard = boost::scope::scope_exit{[&patches] { std::ranges::for_each(patches, std::default_delete<ON_NurbsSurface>{}); }};
     return values::require(
         boundaries.Count() >= 3 && ON_IsValidPositiveNumber(options.tolerance) && options.spans > 0 && options.continuity >= 0 && options.continuity <= 2, values::Rhino_error::out_of_range)
         .and_then([&] { return make_patches(boundaries, options, patches); })
-        .and_then(
-            [&] { return values::require(patches.Count() > 0 && std::ranges::all_of(patches, [](const ON_NurbsSurface* patch) { return patch && patch->IsValid(); }), values::Rhino_error::invalid); })
         .and_then([&] {
-            ON_SimpleArray<ON_Geometry*> output;
-            return values::assign_range(output, patches).transform([&] {
-                result = std::move(output);
-                patches.Empty();
-            });
-        });
+            return values::require(
+                patches.Count() > 0 && std::ranges::all_of(patches, [](const ON_NurbsSurface* patch) { return patch != nullptr && patch->IsValid(); }), values::Rhino_error::invalid);
+        })
+        .and_then([&] { return values::assign_range(result, patches).transform([&] { patches.Empty(); }); });
 }
 
 }
