@@ -144,7 +144,7 @@ auto ruler_label(const scene::Reader& reader, const rasm_rhino_ruler& ruler, dou
             return found == marks.end() ? std::nullopt : std::optional{static_cast<double>(found - marks.begin())};
         };
         const auto tick = [&] { return std::round((value - evaluate(reader, rows.rails[ruler.rail].from)) / graduation.step); };
-        return marks.empty() ? (scene::equal(std::remainder(value, graduation.step), 0.0) ? std::optional{tick()} : std::nullopt) : marked();
+        return marks.empty() ? (scene::equal(value, value - std::remainder(value, graduation.step)) ? std::optional{tick()} : std::nullopt) : marked();
     };
     const auto label = [&](const rasm_rhino_graduation& graduation) {
         return index_of(graduation).transform([&](double index) { return scene::tick_writer_of(rows, graduation, document)({.value = value, .index = index}); });

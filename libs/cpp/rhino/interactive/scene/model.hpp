@@ -314,7 +314,7 @@ constexpr auto identical(const Value& left, const Value& right) noexcept -> bool
 
 constexpr auto equal(double left, double right) noexcept [[clang::nonallocating]] -> bool {
     const double gap = std::fabs(left - right);
-    return gap <= ON_ZERO_TOLERANCE || gap <= (std::fabs(left) + std::fabs(right)) * ON_RELATIVE_TOLERANCE;
+    return gap <= ON_ZERO_TOLERANCE || gap <= (std::fabs(left) + std::fabs(right)) * ON_SQRT_EPSILON;
 }
 
 inline auto scale_of(const rasm_rhino_component& component) -> Scale {

@@ -288,7 +288,7 @@ auto displacement_of(const Reader& reader, std::optional<const CRhinoDoc&> docum
         return indices_of(motion.components);
     }) | std::views::join | std::ranges::to<std::flat_set<std::uint32_t>>();
     const auto difference = [&reader, &list](std::uint32_t component) { return reader.value(component) - list.values[component].initial; };
-    const auto moved = [&difference](std::uint32_t component) { return !equal(difference(component), 0.0); };
+    const auto moved = [&reader, &list](std::uint32_t component) { return !equal(reader.value(component), list.values[component].initial); };
     const auto listed = [&written, &moved, still = std::ranges::none_of(written, moved)](std::uint32_t component) { return moved(component) || (still && component == *written.begin()); };
     const auto signed_text = [](double by, const ON_wString& shown) { return ON_wString{by > 0.0 ? L"+" : L""} + shown; };
     const auto slid = [&](std::uint32_t component) {
