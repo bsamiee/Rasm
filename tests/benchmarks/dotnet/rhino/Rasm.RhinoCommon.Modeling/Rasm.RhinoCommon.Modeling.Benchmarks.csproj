@@ -2,10 +2,14 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Benchmarks of Rasm.RhinoCommon.Modeling inside Rhino, covering isosurfaces, solid booleans, mesh crossings, proximity, sections, unrolling, lofts, sweeps, box search, and space morphs</Description>
+        <Description>Benchmarks of Rasm.RhinoCommon.Modeling inside Rhino, covering isosurfaces, solid booleans, mesh crossings, proximity, sections, unrolling, lofts, sweeps, box search, space morphs, and morph cages</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Rhino SDK">
+        <PackageReference Include="Grasshopper2" />
+    </ItemGroup>
 
     <ItemGroup Label="Mathematics">
         <PackageReference Include="HyperJet" /> <!-- Gyroid level field written over DScalar3 derivatives -->
