@@ -69,7 +69,7 @@
 
     <PropertyGroup Label="Restore">
         <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
-        <RestoreLockedMode>true</RestoreLockedMode>
+        <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode> <!-- Local restores rewrite locks after catalog edits and SDK moves; CI restores only what the locks hold -->
         <RestoreUseStaticGraphEvaluation>true</RestoreUseStaticGraphEvaluation>
         <RestoreEnableAnalyzerAssets>true</RestoreEnableAnalyzerAssets>
         <DisableImplicitAssetTargetFallback>true</DisableImplicitAssetTargetFallback>

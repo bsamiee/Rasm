@@ -188,7 +188,7 @@ Settings in force that depart from SDK defaults, root props meaning `Directory.B
 |  [08]   | `Nullable`, `CheckForOverflowUnderflow`                          | Root props      | Nullable analysis, checked arithmetic        |
 |  [09]   | `ImplicitUsings`                                                 | Root props      | SDK global usings                            |
 |  [10]   | `Frozen` and `Immutable` usings in place of `Generic`            | Root targets    | Immutable collections by default             |
-|  [11]   | `RestorePackagesWithLockFile`, `RestoreLockedMode`               | Root props      | Every restore matches its lock               |
+|  [11]   | `RestorePackagesWithLockFile`, `RestoreLockedMode`               | Root props      | Local restores write locks, CI matches them  |
 |  [12]   | `RestoreUseStaticGraphEvaluation`, `RestoreEnableAnalyzerAssets` | Root props      | Static-graph restore, analyzers in locks     |
 |  [13]   | `DisableImplicitAssetTargetFallback`, `NuGetAudit` `false`       | Root props      | No framework fallback, no audit fetch        |
 |  [14]   | `CentralPackageVersionOverrideEnabled` `false`                   | Catalog         | One version per package                      |
@@ -225,8 +225,8 @@ Facts the files cannot show:
 |  [07]   | `pack`               | Packable, or publishable `.rhp` and `.gha` | `dotnet pack` to a `.nupkg`, or a Yak archive                |
 |  [08]   | `install`            | Publishable `.rhp` and `.gha`              | `yak install` into Rhino                                     |
 |  [09]   | `nx-release-publish` | Release projects                           | `dotnet nuget push` or `yak push`                            |
-|  [10]   | `check`              | `rasm` from `Workspace.slnx`               | Locked `dotnet restore` of solution                          |
-|  [11]   | `upgrade`            | `rasm` from `Workspace.slnx`               | Catalog pin moves, then forced restore                       |
+|  [10]   | `check`              | `rasm` from `Workspace.slnx`               | `dotnet restore` of solution, locked in CI                   |
+|  [11]   | `upgrade`            | `rasm` from `Workspace.slnx`               | Catalog pin moves, then a restore re-resolving ranges        |
 
 Graph evaluation:
 - `MsbuildAnalyzer` evaluates every project in one process, registering the MSBuild of the SDK on `PATH`
@@ -323,12 +323,12 @@ Taraz.Analyzers:
 
 ## [08]-[CHANGES]
 
-Each sequence leaves the tree correct, where forced restore means `dotnet restore <path> --force-evaluate -p:RestoreLockedMode=false`:
+Each sequence leaves the tree correct. Restores outside CI rewrite every lock they change, so builds keep locks current and CI restores only what the committed locks hold:
 
 Add a library:
 1. Create `libs/dotnet/<category>/Rasm.<Name>/Rasm.<Name>.csproj` from the template in `[03]-[MANIFESTS]`
 2. Run `dotnet sln Workspace.slnx add <path>`, which places the project in folders matching its path
-3. Run the forced restore of the project to write its `packages.lock.json`
+3. Restore the project to write its `packages.lock.json`
 
 Add a Rhino plug-in:
 1. Create `products/apps/rhino/<Name>/<Name>.csproj` with `Version`, `Description`, and a new `PlugInId`
@@ -344,16 +344,16 @@ Add a dependency:
 2. Add a `packageSourceMapping` pattern in `NuGet.config` when the package comes from a feed other than nuget.org
 3. Add `PackageReference` to each project naming its types, under the same label
 4. Add a `Using` row keyed on the reference to root targets `Package Usings` when projects import its namespaces
-5. Run the forced restore of `Workspace.slnx` after any package or project reference edit, as one project's restore skips projects referencing it
+5. Restore `Workspace.slnx` after any package or project reference edit, as one project's restore skips projects referencing it
 
 Change a setting:
 1. Find its owner in `[01]-[LAYOUT]`, and widen it to the narrowest folder props reaching every project that needs it
 2. Write the property alone, never a tool default or a switch with a property form
-3. Run the forced restore of `Workspace.slnx` when the setting changes restore or package selection
+3. Restore `Workspace.slnx` when the setting changes restore or package selection
 
 Upgrade:
 1. Run `nx upgrade rasm`, which moves every catalog version and range property, then rewrites every lock file
-2. Move the SDK through a Forge input update in `flake.lock`, then run the forced restore of `Workspace.slnx` for SDK-implicit packages
+2. Move the SDK through a Forge input update in `flake.lock`, then restore `Workspace.slnx` for SDK-implicit packages
 3. Set `RhinoWindowsBuild` to a published Windows installer at least as recent as the SDK floor. Update the `RhinoSdkLine` range when needed and run `nx upgrade rasm`. Keep RhinoCommon and both Grasshopper packages on one release in the catalog and host script
 
 Add a suite:
@@ -368,7 +368,7 @@ Add a benchmark suite:
 ## [09]-[TRAPS]
 
 Cases that cost sessions time:
-- Locked restore fails `NU1004` after an SDK move or catalog edit -> run the forced restore of `Workspace.slnx`
+- CI restore fails `NU1004` -> a catalog edit or SDK move left a consumer's lock unwritten; restore `Workspace.slnx` and commit its locks
 - Editor and build disagree -> compare diagnostic ID, project, framework, and references, as builds and `dotnet format` run different Roslyn releases
 - Catalog edit reruns no task -> put properties in root props, as task hashes skip `Directory.Packages.props`
 - Second version of one package needed -> change the catalog row, never `VersionOverride` or `PackageVersion Update` in a project file

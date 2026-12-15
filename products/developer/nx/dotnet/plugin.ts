@@ -135,10 +135,10 @@ const plugin = Plugin({
                                         {
                                             verb: 'check',
                                             tool: 'dotnet',
-                                            target: { executor: 'nx:run-commands', options: { command: ['dotnet', 'restore', solution], cwd: root }, cache: true, inputs: [...declared, { runtime: 'dotnet --version' }], metadata: { description: `Verifies locked NuGet restore for ${solution}` } },
+                                            target: { executor: 'nx:run-commands', options: { command: ['dotnet', 'restore', solution], cwd: root }, cache: true, inputs: [...declared, { runtime: 'dotnet --version' }], metadata: { description: `Restores NuGet packages for ${solution}, writing its lock files outside CI` } },
                                         },
                                         context.upgrade({
-                                            options: { cwd: root, commands: [{ apply: move, preview: [...move, '--dry-run'], env: Analyzer.environment }, { apply: ['dotnet', 'restore', solution, '--force-evaluate', '-p:RestoreLockedMode=false'] }] },
+                                            options: { cwd: root, commands: [{ apply: move, preview: [...move, '--dry-run'], env: Analyzer.environment }, { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }] },
                                             inputs: Array.dedupe([...declared, ...upgrade.map((at) => NxWorkspace.fileset(at))]),
                                             description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow, then updates lock files`,
                                         }),
