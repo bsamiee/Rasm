@@ -17,8 +17,6 @@ internal static class EtoAppearance {
 
     // --- [READING]
 
-    internal const float CornerShare = 0.25f;
-
     [SupportedOSPlatformGuard("windows")]
     internal static bool Wpf(Widget widget) => widget.Platform.IsWpf;
 
@@ -32,7 +30,7 @@ internal static class EtoAppearance {
                 new TextFace { Family = font.FamilyName },
                 font.Size,
                 height,
-                height * CornerShare,
+                height * UI.Styling.Rounding.Standard.Share,
                 new QuantityFormat(CultureInfo.CurrentUICulture)) {
                 CodeFace = new TextFace { Family = FontFamilies.MonospaceFamilyName },
                 Choices = Wpf(control) ? Chosen() : [],

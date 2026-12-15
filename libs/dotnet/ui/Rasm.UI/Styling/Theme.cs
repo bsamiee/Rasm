@@ -29,9 +29,9 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
 
     public static Theme Neutral(Theme host)
         => host with {
-            Palette = ((host.Palette.Ground.Oklch.L - host.Palette.Ink.Oklch.L) switch {
-                < 0d => host.Palette with { Ground = new Unicolour("#2D2D2D"), Ink = Css.Gainsboro },
-                _ => host.Palette with { Ground = new Unicolour("#EBEBEB"), Ink = new Unicolour("#282828") },
+            Palette = (host.Palette.Dark switch {
+                true => host.Palette with { Ground = new Unicolour("#2D2D2D"), Ink = Css.Gainsboro },
+                false => host.Palette with { Ground = new Unicolour("#EBEBEB"), Ink = new Unicolour("#282828") },
             }) with { Accent = Css.RoyalBlue },
             Metrics = host.Metrics with { Control = 20f },
             Rounding = host.Rounding with { Share = 0.2f },
@@ -68,7 +68,7 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
             Seq((Level: Ink.Strong, Floor: floors.Strong), (Level: Ink.Soft, Floor: floors.Soft), (Level: Ink.Mark, Floor: floors.Mark))
                 .Traverse(held => Floored(held.Level, ink, ground, held.Floor).Map(shade => (held.Level, shade))).As(),
             Reaching(PaletteHue.Accent, Palette.Accent, ground, floors.Mark),
-            Stem(types[TypeRole.Label]))
+            types[TypeRole.Label].Stem)
             .Apply(static (_, inks, accent, stem) => (Inks: toHashMap(inks), Accent: accent, Stem: stem))
             .As()
             .Map(held => new SolvedTheme(
@@ -100,14 +100,6 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
         => Brent.TryFindRoot(alpha => new Unicolour(Palette.Gamut, ColourSpace.Rgb, strong.Rgb.Tuple, alpha).Blend(ground, BlendMode.Normal).Difference(ground, DeltaE.Ok) - steps * Palette.Distinction, 0d, 1d, PaneColors.Accuracy, PaneColors.Iterations, out double opacity)
             ? opacity
             : 1d;
-
-    private static Fin<float> Stem(SolvedType label)
-        => label.Face.Family.ToFin(Fault.Of(UIReason.Missing, label.Face)).Bind(family =>
-            new SKFontStyle(label.Face.Weight.IfNone(SKFontStyleWeight.Normal), label.Face.Width.IfNone(SKFontStyleWidth.Normal), label.Face.Italic.Exists(identity) ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright)
-                .Using(style => Optional(SKFontManager.Default.MatchFamily(family, style)))
-                .Bind(typeface => typeface.Using(held => new SKFont(held, label.Size).Using(static font => Optional(font.GetGlyphPath(font.GetGlyph('l'))).Map(static path => path.Using(static outline => outline.TightBounds.Width)))))
-                .Filter(static width => width > 0f)
-                .ToFin(Fault.Of(UIReason.Missing, family)));
 }
 
 public sealed record Elevation(float Drop, float Spread, float Strength);

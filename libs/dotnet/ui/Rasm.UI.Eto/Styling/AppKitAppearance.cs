@@ -45,7 +45,7 @@ internal static class AppKitAppearance {
                     new TextFace { Family = Optional(NSFont.SystemFontOfSize(NSFont.SystemFontSize)).Map(static font => font.FamilyName) },
                     (float)NSFont.SystemFontSize,
                     height,
-                    height * EtoAppearance.CornerShare,
+                    height * Rounding.Standard.Share,
                     new QuantityFormat(CultureInfo.CurrentUICulture)) {
                     CodeFace = new TextFace { Family = Optional(NSFont.MonospacedSystemFont(NSFont.SystemFontSize, NSFontWeight.Regular)).Map(static font => font.FamilyName) },
                     Choices = toHashSet(Seq(

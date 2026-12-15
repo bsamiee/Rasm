@@ -67,22 +67,21 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
 
 [SmartEnum]
 public sealed partial class StyleLength {
-    public static readonly StyleLength Extent = new(inherited: false, static _ => None);
-    public static readonly StyleLength Measure = new(inherited: false, static _ => new Length.Points(float.PositiveInfinity));
-    public static readonly StyleLength Reach = new(inherited: false, static _ => None);
-    public static readonly StyleLength Inset = new(inherited: false, static _ => None);
-    public static readonly StyleLength Gap = new(inherited: false, static _ => None);
-    public static readonly StyleLength Radius = new(inherited: false, static _ => None);
-    public static readonly StyleLength Stroke = new(inherited: false, static _ => new Length.Stems(1f));
-    public static readonly StyleLength Icon = new(inherited: true, static metrics => new Length.Controls((float)metrics.Icon));
-    public static readonly StyleLength Spacing = new(inherited: false, static _ => new Length.Controls(4f / 3f));
-    public static readonly StyleLength Slop = new(inherited: false, static _ => new Length.Gaps(Styling.Gap.Row));
-    public static readonly StyleLength EdgeFade = new(inherited: false, static _ => None);
+    public static readonly StyleLength Extent = new(inherited: false, @default: None);
+    public static readonly StyleLength Measure = new(inherited: false, @default: new Length.Points(float.PositiveInfinity));
+    public static readonly StyleLength Reach = new(inherited: false, @default: None);
+    public static readonly StyleLength Inset = new(inherited: false, @default: None);
+    public static readonly StyleLength Gap = new(inherited: false, @default: None);
+    public static readonly StyleLength Radius = new(inherited: false, @default: None);
+    public static readonly StyleLength Stroke = new(inherited: false, @default: new Length.Stems(1f));
+    public static readonly StyleLength Icon = new(inherited: true, @default: new Length.Icons(1f));
+    public static readonly StyleLength Spacing = new(inherited: false, @default: new Length.Controls(4f / 3f));
+    public static readonly StyleLength Slop = new(inherited: false, @default: new Length.Gaps(Styling.Gap.Row));
+    public static readonly StyleLength EdgeFade = new(inherited: false, @default: None);
 
     internal bool Inherited { get; }
 
-    [UseDelegateFromConstructor]
-    public partial Option<Length> Default(Metrics metrics);
+    public Option<Length> Default { get; }
 }
 
 [SmartEnum]
@@ -119,7 +118,6 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     private static readonly Length s_control = new Length.Controls(1f);
     private static readonly Length s_tall = new Length.Controls(7f / 6f);
     private static readonly Length s_halfRow = new Measure(Gap.Row, 0.5f);
-    private static readonly Length s_icon = new Length.Controls((float)new Metrics(Control: 0f).Icon);
 
     // --- [FACES]
 
@@ -208,7 +206,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             Fills = Solid(s_fill),
             Strokes = Seq(new Stroke(s_mark)),
             Text = s_strong,
-            Lengths = [(StyleLength.Extent, s_icon)],
+            Lengths = [(StyleLength.Extent, new Length.Icons(1f))],
             States = Checked(s_chosen),
         }),
         (StyleRole.Switch, new ViewStyle {
@@ -258,7 +256,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Spinner, ViewStyle.Unpainted with {
             Strokes = Seq(new Stroke(s_accent)),
             Shape = s_pill,
-            Lengths = [(StyleLength.Extent, s_icon), (StyleLength.Stroke, new Length.Stems(2f))],
+            Lengths = [(StyleLength.Extent, new Length.Icons(1f)), (StyleLength.Stroke, new Length.Stems(2f))],
             States = [(StyleState.Busy, ViewStyle.Unpainted with {
                 Fills = Seq(Material.Drawn.Validated(
                     "uniform float2 size; uniform float time; layout(color) uniform half4 tint; half4 main(float2 p) { float2 c = p - size * 0.5; float r = min(size.x, size.y) * 0.5; half ring = half(1.0 - smoothstep(r * 0.12, r * 0.12 + 1.0, abs(length(c) - r * 0.72))); half tail = half(fract(atan(c.y, c.x) * 0.15915494 - time)); half a = tint.a * ring * tail; return half4(tint.rgb * a, a); }",

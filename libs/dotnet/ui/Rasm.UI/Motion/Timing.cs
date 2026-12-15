@@ -22,9 +22,9 @@ public sealed record Timing {
             none: static _ => new Timing { Tone = s_cut, Fade = s_cut, Move = s_cut, Hue = s_cut, Throw = s_cut });
 }
 
-[SmartEnum]
+[SmartEnum<int>]
 public sealed partial class MotionLevel {
-    public static readonly MotionLevel Full = new(), Less = new(), None = new();
+    public static readonly MotionLevel Full = new(2), Less = new(1), None = new(0);
 }
 
 public closed record Entrance {

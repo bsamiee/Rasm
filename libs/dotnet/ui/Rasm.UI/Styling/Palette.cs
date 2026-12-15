@@ -16,6 +16,8 @@ public sealed record Palette(Unicolour Ground, Unicolour Ink, Unicolour Accent) 
     public (int Rest, int Hover, int Press) Fills { get; init; } = (2, 4, 6);
     public Fraction Faint { get; init; } = new(0.38f);
     public Configuration Gamut { get; init; } = Configuration.Default;
+
+    public bool Dark => Ground.Oklch.L < Ink.Oklch.L;
 }
 
 public readonly record struct Hue(double Degrees);

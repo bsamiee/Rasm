@@ -4,6 +4,7 @@ using Rasm.UI.Hosting;
 using Rasm.UI.Media;
 using Rasm.UI.Motion;
 using Rasm.UI.Typography;
+using SkiaSharp;
 using SuperLinq;
 using Wacton.Unicolour;
 
@@ -24,8 +25,10 @@ public sealed record SolvedTheme {
         (Theme, Host, Floors, Ground, Inks, Accent, Types, Stem) = (theme, host, floors, ground, inks, accent, types, stem);
         Fills = [(StyleState.Rest, fills.Rest), (StyleState.Hovered, fills.Hover), (StyleState.Pressed, fills.Press), (StyleState.Dragged, fills.Press), (StyleState.Disabled, 0d)];
         Control = theme.Metrics.Control;
-        Dark = theme.Palette.Ground.Oklch.L < theme.Palette.Ink.Oklch.L;
-        Motion = host.Choices.Contains(DisplayChoice.LessMotion) && theme.Motion == MotionLevel.Full ? MotionLevel.Less : theme.Motion;
+        Motion = MotionLevel.Get(int.Min(theme.Motion.Key, host.Choices.Contains(DisplayChoice.LessMotion) switch {
+            true => MotionLevel.Less.Key,
+            false => MotionLevel.Full.Key,
+        }));
         Timing = theme.Timing.At(Motion);
         Seq<Unicolour> hues = s_categorical.Map(colour => new Unicolour(theme.Palette.Gamut, ColourSpace.Oklch, colour.Oklch switch {
             { IsAchromatic: true } => (accent.Oklch.L, 0d, 0d),
@@ -38,7 +41,7 @@ public sealed record SolvedTheme {
     public HostAppearance Host { get; }
     public float Control { get; }
     public float Stem { get; }
-    public bool Dark { get; }
+    public bool Dark => Theme.Palette.Dark;
     public MotionLevel Motion { get; }
     public Timing Timing { get; }
 
@@ -58,6 +61,7 @@ public sealed record SolvedTheme {
         => length switch {
             Length.Gaps { Measure: var measure } => this[measure.Gap] * measure.Times,
             Length.Controls { Times: var times } => Control * times,
+            Length.Icons { Times: var times } => Control * (float)Theme.Metrics.Icon * times,
             Length.Stems { Times: var times } => Stem * times,
             Length.Points { Value: var value } => value,
         };
@@ -114,7 +118,15 @@ public sealed record SolvedTheme {
             .IfNone(chosen);
 }
 
-public sealed record SolvedType(TextFace Face, float Size, Ink Ink, float Tracking, TextCase Case, bool Tabular);
+public sealed record SolvedType(TextFace Face, float Size, Ink Ink, float Tracking, TextCase Case, bool Tabular) {
+    internal Fin<float> Stem
+        => Face.Family.ToFin(Fault.Of(UIReason.Missing, Face)).Bind(family =>
+            new SKFontStyle(Face.Weight.IfNone(SKFontStyleWeight.Normal), Face.Width.IfNone(SKFontStyleWidth.Normal), Face.Italic.Exists(identity) ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright)
+                .Using(style => Optional(SKFontManager.Default.MatchFamily(family, style)))
+                .Bind(typeface => typeface.Using(held => new SKFont(held, Size).Using(static font => Optional(font.GetGlyphPath(font.GetGlyph('l'))).Map(static path => path.Using(static outline => outline.TightBounds.Width)))))
+                .Filter(static width => width > 0f)
+                .ToFin(Fault.Of(UIReason.Missing, family)));
+}
 
 public sealed record PaneColors {
 

@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
-using Rasm.UI.Editing.Values;
 using Rasm.UI.Media;
 using Rasm.UI.Motion;
 using Rasm.UI.Typography;
@@ -20,9 +19,11 @@ internal sealed record RoleStyle {
 
     // --- [CONSTRUCTION]
 
-    internal RoleStyle(SolvedTheme theme, PaneColors colors, StyleSheet sheet, StyleRole role, HashSet<StyleState> stated, Option<RoleStyle> enclosing, Option<Hue> tint) {
+    internal RoleStyle(SolvedTheme theme, PaneColors colors, StyleSheet sheet, StyleRole role, HashSet<StyleState> stated, Option<RoleStyle> enclosing, Option<Hue> tint, Option<MotionLevel> motion) {
         (Solved, Colors, Role, Enclosing) = (theme, colors, role, enclosing);
         Accent = (tint || enclosing.Map(static held => held.Accent)).IfNone(() => new Hue(theme.Theme.Palette.Accent.Oklch.H));
+        MotionLevel inherited = enclosing.Map(static over => over.Motion).IfNone(theme.Motion);
+        Motion = motion.Map(level => MotionLevel.Get(int.Min(level.Key, inherited.Key))).IfNone(inherited);
         States = stated
             .Union(enclosing.Map(static held => held.States.Filter(static state => state.Inherited)).IfNone([]))
             .Union(theme.Host.Choices.Map(static choice => choice.Map(
@@ -30,7 +31,8 @@ internal sealed record RoleStyle {
                 lessTransparency: StyleState.LessTransparency,
                 lessMotion: StyleState.LessMotion,
                 withoutColor: StyleState.WithoutColor)))
-            .Union(theme.Dark ? HashSet(StyleState.Dark) : HashSet<StyleState>());
+            .Union(theme.Dark ? HashSet(StyleState.Dark) : HashSet<StyleState>())
+            .Union(Motion == MotionLevel.Full ? HashSet<StyleState>() : HashSet(StyleState.LessMotion));
         ViewStyle row = Monoid.combine(role.Lineage.Rev().Choose(sheet.Styles.Find));
         bool under = enclosing.Exists(static held => held.States.Contains(StyleState.Disabled) && !held.Phase.Has(StyleState.Disabled));
         bool dims = !under && States.Contains(StyleState.Disabled) && !row.States.ContainsKey(StyleState.Disabled);
@@ -40,13 +42,7 @@ internal sealed record RoleStyle {
         Seq<ViewStyle> applied = ranked.Choose(row.States.Find).Strict();
         ViewStyle combined = Monoid.combine(row.Cons(applied + applied.Bind(outer => ranked.Choose(outer.States.Find))));
         Cascaded = States.Contains(StyleState.LessTransparency)
-            ? combined with {
-                Fills = combined.Fills.Map(static fills => fills.Map(static fill => fill switch {
-                    Material.Solid solid => solid with { Color = solid.Color with { Alpha = Fraction.MaxValue } },
-                    Material.Gradient or Material.Drawn or Material.Hatch or Material.Skin or Material.Noise or Material.Image or Material.Art => fill,
-                }).Strict()),
-                Backdrop = combined.Backdrop.Map(static Styling.Backdrop (_) => new Styling.Backdrop.Solid()),
-            }
+            ? combined with { Backdrop = combined.Backdrop.Map(static Styling.Backdrop (_) => new Styling.Backdrop.Solid()) }
             : combined;
         Fills = Cascaded.Fills.IfNone([]);
         Strokes = Cascaded.Strokes.IfNone([]);
@@ -69,6 +65,7 @@ internal sealed record RoleStyle {
     internal SolvedType Type { get; }
     internal TextFace Face { get; }
     internal Option<TimingCurve> Transition => Cascaded.Transition;
+    internal MotionLevel Motion { get; }
     internal float Opacity { get; }
     internal float Overhang { get; }
     internal float HalfStroke { get; }
@@ -146,8 +143,8 @@ internal sealed record RoleStyle {
 }
 
 internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet Sheet, RoleStyle Enclosing, SKColorF Background) {
-    private readonly ConcurrentDictionary<(StyleRole Role, HashSet<StyleState> States, Option<Hue> Tint), RoleStyle> _resolved = new();
-    private readonly ConcurrentDictionary<(Option<StyleRole> Role, HashSet<StyleState> States, bool Inherits, bool Backs, Option<Hue> Tint), Cascade> _entered = new();
+    private readonly ConcurrentDictionary<(StyleRole Role, HashSet<StyleState> States, Option<Hue> Tint, Option<MotionLevel> Motion), RoleStyle> _resolved = new();
+    private readonly ConcurrentDictionary<(Option<StyleRole> Role, HashSet<StyleState> States, bool Inherits, bool Backs, Option<Hue> Tint, Option<MotionLevel> Motion), Cascade> _entered = new();
 
     private Cascade(Cascade original)
         => (Theme, Colors, Sheet, Enclosing, Background, _resolved, _entered) = (original.Theme, original.Colors, original.Sheet, original.Enclosing, original.Background, new(), new());
@@ -162,16 +159,16 @@ internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet 
         StyleSheet sheet = StyleSheet.Base
             .Combine(new StyleSheet(toHashMap(toSeq(Tier.Items).Map(held => (held.Role, new ViewStyle { Lengths = [(StyleLength.Inset, theme[held].Inset)] })))))
             .Combine(theme.Theme.Rules);
-        return new(theme, colors, sheet, new RoleStyle(theme, colors, sheet, tier.Role, [], None, None), colors.Ground.ToSKColorF().WithAlpha((float)colors.Opacity));
+        return new(theme, colors, sheet, new RoleStyle(theme, colors, sheet, tier.Role, [], None, None, None), colors.Ground.ToSKColorF().WithAlpha((float)colors.Opacity));
     }
 
-    internal RoleStyle Resolve(StyleRole role, HashSet<StyleState> states) => Resolved(role, states, None);
+    internal RoleStyle Resolve(StyleRole role, HashSet<StyleState> states) => Resolved(role, states, None, None);
 
     internal Cascade Entered(View node)
         => (node.Style.Rules.Styles.IsEmpty ? this : this with { Sheet = Sheet.Combine(node.Style.Rules) }) switch {
-            var sheeted when node.Style is { Role.IsNone: true, States.IsEmpty: true, Tint.IsNone: true } => sheeted,
-            var sheeted => sheeted._entered.GetOrAdd((node.Style.Role, node.Style.States, node.InheritsStates, node.AcceptsBackground, node.Style.Tint), static (key, held) => {
-                RoleStyle style = held.Resolved(key.Role.IfNone(held.Enclosing.Role), key.Inherits ? key.States.Union(held.Enclosing.States) : key.States, key.Tint);
+            var sheeted when node.Style is { Role.IsNone: true, States.IsEmpty: true, Tint.IsNone: true, Motion.IsNone: true } => sheeted,
+            var sheeted => sheeted._entered.GetOrAdd((node.Style.Role, node.Style.States, node.InheritsStates, node.AcceptsBackground, node.Style.Tint, node.Style.Motion), static (key, held) => {
+                RoleStyle style = held.Resolved(key.Role.IfNone(held.Enclosing.Role), key.Inherits ? key.States.Union(held.Enclosing.States) : key.States, key.Tint, key.Motion);
                 return held with {
                     Sheet = key.Role.Map(_ => style.Cascaded.Within).Filter(static within => !within.IsEmpty).Map(within => held.Sheet.Combine(new StyleSheet(within))).IfNone(held.Sheet),
                     Enclosing = style,
@@ -181,6 +178,6 @@ internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet 
             }, sheeted),
         };
 
-    private RoleStyle Resolved(StyleRole role, HashSet<StyleState> states, Option<Hue> tint)
-        => _resolved.GetOrAdd((role, states, tint), static (key, held) => new RoleStyle(held.Theme, held.Colors, held.Sheet, key.Role, key.States, held.Enclosing, key.Tint), this);
+    private RoleStyle Resolved(StyleRole role, HashSet<StyleState> states, Option<Hue> tint, Option<MotionLevel> motion)
+        => _resolved.GetOrAdd((role, states, tint, motion), static (key, held) => new RoleStyle(held.Theme, held.Colors, held.Sheet, key.Role, key.States, held.Enclosing, key.Tint, key.Motion), this);
 }
