@@ -78,22 +78,16 @@ public sealed record MeshPairs : MeshContact<IntersectingMeshPair> {
     public bool Fast { get; init; }
 
     public override IO<Seq<IntersectingMeshPair>> Run(Conditions conditions, Sets<Mesh> meshes)
-        => from token in Indexed(meshes)
-           from pairs in IO.lift(() => (Answered: Intersection.MeshMeshPredicate(meshes.Operands.First, meshes.Operands.Second, conditions.Tolerances.MeshIntersection, Fast, out IntersectingMeshPair[] pairs,
-               textLog: null, token), Pairs: pairs, token.IsCancellationRequested) switch {
-                   (_, _, true) => Fin.Fail<Seq<IntersectingMeshPair>>(Errors.Cancelled),
-                   (_, var rows, false) => Fin.Succ(Conversions.Rows(rows)),
-               })
-           select pairs;
+        => Indexed(meshes).Bind(token => IO.lift(() => Settled(token,
+            Intersection.MeshMeshPredicate(meshes.Operands.First, meshes.Operands.Second, conditions.Tolerances.MeshIntersection, Fast, out IntersectingMeshPair[] pairs, textLog: null, token)
+                ? Conversions.Rows(pairs)
+                : [])));
 
     public override IO<bool> Any(Conditions conditions, Sets<Mesh> meshes)
-        => from token in Indexed(meshes)
-           from any in IO.lift(() => (Answered: Intersection.MeshMeshPredicate(meshes.Operands.First, meshes.Operands.Second, conditions.Tolerances.MeshIntersection, Fast, textLog: null, token),
-               token.IsCancellationRequested) switch {
-                   (_, true) => Fin.Fail<bool>(Errors.Cancelled),
-                   (var answered, false) => Fin.Succ(answered),
-               })
-           select any;
+        => Indexed(meshes).Bind(token => IO.lift(() => Settled(token,
+            Intersection.MeshMeshPredicate(meshes.Operands.First, meshes.Operands.Second, conditions.Tolerances.MeshIntersection, Fast, textLog: null, token))));
+
+    private static Fin<T> Settled<T>(CancellationToken token, T answer) => token.IsCancellationRequested ? Errors.Cancelled : answer;
 
     private static IO<CancellationToken> Indexed(Sets<Mesh> meshes)
         => from token in cancelToken
@@ -106,14 +100,10 @@ public sealed record MeshClashes([property: Range(0d, double.MaxValue)] double D
     public int MaximumEvents { get; init; } = 1;
 
     public override IO<Seq<MeshClash>> Run(Conditions conditions, Sets<Mesh> meshes)
-        => from limits in IO.lift((
-               Fault.Unless(Distance is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, Distance),
-               Fault.Unless(MaximumEvents >= 1, RhinoReason.OutOfRange, MaximumEvents)).Apply(static (_, _) => unit).As())
-           from clashes in IO.lift(() => meshes switch {
-               Sets<Mesh>.Within within => Distinct(within.Items, toSeq(MeshClash.Search(within.Items, within.Items, Distance, MaximumEvents))),
-               Sets<Mesh>.Between between => toSeq(MeshClash.Search(between.First, between.Second, Distance, MaximumEvents)).Filter(static clash => clash.MeshA is not null).Strict(),
-           })
-           select clashes;
+        => IO.lift(() => Fault.Unless(Validator.TryValidateObject(this, new(this), validationResults: null, validateAllProperties: true), RhinoReason.OutOfRange, this).Map(_ => meshes switch {
+            Sets<Mesh>.Within within => Distinct(within.Items, toSeq(MeshClash.Search(within.Items, within.Items, Distance, MaximumEvents))),
+            Sets<Mesh>.Between between => toSeq(MeshClash.Search(between.First, between.Second, Distance, MaximumEvents)).Filter(static clash => clash.MeshA is not null).Strict(),
+        }));
 
     public override IO<bool> Any(Conditions conditions, Sets<Mesh> meshes) => (this with { MaximumEvents = 1 }).Run(conditions, meshes).Map(static clashes => !clashes.IsEmpty);
 

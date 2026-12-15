@@ -39,8 +39,9 @@ public sealed record MassProperties<T> where T : class, IDisposable {
     // --- [RUN]
 
     public IO<MassReport<T>> Run(Conditions conditions, Seq<MassSubject> subjects)
-        => (from densities in IO.lift(subjects.Map(static (subject, index) => (subject.Density, Index: index))
-                .Traverse(static row => Fault.Unless(row.Density is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, row.Density, row.Index)).As())
+        => (from densities in IO.lift(subjects.Map(static (subject, index) => (Subject: subject, Index: index))
+                .Traverse(static row => Fault.Unless(Validator.TryValidateObject(row.Subject, new(row.Subject), validationResults: null, validateAllProperties: true), RhinoReason.OutOfRange,
+                    row.Subject.Density, row.Index)).As())
             from parts in Products.Transfer(subjects.Map((subject, index) => Placed(conditions.Tolerances, subject, index)))
             let measured = parts.Flatten().Strict()
             from held in Products.Acquired(IO.pure(measured))
@@ -55,20 +56,19 @@ public sealed record MassProperties<T> where T : class, IDisposable {
             SubD subd => subject.Limit.Match(Some: options => Products.Acquired(Products.Of<GeometryBase>(() => subd.ToBrep(options))), None: () => IO.pure<GeometryBase>(subd)),
             var geometry => IO.pure(geometry),
         })
-            from placed in (subject.Placements.IsEmpty, _moved.Filter(_ => subject.Placements.Exists(Similar))) switch {
-                (true, _) => _compute(this, tolerances, source, index).Map(static part => Seq(part)),
-                (false, { IsSome: true } moving) => from computed in Products.Acquired(_compute(this, tolerances, source, index))
-                                                    from parts in Products.Transfer(subject.Placements.Map(xform => Similar(xform)
-                                                        ? Moved(computed, moving, xform)
-                                                        : Recomputed(tolerances, source, xform, index)))
-                                                    select parts,
-                (false, _) => Products.Transfer(subject.Placements.Map(xform => Recomputed(tolerances, source, xform, index))),
+            from placed in subject.Placements switch {
+                { IsEmpty: true } => _compute(this, tolerances, source, index).Map(static part => Seq(part)),
+                var placements => _moved.Filter(_ => placements.Exists(Similar))
+                    .Map(move => from computed in Products.Acquired(_compute(this, tolerances, source, index))
+                                 from parts in Products.Transfer(placements.Map(xform => Similar(xform) ? Moved(computed, move, xform) : Recomputed(tolerances, source, xform, index)))
+                                 select parts)
+                    .IfNone(() => Products.Transfer(placements.Map(xform => Recomputed(tolerances, source, xform, index)))),
             }
             select placed).Bracket();
 
-    private IO<T> Moved(T computed, Option<Func<T, Transform, bool>> moving, Transform xform)
+    private IO<T> Moved(T computed, Func<T, Transform, bool> move, Transform xform)
         => (from copy in Products.Acquired(Products.Of(() => _weighted([computed], [1d])))
-            from moved in Products.Accepted(() => moving.Exists(move => move(copy, xform)))
+            from moved in Products.Accepted(() => move(copy, xform))
             select copy).BracketFail();
 
     private IO<T> Recomputed(Tolerances tolerances, GeometryBase source, Transform xform, int index)

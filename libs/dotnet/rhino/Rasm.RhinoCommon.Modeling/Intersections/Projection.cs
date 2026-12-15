@@ -9,7 +9,7 @@ namespace Rasm.RhinoCommon.Modeling.Intersections;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record RayHit(int Target, ComponentIndex Component, Point3d Point, Option<Vector3d> Normal, double Distance);
+public sealed record RayHit(int Target, Option<ComponentIndex> Component, Point3d Point, Option<Vector3d> Normal, double Distance);
 
 public sealed record RayCast(IterableNE<Ray3d> Rays) {
     [Range(1, 1000)]
@@ -18,12 +18,12 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
     public bool HonorTrims { get; init; } = true;
 
     public IO<Seq<Seq<RayHit>>> Run(Conditions conditions, Seq<GeometryBase> targets)
-        => (from reflections in IO.lift(Fault.Unless(Reflections is >= 1 and <= 1000, RhinoReason.OutOfRange, Reflections))
+        => (from reflections in IO.lift(Fault.Unless(Validator.TryValidateObject(this, new(this), validationResults: null, validateAllProperties: true), RhinoReason.OutOfRange, Reflections))
             from lowered in Products.Each(targets.Map((target, index) => Lowered(target, index)))
             let meshes = lowered.Choose(static row => row.Geometry is Mesh mesh ? Some((row.Target, Mesh: mesh)) : None).Strict()
             let shootable = lowered.Filter(static row => row.Geometry is not Mesh).Strict()
             from single in IO.lift(Fault.Unless(Reflections is 1 || meshes.IsEmpty, RhinoReason.Unsupported, (Reflections, ObjectType.Mesh)))
-            from rays in IO.pure(toSeq(Rays).Strict())
+            let rays = toSeq(Rays).Strict()
             from cast in Products.OnGeometry(targets, IO.lift(() =>
                 from parameters in meshes.Traverse(mesh => Conversions.Required(Intersection.MeshRays(mesh.Mesh, rays, true), subject: (mesh.Target, ObjectType.Mesh))
                     .Map(answered => (mesh.Target, mesh.Mesh, Parameters: toSeq(answered)))).As()
@@ -65,14 +65,14 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
     private static Fin<RayHit> Hit((int Target, GeometryBase Geometry, Point3d Point, Option<int> Face) candidate, double distance)
         => Closest.Foot(candidate.Geometry, candidate.Point, None).Map(foot => new RayHit(
             candidate.Target,
-            candidate.Face.Map(static face => new ComponentIndex(ComponentIndexType.BrepFace, face)).IfNone(() => Conversions.Unset(foot.Bind(static held => held.Component))),
+            candidate.Face.Map(static face => new ComponentIndex(ComponentIndexType.BrepFace, face)) | foot.Bind(static held => held.Component),
             candidate.Point,
             foot.Bind(static held => held.Normal),
             distance));
 }
 
 public sealed record ProjectedCurves(params Seq<Curve> Values) : Shapes<Curve>(Values) {
-    public Seq<Option<int>> Targets { get; init; }
+    public Seq<int> Targets { get; init; }
 }
 
 public closed record Projection : IOperation<Seq<Curve>, ProjectedCurves> {
@@ -120,7 +120,7 @@ public closed record Projection : IOperation<Seq<Curve>, ProjectedCurves> {
                         RhinoReason.Mismatched, (projected.Values.Count, projected.Out.Sources.Count, projected.Out.Targets.Count))
                     .Map(_ => new ProjectedCurves(projected.Values) {
                         Sources = projected.Out.Sources.Map(static source => Seq(source)).Strict(),
-                        Targets = projected.Out.Targets.Map(static target => Some(target)).Strict(),
+                        Targets = projected.Out.Targets,
                     }))),
             OnPlane { Along.IsNone: true } held => Each(curves, curve => Products.Of(() => Curve.ProjectToPlane(curve, held.Plane)).Map(static projected => Seq(projected))),
             OnPlane held => IO.lift(held.Xform).Bind(xform => Each(curves, curve => (from copy in Products.Acquired(Products.Copied(curve))

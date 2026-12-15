@@ -72,13 +72,13 @@ public closed record AnalyticCrossing {
             },
             LineSphere held => Intersection.LineSphere(held.Line, held.Sphere, out Point3d at, out Point3d other) switch {
                 LineSphereIntersection.None => [],
-                LineSphereIntersection.Single => Hits(1, at, other),
-                LineSphereIntersection.Multiple => Hits(2, at, other),
+                LineSphereIntersection.Single => Points(at),
+                LineSphereIntersection.Multiple => Points(at, other),
             },
             LineCylinder held => Intersection.LineCylinder(held.Line, held.Cylinder, out Point3d at, out Point3d other) switch {
                 LineCylinderIntersection.None => [],
-                LineCylinderIntersection.Single => Hits(1, at, other),
-                LineCylinderIntersection.Multiple => Hits(2, at, other),
+                LineCylinderIntersection.Single => Points(at),
+                LineCylinderIntersection.Multiple => Points(at, other),
                 LineCylinderIntersection.Overlap => [new CrossingShape.Coincident()],
             },
             LineBox held => Intersection.LineBox(held.Line, held.Box, tolerances.Absolute, out Interval span)
@@ -89,7 +89,7 @@ public closed record AnalyticCrossing {
                 (false, true) => [new CrossingShape.Coincident()],
                 (false, false) => [],
             },
-            PlanePlanePlane held => Intersection.PlanePlanePlane(held.First, held.Second, held.Third, out Point3d at) ? Hits(1, at, at) : [],
+            PlanePlanePlane held => Intersection.PlanePlanePlane(held.First, held.Second, held.Third, out Point3d at) ? Points(at) : [],
             PlaneCircle held => Intersection.PlaneCircle(held.Plane, held.Circle, out double first, out double second) switch {
                 PlaneCircleIntersection.None or PlaneCircleIntersection.Parallel => [],
                 PlaneCircleIntersection.Tangent => [new CrossingShape.Point(held.Circle.PointAt(first), [first])],
@@ -98,31 +98,31 @@ public closed record AnalyticCrossing {
             },
             PlaneSphere held => Intersection.PlaneSphere(held.Plane, held.Sphere, out Circle circle) switch {
                 PlaneSphereIntersection.None => [],
-                PlaneSphereIntersection.Point => Hits(1, circle.Center, circle.Center),
+                PlaneSphereIntersection.Point => Points(circle.Center),
                 PlaneSphereIntersection.Circle => [new CrossingShape.Circular(circle)],
             },
             PlaneBox held => Intersection.PlaneBoundingBox(held.Plane, held.Box, out Polyline polyline) ? [new CrossingShape.Polygonal(polyline)] : [],
             CircleCircle held => Intersection.CircleCircle(held.First, held.Second, out Point3d at, out Point3d other) switch {
                 CircleCircleIntersection.None => [],
-                CircleCircleIntersection.Single => Hits(1, at, other),
-                CircleCircleIntersection.Multiple => Hits(2, at, other),
+                CircleCircleIntersection.Single => Points(at),
+                CircleCircleIntersection.Multiple => Points(at, other),
                 CircleCircleIntersection.Overlap => [new CrossingShape.Coincident()],
             },
             ArcArc held => Intersection.ArcArc(held.First, held.Second, out Point3d at, out Point3d other) switch {
                 ArcArcIntersection.None => [],
-                ArcArcIntersection.Single => Hits(1, at, other),
-                ArcArcIntersection.Multiple => Hits(2, at, other),
+                ArcArcIntersection.Single => Points(at),
+                ArcArcIntersection.Multiple => Points(at, other),
                 ArcArcIntersection.Overlap => [new CrossingShape.Coincident()],
             },
             SphereSphere held => Intersection.SphereSphere(held.First, held.Second, out Circle circle) switch {
                 SphereSphereIntersection.None => [],
-                SphereSphereIntersection.Point => Hits(1, circle.Center, circle.Center),
+                SphereSphereIntersection.Point => Points(circle.Center),
                 SphereSphereIntersection.Circle => [new CrossingShape.Circular(circle)],
                 SphereSphereIntersection.Overlap => [new CrossingShape.Coincident()],
             },
         };
 
-    private static Seq<CrossingShape> Hits(int count, Point3d first, Point3d second) => Seq(first, second).Take(count).Map(static at => (CrossingShape)new CrossingShape.Point(at, [])).Strict();
+    private static Seq<CrossingShape> Points(params Seq<Point3d> at) => at.Map(static point => (CrossingShape)new CrossingShape.Point(point, [])).Strict();
 
     private static bool Within(Tolerances tolerances, Plane plane, Point3d point) => Math.Abs(plane.DistanceTo(point)) <= tolerances.Absolute;
 }

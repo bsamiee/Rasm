@@ -2,6 +2,7 @@ using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.Traversals;
 using Rhino.Runtime;
 using Rhino.Runtime.InteropWrappers;
 
@@ -24,9 +25,7 @@ public sealed record Duplicates(Plane Plane) {
 
     public IO<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>> Run(Conditions conditions, Seq<GeometryBase> objects)
         => Products.OnGeometry(objects + Locked, (Native.Available, Extent) switch {
-            (true, _) => from token in cancelToken
-                         from fates in IO.lift(() => Native.Available ? Read(conditions.Tolerances, objects, token) : Fault.Of(RhinoReason.Unavailable, Extent))
-                         select fates,
+            (true, _) => cancelToken.Bind(token => IO.lift(() => Native.Available ? Read(conditions.Tolerances, objects, token) : Fault.Of(RhinoReason.Unavailable, Extent))),
             (false, DuplicateExtent.Partial) => IO.fail<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>>(Fault.Of(RhinoReason.Unavailable, Extent)),
             (false, DuplicateExtent.WholeCurves or DuplicateExtent.Segments) =>
                 from answered in IO.lift(() => (
@@ -92,9 +91,9 @@ public static class Search {
     private static IO<RTree> Planted(Seq<BoundingBox> boxes)
         => from tree in use(static () => new RTree())
            from token in cancelToken
-           from planted in IO.lift(() => boxes.Map(static (box, index) => (Box: box, Index: index)).TraverseM(row => token.IsCancellationRequested
+           from planted in IO.lift(() => boxes.Map(static (box, index) => (Box: box, Index: index)).MapM(row => token.IsCancellationRequested
                ? Fin.Fail<Unit>(Errors.Cancelled)
-               : Fault.Unless(tree.Insert(row.Box, row.Index), RhinoReason.Declined, row.Box, row.Index)).As())
+               : Fault.Unless(tree.Insert(row.Box, row.Index), RhinoReason.Declined, row.Box, row.Index)))
            select tree;
 
     private static IO<Seq<T>> Collected<T>(bool planted, Func<EventHandler<RTreeEventArgs>, bool> search, Func<RTreeEventArgs, T> row)
@@ -111,8 +110,7 @@ public static class Search {
 
     [SupportedOSPlatform("macos")]
     internal static unsafe Fin<Unit> Indexed(Seq<GeometryBase> geometry, CancellationToken token)
-        => geometry.Filter(static held => held is Curve or Mesh).TraverseM(held => Native.Cancelable(token, cancellation =>
+        => geometry.Filter(static held => held is Curve or Mesh).MapM(held => Native.Cancelable(token, cancellation =>
                 Native.Value<byte>(held.ObjectType, _ => ModelingNative.rasm_rhino_search_tree_build((void*)Interop.NativeGeometryConstPointer(held), cancellation), held)))
-            .As()
             .Map(static _ => unit);
 }

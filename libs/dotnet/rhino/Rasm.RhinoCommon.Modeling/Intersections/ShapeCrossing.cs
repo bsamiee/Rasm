@@ -26,10 +26,10 @@ public sealed record ShapeCrossing(GeometryBase Other) : IOperation<GeometryBase
             (from first in Lowered(subject)
              from second in Lowered(Other)
              from crossed in (first, second) switch {
-                 (Brep brep, Brep other) => Crossed(() => (Intersection.BrepBrep(brep, other, conditions.Tolerances.Absolute, Join, out Curve[] curves, out Point3d[] points), curves, points)),
-                 (Brep brep, Surface surface) => Crossed(() => (Intersection.BrepSurface(brep, surface, conditions.Tolerances.Absolute, Join, out Curve[] curves, out Point3d[] points), curves, points)),
-                 (Surface surface, Brep brep) => Crossed(() => (Intersection.BrepSurface(brep, surface, conditions.Tolerances.Absolute, Join, out Curve[] curves, out Point3d[] points), curves, points)),
-                 (Surface surface, Surface other) => Crossed(() => (Intersection.SurfaceSurface(surface, other, conditions.Tolerances.Absolute, out Curve[] curves, out Point3d[] points), curves, points)),
+                 (Brep brep, Brep other) => Crossed(() => (Intersection.BrepBrep(brep, other, conditions.Tolerances.Absolute, Join, out Curve[] curves, out Point3d[] points), (curves, points))),
+                 (Brep brep, Surface surface) => Crossed(() => (Intersection.BrepSurface(brep, surface, conditions.Tolerances.Absolute, Join, out Curve[] curves, out Point3d[] points), (curves, points))),
+                 (Surface surface, Brep brep) => Crossed(() => (Intersection.BrepSurface(brep, surface, conditions.Tolerances.Absolute, Join, out Curve[] curves, out Point3d[] points), (curves, points))),
+                 (Surface surface, Surface other) => Crossed(() => (Intersection.SurfaceSurface(surface, other, conditions.Tolerances.Absolute, out Curve[] curves, out Point3d[] points), (curves, points))),
                  (Brep or Surface, var unmatched) => IO.fail<CrossingShapes>(Fault.Of(RhinoReason.Mismatched, unmatched.ObjectType)),
                  (var unmatched, _) => IO.fail<CrossingShapes>(Fault.Of(RhinoReason.Mismatched, unmatched.ObjectType)),
              }
@@ -42,11 +42,8 @@ public sealed record ShapeCrossing(GeometryBase Other) : IOperation<GeometryBase
             _ => IO.pure(geometry),
         };
 
-    private static IO<CrossingShapes> Crossed(Func<(bool Accepted, Curve[]? Curves, Point3d[]? Points)> host)
-        => from answered in IO.lift(host)
-           from accepted in IO.lift(Fault.Unless(answered.Accepted, RhinoReason.Declined, nameof(ShapeCrossing)))
-           from curves in Products.Many(() => answered.Curves, required: false)
-           select new CrossingShapes(curves) { Points = Conversions.Rows(answered.Points) };
+    private static IO<CrossingShapes> Crossed(Func<(bool Accepted, (Curve[]? Curves, Point3d[]? Points) Out)> host)
+        => Products.Accepted(host).Bind(found => Products.Many(() => found.Curves, required: false).Map(curves => new CrossingShapes(curves) { Points = Conversions.Rows(found.Points) }));
 }
 
 public closed record SurfaceContact {
@@ -81,11 +78,10 @@ public sealed record SurfaceCrossing : IOperation<(Surface First, Surface Second
     public Option<double> FittingTolerance { get; init; }
 
     public IO<SurfaceContacts> Run(Conditions conditions, (Surface First, Surface Second) subject)
-        => from given in IO.lift((Finite(OverlapTolerance), Finite(FittingTolerance)).Apply(static (overlap, fitting) => (Overlap: overlap, Fitting: fitting)).As())
-           from contacts in Products.OnGeometry([subject.First, subject.Second], IO.lift(() => Native.Available
-               ? Read(conditions.Tolerances, subject, given)
-               : Fault.Of(RhinoReason.Unavailable, nameof(SurfaceCrossing))))
-           select contacts;
+        => IO.lift((Finite(OverlapTolerance), Finite(FittingTolerance)).Apply(static (overlap, fitting) => (Overlap: overlap, Fitting: fitting)).As())
+            .Bind(given => Products.OnGeometry([subject.First, subject.Second], IO.lift(() => Native.Available
+                ? Read(conditions.Tolerances, subject, given)
+                : Fault.Of(RhinoReason.Unavailable, nameof(SurfaceCrossing)))));
 
     private static Fin<double> Finite(Option<double> tolerance)
         => tolerance.Match(
@@ -110,8 +106,8 @@ public sealed record SurfaceCrossing : IOperation<(Surface First, Surface Second
             rasm_rhino_surface_crossing_kind.transverse => new SurfaceContact.Crossing(ContactKind.Transverse, curves[row.curve_index], curves[row.curve_index + 1], curves[row.curve_index + 2]),
             rasm_rhino_surface_crossing_kind.tangent => new SurfaceContact.Crossing(ContactKind.Tangent, curves[row.curve_index], curves[row.curve_index + 1], curves[row.curve_index + 2]),
             rasm_rhino_surface_crossing_kind.overlap => new SurfaceContact.Overlap(curves[row.curve_index], curves[row.curve_index + 1], curves[row.curve_index + 2]),
-            rasm_rhino_surface_crossing_kind.transverse_point => new SurfaceContact.Point(ContactKind.Transverse, row.point, new Point2d(row.uv_a.X, row.uv_a.Y), new Point2d(row.uv_b.X, row.uv_b.Y)),
-            rasm_rhino_surface_crossing_kind.tangent_point => new SurfaceContact.Point(ContactKind.Tangent, row.point, new Point2d(row.uv_a.X, row.uv_a.Y), new Point2d(row.uv_b.X, row.uv_b.Y)),
+            rasm_rhino_surface_crossing_kind.transverse_point => new SurfaceContact.Point(ContactKind.Transverse, row.point, new Point2d(row.uv_a), new Point2d(row.uv_b)),
+            rasm_rhino_surface_crossing_kind.tangent_point => new SurfaceContact.Point(ContactKind.Tangent, row.point, new Point2d(row.uv_a), new Point2d(row.uv_b)),
             rasm_rhino_surface_crossing_kind.unknown => new SurfaceContact.Unknown(),
         };
 }

@@ -28,9 +28,7 @@ public closed record CurvatureSubject {
                     ? None
                     : Optional(of.Surface.CurvatureAt(uv.X, uv.Y)))
                 .Strict()))),
-            OnSubD of => Products.OnGeometry([of.SubD], IO.lift(() => of.At
-                .Map(parameter => of.SubD.EvaluateCurvature(parameter, of.Extraordinary, out SurfaceCurvature curvature) ? Optional(curvature) : None)
-                .Strict())),
+            OnSubD of => Products.OnGeometry([of.SubD], IO.lift(() => of.At.Map(parameter => Optional(SurfaceCurvature.CreateFromSubD(of.SubD, parameter, of.Extraordinary))).Strict())),
             OnMesh { Mesh.HasPrincipalCurvatures: true } of => Products.OnGeometry([of.Mesh], IO.lift(() => Principal(of.Mesh))),
             OnMesh of => Products.OnGeometry([of.Mesh], IO.lift(() => Native.Available
                 ? Computed(of.Mesh, of.Laplacian)
@@ -61,7 +59,7 @@ public sealed record WallThickness([property: Range(double.Epsilon, double.MaxVa
 
     public IO<Seq<MeshThicknessMeasurement>> Run(Conditions conditions, Seq<Mesh> meshes)
         => from limits in IO.lift((
-               Fault.Unless(Maximum is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, Maximum),
+               Fault.Unless(Validator.TryValidateObject(this, new(this), validationResults: null, validateAllProperties: true), RhinoReason.OutOfRange, Maximum),
                SharpAngle.Traverse(static angle => Fault.Unless(angle is > 0d and <= double.Pi, RhinoReason.OutOfRange, angle)).As()).Apply(static (_, _) => unit).As())
            from token in cancelToken
            from measured in Products.OnGeometry(meshes.Map(static GeometryBase (mesh) => mesh), IO.lift(() => Conversions.Rows(SharpAngle.Match(

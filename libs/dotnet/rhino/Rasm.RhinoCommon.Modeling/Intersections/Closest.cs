@@ -93,6 +93,7 @@ public closed record Closest {
                 ? Some(new ClosestPoint(at, Some(on.ComponentIndex),
                     on.IsFaceParameter ? [on.FaceCornerIndex, on.FaceCornerParameters.X, on.FaceCornerParameters.Y] : on.IsEdgeParameter ? [on.EdgeParameter] : [], None))
                 : None,
+            Point held => Some(new ClosestPoint(held.Location, None, [], None)),
             PointCloud cloud => Conversions.Present(cloud.ClosestPoint(point)).Map(index => new ClosestPoint(
                 cloud.PointAt(index), Some(new ComponentIndex(ComponentIndexType.PointCloudPoint, index)), [], cloud.ContainsNormals ? Some(cloud[index].Normal) : None)),
             _ => Fault.Of(RhinoReason.Mismatched, subject.ObjectType),
