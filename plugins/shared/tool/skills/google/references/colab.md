@@ -1,6 +1,8 @@
 # [COLAB]
 
-Covers remote Google Colab runtimes, kernels, file transfers, and loopback SSH tunnels through `colab` CLI (`colab help <command>` prints installed flags).
+On a Forge Mac, `gslot colab [slot]` opens the shared notebook in the chosen browser account. For Mac files, run `gslot colab [slot] --pi` from the project. Both routes use one Qwen4 35B A3B model. Choose one route per session. Pi executes tools locally and sends prompts and tool outputs to the runtime.
+
+The launcher's preflight reads Pi's provider file, checks the local port, reserves one launch and requires a positive balance and an idle account. It prints the assignment name. Quit Pi to request release, then inspect `gslot exec <slot> -- colab sessions` after an interruption. Stop only the remaining named job. The model's idle timer can end a session while a tool is running. Save local work as it proceeds.
 
 ## [01]-[AUTH]
 
@@ -10,40 +12,26 @@ Default `--auth=oauth2` shares one macOS Keychain slot regardless of `HOME`, so 
 - Each account requires Colab Terms of Service acceptance once in Chrome and `colaboratory.googleapis.com` enabled on its quota project
 - `GOOGLE_SLOT=<slot> colab` and `gslot exec <slot> -- colab` add `--auth=adc`, slot `--config`, and `-i ~/.config/ssh/id_ed25519.pub` on `ssh`
 - Wrapper defaults set zero assign retries and a 90 s request timeout, and explicit flags override each
-- Sessions take the name `<slot>-<tier>-<job>`
-- Select accounts explicitly via `colab usage` per slot; `HTTP 412` concurrency or `HTTP 503` capacity responses stop rather than cycling accounts
+- Keep the assigned name with the job. Inspect `colab usage` for the owner. A 412 concurrency or 503 capacity response stops allocation. [Colab usage rules](https://research.google.com/colaboratory/faq.html)
 - Pass `--public-api` (`COLAB_CLI_PUBLIC_API=1`) to target `colaboratory.googleapis.com` when using the public API surface
 
 ## [02]-[HARDWARE]
 
-Match workloads to verified accelerator hardware before launching:
-- Local Apple Silicon unified memory (`<=48 GiB`) beats Colab L4 (`22.5 GiB`) and T4 (`15 GiB`) on bandwidth, latency, privacy, and zero CU cost
-- `G4` (`95 GiB` VRAM, `176 GiB` RAM, RT cores, NVENC) owns frontier LLMs (`>48 GiB`), Cycles OptiX (GPU denoiser), 3DGS, NVENC, and ComfyUI
-- `H100` and `A100 --high-mem` (`79.2 GiB` VRAM) lack RT cores and NVENC and serve non-raytraced compute or LLM fallback alone
-- `L4` serves non-LLM GPU jobs (long Whisper transcription, lightweight PyTorch/ONNX)
-- High-memory CPU (`--high-mem`, no `--gpu`) stages weights via `HF_XET_HIGH_PERFORMANCE=1` (`token=False`) to regional GCS via `gcloud storage cp`
-- Check VRAM right after assignment (`nvidia-smi --query-gpu=name,memory.total --format=csv,noheader`) and stop the runtime on silent downgrade
+Read the assigned GPU, free memory and CU per hour in the runtime. GPU eligibility describes what can be requested. The actual device and available system memory determine how much of this model fits. An L4 has already run the model with partial offload. A GPU name alone cannot establish throughput.
+
+Use Apple silicon for desktop work and Metal. Use a Colab assignment for a bounded CUDA job such as a public transcription or an interactive model. For rendering, compare device support, scene memory and a representative completed frame including setup. Keep a persistent queue on a machine that can finish the work unattended.
 
 ## [03]-[EXECUTION]
 
-Runtime processes, libraries, and cleanup follow host constraints:
-- Colab's runtime scanner kills `rclone` inside VMs; move data via `gcloud storage cp`, Hugging Face Xet, or `colab upload` / `colab download`
+For a separate compute task, inspect `colab help <command>` for installed transfer and timeout options.
+- Transfer the selected inputs with `colab upload` or regional Cloud Storage. Retrieve durable checkpoints before disconnecting.
 - Prepend binary folders to `LD_LIBRARY_PATH` (`/content/bin:/usr/lib64-nvidia:${LD_LIBRARY_PATH:-}`) so `/usr/lib64-nvidia` CUDA libs stay visible
 - Match prebuilt CUDA binaries and `cudart` libraries to the driver version `nvidia-smi` reports
 - `colab exec` aborts after 30s of stdout silence by default; pass `--timeout <seconds>` (or `0`) and flush a periodic heartbeat from long scripts
-- Secrets enter kernels through `colab exec --env KEY="$VALUE"` so values stay out of notebook output and history logs
-- Run a kernel-resident idle watchdog calling `google.colab.runtime.unassign()` (reads `TBE_RUNTIME_ADDR`), and verify `colab stop` leaves 0 sessions
+- Use a dedicated assignment for disposable jobs. Stop the named session after retrieving results. In the browser, disconnect and delete the runtime after saving the notebook.
 
 ## [04]-[TUNNELS]
 
-Bind remote services strictly to `127.0.0.1` with bearer authentication and forward over `colab ssh --proxy-mode`:
+The Forge Pi launcher starts the official Colab SSH proxy with an ephemeral assignment, forwards the model on loopback and starts Pi only when the model reports ready. The provider entry in Pi alone allocates nothing. No public endpoint is needed. Keep private client material on an approved processing route.
 
-```bash
-ssh -N -o ExitOnForwardFailure=yes -o ControlMaster=no -o ControlPath=none \
-  -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-  -o ProxyCommand="GOOGLE_SLOT=<slot> colab ssh --proxy-mode -s <session>" \
-  -L 127.0.0.1:<local-port>:127.0.0.1:<remote-port> root@colab
-```
-
-- Override `ControlMaster=no` and `ControlPath=none` on hosts whose global SSH config enables connection multiplexing
-- Keep consumer Colab runtimes free of NDA or client-confidential data; run confidential workloads locally or on Paid Tier API endpoints
+For other tasks, use the official [Colab CLI](https://github.com/googlecolab/google-colab-cli) for the supported lifetime of the assignment. Read `colab help ssh` before configuring a different client.
