@@ -1,5 +1,5 @@
 diff --git a/dist/src/plugins/js/index.js b/dist/src/plugins/js/index.js
-index 1b4124003d..4e71421b42 100644
+index d1ca3432a37624862b4bb03a8bf262fe8de6dcd4..7cc94875010119b2fdd2b925b742fd871e678fe9 100644
 --- a/dist/src/plugins/js/index.js
 +++ b/dist/src/plugins/js/index.js
 @@ -149,7 +149,7 @@ function writeCache(path, key, data) {
@@ -28,7 +28,7 @@ index 8303d87b125d0e4ee0ed1afe07a08cdf05b36a01..f7cf993e1309e7148eee4ca4a1a28636
          return changed;
      }
 diff --git a/dist/src/plugins/js/project-graph/affected/npm-packages.js b/dist/src/plugins/js/project-graph/affected/npm-packages.js
-index 0fe78fc..cbfc642 100644
+index 0fe78fc4df952236e08e90e07b3387f466e0e5ba..cbfc64259b7c7a1a252efb6a13ed634612730a96 100644
 --- a/dist/src/plugins/js/project-graph/affected/npm-packages.js
 +++ b/dist/src/plugins/js/project-graph/affected/npm-packages.js
 @@ -7,6 +7,7 @@ const json_diff_1 = require("../../../../utils/json-diff");
@@ -277,7 +277,7 @@ index 0fe78fc..cbfc642 100644
 +    return value !== null && typeof value === 'object' && !Array.isArray(value);
  }
 diff --git a/dist/src/project-graph/nx-deps-cache.js b/dist/src/project-graph/nx-deps-cache.js
-index 8f84a33264..dc2c8e5456 100644
+index 8f84a332643339f7400a8bef1c04e1d2553bb08e..dc2c8e5456c86f50d0afad287419e325abd7d66c 100644
 --- a/dist/src/project-graph/nx-deps-cache.js
 +++ b/dist/src/project-graph/nx-deps-cache.js
 @@ -163,15 +163,15 @@ function writeCache(cache, projectGraph, sourceMaps, errors, computedAt) {
@@ -300,7 +300,7 @@ index 8f84a33264..dc2c8e5456 100644
              }
              if ((0, is_on_daemon_1.isOnDaemon)()) {
 diff --git a/dist/src/tasks-runner/cache.js b/dist/src/tasks-runner/cache.js
-index f394d9d8d1..b3a7657e1a 100644
+index f394d9d8d14fe35b2ee09ea42ec8c2d4ad9697e4..b3a7657e1a0e3447865b2ee480b61e5cf253f551 100644
 --- a/dist/src/tasks-runner/cache.js
 +++ b/dist/src/tasks-runner/cache.js
 @@ -247,7 +247,7 @@ class DbCache {
@@ -424,10 +424,10 @@ index f394d9d8d1..b3a7657e1a 100644
              }
              await new Promise((res) => setTimeout(res, baseTimeout * baseExponent ** attempts));
 diff --git a/dist/src/tasks-runner/run-command.js b/dist/src/tasks-runner/run-command.js
-index 767d7221afe12ec5c957e0650c1b02ceb1b14973..92c6b9d77cc619aec03194f045d1d366557ab45b 100644
+index 397ed67ca92ebe8c14e3d99f8fac20e6d8025c9e..e617465b238cb49bebc4beab5d9b0c12c33df56b 100644
 --- a/dist/src/tasks-runner/run-command.js
 +++ b/dist/src/tasks-runner/run-command.js
-@@ -63,15 +63,13 @@ const originalStdoutWrite = process.stdout.write.bind(process.stdout);
+@@ -61,15 +61,13 @@ const originalStdoutWrite = process.stdout.write.bind(process.stdout);
  const originalStderrWrite = process.stderr.write.bind(process.stderr);
  const originalConsoleLog = console.log.bind(console);
  const originalConsoleError = console.error.bind(console);
@@ -446,7 +446,7 @@ index 767d7221afe12ec5c957e0650c1b02ceb1b14973..92c6b9d77cc619aec03194f045d1d366
      '',
      'For more information, refer to the docs: https://nx.dev/concepts/sync-generators',
  ];
-@@ -482,9 +480,10 @@ async function ensureWorkspaceIsInSyncAndGetGraphs(projectGraph, nxJson, nxArgs,
+@@ -473,9 +471,10 @@ async function ensureWorkspaceIsInSyncAndGetGraphs(projectGraph, nxJson, nxArgs,
      const failedSyncGeneratorsFixMessageLines = (0, sync_generators_1.getFailedSyncGeneratorsFixMessageLines)(results, nxArgs.verbose ?? false);
      const outOfSyncTitle = 'The workspace is out of sync';
      const resultBodyLines = (0, sync_generators_1.getSyncGeneratorSuccessResultsMessageLines)(results);
@@ -460,7 +460,7 @@ index 767d7221afe12ec5c957e0650c1b02ceb1b14973..92c6b9d77cc619aec03194f045d1d366
          if (areAllResultsFailures) {
              output_1.output.error({
                  title: `The workspace is probably out of sync because ${failedGeneratorsCount === 1
-@@ -662,6 +661,9 @@ async function confirmRunningTasksWithSyncFailures() {
+@@ -653,6 +652,9 @@ async function confirmRunningTasksWithSyncFailures() {
                  { value: 'no', label: `No, don't run the tasks` },
              ],
              onCancel: () => process.exit(1),
@@ -471,7 +471,7 @@ index 767d7221afe12ec5c957e0650c1b02ceb1b14973..92c6b9d77cc619aec03194f045d1d366
          if (runTasks !== 'yes') {
              process.exit(1);
 diff --git a/schemas/nx-schema.json b/schemas/nx-schema.json
-index f59098d5c6..2305e2d53b 100644
+index 590816ccf592aff137b201108f93b5148b6cb909..04c67fc69a0adea9465faa86e0da031fb5daf40b 100644
 --- a/schemas/nx-schema.json
 +++ b/schemas/nx-schema.json
 @@ -180,7 +180,7 @@
@@ -603,7 +603,7 @@ index f59098d5c6..2305e2d53b 100644
                            "required": ["dependencies"]
                          }
                        ]
-@@ -1341,7 +1351,10 @@
+@@ -1346,7 +1356,10 @@
            "description": "Custom git commit message to use when committing the changes made by this command"
          },
          "commitArgs": {
@@ -615,7 +615,7 @@ index f59098d5c6..2305e2d53b 100644
            "description": "Additional arguments (added after the --message argument, which may or may not be customized with --git-commit-message) to pass to the `git commit` command invoked behind the scenes"
          },
          "stageChanges": {
-@@ -1357,7 +1370,10 @@
+@@ -1362,7 +1375,10 @@
            "description": "Custom git tag message to use when tagging the changes made by this command. This defaults to be the same value as the tag itself."
          },
          "tagArgs": {
@@ -627,7 +627,7 @@ index f59098d5c6..2305e2d53b 100644
            "description": "Additional arguments to pass to the `git tag` command invoked behind the scenes"
          },
          "push": {
-@@ -1365,7 +1381,10 @@
+@@ -1370,7 +1386,10 @@
            "description": "Whether or not to automatically push the changes made by this command. This defaults to false"
          },
          "pushArgs": {
@@ -639,7 +639,7 @@ index f59098d5c6..2305e2d53b 100644
            "description": "Additional arguments to pass to the `git push` command invoked behind the scenes"
          }
        }
-@@ -1470,18 +1489,23 @@
+@@ -1475,18 +1494,23 @@
            "default": true
          },
          "preserveMatchingDependencyRanges": {
@@ -673,7 +673,7 @@ index f59098d5c6..2305e2d53b 100644
          },
          "adjustSemverBumpsForZeroMajorVersion": {
            "type": "boolean",
-@@ -1597,18 +1621,23 @@
+@@ -1602,18 +1626,23 @@
            "default": true
          },
          "preserveMatchingDependencyRanges": {

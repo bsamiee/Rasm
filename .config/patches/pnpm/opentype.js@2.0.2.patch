@@ -1,8 +1,8 @@
 diff --git a/dist/opentype.js b/dist/opentype.js
-index 4dc6dea3bc470c5932364e0162bca66d614c8045..ed62b82ec26863f21bae74abca20197d5c63430e 100644
+index ea3b66b0a30ee9a48973ccd447e9152362f29fce..6f0894c0958aa02b91d693b122979a1643c549a3 100644
 --- a/dist/opentype.js
 +++ b/dist/opentype.js
-@@ -7629,7 +7629,7 @@ var opentype = (() => {
+@@ -7651,7 +7651,7 @@ var opentype = (() => {
        { name: "flags", type: "USHORT", value: 0 },
        { name: "unitsPerEm", type: "USHORT", value: 1e3 },
        { name: "created", type: "LONGDATETIME", value: createdTimestamp },
@@ -12,10 +12,10 @@ index 4dc6dea3bc470c5932364e0162bca66d614c8045..ed62b82ec26863f21bae74abca20197d
        { name: "yMin", type: "SHORT", value: 0 },
        { name: "xMax", type: "SHORT", value: 0 },
 diff --git a/dist/opentype.mjs b/dist/opentype.mjs
-index 53ed20eccb08a16519bbd40a866e0bdc3fa9f2d6..63df588bce130645544b24c6ff8053921de1688e 100644
+index ef600926d3431219c4a1c720f244f86a018f5e62..3565f74e61f8e4c10d7e0698e942587adb3c6357 100644
 --- a/dist/opentype.mjs
 +++ b/dist/opentype.mjs
-@@ -7597,7 +7597,7 @@ function makeHeadTable(options) {
+@@ -7619,7 +7619,7 @@ function makeHeadTable(options) {
      { name: "flags", type: "USHORT", value: 0 },
      { name: "unitsPerEm", type: "USHORT", value: 1e3 },
      { name: "created", type: "LONGDATETIME", value: createdTimestamp },
