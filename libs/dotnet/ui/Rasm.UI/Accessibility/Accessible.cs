@@ -1,7 +1,10 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
+using System.Numerics;
+using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
+using Rasm.UI.Plotting;
+using Rasm.UI.Styling;
 
 namespace Rasm.UI.Accessibility;
 
@@ -40,11 +43,94 @@ public sealed record Accessible : Monoid<Accessible> {
             Chart = Chart | rhs.Chart,
         };
 
-    internal Option<string> Spoken(CultureInfo culture) => Joined(Seq(Label, Value.Map(value => value.Spoken(culture))).Somes());
+    internal Option<string> Spoken(QuantityFormat format) => Joined(Seq(Label, Value.Map(value => value.Spoken(format))).Somes());
 
     internal static Option<string> Joined(Seq<string> parts)
         => parts switch {
             { IsEmpty: true } => None,
             _ => Some(string.Join(' ', parts)),
         };
+}
+
+[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None)]
+public sealed partial class AccessRole {
+    public static readonly AccessRole Text = new(namedByContents: true);
+    public static readonly AccessRole Image = new(namedByContents: false);
+    public static readonly AccessRole Heading = new(namedByContents: true);
+    public static readonly AccessRole Link = new(namedByContents: true);
+    public static readonly AccessRole Button = new(namedByContents: true);
+    public static readonly AccessRole MenuButton = new(namedByContents: true);
+    public static readonly AccessRole PopUpButton = new(namedByContents: true);
+    public static readonly AccessRole Disclosure = new(namedByContents: true);
+    public static readonly AccessRole CheckBox = new(namedByContents: true);
+    public static readonly AccessRole Switch = new(namedByContents: true);
+    public static readonly AccessRole Radio = new(namedByContents: true);
+    public static readonly AccessRole Tab = new(namedByContents: true);
+    public static readonly AccessRole ListItem = new(namedByContents: true);
+    public static readonly AccessRole TreeItem = new(namedByContents: true);
+    public static readonly AccessRole GridCell = new(namedByContents: true);
+    public static readonly AccessRole MenuItem = new(namedByContents: true);
+    public static readonly AccessRole Slider = new(namedByContents: false);
+    public static readonly AccessRole Handle = new(namedByContents: false);
+    public static readonly AccessRole Separator = new(namedByContents: false);
+    public static readonly AccessRole TextBox = new(namedByContents: false);
+    public static readonly AccessRole ProgressBar = new(namedByContents: false);
+    public static readonly AccessRole Group = new(namedByContents: false);
+    public static readonly AccessRole ScrollArea = new(namedByContents: false);
+    public static readonly AccessRole Status = new(namedByContents: false);
+    public static readonly AccessRole Dialog = new(namedByContents: false);
+    public static readonly AccessRole Popover = new(namedByContents: false);
+    public static readonly AccessRole Tooltip = new(namedByContents: true);
+    public static readonly AccessRole Toolbar = new(composite: true, namedByContents: false, None, picks: false);
+    public static readonly AccessRole RadioGroup = new(Radio, picks: true);
+    public static readonly AccessRole TabList = new(Tab, picks: false);
+    public static readonly AccessRole List = new(ListItem, picks: false);
+    public static readonly AccessRole Tree = new(TreeItem, picks: false);
+    public static readonly AccessRole Row = new(GridCell, picks: false);
+    public static readonly AccessRole Grid = new(Row, picks: false);
+    public static readonly AccessRole Menu = new(MenuItem, picks: true);
+
+    private AccessRole(bool namedByContents) : this(composite: false, namedByContents, None, picks: false) { }
+
+    private AccessRole(AccessRole owns, bool picks) : this(composite: true, namedByContents: false, Some(owns), picks) { }
+
+    internal bool Composite { get; }
+    internal bool NamedByContents { get; }
+    internal Option<AccessRole> Owns { get; }
+    internal bool Picks { get; }
+}
+
+public closed record AccessValue {
+    public string Spoken(QuantityFormat format)
+        => this switch {
+            Text { Value: var text } => text,
+            Ranged { Value: var value, Min: var min, Max: var max, Axis: var axis } => axis
+                .Map(held => held.Spoken((float)value, format))
+                .IfNone(() => ((max - min, double.IsFinite(value)) switch {
+                    ( > 0d, true) => (value - min) / (max - min),
+                    _ => 0d,
+                }).ToString("P0", format.Culture)),
+            Point { Plane: var plane, At: var at } => plane.Spoken(at, format),
+        };
+
+    public sealed record Text(string Value) : AccessValue;
+
+    public sealed record Ranged(double Value, double Min, double Max) : AccessValue {
+        public Ranged(Axis axis, double value) : this(value, axis.Domain.Low, axis.Domain.High) => Axis = axis;
+
+        public Option<Axis> Axis { get; private init; }
+    }
+
+    public sealed record Point(PlotPlane Plane, Vector2 At) : AccessValue;
+}
+
+[SmartEnum]
+public sealed partial class Check {
+    public static readonly Check Off = new(None);
+    public static readonly Check On = new(Some(StyleState.Chosen));
+    public static readonly Check Mixed = new(Some(StyleState.Mixed));
+
+    internal Option<StyleState> State { get; }
+
+    internal static Check Of(Option<bool> value) => value.Map(static on => on ? On : Off).IfNone(Mixed);
 }
