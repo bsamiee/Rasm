@@ -30,7 +30,7 @@ def _verify[S: (numpy.uint8, numpy.float16)](artifacts: Path, write: Callable[[P
     changed = int(numpy.count_nonzero(numpy.any(~valid | (actual != expected), axis=2)))
     match changed:
         case 0:
-            pass
+            return
         case _:
             difference = numpy.abs(numpy.subtract(actual, expected, dtype=numpy.float32, where=valid, out=numpy.full(actual.shape, numpy.inf, dtype=numpy.float32)))
             y, x, channel = numpy.unravel_index(difference.argmax(), difference.shape)

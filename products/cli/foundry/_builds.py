@@ -3,13 +3,13 @@
 from datetime import timedelta
 from enum import auto, StrEnum
 from functools import cache, partial
+from importlib import metadata
 from pathlib import Path
 import sys
 from typing import Annotated, Final, get_args, Self
 lazy from collections import Counter
 lazy from collections.abc import Callable, Iterable
 lazy import hashlib
-lazy from importlib import metadata
 lazy from io import BytesIO
 lazy from itertools import groupby
 lazy import time
@@ -18,7 +18,7 @@ from cyclopts import Parameter
 from expression.extra.result import catch
 import msgspec
 lazy from anyio import amap, to_process, to_thread
-lazy from expression import Error, Ok, Option
+lazy from expression import Error, Nothing, Ok, Some
 lazy from expression.extra import async_result
 lazy from fontTools.ttLib import TTFont, TTLibError
 lazy from fontTools.ufoLib import UFOReader
@@ -30,10 +30,10 @@ lazy from packaging.utils import canonicalize_name
 lazy import ufoLib2
 
 from rasm import foundry, typography
+from rasm.records import accumulated, committed, content_hash, ContentHash, Fault, Outcome, paired, reached, read, Reason, RecordFile
 from rasm.typography.faces.glyphs import VerticalMetrics
 from rasm.typography.shaping.corpus import Corpus
 from rasm.typography.shaping.expectations import Expected
-lazy from rasm.records import accumulated, committed, Fault, Outcome, paired, reached, read, Reason, RecordFile
 lazy from rasm.typography.builds import compressed, constructed, Construction, metered
 lazy from rasm.typography.faces.coverage import Coverage
 lazy from rasm.typography.faces.declaration import Face, OrnamentFace
@@ -51,14 +51,13 @@ lazy from ._cli import app, DISTRIBUTION
 
 
 class Action(StrEnum):
-    """Stage applied to each selected face: write its UFO source, compile it when changed, verify its build, approve its shaping, build and verify, or publish a verified build."""
+    """Stage applied to each selected face: write its UFO source, compile it when changed, verify its build, approve its shaping, or build and verify."""
 
     SOURCE = auto()
     BUILD = auto()
     CHECK = auto()
     APPROVE = auto()
     RUN = auto()
-    PUBLISH = auto()
 
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -69,7 +68,7 @@ class Built(msgspec.Struct, frozen=True, kw_only=True):
 
     face: Faces
     path: Path
-    inputs: str
+    inputs: ContentHash
     hash: str
     own: VerticalMetrics
     metrics: VerticalMetrics
@@ -91,7 +90,7 @@ class Report(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 class _Verdict(msgspec.Struct, frozen=True, kw_only=True):
     """Check report of one face: the identity of everything its measures read, and every finding they gave."""
 
-    identity: str
+    identity: ContentHash
     findings: tuple[Finding, ...]
 
 
@@ -100,65 +99,97 @@ class _Verdict(msgspec.Struct, frozen=True, kw_only=True):
 _EXPECTED_DECODER: Final = msgspec.json.Decoder(Expected)
 _FONT_SET_DECODER: Final = msgspec.json.Decoder(FontSet)
 _CORPUS_DECODER: Final = msgspec.json.Decoder(Corpus)
-_STAMP_DECODER: Final = msgspec.json.Decoder(tuple[str, str, VerticalMetrics, VerticalMetrics])
+_STAMP_DECODER: Final = msgspec.json.Decoder(tuple[ContentHash, str, VerticalMetrics, VerticalMetrics])
+_VERDICT_DECODER: Final = msgspec.json.Decoder(_Verdict)
 
 # --- [SERVICES] -------------------------------------------------------------------------
 
 
 class _Builds(msgspec.Struct, frozen=True, kw_only=True):
-    """One invocation's declaration, corpus, and cache folder with the digests of its shared inputs, plain values each worker process receives whole."""
+    """One invocation's declaration, corpus, cache folder, and selected faces with the hashes of their shared inputs, plain values each worker process receives whole."""
 
     # --- [STATE]
 
     declaration: Declared
     texts: Corpus
     cache: Path
-    shared: bytes
+    selected: tuple[Faces, ...]
+    shared: ContentHash
     modules: frozendict[str, bytes]
     common: frozenset[str]
-    checking: bytes
+    checking: tuple[tuple[str, bytes], ...]
 
     # --- [INPUTS]
 
     @classmethod
-    def opened(cls, declaration: Declared, texts: Corpus, closure: frozendict[str, str], cache: Path, /) -> Self:
-        """Hashes the corpus, installed closure, interpreter, platform, and the library and app sources once, sorting modules a build reads apart from check-only ones and rule modules apart from the rest."""
-        modules = {
+    def opened(cls, declaration: Path, name: str | None, /, *, output: Path, cache: Path) -> Outcome[Self]:
+        """Reads a set declaration, its corpus, and the installed dependency closure, selects the faces a name picks, and hashes the corpus, closure, interpreter, platform, and library and app sources once.
+
+        Builds key on the installed version of every distribution the app requires, transitively, each requirement taken where its marker holds for the extras requesting it.
+        Sources sort modules a build reads apart from check-only ones, and rule modules apart from the rest.
+
+        Returns:
+            Ok(builds), or every independent fault: `UNREADABLE` and `INVALID` for the declaration or corpus, `UNREADABLE` for a required distribution the environment lacks, `ABSENT` for an unknown name.
+        """
+        package = canonicalize_name(DISTRIBUTION.name)
+        modules = frozendict({
             ".".join((module.__name__, *relative)): hashlib.sha256(path.read_bytes()).digest()
             for module in (foundry, typography)
             for root in (Path(module.__file__).parent,)
             for path in sorted(root.rglob("*.py"))
             for parts in (path.relative_to(root).with_suffix("").parts,)
             for relative in (parts[:-1] if path.stem == "__init__" else parts,)
-        }
+        })
         checked = {verified.__module__, Expected.__module__, inspected.__module__}
-        return cls(
-            declaration=declaration,
-            texts=texts,
-            cache=cache,
-            shared=b"".join(map(_digest, (texts, closure, sys.version_info, sys.platform))),
-            modules=frozendict(modules),
-            common=frozenset(modules.keys() - checked - {rule.__module__ for rule in (*get_args(Rules.__value__), Metrics)}),
-            checking=b"".join(modules[name] for name in sorted(checked)),
+        return (
+            RecordFile(path=declaration, decoder=_FONT_SET_DECODER)
+            .read()
+            .map(lambda held: Declared(set=held, root=declaration.parent, output=output))
+            .bind(
+                lambda held: paired(
+                    Ok(held),
+                    RecordFile(path=held.corpus, decoder=_CORPUS_DECODER).read(),
+                    _closure(package).map_error(partial(Fault.of, Reason.UNREADABLE, f"{package} dependency closure")),
+                    Ok(tuple(face for face in held.set.faces if name is None or name in {held.set.name, face.family, face.typographic, face.postscript})).filter_with(
+                        bool, lambda _: Fault.of(Reason.ABSENT, held.set.name, member=f"family or face {name}")
+                    ),
+                )
+            )
+            .map(
+                lambda held: cls(
+                    declaration=held[0],
+                    texts=held[1],
+                    cache=cache,
+                    selected=held[3],
+                    shared=content_hash(cls, held[1], held[2], sys.version_info, sys.platform),
+                    modules=modules,
+                    common=frozenset(modules.keys() - checked - {rule.__module__ for rule in (*get_args(Rules.__value__), Metrics)}),
+                    checking=tuple((module, modules[module]) for module in sorted(checked)),
+                )
+            )
         )
 
-    def inputs(self, original: Binary, face: Faces, /) -> str:
-        """Hashes what one face's build reads: the shared digests, its original, record and plan, and the modules outside the rules with the rule modules of its plan, check-only modules outside every identity."""
+    def inputs(self, original: Binary, face: Faces, /) -> ContentHash:
+        """Hashes what one face's build reads: the shared hash, its original, record and plan, and the modules outside the rules with the rule modules of its plan, check-only modules outside every identity."""
         plan = planned(face)
-        selected = tuple((name, self.modules[name]) for name in sorted(self.common | {type(rule).__module__ for rule in plan}))
-        return _hashed(b"".join((self.shared, hashlib.sha256(original.data).digest(), *map(_digest, (face, plan, selected)))))
+        return content_hash(Built, self.shared, original.data, face, plan, tuple((name, self.modules[name]) for name in sorted(self.common | {type(rule).__module__ for rule in plan})))
 
-    def current(self, face: Faces, inputs: str, /) -> Option[Built]:
-        """Reads a build whose recorded hashes still match its inputs and stored binary, with the vertical metrics its stamp records."""
+    def kept(self, face: Faces, original: Binary, build: Callable[[Faces, Binary, ContentHash], Outcome[Built]], /) -> Outcome[tuple[Built, bool]]:
+        """Reads a build whose recorded hashes still match its inputs and stored binary, with the vertical metrics its stamp records, else compiles one through a step, flagging a kept build."""
+        inputs = self.inputs(original, face)
         path = self.declaration.binary(face)
-        return (
+        match (
             read(self.declaration.stamp(face))
             .to_option()
             .bind(lambda raw: catch(_STAMP_DECODER.decode, exception=msgspec.DecodeError)(raw).to_option())
             .starmap(lambda held, digest, own, metrics: Built(face=face, path=path, inputs=held, hash=digest, own=own, metrics=metrics))
             .filter(lambda done: done.inputs == inputs)
             .filter(lambda done: read(path).map(_hashed) == Ok(done.hash))
-        )
+        ):
+            case Some(done):
+                return Ok((done, True))
+            case Nothing():
+                return build(face, original, inputs).map(lambda done: (done, False))
 
     # --- [BUILD]
 
@@ -171,11 +202,16 @@ class _Builds(msgspec.Struct, frozen=True, kw_only=True):
             .bind(lambda made: committed(path, lambda stage: catch(made.ufo.save, exception=OSError)(stage).map_error(partial(Fault.of, Reason.UNWRITABLE, path))).map(lambda _: made))
         )
 
-    def built(self, face: Faces, original: Binary, inputs: str, /) -> Outcome[Built]:
+    @staticmethod
+    def refused(face: Faces, _original: Binary, _inputs: ContentHash, /) -> Outcome[Built]:
+        """Refuses a face without a current build as `ABSENT`, naming the command that compiles one."""
+        return Error(Fault.of(Reason.ABSENT, face.postscript, member=f"current build, run `{app.name[0]} {Action.BUILD}` first"))
+
+    def built(self, face: Faces, original: Binary, inputs: ContentHash, /) -> Outcome[Built]:
         """Constructs a face, writes its binary at the vertical metrics its own drawing measures, and records the build beside it."""
         return self.made(face, original).bind(lambda made: made.compiled().bind(partial(self.stored, face, inputs, made.source.metrics, made.source.metrics)))
 
-    def stored(self, face: Faces, inputs: str, own: VerticalMetrics, metrics: VerticalMetrics, data: bytes, /) -> Outcome[Built]:
+    def stored(self, face: Faces, inputs: ContentHash, own: VerticalMetrics, metrics: VerticalMetrics, data: bytes, /) -> Outcome[Built]:
         """Writes a face's binary and records beside it the build's inputs and bytes hashes, its own vertical metrics, and the ones the binary holds."""
         return (
             committed(self.declaration.binary(face), data)
@@ -224,30 +260,21 @@ class _Builds(msgspec.Struct, frozen=True, kw_only=True):
             case Error():
                 return opened
 
-    def staged(self, face: Faces, /, *, build: Callable[[Faces, Binary, str], Outcome[Built]] | None = None) -> Outcome[tuple[Built, Report]]:
+    def staged(self, face: Faces, /, *, build: Callable[[Faces, Binary, ContentHash], Outcome[Built]] = refused) -> Outcome[tuple[Built, Report]]:
         """Reads a face's current build, compiling one through a given step where none is current, and reports the time and whether a current build was kept.
 
         Args:
             face: Declared face.
-            build: Step compiling a face from its original and inputs hash, `None` refusing a face without a current build.
+            build: Step compiling a face from its original and inputs hash, `refused` answering `ABSENT` for a face without a current build.
 
         Returns:
-            Ok((build, report)), `ABSENT` for a missing current build no step compiles, and every fault of a failed read or compile.
+            Ok((build, report)), and every fault of a failed read or compile.
         """
         started = time.monotonic_ns()
         return (
             read(self.declaration.original(face))
             .bind(Binary.of)
-            .map(lambda original: (original, self.inputs(original, face)))
-            .bind(
-                lambda opened: (
-                    self
-                    .current(face, opened[1])
-                    .map(lambda done: (done, True))
-                    .to_result_with(lambda: Fault.of(Reason.ABSENT, face.postscript, member=f"current build, run `{app.name[0]} {Action.BUILD}` first"))
-                    .or_else_with(lambda faults: Error(faults) if build is None else build(face, *opened).map(lambda done: (done, False)))
-                )
-            )
+            .bind(lambda original: self.kept(face, original, build))
             .map(lambda held: (held[0], Report(face=face.postscript, duration=_elapsed(started), hash=held[0].hash, current=held[1])))
         )
 
@@ -273,7 +300,7 @@ class _Builds(msgspec.Struct, frozen=True, kw_only=True):
                     .map(lambda mapped: Coverage(required=frozenset(*codes for codes in mapped.values()), excluded=(), blocks=frozenset()))
                 )
 
-    def measured(self, done: Built, report: Report, identity: str, checks: Outcome[tuple[Check, ...]], /) -> Outcome[Report]:
+    def measured(self, done: Built, report: Report, identity: ContentHash, checks: Outcome[tuple[Check, ...]], /) -> Outcome[Report]:
         """Verifies a stored build against its requirements and other programs' checks and writes its check report, compiling nothing.
 
         Args:
@@ -297,10 +324,11 @@ class _Builds(msgspec.Struct, frozen=True, kw_only=True):
                 if result.severity in {Severity.FAIL, Severity.ERROR, Severity.FATAL}
             )
         ).default_with(lambda faults: tuple(Finding(requirement="profile", subject=fault.subject, measured=fault.message, bound="measured") for fault in faults))
-        refused = tuple(
-            Finding(requirement="sanitized", subject=done.path.name, measured=sanitized.stderr.decode().strip() or f"exit {sanitized.returncode}", bound="accepted")
-            for sanitized in (ots.sanitize(str(done.path), capture_output=True),)
-            if sanitized.returncode != 0
+        sanitized = ots.sanitize(str(done.path), capture_output=True)
+        refused = (
+            ()
+            if sanitized.returncode == 0
+            else (Finding(requirement="sanitized", subject=done.path.name, measured=sanitized.stderr.decode().strip() or f"exit {sanitized.returncode}", bound="accepted"),)
         )
         return (
             paired(
@@ -338,14 +366,16 @@ class _Builds(msgspec.Struct, frozen=True, kw_only=True):
         """
         kept = tuple(done for outcome in held for done, _ in outcome.to_option().to_list())
         files = {folder: tuple(sorted(folder.glob(f"*{suffix}"))) for folder, suffix in {(done.path.parent, done.path.suffix) for done in kept}}
-        digests = {folder: _digest(tuple((path.name, read(path).map(_hashed).default_value(None)) for path in paths)) for folder, paths in files.items()}
+        listings = {folder: tuple((path.name, read(path).map(_hashed).default_value(None)) for path in paths) for folder, paths in files.items()}
         version = (await to_thread.run_sync(ran, "fontspector", "--version")).default_value(b"")
         identities = {
-            done.path: _hashed(b"".join((done.inputs.encode(), digests[done.path.parent], read(self.declaration.approved(done.face)).default_value(b""), self.checking, version))) for done in kept
+            done.path: content_hash(_Verdict, done.inputs, listings[done.path.parent], read(self.declaration.approved(done.face)).default_value(b""), self.checking, version) for done in kept
         }
-        decoder = msgspec.json.Decoder(_Verdict)
         records = {
-            done.path: found for done in kept for found in RecordFile(path=self.declaration.check(done.face), decoder=decoder).read().to_option().to_list() if found.identity == identities[done.path]
+            done.path: found
+            for done in kept
+            for found in RecordFile(path=self.declaration.check(done.face), decoder=_VERDICT_DECODER).read().to_option().to_list()
+            if found.identity == identities[done.path]
         }
         stale = tuple(dict.fromkeys(path for done in kept if done.path not in records for path in files[done.path.parent]))
         checks = await to_thread.run_sync(inspected, stale) if stale else Ok(frozendict())
@@ -362,24 +392,24 @@ class _Builds(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [ACTIONS]
 
-    async def acted(self, action: Action, faces: tuple[Faces, ...], destination: Path | None, /) -> Outcome[tuple[Report, ...]]:
-        """Runs an action over faces across worker processes, a publication answering whole on the faces' check before any copy."""
-        match action, destination:
-            case Action.SOURCE, _:
-                return accumulated(await _across(self.sourced, faces))
-            case Action.BUILD, _:
-                return accumulated(outcome.map(lambda pair: pair[1]) for outcome in await self.settled(faces))
-            case Action.CHECK, _:
-                return await self.verified(await _across(self.staged, faces))
-            case Action.RUN, _:
-                return await self.verified(await self.settled(faces))
-            case Action.APPROVE, _:
-                return accumulated(await _across(self.approved, faces))
-            case Action.PUBLISH, None:
-                return Error(Fault.of(Reason.ABSENT, action, member="destination"))
-            case Action.PUBLISH, Path():
-                checked = await self.verified(await _across(self.staged, faces))
-                return accumulated(await _across(partial(self.published, destination), faces)) if checked.is_ok() else checked
+    async def acted(self, action: Action, /) -> Outcome[tuple[Report, ...]]:
+        """Runs an action over the selected faces across worker processes."""
+        match action:
+            case Action.SOURCE:
+                return accumulated(await _across(self.sourced, self.selected))
+            case Action.BUILD:
+                return accumulated(outcome.map(lambda pair: pair[1]) for outcome in await self.settled(self.selected))
+            case Action.CHECK:
+                return await self.verified(await _across(self.staged, self.selected))
+            case Action.RUN:
+                return await self.verified(await self.settled(self.selected))
+            case Action.APPROVE:
+                return accumulated(await _across(self.approved, self.selected))
+
+    async def publication(self, destination: Path, /) -> Outcome[tuple[Report, ...]]:
+        """Publishes the selected faces' current builds into a destination folder across worker processes, answering whole on their check before any copy."""
+        checked = await self.verified(await _across(self.staged, self.selected))
+        return accumulated(await _across(partial(self.published, destination), self.selected)) if checked.is_ok() else checked
 
     def sourced(self, face: Faces, /) -> Outcome[Report]:
         """Writes a face's UFO source from its original."""
@@ -426,15 +456,26 @@ def _hashed(data: bytes, /) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _digest(value: object, /) -> bytes:
-    """SHA-256 of a value's deterministic JSON, equal values hashing equal in every process."""
-    return hashlib.sha256(msgspec.json.encode(msgspec.to_builtins(value, str_keys=True, order="deterministic"))).digest()
+# --- [CLOSURE]
 
 
 @cache
 def _installed(name: str, /) -> tuple[str, tuple[Requirement, ...]]:
-    distribution = DISTRIBUTION if name == canonicalize_name(DISTRIBUTION.name) else metadata.distribution(name)
+    distribution = metadata.distribution(name)
     return distribution.version, tuple(map(Requirement, distribution.requires or ()))
+
+
+def _required(held: tuple[str, frozenset[str]], /) -> Iterable[tuple[str, frozenset[str]]]:
+    name, extras = held
+    environment = prepare_environment({"extra": extras})
+    return (
+        (canonicalize_name(requirement.name), frozenset(requirement.extras)) for requirement in _installed(name)[1] if requirement.marker is None or requirement.marker.evaluate_prepared(environment)
+    )
+
+
+@catch(exception=metadata.PackageNotFoundError)
+def _closure(package: str, /) -> frozendict[str, str]:
+    return frozendict({name: _installed(name)[0] for name, _ in reached(((package, frozenset[str]()),), _required)})
 
 
 # --- [ACTIONS]
@@ -445,16 +486,13 @@ async def _across[T, R](step: Callable[[T], R], items: Iterable[T], /) -> list[R
     return await amap(lambda item: to_process.run_sync(step, item), items)
 
 
-async def performed(
-    action: Action, declaration: Path, /, name: str | None = None, destination: Path | None = None, *, output: Path, cache: Annotated[Path, Parameter(parse=False)]
-) -> Outcome[tuple[Report, ...]]:
+async def performed(action: Action, declaration: Path, /, name: str | None = None, *, output: Path, cache: Annotated[Path, Parameter(parse=False)]) -> Outcome[tuple[Report, ...]]:
     """Runs an action across worker processes over each face a name selects in a set declaration, keeping every face's faults.
 
     Args:
         action: Stage to run.
         declaration: Set declaration TOML.
         name: Set, family, ornament set, typographic family, or PostScript name, `None` for the whole set.
-        destination: Folder a publication copies into.
         output: Folder the set's sources, binaries, and check reports write to.
         cache: Folder holding the pinned Unicode joining table, the tool's cache folder from the invocation.
 
@@ -462,41 +500,27 @@ async def performed(
 
     Returns:
         One report per face in declaration order, or every face's faults: `UNREADABLE` for a required distribution the environment lacks, `UNREADABLE` and `INVALID` for the declaration, corpus, or an approval,
-        `OUTSIDE` for an original GSUB lookup kind or format the import holds no record for, `UNMET` for a build missing a
-        requirement, which stops a publication whole, `ABSENT` for an unknown name, a missing current build, a publication without destination, a face a rule cannot measure, or
+        `OUTSIDE` for an original GSUB lookup kind or format the import holds no record for, `UNMET` for a build missing a requirement, `ABSENT` for an unknown name, a missing current build, a face a rule cannot measure, or
         an approval no requirement of the face reads, `FAILED` for failed hinting, a failed fontspector run or Unicode download, an outline operation the native boolean refuses,
         or feature code the compiler refuses, `UNWRITABLE` for an output.
     """
-    package = canonicalize_name(DISTRIBUTION.name)
+    return await _Builds.opened(declaration, name, output=output, cache=cache).abind(lambda builds: builds.acted(action))
 
-    def dependencies(held: tuple[str, frozenset[str]], /) -> Iterable[tuple[str, frozenset[str]]]:
-        distribution, extras = held
-        _, requirements = _installed(distribution)
-        environment = prepare_environment({"extra": extras})
-        return ((canonicalize_name(requirement.name), frozenset(requirement.extras)) for requirement in requirements if requirement.marker is None or requirement.marker.evaluate_prepared(environment))
 
-    @catch(exception=metadata.PackageNotFoundError)
-    def versions() -> frozendict[str, str]:
-        names = {name for name, _ in reached(((package, frozenset[str]()),), dependencies)}
-        return frozendict({name: _installed(name)[0] for name in names})
+async def publish(declaration: Path, destination: Path, /, name: str | None = None, *, output: Path, cache: Annotated[Path, Parameter(parse=False)]) -> Outcome[tuple[Report, ...]]:
+    """Publishes each face a name selects in a set declaration into a destination folder as TrueType and WOFF2, once every selected face's current build passes its check.
 
-    closure = versions().map_error(partial(Fault.of, Reason.UNREADABLE, f"{package} dependency closure"))
-    selected = (
-        RecordFile(path=declaration, decoder=_FONT_SET_DECODER)
-        .read()
-        .map(lambda held: Declared(set=held, root=declaration.parent, output=output))
-        .bind(
-            lambda held: paired(
-                Ok(held),
-                RecordFile(path=held.corpus, decoder=_CORPUS_DECODER).read(),
-                closure,
-                Ok(tuple(face for face in held.set.faces if name is None or name in {held.set.name, face.family, face.typographic, face.postscript})).filter_with(
-                    bool, lambda _: Fault.of(Reason.ABSENT, held.set.name, member=f"family or face {name}")
-                ),
-            )
-        )
-    )
-    return await selected.abind(lambda held: _Builds.opened(*held[:3], cache).acted(action, held[3], destination))
+    Args:
+        declaration: Set declaration TOML.
+        destination: Folder the published files write to.
+        name: Set, family, ornament set, typographic family, or PostScript name, `None` for the whole set.
+        output: Folder the set's binaries and check reports live in.
+        cache: Folder holding the pinned Unicode joining table, the tool's cache folder from the invocation.
+
+    Returns:
+        One report per face in declaration order, or every face's faults: the faults `performed` answers for its check, an `UNMET` check stopping the publication whole, and `UNWRITABLE` for a published file.
+    """
+    return await _Builds.opened(declaration, name, output=output, cache=cache).abind(lambda builds: builds.publication(destination))
 
 
 # --- [COMMANDS] -------------------------------------------------------------------------
@@ -506,8 +530,7 @@ build = partial(performed, Action.BUILD)
 check = partial(performed, Action.CHECK)
 approve = partial(performed, Action.APPROVE)
 run = partial(performed, Action.RUN)
-publish = partial(performed, Action.PUBLISH)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Action", "Built", "Report", "performed"]
+__all__ = ["Action", "Built", "Report", "performed", "publish"]

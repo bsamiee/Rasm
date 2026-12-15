@@ -4,7 +4,6 @@ from importlib import metadata
 from typing import Annotated, NoReturn
 
 from cyclopts import App, config, Parameter
-from expression.collections import seq
 
 from rasm.cli import DEFAULTS, Settings
 lazy from rasm.cli import invoked
@@ -18,14 +17,12 @@ _METADATA = DISTRIBUTION.metadata
 
 app = App(name=_CONSOLE.name, help=_METADATA["Summary"], version=_METADATA["Version"], version_format="plaintext", default_parameter=Parameter(negative=()), error_formatter=str)
 app.meta.config = config.Env(f"{_CONSOLE.name.upper()}_", command=False)
-seq.iter(lambda row: app.command(f"{_PACKAGE}._builds:{row[0]}", help=row[1]))((
-    ("source", "Write each selected face's UFO source from its originals."),
-    ("build", "Compile each selected face whose inputs changed since its last build."),
-    ("check", "Verify each selected face's current build."),
-    ("approve", "Approve each selected face's shaping."),
-    ("run", "Build and verify each selected face."),
-    ("publish", "Publish each selected face's verified build into a destination folder."),
-))
+app.command(f"{_PACKAGE}._builds:source", help="Write each selected face's UFO source from its originals.")
+app.command(f"{_PACKAGE}._builds:build", help="Compile each selected face whose inputs changed since its last build.")
+app.command(f"{_PACKAGE}._builds:check", help="Verify each selected face's current build.")
+app.command(f"{_PACKAGE}._builds:approve", help="Approve each selected face's shaping.")
+app.command(f"{_PACKAGE}._builds:run", help="Build and verify each selected face.")
+app.command(f"{_PACKAGE}._builds:publish", help="Publish each selected face's verified build into a destination folder.")
 
 
 @app.meta.default

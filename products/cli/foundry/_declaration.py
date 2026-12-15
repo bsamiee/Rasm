@@ -7,25 +7,21 @@ from typing import Annotated
 
 import msgspec
 
+from rasm.records import Name
 from rasm.typography.faces.declaration import Face, Genres, OrnamentFace
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type _Name = Annotated[str, msgspec.Meta(min_length=1)]
-type _Members[F] = Annotated[tuple[F, ...], msgspec.Meta(min_length=1)]
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 # --- [FACES]
 
 
-class _Text(Face, frozen=True, kw_only=True, forbid_unknown_fields=True):
+class _Text(Face, frozen=True, kw_only=True):
     """Text face of a declared family with the original file it is rebuilt from."""
 
     original: str
 
 
-class _Ornament(OrnamentFace, frozen=True, kw_only=True, forbid_unknown_fields=True):
+class _Ornament(OrnamentFace, frozen=True, kw_only=True):
     """Ornament face of a declared set with the original file it is rebuilt from."""
 
     original: str
@@ -38,10 +34,11 @@ type Faces = _Text | _Ornament
 
 
 class _Group(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, dict=True):
-    """Named group under one original folder."""
+    """Named group of face tables under one original folder, each table naming a face's own fields."""
 
-    name: _Name
+    name: Name
     original: str
+    faces: Annotated[tuple[frozendict[str, object], ...], msgspec.Meta(min_length=1)]
     notes: str | None = None
 
 
@@ -49,7 +46,6 @@ class _Family(_Group, frozen=True, kw_only=True):
     """Text family under one genre, each face built from its table with the family's name and genre."""
 
     genre: Genres
-    faces: _Members[frozendict[str, object]]
 
     @cached_property
     def members(self) -> tuple[_Text, ...]:
@@ -61,8 +57,6 @@ class _Family(_Group, frozen=True, kw_only=True):
 class _OrnamentSet(_Group, frozen=True, kw_only=True):
     """Ornament family, each face built from its table with the set's name."""
 
-    faces: _Members[frozendict[str, object]]
-
     @cached_property
     def members(self) -> tuple[_Ornament, ...]:
         """Every face of the set in declaration order."""
@@ -72,7 +66,7 @@ class _OrnamentSet(_Group, frozen=True, kw_only=True):
 class FontSet(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
     """Declared font set: families, ornament sets, the shaping corpus, and the folder of approved shaping, both paths relative to the declaration."""
 
-    name: _Name
+    name: Name
     corpus: str
     approvals: str = "shaping"
     families: tuple[_Family, ...]
@@ -84,12 +78,11 @@ class FontSet(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
         Raises:
             ValueError: If a group name or PostScript name repeats.
         """
-        counts = Counter((*(group.name for group in self.groups), *(face.postscript for face in self.faces)))
-        match tuple(name for name, count in counts.items() if count > 1):
-            case (_, *_) as repeated:
+        match tuple(name for name, count in Counter((*(group.name for group in self.groups), *(face.postscript for face in self.faces))).items() if count > 1):
+            case ():
+                return
+            case repeated:
                 raise ValueError(f"declared twice: {', '.join(repeated)}")
-            case _:
-                pass
 
     @property
     def groups(self) -> tuple[_Family | _OrnamentSet, ...]:

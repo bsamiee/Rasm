@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["msgspec", "numpy", "openexr", "openexr-stubs", "openimageio", "pillow"]
+# dependencies = ["expression", "msgspec", "numpy", "openexr", "openexr-stubs", "openimageio", "pillow"]
 #
 # [tool.uv]
 # prerelease = "allow"
@@ -11,36 +11,22 @@
 """Independent codec oracle answering one JSON request per stdin line through OpenEXR, OpenImageIO, and LittleCMS."""
 
 import base64
-from collections.abc import Mapping
-from contextlib import closing, ExitStack
+from collections.abc import Callable, Mapping
+from contextlib import closing
 import io
 from itertools import accumulate, product
 from math import prod
+from pathlib import Path
 import sys
-from types import TracebackType
-from typing import Literal
+from typing import Final, Literal
 
+from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenEXR
 from PIL import Image, ImageCms, PngImagePlugin
 lazy import OpenImageIO
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_EXR_COMPRESSIONS = {
-    "none": OpenEXR.NO_COMPRESSION,
-    "rle": OpenEXR.RLE_COMPRESSION,
-    "zips": OpenEXR.ZIPS_COMPRESSION,
-    "zip": OpenEXR.ZIP_COMPRESSION,
-    "piz": OpenEXR.PIZ_COMPRESSION,
-    "pxr24": OpenEXR.PXR24_COMPRESSION,
-    "b44": OpenEXR.B44_COMPRESSION,
-    "b44a": OpenEXR.B44A_COMPRESSION,
-    "htj2k256": OpenEXR.HTJ2K256_COMPRESSION,
-    "htj2k32": OpenEXR.HTJ2K32_COMPRESSION,
-}
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -69,44 +55,41 @@ class _ReadExr(msgspec.Struct, frozen=True, tag="read-exr", tag_field="op"):
             return {
                 "parts": [
                     {
-                        "name": header.get("name"),
-                        "compression": int(getattr(compression, "value", compression)) if compression is not None else 0,
-                        "dataWindow": numpy.asarray(header["dataWindow"], dtype=numpy.int64).tolist(),
-                        "displayWindow": numpy.asarray(header["displayWindow"], dtype=numpy.int64).tolist(),
+                        "name": part.header.get("name"),
+                        "compression": int(part.header["compression"]),
+                        "dataWindow": numpy.asarray(part.header["dataWindow"], dtype=numpy.int64).tolist(),
+                        "displayWindow": numpy.asarray(part.header["displayWindow"], dtype=numpy.int64).tolist(),
                         "attributes": {
-                            key: value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value for key, value in header.items() if isinstance(value, (str, bool, int, float, bytes))
+                            key: value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value
+                            for key, value in part.header.items()
+                            if isinstance(value, (str, bool, int, float, bytes))
                         },
                         "channels": {
-                            str(name): {"dtype": str(pixels.dtype), "height": int(pixels.shape[0]), "width": int(pixels.shape[1]), "values": pixels.astype(numpy.float64).ravel().tolist()}
+                            str(name): {
+                                "dtype": str(channel.pixels.dtype),
+                                "height": channel.pixels.shape[0],
+                                "width": channel.pixels.shape[1],
+                                "values": channel.pixels.astype(numpy.float64).ravel().tolist(),
+                            }
                             for name, channel in part.channels.items()
-                            for pixels in (numpy.asarray(channel.pixels),)
                         },
                     }
                     for part in image.parts
-                    for header in (dict(part.header),)
-                    for compression in (header.get("compression"),)
                 ]
             }
 
 
 class _WriteExr(msgspec.Struct, frozen=True, tag="write-exr", tag_field="op"):
     path: str
-    header: Mapping[str, object]
+    header: Mapping[str, tuple[tuple[int, ...] | int | float, ...] | str | int | float | bool]
     channels: Mapping[str, _WriteChannel]
 
     def answered(self) -> dict[str, object]:
-        def entries(key: str, value: object, /) -> tuple[tuple[str, object], ...]:
-            match key, value:
-                case (("dataWindow" | "displayWindow"), [[int(x0), int(y0)], [int(x1), int(y1)]]):
-                    return ((key, ((x0, y0), (x1, y1))),)
-                case (("dataWindow" | "displayWindow"), list()):
-                    return ()
-                case "compression", str():
-                    return ((key, _EXR_COMPRESSIONS[value]),)
-                case _:
-                    return ((key, value),)
-
-        header = dict(entry for key, value in self.header.items() for entry in entries(key, value))
+        match self.header:
+            case {"compression": str(name), **rest}:
+                header = {**rest, "compression": OpenEXR.Compression.__members__[f"{'NO' if name == 'none' else name.upper()}_COMPRESSION"]}
+            case _:
+                header = dict(self.header)
         channels = {name: numpy.asarray(channel.values, dtype=channel.dtype).reshape((channel.height, channel.width)) for name, channel in self.channels.items()}
         with OpenEXR.File(header, channels) as image:
             image.write(self.path)
@@ -120,18 +103,9 @@ class _ReadImage(msgspec.Struct, frozen=True, rename="camel", tag="read-image", 
     def answered(self) -> dict[str, object]:
         config = OpenImageIO.ImageSpec()
         config.attribute("oiio:UnassociatedAlpha", int(self.unassociated_alpha))
-        match OpenImageIO.ImageInput.open(self.path, config):
-            case None:
-                raise RuntimeError(OpenImageIO.geterror())
-            case image:
-                pass
-        with closing(image):
+        with closing(_required(OpenImageIO.ImageInput.open(self.path, config), OpenImageIO.geterror)) as image:
             spec = image.spec()
-            match image.read_image(OpenImageIO.UNKNOWN):
-                case None:
-                    raise RuntimeError(image.geterror())
-                case read:
-                    pixels = numpy.asarray(read)
+            pixels = numpy.asarray(_required(image.read_image(OpenImageIO.UNKNOWN), image.geterror))
             return {
                 "format": image.format_name(),
                 "width": int(spec.width),
@@ -172,7 +146,7 @@ class _WriteSamples(msgspec.Struct, frozen=True, tag="write-samples", tag_field=
         inked = numpy.full((8, 8, 4), (255, 0, 255, 0), dtype=numpy.uint8)
         solid = numpy.full((8, 8, 3), (200, 100, 50), dtype=numpy.uint8)
         floats = numpy.array([[[0.25, 0.5, 0.75, 1.0], [0.125, 0.0625, 0.5, 0.5]]], dtype=numpy.float32)
-        tints = {0: (-37.0, -50.0, 55.0), 1: (74.0, -3.0, 48.0), 2: (-5.0, 93.0, 89.0), 3: (0.0, 0.0, 16.0)}
+        tints = ((-37.0, -50.0, 55.0), (74.0, -3.0, 48.0), (-5.0, 93.0, 89.0), (0.0, 0.0, 16.0))
         ramp = bytes(range(256))
         srgb = ("standard-rgb", "srgb")
 
@@ -188,27 +162,24 @@ class _WriteSamples(msgspec.Struct, frozen=True, tag="write-samples", tag_field=
         )
         assert proofed is not None
         printed = _coded(numpy.asarray(proofed), 255)
-
-        def path(name: str, /) -> str:
-            return f"{self.folder}/{name}"
+        folder = Path(self.folder)
 
         def png(name: str, pixels: NDArray[numpy.uint8], chunks: Mapping[bytes, bytes], /, *, icc_profile: bytes | None = None) -> None:
             info = PngImagePlugin.PngInfo()
             info.chunks.extend((chunk, data, False) for chunk, data in chunks.items())
-            Image.fromarray(pixels).save(path(name), pnginfo=info, icc_profile=icc_profile)
+            Image.fromarray(pixels).save(folder / name, pnginfo=info, icc_profile=icc_profile)
 
         def unassociated(name: str, pixels: NDArray[numpy.uint16 | numpy.float32], kind: OpenImageIO.BASETYPE, /) -> None:
             spec = OpenImageIO.ImageSpec(pixels.shape[1], pixels.shape[0], pixels.shape[2], kind)
             spec.attribute("oiio:UnassociatedAlpha", 1)
-            output = OpenImageIO.ImageOutput.create(path(name))
-            assert output is not None, OpenImageIO.geterror()
-            with closing(output):
-                assert output.open(path(name), spec), output.geterror()
-                assert output.write_image(pixels), output.geterror()
+            target = str(folder / name)
+            with closing(_required(OpenImageIO.ImageOutput.create(target), OpenImageIO.geterror)) as output:
+                _required(output.open(target, spec), output.geterror)
+                _required(output.write_image(pixels), output.geterror)
 
         def exr(name: str, header: Mapping[str, object], /) -> None:
             with OpenEXR.File(dict(header), {lane: floats[..., index].copy() for index, lane in enumerate("RGBA")}) as image:
-                image.write(path(name))
+                image.write(str(folder / name))
 
         png("plain.png", rgba, {})
         png("linear.png", rgba, {b"gAMA": (100000).to_bytes(4, "big")})
@@ -216,10 +187,10 @@ class _WriteSamples(msgspec.Struct, frozen=True, tag="write-samples", tag_field=
         png("video.png", numpy.array([[[16, 126, 235], [235, 16, 60]]], dtype=numpy.uint8), {b"cICP": bytes((12, 13, 0, 0))})
         png("p3.png", rgb, {}, icc_profile=_p3_profile())
         unassociated("wide.png", rgba.astype(numpy.uint16) * 257, OpenImageIO.UINT16)
-        Image.fromarray(solid).save(path("plain.jpg"), quality=100, subsampling=0)
-        Image.fromarray(inked, "CMYK").save(path("press.jpg"), quality=100, icc_profile=press)
-        Image.fromarray(inked, "CMYK").save(path("press.tif"), icc_profile=press)
-        Image.fromarray(rgb).save(path("big.tif"), big_tiff=True, icc_profile=_p3_profile())
+        Image.fromarray(solid).save(folder / "plain.jpg", quality=100, subsampling=0)
+        Image.fromarray(inked, "CMYK").save(folder / "press.jpg", quality=100, icc_profile=press)
+        Image.fromarray(inked, "CMYK").save(folder / "press.tif", icc_profile=press)
+        Image.fromarray(rgb).save(folder / "big.tif", big_tiff=True, icc_profile=_p3_profile())
         unassociated("float.tif", floats, OpenImageIO.FLOAT)
         exr("acescg.exr", {"chromaticities": (0.713, 0.293, 0.165, 0.83, 0.128, 0.044, 0.32168, 0.33767)})
         exr("archive.exr", {"acesImageContainerFlag": 1})
@@ -247,6 +218,14 @@ class _WriteSamples(msgspec.Struct, frozen=True, tag="write-samples", tag_field=
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _required[T](value: T | None, error: Callable[[], str], /) -> T:
+    match value:
+        case None | False:
+            raise RuntimeError(error())
+        case _:
+            return value
 
 
 def _fixed(*values: float) -> bytes:
@@ -293,28 +272,25 @@ def _coded(pixels: NDArray[numpy.uint8 | numpy.float32], levels: int, /) -> tupl
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
+_REQUESTS: Final = msgspec.json.Decoder(_ReadExr | _WriteExr | _ReadImage | _ReadIcc | _WriteSamples)
+
+
+@catch(exception=KeyError)
+@catch(exception=OSError)
+@catch(exception=ValueError)
+@catch(exception=RuntimeError)
+def _answered(line: str, /) -> object:
+    return _REQUESTS.decode(line).answered()
+
+
+def _replied(line: str, /) -> str:
+    reply = _answered(line).map(lambda result: {"ok": True, "result": result}).map_error(lambda error: {"ok": False, "error": f"{type(error).__name__}: {error}"}).merge()
+    return f"{msgspec.json.encode(reply).decode()}\n"
+
 
 def _main() -> None:
-    decoder = msgspec.json.Decoder(_ReadExr | _WriteExr | _ReadImage | _ReadIcc | _WriteSamples)
-
-    def answered(line: str, /) -> str:
-        response: dict[str, object] = {"ok": False}
-
-        def refused(_kind: type[BaseException] | None, error: BaseException | None, _trace: TracebackType | None, /) -> bool:
-            match error:
-                case RuntimeError() | ValueError() | OSError() | KeyError() | msgspec.ValidationError():
-                    response["error"] = f"{type(error).__name__}: {error}"
-                    return True
-                case _:
-                    return False
-
-        with ExitStack() as refusals:
-            refusals.push(refused)
-            response |= {"ok": True, "result": decoder.decode(line).answered()}
-        return f"{msgspec.json.encode(response).decode()}\n"
-
     with open(sys.stdout.fileno(), "w", encoding="utf-8", buffering=1, closefd=False) as replies:
-        replies.writelines(map(answered, filter(None, map(str.strip, sys.stdin))))
+        replies.writelines(map(_replied, filter(None, map(str.strip, sys.stdin))))
 
 
 if __name__ == "__main__":
