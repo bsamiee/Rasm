@@ -147,10 +147,9 @@ public sealed record PresetBinding(
 
     private static IO<Preset> Read(Store store, PresetTier.Stored tier, PresetName name)
         => store.Run(Document.Get<ValueSet>(tier.Collection, name, ValueSetContext.Default.ValueSet))
-            .Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, name)).Bind(stored => stored switch {
-                Stored<ValueSet>.Current { Value: var values } => Fin.Succ(values),
-                Stored<ValueSet>.Newer newer => Fault.Of(RhinoReason.Unreadable, (name, newer.Version)),
-            })))
+            .Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, name)).Bind(stored => stored.Value.Match(
+                Left: _ => Fin.Fail<ValueSet>(Fault.Of(RhinoReason.Unreadable, (name, stored.SchemaVersion))),
+                Right: static values => Fin.Succ(values)))))
             .Try()
             .Run()
             .As()

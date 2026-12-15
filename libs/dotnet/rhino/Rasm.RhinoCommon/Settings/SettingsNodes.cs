@@ -173,40 +173,40 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
 
     // --- [VALUES]
 
-    protected override Fin<IO<IO<Option<EncodedBytes>>>> GetValue(string scope, string key)
-        => IO.lift(() => Found(scope).Bind(node => node.TryGetString(key, out string text) ? Some<EncodedBytes>(new EncodedBytes.Json(Encoding.UTF8.GetBytes(text))) : None))
+    protected override Fin<IO<IO<Option<EncodedBytes>>>> GetValue(string keyspace, string key)
+        => IO.lift(() => Found(keyspace).Bind(node => node.TryGetString(key, out string text) ? Some(new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text))) : None))
             .OnMainThread
             .Map(static found => IO.pure(found));
 
-    protected override Fin<IO<IO<Unit>>> SetValue(string scope, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
-        => (when, expiry, value) switch {
-            ( { IsSome: true }, _, _) or (_, { IsSome: true }, _) or (_, _, EncodedBytes.MsgPack or EncodedBytes.Cbor)
-                => Fault.Of(DataReason.Unsupported, (address, Scope: scope, Key: key, When: when, Expiry: expiry, Content: value.GetType())),
-            (_, _, EncodedBytes.Json { Bytes: var bytes }) => Written(scope, key, Encoding.UTF8.GetString(bytes.Span)),
+    protected override Fin<IO<IO<Unit>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
+        => (when, expiry, value.Kind == CodecKind.Json) switch {
+            ( { IsSome: true }, _, _) or (_, { IsSome: true }, _) or (_, _, false)
+                => Fault.Of(DataReason.Unsupported, (address, Keyspace: keyspace, Key: key, When: when, Expiry: expiry, Content: value.Kind)),
+            (_, _, true) => Written(keyspace, key, Encoding.UTF8.GetString(value.Bytes.Span)),
         };
 
-    protected override Fin<IO<IO<bool>>> RemoveValue(string scope, string key, Option<Precondition> when)
+    protected override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when)
         => when.Match<Fin<IO<IO<bool>>>>(
-            Some: held => Fault.Of(DataReason.Unsupported, (address, Scope: scope, Key: key, Precondition: held)),
-            None: () => IO.lift(() => Found(scope).Filter(node => node.Keys.Contains(key)))
+            Some: held => Fault.Of(DataReason.Unsupported, (address, Keyspace: keyspace, Key: key, Precondition: held)),
+            None: () => IO.lift(() => Found(keyspace).Filter(node => node.Keys.Contains(key)))
                 .Bind(found => found.Traverse(node => IO.lift(() => node.DeleteItem(key))).As())
                 .OnMainThread
                 .Map(static removed => IO.pure(removed.IsSome)));
 
-    protected override Fin<IO<IO<Seq<string>>>> ScanValues(string scope, Option<string> prefix, Option<int> limit)
-        => IO.lift(() => Found(scope).Map(node => limit.Fold(
+    protected override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Option<string> prefix, Option<int> limit)
+        => IO.lift(() => Found(keyspace).Map(node => limit.Fold(
                 toSeq(node.Keys.Where(key => prefix.ForAll(start => key.StartsWith(start, StringComparison.Ordinal))).Order(StringComparer.Ordinal)),
                 static (rows, count) => rows.Take(count)))
             .IfNone(Seq<string>()))
             .OnMainThread
             .Map(static keys => IO.pure(keys));
 
-    private Fin<IO<IO<Unit>>> Written(string scope, string key, string text)
-        => (from node in IO.lift(() => Made(scope))
-            from writable in IO.lift(() => Fault.Unless(!(node.TryGetSettingIsReadOnly(key, out bool locked) && locked), DataReason.AccessDenied, (address, Scope: scope, Key: key)))
+    private Fin<IO<IO<Unit>>> Written(string keyspace, string key, string text)
+        => (from node in IO.lift(() => Made(keyspace))
+            from writable in IO.lift(() => Fault.Unless(!(node.TryGetSettingIsReadOnly(key, out bool locked) && locked), DataReason.AccessDenied, (address, Keyspace: keyspace, Key: key)))
             from written in IO.lift(() => node.SetString(key, text))
             from landed in IO.lift(() => Fault.Unless(
-                node.TryGetString(key, out string held) && string.Equals(held, text, StringComparison.Ordinal), DataReason.Invalid, (address, Scope: scope, Key: key)))
+                node.TryGetString(key, out string held) && string.Equals(held, text, StringComparison.Ordinal), DataReason.Invalid, (address, Keyspace: keyspace, Key: key)))
             select unit)
             .OnMainThread
             .Map(static written => IO.pure(written));
@@ -222,12 +222,12 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
 
     // --- [NODES]
 
-    private Option<PersistentSettings> Found(string scope)
-        => Segments(scope).Fold(Some(address.Settings), static (held, key) => held.Bind(parent => Conversions.Present(parent.TryGetChild(key, out PersistentSettings child), child)));
+    private Option<PersistentSettings> Found(string keyspace)
+        => Segments(keyspace).Fold(Some(address.Settings), static (held, key) => held.Bind(parent => Conversions.Present(parent.TryGetChild(key, out PersistentSettings child), child)));
 
-    private PersistentSettings Made(string scope) => Segments(scope).Fold(address.Settings, static (parent, key) => parent.AddChild(key));
+    private PersistentSettings Made(string keyspace) => Segments(keyspace).Fold(address.Settings, static (parent, key) => parent.AddChild(key));
 
-    private static Seq<string> Segments(string scope) => toSeq(scope.Split(SettingsNode.ScopeSeparator, StringSplitOptions.RemoveEmptyEntries));
+    private static Seq<string> Segments(string keyspace) => toSeq(keyspace.Split(SettingsNode.ScopeSeparator, StringSplitOptions.RemoveEmptyEntries));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -111,21 +111,18 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
 
     // --- [DOCUMENTS]
 
-    protected override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key, Option<int> maxVersion)
+    protected override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key)
         => KeyName.Validated(collection).Map(section => UserText.Read(_model, Some(section))
             .Bind(held => IO.lift(held.Find(key).Traverse(text => Opened(key, text)).As()))
-            .Map(found => found.Map(entry => entry.Schema.Filter(schema => maxVersion.Exists(max => schema > max)).Match(
-                Some: Stored<EncodedBytes> (version) => new Stored<EncodedBytes>.Newer(key, version, entry.Content, entry.Revision, entry.At, entry.Content.Bytes.Length),
-                None: () => new Stored<EncodedBytes>.Current(key, entry.Content, entry.Revision, entry.At, entry.Content.Bytes.Length, entry.Schema))))
             .Map(static found => IO.pure(found)));
 
     protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
-        => (when, content) switch {
-            ( { IsSome: true }, _) or (_, EncodedBytes.MsgPack or EncodedBytes.Cbor)
-                => Fault.Of(DataReason.Unsupported, (_path, Collection: collection, Key: key, When: when, Content: content.GetType())),
-            (_, EncodedBytes.Json { Bytes: var bytes }) =>
+        => (when, content.Kind == CodecKind.Json) switch {
+            ( { IsSome: true }, _) or (_, false)
+                => Fault.Of(DataReason.Unsupported, (_path, Collection: collection, Key: key, When: when, Content: content.Kind)),
+            (_, true) =>
                 from section in KeyName.Validated(collection)
-                from node in Try.lift(() => JsonNode.Parse(bytes.Span)).Run().MapFail(error => Fault.Of(DataReason.Unreadable, (_path, Collection: collection, Key: key), inner: error))
+                from node in Try.lift(() => JsonNode.Parse(content.Bytes.Span)).Run().MapFail(error => Fault.Of(DataReason.Unreadable, (_path, Collection: collection, Key: key), inner: error))
                 from revision in Revision.From(ContentDigest.Compute(DigestKind.XxHash128, Canonical(node)).Hex)
                 select (from at in Now
                         from written in Written(Some(section), HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((key, Some(new JsonObject([
@@ -142,7 +139,7 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
         => KeyName.Validated(collection).Map(section => UserText.Read(_model, Some(section))
             .Bind(held => IO.lift(Listed(held, prefix, limit)
                 .Traverse(row => Opened(row.Key, row.Value)
-                    .Map(Stored<Unit> (entry) => new Stored<Unit>.Current(row.Key, unit, entry.Revision, entry.At, entry.Content.Bytes.Length, entry.Schema)))
+                    .Map(static stored => new Stored<Unit>(stored.Key, unit, stored.Revision, stored.UpdatedAt, stored.ByteCount, stored.SchemaVersion)))
                 .As()))
             .Map(static rows => IO.pure(rows)));
 
@@ -165,7 +162,7 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
 
     private static byte[] Canonical(JsonNode? content) => Encoding.UTF8.GetBytes(content?.ToJsonString() ?? "null");
 
-    private Fin<(EncodedBytes Content, Option<int> Schema, Instant At, Revision Revision)> Opened(string key, string text)
+    private Fin<Stored<EncodedBytes>> Opened(string key, string text)
         => from envelope in Try.lift(() => Optional(JsonNode.Parse(text)?.AsObject())
                    .Bind(static root => Optional(root[AtKey]).Map(at => (
                        Content: Canonical(root[ContentKey]),
@@ -175,7 +172,7 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
                .Bind(found => found.ToFin(Error.New(text)))
                .MapFail(error => Fault.Of(DataReason.Unreadable, (_path, Key: key), inner: error))
            from revision in Revision.From(ContentDigest.Compute(DigestKind.XxHash128, envelope.Content).Hex)
-           select (Content: (EncodedBytes)new EncodedBytes.Json(envelope.Content), envelope.Schema, envelope.At, Revision: revision);
+           select new Stored<EncodedBytes>(key, new EncodedBytes(CodecKind.Json, envelope.Content), revision, envelope.At, envelope.Content.Length, envelope.Schema);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

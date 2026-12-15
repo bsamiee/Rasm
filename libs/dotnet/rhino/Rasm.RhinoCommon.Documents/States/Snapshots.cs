@@ -325,22 +325,15 @@ internal sealed class SnapshotInterpreter(IO<Instant> now, RhinoDoc doc, Snapsho
 
     // --- [DOCUMENTS]
 
-    protected override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key, Option<int> maxVersion)
-        => Addressed(collection, key).Map(client => Chunk(client).Map(found => found.Map(chunk => chunk.Schema.Filter(schema => maxVersion.Exists(max => schema > max)).Match(
-                Some: Stored<EncodedBytes> (version) => new Stored<EncodedBytes>.Newer(key, version, chunk.Content, chunk.Revision, chunk.At, chunk.Content.Bytes.Length),
-                None: () => new Stored<EncodedBytes>.Current(key, chunk.Content, chunk.Revision, chunk.At, chunk.Content.Bytes.Length, chunk.Schema))))
-            .Map(static found => IO.pure(found)));
+    protected override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key)
+        => Addressed(collection, key).Map(client => Chunk(client).Map(static found => IO.pure(found)));
 
     protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
         => Fault.Unless(when.IsNone, DataReason.Unsupported, (Address: name, Precondition: when)).Bind(_ =>
                         from client in Addressed(collection, key)
-                        from codec in DictionaryCodec.Encodings.Map(static (encoding, index) => (encoding.Name, Index: index))
-                            .Find(encoding => encoding.Name == content.GetType().Name)
-                            .Map(static encoding => (byte)encoding.Index)
-                            .ToFin(Fault.Of(DataReason.Unsupported, (Address: name, Content: content.GetType())))
                         from revision in Revision.From(ContentDigest.Compute(DigestKind.XxHash128, content.Bytes.Span).Hex)
                         select (from at in Now
-                                from edited in Snapshots.Edit(doc, name, new SnapshotEdit.ClientData(client, Header(version, at, codec, content.Bytes)))
+                                from edited in Snapshots.Edit(doc, name, new SnapshotEdit.ClientData(client, Header(version, at, content)))
                                 select revision).Map(static written => IO.pure(written)));
 
     protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Option<string> prefix, Option<int> limit)
@@ -351,9 +344,9 @@ internal sealed class SnapshotInterpreter(IO<Instant> now, RhinoDoc doc, Snapsho
                          && prefix.ForAll(start => ((string)name).StartsWith(start, StringComparison.Ordinal))
                          && limit.ForAll(static count => count > 0),
                      Chunk(client),
-                     IO.pure(Option<(EncodedBytes Content, Option<int> Schema, Instant At, Revision Revision)>.None))
+                     IO.pure(Option<Stored<EncodedBytes>>.None))
                  .As()
-             select listed.Map(chunk => (Stored<Unit>)new Stored<Unit>.Current(name, unit, chunk.Revision, chunk.At, chunk.Content.Bytes.Length, chunk.Schema)).ToSeq())
+             select listed.Map(static chunk => new Stored<Unit>(chunk.Key, unit, chunk.Revision, chunk.UpdatedAt, chunk.ByteCount, chunk.SchemaVersion)).ToSeq())
             .Map(static rows => IO.pure(rows)));
 
     // --- [CHUNKS]
@@ -363,7 +356,7 @@ internal sealed class SnapshotInterpreter(IO<Instant> now, RhinoDoc doc, Snapsho
             .Apply(static (client, _) => client)
             .As();
 
-    private IO<Option<(EncodedBytes Content, Option<int> Schema, Instant At, Revision Revision)>> Chunk(Guid client)
+    private IO<Option<Stored<EncodedBytes>>> Chunk(Guid client)
         => (Snapshots.Data(doc, name, client).Map(Some) | @catch(
                 static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason.Exists(static reason => reason == RhinoReason.Missing || reason == RhinoReason.Declined),
                 static _ => IO.pure(Option<ReadOnlyMemory<byte>>.None)))
@@ -372,12 +365,23 @@ internal sealed class SnapshotInterpreter(IO<Instant> now, RhinoDoc doc, Snapsho
                 from header in Fault.Unless(bytes.Length >= HeaderLength, DataReason.Unreadable, (Address: name, Client: client, bytes.Length))
                 let schema = BinaryPrimitives.ReadInt32LittleEndian(bytes.Span)
                 let content = bytes[HeaderLength..]
-                from encoded in DictionaryCodec.Encodings.At(bytes.Span[HeaderLength - 1]).ToFin(Fault.Of(DataReason.Unreadable, (Address: name, Client: client, Codec: bytes.Span[HeaderLength - 1])))
+                from kind in toSeq(CodecKind.Items).At(bytes.Span[HeaderLength - 1]).ToFin(Fault.Of(DataReason.Unreadable, (Address: name, Client: client, Codec: bytes.Span[HeaderLength - 1])))
                 from revision in Revision.From(ContentDigest.Compute(DigestKind.XxHash128, content.Span).Hex)
-                select (encoded.Content(content), Conversions.Present(schema >= 0, schema), Instant.FromUnixTimeTicks(BinaryPrimitives.ReadInt64LittleEndian(bytes.Span[sizeof(int)..])), revision)).As()));
+                select new Stored<EncodedBytes>(
+                    name,
+                    new EncodedBytes(kind, content),
+                    revision,
+                    Instant.FromUnixTimeTicks(BinaryPrimitives.ReadInt64LittleEndian(bytes.Span[sizeof(int)..])),
+                    content.Length,
+                    Conversions.Present(schema >= 0, schema))).As()));
 
-    private static ReadOnlyMemory<byte> Header(Option<int> version, Instant at, byte codec, ReadOnlyMemory<byte> content)
-        => (byte[])[.. LittleEndian(version.IfNone(-1)), .. LittleEndian(at.ToUnixTimeTicks()), codec, .. content.Span];
+    private static ReadOnlyMemory<byte> Header(Option<int> version, Instant at, EncodedBytes content)
+        => (byte[])[
+            .. LittleEndian(version.IfNone(-1)),
+            .. LittleEndian(at.ToUnixTimeTicks()),
+            (byte)CodecKind.Items.Index().First(row => row.Item == content.Kind).Index,
+            .. content.Bytes.Span,
+        ];
 
     private static byte[] LittleEndian<T>(T value) where T : IBinaryInteger<T> => map(new byte[value.GetByteCount()], bytes => ignore(value.WriteLittleEndian(bytes)).Return(bytes));
 }

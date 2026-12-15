@@ -43,10 +43,10 @@ public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<Ar
     public static DictionaryCodec<T> Of(string name, int version, StoreCodec<T> codec)
         => new(
             name, version,
-            value => codec.Encode(value).Bind(encoded => new ArchivableDictionary() is var target && target.Set(encoded.GetType().Name, encoded.Bytes.ToArray())
+            value => codec.Encode(value).Bind(encoded => new ArchivableDictionary() is var target && target.Set(encoded.Kind.Key, encoded.Bytes.ToArray())
                 ? Fin.Succ(target)
-                : Fault.Of(RhinoReason.Declined, (Codec: name, Content: encoded.GetType().Name))),
-            stored => DictionaryCodec.Encodings.Choose(encoding => stored.TryGetBytes(encoding.Name, out byte[] bytes) ? Some(encoding.Content(bytes)) : None).Head
+                : Fault.Of(RhinoReason.Declined, (Codec: name, Content: encoded.Kind))),
+            stored => stored.Encoded
                 .ToFin(Fault.Of(RhinoReason.Missing, (Codec: name, Keys: toSeq(stored.Keys))))
                 .Bind(codec.Decode));
 
@@ -130,11 +130,9 @@ internal sealed class DictionaryInterpreter(IO<Instant> now, DictionaryOwner own
 
     // --- [DOCUMENTS]
 
-    protected override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key, Option<int> maxVersion)
+    protected override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key)
         => owner.Read.Bind(root => IO.lift(() => Found(root, name).Bind(bucket => Found(bucket, collection)).Bind(bucket => Found(bucket, key))
-                .Traverse(entry => Entry(entry).Map(stored => stored.Schema.Filter(schema => maxVersion.Exists(max => schema > max)).Match(
-                    Some: Stored<EncodedBytes> (version) => new Stored<EncodedBytes>.Newer(key, version, stored.Content, stored.Revision, stored.At, stored.Content.Bytes.Length),
-                    None: () => new Stored<EncodedBytes>.Current(key, stored.Content, stored.Revision, stored.At, stored.Content.Bytes.Length, stored.Schema))))
+                .Traverse(entry => Entry(key, entry))
                 .As()))
             .OnMainThread
             .Map(static found => IO.pure(found));
@@ -145,7 +143,7 @@ internal sealed class DictionaryInterpreter(IO<Instant> now, DictionaryOwner own
                  from written in owner.Edit(root =>
                      from bucket in Made(root, name).Bind(held => Made(held, collection))
                      from entry in new ArchivableDictionary() is var fresh
-                         && fresh.Set(content.GetType().Name, content.Bytes.ToArray())
+                         && fresh.Set(content.Kind.Key, content.Bytes.ToArray())
                          && fresh.Set(AtKey, at.ToUnixTimeTicks())
                          && version.ForAll(schema => fresh.Set(SchemaKey, schema))
                          && bucket.Set(key, fresh)
@@ -176,8 +174,8 @@ internal sealed class DictionaryInterpreter(IO<Instant> now, DictionaryOwner own
                         toSeq(bucket.Keys.Where(key => prefix.ForAll(start => key.StartsWith(start, StringComparison.Ordinal))).Order(StringComparer.Ordinal)),
                         static (rows, count) => rows.Take(count))
                     .Traverse(key => Found(bucket, key).ToFin(Fault.Of(DataReason.NotFound, (Name: name, Collection: collection, Key: key)))
-                        .Bind(Entry)
-                        .Map(Stored<Unit> (stored) => new Stored<Unit>.Current(key, unit, stored.Revision, stored.At, stored.Content.Bytes.Length, stored.Schema)))
+                        .Bind(entry => Entry(key, entry))
+                        .Map(static stored => new Stored<Unit>(stored.Key, unit, stored.Revision, stored.UpdatedAt, stored.ByteCount, stored.SchemaVersion)))
                     .As())
                 .IfNone(static () => Fin.Succ(Seq<Stored<Unit>>()))))
             .OnMainThread
@@ -190,37 +188,36 @@ internal sealed class DictionaryInterpreter(IO<Instant> now, DictionaryOwner own
     private static Fin<ArchivableDictionary> Made(ArchivableDictionary parent, string name)
         => (Found(parent, name) || (parent.Set(name, new ArchivableDictionary()) ? Found(parent, name) : None)).ToFin(Fault.Of(DataReason.AccessDenied, (Parent: parent.Name, Name: name)));
 
-    private static Fin<(EncodedBytes Content, Option<int> Schema, Instant At, Revision Revision)> Entry(ArchivableDictionary entry)
-        => from content in DictionaryCodec.Encodings.Choose(encoding => entry.TryGetBytes(encoding.Name, out byte[] bytes) ? Some(encoding.Content(bytes)) : None).Head
-               .ToFin(Fault.Of(DataReason.Unreadable, (Entry: entry.Name, Keys: toSeq(entry.Keys))))
+    private static Fin<Stored<EncodedBytes>> Entry(string key, ArchivableDictionary entry)
+        => from content in entry.Encoded.ToFin(Fault.Of(DataReason.Unreadable, (Entry: entry.Name, Keys: toSeq(entry.Keys))))
            from at in entry.TryGetValue(AtKey, out object stamp) && stamp is long ticks
                ? Fin.Succ(Instant.FromUnixTimeTicks(ticks))
                : Fault.Of(DataReason.Unreadable, (Entry: entry.Name, Key: AtKey))
            from revision in Revision.From(ContentDigest.Compute(DigestKind.XxHash128, content.Bytes.Span).Hex)
-           select (content, entry.TryGetInteger(SchemaKey, out int schema) ? Some(schema) : None, at, revision);
+           select new Stored<EncodedBytes>(key, content, revision, at, content.Bytes.Length, entry.TryGetInteger(SchemaKey, out int schema) ? Some(schema) : None);
 }
 
 internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyName> section) : StoreInterpreter(now) {
-    private const char ScopeSeparator = '.';
+    private const char KeyspaceSeparator = '.';
 
     // --- [VALUES]
 
-    protected override Fin<IO<IO<Option<EncodedBytes>>>> GetValue(string scope, string key)
-        => Placed(scope, key).Map(place => UserText.Read(owner, place.Section)
-            .Map(held => held.Find(place.Entry).Map(static text => (EncodedBytes)new EncodedBytes.Json(Encoding.UTF8.GetBytes(text))))
+    protected override Fin<IO<IO<Option<EncodedBytes>>>> GetValue(string keyspace, string key)
+        => Placed(keyspace, key).Map(place => UserText.Read(owner, place.Section)
+            .Map(held => held.Find(place.Entry).Map(static text => new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text))))
             .Map(static found => IO.pure(found)));
 
-    protected override Fin<IO<IO<Unit>>> SetValue(string scope, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
-        => (when, expiry, value) switch {
-            ( { IsSome: true }, _, _) or (_, { IsSome: true }, _) or (_, _, EncodedBytes.MsgPack or EncodedBytes.Cbor)
-                => Fault.Of(DataReason.Unsupported, (owner, Scope: scope, Key: key, When: when, Expiry: expiry, Content: value.GetType())),
-            (_, _, EncodedBytes.Json { Bytes: var bytes }) => Placed(scope, key).Map(place =>
-                Written(place.Section, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((place.Entry, Some(Encoding.UTF8.GetString(bytes.Span)))))
+    protected override Fin<IO<IO<Unit>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
+        => (when, expiry, value.Kind == CodecKind.Json) switch {
+            ( { IsSome: true }, _, _) or (_, { IsSome: true }, _) or (_, _, false)
+                => Fault.Of(DataReason.Unsupported, (owner, Keyspace: keyspace, Key: key, When: when, Expiry: expiry, Content: value.Kind)),
+            (_, _, true) => Placed(keyspace, key).Map(place =>
+                Written(place.Section, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((place.Entry, Some(Encoding.UTF8.GetString(value.Bytes.Span)))))
                     .Map(static written => IO.pure(written))),
         };
 
-    protected override Fin<IO<IO<bool>>> RemoveValue(string scope, string key, Option<Precondition> when)
-        => Fault.Unless(when.IsNone, DataReason.Unsupported, (owner, Scope: scope, Key: key, Precondition: when)).Bind(_ => Placed(scope, key).Map(place => (
+    protected override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when)
+        => Fault.Unless(when.IsNone, DataReason.Unsupported, (owner, Keyspace: keyspace, Key: key, Precondition: when)).Bind(_ => Placed(keyspace, key).Map(place => (
                     from held in UserText.Read(owner, place.Section)
                     from removed in iff(
                             held.ContainsKey(place.Entry),
@@ -230,8 +227,8 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
                     select held.ContainsKey(place.Entry))
                 .Map(static removed => IO.pure(removed))));
 
-    protected override Fin<IO<IO<Seq<string>>>> ScanValues(string scope, Option<string> prefix, Option<int> limit)
-        => Placed(scope, string.Empty).Map(place => UserText.Read(owner, place.Section)
+    protected override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Option<string> prefix, Option<int> limit)
+        => Placed(keyspace, string.Empty).Map(place => UserText.Read(owner, place.Section)
             .Map(held => limit.Fold(
                 toSeq(held.Keys
                     .Where(entry => entry.StartsWith(place.Entry, StringComparison.OrdinalIgnoreCase))
@@ -270,10 +267,10 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
 
     // --- [PLACES]
 
-    private Fin<(Option<KeyName> Section, string Entry)> Placed(string scope, string key)
+    private Fin<(Option<KeyName> Section, string Entry)> Placed(string keyspace, string key)
         => (owner is RhinoDoc or File3dm, section) switch {
-            (true, { IsNone: true }) => KeyName.Validated(scope).Map(name => (Some(name), key)),
-            (_, var named) => Fin.Succ((named, $"{scope}{ScopeSeparator}{key}")),
+            (true, { IsNone: true }) => KeyName.Validated(keyspace).Map(name => (Some(name), key)),
+            (_, var named) => Fin.Succ((named, $"{keyspace}{KeyspaceSeparator}{key}")),
         };
 }
 
@@ -283,12 +280,6 @@ public static class DictionaryCodec {
     public static JsonSerializerOptions Options { get; } = new(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver { Modifiers = { Cased } })) {
         Converters = { new TypeConverterJson<Color>(), new UnicolourJson() },
     };
-
-    internal static Seq<(string Name, Func<ReadOnlyMemory<byte>, EncodedBytes> Content)> Encodings { get; } = [
-        (nameof(EncodedBytes.Json), static bytes => new EncodedBytes.Json(bytes)),
-        (nameof(EncodedBytes.MsgPack), static bytes => new EncodedBytes.MsgPack(bytes)),
-        (nameof(EncodedBytes.Cbor), static bytes => new EncodedBytes.Cbor(bytes)),
-    ];
 
     public static JsonTypeInfo<T> Info<T>() => (JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T));
 
@@ -311,6 +302,9 @@ public static class DictionaryCodec {
 
 public static class ArchivableDictionaries {
     extension(ArchivableDictionary dictionary) {
+        internal Option<EncodedBytes> Encoded
+            => toSeq(CodecKind.Items).Choose(kind => dictionary.TryGetBytes(kind.Key, out byte[] bytes) ? Some(new EncodedBytes(kind, bytes)) : None).Head;
+
         public Fin<Option<T>> Find<T>(string key) where T : notnull
             => dictionary.TryGetValue(key, out object held) ? Conversions.Cast<T>(held, key).Map(Some) : Option<T>.None;
 
