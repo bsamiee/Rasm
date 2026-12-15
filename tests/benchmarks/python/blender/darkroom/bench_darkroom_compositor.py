@@ -18,8 +18,6 @@ from rasm.testing.bench import BenchmarkFixture
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-pytestmark = pytest.mark.usefixtures("release_benchmark_data")
-
 _REGIMES = (
     pytest.param(lambda catalog: ((catalog.exposure, {catalog.STOPS.key: 0.5}), (catalog.primary, None), (catalog.white_balance, None), (catalog.curves, None)), id="effects=grade"),
     pytest.param(lambda catalog: ((catalog.bloom, None), (catalog.glare, None), (catalog.distortion, None), (catalog.aberration, None), (catalog.vignette, None)), id="effects=optics"),

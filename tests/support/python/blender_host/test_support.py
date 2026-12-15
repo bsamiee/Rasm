@@ -145,17 +145,17 @@ def test_collect_profile_faults_catches_crashes_and_severe_logs_only(tmp_path: P
     assert not collect_profile_faults(profile, artifacts)
 
 
-@pytest.mark.timeout(900)
-def test_smoke_probe_extension_headless_and_leak_detection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Single-session headless `rasm-blender-pytest` installs `probe_extension`, runs parametrized pytest cases, enforces leak detection, and writes JUnit XML."""
+@pytest.mark.timeout(600)
+def test_one_probe_session_isolates_cases_detects_leaks_and_keeps_evidence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pytestconfig: pytest.Config) -> None:
+    """One headless `rasm-blender-pytest` session installs `probe_extension` into an isolated profile, runs parametrized cases each on a clean scene, fails the case leaking a handler at teardown, and keeps its evidence when no artifact folder was asked for."""
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     monkeypatch.setenv("BLENDER_USER_RESOURCES", str(tmp_path / "unused-profile"))
     monkeypatch.setenv("BLENDER_USER_SCRIPTS", str(tmp_path / "unused-scripts"))
     monkeypatch.setenv("PYTHONPATH", str(tmp_path / "unused-python"))
     monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "unused-venv"))
     archive = _write_probe_zip(tmp_path / "rasm_extension_probe-0.1.0.zip")
-    suite = tmp_path / "test_probe_smoke.py"
-    suite.write_text(
+    (tmp_path / "test_probe_smoke.py").write_text(
         """
 import os
 
@@ -208,29 +208,6 @@ def test_no_datablock_leaks_context_catches_leaked_mesh():
             bpy.data.meshes.new("LeakedMesh")
     with no_datablock_leaks(ignore={"Mesh"}):
         bpy.data.meshes.new("AllowedMesh")
-""",
-        encoding="utf-8",
-    )
-    xml = tmp_path / "junit.xml"
-    artifacts = tmp_path / "artifacts"
-    result = run_blender_pytest(SessionOptions(archive=archive, test_dependencies=True, artifacts=artifacts, pytest_args=(suite.name, "--junitxml", xml.name)), echo=False)
-
-    assert result.exit_code == 0, (artifacts / "blender.log").read_text(encoding="utf-8", errors="replace")
-    assert not result.profile_faults
-    assert result.verdict is not None
-    assert result.verdict.exit_code == 0
-    assert result.verdict.origins is not None
-    assert result.verdict.origins.verified_members == 2
-    assert not (tmp_path / "unused-profile").exists()
-    xml_text = xml.read_text(encoding="utf-8")
-    assert 'tests="5"' in xml_text
-    assert 'failures="0"' in xml_text
-    assert 'errors="0"' in xml_text
-
-    leaking_suite = tmp_path / "test_probe_leak.py"
-    leaking_suite.write_text(
-        """
-import bpy
 
 
 @bpy.app.handlers.persistent
@@ -238,16 +215,22 @@ def active(*_args):
     pass
 
 
-bpy.app.handlers.load_post.append(active)
-
-
 def test_duplicate_handler_fails_teardown():
     bpy.app.handlers.load_post.append(active)
 """,
         encoding="utf-8",
     )
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    leak_result = run_blender_pytest(SessionOptions(archive=archive, test_dependencies=True, pytest_args=(str(leaking_suite),)), echo=False)
-    assert leak_result.exit_code == 1
-    assert leak_result.artifacts is not None
-    assert "handlers.load_post: +1 leaked" in (leak_result.artifacts / "blender.log").read_text(encoding="utf-8")
+    result = run_blender_pytest(SessionOptions(archive=archive, test_dependencies=True, pytest_args=("-c", str(pytestconfig.inipath), "test_probe_smoke.py", "--junitxml", "junit.xml")), echo=False)
+
+    assert result.artifacts is not None
+    log = (result.artifacts / "blender.log").read_text(encoding="utf-8", errors="replace")
+    assert result.exit_code == 1, log
+    assert not result.profile_faults
+    assert result.verdict is not None
+    assert result.verdict.exit_code == 1
+    assert result.verdict.origins is not None
+    assert result.verdict.origins.verified_members == 2
+    assert not (tmp_path / "unused-profile").exists()
+    assert "handlers.load_post: +1 leaked" in log
+    junit = (tmp_path / "junit.xml").read_text(encoding="utf-8")
+    assert all(field in junit for field in ('tests="6"', 'failures="0"', 'errors="1"')), junit

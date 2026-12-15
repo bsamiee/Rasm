@@ -17,8 +17,6 @@ from rasm.testing.bench import BenchmarkFixture
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-pytestmark = pytest.mark.usefixtures("release_benchmark_data")
-
 _TILES = (pytest.param(4, id="tiles=4"), pytest.param(16, id="tiles=16"))
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------

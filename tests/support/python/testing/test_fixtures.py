@@ -162,9 +162,27 @@ def test_hosted_answer_gate_blocks_response_until_event_releases(hosted: Hosted,
     assert payload == b"released"
 
 
-def test_hosted_shuts_down_cleanly_while_a_gated_request_is_in_flight(pytester: pytest.Pytester) -> None:
-    """Server teardown cancels an unreleased `Answer.gate` immediately without hanging."""
-    pytester.makepyfile("""
+def test_loopback_listeners_reach_tcp_and_hosted_servers_stop_with_a_gated_request_in_flight(pytester: pytest.Pytester) -> None:
+    """A test requesting `loopback_socket` reaches TCP while one requesting no fixture of the plugin stays refused, and server teardown cancels an unreleased `Answer.gate` without hanging."""
+    pytester.makepyfile(
+        test_loopback="""
+        import socket
+        import pytest
+        from pytest_socket import SocketBlockedError
+
+        def test_bound(loopback_socket):
+            assert loopback_socket.getsockname()[0] == "127.0.0.1"
+            with socket.create_connection(loopback_socket.getsockname(), timeout=5) as client:
+                connection, _ = loopback_socket.accept()
+                with connection:
+                    client.sendall(b"ping")
+                    assert connection.recv(4) == b"ping"
+
+        def test_other():
+            with pytest.raises(SocketBlockedError):
+                socket.socket()
+    """,
+        test_shutdown="""
         import socket
         from urllib.parse import urlparse
 
@@ -187,8 +205,9 @@ def test_hosted_shuts_down_cleanly_while_a_gated_request_is_in_flight(pytester: 
             client.sendall(b"GET /stall HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n")
             portal.call(arrived.wait)
             client.close()
-    """)
-    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_socket", "-p", "rasm.testing.plugin", "--disable-socket").assert_outcomes(passed=1)
+    """,
+    )
+    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_socket", "-p", "rasm.testing.plugin", "--disable-socket").assert_outcomes(passed=3)
 
 
 def test_refused_cause_type_matches_same_fault_and_preserves_all_faults() -> None:
@@ -199,9 +218,9 @@ def test_refused_cause_type_matches_same_fault_and_preserves_all_faults() -> Non
         refused(error, Reason.INVALID, cause=OSError)
 
 
-@pytest.mark.parametrize("profile, examples", [("default", 40), ("ci", 100), ("thorough", 250)])
+@pytest.mark.parametrize("profile, examples", [("default", 40), ("thorough", 250)])
 def test_hypothesis_profiles_are_selected_by_option(pytester: pytest.Pytester, profile: str, examples: int) -> None:
-    """`--hypothesis-profile` selects each profile the base plugin layers on Hypothesis's own before test collection."""
+    """`--hypothesis-profile` selects each profile the base plugin registers before Hypothesis loads one, without a deadline."""
     pytester.makepyfile(f"""
         from hypothesis import settings
 
@@ -236,67 +255,60 @@ def test_base_plugin_does_not_require_optional_dependencies(pytester: pytest.Pyt
     pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "absent", "-p", "rasm.testing.plugin").assert_outcomes(passed=1)
 
 
-def test_loopback_socket_is_bound_and_enabled_without_portal(pytester: pytest.Pytester) -> None:
-    """Requesting a loopback listener enables sockets, while unrelated tests remain blocked."""
-    pytester.makepyfile("""
-        import socket
-        import pytest
-        from pytest_socket import SocketBlockedError
-
-        def test_bound(loopback_socket):
-            assert loopback_socket.getsockname()[0] == "127.0.0.1"
-            with socket.create_connection(loopback_socket.getsockname(), timeout=5) as client:
-                connection, _ = loopback_socket.accept()
-                with connection:
-                    client.sendall(b"ping")
-                    assert connection.recv(4) == b"ping"
-
-        def test_other():
-            with pytest.raises(SocketBlockedError):
-                socket.socket()
-    """)
-    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_socket", "-p", "rasm.testing.plugin", "--disable-socket").assert_outcomes(passed=2)
-
-
-def test_telemetry_restores_environment_and_logging_between_cases(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> None:
-    """An isolated case sees no inherited telemetry settings and cannot leak settings or logging state into the next case."""
+def test_telemetry_isolates_every_case_and_restores_the_session(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every case sees no inherited telemetry settings and cannot leak settings, logging, or providers into the next case or past the session."""
     monkeypatch.setenv("OTEL_SERVICE_NAME", "inherited")
     monkeypatch.setenv("TRACEPARENT", "inherited-trace")
     monkeypatch.setenv("BAGGAGE", "tenant=outer")
-    pytester.makepyfile("""
+    pytester.makeconftest("""
         import logging
         import os
+
         import structlog
         from opentelemetry import trace
         from opentelemetry.sdk.trace import TracerProvider
 
         root = logging.getLogger()
-        level = None
-        handlers = None
+        held = {}
 
-        def test_inside(isolated_telemetry):
-            global level, handlers
-            level = root.level
-            handlers = root.handlers.copy()
-            for name in ("OTEL_SERVICE_NAME", "TRACEPARENT", "BAGGAGE"):
-                assert name not in os.environ
-            os.environ["OTEL_NEW"] = "inner"
-            root.setLevel(logging.CRITICAL)
-            root.addHandler(logging.NullHandler())
-            structlog.configure(processors=[])
-            trace.set_tracer_provider(TracerProvider())
+        def state():
+            return {name: value for name, value in os.environ.items() if name != "PYTEST_CURRENT_TEST"}, root.level, root.handlers.copy()
 
-        def test_after():
-            assert os.environ["OTEL_SERVICE_NAME"] == "inherited"
-            assert os.environ["TRACEPARENT"] == "inherited-trace"
-            assert os.environ["BAGGAGE"] == "tenant=outer"
-            assert "OTEL_NEW" not in os.environ
-            assert root.level == level
-            assert root.handlers == handlers
+        def pytest_sessionstart(session):
+            held["state"] = state()
+
+        def pytest_sessionfinish(session):
+            assert state() == held["state"]
             assert not structlog.is_configured()
             assert not isinstance(trace.get_tracer_provider(), TracerProvider)
     """)
-    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.plugin").assert_outcomes(passed=2)
+    pytester.makepyfile("""
+        import logging
+        import os
+
+        import structlog
+        from opentelemetry import trace
+        from opentelemetry.sdk.trace import TracerProvider
+
+        def test_writes():
+            assert not {"OTEL_SERVICE_NAME", "TRACEPARENT", "BAGGAGE"} & os.environ.keys()
+            os.environ["OTEL_NEW"] = "inner"
+            logging.getLogger().setLevel(logging.CRITICAL)
+            logging.getLogger().addHandler(logging.NullHandler())
+            structlog.configure(processors=[])
+            trace.set_tracer_provider(TracerProvider())
+
+        def test_reads_none_of_it(quiet_telemetry):
+            assert "OTEL_NEW" not in os.environ
+            assert os.environ["OTEL_TRACES_EXPORTER"] == "none"
+            assert quiet_telemetry() is logging.getLogger().handlers
+            assert logging.getLogger().level != logging.CRITICAL
+            assert not structlog.is_configured()
+            assert not isinstance(trace.get_tracer_provider(), TracerProvider)
+    """)
+    outcome = pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.plugin")
+    outcome.assert_outcomes(passed=2)
+    assert outcome.ret == pytest.ExitCode.OK
 
 
 @pytest.mark.parametrize("hosted", [False, True], ids=["headless", "blender"])
@@ -336,8 +348,8 @@ def test_ocio_config_selects_host_and_is_session_scoped(pytester: pytest.Pyteste
     pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.plugin", "-p", "rasm_ocio").assert_outcomes(passed=2)
 
 
-def test_benchmark_plugin_collects_cyclic_garbage_around_cases(pytester: pytest.Pytester) -> None:
-    """With automatic GC disabled, the plugin collects before a measured case sets up and after it tears down."""
+def test_benchmark_plugin_collects_garbage_around_cases_and_smoke_runs_each_workload_once(pytester: pytest.Pytester) -> None:
+    """With automatic GC disabled, the plugin collects before a measured case sets up and after it tears down, and a smoke run exercises each oracle without replaying a single-use workload."""
     pytester.makeconftest("""
         import gc
         import pytest
@@ -362,27 +374,23 @@ def test_benchmark_plugin_collects_cyclic_garbage_around_cases(pytester: pytest.
             assert after() is None
     """)
     pytester.makepyfile("""
-        def test_cycle(cyclic, benchmark):
-            assert benchmark(cyclic) is not None
-    """)
-    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_benchmark.plugin", "-p", "rasm.testing.bench", "--benchmark-disable").assert_outcomes(passed=1)
-
-
-def test_benchmark_smoke_runs_a_single_use_workload_once(pytester: pytest.Pytester) -> None:
-    """A smoke run exercises the oracle without replaying the workload for measurement."""
-    pytester.makepyfile("""
         from rasm.testing.bench import allocated, counted, traced, written
 
         def records():
             yield b"payload"
             raise AssertionError("replayed the workload")
 
+        def test_cycle(cyclic, benchmark):
+            assert benchmark(cyclic) is not None
+
         def test_consumed(benchmark):
             consume = records().__next__
             assert benchmark(consume) == b"payload"
             benchmark.extra_info |= {**counted(consume, calls=2), **written(consume, calls=2), **traced(consume), **allocated(consume, calls=2)}
     """)
-    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_benchmark.plugin", "-p", "rasm.testing.bench", "--benchmark-disable").assert_outcomes(passed=1)
+    outcome = pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_benchmark.plugin", "-p", "rasm.testing.bench", "--benchmark-disable")
+    outcome.assert_outcomes(passed=2)
+    assert outcome.ret == pytest.ExitCode.OK
 
 
 def test_benchmark_plugin_fails_skipped_measured_cases_and_modules(pytester: pytest.Pytester) -> None:
@@ -459,8 +467,8 @@ def test_hdr_grid_is_seeded_and_honors_layout_channel_and_subnormal_controls() -
 
 
 def test_draw_ttf_has_requested_cmap_advance_bounds_and_name() -> None:
-    """The public font binary carries the supplied glyph and metrics, readable by FontTools."""
-    binary = draw_ttf({"A": (650, (((100, 0), (300, 700), (500, 0)),))}, {65: "A"}, family="Asymmetric", style="Bold")
+    """The font binary maps each glyph its Adobe Glyph List name reads and carries its metrics and family, readable by FontTools."""
+    binary = draw_ttf({"A": (650, (((100, 0), (300, 700), (500, 0)),))}, family="Asymmetric", style="Bold")
     with TTFont(BytesIO(binary)) as font:
         assert font.getBestCmap() == {65: "A"}
         assert font["hmtx"]["A"] == (650, 100)

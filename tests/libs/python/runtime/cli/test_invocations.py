@@ -20,11 +20,6 @@ import sysexits
 from rasm.cli import Folder, invoked, Settings
 from rasm.records import Fault, Outcome, Reason
 from rasm.telemetry import LogSettings
-from rasm.testing.telemetry import QUIET_OTEL_ENV
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-pytestmark = pytest.mark.usefixtures("isolated_telemetry")
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -175,9 +170,8 @@ def test_configuration_faults_exit_with_sysexit_and_stderr(
 
 
 @pytest.fixture
-def probe_app(monkeypatch: pytest.MonkeyPatch) -> App:
+def probe_app(quiet_telemetry: object) -> App:
     """Returns a cyclopts probe app with isolated, quiet telemetry."""
-    deque(starmap(monkeypatch.setenv, QUIET_OTEL_ENV.items()), maxlen=0)
     app = App(name="probe", version="2.4.0")
 
     @app.command

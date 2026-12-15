@@ -18,8 +18,6 @@ from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-pytestmark = pytest.mark.usefixtures("release_benchmark_data")
-
 _ROUNDS = 30
 
 # --- [MODELS] ---------------------------------------------------------------------------

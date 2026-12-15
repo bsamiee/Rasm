@@ -17,10 +17,7 @@ from rasm.testing.bench import BenchmarkFixture, counted
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-pytestmark = (
-    pytest.mark.usefixtures("release_benchmark_data"),
-    pytest.mark.parametrize("nodes,depth,sockets", [pytest.param(25, 1, 8, id="nodes=25-depth=1-sockets=8"), pytest.param(400, 6, 50, id="nodes=400-depth=6-sockets=50")]),
-)
+pytestmark = pytest.mark.parametrize("nodes,depth,sockets", [pytest.param(25, 1, 8, id="nodes=25-depth=1-sockets=8"), pytest.param(400, 6, 50, id="nodes=400-depth=6-sockets=50")])
 
 _ROUNDS = 30
 

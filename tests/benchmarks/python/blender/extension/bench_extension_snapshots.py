@@ -23,8 +23,6 @@ type _Rows = bpy.types.bpy_prop_collection_idprop[_Row]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-pytestmark = pytest.mark.usefixtures("release_benchmark_data")
-
 _LOCKED = frozenset({("rotation_euler",), ("scale",)})
 
 # --- [MODELS] ---------------------------------------------------------------------------

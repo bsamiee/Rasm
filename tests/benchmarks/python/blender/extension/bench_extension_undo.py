@@ -13,8 +13,6 @@ from rasm.testing.bench import BenchmarkFixture, written
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-pytestmark = pytest.mark.usefixtures("release_benchmark_data")
-
 _ROUNDS = 30
 _LIFT = Matrix.Translation((0.0, 0.0, 0.125))
 

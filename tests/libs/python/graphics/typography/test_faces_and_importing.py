@@ -127,7 +127,7 @@ def test_imported_assigns_canonical_names_and_roles_across_scripts_and_forms() -
         "feature rlig { sub g_lam_init g_alef_fina by g_lam_alef_fina; } rlig;"
     )
     joinings = frozendict({0x0627: (Joining.RIGHT, "ALEF"), 0x0628: (Joining.DUAL, "BEH"), 0x0644: (Joining.DUAL, "LAM")})
-    source = settled(imported(draw_ttf(glyphs, cmap, features), NASKH, joinings))
+    source = settled(imported(draw_ttf(glyphs, cmap=cmap, features=features), NASKH, joinings))
 
     assert {".notdef", "space", "uni200C", "A", "uni0627", "uni0628", "uni0628.init", "uni0644_uni0627", "uni064E", "uni0650", "uni06F3", "u1EE00"} <= source.named.keys()
     assert tuple(type(source.named[name].role) for name in ("space", "uni200C", "A", "uni0628")) == (Space, Control, Sign, Letter)
@@ -147,7 +147,7 @@ def test_imported_assigns_canonical_names_and_roles_across_scripts_and_forms() -
 @pytest.fixture(scope="session")
 def glyph_seed() -> Glyph:
     """Returns one imported glyph whose name type is the public value under test."""
-    return settled(imported(draw_ttf({"a": (500, ())}, {0x0061: "a"}), NASKH, frozendict())).named["a"]
+    return settled(imported(draw_ttf({"a": (500, ())}), NASKH, frozendict())).named["a"]
 
 
 @given(
@@ -185,7 +185,7 @@ def test_imported_decodes_all_six_contextual_and_chaining_gsub_formats() -> None
         f"<LookupList>{lookups}</LookupList></GSUB></ttFont>"
     ).encode()
     rect = ((0, 0, 100, 100),)
-    tt = TTFont(BytesIO(draw_ttf({"a": (300, rect), "b": (300, rect), "c": (300, rect), "d": (300, rect)}, {0x0627: "a", 0x0628: "b", 0x062A: "c"})))
+    tt = TTFont(BytesIO(draw_ttf({"a": (300, rect), "b": (300, rect), "c": (300, rect), "d": (300, rect)}, cmap={0x0627: "a", 0x0628: "b", 0x062A: "c"})))
     tt.importXML(BytesIO(gsub_xml))
     out = BytesIO()
     tt.save(out)
@@ -205,7 +205,7 @@ def test_imported_decodes_all_six_contextual_and_chaining_gsub_formats() -> None
 def test_imported_refuses_unsupported_gsub_lookup_kinds(features: str, expected_kind: str) -> None:
     """`MultipleSubst` and `AlternateSubst` lookups are refused with `Reason.OUTSIDE` naming the unsupported subtable."""
     rect = ((0, 0, 100, 100),)
-    data = draw_ttf({"a": (300, rect), "b": (300, rect), "c": (300, rect)}, {0x0627: "a", 0x0628: "b", 0x062A: "c"}, features)
+    data = draw_ttf({"a": (300, rect), "b": (300, rect), "c": (300, rect)}, cmap={0x0627: "a", 0x0628: "b", 0x062A: "c"}, features=features)
     faults = refused(imported(data, NASKH, frozendict()), Reason.OUTSIDE, subject=f"{NASKH.postscript} GSUB")
     assert expected_kind in faults[0].message
 
@@ -216,7 +216,7 @@ def test_imported_prioritizes_primary_script_digits_canonical_and_disambiguates_
     glyphs = dict.fromkeys(("shared_script", "shared_digit", "beh_init_a", "beh_init_b"), (300, rect))
     cmap = {0x0041: "shared_script", 0x0628: "shared_script", 0x0660: "shared_digit", 0x06F0: "shared_digit", 0xFE91: "beh_init_a"}
     features = "feature init { sub shared_script by beh_init_b; } init;"
-    source = settled(imported(draw_ttf(glyphs, cmap, features), NASKH, frozendict()))
+    source = settled(imported(draw_ttf(glyphs, cmap=cmap, features=features), NASKH, frozendict()))
     assert source.encoded[0x0628] == "uni0628"
     assert source.encoded[0x0041] == "uni0628"
     assert source.encoded[0x06F0] == "uni06F0"
@@ -242,7 +242,7 @@ def test_imported_extracts_gpos_mark_base_ligature_and_mark_mark_majority_anchor
         "table GDEF { GlyphClassDef [uni0628 uni0644 uni0627], [uni0644_uni0627], [uni064E uni064F uni0650 uni0651], ; } GDEF;"
     )
     cmap = {0x0628: "uni0628", 0x0644: "uni0644", 0x0627: "uni0627", 0x064E: "uni064E", 0x064F: "uni064F", 0x0650: "uni0650", 0x0651: "uni0651"}
-    source = settled(imported(draw_ttf(glyphs, cmap, features), NASKH, frozendict()))
+    source = settled(imported(draw_ttf(glyphs, cmap=cmap, features=features), NASKH, frozendict()))
 
     expected = {
         ("uni0628", "top"): (250, 400),
@@ -258,7 +258,7 @@ def test_imported_extracts_gpos_mark_base_ligature_and_mark_mark_majority_anchor
 
 def test_imported_ornament_face_preserves_drawn_names_maps_spaces_and_drops_blank_ornaments() -> None:
     """`OrnamentFace` import retains original names on drawn ornaments, maps `Zs` spaces by code point, and omits blank ornaments."""
-    data = draw_ttf({"space": (250, ()), "rosette": (400, ((0, 0, 400, 400),)), "blank_slot": (400, ())}, {0x0020: "space", 0xE000: "rosette", 0xE001: "blank_slot"})
+    data = draw_ttf({"space": (250, ()), "rosette": (400, ((0, 0, 400, 400),)), "blank_slot": (400, ())}, cmap={0x0020: "space", 0xE000: "rosette", 0xE001: "blank_slot"})
     source = settled(imported(data, OrnamentFace(family="Flora", style="Regular"), frozendict()))
     assert "rosette" in source.named
     assert isinstance(source.named["rosette"].role, Ornament)

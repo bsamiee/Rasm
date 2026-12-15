@@ -1,17 +1,15 @@
-"""Immutable empty corpus, planned-rule application, and independent contour measurements."""
+"""Immutable empty corpus, planned-rule application, and independent contour measurements over the harness probe fonts."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 import functools
 import math
 from typing import Protocol
 
-from fontTools import agl
 from fontTools.pens.statisticsPen import StatisticsPen
 import pathops
 import pytest
 
 from rasm.testing import settled
-from rasm.testing.fonts import draw_ttf
 from rasm.typography.faces.declaration import Faces
 from rasm.typography.faces.glyphs import Joining, Source
 from rasm.typography.faces.importing import imported
@@ -45,23 +43,7 @@ def _outers(source: Source, name: str, /) -> tuple[tuple[float, float], ...]:
     return tuple(sorted(measured(contour) for contour in pathops.simplify(path, fix_winding=True, clockwise=False).contours if not contour.clockwise))
 
 
-def _arabic_probe(glyphs: Mapping[str, tuple[int, tuple[tuple[int, int, int, int], ...]]], /, *, features: str = "") -> bytes:
-    cmap = {ord(code): name for name in glyphs if "." not in name and len(code := agl.toUnicode(name)) == 1}
-    forms = tuple(
-        f"feature {feature} {{ {' '.join(rules)} }} {feature};"
-        for feature in ("init", "medi", "fina")
-        if (rules := tuple(f"sub {base} by {name};" for name in glyphs if name.endswith(f".{feature}") and (base := name.split(".")[0]) in glyphs))
-    )
-    return draw_ttf(glyphs, cmap, "\n".join((*forms, features)))
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-@pytest.fixture(scope="session")
-def arabic_probe() -> functools.partial[bytes]:
-    """Draws probes from canonical names, deriving Unicode cmap and joining-form substitutions."""
-    return functools.partial(_arabic_probe)
 
 
 @pytest.fixture(scope="session")

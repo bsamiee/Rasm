@@ -51,10 +51,6 @@ class Scope(Protocol):
         ...
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-pytestmark = pytest.mark.usefixtures("isolated_telemetry")
-
 # --- [SERVICES] -------------------------------------------------------------------------
 
 
@@ -174,9 +170,9 @@ def test_otel_sdk_disabled_leaves_providers_recording_and_exporting_nothing(scop
     assert not exported.get_finished_spans()
 
 
-def test_unwritable_log_folder_raises_oserror(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.usefixtures("quiet_telemetry")
+def test_unwritable_log_folder_raises_oserror(tmp_path: Path) -> None:
     """Passing a sink under a non-directory file raises `OSError` at scope entry."""
-    deque(starmap(monkeypatch.setenv, QUIET_OTEL_ENV.items()), maxlen=0)
     blocker = tmp_path / "occupied"
     blocker.write_text("file", encoding="utf-8")
     with pytest.raises(OSError, match="occupied"), instrumented(blocker / "logs", service="suite", version="1.2.3", settings=LogSettings(), scopes=()):
@@ -242,7 +238,6 @@ def test_entry_prunes_abandoned_empty_and_oldest_crash_logs_past_retention(scope
 
 
 @pytest.fixture
-def scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Scope:
+def scope(tmp_path: Path, quiet_telemetry: object) -> Scope:
     """Bind the test folder and quiet exporter defaults to process instrumentation."""
-    deque(starmap(monkeypatch.setenv, QUIET_OTEL_ENV.items()), maxlen=0)
     return functools.partial(instrumented, tmp_path, service="suite", version="1.2.3", settings=LogSettings(), scopes=())

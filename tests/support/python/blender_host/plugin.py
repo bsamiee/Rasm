@@ -16,8 +16,9 @@ from types import MappingProxyType, ModuleType, TracebackType
 from typing import Literal, Protocol
 
 import bpy
-from expression import Option, option, Some
+from expression import Option
 from expression.collections import seq
+from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -267,12 +268,16 @@ def preview_sampler(identity: Identity, scene: bpy.types.Scene, /, *, render_mod
 
 
 def _release_preview(preview: PreviewScene, identity: Identity, /) -> None:
-    Some(tuple(block for block, _ in preview.scene.held(identity))).filter(bool).map(lambda held: bpy.data.batch_remove(ids=held))
+    bpy.data.batch_remove(ids=tuple(block for block, _ in preview.scene.held(identity)))
 
 
 def _reset_scene() -> None:
     bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
-    option.of_optional(bpy.context.scene).map(lambda scene: scene.frame_set(1))
+    match bpy.context.scene:
+        case None:
+            pass
+        case scene:
+            scene.frame_set(1)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -280,7 +285,11 @@ def _reset_scene() -> None:
 
 def pytest_addoption(parser: pytest.Parser, pluginmanager: pytest.PytestPluginManager) -> None:
     """Registers Blender host test options on the pytest CLI parser."""
-    Some("timeout").filter(pluginmanager.is_blocked).map(lambda name: parser.addini(name, "Test-only deadline, inactive in benchmark mode", type="string"))
+    match pluginmanager.is_blocked("timeout"):
+        case True:
+            parser.addini("timeout", "Test-only deadline, inactive in benchmark mode", type="string")
+        case False:
+            pass
     group = parser.getgroup("blender", "In-Blender host testing options")
     group.addoption("--blender-archive", action="store", default=None, help="Path to the packed Blender extension .zip archive installed for this session.")
     group.addoption("--blender-extension", action="store", default=None, help="Fully-qualified enabled extension module name (bl_ext.user_default.<id>).")
@@ -425,9 +434,32 @@ def identity(addon: ModuleType) -> Iterator[Identity]:
             yield settled(registered)
 
 
+@pytest.fixture(scope="session")
+def installed(addon: ModuleType) -> Callable[[str], ModuleType]:
+    """Returns the importer of a module by its path inside the installed extension, `catalog` or a vendored library's `rasm.blender.render` alike."""
+
+    def imported(name: str, /) -> ModuleType:
+        return import_module(f"{addon.__name__}.{name}")
+
+    return imported
+
+
+@pytest.fixture(scope="session")
+def render(addon: ModuleType) -> ModuleType:
+    """Returns the `rasm.blender.render` the extension registered through, its vendored copy where it vendors one."""
+    return catch(import_module, exception=ModuleNotFoundError)(f"{addon.__name__}.rasm.blender.render").default_with(lambda _: import_module("rasm.blender.render"))
+
+
+@pytest.fixture
+def sampler(identity: Identity, camera_scene: bpy.types.Scene, render: ModuleType) -> Iterator[PreviewSampler]:
+    """Yields a compositor sampler over a fresh preview scene of `render` and the camera scene, its runtime scenes released after the case."""
+    with preview_sampler(identity, camera_scene, render_module=render) as active:
+        yield active
+
+
 @pytest.fixture(autouse=True)
 def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
-    """Resets Blender to a clean empty startup file before and after each test and asserts zero leaked handlers, runtime scenes, or datablocks."""
+    """Resets Blender to a clean empty startup file before and after each test and asserts zero leaked handlers, runtime scenes, or datablocks, a measured case's datablocks of names its baseline lacks released before the count is read, as undo and file loads reissue session ids."""
     match request.node.get_closest_marker("blender_subprocess"):
         case None:
             pass
@@ -437,7 +469,9 @@ def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
     _reset_scene()
     baseline_handlers = {name: tuple(entries) for name, entries in _handler_lists().items()}
     baseline_runtime_scenes = frozenset(scene.session_uid for scene in bpy.data.scenes if scene.is_runtime_data)
+    baseline_blocks = frozenset((type(block), block.name_full) for block in bpy.data.all_ids)
     baseline_datablocks = datablock_counts()
+    measured = request.config.getoption("--blender-mode").measured
 
     def _drain_handler(name: str, entries: list[object]) -> str | None:
         prior = baseline_handlers.get(name, ())
@@ -453,15 +487,21 @@ def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
         return f"handlers.{name}: +{leaked} leaked, -{removed} removed" if leaked or removed else f"handlers.{name}: reordered"
 
     def restore() -> None:
+        bpy.data.batch_remove(ids=tuple(block for block in bpy.data.all_ids if (type(block), block.name_full) not in baseline_blocks) if measured else ())
         handler_leaks = tuple(message for name, entries in _handler_lists().items() if (message := _drain_handler(name, entries)) is not None)
         runtime_scenes = tuple(scene.name for scene in bpy.data.scenes if scene.is_runtime_data and scene.session_uid not in baseline_runtime_scenes)
-        benchmark_leaks = _datablock_leaks(baseline_datablocks, datablock_counts()) if request.config.getoption("--blender-mode").measured else ""
+        released = datablock_counts()
+        benchmark_leaks = ", ".join(
+            f"{kind}={released.get(kind, 0) - baseline_datablocks.get(kind, 0):+d}"
+            for kind in sorted(released.keys() | baseline_datablocks.keys())
+            if measured and released.get(kind, 0) != baseline_datablocks.get(kind, 0)
+        )
         _reset_scene()
         reset_leaks = _datablock_leaks(baseline_datablocks, datablock_counts())
         leaks = (
             *handler_leaks,
             *((f"runtime scenes leaked: {runtime_scenes!r}",) if runtime_scenes else ()),
-            *((f"bpy.data datablocks leaked before reset: {benchmark_leaks}",) if benchmark_leaks else ()),
+            *((f"bpy.data datablocks changed after releasing the measured case's own: {benchmark_leaks}",) if benchmark_leaks else ()),
             *((f"bpy.data datablocks leaked across reset: {reset_leaks}",) if reset_leaks else ()),
         )
         match leaks:
@@ -497,21 +537,6 @@ def camera_scene() -> bpy.types.Scene:
             pass
     scene.render.use_compositing = True
     return scene
-
-
-@pytest.fixture
-def release_benchmark_data() -> Iterator[None]:
-    """Releases deliberate benchmark allocations after per-round leak assertions."""
-    before = frozenset(block.session_uid for block in bpy.data.all_ids)
-    counts = datablock_counts()
-
-    def restore() -> None:
-        Some(tuple(block for block in bpy.data.all_ids if block.session_uid not in before)).filter(bool).map(lambda owned: bpy.data.batch_remove(ids=owned))
-        assert datablock_counts() == counts
-
-    with ExitStack() as cleanup:
-        cleanup.callback(restore)
-        yield
 
 
 @pytest.fixture
@@ -597,6 +622,7 @@ __all__ = [
     "datablock_counts",
     "eval_effect",
     "identity",
+    "installed",
     "no_datablock_leaks",
     "peak_rss_bytes",
     "preview_sampler",
@@ -610,8 +636,9 @@ __all__ = [
     "pytest_sessionstart",
     "record_pre_teardown_peak",
     "registered",
-    "release_benchmark_data",
+    "render",
     "render_output_dir",
+    "sampler",
     "scene",
     "ui_pump",
 ]

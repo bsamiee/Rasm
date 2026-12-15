@@ -14,8 +14,6 @@ from rasm.testing.bench import BenchmarkFixture, counted
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-pytestmark = pytest.mark.usefixtures("release_benchmark_data")
-
 _SHIFTS = ((1, -1), (-1, 2))
 _SIZES = (pytest.param(512, 512, id="size=512x512"), pytest.param(1080, 1920, id="size=1920x1080"))
 _FRAMES = (pytest.param(2, id="frames=2"), pytest.param(3, id="frames=3"))

@@ -1,12 +1,9 @@
 """Installed Darkroom catalog with its placed look, and the catalog's own preview scene as the compositor sampler."""
 
-from collections.abc import Iterator, Mapping
-from functools import partial
-from importlib import import_module
+from collections.abc import Callable, Iterator, Mapping
 from types import ModuleType, SimpleNamespace
 
 import bpy
-from expression import option
 import pytest
 
 from rasm.blender.data import Identity, Key, Value
@@ -18,21 +15,24 @@ from rasm.testing import settled
 
 
 @pytest.fixture(scope="session")
-def darkroom(addon: ModuleType, identity: Identity) -> SimpleNamespace:
+def darkroom(installed: Callable[[str], ModuleType], render: ModuleType, identity: Identity) -> SimpleNamespace:
     """Uses the installed extension's registration and vendored module identities."""
-    load = partial(import_module, package=addon.__name__)
-    render, catalog = load(".rasm.blender.render"), load(".catalog")
+    catalog = installed("catalog")
 
     def place(scene: bpy.types.Scene, effect: CompositorEffect, /, *, values: Mapping[Key, Value] | None = None) -> bpy.types.SceneCompositorEffect:
         entry = settled(catalog.chain.placed(identity, scene, effect, render.Entry(record=settled(effect.seeded(scene)))))
         assert isinstance(entry, bpy.types.SceneCompositorEffect)
-        option.of_optional(values).map(lambda supplied: settled(render.entered(identity, entry, supplied)))
+        match values:
+            case None:
+                pass
+            case supplied:
+                settled(render.entered(identity, entry, supplied))
         return entry
 
     def graded(scene: bpy.types.Scene, /) -> tuple[bpy.types.SceneCompositorEffect, ...]:
         return (place(scene, catalog.exposure, values={catalog.STOPS.key: 0.5}), place(scene, catalog.glare), place(scene, catalog.primary))
 
-    return SimpleNamespace(identity=identity, render=render, catalog=catalog, renders=load(".render.renders"), temporal=load(".render.temporal"), place=place, graded=graded)
+    return SimpleNamespace(identity=identity, render=render, catalog=catalog, renders=installed("render.renders"), temporal=installed("render.temporal"), place=place, graded=graded)
 
 
 @pytest.fixture

@@ -40,7 +40,7 @@ def _box(source: Source, name: str, /) -> tuple[float, float, float, float]:
 # --- [DIGITS]
 
 
-def test_digits_shares_persian_drawings_restrokes_outlier_scales_zero_and_emits_tnum_pnum(arabic_probe: functools.partial[bytes], rebuilt: functools.partial[Source]) -> None:
+def test_digits_shares_persian_drawings_restrokes_outlier_scales_zero_and_emits_tnum_pnum(rebuilt: functools.partial[Source]) -> None:
     """Shared decimal values take Persian drawings, stroke outliers move toward median pen, zero scales to `zero * stem.height`, and tabular/proportional alternates wire `tnum`/`pnum`."""
     glyphs = {
         "uni0627": (300, ((100, 0, 200, 700),)),
@@ -54,7 +54,7 @@ def test_digits_shares_persian_drawings_restrokes_outlier_scales_zero_and_emits_
         "uni0664": (500, ((100, 0, 400, 120), (280, 0, 400, 600))),
     }
     face = Face(family="Probe", style="Regular", genre=TextNaskh(), values=Values(zero=0.30, digit_advance=Advance.TABULAR))
-    data = arabic_probe(glyphs)
+    data = draw_ttf(glyphs)
     before = settled(imported(data, face, frozendict()))
     after = rebuilt(face, data, Digits)
 
@@ -76,7 +76,7 @@ def test_digits_shares_persian_drawings_restrokes_outlier_scales_zero_and_emits_
     assert singles["tnum"]["uni06F1.pnum"] == "uni06F1"
 
 
-def test_digits_proportional_mode_prunes_stale_digit_mappings_and_keeps_other_features(arabic_probe: functools.partial[bytes], rebuilt: functools.partial[Source]) -> None:
+def test_digits_proportional_mode_prunes_stale_digit_mappings_and_keeps_other_features(rebuilt: functools.partial[Source]) -> None:
     """Proportional default mode sets distinct widths with uniform `.tnum` alternates and preserves unrelated feature tags sharing a prior lookup."""
     glyphs = {
         "uni0627": (300, ((100, 0, 200, 700),)),
@@ -88,7 +88,7 @@ def test_digits_proportional_mode_prunes_stale_digit_mappings_and_keeps_other_fe
     }
     features = "lookup shared { sub uni06F1 by uni06F1.old; sub A by B; } shared;\nfeature tnum { lookup shared; } tnum;\nfeature ss01 { lookup shared; } ss01;"
     face = Face(family="Probe", style="Regular", genre=TextNaskh(), values=Values(digit_advance=Advance.PROPORTIONAL))
-    after = rebuilt(face, arabic_probe(glyphs, features=features), Digits)
+    after = rebuilt(face, draw_ttf(glyphs, features=features), Digits)
 
     assert after.named["uni06F1"].advance < after.named["uni06F3"].advance
     assert after.named["uni06F1.tnum"].advance == pytest.approx(after.named["uni06F3.tnum"].advance)
@@ -101,7 +101,7 @@ def test_digits_proportional_mode_prunes_stale_digit_mappings_and_keeps_other_fe
 # --- [TAILS]
 
 
-def test_tails_compresses_long_final_tail_shifts_dots_and_anchors_and_skips_short_or_initial(arabic_probe: functools.partial[bytes], corpus: Corpus) -> None:
+def test_tails_compresses_long_final_tail_shifts_dots_and_anchors_and_skips_short_or_initial(corpus: Corpus) -> None:
     """`Tails` shortens only final/isolated tail-group letters past `length * stem.height`, shifting dots and anchors proportionally while leaving short, initial, and non-tail glyphs unchanged."""
     glyphs = {
         "uni0627": (300, ((100, 0, 200, 700),)),
@@ -112,7 +112,7 @@ def test_tails_compresses_long_final_tail_shifts_dots_and_anchors_and_skips_shor
     }
     joinings = frozendict({0x0627: (Joining.RIGHT, "ALEF"), 0x0628: (Joining.DUAL, "BEH")})
     face = Face(family="Probe", style="Regular", genre=TextNaskh(), values=Values(tail=1.0))
-    data = arabic_probe(glyphs)
+    data = draw_ttf(glyphs)
     loaded = settled(imported(data, face, joinings))
     anchored = loaded.replaced(msgspec.structs.replace(loaded.named["uni0628.fina"], anchors=(Anchor(name="top", x=600.0, y=350.0),)))
     rule = next(item for item in planned(face) if isinstance(item, Tails))
@@ -133,7 +133,7 @@ def test_tails_compresses_long_final_tail_shifts_dots_and_anchors_and_skips_shor
 # --- [MARKS_QURANIC_AND_WORDSIGNS]
 
 
-def test_marks_synthesizes_all_eight_recipes_opens_narrow_ring(arabic_probe: functools.partial[bytes], corpus: Corpus) -> None:
+def test_marks_synthesizes_all_eight_recipes_opens_narrow_ring(corpus: Corpus) -> None:
     """`Marks` builds every missing recipe mark (`BAR`, `DOUBLED`, `HEAD`, `HEADS`, `TEETH`, `RING`, `STEM`, `DOTS`), widens narrow ring counters."""
     glyphs = {
         "uni0627": (300, ((100, 0, 200, 700),)),
@@ -145,7 +145,7 @@ def test_marks_synthesizes_all_eight_recipes_opens_narrow_ring(arabic_probe: fun
         "uni0652": (0, ((-100, 0, 100, 200),)),
     }
     face = Face(family="Probe", style="Regular", genre=TextNaskh(), values=Values(ring_open=0.5))
-    data = arabic_probe(glyphs)
+    data = draw_ttf(glyphs)
     loaded = settled(imported(data, face, frozendict()))
     narrow_ring = (
         (Point(x=-100.0, y=0.0), Point(x=100.0, y=0.0), Point(x=100.0, y=200.0), Point(x=-100.0, y=200.0)),
@@ -166,7 +166,7 @@ def test_marks_synthesizes_all_eight_recipes_opens_narrow_ring(arabic_probe: fun
     assert max(pt.x for pt in inner) - min(pt.x for pt in inner) > 20.0
 
 
-def test_quranic_marks_synthesizes_small_letters_thickens_hairlines_and_composes_iqlab(arabic_probe: functools.partial[bytes], corpus: Corpus) -> None:
+def test_quranic_marks_synthesizes_small_letters_thickens_hairlines_and_composes_iqlab(corpus: Corpus) -> None:
     """`QuranicMarks` builds small letter marks from Unicode names, thickens thin hairlines, and emits side-matched `ccmp` tanwin-before-iqlab reductions."""
     glyphs = {
         "uni0627": (300, ((100, 0, 200, 700),)),
@@ -180,7 +180,7 @@ def test_quranic_marks_synthesizes_small_letters_thickens_hairlines_and_composes
         "uni06ED": (0, ((-50, -100, 50, 0),)),
         "uni06DD": (500, ((240, 0, 252, 500),)),
     }
-    data = arabic_probe(glyphs)
+    data = draw_ttf(glyphs)
     before = settled(imported(data, NASKH, frozendict()))
     rule = QuranicMarks(codes=frozenset({0x06DC, 0x06E8}), script=NASKH.genre.script)
     after = settled(rule.applied(before, original=Binary(data=data), corpus=corpus, joinings=frozendict()))
@@ -193,12 +193,12 @@ def test_quranic_marks_synthesizes_small_letters_thickens_hairlines_and_composes
     assert pairs == {("uni064B", "uni06E2", "uni064E"), ("uni064D", "uni06ED", "uni0650")}
 
 
-def test_word_signs_stacks_multi_row_signs_keeps_existing(arabic_probe: functools.partial[bytes], corpus: Corpus) -> None:
+def test_word_signs_stacks_multi_row_signs_keeps_existing(corpus: Corpus) -> None:
     """`WordSigns` builds single- and multi-row signs bounded within the stem block, preserves already-drawn signs."""
     rect = ((50, 0, 250, 400),)
     codes = (0x0627, 0x0631, 0x0633, 0x0635, 0x0639, 0x0641, 0x0644, 0x0645, 0x0647, 0x0648, 0x0649, 0x064A, 0x0670, 0xFDF2)
     glyphs = {**dict.fromkeys((f"uni{code:04X}" for code in codes), (300, rect)), "uni0627": (300, ((100, 0, 200, 700),)), "uniFDF2": (300, ((0, 0, 120, 120),)), "space": (200, ())}
-    data = arabic_probe(glyphs)
+    data = draw_ttf(glyphs)
     before = settled(imported(data, NASKH, frozendict()))
     rule = next(item for item in planned(NASKH) if isinstance(item, WordSigns))
     after = settled(rule.applied(before, original=Binary(data=data), corpus=corpus, joinings=frozendict()))
@@ -214,7 +214,7 @@ def test_word_signs_stacks_multi_row_signs_keeps_existing(arabic_probe: functool
 # --- [JOINS_SCALE_AND_ORNAMENTS]
 
 
-def test_joins_aligns_band_to_baseline_bridges_edges_draws_kashida(arabic_probe: functools.partial[bytes], corpus: Corpus) -> None:
+def test_joins_aligns_band_to_baseline_bridges_edges_draws_kashida(corpus: Corpus) -> None:
     """`Joins` shifts the medial join band onto `y=0`, extends left/right joining edges by `ceil(overlap * upm)`, draws kashida as the band rectangle."""
     glyphs = {
         "uni0628": (500, ((50, 80, 450, 200),)),
@@ -224,7 +224,7 @@ def test_joins_aligns_band_to_baseline_bridges_edges_draws_kashida(arabic_probe:
         "uni0640": (300, ((0, 80, 300, 200),)),
     }
     joinings = frozendict({0x0628: (Joining.DUAL, "BEH"), 0x0640: (Joining.CAUSING, "No_Joining_Group")})
-    data = arabic_probe(glyphs)
+    data = draw_ttf(glyphs)
     rule = Joins(overlap=0.02, kashida=0x0640)
     after = settled(rule.applied(settled(imported(data, NASKH, joinings)), original=Binary(data=data), corpus=corpus, joinings=joinings))
 
@@ -236,10 +236,10 @@ def test_joins_aligns_band_to_baseline_bridges_edges_draws_kashida(arabic_probe:
     assert after.named["uni0640"].advance == pytest.approx(250.0)
 
 
-def test_scale_scales_script_and_non_script_separately_caps_marked_span(arabic_probe: functools.partial[bytes], corpus: Corpus) -> None:
+def test_scale_scales_script_and_non_script_separately_caps_marked_span(corpus: Corpus) -> None:
     """`Scale` targets `height` on script glyphs (capped by `corpus.marked`), moves non-script glyphs by `upm / source.upm` alone, rounds metrics to 2048 UPM."""
     glyphs = {"uni0627": (300, ((100, 0, 200, 500),)), "A": (500, ((50, 0, 450, 600),)), "uni064E": (0, ((-50, 1200, 50, 1500),))}
-    data = arabic_probe(glyphs)
+    data = draw_ttf(glyphs)
     source = settled(imported(data, NASKH, frozendict()))
     rule = Scale(script=NASKH.genre.script, height=0.70, cap=1.50)
 
@@ -268,7 +268,7 @@ def test_ornaments_deduplicates_shapes_keeps_tiles_drops_text_and_adds_nbsp(rebu
     }
     cmap = {0x0020: "space", 0x0041: "A", 0xE050: "dup_pua"}
     face = OrnamentFace(family="Flora", style="Regular", first=0xE100)
-    after = rebuilt(face, draw_ttf(glyphs, cmap), Ornaments)
+    after = rebuilt(face, draw_ttf(glyphs, cmap=cmap), Ornaments)
 
     assert 0x0041 not in after.encoded
     assert after.encoded[0x0020] == "space"
@@ -292,9 +292,9 @@ def test_ornaments_deduplicates_shapes_keeps_tiles_drops_text_and_adds_nbsp(rebu
         pytest.param(Joins, "medial forms for a join band", id="joins-no-medials"),
     ],
 )
-def test_rules_refuse_missing_geometry(arabic_probe: functools.partial[bytes], corpus: Corpus, rule: type[Rules], member: str) -> None:
+def test_rules_refuse_missing_geometry(corpus: Corpus, rule: type[Rules], member: str) -> None:
     """A rule diagnoses its unavailable geometric reference before drawing new glyphs."""
-    data = arabic_probe({"uni0628": (500, ((0, 0, 500, 150),))})
+    data = draw_ttf({"uni0628": (500, ((0, 0, 500, 150),))})
     selected = next(item for item in planned(NASKH) if isinstance(item, rule))
     faults = refused(selected.applied(settled(imported(data, NASKH, frozendict())), original=Binary(data=data), corpus=corpus, joinings=frozendict()), Reason.ABSENT)
     assert faults[0].member == member

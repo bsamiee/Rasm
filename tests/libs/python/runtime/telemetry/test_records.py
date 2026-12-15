@@ -25,7 +25,6 @@ import rasm.telemetry
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-pytestmark = pytest.mark.usefixtures("isolated_telemetry")
 _JSON = msgspec.json.Decoder(dict[str, object])
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

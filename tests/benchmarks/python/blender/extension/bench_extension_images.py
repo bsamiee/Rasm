@@ -14,10 +14,7 @@ from rasm.testing.bench import BenchmarkFixture, counted
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-pytestmark = (
-    pytest.mark.usefixtures("release_benchmark_data"),
-    pytest.mark.parametrize("height,width", [pytest.param(512, 512, id="size=512x512"), pytest.param(1080, 1920, id="size=1920x1080"), pytest.param(2160, 3840, id="size=3840x2160")]),
-)
+pytestmark = pytest.mark.parametrize("height,width", [pytest.param(512, 512, id="size=512x512"), pytest.param(1080, 1920, id="size=1920x1080"), pytest.param(2160, 3840, id="size=3840x2160")])
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 

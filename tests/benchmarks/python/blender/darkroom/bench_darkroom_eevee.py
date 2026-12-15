@@ -23,8 +23,6 @@ from rasm.testing.bench import BenchmarkFixture
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-pytestmark = pytest.mark.usefixtures("release_benchmark_data")
-
 _OBJECTS = 200
 _TURNTABLE = 12
 _WARMUP = 10

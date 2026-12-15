@@ -16,10 +16,6 @@ import pytest
 from rasm.telemetry.otlp import Collector
 from rasm.testing.hosting import Answer, Hosted
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-pytestmark = pytest.mark.usefixtures("isolated_telemetry")
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 

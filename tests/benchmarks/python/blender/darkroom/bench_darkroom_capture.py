@@ -18,8 +18,6 @@ from rasm.testing.bench import BenchmarkFixture
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-pytestmark = pytest.mark.usefixtures("release_benchmark_data")
-
 _COMPLEXITIES = (pytest.param("easy", id="complexity=easy"), pytest.param("hard", id="complexity=hard"))
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------

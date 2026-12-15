@@ -29,8 +29,6 @@ from rasm.testing.bench import BenchmarkFixture
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-pytestmark = pytest.mark.usefixtures("release_benchmark_data")
-
 _EXPOSURE = 1.0
 _QUEUES = (pytest.param(4, 64, 64, id="frames=4-size=64x64"), pytest.param(8, 1920, 1080, id="frames=8-size=1920x1080"))
 

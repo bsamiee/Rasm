@@ -17,7 +17,7 @@ from rasm.testing.bench import BenchmarkFixture, counted
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-pytestmark = (pytest.mark.usefixtures("release_benchmark_data"), pytest.mark.parametrize("layers", [pytest.param(1, id="layers=1"), pytest.param(8, id="layers=8")]))
+pytestmark = pytest.mark.parametrize("layers", [pytest.param(1, id="layers=1"), pytest.param(8, id="layers=8")])
 
 _DIFFUSE = (frozenset({render.Family.DIFFUSE.name}), frozenset({render.Derived.DEPTH_MAP.name}))
 _EVERY = (frozenset(member.name for member in render.Family), frozenset(member.name for member in render.Derived))

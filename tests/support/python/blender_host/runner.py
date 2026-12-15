@@ -16,6 +16,7 @@ import sysconfig
 from tempfile import mkdtemp, TemporaryDirectory
 from types import MappingProxyType, TracebackType
 
+from expression import Error, Ok
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -154,18 +155,18 @@ def isolated_profile(root: Path, /) -> tuple[Path, Mapping[str, str]]:
 
 
 def _run_process(arguments: Sequence[str], cwd: Path, environment: Mapping[str, str], log: Path, timeout: int, *, echo: bool = False) -> int:
-    terminated: list[psutil.Process] = []
-
-    @catch(exception=psutil.NoSuchProcess)
-    def stop(held: psutil.Process, /) -> None:
-        held.suspend()
-        with ExitStack() as cleanup:
-            cleanup.callback(lambda: catch(held.kill, exception=psutil.NoSuchProcess)().map(lambda _: terminated.append(held)))
-
-            def stop_child(child: psutil.Process, /) -> None:
-                stop(child)
-
-            seq.iter(stop_child)(catch(held.children, exception=psutil.NoSuchProcess)().default_value([]))
+    def stopped(held: psutil.Process, /) -> tuple[psutil.Process, ...]:
+        """Suspends `held`, stops its descendants, then kills it, returning each process killed, none where `held` exited first."""
+        return (
+            catch(held.suspend, exception=psutil.NoSuchProcess)()
+            .map(
+                lambda _: (
+                    *(killed for child in catch(held.children, exception=psutil.NoSuchProcess)().default_value([]) for killed in stopped(child)),
+                    *catch(held.kill, exception=psutil.NoSuchProcess)().map(lambda _: (held,)).default_value(()),
+                )
+            )
+            .default_value(())
+        )
 
     with log.open("wb") as stream, subprocess.Popen(arguments, cwd=cwd, env=environment, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT) as command:
 
@@ -175,12 +176,15 @@ def _run_process(arguments: Sequence[str], cwd: Path, environment: Mapping[str, 
                     return
                 case _:
                     failure.add_note(f"Blender process log: {log}")
-            root = catch(psutil.Process, exception=psutil.NoSuchProcess)(command.pid)
-            root.map_error(lambda exited: failure.add_note(f"Blender exited before its process tree could be inspected: {exited}"))
-            root.bind(stop)
+            terminated = catch(psutil.Process, exception=psutil.NoSuchProcess)(command.pid).map(stopped)
+            match terminated:
+                case Ok():
+                    pass
+                case Error(exited):
+                    failure.add_note(f"Blender exited before its process tree could be inspected: {exited}")
             command.kill()
             command.wait()
-            _, pending = psutil.wait_procs(terminated, timeout=5)
+            _, pending = psutil.wait_procs(terminated.default_value(()), timeout=5)
             match pending:
                 case []:
                     pass

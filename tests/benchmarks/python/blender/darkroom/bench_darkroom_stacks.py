@@ -14,8 +14,6 @@ from rasm.testing.bench import BenchmarkFixture
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-pytestmark = pytest.mark.usefixtures("release_benchmark_data")
-
 _LAYERS = (pytest.param(2, id="layers=2"), pytest.param(12, id="layers=12"))
 _EDITS = (pytest.param(0, id="edit=none"), pytest.param(1, id="edit=effect"))
 

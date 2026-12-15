@@ -13,10 +13,6 @@ import pytest
 
 from rasm.telemetry.export import ManualSpanProcessor, provider
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-pytestmark = pytest.mark.usefixtures("isolated_telemetry")
-
 # --- [SERVICES] -------------------------------------------------------------------------
 
 

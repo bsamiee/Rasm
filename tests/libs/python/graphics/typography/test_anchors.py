@@ -6,6 +6,7 @@ from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
 import msgspec
 
 from rasm.testing import settled
+from rasm.testing.fonts import draw_ttf
 from rasm.typography.faces.declaration import Face, TextNaskh
 from rasm.typography.faces.glyphs import Component, Joining, Source
 from rasm.typography.faces.layout import Contextual, Lifts, Single
@@ -20,7 +21,7 @@ NASKH = Face(family="Probe", style="Regular", genre=TextNaskh())
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def test_anchors_move_a_hamza_off_its_neighbour_and_drop_a_kasra_under_a_tail(arabic_probe: functools.partial[bytes], rebuilt: functools.partial[Source]) -> None:
+def test_anchors_move_a_hamza_off_its_neighbour_and_drop_a_kasra_under_a_tail(rebuilt: functools.partial[Source]) -> None:
     """The hamza of `ئ` touching the alef after it moves to a `calt` alternate matched across marks, and a kasra over a yeh's returning tail drops below it."""
     glyphs = {
         "uni0627": (300, ((100, 0, 200, 700),)),
@@ -33,7 +34,7 @@ def test_anchors_move_a_hamza_off_its_neighbour_and_drop_a_kasra_under_a_tail(ar
         "uni064A.fina": (500, ((0, 0, 500, 150), (500, -300, 1000, -200))),
         "uni0650": (0, ((-60, -40, 60, 0),)),
     }
-    source = rebuilt(NASKH, arabic_probe(glyphs), Anchors)
+    source = rebuilt(NASKH, draw_ttf(glyphs), Anchors)
     dots = next(lookup for lookup in source.lookups if isinstance(lookup, Contextual))
     moved = next(
         single.mapping["uni0626.init"]
@@ -52,15 +53,15 @@ def test_anchors_move_a_hamza_off_its_neighbour_and_drop_a_kasra_under_a_tail(ar
     )
 
 
-def test_anchors_seat_a_below_mark_under_the_baseline_of_a_raised_letter(arabic_probe: functools.partial[bytes], rebuilt: functools.partial[Source]) -> None:
+def test_anchors_seat_a_below_mark_under_the_baseline_of_a_raised_letter(rebuilt: functools.partial[Source]) -> None:
     """An isolated hamza drawn over the baseline takes its kasratan under the baseline, where every other letter takes it."""
     glyphs = {"uni0627": (300, ((100, 0, 200, 700),)), "uni0621": (400, ((100, 150, 300, 350),)), "uni064D": (0, ((-60, -80, 60, 0),))}
-    data = arabic_probe(glyphs)
+    data = draw_ttf(glyphs)
     source = rebuilt(NASKH, data, Anchors, joinings=frozendict({0x0621: (Joining.NONE, "No_Joining_Group")}))
     assert [anchor.y <= 0 for anchor in source.named["uni0621"].anchors if anchor.name.startswith("bottom")] == [True, True]
 
 
-def test_anchors_move_a_dot_group_no_further_than_its_height(arabic_probe: functools.partial[bytes], rebuilt: functools.partial[Source]) -> None:
+def test_anchors_move_a_dot_group_no_further_than_its_height(rebuilt: functools.partial[Source]) -> None:
     """A dash under a final beh beside a stroke descending far below it keeps its seat, where clearing the stroke vertically would drop it under the stroke's foot."""
     glyphs = {
         "uni0627": (300, ((100, 0, 200, 700),)),
@@ -68,12 +69,12 @@ def test_anchors_move_a_dot_group_no_further_than_its_height(arabic_probe: funct
         "uni0628.init": (600, ((0, 0, 600, 150), (0, -600, 10, 150))),
         "uni0628.fina": (600, ((0, 0, 600, 150), (0, -200, 590, -170))),
     }
-    source = rebuilt(NASKH, arabic_probe(glyphs), Anchors)
+    source = rebuilt(NASKH, draw_ttf(glyphs), Anchors)
     lowest = [box[1] for glyph in source.glyphs if glyph.name.text.startswith("uni0628.fina") for box in (source.bounds(glyph.name.text),) if box]
     assert min(lowest) >= -200 - 30
 
 
-def test_anchors_separate_wide_marks_place_ligature_arms_and_propagate_components(arabic_probe: functools.partial[bytes], corpus: Corpus, rebuilt: functools.partial[Source]) -> None:
+def test_anchors_separate_wide_marks_place_ligature_arms_and_propagate_components(corpus: Corpus, rebuilt: functools.partial[Source]) -> None:
     """Marks wider than the vowel tier attach to `_topwide`, two-arm ligatures place right-to-left component anchors with `caret_1` between their arms, and a composite mark snaps onto its base anchor."""
     glyphs = {
         "uni0627": (300, ((100, 0, 200, 700),)),
@@ -84,7 +85,7 @@ def test_anchors_separate_wide_marks_place_ligature_arms_and_propagate_component
         "uni0622": (300, ((100, 0, 200, 700),)),
     }
     joinings = frozendict({0x0627: (Joining.RIGHT, "ALEF"), 0x0622: (Joining.RIGHT, "ALEF"), 0x0644: (Joining.DUAL, "LAM")})
-    data = arabic_probe(glyphs, features="feature rlig { sub uni0644 uni0627 by uni0644_uni0627; } rlig;")
+    data = draw_ttf(glyphs, features="feature rlig { sub uni0644 uni0627 by uni0644_uni0627; } rlig;")
     source = rebuilt(NASKH, data, Anchors, joinings=joinings)
     assert source.named["uni064E"].anchor("_top").is_some()
     assert source.named["uni0653"].anchor("_topwide").is_some()

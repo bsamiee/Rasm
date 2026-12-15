@@ -2,7 +2,6 @@
 
 __lazy_modules__ = ("memray",)
 
-from collections import deque
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import closing, contextmanager, ExitStack
 from contextvars import ContextVar
@@ -11,7 +10,7 @@ from functools import cache, partial, wraps
 import gc
 import hashlib
 import inspect
-from itertools import repeat, starmap
+from itertools import repeat
 import operator
 import os
 from pathlib import Path
@@ -22,7 +21,6 @@ from tempfile import TemporaryDirectory
 import tracemalloc
 from typing import Final, Protocol
 
-from expression import Some
 from expression.collections import seq
 import msgspec
 import psutil
@@ -277,7 +275,7 @@ def _idle() -> None:
 
 
 def _drained(run: Callable[[], object], calls: int, /) -> None:
-    deque(starmap(run, repeat((), calls)), maxlen=0)
+    seq.iter(lambda _: run())(repeat(None, calls))
 
 
 @contextmanager
@@ -444,7 +442,11 @@ def pytest_configure(config: pytest.Config) -> None:
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item: pytest.Item) -> None:
     """Collects unreachable objects before a measured case sets up."""
-    Some(item).filter(_measured).map(lambda _: gc.collect())
+    match _measured(item):
+        case True:
+            gc.collect()
+        case False:
+            pass
 
 
 @pytest.hookimpl(wrapper=True)
@@ -459,7 +461,11 @@ def pytest_pyfunc_call(pyfuncitem: pytest.Function) -> Generator[None, object, o
 @pytest.hookimpl(trylast=True)
 def pytest_runtest_teardown(item: pytest.Item) -> None:
     """Collects unreachable objects after a measured case tears down."""
-    Some(item).filter(_measured).map(lambda _: gc.collect())
+    match _measured(item):
+        case True:
+            gc.collect()
+        case False:
+            pass
 
 
 @pytest.hookimpl(wrapper=True)

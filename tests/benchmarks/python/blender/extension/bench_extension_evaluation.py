@@ -18,8 +18,6 @@ from rasm.testing.bench import BenchmarkFixture, counted
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-pytestmark = pytest.mark.usefixtures("release_benchmark_data")
-
 _ROUNDS = 30
 _STEP = Vector((0.0, 0.0, 0.125))
 _DOWN = Some(Vector((0.0, 0.0, -1.0)))

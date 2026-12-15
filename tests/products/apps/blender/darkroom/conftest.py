@@ -1,9 +1,8 @@
-"""Shared Darkroom extension fixtures, compositor pixel sampler, and temporal motion proof scene."""
+"""Installed Darkroom package with its vendored libraries, placement and queue helpers, and the temporal motion proof scene."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from functools import partial
-from importlib import import_module
 from pathlib import Path
 import subprocess
 import sys
@@ -21,7 +20,6 @@ import pytest
 
 from rasm.blender.render import CompositorEffect, CompositorRecord
 from rasm.blender_host.pixels import assert_pixels_close, pixel_at, read_exr
-from rasm.blender_host.plugin import preview_sampler, PreviewSampler
 from rasm.rendering.batch.supervision import HostCommands
 from rasm.testing import settled
 
@@ -106,27 +104,20 @@ def _configure_queue_dispatch(darkroom: SimpleNamespace, folder: Path, *, render
 
 
 @pytest.fixture(scope="session")
-def darkroom(addon: ModuleType, identity: object, ocio_config: PyOpenColorIO.Config) -> SimpleNamespace:
-    """Returns the installed Darkroom package, vendored Rasm submodules, and placement/queue helpers for this Blender session."""
+def darkroom(pytestconfig: pytest.Config, addon: ModuleType, installed: Callable[[str], ModuleType], render: ModuleType, identity: object, ocio_config: PyOpenColorIO.Config) -> SimpleNamespace:
+    """Returns the installed Darkroom package, vendored Rasm submodules, and placement/queue helpers for this Blender session, its vendored libraries and Blender's bundled packages checked once."""
+    vendored = tomllib.loads((Path(addon.__file__ or "").resolve().parent / "vendored-imports.toml").read_text(encoding="utf-8"))
+    assert {"rasm.blender", "rasm.imaging", "rasm.records", "rasm.rendering", "rasm.telemetry"} <= vendored.keys()
 
-    def load(name: str, /) -> ModuleType:
-        return import_module(f"{addon.__name__}.{name}")
-
-    installed = Path(addon.__file__ or "").resolve().parent
-    origins = tomllib.loads((installed / "vendored-imports.toml").read_text(encoding="utf-8"))
-    assert {"rasm.blender", "rasm.imaging", "rasm.records", "rasm.rendering", "rasm.telemetry"} <= origins.keys()
-    assert {name: Path(load(name).__file__ or "").resolve() for name in origins} == {name: installed / origin for name, origin in origins.items()}
-
-    workspace = Path(__file__).resolve().parents[5] / "libs/python/blender/pyproject.toml"
+    workspace = pytestconfig.rootpath / "libs/python/blender/pyproject.toml"
     pins = dict(pin.lower().split("==", 1) for pin in tomllib.loads(workspace.read_text(encoding="utf-8"))["tool"]["uv"]["constraint-dependencies"])
     host_python = Path(sys.base_prefix).resolve()
     modules = {"numpy": numpy, "opencolorio": PyOpenColorIO, "openimageio": OpenImageIO}
     assert all(Path(module.__file__).resolve().is_relative_to(host_python) for module in modules.values())
     assert {name: module.__version__ for name, module in modules.items()} == {name: pins[name] for name in modules}
 
-    data = load("rasm.blender.data")
-    render = load("rasm.blender.render")
-    catalog = load("catalog")
+    data = installed("rasm.blender.data")
+    catalog = installed("catalog")
 
     def place(scene: bpy.types.Scene, effect: CompositorEffect, record: CompositorRecord | None = None, *, values: Mapping[object, object] | None = None) -> bpy.types.SceneCompositorEffect:
         chosen = settled(effect.seeded(scene)) if record is None else record
@@ -143,28 +134,28 @@ def darkroom(addon: ModuleType, identity: object, ocio_config: PyOpenColorIO.Con
         addon=addon,
         identity=identity,
         data=data,
-        nodes=load("rasm.blender.nodes"),
+        nodes=installed("rasm.blender.nodes"),
         render=render,
-        plans=load("rasm.blender.render._sessions.plans"),
-        records=load("rasm.records"),
-        processors=load("rasm.imaging.color.processors"),
-        calibration=load("rasm.imaging.color.calibration"),
-        buffers=load("rasm.imaging.files.buffers"),
-        images=load("rasm.imaging.files.images"),
-        frames=load("rasm.imaging.geometry.frames"),
-        integration=load("rasm.imaging.sampling.integration"),
-        color_luts=load("rasm.imaging.color.luts"),
-        queue=load("rasm.rendering.batch.queue"),
-        supervision=load("rasm.rendering.batch.supervision"),
+        plans=installed("rasm.blender.render._sessions.plans"),
+        records=installed("rasm.records"),
+        processors=installed("rasm.imaging.color.processors"),
+        calibration=installed("rasm.imaging.color.calibration"),
+        buffers=installed("rasm.imaging.files.buffers"),
+        images=installed("rasm.imaging.files.images"),
+        frames=installed("rasm.imaging.geometry.frames"),
+        integration=installed("rasm.imaging.sampling.integration"),
+        color_luts=installed("rasm.imaging.color.luts"),
+        queue=installed("rasm.rendering.batch.queue"),
+        supervision=installed("rasm.rendering.batch.supervision"),
         catalog=catalog,
-        renders=load("render.renders"),
-        temporal=load("render.temporal"),
-        looks=load("color.looks"),
-        luts=load("color.luts"),
-        response=load("color.response"),
-        metering=load("review.metering"),
-        results=load("review.results"),
-        module=load,
+        renders=installed("render.renders"),
+        temporal=installed("render.temporal"),
+        looks=installed("color.looks"),
+        luts=installed("color.luts"),
+        response=installed("color.response"),
+        metering=installed("review.metering"),
+        results=installed("review.results"),
+        module=installed,
         place=place,
         stop_process=_stop_process,
     )
@@ -172,13 +163,6 @@ def darkroom(addon: ModuleType, identity: object, ocio_config: PyOpenColorIO.Con
     ns.wait_for_sent = partial(_wait_for_sent, ns)
     ns.stage = partial(_stage, ns, ocio_config)
     return ns
-
-
-@pytest.fixture
-def sampler(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene) -> Iterator[PreviewSampler]:
-    """Runs the installed extension's vendored preview service."""
-    with preview_sampler(darkroom.identity, camera_scene, render_module=darkroom.render) as active:
-        yield active
 
 
 @pytest.fixture

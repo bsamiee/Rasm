@@ -18,7 +18,7 @@ from rasm.testing.bench import BenchmarkFixture
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-pytestmark = (pytest.mark.usefixtures("release_benchmark_data"), pytest.mark.blender_ui)
+pytestmark = pytest.mark.blender_ui
 
 _STYLE = FontStyle(size=12.0)
 
