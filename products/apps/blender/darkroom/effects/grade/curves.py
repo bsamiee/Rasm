@@ -1,14 +1,13 @@
 """RGB and HSY grading curves of OCIO's linear curve grades, sampled into compositor curve tables beside native curve editors whose knots the entry takes back, with knots inserted from covered frames."""
 
 from bisect import bisect_left
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from functools import partial
 from itertools import chain
 from typing import ClassVar, Final, override
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
-from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -29,6 +28,7 @@ from .colorimetry import unread
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Knots = tuple[Knot, ...]
+type Grades = Curves | HueCurves
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -57,32 +57,66 @@ class Curve(msgspec.Struct, frozen=True, kw_only=True):
     node: type[bpy.types.Node] = bpy.types.ShaderNodeFloatCurve
     axes: CurveAxes = CurveAxes()
     view: Option[tuple[float, float, float, float]] = NOTHING
+    hue: PyOpenColorIO.HueCurveType | None = None
 
     def holds(self, knots: Knots) -> bool:
         """Whether knots count from two to the most, each inside the bounds at a distinct input."""
         (low, high), (bottom, top) = self.inputs, self.outputs
         return 2 <= len(knots) <= self.knots and len({knot.x for knot in knots}) == len(knots) and all(low <= knot.x <= high and bottom <= knot.y <= top for knot in knots)
 
+    def spline(self, knots: Knots) -> PyOpenColorIO.GradingBSplineCurve:
+        """Native spline of knots, typed as the hue grade's curve of the row where it names one."""
+        points = [coordinate for knot in knots for coordinate in (knot.x, knot.y)]
+        return PyOpenColorIO.GradingBSplineCurve(points) if self.hue is None else PyOpenColorIO.GradingBSplineCurve(points, self.hue)
 
-class Curves(CompositorRecord, frozen=True, kw_only=True):
-    """Maps RGB channels, then all channels, on OCIO's scene-linear stop axis, the curves refused at decode outside their bounds or when OCIO rejects them."""
+
+class _CurveGrade(CompositorRecord, frozen=True, kw_only=True):
+    """Knot curves of one OCIO linear curve grade, one per row, refused at decode outside their rows' bounds or when OCIO rejects the grade."""
+
+    rows: ClassVar[tuple[Curve, ...]]
+    curves: tuple[Knots, ...]
+
+    def __post_init__(self) -> None:
+        """Refuses curves outside their rows' bounds, then a grade OCIO refuses."""
+        match (
+            catch(self.values.validate, exception=PyOpenColorIO.Exception)()
+            if len(self.curves) == len(self.rows) and all(map(Curve.holds, self.rows, self.curves))
+            else Error(ValueError(f"{len(self.rows)} curves required, each 2 to {self.rows[0].knots} knots at distinct inputs inside its bounds"))
+        ):
+            case Error(PyOpenColorIO.Exception() as error):
+                raise ValueError(error) from error
+            case Error(error):
+                raise error
+            case Ok():
+                return
+
+    @property
+    def splines(self) -> tuple[PyOpenColorIO.GradingBSplineCurve, ...]:
+        """Spline of each curve in row order."""
+        return tuple(map(Curve.spline, self.rows, self.curves))
+
+    @property
+    def values(self) -> PyOpenColorIO.GradingRGBCurve | PyOpenColorIO.GradingHueCurve:
+        """Native curve values of the grade."""
+        raise NotImplementedError
+
+
+class Curves(_CurveGrade, frozen=True, kw_only=True):
+    """Maps RGB channels, then all channels, on OCIO's scene-linear stop axis."""
 
     rows: ClassVar[tuple[Curve, ...]] = tuple(Curve(key=key, inputs=_STOPS, outputs=_STOPS, knots=15, node=bpy.types.CompositorNodeCurveRGB) for key in ("red", "green", "blue", "master"))
     curves: tuple[Knots, ...] = msgspec.convert(tuple(tuple(getattr(_NEUTRAL_RGB, row.key).getControlPoints()) for row in rows), tuple[Knots, ...], from_attributes=True)
 
-    def __post_init__(self) -> None:
-        """Refuses curves outside their rows' bounds or failing OCIO's validation."""
-        _validated(self, lambda: seq.iter(PyOpenColorIO.GradingBSplineCurve.validate)(self.splines))
-
     @property
-    def splines(self) -> tuple[PyOpenColorIO.GradingBSplineCurve, ...]:
+    @override
+    def values(self) -> PyOpenColorIO.GradingRGBCurve:
         """Channel splines, then the master spline."""
-        return tuple(map(_spline, self.curves))
+        return PyOpenColorIO.GradingRGBCurve(*self.splines)
 
     @property
     def grade(self) -> PyOpenColorIO.Transform:
         """Native linear RGB curve grade."""
-        return PyOpenColorIO.GradingRGBCurveTransform(values=PyOpenColorIO.GradingRGBCurve(*self.splines), style=PyOpenColorIO.GRADING_LIN)
+        return PyOpenColorIO.GradingRGBCurveTransform(values=self.values, style=PyOpenColorIO.GRADING_LIN)
 
     @staticmethod
     def alone(curve: PyOpenColorIO.GradingBSplineCurve) -> PyOpenColorIO.Transform:
@@ -131,35 +165,39 @@ class Curves(CompositorRecord, frozen=True, kw_only=True):
         return _tables(self).bind(built).map(lambda result: result.keeping(*_editors(self)))
 
 
-class HueCurves(CompositorRecord, frozen=True, kw_only=True):
-    """Maps hue, saturation, and luma through OCIO's scene-linear HSY grade, the curves refused at decode outside their bounds or when OCIO rejects them."""
+class HueCurves(_CurveGrade, frozen=True, kw_only=True):
+    """Maps hue, saturation, and luma through OCIO's scene-linear HSY grade."""
 
     hue_hue: ClassVar[Curve] = Curve(
-        key="hue_hue", inputs=(0.0, 1.0), outputs=(-1.0, 2.0), knots=8, node=bpy.types.CompositorNodeHueCorrect, axes=CurveAxes(slope=-1.0, offset=0.5), view=Some((0.0, 0.0, 1.0, 1.0))
+        key="hue_hue",
+        inputs=(0.0, 1.0),
+        outputs=(-1.0, 2.0),
+        knots=8,
+        node=bpy.types.CompositorNodeHueCorrect,
+        axes=CurveAxes(slope=-1.0, offset=0.5),
+        view=Some((0.0, 0.0, 1.0, 1.0)),
+        hue=PyOpenColorIO.HUE_HUE,
     )
-    hue_sat: ClassVar[Curve] = Curve(key="hue_sat", inputs=(0.0, 1.0), outputs=(0.0, 2.0), knots=8, node=bpy.types.CompositorNodeHueCorrect, axes=CurveAxes(scale=0.5))
-    hue_lum: ClassVar[Curve] = Curve(key="hue_lum", inputs=(0.0, 1.0), outputs=(0.0, 2.0), knots=8, node=bpy.types.CompositorNodeHueCorrect, axes=CurveAxes(scale=0.5))
-    lum_sat: ClassVar[Curve] = Curve(key="lum_sat", inputs=_STOPS, outputs=(0.0, 2.0), knots=8)
-    sat_sat: ClassVar[Curve] = Curve(key="sat_sat", inputs=(0.0, 2.5), outputs=(0.0, 2.5), knots=8)
-    lum_lum: ClassVar[Curve] = Curve(key="lum_lum", inputs=_STOPS, outputs=_STOPS, knots=8)
-    sat_lum: ClassVar[Curve] = Curve(key="sat_lum", inputs=(0.0, 2.5), outputs=(0.0, 2.0), knots=8)
+    hue_sat: ClassVar[Curve] = Curve(key="hue_sat", inputs=(0.0, 1.0), outputs=(0.0, 2.0), knots=8, node=bpy.types.CompositorNodeHueCorrect, axes=CurveAxes(scale=0.5), hue=PyOpenColorIO.HUE_SAT)
+    hue_lum: ClassVar[Curve] = Curve(key="hue_lum", inputs=(0.0, 1.0), outputs=(0.0, 2.0), knots=8, node=bpy.types.CompositorNodeHueCorrect, axes=CurveAxes(scale=0.5), hue=PyOpenColorIO.HUE_LUM)
+    lum_sat: ClassVar[Curve] = Curve(key="lum_sat", inputs=_STOPS, outputs=(0.0, 2.0), knots=8, hue=PyOpenColorIO.LUM_SAT)
+    sat_sat: ClassVar[Curve] = Curve(key="sat_sat", inputs=(0.0, 2.5), outputs=(0.0, 2.5), knots=8, hue=PyOpenColorIO.SAT_SAT)
+    lum_lum: ClassVar[Curve] = Curve(key="lum_lum", inputs=_STOPS, outputs=_STOPS, knots=8, hue=PyOpenColorIO.LUM_LUM)
+    sat_lum: ClassVar[Curve] = Curve(key="sat_lum", inputs=(0.0, 2.5), outputs=(0.0, 2.0), knots=8, hue=PyOpenColorIO.SAT_LUM)
     rows: ClassVar[tuple[Curve, ...]] = (hue_hue, hue_sat, hue_lum, lum_sat, sat_sat, lum_lum, sat_lum)
     curves: tuple[Knots, ...] = msgspec.convert(tuple(tuple(getattr(_NEUTRAL_HUE, row.key).getControlPoints()) for row in rows), tuple[Knots, ...], from_attributes=True)
 
-    def __post_init__(self) -> None:
-        """Refuses curves outside their rows' bounds or failing OCIO's validation of the hue grade."""
-        _validated(self, lambda: PyOpenColorIO.GradingHueCurve(*self.splines, _NEUTRAL_HUE.hue_fx).validate())
-
     @property
-    def splines(self) -> tuple[PyOpenColorIO.GradingBSplineCurve, ...]:
-        """Splines of each curve typed as the neutral grade's curve of the same name."""
-        return tuple(_spline(knots, getattr(_NEUTRAL_HUE, row.key).getSplineType()) for knots, row in zip(self.curves, self.rows))
+    @override
+    def values(self) -> PyOpenColorIO.GradingHueCurve:
+        """Curve splines, hue folding at the neutral grade's own."""
+        hue_hue, hue_sat, hue_lum, lum_sat, sat_sat, lum_lum, sat_lum = self.splines
+        return PyOpenColorIO.GradingHueCurve(hue_hue, hue_sat, hue_lum, lum_sat, sat_sat, lum_lum, sat_lum, _NEUTRAL_HUE.hue_fx)
 
     @property
     def grade(self) -> PyOpenColorIO.Transform:
-        """Native linear hue curve grade, hue folding at the neutral grade's own."""
-        grade: PyOpenColorIO.Transform = PyOpenColorIO.GradingHueCurveTransform(values=PyOpenColorIO.GradingHueCurve(*self.splines, _NEUTRAL_HUE.hue_fx), style=PyOpenColorIO.GRADING_LIN)
-        return grade
+        """Native linear hue curve grade."""
+        return PyOpenColorIO.GradingHueCurveTransform(values=self.values, style=PyOpenColorIO.GRADING_LIN)
 
     @staticmethod
     def alone(curve: PyOpenColorIO.GradingBSplineCurve) -> PyOpenColorIO.Transform:
@@ -224,43 +262,19 @@ class HueCurves(CompositorRecord, frozen=True, kw_only=True):
 # --- [SPLINES]
 
 
-def _spline(held: Knots, kind: PyOpenColorIO.BSplineType | None = None) -> PyOpenColorIO.GradingBSplineCurve:
-    """Builds the native B-spline of knots."""
-    curve = PyOpenColorIO.GradingBSplineCurve([coordinate for knot in held for coordinate in (knot.x, knot.y)])
-    match kind:
-        case None:
-            pass
-        case _:
-            curve.setSplineType(kind)
-    return curve
-
-
-def _validated(record: Curves | HueCurves, validate: Callable[[], None]) -> None:
-    """Refuses curves outside their rows' bounds, then any OCIO refuses through `validate`."""
-    match len(record.curves) == len(record.rows) and all(map(Curve.holds, record.rows, record.curves)):
-        case False:
-            raise ValueError(f"{len(record.rows)} curves required, each 2 to {record.rows[0].knots} knots at distinct inputs inside its bounds")
-        case True:
-            match catch(validate, exception=PyOpenColorIO.Exception)():
-                case Error(error):
-                    raise ValueError(error) from error
-                case Ok():
-                    return
-
-
 def _read(table: Points, level: float) -> float:
     """Reads a sampled curve table at an input, linear between samples."""
     inputs, outputs = numpy.asarray(table, dtype=numpy.float64).T
     return float(numpy.interp(level, inputs, outputs))
 
 
-def _tables(record: Curves | HueCurves) -> Outcome[dict[Key, Points]]:
+def _tables(record: Grades) -> Outcome[dict[Key, Points]]:
     """Samples each curve's spline over its input bounds through its transform's processor on an isolated config."""
     raw = PyOpenColorIO.Config()
     return accumulated(curved(raw, record.alone(held), row.inputs).map(lambda channels: (row.key, channels[0])) for row, held in zip(record.rows, record.splines)).map(dict[Key, Points])
 
 
-def _rebuilt(record: Curves | HueCurves, curves: tuple[Knots, ...]) -> Outcome[Curves | HueCurves]:
+def _rebuilt(record: Grades, curves: tuple[Knots, ...]) -> Outcome[Grades]:
     """Record holding the curves, refused outside their bounds or by OCIO."""
     return catch(lambda: msgspec.structs.replace(record, curves=curves), exception=ValueError)().map_error(partial(Fault.of, Reason.INVALID, type(record)))
 
@@ -274,7 +288,7 @@ def _shared(rows: tuple[Curve, ...]) -> tuple[tuple[int, ...], ...]:
     return (*(tuple(index for index, row in enumerate(rows) if row.node is kind) for kind in kinds), *((index,) for index, row in enumerate(rows) if row.node is bpy.types.ShaderNodeFloatCurve))
 
 
-def _editors(record: Curves | HueCurves) -> tuple[Expr, ...]:
+def _editors(record: Grades) -> tuple[Expr, ...]:
     """Native curve editors holding the knots in their own axes, each keyed by its first row."""
 
     def editor(positions: tuple[int, ...]) -> Expr:
@@ -300,7 +314,7 @@ def curve_knot(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.Scen
     effect, form = _owner(identity, scene, entry)
     config = PyOpenColorIO.GetCurrentConfig()
 
-    def inserted(record: Curves | HueCurves, held: Mapping[Key, Points], at: Mapping[Key, float]) -> Outcome[Curves | HueCurves]:
+    def inserted(record: Grades, held: Mapping[Key, Points], at: Mapping[Key, float]) -> Outcome[Grades]:
         def grown(row: Curve, curve: Knots) -> Knots:
             level = at[row.key]
             position: int = bisect_left(curve, level, key=lambda knot: knot.x)
@@ -309,7 +323,7 @@ def curve_knot(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.Scen
         curves = tuple(map(grown, record.rows, record.curves))
         return Error(unread(entry)) if curves == record.curves else _rebuilt(record, curves)
 
-    def change(mean: NDArray[numpy.float32], record: Curves | HueCurves) -> Outcome[Curves | HueCurves]:
+    def change(mean: NDArray[numpy.float32], record: Grades) -> Outcome[Grades]:
         return _tables(record).bind(lambda held: record.located(config, mean, held).bind(lambda at: inserted(record, held, at)))
 
     return (
@@ -324,7 +338,7 @@ def take_curve_edits(call: Call[Named]) -> Outcome[Answer]:
     """Write the curve editors' knots into the entry's curves."""
     identity, name = call.identity, call.properties.name
 
-    def change(entry: bpy.types.SceneCompositorEffect, record: Curves | HueCurves) -> Outcome[Curves | HueCurves]:
+    def change(entry: bpy.types.SceneCompositorEffect, record: Grades) -> Outcome[Grades]:
         def knots(nodes: Mapping[Key, bpy.types.Node], positions: tuple[int, ...]) -> Outcome[tuple[tuple[int, Knots], ...]]:
             first = record.rows[positions[0]]
             return (

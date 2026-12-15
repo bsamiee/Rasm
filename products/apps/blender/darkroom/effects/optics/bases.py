@@ -144,25 +144,22 @@ def drawn(case: Basis, point: Expr, time: Scalar, offset: Expr, read: Option[Cal
     def linked(field: object) -> Callable[[MemberDescriptorType, Value], Term]:
         return lambda member, default: read.map(lambda reader: reader(field, member)).default_value(default)
 
-    raw: Expr
-    match case:
-        case Perlin(texture=noise, stretch=stretch):
-            raw = textures.evolving(noise, (point + offset) / xyz(1.0, operand(stretch, Perlin.stretch), 1.0), time, linked=linked(Perlin.texture))
-        case Voronoi(texture=cells):
-            raw = textures.evolving(cells, point + offset, time, linked=linked(Voronoi.texture))
-        case Wave(texture=wave):
-            phase: object = textures.Wave.phase_offset
-            travel = math("MULTIPLY_ADD", time, -tau, operand(wave.phase_offset, Wave.texture, phase))
-            lookup = linked(Wave.texture)
-            raw = wave.node(point + vector("MULTIPLY", offset, (0.0, 0.0, 1.0)), linked=lambda field, default: travel if field == phase else lookup(field, default))
-        case Gabor(texture=oscillations):
-            raw = textures.evolving(oscillations, point + offset, time, linked=linked(Gabor.texture))
-        case Magic(texture=turbulence):
-            raw = textures.evolving(turbulence, point + offset, time, linked=linked(Magic.texture))
-        case White(texture=noise, spacing=spacing):
-            cell = operand(spacing, White.spacing)
-            raw = textures.evolving(noise, vector("FLOOR", (point + offset) / xyz(cell, cell, 1.0)), math("FLOOR", time), linked=linked(White.texture))
-    density = case.cut.node(raw - loss, linked=linked(type(case).cut))
+    def sampled() -> Expr:
+        match case:
+            case Perlin(texture=noise, stretch=stretch):
+                return textures.evolving(noise, (point + offset) / xyz(1.0, operand(stretch, Perlin.stretch), 1.0), time, linked=linked(Perlin.texture))
+            case Voronoi(texture=texture) | Gabor(texture=texture) | Magic(texture=texture):
+                return textures.evolving(texture, point + offset, time, linked=linked(type(case).texture))
+            case Wave(texture=wave):
+                phase: object = textures.Wave.phase_offset
+                travel = math("MULTIPLY_ADD", time, -tau, operand(wave.phase_offset, Wave.texture, phase))
+                lookup = linked(Wave.texture)
+                return wave.node(point + vector("MULTIPLY", offset, (0.0, 0.0, 1.0)), linked=lambda field, default: travel if field == phase else lookup(field, default))
+            case White(texture=noise, spacing=spacing):
+                cell = operand(spacing, White.spacing)
+                return textures.evolving(noise, vector("FLOOR", (point + offset) / xyz(cell, cell, 1.0)), math("FLOOR", time), linked=linked(White.texture))
+
+    density = case.cut.node(sampled() - loss, linked=linked(type(case).cut))
     match case:
         case Voronoi(cell_color=cell_color):
             color = textures.evolving(case.feature_cells, point + offset, time, socket="Color", socket_type=bpy.types.NodeSocketColor, linked=linked(Voronoi.texture))

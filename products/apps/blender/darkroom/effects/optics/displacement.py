@@ -308,14 +308,15 @@ class Displacement(CompositorRecord, frozen=True, kw_only=True):
                     return turned(xyz(held, held))
 
         texel = at(plane, frame.point)
-        mapped: Outcome[tuple[Expr, Scalar]]
-        match self.map_reading:
-            case MapReading.OFFSETS:
-                mapped = Ok(turned(xyz(texel["Red"] * 2.0 - 1.0, texel["Green"] * 2.0 - 1.0)))
-            case MapReading.COORDINATES:
-                mapped = Ok((frame.point - rotated(vector("MULTIPLY", xyz(texel["Red"], texel["Green"]), frame.extent), turn), texel["Blue"]))
-            case MapReading.GRADIENT | MapReading.LUMA:
-                mapped = luminance(shell.config, plane).map(leveled)
+
+        def mapped(reading: MapReading) -> Outcome[tuple[Expr, Scalar]]:
+            match reading:
+                case MapReading.OFFSETS:
+                    return Ok(turned(xyz(texel["Red"] * 2.0 - 1.0, texel["Green"] * 2.0 - 1.0)))
+                case MapReading.COORDINATES:
+                    return Ok((frame.point - rotated(vector("MULTIPLY", xyz(texel["Red"], texel["Green"]), frame.extent), turn), texel["Blue"]))
+                case MapReading.GRADIENT | MapReading.LUMA:
+                    return luminance(shell.config, plane).map(leveled)
 
         def composed(parts: tuple[Expr, tuple[Expr, Scalar]]) -> Expr:
             luminance, (map_offset, map_coverage) = parts
@@ -338,7 +339,7 @@ class Displacement(CompositorRecord, frozen=True, kw_only=True):
             dropped = sample(drop_source, frame.point - offset - inside, coverage)
             return switched(shell.input(_RAINDROPS), seen, with_alpha(mixed(drop_coverage, seen, dropped), mixed(drop_coverage, seen["Alpha"], dropped["Alpha"])))
 
-        return paired(luminance(shell.config, color), mapped).map(composed)
+        return paired(luminance(shell.config, color), mapped(self.map_reading)).map(composed)
 
     requested = staticmethod(precise)
 

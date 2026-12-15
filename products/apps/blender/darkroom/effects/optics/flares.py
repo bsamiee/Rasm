@@ -39,6 +39,7 @@ from rasm.records import accumulated, Outcome, paired
 
 from .bases import bases, Basis, Perlin, textured
 from .emission import Emission, emission, emitted, Gradient, Tint
+from .glare import glared
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -121,20 +122,12 @@ class LightRays(CompositorRecord, frozen=True, kw_only=True):
         """Adds highlight shafts marched toward the source through its depth gaps."""
         key = masks.highlight(shell.color, shell.input(_THRESHOLD), shell.input(_SMOOTHNESS))
         position, front, occluded = _located(shell)
-        rays = Expr(
-            kind=bpy.types.CompositorNodeGlare,
-            inputs=(
-                ("Image", vector("SCALE", key, 1.0 - occluded)),
-                ("Type", "Sun Beams"),
-                ("Quality", "High"),
-                ("Highlights Threshold", 0.0),
-                ("Highlights Smoothness", 0.0),
-                ("Sun Position", shell.space.sampled(position)),
-                ("Size", shell.input(_LENGTH) * shell.space.greater / vector("LENGTH", dimensions(shell.color))),
-                ("Jitter", shell.input(_JITTER)),
-            ),
-            socket="Glare",
-            socket_type=bpy.types.NodeSocketColor,
+        rays = glared(
+            vector("SCALE", key, 1.0 - occluded),
+            "Sun Beams",
+            ("Sun Position", shell.space.sampled(position)),
+            ("Size", shell.input(_LENGTH) * shell.space.greater / vector("LENGTH", dimensions(shell.color))),
+            ("Jitter", shell.input(_JITTER)),
         )
         return Ok(mixed(1.0, shell.color, vector("SCALE", vector("MULTIPLY", rays, shell.input(_COLOR)), front), blend="ADD"))
 

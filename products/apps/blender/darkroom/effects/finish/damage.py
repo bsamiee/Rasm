@@ -179,11 +179,8 @@ class Gate(msgspec.Struct, frozen=True, kw_only=True):
         """
         center = numpy.asarray(extent) / 2.0
         remaining = center - self.inset
-        match float(numpy.min(remaining)):
-            case shorter if shorter <= 0.0:
-                return Ok(numpy.zeros((len(points), 1), dtype=numpy.float64))
-            case shorter:
-                radius = min(self.radius, shorter)
+        shorter = float(numpy.min(remaining))
+        radius = min(self.radius, shorter)
         excess = numpy.abs(points - center) - (remaining - radius)
         distance = numpy.linalg.norm(numpy.maximum(excess, 0.0), axis=1) + numpy.minimum(numpy.max(excess, axis=1), 0.0) - radius
 
@@ -192,7 +189,11 @@ class Gate(msgspec.Struct, frozen=True, kw_only=True):
             coverage: NDArray[numpy.float64] = numpy.clip(0.5 - rough / self.feather, 0.0, 1.0) if self.feather > 0.0 else (rough < 0.0).astype(numpy.float64)
             return coverage[:, None]
 
-        return sampled(identity, {"position": numpy.column_stack((points, numpy.full(len(points), stream(Gate, seed))))}, self.edge.node(POSITION)).map(covered)
+        return (
+            sampled(identity, {"position": numpy.column_stack((points, numpy.full(len(points), stream(Gate, seed))))}, self.edge.node(POSITION)).map(covered)
+            if shorter > 0.0
+            else Ok(numpy.zeros((len(points), 1), dtype=numpy.float64))
+        )
 
 
 class Damage(CompositorRecord, frozen=True, kw_only=True):

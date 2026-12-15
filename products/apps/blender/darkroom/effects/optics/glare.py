@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from functools import partial
+from types import MappingProxyType
 from typing import Annotated, ClassVar, Final, override
 
 import bpy
@@ -12,8 +13,8 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 import scipy
 
-from rasm.blender.data import Ownership, Saved, Tag, Value
-from rasm.blender.nodes import Expr, Generated, Interface, InterfacePanel, mixed, Scalar, Socket, StockInput, switched, vector, xyz
+from rasm.blender.data import Ownership, Saved, Tag
+from rasm.blender.nodes import Expr, Generated, Interface, InterfacePanel, mixed, Scalar, Socket, StockInput, switched, Term, vector, xyz
 from rasm.blender.render import blurred, CompositorEffect, CompositorRecord, dimensions, filters, GraphInputs, masks, Prepared, shorter, Stage, uv_mapped
 from rasm.imaging.geometry.frames import Raster
 from rasm.imaging.sampling.tiles import Pupil, Specks
@@ -21,7 +22,7 @@ from rasm.records import content_hash, Outcome
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_WHOLE: Final[tuple[tuple[str, Value], ...]] = (("Quality", "High"), ("Highlights Threshold", 0.0), ("Highlights Smoothness", 0.0))
+_WHOLE: Final = MappingProxyType({"Quality": "High", "Highlights Threshold": 0.0, "Highlights Smoothness": 0.0})
 _KERNELS: Final = Ownership(kind=bpy.types.Image, key="pupil_kernel", saved=Saved.USED)
 _DIRT_FIELDS: Final = Ownership(kind=bpy.types.Image, key="lens_dirt", saved=Saved.USED)
 _THRESHOLD, _SMOOTHNESS = masks.HIGHLIGHTS.inputs
@@ -66,12 +67,7 @@ class Bloom(CompositorRecord, frozen=True, kw_only=True):
             ).keyed(_DIRT_FIELDS.key)
             fraction = shell.space.fraction
             dirt = uv_mapped(field, xyz(fraction["X"], fraction["Y"], 1.0))
-            mean = Expr(
-                kind=bpy.types.CompositorNodeGlare,
-                inputs=(("Image", shell.color), ("Type", "Bloom"), *_WHOLE, ("Size", _spread(shell, shell.input(_SIZE)))),
-                socket="Glare",
-                socket_type=bpy.types.NodeSocketColor,
-            )
+            mean = glared(shell.color, "Bloom", ("Size", _spread(shell, shell.input(_SIZE))))
             scatter = shell.input(_SCATTER)
             clean = mixed(scatter, shell.color, mean)
             return switched(shell.input(_LENS_DIRT), clean, vector("ADD", clean, vector("SCALE", vector("MULTIPLY", mean, dirt), scatter * shell.input(_LENS_DIRT, _DIRT_STRENGTH))))
@@ -90,13 +86,7 @@ class Glare(CompositorRecord, frozen=True, kw_only=True):
         """Applies the photopic veil, then signed spectral diffraction through a pupil kernel over the actual data and camera rasters."""
         pupil = self.pupil
 
-        spread = Expr(
-            kind=bpy.types.CompositorNodeGlare,
-            inputs=(("Image", shell.color), ("Type", "Fog Glow"), *_WHOLE, ("Size", _spread(shell, shell.input(_VEIL, _VEIL_SIZE)))),
-            socket="Glare",
-            socket_type=bpy.types.NodeSocketColor,
-        )
-        veil = switched(shell.input(_VEIL), shell.color, spread)
+        veil = switched(shell.input(_VEIL), shell.color, glared(shell.color, "Fog Glow", ("Size", _spread(shell, shell.input(_VEIL, _VEIL_SIZE)))))
 
         def built(rasters: tuple[Raster, Raster]) -> Expr:
             data, camera = rasters
@@ -119,18 +109,12 @@ class Ghosts(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Adds recursive highlight ghosts to scene light."""
-        reflected = Expr(
-            kind=bpy.types.CompositorNodeGlare,
-            inputs=(
-                ("Image", shell.color),
-                ("Type", "Ghosts"),
-                *((stock.input, shell.input(_GHOST_HIGHLIGHTS, socket)) for socket in masks.HIGHLIGHTS.inputs for stock in socket.stock.to_list()),
-                ("Quality", "High"),
-                ("Strength", shell.input(_STRENGTH)),
-                *((stock.input, shell.input(socket)) for socket in ghosts.interface.inputs for stock in socket.stock.to_list()),
-            ),
-            socket="Glare",
-            socket_type=bpy.types.NodeSocketColor,
+        reflected = glared(
+            shell.color,
+            "Ghosts",
+            *((stock.input, shell.input(_GHOST_HIGHLIGHTS, socket)) for socket in masks.HIGHLIGHTS.inputs for stock in socket.stock.to_list()),
+            ("Strength", shell.input(_STRENGTH)),
+            *((stock.input, shell.input(socket)) for socket in ghosts.interface.inputs for stock in socket.stock.to_list()),
         ).keyed("ghosts")
         return Ok(mixed(1.0, shell.color, reflected, blend="ADD"))
 
@@ -147,6 +131,11 @@ class Halation(CompositorRecord, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def glared(image: Expr, kind: str, /, *inputs: tuple[str, Term]) -> Expr:
+    """Glare node of one type over the whole image at high quality, `inputs` overriding the open highlight cut."""
+    return Expr(kind=bpy.types.CompositorNodeGlare, inputs=tuple({"Image": image, "Type": kind, **_WHOLE, **dict(inputs)}.items()), socket="Glare", socket_type=bpy.types.NodeSocketColor)
 
 
 def _spread(shell: GraphInputs, size: Scalar) -> Expr:
@@ -173,4 +162,4 @@ halation: Final = CompositorEffect(record=Halation, interface=Interface(inputs=(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Bloom", "Ghosts", "Glare", "Halation", "bloom", "ghosts", "glare", "halation"]
+__all__ = ["Bloom", "Ghosts", "Glare", "Halation", "bloom", "ghosts", "glare", "glared", "halation"]

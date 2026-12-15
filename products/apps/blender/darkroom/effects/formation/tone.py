@@ -10,7 +10,7 @@ from types import MappingProxyType
 from typing import Annotated, Final, override
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import httpx2
 import msgspec
@@ -277,30 +277,31 @@ class Tony(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Samples the upstream colorspace, merged into the scene config and decoded to display-linear, at a table of its grid size over its logarithmic allocation, absent fault before `download_tony_tables` fetched it."""
         folder = shell.identity.folder / _TONY_FOLDER
-        match (
+
+        def sampled(config: PyOpenColorIO.Config) -> Outcome[Expr]:
+            stated = config.getColorSpace(_TONY).getTransform(PyOpenColorIO.COLORSPACE_DIR_FROM_REFERENCE)
+            stages = tuple(
+                inner for outer in (stated if isinstance(stated, PyOpenColorIO.GroupTransform) else (stated,)) for inner in (outer if isinstance(outer, PyOpenColorIO.GroupTransform) else (outer,))
+            )
+            low, high = next(stage.getVars() for stage in stages if isinstance(stage, PyOpenColorIO.AllocationTransform))
+            encoding = next(stage.getDst() for stage in stages if isinstance(stage, PyOpenColorIO.ColorSpaceTransform))
+            transform = PyOpenColorIO.GroupTransform([PyOpenColorIO.ColorSpaceTransform(src=REC709_SCENE, dst=_TONY), PyOpenColorIO.ColorSpaceTransform(src=encoding, dst=REC709_SCENE)])
+            return processor(config, transform).bind(
+                lambda built: latticed(
+                    item_key(Tony),
+                    "Tony McMapface",
+                    config,
+                    transform,
+                    Lattice(size=next(stage.getGridSize() for stage in built.createGroupTransform() if isinstance(stage, PyOpenColorIO.Lut3DTransform)), spacing=Logarithmic(low=low, span=high - low)),
+                    shell.color,
+                )
+            )
+
+        return (
             Ok(folder / _TONY_CONFIG)
             .filter_with(Path.is_file, lambda _: Fault.of(Reason.ABSENT, folder, member="Tony McMapface tables"))
             .bind(lambda path: ConfigBuild(sources=(path,)).absorbed(shell.config))
-        ):
-            case Ok(config):
-                stated = config.getColorSpace(_TONY).getTransform(PyOpenColorIO.COLORSPACE_DIR_FROM_REFERENCE)
-            case Error(faults):
-                return Error(faults)
-        stages = tuple(
-            inner for outer in (stated if isinstance(stated, PyOpenColorIO.GroupTransform) else (stated,)) for inner in (outer if isinstance(outer, PyOpenColorIO.GroupTransform) else (outer,))
-        )
-        low, high = next(stage.getVars() for stage in stages if isinstance(stage, PyOpenColorIO.AllocationTransform))
-        encoding = next(stage.getDst() for stage in stages if isinstance(stage, PyOpenColorIO.ColorSpaceTransform))
-        transform = PyOpenColorIO.GroupTransform([PyOpenColorIO.ColorSpaceTransform(src=REC709_SCENE, dst=_TONY), PyOpenColorIO.ColorSpaceTransform(src=encoding, dst=REC709_SCENE)])
-        return processor(config, transform).bind(
-            lambda built: latticed(
-                item_key(Tony),
-                "Tony McMapface",
-                config,
-                transform,
-                Lattice(size=next(stage.getGridSize() for stage in built.createGroupTransform() if isinstance(stage, PyOpenColorIO.Lut3DTransform)), spacing=Logarithmic(low=low, span=high - low)),
-                shell.color,
-            )
+            .bind(sampled)
         )
 
     @property
