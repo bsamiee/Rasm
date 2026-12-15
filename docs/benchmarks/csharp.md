@@ -59,7 +59,7 @@ Layout rules:
 - `Rasm.Benchmarking` stays free of host SDKs, so Metal and Rhino helpers sit with their host
 
 Metal projects import `MetalHost.props` for the shared app and unhosted settings, and keep only their own:
-- On Apple silicon the project builds a `net11.0-macos` app. The workload sets the target platform, and `MacOSDeploymentTarget` sets the minimum runtime
+- On Apple silicon the project builds a `net11.0-macos` app: the workload sets the platform and `MacOSDeploymentTarget` the minimum runtime
 - `EnableDiagnostics` is true, as an optimized macOS app otherwise turns `EventSourceSupport` off and loses `JitListener` and iteration events
 - Elsewhere the project builds an unhosted library with no sources, so graph and restore still evaluate it
 - Each project keeps its own settings, such as `MetricsSupport` for the library's meter

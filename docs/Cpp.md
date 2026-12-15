@@ -291,12 +291,13 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` and return before `project(
 - `rasm_test(<target> [GPU] [TIMEOUT <seconds>])` registers each Catch2 case at test time as `<target>::<case>` with tags as labels
 - `rasm_test` runs each Catch2 case as its own CTest process, isolating main-loop startup, and `SKIP_IS_FAILURE` fails a skipped case
 - Suites running GPU work take `GPU`, which runs them one at a time under Metal API and shader validation, where a validation error ends the case
-- `rasm_test_metallib(<target> [DEFINITION <macro>] SOURCES <files> ...)` compiles Metal through `xcrun metal` with `.config/metal.cfg` at the deployment target into `<target>.metallib`, which `<target>` depends on and reads through `<macro>` (`RASM_TEST_METALLIB`)
+- `rasm_test_metallib(<target> [DEFINITION <macro>] SOURCES <files> ...)` compiles Metal with `.config/metal.cfg` into `<target>.metallib`
+- `<target>` depends on that library and reads its path through `<macro>`, `RASM_TEST_METALLIB` by default
 - `rasm-test-metal` builds on arm64 macOS in the `xcode` family alone, and Metal suites run there
 - `compiler-rt::fuzzer` adds the compiler's fuzzer headers through `-idirafter`, and clang-tidy keeps its own resource headers first
 - Fuzz harnesses link `compiler-rt::fuzzer`, and their fuzzer and its test exist where `TOOLCHAIN_SANITIZERS` holds `fuzzer-no-link` (preset `asan`)
-- Package suites use `test_package` to install, relocate, and build a consumer with the tree's toolchain, standards, and warning policy, then remove the fixture
-- Consumers call `test_consumer(<package> SYMBOLS <prefix>)`, which checks the relocated prefix, include inventory, interface digest, standalone headers, exports, and load commands
+- `test_package` installs and relocates a package, builds a consumer with the tree's toolchain, standards, and warnings, then removes the fixture
+- `test_consumer(<package> SYMBOLS <prefix>)` checks the relocated prefix, includes, interface digest, standalone headers, exports, and load commands
 - `rhino_sdk_cpp` component `Runtime` finds the Rhino app of the SDK's major release, and `rhino_sdk_cpp_Runtime_ROOT` names another
 - `RASM_REQUIRE_RHINO_RUNTIME=ON` fails a configure finding no Rhino app
 - Use `docs/Swift.md` for Metal compiler flags in `.config/metal.cfg`
