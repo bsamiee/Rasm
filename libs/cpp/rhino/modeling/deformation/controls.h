@@ -5,7 +5,7 @@
 
 #include "rhino/modeling/deformation/cages.h"
 #include "rhino/values/errors.h"
-#include "rhino/values/geometry.h"
+#include "rhino/values/records.h"
 
 #ifdef __cplusplus
 extern "C" {

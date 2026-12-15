@@ -11,6 +11,7 @@
 #include <memory>
 #include <ranges>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -19,9 +20,9 @@
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.h"
-#include "rhino/values/geometry.hpp"
+#include "rhino/values/interop.hpp"
 #include "rhino/values/outcomes.hpp"
+#include "rhino/values/records.h"
 
 namespace rhino::modeling {
 
@@ -91,7 +92,7 @@ auto shape_control(ON_MorphControl& control, const rasm_rhino_control_definition
                     [&](const ON_Surface& origin, const ON_Surface& target) {
                         control.m_varient = std::to_underlying(Control_kind::surfaces);
                         const bool converted = origin.GetNurbForm(control.m_nurbs_surface0) != 0 && target.GetNurbForm(control.m_nurbs_surface) != 0;
-                        std::ranges::transform(std::views::indices(static_cast<int>(std::size(control.m_nurbs_surface_domain))), std::span{control.m_nurbs_surface_domain}.begin(), [&](int axis) {
+                        std::ranges::transform(std::views::indices(int{std::extent_v<decltype(control.m_nurbs_surface_domain)>}), std::ranges::begin(control.m_nurbs_surface_domain), [&](int axis) {
                             return control.m_nurbs_surface0.Domain(axis);
                         });
                         return values::require(converted && control.IsValid(), values::Rhino_error::invalid);

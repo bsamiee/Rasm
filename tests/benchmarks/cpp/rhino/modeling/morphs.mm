@@ -16,7 +16,7 @@
 #include "cases.hpp"
 #include "rhino/runtime.hpp"
 #include "rhino/values/errors.h"
-#include "rhino/values/geometry.h"
+#include "rhino/values/records.h"
 
 namespace rasm::bench::modeling {
 

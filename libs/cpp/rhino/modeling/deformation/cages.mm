@@ -9,7 +9,6 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <iterator>
 #include <limits>
 #include <memory>
 #include <numeric>
@@ -24,9 +23,9 @@
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.h"
-#include "rhino/values/geometry.hpp"
+#include "rhino/values/interop.hpp"
 #include "rhino/values/outcomes.hpp"
+#include "rhino/values/records.h"
 
 namespace rhino::modeling {
 
@@ -59,14 +58,13 @@ auto capacity_of(std::array<int, 3> counts) -> std::expected<int, values::Rhino_
 }
 
 auto knot_offsets(const rasm_rhino_cage& dimensions) -> std::array<std::size_t, axes.size() + 1U> {
-    const auto knots = [order = std::to_array(dimensions.order), counts = std::to_array(dimensions.cv_count)](std::size_t axis) { return static_cast<std::size_t>(order[axis] + counts[axis] - 2); };
+    const auto knots = [&dimensions](std::size_t axis) { return static_cast<std::size_t>(ON_KnotCount(std::span{dimensions.order}[axis], std::span{dimensions.cv_count}[axis])); };
     return {0U, knots(0), knots(0) + knots(1), knots(0) + knots(1) + knots(2)};
 }
 
 auto grid_point(const ON_NurbsCage& cage, std::array<int, 3> at) -> ON_4dPoint {
     ON_4dPoint point{ON_4dPoint::Nan};
-    const bool read = cage.GetCV(at[0], at[1], at[2], point);
-    return read ? point : ON_4dPoint::Nan;
+    return cage.GetCV(at[0], at[1], at[2], point) ? point : ON_4dPoint::Nan;
 }
 
 auto check_dimensions(const rasm_rhino_cage& dimensions) -> std::expected<void, values::Rhino_error> {
@@ -81,19 +79,18 @@ auto check_dimensions(const rasm_rhino_cage& dimensions) -> std::expected<void, 
 auto description_of(const ON_NurbsCage& cage, std::optional<const ON_Xform&> world_to_parameter) -> rasm_rhino_cage {
     const auto counts = counts_of(cage);
     const std::array domains{cage.Domain(0), cage.Domain(1), cage.Domain(2)};
-    auto parameter_to_world = world_to_parameter ? *world_to_parameter : ON_Xform::ZeroTransformation;
-    const bool has_rest_frame = world_to_parameter && parameter_to_world.Invert();
+    const auto parameter_to_world = world_to_parameter.and_then([](ON_Xform inverse) { return inverse.Invert() ? std::optional{inverse} : std::nullopt; });
     const auto grid_frame = [&] {
         const ON_3dPoint origin{grid_point(cage, {0, 0, 0})};
         const auto end = [&](std::array<int, 3> last) { return ON_3dPoint{grid_point(cage, last)} - origin; };
         return ON_Xform{origin, end({counts[0] - 1, 0, 0}), end({0, counts[1] - 1, 0}), end({0, 0, counts[2] - 1})};
     };
-    const auto rest_frame = [&] {
+    const auto rest_frame = [&](const ON_Xform& rest) {
         const auto shift = ON_Xform::TranslationTransformation(domains[0].Min(), domains[1].Min(), domains[2].Min());
-        return parameter_to_world * shift * ON_Xform::DiagonalTransformation(domains[0].Length(), domains[1].Length(), domains[2].Length());
+        return rest * shift * ON_Xform::DiagonalTransformation(domains[0].Length(), domains[1].Length(), domains[2].Length());
     };
     return {
-        .unit_to_world = std::bit_cast<rasm_rhino_xform>(has_rest_frame ? rest_frame() : grid_frame()),
+        .unit_to_world = std::bit_cast<rasm_rhino_xform>(parameter_to_world ? rest_frame(*parameter_to_world) : grid_frame()),
         .order = {cage.Order(0), cage.Order(1), cage.Order(2)},
         .cv_count = {counts[0], counts[1], counts[2]},
         .rational = cage.IsRational(),
@@ -156,13 +153,11 @@ auto read_cage(const ON_NurbsCage& cage, rasm_rhino_cage description, ON_SimpleA
         ON_SimpleArray<double> points;
         ON_SimpleArray<double> parameters;
         return values::require(points.Reserve(static_cast<std::size_t>(capacity)) && parameters.Reserve(knot_offsets(description).back()), values::Rhino_error::out_of_memory).transform([&] {
-            const auto strides = std::to_array(cage.m_cv_stride);
             points.SetCount(capacity);
             const auto read = std::views::counted(points.Array(), capacity);
             std::ranges::for_each(std::views::indices(cage.CVCount()), [&](int index) {
-                const auto offset = index / counts[2] / counts[1] * strides[0] + (index / counts[2]) % counts[1] * strides[1] + index % counts[2] * strides[2];
-                const auto cv = std::views::counted(std::next(cage.m_cv, offset), cage.m_is_rat ? 4 : 3);
-                std::ranges::copy(std::array{cv[0], cv[1], cv[2], cage.m_is_rat ? cv[3] : 1.0}, read.subspan(static_cast<std::size_t>(index) * coordinates_per_point).begin());
+                const auto [x, y, z, w] = grid_point(cage, {index / counts[2] / counts[1], (index / counts[2]) % counts[1], index % counts[2]});
+                std::ranges::copy(std::array{x, y, z, w}, read.subspan(static_cast<std::size_t>(index) * coordinates_per_point).begin());
             });
             std::ranges::for_each(std::views::zip(axes, std::span{cage.m_knot}), [&](const auto& axis) { parameters.Append(cage.KnotCount(std::get<0>(axis)), std::get<1>(axis)); });
             coordinates = std::move(points);
