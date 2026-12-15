@@ -1,4 +1,6 @@
 package import AppKit
+internal import AsyncAlgorithms
+internal import Concurrency
 internal import Encoding
 package import Foundation
 package import Processes
@@ -71,5 +73,38 @@ extension RunningApplication {
         defer { observations.forEach { observation in observation.invalidate() } }
         let matched = await outcomes.first { _ in true } ?? false
         return matched && (isTermination ? application[keyPath: property] == target : !application.isTerminated && !process.hasExited)
+    }
+
+    package func quit(within limit: Duration) async throws(ApplicationError) {
+        application.terminate()
+        _ = try await Task.withTimeout(limit, expired: ApplicationError(.refused)) { () async throws(ApplicationError) in await wait(for: \.isTerminated, equals: true) }
+    }
+
+    package static func relaunching<Value>(bundleIdentifier: String, within limit: Duration, _ work: () async -> Value) async throws(ApplicationError) -> Value {
+        let running = try all { application in application.bundleIdentifier == bundleIdentifier }.map { instance throws(ApplicationError) in
+            switch instance.bundleURL {
+            case let bundle?: (instance: instance, installation: try Installation(at: bundle), activates: instance.isActive, hides: instance.isHidden)
+            case nil: throw .init(.absent)
+            }
+        }
+        let outcome = await Result { () async throws(ApplicationError) in
+            try await running.async.forEach { entry async throws(ApplicationError) in try await entry.instance.quit(within: limit) }
+            return await work()
+        }
+        _ = try await running.filter(\.instance.isTerminated).concurrentMap { entry async throws(ApplicationError) -> Bool in
+            let front: NSRunningApplication? = entry.activates ? nil : NSWorkspace.shared.frontmostApplication
+            let reopened = try await withTaskCancellationShield { () async throws(ApplicationError) -> Self in
+                try await entry.installation.open(stateRestoration: .restore) { configuration in (configuration.activates, configuration.hides) = (entry.activates, entry.hides) }
+            }
+            return await reopened.yieldsForeground(to: front, within: limit)
+        }
+        return try outcome.get()
+    }
+
+    package func yieldsForeground(to front: NSRunningApplication?, within limit: Duration) async -> Bool {
+        switch front {
+        case nil: false
+        case let front?: await Task.withTimeout(limit) { await wait(for: \.isActive, equals: true) } == true && front.activate()
+        }
     }
 }
