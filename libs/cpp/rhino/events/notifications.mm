@@ -73,6 +73,8 @@ public:
         requires(!sdk_headless<Notification>)
         : Sdk_watcher<Notification>{bit_for(Kind), product, *Identity...} {}
 
+    static auto start(const ON_UUID& product) -> std::unique_ptr<Watcher> { return std::make_unique<Notification_watcher>(product); }
+
     auto Notify(const Notification::CParameters& parameters) -> void override {
         this->deliver(Kind, [&] { return encode(parameters, *Identity...); });
     }
@@ -83,26 +85,19 @@ public:
     }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <typename Notification, rasm_rhino_event_kind Kind, const ON_UUID*... Identity>
-auto start_notification_watcher(const ON_UUID& product) -> std::unique_ptr<Watcher> {
-    return std::make_unique<Notification_watcher<Notification, Kind, Identity...>>(product);
-}
-
 // --- [TABLES] --------------------------------------------------------------------------
 
 constexpr std::array notification_sources{
-    start_notification_watcher<CRhinoOnChangeObjectSelectState, rasm_rhino_event_kind_change_object_select_state>,
-    start_notification_watcher<CRhinoDisplayModeSettingsChanged, rasm_rhino_event_kind_display_mode_written>,
-    start_notification_watcher<CRhinoOnBeforePostReadViewUpdate, rasm_rhino_event_kind_before_post_read_view_update>,
-    start_notification_watcher<CRhinoModelessUserInterfaceDocChanged, rasm_rhino_event_kind_modeless_user_interface_doc_changed>,
-    start_notification_watcher<CRhinoTargetDocChanged, rasm_rhino_event_kind_target_doc_changed>,
-    start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_open, &file_open_event>,
-    start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_closed, &file_closed_event>,
-    start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_macro_new, &file_macro_new_event>,
-    start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_macro_delete, &file_macro_delete_event>,
-    start_notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_macro_modified, &file_macro_modified_event>
+    Notification_watcher<CRhinoOnChangeObjectSelectState, rasm_rhino_event_kind_change_object_select_state>::start,
+    Notification_watcher<CRhinoDisplayModeSettingsChanged, rasm_rhino_event_kind_display_mode_written>::start,
+    Notification_watcher<CRhinoOnBeforePostReadViewUpdate, rasm_rhino_event_kind_before_post_read_view_update>::start,
+    Notification_watcher<CRhinoModelessUserInterfaceDocChanged, rasm_rhino_event_kind_modeless_user_interface_doc_changed>::start,
+    Notification_watcher<CRhinoTargetDocChanged, rasm_rhino_event_kind_target_doc_changed>::start,
+    Notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_open, &file_open_event>::start,
+    Notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_closed, &file_closed_event>::start,
+    Notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_macro_new, &file_macro_new_event>::start,
+    Notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_macro_delete, &file_macro_delete_event>::start,
+    Notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_macro_modified, &file_macro_modified_event>::start
 };
 
 }

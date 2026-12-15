@@ -15,7 +15,6 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -76,7 +75,7 @@ struct Event {
         return std::move(*this);
     }
 
-    auto with_texts(std::wstring_view first, std::wstring_view second) && -> Event {
+    auto with_texts(const auto& first, const auto& second) && -> Event {
         values::Text_rows rows;
         const auto units = [](rasm_rhino_text text) static { return std::span{text.units, text.count}; };
         return std::move(*this).with_groups(&Event::text, units(rows.view(first)), units(rows.view(second)));
@@ -127,7 +126,6 @@ public:
     }
 
 private:
-    friend class State;
     friend class Watcher;
 
     auto ask(const rasm_rhino_event& event) const -> std::expected<void, values::Rhino_error> {
@@ -230,15 +228,15 @@ public:
 
 class Continuous_loop {
 public:
-    static auto begin() -> std::expected<std::unique_ptr<Continuous_loop>, values::Rhino_error>;
+    static auto begin() -> std::expected<std::shared_ptr<Continuous_loop>, values::Rhino_error>;
 
-    Continuous_loop(Continuous_loop&&) = delete("a process count holds each live loop");
-    auto operator=(Continuous_loop&&) -> Continuous_loop& = delete("a process count holds each live loop");
+    Continuous_loop(Continuous_loop&&) = delete("every hold shares the one loop of its process");
+    auto operator=(Continuous_loop&&) -> Continuous_loop& = delete("every hold shares the one loop of its process");
 
     ~Continuous_loop();
 
 private:
-    Continuous_loop() noexcept;
+    Continuous_loop() = default;
 };
 
 class State {
@@ -275,7 +273,7 @@ private:
 
     std::shared_ptr<std::atomic<bool>> open_;
     data::handles::Pool<std::shared_ptr<Subscription>, rasm_rhino_handle, values::Rhino_error> subscriptions_;
-    data::handles::Pool<std::unique_ptr<Continuous_loop>, rasm_rhino_handle, values::Rhino_error> loops_;
+    data::handles::Pool<std::shared_ptr<Continuous_loop>, rasm_rhino_handle, values::Rhino_error> loops_;
     std::vector<std::shared_ptr<Source>> sources_{};
 };
 

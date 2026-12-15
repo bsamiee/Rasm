@@ -2,7 +2,6 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
-#include <string_view>
 
 #include "rhino/events/events.h"
 #include "rhino/events/watchers.hpp"
@@ -55,14 +54,7 @@ public:
         deliver(rasm_rhino_event_kind_alias_table, [&] {
             return alias_events.encode(event).transform([&](rasm_rhino_alias_event encoded) {
                 const auto previous = values::borrowed(old_settings);
-                const auto text = [&previous](ON_wString CRhinoCommandAlias::* field) {
-                    return previous
-                        .transform([field](const CRhinoCommandAlias& settings) {
-                            const ON_wString& held = settings.*field;
-                            return std::wstring_view{held.Array(), held.UnsignedLength()};
-                        })
-                        .value_or(std::wstring_view{});
-                };
+                const auto text = [&previous](ON_wString CRhinoCommandAlias::* field) { return previous.transform(field).value_or(ON_wString::EmptyString); };
                 return events::Event{
                     .value = static_cast<std::uint32_t>(encoded), .previous = previous ? 1U : 0U, .index = alias_index, .flag = previous.transform(&CRhinoCommandAlias::IsInstant).value_or(false)
                 }

@@ -32,12 +32,6 @@ namespace rhino::events {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-namespace {
-
-constinit std::uint32_t live_loops{0U};
-
-}
-
 Watcher::~Watcher() = default;
 
 auto Watcher::listeners_with(const std::shared_ptr<Subscription>& subscription) const -> std::shared_ptr<const Listeners> {
@@ -187,25 +181,29 @@ auto Watcher::ask(rasm_rhino_event_kind kind, std::span<const std::int32_t> laye
     });
 }
 
-auto Continuous_loop::begin() -> std::expected<std::unique_ptr<Continuous_loop>, values::Rhino_error> {
-    return values::require(values::on_main_thread(), values::Rhino_error::declined)
-        .transform([] { return std::unique_ptr<Continuous_loop>{new Continuous_loop}; })
-        .and_then([](std::unique_ptr<Continuous_loop> loop) {
-            return values::require(live_loops > 1U || ::RhinoEnableContinuousMainLoop(), values::Rhino_error::failed).transform([&loop] { return std::move(loop); });
-        });
+namespace {
+
+[[clang::no_destroy]] constinit std::weak_ptr<Continuous_loop> running_loop{};
+
 }
 
-Continuous_loop::Continuous_loop() noexcept { ++live_loops; }
-
-Continuous_loop::~Continuous_loop() {
-    std::ranges::for_each(--live_loops == 0U ? std::optional{&::RhinoDisableContinuousMainLoop} : std::nullopt, [](auto disable) static { disable(); });
+auto Continuous_loop::begin() -> std::expected<std::shared_ptr<Continuous_loop>, values::Rhino_error> {
+    return values::require(values::on_main_thread(), values::Rhino_error::declined).and_then([] {
+        auto running = running_loop.lock();
+        return running ? std::expected<std::shared_ptr<Continuous_loop>, values::Rhino_error>{std::move(running)}
+                       : values::require(::RhinoEnableContinuousMainLoop(), values::Rhino_error::failed).transform([] {
+                             return (running_loop = std::shared_ptr<Continuous_loop>{new Continuous_loop}).lock();
+                         });
+    });
 }
+
+Continuous_loop::~Continuous_loop() { ::RhinoDisableContinuousMainLoop(); }
 
 State::State(const ON_UUID& product, std::uint32_t first_pool)
     : open_{std::make_shared<std::atomic<bool>>(true)}, subscriptions_{first_pool}, loops_{first_pool + 1U} {
     const auto attach = [this](std::unique_ptr<Watcher>& watcher) {
         const auto source = std::make_shared<Source>(std::move(watcher), ON_nil_uuid);
-        sources_.append_range(source->watcher->attach() ? std::optional{source} : std::nullopt);
+        return source->watcher->attach().transform([&] { sources_.push_back(source); });
     };
     std::ranges::for_each(std::array{application_watcher(), rendering_watcher()}, attach);
     std::ranges::for_each(notification_watchers(product), attach);
@@ -245,9 +243,9 @@ auto State::targets(const rasm_rhino_watch& watch) -> std::expected<std::vector<
 }
 
 auto State::watch(const rasm_rhino_watch& watch, rasm_rhino_watch_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
-    const bool valid_subject = ON_UuidIsNil(std::bit_cast<ON_UUID>(watch.subject)) ? (watch.kinds & render_window_kinds) == 0U : (watch.kinds & ~render_window_kinds) == 0U;
-    const bool valid_answers = watch.answers || (watch.kinds & question_kinds) == 0U;
-    return values::all(values::require(watch.kinds != 0U && (watch.kinds & ~all_kinds) == 0U && valid_subject && valid_answers, values::Rhino_error::invalid),
+    const auto allowed = ON_UuidIsNil(std::bit_cast<ON_UUID>(watch.subject)) ? all_kinds & ~render_window_kinds : render_window_kinds;
+    const bool answered = watch.answers || (watch.kinds & question_kinds) == 0U;
+    return values::all(values::require(watch.kinds != 0U && (watch.kinds & ~allowed) == 0U && answered, values::Rhino_error::invalid),
         values::flag_set_of(watch.headless),
         values::require(values::on_main_thread(), values::Rhino_error::declined),
         values::require_callbacks(callbacks),
@@ -273,7 +271,7 @@ auto State::watch(const rasm_rhino_watch& watch, rasm_rhino_watch_callbacks call
 }
 
 auto State::continue_main_loop() -> std::expected<rasm_rhino_handle, values::Rhino_error> {
-    return Continuous_loop::begin().and_then([this](std::unique_ptr<Continuous_loop> loop) { return loops_.add([&loop](rasm_rhino_handle) { return std::move(loop); }); });
+    return Continuous_loop::begin().and_then([this](std::shared_ptr<Continuous_loop> loop) { return loops_.add([&loop](rasm_rhino_handle) { return std::move(loop); }); });
 }
 
 auto State::retire_idle_windows() noexcept -> void {
@@ -301,7 +299,7 @@ auto State::release(rasm_rhino_handle handle) noexcept -> std::expected<void, va
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto origin_of(std::uint32_t document) -> rasm_rhino_headless_flags {
-    const bool headless = values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(document)).transform(&CRhinoDoc::IsHeadless).value_or(false);
+    const bool headless = values::document_of(document).transform(&CRhinoDoc::IsHeadless).value_or(false);
     return static_cast<rasm_rhino_headless_flags>(
         (RhinoApp().IsHeadless() ? rasm_rhino_headless_flags_application : rasm_rhino_headless_flags_none) | (headless ? rasm_rhino_headless_flags_documents : rasm_rhino_headless_flags_none));
 }

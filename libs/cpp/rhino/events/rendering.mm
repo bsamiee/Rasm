@@ -295,9 +295,7 @@ private:
             std::ranges::for_each(take_text(Text_key{content, field}), [&](const ON_wString& old) {
                 deliver(rasm_rhino_event_kind_content_text_changed, [&] {
                     const auto current = std::invoke(read, content);
-                    return old == current
-                               ? std::nullopt
-                               : std::optional{content_event(content, std::to_underlying(field)).with_texts({old.Array(), old.UnsignedLength()}, {current.Array(), current.UnsignedLength()})};
+                    return old == current ? std::nullopt : std::optional{content_event(content, std::to_underlying(field)).with_texts(old, current)};
                 });
             });
         });
@@ -331,13 +329,11 @@ public:
         return values::present(::RhRdkFindRenderWindow(subject_), values::Rhino_error::missing).transform([this](IRhRdkRenderWindow& window) {
             document_.store(values::borrowed(window.RenderSession()).transform(&IRhRdkRenderSession::RhinoDocSerialNumber).value_or(0U), std::memory_order_relaxed);
             window.RegisterEventWatcher(*this);
-            registered_ = true;
         });
     }
 
     auto detach() -> void override {
-        const auto window = std::exchange(registered_, false) ? values::borrowed(::RhRdkFindRenderWindow(subject_)) : std::nullopt;
-        std::ranges::for_each(window, [this](IRhRdkRenderWindow& held) { held.UnregisterEventWatcher(*this); });
+        std::ranges::for_each(values::borrowed(::RhRdkFindRenderWindow(subject_)), [this](IRhRdkRenderWindow& window) { window.UnregisterEventWatcher(*this); });
     }
 
     auto enable(bool) -> void override {}
@@ -345,7 +341,6 @@ public:
 private:
     ON_UUID subject_;
     std::atomic<std::uint32_t> document_{0U};
-    bool registered_{false};
 };
 
 }
