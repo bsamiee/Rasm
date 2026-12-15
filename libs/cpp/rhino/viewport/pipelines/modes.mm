@@ -1,7 +1,10 @@
+#include "rhino/viewport/pipelines/modes.h"
+
 #include <algorithm>
 #include <bit>
 #include <compare>
 #include <concepts>
+#include <cstddef>
 #include <expected>
 #include <flat_map>
 #include <functional>
@@ -14,11 +17,14 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/core/boundary.hpp"
-#include "rhino/core/decoding.hpp"
-#include "rhino/document/text.hpp"
+#include "rhino/values/decoding.hpp"
+#include "rhino/values/errors.h"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/interop.hpp"
+#include "rhino/values/outcomes.hpp"
+#include "rhino/values/records.h"
 
-namespace rasm::rhino::document {
+namespace rhino::viewport {
 
 namespace {
 
@@ -70,17 +76,19 @@ public:
         const auto held =
             name_of(section == nullptr ? L"" : section, key == nullptr ? std::nullopt : std::optional<std::wstring_view>{key}).and_then([this](const Profile_key<std::wstring_view>& name) {
                 const auto found = rows_.find(name);
-                return borrowed(found == rows_.end() ? nullptr : &found->second);
+                return values::borrowed(found == rows_.end() ? nullptr : &found->second);
             });
         std::ranges::for_each(held, [&value](const ON_wString& text) { value = text; });
         return held.has_value();
     }
 
     auto read(std::invocable<std::span<const rasm_rhino_mode_row>> auto receive) const -> void {
-        Text_arena arena;
-        const auto rows = rows_ | std::views::transform([&arena](const auto& pair) {
+        values::Text_rows texts;
+        const auto rows = rows_ | std::views::transform([&texts](const auto& pair) {
             const auto& [key, value] = pair;
-            return rasm_rhino_mode_row{.section = arena.text_of(key.section), .key = arena.text_of(key.name), .value = arena.text_of(value)};
+            return rasm_rhino_mode_row{
+                .section = texts.view(key.section), .key = texts.view(key.name), .value = texts.view(std::wstring_view{static_cast<const wchar_t*>(value), static_cast<std::size_t>(value.Length())})
+            };
         }) | std::ranges::to<std::vector>();
         receive(rows);
     }
@@ -101,72 +109,79 @@ private:
     mutable std::flat_map<Profile_key<std::wstring>, ON_wString, std::less<>> rows_;
 };
 
-auto row_of(const rasm_rhino_mode_row& row) -> std::expected<Profile_row, Refusal> {
-    return build_from(
-        [](const ON_wString& section, const ON_wString& key, ON_wString value) static { return Profile_row{.key = {.section = section.Array(), .name = key.Array()}, .value = std::move(value)}; },
-        wide_of(row.section),
-        wide_of(row.key),
-        wide_of(row.value));
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto row_of(const rasm_rhino_mode_row& row) -> std::expected<Profile_row, values::Rhino_error> {
+    return values::build_from(
+        [](const ON_wString& section, const ON_wString& key, ON_wString value) static {
+            return Profile_row{.key = {.section = static_cast<const wchar_t*>(section), .name = static_cast<const wchar_t*>(key)}, .value = std::move(value)};
+        },
+        values::wide_text(row.section),
+        values::wide_text(row.key),
+        values::wide_text(row.value));
 }
 
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" rasm_rhino_status rasm_rhino_document_display_mode_rows_read(
-    const void* description, uint8_t factory, void* context, void (*receive)(void*, const rasm_rhino_mode_row* _Nullable, size_t)) noexcept {
-    return boundary(
-        [=](auto& deliver, const DisplayAttrsMgrListDesc& source) {
+extern "C" rasm_rhino_status rasm_rhino_display_mode_rows_read(const void* description, bool factory, rasm_rhino_rows rows) noexcept {
+    return values::boundary(
+        [=](const auto&, const DisplayAttrsMgrListDesc& source) {
             DisplayAttrsMgrListDesc mode{source};
-            return require(factory == 0U || mode.GetBuiltInDefaults(mode), Refusal::missing)
-                .and_then([&] { return present(mode.m_pAttrs, Refusal::missing); })
+            return values::require(!factory || mode.GetBuiltInDefaults(mode), values::Rhino_error::missing)
+                .and_then([&] { return values::present(mode.m_pAttrs, values::Rhino_error::missing); })
                 .and_then([&](const CDisplayPipelineAttributes& attrs) {
                     Mode_profile profile{attrs.Id()};
-                    return require(mode.SaveProfile(section_root, profile), Refusal::declined).transform([&] {
-                        profile.read([&](std::span<const rasm_rhino_mode_row> rows) { deliver(context, rows.data(), rows.size()); });
+                    return values::require(mode.SaveProfile(section_root, profile), values::Rhino_error::declined).transform([&] {
+                        profile.read([&](std::span<const rasm_rhino_mode_row> held) { values::deliver(rows, held); });
                     });
                 });
         },
-        borrowed(receive),
-        borrowed(static_cast<const DisplayAttrsMgrListDesc*>(description)));
+        values::borrowed(rows.receive),
+        values::borrowed(static_cast<const DisplayAttrsMgrListDesc*>(description)));
 }
 
-extern "C" rasm_rhino_status rasm_rhino_document_display_mode_rows_write(void* description, const rasm_rhino_mode_row* _Nullable rows, size_t count) noexcept {
-    return boundary(
+extern "C" rasm_rhino_status rasm_rhino_display_mode_rows_write(void* description, const rasm_rhino_mode_row* _Nullable rows, size_t count) noexcept {
+    return values::boundary(
         [=](DisplayAttrsMgrListDesc& mode) {
-            return present(mode.m_pAttrs, Refusal::missing).and_then([&](const CDisplayPipelineAttributes& attrs) {
-                return elements_of(rows, count).and_then([](std::span<const rasm_rhino_mode_row> taken) static { return decode_each(taken, row_of); }).transform([&](std::vector<Profile_row> decoded) {
-                    const DisplayAttrsMgrListDesc defaults{mode};
-                    Mode_profile profile{attrs.Id(), std::move(decoded)};
-                    mode.LoadProfile(section_root, profile, defaults);
-                });
+            return values::present(mode.m_pAttrs, values::Rhino_error::missing).and_then([&](const CDisplayPipelineAttributes& attrs) {
+                return values::elements_of(rows, count)
+                    .and_then([](std::span<const rasm_rhino_mode_row> taken) static { return values::traverse(taken, row_of); })
+                    .transform([&](std::vector<Profile_row> decoded) {
+                        const DisplayAttrsMgrListDesc defaults{mode};
+                        Mode_profile profile{attrs.Id(), std::move(decoded)};
+                        mode.LoadProfile(section_root, profile, defaults);
+                    });
             });
         },
-        borrowed(static_cast<DisplayAttrsMgrListDesc*>(description)));
+        values::borrowed(static_cast<DisplayAttrsMgrListDesc*>(description)));
 }
 
-extern "C" rasm_rhino_status rasm_rhino_document_display_mode_identity(void* description, rasm_rhino_uuid id, uint8_t persistent) noexcept {
-    return boundary(
+extern "C" rasm_rhino_status rasm_rhino_display_mode_identity_set(void* description, rasm_rhino_uuid id, bool persistent) noexcept {
+    return values::boundary(
         [=](DisplayAttrsMgrListDesc& mode) {
-            return present(mode.m_pAttrs, Refusal::missing).transform([&](CDisplayPipelineAttributes& attributes) {
+            return values::present(mode.m_pAttrs, values::Rhino_error::missing).transform([&](CDisplayPipelineAttributes& attributes) {
                 attributes.SetUuid(std::bit_cast<ON_UUID>(id));
-                mode.m_bProfilePersistent = persistent != 0U;
+                mode.m_bProfilePersistent = persistent;
             });
         },
-        borrowed(static_cast<DisplayAttrsMgrListDesc*>(description)));
+        values::borrowed(static_cast<DisplayAttrsMgrListDesc*>(description)));
 }
 
-extern "C" rasm_rhino_status rasm_rhino_document_display_mode_pipeline(const void* description, rasm_rhino_uuid* pipeline) noexcept {
-    return boundary(
-        borrowed(pipeline),
+extern "C" rasm_rhino_status rasm_rhino_display_mode_pipeline_read(const void* description, rasm_rhino_uuid* pipeline) noexcept {
+    return values::boundary(
+        values::borrowed(pipeline),
         [](const DisplayAttrsMgrListDesc& mode) static {
-            return present(mode.m_pAttrs, Refusal::missing).transform([](const CDisplayPipelineAttributes& attributes) static { return std::bit_cast<rasm_rhino_uuid>(attributes.PipelineId()); });
+            return values::present(mode.m_pAttrs, values::Rhino_error::missing).transform([](const CDisplayPipelineAttributes& attributes) static {
+                return std::bit_cast<rasm_rhino_uuid>(attributes.PipelineId());
+            });
         },
-        borrowed(static_cast<const DisplayAttrsMgrListDesc*>(description)));
+        values::borrowed(static_cast<const DisplayAttrsMgrListDesc*>(description)));
 }
 
-extern "C" rasm_rhino_status rasm_rhino_document_display_mode_reset_pipelines(uint32_t document) noexcept {
-    return boundary([document] { return document_of(document).transform([](CRhinoDoc& found) static { found.ResetViewPipelines(); }); });
+extern "C" rasm_rhino_status rasm_rhino_display_pipelines_reset(uint32_t document) noexcept {
+    return values::boundary([document] { return values::document_of(document).transform([](CRhinoDoc& found) static { found.ResetViewPipelines(); }); });
 }
 
 }

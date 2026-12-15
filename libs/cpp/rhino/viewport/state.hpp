@@ -2,53 +2,38 @@
 
 #include <magic_enum/magic_enum.hpp>
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <flat_map>
 #include <functional>
 #include <memory>
-#include <optional>
-#include <span>
+#include <utility>
 #include <variant>
 #include <vector>
 
 #include "data/handles/pool.hpp"
-#include "rhino/core/status.hpp"
-#include "rhino/viewport/display.h"
+#include "rhino/values/decoding.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/records.h"
+#include "rhino/values/registrations.hpp"
+#include "rhino/values/retirement.hpp"
+#include "rhino/viewport/drawings/bitmaps.h"
+#include "rhino/viewport/drawings/paths.h"
+#include "rhino/viewport/drawings/pens.hpp"
+#include "rhino/viewport/pipelines/realtime.h"
+#include "rhino/viewport/pipelines/registrations.h"
+#include "rhino/viewport/pipelines/settings.h"
 
-namespace rasm::rhino::viewport {
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Depth_buffer : std::uint8_t { unchanged, clear_and_restore, clear_in_place };
+namespace rhino::viewport {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-// --- [FRAMES]
-
-struct Frame_change {
-    std::optional<const ON_Viewport&> projection{};
-    std::optional<std::span<const std::reference_wrapper<const ON_Light>>> lights{};
-    Depth_buffer depth{Depth_buffer::unchanged};
-    bool saves_back_buffer{};
-    std::optional<bool> writes_color{};
-};
-
-struct Pushed {
-    std::optional<std::vector<ON_Light>> lights;
-    bool projection{};
-    bool depth{};
-    bool back_buffer{};
-    bool color_write{};
-};
-
-// --- [IMAGES]
+// --- [DRAWINGS]
 
 struct Bitmap {
     std::vector<std::byte> pixels;
     CRhinoCacheHandle cache{};
-    std::array<std::array<CRhinoCacheHandle, 3>, 3> slices{};
     CRhinoDisplayEngine::PixelFormat format;
     int width;
     int height;
@@ -56,31 +41,104 @@ struct Bitmap {
     bool bottom_up;
 };
 
-static_assert(sizeof(Bitmap) == 608U);
-
-struct Raster {
-    unsigned int viewport;
-    unsigned int frame;
-    std::unique_ptr<CRhinoDib> dib;
+struct Release_path {
+    static auto operator()(CRhino2dDisplayPath* _Nonnull path) noexcept -> void;
 };
 
-struct Svg {
-    ON_wString text;
-    std::vector<Raster> rasters{};
+struct Path {
+    struct Gradient {
+        std::vector<std::int32_t> colors;
+        std::vector<double> stops;
+        ON_3dPoint from;
+        ON_3dPoint to;
+        float repeat;
+        bool linear;
+    };
+
+    struct Fill : std::variant<std::monostate, std::int32_t, Gradient, std::unique_ptr<CRhinoDib>> {
+        using variant::variant;
+    };
+
+    std::unique_ptr<CRhino2dDisplayPath, Release_path> outline;
+    std::unique_ptr<CRhinoDisplayPen, Release_pen> pen;
+    Fill fill;
+    CRhinoCacheHandle stroke_cache{};
+    CRhinoCacheHandle color_cache{};
+    CRhinoCacheHandle gradient_cache{};
 };
 
-struct Image : std::variant<Bitmap, Svg> {
+struct Drawing : std::variant<Bitmap, Path> {
     using variant::variant;
 };
 
-struct State {
-    explicit State(std::uint32_t serial) noexcept
-        : images{serial} {}
+// --- [PIPELINES]
 
-    data::handles::Pool<Image, rasm_rhino_handle, Refusal> images;
+struct Pipeline final : values::Protected_region::Retire_node {
+    Pipeline(values::Registration<rasm_rhino_pipeline_callbacks> held, const ON_ClassId& registered, rasm_rhino_pipeline_stages replaces, rasm_rhino_pipeline_stages observes) noexcept
+        : callbacks{std::move(held)}, identity{registered}, replaced{replaces}, observed{observes} {}
+
+    ~Pipeline();
+
+    values::Registration<rasm_rhino_pipeline_callbacks> callbacks;
+    std::reference_wrapper<const ON_ClassId> identity;
+    rasm_rhino_pipeline_stages replaced;
+    rasm_rhino_pipeline_stages observed;
+};
+
+// --- [REALTIME_MODES]
+
+class Realtime_engine;
+
+struct Realtime_mode final : values::Protected_region::Retire_node {
+    explicit Realtime_mode(values::Registration<rasm_rhino_realtime_callbacks> held) noexcept
+        : callbacks{std::move(held)} {}
+
+    values::Registration<rasm_rhino_realtime_callbacks> callbacks;
+    values::Unfair_lock gate{};
+    std::flat_map<std::uint32_t, std::weak_ptr<Realtime_engine>> engines{};
+};
+
+// --- [VIEWPORT_SETTINGS]
+
+struct Settings {
+    explicit Settings(const ON_UUID& shown) noexcept
+        : viewport{shown} {}
+
+    Settings(Settings&&) = delete("held viewport settings restore their viewport once");
+    auto operator=(Settings&&) -> Settings& = delete("held viewport settings restore their viewport once");
+
+    ~Settings();
+
+    ON_UUID viewport;
+    rasm_rhino_viewport_flags applied{rasm_rhino_viewport_flags_none};
+    int samples{};
+};
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+struct State {
+    static constexpr std::uint32_t pool_count{4U};
+
+    explicit State(std::uint32_t first_pool) noexcept
+        : drawings{first_pool}, pipelines{first_pool + 1U}, modes{first_pool + 2U}, settings{first_pool + 3U} {}
+
+    auto release(rasm_rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
+        const auto retire = [](std::shared_ptr<values::Protected_region::Retire_node> held) static noexcept { values::Protected_region::end(std::move(held)); };
+        return handle.pool == drawings.serial()    ? drawings.remove(handle)
+               : handle.pool == pipelines.serial() ? pipelines.take(handle).transform(retire)
+               : handle.pool == modes.serial()     ? modes.take(handle).transform(retire)
+                                                   : settings.remove(handle);
+    }
+
+    data::handles::Pool<Drawing, rasm_rhino_handle, values::Rhino_error> drawings;
+    data::handles::Pool<std::shared_ptr<Pipeline>, rasm_rhino_handle, values::Rhino_error> pipelines;
+    data::handles::Pool<std::shared_ptr<Realtime_mode>, rasm_rhino_handle, values::Rhino_error> modes;
+    data::handles::Pool<std::unique_ptr<Settings>, rasm_rhino_handle, values::Rhino_error> settings;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [DRAWINGS]
 
 static_assert(magic_enum::enum_count<CRhinoDisplayEngine::PixelFormat>() == 4U);
 
@@ -88,18 +146,40 @@ constexpr auto bytes_per_pixel(CRhinoDisplayEngine::PixelFormat format) noexcept
     return format == CRhinoDisplayEngine::PixelFormat::RGBA32F ? 16U : format == CRhinoDisplayEngine::PixelFormat::RGBA16F ? 8U : 4U;
 }
 
-auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<std::reference_wrapper<const ON_Light>>, Refusal>;
+auto bitmap_of(const rasm_rhino_pixels& pixels) -> std::expected<Drawing, values::Rhino_error>;
 
-auto push(CRhinoDisplayPipeline& pipeline, const Frame_change& change) -> std::expected<Pushed, Refusal>;
+auto path_of(decltype(State::drawings)& drawings, const rasm_rhino_path_drawing& path) -> std::expected<Drawing, values::Rhino_error>;
 
-auto restore(CRhinoDisplayPipeline& pipeline, const Pushed& pushed) noexcept -> std::expected<void, Refusal>;
+auto draw(Bitmap& bitmap, CRhinoDisplayPipeline& pipeline, const rasm_rhino_region& destination) -> std::expected<void, values::Rhino_error>;
 
-auto draw(Svg& svg, CRhinoDisplayPipeline& pipeline, const rasm_rhino_viewport_rectangle& destination) -> std::expected<void, Refusal>;
+auto draw(Path& path, CRhinoDisplayPipeline& pipeline, const rasm_rhino_region& destination) -> std::expected<void, values::Rhino_error>;
 
-auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const rasm_rhino_viewport_rectangle& destination) -> std::expected<void, Refusal>;
+inline auto add_drawing(State& state, const rasm_rhino_drawing& drawing) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
+    return state.drawings.add([&](rasm_rhino_handle) {
+        return values::visit_enumerator(drawing.kind,
+            values::Overloaded{
+                [&](magic_enum::enum_constant<rasm_rhino_drawing_kind_bitmap>) -> std::expected<Drawing, values::Rhino_error> { return bitmap_of(drawing.data.bitmap); },
+                [&](magic_enum::enum_constant<rasm_rhino_drawing_kind_path>) -> std::expected<Drawing, values::Rhino_error> { return path_of(state.drawings, drawing.data.path); }
+            });
+    });
+}
 
-auto define_image(State& state, const rasm_rhino_image_definition& spec) -> std::expected<rasm_rhino_handle, Refusal>;
+inline auto draw(State& state, CRhinoDisplayPipeline& pipeline, rasm_rhino_handle drawing, const rasm_rhino_region& destination) -> std::expected<void, values::Rhino_error> {
+    return state.drawings.find(drawing).and_then([&](Drawing& found) { return found.visit([&](auto& held) { return draw(held, pipeline, destination); }); });
+}
 
-auto draw(State& state, CRhinoDisplayPipeline& pipeline, rasm_rhino_handle image, const rasm_rhino_viewport_rectangle& destination) -> std::expected<void, Refusal>;
+// --- [PIPELINES]
+
+auto register_pipeline(State& state, const rasm_rhino_pipeline& pipeline, rasm_rhino_pipeline_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error>;
+
+// --- [REALTIME_MODES]
+
+auto register_mode(State& state, const rasm_rhino_realtime_mode& mode, rasm_rhino_realtime_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error>;
+
+auto set_mode_state(State& state, rasm_rhino_handle mode, std::uint32_t instance, const rasm_rhino_realtime_state& stated) -> std::expected<void, values::Rhino_error>;
+
+// --- [VIEWPORT_SETTINGS]
+
+auto apply_settings(State& state, const rasm_rhino_viewport_settings& settings) -> std::expected<rasm_rhino_handle, values::Rhino_error>;
 
 }
