@@ -4,6 +4,7 @@ using System.Runtime.Versioning;
 using System.Text.Json;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
+using Rasm.RhinoCommon.Modeling.Intersections;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks;
 
@@ -71,17 +72,17 @@ public class ProximityBenchmarks {
 
     [Benchmark(OperationsPerInvoke = Queries)]
     public double Nearest()
-        => _queries.Sum(query => Proximity.Nearest(ProceduralFixtures.Required(_lower), query, Case.Limit).ThrowIfFail()
+        => _queries.Sum(query => Closest.Foot(ProceduralFixtures.Required(_lower), query, Case.Limit).ThrowIfFail()
             .Match(Some: found => query.DistanceTo(found.Point), None: static () => 0d));
 
     [Benchmark(OperationsPerInvoke = Queries)]
-    public int Contains() => _queries.Count(query => ProceduralFixtures.Required(_interior).Contains(ModelingFixtures.Tolerances, query) is PointContainment.Inside);
+    public int Contains() => _queries.Count(query => ProceduralFixtures.Required(_interior).Contains(ModelingFixtures.Tolerances, query).ThrowIfFail() is PointContainment.Inside);
 
     [Benchmark]
     [BenchmarkCategory("macOS", CpuCounterDiagnoser.ProcessCounters)]
     [SupportedOSPlatform("macos")]
-    public Option<(Closest A, Closest B)> Between()
-        => RhinoBenchHost.Run(Proximity.Between(ProceduralFixtures.Required(_lower), ProceduralFixtures.Required(_upper), Case.Limit));
+    public Option<ClosestPair> Between()
+        => RhinoBenchHost.Run(new Closest.ToMesh(ProceduralFixtures.Required(_upper)) { Within = Case.Limit }.Run(ModelingFixtures.Tolerances, ProceduralFixtures.Required(_lower)));
 
     [GlobalCleanup(Target = nameof(Nearest))]
     public void VerifyNearest() {
@@ -126,8 +127,8 @@ public class ProximityBenchmarks {
         _solid?.Dispose();
     }
 
-    private static ulong Digest(Option<(Closest A, Closest B)> found)
-        => found.Filter(static pair => pair.A.Point.DistanceTo(pair.B.Point) is > 0d and < ProximityCase.Gap)
-            .Map(static pair => DigestValidator.HashSpan([pair.A.Point, pair.B.Point]))
+    private static ulong Digest(Option<ClosestPair> found)
+        => found.Filter(static pair => pair.OnSubject.Point.DistanceTo(pair.OnOther.Point) is > 0d and < ProximityCase.Gap)
+            .Map(static pair => DigestValidator.HashSpan([pair.OnSubject.Point, pair.OnOther.Point]))
             .IfNone(static () => throw new InvalidDataException("Panels a gap apart found no closest pair inside it."));
 }

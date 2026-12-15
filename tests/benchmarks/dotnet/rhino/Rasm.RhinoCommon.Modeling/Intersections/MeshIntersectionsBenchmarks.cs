@@ -45,25 +45,25 @@ public class MeshIntersectionsBenchmarks {
             MeshIntersectionsRegime.Within => new Sets<Mesh>.Within([terrain, slab]),
             MeshIntersectionsRegime.Between => new Sets<Mesh>.Between([terrain], [slab]),
         };
-        _expected = DigestValidator.RequireNonZeroDigest(Case.Name, Digest(MeshMesh()));
+        _expected = DigestValidator.RequireNonZeroDigest(Case.Name, MeshMesh());
     }
 
     [Benchmark]
-    public MeshCrossings MeshMesh()
-        => RhinoBenchHost.Run(MeshIntersections.MeshMesh(ModelingFixtures.Tolerances, ProceduralFixtures.Required(_sets), overlaps: false, overlapMesh: false, progress: None));
+    public ulong MeshMesh() => Digest(RhinoBenchHost.Run(new MeshCrossing().Run(ModelingFixtures.Tolerances, ProceduralFixtures.Required(_sets))));
 
     [GlobalCleanup]
     public void Verify() {
         try {
-            DigestValidator.RequireEqual(Case.Name, _expected, Digest(MeshMesh()));
+            DigestValidator.RequireEqual(Case.Name, _expected, MeshMesh());
         } finally {
             _terrain?.Dispose();
             _slab?.Dispose();
         }
     }
 
-    private static ulong Digest(MeshCrossings crossings) {
-        DigestValidator.Require("mesh-crossings", !crossings.Polylines.IsEmpty && crossings.OverlapMesh.IsNone);
-        return DigestValidator.HashSpan([crossings.Polylines.Count, .. crossings.Polylines.Map(static polyline => polyline.Length)]);
+    private static ulong Digest(MeshCrossingShapes made) {
+        using MeshCrossingShapes crossings = made;
+        DigestValidator.Require("mesh-crossings", !crossings.Values.IsEmpty && crossings.OverlapMesh.IsNone);
+        return DigestValidator.HashSpan([crossings.Values.Count, .. crossings.Values.Map(static curve => curve.GetLength())]);
     }
 }

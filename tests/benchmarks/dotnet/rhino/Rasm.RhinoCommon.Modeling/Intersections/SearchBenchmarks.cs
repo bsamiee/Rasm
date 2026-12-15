@@ -57,9 +57,10 @@ public class SearchBenchmarks {
             let index = sample * Queries / SampleQueries
             let region = _regions[index]
             select (index, toSeq(from item in _elements.Index()
-                                 where region.Switch(item.Item,
-                                     boundingBox: static (box, query) => BoundingBox.Intersection(box, query).IsValid,
-                                     sphere: static (box, query) => box.MinimumDistanceTo(query.Center) <= query.Radius)
+                                 where region switch {
+                                     BoundingBox query => BoundingBox.Intersection(item.Item, query).IsValid,
+                                     Sphere query => item.Item.MinimumDistanceTo(query.Center) <= query.Radius,
+                                 }
                                  select item.Index).Strict())).Strict();
         DigestValidator.Require(Case.Name, samples.Exists(static sample => !sample.Hits.IsEmpty));
         samples.Iter(sample => DigestValidator.RequireEqual(
