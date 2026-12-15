@@ -123,11 +123,11 @@
         "uv2nix": "uv2nix"
       },
       "locked": {
-        "lastModified": 1797343774,
-        "narHash": "sha256-s386f81sPHy56p0aQ4K2OVBHTSENwV4MpzKenovNhhQ=",
+        "lastModified": 1797348200,
+        "narHash": "sha256-qoMbm9L8hu+Pb3YImIY4rHlUi3LYnEAXLLp8yX+/3CE=",
         "owner": "bsamiee",
         "repo": "Parametric_Forge",
-        "rev": "9d10aff40a293aae6c6da87e1011474af6203435",
+        "rev": "036bb86129679acf30de5d8373b333717991e21a",
         "type": "github"
       },
       "original": {
