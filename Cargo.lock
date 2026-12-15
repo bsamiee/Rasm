@@ -10693,6 +10693,7 @@ dependencies = [
  "proptest",
  "rasm-bcf",
  "rasm-drawing",
+ "rasm-testing",
  "rstest",
  "similar-asserts",
  "thiserror 2.0.21",
@@ -11263,6 +11264,7 @@ dependencies = [
  "proptest",
  "rasm-drafting",
  "rasm-drawing",
+ "rasm-testing",
  "rstest",
  "rust_decimal",
  "stacksafe",
@@ -12410,8 +12412,18 @@ dependencies = [
 name = "rasm-testing"
 version = "0.0.0"
 dependencies = [
- "fs-err",
  "futures",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "rasm-testing-tests"
+version = "0.0.0"
+dependencies = [
+ "fs-err",
+ "rasm-testing",
  "rstest",
  "tempfile",
  "thiserror 2.0.21",

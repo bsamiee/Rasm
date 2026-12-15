@@ -5,5 +5,5 @@ import { PlaywrightConfig } from '@rasm/testing/playwright/config';
 
 export default defineConfig(PlaywrightConfig.base, {
     use: { contextOptions: { permissions: ['clipboard-read'] } },
-    projects: [PlaywrightConfig.media(import.meta.dirname, { deviceScaleFactor: 1.25, viewport: { width: 1024, height: 640 } })],
+    projects: [PlaywrightConfig.media({ deviceScaleFactor: 1.25, viewport: { width: 1024, height: 640 } })],
 });

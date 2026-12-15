@@ -1,22 +1,21 @@
 import { join } from 'node:path';
-import { env } from 'node:process';
+import process from 'node:process';
 import { defineConfig, type Project } from '@playwright/test';
 import { Duration } from 'effect';
-import { Suite } from '#/suite';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const PlaywrightConfig = {
     base: defineConfig({
-        reporter: [['html', { open: 'never' }], ...(env['GITHUB_ACTIONS'] === 'true' ? [['list'] as const, ['github'] as const] : [])],
+        reporter: [['html', { open: 'never' }], ...(process.env['GITHUB_ACTIONS'] === 'true' ? [['list'] as const, ['github'] as const] : [])],
         timeout: Duration.toMillis(Duration.seconds(60)),
         use: { trace: 'retain-on-failure', screenshot: 'only-on-failure' },
         projects: [{ name: 'test', testMatch: '**/*.spec.ts' }],
     }),
-    media: (folder: string, use: Project['use']): Project => ({
+    media: (use: Project['use']): Project => ({
         name: 'media',
         testMatch: '**/*.media.ts',
-        outputDir: join(Suite.locate(folder).output('playwright'), 'media'),
+        ...(process.env['PLAYWRIGHT_OUTPUT_DIR'] !== undefined && { outputDir: join(process.env['PLAYWRIGHT_OUTPUT_DIR'], 'media') }),
         use: { colorScheme: 'light', locale: 'en-US', timezoneId: 'UTC', trace: 'off', screenshot: 'off', ...use },
     }),
 };
