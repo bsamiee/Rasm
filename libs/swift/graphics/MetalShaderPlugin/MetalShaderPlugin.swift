@@ -36,19 +36,8 @@ enum ShaderPluginError: Error, CustomStringConvertible {
                     context: context, target: target, localDirectories: localDirectories, local: local, declared: declared, generatedSources: generatedSources, declaredShaders: declaredShaders,
                     generatedShaders: generatedShaders, kernels: kernels)
             }
-        return shaders
-            + target.directTargets.filter { $0.name == "Denoising" }.map { native in
-                let root = context.package.directoryURL.appending(path: "libs/cpp", directoryHint: .isDirectory)
-                let header = native.directoryURL.appending(component: "denoiser.h")
-                let script = context.package.directoryURL.appending(path: ".config/cmake/digest.cmake")
-                let output = context.pluginWorkDirectoryURL.appending(component: "DenoisingInterface.swift")
-                return .buildCommand(
-                    displayName: "Generate \(native.name) interface digest", executable: URL(filePath: "/usr/bin/env"),
-                    arguments: [
-                        "cmake", "-Dinterface_root:PATH=\(root.filePath)", "-Dinterface_headers:FILEPATH=\(header.filePath)", "-Dinterface_output:FILEPATH=\(output.filePath)",
-                        "-Dinterface_content:STRING=let denoisingInterfaceDigest: UInt64 = 0x@digest@", "-P", script.filePath
-                    ], inputFiles: [header, script], outputFiles: [output])
-            }
+        return try shaders
+            + target.directTargets.compactMap { $0 as? SystemLibraryTarget }.map { native throws(ShaderPluginError) in try native.interfaceDigestCommands(context: context) }.flatMap(\.self)
     }
 
     private func buildCommands(
@@ -130,6 +119,29 @@ extension Target {
                     return URL(filePath: token, directoryHint: .isDirectory, relativeTo: base).absoluteURL.standardizedFileURL
                 }.filter(\.isDirectory)
             }()
+        }
+    }
+}
+
+extension SystemLibraryTarget {
+    fileprivate func interfaceDigestCommands(context: PluginContext) throws(ShaderPluginError) -> [Command] {
+        let files = try directoryURL.regularFiles(recursive: false)
+        let headers = files.filter { $0.pathExtension == "h" }.sorted { lhs, rhs in lhs.filePath < rhs.filePath }
+        let compiled = files.contains { ["c", "cc", "cpp", "cxx", "m", "mm"].contains($0.pathExtension) }
+        let script = context.package.directoryURL.appending(path: ".config/cmake/digest.cmake")
+        let output = context.pluginWorkDirectoryURL.appending(component: "\(name)Interface.swift")
+        return switch try compiled && !headers.isEmpty ? cmakeBaseDirectories().first : nil {
+        case let root?:
+            [
+                .buildCommand(
+                    displayName: "Generate \(name) interface digest", executable: URL(filePath: "/usr/bin/env"),
+                    arguments: [
+                        "cmake", "-Dinterface_root:PATH=\(root.filePath)", "-Dinterface_headers:STRING=\(headers.map(\.filePath).joined(separator: ";"))",
+                        "-Dinterface_output:FILEPATH=\(output.filePath)", "-Dinterface_content:STRING=let \(name.prefix(1).lowercased())\(name.dropFirst())InterfaceDigest: UInt64 = 0x@digest@", "-P",
+                        script.filePath
+                    ], inputFiles: headers + [script], outputFiles: [output])
+            ]
+        case nil: []
         }
     }
 }

@@ -45,7 +45,7 @@ Each host form, its build owner, and files it writes:
 
 Apple targets compile asset catalogs at their target root, where Xcode's app template places them, and Icon Composer documents from build output:
 - `AppIcon.icon` is the Icon Composer document `ASSETCATALOG_COMPILER_APPICON_NAME` names, read from `.artifacts/swift/<project>/`
-- Inferred `codegen` targets write it from `icons/mark.svg` at the project root before `build`, `check`, and `install`
+- Inferred `codegen` targets write it from `icons/mark.svg` at the project root before each target compiling the app
 - `IconComposer.build` (`@rasm/iconography/platforms/apple`) writes the ink as filled layer `Assets/mark.svg`, as `actool` reads plain fills
 - Layers stroke at 3/32 of their canvas (2.25 units of 24), every stroke scaled from the master's one width, and a master of mixed widths fails
 - Layers span 528 of the document's 1024 points with the ink centroid on the canvas center, and each theme tone fills its own layer

@@ -31,37 +31,37 @@ Files of the Swift workspace and the change each owns:
 |  [21]   | `tests/support/swift/TestingSupport/`                     | Swift Testing traits and offscreen view rendering                           |
 |  [22]   | `tests/benchmarks/swift/{headless,metal}/Package.swift`   | Benchmark packages, each resolving into its own `Package.resolved`          |
 |  [23]   | `products/developer/nx/swift/`                            | `@rasm/nx-swift` plugin, executors, version actions, sync generator         |
-|  [24]   | `products/developer/nx/swift/analyzer/Package.swift`      | Package `NxSwift` building `nx-swift-analyzer`, with its own lock           |
-|  [25]   | `nx.json` `@rasm/nx-swift` options                        | Output path, Metal config, include and header globs                         |
+|  [24]   | `nx.json` `@rasm/nx-swift` options                        | Output path, extra target inputs, export options, Sparkle feed bucket       |
 
 Layout rules:
 - Use `docs/architecture/Swift.md` for module categories, target folders, and suite placement
 - Apps are a library target at their product folder and an `.xcodeproj` that links its library product and builds the bundle
-- SwiftPM scratch goes to `$CACHE_DIR/swiftpm/<package path>/.build`, and Nx outputs go to `.artifacts/swift/<project>`
-- `products/developer/nx/swift/analyzer/.build` is the one scratch folder in the checkout, as `package.json` `files` publishes from it
-- Xcode DerivedData, cloned packages, and CAS live under `$CACHE_DIR/xcode/{DerivedData,SourcePackages,CAS}`
+- SwiftPM scratch goes to `$CACHE_DIR/swiftpm/<package path>/.build`, or `<package>/.build` where `package.json` `files` publishes a product
+- Nx outputs go to `.artifacts/swift/<project>`, and Xcode builds write `$CACHE_DIR/xcode/{DerivedData,SourcePackages,CAS}`
 
 ## [02]-[TOOLCHAIN]
 
 Sources of each tool and variable:
 
-| [INDEX] | [SOURCE]                        | [SUPPLIES]                                                                                    |
-| :-----: | :------------------------------ | :-------------------------------------------------------------------------------------------- |
-|  [01]   | Xcode `xcode-select` selects    | `swift`, SwiftPM, `xcodebuild`, `metal`, `swift format`, `xcprojformatter`, `notarytool`, SDK |
-|  [02]   | Flake slices `base` and `swift` | `CACHE_DIR`, `ARTIFACTS_DIR`, `SWIFT_BACKTRACE`, `TEST_RUNNER_SWIFT_BACKTRACE`                |
-|  [03]   | Slice `native-build` on macOS   | `MACOSX_DEPLOYMENT_TARGET` from `Package.swift`, `XCODE_XCCONFIG_FILE`                        |
-|  [04]   | Flake slice `apple`             | `swiftlint`, `app-store-connect`, Sparkle tools (`generate_appcast`), `SDKROOT` from `xcrun`  |
-|  [05]   | Flake slice `release`           | `rclone` and Sparkle tools for `nx-release-publish`                                           |
-|  [06]   | Shell `default` `editorTools`   | `clangd`, Forge's patched `metal-analyzer`, and `swiftlint`, run with the shell environment   |
+| [INDEX] | [SOURCE]                        | [SUPPLIES]                                                                                   |
+| :-----: | :------------------------------ | :------------------------------------------------------------------------------------------- |
+|  [01]   | Xcode `xcode-select` selects    | `xcodebuild` and the SwiftPM it embeds, `metal`, `xcprojformatter`, `notarytool`, SDK        |
+|  [02]   | Forge `swift` row of `swift`    | Swift toolchain bundle `TOOLCHAINS` and `EXTERNAL_TOOLCHAINS_DIR` select                     |
+|  [03]   | Flake slices `base` and `swift` | `CACHE_DIR`, `ARTIFACTS_DIR`, `SWIFT_BACKTRACE`, `TEST_RUNNER_SWIFT_BACKTRACE`               |
+|  [04]   | Slice `native-build` on macOS   | `MACOSX_DEPLOYMENT_TARGET` from `Package.swift`, `XCODE_XCCONFIG_FILE`                       |
+|  [05]   | Flake slice `apple`             | `swiftlint`, `app-store-connect`, Sparkle tools (`generate_appcast`), `SDKROOT` from `xcrun` |
+|  [06]   | Flake slice `release`           | `rclone` and Sparkle tools for `nx-release-publish`                                          |
+|  [07]   | Shell `default` `editorTools`   | `clangd`, Forge's patched `metal-analyzer`, and `swiftlint`, run with the shell environment  |
 
 On macOS the default shell includes `apple`. The same slice supplies `ci-apple` with Swift, C++, TypeScript and the WebAssembly tools the embedded servers need.
-- Slice `swift` declares variables alone and no Forge `swift` row, so builds run Xcode's Swift, and a Nix tool for Swift work goes in slice `apple`
+- `swift`, `swift format`, and compilers `xcodebuild` runs come from the toolchain bundle, and other Swift tools go in slice `apple`
 - `flake.lock` pins SwiftLint, Sparkle tools, `app-store-connect`, and `metal-analyzer` through Forge
 - Setup step `editor` links the default shell's `editorTools` into `.cache/editor-tools`
 
 Xcode and SwiftPM ownership:
-- Select the newest Xcode release, betas included, with `xcode-select`, as Nix supplies no Swift compiler or SDK and no `TOOLCHAINS` override applies
-- `swift-tools-version` of each manifest names the Swift release of the selected Xcode, which sets the language mode of package targets
+- Select the newest Xcode release, betas included, with `xcode-select`, as it supplies the SDK and the SwiftPM loading manifests in `xcodebuild`
+- Manifests `xcodebuild` loads (root and its local packages) name the SwiftPM release Xcode embeds, as Xcode refuses newer `swift-tools-version` lines
+- Manifests SwiftPM alone builds (benchmark packages, `BenchmarkSupport`) name the toolchain bundle's release and state settings as package defaults
 - Each `Package.resolved` pins Swift packages, and no Nix input reaches them
 - Forge's `cpp` row reads `MACOSX_DEPLOYMENT_TARGET` from `Package.swift` for compilers, CMake, `metal`, and SwiftLint
 
@@ -69,22 +69,23 @@ Xcode and SwiftPM ownership:
 
 Root `Package.swift` declares targets as data under these constants:
 
-| [INDEX] | [CONSTANT]           | [HOLDS]                                                                                     |
-| :-----: | :------------------- | :------------------------------------------------------------------------------------------ |
-|  [01]   | `cLanguageStandard`  | C standard of C targets and of the Clang importer                                           |
-|  [02]   | `swiftSettings`      | Swift language and diagnostic settings                                                      |
-|  [03]   | `linkerSettings`     | Linker settings of every linking target (suite, executable, macro, dynamic library)         |
-|  [04]   | `cSettings`          | Warning settings of C targets                                                               |
-|  [05]   | `suiteDependencies`  | Fixtures, traits, and assertion packages every suite links                                  |
-|  [06]   | `catalog`            | One `(.package(...), [products])` row per remote package, grouped by field dividers         |
-|  [07]   | `exported`           | `(target, suite)` rows under `[NATIVE]`, `[LIBRARIES]`, `[APPLICATIONS]`, `[SUPPORT]`       |
-|  [08]   | `darwinExportsSuite` | `DarwinExportsTests` exercising standalone packages `DarwinExports` and `VisionRecognition` |
-|  [09]   | `plugins`            | `MetalShaderPlugin`, a build tool depending on executable `MetalCompiler`                   |
-|  [10]   | `unexported`         | Private system modules, tool targets, macros, and testing support                           |
+| [INDEX] | [CONSTANT]              | [HOLDS]                                                                                     |
+| :-----: | :---------------------- | :------------------------------------------------------------------------------------------ |
+|  [01]   | `cLanguageStandard`     | C standard of C targets and of the Clang importer                                           |
+|  [02]   | `resourceSwiftSettings` | Swift language and diagnostic settings of targets with Swift Build resource accessors       |
+|  [03]   | `swiftSettings`         | `resourceSwiftSettings` and `-warn-soft-deprecated`, for every other Swift target           |
+|  [04]   | `linkerSettings`        | Linker settings of every linking target (suite, executable, macro, dynamic library)         |
+|  [05]   | `cSettings`             | Warning settings of C targets                                                               |
+|  [06]   | `suiteDependencies`     | Fixtures, traits, and assertion packages every suite links                                  |
+|  [07]   | `catalog`               | One `(.package(...), [products])` row per remote package, grouped by field dividers         |
+|  [08]   | `exported`              | `(target, suite)` rows under `[NATIVE]`, `[LIBRARIES]`, `[APPLICATIONS]`, `[SUPPORT]`       |
+|  [09]   | `darwinExportsSuite`    | `DarwinExportsTests` exercising standalone packages `DarwinExports` and `VisionRecognition` |
+|  [10]   | `plugins`               | `MetalShaderPlugin`, a build tool depending on executable `MetalCompiler`                   |
+|  [11]   | `unexported`            | Private system modules, tool targets, macros, and testing support                           |
 
 Declaration rules:
 - Targets name dependencies as strings, and `dependency(_:)` maps a `catalog` product to `.product(name:package:)` and any other name to a target
-- Targets extending library settings pass `swift: swiftSettings + [<setting>]`
+- Targets extending settings pass `swift: <settings constant> + [<setting>]`
 - Suite field `nil` declares no suite, `[]` a suite with `suiteDependencies` alone, and a list the suite's extra dependencies
 - `suite(of:_:)` names a suite `<Target>Tests` at `tests/` joined with the subject's path, so a suite never takes a row of its own
 - Products derive from rows: `exported` targets become `.library`, plugins `.plugin`, and `DarwinExports`/`VisionRecognition` stand alone
@@ -94,13 +95,13 @@ Declaration rules:
 - `traits:` names `.defaults` and each trait no other trait enables through its own `enabledTraits`
 - Manifests state no SwiftPM default: `.xcodeproj` folders, `.xcstrings` and `.xcassets` resources, and empty dependency lists take no row
 
-Benchmark and analyzer manifests:
+Benchmark manifests:
 - `tests/support/swift/BenchmarkSupport` shares measurement code across benchmark packages
-- Benchmark packages reach root through `.package(name: "Rasm", path: <checkout root>)` and map package names to products (`"Rasm": ["Encoding"]`)
+- Benchmark packages reach root through `.package(path:)` and name its products under `workspaceIdentity`, the checkout folder name
 - `swift-headless-benchmarks` and `swift-metal-benchmarks` declare one `BenchmarkPlugin` executable per `suites` key at `Benchmarks/<Suite>`
 - Benchmark manifests declare each remote package whose products a suite names (`swift-tagged`)
+- Benchmark manifests state settings in `defaultSwiftSettings` and `defaultLinkerSettings`, and targets add rows as `[.defaults, <row>]`
 - Benchmarks stay outside the root package, as scheme `Rasm-Package` builds every executable target of the root package
-- `products/developer/nx/swift/analyzer/Package.swift` declares `nx-swift-analyzer` and `AnalyzerTests` over `xcode-project-format`
 
 ## [04]-[SETTINGS]
 
@@ -108,7 +109,7 @@ Each setting has one owning file:
 
 | [INDEX] | [SETTING]                                                     | [FILE]                                                           |
 | :-----: | :------------------------------------------------------------ | :--------------------------------------------------------------- |
-|  [01]   | Swift features and warnings of packages                       | `swiftSettings` of every manifest                                |
+|  [01]   | Swift features and warnings of packages                       | Manifest `swiftSettings`, or `defaultSwiftSettings` at tools 6.5 |
 |  [02]   | Swift features and warnings of app targets                    | `app.xcconfig` `[WARNINGS]` and `[SWIFT]`                        |
 |  [03]   | Linker warnings                                               | `linkerSettings` in manifests, `OTHER_LDFLAGS` for apps          |
 |  [04]   | C and C++ standards, C-family warnings                        | `Package.swift` `cLanguageStandard`, `cSettings`, `cxxSettings`  |
@@ -120,7 +121,7 @@ Each setting has one owning file:
 |  [10]   | Plist keys and entitlements path of one app                   | Target `build-settings` of its `project.xcproj`                  |
 |  [11]   | Version of one app                                            | Project `build-settings` `MARKETING_VERSION` of `project.xcproj` |
 |  [12]   | Test runtime environment and execution                        | `Rasm-Package.xctestplan` `defaultOptions`                       |
-|  [13]   | Metal paths Nx and hk read                                    | `nx.json` `@rasm/nx-swift` options                               |
+|  [13]   | Metal paths Nx and hk read                                    | `nx.json` `@rasm/nx-metal` options                               |
 
 Swift and linker settings in force, each set in manifests and mirrored by its `app.xcconfig` row:
 
@@ -132,14 +133,16 @@ Swift and linker settings in force, each set in manifests and mirrored by its `a
 |  [04]   | `MemberImportVisibility`                     | `SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY`    | Members of imported modules alone |
 |  [05]   | `InferIsolatedConformances`                  | `SWIFT_APPROACHABLE_CONCURRENCY`                     | Isolated conformances inferred    |
 |  [06]   | `NonisolatedNonsendingByDefault`             | `SWIFT_APPROACHABLE_CONCURRENCY`                     | Async calls on the caller's actor |
-|  [07]   | `Lifetimes`                                  | `OTHER_SWIFT_FLAGS`                                  | Experimental `@_lifetime`         |
-|  [08]   | `.strictMemorySafety()`                      | `SWIFT_STRICT_MEMORY_SAFETY`                         | Unsafe constructs marked `unsafe` |
-|  [09]   | `.treatAllWarnings(as: .error)`              | `SWIFT_TREAT_WARNINGS_AS_ERRORS`                     | Every Swift warning fails         |
-|  [10]   | `.treatWarning(<group>, as: .error)`         | `SWIFT_WARNINGS_AS_ERRORS_GROUPS`                    | Off-by-default groups as errors   |
-|  [11]   | `-warn-soft-deprecated`                      | `OTHER_SWIFT_FLAGS`                                  | Future SDK deprecation warnings   |
-|  [12]   | `-warn-long-expression-type-checking-scopes` | `OTHER_SWIFT_FLAGS`                                  | Slow type-check scopes fail       |
-|  [13]   | `-fatal_warnings`                            | `OTHER_LDFLAGS`                                      | Every linker warning fails        |
-|  [14]   | C `.treatAllWarnings(as: .error)`            | `GCC_TREAT_WARNINGS_AS_ERRORS`                       | Every C-family warning fails      |
+|  [07]   | `ObjCAsyncBridgeImmediateTask`               | `OTHER_SWIFT_FLAGS`                                  | Objective-C async calls start now |
+|  [08]   | `Lifetimes`                                  | `OTHER_SWIFT_FLAGS`                                  | Experimental `@_lifetime`         |
+|  [09]   | `LiteralExpressions`                         | `OTHER_SWIFT_FLAGS`                                  | Arithmetic in raw values          |
+|  [10]   | `.strictMemorySafety()`                      | `SWIFT_STRICT_MEMORY_SAFETY`                         | Unsafe constructs marked `unsafe` |
+|  [11]   | `.treatAllWarnings(as: .error)`              | `SWIFT_TREAT_WARNINGS_AS_ERRORS`                     | Every Swift warning fails         |
+|  [12]   | `.treatWarning(<group>, as: .error)`         | `SWIFT_WARNINGS_AS_ERRORS_GROUPS`                    | Off-by-default groups as errors   |
+|  [13]   | `-warn-soft-deprecated`                      | `OTHER_SWIFT_FLAGS`                                  | Future SDK deprecation warnings   |
+|  [14]   | `-warn-long-expression-type-checking-scopes` | `OTHER_SWIFT_FLAGS`                                  | Slow type-check scopes fail       |
+|  [15]   | `-fatal_warnings`                            | `OTHER_LDFLAGS`                                      | Every linker warning fails        |
+|  [16]   | C `.treatAllWarnings(as: .error)`            | `GCC_TREAT_WARNINGS_AS_ERRORS`                       | Every C-family warning fails      |
 
 Groups `ExplicitSendable`, `NoUseUnstructuredThrowingTask`, and `StrictLanguageFeatures` fail in every Swift target.
 
@@ -167,7 +170,7 @@ Package, build, and test settings in force:
 
 Layering rules:
 - Swift and linker settings repeat in each manifest and `app.xcconfig`, and a change edits every copy in one commit
-- Root `swiftSettings` and `app.xcconfig` alone add `-Xcc -std=c2x`, as root package targets and the apps importing them parse C headers
+- Manifests whose targets reach C modules (root, `DarwinExports`, benchmark packages) and `app.xcconfig` add `-Xcc -std=c2x` for the Clang importer
 - `app.xcconfig` holds `SWIFT_VERSION` and the Debug `-Onone` and `-O0` rows, as SwiftPM sets them for package targets
 - `XCODE_XCCONFIG_FILE` lays `xcode.xcconfig` over every target, package targets included, above project settings
 - `app.xcconfig` includes `xcode.xcconfig`, so apps opened outside the shell build with the same rows
@@ -186,29 +189,27 @@ Metal compilation:
 
 | [INDEX] | [PROJECT]                   | [ROOT]                           | [TARGETS]                                                       |
 | :-----: | :-------------------------- | :------------------------------- | :-------------------------------------------------------------- |
-|  [01]   | `Rasm-Package`              | `.config/xcode/Rasm.xcworkspace` | `build`, `check`, `test`, `analyze`, `upgrade`, `clean`         |
+|  [01]   | `Rasm-Package`              | `.config/xcode/Rasm.xcworkspace` | `build`, `check`, `test`, `upgrade`, `clean`                    |
 |  [02]   | `Relay`, `Rasad`, `Atelier` | App folder                       | `codegen`, `build`, `install`, `pack`, `upgrade`, `clean`       |
 |  [03]   | Suites on a shader target   | Suite folder                     | `test-host`, with `metadata.host` `metal`                       |
 |  [04]   | Benchmark packages          | Package folder                   | `upgrade`, `clean`                                              |
 |  [05]   | Benchmark executables       | Target folder                    | `build`, `bench`, with `metadata.host` `metal` when Metal-bound |
-|  [06]   | `NxSwift`                   | Analyzer package folder          | `build`, `check`, `test`, `upgrade`, `clean`                    |
-|  [07]   | C and ObjC++ modules        | Module folder                    | `check` and `fix` through `clang-tidy`                          |
-|  [08]   | Other modules               | Target folder                    | None, as graph nodes for `nx affected`                          |
+|  [06]   | C and ObjC++ modules        | Module folder                    | `check` and `fix` through `clang-tidy`                          |
+|  [07]   | Other modules               | Target folder                    | None, as graph nodes for `nx affected`                          |
 
 Inference rules:
 - Root package projects merge into `Rasm-Package`, and packages a workspace scheme builds get no `swift build` or `swift test` target
 - Xcode targets pass `-onlyUsePackageVersionsFromResolvedFile`, `-skipMacroValidation`, `-skipPackagePluginValidation`, and this Mac's arch
 - App `build` defaults to the scheme's launch configuration, and its `release` configuration archives the archive configuration
 - Archived apps are release projects that take `attach`, and apps with a Sparkle feed take `nx-release-publish`
-- `nx-swift-analyzer` reads containers, schemes, test plans, `SUFeedURL`, and `MARKETING_VERSION` for the plugin and its version actions
-- Graph loading builds `nx-swift-analyzer` after source or toolchain changes. Installed `@rasm/nx-swift` runs the published binary
+- `xcode-project.ts` reads project files, schemes, test plans, xcconfig layers, `SUFeedURL`, and `MARKETING_VERSION` for the plugin
 - Sync generator `package-schemes` writes scheme build entries, default plan `testTargets`, and workspace `FileRef` rows from manifests
 - Files an app embeds from another project's outputs (`.artifacts/vite/...`, `libDarwinExports.dylib`) add an implicit dependency
 - C modules in a folder holding `CMakeLists.txt` (`libs/cpp/graphics/*`) take their checks from that C++ project
 - Manifest executable products get `install` into `~/.local/bin` and `pack` when they have an `Info.plist`
-- Benchmarks linking `Metal`, `MetalFX`, or a shader target use host `metal` and tag `bench:host`. The rest use `bench:headless`
+- Benchmarks linking `Metal`, `MetalFX`, or a shader target take `metadata.host` `metal`
 - `project.pbxproj` without a `project.xcproj` beside it fails the graph
-- `NX_SWIFT_REQUIRE_PROJECT_GRAPH=true` turns a missing toolchain or analyzer into a graph error in place of a warning
+- `NX_SWIFT_REQUIRE_PROJECT_GRAPH=true` turns a missing toolchain or `xcodebuild` into a graph error in place of a warning
 
 Commands:
 - `hk check --all --step swiftlint --step swift-format` -> lints and checks formatting across Swift sources, including tests and manifests
@@ -216,9 +217,7 @@ Commands:
 - `nx test Rasm-Package` -> runs the root test plan, with optional `-c asan` or `-c tsan`
 - `nx test Rasm-Package -- '-only-testing:<Target>/<Suite>/<test>()'` -> runs one test
 - `nx test-host <Target>Tests` -> runs one suite on a shader target through the default test plan, uncached
-- `nx analyze Rasm-Package` -> runs the Metal compiler, static analyzer, and recursion search over each shader group
-- `NX_METAL_INPUTS` takes a JSON array of workspace-relative paths to limit analysis to changed shaders and users of changed headers
-- `nx check Rasm-Package` -> runs `build` and `analyze` (Metal static analysis), avoiding a duplicate `xcodebuild analyze` pass
+- `nx check Rasm-Package` -> runs `xcodebuild analyze` over schemes building C-family sources, as `@rasm/nx-metal` `check` analyzes shaders
 - `nx build <App>` / `nx build <App> -c release` -> builds the launch configuration, or archives into `.artifacts/swift/<App>/archives/<scheme>/`
 - `nx install <App>` -> archives and installs the app, `-c debug` installing a Debug build
 - `nx bench <benchmark target>` -> runs one gated suite, `-c stacks` recording allocation stacks
@@ -247,7 +246,7 @@ Benchmarks:
 
 Apps are release projects, and Swift library products stay unpublished:
 - `MARKETING_VERSION` in project `build-settings` of each `project.xcproj` is the version, and `CURRENT_PROJECT_VERSION` reads it
-- Version actions write `MARKETING_VERSION` through `nx-swift-analyzer version`, and read the current one from the Sparkle appcast
+- Version actions write `MARKETING_VERSION` into project `build-settings`, and read the current version from the Sparkle appcast
 - Apps sign with `CODE_SIGN_STYLE = Manual` and the SDK's `Apple Development` identity under `DEVELOPMENT_TEAM` of `app.xcconfig`
 - `sign-server.sh` signs the embedded server as `<bundle id>.<binary>` with `allow-jit`, adding `get-task-allow` outside deployment builds
 - `sign-server.sh` writes the server's LaunchAgent plist from its URL in `plugins/shared/tool/.mcp.json`, constrained to the team
@@ -300,7 +299,7 @@ Change a setting:
 
 Upgrade:
 1. Run `nx upgrade`, which upgrades every project, or `nx upgrade <App>` for one app, which upgrades `Rasm-Package` first
-2. After selecting a new Xcode, set `swift-tools-version` of every manifest to its Swift release
+2. After an Xcode or toolchain bump, set `swift-tools-version` of each manifest to the SwiftPM release that loads it
 
 Add a suite:
 1. Change the target's suite field from `nil` to `[]` or a list of extra dependencies
@@ -321,8 +320,8 @@ Cases that cost sessions time:
 - Concurrent `xcodebuild` runs on one workspace -> Nx serializes access to shared DerivedData
 - Scheme entries, plan `testTargets`, or workspace `FileRef` edited by hand -> edit `Package.swift` and run `nx sync`
 - Compilation cache missing across DerivedData paths -> keep `{SWIFT,CLANG}_ENABLE_*PREFIX_MAPPING = YES` in `xcode.xcconfig` so CAS stays relocatable
-- `LiteralExpressions` enabled -> keep it off while the selected Swift rejects string raw values under it
-- C headers parsed as `gnu11` in Swift -> keep `-Xcc -std=c2x` in root `swiftSettings` and `app.xcconfig` beside `cLanguageStandard`
+- C headers parsed as `gnu11` in Swift -> keep `-Xcc -std=c2x` in each manifest reaching C modules and in `app.xcconfig`
+- `unsupported operator in a literal expression` on a raw value -> write the folded literal, as language mode 6's `InferSendableFromCaptures` blocks operators under `LiteralExpressions`
 - C++ standard set through `cxxLanguageStandard` -> keep `-std=c++26` in `MacOSSPI` `unsafeFlags`
 - Metal flags in a response file or an input list -> set an `MTL_*` row or a `metal.cfg` line
 - `[target=<Name>]` row with no effect -> name the SwiftPM target (`Effects`), never a product or path
@@ -331,7 +330,7 @@ Cases that cost sessions time:
 - `ALWAYS_SEARCH_USER_PATHS`, `MTL_MATH_MODE`, or `MTL_MATH_FP32_FUNCTIONS` row deleted as a default -> keep each, as xcspec defaults differ
 - Sanitizer test plan copying the default plan -> run `test -c asan` or `-c tsan`
 - `swift build --show-bin-path` in scripts -> derive products from the scratch path, as each call leaves a swift-driver temporary folder
-- `.build` inside a package folder other than the analyzer's -> delete it, as a run without `--scratch-path` wrote it
+- `.build` in a package folder whose `package.json` `files` publishes no product -> delete it, as a run without `--scratch-path` wrote it
 - `Package.resolved` edited by hand, or the workspace lock replaced by a file -> run `nx upgrade`, which keeps the symlink
 - `.product(name:package:)` written in a target -> add the product to its `catalog` row and name it as a string
 - `import Testing` in `TestSupport` -> move the trait to `TestingSupport`, as benchmarks link `TestSupport`

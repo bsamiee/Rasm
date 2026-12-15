@@ -387,7 +387,7 @@ const plugin = Plugin({
                           const listOutputs = (bin: string) => (pureExecutables && NxWorkspace.isWorkspacePath(bin) ? products.map((p) => NxWorkspace.fileset(join(bin, p.name))) : []);
                           const located = ['--package-path', folder, '--scratch-path', scratch] as const;
                           const pin = (at: string, ...flags: readonly string[]) =>
-                              ['--package-path', folder, '--scratch-path', at, ...flags, ...(hasRemote ? ['--force-resolved-versions'] : []), ...SwiftPackage.buildCacheArgs(reader.buildCaching, casPath), '--explicit-target-dependency-import-check', 'error', '--no-color-diagnostics', '--disable-index-store'] as const;
+                              ['--package-path', folder, '--scratch-path', at, ...flags, ...(hasRemote ? ['--force-resolved-versions'] : []), ...SwiftPackage.buildCacheArgs(casPath), '--explicit-target-dependency-import-check', 'error', '--no-color-diagnostics', '--disable-index-store'] as const;
                           const buildCmd = ['swift', 'build', ...pin(scratch)] as const;
                           const releaseCmd = [...buildCmd, '--configuration', 'release'] as const;
                           const macosFlag = Array.match(platforms.filter((e) => e.name.toLowerCase() === 'macos').map(Struct.get('version')), { onEmpty: Array.empty<string>, onNonEmpty: (vs) => [`-mmacosx-version-min=${Array.max(vs, (a, b) => Order.Number(a.localeCompare(b, undefined, { numeric: true }), 0))}`] });
@@ -488,7 +488,7 @@ const plugin = Plugin({
                                           ? Plugin.bench(context, {
                                                 technology: 'swift',
                                                 inputs: suiteInputs,
-                                                options: { packagePath: folder, target: target.name, ...(reader.buildCaching && { buildCachePath: casPath }), ...(outputDir !== undefined && { outputDir }) },
+                                                options: { packagePath: folder, target: target.name, buildCachePath: casPath, ...(outputDir !== undefined && { outputDir }) },
                                                 configurations: { paired: { mode: 'paired' }, smoke: { mode: 'smoke' }, stacks: { mode: 'stacks' } },
                                                 description: `Runs Release benchmark target ${target.name} of ${title} via ordo-one/benchmark, gating it against its committed baseline`,
                                                 help: 'swift package benchmark --help',
@@ -500,7 +500,7 @@ const plugin = Plugin({
                                                     executor: executor('bench'),
                                                     parallelism: false,
                                                     inputs: suiteInputs,
-                                                    options: { packagePath: folder, mode: 'executable', executable: target.name, ...(reader.buildCaching && { buildCachePath: casPath }), ...(outputDir !== undefined && { outputDir }) },
+                                                    options: { packagePath: folder, mode: 'executable', executable: target.name, buildCachePath: casPath, ...(outputDir !== undefined && { outputDir }) },
                                                     metadata: { description: `Runs companion executable ${target.name} of ${title} in release`, help: Plugin.help('swift run --help') },
                                                 },
                                             };
@@ -581,17 +581,7 @@ const plugin = Plugin({
                           const cacheFlags = ['-derivedDataPath', derivedData, '-clonedSourcePackagesDirPath', sourcePackages] as const;
                           const destination = ['-destination', `platform=macOS,arch=${machine()},variant=macos`] as const;
                           const generic = ['-destination', 'generic/platform=macOS'] as const;
-                          const invoke = (action: string, scheme: string, ...extra: readonly string[]): Array.NonEmptyReadonlyArray<string> => [
-                              'xcodebuild',
-                              action,
-                              ...flags,
-                              ...cacheFlags,
-                              '-onlyUsePackageVersionsFromResolvedFile',
-                              '-scheme',
-                              scheme,
-                              ...(action === 'clean' || action === '-showBuildSettings' ? [] : [`COMPILATION_CACHE_CAS_PATH=${casPath}`]),
-                              ...extra,
-                          ];
+                          const invoke = (action: string, scheme: string, ...extra: readonly string[]): Array.NonEmptyReadonlyArray<string> => ['xcodebuild', action, ...flags, ...cacheFlags, '-onlyUsePackageVersionsFromResolvedFile', '-scheme', scheme, ...extra];
                           const scopeOf = (action: keyof AnalyzedScheme['actions'], selected: readonly AnalyzedScheme[] = schemes) => {
                               const entries = selected.flatMap(({ actions }) => actions[action]);
                               const projects = nativeClosure([...entries.map(Struct.get('container')), ...(released ? [path] : [])]);

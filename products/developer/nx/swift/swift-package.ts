@@ -23,10 +23,16 @@ const DependencyTuple = Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema
 const Setting = Schema.Struct({
     tool: Schema.String,
     condition: Schema.Struct({ config: Schema.optionalKey(Schema.String), platformNames: Strings }).pipe(Schema.optionalKey),
-    kind: Schema.Struct({ ...Struct.Record(['define', 'headerSearchPath', 'linkedFramework'], SettingValue), unsafeFlags: Schema.Struct({ value: Strings }).pipe(Schema.encodeKeys({ value: '_0' }), Schema.optionalKey) }),
+    kind: Schema.Struct({
+        ...Struct.Record(['define', 'headerSearchPath', 'linkedFramework'], SettingValue),
+        unsafeFlags: Schema.Struct({ value: Strings }).pipe(Schema.encodeKeys({ value: '_0' }), Schema.optionalKey),
+        defaults: Schema.Struct({}).pipe(Schema.optionalKey),
+    }),
 });
+const Settings = Schema.Array(Setting);
 const Dumped = Schema.Struct({
     name: Schema.String,
+    defaultSettings: Settings.pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     platforms: Schema.Array(Schema.Struct({ platformName: Schema.String, version: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     ...Struct.Record(['cLanguageStandard', 'cxxLanguageStandard'], Schema.NonEmptyString.pipe(Schema.NullOr, Schema.optionalKey)),
     products: Schema.Array(Schema.Struct({ name: Schema.String, targets: Schema.Array(Schema.String), type: Schema.Record(Schema.String, Schema.Unknown) })),
@@ -47,7 +53,7 @@ const Dumped = Schema.Struct({
             exclude: Strings,
             publicHeadersPath: Schema.String.pipe(Schema.NullOr, Schema.optionalKey),
             resources: Schema.Array(Schema.Struct({ path: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-            settings: Schema.Array(Setting),
+            settings: Settings,
             dependencies: Schema.Array(Schema.Struct({ byName: Schema.optionalKey(DependencyTuple), target: Schema.optionalKey(DependencyTuple), product: Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown]).pipe(Schema.optionalKey) })),
             pluginUsages: Schema.Struct({ plugin: Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown]).pipe(Schema.optionalKey) }).pipe(Schema.Array, Schema.NullOr, Schema.withDecodingDefaultKey(Effect.succeed(null))),
         }),
@@ -97,10 +103,6 @@ const toolchain = Effect.gen(function* () {
     return {
         developer,
         installed,
-        buildCaching: Option.exists(compilerVersion, (raw) => {
-            const [major = 0, minor = 0] = raw.split('.').map(Number);
-            return major > 6 || (major === 6 && minor >= 2);
-        }),
         stamp: hashObject([...installed.map((at) => [at, hashFile(at)]), ['compilerVersion', Option.getOrNull(compilerVersion)], ['TOOLCHAINS', Option.getOrNull(toolchains)], ['EXTERNAL_TOOLCHAINS_DIR', Option.getOrNull(externalToolchains)]]),
     };
 });
@@ -109,10 +111,10 @@ const SwiftPackage = {
     scratch,
     products: (scratchDir: string, configuration: 'Debug' | 'Release') => join(scratchDir, 'out', 'Products', configuration),
     traited: (scratchDir: string, traits: readonly string[]) => Array.match(traits, { onEmpty: () => ({ scratch: scratchDir, flags: Array.empty<string>() }), onNonEmpty: (enabled) => ({ scratch: `${scratchDir}-${enabled.join('-')}`, flags: ['--traits', enabled.join(',')] }) }),
-    buildCacheArgs: (enabled: boolean, casPath: string) => (enabled ? (['--enable-build-caching', '--build-cache-path', casPath, '--build-cache-size-limit', '4G', '--enable-build-cache-prefix-mapping'] as const) : ([] as const)),
+    buildCacheArgs: (casPath: string) => ['--enable-build-caching', '--build-cache-path', casPath, '--build-cache-size-limit', '4G', '--enable-build-cache-prefix-mapping'] as const,
     toolchain,
     open: Effect.fnUntraced(function* (workspaceRoot: string, manifests: readonly string[]) {
-        const [{ developer, installed, buildCaching, stamp }, scratchFor, sources] = yield* Effect.all(
+        const [{ developer, installed, stamp }, scratchFor, sources] = yield* Effect.all(
             [
                 toolchain,
                 scratch,
@@ -134,7 +136,6 @@ const SwiftPackage = {
         return {
             developer,
             installed,
-            buildCaching,
             dump,
             read: Effect.fnUntraced(function* (file: string) {
                 const dumped = yield* decodeDumped(yield* dump(file));
@@ -175,7 +176,9 @@ const SwiftPackage = {
                         sources: found,
                         exclude: target.exclude,
                         publicHeadersPath: target.publicHeadersPath ?? undefined,
-                        settings: target.settings,
+                        settings: Record.values(Record.union(Array.groupBy(dumped.defaultSettings, Struct.get('tool')), Array.groupBy(target.settings, Struct.get('tool')), (base, own) => own.flatMap((row) => (row.kind.defaults === undefined ? [row] : base))))
+                            .flat()
+                            .filter((row) => row.kind.defaults === undefined),
                         pluginUsages: target.pluginUsages ?? [],
                         targetDependencies,
                         productDependencies,

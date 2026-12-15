@@ -8,7 +8,8 @@ let abiPath = URL(filePath: "../DarwinExportsABI", directoryHint: .isDirectory, 
     percentEncoded: false)
 let swiftSettings: [SwiftSetting] = [
     .enableUpcomingFeature("ExistentialAny"), .enableUpcomingFeature("ImmutableWeakCaptures"), .enableUpcomingFeature("InferIsolatedConformances"), .enableUpcomingFeature("InternalImportsByDefault"),
-    .enableUpcomingFeature("MemberImportVisibility"), .enableUpcomingFeature("NonisolatedNonsendingByDefault"), .enableExperimentalFeature("Lifetimes"), .strictMemorySafety(),
+    .enableUpcomingFeature("MemberImportVisibility"), .enableUpcomingFeature("NonisolatedNonsendingByDefault"), .enableUpcomingFeature("ObjCAsyncBridgeImmediateTask"),
+    .enableExperimentalFeature("Lifetimes"), .enableExperimentalFeature("LiteralExpressions"), .strictMemorySafety(),
     .unsafeFlags(["-Xcc", "-std=\(CLanguageStandard.c2x.rawValue)", "-Xcc", "-I\(abiPath)", "-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"]),
     .unsafeFlags(["-Osize"], .when(configuration: .release)), .treatAllWarnings(as: .error), .treatWarning("ExplicitSendable", as: .error), .treatWarning("NoUseUnstructuredThrowingTask", as: .error),
     .treatWarning("StrictLanguageFeatures", as: .error)

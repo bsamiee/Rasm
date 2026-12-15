@@ -1,5 +1,5 @@
 import { availableParallelism } from 'node:os';
-import { basename, dirname, isAbsolute, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { cwd, env } from 'node:process';
 import { run } from '@rasm/process/child/run';
 import { Config, Effect, FileSystem, Function, Match, Option, Predicate, Record } from 'effect';
@@ -8,7 +8,6 @@ import type { ChildProcess, CommandLine } from 'effect/process';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const STRIPPED_VARIABLES = new Set(['LERNA_PACKAGE_NAME', 'CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS', 'CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT', 'CLAUDECODE', 'CODEX_CI', 'ANTIGRAVITY_AGENT']);
-const CAS_PREFIX = 'COMPILATION_CACHE_CAS_PATH=';
 const XCODE_JOB_ACTIONS = new Set(['build', 'build-for-testing', 'analyze', 'archive', 'test']);
 const SWIFT_JOB_ACTIONS = new Set(['build', 'test']);
 
@@ -49,27 +48,17 @@ const runSanitized = Object.assign(
     Effect.fnUntraced(function* (argv: readonly [program: string, ...args: readonly CommandLine.Word[]], options?: ChildProcess.CommandOptions) {
         const fs = yield* FileSystem.FileSystem;
         const base = options?.cwd ?? cwd();
-        const [program, action, ...rest] =
-            basename(argv[0]) === 'xcodebuild'
-                ? ([
-                      argv[0],
-                      ...argv.slice(1).map((word): CommandLine.Word => {
-                          const value = Predicate.isString(word) && word.startsWith(CAS_PREFIX) ? word.slice(CAS_PREFIX.length) : '';
-                          return value.length > 0 && !isAbsolute(value) ? `${CAS_PREFIX}${resolve(base, value)}` : word;
-                      }),
-                  ] as const)
-                : argv;
-        const normalized: readonly [program: string, ...args: readonly CommandLine.Word[]] = action === undefined ? [program] : [program, action, ...rest];
+        const [program, action, ...rest] = argv;
         const isHelp = rest.some((word) => word === '--help' || word === '-h' || word === '-help');
         const jobs = yield* jobLimit;
         const resolved: readonly [program: string, ...args: readonly CommandLine.Word[]] =
             Predicate.isString(action) && !isHelp
                 ? Match.value(basename(program)).pipe(
-                      Match.when('xcodebuild', () => (XCODE_JOB_ACTIONS.has(action) && !rest.some((word) => word === '-jobs') ? ([program, action, '-jobs', jobs, ...rest] as const) : normalized)),
-                      Match.when('swift', () => (SWIFT_JOB_ACTIONS.has(action) && !rest.some((word) => word === '--jobs' || word === '-j' || (Predicate.isString(word) && word.startsWith('--jobs='))) ? ([program, action, '--jobs', jobs, ...rest] as const) : normalized)),
-                      Match.orElse(() => normalized),
+                      Match.when('xcodebuild', () => (XCODE_JOB_ACTIONS.has(action) && !rest.some((word) => word === '-jobs') ? ([program, action, '-jobs', jobs, ...rest] as const) : argv)),
+                      Match.when('swift', () => (SWIFT_JOB_ACTIONS.has(action) && !rest.some((word) => word === '--jobs' || word === '-j' || (Predicate.isString(word) && word.startsWith('--jobs='))) ? ([program, action, '--jobs', jobs, ...rest] as const) : argv)),
+                      Match.orElse(() => argv),
                   )
-                : normalized;
+                : argv;
         const lockFile = Match.value(basename(resolved[0])).pipe(
             Match.when('swift', () => flagTarget(resolved, base, '--scratch-path')),
             Match.when('xcodebuild', () => flagTarget(resolved, base, '-derivedDataPath', '-clonedSourcePackagesDirPath', '-xctestrun')),
