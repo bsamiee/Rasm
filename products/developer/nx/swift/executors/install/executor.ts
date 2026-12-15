@@ -24,8 +24,8 @@ const install = executor(
         runs: executor.defaulted(
             Schema.Array(
                 Schema.Struct({
-                    run: Schema.NonEmptyArray(Schema.String).annotate({ description: 'xcodebuild invocation building into DSTROOT, without its DSTROOT and DWARF_DSYM_FOLDER_PATH' }),
-                    folder: Schema.String.annotate({ description: 'Folder kept between runs for the Products and dSYMs of the invocation, relative to the workspace root' }),
+                    run: Schema.NonEmptyArray(Schema.String).annotate({ description: 'xcodebuild install invocation without its OBJROOT, SYMROOT, DSTROOT, and DWARF_DSYM_FOLDER_PATH' }),
+                    folder: Schema.String.annotate({ description: 'Folder the invocation builds in and keeps between runs, relative to the workspace root' }),
                 }),
             ),
             [],
@@ -72,7 +72,7 @@ const install = executor(
                       Effect.fnUntraced(function* ({ run: argv, folder }) {
                           const distribution = resolve(root, folder, 'Products');
                           const debugSymbols = resolve(root, folder, 'dSYMs');
-                          yield* runSanitized([...argv, `DSTROOT=${distribution}`, `DWARF_DSYM_FOLDER_PATH=${debugSymbols}`, ...words], shell);
+                          yield* runSanitized([...argv, `OBJROOT=${resolve(root, folder, 'Intermediates.noindex')}`, `SYMROOT=${resolve(root, folder, 'Build')}`, `DSTROOT=${distribution}`, `DWARF_DSYM_FOLDER_PATH=${debugSymbols}`, ...words], shell);
                           return yield* fs.glob(APPLICATIONS, { root: distribution }).pipe(
                               Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`No installable application from ${CommandLine.display(argv)}`)),
                               Effect.map(Array.map((application) => ({ source: join(distribution, application), destination: join('/', application), debug: join(debugSymbols, `${basename(application)}.dSYM`) }))),
