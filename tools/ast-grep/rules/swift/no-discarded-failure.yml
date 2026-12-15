@@ -1,0 +1,21 @@
+id: no-discarded-failure
+language: swiftlang
+severity: error
+utils:
+    result-type: { kind: user_type, regex: '^(Swift(\.|::))?Result<', has: { kind: type_arguments, nthChild: { position: 1, reverse: true } } }
+    result-value:
+        any:
+            - kind: call_expression
+              has: { nthChild: 1, any: [{ regex: '^(Swift(\.|::))?Result(\.(init|success|failure))?$' }, { kind: navigation_expression, regex: '\.(init|success|failure)$', has: { field: target, matches: result-type } }] }
+            - { kind: constructor_expression, has: { field: constructed_type, matches: result-type } }
+            - { kind: 'await_expression, try_expression', not: { has: { kind: try_operator, regex: '^try\?$' } }, has: { field: expr, matches: result-value } }
+            - { kind: tuple_expression, not: { has: { regex: '^,$' } }, has: { field: value, matches: result-value } }
+            - { kind: simple_identifier, matches: { swift-typed-use: { type: { matches: result-type } } } }
+rule:
+    kind: call_expression
+    all:
+        - has: { nthChild: 1, kind: navigation_expression, all: [{ has: { field: suffix, regex: '^\.?(mapError|flatMapError)$', pattern: $M } }, { has: { field: target, matches: result-value } }] }
+        - has:
+              kind: call_suffix
+              has: { stopBy: { kind: lambda_literal }, kind: lambda_literal, has: { field: type, kind: lambda_function_type, has: { stopBy: end, kind: lambda_parameter, has: { field: name, pattern: _ } } } }
+message: '`$M` drops its failure through a `_` closure parameter, name the error, recover only the host case the fallback answers (`DecodingError.typeMismatch`, `CancellationError`), and pass every other failure on'

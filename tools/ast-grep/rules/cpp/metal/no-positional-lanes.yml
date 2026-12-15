@@ -1,0 +1,15 @@
+language: cpp
+severity: error
+files: ['**/*.{metal,h}']
+rule:
+    kind: parameter_declaration
+    regex: '\bconstant\b[^;]*\b(?:packed_)?(?:float|half)[234]\b|\b(?:packed_)?(?:float|half)[234]\s+constant\b'
+    all:
+        - has: { stopBy: { kind: attribute_declaration }, kind: identifier, pattern: $LANES, inside: { stopBy: { kind: parameter_declaration }, kind: pointer_declarator } }
+        - inside:
+              stopBy: { kind: function_definition }
+              kind: function_definition
+              all:
+                  - has: { field: body, has: { stopBy: end, kind: subscript_expression, all: [{ has: { field: argument, pattern: $LANES } }, { has: { field: indices, has: { kind: number_literal, regex: '^0' } } }] } }
+                  - has: { field: body, has: { stopBy: end, kind: subscript_expression, all: [{ has: { field: argument, pattern: $LANES } }, { has: { field: indices, has: { kind: number_literal, regex: '^[1-9]' } } }] } }
+message: '`$LANES` holds values that mean something by position alone, so one moved on either side compiles and draws wrong, declare one record with a named field per value in a header host and shader include'

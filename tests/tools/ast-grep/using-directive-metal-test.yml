@@ -1,7 +1,0 @@
-id: using-directive-metal
-valid:
-    - 'using metal::fast::sqrt;'
-    - 'static inline float halved(const float x) { using namespace metal; return x / 2.0F; }'
-invalid:
-    - 'using namespace metal;'
-    - 'namespace viewport { using namespace metal::raytracing; }'

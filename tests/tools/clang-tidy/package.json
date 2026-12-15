@@ -15,7 +15,7 @@
                     "...",
                     "{workspaceRoot}/.clang-tidy",
                     "{workspaceRoot}/sgconfig.yml",
-                    "{workspaceRoot}/tools/ast-grep/rules/cpp/syntax/no-type-alias-cpp.yml",
+                    "{workspaceRoot}/tools/ast-grep/rules/cpp/no-type-alias-cpp.yml",
                     {
                         "runtime": "clang-tidy --version"
                     },

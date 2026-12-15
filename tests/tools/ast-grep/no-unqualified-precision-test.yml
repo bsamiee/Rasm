@@ -1,0 +1,11 @@
+id: no-unqualified-precision
+valid:
+    - 'float f(float x) { return metal::precise::tanh(x); }'
+    - 'float f(float x) { return fast::tanh(clamp(x, -8.0F, 8.0F)); }'
+    - 'float f(float2 v) { return metal::fast::atan2(v.y, v.x + 1.0F); }'
+    - 'half f(float x) { return tanh(half(x)); }'
+    - 'float f(float x) { return std::atan2(x, 1.0F); }'
+invalid:
+    - 'float f(float depth, float wave) { return metal::fast::tanh(wave * depth); }'
+    - 'float f(float depth, float wave) { return metal::tanh(wave * depth); }'
+    - 'float f(float2 v) { return atan2(v.y, v.x); }'

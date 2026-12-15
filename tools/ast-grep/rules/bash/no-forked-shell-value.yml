@@ -1,0 +1,18 @@
+language: bashlang
+severity: error
+rule:
+    kind: command_substitution
+    not: { any: [{ regex: '^\$\{\|' }, { has: { nthChild: 2 } }] }
+    has:
+        kind: command
+        pattern: $FORK
+        any:
+            - has: { field: name, regex: '^pwd$' }
+              not: { has: { nthChild: 2 } }
+            - has: { field: name, regex: '^date$' }
+              all: [{ has: { nthChild: 2, regex: '^["'']?\+%s["'']?$' } }, { not: { has: { nthChild: 3 } } }]
+            - has: { field: name, regex: '^id$' }
+              all: [{ has: { nthChild: 2, regex: '^["'']?-u["'']?$' } }, { not: { has: { nthChild: 3 } } }]
+            - has: { field: name, regex: '^cat$' }
+              all: [{ has: { nthChild: 2, not: { regex: '^["'']?-' } } }, { not: { has: { nthChild: 3 } } }]
+message: '`$FORK` forks a program for a value bash already holds, read `${EPOCHSECONDS}`, `${PWD}`, `${EUID}`, or `$(<file)`'

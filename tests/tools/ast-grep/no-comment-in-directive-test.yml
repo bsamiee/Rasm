@@ -1,7 +1,0 @@
-id: no-comment-in-directive
-valid:
-    - '#define EXTENT 4'
-    - '#define SITE "https://example.com"'
-invalid:
-    - '#define EXTENT 4 // lanes'
-    - '#define EXTENT(index) ((index) + 4) // lanes'

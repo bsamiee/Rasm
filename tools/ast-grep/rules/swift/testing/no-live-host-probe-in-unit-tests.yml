@@ -1,7 +1,5 @@
 language: swiftlang
 severity: error
-files: ['**/*Tests.swift', '**/Tests/**/*.swift', '**/tests/**/*.swift']
-ignores: ['**/[Ss]upport/**', '**/*Support*/**', '**/[Bb]enchmarks/**', '**/[Ff]ixtures/**', '**/[Ee]2[Ee]/**']
 utils:
     host-type: { regex: '^((OSLog(\.|::))?OSLogStore|(Foundation(\.|::))?Process|(Network(\.|::))?NWListener|(ScreenCaptureKit(\.|::))?SCShareableContent)$' }
     continuous-clock:
@@ -11,6 +9,7 @@ utils:
             - { kind: 'await_expression, try_expression', has: { field: expr, matches: continuous-clock } }
 rule:
     pattern: $PROBE
+    inside: { stopBy: end, kind: source_file, has: { kind: import_declaration, has: { kind: identifier, regex: '^Testing$' } } }
     not: { inside: { kind: call_expression, stopBy: end, has: { nthChild: 1, regex: '^\.(enabled|disabled)$' } } }
     any:
         - kind: call_expression

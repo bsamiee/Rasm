@@ -1,8 +1,0 @@
-language: bash
-severity: error
-rule:
-    matches: bash-string-expansion
-    pattern: $EXPANSION
-    not: { has: { field: operator, regex: '^:?\+$' } }
-    inside: { kind: expansion, stopBy: { not: { kind: concatenation } }, has: { field: operator, regex: '^:?\+$' }, inside: { kind: 'command, array', stopBy: { not: { kind: concatenation } } } }
-message: 'Unquoted `$EXPANSION` splits words and expands globs, quote it or read items into an array with `mapfile -t` or `read -ra` and expand `"${<items>[@]}"`'

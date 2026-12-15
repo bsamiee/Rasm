@@ -336,7 +336,7 @@ utils:
             - { any: [{ has: { nthChild: { position: 5, ofRule: { not: { kind: comment } } }, pattern: $FIFTH } }, { regex: '' }] }
     shaped:
         any:
-            - { kind: 'arrow_function, function_expression, generator_function', all: [{ matches: parts }] }
+            - { kind: 'arrow_function, function_expression, generator_function', matches: parts }
             - kind: call_expression
               all:
                   - { has: { field: function, pattern: $CALLEE } }
@@ -508,7 +508,7 @@ utils:
             - { any: [{ has: { nthChild: { position: 5, ofRule: { not: { kind: comment } } }, pattern: $FIFTH } }, { regex: '' }] }
     shaped:
         any:
-            - { kind: 'arrow_function, function_expression, generator_function', all: [{ matches: parts }] }
+            - { kind: 'arrow_function, function_expression, generator_function', matches: parts }
             - kind: call_expression
               all:
                   - { has: { field: function, pattern: $CALLEE } }
@@ -1265,7 +1265,7 @@ utils:
             - { any: [{ has: { nthChild: { position: 5, ofRule: { not: { kind: comment } } }, pattern: $FIFTH } }, { regex: '' }] }
     shaped:
         any:
-            - { kind: 'arrow_function, function_expression, generator_function', all: [{ matches: parts }] }
+            - { kind: 'arrow_function, function_expression, generator_function', matches: parts }
             - { kind: call_expression, all: [{ has: { field: function, pattern: $CALLEE } }, { has: { field: arguments, has: { matches: first, kind: 'arrow_function, function_expression, generator_function', all: [{ matches: parts }] }, all: [{ matches: after }, { matches: later }] } }] }
     owned-value:
         any:

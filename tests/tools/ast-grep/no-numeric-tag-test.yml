@@ -1,0 +1,6 @@
+id: no-numeric-tag
+valid:
+    - 'float4 f(float seed) { return Draw(pcg(seed)); }'
+    - 'float4 f(uint seed) { return Draw(uint(seed)); }'
+invalid:
+    - 'half4 f(float2 at, float kind) { return finished(Finish_kind(uint(kind)), at); }'

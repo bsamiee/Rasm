@@ -131,26 +131,25 @@ rule:
     kind: 'simple_identifier, call_expression'
     any:
         - kind: call_expression
-          all:
-              - has:
-                    nthChild: 1
-                    kind: navigation_expression
-                    has:
-                        field: target
-                        kind: navigation_expression
-                        all:
-                            - has: { field: suffix, has: { field: suffix, pattern: $NAME } }
-                            - has:
-                                  field: target
-                                  any:
-                                      - regex: '^(self|Self)$'
-                                        inside: { stopBy: { kind: 'class_body, enum_class_body' }, matches: typed-owner }
-                                      - kind: simple_identifier
-                                        pattern: $OWNER
-                                        inside:
-                                            stopBy: end
-                                            kind: source_file
-                                            has: { stopBy: end, kind: class_declaration, all: [{ has: { field: name, pattern: $OWNER } }, { has: { field: body, matches: typed-owner } }] }
+          has:
+              nthChild: 1
+              kind: navigation_expression
+              has:
+                  field: target
+                  kind: navigation_expression
+                  all:
+                      - has: { field: suffix, has: { field: suffix, pattern: $NAME } }
+                      - has:
+                            field: target
+                            any:
+                                - regex: '^(self|Self)$'
+                                  inside: { stopBy: { kind: 'class_body, enum_class_body' }, matches: typed-owner }
+                                - kind: simple_identifier
+                                  pattern: $OWNER
+                                  inside:
+                                      stopBy: end
+                                      kind: source_file
+                                      has: { stopBy: end, kind: class_declaration, all: [{ has: { field: name, pattern: $OWNER } }, { has: { field: body, matches: typed-owner } }] }
         - all:
               - any:
                     - kind: simple_identifier

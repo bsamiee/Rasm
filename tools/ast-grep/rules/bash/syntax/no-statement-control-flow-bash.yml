@@ -1,5 +1,0 @@
-language: bash
-severity: error
-rule:
-    kind: if_statement, for_statement, c_style_for_statement, while_statement
-message: '`if`, `for`, and `while` statements branch and loop by hand, select an arm with `${t[${tag}]}`, dispatch with `"Cmd.${tag}"`, match one `case`, choose words with expansion operators (`${v:+w}`, `${t[k]:?w}`), and traverse with `[@]` expansions or `mapfile -C`'

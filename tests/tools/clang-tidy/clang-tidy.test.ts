@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 
 const CLANG_TIDY_CONFIG = fileURLToPath(new URL('../../../.clang-tidy', import.meta.url));
 const AST_GREP_CONFIG = fileURLToPath(new URL('../../../sgconfig.yml', import.meta.url));
-const ALIAS_RULE = fileURLToPath(new URL('../../../tools/ast-grep/rules/cpp/syntax/no-type-alias-cpp.yml', import.meta.url));
+const ALIAS_RULE = fileURLToPath(new URL('../../../tools/ast-grep/rules/cpp/no-type-alias-cpp.yml', import.meta.url));
 const readAstGrep = Schema.decodeSync(Schema.fromJsonString(Schema.Array(Schema.Struct({ ruleId: Schema.String, range: Schema.Struct({ start: Schema.Struct({ line: Schema.Int }) }) }))));
 
 const withUnit = <T>(unit: string, source: string, run: (cwd: string) => T): T => {

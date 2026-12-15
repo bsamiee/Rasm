@@ -1,5 +1,5 @@
 id: bash-string-expansion
-language: bash
+language: bashlang
 rule:
     any:
         - kind: simple_expansion, expansion

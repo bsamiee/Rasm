@@ -1,0 +1,8 @@
+id: no-using-directive
+valid:
+    - 'using metal::fast::sqrt;'
+    - 'static inline float halved(const float x) { using namespace metal; return x / 2.0F; }'
+invalid:
+    - "#include <metal_stdlib>\nusing namespace metal;"
+    - "#pragma once\nusing namespace metal;"
+    - 'namespace viewport { using namespace metal::raytracing; }'

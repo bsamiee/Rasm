@@ -5,12 +5,19 @@ utilDirs: [tools/ast-grep/utils]
 testConfigs: [{ testDir: tests/tools/ast-grep }]
 noIgnore: [hidden]
 outlineRules:
+    cpp: tools/ast-grep/outline/cpp.yml
     java: tools/ast-grep/outline/java.yml
     yaml: tools/ast-grep/outline/yaml.yml
 
 # --- [LANGUAGES] ------------------------------------------------------------------------
 
 customLanguages:
+    bashlang:
+        libraryPath: .cache/ast-grep/bash.so
+        languageSymbol: tree_sitter_bash
+        extensions: [sh, bash]
+        expandoChar: µ
+        outlineRules: tools/ast-grep/outline/bash.yml
     csharplang:
         libraryPath: .cache/ast-grep/c-sharp.so
         languageSymbol: tree_sitter_c_sharp
@@ -48,7 +55,7 @@ languageGlobs:
 
 languageInjections:
     - hostLanguage: yaml
-      injected: bash
+      injected: bashlang
       rule:
           matches: run
           has: { field: value, has: { kind: plain_scalar, pattern: $CONTENT, not: { regex: '[\r\n]|\$\{\{' } } }
@@ -97,7 +104,7 @@ languageInjections:
                             - { matches: shell-free-map, inside: { matches: root-map, stopBy: end, has: { matches: bash-defaults } } }
                             - { matches: shell-free-map, all: [{ matches: bash-runner }, { inside: { stopBy: end, all: [{ matches: root-map }, { matches: shell-free-map }] } }] }
     - hostLanguage: json
-      injected: bash
+      injected: bashlang
       rule:
           any:
               - kind: pair

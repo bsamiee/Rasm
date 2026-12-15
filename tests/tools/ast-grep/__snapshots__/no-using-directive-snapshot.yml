@@ -1,0 +1,20 @@
+id: no-using-directive
+snapshots:
+    "#include <metal_stdlib>\nusing namespace metal;":
+        labels:
+            - source: using namespace metal;
+              style: primary
+              start: 24
+              end: 46
+    "#pragma once\nusing namespace metal;":
+        labels:
+            - source: using namespace metal;
+              style: primary
+              start: 13
+              end: 35
+    'namespace viewport { using namespace metal::raytracing; }':
+        labels:
+            - source: using namespace metal::raytracing;
+              style: primary
+              start: 21
+              end: 55

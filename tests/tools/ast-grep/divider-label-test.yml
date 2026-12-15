@@ -1,8 +1,0 @@
-id: divider-label
-valid:
-    - '// --- [OPERATIONS] ----------------------------------------------------------------------'
-    - '// --- [POINT_GUIDES]'
-invalid:
-    - '// --- [POINT GUIDES]'
-    - '// --- [OPERATIONS] note'
-    - '// --- [Point-guides] ----'

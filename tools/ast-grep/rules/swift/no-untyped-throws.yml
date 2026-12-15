@@ -1,0 +1,8 @@
+id: no-untyped-throws
+language: swiftlang
+severity: error
+rule:
+    kind: throws
+    regex: '^throws$'
+    not: { inside: { stopBy: end, kind: source_file, has: { kind: import_declaration, has: { kind: identifier, regex: '^Testing$' } } } }
+message: 'Declare `throws(E)` with the failure type. Use `throws(any Error)` at a host boundary that erases the type, and plain `throws` in Swift Testing suites, whose `#require` and `#expect(throws:)` throw `any Error`'

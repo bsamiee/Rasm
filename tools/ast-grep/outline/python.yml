@@ -1310,7 +1310,7 @@ utils:
 rule:
     kind: identifier
     all:
-        - inside: { kind: class_definition, all: [{ matches: scope }] }
+        - inside: { kind: class_definition, matches: scope }
         - matches: checked
         - pattern: $NAME
 rewriters:

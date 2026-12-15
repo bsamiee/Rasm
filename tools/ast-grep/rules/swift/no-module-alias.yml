@@ -1,0 +1,24 @@
+id: no-module-alias
+language: swiftlang
+severity: error
+files: ['**/Package.swift', '**/Package@swift-*.swift']
+utils:
+    nil-value: { any: [{ kind: nil_literal }, { kind: tuple_expression, has: { stopBy: { not: { kind: tuple_expression } }, kind: nil_literal } }] }
+    empty-dictionary: { kind: dictionary_literal, not: { has: { field: key, pattern: $_ } } }
+rule:
+    any:
+        - kind: value_argument
+          has: { field: name, regex: '^moduleAliases$' }
+          not: { has: { field: value, any: [{ matches: nil-value }, { matches: empty-dictionary }, { kind: tuple_expression, has: { stopBy: { not: { kind: tuple_expression } }, matches: empty-dictionary } }] } }
+          inside: { stopBy: { kind: call_expression }, kind: call_expression, has: { nthChild: 1, regex: '^(?:(?:PackageDescription\s*\.\s*)?Target\s*\.\s*Dependency\s*)?\.\s*product(?:Item)?$' } }
+        - kind: value_argument
+          has: { field: name, regex: '^name$' }
+          not: { has: { field: value, matches: nil-value } }
+          inside:
+              stopBy: { kind: call_expression }
+              matches: { swift-labelled-call: { label: { regex: '^(path|url)$' }, value: { regex: '' } } }
+              has: { nthChild: 1, regex: '^(?:(?:PackageDescription\s*\.\s*)?Package\s*\.\s*Dependency\s*)?\.\s*package$' }
+        - kind: 'line_string_literal, raw_string_literal, multi_line_string_literal'
+          regex: '^#*(?:"-module-alias"|"""\s*-module-alias\s*""")#*$'
+          inside: { stopBy: { kind: call_expression }, kind: call_expression, has: { nthChild: 1, regex: '^(?:(?:PackageDescription\s*\.\s*)?SwiftSetting\s*)?\.\s*unsafeFlags$' } }
+message: 'Give packages and modules distinct identities at their source and depend on them by those identities'

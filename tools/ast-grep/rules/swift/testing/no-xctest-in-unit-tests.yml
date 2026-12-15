@@ -1,7 +1,5 @@
 language: swiftlang
 severity: error
-files: ['**/*Tests.swift', '**/Tests/**/*.swift', '**/tests/**/*.swift']
-ignores: ['**/[Ss]upport/**', '**/*Support*/**', '**/[Bb]enchmarks/**', '**/[Ff]ixtures/**', '**/[Ee]2[Ee]/**']
 rule:
     any:
         - { kind: import_declaration, has: { kind: identifier, regex: '^XCTest(\.|$)' } }
@@ -11,5 +9,9 @@ rule:
         inside:
             kind: source_file
             stopBy: end
-            has: { stopBy: end, kind: call_expression, all: [{ has: { nthChild: 1, regex: '^(self[\t-\r ]*\.)?measure$' } }, { matches: { swift-labelled-call: { label: { regex: '^metrics$' }, value: { regex: '' } } } }] }
-message: 'Unit tests use Swift Testing (`import Testing`, `@Suite`, `@Test`, `#expect`, `#require`) rather than `XCTest` or `XCTestCase` outside `measure(metrics:)` benchmarks'
+            has:
+                stopBy: end
+                any:
+                    - { kind: call_expression, all: [{ has: { nthChild: 1, regex: '^(self[\t-\r ]*\.)?measure$' } }, { matches: { swift-labelled-call: { label: { regex: '^metrics$' }, value: { regex: '' } } } }] }
+                    - { kind: 'type_identifier, simple_identifier', regex: '^XCUIApplication$' }
+message: 'Tests use Swift Testing (`import Testing`, `@Suite`, `@Test`, `#expect`, `#require`) rather than `XCTest` or `XCTestCase`, which stays for `measure(metrics:)` benchmarks and `XCUIApplication` interface tests'

@@ -1,0 +1,8 @@
+language: cpp
+severity: error
+files: ['**/*.{metal,h}']
+rule:
+    kind: using_declaration
+    regex: '^using\s+namespace\b'
+    not: { inside: { stopBy: end, kind: 'function_definition, lambda_expression' } }
+message: 'Namespace opened outside a function lets a later library function win an overload in every line below it and, from a header, in every includer, qualify each name or declare `using metal::<name>`'

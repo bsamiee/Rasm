@@ -175,13 +175,8 @@
     // --- [YAML] ------------------------------------------------------------------------
 
     "yaml.schemas": {
-        "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/bash_rule.json": ["tools/ast-grep/{rules,utils}/bash/**"],
-        "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/cpp_rule.json": ["tools/ast-grep/rules/{cpp,metal}/**"],
-        "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/java_rule.json": ["tools/ast-grep/rules/java/**"],
-        "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/json_rule.json": ["tools/ast-grep/rules/json/**"],
-        "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/project.json": ["sgconfig.yml"],
-        "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/rule.json": ["tools/ast-grep/rules/csharp/**", "tools/ast-grep/{rules,utils}/{python,swift}/**"],
-        "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/yaml_rule.json": ["tools/ast-grep/{rules,utils}/yaml/**"],
+        "https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/project.json": ["sgconfig.yml"],
+        "https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json": ["tools/ast-grep/{rules,utils}/**"],
         "https://www.schemastore.org/clang-format-21.x.json": [".clang-format"],
         "https://www.schemastore.org/clang-tidy.json": [".clang-tidy"],
         "https://www.schemastore.org/clangd.json": [".clangd"],
