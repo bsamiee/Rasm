@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
@@ -23,7 +24,7 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
 
     public static GeometryOutline Default { get; } = new();
 
-    public EffectNeeds Needs => new() { Guides = GuideRole.Depth.Cons(toSeq(OutlineSource.Items).Filter(source => Line(source).IsSome).Map(static source => source.Role)).Distinct() };
+    public EffectNeeds Needs => new() { Guides = GuideRole.Depth.Cons(toSeq(OutlineSource.Items).Choose(source => Line(source).Map(_ => source.Role))).Distinct() };
 
     public Option<LineClass> Line(OutlineSource source) => source.Map(silhouette: Silhouette, crease: Crease, @object: Object, material: Material);
 
@@ -63,14 +64,13 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
 public sealed record ContourStroke {
     public ShortSideLength Width { get; init; } = ShortSideLength.Of(3d, PixelExtent.Reference);
     public Unicolour Color { get; init; } = new(ColourSpace.Rgb, 0d, 0d, 0d);
-    public Option<UnitsNet.Length> World { get; init; }
+    public Option<Length> World { get; init; }
 
     public static ContourStroke Default { get; } = new();
 }
 
-public sealed record OutlineTaper(UnitsNet.Length Near) {
+public sealed record OutlineTaper(Length Near, [property: Range(1, int.MaxValue)] int Samples = 257) {
     public ToneCurve Profile { get; init; } = ToneCurve.Identity;
-    public int Samples { get; init; } = 257;
 }
 
 [SmartEnum<string>]
