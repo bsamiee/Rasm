@@ -145,6 +145,9 @@ public static class DomainRule {
     public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, Seq<T>> offered) where TState : notnull where T : notnull
         => new(Property.Keyed(member), state => new Domain<T>.Offered(offered(state)));
 
+    public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, Option<T>>> member, Func<TState, Seq<T>> offered) where TState : notnull where T : notnull
+        => new(Property.Keyed(member), state => new Domain<Option<T>>.Offered([None, .. offered(state).Map(Some)]));
+
     public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, TextRules> text) where TState : notnull where T : notnull
         => new(Property.Keyed(member), state => new Domain<T>.Text(text(state)));
 

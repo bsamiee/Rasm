@@ -59,7 +59,7 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Property {
-    private static readonly MethodInfo s_of = ((Func<Expression<Func<object, object>>, Property<object, object>>)Of<object, object>).Method.GetGenericMethodDefinition();
+    private static readonly MethodInfo s_of = ((Func<Expression<Func<object, object>>, Property<object, object>>)Of).Method.GetGenericMethodDefinition();
     private static readonly Seq<Scale> s_presets = [Scale.Free, Scale.Count, Scale.Percent, Scale.Length, Scale.Angle];
 
     // --- [MEMBERS]

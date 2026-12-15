@@ -17,7 +17,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     public Seq<Pane<TState>> Panes { get; init; }
     public Seq<Row<TState>> Commands { get; init; }
     public Place ToolsAt { get; init; } = new Place.Panel();
-    public Place NoticesAt { get; init; } = new Place.Floating(new UnitPoint(Fraction.Half, Fraction.MinValue));
+    public Place NoticesAt { get; init; } = new Place.Floating(UnitPoint.Top);
     public Switcher Switcher { get; init; } = new();
     public bool Collapses { get; init; } = true;
     public Option<Shortcut> Hide { get; init; }

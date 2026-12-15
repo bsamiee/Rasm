@@ -28,7 +28,7 @@ public closed partial record StateShape {
     private static readonly ReflectionTypeShapeProvider s_provider = ReflectionTypeShapeProvider.Default;
     private static readonly ParameterExpression s_owner = Expression.Parameter(typeof(object));
     private static readonly ParameterExpression s_value = Expression.Parameter(typeof(object));
-    private static readonly MethodInfo s_erased = ((Func<Seq<DomainRule<object>>, HashMap<Key, Func<object, object>>>)Erased<object>).Method.GetGenericMethodDefinition();
+    private static readonly MethodInfo s_erased = ((Func<Seq<DomainRule<object>>, HashMap<Key, Func<object, object>>>)Erased).Method.GetGenericMethodDefinition();
 
     public required Type Type { get; init; }
 

@@ -33,19 +33,25 @@ public closed record Quantity {
 public sealed record QuantityFormat(CultureInfo Culture) {
     private const string Clock = "-H:mm:ss.FFFFFFFFF";
 
-    public Func<Quantity, double, Option<string>> Written { get; init; } = static (_, _) => None;
+    public Func<Quantity, double, Option<(string Figure, Option<string> Unit)>> Written { get; init; } = static (_, _) => None;
     public Func<Quantity, string, Option<Fin<double>>> Parsed { get; init; } = static (_, _) => None;
 
     private DurationPattern Timed => DurationPattern.CreateWithCulture(Clock, Culture);
 
-    public string Write(Quantity quantity, double value)
+    public string Write(Quantity quantity, double value) {
+        (string figure, Option<string> unit) = Parts(quantity, value);
+        return unit.Fold(figure, static (text, held) => string.Join(' ', text, held));
+    }
+
+    public (string Figure, Option<string> Unit) Parts(Quantity quantity, double value)
         => Written(quantity, value).IfNone(() => quantity.Shown
-            .Map(unit => UnitsNet.Quantity.From(UnitsNet.UnitConverter.Default.ConvertValue(value, Based(unit), unit), unit).ToString(format: null, Culture))
-            .IfNone(() => quantity switch {
+            .Map(unit => UnitsNet.Quantity.From(UnitsNet.UnitConverter.Default.ConvertValue(value, Based(unit), unit), unit))
+            .Map(shown => (shown.Value.ToString(Culture), Some(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(shown.UnitKey, Culture)).Filter(static unit => unit.Length > 0)))
+            .IfNone(() => (quantity switch {
                 Quantity.Number { Places: var places, Suffix: var suffix } => string.Concat(value.ToString(string.Create(CultureInfo.InvariantCulture, $"F{places}"), Culture), suffix),
                 Quantity.Time { Smallest: var smallest } => Timed.Format(Rounded(NodaTime.Duration.FromSeconds(value), smallest)),
                 Quantity.Length or Quantity.Angle or Quantity.Unit => value.ToString(Culture),
-            }));
+            }, None)));
 
     public Fin<double> Read(Quantity quantity, double current, string text) {
         string held = text.Trim();
