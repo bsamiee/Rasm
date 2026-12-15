@@ -95,9 +95,9 @@ internal static partial class ProcessLists {
            select ColorTransform.Of(steps);
 
     internal static Option<XElement> Written(ColorTransform table, string name, bool ctf)
-        => table.Steps.TraverseM(step => Nodes(step, ctf)).As().Map(nodes =>
+        => Nodes(table.Steps, ctf).Map(nodes =>
             new XElement(ProcessListNode, new XAttribute(Identifier, name), ctf ? new XAttribute("version", table.Steps.Exists(static step => step is ColorTransform.GamutCompression) ? "2.1" : "2") : new XAttribute("compCLFversion", "3"),
-                nodes.Flatten() switch { { IsEmpty: true } => Seq(Matrix(Matrix4x4.Identity)), var written => written }));
+                nodes switch { { IsEmpty: true } => Seq(Matrix(Matrix4x4.Identity)), var written => written }));
 
     internal static Fin<ColorTransform> Corrected(XDocument document)
         => toSeq(document.Descendants()).Find(static element => element.Name.LocalName is CorrectionNode).ToFin(Fault.Of(ImagingReason.Missing, CorrectionNode))
@@ -370,11 +370,11 @@ internal static partial class ProcessLists {
                     new XAttribute(FixedParams, string.Join(' ', Seq(held.Limit.X, held.Limit.Y, held.Limit.Z, held.Threshold.X, held.Threshold.Y, held.Threshold.Z, held.Power).Map(Invariant)))))),
                 _ => None,
             },
-            ColorTransform.Sequence sequence => Listed(sequence, ctf),
+            ColorTransform.Sequence sequence => Nodes(sequence.Steps, ctf),
             ColorTransform.Transfer or ColorTransform.Primary or ColorTransform.Tone or ColorTransform.RgbCurve or ColorTransform.HueCurve or ColorTransform.HueRange or ColorTransform.Wheels or ColorTransform.Ramp or ColorTransform.ToneCurve or ColorTransform.Aces or ColorTransform.Eetf or ColorTransform.NegativeDesaturation or ColorTransform.PbrNeutral or ColorTransform.Photoreceptor or ColorTransform.Film => None,
         };
 
-    private static Option<Seq<XElement>> Listed(ColorTransform.Sequence sequence, bool ctf) => sequence.Steps.TraverseM(step => Nodes(step, ctf)).As().Map(static nodes => nodes.Flatten());
+    private static Option<Seq<XElement>> Nodes(Seq<ColorTransform> steps, bool ctf) => steps.TraverseM(step => Nodes(step, ctf)).As().Map(static nodes => nodes.Flatten());
 
     private static XElement[] CorrectionNodes(XNamespace space, ColorTransform.Cdl cdl) => [
         new(space + SopNode, new XElement(space + nameof(cdl.Slope), LutFormat.Spaced(cdl.Slope)), new XElement(space + nameof(cdl.Offset), LutFormat.Spaced(cdl.Offset)), new XElement(space + nameof(cdl.Power), LutFormat.Spaced(cdl.Power))),

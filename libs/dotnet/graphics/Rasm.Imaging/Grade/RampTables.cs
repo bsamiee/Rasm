@@ -35,11 +35,10 @@ public sealed class RampTable {
         => sampling.Positions(count).Map(positions => new RampTable(sampling, [.. positions.Map(sample)]));
 
     public static Fin<RampTable> Of(ColorRamp ramp, Gamut gamut, RampSampling sampling, int count = 257)
-        => sampling.Positions(count)
-            .Bind(positions => positions.TraverseM(position => ramp.At(Fraction.Clamped(position)).ToFin(Fault.Of(ImagingReason.NoSamples, ramp.Stops.Count))
-                .Bind(static color => color.Literal.ToFin(Fault.Of(ImagingReason.Unsupported, color)))
-                .Map(gamut.Linear)).As())
-            .Map(samples => new RampTable(sampling, [.. samples]));
+        => from positions in sampling.Positions(count)
+           from _ in Fault.Unless(!ramp.Stops.IsEmpty, ImagingReason.NoSamples, ramp)
+           from colors in positions.Traverse(position => ramp.At(Fraction.Clamped(position)).Bind(static color => color.Literal)).As().ToFin(Fault.Of(ImagingReason.Unsupported, ramp))
+           select new RampTable(sampling, [.. colors.Map(gamut.Linear)]);
 
     public static Fin<RampTable> Integral(ColorRamp ramp, Gamut gamut, int count = 4096) => Of(ramp, gamut, RampSampling.Midpoint, count);
 

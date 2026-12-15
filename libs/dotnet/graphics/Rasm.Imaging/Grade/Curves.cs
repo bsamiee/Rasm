@@ -19,11 +19,11 @@ public sealed record GradingRgbCurve(ToneCurve Red, ToneCurve Green, ToneCurve B
         return new(diagonal, diagonal, diagonal, diagonal);
     }
 
-    public Option<ColorTransform> Graded(GradingStyle style, float preserveHue) {
-        CurveFrame frame = Frame.IfNone(() => HueCurveKind.LumLum.Frame(style));
-        return Seq(Red, Green, Blue, Master).ForAll(curve => HueCurveKind.LumLum.IsIdentity(curve, frame)) ? None : Some<ColorTransform>(new ColorTransform.RgbCurve(
-            style, HueCurveKind.LumLum.Fit(Red, frame), HueCurveKind.LumLum.Fit(Green, frame), HueCurveKind.LumLum.Fit(Blue, frame), HueCurveKind.LumLum.Fit(Master, frame), preserveHue));
-    }
+    public Option<ColorTransform> Graded(GradingStyle style, float preserveHue)
+        => from frame in Frame | Some(HueCurveKind.LumLum.Frame(style))
+           where !Seq(Red, Green, Blue, Master).ForAll(curve => HueCurveKind.LumLum.IsIdentity(curve, frame))
+           select (ColorTransform)new ColorTransform.RgbCurve(
+               style, HueCurveKind.LumLum.Fit(Red, frame), HueCurveKind.LumLum.Fit(Green, frame), HueCurveKind.LumLum.Fit(Blue, frame), HueCurveKind.LumLum.Fit(Master, frame), preserveHue);
 }
 
 [SmartEnum<string>]
@@ -52,16 +52,20 @@ public sealed partial class HueCurveKind {
     internal bool IsIdentity(ToneCurve curve, CurveFrame frame) => curve.Knots.ForAll(knot => knot.Y == Level(knot.X, frame));
 
     internal CurveKnots Fit(ToneCurve curve, CurveFrame frame) {
-        double Turns(double x) => _periodic ? double.Floor(x) : 0d;
-        Seq<(double X, double Y)> points = toSeq(curve.Knots
+        Vector2 turn = new(1f, _slope);
+        Seq<Vector2> points = toSeq(curve.Knots
             .Map(knot => frame.Low + (frame.High - frame.Low) * knot.Vector)
-            .Map(point => (X: point.X - Turns(point.X), Y: point.Y - _slope * Turns(point.X)))
+            .Map(point => point - turn * Turns(point.X))
             .DistinctBy(static point => point.X)
             .OrderBy(static point => point.X));
-        Seq<(double X, double Y)> knots = _periodic ? [(points[^1].X - 1d, points[^1].Y - _slope), .. points, (points[0].X + 1d, points[0].Y + _slope)] : points;
-        (double[] xs, double[] ys) = ([.. knots.Map(static knot => knot.X)], [.. knots.Map(static knot => knot.Y)]);
-        IInterpolation spline = xs.Length > 2 ? CubicSpline.InterpolatePchipSorted(xs, ys) : LinearSpline.InterpolateSorted(xs, ys);
-        return new([.. xs.Select(static x => (float)x)], [.. ys.Select(static y => (float)y)], [.. xs.Select(x => (float)spline.Differentiate(x - Turns(x)))], _periodic ? Some(_slope) : None);
+        Seq<Vector2> knots = _periodic ? points.Last.Map(last => last - turn).ToSeq() + points + points.Head.Map(first => first + turn).ToSeq() : points;
+        IInterpolation spline = (Xs: knots.Map(static knot => (double)knot.X).ToArray(), Ys: knots.Map(static knot => (double)knot.Y).ToArray()) switch {
+            { Xs.Length: > 2 } held => CubicSpline.InterpolatePchipSorted(held.Xs, held.Ys),
+            var held => LinearSpline.InterpolateSorted(held.Xs, held.Ys),
+        };
+        return new([.. knots.Map(static knot => knot.X)], [.. knots.Map(static knot => knot.Y)], [.. knots.Map(knot => (float)spline.Differentiate(knot.X - Turns(knot.X)))], _periodic ? Some(_slope) : None);
+
+        float Turns(float x) => _periodic ? float.Floor(x) : 0f;
     }
 
     private Fraction Level(Fraction at, CurveFrame frame)

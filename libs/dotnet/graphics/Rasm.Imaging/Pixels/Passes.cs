@@ -49,10 +49,11 @@ public sealed record PixelTable {
 
     public static Fin<PixelTable> Row(ReadOnlySpan<Vector4> texels) => Validated([.. texels], texels.Length);
 
-    public static Fin<PixelTable> Validated(ImmutableArray<Vector4> texels, int width) {
-        int count = texels.AsSpan().Length;
-        return width > 0 && count > 0 && count % width is 0 ? new PixelTable(texels, width) : Fault.Of(ImagingReason.Miscounted, (width, count));
-    }
+    public static Fin<PixelTable> Validated(ImmutableArray<Vector4> texels, int width)
+        => (Width: width, Count: texels.AsSpan().Length) switch {
+            ( > 0, > 0 and var count) when count % width is 0 => new PixelTable(texels, width),
+            var held => Fault.Of(ImagingReason.Miscounted, held),
+        };
 
     public bool Equals([NotNullWhen(true)] PixelTable? other) => other is not null && Width == other.Width && Texels.AsSpan().SequenceEqual(other.Texels.AsSpan());
 
@@ -124,9 +125,10 @@ public closed class PixelPass {
 
     private static readonly PixelContent s_values = new PixelContent.Values();
     private static readonly PixelContent s_colors = new PixelContent.Colors(AlphaConvention.Associated);
+    private static readonly PixelContent s_straight = new PixelContent.Colors(AlphaConvention.Straight);
 
     public PixelContent Content => this switch {
-        Frame => s_colors,
+        Frame or Convolved or Composited or Measured or Quantized or Kernel => s_colors,
         Guide guide => guide.Role == GuideRole.Albedo ? s_colors : s_values,
         Image image => image.Source switch {
             ImageSource.Frame frame => frame.Data.Content is PixelContent.Values values ? values : s_colors,
@@ -134,35 +136,18 @@ public closed class PixelPass {
         },
         Point point => point.Transform is ColorTransform.Affine ? Carried(point.Input) : s_colors,
         Positional pass => pass.Operation switch {
-            PositionalOperation.Pull => s_colors,
-            PositionalOperation.Matte => s_colors,
-            PositionalOperation.WorldPosition => s_values,
-            PositionalOperation.PhotonNoise => s_colors,
-            PositionalOperation.Grain => s_colors,
-            PositionalOperation.Sharpen => s_colors,
-            PositionalOperation.BrightPass => s_colors,
-            PositionalOperation.Raster => s_colors,
-            PositionalOperation.Snow => s_colors,
-            PositionalOperation.CrossColor => s_colors,
-            PositionalOperation.Channels => Carried(pass.Input),
-            PositionalOperation.Opaque => Carried(pass.Input),
-            PositionalOperation.Unpremultiply => pass.Input.Content is PixelContent.Values values ? values : new PixelContent.Colors(AlphaConvention.Straight),
-            PositionalOperation.Premultiply => s_colors,
-            PositionalOperation.EdgeSource => s_colors,
-            PositionalOperation.BokehDepth => s_values,
-            PositionalOperation.Reciprocal => s_values,
+            PositionalOperation.Pull or PositionalOperation.Matte or PositionalOperation.PhotonNoise or PositionalOperation.Grain or PositionalOperation.Sharpen or PositionalOperation.BrightPass
+                or PositionalOperation.Raster or PositionalOperation.Snow or PositionalOperation.CrossColor or PositionalOperation.Premultiply or PositionalOperation.EdgeSource => s_colors,
+            PositionalOperation.WorldPosition or PositionalOperation.BokehDepth or PositionalOperation.Reciprocal => s_values,
+            PositionalOperation.Channels or PositionalOperation.Opaque => Carried(pass.Input),
+            PositionalOperation.Unpremultiply => pass.Input.Content is PixelContent.Values values ? values : s_straight,
         },
         Filtered pass => Carried(pass.Input),
         Warped pass => Carried(pass.Input),
         Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or ProceduralField.Normals or ProceduralField.GlitchOffsets or ProceduralField.Surface ? s_values : s_colors,
-        Convolved => s_colors,
-        Composited => s_colors,
-        Measured => s_colors,
-        Quantized => s_colors,
         Sorted pass => Carried(pass.Input),
         Denoised pass => Carried(pass.Input),
         Upscaled pass => Carried(pass.Input),
-        Kernel => s_colors,
     };
 
     private static PixelContent Carried(PixelPass input) => input.Content is PixelContent.Values values ? values : s_colors;
