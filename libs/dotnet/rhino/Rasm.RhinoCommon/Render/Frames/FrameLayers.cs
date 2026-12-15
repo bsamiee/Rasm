@@ -49,8 +49,6 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
     public Option<Rectangle> Region { get; init; }
     public Gamut Working { get; init; } = Gamut.StandardRgb;
 
-    private PixelContent Light => new PixelContent.Colors(AlphaConvention.Associated, new ColorEncoding(Working, new Transfer.Linear()));
-
     // --- [LAYERS]
 
     public IO<Seq<ExrLayer<PixelFrame>>> Read(RenderFrame frame, Option<Seq<RenderChannel>> channels = default)
@@ -64,8 +62,8 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
            let read = (Position ? asked.Add(RenderWindow.StandardChannels.DistanceFromCamera) : asked)
                .Filter(channel => held.Holds(new RenderChannel.Standard(channel))).Distinct().Strict()
            let meters = (float)LengthUnit.Scale(Camera.Unit, LengthUnit.Meters)
-           from frames in read.MapM(channel => frame.Read(channel, Some(window)).Map(pixels => (Channel: channel, Frame: new PixelFrame(
-               window.Location, cropped, extent, IsLight(channel) ? Light : new PixelContent.Values(), block => pixels.Span.CopyTo(block)))))
+           from frames in read.MapM(channel => frame.Read(channel, Some(window))
+               .Map(pixels => (Channel: channel, Frame: Framed(pixels, IsLight(channel) ? Light(Working) : new PixelContent.Values(), cropped, extent, window.Location))))
            from planes in IO.lift(frames.Traverse(row => Planes(row.Channel, row.Frame, meters)).As())
            from placed in IO.lift(Position
                ? frames.Find(static row => row.Channel == RenderWindow.StandardChannels.DistanceFromCamera)
@@ -118,6 +116,13 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
                 ? IO.pure(held.Data)
                 : PassEncoder.Rendered(layer.Pixels, size).Map(rendered => new PixelFrame(origin, size, extent, rendered.Content, block => rendered.Block.CopyTo(block))))
             .Map(frame => new ExrLayer<PixelFrame>(layer.Name, frame, layer.Channels));
+
+    // --- [PIXELS]
+
+    internal static PixelContent Light(Gamut working) => new PixelContent.Colors(AlphaConvention.Associated, new ColorEncoding(working, new Transfer.Linear()));
+
+    internal static PixelFrame Framed(Memory2D<float> read, PixelContent content, PixelExtent size, PixelExtent extent, Point origin = default)
+        => new(origin, size, extent, content, block => read.Span.CopyTo(block));
 
     // --- [IDENTITIES]
 

@@ -208,6 +208,12 @@ public closed record ChannelRequest {
             Listed { Channels: var ids } => ids,
         };
 
+    private RenderChannels.Modes Mode
+        => this switch {
+            Automatic => RenderChannels.Modes.Automatic,
+            Listed => RenderChannels.Modes.Custom,
+        };
+
     public bool Fills(RenderChannel channel)
         => (this, channel) switch {
             (Automatic, RenderChannel.Standard { Channel: var standard }) => !OnRequest.Exists(held => held == standard),
@@ -222,10 +228,13 @@ public closed record ChannelRequest {
                 .Bracket());
 
     public static IO<Unit> Write(RenderSettingsSource source, ChannelRequest request)
-        => RenderSettingsSource.Edit(source, RenderSettingsSource.Part(static settings => settings.RenderChannels, request switch {
-            Automatic => Step.Set<RenderChannels, RenderChannels.Modes>(static channels => channels.Mode, static (channels, mode) => channels.Mode = mode, RenderChannels.Modes.Automatic),
-            Listed { Channels: var ids } => Step.Write<RenderChannels>(channels => IO.lift(() => ignore((channels.CustomList, channels.Mode) = ([.. ids], RenderChannels.Modes.Custom)))),
-        }));
+        => RenderSettingsSource.Edit(source, RenderSettingsSource.Part(static settings => settings.RenderChannels, [
+            .. request switch {
+                Automatic => Seq<Step<RenderChannels>>(),
+                Listed { Channels: var ids } => [Step.Set<RenderChannels, Seq<Guid>>(static channels => toSeq(channels.CustomList), static (channels, listed) => channels.CustomList = [.. listed], ids)],
+            },
+            Step.Set<RenderChannels, RenderChannels.Modes>(static channels => channels.Mode, static (channels, mode) => channels.Mode = mode, request.Mode),
+        ]));
 
     public static IO<Unit> Include(RenderSettingsSource source, params Seq<RenderChannel> channels)
         => from request in Read(source)

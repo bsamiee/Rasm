@@ -5,6 +5,7 @@ using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Sessions;
@@ -124,7 +125,7 @@ public sealed class RenderFrame {
     public IterableNE<StagedFile> Staged(params IterableNE<FrameSave> saves) => saves.Map(save => new StagedFile(save.Parts, save.Suffix, path => Written(save, path)));
 
     public IO<Seq<(OutputName Name, FilePath Path)>> Save(RhinoDoc doc, FileOutput output, params IterableNE<FrameSave> saves)
-        => from rows in toSeq(Staged(saves).AsIterable()).MapM(file => Resolved(doc, output, file)).Map(static rows => rows.Flatten())
+        => from rows in toSeq(Staged(saves)).MapM(file => Resolved(doc, output, file)).Map(static rows => rows.Flatten())
            from published in (from written in rows.MapM(static row => row.Write(row.Staged))
                               from together in FilePublication.Together(rows.Map(static row => (row.Staged, row.Target)), output.Mode)
                               select unit).Finally(rows.MapM(static row => IO.lift(() => File.Delete(row.Staged))).Map(static _ => unit))

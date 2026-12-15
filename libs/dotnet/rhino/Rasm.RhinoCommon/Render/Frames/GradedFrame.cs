@@ -1,8 +1,6 @@
 using System.Numerics;
 using System.Runtime.Versioning;
 using System.Text.Json;
-using CommunityToolkit.HighPerformance;
-using Foundation;
 using Metal;
 using Rasm.Data.Files;
 using Rasm.Imaging.Color;
@@ -79,11 +77,11 @@ public sealed class GradedFrame : IDisposable {
         => from size in frame.Size
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            from channels in frame.Channels
-           from light in frame.Read(s_rgba.Channel).Map(read => Framed(read, extent, Light(run.Working)))
+           from light in frame.Read(s_rgba.Channel).Map(read => FrameLayers.Framed(read, FrameLayers.Light(run.Working), extent, extent))
            from guides in toSeq(GuideRole.Items).Filter(role => channels.Holds(role.Channel)).MapM(role =>
                from read in frame.Read(role.Channel.Channel)
                from range in frame.Range(role.Channel.Channel)
-               select (Role: role, Frame: Framed(read, extent, new PixelContent.Values()), Range: range))
+               select (Role: role, Frame: FrameLayers.Framed(read, new PixelContent.Values(), extent, extent), Range: range))
            from graded in Made(run, camera, light, guides)
            from session in frame.SessionId.Bind(static id => id.Traverse(static found => RenderSession.Find(found)).As()).Map(static found => found.Flatten())
            from following in session.Traverse(found => found.Events.Of<RenderWindowEvent>().Within(_ => graded.Reread(frame), Delivery.Posted).Scoped(Some(graded._scope))).As()
@@ -105,10 +103,10 @@ public sealed class GradedFrame : IDisposable {
            select new GradedFrame(run, camera, encoder, light, rgba, textures);
 
     private IO<Unit> Reread(RenderFrame frame)
-        => frame.Read(s_rgba.Channel).Bind(read => IO.lift(() => Framed(read, Extent, Light(_run.Working))).Bind(light => IO.lift(() => {
+        => frame.Read(s_rgba.Channel).Map(read => FrameLayers.Framed(read, FrameLayers.Light(_run.Working), Extent, Extent)).Bind(light => IO.lift(() => {
             _light.Swap(_ => light);
             return Replaced(_rgba, light);
-        }).Map(static _ => unit)));
+        }).Map(static _ => unit));
 
     // --- [PICTURES]
 
@@ -176,7 +174,7 @@ public sealed class GradedFrame : IDisposable {
         => (from buffer in use(_encoder.Encode(pass, new FrameTextures(_rgba, target, _guides.ToFrozenDictionary(static guide => guide.Role, static guide => guide.Texture))))
             from environment in IO.env
             from live in IO.lift(environment.Token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled) : unit)
-            from completed in IO.lift(() => Completed(buffer))
+            from completed in IO.lift(() => StackRun.Completed(buffer, typeof(GradedFrame)))
             select target).Bracket();
 
     private IO<Unit> Measure(IMTLTexture target, PixelExtent size, ColorEncoding encoding)
@@ -187,17 +185,15 @@ public sealed class GradedFrame : IDisposable {
            from published in IO.lift(() => _measured.Swap(_ => toHashMap(values)))
            select unit;
 
-    private IMTLTexture Target(PixelExtent size, Option<Guid> shown) {
+    private Fin<IMTLTexture> Target(PixelExtent size, Option<Guid> shown) {
         lock (_gate)
-            return _targets.Value.Find((size, shown)).IfNone(() => Allocated(size, shown));
+            return _targets.Value.Find((size, shown)).Map(static held => Fin.Succ(held)).IfNone(() => Allocated(size, shown));
     }
 
-    private IMTLTexture Allocated(PixelExtent size, Option<Guid> shown) {
+    private Fin<IMTLTexture> Allocated(PixelExtent size, Option<Guid> shown) {
         using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(MTLPixelFormat.RGBA32Float, (nuint)size.Width, (nuint)size.Height, mipmapped: false);
         descriptor.Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget;
-        IMTLTexture made = Optional(_encoder.Device.CreateTexture(descriptor)).ToFin(Fault.Of(RhinoReason.Declined, size)).ThrowIfFail();
-        _targets.Swap(held => held.Add((size, shown), made));
-        return made;
+        return Optional(_encoder.Device.CreateTexture(descriptor)).ToFin(Fault.Of(RhinoReason.Declined, size)).Map(made => _targets.Swap(held => held.Add((size, shown), made))[(size, shown)]);
     }
 
     // --- [PLANES]
@@ -217,10 +213,6 @@ public sealed class GradedFrame : IDisposable {
         => Guided(role, point).Bind(texel => _owners.Find((channel, ushort.CreateSaturating(texel.X))));
 
     private static string Named(RenderChannel.Standard channel) => channel.Channel.ToString();
-
-    private static PixelContent Light(Gamut working) => new PixelContent.Colors(AlphaConvention.Associated, new ColorEncoding(working, new Transfer.Linear()));
-
-    private static PixelFrame Framed(Memory2D<float> read, PixelExtent extent, PixelContent content) => new(default, extent, extent, content, block => read.Span.CopyTo(block));
 
     private static Vector4 Texel(PixelFrame frame, UnitPoint point)
         => frame.View.Span[
@@ -250,14 +242,6 @@ public sealed class GradedFrame : IDisposable {
             fixed (float* first = block)
                 texture.GetBytes((nint)first, (nuint)(size.Width * 4 * sizeof(float)), new MTLRegion(new MTLOrigin(0, 0, 0), new MTLSize(size.Width, size.Height, 1)), 0);
         });
-
-    private static Fin<Unit> Completed(IMTLCommandBuffer buffer) {
-        buffer.Commit();
-        buffer.WaitUntilCompleted();
-        return buffer.Status is MTLCommandBufferStatus.Completed
-            ? unit
-            : Fault.Of(RhinoReason.Unfinished, (typeof(GradedFrame), buffer.Status), inner: Optional(buffer.Error).Map(static error => Error.New(new NSErrorException(error))));
-    }
 
     // --- [RELEASE]
 

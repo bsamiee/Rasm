@@ -5,7 +5,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using System.Text.Json.Serialization.Metadata;
 using CommunityToolkit.HighPerformance;
-using Foundation;
 using Metal;
 using ObjCRuntime;
 using Rasm.RhinoCommon.Documents;
@@ -84,7 +83,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
             from custom in Guides(pipeline, Customs(state), (opened, channel) => IO.lift(() => RenderChannel.Pixels(channel, Pipelines.Source(opened, channel), rect)))
             from frame in Framed(pipeline, rect, source, target, guides, custom, open)
             from buffer in use(gpu(state, frame))
-            from completed in IO.lift(() => Completed(buffer))
+            from completed in IO.lift(() => StackRun.Completed(buffer, typeof(TSelf)))
             from committed in IO.lift(write.Commit)
             select unit).Bracket();
 
@@ -146,15 +145,6 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
                     .Bind(static proceed => proceed ? IO.pure(unit) : IO.fail<Unit>(Errors.Cancelled))
                 : IO.lift(() => ((IProgress<int>)pipeline).Report(rows)))
             .As());
-
-    [SupportedOSPlatform("macos")]
-    private static Fin<Unit> Completed(IMTLCommandBuffer buffer) {
-        buffer.Commit();
-        buffer.WaitUntilCompleted();
-        return buffer.Status is MTLCommandBufferStatus.Completed
-            ? unit
-            : Fault.Of(RhinoReason.Unfinished, (typeof(TSelf), buffer.Status), inner: Optional(buffer.Error).Map(static error => Error.New(new NSErrorException(error))));
-    }
 
     // --- [PARAMETERS]
 

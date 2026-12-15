@@ -1,7 +1,7 @@
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.Versioning;
-using CommunityToolkit.HighPerformance;
+using Foundation;
 using Metal;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -36,10 +36,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectStack Stack) {
     public Option<OutputDepth> Depth { get; init; }
     public DisplayDevice Display { get; init; } = DisplayDevice.Srgb;
     public Gamut Working { get; init; } = Gamut.StandardRgb;
-    public int Samples { get; init; } = 32;
+    public Option<int> Samples { get; init; }
     public bool Rendering { get; init; }
-
-    private PixelContent Light => new PixelContent.Colors(AlphaConvention.Associated, new ColorEncoding(Working, new Transfer.Linear()));
 
     // --- [CONTEXT]
 
@@ -53,16 +51,15 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectStack Stack) {
            from camera in IO.lift(view.Traverse(chosen => chosen.Sized(new Size(size.Width, size.Height)).Imaging).As())
            let meters = view.Map(static chosen => (float)LengthUnit.Scale(chosen.Unit, LengthUnit.Meters))
            from lights in Document.Traverse(doc => Lit(doc)).As()
-           select new EffectContext(size, Working, Display) {
+           select Samples.Fold(new EffectContext(size, Working, Display) {
                Depth = Depth,
                Camera = camera,
                Lights = lights,
                Time = Time,
-               Samples = Samples,
                Rendering = Rendering,
                Guides = toHashMap(Stack.Needs.Guides.Filter(role => held.Exists(kept => kept == role))
                    .Map(role => (role, Scaled(role.Measured(new PixelPass.Guide(role), source, meters), source, size, Sampled(role))))),
-           };
+           }, static (context, samples) => context with { Samples = samples });
 
     private IO<SceneLights> Lit(RhinoDoc doc)
         => (from sun in use(() => doc.Lights.Sun)
@@ -111,20 +108,26 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectStack Stack) {
                Some<IProgress<double>>(new Reporting(frame.Report)))
            select (IMTLCommandBuffer)buffer;
 
+    [SupportedOSPlatform("macos")]
+    internal static Fin<Unit> Completed(IMTLCommandBuffer buffer, object subject) {
+        buffer.Commit();
+        buffer.WaitUntilCompleted();
+        return buffer.Status is MTLCommandBufferStatus.Completed
+            ? unit
+            : Fault.Of(RhinoReason.Unfinished, (subject, buffer.Status), inner: Optional(buffer.Error).Map(static error => Error.New(new NSErrorException(error))));
+    }
+
     public IO<PixelFrame> Rendered(RenderFrame frame, Option<PixelExtent> size = default)
         => from pixels in frame.Size
            from extent in IO.lift(PixelExtent.Validated(pixels.Width, pixels.Height))
            let target = size.Map(extent.Fitted).IfNone(extent)
            from channels in frame.Channels
-           from light in frame.Read(RenderWindow.StandardChannels.RGBA).Map(read => Framed(read, extent, Light))
+           from light in frame.Read(RenderWindow.StandardChannels.RGBA).Map(read => FrameLayers.Framed(read, FrameLayers.Light(Working), extent, extent))
            let held = Stack.Needs.Guides.Filter(role => channels.Holds(role.Channel)).Strict()
-           from guides in held.MapM(role => frame.Read(role.Channel.Channel).Map(read => (role, Framed(read, extent, new PixelContent.Values()))))
+           from guides in held.MapM(role => frame.Read(role.Channel.Channel).Map(read => (role, FrameLayers.Framed(read, new PixelContent.Values(), extent, extent))))
            from graph in Graph(extent, target, held)
            from rendered in PassEncoder.Rendered(graph.Root, new FramePixels(target) { Frame = light, Guides = toHashMap(guides) })
            select rendered;
-
-    private static PixelFrame Framed(Memory2D<float> read, PixelExtent extent, PixelContent content)
-        => new(default, extent, extent, content, block => read.Span.CopyTo(block));
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
