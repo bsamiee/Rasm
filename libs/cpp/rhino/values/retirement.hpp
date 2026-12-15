@@ -17,10 +17,10 @@
 #include <type_traits>
 #include <utility>
 
-#include "rhino/core/boundary.hpp"
-#include "rhino/core/status.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/outcomes.hpp"
 
-namespace rasm::rhino {
+namespace rhino::values {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -72,7 +72,7 @@ public:
 
     // --- [DISPATCH]
 
-    static auto prepare() -> std::expected<void, Refusal>;
+    static auto prepare() -> std::expected<void, Rhino_error>;
 
     static auto active() noexcept -> bool { return depth != 0U; }
 

@@ -18,14 +18,15 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/core/status.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/handles.h"
 
-namespace rasm::rhino {
+namespace rhino::values {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 template <typename Value>
-concept Outcome = requires { typename Value::value_type; } && std::same_as<Value, std::expected<typename Value::value_type, Refusal>>;
+concept Outcome = requires { typename Value::value_type; } && std::same_as<Value, std::expected<typename Value::value_type, Rhino_error>>;
 
 template <typename Value, typename... Cases>
 concept One_of = (std::same_as<Value, Cases> || ...);
@@ -50,9 +51,9 @@ template <typename Encoded, typename Decoded, std::size_t Count>
 struct Correspondence {
     std::array<Row<Encoded, Decoded>, Count> rows;
 
-    constexpr auto decode(Encoded value) const noexcept -> std::expected<Decoded, Refusal> {
+    constexpr auto decode(Encoded value) const noexcept -> std::expected<Decoded, Rhino_error> {
         const auto found = std::ranges::find(rows, value, &Row<Encoded, Decoded>::encoded);
-        return found == rows.end() ? std::unexpected{Refusal::invalid} : std::expected<Decoded, Refusal>{found->decoded};
+        return found == rows.end() ? std::unexpected{Rhino_error::invalid} : std::expected<Decoded, Rhino_error>{found->decoded};
     }
 
     constexpr auto encode(Decoded value) const noexcept -> std::optional<Encoded> {
@@ -69,8 +70,8 @@ Correspondence(Row<Encoded, Decoded>, Rest...) -> Correspondence<Encoded, Decode
 // --- [HOST_ANSWERS]
 
 template <typename Value>
-constexpr auto present(Value* _Nullable found [[clang::lifetimebound]], Refusal refusal) noexcept -> std::expected<std::reference_wrapper<Value>, Refusal> {
-    return found == nullptr ? std::unexpected{refusal} : std::expected<std::reference_wrapper<Value>, Refusal>{*found};
+constexpr auto present(Value* _Nullable found [[clang::lifetimebound]], Rhino_error refusal) noexcept -> std::expected<std::reference_wrapper<Value>, Rhino_error> {
+    return found == nullptr ? std::unexpected{refusal} : std::expected<std::reference_wrapper<Value>, Rhino_error>{*found};
 }
 
 template <typename Value>
@@ -83,14 +84,14 @@ auto decode_optional(std::optional<Given&> given, Decode decode) -> std::expecte
     return given ? std::invoke(decode, *given).transform([](Value decoded) { return std::optional<Value>{std::move(decoded)}; }) : std::expected<std::optional<Value>, typename Decoded::error_type>{};
 }
 
-constexpr auto require(bool holds, Refusal refusal) noexcept -> std::expected<void, Refusal> { return holds ? std::expected<void, Refusal>{} : std::unexpected{refusal}; }
+constexpr auto require(bool holds, Rhino_error refusal) noexcept -> std::expected<void, Rhino_error> { return holds ? std::expected<void, Rhino_error>{} : std::unexpected{refusal}; }
 
 // --- [ELEMENTS]
 
 template <typename Element>
-auto elements_of(Element* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::expected<std::span<Element>, Refusal> {
+auto elements_of(Element* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::expected<std::span<Element>, Rhino_error> {
     constexpr auto maximum = static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()) / sizeof(Element);
-    return require(count == 0 || first != nullptr, Refusal::invalid).and_then([count] { return require(count <= maximum, Refusal::out_of_range); }).transform([first, count] {
+    return require(count == 0 || first != nullptr, Rhino_error::invalid).and_then([count] { return require(count <= maximum, Rhino_error::out_of_range); }).transform([first, count] {
         return std::views::counted(first, static_cast<std::ptrdiff_t>(count));
     });
 }
@@ -102,46 +103,44 @@ auto ensure_slot(std::vector<Element>& items) -> void {
     items.reserve(items.size() == capacity ? std::max(capacity + 1U, expanded) : capacity);
 }
 
-template <std::ranges::input_range Elements,
-    std::invocable<std::ranges::range_reference_t<Elements>> Action,
-    typename Result = std::remove_cvref_t<std::invoke_result_t<Action&, std::ranges::range_reference_t<Elements>>>>
-constexpr auto try_for_each(Elements&& elements, Action action) -> Result {
-    auto refused = std::forward<Elements>(elements) | std::views::transform([&action](auto&& element) {
-        return std::views::single(std::invoke(action, std::forward<decltype(element)>(element))) | std::views::filter(std::not_fn(&Result::has_value));
-    }) | std::views::join;
-    const auto first = refused.begin();
-    return first == refused.end() ? Result{} : *first;
+template <std::ranges::input_range Rows, typename Step, typename Out = std::remove_cvref_t<std::invoke_result_t<Step&, std::ranges::range_reference_t<Rows>>>>
+constexpr auto each(Rows&& rows, Step step) -> Out {
+    return std::ranges::fold_left(
+        std::forward<Rows>(rows), Out{}, [&step](Out held, auto&& row) { return std::move(held).and_then([&] { return std::invoke(step, std::forward<decltype(row)>(row)); }); });
 }
 
-template <std::ranges::sized_range Elements,
-    std::invocable<std::ranges::range_reference_t<const Elements>> Decode,
-    typename Decoded = std::invoke_result_t<Decode&, std::ranges::range_reference_t<const Elements>>>
-auto decode_each(const Elements& elements, Decode decode) -> std::expected<std::vector<typename Decoded::value_type>, typename Decoded::error_type> {
-    std::vector<typename Decoded::value_type> values;
-    values.reserve(static_cast<std::size_t>(std::ranges::size(elements)));
-    return try_for_each(elements, [&](auto&& element) {
-        return std::invoke(decode, std::forward<decltype(element)>(element)).transform([&values](Decoded::value_type value) { values.push_back(std::move(value)); });
-    }).transform([&values] { return std::move(values); });
+template <std::ranges::sized_range Rows, typename Decode, typename Out = std::invoke_result_t<Decode&, std::ranges::range_reference_t<const Rows>>>
+constexpr auto traverse(const Rows& rows, Decode decode) -> std::expected<std::vector<typename Out::value_type>, typename Out::error_type> {
+    std::expected<std::vector<typename Out::value_type>, typename Out::error_type> seed{};
+    seed->reserve(std::ranges::size(rows));
+    return std::ranges::fold_left(rows, std::move(seed), [&decode](auto held, const auto& row) {
+        return std::move(held).and_then([&](auto values) {
+            return std::invoke(decode, row).transform([&values](auto value) {
+                values.push_back(std::move(value));
+                return std::move(values);
+            });
+        });
+    });
 }
 
 // --- [AGGREGATES]
 
 template <typename... Values>
-constexpr auto all(const std::expected<Values, Refusal>&... checks) noexcept -> std::expected<void, Refusal> {
-    const std::array<std::expected<void, Refusal>, sizeof...(checks)> results{(checks ? std::expected<void, Refusal>{} : std::unexpected{checks.error()})...};
-    const auto first = std::ranges::find_if_not(results, &std::expected<void, Refusal>::has_value);
-    return first == results.end() ? std::expected<void, Refusal>{} : *first;
+constexpr auto all(const std::expected<Values, Rhino_error>&... checks) noexcept -> std::expected<void, Rhino_error> {
+    const std::array<std::expected<void, Rhino_error>, sizeof...(checks)> results{(checks ? std::expected<void, Rhino_error>{} : std::unexpected{checks.error()})...};
+    const auto first = std::ranges::find_if_not(results, &std::expected<void, Rhino_error>::has_value);
+    return first == results.end() ? std::expected<void, Rhino_error>{} : *first;
 }
 
 template <typename Build, typename... Values>
     requires std::invocable<Build&, Values...> && Outcome<std::invoke_result_t<Build&, Values...>>
-auto build_from(Build build, std::expected<Values, Refusal>... parts) {
+auto build_from(Build build, std::expected<Values, Rhino_error>... parts) {
     return all(parts...).and_then([&] { return std::invoke(build, *std::move(parts)...); });
 }
 
 template <typename Build, typename... Values>
     requires std::invocable<Build&, Values...> && (!Outcome<std::invoke_result_t<Build&, Values...>>)
-auto build_from(Build build, std::expected<Values, Refusal>... parts) {
+auto build_from(Build build, std::expected<Values, Rhino_error>... parts) {
     return all(parts...).transform([&] { return std::invoke(build, *std::move(parts)...); });
 }
 
@@ -149,22 +148,28 @@ auto build_from(Build build, std::expected<Values, Refusal>... parts) {
 
 template <typename Enumeration>
     requires std::is_enum_v<Enumeration>
-constexpr auto enumerator_of(Enumeration value) noexcept -> std::expected<Enumeration, Refusal> {
-    return magic_enum::enum_contains(value) ? std::expected<Enumeration, Refusal>{value} : std::unexpected{Refusal::invalid};
+constexpr auto enumerator_of(Enumeration value) noexcept -> std::expected<Enumeration, Rhino_error> {
+    return magic_enum::enum_contains(value) ? std::expected<Enumeration, Rhino_error>{value} : std::unexpected{Rhino_error::invalid};
 }
 
 template <typename Enumeration, typename Cases>
     requires std::is_enum_v<Enumeration>
 constexpr auto visit_enumerator(Enumeration value, Cases cases) {
-    return magic_enum::enum_switch(cases, value, std::unexpected{Refusal::invalid});
+    return magic_enum::enum_switch(cases, value, std::unexpected{Rhino_error::invalid});
 }
 
 // --- [FLAG_SETS]
 
 template <typename Flags>
     requires std::is_enum_v<Flags>
-constexpr auto flag_set_of(Flags mask) noexcept -> std::expected<Flags, Refusal> {
-    return magic_enum::enum_flags_contains(mask) ? std::expected<Flags, Refusal>{mask} : std::unexpected{Refusal::invalid};
+constexpr auto flag_set_of(Flags mask) noexcept -> std::expected<Flags, Rhino_error> {
+    return magic_enum::enum_flags_contains(mask) ? std::expected<Flags, Rhino_error>{mask} : std::unexpected{Rhino_error::invalid};
 }
 
+}
+
+// --- [HANDLES]
+
+constexpr auto operator==(const rasm_rhino_handle& left, const rasm_rhino_handle& right) noexcept -> bool {
+    return left.index == right.index && left.generation == right.generation && left.pool == right.pool;
 }

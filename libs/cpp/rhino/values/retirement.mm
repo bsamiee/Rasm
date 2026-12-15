@@ -1,4 +1,4 @@
-#include "rhino/core/main_thread.hpp"
+#include "rhino/values/retirement.hpp"
 
 #include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFRunLoop.h>
@@ -14,10 +14,10 @@
 #include <ranges>
 #include <utility>
 
-#include "rhino/core/decoding.hpp"
-#include "rhino/core/status.hpp"
+#include "rhino/values/decoding.hpp"
+#include "rhino/values/errors.hpp"
 
-namespace rasm::rhino {
+namespace rhino::values {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -74,18 +74,18 @@ auto Protected_region::signal(CFRunLoopSourceRef _Nonnull installed) noexcept ->
     CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 
-auto Protected_region::prepare() -> std::expected<void, Refusal> {
+auto Protected_region::prepare() -> std::expected<void, Rhino_error> {
     return source_guard.run([] noexcept {
         const auto install = [] {
             CFRunLoopSourceContext context{};
             context.perform = [](void* _Nullable) noexcept { drain(); };
             auto* const created = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &context);
-            return require(created != nullptr, Refusal::out_of_memory).transform([created] {
+            return require(created != nullptr, Rhino_error::out_of_memory).transform([created] {
                 CFRunLoopAddSource(CFRunLoopGetMain(), created, kCFRunLoopCommonModes);
                 source.store(created, std::memory_order_seq_cst);
             });
         };
-        return (source.load(std::memory_order_seq_cst) == nullptr ? install() : std::expected<void, Refusal>{}).transform([] static { std::ranges::for_each(ready(), signal); });
+        return (source.load(std::memory_order_seq_cst) == nullptr ? install() : std::expected<void, Rhino_error>{}).transform([] static { std::ranges::for_each(ready(), signal); });
     });
 }
 

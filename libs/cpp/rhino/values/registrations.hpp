@@ -8,13 +8,13 @@
 #include <optional>
 #include <type_traits>
 
-#include "rhino/core/boundary.hpp"
-#include "rhino/core/decoding.hpp"
-#include "rhino/core/main_thread.hpp"
-#include "rhino/core/runtime.h"
-#include "rhino/core/status.hpp"
+#include "rhino/values/decoding.hpp"
+#include "rhino/values/errors.h"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/outcomes.hpp"
+#include "rhino/values/retirement.hpp"
 
-namespace rasm::rhino {
+namespace rhino::values {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,7 +43,7 @@ public:
 
     template <typename Event>
         requires Answering<Callbacks, Event>
-    auto ask(const Event& event) const -> std::expected<void, Refusal> {
+    auto ask(const Event& event) const -> std::expected<void, Rhino_error> {
         const Protected_region region;
         const std::shared_ptr<Guard> pin = guard_;
         return outcome_of(pin->callbacks.on(pin->callbacks.context, &event));
@@ -83,8 +83,8 @@ Registration(Callbacks) -> Registration<Callbacks>;
 
 template <Releasing Callbacks>
     requires requires(const Callbacks& callbacks) { callbacks.on != nullptr; }
-constexpr auto require_callbacks(const Callbacks& callbacks) noexcept -> std::expected<void, Refusal> {
-    return require(callbacks.on != nullptr, Refusal::invalid);
+constexpr auto require_callbacks(const Callbacks& callbacks) noexcept -> std::expected<void, Rhino_error> {
+    return require(callbacks.on != nullptr, Rhino_error::invalid);
 }
 
 }

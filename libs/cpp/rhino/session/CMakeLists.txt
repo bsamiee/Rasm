@@ -7,7 +7,7 @@ project(rasm-rhino VERSION 0.1.0 DESCRIPTION "Rhino SDK capabilities RhinoCommon
 # --- [TARGETS] --------------------------------------------------------------------------
 
 set(subsystems
-    rasm-rhino-core
+    rasm-rhino-values
     rasm-rhino-modeling
     rasm-rhino-document
     rasm-rhino-events
@@ -15,15 +15,21 @@ set(subsystems
     rasm-rhino-viewport
     rasm-rhino-interactive
 )
-add_library(rasm-rhino-objects OBJECT library.mm entries.mm)
+file(GLOB units CONFIGURE_DEPENDS "*.mm")
+file(GLOB public_headers CONFIGURE_DEPENDS "*.h")
+add_library(rasm-rhino-objects OBJECT ${units})
 set_target_properties(rasm-rhino-objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_sources(rasm-rhino-objects PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES session.hpp)
-set(public_headers "")
 foreach(subsystem IN LISTS subsystems)
     get_target_property(headers ${subsystem} HEADER_SET)
     list(APPEND public_headers ${headers})
     target_sources(rasm-rhino-objects INTERFACE $<TARGET_OBJECTS:${subsystem}>)
 endforeach()
+set_target_properties(
+    ${subsystems}
+    rasm-rhino-objects
+    PROPERTIES C_VISIBILITY_PRESET default CXX_VISIBILITY_PRESET default OBJC_VISIBILITY_PRESET default OBJCXX_VISIBILITY_PRESET default
+)
 target_compile_definitions(rasm-rhino-objects PRIVATE "$<TARGET_PROPERTY:rasm-rhino,INTERFACE_COMPILE_DEFINITIONS>")
 target_link_libraries(
     rasm-rhino-objects

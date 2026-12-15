@@ -13,7 +13,10 @@
 #include <vector>
 
 #include "bench/oracle.hpp"
-#include "rhino/core/runtime.h"
+#include "rhino/session/library.h"
+#include "rhino/values/errors.h"
+#include "rhino/values/handles.h"
+#include "rhino/values/objects.h"
 
 namespace rasm::bench {
 
@@ -29,8 +32,8 @@ struct Releases {
 inline auto open_session() -> std::unique_ptr<rasm_rhino_session, Releases<rasm_rhino_close>> {
     constexpr rasm_rhino_uuid product{.data1 = 0x395173BEU, .data2 = 0xE221U, .data3 = 0x45F3U, .data4 = {0x85U, 0x31U, 0x2AU, 0x0BU, 0x68U, 0xC9U, 0xD1U, 0x04U}};
     std::unique_ptr<rasm_rhino_session, Releases<rasm_rhino_close>> session;
-    const auto status = rasm_rhino_open(RASM_RHINO_INTERFACE_DIGEST, product, std::out_ptr(session));
-    return status == rasm_rhino_status_done ? std::move(session) : nullptr;
+    const bool opened = rasm_rhino_interface_verify(RASM_RHINO_INTERFACE_DIGEST) == rasm_rhino_status_done && rasm_rhino_open(product, std::out_ptr(session)) == rasm_rhino_status_done;
+    return opened ? std::move(session) : nullptr;
 }
 
 inline auto with_document(benchmark::State& state, auto work) -> void {

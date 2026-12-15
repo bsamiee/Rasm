@@ -702,7 +702,7 @@ local configured: Mapping<String, Step> = new {
     }
   }
   ["gersemi"] = new Dependent {
-    local definitions = List(".config/cmake", "libs/cpp/rhino/core", "tests/support/cpp")
+    local definitions = List(".config/cmake", "libs/cpp/rhino/values", "tests/support/cpp")
     glob = "**/\(cmakeFiles)"
     recheck_on = definitions.map((dir) -> "\(dir)/**/\(cmakeFiles)")
     local gersemi =

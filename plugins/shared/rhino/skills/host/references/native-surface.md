@@ -14,23 +14,20 @@ Facts hold for C++ SDK `9.4.26348.18001` and RhinoCommon `9.4.26348.18002`, whic
 Rows decide a route:
 - Managed member covers the operation -> RhinoCommon
 - `Absent`, or a limit the task meets, beside an export -> that export
-- `None` -> new export over the row's symbol, in the header of its prefix
+- `None` -> new export over the row's symbol, in the header of its concept
 
-Export prefixes name their header under `libs/cpp/rhino/`, except `input_pick_filter_register` in `document/document.h`:
+Exports sit in the header of their concept under `libs/cpp/rhino/`, which `rg -l rasm_rhino_<export> libs/cpp/rhino -g '*.h'` prints:
 
-| [INDEX] | [PREFIX]                                                              | [HEADER]                |
-| :-----: | :-------------------------------------------------------------------- | :---------------------- |
-|  [01]   | `host_`                                                               | `interactive/hosts.h`   |
-|  [02]   | `display_list_`                                                       | `interactive/lists.h`   |
-|  [03]   | `gumball_`                                                            | `interactive/gumball.h` |
-|  [04]   | `input_`                                                              | `interactive/input.h`   |
-|  [05]   | `cages_`                                                              | `modeling/cages.h`      |
-|  [06]   | `morph_`                                                              | `modeling/morphs.h`     |
-|  [07]   | `modeling_`                                                           | `modeling/modeling.h`   |
-|  [08]   | `display_`, `view_`, `depth_`, `zebra_`, `curvature_`, `draft_angle_` | `viewport/display.h`    |
-|  [09]   | `render_`, `content_`, `texture_`, `post_effect_`                     | `render/render.h`       |
-|  [10]   | `document_`                                                           | `document/document.h`   |
-|  [11]   | `events_`                                                             | `events/events.h`       |
+| [INDEX] | [FOLDER]       | [EXPORTS]                                                     |
+| :-----: | :------------- | :------------------------------------------------------------ |
+|  [01]   | `session/`     | Session lifetime and every export taking `rasm_rhino_session` |
+|  [02]   | `modeling/`    | Geometry operations on a caller's thread                      |
+|  [03]   | `document/`    | Files, snapshots, history, objects, and annotation            |
+|  [04]   | `events/`      | Event kinds and records                                       |
+|  [05]   | `render/`      | Render contents and render windows                            |
+|  [06]   | `viewport/`    | Frames, drawings, pipelines, depth, and views                 |
+|  [07]   | `interactive/` | Display lists, gestures, picks, gumball, and hosts            |
+|  [08]   | `values/`      | Records every folder above shares, without an export          |
 
 ## [02]-[INTERFACE_OBJECTS]
 

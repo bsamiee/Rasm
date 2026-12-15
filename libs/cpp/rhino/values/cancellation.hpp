@@ -1,0 +1,37 @@
+#pragma once
+
+#include <algorithm>
+#include <bit>
+
+#include "rhino/values/cancellation.h"
+#include "rhino/values/decoding.hpp"
+
+namespace rhino::values {
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class Cancellation {
+public:
+    explicit Cancellation(rasm_rhino_cancellation asked) noexcept
+        : asked_{asked} {
+        std::ranges::for_each(borrowed(terminator()), [this](ON_Terminator& asking) {
+            asking.SetTerminationQueryCallbackFunction(
+                [](ON__UINT_PTR context) static noexcept {
+                    const auto& [state, requested] = std::bit_cast<const Cancellation*>(context)->asked_;
+                    return requested(state);
+                },
+                std::bit_cast<ON__UINT_PTR>(this));
+        });
+    }
+
+    Cancellation(Cancellation&&) = delete("ON_Terminator holds this address as its callback context");
+    auto operator=(Cancellation&&) -> Cancellation& = delete("ON_Terminator holds this address as its callback context");
+
+    auto terminator() [[clang::lifetimebound]] -> ON_Terminator* _Nullable { return asked_.requested == nullptr ? nullptr : &terminator_; }
+
+private:
+    rasm_rhino_cancellation asked_;
+    ON_Terminator terminator_{};
+};
+
+}

@@ -10,15 +10,19 @@
 #include <functional>
 #include <new>
 #include <optional>
+#include <ranges>
 #include <type_traits>
 #include <utility>
 
-#include "rhino/core/runtime.h"
-#include "rhino/core/status.hpp"
+#include "rhino/values/errors.h"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/rows.h"
 
-namespace rasm::rhino {
+namespace rhino::values {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [EXCEPTIONS]
 
 template <std::invocable<rasm_rhino_status> Recover, std::invocable Operation>
 auto unpooled_catch(Recover&& recover, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> try {
@@ -61,6 +65,8 @@ auto contain(Fallback&& fallback, Operation&& operation) noexcept -> std::invoke
     return pooled_catch([&fallback](rasm_rhino_status) -> std::invoke_result_t<Operation&> { return std::forward<Fallback>(fallback); }, std::forward<Operation>(operation));
 }
 
+// --- [ENTRIES]
+
 template <typename... Lent, std::invocable<Lent&...> Work>
 auto boundary(Work&& work, std::optional<Lent&>... lent) noexcept -> rasm_rhino_status {
     return pooled_catch(std::identity{}, [&] { return (lent && ...) ? status_of(std::invoke(std::forward<Work>(work), *lent...)) : rasm_rhino_status_invalid; });
@@ -74,5 +80,9 @@ auto boundary(std::optional<Out&> out, Work&& work, std::optional<Lent&>... lent
         return (out && ... && lent) ? status_of(std::invoke(std::forward<Work>(work), *lent...), *out) : rasm_rhino_status_invalid;
     });
 }
+
+// --- [ROWS]
+
+auto deliver(const rasm_rhino_rows& receiver, std::ranges::contiguous_range auto&& rows) -> void { receiver.receive(receiver.context, std::ranges::data(rows), std::ranges::size(rows)); }
 
 }

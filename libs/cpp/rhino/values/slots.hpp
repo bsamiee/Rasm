@@ -5,7 +5,7 @@
 #include <memory>
 #include <mutex>
 
-namespace rasm::rhino {
+namespace rhino::values {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

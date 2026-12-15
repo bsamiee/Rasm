@@ -1,4 +1,4 @@
-project(rasm-rhino-core LANGUAGES CXX)
+project(rasm-rhino-values LANGUAGES CXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -32,7 +32,7 @@ endif()
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(rasm-rhino-abi INTERFACE)
-target_sources(rasm-rhino-abi INTERFACE FILE_SET HEADERS BASE_DIRS ../.. FILES status.hpp)
+target_sources(rasm-rhino-abi INTERFACE FILE_SET HEADERS BASE_DIRS ../.. FILES errors.hpp)
 target_link_libraries(rasm-rhino-abi INTERFACE rasm-handles)
 
 if(NOT build_sdk)
@@ -47,34 +47,35 @@ find_package(unordered_dense CONFIG REQUIRED GLOBAL)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(rasm-rhino-core OBJECT main_thread.mm)
-set_target_properties(rasm-rhino-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_library(rasm-rhino-values OBJECT retirement.mm)
+set_target_properties(rasm-rhino-values PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_sources(
-    rasm-rhino-core
-    PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES runtime.h
-    PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES boundary.hpp callbacks.hpp decoding.hpp interop.hpp main_thread.hpp slots.hpp
+    rasm-rhino-values
+    PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES cancellation.h errors.h geometry.h handles.h objects.h pixels.h rows.h text.h
+    PRIVATE
+        FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES cancellation.hpp decoding.hpp geometry.hpp objects.hpp outcomes.hpp pixels.hpp registrations.hpp retirement.hpp slots.hpp text.hpp
 )
-target_link_libraries(rasm-rhino-core PUBLIC rasm-rhino-abi rhino_sdk_cpp::RhCore magic_enum::magic_enum unordered_dense::unordered_dense)
+target_link_libraries(rasm-rhino-values PUBLIC rasm-rhino-abi rhino_sdk_cpp::RhCore magic_enum::magic_enum unordered_dense::unordered_dense)
 foreach(header IN LISTS rhino_sdk_cpp_PRECOMPILE_HEADERS)
-    target_precompile_headers(rasm-rhino-core PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:<${header}$<ANGLE-R>>")
+    target_precompile_headers(rasm-rhino-values PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:<${header}$<ANGLE-R>>")
 endforeach()
 
 # --- [FUNCTIONS] ------------------------------------------------------------------------
 
 function(reuse_rhino_headers target)
-    get_target_property(disabled rasm-rhino-core DISABLE_PRECOMPILE_HEADERS)
+    get_target_property(disabled rasm-rhino-values DISABLE_PRECOMPILE_HEADERS)
     if(NOT disabled)
-        target_precompile_headers(${target} REUSE_FROM rasm-rhino-core)
+        target_precompile_headers(${target} REUSE_FROM rasm-rhino-values)
     endif()
 endfunction()
 
 function(add_rhino_subsystem target)
     file(GLOB_RECURSE units CONFIGURE_DEPENDS "*.mm")
-    file(GLOB public_headers CONFIGURE_DEPENDS "*.h")
+    file(GLOB_RECURSE public_headers CONFIGURE_DEPENDS "*.h")
     file(GLOB_RECURSE private_headers CONFIGURE_DEPENDS "*.hpp")
     add_library(${target} OBJECT ${units})
     set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
     target_sources(${target} PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES ${public_headers} PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES ${private_headers})
-    target_link_libraries(${target} PRIVATE rasm-rhino-core ${ARGN})
+    target_link_libraries(${target} PRIVATE rasm-rhino-values ${ARGN})
     reuse_rhino_headers(${target})
 endfunction()

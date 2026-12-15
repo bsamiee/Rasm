@@ -29,30 +29,30 @@
 #include <vector>
 
 #include "catch2/matchers.hpp"
-#include "rhino/core/boundary.hpp"
-#include "rhino/core/callbacks.hpp"
-#include "rhino/core/main_thread.hpp"
-#include "rhino/core/runtime.h"
-#include "rhino/core/status.hpp"
+#include "rhino/values/errors.h"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/outcomes.hpp"
+#include "rhino/values/registrations.hpp"
+#include "rhino/values/retirement.hpp"
 
 namespace {
 
 using Catch::Matchers::UnorderedRangeEquals;
-using rasm::rhino::boundary;
-using rasm::rhino::contain;
-using rasm::rhino::Protected_region;
-using rasm::rhino::Refusal;
-using rasm::rhino::Registration;
 using rasm::test::expected_refusal;
 using rasm::test::expected_value;
+using rhino::values::boundary;
+using rhino::values::contain;
+using rhino::values::Protected_region;
+using rhino::values::Registration;
+using rhino::values::Rhino_error;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Outcome {
-    auto (*work)() -> std::expected<int, Refusal>;
+    auto (*work)() -> std::expected<int, Rhino_error>;
     rasm_rhino_status status;
     int output;
-    std::expected<int, Refusal> contained;
+    std::expected<int, Rhino_error> contained;
     int fallbacks;
 };
 
@@ -91,17 +91,17 @@ struct Retired : Protected_region::Retire_node {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto held() -> std::expected<int, Refusal> { return 137; }
+auto held() -> std::expected<int, Rhino_error> { return 137; }
 
-auto refused() -> std::expected<int, Refusal> { return std::unexpected{Refusal::mismatched}; }
+auto refused() -> std::expected<int, Rhino_error> { return std::unexpected{Rhino_error::mismatched}; }
 
-[[noreturn]] auto allocation_failure() -> std::expected<int, Refusal> { std::rethrow_exception(std::make_exception_ptr(std::bad_alloc{})); }
+[[noreturn]] auto allocation_failure() -> std::expected<int, Rhino_error> { std::rethrow_exception(std::make_exception_ptr(std::bad_alloc{})); }
 
-[[noreturn]] auto standard_failure() -> std::expected<int, Refusal> { std::rethrow_exception(std::make_exception_ptr(std::runtime_error{"foreign failure"})); }
+[[noreturn]] auto standard_failure() -> std::expected<int, Rhino_error> { std::rethrow_exception(std::make_exception_ptr(std::runtime_error{"foreign failure"})); }
 
-[[noreturn]] auto unknown_failure() -> std::expected<int, Refusal> { std::rethrow_exception(std::make_exception_ptr(79)); }
+[[noreturn]] auto unknown_failure() -> std::expected<int, Rhino_error> { std::rethrow_exception(std::make_exception_ptr(79)); }
 
-auto objc_failure() -> std::expected<int, Refusal> { return [[NSArray<NSNumber*> array] objectAtIndex:1].intValue; }
+auto objc_failure() -> std::expected<int, Rhino_error> { return [[NSArray<NSNumber*> array] objectAtIndex:1].intValue; }
 
 auto callbacks(Callback_state& state) -> Callbacks {
     return {
@@ -126,7 +126,7 @@ auto drain_one() -> SInt32 { return CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.
 
 constexpr std::array outcomes{
     Outcome{.work = held, .status = rasm_rhino_status_done, .output = 137, .contained = 137, .fallbacks = 0},
-    Outcome{.work = refused, .status = rasm_rhino_status_mismatched, .output = 0, .contained = std::unexpected{Refusal::mismatched}, .fallbacks = 0},
+    Outcome{.work = refused, .status = rasm_rhino_status_mismatched, .output = 0, .contained = std::unexpected{Rhino_error::mismatched}, .fallbacks = 0},
     Outcome{.work = allocation_failure, .status = rasm_rhino_status_out_of_memory, .output = 0, .contained = 29, .fallbacks = 1},
     Outcome{.work = standard_failure, .status = rasm_rhino_status_failed, .output = 0, .contained = 29, .fallbacks = 1},
     Outcome{.work = unknown_failure, .status = rasm_rhino_status_failed, .output = 0, .contained = 29, .fallbacks = 1},
@@ -150,12 +150,12 @@ TEST_CASE("boundary clears output before work, writes only a held value, and map
 
 TEST_CASE("boundary refuses an absent output or lent argument as invalid without running work", "[unit][abi]") {
     bool entered = false;
-    CHECK(boundary(std::optional<int&>{}, [&entered] -> std::expected<int, Refusal> {
+    CHECK(boundary(std::optional<int&>{}, [&entered] -> std::expected<int, Rhino_error> {
         entered = true;
         return 137;
     }) == rasm_rhino_status_invalid);
     CHECK(boundary(
-              [&entered](int&) -> std::expected<void, Refusal> {
+              [&entered](int&) -> std::expected<void, Rhino_error> {
                   entered = true;
                   return {};
               },
@@ -203,7 +203,7 @@ TEST_CASE("unregistering inside a callback keeps the adopted context alive until
     state.owner = owner;
     owner->adopt();
 
-    CHECK_THAT(owner->ask(137), expected_refusal(Refusal::declined));
+    CHECK_THAT(owner->ask(137), expected_refusal(Rhino_error::declined));
 
     CHECK(owner == nullptr);
     CHECK(state.events == std::vector{137});
@@ -308,13 +308,13 @@ TEST_CASE("a main-thread owner outside a protected region retires immediately", 
 TEST_CASE("posted work runs on the main loop in order even when an earlier task throws", "[unit][concurrency]") {
     const auto observed = std::make_shared<Retirement>();
     std::jthread worker{[observed] {
-        rasm::rhino::post([observed] {
+        rhino::values::post([observed] {
             const std::scoped_lock guard{observed->lock};
             observed->on_main_thread = CFRunLoopGetCurrent() == CFRunLoopGetMain();
             observed->ids.push_back(29);
             std::rethrow_exception(std::make_exception_ptr(std::runtime_error{"foreign failure"}));
         });
-        rasm::rhino::post([observed] {
+        rhino::values::post([observed] {
             const std::scoped_lock guard{observed->lock};
             observed->on_main_thread = observed->on_main_thread && CFRunLoopGetCurrent() == CFRunLoopGetMain();
             observed->ids.push_back(137);

@@ -2,7 +2,7 @@ if(NOT TARGET rasm-rhino-abi OR NOT TARGET rasm-test-catch2)
     return()
 endif()
 
-project(rasm-rhino-core-tests LANGUAGES CXX)
+project(rasm-rhino-values-tests LANGUAGES CXX)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -13,10 +13,10 @@ rasm_test(rasm-rhino-status-tests)
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     enable_language(OBJCXX)
     add_executable(rasm-rhino-boundary-tests boundary_callbacks_test.mm)
-    if(TARGET rasm-rhino-core)
-        target_sources(rasm-rhino-boundary-tests PRIVATE $<TARGET_OBJECTS:rasm-rhino-core>)
+    if(TARGET rasm-rhino-values)
+        target_sources(rasm-rhino-boundary-tests PRIVATE $<TARGET_OBJECTS:rasm-rhino-values>)
     else()
-        target_sources(rasm-rhino-boundary-tests PRIVATE "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/core/main_thread.mm")
+        target_sources(rasm-rhino-boundary-tests PRIVATE "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/values/retirement.mm")
     endif()
     set_target_properties(rasm-rhino-boundary-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
     target_link_libraries(rasm-rhino-boundary-tests PRIVATE rasm-rhino-abi magic_enum::magic_enum)
@@ -24,7 +24,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     rasm_test(rasm-rhino-boundary-tests TIMEOUT 30)
 endif()
 
-if(TARGET rasm-rhino-core AND TARGET rhino_sdk_cpp::Runtime)
+if(TARGET rasm-rhino-values AND TARGET rhino_sdk_cpp::Runtime)
     add_executable(rasm-rhino-interop-tests interop_test.mm)
     target_link_libraries(
         rasm-rhino-interop-tests

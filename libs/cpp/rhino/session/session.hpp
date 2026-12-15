@@ -9,77 +9,57 @@
 #include <optional>
 #include <utility>
 
-#include "rhino/core/boundary.hpp"
-#include "rhino/core/main_thread.hpp"
-#include "rhino/core/runtime.h"
-#include "rhino/core/status.hpp"
+#include "rhino/values/errors.h"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/handles.h"
+#include "rhino/values/outcomes.hpp"
+#include "rhino/values/retirement.hpp"
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-namespace rasm::rhino::scene {
+namespace rhino::document {
 
 struct State;
 
 }
 
-namespace rasm::rhino::events {
+namespace rhino::events {
 
 class State;
 
 }
 
-namespace rasm::rhino::grips {
+namespace rhino::render {
 
 class State;
 
 }
 
-namespace rasm::rhino::document {
+namespace rhino::viewport {
 
 struct State;
 
 }
 
-namespace rasm::rhino::render {
-
-class State;
-
-}
-
-namespace rasm::rhino::viewport {
+namespace rhino::interactive {
 
 struct State;
 
 }
 
-namespace rasm::rhino::ui {
-
-struct State;
-
-}
-
-namespace rasm::rhino::widgets {
-
-class State;
-
-}
-
-struct rasm_rhino_session : rasm::rhino::Protected_region::Retire_node {
+struct rasm_rhino_session : rhino::values::Protected_region::Retire_node {
     rasm_rhino_session() noexcept;
     ~rasm_rhino_session() noexcept;
 
-    std::shared_ptr<rasm::rhino::widgets::State> widgets;
-    std::shared_ptr<rasm::rhino::grips::State> grips;
-    std::unique_ptr<rasm::rhino::document::State> document;
-    std::unique_ptr<rasm::rhino::ui::State> ui;
-    std::unique_ptr<rasm::rhino::events::State> events;
-    std::unique_ptr<rasm::rhino::render::State> render;
-    std::shared_ptr<rasm::rhino::viewport::State> viewport;
-    std::shared_ptr<rasm::rhino::scene::State> scene;
+    std::unique_ptr<rhino::document::State> document;
+    std::unique_ptr<rhino::events::State> events;
+    std::unique_ptr<rhino::render::State> render;
+    std::shared_ptr<rhino::viewport::State> viewport;
+    std::shared_ptr<rhino::interactive::State> interactive;
     std::uint32_t first_pool{};
 };
 
-namespace rasm::rhino {
+namespace rhino::session {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -91,7 +71,7 @@ inline constexpr auto session_key_of = [](const rasm_rhino_session* _Nullable se
     return session == nullptr ? std::nullopt : std::optional{std::bit_cast<Session_key>(session)};
 };
 
-auto pin_session(std::optional<Session_key> session) -> std::expected<std::shared_ptr<rasm_rhino_session>, Refusal>;
+auto pin_session(std::optional<Session_key> session) -> std::expected<std::shared_ptr<rasm_rhino_session>, values::Rhino_error>;
 
 template <typename Work>
 auto with_session(std::optional<Session_key> session, Work&& work [[clang::lifetimebound]]) noexcept {
@@ -101,14 +81,14 @@ auto with_session(std::optional<Session_key> session, Work&& work [[clang::lifet
 
 template <typename... Lent, std::invocable<rasm_rhino_session&, Lent&...> Work>
 auto entry(std::optional<Session_key> session, Work&& work, std::optional<Lent&>... lent) noexcept -> rasm_rhino_status {
-    const Protected_region region;
-    return boundary(with_session(session, std::forward<Work>(work)), lent...);
+    const values::Protected_region region;
+    return values::boundary(with_session(session, std::forward<Work>(work)), lent...);
 }
 
 template <typename Out, typename... Lent, std::invocable<rasm_rhino_session&, Lent&...> Work>
 auto entry(std::optional<Session_key> session, std::optional<Out&> out, Work&& work, std::optional<Lent&>... lent) noexcept -> rasm_rhino_status {
-    const Protected_region region;
-    return boundary(out, with_session(session, std::forward<Work>(work)), lent...);
+    const values::Protected_region region;
+    return values::boundary(out, with_session(session, std::forward<Work>(work)), lent...);
 }
 
 }
