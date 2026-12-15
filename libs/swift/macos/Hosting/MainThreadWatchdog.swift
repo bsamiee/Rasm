@@ -1,71 +1,47 @@
 internal import AsyncAlgorithms
 internal import Darwin
 internal import Dispatch
+internal import Foundation
 internal import Synchronization
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct StackFrame: Hashable, Sendable {
-    let address: UInt64
-    let symbol: String?
+struct StackFrame: Hashable, Sendable, CustomStringConvertible {
     let image: String?
     let offset: UInt64
+    let symbol: String?
+
+    var description: String { [image.map { name in "\(name) +" }, "0x\(String(offset, radix: 16))", symbol].compactMap(\.self).joined(separator: " ") }
 }
 
-struct MainThreadStallSample: Equatable, Sendable {
-    let observedLatency: Duration
-    let threshold: Duration
-    let frames: [StackFrame]
+struct MainThreadStall: Equatable, Sendable {
+    enum Phase: Equatable, Sendable {
+        case blocked([StackFrame])
+        case answered
+    }
+
+    let phase: Phase
+    let latency: Duration
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 struct MainThreadWatchdog: Sendable {
-    // --- [CONFIGURATION]
-
-    struct Configuration: Equatable, Sendable {
-        static let defaultInterval: Duration = .milliseconds(250)
-        static let defaultThreshold: Duration = .milliseconds(500)
-        static let defaultCapacity = 8
-        static let defaultMaxFrames = 64
-
-        var interval: Duration
-        var threshold: Duration
-        var capacity: Int
-        var maxFrames: Int
-
-        init(interval: Duration = Self.defaultInterval, threshold: Duration = Self.defaultThreshold, capacity: Int = Self.defaultCapacity, maxFrames: Int = Self.defaultMaxFrames) {
-            self.interval = max(.nanoseconds(1), interval)
-            self.threshold = max(.zero, threshold)
-            self.capacity = max(1, capacity)
-            self.maxFrames = max(0, maxFrames)
-        }
-    }
-
     // --- [STATE]
 
-    let interval: Duration
-    let threshold: Duration
-    let capacity: Int
+    private let configuration: AppLifecycle.WatchdogConfiguration
     private let mainThread: UInt32
-    let ping: @Sendable (@escaping @Sendable () -> Void) -> Void
-    let sampler: @Sendable (UInt32) -> [StackFrame]
+    private let ping: @Sendable (@escaping @Sendable () -> Void) -> Void
+    private let sampler: @Sendable (UInt32) -> [StackFrame]
 
     init(
-        configuration: Configuration = .init(), ping: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { answer in DispatchQueue.main.async(execute: answer) },
+        _ configuration: AppLifecycle.WatchdogConfiguration = .init(), ping: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { answer in DispatchQueue.main.async(execute: answer) },
         sampler: (@Sendable (UInt32) -> [StackFrame])? = nil
     ) {
-        let maxFrames = configuration.maxFrames
-        (interval, threshold, capacity, self.ping) = (configuration.interval, configuration.threshold, configuration.capacity, ping)
-        self.sampler = sampler ?? { thread in Self.sampleThread(thread, maxFrames: maxFrames) }
+        (self.configuration, self.ping) = (configuration, ping)
+        self.sampler = sampler ?? { thread in Self.sampleThread(thread, maxFrames: configuration.maxFrames) }
         mainThread = pthread_main_np() == 1 ? unsafe pthread_mach_thread_np(pthread_self()) : 0
     }
-
-    init(
-        interval: Duration = Configuration.defaultInterval, threshold: Duration = Configuration.defaultThreshold, capacity: Int = Configuration.defaultCapacity,
-        maxFrames: Int = Configuration.defaultMaxFrames, ping: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { answer in DispatchQueue.main.async(execute: answer) },
-        sampler: (@Sendable (UInt32) -> [StackFrame])? = nil
-    ) { self.init(configuration: Configuration(interval: interval, threshold: threshold, capacity: capacity, maxFrames: maxFrames), ping: ping, sampler: sampler) }
 
     // --- [MONITORING]
 
@@ -73,8 +49,8 @@ struct MainThreadWatchdog: Sendable {
     private static let pointerAuthenticationMask: UInt64 = 0x0000_7FFF_FFFF_FFFF
     private static let maximumFrameLimit = 128
 
-    func samples<C: Clock<Duration> & Sendable>(clock: C = SuspendingClock()) -> AsyncStream<MainThreadStallSample> {
-        let (stream, continuation) = AsyncStream.makeStream(of: MainThreadStallSample.self, bufferingPolicy: .bufferingNewest(capacity))
+    func stalls<C: Clock<Duration> & Sendable>(clock: C = SuspendingClock()) -> AsyncStream<MainThreadStall> {
+        let (stream, continuation) = AsyncStream.makeStream(of: MainThreadStall.self, bufferingPolicy: .bufferingNewest(configuration.sampleBufferCapacity))
         let heartbeat = Mutex<(answered: C.Instant?, thread: UInt32)>((nil, mainThread))
         let monitor = Task(executorPreference: Self.queue) {
             func send(at instant: C.Instant) -> C.Instant {
@@ -82,14 +58,18 @@ struct MainThreadWatchdog: Sendable {
                 ping { heartbeat.withLock { beat in beat = (clock.now, unsafe pthread_mach_thread_np(pthread_self())) } }
                 return instant
             }
-            _ = await AsyncTimerSequence(interval: interval, clock: clock).reduce((sent: send(at: clock.now), reported: false)) { previous, now in
+            _ = await AsyncTimerSequence(interval: configuration.interval, clock: clock).reduce((sent: send(at: clock.now), reported: false)) { previous, now in
                 let (answered, thread) = heartbeat.withLock { $0 }
                 let latency = previous.sent.duration(to: answered ?? now)
-                let unreported = !previous.reported && latency >= threshold
-                let frames: [StackFrame]? = unreported ? (answered == nil ? sampler(thread) : []) : nil
-                let emit: (() -> Void)? = frames.map { frames in { continuation.yield(MainThreadStallSample(observedLatency: latency, threshold: threshold, frames: frames)) } }
+                let phase: MainThreadStall.Phase? =
+                    switch (answered, latency >= configuration.threshold, previous.reported) {
+                    case (nil, true, false): .blocked(sampler(thread))
+                    case (.some, true, _): .answered
+                    case (nil, _, true), (_, false, _): nil
+                    }
+                let emit: (() -> Void)? = phase.map { phase in { continuation.yield(MainThreadStall(phase: phase, latency: latency)) } }
                 emit?()
-                return answered.map { _ in (sent: send(at: now), reported: false) } ?? (previous.sent, previous.reported || unreported)
+                return answered.map { _ in (sent: send(at: now), reported: false) } ?? (previous.sent, previous.reported || phase != nil)
             }
         }
         continuation.onTermination = { _ in monitor.cancel() }
@@ -100,7 +80,7 @@ struct MainThreadWatchdog: Sendable {
 
     static func stripPointerAuthentication(_ address: UInt64) -> UInt64 { address & pointerAuthenticationMask }
 
-    static func sampleThread(_ thread: UInt32, maxFrames: Int = Configuration.defaultMaxFrames) -> [StackFrame] {
+    static func sampleThread(_ thread: UInt32, maxFrames: Int = AppLifecycle.WatchdogConfiguration.defaultMaxFrames) -> [StackFrame] {
         #if arch(arm64)
             var token = mach_port_t(MACH_PORT_NULL)
             var state = arm_thread_state64_t()
@@ -145,8 +125,8 @@ struct MainThreadWatchdog: Sendable {
                         return unsafe symbol
                     } ?? (unsafe Dl_info())
                 return StackFrame(
-                    address: address, symbol: unsafe info.dli_sname.map { name in unsafe String(cString: name) }, image: unsafe info.dli_fname.map { path in unsafe String(cString: path) },
-                    offset: unsafe info.dli_saddr.map { start in address - min(address, UInt64(UInt(bitPattern: start))) } ?? 0)
+                    image: unsafe info.dli_fname.map { path in unsafe URL(filePath: String(cString: path)).lastPathComponent },
+                    offset: address - min(address, UInt64(UInt(bitPattern: unsafe info.dli_fbase))), symbol: unsafe info.dli_sname.map { name in unsafe String(cString: name) })
             }
         #else
             []

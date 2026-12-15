@@ -36,30 +36,30 @@ struct MainThreadWatchdogTests {
     @Test func emitsStallSampleWhenMainThreadPingExceedsThreshold() async {
         let clock = TestClock()
         let probe = ControlledHeartbeatProbe(clock: clock, delay: .milliseconds(600))
-        let frames = [StackFrame(address: 0x1234, symbol: "main", image: "WindowServer", offset: 4)]
-        let watchdog = MainThreadWatchdog(interval: .milliseconds(100), threshold: .milliseconds(500), ping: probe.pingMainThread, sampler: { _ in frames })
-        let stream = watchdog.samples(clock: clock)
+        let frames = [StackFrame(image: "WindowServer", offset: 4, symbol: "main")]
+        let watchdog = MainThreadWatchdog(.init(interval: .milliseconds(100), threshold: .milliseconds(500)), ping: probe.pingMainThread, sampler: { _ in frames })
+        let stream = watchdog.stalls(clock: clock)
         let consumer = Task { await stream.first { _ in true } }
 
         await clock.advance(by: .milliseconds(100))
         await clock.advance(by: .milliseconds(600))
         let sample = await consumer.value
 
-        expectNoDifference(sample, MainThreadStallSample(observedLatency: .milliseconds(500), threshold: .milliseconds(500), frames: frames))
+        expectNoDifference(sample, MainThreadStall(phase: .blocked(frames), latency: .milliseconds(500)))
     }
 
     @Test func honorsSubTenMillisecondIntervalsAndStopsEmittingOnceRecovered() async {
         let clock = TestClock()
         let probe = ControlledHeartbeatProbe(clock: clock, delay: .milliseconds(6))
-        let watchdog = MainThreadWatchdog(interval: .milliseconds(4), threshold: .milliseconds(5), ping: probe.pingMainThread)
-        let stream = watchdog.samples(clock: clock)
+        let watchdog = MainThreadWatchdog(.init(interval: .milliseconds(4), threshold: .milliseconds(5)), ping: probe.pingMainThread)
+        let stream = watchdog.stalls(clock: clock)
         let consumer = Task { await stream.first { _ in true } }
 
         await clock.advance(by: .milliseconds(4))
         await clock.advance(by: .milliseconds(6))
         let sample = await consumer.value
 
-        expectNoDifference(sample, MainThreadStallSample(observedLatency: .milliseconds(6), threshold: .milliseconds(5), frames: []))
+        expectNoDifference(sample, MainThreadStall(phase: .answered, latency: .milliseconds(6)))
     }
 
     @Test func sampleThreadCapturesRealFramesForBackgroundThreadAndIgnoresNullPort() {
@@ -79,7 +79,7 @@ struct MainThreadWatchdogTests {
 
         #if arch(arm64)
             #expect(!frames.isEmpty)
-            #expect(frames.allSatisfy { frame in frame.address != 0 })
+            #expect(frames.allSatisfy { frame in frame.image != nil })
         #endif
     }
 }

@@ -8,6 +8,7 @@ internal import Files
 internal import Foundation
 internal import Instrumentation
 public import Logging
+internal import OTelSemanticConventions
 internal import Processes
 public import ServiceLifecycle
 internal import System
@@ -183,16 +184,18 @@ public import UnixSignals
     }
 
     private static func diagnostics(to logger: Logger, watchdog configuration: WatchdogConfiguration) -> ClosureService {
-        let watchdog = MainThreadWatchdog(
-            configuration: MainThreadWatchdog.Configuration(
-                interval: configuration.interval, threshold: configuration.threshold, capacity: configuration.sampleBufferCapacity, maxFrames: configuration.maxFrames))
+        let watchdog = MainThreadWatchdog(configuration)
         return ClosureService {
             logCrashReports(to: logger)
-            await watchdog.samples().cancelOnGracefulShutdown().forEach { sample in
-                let stack = sample.frames.map { frame in frame.symbol ?? "0x\(String(frame.address, radix: 16))" }.joined(separator: "\n")
-                logger.warning(
-                    "Main thread stalled",
-                    metadata: ["duration": "\(sample.observedLatency, privacy: .public)", "threshold": "\(sample.threshold, privacy: .public)", "stack": "\(stack, privacy: .private)"])
+            await watchdog.stalls().cancelOnGracefulShutdown().forEach { stall in
+                let (message, stack): (Logger.Message, Logger.MetadataValue?) =
+                    switch stall.phase {
+                    case .blocked(let frames): ("Main thread stalled", "\(frames.map(\.description).joined(separator: "\n"), privacy: .public)")
+                    case .answered: ("Main thread recovered", nil)
+                    }
+                let metadata: Logger.Metadata = ["duration": "\(stall.latency, privacy: .public)", "threshold": "\(configuration.threshold, privacy: .public)", OTelAttribute.code.stacktrace: stack]
+                    .compactMapValues(\.self)
+                logger.warning(message, metadata: metadata)
             }
             try await gracefulShutdown()
         }
