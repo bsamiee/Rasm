@@ -29,7 +29,7 @@ from ...data._rna.snapshots import Snapshot
 from ...files._sessions import saved
 from ...nodes._trees import nested
 from .._outputs.paths import OutputPath
-from .._view_layers.passes import layer_of, PassFlags, soloed, used
+from .._view_layers.passes import assign_use, layer_of, PassFlags, solo_uses, used
 from .engines import samples, Tile
 from .followups import reserved
 from .plans import Dispatcher, JobScope, Plan, PLAN_DECODER, PrepareArguments, QueuePreferences, ranged, Refused, REFUSED_DECODER, scene_of, Sent, SENT_DECODER
@@ -117,7 +117,6 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
                     else Ok(None)
                 )
                 values = option.of_optional(scope.values).map(lambda snapshot: snapshot.apply(scene).outcome).default_value(Ok(None))
-                layer = option.of_optional(scope.layer).map(lambda name: layer_of(scene, name).map(soloed)).default_value(Ok(None))
 
                 def placed(path: OutputPath) -> Outcome[OutputPath]:
                     version = scope.version
@@ -140,7 +139,8 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
                     seq.iter(scope_output)(node for tree in effects for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile))
                     return path
 
-                def located(active: bpy.types.ViewLayer) -> Outcome[Job]:
+                def located(active: bpy.types.ViewLayer, uses: tuple[tuple[bpy.types.ViewLayer, bool], ...]) -> Outcome[Job]:
+                    seq.iter(assign_use)(uses)
                     with bpy.context.temp_override(view_layer=active):
                         return (
                             dispatcher.framed
@@ -149,8 +149,13 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
                             .bind(lambda parts: written(scene, *parts))
                         )
 
-                chosen = option.of_optional(scope.layer).map(lambda name: layer_of(scene, name)).default_with(lambda: rooted(bpy.types.ViewLayer, bpy.context))
-                return paired(camera, values, layer).bind(lambda _: chosen.bind(located))
+                chosen = (
+                    option
+                    .of_optional(scope.layer)
+                    .map(lambda name: layer_of(scene, name).map(lambda found: (found, solo_uses(found))))
+                    .default_with(lambda: rooted(bpy.types.ViewLayer, bpy.context).map(lambda active: (active, ())))
+                )
+                return paired(camera, values, chosen).bind(lambda parts: located(*parts[2]))
 
         return called(bpy.ops.wm.open_mainfile, {"filepath": str(source)}).bind(lambda _: scene_of(scope.scene)).bind(opened)
 

@@ -38,7 +38,7 @@ from ...ui._layout.values import Captured, menu_key, Store
 from .._outputs.framing import Framed, FrameSize
 from .._outputs.paths import OutputPath, today
 from .._outputs.results import animation_files, RENDER_ORIGINS, still_files
-from .._view_layers.passes import layer_of, soloed, used
+from .._view_layers.passes import assign_use, layer_of, solo_uses, used
 from .._view_layers.routing import PassRouting, RoutingRow
 from .engines import Tile
 
@@ -136,21 +136,19 @@ def render_scope(scene: bpy.types.Scene, layer: Option[bpy.types.ViewLayer]) -> 
     """Holds the producing scene, native interface lock, and layer policy."""
     settings = scene.render
     locked, single = settings.use_lock_interface, settings.use_single_layer
-    uses = tuple((held, held.use) for held in scene.view_layers) if layer.is_some() else ()
-
-    def reused(held: tuple[bpy.types.ViewLayer, bool]) -> None:
-        owner, active = held
-        owner.use = active
+    solo = layer.map(solo_uses).default_value(())
+    uses = tuple((held, held.use) for held, _ in solo)
 
     def restored() -> None:
-        seq.iter(reused)(uses)
+        seq.iter(assign_use)(uses)
         settings.use_single_layer = single
         settings.use_lock_interface = locked
 
     with ExitStack() as rollback:
         rollback.callback(restored)
         settings.use_lock_interface = True
-        settings.use_single_layer = layer.map(soloed).is_some() or single
+        settings.use_single_layer = layer.is_some() or single
+        seq.iter(assign_use)(solo)
         with bpy.context.temp_override(scene=scene):
             active = bpy.context.view_layer
             chosen = layer.default_with(lambda: active if active is not None and active.use else next(iter(used(scene)), scene.view_layers[0]))

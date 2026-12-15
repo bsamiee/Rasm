@@ -220,10 +220,21 @@ def layer_of(scene: bpy.types.Scene, name: str) -> Outcome[bpy.types.ViewLayer]:
     return catch(lambda: scene.view_layers[name], exception=KeyError)().map_error(lambda cause: Fault.of(Reason.ABSENT, scene.view_layers, cause, member=name))
 
 
+def solo_uses(layer: bpy.types.ViewLayer) -> tuple[tuple[bpy.types.ViewLayer, bool], ...]:
+    """Returns each layer of the given layer's scene paired with the `use` rendering the given layer alone."""
+    return tuple((held, held == layer) for scene in id_data(bpy.types.Scene, layer).to_list() for held in scene.view_layers)
+
+
+def assign_use(entry: tuple[bpy.types.ViewLayer, bool], /) -> None:
+    """Writes the paired `use` to its layer."""
+    layer, use = entry
+    layer.use = use
+
+
 def soloed(layer: bpy.types.ViewLayer) -> bool:
     """Turns `use` on for the given layer alone, answering whether any layer's `use` changed."""
-    changed = tuple(held for scene in id_data(bpy.types.Scene, layer).to_list() for held in scene.view_layers if held.use != (held == layer))
-    seq.iter(lambda held: setattr(held, "use", held == layer))(changed)
+    changed = tuple((held, use) for held, use in solo_uses(layer) if held.use != use)
+    seq.iter(assign_use)(changed)
     return bool(changed)
 
 
@@ -354,9 +365,11 @@ __all__ = [
     "LightSlot",
     "PassFlags",
     "PassRequest",
+    "assign_use",
     "layer_listing",
     "layer_of",
     "required",
+    "solo_uses",
     "soloed",
     "spread",
     "synced",
