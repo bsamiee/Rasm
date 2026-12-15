@@ -28,7 +28,6 @@
 #include "rhino/interactive/hosts/dispatch.hpp"
 #include "rhino/interactive/hosts/overlay.hpp"
 #include "rhino/interactive/lists/motions.h"
-#include "rhino/interactive/lists/parts.h"
 #include "rhino/interactive/lists/pools.h"
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/interactive/scene/formats.hpp"
