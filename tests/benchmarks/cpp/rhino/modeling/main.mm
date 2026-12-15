@@ -18,6 +18,5 @@ auto rasm::bench::register_benchmarks() -> void {
             rows, [&](const auto& row) { benchmark::RegisterBenchmark(row.first, work, row.second)->ArgName(dimension)->RangeMultiplier(scale)->Range(first, last)->Complexity(benchmark::oAuto); });
     };
     benchmark::RegisterBenchmark("modeling/points_morph/lattice", modeling::points_morph)->ArgName("points")->RangeMultiplier(10)->Range(1000, 1'000'000)->Complexity(benchmark::oAuto);
-    family(modeling::edge_slider_track, std::array{std::pair{"modeling/edge_slider_track/absolute", true}, std::pair{"modeling/edge_slider_track/relative", false}}, "edges", 8, 512, 4);
     family(modeling::cage_refine, std::array{std::pair{"modeling/cage_refine/r", std::int32_t{0}}, std::pair{"modeling/cage_refine/t", std::int32_t{2}}}, "side", 4, 32, 2);
 }
