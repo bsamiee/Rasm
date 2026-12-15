@@ -32,6 +32,7 @@ Names follow these rules in every language:
 |  [08]   | TypeScript  | TypeScript coding guidelines   | `oxlint`                | `unicorn/filename-case`, `taraz/error-class-name`         |
 |  [09]   | Java        | Google Java Style Guide        | `pmd check`             | `*NamingConventions`, `GenericsNaming`                    |
 |  [10]   | PowerShell  | PowerShell approved verbs      | `Invoke-ScriptAnalyzer` | `PSUseApprovedVerbs`, `PSUseSingularNouns`                |
+|  [11]   | Bash        | None                           | None                    | None, as ShellCheck reads no casing                       |
 
 ## [02]-[CSHARP]
 
@@ -39,7 +40,7 @@ C# code, RhinoCommon and Grasshopper plug-ins included, takes these forms:
 - `PascalCase`: types, namespaces, methods, properties, events, constants, enum members, record parameters (`RenderQueue`)
 - `camelCase`: parameters, locals, and primary constructor parameters of classes and structs (`sampleCount`)
 - `_camelCase`: private and internal instance fields (`_sampleCount`)
-- `s_camelCase`: private and internal static fields, `t_camelCase` for thread-static ones (`s_cache`)
+- `s_camelCase`: private and internal static fields (`s_cache`)
 - `I` prefix for interfaces and `T` prefix for type parameters (`IRenderer`, `TValue`)
 - Acronyms of 2 letters stay capitals and longer ones take word casing (`IOStream`, `HtmlNode`)
 - Files take the name of the type they hold (`RenderQueue.cs`)
@@ -99,3 +100,30 @@ TypeScript takes these forms, enforced by `oxlint` (`unicorn/filename-case`, `ta
 - `camelCase`: functions, methods, properties, parameters, and locals (`sampleCount`)
 - `UPPER_SNAKE_CASE`: module-scope literal constants (`MAX_SAMPLES`)
 - `#camelCase`: ES private class fields and methods (`#formatValue`), omitting `I` prefixes on interfaces and `_` prefixes on private members
+
+## [09]-[JAVA]
+
+Java takes these forms, enforced by `pmd check` and `javac`:
+- `PascalCase`: classes, interfaces, records, and enums (`CallSites`)
+- `camelCase`: methods, fields, parameters, and locals (`entryPoint`)
+- `UPPER_SNAKE_CASE`: `static final` constants (`MAX_DEPTH`)
+- One capital letter: type parameters (`T`)
+- Files take the name of their top-level class, as `javac` requires (`CallSites.java`)
+
+## [10]-[BASH]
+
+Bash has no language guide, and takes the forms of `docs/functional/Bash.md`, which no checker enforces:
+- `<Record>.<verb>`: functions grouped by the record or module they serve, `main` for the entry point (`Order.sync`)
+- `PascalCase`: `declare -A` and `declare -a` tables named for their record (`Fault`)
+- `UPPER_CASE`: `readonly` scalars and exported variables (`REVISION`)
+- `snake_case`: locals, and `_` prefixes combinator locals a caller's name can shadow (`_ref`)
+- `kebab-case` file names (`sign-server.sh`)
+
+## [11]-[CHECKER_RULES]
+
+Rule identifiers name the defect shape their checker reports, in the form each host takes:
+- `ast-grep` ids take `no-<shape>`, with a `-<language>` suffix only when more than one language checks the shape (`no-type-alias-swift`)
+- Oxlint and Stylelint product rules take `taraz/<kebab-case>` from their module (`taraz/error-class-name`)
+- Roslyn descriptors take a `TRZ<NNNN>` ID in their category's range, and their documentation page the descriptor's name (`NestingDepth.md`)
+- Dylint lints take the `UPPER_SNAKE_CASE` constant their module declares, reported in `snake_case` (`nested_logic`)
+- Refurb checks take a `TRZ<NNN>` code and a `kebab-case` name from their module (`control-statements`)

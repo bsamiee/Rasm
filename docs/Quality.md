@@ -37,7 +37,7 @@ Rows turn off for one reason each, in every language:
 |  [01]   | Size, count, or complexity limit                | `max-*`, Ruff `too-many-*`, Clippy `too_many_lines`, `CA1502`             |
 |  [02]   | Another tool owns the defect                    | `no-undef` (tsc), Ruff `undefined-name` (ty), `*-no-vendor-prefix`        |
 |  [03]   | Refuses expression forms code is written in     | `no-ternary`, `unicorn/no-array-reduce`, Clippy `option_if_let_else`      |
-|  [04]   | Moves code away from its one caller             | `unicorn/consistent-function-scoping`, Ruff `lambda-assignment`           |
+|  [04]   | Moves code away from its one caller             | `unicorn/consistent-function-scoping`, Ruff `f-string-in-exception`       |
 |  [05]   | Demands a declaration or comment no reader uses | `CS1591`, Clippy `missing_errors_doc`, `explicit-function-return-type`    |
 |  [06]   | Asks for a form another owner refuses           | Clippy `type_complexity` (Dylint `TYPE_ALIAS`), `redundant_pub_crate`     |
 |  [07]   | Replaces native members with longer equals      | `effecttsgo/prefer-effect-array`, `effecttsgo/prefer-effect-string`       |
@@ -59,16 +59,16 @@ False positives change the rule, and code stays as written:
 
 Suppression comments are findings outside the scoped forms each language accepts:
 
-| [INDEX] | [LANGUAGE] | [REFUSED_BY]                                                       | [ACCEPTED]                           |
-| :-----: | :--------- | :----------------------------------------------------------------- | :----------------------------------- |
-|  [01]   | TypeScript | `no-warning-comments`, `respectEslintDisableDirectives`            | None                                 |
-|  [02]   | CSS        | `ignoreDisables`                                                   | None                                 |
-|  [03]   | C#         | `TRZ3120` over `#pragma warning` and `SuppressMessage`             | None                                 |
-|  [04]   | Rust       | Clippy `allow_attributes`, `allow_attributes_without_reason`       | `#[expect(<lint>, reason = "..")]`   |
-|  [05]   | Python     | Ruff `PGH003`, `PGH004`, `RUF100`, `respect-type-ignore-comments`  | `ty: ignore[<rule>]`, `noqa: <code>` |
-|  [06]   | Swift      | SwiftLint `blanket_disable_command`, `superfluous_disable_command` | `swiftlint:disable:next <rule>`      |
-|  [07]   | C++        | None                                                               | `NOLINT` comments                    |
-|  [08]   | `ast-grep` | `--error=unused-suppression`                                       | `ast-grep-ignore: <rule>`            |
+| [INDEX] | [LANGUAGE] | [REFUSED_BY]                                                                | [ACCEPTED]                                   |
+| :-----: | :--------- | :-------------------------------------------------------------------------- | :------------------------------------------- |
+|  [01]   | TypeScript | `no-warning-comments`, `respectEslintDisableDirectives`                     | None                                         |
+|  [02]   | CSS        | `ignoreDisables`                                                            | None                                         |
+|  [03]   | C#         | `TRZ3120` over `#pragma warning` and `SuppressMessage`                      | None                                         |
+|  [04]   | Rust       | Clippy `allow_attributes`, `allow_attributes_without_reason`                | `#[expect(<lint>, reason = "..")]`           |
+|  [05]   | Python     | Ruff `PGH003`, `RUF100`, `RUF105`, `RUF106`, `respect-type-ignore-comments` | `ruff: ignore[<rule>]`, `ty: ignore[<rule>]` |
+|  [06]   | Swift      | SwiftLint `blanket_disable_command`, `superfluous_disable_command`          | `swiftlint:disable:next <rule>`              |
+|  [07]   | C++        | None                                                                        | `NOLINT` comments                            |
+|  [08]   | `ast-grep` | `--error=no-suppress-all`, `--error=unused-suppression`                     | `ast-grep-ignore: <rule>`                    |
 
 Rules failing a condition, each found by asking what an author does to silence it:
 
@@ -84,24 +84,31 @@ Rules failing a condition, each found by asking what an author does to silence i
 |  [08]   | Rule below error severity, or with suppressions          | Nothing, its report stays         | Error, or row off with its reason      |
 |  [09]   | Rule whose fix adds lines or names                       | Longer code passing the rule      | Fix that shortens, or no fix           |
 
-Nesting depth counts levels of logic (branch, loop, closure, conditional expression), and a depth rule turns on only beside a one-reader rule of its language refusing the extracted function. Native depth rows counting blocks alone stay off, naming the custom rule.
+Nesting depth counts levels of logic (branch, loop, closure, conditional expression), and a depth rule turns on only beside a one-reader rule of its language refusing the extracted function. Native depth rows counting blocks alone stay off (`max-depth`, Ruff `too-many-nested-blocks`, PMD `AvoidDeeplyNestedIfStmts`), and each depth rule has its pair:
+
+| [INDEX] | [LANGUAGE] | [DEPTH]                              | [ONE_READER]           |
+| :-----: | :--------- | :----------------------------------- | :--------------------- |
+|  [01]   | C#         | `TRZ3047`                            | `TRZ3001`, `TRZ3015`   |
+|  [02]   | Rust       | Dylint `NESTED_LOGIC`                | Dylint `SINGLE_READER` |
+|  [03]   | Python     | `ast-grep` `no-fourth-nesting-level` | Refurb `TRZ106`        |
 
 ## [03]-[AST_GREP]
 
 `ast-grep` matches syntax trees with no scope, symbol, or type resolution, and owns syntax shapes no rule API reaches:
-- Statement control flow in Swift, Bash, C++ (Objective-C++ and Metal included), and Python, and type aliases in Swift and C++
-- SDK traps grouped by framework (Swift frameworks, Blender `bpy`)
+- Statement control flow in Swift, Bash, and C++ (Objective-C++ and Metal included), nesting depth in Python, and type aliases in Swift and C++
+- SDK traps of Swift frameworks, grouped by framework
 - Metal shaders and headers they include, as `clang-tidy` parses no MSL
-- Python shapes refurb cannot reach, as PEP 723 scripts outside each uv member build no typed program
 - Bash that ShellCheck never reads, in JSON command strings `languageInjections` hand to Bash rules
 - Duplicate JSON keys, and rule files of `ast-grep` itself
 
 `ast-grep` never checks prose, comments, string content, Markdown, or names, as the `prose` step, compilers, native linters, and checker products read them with more context. Checks reading types, symbols, or resolved names go to a rule API, as a syntax pattern misreads aliased imports, re-exports, and shadowed names:
-- Languages with a rule API (TypeScript, CSS, C#, Rust, Python) take new rules there, and `ast-grep` keeps what that API misses
-- Rules state one construct with a message naming the replacement, and shared matchers sit in `utilDirs` per language
+- Languages with a rule API (TypeScript, CSS, C#, Rust, Python, Java) take new rules there, and `ast-grep` keeps what that API misses
+- Rules state one construct with a `message` naming the replacement and no `note`, which SARIF and short reports drop (`no-note`)
+- Shared matchers sit in `utilDirs` per language, and `nx run rasm:test--ast-grep` runs each rule's cases under `testConfigs`
 - `sgconfig.yml` languages pick each rule's files from every file `hk` passes, and SARIF output brings rule ids to diagnostics
 - `hk fix` writes rule fixes through `ast-grep scan --update-all`, so each `fix` holds in every file its rule reads, embedded Bash included
-- `outlineRules` catalogs serve `ast-grep outline` reads apart from checks, over grammars `sgconfig.yml` registers as custom languages
+- `outlineRules` catalogs serve `ast-grep outline` reads apart from checks, extending built-in `cpp`, `java`, and `yaml` and each custom language
+- Custom languages load grammars newer than ast-grep bundles, as Bash 5.3 substitutions parse in the custom `bashlang` grammar alone
 
 ## [04]-[LANGUAGES]
 
@@ -142,7 +149,7 @@ Each checker reads one kind of input and owns defects visible in it:
 |  [07]   | `publint`                   | Packed archive                     | `exports`, `imports`, and entry files a consumer resolves |
 
 - Effect defects belong to `effecttsgo` rows of oxlint, and `@effect/language-service` serves editor inlays alone
-- Third-party plugin rows derive from the plugin's rule list, minus rules needing parser services oxlint lacks
+- Third-party plugin rows derive from each plugin's rule list, minus rules needing parser services oxlint lacks
 - Plugin rules receive syntax and scopes without types, so a defect needing types goes to `effecttsgo` or a type-aware native rule
 
 ### [04.2]-[CSS]
@@ -153,30 +160,35 @@ Owners in order: Stylelint core row, plugin row, Stylelint plugin product rule, 
 
 Owners in order: compiler, SDK analyzer row, analyzer package row, `BannedSymbols` row, Roslyn analyzer product rule:
 - Analyzer product rules cover host packages no vendor covers (LanguageExt, Thinktecture, Mapperly, RhinoCommon, Grasshopper 2, Eto)
+- `BannedSymbols.txt` bans members everywhere, `BannedSymbols.Library.txt` in libraries alone, and `BannedSymbols.Rhino.txt` in Rhino hosts
 - File-based apps sit outside every project, so `hk` step `dotnet-file-apps` builds and styles each one
 
 ### [04.4]-[RUST]
 
-Owners in order: rustc lint, Clippy lint or `clippy.toml` key, Dylint lint, review.
+Owners in order: rustc lint, Clippy lint or `clippy.toml` key, Dylint lint, review. Levels sit at `warn` and `build.warnings = "deny"` fails each command on any finding, as a crate with findings still writes the `rmeta` its dependents check against.
 
 ### [04.5]-[PYTHON]
 
 Owners in order: `ty`, `mypy`, Ruff, refurb plugin, `ast-grep`, review. Checkers divide by what each one resolves:
 - `ty` owns types per uv root, and `mypy` owns what `ty` lacks (explicit `Any`, `Any` returned through a typed boundary, `exhaustive-match`)
 - Ruff owns syntax, style, and members banned by name, and `flake8-tidy-imports` owns lazy and eager import lists
-- `refurb` runs the refurb plugin product over a `mypy` build, so aliased imports and re-exports report and untyped receivers stay silent
+- `refurb` checks a `mypy` build for control flow, aliases, re-exports, existence tests, and `bpy` traps, skipping untyped receivers
 - Ruff `D` and `DOC` stay on, as `help()` and `__doc__` read docstrings at run time
-- `vulture` reports dead private names, as public names are API, through `hk` outside uv members and Nx inside them
+- `vulture` reports dead private names, as public names are API
+- `hk` steps run `mypy`, `refurb`, and `vulture` on files outside every uv member, each PEP 723 script against its own lock
 
 ### [04.6]-[SWIFT]
 
-Owners in order: compiler, swift-format, SwiftLint, `ast-grep`, review. `plutil` checks property lists and entitlements, and `xcprojformatter` formats Xcode project files.
+Owners in order: compiler, swift-format, SwiftLint, `ast-grep`, review:
+- `swift-format` owns trailing commas through `multilineTrailingCommaBehavior`
+- `plutil` checks property lists and entitlements, and `xcprojformatter` formats Xcode project files
 
 ### [04.7]-[CPP]
 
 Owners in order: compiler warnings of `.config/cmake/package.cmake`, clang-tidy check, `CustomChecks` matcher, `ast-grep`, review:
 - `CustomChecks` matchers run as `custom-*` checks, naming included, and hold each shape whose test reads a type
 - `ast-grep` keeps what a matcher cannot see (macros, Metal) and shapes one syntax tree shows (alias, loop, generic arm beside named ones)
+- Lists end without a trailing comma, which pins clang-format to one element per line: `EnumTrailingComma` clears enums, `clang-tidy` the rest
 - Metal shaders take the compiler, its analyzer, and a search of AIR for recursion, which Nx `analyze` and `hk` step `metal` share
 
 ### [04.8]-[CROSS_LANGUAGE]
@@ -184,6 +196,8 @@ Owners in order: compiler warnings of `.config/cmake/package.cmake`, clang-tidy 
 Checkers reading every language own facts no one file shows:
 - `jscpd` matches token runs across source, tests, and CSS, and outside tests compares structure with local names and literals normalized
 - `nx conformance:check` owns dependency direction, targets, test layout, and tsconfig and export maps over the project graph
+- `prose` owns comments in every language, refusing all but dividers and tool directives in code, and literal Default_Ignorable code points
+- Ruff, rustc, and Clippy keep the invisible code points they report in their own language (zero width space, bidirectional controls)
 
 ### [04.9]-[DATA_AND_TEXT]
 
@@ -204,7 +218,8 @@ Remaining file kinds hold one checker each:
 
 `hk` checks the files Git reports changed, and Nx runs project targets over declared inputs and the project graph:
 - Formatters and checkers reading one file are `hk` steps alone
-- Checkers reading a type program, a built dependency, a package archive, or the project graph are Nx `check` targets alone
+- Checkers reading a type program, a built dependency, a package archive, or the project graph are Nx `check` targets inside projects
+- Files outside every project (PEP 723 scripts, file-based apps) take those checkers through `hk` steps, as no Nx target reads them
 - `oxlint` and Stylelint run in both, `hk` linting and fixing changed files and Nx `check` covering each project
 - `hk` step `tsc` runs `nx affected` over `build--tsc` and `check--tsc`, so consumers in other programs are checked
 - CI runs no check, as both runners give the same result locally
@@ -232,10 +247,11 @@ Checker products extend one host each (oxlint, Stylelint, Roslyn, Dylint, refurb
 
 ### [06.1]-[RULE_SET]
 
-Products publish one rule set, every rule on as an error:
+Products publish one rule set, every rule on at the level failing its host's run:
 - One config derives a row for every rule from the plugin's own registry, with no preset, tier, or recommended flag
 - Oxlint enables a plugin rule only through a row naming it, so the product exports that config, its plugin path absolute
 - Roslyn descriptors are `Error` and enabled by default, and the package includes no `.globalconfig`, preset, or option
+- Dylint lints declare `Warn`, which the consuming workspace's Cargo `build.warnings = "deny"` fails
 - Product configs hold host rows their rules supersede or depend on, and repository policy stays in the repository config
 - Capability only grows: a rule merges where it shares another's algorithm and deletes with its replacing check named
 
@@ -249,7 +265,7 @@ Rules share one definition shape per product:
 - Decisions read nodes, symbols, and types, and source text reaches messages and fix text alone
 - Names resolve to symbols once per compilation or file, and a per-node name comparison is a defect
 - Roslyn ID ranges follow categories, a rule moving category takes a new ID, and compilation-end reports take their own descriptor
-- Release tracking files list every shipped and unshipped ID
+- Roslyn release tracking files (`AnalyzerReleases.Shipped.md`, `AnalyzerReleases.Unshipped.md`) list every descriptor ID of their product
 
 ### [06.3]-[SHARED_LAYER]
 

@@ -37,6 +37,7 @@
 
     <rule ref="category/java/design.xml">
         <!-- Size, count, coupling, and complexity metrics push single-caller method extraction -->
+        <exclude name="AvoidDeeplyNestedIfStmts" />
         <exclude name="CognitiveComplexity" />
         <exclude name="CouplingBetweenObjects" />
         <exclude name="CyclomaticComplexity" />

@@ -90,6 +90,33 @@ local function refusedPathsTest(refused: List<String>, accepted: List<String>): 
   }
 }
 
+local function outsideMembers(run: String): Dependent = new Dependent {
+  glob = "**/*.py"
+  workspace_indicator = "pyproject.toml"
+  cache = true
+  recheck_on = List("**/pyproject.toml", "**/*.py.lock")
+  depends = "ruff-format"
+  shell = "bash -o errexit -o pipefail -c"
+  check = new CommandSpec {
+    command =
+      #"""
+      [ "{{workspace}}" = . ] || exit 0
+      declare -A groups
+      for file in {{files}}; do
+        python=$(uv sync --locked --quiet --script "$file" 2>/dev/null && uv python find --script "$file" || uv python find)
+        groups[$python]+="$file"$'\n'
+      done
+      status=0
+      for python in "${!groups[@]}"; do
+        mapfile -t files <<< "${groups[$python]%$'\n'}"
+        \#(run) || status=$?
+      done
+      exit "$status"
+      """#
+    effect = "read"
+  }
+}
+
 local function tomlStrings(text: String, keys: String): List<String> =
   Regex(#"(?ms)^(?:\#(keys))\s*=\s*\[(.*?)\]"#)
     .findMatchesIn(text)
@@ -151,7 +178,15 @@ local configured: Mapping<String, Step> = new {
     check = new CommandSpec {
       command = new Command {
         argv =
-          List("ast-grep", "scan", "--error=unused-suppression", "--format", "sarif", "{{files}}")
+          List(
+            "ast-grep",
+            "scan",
+            "--error=no-suppress-all",
+            "--error=unused-suppression",
+            "--format",
+            "sarif",
+            "{{files}}",
+          )
       }
       effect = "read"
     }
@@ -285,7 +320,7 @@ local configured: Mapping<String, Step> = new {
         "plugins/shared/writing/skills/prose/scripts/prose.py",
       )
     glob =
-      "**/*.{md,py,sh,nix,toml,yml,yaml,cs,ts,mts,cts,tsx,js,jsx,json,jsonc,java,swift,sql,lua,rs}"
+      "**/*.{md,py,sh,nix,toml,yml,yaml,cs,ts,mts,cts,tsx,js,jsx,json,jsonc,java,swift,sql,lua,rs,c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,tpp,m,mm,metal,css}"
     exclude = "docs/research/**"
     batch = true
     cache = true
@@ -494,6 +529,17 @@ local configured: Mapping<String, Step> = new {
     }
     diagnostic_format = Builtins.ty.diagnostic_format
   }
+  ["mypy"] = (
+    outsideMembers(
+      #"mypy --cache-dir "${CACHE_DIR:?}/mypy/scripts" --python-executable "$python" "${files[@]}""#,
+    )
+  ) {
+    diagnostic_format = Builtins.mypy.diagnostic_format
+  }
+  ["refurb"] =
+    outsideMembers(
+      #"MYPY_CACHE_DIR="${CACHE_DIR:?}/refurb/scripts" refurb "${files[@]}" -- -n0 --python-executable "$python""#,
+    )
   ["vulture"] = new Dependent {
     glob = "**/*.py"
     workspace_indicator = "pyproject.toml"
@@ -897,11 +943,12 @@ hooks {
         [name] = (step) {
           depends =
             let (declared = step.depends)
-              (if (declared is String) List(declared) else declared as List<String>)
-              .filter((dependency) ->
-              let (check = configured.getOrNull(dependency)?.check)
-                check is CommandSpec && check.effect == "write"
-            )
+              (if (declared is String) List(declared) else declared as List<String>).filter((
+                dependency,
+              ) ->
+                let (check = configured.getOrNull(dependency)?.check)
+                  check is CommandSpec && check.effect == "write"
+              )
         }
       }
     }

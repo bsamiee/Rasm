@@ -2,8 +2,8 @@
 # /// script
 # requires-python = ">=3.15"
 # dependencies = [
-#     "anyio", "msgspec", "pyromark", "regex", "wcwidth", "tree-sitter", "tree-sitter-bash", "tree-sitter-c-sharp", "tree-sitter-java", "tree-sitter-javascript", "tree-sitter-json",
-#     "tree-sitter-lua", "tree-sitter-nix", "tree-sitter-python", "tree-sitter-rust", "tree-sitter-sql", "tree-sitter-swift", "tree-sitter-toml", "tree-sitter-typescript", "tree-sitter-yaml",
+#     "anyio", "msgspec", "pyromark", "regex", "wcwidth", "tree-sitter", "tree-sitter-bash", "tree-sitter-c-sharp", "tree-sitter-cpp", "tree-sitter-css", "tree-sitter-java", "tree-sitter-javascript", "tree-sitter-json",
+#     "tree-sitter-lua", "tree-sitter-nix", "tree-sitter-objc", "tree-sitter-python", "tree-sitter-rust", "tree-sitter-sql", "tree-sitter-swift", "tree-sitter-toml", "tree-sitter-typescript", "tree-sitter-yaml",
 # ]
 #
 # [tool.uv]
@@ -54,6 +54,7 @@ class _Rule(StrEnum):
     ORPHAN = "subsection `{subject}`: before any section"
     ORDER = "section `{subject}`: out of order"
     COMMENT = "comment `{subject}`: no divider or directive"
+    INVISIBLE = "invisible `{subject}`: write its escape"
 
 
 type _Span = tuple[int, int]
@@ -67,7 +68,7 @@ type _Parsed = tuple[tuple[_Block, ...], tuple[_Table, ...], tuple[_Inline, ...]
 _COLUMNS = 150
 _DIVIDER_WIDTH = 90
 _LINE_COMMENT = re.compile(r"(?P<marker>[!\"#%&'()*,\-./:;?@\[\\\]_{}]+) (?P<body>--- (?P<label>\[[^\]]+\])(?P<fill> -+)?|\S.*)")
-_DIRECTIVE = re.compile(r"@[a-z]|[a-z][a-z0-9-]*(?::|-(?:ignore|disable|enable|expect-error|nocheck)\b| (?:disable|enable)\b)|noqa\b|<(?:reference|amd-module)\b|Copyright \S|SPDX-License-Identifier:")
+_DIRECTIVE = re.compile(r"@[a-z]|[a-z][a-z0-9-]*(?::|-(?:ignore|disable|enable|expect-error|nocheck)\b| (?:disable|enable)\b)|noqa\b|NOLINT(?:NEXTLINE|BEGIN|END)?\b|clang-format (?:off|on)\b|IWYU pragma:|<(?:(?:reference|amd-module)\b|auto-generated ?/>)|Copyright \S|SPDX-License-Identifier:")
 _LEADER = re.compile(r"(?P<chain>\[[^\]]*\](?:-\[[^\]]*\])*)(?:\((?P<path>[^)]*)\):|:?) ")
 _LABEL = re.compile(r"\[[^\]]*\]")
 _TERMINAL = re.compile(r"(?<=[^\s.,;!?])[.,;!?]+$")
@@ -77,6 +78,9 @@ _NUMBER = re.compile(r"\d+(?:\.\w+)+\.(?= )")
 _UNESCAPED_PIPE = re.compile(r"(?<!\\)(?:\\\\)*\|")
 _TRAILING_PIPE = re.compile(r"(?<!\\)(?:\\\\)*\|$")
 _LUA_LONG_COMMENT = re.compile(r"^--\[=*\[")
+_DELIMITERS = re.compile(r"^/[/*]+[ \t]*|[ \t]*\*+/$")
+_BIDI_CONTROLS = "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+_DIRECTIVE_ARGUMENT = re.compile(r"\s(?P<comment>//.*)$")
 _ALIGNS: frozendict[str, tuple[str, str]] = frozendict({"Center": (":-:", "^"), "Right": ("-:", ">")})
 _BLOCK_STARTS = frozenset({"MetadataBlock", "CodeBlock", "HtmlBlock", "Heading", "Paragraph", "List", "BlockQuote", "Table"})
 _LEAF_KINDS: frozendict[str | None, _BlockKind] = frozendict({"Table": "table", "MetadataBlock": "front_matter", "HtmlBlock": "html_block", None: "hr"})
@@ -95,6 +99,7 @@ class _Comment(msgspec.Struct, frozen=True, gc=False):
     text: str
     value: str = ""
     full: bool = False
+    tail: str = ""
 
 
 class _Line(msgspec.Struct, frozen=True, gc=False):
@@ -107,6 +112,7 @@ class _Code(_Line, frozen=True, gc=False):
     doc_end: bool = False
     colon_end: bool = False
     comment: _Comment | None = None
+    refused: tuple[str, ...] = ()
 
 
 class _Inline(msgspec.Struct, frozen=True, gc=False):
@@ -163,6 +169,10 @@ class _Grammar(msgspec.Struct, frozen=True, gc=False):
     statement: re.Pattern[str] | None = None
     nested: bool = False
     lua_long: bool = False
+    strict: bool = False
+    sequential: bool = False
+    tail: str = ""
+    foreign: str = ""
 
 
 class _Source(msgspec.Struct, frozen=True, dict=True):
@@ -190,6 +200,24 @@ class _Source(msgspec.Struct, frozen=True, dict=True):
 @cache
 def _emoji() -> Callable[[str, str], str]:
     return regex.compile(r"(?(DEFINE)(?<emoji>\p{Extended_Pictographic}[\p{Emoji_Modifier}\ufe0f]*\u200d?)) (?&emoji)+|(?&emoji)+ ?").sub
+
+
+@cache
+def _invisible() -> Callable[[str], Iterator[regex.Match[str]]]:
+    return regex.compile(
+        r"(?(DEFINE)(?<emoji>\p{Extended_Pictographic}[\ufe0e\ufe0f]?\p{Emoji_Modifier}?))"
+        r"(?&emoji)(?:\u200d(?&emoji))+|\U0001f3f4[\U000e0020-\U000e007e]+\U000e007f|\P{Default_Ignorable_Code_Point}[\ufe00-\ufe0f\U000e0100-\U000e01ef]|(?<=[\p{L}\p{M}])[\u200c\u200d](?=[\p{L}\p{M}])|(?P<hidden>\p{Default_Ignorable_Code_Point})"
+    ).finditer
+
+
+def _hidden(texts: Iterable[str], foreign: str, /) -> Iterator[_Finding]:
+    return (
+        _Finding(n, _Rule.INVISIBLE, f"U+{ord(found['hidden']):04X}")
+        for n, text in enumerate(texts)
+        if not text.isascii()
+        for found in _invisible()(text)
+        if found["hidden"] and found["hidden"] not in foreign
+    )
 
 
 def _strip_emoji(text: str, /) -> str:
@@ -562,7 +590,7 @@ def _ts_engine(language: str, query: str) -> tuple[tree_sitter.Parser, tree_sitt
 
 
 def _lexed(g: _Grammar, ts: tuple[str, ...]) -> tuple[tuple[_Code, ...], tuple[_Span, ...]]:
-    match any(line.lstrip().startswith((g.marker, "#!")) for line in ts):
+    match any(line.lstrip().startswith((g.marker, "#!")) or (g.strict and "/" in line) for line in ts):
         case False:
             return tuple(_Code(t, n) for n, t in enumerate(ts)), ()
     j = "".join(f"{t}\n" for t in ts)
@@ -571,6 +599,16 @@ def _lexed(g: _Grammar, ts: tuple[str, ...]) -> tuple[tuple[_Code, ...], tuple[_
     cap = tree_sitter.QueryCursor(query).captures(parser.parse(raw).root_node)
     ok = lambda r, c: r < len(ts) and c == len(ts[r][: (i := _indent(ts[r]))].encode()) and (s := ts[r][i:]).startswith((g.marker, "#!")) and (not g.lua_long or not _LUA_LONG_COMMENT.match(s))
     c_rows = {n.start_point.row for n in cap.get("comment", ()) if ok(n.start_point.row, n.start_point.column)}
+    owned = lambda n: ok(n.start_point.row, n.start_point.column) and not n.text.startswith(f"{g.marker}{g.marker[-1]}".encode())
+    loose = (
+        *((n.start_point.row, n.text.decode()) for n in cap.get("comment", ()) if g.strict and not owned(n)),
+        *((n.start_point.row, found["comment"]) for n in cap.get("argument", ()) if b'"' not in n.text and (found := _DIRECTIVE_ARGUMENT.search(n.text.decode()))),
+    )
+    refused = {
+        row: bodies
+        for row, run in groupby(sorted(loose), key=lambda pair: pair[0])
+        if (bodies := tuple(body for _, text in run if not _DIRECTIVE.match(body := _DELIMITERS.sub("", text.split("\n", 1)[0]))))
+    }
     b_nodes, col_nodes = sorted(cap.get("bracket", ()), key=lambda n: n.start_byte), cap.get("colon", ())
     m_lines = masked.split("\n")[:-1] if masked is not j else ts
     starts = _line_starts(raw) if b_nodes or col_nodes else ()
@@ -581,19 +619,21 @@ def _lexed(g: _Grammar, ts: tuple[str, ...]) -> tuple[tuple[_Code, ...], tuple[_
     chomped = tuple((a, (b := n.end_point.row) - int(n.end_point.column == 0 and b > a)) for n in cap.get("scalar", ()) if (a := n.start_point.row) < len(ts) and ts[a].rstrip().endswith("+"))
 
     def parse_c(t: str) -> _Comment:
-        ind = t[: _indent(t)]
-        match _LINE_COMMENT.fullmatch(t.strip()):
+        ind, tail = t[: _indent(t)], g.tail if g.tail and t.rstrip().endswith(g.tail.strip()) else ""
+        match _LINE_COMMENT.fullmatch(t.strip().removesuffix(tail.strip()).rstrip()):
             case None:
                 return _Comment("other", t)
             case re.Match() as found if found["label"]:
                 lbl, full = _label(found["label"]), found["fill"] is not None and (g.nested or not ind)
                 divider = f"{ind}{found['marker']} --- {lbl}"
-                return _Comment("divider", f"{divider} -".ljust(_DIVIDER_WIDTH, "-") if full else divider, lbl, full)
+                return _Comment("divider", f"{divider} -".ljust(_DIVIDER_WIDTH - len(tail), "-") if full else divider, lbl, full, tail)
             case found:
                 m, body = found["marker"], found["body"]
-                return _Comment("other", f"{ind}{m} {body}") if len(m) > len(g.marker) or _DIRECTIVE.match(body) else _Comment("prose", f"{ind}{m} {_strip_emoji(body)}", body)
+                return _Comment("other", f"{ind}{m} {body}", tail=tail) if len(m) > len(g.marker) or _DIRECTIVE.match(body) else _Comment("prose", f"{ind}{m} {_strip_emoji(body)}", body, tail=tail)
 
-    lines = tuple(_Code(t, n, stacks[bisect_left(offsets, starts[n])] if offsets else "", n in doc_rows, n in col_rows, parse_c(t) if n in c_rows else None) for n, t in enumerate(ts))
+    lines = tuple(
+        _Code(t, n, stacks[bisect_left(offsets, starts[n])] if offsets else "", n in doc_rows, n in col_rows, parse_c(t) if n in c_rows else None, refused.get(n, ())) for n, t in enumerate(ts)
+    )
 
     def scope(sec: int, ln: _Code) -> int:
         i = _indent(ln.text)
@@ -601,7 +641,7 @@ def _lexed(g: _Grammar, ts: tuple[str, ...]) -> tuple[tuple[_Code, ...], tuple[_
 
     nested = (
         tuple(
-            replace(ln, comment=_Comment("divider", c.text.rstrip("-").rstrip(), c.value)) if s >= 0 and (c := ln.comment) and c.kind == "divider" and c.full and _indent(ln.text) > s else ln
+            replace(ln, comment=replace(c, text=c.text.rstrip("-").rstrip(), full=False)) if s >= 0 and (c := ln.comment) and c.kind == "divider" and c.full and _indent(ln.text) > s else ln
             for ln, s in zip(lines, accumulate(lines, scope, initial=-1))
         )
         if g.nested
@@ -642,16 +682,22 @@ def _grammars() -> frozendict[str, _Grammar]:
     py_mask = partial(re.sub, r"(?m)^# /// [a-zA-Z0-9-]+$\s(?:^#(?:| .*)$\s)+^# ///$", lambda b: re.sub(r"[^\n]", " ", b[0]))
     py_gaps = (_block_opening, partial(_bracketed, "([{", ""), _top_level, beside(r"^\s", pred=lambda ln: ln.doc_end))
     yml_gaps = (lambda d, a, _: any(s <= a <= e for s, e in d.chomped), beside(r":$", pred=lambda ln: ln.colon_end))
+    c_family = partial(
+        code, query="(comment) @comment (preproc_arg) @argument", gaps=(beside(r"[{[(]$|^\s*(?:(?:public|protected|private)\s*|case\b.*|default\s*):$"),), strict=True, sequential=True
+    )
     cs = re.compile(
         r"(?!\[|(?:global\s+)?using\b|namespace\b|extern\b|(?:(?:public|internal|private|protected|file|static|sealed|abstract|partial|readonly|unsafe|ref|new)\s+)*(?:class|record|struct|interface|enum|delegate)\b)\S"
     )
     return frozendict({
-        ".py": _Grammar("python", '(comment) @comment ["(" ")" "[" "]" "{" "}"] @bracket (expression_statement (string) @doc)', mask=py_mask, gaps=py_gaps),
+        ".py": _Grammar("python", '(comment) @comment ["(" ")" "[" "]" "{" "}"] @bracket (expression_statement (string) @doc)', mask=py_mask, gaps=py_gaps, foreign=f"\u200b{_BIDI_CONTROLS}"),
         ".sh": _Grammar("bash"),
         ".nix": _Grammar("nix", nested=True),
         ".toml": _Grammar("toml", prose=True, gaps=(beside(r"^\[.*\]$|\[$"),)),
         **dict.fromkeys((".yml", ".yaml"), _Grammar("yaml", '(comment) @comment ":" @colon (block_scalar) @scalar', prose=True, gaps=yml_gaps)),
-        ".cs": code("c_sharp", statement=cs),
+        ".cs": code("c_sharp", statement=cs, strict=True),
+        **dict.fromkeys((".c", ".cc", ".cpp", ".cppm", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".ixx", ".tpp", ".mm", ".metal"), c_family("cpp")),
+        ".m": c_family("objc"),
+        ".css": _Grammar("css", marker="/*", gaps=(beside(r"\{$"),), strict=True, tail=" */"),
         **dict.fromkeys((".ts", ".mts", ".cts"), ecma("typescript:language_typescript")),
         ".tsx": ecma("typescript:language_tsx"),
         **dict.fromkeys((".js", ".jsx"), ecma("javascript")),
@@ -660,7 +706,7 @@ def _grammars() -> frozendict[str, _Grammar]:
         ".swift": code("swift", "[(comment) (shebang_line)] @comment", gaps=(beside(r"\{$"),)),
         ".sql": _Grammar("sql", marker="--"),
         ".lua": _Grammar("lua", "[(comment) (hash_bang_line)] @comment", marker="--", gaps=(beside(r"\bfunction\b.*\)$|\b(?:then|do|else|repeat)$|[{[(]$"),), lua_long=True),
-        ".rs": code("rust", '[(line_comment) (shebang)] @comment ["(" ")" "[" "]" "{" "}"] @bracket', gaps=(beside(r"^(?!\s*(?:pub(?:\([^)]*\))?\s+)?mod\b).*[{[(]$"), partial(_bracketed, "([", "{"))),
+        ".rs": code("rust", '[(line_comment) (shebang)] @comment ["(" ")" "[" "]" "{" "}"] @bracket', gaps=(beside(r"^(?!\s*(?:pub(?:\([^)]*\))?\s+)?mod\b).*[{[(]$"), partial(_bracketed, "([", "{")), foreign=f"\u200b\u00ad\u2060{_BIDI_CONTROLS}"),
     })
 
 
@@ -712,11 +758,12 @@ def _divider_spacing(doc: _Source) -> Iterator[_Edit]:
 def _source_findings(doc: _Source) -> Iterator[_Finding]:
     sections = [(n, d) for n, d in doc.dividers if d.full]
     firsts = {d.value: n for n, d in reversed(sections)}
-    yield from (_Finding(n, _Rule.REPEATED, d.value) for n, d in sections if firsts[d.value] != n)
+    yield from (_Finding(n, _Rule.REPEATED, d.value) for n, d in sections if firsts[d.value] != n and not doc.grammar.sequential)
     yield from (_Finding(n, _Rule.ORPHAN, d.value) for n, d in takewhile(lambda pair: not pair[1].full, doc.dividers))
     exempt = lambda idx, n: idx == 0 and doc.grammar.statement is not None and doc.grammar.statement.match(next((t for t in doc.texts[n + 1 :] if t.strip()), "")) is not None
     ranks = [(n, d.value, -1 if exempt(idx, n) else doc.order[d.value]) for idx, (n, d) in enumerate(sections) if d.value in doc.order]
     yield from (_Finding(n, _Rule.ORDER, label) for (n, label, rank), hi in zip(ranks, accumulate((r for *_, r in ranks), max, initial=-1)) if rank < hi)
+    yield from (_Finding(n, _Rule.COMMENT, body) for n, ln in enumerate(doc.lines) for body in ln.refused)
     match doc.grammar.prose:
         case False:
             yield from (_Finding(n, _Rule.COMMENT, c.value) for n, ln in enumerate(doc.lines) if (c := ln.comment) and c.kind == "prose")
@@ -747,7 +794,9 @@ _MD_FIXES: tuple[Callable[[_Markdown], Iterable[_Edit]], ...] = (
 )
 _SRC_FIXES: tuple[Callable[[_Source], Iterable[_Edit]], ...] = (
     lambda d: (
-        (n, n + 1, (_TERMINAL.sub("", c.text) if c.kind == "prose" and (not b or b.kind != "prose") else c.text,)) for n, (c, b) in enumerate(pairwise((*(x.comment for x in d.lines), None))) if c
+        (n, n + 1, (f"{_TERMINAL.sub('', c.text) if c.kind == 'prose' and (not b or b.kind != 'prose') else c.text}{c.tail}",))
+        for n, (c, b) in enumerate(pairwise((*(x.comment for x in d.lines), None)))
+        if c
     ),
     _empty_sections,
     _lone_subsections,
@@ -762,11 +811,11 @@ def _lint_one(path: Path, order: frozendict[str, int], *, fix: bool) -> tuple[tu
     match path.suffix:
         case ".md":
             doc = reduce(_applied, _MD_FIXES, _Markdown(path, tuple(map(_Line, texts, count()))))
-            findings = _markdown_findings(doc)
+            findings = (*_markdown_findings(doc), *_hidden(doc.texts, ""))
         case suffix:
             g = _grammars()[suffix]
             doc = reduce(_applied, _SRC_FIXES, _Source(path, g, order, *_lexed(g, texts)))
-            findings = _source_findings(doc)
+            findings = (*_source_findings(doc), *_hidden(doc.texts, g.foreign))
     match fix, doc.edits:
         case True, edits if edits:
             path.write_text("".join(f"{t}\n" for t in doc.texts), encoding="utf-8")
