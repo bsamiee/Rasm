@@ -3,13 +3,35 @@
 
     <PropertyGroup Label="Package Metadata">
         <Version>0.1.0</Version>
-        <Description>Eto host for Rasm.UI scenes: a drawable surface, native controls, popups, input, and host theme</Description>
+        <Description>Pane hosts of Rasm.UI interfaces over AppKit with Metal and over Eto</Description>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Compiler">
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Platform References">
+        <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Compiler">
+        <PackageReference Include="PolySharp" PrivateAssets="all" />
+    </ItemGroup>
+
+    <ItemGroup Label="Platform References">
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
+        <PackageReference Include="Microsoft.Win32.SystemEvents" />
+        <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
+    </ItemGroup>
+
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
+    </ItemGroup>
+
+    <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="Thinktecture.Runtime.Extensions" />
     </ItemGroup>
 
     <ItemGroup Label="Time">

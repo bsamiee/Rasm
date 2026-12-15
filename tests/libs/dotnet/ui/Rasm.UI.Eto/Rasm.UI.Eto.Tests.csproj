@@ -2,7 +2,11 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Tests of Rasm.UI.Eto input projection and Eto scene hosting</Description>
+        <Description>Tests of Rasm.UI.Eto raster pane hosting</Description>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Platform References">
+        <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
     </PropertyGroup>
 
     <PropertyGroup Label="Eto Host">

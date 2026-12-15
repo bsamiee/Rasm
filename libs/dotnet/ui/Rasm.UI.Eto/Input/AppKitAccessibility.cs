@@ -1,0 +1,118 @@
+using System.Globalization;
+using System.Reflection;
+using System.Runtime.Versioning;
+using AppKit;
+using CoreGraphics;
+using Foundation;
+using ObjCRuntime;
+using Rasm.UI.Accessibility;
+using Rasm.UI.Editing;
+using Rasm.UI.Input;
+using Rasm.UI.Styling;
+using SkiaSharp;
+
+namespace Rasm.UI.Eto.Input;
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+[SupportedOSPlatform("macos"), Register("RasmAppKitAccessibility")]
+internal sealed class AppKitAccessibility : NSAccessibilityElement {
+
+    // --- [STATE]
+
+    private static readonly HashMap<AccessRole, (NSString Role, Option<NSString> Subrole)> s_roles = HashMap<AccessRole, (NSString Role, Option<NSString> Subrole)>(
+        (AccessRole.Text, (NSAccessibilityRoles.StaticTextRole, None)), (AccessRole.Image, (NSAccessibilityRoles.ImageRole, None)), (AccessRole.Heading, (NSAccessibilityRoles.HeadingRole, None)),
+        (AccessRole.Link, (NSAccessibilityRoles.LinkRole, None)), (AccessRole.Button, (NSAccessibilityRoles.ButtonRole, None)), (AccessRole.MenuButton, (NSAccessibilityRoles.MenuButtonRole, None)),
+        (AccessRole.PopUpButton, (NSAccessibilityRoles.PopUpButtonRole, None)), (AccessRole.Disclosure, (NSAccessibilityRoles.DisclosureTriangleRole, None)),
+        (AccessRole.CheckBox, (NSAccessibilityRoles.CheckBoxRole, None)), (AccessRole.Switch, (NSAccessibilityRoles.CheckBoxRole, NSAccessibilitySubroles.SwitchSubrole)),
+        (AccessRole.Radio, (NSAccessibilityRoles.RadioButtonRole, None)), (AccessRole.Tab, (NSAccessibilityRoles.RadioButtonRole, NSAccessibilitySubroles.TabButtonSubrole)),
+        (AccessRole.ListItem, (NSAccessibilityRoles.GroupRole, None)), (AccessRole.TreeItem, (NSAccessibilityRoles.RowRole, NSAccessibilitySubroles.OutlineRowSubrole)),
+        (AccessRole.GridCell, (NSAccessibilityRoles.CellRole, None)), (AccessRole.MenuItem, (NSAccessibilityRoles.MenuItemRole, None)), (AccessRole.Slider, (NSAccessibilityRoles.SliderRole, None)),
+        (AccessRole.Handle, (NSAccessibilityRoles.HandleRole, None)), (AccessRole.Separator, (NSAccessibilityRoles.SplitterRole, None)), (AccessRole.TextBox, (NSAccessibilityRoles.TextFieldRole, None)),
+        (AccessRole.ProgressBar, (NSAccessibilityRoles.ProgressIndicatorRole, None)), (AccessRole.Group, (NSAccessibilityRoles.GroupRole, None)),
+        (AccessRole.ScrollArea, (NSAccessibilityRoles.ScrollAreaRole, None)), (AccessRole.Status, (NSAccessibilityRoles.StaticTextRole, None)),
+        (AccessRole.Dialog, (NSAccessibilityRoles.GroupRole, NSAccessibilitySubroles.DialogSubrole)), (AccessRole.Popover, (NSAccessibilityRoles.PopoverRole, None)),
+        (AccessRole.Tooltip, (NSAccessibilityRoles.HelpTagRole, None)), (AccessRole.Toolbar, (NSAccessibilityRoles.ToolbarRole, None)), (AccessRole.RadioGroup, (NSAccessibilityRoles.RadioGroupRole, None)),
+        (AccessRole.TabList, (NSAccessibilityRoles.TabGroupRole, None)), (AccessRole.List, (NSAccessibilityRoles.ListRole, None)), (AccessRole.Tree, (NSAccessibilityRoles.OutlineRole, None)),
+        (AccessRole.Row, (NSAccessibilityRoles.RowRole, None)), (AccessRole.Grid, (NSAccessibilityRoles.TableRole, None)), (AccessRole.Menu, (NSAccessibilityRoles.MenuRole, None)));
+
+    private static readonly HashMap<Act, string> s_named = toHashMap(toSeq(typeof(Act).GetFields(BindingFlags.Public | BindingFlags.Static))
+        .Choose(static field => Optional(field.GetValue(null) as Act).Map(act => (act, field.Name))));
+
+    private static readonly Seq<Act> s_native = [Act.Press, Act.Increment, Act.Decrement, Act.ShowMenu, Act.Cancel, Act.Confirm, Act.Delete];
+
+    private readonly Func<Act, bool> _performed;
+
+    internal AppKitAccessibility(Func<Act, bool> performed) => _performed = performed;
+
+    internal AppKitAccessibility(NativeHandle handle) : base(handle) => _performed = static _ => false;
+
+    // --- [SPEECH]
+
+    internal Unit Voiced(AccessibilityNode node, NSObject parent, SKPoint origin, Seq<NSObject> children, bool secret) {
+        (AccessibilityParent, AccessibilityFrameInParentSpace) = (parent, new CGRect(node.Frame.Left - origin.X, node.Frame.Top - origin.Y, node.Frame.Width, node.Frame.Height));
+        Option<AccessValue> value = node.Spoken.Value.Filter(_ => !secret);
+        Option<AccessValue.Ranged> ranged = value.Bind(static held => held switch {
+            AccessValue.Ranged spanned => Some(spanned),
+            AccessValue.Text or AccessValue.Point => None,
+        });
+        AccessibilityRole = s_roles.Find(node.Role).Map(static held => held.Role.ToString()).IfNone(static () => NSAccessibilityRoles.UnknownRole.ToString());
+        AccessibilitySubrole = s_roles.Find(node.Role).Bind(static held => held.Subrole).Map(static subrole => subrole.ToString()).ValueUnsafe();
+        (AccessibilityLabel, AccessibilityHelp) = (node.Spoken.Label.ValueUnsafe(), node.Spoken.Help.ValueUnsafe());
+        (AccessibilityEnabled, AccessibilityFocused, AccessibilitySelected) = (!node.Phase.Has(StyleState.Disabled), node.Phase.Has(StyleState.Focused), node.Phase.Has(StyleState.Chosen));
+        AccessibilityValue = value.Map(static NSObject (held) => held switch {
+            AccessValue.Ranged spanned => NSNumber.FromDouble(spanned.Value),
+            AccessValue.Text or AccessValue.Point => new NSString(held.Spoken(CultureInfo.CurrentUICulture)),
+        }).ValueUnsafe();
+        AccessibilityValueDescription = value.Map(static held => held.Spoken(CultureInfo.CurrentUICulture)).ValueUnsafe();
+        AccessibilityMinValue = ranged.Map(static NSObject (held) => NSNumber.FromDouble(held.Min)).ValueUnsafe();
+        AccessibilityMaxValue = ranged.Map(static NSObject (held) => NSNumber.FromDouble(held.Max)).ValueUnsafe();
+        node.Spoken.Expanded.Iter(expanded => AccessibilityExpanded = expanded);
+        node.Spoken.Orientation.Iter(along => AccessibilityOrientation = along.Map(horizontal: NSAccessibilityOrientation.Horizontal, vertical: NSAccessibilityOrientation.Vertical));
+        AccessibilityChildren = [.. children];
+        AccessibilityCustomActions = [.. node.Actions.Filter(static act => !s_native.Exists(native => native == act)).Choose(act => s_named.Find(act).Map(name => new NSAccessibilityCustomAction(name, () => _performed(act))))];
+        return unit;
+    }
+
+    internal static Unit Posted(AccessibilityNotice notice, NSView pane, Func<Key, Option<NSObject>> element)
+        => notice switch {
+            AccessibilityNotice.Announced announced => Told(
+                Optional<NSObject>(pane.Window).IfNone(pane),
+                NSView.AnnouncementRequestedNotification,
+                NSDictionary.FromObjectsAndKeys(
+                    [new NSString(announced.Text), NSNumber.FromInt64((long)(announced.Interrupts ? NSAccessibilityPriorityLevel.High : NSAccessibilityPriorityLevel.Medium))],
+                    [NSAccessibilityNotificationUserInfoKeys.AnnouncementKey, NSAccessibilityNotificationUserInfoKeys.PriorityKey])),
+            AccessibilityNotice.Changed changed => element(changed.Element).Iter(held => ignore(Told(held, changed.Change.Map(value: NSView.ValueChangedNotification, selection: NSView.SelectedChildrenChangedNotification), null))),
+            AccessibilityNotice.FocusChanged focus => element(focus.Element).Iter(static held => ignore(Told(held, NSView.UIElementFocusedChangedNotification, null))),
+            AccessibilityNotice.LayoutChanged => Told(pane, NSView.LayoutChangedNotification, null),
+            AccessibilityNotice.Detent => Ticked(),
+        };
+
+    private static Unit Told(NSObject element, NSString name, NSDictionary? told) {
+        NSAccessibility.PostNotification(element, name, told);
+        return unit;
+    }
+
+    private static Unit Ticked() {
+        NSHapticFeedbackManager.DefaultPerformer.PerformFeedback(NSHapticFeedbackPattern.Alignment, NSHapticFeedbackPerformanceTime.Now);
+        return unit;
+    }
+
+    // --- [ACTIONS]
+
+    public override bool AccessibilityPerformPress() => _performed(Act.Press);
+
+    public override bool AccessibilityPerformIncrement() => _performed(Act.Increment);
+
+    public override bool AccessibilityPerformDecrement() => _performed(Act.Decrement);
+
+    public override bool AccessibilityPerformShowMenu() => _performed(Act.ShowMenu);
+
+    public override bool AccessibilityPerformCancel() => _performed(Act.Cancel);
+
+    public override bool AccessibilityPerformConfirm() => _performed(Act.Confirm);
+
+    public override bool AccessibilityPerformPick() => _performed(Act.Press);
+
+    public override bool AccessibilityPerformDelete() => _performed(Act.Delete);
+}
