@@ -42,9 +42,9 @@ internal closed record Gesture {
             };
 
         internal Option<Figure.Region> Enclosed(PlotFrame frame)
-            => from start in frame.At(From)
-               from end in frame.At(At)
-               where Dragged.IsSome
+            => from dragged in Dragged
+               from start in frame.At(From)
+               from end in frame.At(dragged)
                select new Figure.Region { First = Spanned(frame.Plane, PhysicalAxis.Horizontal, start, end), Second = Spanned(frame.Plane, PhysicalAxis.Vertical, start, end) };
 
         private static Option<AxisRange> Spanned(PlotPlane plane, PhysicalAxis along, Vector2 start, Vector2 end)
@@ -52,7 +52,11 @@ internal closed record Gesture {
     }
 
     internal sealed record Scroll(SKPoint At, Vector2 Delta) : Gesture {
-        internal PhysicalAxis Along => float.Abs(Delta.X) > float.Abs(Delta.Y) ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
+        internal PhysicalAxis Along
+            => (float.Abs(Delta.X) > float.Abs(Delta.Y)) switch {
+                true => PhysicalAxis.Horizontal,
+                false => PhysicalAxis.Vertical,
+            };
     }
 
     internal sealed record Magnify(SKPoint About, float Magnification) : Gesture;

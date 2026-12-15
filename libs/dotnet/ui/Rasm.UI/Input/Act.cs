@@ -1,5 +1,6 @@
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
+using SuperLinq;
 
 namespace Rasm.UI.Input;
 
@@ -19,60 +20,44 @@ internal sealed record Bearing(PhysicalAxis Along, int Sign, Granularity Granula
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
 public sealed partial class Act {
-    public static readonly Act Press = new(None, offered: true, activates: true);
-    public static readonly Act Confirm = new(None, offered: true, activates: true);
-    public static readonly Act Cancel = new(None, offered: true, activates: false);
-    public static readonly Act ShowMenu = new(None, offered: true, activates: false);
-    public static readonly Act ScrollToVisible = new(None, offered: false, activates: false);
-    public static readonly Act Increment = new(None, offered: true, activates: false);
-    public static readonly Act Decrement = new(None, offered: true, activates: false);
-    public static readonly Act Reset = new(None, offered: true, activates: false);
-    public static readonly Act Delete = new(None, offered: true, activates: false);
-    public static readonly Act Copy = new(None, offered: true, activates: false);
-    public static readonly Act Cut = new(None, offered: true, activates: false);
-    public static readonly Act Paste = new(None, offered: true, activates: false);
-    public static readonly Act Next = new(None, offered: false, activates: false);
-    public static readonly Act Previous = new(None, offered: false, activates: false);
-    public static readonly Act SelectAll = new(None, offered: false, activates: false);
-    public static readonly Act Left = new(PhysicalAxis.Horizontal, -1, Granularity.Step);
-    public static readonly Act Right = new(PhysicalAxis.Horizontal, 1, Granularity.Step);
-    public static readonly Act Up = new(PhysicalAxis.Vertical, -1, Granularity.Step);
-    public static readonly Act Down = new(PhysicalAxis.Vertical, 1, Granularity.Step);
-    public static readonly Act PageUp = new(PhysicalAxis.Vertical, -1, Granularity.Page);
-    public static readonly Act PageDown = new(PhysicalAxis.Vertical, 1, Granularity.Page);
-    public static readonly Act Home = new(PhysicalAxis.Horizontal, -1, Granularity.End);
-    public static readonly Act End = new(PhysicalAxis.Horizontal, 1, Granularity.End);
-    public static readonly Act Top = new(PhysicalAxis.Vertical, -1, Granularity.End);
-    public static readonly Act Bottom = new(PhysicalAxis.Vertical, 1, Granularity.End);
+    public static readonly Act Press = new(None, offered: true, activates: true, [Chord(ConsoleKey.Spacebar)]);
+    public static readonly Act Confirm = new(None, offered: true, activates: true, [Chord(ConsoleKey.Enter)]);
+    public static readonly Act Cancel = new(None, offered: true, activates: false, [Chord(ConsoleKey.Escape)]);
+    public static readonly Act ShowMenu = new(None, offered: true, activates: false, []);
+    public static readonly Act ScrollToVisible = new(None, offered: false, activates: false, []);
+    public static readonly Act Increment = new(None, offered: true, activates: false, []);
+    public static readonly Act Decrement = new(None, offered: true, activates: false, []);
+    public static readonly Act Reset = new(None, offered: true, activates: false, []);
+    public static readonly Act Delete = new(None, offered: true, activates: false, [Chord(ConsoleKey.Delete), Chord(ConsoleKey.Backspace)]);
+    public static readonly Act Copy = new(None, offered: true, activates: false, [Chord('c', KeyModifiers.Primary)]);
+    public static readonly Act Cut = new(None, offered: true, activates: false, [Chord('x', KeyModifiers.Primary)]);
+    public static readonly Act Paste = new(None, offered: true, activates: false, [Chord('v', KeyModifiers.Primary)]);
+    public static readonly Act Next = new(None, offered: false, activates: false, [Chord(ConsoleKey.Tab)]);
+    public static readonly Act Previous = new(None, offered: false, activates: false, [Chord(ConsoleKey.Tab, KeyModifiers.Shift)]);
+    public static readonly Act SelectAll = new(None, offered: false, activates: false, [Chord('a', KeyModifiers.Primary)]);
+    public static readonly Act Left = new(PhysicalAxis.Horizontal, -1, Granularity.Step, Chord(ConsoleKey.LeftArrow));
+    public static readonly Act Right = new(PhysicalAxis.Horizontal, 1, Granularity.Step, Chord(ConsoleKey.RightArrow));
+    public static readonly Act Up = new(PhysicalAxis.Vertical, -1, Granularity.Step, Chord(ConsoleKey.UpArrow));
+    public static readonly Act Down = new(PhysicalAxis.Vertical, 1, Granularity.Step, Chord(ConsoleKey.DownArrow));
+    public static readonly Act PageUp = new(PhysicalAxis.Vertical, -1, Granularity.Page, Chord(ConsoleKey.PageUp));
+    public static readonly Act PageDown = new(PhysicalAxis.Vertical, 1, Granularity.Page, Chord(ConsoleKey.PageDown));
+    public static readonly Act Home = new(PhysicalAxis.Horizontal, -1, Granularity.End, Chord(ConsoleKey.Home));
+    public static readonly Act End = new(PhysicalAxis.Horizontal, 1, Granularity.End, Chord(ConsoleKey.End));
+    public static readonly Act Top = new(PhysicalAxis.Vertical, -1, Granularity.End, Chord(ConsoleKey.Home, KeyModifiers.Primary));
+    public static readonly Act Bottom = new(PhysicalAxis.Vertical, 1, Granularity.End, Chord(ConsoleKey.End, KeyModifiers.Primary));
 
-    private Act(PhysicalAxis along, int sign, Granularity granularity) : this(Some(new Bearing(along, sign, granularity)), offered: false, activates: false) { }
+    private Act(PhysicalAxis along, int sign, Granularity granularity, Shortcut chord) : this(Some(new Bearing(along, sign, granularity)), offered: false, activates: false, [chord]) { }
 
     internal Option<Bearing> Toward { get; }
     internal bool Offered { get; }
     internal bool Activates { get; }
+    internal Seq<Shortcut> Keys { get; }
 
     public static Option<Act> Of(KeyName key, KeyModifiers modifiers)
-        => (Key: key, Primary: modifiers.HasFlag(KeyModifiers.Primary), Shift: modifiers.HasFlag(KeyModifiers.Shift)) switch {
-            (ConsoleKey.Tab, _, true) => Previous,
-            (ConsoleKey.Tab, _, false) => Next,
-            (ConsoleKey.Home, true, _) => Top,
-            (ConsoleKey.End, true, _) => Bottom,
-            ('a' or 'A', true, _) => SelectAll,
-            ('c' or 'C', true, _) => Copy,
-            ('x' or 'X', true, _) => Cut,
-            ('v' or 'V', true, _) => Paste,
-            (ConsoleKey.Enter, _, _) => Confirm,
-            (ConsoleKey.Spacebar or ' ', _, _) => Press,
-            (ConsoleKey.Escape, _, _) => Cancel,
-            (ConsoleKey.LeftArrow, _, _) => Left,
-            (ConsoleKey.RightArrow, _, _) => Right,
-            (ConsoleKey.UpArrow, _, _) => Up,
-            (ConsoleKey.DownArrow, _, _) => Down,
-            (ConsoleKey.PageUp, _, _) => PageUp,
-            (ConsoleKey.PageDown, _, _) => PageDown,
-            (ConsoleKey.Home, false, _) => Home,
-            (ConsoleKey.End, false, _) => End,
-            (ConsoleKey.Delete or ConsoleKey.Backspace, _, _) => Delete,
-            (KeyName, bool, bool) => None,
-        };
+        => toSeq(toSeq(Items)
+                .Bind(act => act.Keys.Filter(chord => chord.Struck(key, modifiers & chord.Modifiers)).Map(chord => (Act: act, Held: int.PopCount((int)chord.Modifiers))))
+                .MaxItemsBy(static struck => struck.Held))
+            .Head.Map(static struck => struck.Act);
+
+    private static Shortcut Chord(KeyName key, KeyModifiers held = KeyModifiers.None) => new Shortcut.Pressed(key) { Modifiers = held };
 }
