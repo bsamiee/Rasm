@@ -397,7 +397,6 @@ const plugin = Plugin({
                 const program = yield* Effect.fromNullishOr(programs[file]).pipe(Effect.flatMap(Effect.fromResult));
                 const activeSub = root !== '.' && program.commands.length > 0;
                 const emitting = program.outputs.length > 0;
-                const hybrid = emitting && Plugin.hasConfig(join(workspaceRoot, root), 'vite');
                 const manifest = manifestRoots.has(root) ? manifestOf(root) : undefined;
                 const published = root !== '.' && manifest !== undefined && isPublishable(manifest);
                 const publint = published ? NxWorkspace.findManifest('publint', join(workspaceRoot, root, MANIFEST)) : undefined;
@@ -410,7 +409,7 @@ const plugin = Plugin({
                         ? [
                               {
                                   verb: 'build',
-                                  ...(hybrid && { tool: 'tsc' }),
+                                  tool: 'tsc',
                                   technology: 'typescript',
                                   target: {
                                       executor: executor('build'),
@@ -434,7 +433,7 @@ const plugin = Plugin({
                 ];
                 return {
                     ...(Array.isReadonlyArrayNonEmpty(targets) && { projects: { [root]: { ...(!manifestRoots.has(root) && { metadata: { technologies: ['typescript'] } }), targets } } }),
-                    sources: Array.dedupe([...program.sources, posix.join(escapeGlob(root), 'vite.config.{js,mjs,ts,cjs,mts,cts}'), ...Option.toArray(linted).flatMap(Struct.get('sources')), ...(context.options.oxlintConfig === undefined && Option.isSome(linted) ? [OXLINT_GLOB] : []), ...stylelint.sources]),
+                    sources: Array.dedupe([...program.sources, ...Option.toArray(linted).flatMap(Struct.get('sources')), ...(context.options.oxlintConfig === undefined && Option.isSome(linted) ? [OXLINT_GLOB] : []), ...stylelint.sources]),
                     listings: Array.dedupe([posix.join(escapeGlob(root), `**/{${MANIFEST},${TSCONFIG},project.json}`), ...overrideGlobs]),
                     installed: Array.dedupe([...program.installed, ...Option.toArray(linted).flatMap(Struct.get('installed')), ...stylelint.installed, ...Array.fromNullishOr(publint)]),
                 };

@@ -869,7 +869,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
             List(
               "nx",
               "affected",
-              "--targets=build,check--tsc",
+              "--targets=build--tsc,check--tsc",
               "--files={{ files_list | join(sep=',') }}",
             )
         }

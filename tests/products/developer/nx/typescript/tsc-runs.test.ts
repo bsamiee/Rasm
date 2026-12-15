@@ -6,7 +6,7 @@ import { getExecutorInformation } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-typescript';
 import { build } from '@rasm/nx-typescript/executors/build/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import { assert, describe, expect } from 'vitest';
 
@@ -49,7 +49,7 @@ describe('running the tsc targets', () => {
     it.for([
         {
             case: 'outDir holds declarations and source maps',
-            target: 'build',
+            target: 'build--tsc',
             files: {
                 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist","declaration":true,"declarationMap":true,"sourceMap":true}}',
             },
@@ -57,7 +57,7 @@ describe('running the tsc targets', () => {
         },
         {
             case: 'no outDir places output beside its source',
-            target: 'build',
+            target: 'build--tsc',
             files: {
                 'libs/lib/tsconfig.json': '{"files":["src/index.ts"],"compilerOptions":{"declaration":true}}',
                 'libs/lib/src/index.ts': 'export {};',
@@ -66,7 +66,7 @@ describe('running the tsc targets', () => {
         },
         {
             case: 'composite program roots at src beside outDir',
-            target: 'build',
+            target: 'build--tsc',
             files: {
                 'libs/lib/tsconfig.json': '{"include":["src"],"compilerOptions":{"composite":true,"rootDir":"src","outDir":"dist"}}',
                 'libs/lib/src/index.ts': 'export {};',
@@ -75,7 +75,7 @@ describe('running the tsc targets', () => {
         },
         {
             case: 'declarationDir sits apart from outDir',
-            target: 'build',
+            target: 'build--tsc',
             files: {
                 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist","declaration":true,"declarationDir":"types"}}',
             },
@@ -83,7 +83,7 @@ describe('running the tsc targets', () => {
         },
         {
             case: 'nodenext program imports json module implies',
-            target: 'build',
+            target: 'build--tsc',
             files: {
                 'libs/lib/package.json': '{"name":"lib","type":"module"}',
                 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist","module":"nodenext"}}',
@@ -94,7 +94,7 @@ describe('running the tsc targets', () => {
         },
         {
             case: 'solution tsconfig references program in subfolder holding no manifest',
-            target: 'build',
+            target: 'build--tsc',
             files: {
                 'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./src"}]}',
                 'libs/lib/src/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"composite":true,"outDir":"dist"}}',
@@ -104,7 +104,7 @@ describe('running the tsc targets', () => {
         },
         {
             case: 'solution tsconfig reaches composite program through another solution',
-            target: 'build',
+            target: 'build--tsc',
             files: {
                 'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig.solution.json"}]}',
                 'libs/lib/tsconfig.solution.json': '{"files":[],"references":[{"path":"./tsconfig.lib.json"}]}',
@@ -114,7 +114,7 @@ describe('running the tsc targets', () => {
         },
         {
             case: 'program references another program it builds first',
-            target: 'build',
+            target: 'build--tsc',
             files: {
                 'libs/lib/tsconfig.json': '{"files":["index.ts"],"references":[{"path":"./tsconfig.core.json"}],"compilerOptions":{"composite":true,"outDir":"dist"}}',
                 'libs/lib/tsconfig.core.json': '{"files":["core.ts"],"compilerOptions":{"composite":true,"outDir":"dist/core"}}',
@@ -133,7 +133,7 @@ describe('running the tsc targets', () => {
         const graph = await workspace.graph(plugin);
         const before = workspace.files('node_modules', 'tmp');
 
-        const { success } = target === 'build' ? await workspace.execute(build, { graph, project: 'lib', target }) : await workspace.run({ graph, project: 'lib', target });
+        const { success } = target === 'build--tsc' ? await workspace.execute(build, { graph, project: 'lib', target }) : await workspace.run({ graph, project: 'lib', target });
 
         const written = workspace.files('node_modules', 'tmp').difference(before);
         const cached = workspace.cached({ graph, project: 'lib', target });
@@ -151,10 +151,10 @@ describe('running the tsc targets', () => {
             'libs/lib/retired.ts': 'export {};',
             'libs/lib/dist/native.node': '',
         });
-        const built = await workspace.execute(build, { graph: await workspace.graph(plugin), project: 'lib', target: 'build' });
+        const built = await workspace.execute(build, { graph: await workspace.graph(plugin), project: 'lib', target: 'build--tsc' });
         workspace.remove('libs/lib/retired.ts');
 
-        const rebuilt = await workspace.execute(build, { graph: await workspace.graph(plugin), project: 'lib', target: 'build' });
+        const rebuilt = await workspace.execute(build, { graph: await workspace.graph(plugin), project: 'lib', target: 'build--tsc' });
 
         expect([built.success, rebuilt.success, readdirSync(join(workspace.root, 'libs/lib/dist')).toSorted()]).toStrictEqual([true, true, ['index.d.ts', 'index.js', 'index.js.map', 'native.node', 'tsconfig.tsbuildinfo']]);
     });

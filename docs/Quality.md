@@ -283,7 +283,7 @@ Placement:
 - Formatters and checkers reading one file are `hk` steps alone
 - Checkers reading a built dependency, a package archive, or the project graph are Nx targets alone
 - Linters reading types run in both: `hk` over changed files outside CI, Nx over every file of an affected project
-- Step `tsc` hands changed files to `nx affected`, which runs `build` and `check--tsc` for their projects and consumers
+- Step `tsc` asks `nx affected` for `build--tsc` and `check--tsc` on changed projects and their consumers. Nx includes their required dependencies.
 
 `hk` steps share one form:
 - Each step sits under one CI profile, and steps under `local` (`oxlint`, `tsc`, `metal`) run outside profile `ci`, as Nx `check` owns them in CI
