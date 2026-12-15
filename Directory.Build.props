@@ -59,7 +59,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Configurations">
-        <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+        <Configuration>Release</Configuration>
     </PropertyGroup>
 
     <PropertyGroup Label="Configurations" Condition="$([MSBuild]::IsOSPlatform(`OSX`))">

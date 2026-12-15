@@ -40,6 +40,7 @@ Files of the .NET workspace and the change each owns:
 |  [30]   | `<project>/<Name>.csproj`                                      | `Version`, `Description`, references, settings of one project         |
 |  [31]   | `<project>/packages.lock.json`                                 | Resolved package graph, written by restore alone                      |
 |  [32]   | `products/developer/nx/dotnet/`                                | `@rasm/nx-dotnet` plugin, executors, `MsbuildAnalyzer`                |
+|  [33]   | `products/developer/nx/rhino/`                                 | `@rasm/nx-rhino` plugin: Yak pack, install, push, registry versions   |
 
 Placement rules:
 - Properties every project reads go in root props, and properties or items reading SDK results or project items go in root targets
@@ -168,7 +169,7 @@ Solution (`Workspace.slnx`):
 Prerelease channels in force:
 - Forge's `dotnet-sdk` pins a daily SDK build of the newest major, and builds and tools run on that SDK's MSBuild and Roslyn
 - `LangVersion` `preview` in root props enables every preview C# feature
-- `Microsoft.Net.Compilers.Toolset` from feed `dotnet-tools` replaces the SDK's compiler with the Roslyn the C# extension runs
+- `Microsoft.Net.Compilers.Toolset` from feed `dotnet-tools` replaces the compiler of SDKs holding an older Roslyn than the C# extension runs
 - `nx upgrade rasm` counts prerelease packages as candidates, and `NoWarn` `NU5104` in root props lets packages pin prerelease dependencies
 
 Settings in force that depart from SDK defaults, root props meaning `Directory.Build.props` and catalog `Directory.Packages.props`:
@@ -176,7 +177,7 @@ Settings in force that depart from SDK defaults, root props meaning `Directory.B
 | [INDEX] | [SETTING]                                                        | [FILE]          | [ENABLES]                                    |
 | :-----: | :--------------------------------------------------------------- | :-------------- | :------------------------------------------- |
 |  [01]   | `AnalysisLevel` `latest-all`, `WarningLevel` `9999`              | Root props      | Every CA rule and compiler warning wave      |
-|  [02]   | `AnalysisLevelStyle` `preview-all`, `EnforceCodeStyleInBuild`    | Root props      | Every `IDE*` rule reported by builds         |
+|  [02]   | `AnalysisLevelStyle` `preview-all`, `EnforceCodeStyleInBuild`    | Root props      | Code style analyzer rules reported by builds |
 |  [03]   | `Features` `strict`                                              | Root props      | Compiler strict mode                         |
 |  [04]   | `TreatWarningsAsErrors`, `MSBuildTreatWarningsAsErrors`          | Root props      | Compiler and MSBuild warnings fail           |
 |  [05]   | `dotnet_analyzer_diagnostic.severity` `error`                    | `.globalconfig` | Every analyzer rule at error                 |
@@ -209,21 +210,21 @@ Facts the files cannot show:
 
 ## [05]-[TARGETS]
 
-`@rasm/nx-dotnet` infers projects from `**/*.{csproj,fsproj,vbproj,slnx,sln}` through one MSBuild evaluation:
+`@rasm/nx-dotnet` infers projects from `**/*.{csproj,fsproj,vbproj,slnx,sln}` through one MSBuild evaluation, and `@rasm/nx-rhino` adds the Yak targets of `.rhp` and `.gha` plug-ins:
 
-| [INDEX] | [TARGET]             | [PROJECTS]                                 | [RUNS]                                                          |
-| :-----: | :------------------- | :----------------------------------------- | :-------------------------------------------------------------- |
-|  [01]   | `build`              | Every project                              | Batched `dotnet build`, or `dotnet publish` if publishable      |
-|  [02]   | `check`              | Every project                              | Build diagnostics, each `NxCheckTarget`, style if not in build |
-|  [03]   | `fix`                | Every project                              | `dotnet format` runs `style`, `analyzers`, then `whitespace`    |
-|  [04]   | `test`               | `IsTestProject` without `TestHost`         | `dotnet test`, cached                                           |
-|  [05]   | `test-host`          | `IsTestProject` with `TestHost`            | `dotnet test`, uncached and serial                              |
-|  [06]   | `bench`              | Exe referencing BenchmarkDotNet            | BenchmarkDotNet through `@rasm/nx` benchmark gate               |
-|  [07]   | `pack`               | Packable, or publishable `.rhp` and `.gha` | `dotnet pack` to a `.nupkg`, or a Yak archive                   |
-|  [08]   | `install`            | Publishable `.rhp` and `.gha`              | `yak install` into Rhino                                        |
-|  [09]   | `nx-release-publish` | Release projects                           | `dotnet nuget push` or `yak push`                               |
-|  [10]   | `check`              | `rasm` from `Workspace.slnx`               | Locked `dotnet restore` of solution                             |
-|  [11]   | `upgrade`            | `rasm` from `Workspace.slnx`               | Catalog pin moves, then forced restore                          |
+| [INDEX] | [TARGET]             | [PROJECTS]                                 | [RUNS]                                                       |
+| :-----: | :------------------- | :----------------------------------------- | :----------------------------------------------------------- |
+|  [01]   | `build`              | Every project                              | Batched `dotnet build`, or `dotnet publish` if publishable   |
+|  [02]   | `check`              | Every project                              | `dotnet format style`, then each `NxCheckTarget`             |
+|  [03]   | `fix`                | Every project                              | `dotnet format` runs `style`, `analyzers`, then `whitespace` |
+|  [04]   | `test`               | `IsTestProject` without `TestHost`         | `dotnet test`, cached                                        |
+|  [05]   | `test-host`          | `IsTestProject` with `TestHost`            | `dotnet test`, uncached and serial                           |
+|  [06]   | `bench`              | Exe referencing BenchmarkDotNet            | BenchmarkDotNet through `@rasm/nx` benchmark gate            |
+|  [07]   | `pack`               | Packable, or publishable `.rhp` and `.gha` | `dotnet pack` to a `.nupkg`, or a Yak archive                |
+|  [08]   | `install`            | Publishable `.rhp` and `.gha`              | `yak install` into Rhino                                     |
+|  [09]   | `nx-release-publish` | Release projects                           | `dotnet nuget push` or `yak push`                            |
+|  [10]   | `check`              | `rasm` from `Workspace.slnx`               | Locked `dotnet restore` of solution                          |
+|  [11]   | `upgrade`            | `rasm` from `Workspace.slnx`               | Catalog pin moves, then forced restore                       |
 
 Graph evaluation:
 - `MsbuildAnalyzer` evaluates every project in one process, registering the MSBuild of the SDK on `PATH`
@@ -249,11 +250,10 @@ Inference rules:
 Commands:
 - `nx build <project>` / `nx build <project> -c xcode-asan` -> builds, the second with Address Sanitizer native libraries
 - `nx test <project>` / `nx test-host <project> -c headless` -> runs a suite, the second in windowless Rhino
-- `hk check` checks C# whitespace and file rules. A file alone cannot tell which imports the project uses.
-- `nx check <project>` runs the project build, including Taraz, unused imports (`IDE0005`), and implicit locals (`IDE0008`). `check` and `build` share the compilation. A failing dependency can prevent the compiler from reaching the project.
-- `nx run <project>:fix -- --verify-no-changes --include <file.cs>` checks the saved file in its project without editing it. The three formatter steps stop at the first failure. Omit `--include <file.cs>` to check the whole project.
-- `dotnet format style <project.csproj> --verify-no-changes --no-restore --severity info` includes editor suggestions such as redundant type arguments (`IDE0001`). Run it after restore and replace the project with `Workspace.slnx` for a solution pass.
-- `nx fix <project>` prepares referenced projects, then applies the available fixes even when the project itself fails analysis.
+- `hk check` checks C# whitespace and file rules, and builds and style-checks file-based apps under `plugins/**/scripts/`
+- `nx check <project>` -> builds the project and its dependencies, then runs `dotnet format style` for IDE rules builds omit (`IDE0001`)
+- `nx run <project>:fix -- --verify-no-changes --include <file.cs>` -> checks one saved file without editing it, stopping at the first failing step
+- `nx fix <project>` prepares referenced projects, then applies the available fixes even when the project itself fails analysis
 - `nx bench <project>` / `nx bench <project> -c proxy` -> runs gated benchmarks, or a short diagnostic run
 - `nx check rasm` -> verifies every lock file restores unchanged
 - `nx upgrade rasm` -> moves catalog versions forward and rewrites every lock file
@@ -313,10 +313,11 @@ Rhino plug-ins:
 - Yak archives target `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items
 
 Taraz.Analyzers:
-- `Directory.Build.targets` loads the source-built `Taraz.Analyzers` at compilation. Projects using RhinoCommon, Grasshopper 2, or Eto also load `Taraz.Analyzers.Rhino`. Design-time builds include the corresponding fix providers.
+- `Directory.Build.targets` loads source-built `Taraz.Analyzers`, and `Taraz.Analyzers.Rhino` in projects using RhinoCommon, Grasshopper 2, or Eto
+- Design-time builds load the fix providers of each analyzer
 - After release, reference `Taraz.Analyzers` with `GlobalPackageReference`. Follow the README delivery steps
 - Condition `IsRoslynComponent` keeps the analyzer off Roslyn components, and its suite, referencing it as a library, loads no copy into its compiler
-- Retain GitHub releases and tags for consumed analyzer versions. Help links resolve rule pages and template source lines at each package’s version tag.
+- Retain GitHub releases and tags of consumed analyzer versions, as help links resolve rule pages and template lines at each package version tag
 
 ## [08]-[CHANGES]
 
@@ -366,7 +367,7 @@ Add a benchmark suite:
 
 Cases that cost sessions time:
 - Locked restore fails `NU1004` after an SDK move or catalog edit -> run the forced restore of `Workspace.slnx`
-- Editor and build disagree -> compare the diagnostic ID, project, target framework, and restored references. `nx check <project>` uses the build compiler. `dotnet format` uses the SDK’s Roslyn, and the editor can also report on unsaved buffers.
+- Editor and build disagree -> compare diagnostic ID, project, framework, and references, as builds and `dotnet format` run different Roslyn releases
 - Catalog edit reruns no task -> put properties in root props, as task hashes skip `Directory.Packages.props`
 - Second version of one package needed -> change the catalog row, never `VersionOverride` or `PackageVersion Update` in a project file
 - Harness import or `Configuration` in a project body -> state both in folder props, as SDK props derive `Optimize` before the body
@@ -379,5 +380,6 @@ Cases that cost sessions time:
 - `yak` differs between shells -> read `which -a yak`, as `dotnet` puts the `Rhino <major>.app` copy ahead of Forge's on macOS
 - Package needing assemblies of the next .NET major on `RepoTargetFramework` -> add a `Runtime Line` row with a range below that major
 - `AnalysisLevel` `preview-all` -> keep `latest-all`, as the SDK holds no `all` configuration for the preview level
-- File-based C# app in the tree -> set `ManagePackageVersionsCentrally` and `ImportDirectoryBuildTargets` false, and move `#:package` pins by hand
+- File-based C# app -> pin `#:package` versions, and turn off `ManagePackageVersionsCentrally` and `ImportDirectoryBuildTargets` for plugin caches
+- Rhino ScriptEditor script -> name it `.csx`, as editors build a loose `.cs` file as a file-based app and reject `#r`
 - Graph holds no .NET project and no error -> set `NX_DOTNET_REQUIRE_PROJECT_GRAPH=true` to fail when `dotnet` is off `PATH`

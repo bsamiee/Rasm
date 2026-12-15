@@ -29,15 +29,10 @@ type ProjectState = {
     readonly publishable?: boolean;
     readonly version?: string;
     readonly rhinoHost?: boolean;
-    readonly importsRhinoHost: boolean;
-    readonly isTestProject: boolean;
-    readonly hasBenchmarkDotNet: boolean;
-    readonly testHost?: string;
-    readonly benchHost?: string;
     readonly supportedEdits: readonly { readonly op: 'include' | 'remove'; readonly values: readonly string[] }[];
 };
 
-const EMPTY_STATE: ProjectState = { importsRhinoHost: false, isTestProject: false, hasBenchmarkDotNet: false, supportedEdits: [] };
+const EMPTY_STATE: ProjectState = { supportedEdits: [] };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -48,7 +43,6 @@ const foldXml = (state: ProjectState, roots: readonly Xml.Element[], isLeaf: boo
     const groups = roots.flatMap(elementChildren);
     const properties = groups.filter(({ localName }) => localName === 'PropertyGroup').flatMap(elementChildren);
     const items = groups.filter(({ localName }) => localName === 'ItemGroup').flatMap(elementChildren);
-    const imports = groups.filter(({ localName }) => localName === 'Import');
     const prop = (name: string) =>
         Array.findLast(properties, ({ localName }) => localName === name).pipe(
             Option.map((element) => element.children.filter(Predicate.isString).join('').trim()),
@@ -58,25 +52,15 @@ const foldXml = (state: ProjectState, roots: readonly Xml.Element[], isLeaf: boo
     const targetExt = prop('TargetExt')?.toLowerCase() ?? state.targetExt;
     const publishable = UndefinedOr.match(prop('IsPublishable'), { onUndefined: () => state.publishable, onDefined: (v) => v.toLowerCase() === 'true' });
     const rhinoHost = UndefinedOr.match(prop('RhinoHost'), { onUndefined: () => state.rhinoHost, onDefined: (v) => v.toLowerCase() === 'true' });
-    const importsRhinoHost = state.importsRhinoHost || imports.some(({ attributes }) => /(?:^|[/\\])RhinoHost\.(?:props|targets)$/iu.test(attributes['Project'] ?? ''));
-    const isTestProject = state.isTestProject || prop('IsTestProject')?.toLowerCase() === 'true' || prop('IsTestingPlatformApplication')?.toLowerCase() === 'true';
-    const hasBenchmarkDotNet = state.hasBenchmarkDotNet || items.some(({ localName, attributes }) => localName === 'PackageReference' && (attributes['Include'] ?? '').toLowerCase() === 'benchmarkdotnet');
     const supportedEdits = items
         .filter(({ localName }) => localName === 'SupportedPlatform')
         .flatMap(({ attributes }) => [...(attributes['Remove'] === undefined ? [] : [{ op: 'remove' as const, values: splitValues(attributes['Remove']) }]), ...(attributes['Include'] === undefined ? [] : [{ op: 'include' as const, values: splitValues(attributes['Include']) }])]);
     const version = (isLeaf ? prop('Version') : undefined) ?? state.version;
-    const testHost = prop('TestHost') ?? state.testHost;
-    const benchHost = prop('BenchHost') ?? state.benchHost;
     return {
         ...(targetExt !== undefined && { targetExt }),
         ...(publishable !== undefined && { publishable }),
         ...(version !== undefined && { version }),
         ...(rhinoHost !== undefined && { rhinoHost }),
-        importsRhinoHost,
-        isTestProject,
-        hasBenchmarkDotNet,
-        ...(testHost !== undefined && { testHost }),
-        ...(benchHost !== undefined && { benchHost }),
         supportedEdits: [...state.supportedEdits, ...supportedEdits],
     };
 };
@@ -128,10 +112,7 @@ const plugin = Plugin({
                 const { version } = state;
                 const sources = Array.dedupe([escapeGlob(file), ...propsPaths.map(escapeGlob)]);
                 const isYak = state.targetExt !== undefined && YAK_EXTENSIONS.has(state.targetExt) && state.publishable !== false;
-                const stem = posix.parse(file).name;
-                const isRhinoTest = state.testHost?.toLowerCase() === 'rhino' || (state.importsRhinoHost && (state.isTestProject || stem.endsWith('.Tests')));
-                const isRhinoBench = state.benchHost?.toLowerCase() === 'rhino' || (state.importsRhinoHost && (state.hasBenchmarkDotNet || stem.endsWith('.Benchmarks')));
-                const name = context.readProjectName(root, stem);
+                const name = context.readProjectName(root, posix.parse(file).name);
                 const rawPlatforms = Array.reduce(state.supportedEdits, state.rhinoHost === true ? RHINO_PLATFORMS : DEFAULT_PLATFORMS, (current, edit) =>
                     Match.value(edit).pipe(
                         Match.when({ op: 'include' }, ({ values }) => Array.dedupe([...current, ...values])),
@@ -158,16 +139,12 @@ const plugin = Plugin({
                         : `YAK_TOKEN="$${options.yakCredential}" yak push {args.file}${options.yakSource === undefined ? '' : ` --source ${quoteShellArg(options.yakSource)}`}`;
                 return [
                     file,
-                    !isYak && !isRhinoTest && !isRhinoBench
-                        ? { sources }
-                        : {
+                    isYak
+                        ? {
                               projects: {
                                   [root]: {
                                       name,
-                                      metadata: {
-                                          technologies: isYak ? ['rhino', 'yak'] : ['rhino'],
-                                          ...((isRhinoTest || isRhinoBench) && { host: 'rhino' }),
-                                      },
+                                      metadata: { technologies: ['rhino', 'yak'] },
                                       ...(released && {
                                           release: {
                                               version: {
@@ -179,84 +156,53 @@ const plugin = Plugin({
                                           },
                                       }),
                                       targets: [
-                                          ...(isYak
+                                          {
+                                              verb: 'pack',
+                                              technology: 'yak',
+                                              release: released,
+                                              target: {
+                                                  executor: context.executor('pack'),
+                                                  cache: true,
+                                                  dependsOn: [buildName],
+                                                  inputs: ['default', { dependentTasksOutputFiles: '**/*', transitive: true }, context.platformInput, { runtime: 'yak version' }],
+                                                  options: {
+                                                      ...(resolvedSource !== undefined && { source: resolvedSource }),
+                                                      outputPath,
+                                                      platform: yakPlatform,
+                                                      outputs: [posix.join(escapeGlob(outputPath), '*.yak')],
+                                                  },
+                                                  metadata: { description: `Packs ${name} into a Rhino Yak archive` },
+                                              },
+                                          },
+                                          {
+                                              verb: 'install',
+                                              technology: 'yak',
+                                              target: {
+                                                  executor: context.executor('install'),
+                                                  options: { name },
+                                                  dependsOn: [packName],
+                                                  inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }],
+                                                  parallelism: false,
+                                                  metadata: { description: `Installs ${name} into Rhino through yak install` },
+                                              },
+                                          },
+                                          ...(released
                                               ? [
-                                                    {
-                                                        verb: 'pack',
+                                                    context.publish({
                                                         technology: 'yak',
-                                                        release: released,
-                                                        target: {
-                                                            executor: context.executor('pack'),
-                                                            cache: true,
-                                                            dependsOn: [buildName],
-                                                            inputs: ['default', { dependentTasksOutputFiles: '**/*', transitive: true }, context.platformInput, { runtime: 'yak version' }],
-                                                            options: {
-                                                                ...(resolvedSource !== undefined && { source: resolvedSource }),
-                                                                outputPath,
-                                                                platform: yakPlatform,
-                                                                outputs: [posix.join(escapeGlob(outputPath), '*.yak')],
-                                                            },
-                                                            metadata: { description: `Packs ${name} into a Rhino Yak archive` },
-                                                        },
-                                                    },
-                                                    {
-                                                        verb: 'install',
-                                                        technology: 'yak',
-                                                        target: {
-                                                            executor: context.executor('install'),
-                                                            options: { name },
-                                                            dependsOn: [packName],
-                                                            inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }],
-                                                            parallelism: false,
-                                                            metadata: { description: `Installs ${name} into Rhino through yak install` },
-                                                        },
-                                                    },
-                                                    ...(released
-                                                        ? [
-                                                              context.publish({
-                                                                  technology: 'yak',
-                                                                  dependsOn: [packName],
-                                                                  files: ['**/[!.]*.yak'],
-                                                                  options: { commands: [pushCommand], credentials: [options.yakCredential] },
-                                                                  description: `Publishes ${name} .yak archives to the Rhino Yak server`,
-                                                              }),
-                                                          ]
-                                                        : []),
-                                                ]
-                                              : []),
-                                          ...(isRhinoTest
-                                              ? [
-                                                    {
-                                                        verb: 'test-host',
-                                                        merge: true,
-                                                        technology: 'rhino',
-                                                        target: {
-                                                            cache: false,
-                                                            parallelism: false,
-                                                            metadata: { description: `Runs Rhino host tests of ${name}` },
-                                                        },
-                                                    },
-                                                ]
-                                              : []),
-                                          ...(isRhinoBench
-                                              ? [
-                                                    {
-                                                        verb: 'bench',
-                                                        merge: true,
-                                                        technology: 'rhino',
-                                                        target: {
-                                                            parallelism: false,
-                                                            options: { benchHost: 'rhino' },
-                                                            metadata: { description: `Runs Rhino host benchmarks of ${name}` },
-                                                        },
-                                                    },
+                                                        dependsOn: [packName],
+                                                        files: ['**/[!.]*.yak'],
+                                                        options: { commands: [pushCommand], credentials: [options.yakCredential] },
+                                                        description: `Publishes ${name} .yak archives to the Rhino Yak server`,
+                                                    }),
                                                 ]
                                               : []),
                                       ],
                                   },
                               },
                               sources,
-                          },
+                          }
+                        : { sources },
                 ] as const;
             }),
             { concurrency: 'unbounded' },

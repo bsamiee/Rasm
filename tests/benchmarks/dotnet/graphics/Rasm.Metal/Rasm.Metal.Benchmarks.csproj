@@ -9,26 +9,11 @@
         <BenchHost>metal</BenchHost>
     </PropertyGroup>
 
-    <PropertyGroup Label="Apple Application" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
-        <TargetFramework>net11.0-macos</TargetFramework>
-        <ApplicationId>com.rasm.metal.benchmarks</ApplicationId>
-        <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
-        <SelfContained>true</SelfContained>
-        <RunWithOpen>false</RunWithOpen>
-        <EnableDiagnostics>true</EnableDiagnostics> <!-- An optimized macOS app otherwise turns EventSource off, which BenchmarkDotNet iteration events and JIT tier tracking need -->
+    <PropertyGroup Label="Telemetry" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
         <MetricsSupport>true</MetricsSupport>
-        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-        <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
-        <ValidateXcodeVersion>false</ValidateXcodeVersion>
     </PropertyGroup>
 
-    <PropertyGroup Label="Unhosted Library" Condition="'$(NETCoreSdkRuntimeIdentifier)' != 'osx-arm64'">
-        <OutputType>Library</OutputType>
-        <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-        <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
-        <NuGetLockFilePath>$(BaseIntermediateOutputPath)packages.lock.json</NuGetLockFilePath>
-        <RestoreLockedMode>false</RestoreLockedMode>
-    </PropertyGroup>
+    <Import Project="$(RepositoryRoot)tests/support/dotnet/MetalHost/MetalHost.props" />
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 

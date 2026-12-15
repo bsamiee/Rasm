@@ -1,4 +1,4 @@
-#!/usr/bin/env dotnet
+#!/usr/bin/env -S dotnet --
 #:package Grasshopper@9.2.26342.13001
 #:package Grasshopper2@9.2.26342.13001
 #:package LanguageExt.Core@5.0.0-beta-78

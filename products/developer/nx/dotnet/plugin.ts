@@ -27,7 +27,6 @@ class Node extends Schema.Opaque<Node>()(
     Schema.Struct({
         ...Struct.Record(['file', 'name', 'language', 'platform', 'assetsFile', 'testResults', 'artifacts'], Schema.String),
         ...Struct.Record(['test', 'packable', 'publishable', 'versioned'], Schema.Boolean),
-        enforceCodeStyle: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
         ...Struct.Record(['frameworks', 'inputs', 'testInputs', 'bases', 'locks', 'restored', 'platforms', 'implicit', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
         imports: Schema.Array(Schema.String),
         projectType: Schema.Literals(['application', 'library']),
@@ -272,30 +271,19 @@ const plugin = Plugin({
                                     }));
                                     const formatInputs = readInputs(inputs, 'default', ...(referenced.length > 0 ? [{ input: 'default', projects: referenced }] : []));
                                     const formatDirectory = UndefinedOr.map(options.formatTempDir, (directory) => ({ directories: [directory], env: { TMPDIR: directory } }));
-                                    const check = node.enforceCodeStyle
-                                        ? Array.match(node.checks, {
-                                              onEmpty: () => ({ executor: 'nx:noop', inputs: compilation.inputs, metadata: { description: `Reports compiler, analyzer and style diagnostics through the build of ${node.name}` } }),
-                                              onNonEmpty: (checks) => ({
-                                                  ...compile(['default'], ({ configuration }) => ({
-                                                      command: ['build', '--configuration', configuration, '--no-dependencies', `-p:BatchTargets=${checks.join('%3B')}`],
-                                                      solution: solution(configuration),
-                                                  })),
-                                                  metadata: { description: `Runs ${checks.join(', ')} on ${node.name}` },
-                                              }),
-                                          })
-                                        : {
-                                              executor: context.nxExecutor('run'),
-                                              cache: true,
-                                              inputs: [...formatInputs, context.platformInput],
-                                              options: {
-                                                  commands: [
-                                                      ...selections.map((selection): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'format', 'style', '--verify-no-changes', node.file, ...selection]),
-                                                      ...node.checks.map((target): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'msbuild', node.file, `-t:${target}`]),
-                                                  ],
-                                                  ...formatDirectory,
-                                              },
-                                              metadata: { description: `Reports IDE code style diagnostics of ${node.name} via dotnet format style` },
-                                          };
+                                    const check: TargetConfiguration = {
+                                        executor: context.nxExecutor('run'),
+                                        cache: true,
+                                        inputs: [...formatInputs, context.platformInput],
+                                        ...configure(({ configuration }) => ({
+                                            commands: [
+                                                ...selections.map((selection): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'format', 'style', '--verify-no-changes', '--no-restore', node.file, ...selection]),
+                                                ...node.checks.map((target): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'msbuild', node.file, `-t:${target}`, `-p:Configuration=${configuration}`]),
+                                            ],
+                                            ...formatDirectory,
+                                        })),
+                                        metadata: { description: `Reports IDE diagnostics of ${node.name} that builds omit through dotnet format style${Array.match(node.checks, { onEmpty: () => '', onNonEmpty: (checks) => `, then runs ${checks.join(', ')}` })}` },
+                                    };
                                     return {
                                         projects: {
                                             [node.root]: {

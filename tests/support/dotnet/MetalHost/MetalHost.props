@@ -1,0 +1,25 @@
+<Project>
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Apple Application" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
+        <TargetFramework>net11.0-macos</TargetFramework>
+        <ApplicationId>com.$(MSBuildProjectName.ToLowerInvariant())</ApplicationId>
+        <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+        <SelfContained>true</SelfContained>
+        <RunWithOpen>false</RunWithOpen>
+        <EnableDiagnostics>true</EnableDiagnostics> <!-- An optimized macOS app otherwise turns EventSource off, which BenchmarkDotNet iteration events, JIT tier tracking, and dotnet-counters need -->
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
+        <ValidateXcodeVersion>false</ValidateXcodeVersion>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Unhosted Library" Condition="'$(NETCoreSdkRuntimeIdentifier)' != 'osx-arm64'">
+        <OutputType>Library</OutputType>
+        <IsTestApplication>false</IsTestApplication>
+        <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
+        <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+        <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+        <NuGetLockFilePath>$(BaseIntermediateOutputPath)packages.lock.json</NuGetLockFilePath>
+        <RestoreLockedMode>false</RestoreLockedMode>
+    </PropertyGroup>
+</Project>

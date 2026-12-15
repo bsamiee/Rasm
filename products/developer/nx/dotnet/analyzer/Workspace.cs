@@ -41,7 +41,6 @@ internal sealed record Node(
     bool Packable,
     bool Publishable,
     bool Versioned,
-    bool EnforceCodeStyle,
     Mode Evaluated,
     ImmutableArray<Mode> Declared,
     ImmutableArray<Reference> References,
@@ -410,7 +409,6 @@ internal static partial class Workspace {
                 Flag(outer, "IsPackable"),
                 Flag(outer, "IsPublishable"),
                 ProjectRootElement.Open(path, collection).Properties.Any(static property => property.Name.Equals("Version", StringComparison.Ordinal)),
-                instances.Exists(static instance => Flag(instance, "EnforceCodeStyleInBuild")),
                 Described(defaultConfiguration, evaluated),
                 [.. declared.Map(mode => Described(mode.Configuration, mode.Instances))],
                 [.. projectReferences
