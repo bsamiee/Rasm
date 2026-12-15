@@ -1,15 +1,17 @@
+using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rhino.Collections;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests;
+namespace Rasm.RhinoCommon.Documents.Tests.Objects;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ObjectsAndAttributesTests {
+public sealed class AttributesTests {
 
     // --- [ATTRIBUTES]
 
@@ -24,9 +26,9 @@ public sealed class ObjectsAndAttributesTests {
                     Assert.True(attributes.SetUserString("kept", "other-key"));
                     return (Target: doc.Objects.AddPoint(new Point3d(1, 2, 3), attributes), Other: doc.Objects.AddPoint(new Point3d(5, 6, 7), attributes));
                 })
-                from modified in AttributeEdits.Modify(doc, [doc.Objects.FindId(setup.Target), doc.Objects.FindId(setup.Other)],
-                    row => row.Id == setup.Target ? AttributeEdits.UserStrings(HashMap(("name", Some("after")), ("retired", Option<string>.None))) : [],
-                    quiet: true)
+                from modified in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([setup.Target, setup.Other]), row => row.Id == setup.Target
+                    ? [AttributeSteps.Text(HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(("name", Some("after")), ("retired", Option<string>.None)))]
+                    : [])
                 let updated = doc.Objects.FindId(setup.Target).Attributes
                 select (modified, setup.Target, updated.GetUserString("name"), updated.GetUserString("retired"), updated.GetUserString("kept"),
                     doc.Objects.FindId(setup.Other).Attributes.GetUserString("name"), RhinoHost.Audit(doc))));
@@ -47,10 +49,10 @@ public sealed class ObjectsAndAttributesTests {
                 Assert.True(attributes.SetUserString("name", "original"));
                 return doc.Objects.AddPoint(Point3d.Origin, attributes);
             })
-            from result in IO.liftVAsync(environment => AttributeEdits.Modify(doc, [doc.Objects.FindId(id)], static _ => [
+            from result in IO.liftAsync(environment => Session.Start(ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), static _ => [
                     Step.Of<ObjectAttributes>(static staged => staged.SetUserString("name", "mutated")),
                     Step.Of<ObjectAttributes>(static _ => false),
-                ], quiet: true).RunSafeAsync(environment))
+                ]).Scoped(Some(environment))))
             select (result, doc.Objects.FindId(id).Attributes.GetUserString("name"), RhinoHost.Audit(doc))));
 
         Expect.FailedReason(refused, RhinoReason.Declined);
@@ -72,7 +74,7 @@ public sealed class ObjectsAndAttributesTests {
                 Assert.Equal(toHashSet(Seq(removed, retained)), toHashSet(doc.Objects.FindId(target).Attributes.GetHideInDetailOverrides()));
                 return target;
             })
-            from modified in AttributeEdits.Modify(doc, [doc.Objects.FindId(setup)], _ => [AttributeEdits.HiddenInDetails([retained, added, retained])], quiet: true)
+            from modified in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([setup]), _ => [AttributeSteps.HiddenInDetails([retained, added, retained])])
             select toSeq(doc.Objects.FindId(setup).Attributes.GetHideInDetailOverrides()).Strict()));
 
         Assert.Equal(toHashSet(Seq(retained, added)), toHashSet(actual));
@@ -92,7 +94,7 @@ public sealed class ObjectsAndAttributesTests {
 
     private static Task<Fin<int>> DefinitionStateAsync(int version) {
         DictionaryCodec<int> codec = new("ObjectState", 2, static _ => new ArchivableDictionary(), static stored => stored.Required<int>("state"));
-        ObjectDefinition<int> definition = new(codec, static (_, _) => IO.fail<GeometryBase>(Error.New("not constructing")), static (value, _) => value) {
+        CustomObjectDefinition<int> definition = new(codec, static (_, _) => IO.fail<GeometryBase>(Error.New("not constructing")), static (value, _) => value) {
             Shell = static _ => Fault.Of(RhinoReason.Unsupported, "not constructing"),
         };
         return RhinoHost.RunAsync(RhinoHost.Headless(doc =>
