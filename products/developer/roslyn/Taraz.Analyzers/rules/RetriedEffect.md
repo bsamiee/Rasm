@@ -1,28 +1,15 @@
 # [TRZ3123]
 
-Effect or resource built where a retry or race discards it, build it once.
+Effect or disposable inside a function that reruns on conflict or race, so keep the function pure or build the resource once.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `RetriedEffect`                  |
-|  [02]   | Category | `Code.CSharp`                    |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `RetriedEffectRule`              |
-|  [05]   | Code fix | None                             |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+cache.GetOrAdd(key, static key => new FileStream(key, FileMode.Open));
+```
 
-## [02]-[REFUSES]
+## [02]-[KEEPS]
 
-Atom and `Ref` transitions rerun after a conflicting write, and get-or-add factories (`ConcurrentDictionary`, `AtomHashMap`, `ImmutableInterlocked`, `LazyInitializer`, `Lazy` under `PublicationOnly`) run once per racing caller, so a transition or factory performing an effect or creating a disposable, or an eager value a get-or-add call can drop creating one, repeats the effect or leaks each losing resource.
-
-Writes to factory-local variables and arrays pass, the compiler-created handler of an interpolated string included, and writes through `ref` or `out` to shared storage report.
-
-## [03]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}` can discard the result of `{1}` and repeat its effects. Keep the callback pure or initialize the resource once under a lock or `Lazy<T>`
+```csharp
+cache.GetOrAdd(key, static key => key.Length);
 ```

@@ -7,6 +7,8 @@ namespace Taraz.Analyzers.Tests.Code.Construction;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class NullForgivingTests : CSharpAnalyzerVerifier<NullForgivingRule> {
+    private const string Lifted = "lift it through `Optional` into `Option` or `Fin` with the failure it stands for";
+
     [Fact]
     public Task ReportsNullForgivingOnNullableMethodPropertyAndGenericResultsAndIgnoresLocalsParametersAndFields() => VerifyAnalyzerAsync(
         """
@@ -30,22 +32,10 @@ public sealed class NullForgivingTests : CSharpAnalyzerVerifier<NullForgivingRul
             private static string? Found() => null;
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("read()!"),
-        Diagnostic().WithLocation(1).WithArguments("type.BaseType!"),
-        Diagnostic().WithLocation(2).WithArguments("First<string>()!"),
-        Diagnostic().WithLocation(3).WithArguments("Found()!"));
-
-    [Fact]
-    public Task StaysSilentWithoutALanguageExtReference() => VerifyAsync(new() {
-        PackageReferences = [],
-        TestCode = """
-            using System;
-
-            internal static class Forgiven {
-                internal static string Called(Func<string?> read) => read()!;
-            }
-            """,
-    });
+        Diagnostic().WithLocation(0).WithArguments("read()!", Lifted),
+        Diagnostic().WithLocation(1).WithArguments("type.BaseType!", Lifted),
+        Diagnostic().WithLocation(2).WithArguments("First<string>()!", Lifted),
+        Diagnostic().WithLocation(3).WithArguments("Found()!", Lifted));
 
     [Fact]
     public Task ReportsValueParameterOfAHostSignatureButNotItsReturnBlockReturnExplicitImplOutParameterOrNonNullableResult() => VerifyAnalyzerAsync(
@@ -96,6 +86,22 @@ public sealed class NullForgivingTests : CSharpAnalyzerVerifier<NullForgivingRul
             internal static string Read() => Known()!;
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Found()!"),
-        Diagnostic().WithLocation(1).WithArguments("Found()!"));
+        Diagnostic().WithLocation(0).WithArguments("Found()!", Lifted),
+        Diagnostic().WithLocation(1).WithArguments("Found()!", Lifted));
+
+    [Fact]
+    public Task ReportsNullForgivingInAProjectWithoutLanguageExt() => VerifyAsync(
+        new() {
+            PackageReferences = [],
+            TestCode = """
+                using System;
+
+                internal static class Forgiven {
+                    internal static string Called(Func<string?> read) => {|#0:read()!|};
+
+                    internal static string Stored(string? stored) => stored!;
+                }
+                """,
+        },
+        Diagnostic().WithLocation(0).WithArguments("read()!", "test it for null where it is read"));
 }

@@ -2,25 +2,21 @@
 
 Camera located before a two-point projection, locate it after.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `LocationBeforeTwoPoint`         |
-|  [02]   | Category | `Rhino.RhinoCommon`              |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `LocationBeforeTwoPointRule`     |
-|  [05]   | Code fix | None                             |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+static bool Level(RhinoViewport camera, Point3d position) {
+    camera.SetCameraLocation(position, true);
+    return camera.ChangeToTwoPointPerspectiveProjection(10);
+}
+```
 
-## [02]-[REFUSES]
+## [02]-[KEEPS]
 
-`ViewportInfo` and `RhinoViewport` move the camera to the target height when the projection changes to two-point perspective, discarding the location set before it.
-
-## [03]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}.ChangeToTwoPointPerspectiveProjection` levels an earlier camera location to target height, call `SetCameraLocation` or `SetCameraLocations` after the projection change
+```csharp
+static bool Level(RhinoViewport camera, Point3d position) {
+    bool changed = camera.ChangeToTwoPointPerspectiveProjection(10);
+    camera.SetCameraLocation(position, true);
+    return changed;
+}
 ```

@@ -2,25 +2,23 @@
 
 `RunScript` in command without `ScriptRunner` style, add `Style.ScriptRunner`.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                     |
-| :-----: | :------- | :-------------------------- |
-|  [01]   | Name     | `ScriptRunner`              |
-|  [02]   | Category | `Rhino.RhinoCommon`         |
-|  [03]   | Severity | Error                       |
-|  [04]   | Analyzer | `ScriptRunnerRule`          |
-|  [05]   | Code fix | `RhinoCodeFix`              |
-|  [06]   | Reported | At the end of a compilation |
+```csharp
+internal sealed class PlainCommand : Command {
+    public override string EnglishName => "Plain";
 
-## [02]-[REFUSES]
+    protected override Result RunCommand(RhinoDoc doc, RunMode mode) => RhinoApp.RunScript("_Line", echo: true) ? Result.Success : Result.Failure;
+}
+```
 
-`Command.RunCommand` and the functions it calls need `Style.ScriptRunner` to run a script synchronously. A handler scheduled for `RhinoApp.Idle` runs after the command returns.
+## [02]-[KEEPS]
 
-## [03]-[MESSAGE]
+```csharp
+[CommandStyle(Style.ScriptRunner)]
+internal sealed class ScriptedCommand : Command {
+    public override string EnglishName => "Scripted";
 
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-Command `{0}` calls `RhinoApp.RunScript` without `Style.ScriptRunner`, add `Style.ScriptRunner` to `[CommandStyle]` on `{0}`
+    protected override Result RunCommand(RhinoDoc doc, RunMode mode) => RhinoApp.RunScript("_Line", echo: true) ? Result.Success : Result.Failure;
+}
 ```

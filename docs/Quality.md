@@ -55,7 +55,7 @@ Rules meet each condition before they turn on, whether custom or native:
 False positives change the rule, and code stays as written:
 - One report on correct code narrows the rule to the cases that are defects, or deletes it when nothing separates them
 - Vendors reporting one defect keep the superset rule on and turn the other's row off naming it
-- Roslyn rules owning a site another vendor reports include a `DiagnosticSuppressor` scoped to sites they read, in place of a `none` row
+- Vendor rules a product rule owns whole take a `none` row naming that owner, and a `DiagnosticSuppressor` serves sites of a vendor rule that stays on
 
 Suppression comments are findings outside the scoped forms each language accepts:
 
@@ -84,12 +84,12 @@ Rules failing a condition, each found by asking what an author does to silence i
 |  [08]   | Rule below error severity, or with suppressions          | Nothing, its report stays         | Error, or row off with its reason      |
 |  [09]   | Rule whose fix adds lines or names                       | Longer code passing the rule      | Fix that shortens, or no fix           |
 
-Nesting depth counts levels of logic (branch, loop, closure, conditional expression), and a depth rule turns on only beside a one-reader rule of its language refusing the extracted function. Native depth rows counting blocks alone stay off (`max-depth`, Ruff `too-many-nested-blocks`, PMD `AvoidDeeplyNestedIfStmts`), and each depth rule has its pair:
+Nesting depth counts levels of logic: branch, loop, conditional expression, and closure, a C# closure only where it branches itself. Depth rules turn on only beside a one-reader rule of their language refusing the extracted function. Native depth rows counting blocks alone stay off (`max-depth`, Ruff `too-many-nested-blocks`, PMD `AvoidDeeplyNestedIfStmts`), and each depth rule has its pair:
 
-| [INDEX] | [LANGUAGE] | [DEPTH]                              | [ONE_READER]           |
-| :-----: | :--------- | :----------------------------------- | :--------------------- |
-|  [01]   | C#         | `TRZ3047`                            | `TRZ3001`, `TRZ3015`   |
-|  [02]   | Rust       | Dylint `NESTED_LOGIC`                | Dylint `SINGLE_READER` |
+| [INDEX] | [LANGUAGE] | [DEPTH]               | [ONE_READER]           |
+| :-----: | :--------- | :-------------------- | :--------------------- |
+|  [01]   | C#         | `TRZ3047`             | `TRZ3001`, `TRZ3015`   |
+|  [02]   | Rust       | Dylint `NESTED_LOGIC` | Dylint `SINGLE_READER` |
 
 ## [03]-[AST_GREP]
 
@@ -160,6 +160,11 @@ Owners in order: Stylelint core row, plugin row, Stylelint plugin product rule, 
 Owners in order: compiler, SDK analyzer row, analyzer package row, `BannedSymbols` row, Roslyn analyzer product rule:
 - Analyzer product rules cover host packages no vendor covers (LanguageExt, Thinktecture, Mapperly, RhinoCommon, Grasshopper 2, Eto)
 - `BannedSymbols.txt` bans members everywhere, `BannedSymbols.Library.txt` in libraries alone, and `BannedSymbols.Rhino.txt` in Rhino hosts
+- Banned rows hold members whose every call is a defect, `CS0618` owns `[Obsolete]` members, and `CA2000` owns undisposed results
+- `TRZ3040` reads `DefinedOutputs*.txt`, one documentation id per method with an `out` value that holds whatever its `bool` says
+- Layout owners are `TRZ3050` (an expression body's `=>`), `TRZ3117` (trailing commas), and `dotnet format whitespace` (spacing, indentation)
+- Name owners are `IDE0001` and `IDE0002` (qualifiers, `global::`, inferred type arguments), `IDE0005` (`using` lines), and `TRZ3014` (aliases)
+- `TRZ3001` and `TRZ3015` report a one-reader member only where its fold stays within the fix budget and the limit of `TRZ3047`
 - File-based apps sit outside every project, so `hk` step `dotnet-file-apps` builds and styles each one
 
 ### [04.4]-[RUST]
@@ -264,9 +269,10 @@ Rules share one definition shape per product:
 - Message ids type-check against the messages record, and finding arguments are typed per message
 - Options decode through a schema holding their defaults, patterns decoding into predicates once
 - Decisions read nodes, symbols, and types, and source text reaches messages and fix text alone
-- Names resolve to symbols once per compilation or file, and a per-node name comparison is a defect
+- Names resolve to symbols once per compilation or file, Roslyn members by documentation id, and a per-node name comparison is a defect
 - Roslyn ID ranges follow categories, a rule moving category takes a new ID, and compilation-end reports take their own descriptor
-- Roslyn release tracking files (`AnalyzerReleases.Shipped.md`, `AnalyzerReleases.Unshipped.md`) list every descriptor ID of their product
+- Roslyn release tracking files (`AnalyzerReleases.Shipped.md`, `AnalyzerReleases.Unshipped.md`) and rule pages cover every ID a product reports
+- Roslyn template rows take a descriptor, a tracking row, and a rule page as any other rule
 
 ### [06.3]-[SHARED_LAYER]
 
@@ -280,7 +286,7 @@ Each product holds one shared layer its rules read:
 ### [06.4]-[DEPENDENCIES]
 
 Products build on host APIs and specification parsers:
-- Host APIs come first: oxlint `SourceCode` tokens and scopes, Stylelint's patched lexer, Roslyn `WellKnownTypeProvider` and `IOperation`
+- Host APIs come first: oxlint `SourceCode` tokens and scopes, Stylelint's patched lexer, Roslyn `IOperation` and `DocumentationCommentId`
 - CSS values parse through `@csstools` component values, and lists the specification states (math functions) come from their package
 - Packages whose types fail to match the host tree (every call needing a cast) stay out, and the layer states the capability over host APIs
 - Before a rule, the host's built-in rules and enabled plugins at the installed release are listed, and a rule stays only where none reports
@@ -289,17 +295,17 @@ Products build on host APIs and specification parsers:
 
 Fixes keep meaning in every case they apply to:
 - Rewrites keeping meaning in every reported case are fixes, and every other rewrite is a suggestion
-- Fixes leave lines and names level or fewer, and a rule with no such rewrite reports without a fix
+- Fix budgets keep lines, names, imports, casts, parentheses, and type arguments at or below replaced code, and a finding past one reports with no fix
 - Fixes keep authored formatting and compose: a fix re-reads current text, and later fixes and rules see the result
 - Suggestions stay within the consumer's stated language version, as Dylint reads each crate's `rust-version` before naming a nightly feature
 - Findings with no fix hold none, in place of a fix returning nothing
-- Roslyn fixes sit beside their analyzer in the code fix assembly, one row per descriptor, with batch FixAll
+- Roslyn analyzers write fix text within its budget and store it in the diagnostic, and fix assemblies apply stored text with batch FixAll
 
 ### [06.6]-[COST]
 
 Rules run in editors file by file and in every check:
 - Roslyn rules register on the narrowest kind, filter by syntax before any semantic model call, and allocate nothing per callback
-- Roslyn caches are compilation-scoped, as a static cache outlives its compilation
+- Roslyn caches are state of one compilation start action, as a static cache outlives its compilation
 
 Oxlint runs JavaScript rules under its own costs and limits:
 

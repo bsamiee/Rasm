@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Tests.Code.Mapperly;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class RedundantMemberMappingTests : CSharpAnalyzerVerifier<RedundantMemberMappingRule> {
+public sealed class RedundantMemberMappingTests : CSharpCodeFixVerifier<RedundantMemberMappingRule> {
     [Fact]
     public Task ReportsMatchingNamesAndKeepsExplicitConversion() => VerifyAsync(new() {
         Generators = [typeof(MapperGenerator)],
@@ -92,4 +92,40 @@ public sealed class RedundantMemberMappingTests : CSharpAnalyzerVerifier<Redunda
             }
             """,
     }, [Diagnostic().WithLocation(0).WithArguments("PrintExposure", field)]);
+
+    [Fact]
+    public Task DeletesAMappingTheNamingStrategyAlreadyMakes() => VerifyAsync(new() {
+        Generators = [typeof(MapperGenerator)],
+        TestCode =
+            """
+            using Riok.Mapperly.Abstractions;
+
+            internal sealed record Category(int Id, string Name);
+            internal struct CategoryRow {
+                public int Id;
+                public string Name;
+            }
+
+            [Mapper]
+            internal static partial class Categories {
+                [{|#0:MapProperty(nameof(Category.Id), nameof(CategoryRow.Id))|}]
+                internal static partial CategoryRow Map(Category source);
+            }
+            """,
+        FixedCode =
+            """
+            using Riok.Mapperly.Abstractions;
+
+            internal sealed record Category(int Id, string Name);
+            internal struct CategoryRow {
+                public int Id;
+                public string Name;
+            }
+
+            [Mapper]
+            internal static partial class Categories {
+                internal static partial CategoryRow Map(Category source);
+            }
+            """,
+    }, Diagnostic().WithLocation(0).WithArguments("Id", "Id"));
 }

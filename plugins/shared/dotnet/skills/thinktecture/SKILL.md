@@ -28,8 +28,8 @@ Simple value objects wrap one key member under `[ValueObject<TKey>]`, complex va
 internal sealed partial class Code {
     public int Length => _value.Length;
 
-    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref string value) =>
-        (validationError, value) = value.Trim().ToUpperInvariant() switch {
+    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref string value)
+        => (validationError, value) = value.Trim().ToUpperInvariant() switch {
             { Length: > 0 and <= 16 } code => (null, code),
             _ => (new ValidationError($"code '{value}' needs 1 to 16 characters"), value),
         };
@@ -40,8 +40,8 @@ internal sealed partial class Bounds {
     public decimal Lower { get; }
     public decimal Upper { get; }
 
-    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref decimal lower, ref decimal upper) =>
-        validationError = (upper - lower) switch {
+    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref decimal lower, ref decimal upper)
+        => validationError = (upper - lower) switch {
             < 0m => new ValidationError($"lower {lower} exceeds upper {upper}"),
             _ => null,
         };
@@ -96,8 +96,8 @@ Trailing parameters after the members are declared by value without a default (0
 internal sealed partial class Amount {
     private const int MinorUnit = 2;
 
-    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref decimal value, MidpointRounding rounding) =>
-        (validationError, value) = value switch {
+    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref decimal value, MidpointRounding rounding)
+        => (validationError, value) = value switch {
             >= 0m => (null, decimal.Round(value, MinorUnit, rounding)),
             _ => (new ValidationError($"amount {value} is negative"), value),
         };
@@ -200,8 +200,7 @@ Generator emits one private constructor per base constructor with parameters in 
 
 ```csharp
 internal static class Items {
-    public static Option<T> Find<T, TKey>(TKey key) where T : ISmartEnum<TKey, T, ValidationError> where TKey : notnull =>
-        T.TryGet(key, out T? item) ? Some(item) : None;
+    public static Option<T> Find<T, TKey>(TKey key) where T : ISmartEnum<TKey, T, ValidationError> where TKey : notnull => T.TryGet(key, out T? item) ? Some(item) : None;
 }
 ```
 
@@ -289,8 +288,8 @@ internal closed partial record Phase {
     internal sealed record Open(string By) : Phase;
     internal sealed record Closed(Instant At, string Reference) : Phase;
 
-    public Phase Close(Instant now, string reference) =>
-        Switch<(Instant Now, string Reference), Phase>(
+    public Phase Close(Instant now, string reference)
+        => Switch<(Instant Now, string Reference), Phase>(
             (now, reference),
             open: static (close, _) => new Closed(close.Now, close.Reference),
             closed: static (_, closed) => closed);
@@ -319,8 +318,8 @@ Smart enums and unions generate `Switch` with one `Action` per case, `Switch<TRe
 
 ```csharp
 internal static class Matching {
-    public static string Label(Kind kind, decimal weight, CultureInfo culture) =>
-        kind.Switch(
+    public static string Label(Kind kind, decimal weight, CultureInfo culture)
+        => kind.Switch(
             (weight, culture),
             standard: static state => string.Create(state.culture, $"ground, {state.weight} kg"),
             express: static state => string.Create(state.culture, $"air, {state.weight} kg"));
@@ -367,8 +366,8 @@ Ad hoc unions serialize no discriminator, a `string` factory is their one wire f
 [AdHocUnion<string, int>(T1Name = "Text", T2Name = "Count")]
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.All, UseForModelBinding = true)]
 internal sealed partial class TextOrCount {
-    public static ValidationError? Validate(string? value, IFormatProvider? provider, out TextOrCount? item) =>
-        (value, item = value?.Split(':', 2) switch {
+    public static ValidationError? Validate(string? value, IFormatProvider? provider, out TextOrCount? item)
+        => (value, item = value?.Split(':', 2) switch {
             ["text", var text] => text,
             ["count", var digits] when int.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out int count) => count,
             _ => null,
@@ -377,9 +376,10 @@ internal sealed partial class TextOrCount {
             _ => null,
         };
 
-    public string ToValue() => Switch(
-        text: static text => $"text:{text}",
-        count: static count => string.Create(CultureInfo.InvariantCulture, $"count:{count}"));
+    public string ToValue()
+        => Switch(
+            text: static text => $"text:{text}",
+            count: static count => string.Create(CultureInfo.InvariantCulture, $"count:{count}"));
 }
 ```
 
@@ -403,8 +403,7 @@ internal sealed partial class Percent : DomainType<Percent, int>, IMinMaxValue<P
     public static Percent MinValue { get; } = new(0);
     public static Percent MaxValue { get; } = new(100);
 
-    public static Fin<Percent> From(int value) =>
-        guard<Error>(value >= MinValue && value <= MaxValue, () => new Rejected.Invalid<int>(value)).ToFin().Map(_ => new Percent(value));
+    public static Fin<Percent> From(int value) => guard<Error>(value >= MinValue && value <= MaxValue, () => new Rejected.Invalid<int>(value)).ToFin().Map(_ => new Percent(value));
     public int To() => _value;
     public Percent Moved(int delta) => new(int.Clamp(_value + delta, MinValue._value, MaxValue._value));
 }
@@ -415,8 +414,8 @@ internal sealed partial class Glyphs : DomainType<Glyphs, string> {
     public static Fin<Glyphs> From(string value) => TryCreate(value, out Glyphs? glyphs) ? glyphs : new Rejected.Invalid<string>(value);
     public string To() => _value;
 
-    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref string value) =>
-        validationError = (Repeats: value.Length - toHashSet(value).Count, value.Length) switch {
+    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref string value)
+        => validationError = (Repeats: value.Length - toHashSet(value).Count, value.Length) switch {
             (_, 0) or (> 0, _) => new ValidationError($"glyphs '{value}' are blank or repeat"),
             _ => null,
         };

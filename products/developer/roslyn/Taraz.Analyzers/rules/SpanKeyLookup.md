@@ -1,24 +1,39 @@
 # [TRZ1109]
 
-Smart enum key copied to a string.
+Smart enum key copied to a string, pass the span.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `SpanKeyLookup`                  |
-|  [02]   | Category | `Code.Thinktecture`              |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `SpanKeyLookupRule`              |
-|  [05]   | Code fix | `TarazCodeFix`                   |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+[SmartEnum<string>]
+internal sealed partial class Kind {
+    public static readonly Kind Standard = new(nameof(Standard));
+}
 
-## [02]-[REFUSES]
+internal static class Kinds {
+    internal static Kind Read(ReadOnlySpan<char> key) => Kind.Get(key.ToString());
+}
+```
 
-Pass `ReadOnlySpan<char>` or `Span<char>` directly to the corresponding generated `Get`, `TryGet`, or `Validate` overload. The default and built-in string equality comparers let the generated frozen lookup compare the input without materializing a string. A custom comparer may still convert the input to a string inside the generated span overload.
+## [02]-[KEEPS]
 
-## [03]-[MESSAGE]
+```csharp
+internal sealed class Folded : IEqualityComparer<string> {
+    public bool Equals(string? x, string? y) => string.Equals(x, y, StringComparison.OrdinalIgnoreCase);
+    public int GetHashCode(string obj) => StringComparer.OrdinalIgnoreCase.GetHashCode(obj);
+}
 
-```text
-Pass the character span directly to `{0}`
+internal sealed class FoldedAccessor : IEqualityComparerAccessor<string> {
+    public static IEqualityComparer<string> EqualityComparer { get; } = new Folded();
+}
+
+[SmartEnum<string>]
+[KeyMemberEqualityComparer<FoldedAccessor, string>]
+internal sealed partial class Kind {
+    public static readonly Kind Standard = new(nameof(Standard));
+}
+
+internal static class Kinds {
+    internal static Kind Read(ReadOnlySpan<char> key) => Kind.Get(key.ToString());
+}
 ```

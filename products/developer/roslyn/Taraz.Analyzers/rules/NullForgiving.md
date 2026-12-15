@@ -1,26 +1,19 @@
 # [TRZ3105]
 
-Null-forgiving operator on a nullable result, lift the absence.
+Null-forgiving operator on a nullable result, state the absence.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `NullForgiving`                  |
-|  [02]   | Category | `Code.CSharp`                    |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `NullForgivingRule`              |
-|  [05]   | Code fix | None                             |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+private static string? Found() => null;
 
-## [02]-[REFUSES]
+internal static string Read() => Found()!;
+```
 
-Members annotated to return null state that their result can be absent. `!` on that result hides the absence and fails later with a null dereference; `Optional(...)` names the outcome. Results an override or interface implementation passes to a host signature that cannot carry null are exempt.
+## [02]-[KEEPS]
 
-## [03]-[MESSAGE]
+```csharp
+private string? _stored;
 
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}` silences a nullable result, lift it through `Optional` into `Option` or `Fin` with the failure it stands for
+internal string Stored() => _stored!;
 ```

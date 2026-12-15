@@ -1,26 +1,21 @@
 # [TRZ3018]
 
-State changes after construction, write `init`, `readonly`, or `static readonly`.
+State that changes after construction, so write `init`, `readonly`, or `static readonly`.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `MutableState`                   |
-|  [02]   | Category | `Code.CSharp`                    |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `MutableStateRule`               |
-|  [05]   | Code fix | None                             |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+public sealed class Viewport {
+    public double Zoom { get; set; }
+    private static int s_count;
+}
+```
 
-## [02]-[REFUSES]
+## [02]-[KEEPS]
 
-Instance setters, non-readonly fields of records and visible fields of classes and structs, required fields, and positional record structs without `readonly` let state change after construction, and static fields without `readonly` or `const`, static events, and static properties with a setter hold state every caller in the process writes. Overrides, explicit interface implementations, writable collection properties, private setters of classes, internal setters of derived classes, and visible static fields CA2211 owns stay.
-
-## [03]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}` holds {1} state that changes after construction, write {2}
+```csharp
+public sealed class Viewport {
+    public double Zoom { get; init; }
+    private static readonly int s_count;
+}
 ```

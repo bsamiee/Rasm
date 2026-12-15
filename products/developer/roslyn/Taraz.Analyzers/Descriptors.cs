@@ -19,7 +19,7 @@ internal static class Categories {
 
 internal static class Descriptors {
 
-    // --- [CODE]
+    // --- [LANGUAGE_EXT]
 
     internal static readonly DiagnosticDescriptor s_resultLift = Rule(
         "TRZ1001", Categories.LanguageExt,
@@ -32,8 +32,7 @@ internal static class Descriptors {
         "TRZ1003", Categories.LanguageExt,
         "Type test on `Error`, call `IsType` or `Filter`",
         "`{0}` misses errors inside `ManyErrors`, call `{1}.IsType<{2}>()` or bind fields through `{1}.Filter<{2}>().Head is {2} <name>`",
-        "Classify `Error` values able to hold `ManyErrors` with `IsType` or `Filter` over casts, type tests, switch arms, or `GetType()`, one call per case type `E` where `GetType()` reads no type.",
-        [Fixed]);
+        "Classify `Error` values able to hold `ManyErrors` with `IsType` or `Filter` over casts, type tests, switch arms, or `GetType()`, one call per case type `E` where `GetType()` reads no type.");
 
     internal static readonly DiagnosticDescriptor s_validationRoundTrip = Rule(
         "TRZ1004", Categories.LanguageExt,
@@ -44,9 +43,9 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor s_seqSpread = Rule(
         "TRZ1005", Categories.LanguageExt,
-        "`Seq` accumulator copied per step, call `Add`",
-        "`{0}` copies `{1}` on every step, write `{1}.Add({2})`",
-        "`Seq` fold accumulators and loop locals append through `Add` in place of `[.. <seq>, <item>]`.",
+        "`Seq` accumulator copied per step, call `Add` or `Cons`",
+        "`{0}` copies `{1}` on every step to add `{2}`, write `Add` or `Cons`",
+        "`Seq` fold accumulators and loop locals append through `Add` in place of `[.. <seq>, <item>]` and prepend through `Cons` in place of `[<item>, .. <seq>]`.",
         [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_redundantNarrowing = Rule(
@@ -65,9 +64,9 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor s_optionHandlerNullable = Rule(
         "TRZ1009", Categories.LanguageExt,
-        "`Option` to nullable outside its conversion member, call `ValueUnsafe` or `ToNullable` by element kind",
-        "`Option` value `{0}` reaches a nullable outside its conversion member, write `{1}`",
-        "An identity `Match`, `Case` cast, or presence test can restate `ValueUnsafe` for a reference element or `ToNullable` for a value element.",
+        "`Option` turned to a nullable by hand, call `ToNullable`",
+        "`{0}` turns an `Option` to a nullable by hand, write `{1}`",
+        "An identity `Match`, a `Case` cast, and `IfNone` with a null default each restate `ToNullable`, which returns null for `None` and its value for `Some`.",
         [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_liftedContinuation = Rule(
@@ -80,40 +79,40 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor s_mapFlatten = Rule(
         "TRZ1012", Categories.LanguageExt,
         "`Map` then `Flatten`, call `Bind`",
-        "`{0}` spells `Bind` as `Map` then `Flatten`, call `Bind` with a lambda return type over untyped parameters (`Fin<T> (x) => …`)",
-        "LanguageExt `Map` over a one-parameter function followed by `Flatten` restates `Bind`, a lambda return type over untyped parameters binds the continuation once against the `Bind` overloads.",
+        "`{0}` writes `Bind` as `Map` then `Flatten`, call `Bind` with that function",
+        "`Map` over a one-parameter function followed by `Flatten` restates `Bind`, which runs that function and joins its result in one step.",
         [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_catchPredicate = Rule(
         "TRZ1013", Categories.LanguageExt,
         "`Catch` predicate bypassed by an evaluated failure, apply it through `@catch`",
-        "`Catch` ignores its predicate for an evaluated failure, use `| @catch(...)`",
-        "`IO` failure cases bypass the predicate passed to `Catch`, the catch operator applies the predicate before invoking recovery.",
+        "`Catch` ignores its predicate for an evaluated failure, write `| @catch(...)`",
+        "`IO` failure cases bypass a predicate passed to `Catch`, and the catch operator applies it before recovery runs.",
         [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_atomUnderLock = Rule(
         "TRZ1015", Categories.LanguageExt,
         "Atom written under a lock on an unshared gate",
-        "`{0}` uses a lock on an unshared gate, remove the lock and keep the atom update",
+        "`{0}` takes a lock on an unshared gate, delete that lock and keep its atom update",
         "Atom updates under a lock or monitor on a fresh gate used only by that acquisition and release gain no synchronization.");
 
     internal static readonly DiagnosticDescriptor s_errorMessageMatch = Rule(
         "TRZ1017", Categories.LanguageExt,
         "Failure classified by message text, classify by type or code",
-        "`{0}` is classified by its message text, classify it through `IsType<E>()`, `HasException<E>()`, or an `is` pattern, `HasCode(ErrorCodes.<code>)` for a LanguageExt failure",
-        "Comparisons, pattern tests, and string searches over the `Message` or `ToString()` text of an `Error` or `Exception` break when the text changes, a type or code test reads what the failure is.");
+        "Message text of `{0}` decides a branch, classify it through `IsType<E>()`, `HasException<E>()`, or an `is` pattern, `HasCode(ErrorCodes.<code>)` for a LanguageExt failure",
+        "Comparisons, pattern tests, and string searches over `Message` or `ToString()` text of an `Error` or `Exception` break when that text changes, and a type or code test reads what the failure is.");
 
     internal static readonly DiagnosticDescriptor s_errorMessageTemplate = Rule(
         "TRZ1018", Categories.LanguageExt,
         "Error message holds an unfilled placeholder, interpolate the value",
         "Error message `{0}` holds a `{{Name}}` placeholder nothing fills, write an interpolated string `$\"...\"`, inside `string.Create(CultureInfo.InvariantCulture, $\"...\")` where a number formats",
-        "`Error.New`, `Expected`, `Exceptional`, and records deriving from them pass their message through unformatted, so a literal `{Name}` placeholder reaches the reader as written.");
+        "`Error.New`, `Expected`, `Exceptional`, and records deriving from them pass their message through unformatted, so a literal `{Name}` placeholder reaches its reader as written.");
 
     internal static readonly DiagnosticDescriptor s_finInEffect = Rule(
         "TRZ1019", Categories.LanguageExt,
         "Result value inside an effect, fail through the effect",
         "`{0}` holds failure in a result value beside the effect failure channel, return `IO<A>` or `Eff<RT, A>`, lift `Fin` or `Either` through `IO.lift` and `Validation` or `Try` through `ToFin`, and leave `FinT<IO>` `Apply` and `Traverse`, which run effects concurrently and join errors, through `.Run().As().Bind(IO.lift)`",
-        "`IO<Fin<A>>`, `Eff<RT, Validation<E, A>>`, and their `K` forms carry 2 failure channels, so callers test the inner result beside the failure the effect already raises.");
+        "`IO<Fin<A>>`, `Eff<RT, Validation<E, A>>`, and their `K` forms hold 2 failure channels, so callers test an inner result beside the failure their effect already raises.");
 
     internal static readonly DiagnosticDescriptor s_optionalFailureField = Rule(
         "TRZ1020", Categories.LanguageExt,
@@ -124,32 +123,47 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor s_readThenSwap = Rule(
         "TRZ1022", Categories.LanguageExt,
         "Atom read before a separate write, read inside one transition",
-        "`{2}` on `{0}` depends on the separate read `{1}`, derive the update inside one `Swap`, `SwapKey`, or `atomicIO` transaction",
-        "An update based on a separate read of the same atom can overwrite changes between the read and the update.");
+        "`{2}` on `{0}` depends on separate read `{1}`, derive the update inside one `Swap`, `SwapKey`, or `atomicIO` transaction",
+        "An update computed from a separate read of one atom overwrites changes other writers made between both calls.");
 
     internal static readonly DiagnosticDescriptor s_thrownFailureInLift = Rule(
         "TRZ1023", Categories.LanguageExt,
         "Fallible value unwrapped where its failure can be returned, bind it",
         "`{0}` throws a failure its function can return as `{1}`, return `{2}` or bind it through `from <x> in {2}` or `Bind`",
-        "Unwraps that throw on failure (`ThrowIfFail`, `Run`, `RunUnsafe`, `IfFail` with a throwing handler) of a `Fallible` carrier, inside a function returning a result or effect, or inside a thunk whose consumer has an overload taking a function returning the carrier (`IO.lift`, `Try.lift`), turn an expected failure into an exception caught as `Exceptional`.");
-
-    internal static readonly DiagnosticDescriptor s_quadraticTraversal = Rule(
-        "TRZ1027", Categories.LanguageExt,
-        "`Seq.TraverseM` over `IO` builds a quadratic chain of binds",
-        "`{0}` wraps every earlier step again. Use an ordered, linear traversal that shares the `IO` environment",
-        "Await each step once, in order, in the same environment. Stop at the first failure or cancellation and preserve the scope of acquired resources.");
+        "`ThrowIfFail`, `Run`, `RunUnsafe`, and `IfFail` with a throwing handler turn an expected failure into an exception caught as `Exceptional`. Functions returning a result or effect return that failure, and `IO.lift` and `Try.lift` take a function returning it.");
 
     internal static readonly DiagnosticDescriptor s_triedDispose = Rule(
         "TRZ1024", Categories.LanguageExt,
         "Release run through `Try`, acquire through `use`",
         "`{0}` releases `{1}` through `Try`, acquire through `use` and release at the owning `Bracket`, `Finally(IO.lift(<release>))` for a release holding no handle",
-        "`Try.lift(<dispose>).Run()` discards the release failure and runs the release wherever the call sits, where `use` ties the release to the effect owning the resource.");
+        "`Try.lift(<dispose>).Run()` discards a release failure and runs wherever its call sits, where `use` ties a release to the effect owning its resource.");
 
     internal static readonly DiagnosticDescriptor s_skippedFinalizer = Rule(
         "TRZ1025", Categories.LanguageExt,
-        "Evaluated IO failure skips its finalizer",
-        "`Finally` skips this evaluated failure. Register the cleanup with `use` in the owning `Bracket`, or defer the failing operation before attaching the finalizer.",
-        "`IO.fail` and a direct lift of a failed `Fin` or `Either` create evaluated failures. `Map`, `Bind`, and other operations can forward that failure without registering a finalizer.");
+        "Evaluated `IO` failure skips its finalizer",
+        "`Finally` registers no finalizer on an evaluated failure, register cleanup with `use` in an owning `Bracket` or defer the failing operation first",
+        "`IO.fail` and a direct lift of a failed `Fin` or `Either` create evaluated failures. `Map`, `Bind`, and `Finally` forward such a failure without registering a finalizer.");
+
+    internal static readonly DiagnosticDescriptor s_indexedIter = Rule(
+        "TRZ1026", Categories.LanguageExt,
+        "Indexed `Iter` over a foldable passes index 0, iterate its `Iterable`",
+        Replacement,
+        "`Iter` over a foldable passes index 0 for every element, and `Iterable` counts them.",
+        [Fixed]);
+
+    internal static readonly DiagnosticDescriptor s_quadraticTraversal = Rule(
+        "TRZ1027", Categories.LanguageExt,
+        "`Seq.TraverseM` over `IO` builds a quadratic chain of binds",
+        "`{0}` wraps every earlier step again, use an ordered, linear traversal that shares one `IO` environment",
+        "`TraverseM` over `Seq` copies its result at each step. A linear traversal awaits each step once, in order, in one environment, and stops at its first failure or cancellation.");
+
+    internal static readonly DiagnosticDescriptor s_earlyRun = Rule(
+        "TRZ1028", Categories.LanguageExt,
+        "Effect run inside another effect, bind it",
+        "`{0}` runs an effect inside `{1}` under a new environment, so cancellation and resources of its caller never reach it, bind it through `from <x> in <effect>` or `Bind`",
+        "`Run`, `RunAsync`, and `RunSafe` without an `EnvIO` create their own environment. An effect run that way inside a function given to an `IO` or `Eff` member loses its caller's token and resource scope.");
+
+    // --- [THINKTECTURE]
 
     internal static readonly DiagnosticDescriptor s_closedCatchAll = Rule(
         "TRZ1101", Categories.Thinktecture,
@@ -168,7 +182,7 @@ internal static class Descriptors {
         "TRZ1107", Categories.Thinktecture,
         "Validation bounds allow an infinite value",
         "`{0}` can pass `ValidateFactoryArguments` with an infinite value, require `{1}.IsFinite({0})` or bounds that reject both infinities",
-        "Each accepting path through the validation hook must exclude both infinities when it bounds a floating value.");
+        "Each accepting path through a validation hook excludes both infinities when it bounds a floating value.");
 
     internal static readonly DiagnosticDescriptor s_enumScan = Rule(
         "TRZ1108", Categories.Thinktecture,
@@ -179,49 +193,53 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor s_spanKeyLookup = Rule(
         "TRZ1109", Categories.Thinktecture,
-        "Smart enum key copied to a string",
+        "Smart enum key copied to a string, pass the span",
         "Pass the character span directly to `{0}`",
-        "A generated smart enum can search its frozen lookup directly using a character span with the default or a built-in equality comparer.",
+        "Generated smart enum lookups take a character span under the default or a built-in equality comparer, so a `string` copy of that span allocates for nothing.",
         [Fixed]);
+
+    // --- [MAPPERLY]
 
     internal static readonly DiagnosticDescriptor s_memberPathMapping = Rule(
         "TRZ1301", Categories.Mapperly,
         "Mapping method returns a source member path, map the property",
-        "Mapping method returns source member path `{0}`, use `MapProperty` to state the full source path on the generated mapping",
+        "Mapping method returns source member path `{0}`, state that full source path on the generated mapping through `MapProperty`",
         "An explicit member mapping that only reads a source member path can declare that path directly through `MapProperty`.");
 
     internal static readonly DiagnosticDescriptor s_wrappedMappingResult = Rule(
         "TRZ1302", Categories.Mapperly,
         "Mapping method builds or unwraps a result, map success types",
-        "Mapping method builds or unwraps a result through `{0}`, map success types and call the mapping inside `Map`, `Bind`, or a traversal at the boundary",
+        "Mapping method builds or unwraps a result through `{0}`, map success types and call that mapping inside `Map`, `Bind`, or a traversal at the boundary",
         "Mappings in a `[Mapper]` class map success values, so a mapping returning or taking a LanguageExt result or effect, unwrapping one, or throwing moves failure into a layer that only reshapes data.");
 
     internal static readonly DiagnosticDescriptor s_redundantMemberMapping = Rule(
         "TRZ1303", Categories.Mapperly,
-        "Explicit property mapping repeats Mapperly’s naming convention",
-        "Mapperly already maps `{0}` to `{1}` by name, remove the explicit mapping",
-        "A direct `MapProperty` assignment without conversion options is redundant when the mapper already resolves the same members under its naming strategy.",
+        "Explicit property mapping repeats its mapper's naming strategy",
+        "Mapperly already maps `{0}` to `{1}` by name, delete the explicit mapping",
+        "A direct `MapProperty` assignment without conversion options repeats what its mapper resolves under `PropertyNameMappingStrategy`.",
         [Fixed]);
+
+    // --- [CSHARP]
 
     internal static readonly DiagnosticDescriptor s_singleReader = Rule(
         "TRZ3001", Categories.CSharp,
         "Private member with one reader, fold it into the reader",
         FoldMessage,
-        "Inline private constants and `Contains` sets their type reads once when inlining keeps each name word, and fold private members with one read into the reader, block-bodied, generic, and async methods included, substituting inferred type arguments and inlining awaits.",
-        [WellKnownDiagnosticTags.CompilationEnd, Fixed]);
+        "Private members read once fold into their reader when that fold stays within three nesting levels and needs no cast, parentheses, type argument, or import.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_coveredCatchAll = Rule(
         "TRZ3002", Categories.CSharp,
         "Catch-all arm over covered enum, delete the arm",
         "Catch-all arm over `{0}` matches no declared member, delete the arm",
-        "Switch expressions over non-`[Flags]` enums with arms naming every member hold no catch-all arm.",
+        "Switch expressions over non-`[Flags]` enums with arms naming every member hold no catch-all arm, enums of referenced assemblies included, as CS8509 reports a member a later release adds.",
         [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_fallbackCatchAll = Rule(
         "TRZ3004", Categories.CSharp,
         "Catch-all arm or fallback branch over enum, name each member",
         "Catch-all arm or fallback branch over `{0}` maps {1} to one result, name {1} in switch arms joined by `or` per shared result",
-        "Switch expressions over non-`[Flags]` enums name every member in arms joined by `or` with no catch-all arm, and `==` or `is` chains over one enum value end in no fallback branch once 2 tests or all members but one are named.");
+        "Switch expressions over non-`[Flags]` enums name every member in arms joined by `or` with no catch-all arm, and `==` or `is` chains over one enum value end in no fallback branch once 2 tests or all members but one are named. A catch-all over an enum of a referenced assembly stays when it stands for several members.");
 
     internal static readonly DiagnosticDescriptor s_typeParameterTest = Rule(
         "TRZ3007", Categories.CSharp,
@@ -231,16 +249,9 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor s_shadowedName = Rule(
         "TRZ3009", Categories.CSharp,
-        "Qualified name around a project declaration, rename the declaration",
-        "`{0}` is qualified around project declaration `{1}`, rename `{1}` and import `{2}`",
-        "Rename each project type, member, parameter, or local shadowing a package or statically imported name, then import its owner.");
-
-    internal static readonly DiagnosticDescriptor s_qualifiedName = Rule(
-        "TRZ3010", Categories.CSharp,
-        "Qualified name with no clash, import and write the simple name",
-        "`{0}` clashes with nothing in scope, import `{1}` and write `{2}`",
-        "Import package namespaces and write simple names when no namespace type clashes with project declarations or file simple names.",
-        [Fixed]);
+        "Project declaration hides a package name, rename the declaration",
+        "`{0}` is written qualified because project declaration `{1}` hides it, rename `{1}` and import `{2}`",
+        "A project type, member, parameter, or local hiding a package or statically imported name forces each use of that name into a qualified or `global::` form.");
 
     internal static readonly DiagnosticDescriptor s_forwardingProperty = Rule(
         "TRZ3012", Categories.CSharp,
@@ -257,21 +268,21 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor s_aliasDeclaration = Rule(
         "TRZ3014", Categories.CSharp,
-        "Alias declaration, use the original name or type shape",
-        "`{0}` declares an alias, use the original name or type shape and resolve conflicts at the declaration or reference",
-        "Use the declared name or the original type shape. Resolve collisions in source declarations, namespace imports, or assembly references.");
+        "Alias declaration, use the declared name or type shape",
+        "`{0}` renames a type, write its declared name or type shape at each use",
+        "Aliases give one type a second name. An alias stays where one file names two types of referenced assemblies under one simple name.");
 
     internal static readonly DiagnosticDescriptor s_foldedMember = Rule(
         "TRZ3015", Categories.CSharp,
-        "Member with one reader in the assembly, fold it into the reader",
+        "Member with one reader in its assembly, fold it into the reader",
         FoldMessage,
-        "Fold each non-private method, computed property, constant, and static read-only field no other assembly can read into its one reader, counted across every file of the compilation, generated code included, when every member and constructor parameter its body reads is accessible from the reader, each receiver and argument the read passes is a constant, an unwritten local or parameter, or a pure expression a pure body reads once outside a branch, loop, or lambda, no `[CallerArgumentExpression]` text the body captures changes, and a static read-only field holds a constant or its reader runs once in a static initializer.",
-        [WellKnownDiagnosticTags.CompilationEnd]);
+        "Non-private members no other assembly reads fold into their one reader, counted across every file of a compilation, under the limits of TRZ3001. Members passed as a method group stay.",
+        [WellKnownDiagnosticTags.CompilationEnd, Fixed]);
 
     internal static readonly DiagnosticDescriptor s_defaultComparison = Rule(
         "TRZ3016", Categories.CSharp,
         "Type parameter `default` read as absence, return `Option`",
-        "`{0}` reads the `default` of a type parameter as absence, return absence from the producer as `Option<A>` and match `None`",
+        "`{0}` reads `default` of a type parameter as absence, return absence from its producer as `Option<A>` and match `None`",
         "A comparison against a proven `default` value can confuse a valid struct value with absence. Numeric and reference-constrained comparisons retain their contracts.");
 
     internal static readonly DiagnosticDescriptor s_funcEquivalentDelegate = Rule(
@@ -296,54 +307,26 @@ internal static class Descriptors {
         "TRZ3021", Categories.CSharp,
         "Fixed-point state wraps itself each pass, join into a finite set",
         "`{0}` wraps its previous value each pass and never equals it in the fixed-point test, join each pass into a value from a finite set (set union, bounded shape, operand roots)",
-        "Loops testing their state for equality with the last pass never reach a fixed point when each pass constructs the next state around the previous one.");
+        "Loops testing their state for equality with its last value reach no fixed point when each pass builds a state holding the one before it.");
 
-    internal static readonly DiagnosticDescriptor s_aliasQualifier = Rule(
-        "TRZ3022", Categories.CSharp,
-        "Global namespace qualifier, import the name",
-        "`{0}` uses the global namespace qualifier, resolve namespace and type conflicts at their owning declarations and import the required type or namespace with `using`",
-        "Import the intended namespace where it resolves directly, and rename a source declaration that hides it. A name a reference hides keeps its qualifier.",
-        [Fixed]);
+    internal static readonly DiagnosticDescriptor s_forwardingMethod = Rule(
+        "TRZ3023", Categories.CSharp,
+        "Forwarding method, call the target directly",
+        "`{0}` forwards its arguments unchanged to `{1}`, call `{1}` directly",
+        "A nonpublic static method adds indirection when it only forwards its parameters to another type and each call binds directly to the same target.",
+        [WellKnownDiagnosticTags.CompilationEnd]);
 
-    internal static readonly DiagnosticDescriptor s_quantityProjection = Rule(
-        "TRZ3033", Categories.CSharp,
-        "Quantity materialized for its scalar value alone",
-        "Read the converted value directly with `{0}`",
-        "The typed UnitsNet scalar conversion uses the same converter without constructing another quantity whose unit is discarded.",
-        [Fixed]);
+    internal static readonly DiagnosticDescriptor s_borrowedMemoryEscape = Rule(
+        "TRZ3024", Categories.CSharp,
+        "Borrowed memory escapes its owner",
+        "`{0}` borrows memory from an owner disposed before its member returns, use it inside that lifetime or return an owned copy",
+        "Memory and span views share the buffer of their owner. Returning a view from an owning `using` scope releases that buffer before its caller can read it.");
 
-    internal static readonly DiagnosticDescriptor s_windowProjection = Rule(
-        "TRZ3030", Categories.CSharp,
-        "Sliding windows allocated for immediate projections",
-        "Pass the projection to `Window` and reuse one buffer across the traversal",
-        "SuperLinq's span-selector overload computes each result without allocating a separate list for every full window.",
-        [Fixed]);
-
-    internal static readonly DiagnosticDescriptor s_coalescedStream = Rule(
-        "TRZ3029", Categories.CSharp,
-        "Pooled stream coalesced for a whole-payload operation",
-        "Use `GetReadOnlySequence()` to {0} without coalescing the pooled blocks",
-        "RecyclableMemoryStream can read its blocks as a sequence. A payload snapshot needs only the copy into its final array. An incremental digest can append each segment within the stream lifetime.",
-        [Fixed]);
-
-    internal static readonly DiagnosticDescriptor s_kdTreeCosine = Rule(
-        "TRZ3036", Categories.CSharp,
-        "Cosine distance invalidates k-d tree pruning",
-        "Use a coordinate-monotone metric so the k-d tree cannot prune the nearest point",
-        "Supercluster's k-d tree measures distance to the coordinate-clamped point of each subtree. Cosine distance at that point is not a lower bound for distances inside the subtree.");
-
-    internal static readonly DiagnosticDescriptor s_graphPartition = Rule(
-        "TRZ3028", Categories.CSharp,
-        "Graph materialized solely for its connected components",
-        "`{0}` retains every edge only to find connected components, union the pairs with `ForestDisjointSet<T>`",
-        "A local undirected graph used solely for a partition allocates adjacency that a disjoint set does not need. Register isolated vertices, union each pair, and derive component labels in input order.");
-
-    internal static readonly DiagnosticDescriptor s_integralParity = Rule(
-        "TRZ3027", Categories.CSharp,
-        "Parity test false for negative odd numbers, use the numeric predicate",
-        "`{0}` is wrong for a negative odd `{3}`, whose remainder is -1, write `{1}.{2}({3})`",
-        "The remainder of a negative odd number is -1, so a comparison with 1 answers as if the number were even. `IsOddInteger` and `IsEvenInteger` read the low bit.",
-        [Fixed]);
+    internal static readonly DiagnosticDescriptor s_advancedBufferView = Rule(
+        "TRZ3025", Categories.CSharp,
+        "Writable buffer view used after advance",
+        "`{0}` still points to a view acquired before `Advance`, finish writing before advancing or obtain a fresh view",
+        "An `IBufferWriter<T>` commits the current write when it advances. Later writes use a new view from the writer.");
 
     internal static readonly DiagnosticDescriptor s_svdVectors = Rule(
         "TRZ3026", Categories.CSharp,
@@ -352,11 +335,51 @@ internal static class Descriptors {
         "Math.NET can compute singular values without updating singular vectors. Rank, condition number, and spectral norm only need the singular values.",
         [Fixed]);
 
+    internal static readonly DiagnosticDescriptor s_integralParity = Rule(
+        "TRZ3027", Categories.CSharp,
+        "Parity test wrong for negative odd numbers, compare with zero",
+        "`{0}` is wrong for a negative odd `{1}`, which has remainder -1, write `{2}`",
+        "A negative odd number has remainder -1, so a comparison with 1 answers as if that number were even. A comparison with 0 holds for either sign.",
+        [Fixed]);
+
+    internal static readonly DiagnosticDescriptor s_graphPartition = Rule(
+        "TRZ3028", Categories.CSharp,
+        "Graph built solely for its connected components",
+        "`{0}` retains every edge only to find connected components, union the pairs with `ForestDisjointSet<T>`",
+        "A local undirected graph used solely for a partition allocates adjacency that a disjoint set does not need. Register isolated vertices, union each pair, and derive component labels in input order.");
+
+    internal static readonly DiagnosticDescriptor s_coalescedStream = Rule(
+        "TRZ3029", Categories.CSharp,
+        "Pooled stream joined into one buffer for a whole-content read",
+        "Use `GetReadOnlySequence()` to {0} without coalescing the pooled blocks",
+        "`GetBuffer()` joins every pooled block into one array first. `GetReadOnlySequence()` reads each block in place, for one copy into a final array or a digest appended per segment.",
+        [Fixed]);
+
+    internal static readonly DiagnosticDescriptor s_windowProjection = Rule(
+        "TRZ3030", Categories.CSharp,
+        "Sliding windows allocated for immediate projections",
+        "Pass the projection to `Window` and reuse one buffer across its traversal",
+        "SuperLinq's span-selector overload computes each result without allocating a separate list for every full window.",
+        [Fixed]);
+
+    internal static readonly DiagnosticDescriptor s_clockProjection = Rule(
+        "TRZ3031", Categories.CSharp,
+        "NodaTime clock built over `TimeProvider` for one read, read the provider",
+        Replacement,
+        "`TimeProvider` projects one instant or zone directly, and an adapter built for a single read is dropped after it.",
+        [Fixed]);
+
     internal static readonly DiagnosticDescriptor s_tensorPredicate = Rule(
         "TRZ3032", Categories.CSharp,
         "Numeric predicate restated over a contiguous buffer",
         "Call `TensorPrimitives.{0}` over the numeric span{1}",
-        "A tensor predicate applies the same built-in numeric test across a span without copying it or creating an enumerable and a predicate delegate.",
+        "A tensor predicate applies the same built-in numeric test across a span without copying it or creating an enumerable and a predicate delegate.");
+
+    internal static readonly DiagnosticDescriptor s_quantityProjection = Rule(
+        "TRZ3033", Categories.CSharp,
+        "Quantity built for its scalar value alone",
+        "Read the converted value directly with `{0}`",
+        "UnitsNet's typed scalar conversion runs one converter and builds no second quantity for `Value` to discard.",
         [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_derivativeElement = Rule(
@@ -366,63 +389,49 @@ internal static class Descriptors {
         "HyperJet exposes individual gradient and Hessian coefficients on fixed-size dual numbers. Reading one coefficient directly avoids copying the entire derivative into an array.",
         [Fixed]);
 
-    internal static readonly DiagnosticDescriptor s_advancedBufferView = Rule(
-        "TRZ3025", Categories.CSharp,
-        "Writable buffer view used after advance",
-        "`{0}` still points to a view acquired before `Advance`, finish writing before advancing or obtain a fresh view",
-        "An IBufferWriter<T> commits the current write when it advances. Later writes use a new view from the writer.");
-
-    internal static readonly DiagnosticDescriptor s_borrowedMemoryEscape = Rule(
-        "TRZ3024", Categories.CSharp,
-        "Borrowed memory escapes its owner",
-        "`{0}` borrows memory from an owner disposed before the return completes, use it inside the lifetime or return an owned copy",
-        "Memory and span views share the buffer of their owner. Returning a view from an owning using scope releases the buffer before the caller can read it.");
-
-    internal static readonly DiagnosticDescriptor s_forwardingMethod = Rule(
-        "TRZ3023", Categories.CSharp,
-        "Forwarding method, call the target directly",
-        "`{0}` forwards its arguments unchanged to `{1}`, call `{1}` directly",
-        "A nonpublic static method adds indirection when it only forwards its parameters to another type and each call binds directly to the same target.",
-        [WellKnownDiagnosticTags.CompilationEnd]);
+    internal static readonly DiagnosticDescriptor s_kdTreeCosine = Rule(
+        "TRZ3036", Categories.CSharp,
+        "Cosine distance invalidates k-d tree pruning",
+        "Cosine distance lets a k-d tree prune its nearest point, use a coordinate-monotone metric",
+        "Supercluster's k-d tree measures distance to the coordinate-clamped point of each subtree. Cosine distance at that point is no lower bound for distances inside its subtree.");
 
     internal static readonly DiagnosticDescriptor s_duplicateBody = Rule(
         "TRZ3037", Categories.CSharp,
         "Repeated method implementation",
-        "`{0}` repeats the implementation of `{1}`, share the implementation",
-        "Nonpublic methods in the same type need one implementation when their signatures and bound operations agree after renaming parameters and locals.",
-        [WellKnownDiagnosticTags.CompilationEnd]);
+        "`{0}` repeats the implementation of `{1}`, share one implementation",
+        "Nonpublic methods in the same type need one implementation when their signatures and bound operations agree after renaming parameters and locals.");
 
     internal static readonly DiagnosticDescriptor s_staleInitializer = Rule(
         "TRZ3038", Categories.CSharp,
         "Derived record member stored at construction, compute it from the members",
         "`{0}` is computed from `{1}` once and copied by `with`, so a copy with another `{1}` keeps the old value, compute it on read",
-        "A `with` expression copies every field and then sets the named properties. An initializer does not run again, so a member initialized from a positional parameter keeps the value of the record it was copied from.",
-        [Fixed, WellKnownDiagnosticTags.CompilationEnd]);
+        "A `with` expression copies every field and then sets its named properties. An initializer does not run again, so a member initialized from a positional parameter keeps a value computed for the record it was copied from.",
+        [WellKnownDiagnosticTags.CompilationEnd, Fixed]);
 
     internal static readonly DiagnosticDescriptor s_widenedProduct = Rule(
         "TRZ3039", Categories.CSharp,
         "Integer result widened after it overflowed, widen an operand",
         "`{0}` is computed in `{1}` and widened to `{2}` afterwards, so it overflows or wraps first, widen an operand",
-        "C# computes a product or shift in the type of its operands. A conversion to a wider integer applies to the finished value and cannot restore the bits it lost.",
+        "C# computes a product or shift in the type of its operands. A conversion to a wider integer applies to the finished value and cannot restore lost bits.",
         [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_droppedOutcome = Rule(
         "TRZ3040", Categories.CSharp,
-        "Outcome of a call dropped while its `out` object is dereferenced, test the outcome",
-        "`{0}` answers whether it worked and the answer is dropped, so `{1}` is null and dereferenced after a failure, test the answer first",
-        "A call returning `bool` beside an `out` object of an assembly without nullable annotations leaves that object null when it fails, and no compiler warning names the member read that then throws.");
+        "Dropped outcome beside an `out` value read afterward, branch on the outcome",
+        "`{0}` returns its outcome beside an `out` value, and code reads that value with no test of the outcome, branch on what `{0}` returns",
+        "A call returning `bool` or a validation error computes its `out` value on success alone, so code that drops the result reads a default, null, or stale value after a failure. Methods listed in a `DefinedOutputs*.txt` additional file compute theirs on every path.");
 
     internal static readonly DiagnosticDescriptor s_missingAccessorTarget = Rule(
         "TRZ3041", Categories.CSharp,
         "`UnsafeAccessor` names a member its target does not have",
         "`{0}` names {1} `{2}`, and `{3}` in `{4}` has none with that shape, so its first call throws",
-        "The runtime binds an `UnsafeAccessor` at its first call, and only on the declaring type itself. The compiler checks neither name, kind, nor parameters, so a member a newer release renamed is found at run time alone.");
+        "An `UnsafeAccessor` binds at its first call, and only on the declaring type itself. The compiler checks neither name, kind, nor parameters, so a member a newer release renamed is found at run time alone.");
 
     internal static readonly DiagnosticDescriptor s_bypassedFactory = Rule(
         "TRZ3042", Categories.CSharp,
-        "Constructor open beside a factory that refuses its arguments, make the constructor private",
-        "`{0}` can refuse these arguments, and the constructor of `{1}` accepts them from the same callers, make the constructor private",
-        "A factory returning `Fin`, `Validation`, `Either`, or `Option` states which arguments are valid. A constructor as accessible as the factory takes the same arguments with no check, so an invalid value can be built.");
+        "Constructor open beside a factory that refuses its arguments, make it private",
+        "`{0}` can refuse arguments that the constructor of `{1}` accepts from equal callers, make that constructor private",
+        "A factory returning `Fin`, `Validation`, `Either`, or `Option` states which arguments are valid. A constructor as accessible as its factory takes equal arguments with no check, so an invalid value can be built.");
 
     internal static readonly DiagnosticDescriptor s_teardownConstruction = Rule(
         "TRZ3043", Categories.CSharp,
@@ -438,7 +447,7 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor s_namedValue = Rule(
         "TRZ3045", Categories.CSharp,
-        "Switch whose only arm always matches, inline or declare the value",
+        "Switch with one arm that always matches, inline or declare the value",
         "`{0} switch` has one arm and it always matches, so it decides nothing, {1}",
         "A `switch` expression chooses between cases. One arm over `var`, a discard, or an open deconstruction only names a value, which a read in place or a local does without a pattern.",
         [Fixed]);
@@ -447,13 +456,26 @@ internal static class Descriptors {
         "TRZ3046", Categories.CSharp,
         "Disposable created for one read inside a lambda, hold it under `using` or `use`",
         "`{0}` is created to read `{1}` and nothing can dispose it afterwards, hold it under `using` or `use`",
-        "A disposable whose creation is the receiver of a call or property has no name left to dispose it by. `CA2000` reports the form in a method body and not inside a lambda.");
+        "A disposable created as the receiver of a call or property has no name left to dispose it by. `CA2000` reports that form in a method body and not inside a lambda.");
 
     internal static readonly DiagnosticDescriptor s_nestingDepth = Rule(
         "TRZ3047", Categories.CSharp,
         "Fourth nesting level, rebuild the nested steps as one chain",
         "`{0}` opens a fourth nesting level, rebuild nested decisions, loops, or callbacks as one switch expression, query expression, or pipeline over their inputs",
-        "Loops, `switch` statements and expressions, `if` statements, conditional expressions, and callbacks holding more than one statement or a branch each open a level inside the member declaring them. An `else if`, a conditional in another's false arm, a one-arm `var` switch, a construct in a condition or governing expression, and a conditional with an arm holding no value (`null`, `default`, `[]`, a zero enum member, `None`, or a collection type's own `Empty`) open none.");
+        "Loops, `if` statements, `switch` statements and expressions with two arms, conditional expressions, and callbacks that branch each open a level inside their member. An `else if`, a conditional in another's false arm, a construct in a condition, and a lambda with one expression open none.");
+
+    internal static readonly DiagnosticDescriptor s_droppedStructEdit = Rule(
+        "TRZ3048", Categories.CSharp,
+        "Struct method writes a copy, hold the value in a local first",
+        "`{0}` writes a copy of `{1}` that nothing reads, hold `{1}` in a local, call `{0}` on it, and use that local",
+        "A property read, a call result, a `readonly` field, and a `foreach` variable each give a copy of a struct. A method without `readonly` writes that copy, and nothing reads it once its result is dropped.");
+
+    internal static readonly DiagnosticDescriptor s_arrowPlacement = Rule(
+        "TRZ3050", Categories.CSharp,
+        "Expression body arrow on the wrong line, move it",
+        "`=>` of `{0}` sits on the wrong line, join a body that fits its signature line and start the next line with `=>` for any other",
+        "Signature and body share one line when both end within `max_line_length` with their closing `;`. A body that spans lines, or passes that width, starts on the next line with `=>` one `indent_size` deeper than its declaration.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_typeNameText = Rule(
         "TRZ3101", Categories.CSharp,
@@ -478,50 +500,50 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor s_capturedWrite = Rule(
         "TRZ3104", Categories.CSharp,
         "Callback value passed out through a captured write, return it in the result",
-        "`{0}` passes a value out of a callback through a write outside its result",
-        "Return callback values in the call's result instead of assigning captured locals or mutating captured collections and reading them afterward outside the callback that wrote them.");
+        "`{0}` passes a value out of a callback through a write outside its result, return that value from the callback",
+        "Return callback values in the call's result instead of assigning captured locals or mutating captured collections and reading them afterward outside that callback.");
 
     internal static readonly DiagnosticDescriptor s_nullForgiving = Rule(
         "TRZ3105", Categories.CSharp,
-        "Null-forgiving operator on a nullable result, lift the absence",
-        "`{0}` silences a nullable result, lift it through `Optional` into `Option` or `Fin` with the failure it stands for",
-        "Members annotated to return null state that their result can be absent. `!` on that result hides the absence and fails later with a null dereference; `Optional(...)` names the outcome. Results an override or interface implementation passes to a host signature that cannot carry null are exempt.");
+        "Null-forgiving operator on a nullable result, state the absence",
+        "`{0}` silences a nullable result, {1}",
+        "Members annotated to return null state that their result can be absent, and `!` on that result hides the absence until a later null dereference. Results an override or interface implementation passes to a host signature that bars null stay.");
 
     internal static readonly DiagnosticDescriptor s_trySibling = Rule(
         "TRZ3110", Categories.CSharp,
         "Throwing member with a `Try` sibling, call the `Try` form",
         "`{0}` throws where `{1}` returns the failure as data, call `{1}`",
-        "A callable `Try` counterpart exposes a rejected input as data at an unchecked lookup, parse, or binary read. A source member shows the same contract when it delegates to the counterpart and throws on failure.");
+        "A throwing parse, lookup, or read has a `Try` member of its type when both take equal inputs in order and its `out` type matches the result. A read under that pair's own `Contains` test stays.");
 
     internal static readonly DiagnosticDescriptor s_encodedHandoff = Rule(
         "TRZ3115", Categories.CSharp,
         "Raster handed over through an encoded image, copy the pixels",
-        "`{0}` decodes pixels `{1}` encoded in the same code, copy the pixels between the rasters",
+        "`{0}` decodes pixels `{1}` encoded in the same code, copy pixels between both rasters",
         "Pixels pass between SkiaSharp, Eto, and System.Drawing rasters by pixel copy (`SKImage.FromPixelCopy`, `ReadPixels`, `Bitmap.Lock`), never through an image the same code encodes and decodes.");
 
     internal static readonly DiagnosticDescriptor s_trailingComma = Rule(
         "TRZ3117", Categories.CSharp,
         "Trailing comma out of place, end a list closing below its last element with one and a single-line list without",
         "`{0}` closes a {1} list, {2} the trailing comma of its last element",
-        "Each list's own opening and closing tokens decide its trailing comma: one whose closing token sits on a line below its last element ends that element with a comma, one whose tokens share a line ends without one, and one whose closing token follows its last element on that element's line takes either. Object, collection, array, and `with` initializers, collection expressions, anonymous objects, switch expressions, property patterns, and enums are lists.",
+        "Each list's own opening and closing tokens decide its trailing comma. A closing token on a line below its last element takes a comma, tokens sharing one line take none, and a closing token following its last element on that element's line takes either. Object, collection, array, and `with` initializers, collection expressions, anonymous objects, switch expressions, property patterns, and enums are lists.",
         [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_storedCollectionView = Rule(
         "TRZ3118", Categories.CSharp,
         "Copy or view of a held collection stored, derive it at each use",
         "`{0}` stores a copy or view of held collection `{1}`, derive the view from `{1}` at each use",
-        "Instance fields and properties initialized, or assigned in a constructor, with `ToArray`, `AsSpan`, `ToImmutableArray`, `ToSeq`, a lone spread, or a `Memory` over another member of the same type hold a second copy that drifts from the first. A record property redeclared over its own parameter, and a copy of a class parameter no member reads, hold the only one.");
+        "Instance fields and properties initialized, or assigned in a constructor, with `ToArray`, `AsSpan`, `ToImmutableArray`, `ToSeq`, a lone spread, or a `Memory` over another member of their type hold a second copy that drifts from its source. A record property redeclared over its own parameter, and a copy of a class parameter no member reads, hold the only one.");
 
     internal static readonly DiagnosticDescriptor s_statement = Rule(
         "TRZ3119", Categories.CSharp,
         "Imperative statement, write the expression form",
         "`{0}` is a {1}, write {2}",
-        "Use queries and folds for traversal, expressions for decisions, and one binding per value. Direct buffer kernels keep their loop and the state its writes need.");
+        "Use queries and folds for traversal, expressions for decisions, and one binding per value. Direct buffer kernels keep their loop, and members fulfilling a host contract keep a loop or `if` around one call returning nothing.");
 
     internal static readonly DiagnosticDescriptor s_suppression = Rule(
         "TRZ3120", Categories.CSharp,
         "Diagnostic suppressed in source, fix the cause",
-        "`{0}` suppresses {1} in place of fixing it, fix the cause the diagnostic names, or rebuild or delete the rule when it flags correct code",
+        "`{0}` suppresses {1} in place of fixing it, fix the cause its diagnostic names, or rebuild or delete a rule that flags correct code",
         "`#pragma warning disable` and `[SuppressMessage]` in source hide a finding at its site, where the cause gets fixed or a rule flagging correct code gets rebuilt where it is configured.");
 
     internal static readonly DiagnosticDescriptor s_queryBind = Rule(
@@ -541,8 +563,37 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor s_retriedEffect = Rule(
         "TRZ3123", Categories.CSharp,
         "Effect or resource built where a retry or race discards it, build it once",
-        "`{0}` can discard the result of `{1}` and repeat its effects. Keep the callback pure or initialize the resource once under a lock or `Lazy<T>`",
-        "Atom and `Ref` transitions rerun after a conflicting write, and get-or-add factories (`ConcurrentDictionary`, `AtomHashMap`, `ImmutableInterlocked`, `LazyInitializer`, `Lazy` under `PublicationOnly`) run once per racing caller, so a transition or factory performing an effect or creating a disposable, or an eager value a get-or-add call can drop creating one, repeats the effect or leaks each losing resource.");
+        "`{0}` can discard a result of `{1}` and repeat its effects, keep the callback pure or initialize its resource once under a lock or `Lazy<T>`",
+        "Atom and `Ref` transitions rerun after a conflicting write, and get-or-add factories (`ConcurrentDictionary`, `AtomHashMap`, `ImmutableInterlocked`, `LazyInitializer`, `Lazy` under `PublicationOnly`) run once per racing caller, so a transition or factory performing an effect or creating a disposable, or an eager value a get-or-add call can drop creating one, repeats the effect or leaks each losing resource.",
+        [WellKnownDiagnosticTags.CompilationEnd]);
+
+    internal static readonly DiagnosticDescriptor s_degreesToRadians = Rule(
+        "TRZ3124", Categories.CSharp,
+        "Degrees converted to radians by a written factor, call `DegreesToRadians`",
+        Replacement,
+        "`DegreesToRadians` states the conversion and its direction, where a factor written by hand states neither.",
+        [Fixed]);
+
+    internal static readonly DiagnosticDescriptor s_radiansToDegrees = Rule(
+        "TRZ3125", Categories.CSharp,
+        "Radians converted to degrees by a written factor, call `RadiansToDegrees`",
+        Replacement,
+        "`RadiansToDegrees` states the conversion and its direction, where a factor written by hand states neither.",
+        [Fixed]);
+
+    internal static readonly DiagnosticDescriptor s_fill = Rule(
+        "TRZ3126", Categories.CSharp,
+        "Loop storing one value in each element, call `Fill`",
+        Replacement,
+        "`Fill` writes one value to every element in vector lanes, where a loop stores one element at a time behind a bounds check.",
+        [Fixed]);
+
+    internal static readonly DiagnosticDescriptor s_saturatingConversion = Rule(
+        "TRZ3127", Categories.CSharp,
+        "Clamp to a type's bounds before a cast, call `CreateSaturating`",
+        Replacement,
+        "`CreateSaturating` clamps to the target range and converts in one call, where a clamp ahead of a cast restates bounds its type already has.",
+        [Fixed]);
 
     // --- [SUPPRESSIONS]
 
@@ -555,21 +606,6 @@ internal static class Descriptors {
         "TRZS1000",
         "CA1000",
         "Thinktecture generates static factories on generic types and calls the public static implementation of its validation error contract.");
-
-    internal static readonly SuppressionDescriptor s_coveredEnumSwitch = new(
-        "TRZS8524",
-        "CS8524",
-        "Switch expressions naming every declared member of a non-`[Flags]` enum hold no discard arm, which TRZ3002 deletes, and CS8509 still reports a switch missing a named member.");
-
-    internal static readonly SuppressionDescriptor s_namedEnumSwitch = new(
-        "TRZS0072",
-        "IDE0072",
-        "TRZ3004 owns switch expressions over enums and names each member in arms joined by `or` in place of a fallback arm.");
-
-    internal static readonly SuppressionDescriptor s_measuredTrailingComma = new(
-        "TRZS0007",
-        "MA0007",
-        "TRZ3117 decides each list's trailing comma from its own opening and closing tokens, `with` initializers included, where MA0007 asks for one on every multi-line list.");
 
     // --- [TEXTS]
 

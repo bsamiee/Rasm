@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Testing;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Testing;
 using Xunit;
@@ -9,11 +10,14 @@ namespace Taraz.Analyzers.Tests.Verifiers;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class CSharpAnalyzerTest<TRule> : AnalyzerTest<DefaultVerifier>
+public class CSharpAnalyzerTest<TRule> : CSharpCodeFixTest<EmptyDiagnosticAnalyzer, EmptyCodeFixProvider, DefaultVerifier>
     where TRule : AnalyzerReference, new() {
     public CSharpAnalyzerTest() {
-        AdditionalMetadataReferences.Configure(this);
-        SolutionTransforms.Add((solution, _) => AdditionalMetadataReferences.AddPackages(solution, PackageReferences));
+        ReferenceAssemblies = AdditionalMetadataReferences.Framework;
+        CompilerDiagnostics = CompilerDiagnostics.Warnings;
+        DisabledDiagnostics.AddRange(["CS1701", "CS1702"]);
+        TestState.DocumentationMode = DocumentationMode.Parse;
+        SolutionTransforms.Add((solution, _) => solution.ProjectIds.Aggregate(solution, (current, id) => current.AddMetadataReferences(id, PackageReferences)));
     }
 
     public LanguageVersion LanguageVersion { get; init; } = LanguageVersion.Preview;
@@ -22,6 +26,8 @@ public sealed class CSharpAnalyzerTest<TRule> : AnalyzerTest<DefaultVerifier>
         get => TestState.OutputKind ?? OutputKind.DynamicallyLinkedLibrary;
         init => TestState.OutputKind = value;
     }
+
+    public ImmutableArray<MetadataReference> PackageReferences { get; init; } = AdditionalMetadataReferences.Packages;
 
     public ImmutableArray<Type> Generators {
         get;
@@ -33,8 +39,6 @@ public sealed class CSharpAnalyzerTest<TRule> : AnalyzerTest<DefaultVerifier>
         }
     } = [];
 
-    public ImmutableArray<MetadataReference> PackageReferences { get; init; } = AdditionalMetadataReferences.Packages;
-
     public string GlobalConfig {
         get;
         init {
@@ -42,10 +46,6 @@ public sealed class CSharpAnalyzerTest<TRule> : AnalyzerTest<DefaultVerifier>
             TestState.AnalyzerConfigFiles.Add(("/.globalconfig", value));
         }
     } = "";
-
-    protected override string DefaultFileExt => "cs";
-
-    public override string Language => LanguageNames.CSharp;
 
     protected override CompilationOptions CreateCompilationOptions()
         => new CSharpCompilationOptions(OutputKind, allowUnsafe: true, nullableContextOptions: NullableContextOptions.Enable);
@@ -58,21 +58,28 @@ public sealed class CSharpAnalyzerTest<TRule> : AnalyzerTest<DefaultVerifier>
     protected override IEnumerable<Type> GetSourceGenerators() => Generators;
 }
 
-public abstract class CSharpAnalyzerVerifier<TRule> where TRule : AnalyzerReference, new() {
-    protected static DiagnosticResult Diagnostic()
-        => new DiagnosticResult(new TRule().GetAnalyzersForAllLanguages().Single().SupportedDiagnostics.Single()).WithOptions(DiagnosticOptions.IgnoreAdditionalLocations);
+public abstract class RuleVerifier<TRule, TTest>
+    where TRule : AnalyzerReference, new()
+    where TTest : CSharpAnalyzerTest<TRule>, new() {
+    private static IEnumerable<DiagnosticDescriptor> Rules => new TRule().GetAnalyzersForAllLanguages().SelectMany(static analyzer => analyzer.SupportedDiagnostics);
 
-    protected static DiagnosticResult Diagnostic(string id)
-        => new DiagnosticResult(new TRule().GetAnalyzersForAllLanguages().Single().SupportedDiagnostics.Single(rule => string.Equals(rule.Id, id, StringComparison.Ordinal))).WithOptions(DiagnosticOptions.IgnoreAdditionalLocations);
+    protected static DiagnosticResult Diagnostic() => Expected(Rules.Single());
+
+    protected static DiagnosticResult Diagnostic(string id) => Expected(Rules.First(rule => string.Equals(rule.Id, id, StringComparison.Ordinal)));
 
     protected static Task VerifyAnalyzerAsync(string source, params DiagnosticResult[] expected)
-        => VerifyAsync(new() { TestCode = source }, expected);
+        => VerifyAsync(new TTest { TestCode = source }, expected);
 
     protected static Task VerifyThinktectureAnalyzerAsync(string source, params DiagnosticResult[] expected)
-        => VerifyAsync(new() { TestCode = source, Generators = AdditionalMetadataReferences.Generators }, expected);
+        => VerifyAsync(new TTest { TestCode = source, Generators = AdditionalMetadataReferences.Generators }, expected);
 
-    protected static Task VerifyAsync(CSharpAnalyzerTest<TRule> test, params DiagnosticResult[] expected) {
+    protected static Task VerifyAsync(TTest test, params DiagnosticResult[] expected) {
         test.ExpectedDiagnostics.AddRange(expected);
         return test.RunAsync(TestContext.Current.CancellationToken);
     }
+
+    private static DiagnosticResult Expected(DiagnosticDescriptor rule) => new DiagnosticResult(rule).WithOptions(DiagnosticOptions.IgnoreAdditionalLocations);
 }
+
+public abstract class CSharpAnalyzerVerifier<TRule> : RuleVerifier<TRule, CSharpAnalyzerTest<TRule>>
+    where TRule : AnalyzerReference, new();

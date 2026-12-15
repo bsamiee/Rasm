@@ -1,28 +1,15 @@
 # [TRZ1011]
 
-`IO.lift` thunk, `IO.pure` value, or `Pure` value lifting what is already evaluated, write the value.
+`IO.lift` thunk, `IO.pure` value, or `Pure` value in a continuation lifts what the continuation already evaluates, so write `Map`, query `let`, or the lifted result itself.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `LiftedContinuation`             |
-|  [02]   | Category | `Code.LanguageExt`               |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `LiftedContinuationRule`         |
-|  [05]   | Code fix | `TarazCodeFix`                   |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+internal static IO<int> Doubled(IO<int> source) => source.Bind(static value => IO.lift(() => value * 2));
+```
 
-## [02]-[REFUSES]
+## [02]-[KEEPS]
 
-Use `Map` or query `let` in an `IO` continuation that only projects a value. Returning the input unchanged leaves the `Bind` receiver. Lift unchanged `Fin` and `Either` bindings directly.
-
-Keep a thunk that reads a mutable binding, calls a fallible operation, or holds a standalone failure until the effect runs.
-
-## [03]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{1}` lifts what `{0}` already evaluates, write `{2}`
+```csharp
+internal static IO<int> Measured(IO<string> source) => source.Bind(static text => IO.lift(() => Measure(text)));
 ```

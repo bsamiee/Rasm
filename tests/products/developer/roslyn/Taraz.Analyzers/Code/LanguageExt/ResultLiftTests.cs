@@ -136,7 +136,7 @@ public sealed class ResultLiftTests : CSharpCodeFixVerifier<ResultLiftRule> {
         using static LanguageExt.Prelude;
 
         internal static class Spelled {
-            internal static Fin<int> Arrow() => {|#0:Fin.Succ(/* value */ 1)|};
+            internal static Fin<int> Arrow() => {|#0:Fin.Succ(1)|};
             internal static Fin<int> Returned() { return {|#1:Pure(1)|}; }
             internal static readonly Fin<int> Field = {|#2:new Fin<int>.Succ(1)|};
             internal static Fin<int> Property { get; } = {|#3:Fin.Fail<int>(Error.New("refused"))|};
@@ -152,7 +152,7 @@ public sealed class ResultLiftTests : CSharpCodeFixVerifier<ResultLiftRule> {
         }
         """,
         [
-            Diagnostic().WithLocation(0).WithArguments("Fin.Succ(/* value */ 1)", "1", "Fin<int>"),
+            Diagnostic().WithLocation(0).WithArguments("Fin.Succ(1)", "1", "Fin<int>"),
             Diagnostic().WithLocation(1).WithArguments("Pure(1)", "1", "Fin<int>"),
             Diagnostic().WithLocation(2).WithArguments("new Fin<int>.Succ(1)", "1", "Fin<int>"),
             Diagnostic().WithLocation(3).WithArguments("""Fin.Fail<int>(Error.New("refused"))""", """Error.New("refused")""", "Fin<int>"),
@@ -172,7 +172,7 @@ public sealed class ResultLiftTests : CSharpCodeFixVerifier<ResultLiftRule> {
         using static LanguageExt.Prelude;
 
         internal static class Spelled {
-            internal static Fin<int> Arrow() => /* value */ 1;
+            internal static Fin<int> Arrow() => 1;
             internal static Fin<int> Returned() { return 1; }
             internal static readonly Fin<int> Field = 1;
             internal static Fin<int> Property { get; } = Error.New("refused");
@@ -187,4 +187,15 @@ public sealed class ResultLiftTests : CSharpCodeFixVerifier<ResultLiftRule> {
             internal static Fin<string> Described() => Fin.Fail<string>("refused");
         }
         """);
+
+    [Fact]
+    public Task ReportsWithoutAFixAFactoryHoldingACommentOutsideItsValue() => VerifyUnfixedAsync(
+        """
+        using LanguageExt;
+
+        internal static class Commented {
+            internal static Fin<int> Arrow() => {|#0:Fin.Succ(/* value */ 1)|};
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("Fin.Succ(/* value */ 1)", "1", "Fin<int>"));
 }

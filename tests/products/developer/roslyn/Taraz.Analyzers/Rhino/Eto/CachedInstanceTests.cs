@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Rhino.Eto;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class CachedInstanceTests : CSharpAnalyzerVerifier<CachedInstanceRule> {
+public sealed class CachedInstanceTests : CSharpCodeFixVerifier<CachedInstanceRule> {
     [Fact]
     public Task DoesNotTreatLocalsInsideTheAcquisitionCallbackAsOwnedResources() => VerifyAnalyzerAsync(
         """
@@ -27,11 +27,77 @@ public sealed class CachedInstanceTests : CSharpAnalyzerVerifier<CachedInstanceR
         """);
 
     [Fact]
-    public Task ReportsAllSixCachedEtoOwnersReachingDisposeUsingUseLiftOrPure() => VerifyAnalyzerAsync(
+    public Task DropsTheReleaseOfACachedInstanceFromAUsingDeclarationOrADisposeStatement() => VerifyCodeFixAsync(
+        """
+        using Eto.Drawing;
+        using Eto.Forms;
+        using Grasshopper2.Eto.Drawing;
+
+        internal static class Released {
+            internal static float Sans() {
+                using Font font = {|#0:Fonts.Sans(12f)|};
+                return font.Size;
+            }
+
+            internal static float Serif() {
+                using Font font = {|#1:StandardFonts.Serif(FontSize.Large, FontStyle.None)|};
+                return font.Size;
+            }
+
+            internal static float Bold() {
+                Font font = SystemFonts.Bold();
+                float size = font.Size;
+                {|#2:font|}.Dispose();
+                return size;
+            }
+
+            internal static void IconsAndCursors() {
+                using Icon icon = {|#3:SystemIcons.GetFileIcon("a.txt", SystemIconSize.Small)|};
+                using Cursor cursor = {|#4:Cursors.Default|};
+            }
+        }
+        """,
+        [
+            Diagnostic().WithLocation(0).WithArguments("Fonts.Sans(12f)", "Fonts.Sans"),
+            Diagnostic().WithLocation(1).WithArguments("StandardFonts.Serif(FontSize.Large, FontStyle.None)", "StandardFonts.Serif"),
+            Diagnostic().WithLocation(2).WithArguments("font", "SystemFonts.Bold"),
+            Diagnostic().WithLocation(3).WithArguments("""SystemIcons.GetFileIcon("a.txt", SystemIconSize.Small)""", "SystemIcons.GetFileIcon"),
+            Diagnostic().WithLocation(4).WithArguments("Cursors.Default", "Cursors.Default"),
+        ],
+        """
+        using Eto.Drawing;
+        using Eto.Forms;
+        using Grasshopper2.Eto.Drawing;
+
+        internal static class Released {
+            internal static float Sans() {
+                Font font = Fonts.Sans(12f);
+                return font.Size;
+            }
+
+            internal static float Serif() {
+                Font font = StandardFonts.Serif(FontSize.Large, FontStyle.None);
+                return font.Size;
+            }
+
+            internal static float Bold() {
+                Font font = SystemFonts.Bold();
+                float size = font.Size;
+                return size;
+            }
+
+            internal static void IconsAndCursors() {
+                Icon icon = SystemIcons.GetFileIcon("a.txt", SystemIconSize.Small);
+                Cursor cursor = Cursors.Default;
+            }
+        }
+        """);
+
+    [Fact]
+    public Task ReportsReleasesOfCachedInstancesWithNoStatementToDrop() => VerifyUnfixedAsync(
         """
         using System;
         using Eto.Drawing;
-        using Eto.Forms;
         using LanguageExt;
         using static LanguageExt.Prelude;
 
@@ -44,33 +110,24 @@ public sealed class CachedInstanceTests : CSharpAnalyzerVerifier<CachedInstanceR
             }
 
             internal static float Scoped() {
-                using Font font = {|#2:Fonts.Sans(12f)|};
-                using ({|#3:Brushes.Black|})
-                using (Pen pen = {|#4:Pens.Black|}) return font.Size + pen.Thickness;
+                using ({|#2:Brushes.Black|})
+                using (Pen pen = {|#3:Pens.Black|}) return pen.Thickness;
             }
 
-            internal static void IconsAndCursors() {
-                using Icon icon = {|#5:SystemIcons.GetFileIcon("a.txt", SystemIconSize.Small)|};
-                using Cursor cursor = {|#6:Cursors.Default|};
-            }
+            internal static IO<Font> Used() => use({|#4:() => SystemFonts.User()|});
 
-            internal static IO<Font> Used() => use({|#7:() => SystemFonts.User()|});
+            internal static IO<Font> Lifted() => use({|#5:IO.lift(() => SystemFonts.User())|});
 
-            internal static IO<Font> Lifted() => use({|#8:IO.lift(() => SystemFonts.User())|});
-
-            internal static IO<SolidBrush> Pure() => use({|#9:IO.pure(Brushes.Black)|});
+            internal static IO<SolidBrush> Pure() => use({|#6:IO.pure(Brushes.Black)|});
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("(IDisposable)SystemFonts.Label()", "SystemFonts.Label"),
         Diagnostic().WithLocation(1).WithArguments("font", "SystemFonts.Bold"),
-        Diagnostic().WithLocation(2).WithArguments("Fonts.Sans(12f)", "Fonts.Sans"),
-        Diagnostic().WithLocation(3).WithArguments("Brushes.Black", "Brushes.Black"),
-        Diagnostic().WithLocation(4).WithArguments("Pens.Black", "Pens.Black"),
-        Diagnostic().WithLocation(5).WithArguments("""SystemIcons.GetFileIcon("a.txt", SystemIconSize.Small)""", "SystemIcons.GetFileIcon"),
-        Diagnostic().WithLocation(6).WithArguments("Cursors.Default", "Cursors.Default"),
-        Diagnostic().WithLocation(7).WithArguments("() => SystemFonts.User()", "SystemFonts.User"),
-        Diagnostic().WithLocation(8).WithArguments("IO.lift(() => SystemFonts.User())", "SystemFonts.User"),
-        Diagnostic().WithLocation(9).WithArguments("IO.pure(Brushes.Black)", "Brushes.Black"));
+        Diagnostic().WithLocation(2).WithArguments("Brushes.Black", "Brushes.Black"),
+        Diagnostic().WithLocation(3).WithArguments("Pens.Black", "Pens.Black"),
+        Diagnostic().WithLocation(4).WithArguments("() => SystemFonts.User()", "SystemFonts.User"),
+        Diagnostic().WithLocation(5).WithArguments("IO.lift(() => SystemFonts.User())", "SystemFonts.User"),
+        Diagnostic().WithLocation(6).WithArguments("IO.pure(Brushes.Black)", "Brushes.Black"));
 
     [Fact]
     public Task IgnoresReadCachedInstancesAndDisposedOwnedInstances() => VerifyAnalyzerAsync(

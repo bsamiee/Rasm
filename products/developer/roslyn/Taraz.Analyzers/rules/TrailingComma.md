@@ -2,25 +2,32 @@
 
 Trailing comma out of place, end a list closing below its last element with one and a single-line list without.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `TrailingComma`                  |
-|  [02]   | Category | `Code.CSharp`                    |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `TrailingCommaRule`              |
-|  [05]   | Code fix | `TarazCodeFix`                   |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+internal static class Items {
+    internal static int[] Single => [1, 2,];
 
-## [02]-[REFUSES]
+    internal static int[] Split => [
+        1,
+        2
+    ];
+}
+```
 
-Each list's own opening and closing tokens decide its trailing comma: one whose closing token sits on a line below its last element ends that element with a comma, one whose tokens share a line ends without one, and one whose closing token follows its last element on that element's line takes either. Object, collection, array, and `with` initializers, collection expressions, anonymous objects, switch expressions, property patterns, and enums are lists.
+## [02]-[KEEPS]
 
-## [03]-[MESSAGE]
+```csharp
+internal static class Items {
+    internal static int[] Single => [1, 2];
 
-Diagnostics fill each numbered placeholder with the code the finding names:
+    internal static int[] Split => [
+        1,
+        2,
+    ];
 
-```text
-`{0}` closes a {1} list, {2} the trailing comma of its last element
+    internal static int[] Closed => [
+        1,
+        2];
+}
 ```

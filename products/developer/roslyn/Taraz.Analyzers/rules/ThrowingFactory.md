@@ -2,25 +2,32 @@
 
 Throwing factory on caller data, return `Fin` through `Validate`.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `ThrowingFactory`                |
-|  [02]   | Category | `Code.Thinktecture`              |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `ThrowingFactoryRule`            |
-|  [05]   | Code fix | None                             |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+[ValueObject<string>]
+internal sealed partial class Code {
+    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref string value) =>
+        value = value.Length > 0 ? value : throw new ArgumentException("blank code");
+}
 
-## [02]-[REFUSES]
+internal static class Codes {
+    internal static Code Read(string text) => Code.Create(text);
+}
+```
 
-Outside static initializers, pass caller data to `Validate` when a value object implements the `ValidateFactoryArguments` partial hook. Inside that hook, assign `validationError`. Avoid `throw`, exception helpers, throwing factories, `Get`, `Parse` and explicit key conversions.
+## [02]-[KEEPS]
 
-## [03]-[MESSAGE]
+```csharp
+[ValueObject<string>]
+internal sealed partial class Code {
+    internal static readonly Code Default = Create("main");
 
-Diagnostics fill each numbered placeholder with the code the finding names:
+    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref string value) =>
+        validationError = value.Length > 0 ? null : new ValidationError("blank code");
+}
 
-```text
-`{0}` throws on {1}, {2}
+internal static class Codes {
+    internal static ValidationError? Read(string text, out Code? code) => Code.Validate(text, null, out code);
+}
 ```

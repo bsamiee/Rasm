@@ -1,38 +1,15 @@
 # [TRZ1025]
 
-`IO.fail` and direct lifts of rejected `Fin` or `Either` values create evaluated failures whose `Finally` returns the same failure. `Map` and `Bind` can forward that failure to a later finalizer.
+`Finally` over an evaluated failure (`IO.fail` or a lift of a failed `Fin` or `Either`) returns the failure without running cleanup, so register the cleanup with `use` in the owning `Bracket`.
 
-## [01]-[RULE]
-
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `SkippedFinalizer`               |
-|  [02]   | Category | `Code.LanguageExt`               |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `SkippedFinalizerRule`           |
-|  [05]   | Code fix | None                             |
-|  [06]   | Reported | Per syntax, symbol, or operation |
-
-## [02]-[REFUSES]
+## [01]-[REPORTS]
 
 ```csharp
-token.IsCancellationRequested
-    ? IO.fail<int>(Errors.Cancelled).Finally(IO.lift(owned.Dispose))
-    : IO.liftVAsync(() => read.RunAsync(token)).Finally(IO.lift(owned.Dispose));
+internal static IO<int> Stopped(Error failure, IO<Unit> close) => IO.fail<int>(failure).Map(static value => value * 2).Finally(close);
 ```
 
-## [03]-[ACCEPTS]
+## [02]-[KEEPS]
 
 ```csharp
-IO.liftVAsync(() => read.RunAsync(token)).Finally(IO.lift(owned.Dispose));
-```
-
-Use `use` inside `Bracket` to tie cleanup to successful acquisition.
-
-## [04]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`Finally` skips this evaluated failure. Register the cleanup with `use` in the owning `Bracket`, or defer the failing operation before attaching the finalizer.
+internal static IO<int> Read(IO<int> read, IO<Unit> close) => IO.liftVAsync(env => read.RunAsync(env)).Finally(close);
 ```

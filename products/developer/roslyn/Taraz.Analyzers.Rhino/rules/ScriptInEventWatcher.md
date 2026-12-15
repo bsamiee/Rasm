@@ -1,26 +1,15 @@
 # [TRZ2022]
 
-`RhinoDoc.DeleteRhinoObject` runs its handlers as event watchers. `RhinoApp.RunScript` throws an `ApplicationException` from a watcher, including when a command has `Style.ScriptRunner`.
+Rhino script runs inside an event watcher, queue it for `Idle`.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                     |
-| :-----: | :------- | :-------------------------- |
-|  [01]   | Name     | `ScriptInEventWatcher`      |
-|  [02]   | Category | `Rhino.RhinoCommon`         |
-|  [03]   | Severity | Error                       |
-|  [04]   | Analyzer | `ScriptRunnerRule`          |
-|  [05]   | Code fix | None                        |
-|  [06]   | Reported | At the end of a compilation |
+```csharp
+RhinoDoc.DeleteRhinoObject += (_, _) => RhinoApp.RunScript("_Line", echo: false);
+```
 
-## [02]-[REFUSES]
+## [02]-[KEEPS]
 
-Queue the command from the watcher and run it once from `RhinoApp.Idle` after the watcher returns.
-
-## [03]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`RhinoApp.RunScript` runs in `{0}`, where Rhino refuses scripts. Enqueue it for `RhinoApp.Idle`.
+```csharp
+RhinoDoc.DeleteRhinoObject += (_, _) => RhinoApp.Idle += (_, _) => RhinoApp.RunScript("_Line", echo: false);
 ```

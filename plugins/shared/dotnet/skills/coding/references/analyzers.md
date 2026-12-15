@@ -1,6 +1,6 @@
 # [ANALYZERS]
 
-Covers Roslyn analyzers, which derive diagnostics from bound source, and code actions, which transform immutable document snapshots.
+Covers Roslyn analyzers, which derive diagnostics and fix text from bound source, and code fixes, which apply that text to immutable document snapshots.
 
 ## [01]-[OWNERSHIP]
 
@@ -14,11 +14,13 @@ Custom packages take one shape:
 - Folders group analyzers by field (code standards, host SDKs), each field one category the descriptors name
 - One file holds every `DiagnosticDescriptor`, its ID ranges grouped by field
 - Code fixes sit beside their analyzer in a separate assembly, as the analyzer assembly loads into every build and fixes load into the editor alone
-- Banned-symbol lists ship as `buildTransitive` `AdditionalFiles` named `BannedSymbols.*.txt`, a list for libraries alone conditioned on `OutputType`
+- Analyzer and fix assemblies compile the descriptors and the stored edit type as shared source, and every rule decision stays in the analyzer
+- Banned-symbol lists are `buildTransitive` `AdditionalFiles` named `BannedSymbols.*.txt`, a list for libraries alone conditioned on `OutputType`
+- Member lists a rule reads are `AdditionalFiles` of one documentation id per line, so each package states its own members
 - `CompilerVisibleProperty` items in `buildTransitive` props expose MSBuild properties a rule reads through `AnalyzerConfigOptionsProvider`
 - `PrivateAssets="none"` on the BannedApiAnalyzers reference carries it to each consumer with the lists
-- Use `DiagnosticSuppressor` for a generated construct (`CA1034` and `CA1000` on nested union cases). Keep the diagnostic active elsewhere
-- Nesting depth and other syntax counts are syntax node actions of the custom package, so `nx check` reports them beside every other diagnostic
+- `DiagnosticSuppressor` serves sites of a vendor rule that stays on (`CA1034` on nested union cases, `CA1000` on static members a generator requires)
+- Vendor rules a custom rule replaces whole are off in the global config, each row naming its owner
 
 ## [02]-[REGISTRATION]
 
@@ -26,20 +28,25 @@ Scope of a relationship selects its action:
 - Grammar -> syntax node action
 - Use of a bound member -> operation action
 - Declaration -> symbol action
+- Count over one member (nesting depth) -> code block action, one top-down walk where a node action measures each ancestor again
 - Relationship within a body -> operation-block start and end
 - Relationship within a type -> symbol start and end
-- Aggregate across files -> compilation start and end
+- Aggregate across files -> compilation start and end, reported by builds alone
 
 Compilation-start state holds resolved symbols and compilation-dependent caches, as one analyzer instance serves successive compilations:
-- `GetSpecialType`, `WellKnownMemberNames`, and `DocumentationCommentId` state compiler and API names, and other metadata names resolve there once
+- Types and members resolve there once by documentation id through `DocumentationCommentId`, compiler names through `GetSpecialType`
+- `DocumentationCommentId` resolves no `O:` overload id, so the type resolves and supplies every method of that name
 - Rules register with the symbols they require, and a missing dependency turns off its own rules alone
 - Collecting actions run concurrently under `EnableConcurrentExecution` and write to concurrent storage, and end actions read it complete
 - Cancellation can omit end actions, and a resource belongs to a scope that ends without them
 - Contexts and operations supply the shared semantic model, and `Compilation.GetSemanticModel` creates another
-- Rules joining models across trees collect semantic-model actions and candidates, and join them at compilation end
+- Rules joining facts across trees keep symbols and `SyntaxReference` values, never operations, and bind candidates alone again at compilation end
+- Flow questions are answered inside the collecting callback, as a compilation-end context supplies no graph
+- Descriptors reported at compilation end alone hold `WellKnownDiagnosticTags.CompilationEnd`, and a type-scoped rule reports live in editors
 - `GeneratedCodeAnalysisFlags.Analyze` enables callbacks in generated code, and `ReportDiagnostics` controls findings located there
 - `AnalyzerConfigOptionsProvider` answers per syntax tree and additional file, and global options hold none of those values
-- Severity can skip an analyzer's work, and filtering its produced diagnostics saves none
+- `SpecificDiagnosticOptions` and `SyntaxTreeOptionsProvider.TryGetGlobalDiagnosticValue` state each rule's severity when a compilation starts
+- Rules off there register no action unless `TryGetDiagnosticValue` turns one on for a tree, as filtering reported diagnostics saves no work
 
 ## [03]-[BINDING]
 
@@ -48,8 +55,8 @@ Symbols compare through `SymbolEqualityComparer.Default`, or `IncludeNullability
 ```csharp
 internal static class Contracts {
     extension(INamedTypeSymbol type) {
-        public ImmutableArray<ISymbol> Implementations(INamedTypeSymbol contract) =>
-            [.. type.AllInterfaces
+        public ImmutableArray<ISymbol> Implementations(INamedTypeSymbol contract)
+            => [.. type.AllInterfaces
                 .Where(face => SymbolEqualityComparer.Default.Equals(face.OriginalDefinition, contract.OriginalDefinition))
                 .SelectMany(static face => face.GetMembers())
                 .Where(static member => member.Kind is SymbolKind.Method or SymbolKind.Property or SymbolKind.Event)
@@ -62,6 +69,7 @@ internal static class Contracts {
 `FindImplementationForInterfaceMember` receives constructed members and returns implicit, explicit, inherited, and default implementations, where `ExplicitInterfaceImplementations` lists explicit ones alone.
 
 - `ReducedFrom` leads a reduced extension method to its declaration
+- Call dispatch looks up `OriginalDefinition` in resolved symbols, and walks overridden and implemented members for virtual and interface ones alone
 - `IArgumentOperation.Parameter` names the bound parameter under any argument spelling or order, and `ArgumentKind` marks defaults and expanded arrays
 - `IArrayElementReferenceOperation.Indices` holds array indices, and indexer arguments sit on `IPropertyReferenceOperation`
 - Equivalent expressions agree in selected overload, instantiated types, constant kind, and comparer
@@ -69,11 +77,14 @@ internal static class Contracts {
 - Property reads, indexers, conversions, and operators can run user code, and speculative binding proves binding alone
 - `nameof` of a method group answers through `SymbolInfo.CandidateSymbols`, and `GetAwaitExpressionInfo` returns bound awaiter members
 - Name filters reduce candidates, and symbol identity decides a match
+- Lookups pass the one name they ask for (`LookupNamespacesAndTypes(position, name: written)`), as a lookup without a name lists every symbol in scope
 - Incomplete editor input gives missing symbols and invalid operations, and a rule reports only resolved evidence
 
 ## [04]-[SCOPES_AND_FLOW]
 
 Shared facts are collected once at their narrowest common scope, in place of a whole-body walk per operation:
+- Callback contexts supply graphs the driver builds once per body and frees (`OperationAnalysisContext.GetControlFlowGraph`)
+- Syntax filters run before a graph is asked for, and `ControlFlowGraph.Create` builds a second one the rule then owns
 - `Descendants` and `DescendantsAndSelf` iterate with an explicit stack and enter nested functions, and `OperationWalker` recurses
 - Nested functions take local-function or anonymous-function graphs from their parent graph
 - Delegate targets and captured values follow the definitions reaching each invocation
@@ -90,7 +101,7 @@ Recursive generic queries need a finite domain: summaries over type parameters a
 Cached facts serve repeated consumers of the same semantic inputs:
 - Keys hold constructed type, query mode, position, and flow continuation wherever one affects the answer
 - Semantic models stay paired with their syntax tree and compilation, and `LookupSymbols` answers per source position
-- Weak compilation keys share analysis and release completed compilations
+- Caches are state of the compilation start action, freed with its compilation, where a static table outlives every snapshot an editor analyzes
 - Concurrent dictionary factories can rerun, and each computes one value holding every related fact
 - `Lazy` caches a canceled computation as its exception, and a cache publishes completed answers alone, absence included
 - `SyntaxTreeValueProvider` takes no cancellation token and turns a callback exception into a failed lookup
@@ -98,28 +109,40 @@ Cached facts serve repeated consumers of the same semantic inputs:
 
 ## [06]-[EDITS]
 
-Code actions read semantic facts from their captured snapshot, and diagnostic properties and additional locations hold what a fix consumes. Rewrites keep evaluation count, argument order, conversions, and scope. Findings group by original node in one lookup, and `ReplaceNodes` hands each replacement its rewritten descendants:
+Analyzers write each fix as text and store it in the diagnostic, and code fixes apply stored text to their captured snapshot with no rule logic. Replacement text is the file's own source for each operand around the simplest member names that bind, so applied text needs no cleanup pass:
 
 ```csharp
 internal static class Edits {
-    extension(SyntaxNode root) {
-        public SyntaxNode Replace<TNode>(
-            ILookup<TNode, Diagnostic> findings, Func<TNode, ImmutableArray<Diagnostic>, TNode> replace, CancellationToken token) where TNode : SyntaxNode =>
-            root.ReplaceNodes(findings.Select(static group => group.Key), (original, current) => token.IsCancellationRequested
-                ? throw new OperationCanceledException(token)
-                : current.CopyAnnotationsTo(replace(current, [.. findings[original]])).WithAdditionalAnnotations(Formatter.Annotation));
+    extension(DiagnosticDescriptor rule) {
+        public Diagnostic Rewriting(SyntaxNode target, string written, params object?[] arguments)
+            => Diagnostic.Create(rule, target.GetLocation(), ImmutableDictionary<string, string?>.Empty.Add(nameof(TextChange.NewText), written), arguments);
+    }
+
+    extension(Diagnostic finding) {
+        public ImmutableArray<TextChange> Stored
+            => finding.Properties.TryGetValue(nameof(TextChange.NewText), out string? written) && written is not null ? [new(finding.Location.SourceSpan, written)] : [];
+    }
+
+    extension(SourceText text) {
+        public SourceText Applied(ImmutableArray<Diagnostic> findings) => text.WithChanges(findings.SelectMany(static finding => finding.Stored));
     }
 }
 ```
 
-- Replacement functions own trivia, comments inside removed syntax included
-- `TrackNodes` and `GetCurrentNode` follow nodes across sequential edits, and copied annotations keep their identity through a replacement
-- `SyntaxGenerator` writes escaped identifiers and type expressions, and `Simplifier` and `Formatter` annotations leave cleanup to Roslyn
-- Removals of dependent declarations follow dependency order, as source positions order no reference across members
+- Stored text adds no line, cast, parenthesis, type argument, declared name, or type name over replaced code, nor depth past the depth rule's limit
+- Findings without such text report with no fix, and a rule whose every replacement names something its source lacks stores none
+- Speculative binding at the target proves the written text selects the intended member and converted type through imports the file already has
+- Rewrites keep evaluation count, argument order, argument names, conversions, and scope
+- Operands are spans of the source, comments inside them included, and an operand needing parentheses at its new position stops the fix
+- Removals take the separator, attribute list, or line belonging to the removed node alone, in dependency order across declarations
+- Keyword member names print with `@` under `SymbolDisplayMiscellaneousOptions.EscapeKeywordIdentifiers`
+- `SourceText.WithChanges` sorts its changes and throws on overlap, so an edit nested in another's operand applies first
+- Edits overlapping without nesting wait for the next fix pass
+- Diagnostic properties and additional locations survive from analyzer to fix, and message arguments do not
 - `FixAllProvider.Create` runs independent document edits over document, project, and solution, and wider scopes are declared
 - `BatchFixer` drops conflicting edits, and edits that overlap or share a declaration take one coordinated transformation
 - Equivalence keys name the alternative a user picked, apart from the symbol at one site
-- Edits across documents return a solution action under a provider owning that scope
+- Edits of one finding across documents apply together or not at all, as a solution action under a provider owning that scope
 
 ## [07]-[LOADING]
 
@@ -138,14 +161,14 @@ Analyzer cost is measured on a fresh driver over a compilation parsed, reference
 internal static class Measurements {
     extension(Compilation compilation) {
         public IO<(AnalysisResult Result, Duration Elapsed, long Allocated)> Measured(
-            ImmutableArray<DiagnosticAnalyzer> analyzers, CompilationWithAnalyzersOptions options, TimeProvider time) =>
-            from driver in IO.lift(() => compilation.WithAnalyzers(analyzers, options))
-            from allocated in IO.lift(static () => GC.GetTotalAllocatedBytes(precise: true))
-            from started in IO.lift(time.GetTimestamp)
-            from result in IO.liftAsync(env => driver.GetAnalysisResultAsync(env.Token))
-            from ended in IO.lift(time.GetTimestamp)
-            from total in IO.lift(static () => GC.GetTotalAllocatedBytes(precise: true))
-            select (result, time.GetElapsedTime(started, ended).ToDuration(), total - allocated);
+            ImmutableArray<DiagnosticAnalyzer> analyzers, CompilationWithAnalyzersOptions options, TimeProvider time)
+            => from driver in IO.lift(() => compilation.WithAnalyzers(analyzers, options))
+               from allocated in IO.lift(static () => GC.GetTotalAllocatedBytes(precise: true))
+               from started in IO.lift(time.GetTimestamp)
+               from result in IO.liftAsync(env => driver.GetAnalysisResultAsync(env.Token))
+               from ended in IO.lift(time.GetTimestamp)
+               from total in IO.lift(static () => GC.GetTotalAllocatedBytes(precise: true))
+               select (result, time.GetElapsedTime(started, ended).ToDuration(), total - allocated);
     }
 }
 ```

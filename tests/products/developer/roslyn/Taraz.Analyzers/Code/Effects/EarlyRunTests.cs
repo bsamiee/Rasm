@@ -1,0 +1,28 @@
+using Taraz.Analyzers.Code;
+using Taraz.Analyzers.Tests.Verifiers;
+using Xunit;
+
+namespace Taraz.Analyzers.Tests.Code.Effects;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public sealed class EarlyRunTests : CSharpAnalyzerVerifier<EarlyRunRule> {
+    [Fact]
+    public Task ReportsRunWithoutEnvironmentInsideAnEffectLambda() => VerifyAnalyzerAsync(
+        """
+        using LanguageExt;
+
+        internal static class Composed {
+            internal static IO<int> Bound(IO<int> source, IO<int> other) => source.Bind(value => IO.pure(value + {|#0:other.Run()|}));
+            internal static IO<int> Lifted(IO<int> other) => IO.lift(() => {|#1:other.Run()|} + 1);
+            internal static IO<int> Queried(IO<int> source, IO<int> other) =>
+                from value in source
+                from added in other
+                select value + added;
+            internal static IO<int> Shared(IO<int> other) => IO.liftAsync(async env => await other.RunAsync(env) + 1);
+            internal static int Host(IO<int> other) => other.Run();
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("other.Run()", "IO.Bind"),
+        Diagnostic().WithLocation(1).WithArguments("other.Run()", "IO.lift"));
+}

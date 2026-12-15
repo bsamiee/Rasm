@@ -8,11 +8,11 @@ Effectful functions describe each read and write as an effect the host performs,
 
 ```csharp
 internal static class Prompting {
-    public static Eff<RT, Unit> Prompted<RT>(string question, Func<string, string> answer) where RT : Has<Eff<RT>, ConsoleIO> =>
-        from _ in Console<RT>.writeLine(question)
-        from value in Console<RT>.readLine
-        from __ in Console<RT>.writeLine(answer(value))
-        select unit;
+    public static Eff<RT, Unit> Prompted<RT>(string question, Func<string, string> answer) where RT : Has<Eff<RT>, ConsoleIO>
+        => from _ in Console<RT>.writeLine(question)
+           from value in Console<RT>.readLine
+           from __ in Console<RT>.writeLine(answer(value))
+           select unit;
 }
 ```
 
@@ -25,10 +25,10 @@ Pure rules take loaded data, and the workflow around them takes the effect that 
 
 ```csharp
 internal static class Codes {
-    public static IO<string> Known(IO<Set<string>> load, string code) =>
-        from codes in load
-        from _ in guard<Error>(codes.Contains(code), () => new Rejected.Missing<string>(code))
-        select code;
+    public static IO<string> Known(IO<Set<string>> load, string code)
+        => from codes in load
+           from _ in guard<Error>(codes.Contains(code), () => new Rejected.Missing<string>(code))
+           select code;
 }
 ```
 
@@ -55,10 +55,10 @@ Arguments evaluate before their call, and an `IO<A>` argument runs only where it
 internal static class Deferred {
     public static IO<A> Fetched<A>(Func<CancellationToken, Task<A>> request) => IO.liftAsync(env => request(env.Token));
     public static IO<A> Preferred<A>(IO<bool> cached, IO<A> local, IO<A> remote) => +Monad.iff(cached, Then: local, Else: remote);
-    public static Try<Uri> Target(string json) =>
-        from text in Try.lift(() => JsonSerializer.Deserialize<Dictionary<string, string>>(json)!["uri"])
-        from target in Try.lift(() => new Uri(text))
-        select target;
+    public static Try<Uri> Target(string json)
+        => from text in Try.lift(() => JsonSerializer.Deserialize<Dictionary<string, string>>(json)!["uri"])
+           from target in Try.lift(() => new Uri(text))
+           select target;
 }
 ```
 
@@ -77,10 +77,10 @@ internal sealed record AppSettings(string Name, Settings Database);
 internal static class Environments {
     public static readonly Reader<Settings, Duration> Timeout = Reader.asks<Settings, Duration>(static settings => settings.Timeout);
     public static Reader<Settings, A> Patient<A>(int factor, Reader<Settings, A> inner) => Reader.local(settings => settings with { Timeout = settings.Timeout * factor }, inner);
-    public static ReaderT<Settings, IO, A> Connected<A>(Func<string, Duration, IO<A>> connect) =>
-        from settings in ReaderT.ask<IO, Settings>()
-        from result in connect(settings.Target, settings.Timeout)
-        select result;
+    public static ReaderT<Settings, IO, A> Connected<A>(Func<string, Duration, IO<A>> connect)
+        => from settings in ReaderT.ask<IO, Settings>()
+           from result in connect(settings.Target, settings.Timeout)
+           select result;
     public static ReaderT<AppSettings, IO, A> FromApp<A>(ReaderT<Settings, IO, A> inner) => ReaderT.with(static (AppSettings app) => app.Database, inner);
 }
 ```
@@ -93,18 +93,18 @@ Scoped helpers transform `IO<A>` into `IO<A>`, acting before and after the work 
 
 ```csharp
 internal static class Scopes {
-    public static IO<A> Timed<A>(TimeProvider time, Func<Duration, IO<Unit>> report, IO<A> work) =>
-        IO.lift(time.GetTimestamp).Bracket(
+    public static IO<A> Timed<A>(TimeProvider time, Func<Duration, IO<Unit>> report, IO<A> work)
+        => IO.lift(time.GetTimestamp).Bracket(
             Use: _ => work,
             Fin: start => report(time.GetElapsedTime(start).ToDuration()));
 
-    public static IO<A> Transacted<A>(Func<DbConnection> open, Func<DbTransaction, IO<A>> work) =>
-        (from connection in use(open)
-         from result in (from transaction in use(connection.BeginTransaction)
-                         from value in work(transaction)
-                         from _ in IO.lift(transaction.Commit)
-                         select value).Bracket()
-         select result).Bracket();
+    public static IO<A> Transacted<A>(Func<DbConnection> open, Func<DbTransaction, IO<A>> work)
+        => (from connection in use(open)
+            from result in (from transaction in use(connection.BeginTransaction)
+                            from value in work(transaction)
+                            from _ in IO.lift(transaction.Commit)
+                            select value).Bracket()
+            select result).Bracket();
 }
 ```
 
@@ -120,14 +120,13 @@ Traversal choice sets whether effects overlap, stop, or keep each failure, and c
 internal sealed record Quote(string Provider, decimal Price);
 
 internal static class Quotes {
-    public static IO<Option<Quote>> Cheapest(Seq<IO<Quote>> requests) =>
-        requests.Traverse(identity).As().Map(static quotes => toSeq(quotes.OrderBy(static quote => quote.Price)).Head);
-    public static IO<Seq<A>> InOrder<A>(Seq<IO<A>> requests) =>
-        IO.liftVAsync(async env => toSeq(await requests.ToAsyncEnumerable().Select((IO<A> request, CancellationToken _) => request.RunAsync(env)).ToArrayAsync(env.Token)));
-    public static IO<Seq<Quote>> Bounded(int width, Seq<IO<Quote>> requests) =>
-        InOrder(toSeq(requests.Chunk(width)).Map(static chunk => toSeq(chunk).Traverse(identity).As())).Map(static chunks => chunks.Flatten());
-    public static IO<(Seq<Error> Fails, Seq<Quote> Succs)> BestEffort(Seq<IO<Quote>> requests) =>
-        requests.Map(static request => request.Kind()).PartitionFallible().As();
+    public static IO<Option<Quote>> Cheapest(Seq<IO<Quote>> requests)
+        => requests.Traverse(identity).As().Map(static quotes => toSeq(quotes.OrderBy(static quote => quote.Price)).Head);
+    public static IO<Seq<A>> InOrder<A>(Seq<IO<A>> requests)
+        => IO.liftVAsync(async env => toSeq(await requests.ToAsyncEnumerable().Select((IO<A> request, CancellationToken _) => request.RunAsync(env)).ToArrayAsync(env.Token)));
+    public static IO<Seq<Quote>> Bounded(int width, Seq<IO<Quote>> requests)
+        => InOrder(toSeq(requests.Chunk(width)).Map(static chunk => toSeq(chunk).Traverse(identity).As())).Map(static chunks => chunks.Flatten());
+    public static IO<(Seq<Error> Fails, Seq<Quote> Succs)> BestEffort(Seq<IO<Quote>> requests) => requests.Map(static request => request.Kind()).PartitionFallible().As();
 }
 ```
 

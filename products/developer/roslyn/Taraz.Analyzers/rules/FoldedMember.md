@@ -1,26 +1,27 @@
 # [TRZ3015]
 
-Member with one reader in the assembly, fold it into the reader.
+Member with one reader in its assembly, fold it into the reader.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                     |
-| :-----: | :------- | :-------------------------- |
-|  [01]   | Name     | `FoldedMember`              |
-|  [02]   | Category | `Code.CSharp`               |
-|  [03]   | Severity | Error                       |
-|  [04]   | Analyzer | `SingleReaderRule`          |
-|  [05]   | Code fix | None                        |
-|  [06]   | Reported | At the end of a compilation |
+```csharp
+internal static class Limits {
+    internal const int Retries = 3;
+}
 
-## [02]-[REFUSES]
+internal static class Client {
+    internal static int Attempts() => Limits.Retries + 1;
+}
+```
 
-Method groups passed as delegates retain their method identity. Fold each non-private method, computed property, constant, and static read-only field no other assembly can read into its one reader, counted across every file of the compilation, generated code included, when every member and constructor parameter its body reads is accessible from the reader, each receiver and argument the read passes is a constant, an unwritten local or parameter, or a pure expression a pure body reads once outside a branch, loop, or lambda, no `[CallerArgumentExpression]` text the body captures changes, and a static read-only field holds a constant or its reader runs once in a static initializer.
+## [02]-[KEEPS]
 
-## [03]-[MESSAGE]
+```csharp
+internal static class Limits {
+    internal static int Clamp(int value) => Math.Clamp(value, 0, 9);
+}
 
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-Fold `{0}` into its one reader `{1}` and rebuild `{1}` around it
+internal static class Client {
+    internal static IEnumerable<int> Attempts(int[] values) => values.Select(Limits.Clamp);
+}
 ```

@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Thinktecture;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class EnumScanTests : CSharpAnalyzerVerifier<EnumScanRule> {
+public sealed class EnumScanTests : CSharpCodeFixVerifier<EnumScanRule> {
     [Fact]
     public Task ReportsLookupsOnlyWithTheGeneratedKeyEquality() => VerifyThinktectureAnalyzerAsync(
         """
@@ -67,4 +67,41 @@ public sealed class EnumScanTests : CSharpAnalyzerVerifier<EnumScanRule> {
         Diagnostic().WithLocation(5).WithArguments("FirstOrDefault", "Number"),
         Diagnostic().WithLocation(6).WithArguments("Any", "Number"),
         Diagnostic().WithLocation(7).WithArguments("Find", "Number"));
+
+    [Fact]
+    public Task WritesTheGeneratedLookupForARequiredOrPresentKey() => VerifyAsync(new() {
+        Generators = AdditionalMetadataReferences.Generators,
+        TestCode =
+            """
+            using System.Linq;
+            using Thinktecture;
+
+            [SmartEnum<int>]
+            internal sealed partial class Number {
+                public static readonly Number One = new(1);
+                public static readonly Number Two = new(2);
+            }
+
+            internal static class Reads {
+                internal static Number Required(int key) => {|#0:Number.Items.First(item => item.Key == key)|};
+                internal static bool Known(int key) => {|#1:Number.Items.Any(item => item.Key == key)|};
+            }
+            """,
+        FixedCode =
+            """
+            using System.Linq;
+            using Thinktecture;
+
+            [SmartEnum<int>]
+            internal sealed partial class Number {
+                public static readonly Number One = new(1);
+                public static readonly Number Two = new(2);
+            }
+
+            internal static class Reads {
+                internal static Number Required(int key) => Number.Get(key);
+                internal static bool Known(int key) => Number.TryGet(key, out _);
+            }
+            """,
+    }, Diagnostic().WithLocation(0).WithArguments("First", "Number"), Diagnostic().WithLocation(1).WithArguments("Any", "Number"));
 }

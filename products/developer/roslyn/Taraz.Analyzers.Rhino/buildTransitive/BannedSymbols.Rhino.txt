@@ -1,3 +1,30 @@
 M:Rhino.Display.DisplayBitmap.Update(System.Drawing.Bitmap);Flips images vertically while its constructor does not, create `new DisplayBitmap(bitmap)` per change and dispose the old one
 M:Rhino.Geometry.Curve.LengthParameter(System.Double,System.Double@,Rhino.Geometry.Interval);Divides by the length of the whole curve in place of the sub-domain, call `NormalizedLengthParameter(length / curve.GetLength(subdomain), out t, subdomain)`
 M:Rhino.Geometry.Curve.LengthParameter(System.Double,System.Double@,System.Double,Rhino.Geometry.Interval);Divides by the length of the whole curve in place of the sub-domain, call `NormalizedLengthParameter(length / curve.GetLength(subdomain), out t, subdomain)`
+M:Rhino.RhinoApp.InvokeAndWait(System.Action);Blocks on a member RhinoCommon documents as work in progress, call `Eto.Forms.Application.Instance.Invoke`
+M:Rhino.Geometry.Brep.CreateBlendSurface(Rhino.Geometry.BrepFace,Rhino.Geometry.BrepEdge,Rhino.Geometry.Interval,System.Boolean,Rhino.Geometry.BlendContinuity,Rhino.Geometry.BrepFace,Rhino.Geometry.BrepEdge,Rhino.Geometry.Interval,System.Boolean,Rhino.Geometry.BlendContinuity);Reads the active document's tolerance, pass `BlendSurfaceOptions` and a tolerance
+M:Rhino.Geometry.Mesh.CreateBooleanUnion(System.Collections.Generic.IEnumerable{Rhino.Geometry.Mesh});Passes no tolerance, call the overload taking a tolerance or `MeshBooleanOptions`
+M:Rhino.Geometry.Mesh.CreateBooleanDifference(System.Collections.Generic.IEnumerable{Rhino.Geometry.Mesh},System.Collections.Generic.IEnumerable{Rhino.Geometry.Mesh});Passes no options, call the overload taking `MeshBooleanOptions`
+M:Rhino.Geometry.Mesh.CreateBooleanIntersection(System.Collections.Generic.IEnumerable{Rhino.Geometry.Mesh},System.Collections.Generic.IEnumerable{Rhino.Geometry.Mesh});Passes no options, call the overload taking `MeshBooleanOptions`
+M:Rhino.Geometry.Mesh.CreateBooleanSplit(System.Collections.Generic.IEnumerable{Rhino.Geometry.Mesh},System.Collections.Generic.IEnumerable{Rhino.Geometry.Mesh});Passes no options, call the overload taking `MeshBooleanOptions`
+M:Rhino.Render.DocumentOrFreeFloatingBase.BeginChange(Rhino.Render.RenderContent.ChangeContexts);Does nothing since 8.0, assign the property alone
+M:Rhino.Render.DocumentOrFreeFloatingBase.EndChange;Does nothing since 8.0, assign the property alone
+M:Rhino.Render.RenderContent.Create(System.Guid,Rhino.Render.RenderContent.ShowContentChooserFlags,Rhino.RhinoDoc);Call the overload taking the `RhinoDoc` first
+M:Rhino.Render.RenderContent.Create(System.Type,Rhino.Render.RenderContent.ShowContentChooserFlags,Rhino.RhinoDoc);Call the overload taking the `RhinoDoc` first
+M:Rhino.Render.RenderContent.Create(System.Guid,Rhino.Render.RenderContent,System.String,Rhino.Render.RenderContent.ShowContentChooserFlags,Rhino.RhinoDoc);Call the overload taking the `RhinoDoc` first
+M:Rhino.Render.RenderContent.Create(System.Type,Rhino.Render.RenderContent,System.String,Rhino.Render.RenderContent.ShowContentChooserFlags,Rhino.RhinoDoc);Call the overload taking the `RhinoDoc` first
+M:Rhino.Render.RenderContent.RenderHashExclude(Rhino.Render.TextureRenderHashFlags,System.String);Call the overload taking `CrcRenderHashFlags`
+P:Rhino.Render.Decal.StartLatitude;Holds a longitude, call `HorzSweep`
+P:Rhino.Render.Decal.EndLatitude;Holds a longitude, call `HorzSweep`
+P:Rhino.Render.Decal.StartLongitude;Holds a latitude, call `VertSweep`
+P:Rhino.Render.Decal.EndLongitude;Holds a latitude, call `VertSweep`
+P:Rhino.Render.PostEffects.PostEffectUuids.Glare;Names a post effect Rhino 7 removed
+P:Rhino.UI.Controls.DataSource.ProviderIds.RdkRenderingPostEffectGlare;Names a post effect Rhino 7 removed
+M:Rhino.Geometry.Squisher.GetMesh2dEdges;Call `GetLengthConstrained2dLines`
+M:Rhino.Geometry.Squisher.GetMesh3dEdges;Call `GetLengthConstrained3dLines`
+M:Rhino.Geometry.AnnotationBase.FirstCharProperties(System.String,System.Boolean@,System.Boolean@,System.Boolean@,System.String@);Read `FirstCharFont`
+P:Rhino.DocObjects.RhinoObject.WorksessionReferenceSerialNumber;Read `ReferenceModelSerialNumber`
+M:Grasshopper2.Doc.DocumentMethods.GrowSelection(System.Boolean,System.Boolean);Selects nothing at 9.4, select what `ObjectList.SearchUpstream` and `SearchDownstream` give
+M:Grasshopper2.Doc.DocumentMethods.ShiftSelection(System.Boolean);Selects nothing at 9.4, select what `ObjectList.SearchUpstream` and `SearchDownstream` give
+M:Grasshopper2.Doc.DocumentMethods.MigrateObjects(System.Collections.Generic.IEnumerable{Grasshopper2.Doc.IDocumentObject},Eto.Drawing.PointF,Grasshopper2.Undo.ActionList);Adds no object at 9.4, remove each object from its document and add it to this one
+M:Grasshopper2.Doc.ObjectList.FindBySearch(System.String,System.Int32);Finds nothing at 9.4, filter the objects by name

@@ -1,26 +1,15 @@
 # [TRZ1013]
 
-`Catch` predicate bypassed by an evaluated failure, apply it through `@catch`.
+`Catch` with a predicate over an evaluated failure skips the predicate, so recover through `| @catch(predicate, handler)`.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `CatchPredicate`                 |
-|  [02]   | Category | `Code.LanguageExt`               |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `CatchPredicateRule`             |
-|  [05]   | Code fix | `TarazCodeFix`                   |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+internal static IO<int> Failed(Error failure) => IO.fail<int>(failure).Catch(static _ => false, static _ => IO.pure(0));
+```
 
-## [02]-[REFUSES]
+## [02]-[KEEPS]
 
-`IO` failure cases bypass the predicate passed to `Catch`, the catch operator applies the predicate before invoking recovery.
-
-## [03]-[MESSAGE]
-
-Diagnostics read:
-
-```text
-`Catch` ignores its predicate for an evaluated failure, use `| @catch(...)`
+```csharp
+internal static IO<int> Deferred() => IO.lift(static () => 1).Catch(static _ => false, static _ => IO.pure(0));
 ```

@@ -1,26 +1,25 @@
 # [TRZ3014]
 
-Alias declaration, use the original name or type shape.
+Alias declaration, use the declared name or type shape.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `AliasDeclaration`               |
-|  [02]   | Category | `Code.CSharp`                    |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `QualifiedNameRule`              |
-|  [05]   | Code fix | None                             |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+using Stamp = System.DateTime;
 
-## [02]-[REFUSES]
+internal static class Clock {
+    internal static Stamp Made => default;
+}
+```
 
-Use the declared name or the original type shape. Resolve collisions in source declarations, namespace imports, or assembly references. The rule reports each authored `using` alias once at its declaration, including aliases that keep the original spelling. `extern alias` is accepted, as it names an assembly the build already gave an alias.
+## [02]-[KEEPS]
 
-## [03]-[MESSAGE]
+```csharp
+using Eto.Drawing;
+using DrawingColor = System.Drawing.Color;
 
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}` declares an alias, use the original name or type shape and resolve conflicts at the declaration or reference
+internal static class Palette {
+    internal static Color Shown => Colors.Blue;
+    internal static DrawingColor Printed => DrawingColor.Red;
+}
 ```

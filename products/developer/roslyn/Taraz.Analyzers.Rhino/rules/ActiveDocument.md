@@ -1,26 +1,21 @@
 # [TRZ2004]
 
-`ActiveDoc` read in a member Rhino passes a document, read the parameter.
+Active document used where Rhino passes one, use the passed document.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `ActiveDocument`                 |
-|  [02]   | Category | `Rhino.RhinoCommon`              |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `ActiveDocumentRule`             |
-|  [05]   | Code fix | `RhinoCodeFix`                   |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+protected override Result RunCommand(RhinoDoc doc, RunMode mode)
+    => RhinoDoc.ActiveDoc.Objects.Count == 0 ? Result.Nothing : Result.Success;
 
-## [02]-[REFUSES]
+RhinoDoc.EndOpenDocument += (_, e) => RhinoEtoApp.MainWindow.Title = e.FileName;
+```
 
-Overrides of RhinoCommon and Grasshopper 2 members with a `RhinoDoc` parameter read it in place of `RhinoDoc.ActiveDoc`. Checks for the presence of an active document and comparisons with the supplied document or its runtime serial number are allowed. Functions that run later may read the active document when they execute.
+## [02]-[KEEPS]
 
-## [03]-[MESSAGE]
+```csharp
+protected override Result RunCommand(RhinoDoc doc, RunMode mode)
+    => doc.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber ? Result.Success : Result.Nothing;
 
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`RhinoDoc.ActiveDoc` can differ from document `{0}` Rhino runs this member for, write `{0}`
+internal static int Count() => RhinoDoc.ActiveDoc?.Objects.Count ?? 0;
 ```

@@ -16,11 +16,11 @@ Caching lookups are transitions over the cache, and a fetch on the `IO` error ch
 
 ```csharp
 internal static class Caches {
-    public static StateT<HashMap<K, V>, IO, V> Cached<K, V>(Func<K, IO<V>> fetch, K key) =>
-        from cache in StateT.get<IO, HashMap<K, V>>()
-        from value in cache.Find(key).Match(Some: IO.pure, None: () => fetch(key))
-        from _ in StateT.put<IO, HashMap<K, V>>(cache.AddOrUpdate(key, value))
-        select value;
+    public static StateT<HashMap<K, V>, IO, V> Cached<K, V>(Func<K, IO<V>> fetch, K key)
+        => from cache in StateT.get<IO, HashMap<K, V>>()
+           from value in cache.Find(key).Match(Some: IO.pure, None: () => fetch(key))
+           from _ in StateT.put<IO, HashMap<K, V>>(cache.AddOrUpdate(key, value))
+           select value;
 }
 ```
 
@@ -33,14 +33,14 @@ Random generators take their seed as state, and a run repeats under one seed the
 
 ```csharp
 internal static class Generators {
-    public static State<S, Seq<A>> Listed<S, A>(State<S, int> length, State<S, A> item) =>
-        from count in length
-        from items in toSeq(Range(0, count)).Traverse(_ => item).As()
-        select items;
-    public static State<S, Option<A>> Sometimes<S, A>(State<S, bool> present, State<S, A> item) =>
-        from some in present
-        from value in item
-        select some ? Some(value) : None;
+    public static State<S, Seq<A>> Listed<S, A>(State<S, int> length, State<S, A> item)
+        => from count in length
+           from items in toSeq(Range(0, count)).Traverse(_ => item).As()
+           select items;
+    public static State<S, Option<A>> Sometimes<S, A>(State<S, bool> present, State<S, A> item)
+        => from some in present
+           from value in item
+           select some ? Some(value) : None;
 }
 ```
 
@@ -53,8 +53,8 @@ internal closed record Tree<T> {
     internal sealed record Leaf(T Value) : Tree<T>;
     internal sealed record Branch(Tree<T> Left, Tree<T> Right) : Tree<T>;
 
-    public State<S, Tree<R>> Traversed<S, R>(Func<T, State<S, R>> step) =>
-        this switch {
+    public State<S, Tree<R>> Traversed<S, R>(Func<T, State<S, R>> step)
+        => this switch {
             Leaf { Value: var value } => step(value).Map(Tree<R> (mapped) => new Tree<R>.Leaf(mapped)),
             Branch { Left: var left, Right: var right } =>
                 from first in left.Traversed(step)
@@ -77,8 +77,8 @@ using SuperLinq;
 internal static class Iterations {
     public static S Final<S>(Func<S, bool> stop, Func<S, S> next, S state) => SuperEnumerable.Generate(state, next).First(stop);
     public static Seq<S> Trace<S>(Func<S, bool> stop, Func<S, S> next, S state) => toSeq(SuperEnumerable.Generate(state, next).TakeUntil(stop));
-    public static IO<S> Run<S>(Func<S, bool> stop, Func<S, IO<S>> next, S state) =>
-        +Monad.recur<IO, S, S>(state, current => next(current).Map(after => stop(after) ? Next.Done<S, S>(after) : Next.Loop<S, S>(after)));
+    public static IO<S> Run<S>(Func<S, bool> stop, Func<S, IO<S>> next, S state)
+        => +Monad.recur<IO, S, S>(state, current => next(current).Map(after => stop(after) ? Next.Done<S, S>(after) : Next.Loop<S, S>(after)));
 }
 ```
 

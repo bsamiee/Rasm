@@ -17,14 +17,13 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Analyzer Authoring" Condition="'$(IsPackable)' == 'true'">
-        <PackageReference Include="Microsoft.CodeAnalysis.AnalyzerUtilities" GeneratePathProperty="true" />
         <Compile Include="$(MSBuildThisFileDirectory)Analysis/*.cs" />
         <Using Include="Taraz.Analyzers.Semantics" Static="true" />
     </ItemGroup>
 
     <ItemGroup Label="Code Fixes" Condition="$(FixesRules)">
         <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.Common" />
-        <Compile Include="$(RuleProject)/Descriptors.cs;$(MSBuildThisFileDirectory)RuleCodeFix.cs;$(MSBuildThisFileDirectory)Analysis/Edits.cs;$(MSBuildThisFileDirectory)Analysis/TemplateRows.cs" />
+        <Compile Include="$(RuleProject)/Descriptors.cs;$(MSBuildThisFileDirectory)RuleCodeFix.cs;$(MSBuildThisFileDirectory)Analysis/Changes.cs" />
         <AdditionalFiles Include="$(RuleProject)/AnalyzerReleases.Shipped.md;$(RuleProject)/AnalyzerReleases.Unshipped.md" />
         <UpToDateCheckInput Include="$(RuleProject)/$([System.IO.Path]::GetFileName('$(RuleProject)')).csproj" />
     </ItemGroup>
@@ -33,7 +32,7 @@
         <ProjectReference Include="$(RuleProject).CodeFixes/$(MSBuildProjectName).CodeFixes.csproj" ReferenceOutputAssembly="false" OutputItemType="CodeFix" PrivateAssets="all" />
     </ItemGroup>
 
-    <ItemGroup Label="Templates"> <!-- Analyzer and code fix parse the rows and bind them in the consumer's compilation -->
+    <ItemGroup Label="Templates" Condition="'$(IsPackable)' == 'true'"> <!-- An analyzer parses the rows and binds them in the consumer's compilation -->
         <Compile Remove="Templates/**/*.cs" />
         <EmbeddedResource Include="$(RuleProject)/Templates/**/*.cs;$(MSBuildThisFileDirectory)Analysis/Templates/*.cs" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
     </ItemGroup>
@@ -41,20 +40,9 @@
     <ItemGroup Label="Rule Pages">
         <Compile Include="$(MSBuildThisFileDirectory)RulePages.cs" />
         <AssemblyMetadata Include="Help" Value="$(RulePages)" />
-        <AssemblyMetadata Include="Category" Value="$(RuleFamily)" />
-    </ItemGroup>
-
-    <ItemGroup Label="Package Files" Condition="'$(IsPackable)' == 'true'">
-        <None Include="$(PkgMicrosoft_CodeAnalysis_AnalyzerUtilities)/lib/$(TargetFramework)/*.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Target Name="GetAnalyzerDependencies" BeforeTargets="GetTargetPath" Condition="'$(IsPackable)' == 'true'">
-        <ItemGroup>
-            <TargetPathWithTargetPlatformMoniker Include="$(PkgMicrosoft_CodeAnalysis_AnalyzerUtilities)/lib/$(TargetFramework)/*.dll" IncludeRuntimeDependency="false" />
-        </ItemGroup>
-    </Target>
 
     <Target Name="PackAnalyzers" DependsOnTargets="ResolveProjectReferences">
         <ItemGroup>

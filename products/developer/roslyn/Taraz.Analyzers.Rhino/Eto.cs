@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Rhino;
@@ -9,43 +9,78 @@ namespace Taraz.Analyzers.Rhino;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class CachedInstanceRule() : RuleSource(Descriptors.s_cachedInstance) {
-    internal override IEnumerable<Rule> Rules(Compilation compilation, AnalyzerOptions options) {
-        ImmutableArray<INamedTypeSymbol> caches = HostTypes.For(compilation).Caches;
-        ImmutableArray<ISymbol> disposals = Declared(compilation, "M:System.IDisposable.Dispose");
-        LanguageExtTypes languageExt = LanguageExtTypes.For(compilation);
-        ImmutableArray<IMethodSymbol> uses = [.. Members(languageExt.Prelude, "use").Where(static method => method.Parameters.Length is 1)];
-        ImmutableArray<IMethodSymbol> lifts = Members(languageExt.IOModule, "lift", "pure");
-        ControlFlow flow = ControlFlow.For(compilation);
-        bool Disposes(IMethodSymbol method) => disposals.Any(dispose => Implements(method, dispose));
-        static IEnumerable<IOperation> Resources(IVariableDeclarationGroupOperation group)
-            => group.Declarations.SelectMany(static declaration => declaration.Declarators)
-                .Select(static declarator => declarator.Initializer?.Value).OfType<IOperation>();
-        IEnumerable<IOperation> Disposed(IOperation operation)
-            => operation switch {
-                IInvocationOperation { Instance: { } receiver } call when Disposes(call.TargetMethod) => [receiver],
-                IMethodReferenceOperation { Instance: { } receiver } group when Disposes(group.Method) => [receiver],
-                IInvocationOperation call when Among(call.TargetMethod, uses) => [call.Arguments[0].Value],
-                IUsingOperation { Resources: IVariableDeclarationGroupOperation group } => Resources(group),
-                IUsingOperation scope => [scope.Resources],
-                IUsingDeclarationOperation declared => Resources(declared.DeclarationGroup),
+    internal override IEnumerable<Rule> Rules(Host host) {
+        RhinoSdk sdk = host.Table(static host => new RhinoSdk(host));
+        EffectSdk effects = host.Table(static host => new EffectSdk(host));
+        ImmutableArray<ISymbol> shared = [.. sdk.SharedInstances, .. host.Members("O:Grasshopper2.Eto.Drawing.StandardFonts.Serif")];
+        ImmutableArray<ISymbol> uses = [.. effects.Uses.Where(static use => use is IMethodSymbol { Parameters.Length: 1 })];
+
+        IOperation? Lifted(IOperation held)
+            => held switch {
+                IInvocationOperation call when Among(call.TargetMethod, effects.Lifts) => Argument(call, 0),
+                IAnonymousFunctionOperation function => Sole(function.Body),
+                _ => null,
+            };
+
+        IEnumerable<IOperation> Disposed(IOperation found)
+            => found switch {
+                IInvocationOperation call when Among(call.TargetMethod, uses) => call.Arguments.Select(static argument => argument.Value),
+                IInvocationOperation { Instance: { } receiver } => [receiver],
+                IMethodReferenceOperation { Instance: { } receiver } => [receiver],
+                IUsingOperation { Resources: IVariableDeclarationGroupOperation group } => Initialized(group),
+                IUsingOperation { Resources: var resource } => [resource],
+                IUsingDeclarationOperation { DeclarationGroup: var group } => Initialized(group),
                 _ => [],
             };
-        static ImmutableArray<(Location Target, FormattableString Replacement)> Unreleased(IOperation operation)
-            => (operation.Syntax, operation.Parent) switch {
-                (LocalDeclarationStatementSyntax { AwaitKeyword.RawKind: 0, UsingKeyword: var keyword, Declaration: { Variables.Count: 1 } declaration }, _) => [Edit.Removed(keyword, declaration.GetFirstToken())],
-                (InvocationExpressionSyntax, IExpressionStatementOperation { Parent: IBlockOperation, Syntax: ExpressionStatementSyntax statement }) => [Edit.Removed(statement.GetFirstToken(), statement.GetLastToken().GetNextToken())],
-                _ => [],
-            };
-        IEnumerable<ISymbol> Cached(IOperation disposed, CancellationToken token)
-            => ControlFlow.Trace<ControlFlow.Value, ISymbol>([ControlFlow.At(disposed)], current => current.Operation switch {
-                var read when Target(read) is { } member && Among(member.ContainingType, caches) && disposals.Any(dispose => read.Type?.FindImplementationForInterfaceMember(dispose) is not null) => ([], [member]),
-                IInvocationOperation call when Among(call.TargetMethod, lifts) => ([current.With(call.Arguments[0].Value)], []),
-                IAnonymousFunctionOperation function when Sole(function.Body) is { } made => ([ControlFlow.At(made)], []),
-                _ => (flow.Sources(current, token).Where(static source => source.HasValue).Select(static source => source.Value), []),
-            }, depthFirst: false, token);
-        return caches.IsEmpty || disposals.IsEmpty ? [] : [new Rule.Operations<IOperation>([OperationKind.Invocation, OperationKind.MethodReference, OperationKind.Using, OperationKind.UsingDeclaration], (operation, analysis) =>
-            from disposed in Disposed(operation)
-            from cached in Cached(disposed, analysis.CancellationToken).Take(1)
-            select Edit.Report(Descriptors.s_cachedInstance, disposed.Syntax.GetLocation(), Unreleased(operation), disposed.Syntax, Label(cached)))];
+
+        void Find(IOperation found, OperationAnalysisContext analysis) {
+            if (found.SemanticModel is { } model)
+                foreach (Diagnostic finding in
+                    from disposed in Disposed(found)
+                    from cached in host.Flow(disposed, analysis.GetControlFlowGraph()).Origins(disposed, Lifted).Select(Target).Where(member => Among(member, shared)).OfType<ISymbol>().Take(count: 1)
+                    select Descriptors.s_cachedInstance.With(
+                        disposed.Syntax.GetLocation(), model, Unreleased(found, analysis.CancellationToken), analysis.CancellationToken, disposed.Syntax, Label(cached)))
+                    analysis.ReportDiagnostic(finding);
+        }
+
+        return shared.IsEmpty ? [] : [
+            new Rule.Call([.. host.Type(typeof(IDisposable))?.GetMembers(nameof(IDisposable.Dispose)) ?? [], .. uses], Find),
+            new Rule.Operation([OperationKind.Using, OperationKind.UsingDeclaration], Find),
+        ];
+    }
+
+    private static IEnumerable<IOperation> Initialized(IVariableDeclarationGroupOperation group)
+        => group.Declarations.SelectMany(static declaration => declaration.Declarators).Select(static declarator => declarator.Initializer?.Value).OfType<IOperation>();
+
+    private static ImmutableArray<Edit> Unreleased(IOperation found, CancellationToken token)
+        => found switch {
+            IUsingDeclarationOperation { Syntax: LocalDeclarationStatementSyntax { AwaitKeyword.RawKind: 0, Declaration: { Variables.Count: 1 } declaration } statement }
+                => [Edits.Replace(statement, $"{declaration};")],
+            IInvocationOperation { Parent: IExpressionStatementOperation { Parent: IBlockOperation, Syntax: ExpressionStatementSyntax statement } } => [Edits.Remove(statement, token)],
+            _ => [],
+        };
+}
+
+public sealed class BackgroundControlRule() : RuleSource(Descriptors.s_backgroundControl) {
+    internal override IEnumerable<Rule> Rules(Host host)
+        => host.Table(static host => new RhinoSdk(host)) is { Widget: not null, Backgrounds.IsEmpty: false } sdk
+            ? [new Rule.Assembly(() => new Pooled(host.Table(static host => new CallGraph(host)), sdk))]
+            : [];
+
+    private sealed record Pooled(CallGraph Graph, RhinoSdk Sdk) : Ledger {
+        internal override ImmutableArray<OperationKind> Kinds => CallGraph.s_kinds;
+
+        internal override void See(IOperation found, OperationAnalysisContext analysis) => Graph.See(found, analysis);
+
+        internal override void Close(CompilationAnalysisContext end) {
+            foreach (Diagnostic finding in
+                (from pool in Sdk.Backgrounds
+                 from row in Graph.Reached(Graph.Given(taker => Same(taker, pool)), Sdk.EtoMember, member => Among(member, Sdk.Dispatchers))
+                 select (row.Site, Pool: pool))
+                .GroupBy(static row => Location.Create(row.Site.SyntaxTree, row.Site.Span))
+                .Select(touched => Diagnostic.Create(
+                    Descriptors.s_backgroundControl, touched.Key, touched.First().Site.GetSyntax(end.CancellationToken), Label(touched.First().Pool))))
+                end.ReportDiagnostic(finding);
+        }
     }
 }

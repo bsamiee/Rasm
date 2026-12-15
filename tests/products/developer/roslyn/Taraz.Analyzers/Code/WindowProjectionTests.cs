@@ -6,16 +6,14 @@ namespace Taraz.Analyzers.Tests.Code;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class WindowProjectionTests : CSharpAnalyzerVerifier<WindowProjectionRule> {
+public sealed class WindowProjectionTests : CSharpCodeFixVerifier<WindowProjectionRule> {
     [Fact]
-    public Task ReportsImmediateIndexedProjections() => VerifyAnalyzerAsync(
+    public Task ReportsAnIndexedProjectionCopiedAtOnce() => VerifyCodeFixAsync(
         """
         using System.Collections.Generic;
         using System.Collections.Immutable;
         using System.Linq;
         using SuperLinq;
-        using LanguageExt;
-        using static LanguageExt.Prelude;
 
         internal static class Charts {
             internal static (float, float)[] Bins(float[] edges) =>
@@ -24,11 +22,39 @@ public sealed class WindowProjectionTests : CSharpAnalyzerVerifier<WindowProject
             internal static List<int> Spread(ImmutableArray<int> values) =>
                 values.{|TRZ3030:Window(3)|}.Select(static window => window[2] - window[0]).ToList();
 
-            internal static Seq<(float, float)> Bins(Seq<float> edges) =>
-                toSeq(edges.Strict().AsEnumerable().{|TRZ3030:Window(2)|}.Select(static pair => (pair[0], pair[1]))).Strict();
-
             internal static int[] Differences(int[] values) =>
                 [.. values.{|TRZ3030:Window(2)|}.Select(static pair => pair[1] - pair[0])];
+        }
+        """,
+        """
+        using System.Collections.Generic;
+        using System.Collections.Immutable;
+        using System.Linq;
+        using SuperLinq;
+
+        internal static class Charts {
+            internal static (float, float)[] Bins(float[] edges) =>
+                edges.Window(2, static pair => (pair[0], pair[1])).ToArray();
+
+            internal static List<int> Spread(ImmutableArray<int> values) =>
+                values.Window(3, static window => window[2] - window[0]).ToList();
+
+            internal static int[] Differences(int[] values) =>
+                [.. values.Window(2, static pair => pair[1] - pair[0])];
+        }
+        """);
+
+    [Fact]
+    public Task ReportsWindowsOverStrictSequencesAndNamedArguments() => VerifyAnalyzerAsync(
+        """
+        using System.Linq;
+        using SuperLinq;
+        using LanguageExt;
+        using static LanguageExt.Prelude;
+
+        internal static class Charts {
+            internal static Seq<(float, float)> Bins(Seq<float> edges) =>
+                toSeq(edges.Strict().AsEnumerable().{|TRZ3030:Window(2)|}.Select(static pair => (pair[0], pair[1]))).Strict();
 
             internal static int[] Named(int[] values) =>
                 Enumerable.Select(selector: static pair => pair[0], source: SuperEnumerable.{|TRZ3030:Window(size: 2, source: values)|}).ToArray();
@@ -36,7 +62,7 @@ public sealed class WindowProjectionTests : CSharpAnalyzerVerifier<WindowProject
         """);
 
     [Fact]
-    public Task PreservesDeferredReadersSequenceEffectsAndIndependentWindows() => VerifyAnalyzerAsync(
+    public Task KeepsDeferredReadersSequenceEffectsAndIndependentWindows() => VerifyAnalyzerAsync(
         """
         using System;
         using System.Collections.Generic;

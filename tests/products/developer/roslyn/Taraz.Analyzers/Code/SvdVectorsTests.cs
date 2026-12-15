@@ -6,13 +6,42 @@ namespace Taraz.Analyzers.Tests.Code;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class SvdVectorsTests : CSharpAnalyzerVerifier<SvdVectorsRule> {
-
+public sealed class SvdVectorsTests : CSharpCodeFixVerifier<SvdVectorsRule> {
     [Fact]
-    public Task ReportsSpectrumReadsFromCallsLocalsAndQueries() => VerifyAnalyzerAsync(
+    public Task ReportsAWrittenVectorFlagReadForItsSpectrum() => VerifyCodeFixAsync(
         """
         using MathNet.Numerics.LinearAlgebra;
         using MathNet.Numerics.LinearAlgebra.Double;
+        using MathNet.Numerics.LinearAlgebra.Factorization;
+
+        internal static class Spectra {
+            internal static double Norm(DenseMatrix matrix) => matrix.{|TRZ3026:Svd(true)|}.L2Norm;
+
+            internal static (int, double) Measure(Matrix<double> matrix) {
+                Svd<double> decomposition = matrix.{|TRZ3026:Svd(computeVectors: true)|};
+                return (decomposition.Rank, decomposition.ConditionNumber);
+            }
+        }
+        """,
+        """
+        using MathNet.Numerics.LinearAlgebra;
+        using MathNet.Numerics.LinearAlgebra.Double;
+        using MathNet.Numerics.LinearAlgebra.Factorization;
+
+        internal static class Spectra {
+            internal static double Norm(DenseMatrix matrix) => matrix.Svd(false).L2Norm;
+
+            internal static (int, double) Measure(Matrix<double> matrix) {
+                Svd<double> decomposition = matrix.Svd(computeVectors: false);
+                return (decomposition.Rank, decomposition.ConditionNumber);
+            }
+        }
+        """);
+
+    [Fact]
+    public Task ReportsTheDefaultVectorFlagWithoutAFix() => VerifyUnfixedAsync(
+        """
+        using MathNet.Numerics.LinearAlgebra;
         using MathNet.Numerics.LinearAlgebra.Factorization;
         using LanguageExt;
 
@@ -20,13 +49,6 @@ public sealed class SvdVectorsTests : CSharpAnalyzerVerifier<SvdVectorsRule> {
             internal static int Rank(Matrix<double> matrix) => matrix.{|TRZ3026:Svd()|}.Rank;
 
             internal static int Upcast(Matrix<double> matrix) => ((Svd<double>)matrix.{|TRZ3026:Svd()|}).Rank;
-
-            internal static double Norm(DenseMatrix matrix) => matrix.{|TRZ3026:Svd(true)|}.L2Norm;
-
-            internal static (int, double) Measure(Matrix<double> matrix) {
-                Svd<double> decomposition = matrix.{|TRZ3026:Svd(computeVectors: true)|};
-                return (decomposition.Rank, decomposition.ConditionNumber);
-            }
 
             internal static Fin<double> Condition(Fin<Matrix<double>> source) =>
                 from matrix in source
@@ -37,7 +59,7 @@ public sealed class SvdVectorsTests : CSharpAnalyzerVerifier<SvdVectorsRule> {
         """);
 
     [Fact]
-    public Task PreservesSolvesEscapesExpressionsAndOtherProviders() => VerifyAnalyzerAsync(
+    public Task KeepsSolvesEscapesQuotedCodeAndOverrides() => VerifyAnalyzerAsync(
         """
         using System;
         using System.Linq;

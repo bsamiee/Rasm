@@ -8,29 +8,30 @@ namespace Taraz.Analyzers.Tests.Code.Expressions;
 
 public sealed class WidenedProductTests : CSharpCodeFixVerifier<WidenedProductRule> {
     [Fact]
-    public Task WidensAnOperand() => VerifyCodeFixAsync(
+    public Task MovesAWrittenCastOntoTheLeftOperand() => VerifyCodeFixAsync(
+        """
+        internal static class Sizes {
+            internal static long Cast(int width, int height) => (long)({|TRZ3039:width * height|});
+            internal static ulong Mask(int bit) => (ulong)({|TRZ3039:1 << bit|});
+        }
+        """,
+        """
+        internal static class Sizes {
+            internal static long Cast(int width, int height) => (long)width * height;
+            internal static ulong Mask(int bit) => (ulong)1 << bit;
+        }
+        """);
+
+    [Fact]
+    public Task ReportsAnImplicitWideningAndACastThatWouldChangeTheTypeWithoutAFix() => VerifyUnfixedAsync(
         """
         using System;
 
         internal static class Sizes {
             internal static long Area(int width, int height) => {|TRZ3039:width * height|};
-            internal static long Cast(int width, int height) => (long)({|TRZ3039:width * height|});
             internal static nuint Native(int width, int height) => (nuint)({|TRZ3039:(width + 1) * height|});
-            internal static ulong Mask(int bit) => (ulong)({|TRZ3039:1 << bit|});
             internal static long Word(byte[] bytes) => {|TRZ3039:bytes[0] << 24|};
             internal static Int128 Wide(long left, long right) => {|TRZ3039:left * right|};
-        }
-        """,
-        """
-        using System;
-
-        internal static class Sizes {
-            internal static long Area(int width, int height) => (long)width * height;
-            internal static long Cast(int width, int height) => (long)width * height;
-            internal static nuint Native(int width, int height) => (nuint)(width + 1) * (nuint)height;
-            internal static ulong Mask(int bit) => (ulong)1 << bit;
-            internal static long Word(byte[] bytes) => (long)bytes[0] << 24;
-            internal static Int128 Wide(long left, long right) => (Int128)left * right;
         }
         """);
 

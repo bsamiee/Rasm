@@ -7,7 +7,7 @@ namespace Taraz.Analyzers;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record Combination(BinaryOperatorKind Family, double Factor, ImmutableArray<(IOperation Term, bool Inverse)> Terms) {
-    internal bool Commutes => Family is not (BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr) || Terms.All(static term => Template.Pure(term.Term));
+    internal bool Commutes => Family is not (BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr) || Terms.All(static term => Pure(term.Term));
 
     internal static Combination? Of(IOperation operation)
         => FamilyOf(operation) is { } family && Flattened(operation, family, inverse: false).ToImmutableArray() is var terms
@@ -19,14 +19,15 @@ internal sealed record Combination(BinaryOperatorKind Family, double Factor, Imm
         && Math.Abs(Factor - pattern.Factor) <= Math.Abs(pattern.Factor) * (type is SpecialType.System_Single ? 2.4e-7 : 4.5e-16);
 
     private static double Folded(BinaryOperatorKind family, ImmutableArray<(IOperation Term, bool Inverse)> terms)
-        => terms.Select(static term => (Value: Number(term.Term), term.Inverse)).Aggregate(family is BinaryOperatorKind.Multiply ? 1d : 0d, (held, term) => (family, term) switch {
-            (BinaryOperatorKind.Multiply, ( { } value, false)) => held * value,
-            (BinaryOperatorKind.Multiply, ( { } value, true)) => held / value,
-            (BinaryOperatorKind.Multiply, (null, _)) => held,
-            (_, ( { } value, false)) => held + value,
-            (_, ( { } value, true)) => held - value,
-            _ => held,
-        });
+        => terms.Select(static term => (Value: Number(term.Term), term.Inverse))
+            .Aggregate(family is BinaryOperatorKind.Multiply ? 1d : 0d, (held, term) => (family, term) switch {
+                (BinaryOperatorKind.Multiply, ( { } value, false)) => held * value,
+                (BinaryOperatorKind.Multiply, ( { } value, true)) => held / value,
+                (BinaryOperatorKind.Multiply, (null, _)) => held,
+                (_, ( { } value, false)) => held + value,
+                (_, ( { } value, true)) => held - value,
+                _ => held,
+            });
 
     internal static BinaryOperatorKind? FamilyOf(IOperation operation)
         => (operation, operation.Type?.SpecialType) switch {
@@ -35,13 +36,16 @@ internal sealed record Combination(BinaryOperatorKind Family, double Factor, Imm
             (IBinaryOperation { OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Subtract }, _) => BinaryOperatorKind.Add,
             (IBinaryOperation { OperatorKind: BinaryOperatorKind.Multiply }, _) => BinaryOperatorKind.Multiply,
             (IBinaryOperation { OperatorKind: BinaryOperatorKind.Divide }, SpecialType.System_Double or SpecialType.System_Single) => BinaryOperatorKind.Multiply,
-            (IBinaryOperation { OperatorKind: var kind and (BinaryOperatorKind.And or BinaryOperatorKind.Or or BinaryOperatorKind.ExclusiveOr or BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr) }, _) => kind,
+            (IBinaryOperation {
+                OperatorKind: var kind and (BinaryOperatorKind.And or BinaryOperatorKind.Or or BinaryOperatorKind.ExclusiveOr
+                    or BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr),
+            }, _) => kind,
             (IUnaryOperation { OperatorKind: UnaryOperatorKind.Minus, OperatorMethod: null }, _) => BinaryOperatorKind.Add,
             _ => null,
         };
 
     private static IEnumerable<(IOperation Term, bool Inverse)> Flattened(IOperation operation, BinaryOperatorKind family, bool inverse)
-        => Stripped(operation) is var held && FamilyOf(held) == family && SymbolEqualityComparer.Default.Equals(held.Type, operation.Type) && held.ConstantValue is not { HasValue: true }
+        => Stripped(operation) is { ConstantValue.HasValue: false } held && FamilyOf(held) == family && SymbolEqualityComparer.Default.Equals(held.Type, operation.Type)
             ? held switch {
                 IBinaryOperation binary => Flattened(binary.LeftOperand, family, inverse)
                     .Concat(Flattened(binary.RightOperand, family, inverse ^ binary.OperatorKind is BinaryOperatorKind.Subtract or BinaryOperatorKind.Divide)),

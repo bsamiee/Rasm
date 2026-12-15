@@ -2,25 +2,22 @@
 
 Validation bounds allow an infinite value.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `OneSidedBound`                  |
-|  [02]   | Category | `Code.Thinktecture`              |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `OneSidedBoundRule`              |
-|  [05]   | Code fix | None                             |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+[ValueObject<double>]
+internal sealed partial class Weight {
+    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double value) =>
+        validationError = value < 0d ? new ValidationError("negative weight") : null;
+}
+```
 
-## [02]-[REFUSES]
+## [02]-[KEEPS]
 
-In the `ValidateFactoryArguments` partial hook, a lower bound alone admits positive infinity, and an upper bound alone admits negative infinity. A disjunction can admit infinity even when it mentions both bounds or includes a finiteness test. Each accepting path needs to reject both infinities.
-
-## [03]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}` can pass `ValidateFactoryArguments` with an infinite value, require `{1}.IsFinite({0})` or bounds that reject both infinities
+```csharp
+[ValueObject<double>]
+internal sealed partial class Weight {
+    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double value) =>
+        validationError = value is >= 0d and <= 1_000d ? null : new ValidationError("weight outside 0 to 1000");
+}
 ```

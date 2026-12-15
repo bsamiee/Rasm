@@ -2,27 +2,30 @@
 
 Smart enum items scanned for a key, call the generated lookup.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `EnumScan`                       |
-|  [02]   | Category | `Code.Thinktecture`              |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `EnumScanRule`                   |
-|  [05]   | Code fix | `TarazCodeFix`                   |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+[SmartEnum<string>]
+internal sealed partial class Kind {
+    public static readonly Kind Standard = new(nameof(Standard));
+}
 
-## [02]-[REFUSES]
+internal static class Kinds {
+    internal static Kind Read(string key) => Kind.Items.First(kind => string.Equals(kind.Key, key, StringComparison.OrdinalIgnoreCase));
+}
+```
 
-Keyed smart enums generate `Get` and `TryGet` over a frozen lookup. A search of `Items` repeats that lookup when it compares an unchanged key with the generated equality. String keys default to ordinal case-insensitive equality and can declare a different comparer.
+## [02]-[KEEPS]
 
-Recognized forms include a direct search, a search after one `Where` predicate, and a LanguageExt search over `toSeq(Items)`. The detector also accepts keys projected through generated `IConvertible<TKey>.ToValue`. Extra predicates and caller-supplied defaults keep their behavior.
+```csharp
+[SmartEnum<string>]
+internal sealed partial class Kind {
+    public static readonly Kind Standard = new(nameof(Standard), rate: 0.5m);
 
-## [03]-[MESSAGE]
+    internal decimal Rate { get; }
+}
 
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}` searches `{1}.Items` by its key, call `{1}.TryGet(<key>, out var <item>)` or `{1}.Get(<key>)` for a required key
+internal static class Kinds {
+    internal static Kind Cheapest(decimal rate) => Kind.Items.First(kind => kind.Rate == rate);
+}
 ```

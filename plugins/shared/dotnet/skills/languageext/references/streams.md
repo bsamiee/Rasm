@@ -12,10 +12,10 @@ internal static class Sources {
     private static readonly Event<string> Messages = Event.from(ref onMessage);
 
     public static Source<A> Prefixed<A>(A initial, IObservable<A> changes) => Source.pure(initial).Combine(Source.lift(changes));
-    public static IO<string> Next =>
-        from messages in Messages.Subscribe()
-        from head in messages.Take(1).Last()
-        select head;
+    public static IO<string> Next
+        => from messages in Messages.Subscribe()
+           from head in messages.Take(1).Last()
+           select head;
 }
 ```
 
@@ -30,8 +30,8 @@ internal static class Sources {
 ```csharp
 internal static class Reductions {
     public static IO<int> Sum(Source<int> source) => source.FoldReduce(0, static (total, item) => total + item);
-    public static IO<int> UntilZero(Source<int> source) =>
-        source.ReduceIO(0, static (total, item) => item switch { 0 => Reduced.DoneIO(total), _ => Reduced.ContinueIO(total + item) });
+    public static IO<int> UntilZero(Source<int> source)
+        => source.ReduceIO(0, static (total, item) => item switch { 0 => Reduced.DoneIO(total), _ => Reduced.ContinueIO(total + item) });
 }
 ```
 
@@ -52,13 +52,13 @@ Bounded buffers need their consumer forked before the producer posts, as `Post` 
 
 ```csharp
 internal static class Queues {
-    public static IO<S> Drained<A, S>(Func<S, A, S> step, S initial, Buffer<A> buffer, Seq<A> items) =>
-        from queue in IO.lift(() => Conduit.make(buffer))
-        from running in queue.Reduce(initial, (state, item) => Reduced.ContinueIO(step(state, item))).Fork()
-        from _ in items.Each(queue.Post)
-        from __ in queue.Complete()
-        from kept in running.Await
-        select kept;
+    public static IO<S> Drained<A, S>(Func<S, A, S> step, S initial, Buffer<A> buffer, Seq<A> items)
+        => from queue in IO.lift(() => Conduit.make(buffer))
+           from running in queue.Reduce(initial, (state, item) => Reduced.ContinueIO(step(state, item))).Fork()
+           from _ in items.Each(queue.Post)
+           from __ in queue.Complete()
+           from kept in running.Await
+           select kept;
 }
 ```
 
@@ -71,8 +71,8 @@ internal static class Queues {
 
 ```csharp
 internal static class Pipelines {
-    public static IO<Unit> Copied<A, B>(Func<A, B> map, Func<B, IO<Unit>> write, Seq<A> items) =>
-        +(ProducerT.yieldAll<IO, A>(items)
+    public static IO<Unit> Copied<A, B>(Func<A, B> map, Func<B, IO<Unit>> write, Seq<A> items)
+        => +(ProducerT.yieldAll<IO, A>(items)
             | PipeT.map<IO, A, B>(map)
             | ConsumerT.repeat(ConsumerT.awaiting<IO, B>().Bind(write))).Run();
 }

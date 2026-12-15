@@ -8,10 +8,10 @@ Members differing by numeric type, element width, or per-type construction are o
 
 ```csharp
 internal static class Kernels {
-    public static Fin<TCount> Taps<TCount>(double radius) where TCount : IBinaryInteger<TCount>, IMinMaxValue<TCount> =>
-        from taps in Fin.Succ((2d * double.Ceiling(radius)) + 1d)
-        from _ in guard<Error>(radius >= 0d && taps <= double.CreateTruncating(TCount.MaxValue), () => new Rejected.Invalid<double>(radius))
-        select TCount.CreateTruncating(taps);
+    public static Fin<TCount> Taps<TCount>(double radius) where TCount : IBinaryInteger<TCount>, IMinMaxValue<TCount>
+        => from taps in Fin.Succ(2d * double.Ceiling(radius) + 1d)
+           from _ in guard<Error>(radius >= 0d && taps <= double.CreateTruncating(TCount.MaxValue), () => new Rejected.Invalid<double>(radius))
+           select TCount.CreateTruncating(taps);
 }
 ```
 
@@ -42,8 +42,8 @@ internal closed record Gesture {
 }
 
 internal static class Streams {
-    public static TGesture Accumulated<TGesture, TStep>(Option<TGesture> live, Vector2 at, TStep step) where TGesture : Gesture, IStreamed<TGesture, TStep> =>
-        live.Match(Some: held => held.Folded(step), None: () => TGesture.Of(at, step));
+    public static TGesture Accumulated<TGesture, TStep>(Option<TGesture> live, Vector2 at, TStep step) where TGesture : Gesture, IStreamed<TGesture, TStep>
+        => live.Match(Some: held => held.Folded(step), None: () => TGesture.Of(at, step));
 }
 ```
 
@@ -68,8 +68,7 @@ internal sealed record Masked(string Channel) : IStage<Masked> {
 }
 
 internal static class Stages {
-    public static (Option<Func<float, float>> Pass, Seq<string> Inputs) Planned<TStage>(TStage state) where TStage : IStage<TStage> =>
-        (TStage.Pass(state), TStage.Inputs(state));
+    public static (Option<Func<float, float>> Pass, Seq<string> Inputs) Planned<TStage>(TStage state) where TStage : IStage<TStage> => (TStage.Pass(state), TStage.Inputs(state));
 }
 ```
 
@@ -88,8 +87,8 @@ internal static class Arrays {
     }
 
     extension<T>(ImmutableArray<T>) where T : IAdditionOperators<T, T, T>, IAdditiveIdentity<T, T> {
-        public static ImmutableArray<T> operator +(ImmutableArray<T> left, ImmutableArray<T> right) =>
-            [.. Tensor.Add<T>(new ReadOnlyTensorSpan<T>(left.AsSpan()), new ReadOnlyTensorSpan<T>(right.AsSpan()))];
+        public static ImmutableArray<T> operator +(ImmutableArray<T> left, ImmutableArray<T> right)
+            => [.. Tensor.Add<T>(new ReadOnlyTensorSpan<T>(left.AsSpan()), new ReadOnlyTensorSpan<T>(right.AsSpan()))];
     }
 }
 ```
@@ -162,10 +161,10 @@ internal static class Viewports {
 
     public static IO<Option<Viewport>> Open(int serial) => IO.lift(() => Optional(Find(owner: null, serial)));
 
-    public static IO<Unit> Zoomed(Viewport view, double factor) =>
-        from scaled in IO.lift(() => Scale(view) *= factor)
-        from invalidated in IO.lift(() => Invalidate(view, deep: false))
-        select invalidated;
+    public static IO<Unit> Zoomed(Viewport view, double factor)
+        => from scaled in IO.lift(() => Scale(view) *= factor)
+           from invalidated in IO.lift(() => Invalidate(view, deep: false))
+           select invalidated;
 }
 ```
 
@@ -182,11 +181,11 @@ Labels derive from call text, `[CallerArgumentExpression]` naming an argument an
 
 ```csharp
 internal static class Searches {
-    public static Fin<double> Crossing(double level, double accuracy) => Root(level, x => (x * x) - level, 0d, double.Max(1d, level), accuracy);
+    public static Fin<double> Crossing(double level, double accuracy) => Root(level, x => x * x - level, 0d, double.Max(1d, level), accuracy);
 
     private static Fin<double> Root<T>(
-        T subject, Func<double, double> margin, double lower, double upper, double accuracy, [CallerMemberName] string search = "") =>
-        Bisection.TryFindRoot(margin, lower, upper, accuracy, Math.ILogB(upper - lower) - Math.ILogB(double.Epsilon), out double root)
+        T subject, Func<double, double> margin, double lower, double upper, double accuracy, [CallerMemberName] string search = "")
+        => Bisection.TryFindRoot(margin, lower, upper, accuracy, Math.ILogB(upper - lower) - Math.ILogB(double.Epsilon), out double root)
             ? root
             : new Rejected.Invalid<(string, T, double, double)>((search, subject, lower, upper));
 }

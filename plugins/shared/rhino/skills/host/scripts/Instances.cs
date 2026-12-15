@@ -44,25 +44,28 @@ internal sealed partial class Wire : JsonSerializerContext;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Listing {
-    public static void Print(IReadOnlyDictionary<int, string> slots) => Console.Write(string.Join('\n', [
-        Line($"Rhino {RhinoApp.Version}", RhinoApp.IsPreRelease ? "pre-release" : null, string.Create(CultureInfo.InvariantCulture, $"Process ID {Environment.ProcessId}")),
-        .. Section("Documents", RhinoDoc.OpenDocuments().Select(document => Line(
-            Entry(document.Name, document.Modified),
-            TryGetPortFor(host: null, document, out int port) && slots.TryGetValue(port, out string? slot) ? $"slot={slot}" : null,
-            document.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber ? "active" : null))),
-        .. PlugIn.GetPlugInInfo(PlugIn.IdFromName(nameof(Grasshopper2))) is { IsLoaded: true } ? Canvases() : [],
-    ]));
+    public static void Print(IReadOnlyDictionary<int, string> slots)
+        => Console.Write(string.Join('\n', [
+            Line($"Rhino {RhinoApp.Version}", RhinoApp.IsPreRelease ? "pre-release" : null, string.Create(CultureInfo.InvariantCulture, $"Process ID {Environment.ProcessId}")),
+            .. Section("Documents", RhinoDoc.OpenDocuments().Select(document => Line(
+                Entry(document.Name, document.Modified),
+                TryGetPortFor(host: null, document, out int port) && slots.TryGetValue(port, out string? slot) ? $"slot={slot}" : null,
+                document.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber ? "active" : null))),
+            .. PlugIn.GetPlugInInfo(PlugIn.IdFromName(nameof(Grasshopper2))) is { IsLoaded: true } ? Canvases() : [],
+        ]));
 
     private static string Line(params IEnumerable<string?> facts) => string.Join(", ", facts.OfType<string>());
 
     private static string Entry(string? name, bool modified) => Line(string.IsNullOrEmpty(name) ? "untitled" : name, modified ? "modified" : "unmodified");
 
-    private static IEnumerable<string> Section(string title, IEnumerable<string> entries) => [$"  {title}", .. entries.DefaultIfEmpty("none").Select(static entry => $"    {entry}")];
+    private static IEnumerable<string> Section(string title, IEnumerable<string> entries)
+        => [$"  {title}", .. entries.DefaultIfEmpty("none").Select(static entry => $"    {entry}")];
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static IEnumerable<string> Canvases() => Section(
-        Line("Grasshopper 2 definitions", Editor.Instance is { Visible: true } ? "editor open" : null),
-        Editor.Instance?.Documents.All.Select(static stack => Entry(Path.GetFileName(stack.Root.File.Path), stack.Root.Modified)) ?? []);
+    private static IEnumerable<string> Canvases()
+        => Section(
+            Line("Grasshopper 2 definitions", Editor.Instance is { Visible: true } ? "editor open" : null),
+            Editor.Instance?.Documents.All.Select(static stack => Entry(Path.GetFileName(stack.Root.File.Path), stack.Root.Modified)) ?? []);
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = nameof(TryGetPortFor))]
     private static extern bool TryGetPortFor([UnsafeAccessorType("Rhino.AI.RhinoAIHost, RhinoAI")] object? host, RhinoDoc document, out int port);

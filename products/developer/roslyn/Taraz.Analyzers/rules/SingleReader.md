@@ -2,25 +2,24 @@
 
 Private member with one reader, fold it into the reader.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                     |
-| :-----: | :------- | :-------------------------- |
-|  [01]   | Name     | `SingleReader`              |
-|  [02]   | Category | `Code.CSharp`               |
-|  [03]   | Severity | Error                       |
-|  [04]   | Analyzer | `SingleReaderRule`          |
-|  [05]   | Code fix | `TarazCodeFix`              |
-|  [06]   | Reported | At the end of a compilation |
+```csharp
+internal sealed class Panel {
+    private const int Gap = 8;
 
-## [02]-[REFUSES]
+    private static int Scaled(int size, int factor) => size * factor;
 
-Inline private constants and `Contains` sets their type reads once when inlining keeps each name word, and fold private members with one read into the reader, block-bodied, generic, and async methods included, substituting inferred type arguments and inlining awaits.
+    internal static int Width(int size) => Scaled(size, 2) + Gap;
+}
+```
 
-## [03]-[MESSAGE]
+## [02]-[KEEPS]
 
-Diagnostics fill each numbered placeholder with the code the finding names:
+```csharp
+internal sealed class Panel {
+    private static long Wide(int size) => size;
 
-```text
-Fold `{0}` into its one reader `{1}` and rebuild `{1}` around it
+    internal static long Width(int size) => Wide(size) * 2;
+}
 ```

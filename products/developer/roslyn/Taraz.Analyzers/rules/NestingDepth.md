@@ -2,36 +2,25 @@
 
 Fourth nesting level, rebuild the nested steps as one chain.
 
-## [01]-[RULE]
-
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `NestingDepth`                   |
-|  [02]   | Category | `Code.CSharp`                    |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `NestingDepthRule`               |
-|  [05]   | Code fix | None                             |
-|  [06]   | Reported | Per syntax, symbol, or operation |
-
-## [02]-[REFUSES]
-
-Loops, `switch` statements and expressions, `if` statements, conditional expressions, and callbacks holding more than one statement or a branch each open a level inside the member declaring them, and the fourth level reports.
+## [01]-[REPORTS]
 
 ```csharp
-foreach (Item item in items)
-    if (item.Ready)
-        while (item.Pending)
-            item = item.Step() switch { { Done: true } done => done, var next => next.Retry() };
+internal static int Count(int[][] rows) {
+    int total = 0;
+    foreach (int[] row in rows)
+        foreach (int cell in row)
+            if (cell > 0)
+                total += cell % 2 == 0 ? 2 : 1;
+
+    return total;
+}
 ```
 
-## [03]-[ACCEPTS]
+## [02]-[KEEPS]
 
-`else if` branches, conditionals in another's false arm, one-arm `var` switches, and constructs in a condition or governing expression open no level. Conditionals with an arm holding no value (`null`, `default`, `[]`, a zero enum member, LanguageExt `None`, or a collection type's own `Empty`) open none, as the other arm holds one step.
+```csharp
+internal static int Count(int[][] rows)
+    => rows.SelectMany(static row => row).Sum(static cell => cell switch { > 0 when cell % 2 == 0 => 2, > 0 => 1, _ => 0 });
 
-## [04]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}` opens a fourth nesting level, rebuild nested decisions, loops, or callbacks as one switch expression, query expression, or pipeline over their inputs
+internal static string Kind(int cell) => cell > 9 ? "large" : cell > 0 ? "small" : "none";
 ```

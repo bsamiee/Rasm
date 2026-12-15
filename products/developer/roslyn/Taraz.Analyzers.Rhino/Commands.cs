@@ -1,0 +1,103 @@
+using System.Collections.Immutable;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
+
+namespace Taraz.Analyzers.Rhino;
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+public sealed class ScriptRunnerRule() : RuleSource(Descriptors.s_scriptRunner, Descriptors.s_scriptInEventWatcher) {
+    internal override IEnumerable<Rule> Rules(Host host)
+        => host.Table(static host => new RhinoSdk(host)) is { Scripts.IsEmpty: false } sdk
+            ? [new Rule.Assembly(() => new Scripted(host.Table(static host => new CallGraph(host)), sdk, host.Members("O:Rhino.RhinoApp.RunScript")))]
+            : [];
+
+    private sealed record Scripted(CallGraph Graph, RhinoSdk Sdk, ImmutableArray<ISymbol> Runs) : Ledger {
+        private readonly ImmutableArray<ISymbol> _deferring = [.. Sdk.Dispatchers, .. Sdk.Backgrounds];
+
+        internal override ImmutableArray<OperationKind> Kinds => CallGraph.s_kinds;
+
+        internal override void See(IOperation found, OperationAnalysisContext analysis) => Graph.See(found, analysis);
+
+        internal override void Close(CompilationAnalysisContext end) {
+            ImmutableArray<(Location Site, ISymbol Watcher)> watched = [
+                .. (from watcher in Sdk.Deletions
+                    from row in Graph.Reached(Graph.Given(taker => Same(taker, watcher)), member => Among(member, Sdk.Scripts), Deferred)
+                    select (Site: Location.Create(row.Site.SyntaxTree, row.Site.Span), Watcher: watcher)).Distinct(),
+            ];
+            IEnumerable<Diagnostic> commands
+                = from command in Graph.Implementations(Sdk.RunCommand)
+                  where !Runner(command.Type)
+                  from row in Graph.Reached([command.Method], member => Among(member, Runs), Deferred)
+                  let site = Location.Create(row.Site.SyntaxTree, row.Site.Span)
+                  where !watched.Any(held => held.Site.Equals(site))
+                  select Diagnostic.Create(Descriptors.s_scriptRunner, site, command.Type.Name);
+
+            foreach (Diagnostic finding in watched.Select(static held => Diagnostic.Create(Descriptors.s_scriptInEventWatcher, held.Site, Label(held.Watcher))).Concat(commands))
+                end.ReportDiagnostic(finding);
+        }
+
+        private bool Deferred(ISymbol member) => Among(member, _deferring);
+
+        private bool Runner(INamedTypeSymbol command)
+            => Bases(command).Select(held => Marked(held, Sdk.CommandStyle)).FirstOrDefault(static style => style is not null) is { ConstructorArguments: [{ Value: int styles }] }
+            && Sdk.ScriptRunner is { ConstantValue: int runner } && (styles & runner) is not 0;
+    }
+}
+
+public sealed class ScriptedMemberRule() : RuleSource(Descriptors.s_scriptedMember) {
+    private static readonly char[] s_blanks = [' ', '\t', '\r', '\n'];
+
+    private static readonly char[] s_prefixes = ['_', '-', '\'', '!'];
+
+    internal override IEnumerable<Rule> Rules(Host host) {
+        RhinoSdk sdk = host.Table(static host => new RhinoSdk(host));
+        return [
+            new Rule.Call(sdk.Scripts, (found, analysis) => {
+                if (found is IInvocationOperation call
+                    && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Type.SpecialType is SpecialType.System_String) is { Value: var script }
+                    && Prefix(script) is { } text && Command(sdk.ScriptedCommands, text) is { } command)
+                    analysis.ReportDiagnostic(Diagnostic.Create(
+                        Descriptors.s_scriptedMember, script.Syntax.GetLocation(), Label(call.TargetMethod), command,
+                        string.Join(separator: "` or `", values: sdk.ScriptedCommands[command].Select(Label).Distinct(StringComparer.Ordinal))));
+            }),
+        ];
+    }
+
+    private static string? Prefix(IOperation script)
+        => Stripped(script) switch {
+            { ConstantValue: { HasValue: true, Value: string text } } => text,
+            IInterpolatedStringOperation { Parts: [IInterpolatedStringTextOperation { Text.ConstantValue.Value: string text }, ..] } => text,
+            IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, LeftOperand: var left } => Prefix(left),
+            _ => null,
+        };
+
+    private static string? Command(ImmutableDictionary<string, ImmutableArray<ISymbol>> commands, string script) {
+        ImmutableArray<string> words = [.. script.Split(s_blanks, StringSplitOptions.RemoveEmptyEntries).Select(static word => word.TrimStart(s_prefixes)).Where(static word => word.Length > 0)];
+        return new[] { string.Join(separator: " ", values: words.Take(count: 2)), words.FirstOrDefault() }.FirstOrDefault(name => name is not null && commands.ContainsKey(name));
+    }
+}
+
+public sealed class UnrecordedEditRule() : RuleSource(Descriptors.s_unrecordedEdit) {
+    internal override IEnumerable<Rule> Rules(Host host)
+        => host.Table(static host => new RhinoSdk(host)) is { MouseInputs.IsEmpty: false, ObjectEdits.IsEmpty: false } sdk
+            ? [new Rule.Assembly(() => new Unrecorded(host.Table(static host => new CallGraph(host)), sdk))]
+            : [];
+
+    private sealed record Unrecorded(CallGraph Graph, RhinoSdk Sdk) : Ledger {
+        internal override ImmutableArray<OperationKind> Kinds => CallGraph.s_kinds;
+
+        internal override void See(IOperation found, OperationAnalysisContext analysis) => Graph.See(found, analysis);
+
+        internal override void Close(CompilationAnalysisContext end) {
+            foreach (Diagnostic finding in
+                from row in Graph.Reached(Graph.Implementations(Sdk.MouseInputs).Select(static input => input.Method), member => Among(member, Sdk.ObjectEdits), Recorded)
+                select Diagnostic.Create(Descriptors.s_unrecordedEdit, Location.Create(row.Site.SyntaxTree, row.Site.Span), row.Site.GetSyntax(end.CancellationToken), Label(row.Root)))
+                end.ReportDiagnostic(finding);
+        }
+
+        private bool Recorded(ISymbol body)
+            => Overridden(body).Any(held => Among(held, Sdk.RecordedInputs)) || Graph.Touches(body, member => Among(member, Sdk.UndoRecords));
+    }
+}

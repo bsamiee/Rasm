@@ -6,7 +6,7 @@ using NodaTime.TimeZones;
 namespace Taraz.Analyzers.Templates;
 
 internal static class NodaTimeTemplates {
-    [Rule("TRZ3031", "`TimeProvider` projects one instant or zone directly, and an adapter built for a single read is dropped after it.")]
+    [Rule("TRZ3031")]
     internal static Template[] ClockProjection() => [
         new((TimeProvider clock) => clock.GetCurrentInstant(),
             (TimeProvider clock) => clock.ToClock().GetCurrentInstant(),

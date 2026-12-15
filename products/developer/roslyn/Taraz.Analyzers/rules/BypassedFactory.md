@@ -1,28 +1,24 @@
 # [TRZ3042]
 
-Constructor open beside a factory that refuses its arguments, make the constructor private.
+Constructor open beside a factory that refuses its arguments, make it private.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `BypassedFactory`                |
-|  [02]   | Category | `Code.CSharp`                    |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `BypassedFactoryRule`            |
-|  [05]   | Code fix | None                             |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+public sealed record Extent(double Low, double High) {
+    public static Fin<Extent> From(double low, double high)
+        => guard<Error>(low < high, () => Error.New("empty")).ToFin().Map(_ => new Extent(low, high));
+}
+```
 
-## [02]-[REFUSES]
+## [02]-[KEEPS]
 
-Static factories that test their parameters and return the type inside `Fin`, `Validation`, `Either`, or `Option`, when the constructor they call with those same parameters is as accessible as they are.
+```csharp
+public sealed record Ratio {
+    private Ratio(double value) => Value = value;
 
-Constructors less accessible than their factory, constructors that throw, and factories that test none of their parameters stay silent.
+    public double Value { get; }
 
-## [03]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}` can refuse these arguments, and the constructor of `{1}` accepts them from the same callers, make the constructor private
+    public static Option<Ratio> From(double value) => value > 0d ? Some(new Ratio(value)) : None;
+}
 ```

@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-using SuperClusterKDTree;
 using Taraz.Analyzers.Code;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
@@ -9,18 +7,6 @@ namespace Taraz.Analyzers.Tests.Code.Construction;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class KdTreeCosineTests : CSharpAnalyzerVerifier<KdTreeCosineRule> {
-    [Fact]
-    public void CosinePruningCanHideTheNearestPoint() {
-        IReadOnlyList<double>[] points = [[1d, 1.25d], [2d, 0d], [8d, 8d]];
-        double[] query = [1d, 1d];
-        int[] nodes = [.. Enumerable.Range(0, points.Length)];
-        int nearest = points.Index().MinBy(row => KDTree.CosineDistance(row.Item, query)).Index;
-        KDTree<double, double, int> tree = KDTree.Create(points, nodes, DistanceMetrics.CosineDistance);
-
-        Assert.Equal(2, nearest);
-        Assert.NotEqual(nearest, Assert.Single(tree.NearestNeighbors(query, 1)).Item2);
-    }
-
     [Fact]
     public Task ReportsCosineAtTheTreeMetricBoundary() => VerifyAnalyzerAsync(
         """

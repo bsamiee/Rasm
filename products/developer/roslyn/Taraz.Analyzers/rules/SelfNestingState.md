@@ -1,26 +1,25 @@
 # [TRZ3021]
 
-Fixed-point state wraps itself each pass, join into a finite set.
+Fixed-point state that wraps its last value each pass never equals it, so join each pass into a finite set.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `SelfNestingState`               |
-|  [02]   | Category | `Code.CSharp`                    |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `SelfNestingStateRule`           |
-|  [05]   | Code fix | None                             |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+Shape shape = start;
+while (true) {
+    Shape next = new Union(shape, step);
+    if (next.Equals(shape)) break;
+    shape = next;
+}
+```
 
-## [02]-[REFUSES]
+## [02]-[KEEPS]
 
-Loops testing their state for equality with the last pass never reach a fixed point when each pass constructs the next state around the previous one.
-
-## [03]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}` wraps its previous value each pass and never equals it in the fixed-point test, join each pass into a value from a finite set (set union, bounded shape, operand roots)
+```csharp
+Shape shape = start;
+while (true) {
+    Shape next = new Union(shape.Left, step);
+    if (next.Equals(shape)) break;
+    shape = next;
+}
 ```

@@ -2,29 +2,35 @@
 
 Catch-all arm or conditional dispatch over a closed type, union, or smart enum, name every case.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `ClosedCatchAll`                 |
-|  [02]   | Category | `Code.Thinktecture`              |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `ClosedCatchAllRule`             |
-|  [05]   | Code fix | `TarazCodeFix`                   |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+internal closed record Work {
+    internal sealed record Draft(string Text) : Work;
+    internal sealed record Guide(string Text) : Work;
+}
 
-## [02]-[REFUSES]
+internal static class Labels {
+    internal static string Shown(Work work) => work switch {
+        Work.Draft => "draft",
+        _ => "other",
+    };
+}
+```
 
-Use generated `Switch` when a switch names a smart enum or generated union case and includes a catch-all arm. Use it for `is` or `as` chains that select different cases of the same value. Patterns still work for a single predicate or projection.
+## [02]-[KEEPS]
 
-C# `closed` types and `union` declarations have no generated `Switch`, and the compiler accepts a `_` or `var` arm after every case without a diagnostic. Delete the arm when every case has one, and write one arm per missing case otherwise. Arms that pass the whole value on and switches over a tuple of closed values stay silent.
+```csharp
+internal closed record Work {
+    internal sealed record Draft(string Text) : Work;
+    internal sealed record Guide(string Text) : Work;
+}
 
-Taraz recognizes renamed ad hoc union members and generic cases. Repeated reads of a generated member count as one value only when they refer to the same receiver.
-
-## [03]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-{0} over `{1}` hides the next case, {2}
+internal static class Labels {
+    internal static string Shown(Work work) => work switch {
+        Work.Draft { Text.Length: 0 } => "empty draft",
+        Work.Draft => "draft",
+        Work.Guide => "guide",
+    };
+}
 ```

@@ -10,12 +10,10 @@ Validators take raw input and return its refined value or the error of the viola
 internal sealed record Command(string Code, LocalDate Date);
 
 internal static class Rules {
-    public static Fin<string> Code(string code) =>
-        guard<Error>(code is { Length: 8 or 11 } && code.All(char.IsLetterOrDigit), () => new Rejected.Invalid<string>(code)).ToFin().Map(_ => code);
-    public static Fin<LocalDate> After(LocalDate today, LocalDate date) =>
-        guard<Error>(date > today, () => new Rejected.Invalid<LocalDate>(date)).ToFin().Map(_ => date);
-    public static Fin<Command> Valid(LocalDate today, string code, LocalDate date) =>
-        (Code(code), After(today, date)).Apply(static (code, date) => new Command(code, date)).As();
+    public static Fin<string> Code(string code)
+        => guard<Error>(code is { Length: 8 or 11 } && code.All(char.IsLetterOrDigit), () => new Rejected.Invalid<string>(code)).ToFin().Map(_ => code);
+    public static Fin<LocalDate> After(LocalDate today, LocalDate date) => guard<Error>(date > today, () => new Rejected.Invalid<LocalDate>(date)).ToFin().Map(_ => date);
+    public static Fin<Command> Valid(LocalDate today, string code, LocalDate date) => (Code(code), After(today, date)).Apply(static (code, date) => new Command(code, date)).As();
 }
 ```
 
@@ -38,8 +36,8 @@ internal static class Validators {
 
 ```csharp
 internal static class Roots {
-    public static Fin<double> Ratio(double x, double y) =>
-        (x, y) switch {
+    public static Fin<double> Ratio(double x, double y)
+        => (x, y) switch {
             (_, 0d) => new Rejected.Invalid<double>(y),
             (> 0d, < 0d) or (< 0d, > 0d) => new Rejected.Invalid<(double, double)>((x, y)),
             _ => double.Sqrt(x / y),
@@ -47,12 +45,12 @@ internal static class Roots {
 }
 
 internal static class Pipeline {
-    public static Fin<(string Key, decimal Balance)> Debited(Func<string, Option<decimal>> find, decimal limit, (string Key, decimal Amount) request) =>
-        from amount in Positive<decimal>.From(request.Amount)
-        from balance in find(request.Key).ToFin(new Rejected.Missing<string>(request.Key))
-        let next = balance - amount.To()
-        from _ in guard<Error>(next >= 0m && next <= limit, () => new Rejected.Invalid<decimal>(next))
-        select (request.Key, next);
+    public static Fin<(string Key, decimal Balance)> Debited(Func<string, Option<decimal>> find, decimal limit, (string Key, decimal Amount) request)
+        => from amount in Positive<decimal>.From(request.Amount)
+           from balance in find(request.Key).ToFin(new Rejected.Missing<string>(request.Key))
+           let next = balance - amount.To()
+           from _ in guard<Error>(next >= 0m && next <= limit, () => new Rejected.Invalid<decimal>(next))
+           select (request.Key, next);
 }
 ```
 
@@ -61,10 +59,10 @@ Operators on `K<F, A>` state the same steps, `*` applies a lambda over independe
 ```csharp
 internal static class Lifting {
     public static Fin<int> Product(Fin<int> left, Fin<int> right) => +((static (int x, int y) => x * y) * left * right);
-    public static K<M, int> Total<M>(Func<string, K<M, int>> parse, string first, string second) where M : Monad<M> =>
-        from a in parse(first)
-        from b in parse(second)
-        select a + b;
+    public static K<M, int> Total<M>(Func<string, K<M, int>> parse, string first, string second) where M : Monad<M>
+        => from a in parse(first)
+           from b in parse(second)
+           select a + b;
     public static Option<int> Optional(string first, string second) => +Total<Option>(static text => parseInt(text), first, second);
     public static Fin<int> Named(string first, string second) => +Total<Fin>(static text => parseInt(text).ToFin(new Rejected.Invalid<string>(text)), first, second);
 }
@@ -76,10 +74,10 @@ Validation returns `Fin`, `IO.lift(Fin<A>)` places a rejection on the `IO` error
 
 ```csharp
 internal static class Handler {
-    public static IO<Unit> Handle(LocalDate today, Action<Command> insert, string code, LocalDate date) =>
-        from valid in IO.lift(Rules.Valid(today, code, date))
-        from _ in IO.lift(() => insert(valid))
-        select unit;
+    public static IO<Unit> Handle(LocalDate today, Action<Command> insert, string code, LocalDate date)
+        => from valid in IO.lift(Rules.Valid(today, code, date))
+           from _ in IO.lift(() => insert(valid))
+           select unit;
 }
 ```
 
@@ -95,8 +93,8 @@ internal closed record Input {
     internal sealed record Number(int Value) : Input;
     internal sealed record Empty : Input;
 
-    public static Input Classified(string text) =>
-        (parseInt(text).Map<Input>(static value => new Number(value))
+    public static Input Classified(string text)
+        => (parseInt(text).Map<Input>(static value => new Number(value))
             | Some(text).Filter(static value => !string.IsNullOrWhiteSpace(value)).Map<Input>(static value => new Text(value)))
             .IfNone(static () => new Empty());
 }
@@ -110,13 +108,14 @@ internal closed record Node {
     internal sealed record Many(Seq<Node> Items) : Node;
     internal sealed record Keyed(Map<string, Node> Members) : Node;
 
-    public R Fold<R>(Func<string, R> text, Func<Seq<R>, R> many, Func<Map<string, R>, R> keyed) =>
-        this switch {
+    public R Fold<R>(Func<string, R> text, Func<Seq<R>, R> many, Func<Map<string, R>, R> keyed)
+        => this switch {
             Text { Value: var value } => text(value),
             Many { Items: var items } => many(items.Map(item => item.Fold(text, many, keyed))),
             Keyed { Members: var members } => keyed(members.Map(member => member.Fold(text, many, keyed))),
         };
-    public int Count => Fold(static _ => 1, static counts => counts.Fold(1, static (sum, count) => sum + count), static counts => counts.Fold(1, static (sum, count) => sum + count));
+    public int Count
+        => Fold(static _ => 1, static counts => counts.Fold(1, static (sum, count) => sum + count), static counts => counts.Fold(1, static (sum, count) => sum + count));
     public int Depth => Fold(static _ => 1, static depths => 1 + depths.Fold(0, int.Max), static depths => 1 + depths.Fold(0, int.Max));
 }
 ```

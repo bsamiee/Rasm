@@ -1,0 +1,528 @@
+using Microsoft.CodeAnalysis.Testing;
+using Taraz.Analyzers.Code;
+using Taraz.Analyzers.Tests.Verifiers;
+using Xunit;
+
+namespace Taraz.Analyzers.Tests.Code.Folding;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public sealed class SingleReaderTests : CSharpCodeFixVerifier<SingleReaderRule> {
+
+    // --- [FOLDS]
+
+    [Fact]
+    public Task FoldsMembersReadOnceWithTheirArgumentsInPlaceOfTheirParameters() => VerifyCodeFixAsync(
+        """
+        using System;
+        using System.Linq;
+
+        internal sealed class Inlined(int offset, int width, int height) {
+            internal static int Called(int value) {
+                int doubled = Inlined.Doubled(value);
+                return doubled + 1;
+            }
+
+            internal static int Reordered(int left, int right) {
+                int difference = Difference(right: right, left: left);
+                return difference;
+            }
+
+            internal static int Underscored(int value) {
+                int raised = Raised(value);
+                return raised;
+            }
+
+            internal int[] Grouped(int[] values) {
+                Func<int, int> moved = Moved;
+                return [.. values.Select(moved)];
+            }
+
+            internal int Size() {
+                int area = Area;
+                return area + offset;
+            }
+
+            internal static int Renamed(int value) => Halved(value);
+
+            private int {|#0:Area|} => width * height;
+
+            private int Moved(int value) => value + offset;
+
+            private static int {|#1:Doubled|}(int value) => value * 2;
+
+            private static int {|#2:Difference|}(int left, int right) => left - right;
+
+            private static int {|#3:Raised|}(int _) => _ + 1;
+
+            private static int {|#4:Halved|}(int value) => value / 2;
+        }
+        """,
+        [
+            Diagnostic("TRZ3001").WithLocation(0).WithArguments("Area", "Size"),
+            Diagnostic("TRZ3001").WithLocation(1).WithArguments("Doubled", "Called"),
+            Diagnostic("TRZ3001").WithLocation(2).WithArguments("Difference", "Reordered"),
+            Diagnostic("TRZ3001").WithLocation(3).WithArguments("Raised", "Underscored"),
+            Diagnostic("TRZ3001").WithLocation(4).WithArguments("Halved", "Renamed"),
+        ],
+        """
+        using System;
+        using System.Linq;
+
+        internal sealed class Inlined(int offset, int width, int height) {
+            internal static int Called(int value) {
+                int doubled = value * 2;
+                return doubled + 1;
+            }
+
+            internal static int Reordered(int left, int right) {
+                int difference = left - right;
+                return difference;
+            }
+
+            internal static int Underscored(int value) {
+                int raised = value + 1;
+                return raised;
+            }
+
+            internal int[] Grouped(int[] values) {
+                Func<int, int> moved = Moved;
+                return [.. values.Select(moved)];
+            }
+
+            internal int Size() {
+                int area = width * height;
+                return area + offset;
+            }
+
+            internal static int Renamed(int value) => value / 2;
+
+            private int Moved(int value) => value + offset;
+        }
+        """);
+
+    [Fact]
+    public Task FoldsConstantsReadOnceWhateverTheReaderNamesThem() => VerifyCodeFixAsync(
+        """
+        internal static class NamedConstants {
+            internal static int Run() => Attempt(Retries) + Attempt(DefaultWidth);
+
+            internal static string Tagged(string name) {
+                string prefix = Prefix;
+                return prefix + name;
+            }
+
+            internal static int Attempt(int retries) => retries;
+
+            private const int {|#0:Retries|} = 3;
+
+            private const int {|#1:DefaultWidth|} = 80;
+
+            private const string {|#2:Prefix|} = "tag:";
+        }
+        """,
+        [
+            Diagnostic("TRZ3001").WithLocation(0).WithArguments("Retries", "Run"),
+            Diagnostic("TRZ3001").WithLocation(1).WithArguments("DefaultWidth", "Run"),
+            Diagnostic("TRZ3001").WithLocation(2).WithArguments("Prefix", "Tagged"),
+        ],
+        """
+        internal static class NamedConstants {
+            internal static int Run() => Attempt(3) + Attempt(80);
+
+            internal static string Tagged(string name) {
+                string prefix = "tag:";
+                return prefix + name;
+            }
+
+            internal static int Attempt(int retries) => retries;
+        }
+        """);
+
+    [Fact]
+    public Task FoldsGenericAndNestedReadsButNotStructInstanceNamedOrUnsafeMembers() => VerifyAnalyzerAsync(
+        """
+        internal readonly struct Grid(int width) {
+            internal int Shifted(int row) {
+                int offset = Offset(row);
+                return offset;
+            }
+
+            private int Offset(int row) => row * width;
+        }
+
+        internal static class Kept {
+            internal static int Copied(int[] values) {
+                int first = First(values);
+                return first;
+            }
+
+            internal static int Doubled(int value) {
+                int twice = Twice(value);
+                return twice;
+            }
+
+            internal static string Name => nameof(Twice);
+
+            private static T {|#0:First|}<T>(T[] values) => values[0];
+
+            private static int Twice(int value) => value * 2;
+
+            private static int {|#1:Outer|}(int value) => value + 1;
+
+            internal static class Nested {
+                internal static int Read(int value) {
+                    int outer = Outer(value);
+                    return outer;
+                }
+            }
+        }
+
+        internal static class Pointers {
+            internal static int Read(nint address) {
+                int pointed = Pointed(address);
+                return pointed;
+            }
+
+            private static unsafe int Pointed(nint address) => *(int*)address;
+        }
+        """,
+        Diagnostic("TRZ3001").WithLocation(0).WithArguments("First", "Copied"),
+        Diagnostic("TRZ3001").WithLocation(1).WithArguments("Outer", "Read"));
+
+    // --- [BUDGET]
+
+    [Fact]
+    public Task KeepsFoldsPastThreeLevelsOrNeedingACastParenthesesOrTypeArguments() => VerifyAnalyzerAsync(
+        """
+        internal static class Budgets {
+            internal static int Deep(int[] values) {
+                int total = 0;
+                foreach (int value in values)
+                    foreach (int other in values)
+                        total += Pick(value, other);
+
+                return total;
+            }
+
+            internal static long Cast(int size) => Wide(size) * 2;
+
+            internal static int Grouped(int left, int right) => Sum(left, right) * 2;
+
+            internal static string Typed() => Described<int>();
+
+            private static int Pick(int value, int other) => value > other ? value > 0 ? 1 : 2 : 3;
+
+            private static long Wide(int size) => size;
+
+            private static int Sum(int left, int right) => left + right;
+
+            private static string Described<T>() => typeof(T).Name;
+        }
+        """);
+
+    [Fact]
+    public Task KeepsMembersWhoseBodyWouldReadDifferentlyAtTheReader() => VerifyAnalyzerAsync(
+        """
+        using System;
+
+        internal static class Substituted {
+            private static int count;
+            private static readonly int factor = Environment.ProcessorCount;
+
+            internal static int Squared(int value) {
+                int square = Square(value + 1);
+                return square;
+            }
+
+            internal static long Widened(int value) {
+                long wide = Wide(value);
+                return wide;
+            }
+
+            internal static int Divided(int divisor) {
+                int logged = Logged(10 / divisor);
+                return logged;
+            }
+
+            internal static int Shadowed(int factor) {
+                int scaled = Scaled(2);
+                return scaled + factor;
+            }
+
+            private static int Square(int value) => value * value;
+
+            private static long Wide(long value) => value * 4;
+
+            private static int Logged(int value) => ++count + value;
+
+            private static int Scaled(int value) => value * factor;
+        }
+        """);
+
+    [Fact]
+    public Task KeepsCallerInformationOverflowContextAndValueCopies() => VerifyAnalyzerAsync(
+        """
+        using System.Runtime.CompilerServices;
+
+        internal struct Cell {
+            internal int Value;
+        }
+
+        internal static class Readings {
+            private const int Limit = 5;
+
+            internal static string DescribeLimit() => Describe(Limit);
+
+            internal static string GetName() {
+                string readCaller = ReadCaller();
+                return readCaller;
+            }
+
+            internal static int Add(int value) {
+                checked {
+                    int twice = Twice(value);
+                    return twice;
+                }
+            }
+
+            internal static int UpdateCopy(Cell held) {
+                int updated = Updated(held);
+                return held.Value + updated;
+            }
+
+            private static string ReadCaller() => Caller();
+
+            private static int Twice(int value) => value + value;
+
+            private static int Updated(Cell held) => ++held.Value;
+
+            internal static string Caller([CallerMemberName] string name = "") => name;
+
+            internal static string Describe(int limit, [CallerArgumentExpression(nameof(limit))] string expression = "") => expression;
+        }
+        """);
+
+    // --- [SETS]
+
+    [Fact]
+    public Task KeepsMembershipCallsRepresentableInAnExpressionTree() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using System.Linq;
+        using System.Linq.Expressions;
+
+        internal static class Filter {
+            private static readonly int[] Selected = [8, 13];
+
+            internal static Expression<Func<int, bool>> Create() => value => Selected.Contains(value);
+        }
+        """);
+
+    [Fact]
+    public Task RewritesASetReadOnceToAPatternWithTheSameMembershipButNotASetWithAComparerOwnContainsOrWiderElement() => VerifyCodeFixAsync(
+        """
+        using System;
+        using System.Collections.Frozen;
+        using System.Collections.Generic;
+        using System.Linq;
+
+        public static class ContainedSets {
+            private static readonly string[] {|#0:Known|} = ["png", "jpg"];
+            private static readonly FrozenSet<char> {|#1:Separators|} = new[] { ',', ';' }.ToFrozenSet();
+            private static readonly long[] Counts = [1L, 2L];
+            private static readonly HashSet<string> {|#2:Kinds|} = new() { "a", "b" };
+            private static readonly FrozenSet<string> Frozen = new[] { "a" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+            private static readonly HashSet<string> Folded = new(StringComparer.OrdinalIgnoreCase) { "a" };
+            private static readonly CustomSet Custom = new() { "a" };
+            private static readonly ICollection<string> Folding = new FoldingSet { "a" };
+
+            public static bool Unsupported(string extension) => !Known.Contains(extension);
+
+            public static bool Split(char letter) => Separators.Contains(letter);
+
+            public static bool Counted(int value) => Counts.Contains(value);
+
+            public static bool Kind(string text) => Kinds.Contains(text);
+
+            public static bool FrozenContains(string value) => Frozen.Contains(value);
+
+            public static bool Seen(string text) => Folded.Contains(text);
+
+            public static bool Found(string value) => Custom.Contains(value);
+
+            public static bool Matched(string value) => Folding.Contains(value);
+        }
+
+        public sealed class CustomSet : HashSet<string> {
+            internal new bool Contains(string value) => false;
+        }
+
+        public sealed class FoldingSet() : HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        namespace Custom {
+            internal static class Membership {
+                internal static bool Contains(this string[] values, string value) => false;
+            }
+
+            internal static class Values {
+                private static readonly string[] Names = ["a"];
+
+                internal static bool Found(string value) => Names.Contains(value);
+            }
+        }
+        """,
+        [
+            Diagnostic("TRZ3001").WithLocation(0).WithArguments("Known", "Unsupported"),
+            Diagnostic("TRZ3001").WithLocation(1).WithArguments("Separators", "Split"),
+            Diagnostic("TRZ3001").WithLocation(2).WithArguments("Kinds", "Kind"),
+        ],
+        """
+        using System;
+        using System.Collections.Frozen;
+        using System.Collections.Generic;
+        using System.Linq;
+
+        public static class ContainedSets {
+            private static readonly long[] Counts = [1L, 2L];
+            private static readonly FrozenSet<string> Frozen = new[] { "a" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+            private static readonly HashSet<string> Folded = new(StringComparer.OrdinalIgnoreCase) { "a" };
+            private static readonly CustomSet Custom = new() { "a" };
+            private static readonly ICollection<string> Folding = new FoldingSet { "a" };
+
+            public static bool Unsupported(string extension) => extension is not "png" and not "jpg";
+
+            public static bool Split(char letter) => letter is ',' or ';';
+
+            public static bool Counted(int value) => Counts.Contains(value);
+
+            public static bool Kind(string text) => text is "a" or "b";
+
+            public static bool FrozenContains(string value) => Frozen.Contains(value);
+
+            public static bool Seen(string text) => Folded.Contains(text);
+
+            public static bool Found(string value) => Custom.Contains(value);
+
+            public static bool Matched(string value) => Folding.Contains(value);
+        }
+
+        public sealed class CustomSet : HashSet<string> {
+            internal new bool Contains(string value) => false;
+        }
+
+        public sealed class FoldingSet() : HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        namespace Custom {
+            internal static class Membership {
+                internal static bool Contains(this string[] values, string value) => false;
+            }
+
+            internal static class Values {
+                private static readonly string[] Names = ["a"];
+
+                internal static bool Found(string value) => Names.Contains(value);
+            }
+        }
+        """);
+
+    // --- [CYCLES]
+
+    [Fact]
+    public Task KeepsAnUnreadCycleAndFoldsTheFarMemberOfACycleReadFromOutside() => VerifyCodeFixAsync(
+        """
+        internal static class Unread {
+            private static int Read(int value) => ReadRead(value);
+
+            private static int ReadRead(int value) => Read(value);
+        }
+
+        internal static class FirstEntered {
+            internal static int Value => Read;
+
+            private static int Read => ReadRead;
+
+            private static int {|#0:ReadRead|} => Read;
+        }
+
+        internal static class SecondEntered {
+            internal static int Value => ReadRead;
+
+            private static int {|#1:Read|} => ReadRead;
+
+            private static int ReadRead => Read;
+        }
+        """,
+        [
+            Diagnostic("TRZ3001").WithLocation(0).WithArguments("ReadRead", "Read"),
+            Diagnostic("TRZ3001").WithLocation(1).WithArguments("Read", "ReadRead"),
+        ],
+        """
+        internal static class Unread {
+            private static int Read(int value) => ReadRead(value);
+
+            private static int ReadRead(int value) => Read(value);
+        }
+
+        internal static class FirstEntered {
+            internal static int Value => Read;
+
+            private static int Read => Read;
+        }
+
+        internal static class SecondEntered {
+            internal static int Value => ReadRead;
+
+            private static int ReadRead => ReadRead;
+        }
+        """);
+
+    // --- [FIX_ALL]
+
+    [Fact]
+    public Task FoldsAChainOfSingleReaderMembersDownToItsConstant() => VerifyCodeFixAsync(
+        """
+        internal static class Sample {
+            internal static int Value => ReadRead();
+
+            private const int {|TRZ3001:ReadValue|} = 1;
+
+            private static int {|TRZ3001:ReadRead|}() => Read();
+
+            private static int {|TRZ3001:Read|}() => ReadReadRead();
+
+            private static int {|TRZ3001:ReadReadRead|}() => ReadValue;
+        }
+        """,
+        """
+        internal static class Sample {
+            internal static int Value => 1;
+        }
+        """);
+
+    [Fact]
+    public Task FoldsSingleReaderMembersAcrossEveryDocumentAndProject() {
+        CSharpCodeFixTest<SingleReaderRule> test = new();
+        Seq<(ProjectState Before, ProjectState After)> projects = [
+            (test.TestState, test.FixedState),
+            (test.TestState.AdditionalProjects["Other"], test.FixedState.AdditionalProjects["Other"]),
+        ];
+        projects.Bind(static pair => Seq("First", "Second").Map(name => (pair.Before, pair.After, Name: name))).Iter(static entry => {
+            entry.Before.Sources.Add(($"/{entry.Before.Name}/{entry.Name}.cs", $$"""
+                internal static class {{entry.Name}} {
+                    internal static int Value => Read(1);
+
+                    private static int {|TRZ3001:Read|}(int read) => read;
+                }
+                """));
+            entry.After.Sources.Add(($"/{entry.Before.Name}/{entry.Name}.cs", $$"""
+                internal static class {{entry.Name}} {
+                    internal static int Value => 1;
+                }
+                """));
+        });
+        test.NumberOfFixAllInDocumentIterations = projects.Sum(static pair => pair.Before.Sources.Count);
+        test.NumberOfFixAllInProjectIterations = projects.Count;
+        return test.RunAsync(TestContext.Current.CancellationToken);
+    }
+}

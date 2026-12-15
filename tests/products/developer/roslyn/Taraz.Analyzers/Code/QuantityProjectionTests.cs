@@ -6,9 +6,9 @@ namespace Taraz.Analyzers.Tests.Code;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class QuantityProjectionTests : CSharpAnalyzerVerifier<QuantityProjectionRule> {
+public sealed class QuantityProjectionTests : CSharpCodeFixVerifier<QuantityProjectionRule> {
     [Fact]
-    public Task ReportsAnImmediatelyDiscardedQuantity() => VerifyAnalyzerAsync(
+    public Task ReportsAQuantityReadForItsValueAlone() => VerifyCodeFixAsync(
         """
         using UnitsNet;
         using UnitsNet.Units;
@@ -23,10 +23,25 @@ public sealed class QuantityProjectionTests : CSharpAnalyzerVerifier<QuantityPro
             internal static QuantityValue Custom(UnitConverter converter, Angle angle, AngleUnit unit) =>
                 {|TRZ3033:angle.ToUnit(unit, converter).Value|};
         }
+        """,
+        """
+        using UnitsNet;
+        using UnitsNet.Units;
+
+        internal static class Survey {
+            internal static QuantityValue Width(Length length, LengthUnit unit) =>
+                length.As(unit);
+
+            internal static QuantityValue TemperatureIn(UnitConverter converter, Temperature measure, TemperatureUnit unit) =>
+                converter.ConvertValue(measure, unit);
+
+            internal static QuantityValue Custom(UnitConverter converter, Angle angle, AngleUnit unit) =>
+                angle.As(unit, converter);
+        }
         """);
 
     [Fact]
-    public Task PreservesQuantitiesAndUnprovenConstruction() => VerifyAnalyzerAsync(
+    public Task KeepsQuantitiesAndUnprovenConstruction() => VerifyAnalyzerAsync(
         """
         using System;
         using System.Runtime.CompilerServices;

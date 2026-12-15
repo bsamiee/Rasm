@@ -1,26 +1,18 @@
 # [TRZ1022]
 
-Atom read before a separate write, read inside one transition.
+`Swap` writing a value computed from an earlier read of the same atom overwrites concurrent changes, so read inside the transition.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `ReadThenSwap`                   |
-|  [02]   | Category | `Code.LanguageExt`               |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `ReadThenSwapRule`               |
-|  [05]   | Code fix | None                             |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+int observed = cell.State.Value;
+cell.State.Swap(_ => observed + 1);
+```
 
-## [02]-[REFUSES]
+## [02]-[KEEPS]
 
-`Swap` can overwrite concurrent changes when it builds a replacement from a separate read. A read must still reach an update of its own atom.
-
-## [03]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{2}` on `{0}` depends on the separate read `{1}`, derive the update inside one `Swap`, `SwapKey`, or `atomicIO` transaction
+```csharp
+cell.State.Swap(current => current + 1);
+int copied = source.State.Value;
+target.State.Swap(_ => copied);
 ```

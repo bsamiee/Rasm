@@ -2,25 +2,14 @@
 
 Explicit result lift, write the value.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `ResultLift`                     |
-|  [02]   | Category | `Code.LanguageExt`               |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `ResultLiftRule`                 |
-|  [05]   | Code fix | `TarazCodeFix`                   |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+internal static Fin<int> Parsed(string text) => Fin.Succ(text.Length);
+```
 
-## [02]-[REFUSES]
+## [02]-[KEEPS]
 
-Implicit conversions replace `Fin`, `Either`, `Validation`, or `Try` factory calls, case constructions, and arm casts when overloads and arm types hold. Keep syntax observed by an expression tree or `CallerArgumentExpression`.
-
-## [03]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}` restates implicit conversion of `{1}` to `{2}`, write `{1}`
+```csharp
+internal static Fin<Error> Held() => Fin.Succ(Error.New("held"));
 ```

@@ -9,7 +9,7 @@ namespace Taraz.Analyzers.Tests.Code.Expressions;
 public sealed class IntegralParityTests : CSharpCodeFixVerifier<IntegralParityRule> {
 
     [Fact]
-    public Task RewritesTestsWrongForNegativeNumbers() => VerifyCodeFixAsync(
+    public Task RewritesComparisonsWithOneAsComparisonsWithZero() => VerifyCodeFixAsync(
         """
         internal static class Grid {
             internal static bool Odd(int row) => {|TRZ3027:row % 2 == 1|};
@@ -20,10 +20,10 @@ public sealed class IntegralParityTests : CSharpCodeFixVerifier<IntegralParityRu
         """,
         """
         internal static class Grid {
-            internal static bool Odd(int row) => int.IsOddInteger(row);
-            internal static bool Even(long row) => long.IsEvenInteger(row);
-            internal static bool Matched(short row) => int.IsOddInteger(row);
-            internal static bool Positive(int row) => int.IsOddInteger(row);
+            internal static bool Odd(int row) => row % 2 != 0;
+            internal static bool Even(long row) => row % 2 == 0;
+            internal static bool Matched(short row) => row % 2 != 0;
+            internal static bool Positive(int row) => row % 2 != 0;
         }
         """);
 

@@ -2,27 +2,26 @@
 
 Forwarding property, read member at its uses.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                     |
-| :-----: | :------- | :-------------------------- |
-|  [01]   | Name     | `ForwardingProperty`        |
-|  [02]   | Category | `Code.CSharp`               |
-|  [03]   | Severity | Error                       |
-|  [04]   | Analyzer | `SingleReaderRule`          |
-|  [05]   | Code fix | None                        |
-|  [06]   | Reported | At the end of a compilation |
+```csharp
+internal sealed class Store(Dictionary<string, int> rows) {
+    private int Count => rows.Count;
 
-## [02]-[REFUSES]
+    internal bool Empty => Count == 0;
+}
+```
 
-Properties and indexers add behavior or implement a contract instead of returning another owner's accessible member unchanged, counted across every reader in the assembly.
+## [02]-[KEEPS]
 
-Properties other assemblies can read stay silent.
+```csharp
+internal sealed class Store(Dictionary<string, int> rows) : IReadOnlyCollection<int> {
+    public int Count => rows.Count;
 
-## [03]-[MESSAGE]
+    internal int Total => rows.Count * 2;
 
-Diagnostics fill each numbered placeholder with the code the finding names:
+    public IEnumerator<int> GetEnumerator() => rows.Values.GetEnumerator();
 
-```text
-`{0}` forwards `{1}`, read `{1}` at each use
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}
 ```

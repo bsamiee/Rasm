@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Code.Thinktecture;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class SpanKeyLookupTests : CSharpAnalyzerVerifier<SpanKeyLookupRule> {
+public sealed class SpanKeyLookupTests : CSharpCodeFixVerifier<SpanKeyLookupRule> {
     [Fact]
     public Task ReportsCopiesOnlyWhenTheGeneratedLookupUsesAnAlternateComparer() => VerifyThinktectureAnalyzerAsync(
         """
@@ -55,4 +55,37 @@ public sealed class SpanKeyLookupTests : CSharpAnalyzerVerifier<SpanKeyLookupRul
         Diagnostic().WithLocation(0).WithArguments("Word.TryGet"),
         Diagnostic().WithLocation(1).WithArguments("Exact.Get"),
         Diagnostic().WithLocation(2).WithArguments("Word.Validate"));
+
+    [Fact]
+    public Task PassesTheSpanToTheGeneratedLookup() => VerifyAsync(new() {
+        Generators = AdditionalMetadataReferences.Generators,
+        TestCode =
+            """
+            using System;
+            using Thinktecture;
+
+            [SmartEnum<string>]
+            internal sealed partial class Word {
+                public static readonly Word One = new("one");
+            }
+
+            internal static class Reads {
+                internal static bool Found(ReadOnlySpan<char> key) => Word.TryGet({|#0:key.ToString()|}, out _);
+            }
+            """,
+        FixedCode =
+            """
+            using System;
+            using Thinktecture;
+
+            [SmartEnum<string>]
+            internal sealed partial class Word {
+                public static readonly Word One = new("one");
+            }
+
+            internal static class Reads {
+                internal static bool Found(ReadOnlySpan<char> key) => Word.TryGet(key, out _);
+            }
+            """,
+    }, Diagnostic().WithLocation(0).WithArguments("Word.TryGet"));
 }

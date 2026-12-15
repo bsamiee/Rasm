@@ -1,40 +1,23 @@
 # [TRZ3024]
 
-Memory and span views share storage with their owner. A `using` declaration or statement disposes that storage before a return completes.
+Borrowed memory escapes its owner.
 
-## [01]-[RULE]
-
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `BorrowedMemoryEscape`           |
-|  [02]   | Category | `Code.CSharp`                    |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `BorrowedMemoryEscapeRule`       |
-|  [05]   | Code fix | None                             |
-|  [06]   | Reported | Per syntax, symbol, or operation |
-
-## [02]-[REFUSES]
+## [01]-[REPORTS]
 
 ```csharp
-static Memory<byte> Read() {
-    using IMemoryOwner<byte> rented = MemoryPool<byte>.Shared.Rent(4);
-    return rented.Memory[..4];
+internal static Memory<byte> Rented() {
+    using IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent(4);
+    return owner.Memory[..4];
 }
 ```
 
-## [03]-[REBUILT]
+## [02]-[KEEPS]
 
 ```csharp
-static ReadOnlyMemory<byte> Read() {
-    using IMemoryOwner<byte> rented = MemoryPool<byte>.Shared.Rent(4);
-    return rented.Memory[..4].ToArray();
+internal static ReadOnlyMemory<byte> Copied() {
+    using IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent(4);
+    return owner.Memory.ToArray();
 }
-```
 
-## [04]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}` borrows memory from an owner disposed before the return completes, use it inside the lifetime or return an owned copy
+internal static Memory<byte> Lent(IMemoryOwner<byte> owner) => owner.Memory;
 ```

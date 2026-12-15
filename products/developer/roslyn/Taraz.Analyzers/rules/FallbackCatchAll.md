@@ -1,26 +1,28 @@
 # [TRZ3004]
 
-Catch-all arm or fallback branch over enum, name each member.
+Catch-all arm or fallback branch hides enum members, name each member.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `FallbackCatchAll`               |
-|  [02]   | Category | `Code.CSharp`                    |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `CatchAllArmRule`                |
-|  [05]   | Code fix | None                             |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+int code = mode switch {
+    Mode.First => 1,
+    _ => throw new InvalidOperationException(),
+};
 
-## [02]-[REFUSES]
+int seek = origin == SeekOrigin.Begin ? 0 : origin == SeekOrigin.Current ? 1 : 2;
+```
 
-Name the remaining enum members when a fallback gives them one result. Join members that share a result with `or`. This applies to switch expressions and to `==` or `is` chains testing one value twice or covering all but one member. A result computed from the remaining value can distinguish the cases. Flags keep their combinations.
+## [02]-[KEEPS]
 
-## [03]-[MESSAGE]
+```csharp
+int weekday = day switch {
+    DayOfWeek.Monday => 1,
+    _ => 0,
+};
 
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-Catch-all arm or fallback branch over `{0}` maps {1} to one result, name {1} in switch arms joined by `or` per shared result
+int guarded = mode switch {
+    Mode.First when held => 1,
+    _ => 0,
+};
 ```

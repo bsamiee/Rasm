@@ -1,32 +1,25 @@
 # [TRZ3023]
 
-Call a static method's target directly when its wrapper forwards every parameter unchanged to another type and each caller binds the same overload.
+Forwarding method, call the target directly.
 
-## [01]-[RULE]
-
-| [INDEX] | [FIELD]  | [VALUE]                     |
-| :-----: | :------- | :-------------------------- |
-|  [01]   | Name     | `ForwardingMethod`          |
-|  [02]   | Category | `Code.CSharp`               |
-|  [03]   | Severity | Error                       |
-|  [04]   | Analyzer | `SingleReaderRule`          |
-|  [05]   | Code fix | None                        |
-|  [06]   | Reported | At the end of a compilation |
-
-## [02]-[REFUSES]
+## [01]-[REPORTS]
 
 ```csharp
-internal static int Shift(int value) => Movement.Step(value);
+internal static class Angles {
+    internal static double Clamp(double value, double low, double high) => Math.Clamp(value, low, high);
+}
+
+internal static class Turns {
+    internal static double Unit(double value) => Angles.Clamp(value, 0, 1);
+}
 ```
 
-Replace calls to `Shift` with `Movement.Step`.
+## [02]-[KEEPS]
 
-Method-group references, optional arguments, and wrappers that change types or perform initialization keep their declarations.
+```csharp
+internal static class Angles {
+    internal static double Clamp(double value) => Math.Clamp(value, 0, Math.Tau);
 
-## [03]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}` forwards its arguments unchanged to `{1}`, call `{1}` directly
+    internal static void Log(string text, [CallerMemberName] string caller = "") => Trace.WriteLine(text, caller);
+}
 ```

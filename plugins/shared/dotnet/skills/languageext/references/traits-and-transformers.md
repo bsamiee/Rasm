@@ -55,8 +55,7 @@ internal static class Outcomes {
 
 ```csharp
 internal static class Independent {
-    public static K<F, A> Summed<F, A>(K<F, A> left, K<F, A> right) where F : Applicative<F> where A : INumber<A> =>
-        (left, right).Apply(static (first, second) => first + second);
+    public static K<F, A> Summed<F, A>(K<F, A> left, K<F, A> right) where F : Applicative<F> where A : INumber<A> => (left, right).Apply(static (first, second) => first + second);
 }
 ```
 
@@ -79,8 +78,7 @@ Queries over the same values run in order and stop at the first failure, and an 
 ```csharp
 internal static class OutcomeTraversal {
     extension<A>(Outcome<A> outcome) {
-        public K<F, Outcome<B>> Traverse<F, B>(Func<A, K<F, B>> f) where F : Applicative<F> =>
-            f(outcome.Value).Map(value => new Outcome<B>(outcome.Notes, value));
+        public K<F, Outcome<B>> Traverse<F, B>(Func<A, K<F, B>> f) where F : Applicative<F> => f(outcome.Value).Map(value => new Outcome<B>(outcome.Notes, value));
     }
 }
 ```
@@ -107,16 +105,16 @@ internal static class OutcomeTraversal {
 
 ```csharp
 internal static class Stacks {
-    public static FinT<IO, B> Checked<A, B>(Func<A, Fin<B>> check, IO<A> load) =>
-        from item in FinT.liftIO<IO, A>(load)
-        from valid in FinT.lift<IO, B>(check(item))
-        select valid;
+    public static FinT<IO, B> Checked<A, B>(Func<A, Fin<B>> check, IO<A> load)
+        => from item in FinT.liftIO<IO, A>(load)
+           from valid in FinT.lift<IO, B>(check(item))
+           select valid;
     public static IO<A> Lowered<A>(FinT<IO, A> stack) => +stack.runFin >> IO.lift;
-    public static ReaderT<decimal, OptionT<IO>, decimal> Priced(Option<int> count, IO<decimal> price) =>
-        from rate in ReaderT.ask<OptionT<IO>, decimal>()
-        from units in ReaderT.lift<decimal, OptionT<IO>, int>(OptionT.lift<IO, int>(count))
-        from each in ReaderT.liftIO<decimal, OptionT<IO>, decimal>(price)
-        select units * each * rate;
+    public static ReaderT<decimal, OptionT<IO>, decimal> Priced(Option<int> count, IO<decimal> price)
+        => from rate in ReaderT.ask<OptionT<IO>, decimal>()
+           from units in ReaderT.lift<decimal, OptionT<IO>, int>(OptionT.lift<IO, int>(count))
+           from each in ReaderT.liftIO<decimal, OptionT<IO>, decimal>(price)
+           select units * each * rate;
     public static Fin<Option<A>> Exit<A>(decimal rate, ReaderT<decimal, OptionT<IO>, A> priced) => priced.Run(rate).As().Run().As().RunSafe();
 }
 ```
@@ -132,10 +130,10 @@ internal static class Stacks {
 
 ```csharp
 internal static class Access {
-    public static K<M, Unit> Require<M, P>(P permission) where M : Readable<M, Set<P>>, Monad<M>, Fallible<M> =>
-        from held in Readable.ask<M, Set<P>>()
-        from _ in unless(held.Contains(permission), M.Fail<Unit>(new Rejected.Missing<P>(permission)))
-        select unit;
+    public static K<M, Unit> Require<M, P>(P permission) where M : Readable<M, Set<P>>, Monad<M>, Fallible<M>
+        => from held in Readable.ask<M, Set<P>>()
+           from _ in unless(held.Contains(permission), M.Fail<Unit>(new Rejected.Missing<P>(permission)))
+           select unit;
 }
 ```
 
@@ -148,11 +146,11 @@ internal static class Access {
 
 ```csharp
 internal static class Pools {
-    public static StateT<Seq<A>, OptionT<IO>, A> Taken<A>() =>
-        from pool in StateT.get<OptionT<IO>, Seq<A>>()
-        from item in OptionT.lift<IO, A>(pool.Head)
-        from _ in StateT.put<OptionT<IO>, Seq<A>>(pool.Tail)
-        select item;
+    public static StateT<Seq<A>, OptionT<IO>, A> Taken<A>()
+        => from pool in StateT.get<OptionT<IO>, Seq<A>>()
+           from item in OptionT.lift<IO, A>(pool.Head)
+           from _ in StateT.put<OptionT<IO>, Seq<A>>(pool.Tail)
+           select item;
 }
 ```
 

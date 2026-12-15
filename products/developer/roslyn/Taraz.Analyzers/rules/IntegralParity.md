@@ -1,28 +1,21 @@
 # [TRZ3027]
 
-Parity test false for negative odd numbers, use the numeric predicate.
+Parity test wrong for negative odd numbers, compare with zero.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `IntegralParity`                 |
-|  [02]   | Category | `Code.CSharp`                    |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `IntegralParityRule`             |
-|  [05]   | Code fix | `TarazCodeFix`                   |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+internal static class Grid {
+    internal static bool Odd(int row) => row % 2 == 1;
+    internal static bool Even(long row) => row % 2 != 1;
+}
+```
 
-## [02]-[REFUSES]
+## [02]-[KEEPS]
 
-Negative odd numbers leave the remainder -1, so `row % 2 == 1` answers false for -3 and `row % 2 != 1` answers true. `int.IsOddInteger(row)` and `int.IsEvenInteger(row)` read the low bit.
-
-Comparisons with 0 are right for every sign and stay silent, as do unsigned operands, `Length` and `Count`, divisors other than a literal `2`, lifted arithmetic, and expression trees.
-
-## [03]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}` is wrong for a negative odd `{3}`, whose remainder is -1, write `{1}.{2}({3})`
+```csharp
+internal static class Grid {
+    internal static bool Odd(int row) => row % 2 != 0;
+    internal static bool Unsigned(uint row) => row % 2u == 1u;
+}
 ```

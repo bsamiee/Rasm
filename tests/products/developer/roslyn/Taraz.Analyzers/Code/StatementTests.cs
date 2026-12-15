@@ -391,4 +391,38 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
         Diagnostic().WithLocation(3).WithArguments("ownership", "reassigned local", "one binding per value, or `with` for a changed copy"),
         Diagnostic().WithLocation(4).WithArguments("adopted", "reassigned local", "one binding per value, or `with` for a changed copy"),
         Diagnostic().WithLocation(5).WithArguments("adopted", "reassigned local", "one binding per value, or `with` for a changed copy"));
+
+    [Fact]
+    public Task ReportsAnAccumulatingLoopInAHostOverrideAndKeepsADrawingLoopOfOneHostCall() => VerifyAnalyzerAsync(
+        """
+        using Grasshopper2.Components;
+        using Grasshopper2.Doc;
+        using Grasshopper2.UI;
+        using Rhino.Display;
+        using Rhino.Geometry;
+
+        internal sealed class Summed : Component {
+            internal Summed() : base(Nomen.Empty) { }
+
+            protected override void AddInputs(InputAdder inputs) { }
+
+            protected override void AddOutputs(OutputAdder outputs) { }
+
+            protected override void Process(IDataAccess access) {
+                double total = 0;
+                {|#0:foreach|} (double value in new[] { 1d, 2d })
+                    {|#1:total|} += value;
+                _ = total;
+            }
+        }
+
+        internal sealed class Markers(Point3d[] points) : DisplayConduit {
+            protected override void DrawForeground(DrawEventArgs e) {
+                foreach (Point3d point in points)
+                    e.Display.DrawPoint(point);
+            }
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("foreach", "loop", "a query or `Fold`"),
+        Diagnostic().WithLocation(1).WithArguments("total", "reassigned local", "one binding per value, or `with` for a changed copy"));
 }

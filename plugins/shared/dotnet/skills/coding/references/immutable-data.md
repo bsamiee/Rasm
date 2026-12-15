@@ -46,8 +46,7 @@ internal sealed record Person(string Name, Address Home, Seq<string> Tags) {
 
 ```csharp
 internal static class Registry {
-    public static Map<Id<Contract>, Contract> Replaced(Map<Id<Contract>, Contract> contracts, Id<Contract> id, Func<Contract, Contract> next) =>
-        contracts.TrySetItem(id, next);
+    public static Map<Id<Contract>, Contract> Replaced(Map<Id<Contract>, Contract> contracts, Id<Contract> id, Func<Contract, Contract> next) => contracts.TrySetItem(id, next);
 }
 ```
 

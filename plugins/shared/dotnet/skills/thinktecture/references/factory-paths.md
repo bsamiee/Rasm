@@ -40,23 +40,22 @@ internal sealed partial class Location {
 
     private Location(string value) => (Store, Path) = Split(value);
 
-    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref string store, ref string path) =>
-        (validationError, store, path) = (store.Trim(), path.Trim()) switch {
+    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref string store, ref string path)
+        => (validationError, store, path) = (store.Trim(), path.Trim()) switch {
             ("", _) or (_, "") => (new ValidationError("store or path is blank"), store, path),
             (var held, _) when held.Contains(':', StringComparison.Ordinal) => (new ValidationError($"store '{held}' holds ':'"), store, path),
             var (held, at) => (null, held, at),
         };
 
-    public static ValidationError? Validate(string? value, IFormatProvider? provider, out Location? item) =>
-        value?.Split(':', 2) switch {
+    public static ValidationError? Validate(string? value, IFormatProvider? provider, out Location? item)
+        => value?.Split(':', 2) switch {
             [var store, var path] => Validate(store, path, out item),
             _ => Validate(value ?? "", "", out item),
         };
 
     public string ToValue() => $"{Store}:{Path}";
 
-    private static (string Store, string Path) Split(string value) =>
-        value.Split(':', 2) switch { [var store, var path] => (store, path), _ => (value, "") };
+    private static (string Store, string Path) Split(string value) => value.Split(':', 2) switch { [var store, var path] => (store, path), _ => (value, "") };
 }
 ```
 
@@ -113,8 +112,8 @@ internal sealed partial class Level {
     public string ToValue() => _name;
     char IConvertible<char>.ToValue() => _symbol;
 
-    private static ValidationError? Found<T>(T value, Func<Level, bool> named, out Level? item) =>
-        (item = Items.FirstOrDefault(named)) switch {
+    private static ValidationError? Found<T>(T value, Func<Level, bool> named, out Level? item)
+        => (item = Items.FirstOrDefault(named)) switch {
             null => new ValidationError($"'{value}' names no level"),
             _ => null,
         };
@@ -138,8 +137,8 @@ using CommunityToolkit.HighPerformance.Buffers;
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 [ObjectFactory<ReadOnlySpan<char>>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
 internal sealed partial class Region {
-    public static ValidationError? Validate(ReadOnlySpan<char> value, IFormatProvider? provider, out Region? item) =>
-        Validate(StringPool.Shared.GetOrAdd(value), provider, out item);
+    public static ValidationError? Validate(ReadOnlySpan<char> value, IFormatProvider? provider, out Region? item)
+        => Validate(StringPool.Shared.GetOrAdd(value), provider, out item);
 
     public ReadOnlySpan<char> ToValue() => _value;
 }
@@ -173,7 +172,6 @@ internal sealed partial class ShapeKind {
     [UseDelegateFromConstructor]
     public partial Shape? Read(ref Utf8JsonReader reader, JsonSerializerOptions options);
 
-    private static Shape? Read<T>(ref Utf8JsonReader reader, JsonSerializerOptions options) where T : Shape =>
-        JsonSerializer.Deserialize<T>(ref reader, options);
+    private static Shape? Read<T>(ref Utf8JsonReader reader, JsonSerializerOptions options) where T : Shape => JsonSerializer.Deserialize<T>(ref reader, options);
 }
 ```

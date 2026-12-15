@@ -24,8 +24,8 @@ Streams hold transformations alone, and effects run where the host reduces the f
 
 ```csharp
 internal static class Failures {
-    public static IO<(Seq<Error> Fails, Seq<B> Succs)> Partitioned<A, B>(Func<A, Fin<B>> step, Source<A> items) =>
-        items.Map(step).FoldReduce(
+    public static IO<(Seq<Error> Fails, Seq<B> Succs)> Partitioned<A, B>(Func<A, Fin<B>> step, Source<A> items)
+        => items.Map(step).FoldReduce(
             (Fails: Seq<Error>(), Succs: Seq<B>()),
             static (state, outcome) => outcome.Match(
                 Succ: value => state with { Succs = state.Succs.Add(value) },
@@ -53,25 +53,25 @@ Agents own one logical value that callers share: an inbox queues commands, and a
 
 ```csharp
 internal sealed record Agent<S, C>(Conduit<(C Command, Conduit<Fin<S>, Fin<S>> Reply), (C Command, Conduit<Fin<S>, Fin<S>> Reply)> Inbox, ForkIO<S> Running) {
-    public static IO<Agent<S, C>> Started<E>(Func<S, C, Fin<(E Event, S Next)>> decide, Func<E, IO<Unit>> persist, S initial) =>
-        from inbox in IO.lift(static () => Conduit.make(Buffer<(C Command, Conduit<Fin<S>, Fin<S>> Reply)>.Unbounded))
-        from running in inbox.Reduce(initial, (state, request) => Handled(decide, persist, state, request).Map(Reduced.Continue)).Fork()
-        select new Agent<S, C>(inbox, running);
+    public static IO<Agent<S, C>> Started<E>(Func<S, C, Fin<(E Event, S Next)>> decide, Func<E, IO<Unit>> persist, S initial)
+        => from inbox in IO.lift(static () => Conduit.make(Buffer<(C Command, Conduit<Fin<S>, Fin<S>> Reply)>.Unbounded))
+           from running in inbox.Reduce(initial, (state, request) => Handled(decide, persist, state, request).Map(Reduced.Continue)).Fork()
+           select new Agent<S, C>(inbox, running);
 
-    public IO<S> Sent(C command) =>
-        from reply in IO.lift(static () => Conduit.make(Buffer<Fin<S>>.Unbounded))
-        from _ in Inbox.Post((command, reply))
-        from outcome in reply.Source.Take(1).Last()
-        from next in IO.lift(outcome)
-        select next;
+    public IO<S> Sent(C command)
+        => from reply in IO.lift(static () => Conduit.make(Buffer<Fin<S>>.Unbounded))
+           from _ in Inbox.Post((command, reply))
+           from outcome in reply.Source.Take(1).Last()
+           from next in IO.lift(outcome)
+           select next;
 
     private static IO<S> Handled<E>(
-        Func<S, C, Fin<(E Event, S Next)>> decide, Func<E, IO<Unit>> persist, S state, (C Command, Conduit<Fin<S>, Fin<S>> Reply) request) =>
-        from outcome in (from step in IO.lift(decide(state, request.Command))
-                         from _ in persist(step.Event)
-                         select Fin.Succ(step.Next)) | @catch(static error => IO.pure(Fin.Fail<S>(error)))
-        from _ in request.Reply.Post(outcome)
-        select outcome.IfFail(state);
+        Func<S, C, Fin<(E Event, S Next)>> decide, Func<E, IO<Unit>> persist, S state, (C Command, Conduit<Fin<S>, Fin<S>> Reply) request)
+        => from outcome in (from step in IO.lift(decide(state, request.Command))
+                            from _ in persist(step.Event)
+                            select Fin.Succ(step.Next)) | @catch(static error => IO.pure(Fin.Fail<S>(error)))
+           from _ in request.Reply.Post(outcome)
+           select outcome.IfFail(state);
 }
 ```
 
@@ -87,18 +87,18 @@ Rules that read state before they create an event need one agent per entity, as 
 
 ```csharp
 internal static class Registry {
-    public static IO<Agent<S, C>> Found<K, S, C>(AtomHashMap<K, Agent<S, C>> live, Func<K, IO<Option<S>>> load, Func<S, IO<Agent<S, C>>> start, K key) =>
-        from held in IO.lift(() => live.Find(key))
-        from agent in held.Match(Some: IO.pure, None: () => Registered(live, load, start, key))
-        select agent;
+    public static IO<Agent<S, C>> Found<K, S, C>(AtomHashMap<K, Agent<S, C>> live, Func<K, IO<Option<S>>> load, Func<S, IO<Agent<S, C>>> start, K key)
+        => from held in IO.lift(() => live.Find(key))
+           from agent in held.Match(Some: IO.pure, None: () => Registered(live, load, start, key))
+           select agent;
 
-    private static IO<Agent<S, C>> Registered<K, S, C>(AtomHashMap<K, Agent<S, C>> live, Func<K, IO<Option<S>>> load, Func<S, IO<Agent<S, C>>> start, K key) =>
-        from found in load(key)
-        from state in IO.lift(found.ToFin(new Rejected.Missing<K>(key)))
-        from started in start(state)
-        from kept in IO.lift(() => live.FindOrAdd(key, started))
-        from _ in unless(ReferenceEquals(kept, started), started.Inbox.Complete())
-        select kept;
+    private static IO<Agent<S, C>> Registered<K, S, C>(AtomHashMap<K, Agent<S, C>> live, Func<K, IO<Option<S>>> load, Func<S, IO<Agent<S, C>>> start, K key)
+        => from found in load(key)
+           from state in IO.lift(found.ToFin(new Rejected.Missing<K>(key)))
+           from started in start(state)
+           from kept in IO.lift(() => live.FindOrAdd(key, started))
+           from _ in unless(ReferenceEquals(kept, started), started.Inbox.Complete())
+           select kept;
 }
 ```
 

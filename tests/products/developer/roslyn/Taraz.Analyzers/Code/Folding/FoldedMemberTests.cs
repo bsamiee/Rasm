@@ -1,0 +1,314 @@
+using Microsoft.CodeAnalysis;
+using Taraz.Analyzers.Code;
+using Taraz.Analyzers.Tests.Verifiers;
+using Xunit;
+
+namespace Taraz.Analyzers.Tests.Code.Folding;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public sealed class FoldedMemberTests : CSharpCodeFixVerifier<SingleReaderRule> {
+
+    // --- [GRAPH]
+
+    [Fact]
+    public Task FoldsMemberWithOneReaderAcrossTheFilesButNotOneReadTwicePublicOrInACycle() => VerifyAsync(
+        new() {
+            TestState = {
+                Sources = {
+                    ("/Graph.cs", """
+                    public static class Api {
+                        public static int Exposed() => 1;
+                    }
+
+                    internal static class Graph {
+                        internal static int {|#0:Once|}() => 1;
+
+                        internal static int Twice() => 2;
+
+                        internal static int Reader() => Once() + Twice() + Api.Exposed() + First();
+
+                        internal static int First() => Second();
+
+                        internal static int {|#1:Second|}() => First();
+
+                        internal static int Ping() => Pong();
+
+                        internal static int Pong() => Ping();
+                    }
+                    """),
+                    ("/Other.cs", """
+                    internal static class Other {
+                        internal static int Again() => Graph.Twice();
+                    }
+                    """),
+                },
+            },
+            FixedState = {
+                Sources = {
+                    ("/Graph.cs", """
+                    public static class Api {
+                        public static int Exposed() => 1;
+                    }
+
+                    internal static class Graph {
+                        internal static int Twice() => 2;
+
+                        internal static int Reader() => 1 + Twice() + Api.Exposed() + First();
+
+                        internal static int First() => First();
+
+                        internal static int Ping() => Pong();
+
+                        internal static int Pong() => Ping();
+                    }
+                    """),
+                    ("/Other.cs", """
+                    internal static class Other {
+                        internal static int Again() => Graph.Twice();
+                    }
+                    """),
+                },
+            },
+        },
+        Diagnostic("TRZ3015").WithLocation(0).WithArguments("Graph.Once", "Graph.Reader"),
+        Diagnostic("TRZ3015").WithLocation(1).WithArguments("Graph.Second", "Graph.First"));
+
+    [Fact]
+    public Task FoldsOnlyWhereTheAssemblyOwnsTheDeclaration() => VerifyAsync(
+        new() {
+            GlobalConfig = """
+                is_global = true
+
+                [/Shared.cs]
+                build_metadata.Compile.Link = Sources/Shared.cs
+                """,
+            TestState = {
+                Sources = {
+                    ("/Shared.cs", "internal static class Shared { internal static int Value => 2; }"),
+                    ("/Local.cs", """
+                    internal static class Local {
+                        internal static int {|#0:Value|} => 3;
+                        internal static int Sum() => Shared.Value + Value;
+                    }
+                    """),
+                },
+            },
+            FixedState = {
+                Sources = {
+                    ("/Shared.cs", "internal static class Shared { internal static int Value => 2; }"),
+                    ("/Local.cs", """
+                    internal static class Local {
+                        internal static int Sum() => Shared.Value + 3;
+                    }
+                    """),
+                },
+            },
+        },
+        Diagnostic("TRZ3015").WithLocation(0).WithArguments("Local.Value", "Local.Sum"));
+
+    [Fact]
+    public Task KeepsMemberAlsoReadByGeneratedCodeOrImplementingAnInterface() => VerifyAsync(
+        new() {
+            TestState = {
+                Sources = {
+                    ("/Seeds.cs", """
+                    internal static class Seeds {
+                        internal static int {|#0:Plain|}() => 1;
+
+                        internal static int Shared() => 2;
+
+                        internal static int Use() => Plain() + Shared();
+                    }
+
+                    internal interface IShape {
+                        string Describe();
+                    }
+
+                    internal sealed class Square : IShape {
+                        public string Describe() => "square";
+
+                        public new string {|#1:ToString|}() => "square";
+
+                        internal static string Shown(Square square) => square.Describe() + square.ToString();
+                    }
+                    """),
+                    ("/Seeds.g.cs", """
+                    // <auto-generated/>
+                    internal static class GeneratedReader {
+                        internal static int Read() => Seeds.Shared();
+                    }
+                    """),
+                },
+            },
+            FixedState = {
+                Sources = {
+                    ("/Seeds.cs", """
+                    internal static class Seeds {
+                        internal static int Shared() => 2;
+
+                        internal static int Use() => 1 + Shared();
+                    }
+
+                    internal interface IShape {
+                        string Describe();
+                    }
+
+                    internal sealed class Square : IShape {
+                        public string Describe() => "square";
+
+                        internal static string Shown(Square square) => square.Describe() + "square";
+                    }
+                    """),
+                    ("/Seeds.g.cs", """
+                    // <auto-generated/>
+                    internal static class GeneratedReader {
+                        internal static int Read() => Seeds.Shared();
+                    }
+                    """),
+                },
+            },
+        },
+        Diagnostic("TRZ3015").WithLocation(0).WithArguments("Seeds.Plain", "Seeds.Use"),
+        Diagnostic("TRZ3015").WithLocation(1).WithArguments("Square.ToString", "Square.Shown"));
+
+    // --- [MEMBERS]
+
+    [Fact]
+    public Task ReportsConstStaticReadOnlyOnceAndComputedPropertyButKeepsAutoPropertyAndRepeatedStaticField() => VerifyAnalyzerAsync(
+        """
+        internal static class Constants {
+            internal const int {|#0:Limit|} = 42;
+
+            internal static readonly int {|#1:Fixed|} = 7;
+
+            internal static readonly object {|#2:InitOnce|} = new();
+
+            internal static readonly object PerCall = new();
+
+            internal static int {|#3:Computed|} => 3 + 4;
+
+            internal static int Auto { get; } = 9;
+
+            internal static readonly object Captured = InitOnce;
+
+            internal static int Read() => Computed + Limit + Fixed + Auto + PerCall.GetHashCode();
+        }
+        """,
+        Diagnostic("TRZ3015").WithLocation(0).WithArguments("Constants.Limit", "Constants.Read"),
+        Diagnostic("TRZ3015").WithLocation(1).WithArguments("Constants.Fixed", "Constants.Read"),
+        Diagnostic("TRZ3015").WithLocation(2).WithArguments("Constants.InitOnce", "Constants.Captured"),
+        Diagnostic("TRZ3015").WithLocation(3).WithArguments("Constants.Computed", "Constants.Read"));
+
+    // --- [FOLDING]
+
+    [Fact]
+    public Task FoldsReadPassingAParameterButNotACallResultAMethodGroupOrAnotherInstance() => VerifyCodeFixAsync(
+        """
+        internal static class Steps {
+            internal static int Run(int seed) => Doubled(Increased(seed));
+
+            internal static int {|#0:Increased|}(int value) => value + 1;
+
+            internal static int Doubled(int value) => value * 2;
+
+            internal static System.Func<int, int> Transform() => Offset;
+
+            internal static int Offset(int value) => value + 2;
+        }
+
+        internal sealed class Counter {
+            private readonly int start = 3;
+
+            internal int Next() => start + 1;
+        }
+
+        internal static class Counting {
+            internal static int Read(Counter counter) => counter.Next();
+        }
+        """,
+        [Diagnostic("TRZ3015").WithLocation(0).WithArguments("Steps.Increased", "Steps.Run")],
+        """
+        internal static class Steps {
+            internal static int Run(int seed) => Doubled(seed + 1);
+
+            internal static int Doubled(int value) => value * 2;
+
+            internal static System.Func<int, int> Transform() => Offset;
+
+            internal static int Offset(int value) => value + 2;
+        }
+
+        internal sealed class Counter {
+            private readonly int start = 3;
+
+            internal int Next() => start + 1;
+        }
+
+        internal static class Counting {
+            internal static int Read(Counter counter) => counter.Next();
+        }
+        """);
+
+    [Fact]
+    public Task KeepsCapturedArgumentTextAndFoldsPastThreeLevels() => VerifyAnalyzerAsync(
+        """
+        using System.Runtime.CompilerServices;
+
+        internal static class Captures {
+            internal static string Label(int value, [CallerArgumentExpression(nameof(value))] string text = "") => text;
+
+            internal static string Renamed(int item) => Label(item);
+
+            internal static string {|#0:SameName|}(int value) => Label(value);
+
+            internal static string Read(int value) => Renamed(value) + SameName(value);
+        }
+
+        internal static class Nesting {
+            internal static int Deep(bool a, bool b, bool c, bool d) =>
+                a ? (b ? (c ? (d ? 1 : 2) : 3) : 4) : 5;
+
+            internal static int Run(bool a, bool b, bool c, bool d) =>
+                a ? Deep(a, b, c, d) : 0;
+        }
+        """,
+        Diagnostic("TRZ3015").WithLocation(0).WithArguments("Captures.SameName", "Captures.Read"));
+
+    [Fact]
+    public Task KeepsEntryPointMainEvenWhenReadOnceInCompilation() => VerifyAsync(
+        new() {
+            OutputKind = OutputKind.ConsoleApplication,
+            TestCode = """
+                internal static class Program {
+                    internal static int Main() => Helper();
+
+                    internal static int CallMain() => Main();
+
+                    internal static int {|#0:Helper|}() => 0;
+                }
+                """,
+            FixedCode = """
+                internal static class Program {
+                    internal static int Main() => 0;
+
+                    internal static int CallMain() => Main();
+                }
+                """,
+        },
+        Diagnostic("TRZ3015").WithLocation(0).WithArguments("Program.Helper", "Program.Main"));
+
+    [Fact]
+    public Task KeepsEveryMemberWhenInternalsAreVisibleToAnotherAssembly() => VerifyAnalyzerAsync(
+        """
+        using System.Runtime.CompilerServices;
+
+        [assembly: InternalsVisibleTo("Friend")]
+
+        internal static class Visible {
+            internal static int Once() => 1;
+
+            internal static int Reader() => Once();
+        }
+        """);
+}

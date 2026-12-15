@@ -8,4 +8,10 @@
         <IsPackable>true</IsPackable>
         <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
     </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Documented Nulls">
+        <EmbeddedResource Include="NullResults.txt" LogicalName="NullResults.txt" />
+    </ItemGroup>
 </Project>

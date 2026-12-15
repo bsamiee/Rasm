@@ -18,17 +18,17 @@ Each concept has one owner type, a closed sum of its states over refined fields,
 public readonly record struct Id<T>(Guid Value);
 [ValueObject<TypeParamRef1>(SkipFactoryMethods = true)]
 public sealed partial class Positive<T> : DomainType<Positive<T>, T> where T : struct, INumber<T> {
-    public static Fin<Positive<T>> From(T value)
-        => guard<Error>(value > T.Zero, () => new Rejected.Invalid<T>(value)).ToFin().Map(_ => new Positive<T>(value));
+    public static Fin<Positive<T>> From(T value) => guard<Error>(value > T.Zero, () => new Rejected.Invalid<T>(value)).ToFin().Map(_ => new Positive<T>(value));
     public T To() => _value;
 }
 public closed record Order {
     public sealed record Draft(Id<Order> Id, Seq<(Positive<int> Count, Positive<decimal> Price)> Lines) : Order;
     public sealed record Placed(Draft Cart, DateTimeOffset At) : Order;
-    public decimal Total => this switch {
-        Draft { Lines: var lines } => lines.Sum(static line => line.Count.To() * line.Price.To()),
-        Placed { Cart.Total: var total } => total,
-    };
+    public decimal Total
+        => this switch {
+            Draft { Lines: var lines } => lines.Sum(static line => line.Count.To() * line.Price.To()),
+            Placed { Cart.Total: var total } => total,
+        };
 }
 ```
 
@@ -57,6 +57,7 @@ public static class Orders {
 ## [03]-[BRANCHING]
 
 Bodies are single expressions, and each choice is a checked case, table row, composed predicate, or item delegate:
+- Expression bodies join their signature where both fit one line of `max_line_length`, else `=>` starts the next line, one indent in
 - Tuple switches are decision tables keyed by every condition the branch tests, a subsumed row failing (CS8510) and an uncovered one warning (CS8509)
 - Values every row reads bind ahead of the table, a host call one row needs sits in its `when`, and a step after the `switch` applies what rows share
 - Predicates compose as values under extension operators (`Large & not(Late)`), and `(When, Then)` rows read by `Find` replace first-match chains
@@ -88,11 +89,12 @@ public sealed partial class Tier {
     [UseDelegateFromConstructor]
     public partial decimal Shipping(decimal weight);
     public static Option<Tier> Routed(Order order) => Routes.Find(route => route.When(order)).Map(static route => route.Then);
-    public decimal Fee(Order order) => (order, Rate) switch {
-        (Order.Draft, _) => 0m,
-        (Order.Placed { At.DayOfWeek: DayOfWeek.Saturday or DayOfWeek.Sunday }, > 0m) => order.Total * Rate,
-        (Order.Placed, _) => Shipping(order.Total),
-    };
+    public decimal Fee(Order order)
+        => (order, Rate) switch {
+            (Order.Draft, _) => 0m,
+            (Order.Placed { At.DayOfWeek: DayOfWeek.Saturday or DayOfWeek.Sunday }, > 0m) => order.Total * Rate,
+            (Order.Placed, _) => Shipping(order.Total),
+        };
 }
 ```
 
@@ -117,10 +119,11 @@ Iteration is a named traversal taking its seed, step, and stop condition as argu
 public closed record Expr {
     public sealed record Num(decimal Amount) : Expr;
     public sealed record Add(Expr Left, Expr Right) : Expr;
-    public R Fold<R>(Func<decimal, R> num, Func<R, R, R> add) => this switch {
-        Num { Amount: var amount } => num(amount),
-        Add { Left: var left, Right: var right } => add(left.Fold(num, add), right.Fold(num, add)),
-    };
+    public R Fold<R>(Func<decimal, R> num, Func<R, R, R> add)
+        => this switch {
+            Num { Amount: var amount } => num(amount),
+            Add { Left: var left, Right: var right } => add(left.Fold(num, add), right.Fold(num, add)),
+        };
     public decimal Value => Fold(static amount => amount, static (left, right) => left + right);
     public int Depth => Fold(static _ => 1, static (left, right) => 1 + int.Max(left, right));
 }
@@ -166,11 +169,11 @@ Pure functions decide, `IO` and `Eff` describe, dependencies arrive as values, a
 public sealed record Fulfilment(Func<Id<Order>, IO<Option<Order.Draft>>> Draft, Func<Order, IO<Unit>> Save, IO<DateTimeOffset> Now) {
     public IO<Order.Placed> Place(Id<Order> id, Due due)
         => from found in Draft(id)
-        from draft in IO.lift(found.ToFin(new Rejected.Missing<Order>(id)))
-        from now in Now
-        from placed in Orders.Place<IO>(draft, due, now).As()
-        from _ in Save(placed).Retry(Schedule.exponential(TimeSpan.FromMilliseconds(50)) | Schedule.recurs(3))
-        select placed;
+           from draft in IO.lift(found.ToFin(new Rejected.Missing<Order>(id)))
+           from now in Now
+           from placed in Orders.Place<IO>(draft, due, now).As()
+           from _ in Save(placed).Retry(Schedule.exponential(TimeSpan.FromMilliseconds(50)) | Schedule.recurs(3))
+           select placed;
 }
 ```
 

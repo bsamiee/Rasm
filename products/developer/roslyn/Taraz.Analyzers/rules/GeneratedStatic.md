@@ -1,15 +1,19 @@
 # [TRZS1000]
 
-Suppresses `CA1000` findings on forms Taraz.Analyzers requires.
+Suppresses `CA1000` on static members of generic Thinktecture types and validation error factories.
 
-## [01]-[RULE]
+## [01]-[SUPPRESSES]
 
-| [INDEX] | [FIELD]    | [VALUE]                     |
-| :-----: | :--------- | :-------------------------- |
-|  [01]   | Name       | `GeneratedStatic`           |
-|  [02]   | Suppresses | `CA1000`                    |
-|  [03]   | Suppressor | `NestedUnionCaseSuppressor` |
+```csharp
+public sealed class Rejection<T> : IValidationError<Rejection<T>> {
+    public static Rejection<T> Create(string message) => new();
+}
+```
 
-## [02]-[SUPPRESSES]
+## [02]-[KEEPS]
 
-Thinktecture generates static factories and members on generic types. Its generated complex value objects also call the concrete `IValidationError<T>.Create` implementation to report a null member. This implementation is identified through the bound interface contract on the error type.
+```csharp
+public sealed class Rejection<T> : IValidationError<Rejection<T>> {
+    public static Rejection<T> Empty() => new();
+}
+```

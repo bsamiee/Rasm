@@ -8,43 +8,58 @@ namespace Taraz.Analyzers.Tests.Code.Members;
 
 public sealed class MissingAccessorTargetTests : CSharpAnalyzerVerifier<MissingAccessorTargetRule> {
     [Fact]
-    public Task ComparesNamesKindsAndCountsWithTheReferencedAssembly() => VerifyAnalyzerAsync(
-        """
-        using System.Runtime.CompilerServices;
-        using LanguageExt;
-        using LanguageExt.Common;
-        using MathNet.Numerics.Random;
+    public Task ReportsAccessorsWhoseNameKindParametersOrResultMatchNoMember()
+        => VerifyAnalyzerAsync(
+            """
+            using System.Runtime.CompilerServices;
+            using MathNet.Numerics.Random;
 
-        internal sealed class Local {
-            private int _held = 1;
+            internal static class Accessors {
+                [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_position")]
+                internal static extern ref int {|TRZ3041:Position|}(MersenneTwister source);
 
-            internal int Held => _held;
-        }
+                [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_mti")]
+                internal static extern ref long {|TRZ3041:Widened|}(MersenneTwister source);
 
-        internal static class Accessors {
-            [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_mti")]
-            internal static extern ref int Index(MersenneTwister source);
+                [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "DoSample")]
+                internal static extern double {|TRZ3041:Sampled|}(MersenneTwister source, int count);
 
-            [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_position")]
-            internal static extern ref int {|TRZ3041:Position|}(MersenneTwister source);
+                [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "DoSample")]
+                internal static extern float {|TRZ3041:Narrowed|}(MersenneTwister source);
 
-            [UnsafeAccessor(UnsafeAccessorKind.Method)]
-            internal static extern double DoSample(MersenneTwister source);
+                [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+                internal static extern MersenneTwister {|TRZ3041:Made|}(int a, int b, int c, int d, int e);
 
-            [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "DoSample")]
-            internal static extern double {|TRZ3041:Sampled|}(MersenneTwister source, int count);
+                [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "Missing")]
+                internal static extern void {|TRZ3041:Named|}([UnsafeAccessorType("MathNet.Numerics.Random.MersenneTwister, MathNet.Numerics")] object? owner);
+            }
+            """);
 
-            [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-            internal static extern MersenneTwister {|TRZ3041:Made|}(int a, int b, int c, int d, int e);
+    [Fact]
+    public Task KeepsAccessorsMatchingPrivateMembersAndTargetsWithoutPrivateMembers()
+        => VerifyAnalyzerAsync(
+            """
+            using System.Runtime.CompilerServices;
+            using MathNet.Numerics.Random;
 
-            [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "Missing")]
-            internal static extern void {|TRZ3041:Named|}([UnsafeAccessorType("MathNet.Numerics.Random.MersenneTwister, MathNet.Numerics")] object? owner);
+            internal sealed class Local {
+                private int _held = 1;
 
-            [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_size")]
-            internal static extern ref int Reference(System.Collections.Generic.List<int> source);
+                internal int Held => _held;
+            }
 
-            [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_other")]
-            internal static extern ref int Sourced(Local source);
-        }
-        """);
+            internal static class Accessors {
+                [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_mti")]
+                internal static extern ref int Index(MersenneTwister source);
+
+                [UnsafeAccessor(UnsafeAccessorKind.Method)]
+                internal static extern double DoSample(MersenneTwister source);
+
+                [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_size")]
+                internal static extern ref int Reference(System.Collections.Generic.List<int> source);
+
+                [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_other")]
+                internal static extern ref int Sourced(Local source);
+            }
+            """);
 }

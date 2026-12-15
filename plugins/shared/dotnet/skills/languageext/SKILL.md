@@ -86,8 +86,8 @@ Recovery is a function from an error to the same result type, selected by code, 
 
 ```csharp
 internal static class Recovery {
-    public static IO<string> Read(string path) =>
-        IO.lift(() => File.ReadAllText(path)).Catch(static error => error.HasException<FileNotFoundException>(), _ => IO.fail<string>(new Rejected.Missing<string>(path)));
+    public static IO<string> Read(string path)
+        => IO.lift(() => File.ReadAllText(path)).Catch(static error => error.HasException<FileNotFoundException>(), _ => IO.fail<string>(new Rejected.Missing<string>(path)));
     public static IO<A> Cached<A>(IO<A> load, A cached) => +(load | @catch(static error => error.IsType<Rejected>(), _ => IO.pure(cached)));
     public static Fin<A> Defaulted<A>(Fin<A> value, Fin<A> fallback) => +value.Catch(Errors.TimedOut, _ => fallback);
 }
@@ -102,10 +102,10 @@ internal static class Recovery {
 
 ```csharp
 internal static class Guards {
-    public static Fin<int> Even(string text) =>
-        from value in parseInt(text).ToFin(Errors.ParseError(text))
-        from _ in guard<Error>(int.IsEvenInteger(value), () => new Rejected.Invalid<int>(value))
-        select value;
+    public static Fin<int> Even(string text)
+        => from value in parseInt(text).ToFin(Errors.ParseError(text))
+           from _ in guard<Error>(int.IsEvenInteger(value), () => new Rejected.Invalid<int>(value))
+           select value;
 }
 ```
 
@@ -144,8 +144,8 @@ internal static class Construction {
 ```csharp
 internal static class Leases {
     public static IO<A> Queried<A>(Func<DbConnection> open, Func<DbConnection, IO<A>> query) => use(open).Bind(query).Bracket();
-    public static IO<A> Joined<A>(Func<string, DbConnection> open, Func<Seq<DbConnection>, IO<A>> query, Seq<string> sources) =>
-        sources.Each(source => use(() => open(source))).Bind(query).Bracket();
+    public static IO<A> Joined<A>(Func<string, DbConnection> open, Func<Seq<DbConnection>, IO<A>> query, Seq<string> sources)
+        => sources.Each(source => use(() => open(source))).Bind(query).Bracket();
 }
 ```
 
@@ -163,15 +163,14 @@ internal static class Leases {
 
 ```csharp
 internal static class Loops {
-    public static IO<Seq<B>> Each<A, B>(this Seq<A> items, Func<A, IO<B>> step) =>
-        IO.liftVAsync(async env => toSeq(await items.ToAsyncEnumerable().Select((A item, CancellationToken _) => step(item).RunAsync(env)).ToArrayAsync(env.Token)));
+    public static IO<Seq<B>> Each<A, B>(this Seq<A> items, Func<A, IO<B>> step)
+        => IO.liftVAsync(async env => toSeq(await items.ToAsyncEnumerable().Select((A item, CancellationToken _) => step(item).RunAsync(env)).ToArrayAsync(env.Token)));
 }
 
 internal static class Concurrency {
-    public static IO<Seq<B>> Bounded<A, B>(int width, Func<A, IO<B>> work, Seq<A> items) =>
-        toSeq(items.Chunk(width)).Each(chunk => toSeq(chunk).Traverse(work).As()).Map(static chunks => chunks.Flatten());
-    public static IO<(Seq<Error> Fails, Seq<B> Succs)> BestEffort<A, B>(Func<A, IO<B>> work, Seq<A> items) =>
-        items.Map<K<IO, B>>(item => work(item)).PartitionFallible().As();
+    public static IO<Seq<B>> Bounded<A, B>(int width, Func<A, IO<B>> work, Seq<A> items)
+        => toSeq(items.Chunk(width)).Each(chunk => toSeq(chunk).Traverse(work).As()).Map(static chunks => chunks.Flatten());
+    public static IO<(Seq<Error> Fails, Seq<B> Succs)> BestEffort<A, B>(Func<A, IO<B>> work, Seq<A> items) => items.Map<K<IO, B>>(item => work(item)).PartitionFallible().As();
 }
 ```
 
@@ -185,10 +184,9 @@ internal static class Concurrency {
 
 ```csharp
 internal static class Recursion {
-    public static IO<S> Until<S>(Func<S, bool> done, Func<S, IO<S>> step, S initial) =>
-        +Monad.recur<IO, S, S>(initial, state => done(state) ? IO.pure(Next.Done<S, S>(state)) : step(state).Map(Next.Loop<S, S>));
-    public static IO<Option<A>> Awaited<A>(Duration spacing, IO<Option<A>> read) =>
-        read.RepeatUntil(Schedule.spaced(spacing.ToTimeSpan()), static found => found.IsSome);
+    public static IO<S> Until<S>(Func<S, bool> done, Func<S, IO<S>> step, S initial)
+        => +Monad.recur<IO, S, S>(initial, state => done(state) ? IO.pure(Next.Done<S, S>(state)) : step(state).Map(Next.Loop<S, S>));
+    public static IO<Option<A>> Awaited<A>(Duration spacing, IO<Option<A>> read) => read.RepeatUntil(Schedule.spaced(spacing.ToTimeSpan()), static found => found.IsSome);
 }
 ```
 
@@ -202,8 +200,8 @@ internal static class Recursion {
 
 ```csharp
 internal static class Schedules {
-    public static Schedule Backoff(Duration seed, Duration ceiling, int attempts) =>
-        Schedule.exponential(seed.ToTimeSpan()) | Schedule.maxDelay(ceiling.ToTimeSpan()) | Schedule.jitter() | Schedule.recurs(attempts);
+    public static Schedule Backoff(Duration seed, Duration ceiling, int attempts)
+        => Schedule.exponential(seed.ToTimeSpan()) | Schedule.maxDelay(ceiling.ToTimeSpan()) | Schedule.jitter() | Schedule.recurs(attempts);
 }
 ```
 
@@ -217,10 +215,10 @@ internal sealed record AppRuntime(ConsoleIO Console) : Has<Eff<AppRuntime>, Cons
 }
 
 internal static class Prompts {
-    public static Eff<RT, string> Ask<RT>(string prompt) where RT : Has<Eff<RT>, ConsoleIO> =>
-        from _ in Console<RT>.writeLine(prompt)
-        from line in Console<RT>.readLine
-        select line;
+    public static Eff<RT, string> Ask<RT>(string prompt) where RT : Has<Eff<RT>, ConsoleIO>
+        => from _ in Console<RT>.writeLine(prompt)
+           from line in Console<RT>.readLine
+           select line;
 }
 ```
 
@@ -277,12 +275,10 @@ Folds read state and value as separate arguments in their step, and as one `(Sta
 
 ```csharp
 internal static class Folds {
-    public static A WhileUnder<A>(A limit, Seq<A> values) where A : INumber<A> =>
-        values.FoldWhile(A.Zero, static (sum, value) => sum + value, pair => pair.State < limit);
-    public static Option<int> Counted(Seq<string> texts) =>
-        +texts.FoldM(0, static (sum, text) => parseInt(text).Map(count => sum + count));
-    public static Seq<(A Value, A Total)> Running<A>(Seq<A> values) where A : INumber<A> =>
-        values.Zip(values.Scan(A.Zero, static (sum, value) => sum + value).Tail, static (value, total) => (value, total)).Strict();
+    public static A WhileUnder<A>(A limit, Seq<A> values) where A : INumber<A> => values.FoldWhile(A.Zero, static (sum, value) => sum + value, pair => pair.State < limit);
+    public static Option<int> Counted(Seq<string> texts) => +texts.FoldM(0, static (sum, text) => parseInt(text).Map(count => sum + count));
+    public static Seq<(A Value, A Total)> Running<A>(Seq<A> values) where A : INumber<A>
+        => values.Zip(values.Scan(A.Zero, static (sum, value) => sum + value).Tail, static (value, total) => (value, total)).Strict();
 }
 ```
 
@@ -330,8 +326,8 @@ Shared state changes through a pure function the type reruns on conflict:
 internal static class SharedState {
     public static int Capped(Atom<int> counter, int limit) => counter.SwapMaybe(count => Some(count + 1).Filter(next => next <= limit));
     public static Unit BumpOrStart(AtomHashMap<string, int> registry, string key) => registry.SwapKey(key, static count => count.Map(static held => held + 1) | Some(1));
-    public static (decimal Source, decimal Target) Move(Ref<decimal> source, Ref<decimal> target, decimal amount) =>
-        atomic(() => (Source: swap(source, balance => balance - amount), Target: commute(target, balance => balance + amount)), Isolation.Serialisable);
+    public static (decimal Source, decimal Target) Move(Ref<decimal> source, Ref<decimal> target, decimal amount)
+        => atomic(() => (Source: swap(source, balance => balance - amount), Target: commute(target, balance => balance + amount)), Isolation.Serialisable);
 }
 ```
 

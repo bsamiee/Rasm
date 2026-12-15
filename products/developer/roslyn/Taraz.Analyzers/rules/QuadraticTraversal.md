@@ -1,28 +1,15 @@
 # [TRZ1027]
 
-`Seq.TraverseM` over `IO` builds a quadratic chain of binds.
+`Seq.TraverseM` under `IO` wraps every earlier step again for each element, so traverse once with an ordered loop sharing the `EnvIO`.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `QuadraticTraversal`             |
-|  [02]   | Category | `Code.LanguageExt`               |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `QuadraticTraversalRule`         |
-|  [05]   | Code fix | None                             |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+internal static IO<Seq<int>> Sizes(Seq<string> names, Func<string, IO<int>> size) => names.TraverseM(size).As();
+```
 
-## [02]-[REFUSES]
+## [02]-[KEEPS]
 
-`seq.TraverseM(f)` with `f` returning `IO` binds each step inside every step before it. The nested continuations make allocation grow quadratically. Traverse the sequence once, awaiting each step in order with the same `EnvIO`. Preserve cancellation, short-circuiting, and the lifetime of resources acquired with `use`. A method signature alone cannot guarantee these properties, so this rule offers no automatic replacement.
-
-`Option.TraverseM` runs one effect. `Traverse` allows concurrency. `TraverseM` under `Fin` is linear. The rule reports none of them.
-
-## [03]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}` wraps every earlier step again. Use an ordered, linear traversal that shares the `IO` environment
+```csharp
+internal static IO<Seq<int>> Sizes(Seq<string> names, Func<string, IO<int>> size) => names.Traverse(size).As();
 ```

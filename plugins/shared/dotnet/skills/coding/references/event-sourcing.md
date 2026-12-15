@@ -30,16 +30,16 @@ internal closed record Entry {
     internal sealed record Active(string Code, decimal Balance, decimal Limit) : Entry;
     internal sealed record Frozen(Active Held) : Entry;
 
-    public Entry Applied(Event change) =>
-        (this, change) switch {
+    public Entry Applied(Event change)
+        => (this, change) switch {
             (Active active, Event.Credited { Amount: var amount }) => active with { Balance = active.Balance + amount },
             (Active active, Event.Debited { Amount: var amount }) => active with { Balance = active.Balance - amount },
             (Active active, Event.Frozen) => new Frozen(active),
             (Frozen, _) or (_, Event.Created) => this,
         };
 
-    public static Option<Entry> Rebuilt(Seq<Event> history) =>
-        history.Head
+    public static Option<Entry> Rebuilt(Seq<Event> history)
+        => history.Head
             .Bind(static head => head switch { Event.Created created => Some<Entry>(new Active(created.Code, 0m, created.Limit)), _ => None })
             .Map(first => history.Tail.Fold(first, static (entry, change) => entry.Applied(change)));
 }
@@ -54,16 +54,16 @@ Commands are requests a rule can reject. The rule returns its event, and the wor
 
 ```csharp
 internal sealed record Histories(Func<Id<Entry>, IO<Seq<Event>>> Load, Func<Id<Entry>, Event, IO<Unit>> Save) {
-    public IO<Entry> Debit(Id<Entry> id, decimal amount, string target) =>
-        from valid in IO.lift(Positive<decimal>.From(amount))
-        from history in Load(id)
-        from entry in IO.lift(Entry.Rebuilt(history).ToFin(new Rejected.Missing<Id<Entry>>(id)))
-        from change in IO.lift(Debited(entry, valid.To(), target))
-        from _ in Save(id, change)
-        select entry.Applied(change);
+    public IO<Entry> Debit(Id<Entry> id, decimal amount, string target)
+        => from valid in IO.lift(Positive<decimal>.From(amount))
+           from history in Load(id)
+           from entry in IO.lift(Entry.Rebuilt(history).ToFin(new Rejected.Missing<Id<Entry>>(id)))
+           from change in IO.lift(Debited(entry, valid.To(), target))
+           from _ in Save(id, change)
+           select entry.Applied(change);
 
-    private static Fin<Event> Debited(Entry entry, decimal amount, string target) =>
-        entry switch {
+    private static Fin<Event> Debited(Entry entry, decimal amount, string target)
+        => entry switch {
             Entry.Active { Balance: var balance, Limit: var limit } when balance - amount >= limit => new Event.Debited(amount, target),
             Entry.Active { Balance: var balance } => new Rejected.Invalid<(decimal, decimal)>((balance, amount)),
             Entry.Frozen => new Rejected.Invalid<Entry>(entry),
@@ -83,8 +83,8 @@ Query views derive from history: `Fold` computes totals, `Choose` keeps the even
 internal sealed record Recorded(Id<Entry> Entry, Instant At, Event Event);
 
 internal static class Statements {
-    public static Seq<(Instant At, decimal Amount)> Rows(Interval period, Seq<Recorded> history) =>
-        history.Filter(recorded => period.Contains(recorded.At)).Choose(static recorded => recorded.Event switch {
+    public static Seq<(Instant At, decimal Amount)> Rows(Interval period, Seq<Recorded> history)
+        => history.Filter(recorded => period.Contains(recorded.At)).Choose(static recorded => recorded.Event switch {
             Event.Credited { Amount: var amount } => Some((recorded.At, amount)),
             Event.Debited { Amount: var amount } => Some((recorded.At, -amount)),
             Event.Created or Event.Frozen => None,

@@ -6,7 +6,7 @@ namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class HostModeTests : CSharpAnalyzerVerifier<HostModeRule> {
+public sealed class HostModeTests : CSharpCodeFixVerifier<HostModeRule> {
     [Fact]
     public Task ReportsTheMainFrameFlagOnlyWhenItDecidesDispatch()
         => VerifyAnalyzerAsync("""
@@ -105,6 +105,61 @@ public sealed class HostModeTests : CSharpAnalyzerVerifier<HostModeRule> {
             }
         }
         """,
-        Diagnostic("TRZ2025").WithLocation(0).WithArguments("Dialog.ShowModal"),
-        Diagnostic("TRZ2025").WithLocation(1).WithArguments("Error.ShowModal"));
+        Diagnostic("TRZ2025").WithLocation(0).WithArguments("Dialog.ShowModal", "RhinoApp.IsRunningHeadless"),
+        Diagnostic("TRZ2025").WithLocation(1).WithArguments("Error.ShowModal", "RhinoApp.IsRunningBatchMode"));
+
+    [Fact]
+    public Task SwapsTheOneModeTestForTheUnattendedTest()
+        => VerifyCodeFixAsync("""
+        using Eto.Forms;
+        using Rhino;
+
+        internal static class Prompts {
+            internal static void MissesBatch(Dialog notice) {
+                if (RhinoApp.IsRunningHeadless) return;
+                {|#0:notice.ShowModal()|};
+            }
+
+            internal static void MissesHeadless(Dialog notice) {
+                if (RhinoApp.IsRunningBatchMode == false)
+                    {|#1:notice.ShowModal()|};
+            }
+        }
+        """,
+        [
+            Diagnostic("TRZ2025").WithLocation(0).WithArguments("Dialog.ShowModal", "RhinoApp.IsRunningHeadless"),
+            Diagnostic("TRZ2025").WithLocation(1).WithArguments("Dialog.ShowModal", "RhinoApp.IsRunningBatchMode"),
+        ],
+        """
+        using Eto.Forms;
+        using Rhino;
+
+        internal static class Prompts {
+            internal static void MissesBatch(Dialog notice) {
+                if (RhinoApp.IsRunningUnattended) return;
+                notice.ShowModal();
+            }
+
+            internal static void MissesHeadless(Dialog notice) {
+                if (RhinoApp.IsRunningUnattended == false)
+                    notice.ShowModal();
+            }
+        }
+        """);
+
+    [Fact]
+    public Task ReportsWithoutAFixWhenTwoModeTestsShareTheMember()
+        => VerifyUnfixedAsync("""
+        using Eto.Forms;
+        using Rhino;
+
+        internal static class Prompts {
+            internal static void Logged(Dialog notice) {
+                RhinoApp.WriteLine(RhinoApp.IsRunningBatchMode ? "batch" : "interactive");
+                if (RhinoApp.IsRunningHeadless) return;
+                {|#0:notice.ShowModal()|};
+            }
+        }
+        """,
+        Diagnostic("TRZ2025").WithLocation(0).WithArguments("Dialog.ShowModal", "RhinoApp.IsRunningHeadless"));
 }

@@ -1,5 +1,7 @@
 using System.Reflection;
+using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Testing;
 using Thinktecture.CodeAnalysis.SmartEnums;
 
@@ -20,21 +22,16 @@ public static class AdditionalMetadataReferences {
         .Where(static reference => reference.Key.StartsWith("AdditionalReference.", StringComparison.Ordinal))
         .Select(static reference => MetadataReference.CreateFromFile(reference.Value))];
 
+    public static ImmutableArray<DiagnosticAnalyzer> Analyzers { get; } = [.. s_stated
+        .Where(static analyzer => analyzer.Key.StartsWith("AdditionalAnalyzer.", StringComparison.Ordinal))
+        .SelectMany(static analyzer => AssemblyLoadContext.Default.LoadFromAssemblyPath(analyzer.Value).GetExportedTypes())
+        .Where(static type => !type.IsAbstract && type.IsDefined(typeof(DiagnosticAnalyzerAttribute), inherit: false))
+        .Select(Activator.CreateInstance)
+        .OfType<DiagnosticAnalyzer>()];
+
     public static ImmutableArray<Type> Generators { get; } = [.. typeof(SmartEnumSourceGenerator).Assembly.GetExportedTypes()
         .Where(static type => type.IsDefined(typeof(GeneratorAttribute), inherit: false))];
 
     public static ImmutableArray<MetadataReference> Without(Assembly assembly)
         => Packages.Remove(Packages.Single(reference => string.Equals(Path.GetFileName(reference.Display), assembly.ManifestModule.Name, StringComparison.Ordinal)));
-
-    internal static void Configure(AnalyzerTest<DefaultVerifier> test) {
-        test.ReferenceAssemblies = Framework;
-        test.DisabledDiagnostics.AddRange(["CS1701", "CS1702"]);
-        test.TestState.DocumentationMode = DocumentationMode.Parse;
-        test.CompilerDiagnostics = CompilerDiagnostics.Warnings;
-    }
-
-    internal static Solution AddPackages(Solution solution, ImmutableArray<MetadataReference> packages)
-        => packages.IsEmpty
-            ? solution
-            : solution.ProjectIds.Aggregate(solution, (current, id) => current.AddMetadataReferences(id, packages));
 }

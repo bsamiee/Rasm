@@ -1,26 +1,25 @@
 # [TRZ3009]
 
-Qualified name around a project declaration, rename the declaration.
+Project declaration hides a package name, rename the declaration.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `ShadowedName`                   |
-|  [02]   | Category | `Code.CSharp`                    |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `QualifiedNameRule`              |
-|  [05]   | Code fix | None                             |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+using LanguageExt;
+using static LanguageExt.Prelude;
 
-## [02]-[REFUSES]
+internal static class Painter {
+    internal static Unit Painted(int unit) => Prelude.unit;
+}
+```
 
-Rename each project type, member, parameter, or local shadowing a package or statically imported name, then import its owner.
+## [02]-[KEEPS]
 
-## [03]-[MESSAGE]
+```csharp
+using System.Drawing;
+using Eto.Drawing;
 
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}` is qualified around project declaration `{1}`, rename `{1}` and import `{2}`
+internal static class Palette {
+    internal static System.Drawing.Color Red => System.Drawing.Color.Red;
+}
 ```

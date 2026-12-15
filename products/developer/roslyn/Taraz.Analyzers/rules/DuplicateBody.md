@@ -1,42 +1,23 @@
 # [TRZ3037]
 
-Share a nonpublic method implementation when another method in the same type performs the same operations.
+Repeated method implementation.
 
-## [01]-[RULE]
-
-| [INDEX] | [FIELD]  | [VALUE]                     |
-| :-----: | :------- | :-------------------------- |
-|  [01]   | Name     | `DuplicateBody`             |
-|  [02]   | Category | `Code.CSharp`               |
-|  [03]   | Severity | Error                       |
-|  [04]   | Analyzer | `DuplicateBodyRule`         |
-|  [05]   | Code fix | None                        |
-|  [06]   | Reported | At the end of a compilation |
-
-## [02]-[REFUSES]
-
-Matching follows local and parameter declarations through their uses in patterns, copies, and expressions. Overloads, selected members, conversions, constants, and evaluation order must agree. Calls to `MethodBase.GetCurrentMethod` read method identity.
+## [01]-[REPORTS]
 
 ```csharp
-internal static class Tiles {
-    private static int Row(int position, int stride) {
-        var rounded = position + stride - 1;
-        return rounded / stride;
-    }
+internal sealed class Prices {
+    private static decimal Gross(decimal net, decimal rate) => decimal.Round(net * (1m + rate), 2);
 
-    private static int Band(int offset, int width) {
-        var end = offset + width - 1;
-        return end / width;
-    }
+    private static decimal Total(decimal amount, decimal tax) => decimal.Round(amount * (1m + tax), 2);
 }
 ```
 
-Call one method for both results. Different public contracts can keep their entry points.
+## [02]-[KEEPS]
 
-## [03]-[MESSAGE]
+```csharp
+internal sealed class Prices {
+    private static decimal Gross(decimal net, decimal rate) => decimal.Round(net * (1m + rate), 2);
 
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}` repeats the implementation of `{1}`, share the implementation
+    private static decimal Floor(decimal amount, decimal tax) => decimal.Floor(amount * (1m + tax));
+}
 ```

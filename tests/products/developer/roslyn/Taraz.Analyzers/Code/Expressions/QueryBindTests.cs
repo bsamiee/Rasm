@@ -24,11 +24,6 @@ public sealed class QueryBindTests : CSharpCodeFixVerifier<QueryBindRule> {
                 => {|TRZ3121:from item in source
                    from value in IO.pure(item + 1)
                    select value|};
-
-            internal static IO<int> Then(IO<int> source, IO<int> next)
-                => {|TRZ3121:from item in source
-                   from value in /* deferred */ next
-                   select value|};
         }
         """,
         """
@@ -41,9 +36,19 @@ public sealed class QueryBindTests : CSharpCodeFixVerifier<QueryBindRule> {
 
             internal static IO<int> Next(IO<int> source)
                 => source.Bind(static item => IO.pure(item + 1));
+        }
+        """);
 
+    [Fact]
+    public Task ReportsWithoutAFixAQueryHoldingACommentOutsideItsOperands() => VerifyUnfixedAsync(
+        """
+        using LanguageExt;
+
+        internal static class Steps {
             internal static IO<int> Then(IO<int> source, IO<int> next)
-                => source.Bind(item => /* deferred */ next);
+                => {|TRZ3121:from item in source
+                   from value in /* deferred */ next
+                   select value|};
         }
         """);
 

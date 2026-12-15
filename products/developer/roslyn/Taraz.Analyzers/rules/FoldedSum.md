@@ -2,27 +2,19 @@
 
 Fold restates a sum, call `Sum`.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `FoldedSum`                      |
-|  [02]   | Category | `Code.CSharp`                    |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `FoldedSumRule`                  |
-|  [05]   | Code fix | `TarazCodeFix`                   |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+internal static class Totals {
+    internal static decimal Total(Seq<decimal> values) => values.Fold(0m, static (sum, item) => sum + item);
+}
+```
 
-## [02]-[REFUSES]
+## [02]-[KEEPS]
 
-Seeded `Fold` and `Aggregate` restate `Sum` when its overload preserves the result type, zero seed, and accumulation.
-
-`Sum` checks integer overflow and accumulates `float` values in `double`. Unchecked integer folds and single-precision folds retain their arithmetic.
-
-## [03]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}` restates a sum, write `{1}.Sum({2} => {3})`
+```csharp
+internal static class Totals {
+    internal static int Wrapping(IEnumerable<int> values) => values.Aggregate(0, static (sum, item) => unchecked(sum + item));
+    internal static float Single(IEnumerable<float> values) => values.Aggregate(0f, static (sum, item) => sum + item);
+}
 ```

@@ -6,9 +6,34 @@ namespace Taraz.Analyzers.Tests.Code;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ClockProjectionTests : CSharpAnalyzerVerifier<TemplateRule> {
+public sealed class ClockProjectionTests : CSharpCodeFixVerifier<TemplateRule> {
     [Fact]
-    public Task ReportsDirectInstantAndZoneProjections() => VerifyAnalyzerAsync(
+    public Task ReportsAClockBuiltForOneInstant() => VerifyCodeFixAsync(
+        """
+        using System;
+        using NodaTime;
+        using NodaTime.Extensions;
+
+        internal static class Timeline {
+            internal static Instant Wrapped(TimeProvider clock) => {|TRZ3031:clock.ToClock().GetCurrentInstant()|};
+
+            internal static Instant Static(TimeProvider clock) => {|TRZ3031:Instant.FromDateTimeOffset(clock.GetUtcNow())|};
+        }
+        """,
+        """
+        using System;
+        using NodaTime;
+        using NodaTime.Extensions;
+
+        internal static class Timeline {
+            internal static Instant Wrapped(TimeProvider clock) => clock.GetCurrentInstant();
+
+            internal static Instant Static(TimeProvider clock) => clock.GetCurrentInstant();
+        }
+        """);
+
+    [Fact]
+    public Task ReportsReadsWhoseProjectionNamesWhatTheFileLacksWithoutAFix() => VerifyUnfixedAsync(
         """
         using System;
         using NodaTime;
@@ -16,18 +41,17 @@ public sealed class ClockProjectionTests : CSharpAnalyzerVerifier<TemplateRule> 
 
         internal sealed class ReadingClock : TimeProvider {
             public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
+
             internal Instant Offset() => {|TRZ3031:GetUtcNow().ToInstant()|};
         }
 
         internal static class Timeline {
-            internal static Instant Wrapped(TimeProvider clock) => {|TRZ3031:clock.ToClock().GetCurrentInstant()|};
-            internal static Instant Static(TimeProvider clock) => {|TRZ3031:Instant.FromDateTimeOffset(clock.GetUtcNow())|};
             internal static DateTimeZone Zone(TimeProvider clock) => {|TRZ3031:clock.ToZonedClock().Zone|};
         }
         """);
 
     [Fact]
-    public Task PreservesClockLifetimesAndZonePolicy() => VerifyAnalyzerAsync(
+    public Task KeepsClockLifetimesAndZonePolicy() => VerifyAnalyzerAsync(
         """
         using System;
         using NodaTime;

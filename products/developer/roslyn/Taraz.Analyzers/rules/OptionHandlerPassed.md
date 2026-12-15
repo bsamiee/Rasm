@@ -2,25 +2,14 @@
 
 `Match` passing one case through, call the one-handler member.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `OptionHandlerPassed`            |
-|  [02]   | Category | `Code.LanguageExt`               |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `OptionHandlerRule`              |
-|  [05]   | Code fix | `TarazCodeFix`                   |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+internal static string Named(Option<string> value) => value.Match(Some: static held => held, None: static () => "fallback");
+```
 
-## [02]-[REFUSES]
+## [02]-[KEEPS]
 
-Call a member taking the non-identity handler alone with `Match` result type over `Match` with an identity handler.
-
-## [03]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}` returns `{1}` value unchanged, write `{2}`
+```csharp
+internal static string Trimmed(Option<string> value) => value.Match(Some: static held => held.Trim(), None: static () => "fallback");
 ```

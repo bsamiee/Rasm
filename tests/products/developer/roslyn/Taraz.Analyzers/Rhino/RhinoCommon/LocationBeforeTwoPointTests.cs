@@ -8,7 +8,7 @@ namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
 public sealed class LocationBeforeTwoPointTests : CSharpAnalyzerVerifier<LocationBeforeTwoPointRule> {
     [Fact]
-    public Task FollowsViewportIdentityAndDetectsPathsLeavingTheLocationOverwritten()
+    public Task ReportsALocationLeftBeforeTheProjectionOnAPathOut()
         => VerifyAnalyzerAsync("""
         using Rhino.Display;
         using Rhino.Geometry;
@@ -22,6 +22,22 @@ public sealed class LocationBeforeTwoPointTests : CSharpAnalyzerVerifier<Locatio
                 return changed;
             }
 
+            internal static bool MainViewport(RhinoView view, Point3d position) {
+                view.MainViewport.SetCameraLocation(position, true);
+                return {|#1:view.MainViewport.ChangeToTwoPointPerspectiveProjection(10)|};
+            }
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("camera"),
+        Diagnostic().WithLocation(1).WithArguments("view.MainViewport"));
+
+    [Fact]
+    public Task KeepsALocationOnAnotherViewportAfterTheProjectionOrOnSomePaths()
+        => VerifyAnalyzerAsync("""
+        using Rhino.Display;
+        using Rhino.Geometry;
+
+        internal static class Views {
             internal static bool Distinct(RhinoViewport camera, RhinoViewport other, Point3d position) {
                 RhinoViewport selected = camera;
                 selected.SetCameraLocation(position, true);
@@ -37,11 +53,6 @@ public sealed class LocationBeforeTwoPointTests : CSharpAnalyzerVerifier<Locatio
                 return changed;
             }
 
-            internal static bool MainViewport(RhinoView view, Point3d position) {
-                view.MainViewport.SetCameraLocation(position, true);
-                return {|#1:view.MainViewport.ChangeToTwoPointPerspectiveProjection(10)|};
-            }
-
             internal static bool InSeparateBranches(RhinoViewport camera, Point3d position, bool place) {
                 if (!place) return camera.ChangeToTwoPointPerspectiveProjection(10);
                 camera.SetCameraLocation(position, true);
@@ -55,7 +66,5 @@ public sealed class LocationBeforeTwoPointTests : CSharpAnalyzerVerifier<Locatio
                 return changed;
             }
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("camera"),
-        Diagnostic().WithLocation(1).WithArguments("view.MainViewport"));
+        """);
 }

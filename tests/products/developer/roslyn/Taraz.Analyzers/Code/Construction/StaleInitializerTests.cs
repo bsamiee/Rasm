@@ -33,15 +33,17 @@ public sealed class StaleInitializerTests : CSharpCodeFixVerifier<StaleInitializ
         """);
 
     [Fact]
-    public Task ReportsStoredObjectsAndKeepsIndependentMembers() => VerifyAnalyzerAsync(
+    public Task ReportsStoredObjectsWithoutAFixAndKeepsIndependentMembers() => VerifyUnfixedAsync(
         """
         using System;
         using System.Collections.Generic;
+        using System.Linq;
 
         public sealed record Catalog(IReadOnlyList<string> Names) {
             private readonly Lazy<int> {|TRZ3038:_total|} = new(() => Names.Count);
 
             public int Total => _total.Value;
+            public IReadOnlyList<string> {|TRZ3038:Sorted|} { get; } = [.. Names.Order()];
             public Guid Id { get; } = Guid.NewGuid();
         }
 

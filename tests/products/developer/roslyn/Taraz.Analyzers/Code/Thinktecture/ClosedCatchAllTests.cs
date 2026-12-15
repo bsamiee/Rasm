@@ -159,7 +159,7 @@ public sealed class ClosedCatchAllTests : CSharpCodeFixVerifier<ClosedCatchAllRu
         Diagnostic().WithLocation(2).WithArguments("Conditional dispatch", "Scalar", "call generated `Switch`"));
 
     [Fact]
-    public Task NamesTheCasesACatchAllHidesOverClosedTypesAndUnions() => VerifyCodeFixAsync(
+    public Task DeletesOrNullsACatchAllOverClosedTypesAndUnions() => VerifyCodeFixAsync(
         $$"""
         {{Closed}}
         internal static class Switches {
@@ -173,11 +173,7 @@ public sealed class ClosedCatchAllTests : CSharpCodeFixVerifier<ClosedCatchAllRu
 
             internal static double Absent(Work? work) => work switch { Work.Supplied => 1d, Work.Data => 2d, {|#2:_ => 0d|} };
 
-            internal static double Missing(Work work) => work switch { Work.Frame => 1d, Work.Data { Size: > 1d } => 2d, {|#3:_ => 0d|} };
-
-            internal static int Wrapped(Source source) => source switch { int count => count, {|#4:_ => 0|} };
-
-            internal static int Bound(Source source) => source switch { string text => text.Length, int count => count, {|#5:var other => other.GetHashCode()|} };
+            internal static int Bound(Source source) => source switch { string text => text.Length, int count => count, {|#3:var other => other.GetHashCode()|} };
 
             internal static double Passed(Work work) => work switch { Work.Data data => data.Size, _ => Measured(work) };
 
@@ -196,9 +192,7 @@ public sealed class ClosedCatchAllTests : CSharpCodeFixVerifier<ClosedCatchAllRu
             Diagnostic().WithLocation(0).WithArguments("Catch-all arm", "Work", "delete it, as every case has an arm"),
             Diagnostic().WithLocation(1).WithArguments("Catch-all arm", "Work", "delete it, as every case has an arm"),
             Diagnostic().WithLocation(2).WithArguments("Catch-all arm", "Work", "write `null` in its place"),
-            Diagnostic().WithLocation(3).WithArguments("Catch-all arm", "Work", "write `Work.Guide or Work.Data` in its place"),
-            Diagnostic().WithLocation(4).WithArguments("Catch-all arm", "Source", "write `string` in its place"),
-            Diagnostic().WithLocation(5).WithArguments("Catch-all arm", "Source", "delete it, as every case has an arm"),
+            Diagnostic().WithLocation(3).WithArguments("Catch-all arm", "Source", "delete it, as every case has an arm"),
         ],
         $$"""
         {{Closed}}
@@ -211,10 +205,6 @@ public sealed class ClosedCatchAllTests : CSharpCodeFixVerifier<ClosedCatchAllRu
             };
 
             internal static double Absent(Work? work) => work switch { Work.Supplied => 1d, Work.Data => 2d, null => 0d };
-
-            internal static double Missing(Work work) => work switch { Work.Frame => 1d, Work.Data { Size: > 1d } => 2d, Work.Guide or Work.Data => 0d };
-
-            internal static int Wrapped(Source source) => source switch { int count => count, string => 0 };
 
             internal static int Bound(Source source) => source switch { string text => text.Length, int count => count };
 
@@ -231,6 +221,22 @@ public sealed class ClosedCatchAllTests : CSharpCodeFixVerifier<ClosedCatchAllRu
             private static double Measured(Work work) => work is Work.Data ? 1d : 0d;
         }
         """);
+
+    [Fact]
+    public Task NamesTheCasesACatchAllHidesWithoutAFix() => VerifyUnfixedAsync(
+        $$"""
+        {{Closed}}
+        internal static class Switches {
+            internal static double Missing(Work work) => work switch { Work.Frame => 1d, Work.Data { Size: > 1d } => 2d, {|#0:_ => 0d|} };
+
+            internal static double MissingOrAbsent(Work? work) => work switch { Work.Supplied => 1d, {|#1:_ => 0d|} };
+
+            internal static int Wrapped(Source source) => source switch { int count => count, {|#2:_ => 0|} };
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("Catch-all arm", "Work", "name `Work.Guide` and `Work.Data` in arms of their own"),
+        Diagnostic().WithLocation(1).WithArguments("Catch-all arm", "Work", "name `Work.Data` and `null` in arms of their own"),
+        Diagnostic().WithLocation(2).WithArguments("Catch-all arm", "Source", "name `string` in an arm of its own"));
 
     [Fact]
     public Task AsksForASwitchExpressionWhereTheCompilerChecksNoCoverage() => VerifyAnalyzerAsync(

@@ -4,7 +4,7 @@ is_global = true
 
 dotnet_analyzer_diagnostic.severity = error
 dotnet_diagnostic.CS1591.severity = none # Code files hold no comments, so public members carry no XML documentation
-dotnet_diagnostic.CS8524.severity = none # Asks for a discard arm, which hides members a later enum release adds from `CS8509`, and `TRZ3002` refuses catch-all arms
+dotnet_diagnostic.CS8524.severity = none # `TRZ3002` owns enum switches naming every member, and the discard arm the warning asks for hides a later member from `CS8509`
 dotnet_diagnostic.CS9236.severity = error
 
 # --- [DOTNET_ANALYZERS] -----------------------------------------------------------------
@@ -54,12 +54,12 @@ dotnet_code_quality.CA2241.try_determine_additional_string_formatting_methods_au
 
 # --- [IDE_ANALYZERS] --------------------------------------------------------------------
 
-dotnet_diagnostic.IDE0001.severity = error
-dotnet_diagnostic.IDE0002.severity = error
-dotnet_diagnostic.IDE0055.severity = none # hk step `dotnet-format` checks whitespace per file
+dotnet_diagnostic.IDE0001.severity = error # Owns qualified and `global::` names, and type arguments inference supplies
+dotnet_diagnostic.IDE0002.severity = error # Owns qualified member access
 dotnet_diagnostic.IDE0043.severity = none # `CA2241` owns format string arguments
+dotnet_diagnostic.IDE0055.severity = none # hk step `dotnet-format` owns whitespace, and `TRZ3050` the line an expression body's `=>` starts
 dotnet_diagnostic.IDE0058.severity = none # Keep expression statements with unused values free of discard assignments
-dotnet_diagnostic.IDE0072.severity = none # `TRZ3004` owns enum switch arms, and the rule asks for every member of an enum a discard arm already covers
+dotnet_diagnostic.IDE0072.severity = none # `TRZ3002` and `TRZ3004` own discard arms of enum switches, and the rule asks for every member such an arm covers
 dotnet_diagnostic.IDE0100.severity = none # `RCS1033` and `RCS1049` own comparisons with `bool` literals, a superset of the rule
 dotnet_diagnostic.IDE0120.severity = none # `RCS1077` owns LINQ chains one call replaces, a superset of the rule
 dotnet_diagnostic.IDE0121.severity = none # `RCS1077` owns LINQ chains one call replaces, a superset of the rule
@@ -106,7 +106,7 @@ dotnet_diagnostic.RMG096.severity = error
 
 dotnet_diagnostic.MA0001.severity = none # `CA1307` and `CA1310` own the rule
 dotnet_diagnostic.MA0005.severity = none # `CA1825` owns the rule
-dotnet_diagnostic.MA0007.severity = none # Measures a `with` expression from its receiver, so a one-line initializer after a multi-line receiver takes a comma. `TRZ3117` measures each list's own tokens
+dotnet_diagnostic.MA0007.severity = none # `TRZ3117` owns trailing commas by each list's own tokens, where the rule measures a `with` expression from its receiver
 dotnet_diagnostic.MA0008.severity = none # Reports each struct of more than one blittable field that lacks a layout attribute, though C# lays out every struct sequentially
 dotnet_diagnostic.MA0009.severity = none # Security analysis gates nothing, as `AnalysisLevelSecurity` turns its rules off
 dotnet_diagnostic.MA0010.severity = none # `CA1018` owns the rule
@@ -239,7 +239,7 @@ dotnet_diagnostic.RCS1174.severity = error
 dotnet_diagnostic.RCS1186.severity = none # Asks for a `Regex` instance where `SYSLIB1045` asks for the source generator
 dotnet_diagnostic.RCS1187.severity = none # `CA1802` owns the rule
 dotnet_diagnostic.RCS1194.severity = none # `CA1032` owns the rule
-dotnet_diagnostic.RCS1198.severity = error
+dotnet_diagnostic.RCS1198.severity = none # Reports a struct in an interpolated string whose handler takes it unboxed
 dotnet_diagnostic.RCS1203.severity = none # `CA1018` owns the rule
 dotnet_diagnostic.RCS1204.severity = none # `MA0019` owns the rule
 dotnet_diagnostic.RCS1206.severity = none # `IDE0031` owns the rule

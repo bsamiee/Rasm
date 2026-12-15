@@ -1,7 +1,8 @@
 <Project>
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Banned Symbols">
+    <ItemGroup Label="Symbol Lists">
         <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.Rhino.txt" />
+        <AdditionalFiles Include="$(MSBuildThisFileDirectory)DefinedOutputs.Rhino.txt" />
     </ItemGroup>
 </Project>

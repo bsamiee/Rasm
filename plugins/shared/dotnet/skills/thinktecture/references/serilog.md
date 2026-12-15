@@ -10,8 +10,8 @@
 
 ```csharp
 internal static class Logging {
-    public static Logger Create(TypesToRenderAsString renderAsString) =>
-        new LoggerConfiguration()
+    public static Logger Create(TypesToRenderAsString renderAsString)
+        => new LoggerConfiguration()
             .WriteTo.Console(outputTemplate: "{Message:j}{NewLine}", formatProvider: CultureInfo.InvariantCulture)
             .Destructure.UsingThinktectureRuntimeExtensions(renderAsString)
             .CreateLogger();
@@ -75,8 +75,8 @@ internal static class Families {
     private static readonly Amount Total = Amount.Create(99.95m);
     private static readonly Bounds Range = Bounds.Create(1m, 10m);
 
-    public static IO<Unit> Log(Logger logger, string stored) =>
-        IO.lift(() => Seq<(string Label, object Value)>(
+    public static IO<Unit> Log(Logger logger, string stored)
+        => IO.lift(() => Seq<(string Label, object Value)>(
                 ("keyed smart enum", Status.Get(stored)),
                 ("simple value object", Total),
                 ("union holding string", (AmountOrText)"pending"),

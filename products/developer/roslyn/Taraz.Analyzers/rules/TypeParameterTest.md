@@ -2,25 +2,24 @@
 
 Type test on a type parameter, declare a static virtual member.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `TypeParameterTest`              |
-|  [02]   | Category | `Code.CSharp`                    |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `TypeParameterTestRule`          |
-|  [05]   | Code fix | None                             |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+internal abstract record Stage;
+internal sealed record Dither(int Levels) : Stage;
 
-## [02]-[REFUSES]
+internal static class Stages {
+    internal static bool Dithered<TState>(TState state) where TState : Stage => state is Dither;
+    internal static bool Named<TState>() where TState : Stage => typeof(TState) == typeof(Dither);
+}
+```
 
-Static virtual constraint members replace type-parameter tests (pattern, `is`, `as`, `typeof` equality outside external overrides) for concrete project types.
+## [02]-[KEEPS]
 
-## [03]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}` tests `{1}` for concrete `{2}`, declare behavior as a static virtual member of the `{1}` constraint
+```csharp
+internal sealed class StageConverter<TState> : JsonConverter<TState> where TState : Stage {
+    public override bool CanConvert(Type typeToConvert) => typeof(TState) == typeof(Dither);
+    public override TState? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => null;
+    public override void Write(Utf8JsonWriter writer, TState value, JsonSerializerOptions options) { }
+}
 ```

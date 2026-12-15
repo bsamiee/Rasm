@@ -1,10 +1,8 @@
 using System.Collections.Immutable;
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
-using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Text;
 
@@ -13,11 +11,11 @@ namespace Taraz.Analyzers;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Semantics {
-    private static readonly ConditionalWeakTable<IOperation, ILookup<ISymbol, IOperation>> s_references = new();
 
     // --- [REPORTS]
 
-    internal static readonly SymbolDisplayFormat s_shown = SymbolDisplayFormat.MinimallyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+    internal static readonly SymbolDisplayFormat s_shown
+        = SymbolDisplayFormat.MinimallyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
     internal static Location Named(IOperation operation)
         => operation.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } syntax
@@ -26,17 +24,8 @@ internal static class Semantics {
 
     // --- [SYMBOLS]
 
-    internal static ImmutableArray<ISymbol> Declared(Compilation compilation, params string[] ids)
-        => [.. ids.SelectMany(id => DocumentationCommentId.GetSymbolsForDeclarationId(id, compilation))];
-
     internal static ImmutableArray<IMethodSymbol> Members(INamedTypeSymbol? owner, params ImmutableArray<string> names)
         => [.. names.SelectMany(name => owner?.GetMembers(name) ?? []).OfType<IMethodSymbol>()];
-
-    extension(WellKnownTypeProvider types) {
-        internal INamedTypeSymbol? Resolved(Type type) => type.FullName is { } name ? types.GetOrCreateTypeByMetadataName(name) : null;
-
-        internal ImmutableArray<INamedTypeSymbol> Present(params ImmutableArray<string> names) => [.. names.Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
-    }
 
     internal static bool Same(ISymbol? symbol, ISymbol? other) => symbol is not null && other is not null && DeclarationComparer.s_shared.Equals(symbol, other);
 
@@ -45,6 +34,16 @@ internal static class Semantics {
 
     internal static IEnumerable<T> Chain<T>(T? seed, Func<T, T?> next) where T : class {
         for (T? held = seed; held is not null; held = next(held)) yield return held;
+    }
+
+    internal static IEnumerable<TNode> Reached<TNode>(IEnumerable<TNode> seeds, Func<TNode, IEnumerable<TNode>> next, IEqualityComparer<TNode>? comparer = null) {
+        HashSet<TNode> seen = [with(comparer)];
+        Queue<TNode> pending = new(seeds.Where(seen.Add));
+        while (pending.Count > 0) {
+            TNode held = pending.Dequeue();
+            yield return held;
+            foreach (TNode found in next(held).Where(seen.Add)) pending.Enqueue(found);
+        }
     }
 
     internal static IEnumerable<ISymbol> Containers(ISymbol? symbol) => Chain(symbol, static held => held.ContainingSymbol);
@@ -56,27 +55,26 @@ internal static class Semantics {
 
     internal static bool Derives(ITypeSymbol? type, INamedTypeSymbol root) => Bases(type).Any(held => Same(held, root));
 
-    internal static AttributeData? Marked(ISymbol symbol, INamedTypeSymbol? attribute) => symbol.GetAttributes().FirstOrDefault(data => attribute is not null && Same(data.AttributeClass, attribute));
+    internal static AttributeData? Marked(ISymbol symbol, INamedTypeSymbol? attribute)
+        => symbol.GetAttributes().FirstOrDefault(data => attribute is not null && Same(data.AttributeClass, attribute));
 
-    internal static bool Spelled(AttributeSyntax attribute, ImmutableArray<INamedTypeSymbol> types)
-        => attribute.Name.GetLastToken().ValueText is var name && types.Any(type => type.Name.StartsWith(name, StringComparison.Ordinal) && type.Name.Length - name.Length is 0 or 9);
-
-    internal static bool Shipped(ISymbol? symbol, string assembly)
-        => symbol is not null && !Sourced(symbol) && string.Equals(symbol.ContainingAssembly.Identity.Name, assembly, StringComparison.Ordinal);
+    internal static bool Shipped(ISymbol? symbol, INamedTypeSymbol? package)
+        => symbol is not null && package is not null && !Sourced(symbol) && SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, package.ContainingAssembly);
 
     internal static bool Sourced(ISymbol symbol) => symbol.Locations.Any(static location => location.IsInSource);
 
-    internal static bool Befriended(Compilation compilation, AnalyzerOptions options)
-        => WellKnownTypeProvider.GetOrCreate(compilation).Resolved(typeof(InternalsVisibleToAttribute)) is var friend
-        && (options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue("build_property.TestAssemblyName", out string? named) ? named : null) is var tests
-        && compilation.Assembly.GetAttributes().Any(mark => Same(mark.AttributeClass, friend) && mark.ConstructorArguments is [{ Value: string name }]
+    internal static bool Befriended(Host host)
+        => host.Type(typeof(InternalsVisibleToAttribute)) is var friend
+        && (host.Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue("build_property.TestAssemblyName", out string? named) ? named : null) is var tests
+        && host.Compilation.Assembly.GetAttributes().Any(mark => Same(mark.AttributeClass, friend) && mark.ConstructorArguments is [{ Value: string name }]
             && !(AssemblyIdentity.TryParseDisplayName(name, out AssemblyIdentity? identity) && string.Equals(identity.Name, tests, StringComparison.OrdinalIgnoreCase)));
 
     internal static bool FixedDispatch(IMethodSymbol method)
         => method.IsSealed || method.ContainingType.IsSealed || method is { IsVirtual: false, IsOverride: false, IsAbstract: false };
 
     internal static bool Exposed(ISymbol symbol)
-        => symbol is IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: false } or IEventSymbol { ExplicitInterfaceImplementations.IsEmpty: false } or IMethodSymbol { ExplicitInterfaceImplementations.IsEmpty: false }
+        => symbol is IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: false } or IEventSymbol { ExplicitInterfaceImplementations.IsEmpty: false }
+            or IMethodSymbol { ExplicitInterfaceImplementations.IsEmpty: false }
         || Containers(symbol).TakeWhile(static held => held is not INamespaceSymbol)
             .All(static held => held.DeclaredAccessibility is Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal || held is IParameterSymbol);
 
@@ -85,15 +83,20 @@ internal static class Semantics {
         || (type is INamedTypeSymbol { TypeArguments: var arguments } && arguments.Any(argument => Mentions(argument, held)))
         || (type is IArrayTypeSymbol array && Mentions(array.ElementType, held));
 
-    internal static bool Implements(IMethodSymbol method, ISymbol member) => Same(method, member) || Same(method.ContainingType?.FindImplementationForInterfaceMember(member), method);
+    internal static bool Implements(IMethodSymbol method, ISymbol member)
+        => Same(method, member) || Same(method.ContainingType?.FindImplementationForInterfaceMember(member), method);
 
-    internal static bool Contracted(ISymbol member)
-        => member.ContainingType is { } owner && owner.AllInterfaces.SelectMany(static face => face.GetMembers())
-            .Any(contract => contract.Kind == member.Kind && Same(owner.FindImplementationForInterfaceMember(contract), member));
+    internal static IEnumerable<ISymbol> Contracts(ISymbol member)
+        => member.ContainingType is { TypeKind: not TypeKind.Interface } owner
+            ? owner.AllInterfaces.SelectMany(static face => face.GetMembers())
+                .Where(contract => contract.Kind == member.Kind && Same(owner.FindImplementationForInterfaceMember(contract), member))
+            : [];
 
-    internal static bool Fulfills(IMethodSymbol method, Func<ISymbol, bool> contract)
-        => Overridden(method).Any(contract)
-        || method.ContainingType.AllInterfaces.SelectMany(static face => face.GetMembers()).Any(member => contract(member) && Implements(method, member));
+    internal static bool Contracted(ISymbol member) => Contracts(member).Any();
+
+    internal static IEnumerable<ISymbol> Fulfilled(ISymbol member) => Overridden(member).SelectMany(static held => Contracts(held).Prepend(held));
+
+    internal static bool Fulfills(IMethodSymbol method, Func<ISymbol, bool> contract) => Fulfilled(method).Any(contract);
 
     internal static ISymbol Member(ISymbol symbol) => symbol is IMethodSymbol { AssociatedSymbol: { } associated } ? associated : symbol;
 
@@ -143,15 +146,15 @@ internal static class Semantics {
             && Marked(parameter, caller)?.ConstructorArguments is [{ Value: string captured }]
             && string.Equals(name, captured, StringComparison.Ordinal));
 
-    internal static bool Quoted(IOperation operation)
-        => operation.SemanticModel is { Compilation: var compilation } && WellKnownTypeProvider.GetOrCreate(compilation) is var types
-        && ((types.Resolved(typeof(Expression<>)) is { } tree && Ancestor<IConversionOperation>(operation, cast => Same(cast.Type, tree)) is not null)
-            || CapturesText(operation, types.Resolved(typeof(CallerArgumentExpressionAttribute))));
+    internal static bool Quoted(IOperation operation, Host host)
+        => (host.Type(typeof(Expression<>)) is { } tree && Ancestor<IConversionOperation>(operation, cast => Same(cast.Type, tree)) is not null)
+        || CapturesText(operation, host.Type(typeof(CallerArgumentExpressionAttribute)));
 
     internal static IOperation Stripped(IOperation operation)
         => operation is IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion ? Stripped(conversion.Operand) : operation;
 
-    internal static IAnonymousFunctionOperation? Lambda(IOperation value) => Stripped(value) is IDelegateCreationOperation { Target: IAnonymousFunctionOperation function } ? function : null;
+    internal static IAnonymousFunctionOperation? Lambda(IOperation value)
+        => Stripped(value) is IDelegateCreationOperation { Target: IAnonymousFunctionOperation function } ? function : null;
 
     internal static ISymbol? Variable(IOperation reference)
         => reference switch {
@@ -161,8 +164,7 @@ internal static class Semantics {
         };
 
     internal static IEnumerable<IOperation> References(IOperation operation, ISymbol variable)
-        => s_references.GetValue(Root(operation), static root => root.DescendantsAndSelf().Where(static held => Variable(held) is not null)
-            .ToLookup(static held => Variable(held)!, SymbolEqualityComparer.Default))[variable];
+        => Root(operation).DescendantsAndSelf().Where(held => Same(Variable(held), variable));
 
     internal static IOperation? Argument(IInvocationOperation call, int ordinal) => call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value;
 
@@ -178,7 +180,8 @@ internal static class Semantics {
     internal static IOperation? Receiver(IInvocationOperation call)
         => call.Instance ?? call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0)?.Value;
 
-    internal static bool Parameterless(IInvocationOperation call) => (call.Instance is not null || call.TargetMethod.IsExtensionMethod) && call.Arguments.Length == (call.Instance is null ? 1 : 0);
+    internal static bool Parameterless(IInvocationOperation call)
+        => (call.Instance is not null || call.TargetMethod.IsExtensionMethod) && call.Arguments.Length == (call.Instance is null ? 1 : 0);
 
     internal static IOperation Root(IOperation operation) => Chain(operation, static held => held.Parent).Last();
 
@@ -197,18 +200,59 @@ internal static class Semantics {
             },
         };
 
+    internal static IEnumerable<ISymbol> Assigned(IOperation operation)
+        => operation switch {
+            IAssignmentOperation { Target: var target } => Assignees(target),
+            IIncrementOrDecrementOperation { Target: var target } => Assignees(target),
+            IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out, Value: var target } => Assignees(target),
+            IForEachLoopOperation { LoopControlVariable: not IVariableDeclaratorOperation and var target } => Assignees(target),
+            IVariableDeclaratorOperation declarator when declarator.Initializer is not null || declarator.Parent is IForEachLoopOperation or ICatchClauseOperation
+                => [declarator.Symbol],
+            IDeclarationPatternOperation { DeclaredSymbol: { } local } => [local],
+            IRecursivePatternOperation { DeclaredSymbol: { } local } => [local],
+            IListPatternOperation { DeclaredSymbol: { } local } => [local],
+            _ => [],
+        };
+
+    private static IEnumerable<ISymbol> Assignees(IOperation target)
+        => target switch {
+            ITupleOperation tuple => tuple.Elements.SelectMany(static element => Assignees(element)),
+            IDeclarationExpressionOperation { Expression: var declared } => Assignees(declared),
+            _ => Variable(target) is { } variable ? [variable] : [],
+        };
+
+    private static IOperation Assignee(IOperation reference)
+        => Chain(reference, static held => held.Parent is ITupleOperation or IDeclarationExpressionOperation ? held.Parent : null).Last();
+
     internal static bool Written(IOperation reference)
-        => Chain(reference, static held => held.Parent as ITupleOperation).Last() switch {
-            { Parent: IAssignmentOperation assignment } outer => assignment.Target == outer,
-            { Parent: IIncrementOrDecrementOperation or IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } } => true,
+        => Assignee(reference) is var target && target.Parent switch {
+            IAssignmentOperation assignment => assignment.Target == target,
+            IForEachLoopOperation loop => loop.LoopControlVariable == target,
+            IIncrementOrDecrementOperation or IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } => true,
             _ => false,
         };
+
+    internal static bool Overwritten(IOperation reference)
+        => Written(reference) && Assignee(reference).Parent is ISimpleAssignmentOperation or IDeconstructionAssignmentOperation or IForEachLoopOperation
+            or IArgumentOperation { Parameter.RefKind: RefKind.Out };
+
+    internal static bool Pure(IOperation operation)
+        => operation is IDelegateCreationOperation or IAnonymousFunctionOperation
+        || operation.DescendantsAndSelf().All(static held => held is ILiteralOperation or ILocalReferenceOperation or IParameterReferenceOperation or IFieldReferenceOperation
+            or IPropertyReferenceOperation or IInstanceReferenceOperation or IArrayElementReferenceOperation or IArgumentOperation or IConversionOperation or IBinaryOperation
+            or IUnaryOperation or IDefaultValueOperation or ITypeOfOperation or ISizeOfOperation or INameOfOperation or ITupleOperation or IConditionalOperation
+            or ICoalesceOperation or IAnonymousFunctionOperation or IDelegateCreationOperation or IMethodReferenceOperation);
 
     internal static ISymbol? Target(IOperation operation)
         => operation switch {
             IInvocationOperation call => call.TargetMethod,
             IMemberReferenceOperation reference => reference.Member,
             IObjectCreationOperation creation => creation.Constructor,
+            IConversionOperation conversion => conversion.OperatorMethod,
+            IBinaryOperation binary => binary.OperatorMethod,
+            IUnaryOperation unary => unary.OperatorMethod,
+            ICompoundAssignmentOperation assignment => assignment.OperatorMethod,
+            IIncrementOrDecrementOperation step => step.OperatorMethod,
             _ => null,
         };
 

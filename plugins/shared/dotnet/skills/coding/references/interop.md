@@ -57,8 +57,8 @@ internal enum NativeStatus {
 
 internal static class Statuses {
     extension(NativeStatus status) {
-        public Fin<T> ToFin<S, T>(S subject, T value) =>
-            status switch {
+        public Fin<T> ToFin<S, T>(S subject, T value)
+            => status switch {
                 NativeStatus.Success => value,
                 NativeStatus.InvalidArgument or NativeStatus.OutOfRange => new Rejected.Invalid<S>(subject),
                 NativeStatus.NotFound => new Rejected.Missing<S>(subject),
@@ -121,13 +121,13 @@ internal sealed unsafe class BufferHandle() : SafeHandleZeroOrMinusOneIsInvalid(
 
     protected override bool ReleaseHandle() => NativeMethods.native_buffer_destroy((NativeBuffer*)handle) is NativeStatus.Success;
 
-    public IO<T> Call<T>(Func<nint, T> entry, T closed) =>
-        from held in IO.lift(static () => new StrongBox<bool>())
-        from value in (IO.lift(() => DangerousAddRef(ref held.Value)) | @catch(static error => error.HasException<ObjectDisposedException>(), IO.pure(unit)))
-            .Bracket(
-                Use: _ => iff(held.Value, IO.lift(() => entry(handle)), IO.pure(closed)).As(),
-                Fin: _ => when(held.Value, IO.lift(DangerousRelease)).As())
-        select value;
+    public IO<T> Call<T>(Func<nint, T> entry, T closed)
+        => from held in IO.lift(static () => new StrongBox<bool>())
+           from value in (IO.lift(() => DangerousAddRef(ref held.Value)) | @catch(static error => error.HasException<ObjectDisposedException>(), IO.pure(unit)))
+               .Bracket(
+                   Use: _ => iff(held.Value, IO.lift(() => entry(handle)), IO.pure(closed)).As(),
+                   Fin: _ => when(held.Value, IO.lift(DangerousRelease)).As())
+           select value;
 }
 
 internal sealed unsafe class Observation(BufferHandle buffer, ulong token) : IDisposable {
@@ -135,23 +135,22 @@ internal sealed unsafe class Observation(BufferHandle buffer, ulong token) : IDi
 }
 
 internal static unsafe class Observers {
-    public static IO<Observation> Observe(BufferHandle buffer, Action<NativeRange> changed) =>
-        from context in IO.lift(() => new GCHandle<object>(changed))
-        from observation in Registered(buffer, context).Catch(error => IO.lift(() => context.Dispose()) >> IO.fail<Observation>(error))
-        select observation;
+    public static IO<Observation> Observe(BufferHandle buffer, Action<NativeRange> changed)
+        => from context in IO.lift(() => new GCHandle<object>(changed))
+           from observation in Registered(buffer, context).Catch(error => IO.lift(() => context.Dispose()) >> IO.fail<Observation>(error))
+           select observation;
 
-    private static IO<Observation> Registered(BufferHandle buffer, GCHandle<object> context) =>
-        from observed in buffer.Call(pointer => Observed((NativeBuffer*)pointer, context, issued: 0UL), closed: (Status: NativeStatus.NotFound, Token: 0UL))
-        from observation in IO.lift(observed.Status.ToFin(nameof(NativeBuffer), new Observation(buffer, observed.Token)))
-        select observation;
+    private static IO<Observation> Registered(BufferHandle buffer, GCHandle<object> context)
+        => from observed in buffer.Call(pointer => Observed((NativeBuffer*)pointer, context, issued: 0UL), closed: (Status: NativeStatus.NotFound, Token: 0UL))
+           from observation in IO.lift(observed.Status.ToFin(nameof(NativeBuffer), new Observation(buffer, observed.Token)))
+           select observation;
 
-    private static (NativeStatus Status, ulong Token) Observed(NativeBuffer* buffer, GCHandle<object> context, ulong issued) =>
-        (NativeMethods.native_buffer_observe(
+    private static (NativeStatus Status, ulong Token) Observed(NativeBuffer* buffer, GCHandle<object> context, ulong issued)
+        => (NativeMethods.native_buffer_observe(
             buffer, new() { changed = &Changed, released = &Released, context = (void*)GCHandle<object>.ToIntPtr(context) }, &issued), issued);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void Changed(void* context, NativeRange range) =>
-        Run(() => (GCHandle<object>.FromIntPtr((nint)context).Target as Action<NativeRange>)?.Invoke(range));
+    private static void Changed(void* context, NativeRange range) => Run(() => (GCHandle<object>.FromIntPtr((nint)context).Target as Action<NativeRange>)?.Invoke(range));
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void Released(void* context) => Run(() => GCHandle<object>.FromIntPtr((nint)context).Dispose());

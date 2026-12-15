@@ -34,8 +34,8 @@ internal static class Fees {
     ];
 
     public static Option<decimal> Of(Parcel parcel) => Rules.Find(rule => rule.When(parcel)).Map(rule => rule.Then(parcel));
-    public static Seq<(K Key, int Count)> Counted<K>(Seq<Parcel> parcels, Func<Parcel, K> group) where K : notnull =>
-        toSeq(parcels.CountBy(group)).Map(static entry => (entry.Key, entry.Value));
+    public static Seq<(K Key, int Count)> Counted<K>(Seq<Parcel> parcels, Func<Parcel, K> group) where K : notnull
+        => toSeq(parcels.CountBy(group)).Map(static entry => (entry.Key, entry.Value));
 }
 ```
 
@@ -67,8 +67,8 @@ Adapters reorder an existing API into configuration, policy, and data, and acqui
 
 ```csharp
 internal static class Files {
-    public static Func<string, IO<A>> Reading<A>(Encoding encoding, Func<TextReader, A> read) =>
-        path => use(() => new StreamReader(path, encoding)).Map(reader => read(reader)).Bracket();
+    public static Func<string, IO<A>> Reading<A>(Encoding encoding, Func<TextReader, A> read)
+        => path => use(() => new StreamReader(path, encoding)).Map(reader => read(reader)).Bracket();
     public static readonly Func<string, IO<Option<string>>> FirstLine = Reading(Encoding.UTF8, static reader => Optional(reader.ReadLine()));
 }
 ```
@@ -79,25 +79,25 @@ One record of `Func` and `IO` fields holds what its workflows read, and its meth
 
 ```csharp
 internal sealed record Account(Id<Account> Id, decimal Balance) {
-    public Fin<Account> Debit(Positive<decimal> amount) =>
-        guard<Error>(Balance >= amount.To(), () => new Rejected.Invalid<(decimal, decimal)>((Balance, amount.To())))
+    public Fin<Account> Debit(Positive<decimal> amount)
+        => guard<Error>(Balance >= amount.To(), () => new Rejected.Invalid<(decimal, decimal)>((Balance, amount.To())))
             .ToFin().Map(_ => this with { Balance = Balance - amount.To() });
 }
 
 internal sealed record Ledger(Func<Id<Account>, IO<Option<Account>>> Find, Func<Account, IO<Unit>> Save, Func<Account, Instant, IO<Unit>> Notify, IO<Instant> Now) {
-    public IO<Account> Debit(Id<Account> id, decimal amount) =>
-        from valid in IO.lift(Positive<decimal>.From(amount))
-        from found in Find(id)
-        from account in IO.lift(found.ToFin(new Rejected.Missing<Id<Account>>(id)))
-        from next in IO.lift(account.Debit(valid))
-        from now in Now
-        from _ in Save(next) >> Notify(next, now)
-        select next;
+    public IO<Account> Debit(Id<Account> id, decimal amount)
+        => from valid in IO.lift(Positive<decimal>.From(amount))
+           from found in Find(id)
+           from account in IO.lift(found.ToFin(new Rejected.Missing<Id<Account>>(id)))
+           from next in IO.lift(account.Debit(valid))
+           from now in Now
+           from _ in Save(next) >> Notify(next, now)
+           select next;
 }
 
 internal static class Ledgers {
-    public static Ledger InMemory(AtomHashMap<Id<Account>, Account> rows, TimeProvider time) =>
-        new(
+    public static Ledger InMemory(AtomHashMap<Id<Account>, Account> rows, TimeProvider time)
+        => new(
             id => IO.lift(() => rows.Find(id)),
             account => IO.lift(() => rows.AddOrUpdate(account.Id, account)),
             static (_, _) => IO.pure(unit),

@@ -89,8 +89,8 @@ internal closed record Entry {
     internal sealed record Tiered(decimal Amount, decimal Rate, decimal Bonus) : Entry;
     internal sealed record Settled : Entry;
 
-    public decimal Interest =>
-        this switch {
+    public decimal Interest
+        => this switch {
             Flat { Amount: var amount, Rate: var rate } => amount * rate,
             Tiered { Amount: > 20_000m } tiered => tiered.Amount * (tiered.Rate + tiered.Bonus),
             Tiered tiered => tiered.Amount * tiered.Rate,
@@ -111,8 +111,8 @@ Named tuple elements group values a later projection reads, return a second resu
 
 ```csharp
 internal static class Reports {
-    public static Seq<(Item Item, Seq<string> Tags)> Tagged(Func<Item, Seq<string>> tags, Seq<Item> items) =>
-        items.Map(item => (Item: item, Tags: tags(item))).Filter(static row => !row.Tags.IsEmpty);
+    public static Seq<(Item Item, Seq<string> Tags)> Tagged(Func<Item, Seq<string>> tags, Seq<Item> items)
+        => items.Map(item => (Item: item, Tags: tags(item))).Filter(static row => !row.Tags.IsEmpty);
 }
 ```
 
@@ -136,8 +136,8 @@ Fixed points seed a frontier beside the visited set, and each step expands only 
 using SuperLinq;
 
 internal static class Traversals {
-    public static Set<A> Closure<A>(Func<A, Set<A>> next, Set<A> seed) =>
-        SuperEnumerable.Generate((Seen: Set<A>(), Edge: seed), step => (step.Seen + step.Edge, step.Edge.Bind(next) - step.Seen - step.Edge))
+    public static Set<A> Closure<A>(Func<A, Set<A>> next, Set<A> seed)
+        => SuperEnumerable.Generate((Seen: Set<A>(), Edge: seed), step => (step.Seen + step.Edge, step.Edge.Bind(next) - step.Seen - step.Edge))
             .First(static step => step.Edge.IsEmpty).Seen;
 }
 ```
@@ -198,11 +198,11 @@ Step signatures and their dependence select the operator:
 
 ```csharp
 internal static class Workflow {
-    public static Fin<Account> Debited(Account account, decimal amount) =>
-        from valid in Positive<decimal>.From(amount)
-        let balance = account.Balance - valid.To()
-        from _ in guard<Error>(balance >= account.Limit, () => new Rejected.Invalid<decimal>(balance))
-        select account with { Balance = balance };
+    public static Fin<Account> Debited(Account account, decimal amount)
+        => from valid in Positive<decimal>.From(amount)
+           let balance = account.Balance - valid.To()
+           from _ in guard<Error>(balance >= account.Limit, () => new Rejected.Invalid<decimal>(balance))
+           select account with { Balance = balance };
 }
 ```
 
@@ -218,8 +218,7 @@ public abstract record Rejected(string Message) : Expected(Message, 1_001) {
 
 [ValueObject<TypeParamRef1>(SkipFactoryMethods = true)]
 public sealed partial class Positive<T> : DomainType<Positive<T>, T> where T : struct, INumber<T> {
-    public static Fin<Positive<T>> From(T value) =>
-        guard<Error>(value > T.Zero, () => new Rejected.Invalid<T>(value)).ToFin().Map(_ => new Positive<T>(value));
+    public static Fin<Positive<T>> From(T value) => guard<Error>(value > T.Zero, () => new Rejected.Invalid<T>(value)).ToFin().Map(_ => new Positive<T>(value));
     public T To() => _value;
 }
 ```
@@ -243,9 +242,9 @@ internal closed record Order {
     internal sealed record Draft(Id<Order> Id, Seq<(int Count, decimal Price)> Lines) : Order;
     internal sealed record Placed(Draft Cart, Instant At) : Order;
 
-    public decimal Total =>
-        this switch {
-            Draft { Lines: var lines } => lines.Fold(0m, static (sum, line) => sum + (line.Count * line.Price)),
+    public decimal Total
+        => this switch {
+            Draft { Lines: var lines } => lines.Sum(static line => line.Count * line.Price),
             Placed { Cart.Total: var total } => total,
         };
 }
@@ -293,8 +292,8 @@ Hosts run the effect once through `RunSafe()` and split expected failures from d
 
 ```csharp
 internal static class Host {
-    public static int Exit(IO<Unit> handler) =>
-        handler.RunSafe().Match(
+    public static int Exit(IO<Unit> handler)
+        => handler.RunSafe().Match(
             Succ: static _ => 0,
             Fail: static error => error.IsExpected ? 4 : 1);
 }
@@ -306,13 +305,13 @@ Consumers receive the narrowest dependency they read: a value for a stable snaps
 
 ```csharp
 internal sealed record Fulfilment(Func<Id<Order>, IO<Option<Order.Draft>>> Draft, Func<Order, IO<Unit>> Save, IO<Instant> Now) {
-    public IO<Order.Placed> Place(Id<Order> id) =>
-        from found in Draft(id)
-        from draft in IO.lift(found.ToFin(new Rejected.Missing<Id<Order>>(id)))
-        from now in Now
-        let placed = new Order.Placed(draft, now)
-        from _ in Save(placed).Retry(Schedule.exponential(TimeSpan.FromMilliseconds(50)) | Schedule.recurs(3))
-        select placed;
+    public IO<Order.Placed> Place(Id<Order> id)
+        => from found in Draft(id)
+           from draft in IO.lift(found.ToFin(new Rejected.Missing<Id<Order>>(id)))
+           from now in Now
+           let placed = new Order.Placed(draft, now)
+           from _ in Save(placed).Retry(Schedule.exponential(TimeSpan.FromMilliseconds(50)) | Schedule.recurs(3))
+           select placed;
 }
 ```
 

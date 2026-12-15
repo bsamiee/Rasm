@@ -8,7 +8,7 @@ namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
 public sealed class ActiveDocumentTests : CSharpCodeFixVerifier<ActiveDocumentRule> {
     [Fact]
-    public Task UsesTheSuppliedDocumentInAnInheritedCommand() => VerifyCodeFixAsync(
+    public Task ReplacesTheActiveDocumentWithTheCommandDocument() => VerifyCodeFixAsync(
         """
         using Rhino;
         using Rhino.Commands;
@@ -37,31 +37,59 @@ public sealed class ActiveDocumentTests : CSharpCodeFixVerifier<ActiveDocumentRu
         """);
 
     [Fact]
-    public Task PreservesGuardsComparisonsAndDeferredReads() => VerifyAnalyzerAsync(
+    public Task ReplacesTheMainWindowWithTheWindowOfTheEventDocument() => VerifyCodeFixAsync(
+        """
+        using Rhino;
+        using Rhino.UI;
+
+        internal static class Titles {
+            internal static void Watch() => RhinoDoc.EndOpenDocument += static (_, e) => {|TRZ2004:RhinoEtoApp.MainWindow|}.Title = e.FileName;
+        }
+        """,
+        """
+        using Rhino;
+        using Rhino.UI;
+
+        internal static class Titles {
+            internal static void Watch() => RhinoDoc.EndOpenDocument += static (_, e) => RhinoEtoApp.MainWindowForDocument(e.Document).Title = e.FileName;
+        }
+        """);
+
+    [Fact]
+    public Task ReportsAnOverloadActingOnTheActiveDocumentWithoutAFix() => VerifyUnfixedAsync(
         """
         using Rhino;
         using Rhino.Commands;
 
-        internal abstract class CustomCommand : Command {
-            public override string EnglishName => "Custom";
-        }
+        internal sealed class Draw : Command {
+            public override string EnglishName => "Draw";
 
-        internal sealed class InheritedCommand : CustomCommand {
-            protected override Result RunCommand(RhinoDoc currentDoc, RunMode mode) {
+            protected override Result RunCommand(RhinoDoc doc, RunMode mode)
+                => {|#0:RhinoApp.RunScript("_Line", false)|} ? Result.Success : Result.Failure;
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("RhinoApp.RunScript", "doc"));
+
+    [Fact]
+    public Task KeepsComparisonsDeferredReadsAndMembersWithNoDocument() => VerifyAnalyzerAsync(
+        """
+        using Rhino;
+        using Rhino.Commands;
+
+        internal sealed class Inspect : Command {
+            public override string EnglishName => "Inspect";
+
+            protected override Result RunCommand(RhinoDoc doc, RunMode mode) {
                 if (RhinoDoc.ActiveDoc is null) return Result.Failure;
-                if (currentDoc == RhinoDoc.ActiveDoc) return Result.Success;
-                if (currentDoc.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber) return Result.Success;
+                if (doc == RhinoDoc.ActiveDoc) return Result.Success;
+                if (doc.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber) return Result.Success;
                 RhinoApp.Idle += static (_, _) => _ = RhinoDoc.ActiveDoc?.Objects.Count;
-                return currentDoc.Objects.Count > 0 ? Result.Success : Result.Failure;
+                return doc.Objects.Count > 0 ? Result.Success : Result.Failure;
             }
         }
 
-        internal abstract class ProjectBase {
-            protected abstract int Count(RhinoDoc doc);
-        }
-
-        internal sealed class ProjectDerived : ProjectBase {
-            protected override int Count(RhinoDoc doc) => doc == RhinoDoc.ActiveDoc ? 0 : RhinoDoc.ActiveDoc.Objects.Count;
+        internal static class Counts {
+            internal static int Active() => RhinoDoc.ActiveDoc?.Objects.Count ?? 0;
         }
         """);
 }

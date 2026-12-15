@@ -151,23 +151,4 @@ public sealed class ThrowingFactoryTests : CSharpAnalyzerVerifier<ThrowingFactor
         Diagnostic().WithLocation(5).WithArguments("throw", "caller data inside `ValidateFactoryArguments`", "assign `validationError` and return"),
         Diagnostic().WithLocation(6).WithArguments("Cents.Create", "caller data inside `ValidateFactoryArguments`", "assign `validationError` and return"),
         Diagnostic().WithLocation(7).WithArguments("(Cents)", "caller data inside `ValidateFactoryArguments`", "assign `validationError` and return"));
-
-    [Fact]
-    public Task IgnoresCreateOnCallerDataWithoutALanguageExtReference() => VerifyAsync(new() {
-        Generators = AdditionalMetadataReferences.Generators,
-        PackageReferences = AdditionalMetadataReferences.Without(typeof(Fin<>).Assembly),
-        TestCode = """
-            using Thinktecture;
-
-            [ValueObject<int>]
-            internal sealed partial class Cents {
-                static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref int value) =>
-                    validationError = value >= 0 ? null : new ValidationError("cents are negative");
-            }
-
-            internal static class Priced {
-                internal static Cents Of(int amount) => Cents.Create(amount);
-            }
-            """,
-    });
 }

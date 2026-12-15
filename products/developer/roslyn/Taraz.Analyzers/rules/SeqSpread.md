@@ -1,26 +1,16 @@
 # [TRZ1005]
 
-`Seq` accumulator copied per step, call `Add`.
+`Seq` accumulator copied per step, call `Add` or `Cons`.
 
-## [01]-[RULE]
+## [01]-[REPORTS]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `SeqSpread`                      |
-|  [02]   | Category | `Code.LanguageExt`               |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `SeqSpreadRule`                  |
-|  [05]   | Code fix | `TarazCodeFix`                   |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+```csharp
+internal static Seq<int> Doubled(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => [.. held, value * 2]);
+internal static Seq<int> Reversed(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => [value, .. held]);
+```
 
-## [02]-[REFUSES]
+## [02]-[KEEPS]
 
-`Seq` fold accumulators and loop locals append through `Add` in place of `[.. <seq>, <item>]`.
-
-## [03]-[MESSAGE]
-
-Diagnostics fill each numbered placeholder with the code the finding names:
-
-```text
-`{0}` copies `{1}` on every step, write `{1}.Add({2})`
+```csharp
+internal static Seq<int> Joined(Seq<int> head, int tail) => [.. head, tail];
 ```

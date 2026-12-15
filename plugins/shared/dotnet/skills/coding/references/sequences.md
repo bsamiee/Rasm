@@ -17,10 +17,10 @@ Reductions take the named member for their operation, and `Fold` with a tuple se
 using MathNet.Numerics.Statistics;
 
 internal static class Totals {
-    public static (decimal Cost, decimal Revenue) Both(Seq<Item> items) =>
-        items.Fold((Cost: 0m, Revenue: 0m), static (sum, item) => (sum.Cost + item.Cost, sum.Revenue + item.Revenue));
-    public static HashMap<string, decimal> ByGroup(Seq<Item> items) =>
-        toHashMap(items.AggregateBy(static item => item.Group, 0m, static (sum, item) => sum + item.Revenue).Select(static total => (total.Key, total.Value)));
+    public static (decimal Cost, decimal Revenue) Both(Seq<Item> items)
+        => items.Fold((Cost: 0m, Revenue: 0m), static (sum, item) => (sum.Cost + item.Cost, sum.Revenue + item.Revenue));
+    public static HashMap<string, decimal> ByGroup(Seq<Item> items)
+        => toHashMap(items.AggregateBy(static item => item.Group, 0m, static (sum, item) => sum + item.Revenue).Select(static total => (total.Key, total.Value)));
     public static Option<double> Median(Seq<double> samples) => Some(Statistics.Median(samples)).Filter(double.IsFinite);
 }
 ```
@@ -37,10 +37,9 @@ SuperLinq members read neighbors, and LINQ `Any` and `All` end their enumeration
 using SuperLinq;
 
 internal static class Adjacency {
-    public static bool Rising<A>(Seq<A> source) where A : IComparisonOperators<A, A, bool> =>
-        source.Window(2, static pair => pair[0] < pair[1]).All(identity);
-    public static Seq<Seq<A>> Runs<A>(A gap, Seq<A> sorted) where A : INumber<A> =>
-        toSeq(sorted.Segment((current, previous, _) => current - previous > gap)).Map(static run => toSeq(run));
+    public static bool Rising<A>(Seq<A> source) where A : IComparisonOperators<A, A, bool> => source.Window(2, static pair => pair[0] < pair[1]).All(identity);
+    public static Seq<Seq<A>> Runs<A>(A gap, Seq<A> sorted) where A : INumber<A>
+        => toSeq(sorted.Segment((current, previous, _) => current - previous > gap)).Map(static run => toSeq(run));
 }
 ```
 
@@ -53,14 +52,14 @@ Report pipelines read one text, parse typed rows, aggregate per group, and join 
 
 ```csharp
 internal static class Reports {
-    public static Option<string> Rendered(char delimiter, string text) =>
-        toSeq(text.ReplaceLineEndings("\n").Split('\n')).Traverse(line => Parsed(delimiter, line)).As()
+    public static Option<string> Rendered(char delimiter, string text)
+        => toSeq(text.ReplaceLineEndings("\n").Split('\n')).Traverse(line => Parsed(delimiter, line)).As()
             .Map(rows => string.Join('\n', rows
                 .AggregateBy(static row => row.Group, (Count: 0, Missing: 0), static (sum, row) => (sum.Count + row.Count, sum.Missing + row.Missing))
                 .Select(total => string.Create(CultureInfo.InvariantCulture, $"{total.Key}{delimiter}{total.Value.Count}{delimiter}{total.Value.Missing}"))));
 
-    private static Option<(int Group, int Count, int Missing)> Parsed(char delimiter, string line) =>
-        line.Split(delimiter) switch {
+    private static Option<(int Group, int Count, int Missing)> Parsed(char delimiter, string line)
+        => line.Split(delimiter) switch {
             [var group, _, var count, var missing] =>
                 (parseInt(group), parseInt(count), parseInt(missing)).Apply(static (group, count, missing) => (group, count, missing)).As(),
             _ => None,
