@@ -28,12 +28,9 @@
 #include <vector>
 
 #include "data/handles/pool.hpp"
-#include "rhino/interactive/lists/formats.h"
 #include "rhino/interactive/lists/motions.h"
-#include "rhino/interactive/lists/parts.h"
 #include "rhino/interactive/lists/pools.h"
 #include "rhino/interactive/lists/primitives.h"
-#include "rhino/interactive/lists/rulers.h"
 #include "rhino/interactive/lists/scalars.h"
 #include "rhino/interactive/lists/styles.h"
 #include "rhino/interactive/scene/cache.hpp"
@@ -407,7 +404,12 @@ inline auto is_locked(const Rows& rows, std::uint32_t component) noexcept -> boo
 
 template <typename Shape>
 constexpr auto as(const Primitive& primitive [[clang::lifetimebound]]) -> std::optional<const Shape&> {
-    return primitive.shape.visit<std::optional<const Shape&>>(values::Overloaded{[](const Shape& shape) { return std::optional<const Shape&>{shape}; }, [](const auto&) { return std::nullopt; }});
+    return values::borrowed(std::get_if<Shape>(&primitive.shape));
+}
+
+template <std::derived_from<ON_Geometry> Derived>
+auto as(const Geometry& geometry [[clang::lifetimebound]]) -> std::optional<const Derived&> {
+    return values::borrowed(std::get_if<std::shared_ptr<const Derived>>(&geometry)).and_then([](const std::shared_ptr<const Derived>& held) { return values::borrowed(held.get()); });
 }
 
 inline auto frame_of(const rasm_rhino_plane& plane) -> ON_Plane {
@@ -419,12 +421,6 @@ constexpr auto moves_plane(const rasm_rhino_motion& motion) noexcept -> bool { r
 auto plane_at(std::invocable<std::size_t> auto component) -> ON_Plane {
     const auto at = [&component](std::size_t first) { return ON_3dVector{component(first), component(first + 1U), component(first + 2U)}; };
     return ON_Plane{ON_3dPoint{at(0U)}, at(3U), at(6U)};
-}
-
-template <std::derived_from<ON_Geometry> Derived>
-auto cast(const Geometry& geometry [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, values::Rhino_error> {
-    return geometry.visit<std::expected<std::reference_wrapper<const Derived>, values::Rhino_error>>(
-        values::Overloaded{[](const std::shared_ptr<const Derived>& held) { return std::cref(*held); }, [](const auto&) { return std::unexpected{values::Rhino_error::mismatched}; }});
 }
 
 // --- [SCALARS]

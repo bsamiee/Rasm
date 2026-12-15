@@ -25,10 +25,8 @@
 #include <vector>
 
 #include "catch2/matchers.hpp"
-#include "rhino/interactive/lists/formats.h"
-#include "rhino/interactive/lists/parts.h"
 #include "rhino/interactive/lists/pools.h"
-#include "rhino/interactive/lists/rulers.h"
+#include "rhino/interactive/lists/primitives.h"
 #include "rhino/interactive/lists/scalars.h"
 #include "rhino/interactive/lists/styles.h"
 #include "rhino/interactive/scene/cache.hpp"

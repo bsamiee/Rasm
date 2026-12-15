@@ -14,7 +14,7 @@
 #include "bench/runner.hpp"
 #include "cases.hpp"
 #include "display_lists.hpp"
-#include "rhino/interactive/lists/parts.h"
+#include "rhino/interactive/lists/pools.h"
 #include "rhino/interactive/lists/primitives.h"
 #include "rhino/interactive/lists/scalars.h"
 #include "rhino/interactive/lists/styles.h"

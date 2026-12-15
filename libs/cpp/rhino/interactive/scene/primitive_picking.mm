@@ -2,9 +2,7 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <flat_set>
@@ -19,7 +17,6 @@
 
 #include "rhino/interactive/lists/pools.h"
 #include "rhino/interactive/lists/primitives.h"
-#include "rhino/interactive/lists/rulers.h"
 #include "rhino/interactive/lists/scalars.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/screens.hpp"
@@ -114,6 +111,11 @@ auto fill_hit(const CRhinoPickContext& context, const Primitive_cache& built) ->
     return context.m_pick_style == CRhinoPickContext::window_pick ? std::nullopt : values::borrowed(built.fill.get()).and_then(inside_fill);
 }
 
+auto subd_points(const CRhinoPickContext& context, const ON_SubD& subd, const CRhinoSubDPickSettings& settings) -> std::optional<ON_SimpleArray<ON_SubDComponentPoint>> {
+    ON_SimpleArray<ON_SubDComponentPoint> points;
+    return context.PickSubD(ON_SubDMeshFragmentIterator{subd}, settings, points) > 0U ? std::optional{std::move(points)} : std::nullopt;
+}
+
 auto pick_geometry(const CRhinoPickContext& context, const Geometry& geometry) -> std::optional<Pick_sample> {
     Pick_sample hit;
     const auto picked = [&hit](bool held) { return held ? std::optional{hit} : std::nullopt; };
@@ -127,14 +129,15 @@ auto pick_geometry(const CRhinoPickContext& context, const Geometry& geometry) -
         },
         [&](const std::shared_ptr<const ON_Mesh>& mesh) { return mesh_hit(context, *mesh, context.m_pick_mode == CRhinoPickContext::shaded_pick ? Mesh_pick::shaded : Mesh_pick::wireframe); },
         [&](const std::shared_ptr<const ON_SubD>& subd) {
-            ON_SimpleArray<ON_SubDComponentPoint> points;
-            const auto settings = window ? CRhinoSubDPickSettings::CreateFromObjectAndGetObjectFilters(*subd, true, true, ON::subd_object, 0U) : CRhinoSubDPickSettings::Defaults;
-            const bool found = context.PickSubD(ON_SubDMeshFragmentIterator{*subd}, settings, points) > 0;
-            return context.m_pick_style != CRhinoPickContext::point_pick ? picked(found) : nearest_of(points, [](const ON_SubDComponentPoint& point) {
-                const ON_PickPoint& pick = point.m_pick_point;
-                return pick.IsSet()
-                           ? std::optional{Pick_sample{.distance = pick.m_distance, .selection_depth = pick.m_depth, .point = pick.m_point, .component = point.m_component_ptr.ComponentIndex()}}
-                           : std::nullopt;
+            const auto points =
+                subd_points(context, *subd, window ? CRhinoSubDPickSettings::CreateFromObjectAndGetObjectFilters(*subd, true, true, ON::subd_object, 0U) : CRhinoSubDPickSettings::Defaults);
+            return context.m_pick_style != CRhinoPickContext::point_pick ? picked(points.has_value()) : points.and_then([](const ON_SimpleArray<ON_SubDComponentPoint>& found) {
+                return nearest_of(found, [](const ON_SubDComponentPoint& point) {
+                    const ON_PickPoint& pick = point.m_pick_point;
+                    return pick.IsSet()
+                               ? std::optional{Pick_sample{.distance = pick.m_distance, .selection_depth = pick.m_depth, .point = pick.m_point, .component = point.m_component_ptr.ComponentIndex()}}
+                               : std::nullopt;
+                });
             });
         },
         [&](const std::shared_ptr<const ON_Annotation>& annotation) -> std::optional<Pick_sample> {
@@ -207,36 +210,6 @@ auto pick_form(const CRhinoPickContext& context, Solid& solid, CRhinoCacheHandle
         return context.m_pick_style == CRhinoPickContext::window_pick && painted && outlined ? (exterior ? interior : std::nullopt) : nearer(interior, exterior);
     };
     return context.m_pick_mode == CRhinoPickContext::shaded_pick ? shaded() : wires();
-}
-
-// --- [COMPONENTS]
-
-auto components_in(const CRhinoPickContext& context, const ON_SubD& subd) -> std::vector<ON_COMPONENT_INDEX> {
-    ON_SubDMeshFragmentIterator fragments{subd};
-    const ON_SubDComponentLocation appearance = fragments.SubDAppearance();
-    CRhinoSubDPickSettings settings = CRhinoSubDPickSettings::CreateFromObjectAndGetObjectFilters(subd, false, true, ON::meshcomponent_reference, 0U);
-    settings.m_bReturnMultipleSubobjects = true;
-    const auto whole = [&context, appearance](const ON_SubDMeshFragment& fragment) {
-        return [&context, &fragment, appearance](const ON_SubDComponentPoint& point) {
-            const ON_SubDComponentPtr& component = point.m_component_ptr;
-            return component.ComponentDirection() == 0U
-                   || (component.IsFace() ? context.SubDFaceIsInsideWindowPick(appearance, context.m_pick_mode != CRhinoPickContext::shaded_pick, component.Face(), fragment)
-                                          : context.SubDEdgeIsInsideWindowPick(appearance, component.Edge(), fragment));
-        };
-    };
-    const auto picked = [&](const ON_SubDMeshFragment& fragment) {
-        std::array<ON_SubDComponentPoint, 9> points{};
-        const unsigned int count = context.PickSubDMeshFragment(appearance, fragment, settings, points.data());
-        return std::span{points}.first(count) | std::views::filter(whole(fragment)) | std::views::transform([](const ON_SubDComponentPoint& point) static {
-            return point.m_component_ptr.ComponentIndex();
-        }) | std::ranges::to<std::vector>();
-    };
-    return std::views::indices(fragments.FragmentCount())
-           | std::views::transform([&fragments](unsigned int index) { return values::borrowed(index == 0U ? fragments.FirstFragment() : fragments.NextFragment()); })
-           | std::views::join
-           | std::views::transform(picked)
-           | std::views::join
-           | std::ranges::to<std::vector>();
 }
 
 }
@@ -325,9 +298,14 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
 
 auto enclosed(const Reader& reader, const CRhinoPickContext& context) -> std::vector<ON_COMPONENT_INDEX> {
     const Rows& rows = reader.rows();
-    const auto subd_of = [&rows](const rasm_rhino_geometry_primitive& row) {
-        return rows.geometries[row.geometry].visit(
-            values::Overloaded{[](const std::shared_ptr<const ON_SubD>& held) { return std::optional<const ON_SubD&>{*held}; }, [](const auto&) { return std::optional<const ON_SubD&>{}; }});
+    const auto components_in = [](const CRhinoPickContext& local, const ON_SubD& subd) {
+        CRhinoSubDPickSettings settings = CRhinoSubDPickSettings::CreateFromObjectAndGetObjectFilters(subd, false, true, ON::meshcomponent_reference, 0U);
+        settings.m_bReturnMultipleSubobjects = true;
+        return subd_points(local, subd, settings)
+            .transform([](const ON_SimpleArray<ON_SubDComponentPoint>& points) {
+                return points | std::views::transform([](const ON_SubDComponentPoint& point) static { return point.m_component_ptr.ComponentIndex(); }) | std::ranges::to<std::vector>();
+            })
+            .value_or(std::vector<ON_COMPONENT_INDEX>{});
     };
     const auto within = [&](const ON_Xform& placed) {
         Copy_pick picking{.world = context, .placed = placed};
@@ -336,9 +314,9 @@ auto enclosed(const Reader& reader, const CRhinoPickContext& context) -> std::ve
                 return slice(rows.primitives, reader.row().primitives)
                        | std::views::transform(as<rasm_rhino_geometry_primitive>)
                        | std::views::join
-                       | std::views::transform(subd_of)
+                       | std::views::transform([&rows](const rasm_rhino_geometry_primitive& row) { return as<ON_SubD>(rows.geometries[row.geometry]); })
                        | std::views::join
-                       | std::views::transform([&local](const ON_SubD& subd) { return components_in(local, subd); })
+                       | std::views::transform([&local, &components_in](const ON_SubD& subd) { return components_in(local, subd); })
                        | std::views::join
                        | std::ranges::to<std::vector>();
             })

@@ -11,7 +11,6 @@
 
 #include "rhino/interactive/lists/motions.h"
 #include "rhino/interactive/lists/primitives.h"
-#include "rhino/interactive/lists/rulers.h"
 #include "rhino/interactive/lists/scalars.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/rulers.hpp"

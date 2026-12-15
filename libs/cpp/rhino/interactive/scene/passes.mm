@@ -18,7 +18,6 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/interactive/lists/parts.h"
 #include "rhino/interactive/lists/pools.h"
 #include "rhino/interactive/lists/scalars.h"
 #include "rhino/interactive/lists/styles.h"
@@ -118,14 +117,10 @@ public:
     }
 
 private:
-    auto draw_part(const Reader& reader) -> std::expected<void, values::Rhino_error> {
-        draw_at(reader, evaluation_.get().frame->view);
-        return {};
-    }
-
     auto flush() -> void { std::ranges::for_each(std::exchange(batch_, std::nullopt), std::bind_front(&Drawing::paint_points, this)); }
 
-    auto draw_at(const Reader& reader, const View& view) -> void {
+    auto draw_part(const Reader& reader) -> std::expected<void, values::Rhino_error> {
+        const View& view = evaluation_.get().frame->view;
         const rasm_rhino_part& part = reader.row();
         const rasm_rhino_style& row = style_of(reader, part.style);
         const ON_Xform& placed = reader.placement().frame.sized;
@@ -150,6 +145,7 @@ private:
         };
         const auto layers = pass_ == Pass::occluded ? obscured() : stacked();
         std::ranges::for_each(layers | std::views::join, [&](const Layer& layer) { draw_primitives(layer, view); });
+        return {};
     }
 
     auto draw_primitives(const Layer& layer, const View& view) -> void {

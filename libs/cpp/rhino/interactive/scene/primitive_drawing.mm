@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -14,7 +13,6 @@
 #include <utility>
 
 #include "rhino/interactive/lists/primitives.h"
-#include "rhino/interactive/lists/rulers.h"
 #include "rhino/interactive/lists/scalars.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/rulers.hpp"
@@ -22,6 +20,7 @@
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/interop.hpp"
 #include "rhino/values/records.h"
+#include "rhino/viewport/drawings/paths.h"
 #include "rhino/viewport/drawings/pens.hpp"
 
 namespace rhino::interactive::scene {
@@ -113,26 +112,27 @@ auto ink_of(ON_Color color, const Look& look, float spread, const std::optional<
     const std::array pattern{static_cast<float>(look.dash_on * look.dpi), static_cast<float>(look.dash_off * look.dpi)};
     const bool dashed = pattern[0] > 0.0F && pattern[1] > 0.0F;
     const float thickness = static_cast<float>(look.width * look.dpi) + spread;
-    const auto pen = [&] {
-        return decltype(Ink::pen){create_native_pen(std::bit_cast<std::int32_t>(values::argb_of(color)),
-            halo ? std::bit_cast<std::int32_t>(values::argb_of(halo->color)) : 0,
-            dashed ? ON::LineCapStyle::Flat : ON::LineCapStyle::Round,
-            ON::LineJoinStyle::Round,
-            dashed ? static_cast<int>(pattern.size()) : 0,
-            pattern.data(),
-            0.0F,
-            1.0F,
-            false,
-            false,
-            false,
-            ON::screen_cs,
-            thickness,
-            0.5F,
-            -1.0F,
-            -1.0F,
-            halo ? halo->spread : 0.0F)};
+    const rasm_rhino_pen stated{
+        .pattern = dashed ? pattern.data() : nullptr,
+        .pattern_count = dashed ? pattern.size() : 0U,
+        .color = {.argb = values::argb_of(color)},
+        .halo = {.argb = halo ? values::argb_of(halo->color) : 0U},
+        .cap = std::to_underlying(dashed ? ON::LineCapStyle::Flat : ON::LineCapStyle::Round),
+        .join = std::to_underlying(ON::LineJoinStyle::Round),
+        .thickness_space = std::to_underlying(ON::coordinate_system::screen_cs),
+        .pattern_offset = 0.0F,
+        .pattern_scale = 1.0F,
+        .thickness = thickness,
+        .taper_position = 0.5F,
+        .taper_thickness = -1.0F,
+        .end_thickness = -1.0F,
+        .halo_thickness = halo ? halo->spread : 0.0F,
+        .pattern_by_segment = false,
+        .pattern_autoscale = false,
+        .pattern_world_lengths = false,
+        .reserved = {}
     };
-    return {.color = color, .thickness = thickness, .pen = dashed || halo ? pen() : nullptr};
+    return {.color = color, .thickness = thickness, .pen = dashed || halo ? viewport::make_pen(stated).value_or(nullptr) : nullptr};
 }
 
 auto halo_of(const Look& look) -> std::optional<Halo> {

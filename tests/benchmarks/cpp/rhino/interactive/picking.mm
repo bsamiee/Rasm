@@ -17,7 +17,7 @@
 #include "cases.hpp"
 #include "display_lists.hpp"
 #include "rhino/interactive/hosts/hosts.h"
-#include "rhino/interactive/lists/parts.h"
+#include "rhino/interactive/lists/pools.h"
 #include "rhino/interactive/lists/primitives.h"
 #include "rhino/runtime.hpp"
 #include "rhino/session/hosts.h"

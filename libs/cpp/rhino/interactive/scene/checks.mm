@@ -20,12 +20,9 @@
 #include <variant>
 #include <vector>
 
-#include "rhino/interactive/lists/formats.h"
 #include "rhino/interactive/lists/motions.h"
-#include "rhino/interactive/lists/parts.h"
 #include "rhino/interactive/lists/pools.h"
 #include "rhino/interactive/lists/primitives.h"
-#include "rhino/interactive/lists/rulers.h"
 #include "rhino/interactive/lists/scalars.h"
 #include "rhino/interactive/lists/styles.h"
 #include "rhino/interactive/scene/model.hpp"
@@ -150,9 +147,10 @@ auto check(const Rows& rows, const rasm_rhino_readout_run& run) -> std::expected
 
 auto check(const Rows& rows, const rasm_rhino_rail& rail) -> std::expected<void, values::Rhino_error> {
     return values::all(within(rows.scalars.size(), rail.places, coordinates), values::flag_set_of(rail.flags)).and_then([&rows, &rail] {
-        return rail.places.count != 0U
-                   ? values::require(rail.places.count >= pair * coordinates && rail.degree >= 1, values::Rhino_error::invalid)
-                   : within(rows.geometries.size(), rail.geometry).and_then([&rows, &rail] { return cast<ON_Curve>(rows.geometries[rail.geometry]).transform([](const ON_Curve&) {}); });
+        return rail.places.count != 0U ? values::require(rail.places.count >= pair * coordinates && rail.degree >= 1, values::Rhino_error::invalid)
+                                       : within(rows.geometries.size(), rail.geometry).and_then([&rows, &rail] {
+                                             return values::require(as<ON_Curve>(rows.geometries[rail.geometry]).has_value(), values::Rhino_error::mismatched);
+                                         });
     });
 }
 

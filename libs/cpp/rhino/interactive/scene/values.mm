@@ -22,12 +22,9 @@ namespace rhino::interactive::scene {
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
-struct Easing_row {
-    rasm_rhino_easing easing;
-    std::optional<std::array<double, 4>> curve;
-};
+constexpr double ease_control = 0.42;
 
 }
 
@@ -58,19 +55,27 @@ auto redraw(const Host& host) -> void {
 
 namespace {
 
-constexpr std::array easings{
-    Easing_row{.easing = rasm_rhino_easing_bezier, .curve = std::nullopt},
-    Easing_row{.easing = rasm_rhino_easing_linear, .curve = std::array{0.0, 0.0, 1.0, 1.0}},
-    Easing_row{.easing = rasm_rhino_easing_ease_in, .curve = std::array{0.42, 0.0, 1.0, 1.0}},
-    Easing_row{.easing = rasm_rhino_easing_ease_out, .curve = std::array{0.0, 0.0, 0.58, 1.0}},
-    Easing_row{.easing = rasm_rhino_easing_ease_in_out, .curve = std::array{0.42, 0.0, 0.58, 1.0}}
-};
-static_assert(indexed(easings, &Easing_row::easing));
+constexpr auto controls_of(const rasm_rhino_transition& transition) noexcept -> std::array<double, 4> {
+    const auto named = [](bool in, bool out) static { return std::array{in ? ease_control : 0.0, 0.0, out ? 1.0 - ease_control : 1.0, 1.0}; };
+    switch (transition.easing) {
+    case rasm_rhino_easing_bezier:
+        return {transition.x1, transition.y1, transition.x2, transition.y2};
+    case rasm_rhino_easing_linear:
+        return named(false, false);
+    case rasm_rhino_easing_ease_in:
+        return named(true, false);
+    case rasm_rhino_easing_ease_out:
+        return named(false, true);
+    case rasm_rhino_easing_ease_in_out:
+        return named(true, true);
+    }
+    __builtin_verbose_trap("scene", "transition easing outside rasm_rhino_easing");
+}
 
 }
 
 auto progress(const rasm_rhino_transition& transition, Clock::time_point since, Clock::time_point now) -> std::optional<double> {
-    const auto [x1, y1, x2, y2] = easings[std::to_underlying(transition.easing)].curve.value_or(std::array{transition.x1, transition.y1, transition.x2, transition.y2});
+    const auto [x1, y1, x2, y2] = controls_of(transition);
     const auto eased = [&](double time) {
         std::array<double, 3> roots{};
         const int count = ON_SolveCubicEquation(1.0 + (3.0 * x1) - (3.0 * x2), (3.0 * x2) - (6.0 * x1), 3.0 * x1, -time, roots.data(), &roots[1], &roots[2]);

@@ -27,12 +27,9 @@
 
 #include "catch2/corpus.hpp"
 #include "catch2/matchers.hpp"
-#include "rhino/interactive/lists/formats.h"
 #include "rhino/interactive/lists/motions.h"
-#include "rhino/interactive/lists/parts.h"
 #include "rhino/interactive/lists/pools.h"
 #include "rhino/interactive/lists/primitives.h"
-#include "rhino/interactive/lists/rulers.h"
 #include "rhino/interactive/lists/scalars.h"
 #include "rhino/interactive/lists/styles.h"
 #include "rhino/interactive/scene/model.hpp"
@@ -51,7 +48,7 @@ using Catch::Generators::from_range;
 using Catch::Generators::table;
 using Catch::Matchers::RangeEquals;
 using rasm::test::expected_refusal;
-using rhino::interactive::scene::cast;
+using rhino::interactive::scene::as;
 using rhino::interactive::scene::prepare_list_parts;
 using rhino::interactive::scene::Rows;
 using rhino::interactive::scene::text_of;
@@ -421,9 +418,9 @@ TEST_CASE("A null replacement geometry retains its prior slot and not its former
     bind(list, rasm_rhino_display_pool_geometries, retained);
     const auto carried = validate(list, *first);
     REQUIRE(carried.has_value());
-    const auto curve = cast<ON_Curve>(carried->geometries.front());
+    const auto curve = as<ON_Curve>(carried->geometries.front());
     REQUIRE(curve.has_value());
-    CHECK(curve->get().PointAtEnd() == ON_3dPoint{5.0, 6.0, 7.0});
+    CHECK(curve->PointAtEnd() == ON_3dPoint{5.0, 6.0, 7.0});
     CHECK_THAT(validate(list), expected_refusal(Rhino_error::out_of_range));
     const std::array<const void*, 2> oversized{nullptr, nullptr};
     bind(list, rasm_rhino_display_pool_geometries, oversized);
