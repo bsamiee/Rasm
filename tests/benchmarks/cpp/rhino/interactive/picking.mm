@@ -16,11 +16,17 @@
 #include "bench/runner.hpp"
 #include "cases.hpp"
 #include "display_lists.hpp"
-#include "rhino/core/decoding.hpp"
-#include "rhino/core/runtime.h"
-#include "rhino/interactive/hosts.h"
-#include "rhino/interactive/lists.h"
+#include "rhino/interactive/hosts/hosts.h"
+#include "rhino/interactive/lists/parts.h"
+#include "rhino/interactive/lists/primitives.h"
 #include "rhino/runtime.hpp"
+#include "rhino/session/hosts.h"
+#include "rhino/session/library.h"
+#include "rhino/session/lists.h"
+#include "rhino/values/decoding.hpp"
+#include "rhino/values/errors.h"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/records.h"
 
 namespace rasm::bench::interactive {
 
@@ -103,7 +109,7 @@ auto pixels_of(CRhinoDisplayPipeline_GDI& pipeline) -> std::optional<std::uint64
                 });
             };
             const auto pick_with = kind == ON_PickType::PointPick ? std::function<void(const CRhinoObject&)>{point} : std::function<void(const CRhinoObject&)>{crossing};
-            verify_oracle(state, rhino::present(phantom, rhino::Refusal::missing).transform(pick_with).has_value(), "Rhino refused the selection phantom");
+            verify_oracle(state, rhino::values::present(phantom, rhino::values::Rhino_error::missing).transform(pick_with).has_value(), "Rhino refused the selection phantom");
             verify_oracle(state, added && rasm_rhino_release(session, host) == rasm_rhino_status_done, "phantom release failed");
         });
     });

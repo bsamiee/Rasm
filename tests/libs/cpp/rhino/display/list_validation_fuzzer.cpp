@@ -21,17 +21,21 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/interactive/lists/pools.h"
+#include "rhino/interactive/lists/scalars.h"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/viewport/state.hpp"
 
 namespace {
 
-using rasm::rhino::Refusal;
-using rasm::rhino::scene::indexed;
-using rasm::rhino::scene::prepare_list_parts;
-using rasm::rhino::scene::Program;
-using rasm::rhino::scene::Rows;
-using rasm::rhino::scene::text_of;
-using rasm::rhino::scene::validate_list_rows;
+using rhino::interactive::scene::indexed;
+using rhino::interactive::scene::prepare_list_parts;
+using rhino::interactive::scene::Program;
+using rhino::interactive::scene::Rows;
+using rhino::interactive::scene::text_of;
+using rhino::interactive::scene::validate_list_rows;
+using rhino::values::Rhino_error;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -67,9 +71,9 @@ static_assert(indexed(token_rows, &Token_row::token));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto validate(const rasm_rhino_display_list& list) -> std::expected<Rows, Refusal> {
-    const decltype(rasm::rhino::viewport::State::images) images{17U};
-    return validate_list_rows(images, list, std::nullopt);
+auto validate(const rasm_rhino_display_list& list) -> std::expected<Rows, Rhino_error> {
+    const decltype(rhino::viewport::State::drawings) drawings{17U};
+    return validate_list_rows(drawings, list, std::nullopt);
 }
 
 auto characters(FuzzedDataProvider& input) -> std::optional<std::string_view> {
@@ -84,7 +88,7 @@ auto characters(FuzzedDataProvider& input) -> std::optional<std::string_view> {
     list.pools[rasm_rhino_display_pool_characters] = {.data = characters.data(), .count = characters.size()};
     const auto actual = validate(list);
     const bool fits = std::uint64_t{first} + count <= expected.size();
-    const bool valid = fits ? actual.has_value() : actual == std::unexpected{Refusal::out_of_range};
+    const bool valid = fits ? actual.has_value() : actual == std::unexpected{Rhino_error::out_of_range};
     const bool content_matches = !fits || (actual && [&] {
         const auto& decoded = text_of(*actual, list.singular);
         return count == 0U ? decoded.IsEmpty() : std::wstring_view{static_cast<const wchar_t*>(decoded)} == expected.substr(first, count);
@@ -125,7 +129,7 @@ auto programs(FuzzedDataProvider& input) -> std::optional<std::string_view> {
     const auto actual = validate(list).and_then(prepare_list_parts);
     const auto tree = tokens.empty() ? std::optional{Parsed{.unused = 0U, .stack = 0U}} : parse(tokens);
     const bool fits = tree && tree->unused == 0U;
-    const bool valid = fits ? actual.has_value() : actual == std::unexpected{Refusal::invalid};
+    const bool valid = fits ? actual.has_value() : actual == std::unexpected{Rhino_error::invalid};
     const bool stack_matches = !fits || (actual && actual->stack == tree->stack && std::ranges::count(actual->programs, Program::shared) == (tokens.empty() ? 0 : 1));
     return valid ? (stack_matches ? std::nullopt : std::optional<std::string_view>{"postfix maximum stack and deduplication"}) : std::optional<std::string_view>{"postfix grammar"};
 }

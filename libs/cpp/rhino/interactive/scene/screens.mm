@@ -1,4 +1,4 @@
-#include "rhino/interactive/scene/screen.hpp"
+#include "rhino/interactive/scene/screens.hpp"
 
 #include <magic_enum/magic_enum_flags.hpp>
 
@@ -7,8 +7,6 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
-#include <expected>
 #include <functional>
 #include <limits>
 #include <numeric>
@@ -16,17 +14,17 @@
 #include <ranges>
 #include <span>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <vector>
 
-#include "rhino/core/decoding.hpp"
-#include "rhino/core/status.hpp"
-#include "rhino/interactive/lists.h"
+#include "rhino/interactive/lists/primitives.h"
+#include "rhino/interactive/lists/styles.h"
 #include "rhino/interactive/scene/model.hpp"
-#include "rhino/viewport/display.h"
+#include "rhino/values/decoding.hpp"
+#include "rhino/values/records.h"
+#include "rhino/viewport/state.hpp"
 
-namespace rasm::rhino::scene {
+namespace rhino::interactive::scene {
 
 namespace {
 
@@ -45,13 +43,6 @@ struct Plate {
     bool shown;
 };
 
-struct Band {
-    int source;
-    int source_size;
-    int destination;
-    int destination_size;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto ends_line(wchar_t point) -> bool { return point == L'\0' || ON_FontGlyph::IsEndOfLineCodePoint(static_cast<ON__UINT32>(point)); }
@@ -68,7 +59,7 @@ auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, ON_4fRect rectangle
     const auto width = static_cast<float>(look.width * look.dpi);
     const auto halo_width = static_cast<float>(look.halo_width * look.dpi);
     rectangle.InflateRect(outset, outset);
-    const float radius = std::max(0.0F, std::min({static_cast<float>(look.corner * look.dpi) + outset, rectangle.Width() * 0.5F, rectangle.Height() * 0.5F}));
+    const auto radius = [&](std::size_t corner) { return std::max(0.0F, static_cast<float>(look.corners[corner] * look.dpi) + outset); };
     const ON_Color halo = with_opacity(look.halo, look.opacity);
     const ON_Color stroke = with_opacity(look.stroke, look.opacity);
     const bool stroked = visible(stroke) && width > 0.0F;
@@ -77,8 +68,9 @@ auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, ON_4fRect rectangle
         Layer{.border = halo, .breadth = width + (2.0F * halo_width), .face = ON_Color::UnsetColor, .shown = visible(halo) && halo_width > 0.0F},
         Layer{.border = stroke, .breadth = stroked ? width : 0.0F, .face = filled ? fill_color : ON_Color::UnsetColor, .shown = stroked || filled}
     };
-    std::ranges::for_each(layers | std::views::filter(&Layer::shown),
-        [&](const Layer& layer) { pipeline.DrawRoundedRectangle(rectangle.CenterPoint(), rectangle.Width(), rectangle.Height(), radius, layer.border, layer.breadth, layer.face); });
+    std::ranges::for_each(layers | std::views::filter(&Layer::shown), [&](const Layer& layer) {
+        pipeline.DrawRoundedRectangle(rectangle.CenterPoint(), rectangle.Width(), rectangle.Height(), radius(0U), radius(1U), radius(2U), radius(3U), layer.border, layer.breadth, layer.face);
+    });
 }
 
 auto draw_plates(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Look& look, std::span<const Plate> plates) -> void {
@@ -150,55 +142,6 @@ auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
 
 auto outline(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void { draw_rounded_rectangle(pipeline, rectangle, look.inner, look, ON_Color::UnsetColor); }
 
-auto shade(viewport::State& state, const CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
-    const rasm_rhino_shadow& shadow = look.row.get().shadow;
-    const auto pixels_in = [](std::reference_wrapper<viewport::Image> image) {
-        return image.get().visit(
-            Overloaded{[](viewport::Bitmap& pixels) static { return std::optional<viewport::Bitmap&>{pixels}; }, [](const viewport::Svg&) static { return std::optional<viewport::Bitmap&>{}; }});
-    };
-    const auto bitmap = std::isgreater(look.opacity, 0.0) ? state.images.find(shadow.image).transform(pixels_in).value_or(std::nullopt) : std::nullopt;
-    const auto cast_on = [&](CRhinoDisplayEngine& engine, viewport::Bitmap& pixels) {
-        const double reach = shadow.blur * look.dpi;
-        const double corner = std::round(reach + (look.corner * look.dpi));
-        const auto spread = static_cast<float>(reach);
-        ON_4fRect cast{rectangle};
-        cast.OffsetRect(ON_2fVector{look.dpi * std::bit_cast<ON_2dVector>(shadow.offset)});
-        cast.InflateRect(spread, spread);
-        const ON_4iRect frame = pixels_of(cast);
-        const auto bands = [corner](int size, int from, int to) -> std::array<Band, 3> {
-            const int edge = (size - 1) / 2;
-            const int outer = static_cast<int>(std::min(static_cast<double>(std::max(0, (to - from) / 2)), std::max(0.0, corner)));
-            return {
-                {{.source = 0, .source_size = edge, .destination = from, .destination_size = outer},
-                    {.source = edge, .source_size = size - (2 * edge), .destination = from + outer, .destination_size = to - from - (2 * outer)},
-                    {.source = size - edge, .source_size = edge, .destination = to - outer, .destination_size = outer}}
-            };
-        };
-        const auto filled = std::views::filter([](const auto& entry) static { return std::get<0>(entry).source_size > 0 && std::get<0>(entry).destination_size > 0; });
-        const std::array<Band, 3> columns = bands(pixels.width, frame.left, frame.right);
-        std::ranges::for_each(std::views::zip(bands(pixels.height, frame.top, frame.bottom), pixels.slices) | filled, [&](const auto& row) {
-            auto [down, caches] = row;
-            const int first = pixels.bottom_up ? pixels.height - down.source - down.source_size : down.source;
-            const std::span<const std::byte> bytes = std::span{pixels.pixels}.subspan(static_cast<std::size_t>(first) * static_cast<std::size_t>(pixels.row_stride));
-            std::ranges::for_each(std::views::zip(columns, caches) | filled, [&](const auto& cell) {
-                auto [across, cache] = cell;
-                engine.DrawBitmap(bytes.subspan(static_cast<std::size_t>(across.source) * viewport::bytes_per_pixel(pixels.format)).data(),
-                    across.source_size,
-                    down.source_size,
-                    pixels.format,
-                    across.destination,
-                    down.destination,
-                    across.destination_size,
-                    down.destination_size,
-                    pixels.row_stride,
-                    pixels.bottom_up,
-                    &cache);
-            });
-        });
-    };
-    std::ranges::for_each(borrowed(pipeline.Engine()), [&](CRhinoDisplayEngine& engine) { std::ranges::for_each(bitmap, std::bind_front(cast_on, std::ref(engine))); });
-}
-
 auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at, double angle, const Look& look) -> void {
     const auto written = [&, xform = text_xform_of(at, angle)](const ON_Color& ink, CRhinoDisplayEngine& engine) {
         const auto draw_text = [&](const wchar_t* characters, const ON_2dPoint& position, bool kerned) {
@@ -213,7 +156,7 @@ auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at,
         };
         std::ranges::for_each(run.lines, [&](const Line& line) { line.positions.empty() ? draw_text(line.text.Array(), ON_2dPoint{line.origin}, true) : spread(line); });
     };
-    std::ranges::for_each(painted(look.ink, look.opacity), [&](const ON_Color& ink) { std::ranges::for_each(borrowed(pipeline.Engine()), std::bind_front(written, std::cref(ink))); });
+    std::ranges::for_each(painted(look.ink, look.opacity), [&](const ON_Color& ink) { std::ranges::for_each(values::borrowed(pipeline.Engine()), std::bind_front(written, std::cref(ink))); });
 }
 
 auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rasm_rhino_style& row, double dpi) -> Anchor {
@@ -230,16 +173,9 @@ auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
     write(pipeline, run, anchor.at, anchor.angle, look);
 }
 
-auto blit(List& list, viewport::State& state, const rasm_rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
+auto blit(viewport::State& state, const rasm_rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
     const ON_4iRect pixels = pixels_of(rectangle);
-    const rasm_rhino_viewport_rectangle destination{.left = pixels.left, .top = pixels.top, .width = pixels.Width(), .height = pixels.Height()};
-    const auto svg_entry = [&list, &image] -> viewport::Svg& {
-        const std::uint64_t key = key_of(image.svg);
-        const auto existing = list.images.find(key);
-        return existing != list.images.end() ? existing->second : list.images.emplace(key, viewport::Svg{.text = text_of(*list.rows, image.svg)}).first->second;
-    };
-    const auto rendered = image.svg.count != 0U ? viewport::draw(svg_entry(), pipeline, destination)
-                                                : state.images.find(image.image).and_then([&](viewport::Image& found) { return viewport::draw(found, pipeline, destination); });
+    const auto rendered = viewport::draw(state, pipeline, image.image, rasm_rhino_region{.x = pixels.left, .y = pixels.top, .width = pixels.Width(), .height = pixels.Height()});
     draw_plates(pipeline, rectangle, look, std::array{Plate{.spread = look.inner, .face = ON_Color::UnsetColor, .shown = !rendered}});
 }
 

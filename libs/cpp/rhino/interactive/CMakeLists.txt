@@ -1,4 +1,4 @@
-if(NOT TARGET rasm-rhino-viewport)
+if(NOT TARGET rasm-rhino-values)
     return()
 endif()
 

@@ -21,9 +21,18 @@
 #include "bench/deterministic_lcg.hpp"
 #include "bench/oracle.hpp"
 #include "cases.hpp"
-#include "rhino/core/runtime.h"
-#include "rhino/interactive/lists.h"
+#include "rhino/interactive/lists/formats.h"
+#include "rhino/interactive/lists/motions.h"
+#include "rhino/interactive/lists/parts.h"
+#include "rhino/interactive/lists/pools.h"
+#include "rhino/interactive/lists/primitives.h"
+#include "rhino/interactive/lists/scalars.h"
+#include "rhino/interactive/lists/styles.h"
 #include "rhino/runtime.hpp"
+#include "rhino/session/library.h"
+#include "rhino/session/lists.h"
+#include "rhino/values/errors.h"
+#include "rhino/values/records.h"
 
 namespace rasm::bench::interactive {
 
@@ -135,8 +144,7 @@ inline auto marker_of(Deterministic_lcg&) -> rasm_rhino_primitive {
     return {.data = {.point = {.x = scalar(0.0), .y = scalar(0.0), .z = scalar(0.0)}}, .fill = {}, .kind = rasm_rhino_primitive_kind_point, .reserved = 0U};
 }
 
-inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deterministic_lcg& lcg, auto origin_of, auto primitive_of, rasm_rhino_frame_kind odd_frame = rasm_rhino_frame_kind_model)
-    -> Display_list {
+inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deterministic_lcg& lcg, auto origin_of, auto primitive_of) -> Display_list {
     const auto programs = std::views::indices(count) | std::views::transform([&](std::uint32_t part) {
         const auto first = static_cast<std::uint32_t>(lcg.next_index(components));
         const auto second = static_cast<std::uint32_t>(lcg.next_index(components));
@@ -154,7 +162,7 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
     format.angle = static_cast<rasm_rhino_angle_format>(ON_DimStyle::angle_format::DecimalDegrees);
     return Display_list{
         .parts = std::views::zip_transform(
-                     [&lcg, odd_frame](std::uint32_t index, std::uint32_t first, std::uint32_t length) {
+                     [&lcg](std::uint32_t index, std::uint32_t first, std::uint32_t length) {
                          return rasm_rhino_part{
                              .frame = world_plane(0.0),
                              .origin = {.x = {.constant = 0.0, .program = {.first = first, .count = length}}, .y = scalar(lcg.next_signed_unit() * 40.0), .z = scalar(lcg.next_signed_unit() * 20.0)},
@@ -169,11 +177,10 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
                              .tooltip = {},
                              .step = {},
                              .secondary = {},
-                             .projection = {},
                              .group = index,
                              .style = 0U,
                              .readout_style = 0U,
-                             .frame_kind = index % 2U == 0U ? rasm_rhino_frame_kind_model : odd_frame,
+                             .frame_kind = rasm_rhino_frame_kind_model,
                              .flags = rasm_rhino_part_flags_none,
                              .reserved = 0U
                          };

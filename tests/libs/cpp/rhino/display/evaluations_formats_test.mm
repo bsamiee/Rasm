@@ -25,10 +25,18 @@
 #include <vector>
 
 #include "catch2/matchers.hpp"
-#include "rhino/interactive/lists.h"
+#include "rhino/interactive/lists/formats.h"
+#include "rhino/interactive/lists/parts.h"
+#include "rhino/interactive/lists/pools.h"
+#include "rhino/interactive/lists/rulers.h"
+#include "rhino/interactive/lists/scalars.h"
+#include "rhino/interactive/lists/styles.h"
+#include "rhino/interactive/scene/cache.hpp"
 #include "rhino/interactive/scene/formats.hpp"
 #include "rhino/interactive/scene/model.hpp"
-#include "rhino/interactive/scene/screen.hpp"
+#include "rhino/interactive/scene/screens.hpp"
+#include "rhino/values/records.h"
+#include "rhino/values/registrations.hpp"
 
 namespace {
 
@@ -36,41 +44,41 @@ using Catch::Generators::table;
 using Catch::Matchers::RangeEquals;
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
-using rasm::rhino::scene::base_of;
-using rasm::rhino::scene::Candidate;
-using rasm::rhino::scene::Clock;
-using rasm::rhino::scene::define;
-using rasm::rhino::scene::ease;
-using rasm::rhino::scene::evaluate;
-using rasm::rhino::scene::Evaluation;
-using rasm::rhino::scene::evaluation_for;
-using rasm::rhino::scene::format;
-using rasm::rhino::scene::graduation_digits;
-using rasm::rhino::scene::Interaction;
-using rasm::rhino::scene::key_of;
-using rasm::rhino::scene::List;
-using rasm::rhino::scene::List_snapshot;
-using rasm::rhino::scene::Mark_state;
-using rasm::rhino::scene::parse;
-using rasm::rhino::scene::Parse_error;
-using rasm::rhino::scene::prepare_list_parts;
-using rasm::rhino::scene::Press;
-using rasm::rhino::scene::Reader;
-using rasm::rhino::scene::resolve_candidates;
-using rasm::rhino::scene::Rows;
-using rasm::rhino::scene::Scale;
-using rasm::rhino::scene::Source;
-using rasm::rhino::scene::state_of;
-using rasm::rhino::scene::style_look_of;
-using rasm::rhino::scene::tick_writer_of;
-using rasm::rhino::scene::track;
-using rasm::rhino::scene::Verdict;
-using rasm::rhino::scene::view_of;
-using rasm::rhino::scene::viewless;
-using rasm::rhino::scene::visible;
-using rasm::rhino::scene::with_opacity;
 using rasm::test::approx_vec;
 using rasm::test::expected_refusal;
+using rhino::interactive::scene::base_of;
+using rhino::interactive::scene::Candidate;
+using rhino::interactive::scene::Clock;
+using rhino::interactive::scene::define;
+using rhino::interactive::scene::ease;
+using rhino::interactive::scene::evaluate;
+using rhino::interactive::scene::Evaluation;
+using rhino::interactive::scene::evaluation_for;
+using rhino::interactive::scene::format;
+using rhino::interactive::scene::graduation_digits;
+using rhino::interactive::scene::Interaction;
+using rhino::interactive::scene::key_of;
+using rhino::interactive::scene::List;
+using rhino::interactive::scene::List_snapshot;
+using rhino::interactive::scene::Mark_state;
+using rhino::interactive::scene::parse;
+using rhino::interactive::scene::Parse_error;
+using rhino::interactive::scene::prepare_list_parts;
+using rhino::interactive::scene::Press;
+using rhino::interactive::scene::Reader;
+using rhino::interactive::scene::resolve_candidates;
+using rhino::interactive::scene::Rows;
+using rhino::interactive::scene::Scale;
+using rhino::interactive::scene::Source;
+using rhino::interactive::scene::state_of;
+using rhino::interactive::scene::style_look_of;
+using rhino::interactive::scene::tick_writer_of;
+using rhino::interactive::scene::track;
+using rhino::interactive::scene::Verdict;
+using rhino::interactive::scene::view_of;
+using rhino::interactive::scene::viewless;
+using rhino::interactive::scene::visible;
+using rhino::interactive::scene::with_opacity;
 using namespace std::chrono_literals;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -94,7 +102,7 @@ constexpr auto opcode = [](rasm_rhino_operation_kind kind, std::uint32_t compone
 
 constexpr auto scalar = [](std::uint32_t count) { return rasm_rhino_scalar{.constant = 0.0, .program = {.first = 0U, .count = count}}; };
 
-auto make_list(Rows rows) -> List { return List{rasm::rhino::Registration{rasm_rhino_display_callbacks{}}, {}, {}, std::make_shared<const Rows>(std::move(rows))}; }
+auto make_list(Rows rows) -> List { return List{rhino::values::Registration{rasm_rhino_display_callbacks{}}, {}, {}, std::make_shared<const Rows>(std::move(rows))}; }
 
 const auto binary = [](rasm_rhino_operation_kind kind, double left, double right) {
     Rows rows{};
@@ -216,23 +224,6 @@ TEST_CASE("Placed coordinates are relative to the reading part while state and p
     REQUIRE_THAT(evaluate(Reader{list, evaluation, 0U}, scalar(1U)), WithinAbs(expected, 1e-12));
 }
 
-TEST_CASE("Screen parts convert model anchors through the screen and cell coordinate spaces", "[unit][evaluation]") {
-    Rows rows{};
-    rows.parts.resize(2U);
-    rows.parts[0].frame_kind = rasm_rhino_frame_kind_screen;
-    rows.parts[1].frame_kind = rasm_rhino_frame_kind_model;
-    rows.operations = {opcode(rasm_rhino_operation_kind_placed, 1U, 1U)};
-    const auto list = make_list(std::move(rows));
-    Evaluation evaluation{};
-    evaluation.stack.resize(1U);
-    evaluation.placements.resize(2U);
-    evaluation.placements[0].frame.inverse = ON_Xform::TranslationTransformation(-3.0, 1.0, 0.0);
-    evaluation.placements[1].frame.origin = ON_3dPoint{3.0, 4.0, 5.0};
-    evaluation.screen = ON_Xform::DiagonalTransformation(2.0, 3.0, 1.0);
-    evaluation.cell_inverses = {ON_Xform::TranslationTransformation(-1.0, -2.0, 0.0)};
-    CHECK_THAT(evaluate(Reader{list, evaluation, 0U}, scalar(1U)), WithinAbs(11.0, 1e-12));
-}
-
 TEST_CASE("Relative placement programs are not shared between parts with different origins", "[unit][evaluation]") {
     const auto program = scalar(1U);
     Rows rows{};
@@ -277,10 +268,10 @@ TEST_CASE("A changed list revision invalidates cached component expressions but 
 
 TEST_CASE("Cubic timing follows parametric Bezier landmarks instead of interpolating linearly in elapsed time", "[unit][evaluation]") {
     const auto [transition, elapsed, expected] = GENERATE(table<rasm_rhino_transition, std::chrono::milliseconds, double>(
-        {{{.seconds = 1.0, .x1 = 0.0, .y1 = 0.0, .x2 = 1.0, .y2 = 1.0}, -100ms, 10.0},
-            {{.seconds = 1.0, .x1 = 0.0, .y1 = 1.0, .x2 = 0.0, .y2 = 1.0}, 125ms, 27.5},
-            {{.seconds = 1.0, .x1 = 0.0, .y1 = 2.0, .x2 = 0.0, .y2 = 2.0}, 125ms, 42.5},
-            {{.seconds = 1.0, .x1 = 0.0, .y1 = 0.0, .x2 = 1.0, .y2 = 1.0}, 1000ms, 30.0},
+        {{{.seconds = 1.0, .x1 = 0.0, .y1 = 0.0, .x2 = 1.0, .y2 = 1.0, .easing = rasm_rhino_easing_bezier, .reserved = 0U}, -100ms, 10.0},
+            {{.seconds = 1.0, .x1 = 0.0, .y1 = 1.0, .x2 = 0.0, .y2 = 1.0, .easing = rasm_rhino_easing_bezier, .reserved = 0U}, 125ms, 27.5},
+            {{.seconds = 1.0, .x1 = 0.0, .y1 = 2.0, .x2 = 0.0, .y2 = 2.0, .easing = rasm_rhino_easing_bezier, .reserved = 0U}, 125ms, 42.5},
+            {{.seconds = 1.0, .x1 = 0.0, .y1 = 0.0, .x2 = 1.0, .y2 = 1.0, .easing = rasm_rhino_easing_bezier, .reserved = 0U}, 1000ms, 30.0},
             {{}, 0ms, 30.0}}));
     Rows rows{};
     rows.scale = 1.0;

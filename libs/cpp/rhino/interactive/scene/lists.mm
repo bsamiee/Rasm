@@ -1,7 +1,3 @@
-#include "rhino/interactive/lists.h"
-
-#include <ankerl/unordered_dense.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -15,19 +11,27 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/core/boundary.hpp"
-#include "rhino/core/callbacks.hpp"
-#include "rhino/core/decoding.hpp"
-#include "rhino/core/main_thread.hpp"
-#include "rhino/core/runtime.h"
-#include "rhino/core/status.hpp"
+#include "rhino/interactive/lists/motions.h"
+#include "rhino/interactive/lists/pools.h"
+#include "rhino/interactive/lists/scalars.h"
+#include "rhino/interactive/lists/styles.h"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/values/decoding.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/outcomes.hpp"
+#include "rhino/values/records.h"
+#include "rhino/values/registrations.hpp"
+#include "rhino/values/retirement.hpp"
+#include "rhino/viewport/state.hpp"
 
-namespace rasm::rhino::scene {
+namespace rhino::interactive::scene {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 Host::~Host() = default;
+
+Scene::Scene(std::shared_ptr<viewport::State> viewport_state, std::uint32_t list_serial, std::uint32_t host_serial) noexcept
+    : viewport{std::move(viewport_state)}, lists{list_serial}, hosts{host_serial} {}
 
 namespace {
 
@@ -96,33 +100,30 @@ auto successor_of(const List& live, const std::shared_ptr<const Rows>& rows) -> 
 
 auto adopt(List& list, List_snapshot next) -> void {
     const Rows& rows = *next.rows;
-    std::erase_if(list.images, [&strings = rows.strings](const auto& held) {
-        const auto text = strings.find(held.first);
-        return text == strings.end() || held.second.text != text->second;
-    });
     std::erase_if(list.evaluations, [&rows](const Evaluation& held) {
         return held.placements.size() != rows.parts.size() || held.memos.size() != rows.programs.size() || held.built.size() != rows.primitives.size() || held.tracks.size() != rows.rails.size()
                || held.stack.size() < rows.stack;
     });
     std::ranges::for_each(list.evaluations, &Evaluation::forget);
     static_cast<List_snapshot&>(list) = std::move(next);
-    const std::shared_ptr<const State> state = list.state.lock();
-    std::ranges::for_each(borrowed(state.get()), [&list](const State& held) { std::ranges::for_each(hosts_of(held, list.handle), [](const auto host) { host.value.get()->redefined(); }); });
+    const std::shared_ptr<const Scene> state = list.state.lock();
+    std::ranges::for_each(values::borrowed(state.get()), [&list](const Scene& held) { std::ranges::for_each(hosts_of(held, list.handle), [](const auto host) { host.value.get()->redefined(); }); });
 }
 
-auto decode(const State& state, const rasm_rhino_display_list& spec, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {
-    return validate_list_rows(state.viewport->images, spec, prior).and_then(prepare_list_parts);
+auto decode(const Scene& state, const rasm_rhino_display_list& spec, std::optional<const Rows&> prior) -> std::expected<Rows, values::Rhino_error> {
+    return validate_list_rows(state.viewport->drawings, spec, prior).and_then(prepare_list_parts);
 }
 
 }
 
 // --- [DECODING]
 
-auto transition_of(const rasm_rhino_transition& transition) -> std::expected<rasm_rhino_transition, Refusal> {
+auto transition_of(const rasm_rhino_transition& transition) -> std::expected<rasm_rhino_transition, values::Rhino_error> {
     const auto unit = [](double value) { return value >= 0.0 && value <= 1.0; };
-    return require(
-        std::isfinite(transition.seconds) && transition.seconds >= 0.0 && unit(transition.x1) && unit(transition.x2) && std::isfinite(transition.y1) && std::isfinite(transition.y2), Refusal::invalid)
-        .transform([&transition] { return transition; });
+    return values::require(std::isfinite(transition.seconds) && transition.seconds >= 0.0 && unit(transition.x1) && unit(transition.x2) && std::isfinite(transition.y1) && std::isfinite(transition.y2),
+        values::Rhino_error::invalid)
+        .and_then([&transition] { return values::enumerator_of(transition.easing); })
+        .transform([&transition](rasm_rhino_easing) { return transition; });
 }
 
 auto same(const Rows& rows, const rasm_rhino_motion& left, const rasm_rhino_motion& right) -> bool {
@@ -140,7 +141,7 @@ auto same(const Rows& rows, const rasm_rhino_rail& from, const rasm_rhino_rail& 
 
 auto settle(List& list) -> void {
     auto successor =
-        borrowed(list.pending.get()).and_then([&list](const Rows& next) { return keeps(list, next) ? std::optional{successor_of(list, std::exchange(list.pending, nullptr))} : std::nullopt; });
+        values::borrowed(list.pending.get()).and_then([&list](const Rows& next) { return keeps(list, next) ? std::optional{successor_of(list, std::exchange(list.pending, nullptr))} : std::nullopt; });
     std::ranges::for_each(successor, [&list](List_snapshot& next) { adopt(list, std::move(next)); });
 }
 
@@ -149,18 +150,18 @@ auto define(List& list, Rows rows) -> void {
     settle(list);
 }
 
-auto access_of(const std::weak_ptr<State>& display, rasm_rhino_handle list) -> std::optional<List_access> {
-    const std::shared_ptr<State> state = display.lock();
-    return borrowed(state.get()).and_then([&state, list](const State& held) {
+auto access_of(const std::weak_ptr<Scene>& display, rasm_rhino_handle list) -> std::optional<List_access> {
+    const std::shared_ptr<Scene> state = display.lock();
+    return values::borrowed(state.get()).and_then([&state, list](const Scene& held) {
         return held.lists.find(list).transform([&state](const std::shared_ptr<List>& found) { return std::optional{List_access{.state = state, .list = found}}; }).value_or(std::nullopt);
     });
 }
 
-auto add_list(State& state, const rasm_rhino_display_list& spec, rasm_rhino_display_callbacks callbacks) -> std::expected<rasm_rhino_handle, Refusal> {
+auto add_list(Scene& state, const rasm_rhino_display_list& spec, rasm_rhino_display_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
     return decode(state, spec, std::nullopt).and_then([&state, callbacks](Rows rows) {
-        std::call_once(state.extended, [&state] { state.extents = extents_of(state); });
-        return state.lists.add([&state, &rows, callbacks](rasm_rhino_handle added) -> std::expected<std::shared_ptr<List>, Refusal> {
-            auto made = std::make_shared<List>(Registration{callbacks}, state.weak_from_this(), added, std::make_shared<const Rows>());
+        std::call_once(state.extended, [&state] { state.extents = hosts::extents_of(state); });
+        return state.lists.add([&state, &rows, callbacks](rasm_rhino_handle added) -> std::expected<std::shared_ptr<List>, values::Rhino_error> {
+            auto made = std::make_shared<List>(values::Registration{callbacks}, state.weak_from_this(), added, std::make_shared<const Rows>());
             define(*made, std::move(rows));
             made->registration.adopt();
             return made;
@@ -168,23 +169,23 @@ auto add_list(State& state, const rasm_rhino_display_list& spec, rasm_rhino_disp
     });
 }
 
-auto define_list(State& state, rasm_rhino_handle handle, const rasm_rhino_display_list& spec) -> std::expected<void, Refusal> {
+auto define_list(Scene& state, rasm_rhino_handle handle, const rasm_rhino_display_list& spec) -> std::expected<void, values::Rhino_error> {
     return state.lists.find(handle).and_then([&state, &spec](const std::shared_ptr<List>& found) {
         return decode(state, spec, *(found->pending ? found->pending : found->rows)).transform([&target = *found](Rows rows) { define(target, std::move(rows)); });
     });
 }
 
-auto release(State& state, rasm_rhino_handle handle) -> std::expected<void, Refusal> {
+auto release(Scene& state, rasm_rhino_handle handle) -> std::expected<void, values::Rhino_error> {
     const auto refresh = [](const auto& retired) {
-        Protected_region::end(retired);
-        contain([&] {
-            const Protected_region region;
+        values::Protected_region::end(retired);
+        values::contain([&] {
+            const values::Protected_region region;
             redraw(*retired);
         });
     };
     const auto release_hosts = [&] {
-        const Protected_region region;
-        return try_for_each(hosts_of(state, handle), [&state](const auto& entry) { return state.hosts.take(entry.handle).transform(Protected_region::end); });
+        const values::Protected_region region;
+        return values::each(hosts_of(state, handle), [&state](const auto& entry) { return state.hosts.take(entry.handle).transform(values::Protected_region::end); });
     };
     return state.lists.take(handle)
         .and_then([&](const std::shared_ptr<List>& list) {
@@ -192,7 +193,9 @@ auto release(State& state, rasm_rhino_handle handle) -> std::expected<void, Refu
             refresh(list);
             return retired;
         })
-        .or_else([&](Refusal error) -> std::expected<void, Refusal> { return error == Refusal::mismatched ? state.hosts.take(handle).transform(refresh) : std::unexpected{error}; });
+        .or_else([&](values::Rhino_error error) -> std::expected<void, values::Rhino_error> {
+            return error == values::Rhino_error::mismatched ? state.hosts.take(handle).transform(refresh) : std::unexpected{error};
+        });
 }
 
 }

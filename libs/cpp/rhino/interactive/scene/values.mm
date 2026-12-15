@@ -12,21 +12,34 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/core/decoding.hpp"
-#include "rhino/core/runtime.h"
-#include "rhino/core/status.hpp"
-#include "rhino/interactive/lists.h"
+#include "rhino/interactive/lists/styles.h"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/values/decoding.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/records.h"
 
-namespace rasm::rhino::scene {
+namespace rhino::interactive::scene {
+
+namespace {
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Easing_row {
+    rasm_rhino_easing easing;
+    std::optional<std::array<double, 4>> curve;
+};
+
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [REDRAWS]
+
 auto redraw(const List& list) -> void {
     auto views = list.evaluations
-                 | std::views::transform([](const Evaluation& evaluation) { return borrowed(CRhinoViewport::FromRuntimeSerialNumber(evaluation.viewport)); })
+                 | std::views::transform([](const Evaluation& evaluation) { return values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(evaluation.viewport)); })
                  | std::views::join
-                 | std::views::transform([](const CRhinoViewport& viewport) { return borrowed(viewport.ParentView()); })
+                 | std::views::transform([](const CRhinoViewport& viewport) { return values::borrowed(viewport.ParentView()); })
                  | std::views::join;
     std::ranges::for_each(views, [](CRhinoView& view) { view.Redraw(); });
 }
@@ -35,15 +48,49 @@ auto redraw(const Host& host) -> void {
     ON_SimpleArray<unsigned int> serials;
     CRhinoView::GetViewList(CRhinoDoc::NullRuntimeSerialNumber, serials);
     auto views = serials
-                 | std::views::transform([](unsigned int serial) { return borrowed(CRhinoView::FromRuntimeSerialNumber(serial)); })
+                 | std::views::transform([](unsigned int serial) { return values::borrowed(CRhinoView::FromRuntimeSerialNumber(serial)); })
                  | std::views::join
                  | std::views::filter([&](const CRhinoView& view) { return host.shows(view.ActiveViewport()); });
-    std::ranges::for_each(views, [](CRhinoView& view) { view.Redraw(); });
+    std::ranges::for_each(views, [overlaid = host.overlaid()](CRhinoView& view) { overlaid ? view.Redraw(CRhinoView::refresh_display_hint) : view.Redraw(); });
 }
 
-auto ease(List& list, std::uint32_t first, std::span<const double> values, const rasm_rhino_transition& transition, Clock::time_point now) -> std::expected<void, Refusal> {
-    return require(std::in_range<std::uint32_t>(values.size()) && holds(list.values.size(), {.first = first, .count = static_cast<std::uint32_t>(values.size())}), Refusal::out_of_range)
-        .and_then([&] { return require(std::ranges::all_of(values, [](double value) static { return std::isfinite(value); }), Refusal::invalid); })
+// --- [EASINGS]
+
+namespace {
+
+constexpr std::array easings{
+    Easing_row{.easing = rasm_rhino_easing_bezier, .curve = std::nullopt},
+    Easing_row{.easing = rasm_rhino_easing_linear, .curve = std::array{0.0, 0.0, 1.0, 1.0}},
+    Easing_row{.easing = rasm_rhino_easing_ease_in, .curve = std::array{0.42, 0.0, 1.0, 1.0}},
+    Easing_row{.easing = rasm_rhino_easing_ease_out, .curve = std::array{0.0, 0.0, 0.58, 1.0}},
+    Easing_row{.easing = rasm_rhino_easing_ease_in_out, .curve = std::array{0.42, 0.0, 0.58, 1.0}}
+};
+static_assert(indexed(easings, &Easing_row::easing));
+
+}
+
+auto progress(const rasm_rhino_transition& transition, Clock::time_point since, Clock::time_point now) -> std::optional<double> {
+    const auto [x1, y1, x2, y2] = easings[std::to_underlying(transition.easing)].curve.value_or(std::array{transition.x1, transition.y1, transition.x2, transition.y2});
+    const auto eased = [&](double time) {
+        std::array<double, 3> roots{};
+        const int count = ON_SolveCubicEquation(1.0 + (3.0 * x1) - (3.0 * x2), (3.0 * x2) - (6.0 * x1), 3.0 * x1, -time, roots.data(), &roots[1], &roots[2]);
+        const auto real = roots | std::views::take(std::max(count, 0));
+        const auto inside = std::ranges::find_if(real, [](double root) { return root >= 0.0 && root <= 1.0; });
+        const std::array<double, 4> heights{0.0, y1, y2, 1.0};
+        double height = time;
+        ON_EvaluateBezier(1, false, 4, 1, heights.data(), 0.0, 1.0, 0, inside == real.end() ? time : *inside, 1, &height);
+        return height;
+    };
+    const double elapsed = Clock::elapsed(since, now);
+    return elapsed < transition.seconds ? std::optional{eased(elapsed / transition.seconds)} : std::nullopt;
+}
+
+// --- [VALUES]
+
+auto ease(List& list, std::uint32_t first, std::span<const double> values, const rasm_rhino_transition& transition, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
+    return values::require(
+        std::in_range<std::uint32_t>(values.size()) && holds(list.values.size(), {.first = first, .count = static_cast<std::uint32_t>(values.size())}), values::Rhino_error::out_of_range)
+        .and_then([&] { return values::require(std::ranges::all_of(values, [](double value) static { return std::isfinite(value); }), values::Rhino_error::invalid); })
         .transform([&] {
             const auto edit = list.editing.lock();
             const auto moves = [&](const auto& entry) {
@@ -97,7 +144,6 @@ auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base {
             .memos = std::vector<Memo>(evaluation.memos.size()),
             .stack = std::vector<double>(evaluation.stack.size()),
             .placements = evaluation.placements,
-            .cell_inverses = evaluation.cell_inverses,
             .tracks = decltype(Evaluation::tracks)(evaluation.tracks.size()),
             .screen = evaluation.screen,
             .revision = evaluation.revision,
@@ -133,13 +179,13 @@ auto enter(List& list, const Interaction& next, Clock::time_point now) -> void {
     settle(list);
 }
 
-auto set_list_values(State& state, rasm_rhino_handle handle, std::uint32_t first, std::span<const double> given, rasm_rhino_transition transition, Clock::time_point now)
-    -> std::expected<void, Refusal> {
+auto set_list_values(Scene& state, rasm_rhino_handle handle, std::uint32_t first, std::span<const double> given, rasm_rhino_transition transition, Clock::time_point now)
+    -> std::expected<void, values::Rhino_error> {
     return state.lists.find(handle).and_then(
         [&](std::shared_ptr<List>& held_list) { return transition_of(transition).and_then([&](const rasm_rhino_transition& checked) { return ease(*held_list, first, given, checked, now); }); });
 }
 
-auto read_list_bounds(State& state, rasm_rhino_handle handle, Clock::time_point now) -> std::expected<rasm_rhino_bounding_box, Refusal> {
+auto read_list_bounds(Scene& state, rasm_rhino_handle handle, Clock::time_point now) -> std::expected<rasm_rhino_bounding_box, values::Rhino_error> {
     return state.lists.find(handle).transform([now](const std::shared_ptr<List>& held_list) { return std::bit_cast<rasm_rhino_bounding_box>(bounds_of(*held_list, std::nullopt, now)); });
 }
 

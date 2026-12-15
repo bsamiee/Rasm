@@ -21,11 +21,14 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/core/decoding.hpp"
-#include "rhino/interactive/lists.h"
+#include "rhino/interactive/lists/formats.h"
+#include "rhino/interactive/lists/motions.h"
+#include "rhino/interactive/lists/primitives.h"
+#include "rhino/interactive/lists/rulers.h"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/values/records.h"
 
-namespace rasm::rhino::scene {
+namespace rhino::interactive::scene {
 
 namespace {
 

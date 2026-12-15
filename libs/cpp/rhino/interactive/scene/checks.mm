@@ -20,14 +20,23 @@
 #include <variant>
 #include <vector>
 
-#include "rhino/core/decoding.hpp"
-#include "rhino/core/interop.hpp"
-#include "rhino/core/status.hpp"
-#include "rhino/interactive/lists.h"
+#include "rhino/interactive/lists/formats.h"
+#include "rhino/interactive/lists/motions.h"
+#include "rhino/interactive/lists/parts.h"
+#include "rhino/interactive/lists/pools.h"
+#include "rhino/interactive/lists/primitives.h"
+#include "rhino/interactive/lists/rulers.h"
+#include "rhino/interactive/lists/scalars.h"
+#include "rhino/interactive/lists/styles.h"
 #include "rhino/interactive/scene/model.hpp"
-#include "rhino/interactive/scene/screen.hpp"
+#include "rhino/interactive/scene/screens.hpp"
+#include "rhino/values/decoding.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/interop.hpp"
+#include "rhino/values/records.h"
+#include "rhino/viewport/state.hpp"
 
-namespace rasm::rhino::scene {
+namespace rhino::interactive::scene {
 
 namespace {
 
@@ -41,12 +50,12 @@ static_assert(std::extent_v<decltype(rasm_rhino_style::states)> == magic_enum::e
 
 struct Input_row {
     rasm_rhino_input_kind kind;
-    auto (*check)(const Rows& rows, const rasm_rhino_input& input) -> std::expected<void, Refusal>;
+    auto (*check)(const Rows& rows, const rasm_rhino_input& input) -> std::expected<void, values::Rhino_error>;
 };
 
 struct Pool_column {
-    auto (*copy)(const rasm_rhino_display_list& list, Rows& rows) -> std::expected<void, Refusal>;
-    auto (*validate)(const Rows& rows) -> std::expected<void, Refusal>;
+    auto (*copy)(const rasm_rhino_display_list& list, Rows& rows) -> std::expected<void, values::Rhino_error>;
+    auto (*validate)(const Rows& rows) -> std::expected<void, values::Rhino_error>;
 };
 
 struct Shape_row {
@@ -58,117 +67,125 @@ struct Shape_row {
 
 // --- [CHECKS]
 
-auto within(std::size_t size, std::uint32_t index) -> std::expected<void, Refusal> { return require(index < size, Refusal::out_of_range); }
+auto within(std::size_t size, std::uint32_t index) -> std::expected<void, values::Rhino_error> { return values::require(index < size, values::Rhino_error::out_of_range); }
 
-auto within(std::size_t size, rasm_rhino_range range) -> std::expected<void, Refusal> { return require(holds(size, range), Refusal::out_of_range); }
+auto within(std::size_t size, rasm_rhino_range range) -> std::expected<void, values::Rhino_error> { return values::require(holds(size, range), values::Rhino_error::out_of_range); }
 
-auto within(std::size_t size, rasm_rhino_range range, std::uint32_t step) -> std::expected<void, Refusal> {
-    return within(size, range).and_then([range, step] { return require(range.count % step == 0U, Refusal::invalid); });
+auto within(std::size_t size, rasm_rhino_range range, std::uint32_t step) -> std::expected<void, values::Rhino_error> {
+    return within(size, range).and_then([range, step] { return values::require(range.count % step == 0U, values::Rhino_error::invalid); });
 }
 
-auto either(std::size_t size, rasm_rhino_range range, std::uint32_t count) -> std::expected<void, Refusal> {
-    return within(size, range).and_then([range, count] { return require(range.count == 0U || range.count == count, Refusal::invalid); });
+auto either(std::size_t size, rasm_rhino_range range, std::uint32_t count) -> std::expected<void, values::Rhino_error> {
+    return within(size, range).and_then([range, count] { return values::require(range.count == 0U || range.count == count, values::Rhino_error::invalid); });
 }
 
-auto check_style(const Rows& rows, std::uint32_t style) -> std::expected<void, Refusal> { return within(rows.alternate == 0U ? rows.styles.size() : std::size_t{rows.alternate}, style); }
+auto check_style(const Rows& rows, std::uint32_t style) -> std::expected<void, values::Rhino_error> { return within(rows.alternate == 0U ? rows.styles.size() : std::size_t{rows.alternate}, style); }
 
 template <auto Decode, std::integral Integer>
-auto from_unsigned(Integer value) -> std::expected<std::invoke_result_t<decltype(Decode), unsigned int>, Refusal> {
-    return require(std::in_range<unsigned int>(value), Refusal::invalid).and_then([value] {
+auto from_unsigned(Integer value) -> std::expected<std::invoke_result_t<decltype(Decode), unsigned int>, values::Rhino_error> {
+    return values::require(std::in_range<unsigned int>(value), values::Rhino_error::invalid).and_then([value] {
         const auto host = Decode(static_cast<unsigned int>(value));
-        return require(std::cmp_equal(std::to_underlying(host), value), Refusal::invalid).transform([host] { return host; });
+        return values::require(std::cmp_equal(std::to_underlying(host), value), values::Rhino_error::invalid).transform([host] { return host; });
     });
 }
 
-auto check(const Rows& rows, const rasm_rhino_component& component) -> std::expected<void, Refusal> {
-    return all(either(rows.scalars.size(), component.rest, 1U), within(rows.formats.size(), component.format), flag_set_of(component.flags));
+auto check(const Rows& rows, const rasm_rhino_component& component) -> std::expected<void, values::Rhino_error> {
+    return values::all(either(rows.scalars.size(), component.rest, 1U), within(rows.formats.size(), component.format), values::flag_set_of(component.flags));
 }
 
-auto check(const Rows&, const rasm_rhino_piece& piece) -> std::expected<void, Refusal> { return all(positive(piece.radix), require(piece.padding >= 0, Refusal::invalid)); }
+auto check(const Rows&, const rasm_rhino_piece& piece) -> std::expected<void, values::Rhino_error> {
+    return values::all(values::positive(piece.radix), values::require(piece.padding >= 0, values::Rhino_error::invalid));
+}
 
-auto check(const Rows& rows, const rasm_rhino_format& format) -> std::expected<void, Refusal> {
-    return all(within(rows.texts.size(), format.items),
+auto check(const Rows& rows, const rasm_rhino_format& format) -> std::expected<void, values::Rhino_error> {
+    return values::all(within(rows.texts.size(), format.items),
         within(rows.pieces.size(), format.pieces),
-        enumerator_of(format.kind),
+        values::enumerator_of(format.kind),
         from_unsigned<&ON_DimStyle::AngleFormatFromUnsigned>(format.angle),
-        require(format.dimension >= 0 && std::cmp_less_equal(format.dimension, coordinates), Refusal::invalid),
-        require(std::isnormal(format.factor), Refusal::invalid));
+        values::require(format.dimension >= 0 && std::cmp_less_equal(format.dimension, coordinates), values::Rhino_error::invalid),
+        values::require(std::isnormal(format.factor), values::Rhino_error::invalid));
 }
 
-auto check(const Rows& rows, const rasm_rhino_graduation& graduation) -> std::expected<void, Refusal> {
-    return all(within(rows.scalars.size(), graduation.marks),
+auto check(const Rows& rows, const rasm_rhino_graduation& graduation) -> std::expected<void, values::Rhino_error> {
+    return values::all(within(rows.scalars.size(), graduation.marks),
         within(rows.formats.size(), graduation.format),
-        graduation.marks.count != 0U ? std::expected<double, Refusal>{graduation.step} : positive(graduation.step));
+        graduation.marks.count != 0U ? std::expected<double, values::Rhino_error>{graduation.step} : values::positive(graduation.step));
 }
 
-auto check(const Rows& rows, const rasm_rhino_stop& stop) -> std::expected<void, Refusal> { return either(rows.scalars.size(), stop.color_components, hsva); }
+auto check(const Rows& rows, const rasm_rhino_stop& stop) -> std::expected<void, values::Rhino_error> { return either(rows.scalars.size(), stop.color_components, hsva); }
 
-auto check(const Rows& rows, const rasm_rhino_paint& paint) -> std::expected<void, Refusal> {
-    return all(within(rows.stops.size(), paint.stops), either(rows.scalars.size(), paint.color_components, hsva));
+auto check(const Rows& rows, const rasm_rhino_paint& paint) -> std::expected<void, values::Rhino_error> {
+    return values::all(within(rows.stops.size(), paint.stops), either(rows.scalars.size(), paint.color_components, hsva));
 }
 
-auto check(const Rows& rows, const rasm_rhino_state_style& surface) -> std::expected<void, Refusal> {
-    const auto length = [](double value) { return require(std::isfinite(value) && value >= 0.0, Refusal::invalid); };
-    return all(check(rows, surface.fill),
+auto check(const Rows& rows, const rasm_rhino_state_style& surface) -> std::expected<void, values::Rhino_error> {
+    const auto length = [](double value) { return values::require(std::isfinite(value) && value >= 0.0, values::Rhino_error::invalid); };
+    return values::all(check(rows, surface.fill),
         check(rows, surface.stroke),
         check(rows, surface.ink),
         check(rows, surface.halo),
         transition_of(surface.transition),
+        values::each(surface.corners, length),
         length(surface.halo_width),
         length(surface.dash_on),
         length(surface.dash_off));
 }
 
-auto check(const Rows& rows, const rasm_rhino_style& style) -> std::expected<void, Refusal> {
-    return all(check(rows, style.preview),
+auto check(const Rows& rows, const rasm_rhino_style& style) -> std::expected<void, values::Rhino_error> {
+    return values::all(check(rows, style.preview),
         within(rows.fonts.size(), style.font),
         point_styles.decode(style.point_style),
-        flag_set_of(style.flags),
-        try_for_each(style.states, [&rows](const rasm_rhino_state_style& surface) { return check(rows, surface); }));
+        values::flag_set_of(style.flags),
+        values::each(style.states, [&rows](const rasm_rhino_state_style& surface) { return check(rows, surface); }));
 }
 
-auto check(const Rows& rows, const rasm_rhino_gradient& gradient) -> std::expected<void, Refusal> {
-    return all(within(rows.stops.size(), gradient.stops), enumerator_of(static_cast<ON_GradientType>(gradient.type)));
+auto check(const Rows& rows, const rasm_rhino_gradient& gradient) -> std::expected<void, values::Rhino_error> {
+    return values::all(within(rows.stops.size(), gradient.stops), values::enumerator_of(static_cast<ON_GradientType>(gradient.type)));
 }
 
-auto check(const Rows& rows, const rasm_rhino_readout_run& run) -> std::expected<void, Refusal> {
-    return enumerator_of(run.kind).and_then(
-        [&rows, &run](rasm_rhino_readout_kind kind) { return kind == rasm_rhino_readout_kind_value ? within(rows.formats.size(), run.format) : std::expected<void, Refusal>{}; });
+auto check(const Rows& rows, const rasm_rhino_readout_run& run) -> std::expected<void, values::Rhino_error> {
+    return values::enumerator_of(run.kind).and_then(
+        [&rows, &run](rasm_rhino_readout_kind kind) { return kind == rasm_rhino_readout_kind_value ? within(rows.formats.size(), run.format) : std::expected<void, values::Rhino_error>{}; });
 }
 
-auto check(const Rows& rows, const rasm_rhino_rail& rail) -> std::expected<void, Refusal> {
-    return all(within(rows.scalars.size(), rail.places, coordinates), flag_set_of(rail.flags)).and_then([&rows, &rail] {
+auto check(const Rows& rows, const rasm_rhino_rail& rail) -> std::expected<void, values::Rhino_error> {
+    return values::all(within(rows.scalars.size(), rail.places, coordinates), values::flag_set_of(rail.flags)).and_then([&rows, &rail] {
         return rail.places.count != 0U
-                   ? require(rail.places.count >= pair * coordinates && rail.degree >= 1, Refusal::invalid)
+                   ? values::require(rail.places.count >= pair * coordinates && rail.degree >= 1, values::Rhino_error::invalid)
                    : within(rows.geometries.size(), rail.geometry).and_then([&rows, &rail] { return cast<ON_Curve>(rows.geometries[rail.geometry]).transform([](const ON_Curve&) {}); });
     });
 }
 
-auto check(const Rows& rows, const rasm_rhino_motion& motion) -> std::expected<void, Refusal> {
-    return all(within(rows.scalars.size(), motion.spans, pair),
+auto check(const Rows& rows, const rasm_rhino_motion& motion) -> std::expected<void, values::Rhino_error> {
+    return values::all(within(rows.scalars.size(), motion.spans, pair),
         within(rows.components.size(), motion.components),
-        require(motion.spans.count == 0U || motion.spans.count == pair * motion.components.count, Refusal::invalid),
-        require(motion.axes < (1U << coordinates), Refusal::invalid),
-        plane_of(motion.plane),
-        flag_set_of(motion.flags),
-        enumerator_of(motion.kind).and_then([&rows, &motion](rasm_rhino_motion_kind kind) {
+        values::require(motion.spans.count == 0U || motion.spans.count == pair * motion.components.count, values::Rhino_error::invalid),
+        values::require(motion.axes < (1U << coordinates), values::Rhino_error::invalid),
+        values::plane_of(motion.plane),
+        values::flag_set_of(motion.flags),
+        values::enumerator_of(motion.kind).and_then([&rows, &motion](rasm_rhino_motion_kind kind) {
             return kind == rasm_rhino_motion_kind_along
-                       ? require(motion.components.count >= 1U, Refusal::invalid).and_then([&rows, &motion] { return within(rows.rails.size(), motion.rail); })
-                       : require(std::cmp_less_equal(std::popcount(motion.axes), motion.components.count) || (kind == rasm_rhino_motion_kind_scale && motion.components.count == 1U), Refusal::invalid);
+                       ? values::require(motion.components.count >= 1U, values::Rhino_error::invalid).and_then([&rows, &motion] { return within(rows.rails.size(), motion.rail); })
+                       : values::require(std::cmp_less_equal(std::popcount(motion.axes), motion.components.count) || (kind == rasm_rhino_motion_kind_scale && motion.components.count == 1U),
+                             values::Rhino_error::invalid);
         }));
 }
 
-auto check(const Rows& rows, const rasm_rhino_join& join) -> std::expected<void, Refusal> { return within(rows.components.size(), join.component); }
+auto check(const Rows& rows, const rasm_rhino_join& join) -> std::expected<void, values::Rhino_error> { return within(rows.components.size(), join.component); }
 
-auto check(const Rows& rows, const rasm_rhino_constraint& constraint) -> std::expected<void, Refusal> {
-    return enumerator_of(constraint.kind).and_then([&rows, &constraint](rasm_rhino_constraint_kind kind) {
-        return kind == rasm_rhino_constraint_kind_geometry ? within(rows.geometries.size(), constraint.data.geometry) : std::expected<void, Refusal>{};
+auto check(const Rows& rows, const rasm_rhino_constraint& constraint) -> std::expected<void, values::Rhino_error> {
+    return values::enumerator_of(constraint.kind).and_then([&rows, &constraint](rasm_rhino_constraint_kind kind) {
+        return kind == rasm_rhino_constraint_kind_geometry ? within(rows.geometries.size(), constraint.data.geometry) : std::expected<void, values::Rhino_error>{};
     });
 }
 
-auto check(const Rows& rows, const rasm_rhino_drag& drag) -> std::expected<void, Refusal> {
+auto check(const Rows& rows, const rasm_rhino_snap_curve& curve) -> std::expected<void, values::Rhino_error> {
+    return values::all(within(rows.rails.size(), curve.rail), values::enumerator_of(curve.extent), values::flag_set_of(curve.flags), values::flag_set_of(curve.inference));
+}
+
+auto check(const Rows& rows, const rasm_rhino_drag& drag) -> std::expected<void, values::Rhino_error> {
     const std::size_t scalars = rows.scalars.size();
-    return all(check(rows, drag.constraint),
+    return values::all(check(rows, drag.constraint),
         either(scalars, drag.base, coordinates),
         either(scalars, drag.distance, 1U),
         within(rows.motions.size(), drag.motions),
@@ -176,78 +193,78 @@ auto check(const Rows& rows, const rasm_rhino_drag& drag) -> std::expected<void,
         within(rows.joins.size(), drag.joins),
         within(scalars, drag.snaps),
         within(scalars, drag.snap_points, coordinates),
+        within(rows.snap_curves.size(), drag.snap_curves),
         within(scalars, drag.construction_points, coordinates),
         within(rows.objects.size(), drag.previews),
         either(rows.components.size(), drag.pressure, 1U),
-        flag_set_of(drag.flags));
+        values::flag_set_of(drag.flags));
 }
 
 constexpr std::array inputs{
-    Input_row{.kind = rasm_rhino_input_kind_passive, .check = [](const Rows&, const rasm_rhino_input&) static -> std::expected<void, Refusal> { return {}; }},
-    Input_row{.kind = rasm_rhino_input_kind_press, .check = [](const Rows&, const rasm_rhino_input&) static -> std::expected<void, Refusal> { return {}; }},
+    Input_row{.kind = rasm_rhino_input_kind_passive, .check = [](const Rows&, const rasm_rhino_input&) static -> std::expected<void, values::Rhino_error> { return {}; }},
+    Input_row{.kind = rasm_rhino_input_kind_press, .check = [](const Rows&, const rasm_rhino_input&) static -> std::expected<void, values::Rhino_error> { return {}; }},
     Input_row{.kind = rasm_rhino_input_kind_choose, .check = [](const Rows& rows, const rasm_rhino_input& input) static { return within(rows.components.size(), input.component); }},
     Input_row{.kind = rasm_rhino_input_kind_hold, .check = [](const Rows& rows, const rasm_rhino_input& input) static { return within(rows.drags.size(), input.drag); }},
     Input_row{
         .kind = rasm_rhino_input_kind_enclose,
-        .check = [](const Rows&, const rasm_rhino_input& input) static { return require(input.places.count == coordinates * input.joins.count, Refusal::invalid); }
+        .check = [](const Rows&, const rasm_rhino_input& input) static { return values::require(input.places.count == coordinates * input.joins.count, values::Rhino_error::invalid); }
     },
     Input_row{.kind = rasm_rhino_input_kind_carry, .check = [](const Rows& rows, const rasm_rhino_input& input) static { return check_style(rows, input.candidate_style); }}
 };
 static_assert(indexed(inputs, &Input_row::kind));
 
-auto check(const Rows& rows, const rasm_rhino_input& input) -> std::expected<void, Refusal> {
-    return all(within(rows.joins.size(), input.joins), within(rows.scalars.size(), input.places, coordinates))
-        .and_then([&input] { return enumerator_of(input.kind); })
+auto check(const Rows& rows, const rasm_rhino_input& input) -> std::expected<void, values::Rhino_error> {
+    return values::all(within(rows.joins.size(), input.joins), within(rows.scalars.size(), input.places, coordinates))
+        .and_then([&input] { return values::enumerator_of(input.kind); })
         .and_then([&rows, &input](rasm_rhino_input_kind kind) { return inputs[std::to_underlying(kind)].check(rows, input); });
 }
 
-auto check(const Rows& rows, const rasm_rhino_path& path) -> std::expected<void, Refusal> {
+auto check(const Rows& rows, const rasm_rhino_path& path) -> std::expected<void, values::Rhino_error> {
     const std::size_t scalars = rows.scalars.size();
     const bool sampled = path.samples.count != 0U;
-    return all(within(scalars, path.places, coordinates),
+    return values::all(within(scalars, path.places, coordinates),
         within(scalars, path.samples),
         either(scalars, path.spans, pair * pair),
         from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(path.start_arrow),
         from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(path.end_arrow),
-        flag_set_of(path.flags),
-        require(path.degree >= 1 && (sampled ? path.places.count == 0U && path.samples.count >= pair && path.spans.count == pair * pair : path.places.count >= pair * coordinates), Refusal::invalid));
+        values::flag_set_of(path.flags),
+        values::require(path.degree >= 1 && (sampled ? path.places.count == 0U && path.samples.count >= pair && path.spans.count == pair * pair : path.places.count >= pair * coordinates),
+            values::Rhino_error::invalid));
 }
 
-auto check(const Rows& rows, const rasm_rhino_ruler& ruler) -> std::expected<void, Refusal> {
-    return all(magic_enum::enum_flags_test(ruler.flags, rasm_rhino_ruler_flags_faces_plane) ? plane_of(ruler.plane).transform([](const ON_Plane&) {}) : std::expected<void, Refusal>{},
+auto check(const Rows& rows, const rasm_rhino_ruler& ruler) -> std::expected<void, values::Rhino_error> {
+    return values::all(
+        magic_enum::enum_flags_test(ruler.flags, rasm_rhino_ruler_flags_faces_plane) ? values::plane_of(ruler.plane).transform([](const ON_Plane&) {}) : std::expected<void, values::Rhino_error>{},
         within(rows.graduations.size(), ruler.graduations),
         within(rows.rails.size(), ruler.rail),
         check_style(rows, ruler.label_style),
-        positive(ruler.spacing),
-        flag_set_of(ruler.flags));
+        values::positive(ruler.spacing),
+        values::flag_set_of(ruler.flags));
 }
 
-auto check(const rasm_rhino_shape& shape) -> std::expected<void, Refusal> {
+auto check(const rasm_rhino_shape& shape) -> std::expected<void, values::Rhino_error> {
     const rasm_rhino_sweep& sweep = shape.sweep;
     const auto lines = [](std::int32_t count) { return count >= 0 && count != 1; };
-    return all(enumerator_of(shape.kind),
-        flag_set_of(shape.flags),
-        require(lines(sweep.latitudes) && lines(sweep.longitudes) && sweep.latitude_highlight >= 0 && sweep.longitude_highlight >= 0, Refusal::invalid));
+    return values::all(values::enumerator_of(shape.kind),
+        values::flag_set_of(shape.flags),
+        values::require(lines(sweep.latitudes) && lines(sweep.longitudes) && sweep.latitude_highlight >= 0 && sweep.longitude_highlight >= 0, values::Rhino_error::invalid));
 }
 
-auto check(const Rows& rows, const rasm_rhino_label& label) -> std::expected<void, Refusal> {
-    return all(within(rows.readout_runs.size(), label.readout),
+auto check(const Rows& rows, const rasm_rhino_label& label) -> std::expected<void, values::Rhino_error> {
+    return values::all(within(rows.readout_runs.size(), label.readout),
         either(rows.scalars.size(), label.along, coordinates),
         from_unsigned<&ON::TextHorizontalAlignmentFromUnsigned>(label.horizontal),
         from_unsigned<&ON::TextVerticalAlignmentFromUnsigned>(label.vertical));
 }
 
-auto check(const Rows& rows, const Primitive& primitive) -> std::expected<void, Refusal> {
-    return either(rows.gradients.size(), primitive.fill, 1U).and_then([&rows, &primitive] -> std::expected<void, Refusal> {
-        return primitive.shape.visit(Overloaded{
-            [&rows](const rasm_rhino_geometry_primitive& geometry) {
-                return within(rows.geometries.size(), geometry.geometry).and_then([&rows, &geometry] {
-                    return require(!cast<ON_Viewport>(rows.geometries[geometry.geometry]).has_value(), Refusal::unsupported);
-                });
-            },
-            [](const One_of<rasm_rhino_place, rasm_rhino_image, rasm_rhino_uuid> auto&) -> std::expected<void, Refusal> { return {}; },
+auto check(const Rows& rows, const Primitive& primitive) -> std::expected<void, values::Rhino_error> {
+    return either(rows.gradients.size(), primitive.fill, 1U).and_then([&rows, &primitive] -> std::expected<void, values::Rhino_error> {
+        return primitive.shape.visit(values::Overloaded{
+            [&rows](const rasm_rhino_geometry_primitive& geometry) { return within(rows.geometries.size(), geometry.geometry); },
+            [](const values::One_of<rasm_rhino_place, rasm_rhino_image, rasm_rhino_uuid> auto&) -> std::expected<void, values::Rhino_error> { return {}; },
             [](const rasm_rhino_sector& sector) {
-                return all(plane_of(sector.plane), from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(sector.start_arrow), from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(sector.end_arrow));
+                return values::all(
+                    values::plane_of(sector.plane), from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(sector.start_arrow), from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(sector.end_arrow));
             },
             [&rows](const rasm_rhino_path& path) { return check(rows, path); },
             [&rows](const rasm_rhino_ruler& ruler) { return check(rows, ruler); },
@@ -257,90 +274,62 @@ auto check(const Rows& rows, const Primitive& primitive) -> std::expected<void, 
     });
 }
 
-auto check(const Rows& rows, const rasm_rhino_part& part) -> std::expected<void, Refusal> {
-    return all(check(rows, part.input),
+auto check(const Rows& rows, const rasm_rhino_part& part) -> std::expected<void, values::Rhino_error> {
+    return values::all(check(rows, part.input),
         within(rows.primitives.size(), part.primitives),
         within(rows.motions.size(), part.motions),
         within(rows.readout_runs.size(), part.readout),
         either(rows.components.size(), part.step, 1U),
-        require(part.secondary.count <= 1U, Refusal::invalid),
-        either(rows.geometries.size(), part.projection, 1U),
+        values::require(part.secondary.count <= 1U, values::Rhino_error::invalid),
         within(rows.parts.size(), part.group),
         check_style(rows, part.style),
         check_style(rows, part.readout_style),
-        plane_of(part.frame),
-        flag_set_of(part.flags),
-        enumerator_of(part.frame_kind));
+        values::plane_of(part.frame),
+        values::flag_set_of(part.flags),
+        values::enumerator_of(part.frame_kind));
 }
 
-auto check(const Rows& rows, const rasm_rhino_cell& cell) -> std::expected<void, Refusal> {
-    return all(within(rows.parts.size(), cell.parts), within(rows.panels.size(), cell.panel), check_style(rows, cell.style))
-        .and_then([&cell] { return enumerator_of(cell.kind); })
-        .and_then([&rows, &cell](rasm_rhino_cell_kind kind) -> std::expected<void, Refusal> {
-            switch (kind) {
-            case rasm_rhino_cell_kind_drawn:
-                return within(rows.components.size(), rasm_rhino_range{.first = cell.component, .count = pair});
-            case rasm_rhino_cell_kind_list:
-                return within(rows.components.size(), cell.component);
-            case rasm_rhino_cell_kind_row:
-            case rasm_rhino_cell_kind_entry:
-                return {};
-            }
-        });
-}
-
-auto check(const Rows& rows, const rasm_rhino_panel& panel) -> std::expected<void, Refusal> {
-    return all(either(rows.scalars.size(), panel.tracked, coordinates),
-        flag_set_of(panel.flags),
-        require(panel.dismissed.count <= 1U, Refusal::invalid),
-        check_style(rows, panel.style),
-        enumerator_of(static_cast<ControlHorizontalAlignment>(panel.horizontal)),
-        enumerator_of(static_cast<ControlVerticalAlignment>(panel.vertical)));
-}
-
-auto check(const Rows& rows) -> std::expected<void, Refusal> {
-    return all(require(rows.values.size() == rows.components.size() && std::ranges::all_of(rows.values, [](double value) { return std::isfinite(value); }), Refusal::invalid),
-        require(rows.alternate == 0U || rows.styles.size() == pair * std::size_t{rows.alternate}, Refusal::invalid),
-        flag_set_of(rows.presence),
+auto check(const Rows& rows) -> std::expected<void, values::Rhino_error> {
+    return values::all(
+        values::require(rows.values.size() == rows.components.size() && std::ranges::all_of(rows.values, [](double value) { return std::isfinite(value); }), values::Rhino_error::invalid),
+        values::require(rows.alternate == 0U || rows.styles.size() == pair * std::size_t{rows.alternate}, values::Rhino_error::invalid),
+        values::flag_set_of(rows.presence),
         either(rows.components.size(), rows.frame, plane_components),
-        positive(rows.scale));
+        values::positive(rows.scale));
 }
 
 template <auto Column>
-auto validate(const Rows& rows) -> std::expected<void, Refusal> {
-    const Overloaded each{
-        [&rows]<typename Row>(const std::vector<Row>& pool) { return try_for_each(pool, [&rows](const Row& row) { return check(rows, row); }); },
-        []<One_of<double, rasm_rhino_operation, rasm_rhino_scalar, rasm_rhino_key_edit, rasm_rhino_range, ON_UUID> Row>(const std::vector<Row>&) static -> std::expected<void, Refusal> { return {}; }
+auto validate(const Rows& rows) -> std::expected<void, values::Rhino_error> {
+    const values::Overloaded each{
+        [&rows]<typename Row>(const std::vector<Row>& pool) { return values::each(pool, [&rows](const Row& row) { return check(rows, row); }); },
+        []<values::One_of<double, rasm_rhino_operation, rasm_rhino_scalar, rasm_rhino_range, ON_UUID> Row>(const std::vector<Row>&) static -> std::expected<void, values::Rhino_error> { return {}; }
     };
     return each(rows.*Column);
 }
 
-auto check_image(const decltype(viewport::State::images)& images, const rasm_rhino_style& style) -> std::expected<void, Refusal> {
-    return style.shadow.image.pool == 0U ? std::expected<void, Refusal>{} : images.find(style.shadow.image).and_then([](const viewport::Image& image) {
-        return image.visit(Overloaded{
-            [](const viewport::Bitmap&) { return std::expected<void, Refusal>{}; }, [](const viewport::Svg&) -> std::expected<void, Refusal> { return std::unexpected{Refusal::mismatched}; }
-        });
+auto check_image(const decltype(viewport::State::drawings)& drawings, const rasm_rhino_style& style) -> std::expected<void, values::Rhino_error> {
+    return style.shadow.image.pool == 0U ? std::expected<void, values::Rhino_error>{} : drawings.find(style.shadow.image).and_then([](const auto& drawing) {
+        return values::require(std::holds_alternative<viewport::Bitmap>(drawing.get()), values::Rhino_error::mismatched);
     });
 }
 
-auto check_image(const decltype(viewport::State::images)& images, const Primitive& primitive) -> std::expected<void, Refusal> {
-    return primitive.shape.visit(Overloaded{
-        [&images](const rasm_rhino_image& image) { return image.svg.count != 0U ? std::expected<void, Refusal>{} : images.find(image.image).transform([](const viewport::Image&) {}); },
-        [](const auto&) -> std::expected<void, Refusal> { return {}; }
+auto check_image(const decltype(viewport::State::drawings)& drawings, const Primitive& primitive) -> std::expected<void, values::Rhino_error> {
+    return primitive.shape.visit(values::Overloaded{
+        [&drawings](const rasm_rhino_image& image) { return drawings.find(image.image).transform([](const auto&) {}); }, [](const auto&) -> std::expected<void, values::Rhino_error> { return {}; }
     });
 }
 
-auto check_images(const decltype(viewport::State::images)& images, Rows rows) -> std::expected<Rows, Refusal> {
-    const auto found = [&images](const auto& row) { return check_image(images, row); };
-    return all(try_for_each(rows.styles, found), try_for_each(rows.primitives, found)).transform([&rows] { return std::move(rows); });
+auto check_images(const decltype(viewport::State::drawings)& drawings, Rows rows) -> std::expected<Rows, values::Rhino_error> {
+    const auto found = [&drawings](const auto& row) { return check_image(drawings, row); };
+    return values::all(values::each(rows.styles, found), values::each(rows.primitives, found)).transform([&rows] { return std::move(rows); });
 }
 
 // --- [POOLS]
 
 template <rasm_rhino_display_pool Pool, typename Element>
-auto pool_of(const rasm_rhino_display_list& list [[clang::lifetimebound]]) noexcept -> std::expected<std::span<const Element>, Refusal> {
+auto pool_of(const rasm_rhino_display_list& list [[clang::lifetimebound]]) noexcept -> std::expected<std::span<const Element>, values::Rhino_error> {
     const rasm_rhino_span& span = list.pools[Pool];
-    return elements_of(static_cast<const Element*>(span.data), span.count);
+    return values::elements_of(static_cast<const Element*>(span.data), span.count);
 }
 
 template <rasm_rhino_display_pool Pool, auto Column, typename Element = std::ranges::range_value_t<decltype(std::declval<const Rows&>().*Column)>>
@@ -374,13 +363,14 @@ constexpr std::array shapes{
 };
 static_assert(indexed(shapes, &Shape_row::kind));
 
-auto decode_primitive(const rasm_rhino_primitive& raw) -> std::expected<Primitive, Refusal> {
-    return enumerator_of(raw.kind).transform([&raw](rasm_rhino_primitive_kind kind) { return shapes[std::to_underlying(kind)].decode(raw); });
+auto decode_primitive(const rasm_rhino_primitive& raw) -> std::expected<Primitive, values::Rhino_error> {
+    return values::enumerator_of(raw.kind).transform([&raw](rasm_rhino_primitive_kind kind) { return shapes[std::to_underlying(kind)].decode(raw); });
 }
 
-auto copy_primitives(const rasm_rhino_display_list& list, Rows& rows) -> std::expected<void, Refusal> {
-    return pool_of<rasm_rhino_display_pool_primitives, rasm_rhino_primitive>(list).and_then(
-        [&rows](std::span<const rasm_rhino_primitive> raw) { return decode_each(raw, decode_primitive).transform([&rows](std::vector<Primitive> decoded) { rows.primitives = std::move(decoded); }); });
+auto copy_primitives(const rasm_rhino_display_list& list, Rows& rows) -> std::expected<void, values::Rhino_error> {
+    return pool_of<rasm_rhino_display_pool_primitives, rasm_rhino_primitive>(list).and_then([&rows](std::span<const rasm_rhino_primitive> raw) {
+        return values::traverse(raw, decode_primitive).transform([&rows](std::vector<Primitive> decoded) { rows.primitives = std::move(decoded); });
+    });
 }
 
 constexpr std::array columns{
@@ -398,23 +388,21 @@ constexpr std::array columns{
     column<rasm_rhino_display_pool_rails, &Rows::rails>,
     column<rasm_rhino_display_pool_motions, &Rows::motions>,
     column<rasm_rhino_display_pool_joins, &Rows::joins>,
+    column<rasm_rhino_display_pool_snap_curves, &Rows::snap_curves>,
     column<rasm_rhino_display_pool_drags, &Rows::drags>,
     Pool_column{.copy = copy_primitives, .validate = validate<&Rows::primitives>},
     column<rasm_rhino_display_pool_parts, &Rows::parts>,
-    column<rasm_rhino_display_pool_cells, &Rows::cells>,
-    column<rasm_rhino_display_pool_panels, &Rows::panels>,
-    column<rasm_rhino_display_pool_keys, &Rows::keys>,
     column<rasm_rhino_display_pool_texts, &Rows::texts>,
     column<rasm_rhino_display_pool_objects, &Rows::objects, rasm_rhino_uuid>
 };
 
-auto check_rows(Rows rows) -> std::expected<Rows, Refusal> {
-    return check(rows).and_then([&rows] { return try_for_each(columns, [&rows](const Pool_column& pool) { return pool.validate(rows); }); }).transform([&rows] { return std::move(rows); });
+auto check_rows(Rows rows) -> std::expected<Rows, values::Rhino_error> {
+    return check(rows).and_then([&rows] { return values::each(columns, [&rows](const Pool_column& pool) { return pool.validate(rows); }); }).transform([&rows] { return std::move(rows); });
 }
 
-auto copy_pools(const rasm_rhino_display_list& list) -> std::expected<Rows, Refusal> {
+auto copy_pools(const rasm_rhino_display_list& list) -> std::expected<Rows, values::Rhino_error> {
     Rows rows{};
-    return try_for_each(columns, [&](const Pool_column& pool) { return pool.copy(list, rows); }).transform([&list, &rows] {
+    return values::each(columns, [&](const Pool_column& pool) { return pool.copy(list, rows); }).transform([&list, &rows] {
         rows.longest_transition = std::ranges::fold_left(rows.styles | std::views::transform(&rasm_rhino_style::states) | std::views::join,
             0.0,
             [](double held, const rasm_rhino_state_style& surface) { return std::max(held, surface.transition.seconds); });
@@ -429,25 +417,25 @@ auto copy_pools(const rasm_rhino_display_list& list) -> std::expected<Rows, Refu
 }
 
 template <typename... Class>
-auto adopt(const ON_Geometry& source, std::type_identity<std::variant<std::shared_ptr<const Class>...>>) -> std::expected<Geometry, Refusal> {
+auto adopt(const ON_Geometry& source, std::type_identity<std::variant<std::shared_ptr<const Class>...>>) -> std::expected<Geometry, values::Rhino_error> {
     const std::shared_ptr<const ON_Geometry> duplicate{source.Duplicate()};
-    const Overloaded match{
-        [] -> std::expected<Geometry, Refusal> { return std::unexpected{Refusal::unsupported}; },
-        [&duplicate]<typename Kind, typename... Rest>(this const auto& self, std::type_identity<Kind>, std::type_identity<Rest>... rest) -> std::expected<Geometry, Refusal> {
+    const values::Overloaded match{
+        [] -> std::expected<Geometry, values::Rhino_error> { return std::unexpected{values::Rhino_error::unsupported}; },
+        [&duplicate]<typename Kind, typename... Rest>(this const auto& self, std::type_identity<Kind>, std::type_identity<Rest>... rest) -> std::expected<Geometry, values::Rhino_error> {
             const Kind* const typed = Kind::Cast(duplicate.get());
-            return typed ? std::expected<Geometry, Refusal>{std::shared_ptr<const Kind>{duplicate, typed}} : self(rest...);
+            return typed ? std::expected<Geometry, values::Rhino_error>{std::shared_ptr<const Kind>{duplicate, typed}} : self(rest...);
         }
     };
-    return duplicate ? match(std::type_identity<Class>{}...) : std::unexpected{((Class::Cast(&source) != nullptr) || ...) ? Refusal::declined : Refusal::unsupported};
+    return duplicate ? match(std::type_identity<Class>{}...) : std::unexpected{((Class::Cast(&source) != nullptr) || ...) ? values::Rhino_error::declined : values::Rhino_error::unsupported};
 }
 
-auto adopt_geometries(Rows rows, const rasm_rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {
+auto adopt_geometries(Rows rows, const rasm_rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, values::Rhino_error> {
     return pool_of<rasm_rhino_display_pool_geometries, const void*>(list)
         .and_then([prior](std::span<const void* const> pointers) {
-            return decode_each(std::views::indices(pointers.size()), [prior, pointers](std::size_t index) {
+            return values::traverse(std::views::indices(pointers.size()), [prior, pointers](std::size_t index) {
                 return pointers[index] != nullptr                  ? adopt(*static_cast<const ON_Geometry*>(pointers[index]), std::type_identity<Geometry::variant>{})
-                       : prior && index < prior->geometries.size() ? std::expected<Geometry, Refusal>{prior->geometries[index]}
-                                                                   : std::unexpected{Refusal::out_of_range};
+                       : prior && index < prior->geometries.size() ? std::expected<Geometry, values::Rhino_error>{prior->geometries[index]}
+                                                                   : std::unexpected{values::Rhino_error::out_of_range};
             });
         })
         .transform([&rows](std::vector<Geometry> geometries) {
@@ -458,13 +446,6 @@ auto adopt_geometries(Rows rows, const rasm_rhino_display_list& list, std::optio
 
 // --- [TEXT]
 
-auto widen(std::span<const std::uint16_t> utf16) -> std::expected<ON_wString, Refusal> {
-    return require(std::in_range<int>(utf16.size()), Refusal::out_of_range).transform([utf16] {
-        const std::vector<wchar_t> text = transcoded<1U>(ON_ConvertUTF16ToWideChar, utf16);
-        return ON_wString{text.data(), static_cast<int>(text.size())};
-    });
-}
-
 auto ranges_of(const Rows& rows, std::span<const rasm_rhino_font> fonts) -> std::vector<rasm_rhino_range> {
     std::vector<rasm_rhino_range> ranges{rasm_rhino_range{}, rows.singular, rows.plural};
     const auto append = [&ranges](const auto& pool, auto... fields) { (ranges.append_range(pool | std::views::transform(fields)), ...); };
@@ -474,47 +455,41 @@ auto ranges_of(const Rows& rows, std::span<const rasm_rhino_font> fonts) -> std:
     append(fonts, &rasm_rhino_font::family);
     append(rows.readout_runs, &rasm_rhino_readout_run::text);
     append(rows.parts, &rasm_rhino_part::tooltip);
-    append(rows.cells, &rasm_rhino_cell::text, &rasm_rhino_cell::caption, &rasm_rhino_cell::placeholder);
-    std::ranges::for_each(rows.primitives, [&](const Primitive& primitive) {
-        primitive.shape.visit(Overloaded{
-            [&ranges](const rasm_rhino_geometry_primitive& geometry) { ranges.push_back(geometry.texture); },
-            [&ranges](const rasm_rhino_image& image) { ranges.push_back(image.svg); },
-            [](const One_of<rasm_rhino_place, rasm_rhino_sector, rasm_rhino_path, rasm_rhino_ruler, rasm_rhino_shape, rasm_rhino_label, rasm_rhino_uuid> auto&) static {}
-        });
-    });
+    ranges.append_range(rows.primitives | std::views::transform(as<rasm_rhino_geometry_primitive>) | std::views::join | std::views::transform(&rasm_rhino_geometry_primitive::texture));
     return ranges;
 }
 
-auto strings_of(std::span<const std::uint16_t> characters, std::span<const rasm_rhino_range> ranges) -> std::expected<decltype(Rows::strings), Refusal> {
+auto strings_of(std::span<const std::uint16_t> characters, std::span<const rasm_rhino_range> ranges) -> std::expected<decltype(Rows::strings), values::Rhino_error> {
     decltype(Rows::strings) strings;
     strings.reserve(ranges.size());
     const auto hold = [&](rasm_rhino_range range) {
-        return widen(characters.subspan(range.first, range.count)).transform([&strings, range](ON_wString text) { strings.emplace(key_of(range), std::move(text)); });
+        const std::span<const std::uint16_t> units = characters.subspan(range.first, range.count);
+        return values::wide_text({.units = units.data(), .count = units.size()}).transform([&strings, range](ON_wString text) { strings.emplace(key_of(range), std::move(text)); });
     };
-    return require(std::ranges::all_of(ranges, std::bind_front(holds, characters.size())), Refusal::out_of_range)
-        .and_then([&] { return try_for_each(ranges, [&](rasm_rhino_range range) { return strings.contains(key_of(range)) ? std::expected<void, Refusal>{} : hold(range); }); })
+    return values::require(std::ranges::all_of(ranges, std::bind_front(holds, characters.size())), values::Rhino_error::out_of_range)
+        .and_then([&] { return values::each(ranges, [&](rasm_rhino_range range) { return strings.contains(key_of(range)) ? std::expected<void, values::Rhino_error>{} : hold(range); }); })
         .transform([&strings] { return std::move(strings); });
 }
 
 auto tabular_advance_of(const ON_Font& font) -> std::optional<int> {
     const auto advances = std::views::iota(ON__UINT32{'0'}, ON__UINT32{'9'} + 1U) | std::views::transform([&font](ON__UINT32 point) {
-        return borrowed(font.CodePointGlyph(point)).transform([](const ON_FontGlyph& glyph) { return glyph.GlyphBox().m_advance.i; });
+        return values::borrowed(font.CodePointGlyph(point)).transform([](const ON_FontGlyph& glyph) { return glyph.GlyphBox().m_advance.i; });
     }) | std::views::join | std::ranges::to<std::flat_set<int>>();
     return advances.size() > 1U ? std::optional{*advances.rbegin()} : std::nullopt;
 }
 
-auto font_of(const Rows& rows, const rasm_rhino_font& font) -> std::expected<Font, Refusal> {
-    return build_from(
+auto font_of(const Rows& rows, const rasm_rhino_font& font) -> std::expected<Font, values::Rhino_error> {
+    return values::build_from(
         [&rows, &font](ON_Font::Weight weight, ON_Font::Style style, ON_Font::Stretch stretch) {
-            return present(ON_Font::GetManagedFont(static_cast<const wchar_t*>(text_of(rows, font.family)),
-                               weight,
-                               style,
-                               stretch,
-                               ON_Font::Default.IsUnderlined(),
-                               ON_Font::Default.IsStrikethrough(),
-                               ON_FontMetrics::DefaultLineFeedRatio,
-                               ON_Font::Default.LogfontCharSet()),
-                Refusal::invalid);
+            return values::present(ON_Font::GetManagedFont(static_cast<const wchar_t*>(text_of(rows, font.family)),
+                                       weight,
+                                       style,
+                                       stretch,
+                                       ON_Font::Default.IsUnderlined(),
+                                       ON_Font::Default.IsStrikethrough(),
+                                       ON_FontMetrics::DefaultLineFeedRatio,
+                                       ON_Font::Default.LogfontCharSet()),
+                values::Rhino_error::invalid);
         },
         from_unsigned<&ON_Font::FontWeightFromUnsigned>(font.weight),
         from_unsigned<&ON_Font::FontStyleFromUnsigned>(font.style),
@@ -522,14 +497,14 @@ auto font_of(const Rows& rows, const rasm_rhino_font& font) -> std::expected<Fon
         .transform([](const ON_Font& face) { return Font{.face = face, .tabular = tabular_advance_of(face)}; });
 }
 
-auto decode_text(Rows rows, const rasm_rhino_display_list& list) -> std::expected<Rows, Refusal> {
+auto decode_text(Rows rows, const rasm_rhino_display_list& list) -> std::expected<Rows, values::Rhino_error> {
     return pool_of<rasm_rhino_display_pool_fonts, rasm_rhino_font>(list)
         .and_then([&rows, &list](std::span<const rasm_rhino_font> fonts) {
             return pool_of<rasm_rhino_display_pool_characters, std::uint16_t>(list)
                 .and_then([&rows, fonts](std::span<const std::uint16_t> characters) { return strings_of(characters, ranges_of(rows, fonts)); })
                 .and_then([&rows, fonts](decltype(Rows::strings) strings) {
                     rows.strings = std::move(strings);
-                    return decode_each(fonts, std::bind_front(font_of, std::cref(rows)));
+                    return values::traverse(fonts, std::bind_front(font_of, std::cref(rows)));
                 });
         })
         .transform([&rows](std::vector<Font> resolved) {
@@ -540,12 +515,12 @@ auto decode_text(Rows rows, const rasm_rhino_display_list& list) -> std::expecte
 
 }
 
-auto validate_list_rows(const decltype(viewport::State::images)& images, const rasm_rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {
+auto validate_list_rows(const decltype(viewport::State::drawings)& drawings, const rasm_rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, values::Rhino_error> {
     return copy_pools(list)
         .and_then([&list, prior](Rows rows) { return adopt_geometries(std::move(rows), list, prior); })
         .and_then([&list](Rows rows) { return decode_text(std::move(rows), list); })
         .and_then(check_rows)
-        .and_then([&images](Rows rows) { return check_images(images, std::move(rows)); });
+        .and_then([&drawings](Rows rows) { return check_images(drawings, std::move(rows)); });
 }
 
 }

@@ -13,42 +13,22 @@
 #include <span>
 #include <utility>
 
-#include "rhino/core/decoding.hpp"
-#include "rhino/core/interop.hpp"
-#include "rhino/interactive/lists.h"
+#include "rhino/interactive/lists/primitives.h"
+#include "rhino/interactive/lists/rulers.h"
+#include "rhino/interactive/lists/scalars.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/rulers.hpp"
-#include "rhino/interactive/scene/screen.hpp"
+#include "rhino/interactive/scene/screens.hpp"
+#include "rhino/values/decoding.hpp"
+#include "rhino/values/interop.hpp"
+#include "rhino/values/records.h"
+#include "rhino/viewport/drawings/pens.hpp"
 
-extern "C" auto create_native_pen(std::int32_t color,
-    std::int32_t halo,
-    ON::LineCapStyle cap,
-    ON::LineJoinStyle join,
-    int pattern_count,
-    const float* _Nonnull pattern,
-    float offset,
-    float scale,
-    bool by_segment,
-    bool autoscale,
-    bool world_lengths,
-    int thickness_space,
-    float thickness,
-    float taper_position,
-    float taper_thickness,
-    float end_thickness,
-    float halo_thickness) -> CRhinoDisplayPen* _Nonnull asm("_CRhinoDisplayPen_New");
-
-extern "C" auto destroy_native_pen(CRhinoDisplayPen* _Nonnull pen) noexcept -> void asm("_CRhinoDisplayPen_Delete");
-
-namespace rasm::rhino::scene {
+namespace rhino::interactive::scene {
 
 namespace {
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-struct Release_pen {
-    static auto operator()(CRhinoDisplayPen* _Nonnull pen) noexcept -> void { destroy_native_pen(pen); }
-};
 
 struct Halo {
     ON_Color color;
@@ -64,7 +44,7 @@ struct Layer {
 struct Ink {
     ON_Color color;
     float thickness;
-    std::unique_ptr<CRhinoDisplayPen, Release_pen> pen;
+    std::unique_ptr<CRhinoDisplayPen, viewport::Release_pen> pen;
 };
 
 struct Head {
@@ -76,7 +56,7 @@ struct Head {
 
 // --- [HEADS]
 
-auto base_of(State& state, ON_Arrowhead::arrow_type type) -> std::optional<double> {
+auto base_of(Scene& state, ON_Arrowhead::arrow_type type) -> std::optional<double> {
     const auto measure = [type] {
         ON_2dPointArray outline;
         const auto corners = static_cast<int>(ON_Arrowhead::GetPoints(type, outline));
@@ -90,7 +70,7 @@ auto base_of(State& state, ON_Arrowhead::arrow_type type) -> std::optional<doubl
     return found == state.arrowhead_bases.end() ? state.arrowhead_bases.emplace(type, measure()).first->second : found->second;
 }
 
-auto head_at(State& state, const CRhinoDisplayPipeline& pipeline, const Stroke& stroke, unsigned int end, double extent) -> std::optional<Head> {
+auto head_at(Scene& state, const CRhinoDisplayPipeline& pipeline, const Stroke& stroke, unsigned int end, double extent) -> std::optional<Head> {
     return base_of(state, stroke.heads[end]).and_then([&](double base) -> std::optional<Head> {
         const ON_Xform& placed = pipeline.ModelTransform();
         const double parameter = stroke.curve->Domain()[end];
@@ -109,7 +89,7 @@ auto head_at(State& state, const CRhinoDisplayPipeline& pipeline, const Stroke& 
     });
 }
 
-auto heads_of(State& state, const CRhinoDisplayPipeline& pipeline, const Stroke& stroke, double extent) -> std::array<std::optional<Head>, 2> {
+auto heads_of(Scene& state, const CRhinoDisplayPipeline& pipeline, const Stroke& stroke, double extent) -> std::array<std::optional<Head>, 2> {
     const bool headed = ON_IsValidPositiveNumber(extent) && stroke.length && ON_IsValidPositiveNumber(*stroke.length);
     const auto head = [&](unsigned int end) { return headed ? head_at(state, pipeline, stroke, end, extent) : std::nullopt; };
     return {head(0U), head(1U)};
@@ -134,8 +114,8 @@ auto ink_of(ON_Color color, const Look& look, float spread, const std::optional<
     const bool dashed = pattern[0] > 0.0F && pattern[1] > 0.0F;
     const float thickness = static_cast<float>(look.width * look.dpi) + spread;
     const auto pen = [&] {
-        return decltype(Ink::pen){create_native_pen(std::bit_cast<std::int32_t>(argb_of(color)),
-            halo ? std::bit_cast<std::int32_t>(argb_of(halo->color)) : 0,
+        return decltype(Ink::pen){create_native_pen(std::bit_cast<std::int32_t>(values::argb_of(color)),
+            halo ? std::bit_cast<std::int32_t>(values::argb_of(halo->color)) : 0,
             dashed ? ON::LineCapStyle::Flat : ON::LineCapStyle::Round,
             ON::LineJoinStyle::Round,
             dashed ? static_cast<int>(pattern.size()) : 0,
@@ -197,7 +177,7 @@ auto draw_curve(CRhinoDisplayPipeline& pipeline, const ON_Curve& curve, const In
     ink.pen ? pipeline.Engine()->DrawCurve(curve, *ink.pen, handle) : pipeline.DrawCurve(curve, ink.color, ink.thickness, handle);
 }
 
-auto draw_cache(State& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
+auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
     Primitive_cache& built = reader.cache(primitive);
     const double extent = look.extent * look.dpi;
     const auto halo = halo_of(look);
@@ -241,7 +221,7 @@ auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Reader& reader, const 
     const ON_Color stroke = with_opacity(look.stroke, look.opacity);
     const ON_Color ink = with_opacity(look.ink, look.opacity);
     const auto outline = painted(look.stroke, look.opacity);
-    const auto solid = borrowed(built.solid.get());
+    const auto solid = values::borrowed(built.solid.get());
     const auto material = solid.and_then([&](Solid& held) -> std::optional<CDisplayPipelineMaterial&> {
         return held.material && shades(*held.material, fill, pipeline.ModelTransform()) ? std::optional<CDisplayPipelineMaterial&>{*held.material} : std::nullopt;
     });
@@ -253,14 +233,14 @@ auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Reader& reader, const 
         const auto rendered = material ? render_form(held, built.filled, document_of(reader.evaluation())) : std::nullopt;
         std::ranges::for_each(rendered, [&](const ON_Brep& shaded) { pipeline.DrawShadedBrep(&shaded, &*material, &built.filled); });
         std::ranges::for_each(
-            borrowed(held.form.get()), [&](const ON_Brep& form) { std::ranges::for_each(outline, [&](const ON_Color& wire) { pipeline.DrawBrep(&form, wire, 1, false, &held.wires); }); });
+            values::borrowed(held.form.get()), [&](const ON_Brep& form) { std::ranges::for_each(outline, [&](const ON_Color& wire) { pipeline.DrawBrep(&form, wire, 1, false, &held.wires); }); });
     };
     const auto colored = [&](std::invocable auto drawn) {
         pipeline.PushObjectColor(stroke);
         const boost::scope::scope_exit popped{[&pipeline] noexcept { pipeline.PopObjectColor(); }};
         std::invoke(drawn);
     };
-    geometry.visit(Overloaded{
+    geometry.visit(values::Overloaded{
         [&](const std::shared_ptr<const ON_PointCloud>& cloud) {
             std::ranges::for_each(
                 point_style(look, outline.has_value()), [&](ERhinoPointStyle shape) { pipeline.DrawPointCloud(*cloud, static_cast<float>(look.extent * look.dpi), shape, stroke, &built.filled); });
@@ -285,8 +265,8 @@ auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Reader& reader, const 
         [&](const std::shared_ptr<const ON_TextDot>& dot) { pipeline.DrawDot(*dot, fill, ink, stroke, &built.filled); },
         [&](const std::shared_ptr<const ON_Light>& light) { pipeline.DrawLight(*light, stroke); },
         [&](const std::shared_ptr<const ON_NurbsCage>& cage) { colored([&] { pipeline.DrawNurbsCage(*cage); }); },
-        [&]<One_of<ON_Brep, ON_Surface> Built>(const std::shared_ptr<const Built>&) { std::ranges::for_each(solid, draw_form); },
-        []<One_of<ON_Curve, ON_Hatch, ON_Viewport> Built>(const std::shared_ptr<const Built>&) {}
+        [&]<values::One_of<ON_Brep, ON_Surface> Built>(const std::shared_ptr<const Built>&) { std::ranges::for_each(solid, draw_form); },
+        []<values::One_of<ON_Curve, ON_Hatch> Built>(const std::shared_ptr<const Built>&) {}
     });
 }
 
@@ -294,9 +274,9 @@ auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Reader& reader, const 
 
 // --- [PRIMITIVES]
 
-auto draw(List& list, State& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
+auto draw(List& list, Scene& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
     Primitive_cache& built = reader.cache(primitive);
-    list.rows->primitives[primitive].shape.visit(Overloaded{
+    list.rows->primitives[primitive].shape.visit(values::Overloaded{
         [&](const rasm_rhino_geometry_primitive& geometry) {
             draw_cache(state, reader, primitive, look, view, pipeline);
             draw_geometry(pipeline, reader, list.rows->geometries[geometry.geometry], built, look);
@@ -309,17 +289,17 @@ auto draw(List& list, State& state, const Reader& reader, std::uint32_t primitiv
             });
         },
         [&](const rasm_rhino_image& image) {
-            std::ranges::for_each(borrowed(pipeline.Engine()),
-                [&](const CRhinoDisplayEngine& engine) { blit(list, *state.viewport, image, pipeline, rectangle_of(image_box_of(reader, image, engine.WorldToScreen(true))), look); });
+            std::ranges::for_each(values::borrowed(pipeline.Engine()),
+                [&](const CRhinoDisplayEngine& engine) { blit(*state.viewport, image, pipeline, rectangle_of(image_box_of(reader, image, engine.WorldToScreen(true))), look); });
         },
         [&](const rasm_rhino_uuid& item) {
-            std::ranges::for_each(object_of(borrowed<const CRhinoDoc>(pipeline.GeometrySource()), item), [&](const CRhinoObject& object) {
+            std::ranges::for_each(object_of(values::borrowed<const CRhinoDoc>(pipeline.GeometrySource()), item), [&](const CRhinoObject& object) {
                 const ON_Xform placed = pipeline.ModelTransform();
                 pipeline.DrawObject(&object, &placed, painted(look.stroke, look.opacity).value_or(ON_Color::UnsetColor));
             });
         },
         [&](const rasm_rhino_place& point) { draw(pipeline, std::array{place_of(reader, point)}, look); },
-        [&](const One_of<rasm_rhino_sector, rasm_rhino_path, rasm_rhino_ruler, rasm_rhino_shape> auto&) { draw_cache(state, reader, primitive, look, view, pipeline); }
+        [&](const values::One_of<rasm_rhino_sector, rasm_rhino_path, rasm_rhino_ruler, rasm_rhino_shape> auto&) { draw_cache(state, reader, primitive, look, view, pipeline); }
     });
 }
 

@@ -1,4 +1,4 @@
-#include "rhino/interactive/hosts.h"
+#include "rhino/interactive/hosts/hosts.h"
 
 #include <benchmark/state.h>
 
@@ -17,15 +17,17 @@
 #include "bench/runner.hpp"
 #include "cases.hpp"
 #include "display_lists.hpp"
-#include "rhino/core/decoding.hpp"
-#include "rhino/core/runtime.h"
-#include "rhino/interactive/gestures/drags.hpp"
-#include "rhino/interactive/gumball.h"
-#include "rhino/interactive/hosts/overlay/overlay.hpp"
-#include "rhino/interactive/lists.h"
+#include "rhino/interactive/gestures/solvers.hpp"
+#include "rhino/interactive/gumball/frames.h"
+#include "rhino/interactive/hosts/overlay.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/runtime.hpp"
+#include "rhino/session/hosts.h"
+#include "rhino/session/lists.h"
 #include "rhino/session/session.hpp"
+#include "rhino/values/decoding.hpp"
+#include "rhino/values/errors.h"
+#include "rhino/values/records.h"
 
 namespace rasm::bench::interactive {
 
@@ -54,9 +56,9 @@ namespace rasm::bench::interactive {
         with_list(state, fixture, [&](rasm_rhino_session* session, auto list) {
             rasm_rhino_handle host{};
             const bool added = rasm_rhino_host_add(session, list, &spec, &host) == rasm_rhino_status_done;
-            const auto overlay = added ? session->ui->overlays.front().lock() : nullptr;
+            const auto overlay = added ? session->interactive->overlays->overlays.front().lock() : nullptr;
             verify_oracle(state, overlay != nullptr, "Rhino refused the overlay");
-            std::ranges::for_each(rhino::borrowed(overlay.get()), [&](rhino::ui::Overlay& shown) {
+            std::ranges::for_each(rhino::values::borrowed(overlay.get()), [&](rhino::interactive::hosts::Overlay& shown) {
                 with_frame(state, serial, Projection::parallel, [&](auto& pipeline, auto& viewport, const auto& transform) {
                     const bool drawn = rasm_rhino_display_list_draw(session, list, static_cast<CRhinoDisplayPipeline*>(&pipeline)) == rasm_rhino_status_done;
                     const auto moves = std::views::indices(pointer_count) | std::views::transform([&](auto) {
@@ -83,15 +85,15 @@ namespace rasm::bench::interactive {
     Deterministic_lcg lcg{interactive_seed ^ count};
     const auto fixture = draggable(display_list_of(count, list_components, lcg, chained, marker_of));
     with_list(state, fixture, [&](rasm_rhino_session* session, auto handle) {
-        constexpr rhino::scene::Clock::time_point now{};
-        auto held = session->scene->lists.find(handle).and_then(
-            [&](const std::shared_ptr<rhino::scene::List>& list) { return rhino::input::press(list, 0U, ON_3dPoint::Origin, CRhinoDoc::NullRuntimeSerialNumber, now); });
+        constexpr rhino::interactive::scene::Clock::time_point now{};
+        auto held = session->interactive->scene->lists.find(handle).and_then(
+            [&](const std::shared_ptr<rhino::interactive::scene::List>& list) { return rhino::interactive::gestures::press(list, 0U, ON_3dPoint::Origin, CRhinoDoc::NullRuntimeSerialNumber, now); });
         verify_oracle(state, held.has_value(), "the pressed part was refused");
-        const auto pressed = [&] { return rhino::borrowed(held ? held->get() : nullptr); };
-        std::ranges::for_each(pressed(), [&](rhino::input::Holding& hold) {
+        const auto pressed = [&] { return rhino::values::borrowed(held ? held->get() : nullptr); };
+        std::ranges::for_each(pressed(), [&](rhino::interactive::gestures::Holding& hold) {
             const std::array steps{ON_Xform::TranslationTransformation(1.0, 0.0, 0.0), ON_Xform::TranslationTransformation(0.0, 1.0, 1.0)};
-            const bool moved =
-                measure_batch(state, std::ssize(steps), [&] { return std::ranges::all_of(steps, [&](const ON_Xform& step) { return rhino::input::apply_move(hold, step, now).has_value(); }); });
+            const bool moved = measure_batch(
+                state, std::ssize(steps), [&] { return std::ranges::all_of(steps, [&](const ON_Xform& step) { return rhino::interactive::gestures::apply_move(hold, step, now).has_value(); }); });
             const double travelled = hold.list->values[1].current - fixture.values[1];
             verify_oracle(state, moved && std::fabs(travelled - 1.0) < ON_ZERO_TOLERANCE, "a step moved its component by another distance");
             processed(state, count, sizeof(ON_Xform));

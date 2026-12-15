@@ -10,7 +10,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -20,10 +19,14 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/core/status.hpp"
-#include "rhino/interactive/lists.h"
+#include "rhino/interactive/lists/motions.h"
+#include "rhino/interactive/lists/parts.h"
+#include "rhino/interactive/lists/primitives.h"
+#include "rhino/interactive/lists/scalars.h"
+#include "rhino/interactive/lists/styles.h"
+#include "rhino/values/records.h"
 
-namespace rasm::rhino::scene {
+namespace rhino::interactive::scene {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -48,7 +51,7 @@ struct List_snapshot;
 struct Interaction;
 struct Change;
 struct List;
-struct State;
+struct Scene;
 
 // --- [BUILDS]
 
@@ -303,16 +306,9 @@ struct Values_key {
     auto operator==(const Values_key&) const -> bool = default;
 };
 
-struct View_key {
-    Projection projection;
-    std::uint64_t cells{};
-
-    auto operator==(const View_key&) const -> bool = default;
-};
-
 struct Refresh_key {
     Values_key values;
-    View_key view;
+    Projection view;
 };
 
 struct Labeled {
@@ -326,7 +322,6 @@ struct Evaluation {
     std::vector<Memo> memos;
     std::vector<double> stack;
     std::vector<Placement> placements;
-    std::vector<ON_Xform> cell_inverses;
     std::vector<Primitive_cache> built{};
     std::vector<Primitive_cache> ghosted{};
     std::vector<std::array<std::optional<Rail_track>, magic_enum::enum_count<Source>()>> tracks{};
@@ -343,7 +338,6 @@ struct Evaluation {
     std::uint64_t refreshes{};
     std::uint64_t revision{};
     std::uint64_t sampled_revision{};
-    std::uint64_t cell_revision{};
     double dpi{};
     double point_size{};
     unsigned int viewport{};
@@ -353,7 +347,6 @@ struct Evaluation {
     bool fading{};
 
     auto forget() -> void {
-        std::ranges::fill(cell_inverses, ON_Xform::IdentityTransformation);
         candidates.clear();
         bounds.reset();
         frame.reset();
@@ -370,18 +363,12 @@ struct Look {
     double opacity;
     double extent;
     double inner;
-    double corner;
+    std::array<double, 4> corners;
     double font_size;
     double dpi;
     double halo_width;
     double dash_on;
     double dash_off;
-};
-
-struct View_canvas {
-    ON_Xform prefix;
-    ON_Xform device;
-    std::reference_wrapper<const View> view;
 };
 
 class Reader {
@@ -424,7 +411,6 @@ public:
 };
 
 struct Selection {
-    std::optional<ON_4iRect> port{};
     std::optional<std::uint32_t> inputs{};
     std::optional<rasm_rhino_range> parts{};
     Depth depth{};
@@ -439,6 +425,7 @@ struct Hit {
     double selection_distance{};
     double selection_depth{};
     ON_3dPoint selection_point{};
+    ON_COMPONENT_INDEX component{};
 };
 
 struct Copy_pick {
@@ -453,6 +440,7 @@ struct Pick_sample {
     double distance{};
     double selection_depth{};
     std::optional<ON_3dPoint> point{};
+    ON_COMPONENT_INDEX component{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -500,8 +488,6 @@ auto parts_of(const List_snapshot& list, const Selection& selection) noexcept ->
 
 auto is_selected(const Reader& reader, const Selection& selection) -> bool;
 
-auto is_flat(const rasm_rhino_part& part) noexcept -> bool;
-
 auto is_animating(const List_snapshot& list, const Evaluation& evaluation, Clock::time_point now) -> bool;
 
 auto is_disabled(const List_snapshot& list, std::uint32_t part) -> bool;
@@ -512,15 +498,9 @@ auto change_of(const List_snapshot& list, std::uint32_t part, rasm_rhino_style_s
 
 auto record(List& list, std::uint32_t part, const Change& change) -> void;
 
+auto progress(const rasm_rhino_transition& transition, Clock::time_point since, Clock::time_point now) -> std::optional<double>;
+
 auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View>;
-
-auto projection_of(const Reader& reader, const ON_4iRect& view, const ON_4iRect& cell) -> ON_Viewport;
-
-auto prefix_of(const rasm_rhino_part& part, const ON_4iRect& cell, double dpi) -> ON_Xform;
-
-auto device_of(const ON_Viewport& projection, const ON_Xform& prefix) -> std::optional<ON_Xform>;
-
-auto cell_device_of(const Reader& reader, const CRhinoViewport& viewport, std::optional<ON_4iRect> cell) -> std::optional<ON_Xform>;
 
 auto part_frame_of(const Reader& reader, const View& view) -> Part_frame;
 
@@ -528,15 +508,13 @@ auto copy_of(const Placement& placement, std::uint32_t copy) -> ON_Xform;
 
 auto evaluation_for(List& list, unsigned int viewport, bool complete = false) -> Evaluation&;
 
-auto fit_to_port(const List& list, Evaluation& evaluation, const Selection& selection, double dpi) -> bool;
-
 auto refresh(List& list, Evaluation& evaluation [[clang::lifetimebound]], const View& view, Clock::time_point now) -> Evaluation&;
 
 auto prepare(List& list, const View& view, Clock::time_point now) -> Evaluation&;
 
-auto frame_serial(const CRhinoDisplayPipeline& pipeline) -> unsigned int;
+auto frame_serial() -> unsigned int;
 
-auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> std::optional<Evaluation&>;
+auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> std::optional<Evaluation&>;
 
 auto evaluate(const Reader& reader, const rasm_rhino_scalar& scalar) noexcept [[clang::nonallocating]] -> double;
 
@@ -576,7 +554,11 @@ auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport, Clock:
 
 auto bounds_of(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> ON_BoundingBox;
 
-auto span_of(List& list, const CRhinoViewport& viewport, std::optional<ON_4iRect> port, std::uint32_t part) -> std::optional<double>;
+auto span_of(List& list, const CRhinoViewport& viewport, std::uint32_t part) -> std::optional<double>;
+
+auto shown_in(List& list, const CRhinoViewport& viewport, std::optional<Clock::time_point> unseen = std::nullopt) -> std::optional<Evaluation&>;
+
+auto enclosed(const Reader& reader, const CRhinoPickContext& context) -> std::vector<ON_COMPONENT_INDEX>;
 
 // --- [PRIMITIVES]
 
@@ -594,7 +576,7 @@ auto build(const Reader& reader, std::uint32_t primitive) -> const Primitive_cac
 
 auto render_form(Solid& solid [[clang::lifetimebound]], CRhinoCacheHandle& filled, std::optional<const CRhinoDoc&> document) -> std::optional<const ON_Brep&>;
 
-auto draw(List& list, State& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
+auto draw(List& list, Scene& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
 
 auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Look& look) -> void;
 
@@ -604,7 +586,5 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
     -> std::optional<Pick_sample>;
 
 auto snap(List& list, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event, const Selection& selection, Clock::time_point now) -> bool;
-
-auto snap_parts(const Reader& reader, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event, const ON_Xform& placed) -> bool;
 
 }

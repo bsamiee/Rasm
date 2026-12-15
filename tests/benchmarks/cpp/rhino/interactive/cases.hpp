@@ -41,4 +41,6 @@ auto pointer_move(benchmark::State& state) -> void;
 
 auto apply_move(benchmark::State& state) -> void;
 
+auto edge_slider_track(benchmark::State& state, bool absolute) -> void;
+
 }

@@ -18,13 +18,17 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/core/decoding.hpp"
-#include "rhino/interactive/lists.h"
+#include "rhino/interactive/lists/motions.h"
+#include "rhino/interactive/lists/primitives.h"
+#include "rhino/interactive/lists/rulers.h"
+#include "rhino/interactive/lists/scalars.h"
+#include "rhino/interactive/lists/styles.h"
 #include "rhino/interactive/scene/formats.hpp"
 #include "rhino/interactive/scene/model.hpp"
-#include "rhino/interactive/scene/screen.hpp"
+#include "rhino/interactive/scene/screens.hpp"
+#include "rhino/values/decoding.hpp"
 
-namespace rasm::rhino::scene {
+namespace rhino::interactive::scene {
 
 namespace {
 
@@ -418,9 +422,10 @@ auto rule(const Reader& reader, const rasm_rhino_ruler& ruler, const CRhinoDispl
 auto track_of(const Reader& reader, std::uint32_t index) -> std::optional<const Track&> {
     const rasm_rhino_rail& rail = reader.rows().rails[index];
     const auto built = [&](const Track_key&) {
-        std::shared_ptr<const ON_Curve> curve = rail.places.count != 0U ? std::shared_ptr<const ON_Curve>{curve_of(reader, rail.places, rail.degree, rasm_rhino_path_flags_none)}
-                                                                        : reader.rows().geometries[rail.geometry].visit<std::shared_ptr<const ON_Curve>>(
-                                                                              Overloaded{[](const std::shared_ptr<const ON_Curve>& held) { return held; }, [](const auto&) { return nullptr; }});
+        std::shared_ptr<const ON_Curve> curve = rail.places.count != 0U
+                                                    ? std::shared_ptr<const ON_Curve>{curve_of(reader, rail.places, rail.degree, rasm_rhino_path_flags_none)}
+                                                    : reader.rows().geometries[rail.geometry].visit<std::shared_ptr<const ON_Curve>>(
+                                                          values::Overloaded{[](const std::shared_ptr<const ON_Curve>& held) { return held; }, [](const auto&) { return nullptr; }});
         const bool closed = curve && curve->IsClosed();
         return curve
                    ? std::optional{Track{

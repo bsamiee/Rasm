@@ -7,6 +7,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <flat_set>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -14,20 +15,31 @@
 #include <ranges>
 #include <span>
 #include <utility>
+#include <vector>
 
-#include "rhino/core/decoding.hpp"
-#include "rhino/interactive/lists.h"
+#include "rhino/interactive/lists/pools.h"
+#include "rhino/interactive/lists/primitives.h"
+#include "rhino/interactive/lists/rulers.h"
+#include "rhino/interactive/lists/scalars.h"
 #include "rhino/interactive/scene/model.hpp"
-#include "rhino/interactive/scene/rulers.hpp"
-#include "rhino/interactive/scene/screen.hpp"
+#include "rhino/interactive/scene/screens.hpp"
+#include "rhino/values/decoding.hpp"
+#include "rhino/values/records.h"
 
-namespace rasm::rhino::scene {
+namespace rhino::interactive::scene {
 
 namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Mesh_pick : std::uint8_t { wireframe, shaded };
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Reach {
+    Reader reader;
+    double pixels;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -99,14 +111,14 @@ auto fill_hit(const CRhinoPickContext& context, const Primitive_cache& built) ->
                                                                                                                                                           : std::nullopt;
         });
     };
-    return context.m_pick_style == CRhinoPickContext::window_pick ? std::nullopt : borrowed(built.fill.get()).and_then(inside_fill);
+    return context.m_pick_style == CRhinoPickContext::window_pick ? std::nullopt : values::borrowed(built.fill.get()).and_then(inside_fill);
 }
 
 auto pick_geometry(const CRhinoPickContext& context, const Geometry& geometry) -> std::optional<Pick_sample> {
     Pick_sample hit;
     const auto picked = [&hit](bool held) { return held ? std::optional{hit} : std::nullopt; };
     const bool window = context.m_pick_style == CRhinoPickContext::window_pick;
-    return geometry.visit(Overloaded{
+    return geometry.visit(values::Overloaded{
         [&](const std::shared_ptr<const ON_PointCloud>& cloud) -> std::optional<Pick_sample> {
             int index = -1;
             const bool found = context.PickPointCloud(cloud->m_P.Count(), cloud->m_P.Array(), &index, &hit.selection_depth, &hit.distance);
@@ -120,7 +132,9 @@ auto pick_geometry(const CRhinoPickContext& context, const Geometry& geometry) -
             const bool found = context.PickSubD(ON_SubDMeshFragmentIterator{*subd}, settings, points) > 0;
             return context.m_pick_style != CRhinoPickContext::point_pick ? picked(found) : nearest_of(points, [](const ON_SubDComponentPoint& point) {
                 const ON_PickPoint& pick = point.m_pick_point;
-                return pick.IsSet() ? std::optional{Pick_sample{.distance = pick.m_distance, .selection_depth = pick.m_depth, .point = pick.m_point}} : std::nullopt;
+                return pick.IsSet()
+                           ? std::optional{Pick_sample{.distance = pick.m_distance, .selection_depth = pick.m_depth, .point = pick.m_point, .component = point.m_component_ptr.ComponentIndex()}}
+                           : std::nullopt;
             });
         },
         [&](const std::shared_ptr<const ON_Annotation>& annotation) -> std::optional<Pick_sample> {
@@ -182,7 +196,7 @@ auto pick_form(const CRhinoPickContext& context, Solid& solid, CRhinoCacheHandle
         const auto faces = [&] {
             return render_form(solid, filled, document_of(reader.evaluation())).and_then([&](const ON_Brep& form) {
                 return pick_sequence(form.m_F, context, [&](const ON_BrepFace& face) {
-                    return borrowed(face.Mesh(ON::render_mesh)).and_then([&](const ON_Mesh& mesh) { return mesh_hit(context, mesh, Mesh_pick::shaded); });
+                    return values::borrowed(face.Mesh(ON::render_mesh)).and_then([&](const ON_Mesh& mesh) { return mesh_hit(context, mesh, Mesh_pick::shaded); });
                 });
             });
         };
@@ -195,72 +209,34 @@ auto pick_form(const CRhinoPickContext& context, Solid& solid, CRhinoCacheHandle
     return context.m_pick_mode == CRhinoPickContext::shaded_pick ? shaded() : wires();
 }
 
-// --- [SNAPPING]
+// --- [COMPONENTS]
 
-auto snap_event_at(const CRhinoObject& object, const CRhinoSnapContext& context, const ON_3dPoint& point, CRhinoAppSettings::osnap_mode mode) -> CRhinoSnapEvent {
-    CRhinoSnapEvent found;
-    found.m_objref = CRhinoObjRef{&object};
-    found.m_snap_mode = mode;
-    found.m_near_point = point;
-    found.m_snap___point = point;
-    context.GetSnapDepth(point, &found.m_snap_depth, &found.m_snap_distance);
-    found.m_near_depth = found.m_snap_depth;
-    found.m_near_distance = found.m_snap_distance;
-    return found;
-}
-
-auto add_intersections(const CRhinoObject& object, const ON_NurbsCurve& curve, const CRhinoSnapContext& local, const CRhinoSnapContext& world) -> void {
-    const int maximum = RhMaxIntSnapCandidateCount();
-    const bool intersects = (local.m_snap_mode & CRhinoAppSettings::os_intersection) != 0U;
-    const auto candidate_of = [&](int span) -> std::optional<CRhinoIntSnapCandidate> {
-        CRhinoIntSnapCandidate candidate;
-        double parameter = 0.0;
-        const auto near = [&] {
-            const ON_3dPoint placed = local.m_object_to_world * candidate.m_bez.PointAt(parameter);
-            candidate.m_b2w = local.m_object_to_world;
-            candidate.m_near_snap_xform = local.m_near_snap_xform;
-            candidate.m_event = snap_event_at(object, world, placed, CRhinoAppSettings::os_near);
-            candidate.m_event.m_near_t = parameter;
-            candidate.m_event.m_snap_t = parameter;
-            candidate.m_tanline = ON_Line{placed, placed + candidate.m_b2w * candidate.m_bez.TangentAt(parameter)};
-            candidate.m_bCheckVisibility = local.m_bCheckVisibility;
-            return candidate;
+auto components_in(const CRhinoPickContext& context, const ON_SubD& subd) -> std::vector<ON_COMPONENT_INDEX> {
+    ON_SubDMeshFragmentIterator fragments{subd};
+    const ON_SubDComponentLocation appearance = fragments.SubDAppearance();
+    CRhinoSubDPickSettings settings = CRhinoSubDPickSettings::CreateFromObjectAndGetObjectFilters(subd, false, true, ON::meshcomponent_reference, 0U);
+    settings.m_bReturnMultipleSubobjects = true;
+    const auto whole = [&context, appearance](const ON_SubDMeshFragment& fragment) {
+        return [&context, &fragment, appearance](const ON_SubDComponentPoint& point) {
+            const ON_SubDComponentPtr& component = point.m_component_ptr;
+            return component.ComponentDirection() == 0U
+                   || (component.IsFace() ? context.SubDFaceIsInsideWindowPick(appearance, context.m_pick_mode != CRhinoPickContext::shaded_pick, component.Face(), fragment)
+                                          : context.SubDEdgeIsInsideWindowPick(appearance, component.Edge(), fragment));
         };
-        return curve.ConvertSpanToBezier(span, candidate.m_bez) && local.SnapToBBox(candidate.m_bez.BoundingBox()) && local.NearSnapToBezier(candidate.m_bez, &parameter, local.m_bCheckVisibility)
-                   ? std::optional{near()}
-                   : std::nullopt;
     };
-    const int spans = intersects ? std::max(curve.CVCount() - curve.Order() + 1, 0) : 0;
-    auto candidates = std::views::indices(spans) | std::views::transform(candidate_of) | std::views::join | std::views::take(std::max(maximum - world.m_int_snap_candidates.Count(), 0));
-    std::ranges::for_each(candidates, [&world](const CRhinoIntSnapCandidate& candidate) { const_cast<ON_ClassArray<CRhinoIntSnapCandidate>&>(world.m_int_snap_candidates).Append(candidate); });
-}
-
-auto snap_primitive(const Reader& reader, std::uint32_t primitive, const CRhinoObject& object, const CRhinoSnapContext& local, const CRhinoSnapContext& world, CRhinoSnapEvent& event) -> bool {
-    const Primitive_cache& built = reader.cache(primitive);
-    const auto traced = [&](const ON_NurbsCurve& curve) {
-        add_intersections(object, curve, local, world);
-        return RhinoSnapToNurbsCurve(&object, curve, local, event);
+    const auto picked = [&](const ON_SubDMeshFragment& fragment) {
+        std::array<ON_SubDComponentPoint, 9> points{};
+        const unsigned int count = context.PickSubDMeshFragment(appearance, fragment, settings, points.data());
+        return std::span{points}.first(count) | std::views::filter(whole(fragment)) | std::views::transform([](const ON_SubDComponentPoint& point) static {
+            return point.m_component_ptr.ComponentIndex();
+        }) | std::ranges::to<std::vector>();
     };
-    const auto bounds = [&](const Stroke& stroke) { return stroke.nurbs && local.SnapToBBox(stroke.bounds) && traced(*stroke.nurbs); };
-    const auto edges = [&](const ON_NurbsCurve& curve) { return local.SnapToBBox(curve.BoundingBox()) && traced(curve); };
-    const auto placed = [&] {
-        return reader.rows().primitives[primitive].shape.visit(Overloaded{
-            [&](const rasm_rhino_place& point) {
-                const ON_3dPoint at = place_of(reader, point);
-                return (local.m_snap_mode & CRhinoAppSettings::os_point) != 0U && local.SnapToPoint(at, local.m_bCheckVisibility)
-                       && event.CompareAndUpdate(snap_event_at(object, local, at, CRhinoAppSettings::os_point));
-            },
-            [&](const rasm_rhino_shape& shape) {
-                CRhinoSnapEvent candidate;
-                candidate.m_objref = CRhinoObjRef{&object};
-                return RhCheckObjectSnapPoints(snaps_of(shape), local, candidate, std::bit_cast<ON_Xform>(shape.unit)) && event.CompareAndUpdate(candidate);
-            },
-            [](const One_of<rasm_rhino_geometry_primitive, rasm_rhino_sector, rasm_rhino_path, rasm_rhino_ruler, rasm_rhino_label, rasm_rhino_image, rasm_rhino_uuid> auto&) static { return false; }
-        });
-    };
-    const bool strokes = std::ranges::count_if(built.strokes, bounds) != 0;
-    const bool edged = built.solid && std::ranges::count_if(built.solid->edges, edges) != 0;
-    return placed() || strokes || edged;
+    return std::views::indices(fragments.FragmentCount())
+           | std::views::transform([&fragments](unsigned int index) { return values::borrowed(index == 0U ? fragments.FirstFragment() : fragments.NextFragment()); })
+           | std::views::join
+           | std::views::transform(picked)
+           | std::views::join
+           | std::ranges::to<std::vector>();
 }
 
 }
@@ -284,14 +260,14 @@ auto bounds_of(const Reader& reader, std::uint32_t primitive) -> ON_BoundingBox 
         const ON_3dPoint point = place_of(reader, place);
         return with(ON_BoundingBox{point, point});
     };
-    return reader.rows().primitives[primitive].shape.visit(Overloaded{
+    return reader.rows().primitives[primitive].shape.visit(values::Overloaded{
         [&](const rasm_rhino_place& point) { return at(point); },
         [&](const rasm_rhino_label& label) { return at(label.at); },
         [&](const rasm_rhino_image& image) { return at(image.at); },
         [&](const rasm_rhino_uuid& item) {
             return with(object_of(document_of(reader.evaluation()), item).transform([](const CRhinoObject& object) { return object.BoundingBox(); }).value_or(ON_BoundingBox::EmptyBoundingBox));
         },
-        [&](const One_of<rasm_rhino_geometry_primitive, rasm_rhino_sector, rasm_rhino_path, rasm_rhino_ruler, rasm_rhino_shape> auto&) { return with(ON_BoundingBox::EmptyBoundingBox); }
+        [&](const values::One_of<rasm_rhino_geometry_primitive, rasm_rhino_sector, rasm_rhino_path, rasm_rhino_ruler, rasm_rhino_shape> auto&) { return with(ON_BoundingBox::EmptyBoundingBox); }
     });
 }
 
@@ -315,10 +291,10 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
     };
     const auto near = [&] { return region || boxed(built.bounds).has_value(); };
     const auto sampled = [&] {
-        return reader.rows().primitives[primitive].shape.visit(Overloaded{
+        return reader.rows().primitives[primitive].shape.visit(values::Overloaded{
             [&](const rasm_rhino_geometry_primitive& row) {
                 const Geometry& geometry = reader.rows().geometries[row.geometry];
-                const bool reachable = geometry.visit(Overloaded{[](const std::shared_ptr<const ON_Light>&) static { return true; }, [&near](const auto&) { return near(); }});
+                const bool reachable = geometry.visit(values::Overloaded{[](const std::shared_ptr<const ON_Light>&) static { return true; }, [&near](const auto&) { return near(); }});
                 const auto picked = [&](const CRhinoPickContext& local) {
                     return nearer(traced(local), built.solid && built.solid->form ? pick_form(local, *built.solid, built.filled, reader) : pick_geometry(local, geometry));
                 };
@@ -341,32 +317,227 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
                     });
                 });
             },
-            [&](const One_of<rasm_rhino_sector, rasm_rhino_path, rasm_rhino_ruler, rasm_rhino_shape> auto&) { return near() ? copy.local().and_then(traced) : std::nullopt; }
+            [&](const values::One_of<rasm_rhino_sector, rasm_rhino_path, rasm_rhino_ruler, rasm_rhino_shape> auto&) { return near() ? copy.local().and_then(traced) : std::nullopt; }
         });
     };
     return region ? boxed(bounds_of(reader, primitive)).and_then([&](bool inside) { return inside ? std::optional{Pick_sample{}} : sampled(); }) : sampled();
 }
 
-auto snap_parts(const Reader& reader, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event, const ON_Xform& placed) -> bool {
-    const auto checked = [&](const CRhinoSnapContext& local) {
-        CRhinoSnapEvent candidate;
-        const auto nearby = [&](std::uint32_t primitive) { return local.SnapToBBox(bounds_of(reader, primitive)) && snap_primitive(reader, primitive, object, local, context, candidate); };
-        const bool hit = std::ranges::count_if(indices_of(reader.row().primitives), nearby) != 0;
-        const auto updated = [&] {
-            candidate.m_near_point = placed * candidate.m_near_point;
-            candidate.m_snap___point = placed * candidate.m_snap___point;
-            auto& owner = candidate.m_objref.Object() == nullptr ? (candidate.m_objref = CRhinoObjRef{&object}) : candidate.m_objref;
-            owner.SetSelectionPoint(candidate.m_snap___point);
-            return event.CompareAndUpdate(candidate, placed.IsIdentity() ? nullptr : &placed);
+auto enclosed(const Reader& reader, const CRhinoPickContext& context) -> std::vector<ON_COMPONENT_INDEX> {
+    const Rows& rows = reader.rows();
+    const auto subd_of = [&rows](const rasm_rhino_geometry_primitive& row) {
+        return rows.geometries[row.geometry].visit(
+            values::Overloaded{[](const std::shared_ptr<const ON_SubD>& held) { return std::optional<const ON_SubD&>{*held}; }, [](const auto&) { return std::optional<const ON_SubD&>{}; }});
+    };
+    const auto within = [&](const ON_Xform& placed) {
+        Copy_pick picking{.world = context, .placed = placed};
+        return picking.local()
+            .transform([&](const CRhinoPickContext& local) {
+                return slice(rows.primitives, reader.row().primitives)
+                       | std::views::transform(as<rasm_rhino_geometry_primitive>)
+                       | std::views::join
+                       | std::views::transform(subd_of)
+                       | std::views::join
+                       | std::views::transform([&local](const ON_SubD& subd) { return components_in(local, subd); })
+                       | std::views::join
+                       | std::ranges::to<std::vector>();
+            })
+            .value_or(std::vector<ON_COMPONENT_INDEX>{});
+    };
+    return (placed_parts(reader) | std::views::transform(within) | std::views::join | std::ranges::to<std::flat_set<ON_COMPONENT_INDEX>>()).extract();
+}
+
+namespace {
+
+// --- [LISTS]
+
+auto clipped_context(CRhinoPickContext context) -> CRhinoPickContext {
+    const auto updated = [&] {
+        context.UpdateClippingPlanes();
+        return std::move(context);
+    };
+    return context.m_bSetClippingPlanes ? updated() : std::move(context);
+}
+
+auto pick_point(List& list, Evaluation& evaluation, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection, const CRhinoPickContext& original) -> std::optional<Hit> {
+    const auto projection = [&](ON::coordinate_system system) -> std::optional<ON_Xform> {
+        ON_Xform transform;
+        return viewport.VP().GetXform(ON::world_cs, system, transform) ? std::optional{transform} : std::nullopt;
+    };
+    const auto device = projection(ON::screen_cs);
+    const auto camera = projection(ON::camera_cs);
+    ON_Line pick_line;
+    const bool chord = viewport.VP().GetFrustumLine(pointer.x, pointer.y, pick_line);
+    const auto model_hit = [&](const Reader& reader, const CRhinoPickContext& context, double pixels) {
+        const Placement& placement = reader.placement();
+        const auto near_copy = [&](std::uint32_t copy) -> std::optional<Hit> {
+            const ON_Xform repeated = copy_of(placement, copy);
+            Copy_pick picking{.world = context, .placed = placement.frame.sized * repeated};
+            const auto sample = [&](std::uint32_t primitive) { return pick_sample(reader, primitive, picking, device, pointer, pixels); };
+            const auto nearest = nearest_of(indices_of(reader.row().primitives), sample);
+            return nearest.transform([&](const Pick_sample& picked) {
+                const ON_3dPoint origin = placement.frame.xform * repeated * ON_3dPoint::Origin;
+                return Hit{
+                    .distance = picked.distance * pixels / evaluation.dpi,
+                    .depth = camera ? -(*camera * origin).z : 0.0,
+                    .origin = origin,
+                    .part = reader.part(),
+                    .selection_distance = picked.distance,
+                    .selection_depth = picked.selection_depth,
+                    .selection_point = picked.point ? picking.placed * *picked.point : origin,
+                    .component = picked.component
+                };
+            });
         };
-        return hit && updated();
+        return nearest_of(std::views::indices(placement.copies), near_copy);
     };
-    const auto transformed = [&] {
-        CRhinoSnapContext local = context;
-        local.m_int_snap_candidates.Empty();
-        return local.TransformSnapContext(placed, placed.Inverse()) && checked(local);
+    const auto context_within = [&](double pixels) {
+        const std::array edges{std::floor(pointer.x - pixels), std::floor(pointer.y - pixels), std::ceil(pointer.x + pixels), std::ceil(pointer.y + pixels)};
+        return (chord ? pixels_of(edges) : std::nullopt).and_then([&](const ON_4iRect& box) -> std::optional<CRhinoPickContext> {
+            CRhinoPickContext context = original;
+            context.m_pick_line = pick_line;
+            ON_Xform clip;
+            return viewport.GetPickXform(box, clip) && context.m_pick_region.SetObjectToClipTransformation(clip) ? std::optional{std::move(context)} : std::nullopt;
+        });
     };
-    return placed.IsIdentity() ? checked(context) : transformed();
+    const auto near_parts = [&](std::span<const Reach> alike) {
+        const double pixels = alike.front().pixels;
+        const auto context = context_within(pixels);
+        return nearest_of(alike, [&](const Reach& reach) { return context.and_then([&](const auto& held) { return model_hit(reach.reader, held, pixels); }); });
+    };
+    const auto parts =
+        selected(list, evaluation, selection)
+        | std::views::transform([&evaluation](const Reader& reader) { return Reach{.reader = reader, .pixels = std::max(style_of(reader, reader.row().style).pickbox_radius * evaluation.dpi, 1.0)}; })
+        | std::views::filter([](const Reach& reach) static { return ON_IsValidPositiveNumber(reach.pixels); })
+        | std::ranges::to<std::vector>();
+    return nearest_of(parts | std::views::chunk_by([](const Reach& left, const Reach& right) static { return identical(left.pixels, right.pixels); }), near_parts);
+}
+
+auto pick_point(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection, const CRhinoPickContext& original) -> std::optional<Hit> {
+    const auto evaluation = pointer.IsValid() ? shown_in(list, viewport) : std::nullopt;
+    return evaluation && ON_IsValidPositiveNumber(evaluation->dpi) ? pick_point(list, *evaluation, viewport, pointer, selection, original) : std::nullopt;
+}
+
+// --- [BOUNDS]
+
+auto part_bounds(const Reader& reader, std::optional<const CRhinoViewport&> viewport, Clock::time_point now) -> ON_BoundingBox {
+    const Placement& placement = reader.placement();
+    const auto copies = placed_parts(reader);
+    return std::ranges::fold_left(indices_of(reader.row().primitives), ON_BoundingBox::EmptyBoundingBox, [&](const ON_BoundingBox& joined, std::uint32_t primitive) {
+        const ON_BoundingBox local = bounds_of(reader, primitive);
+        const auto lettered = [&](const Look& look) { return std::optional{look.font_size * reader.evaluation().dpi}; };
+        const auto height =
+            !viewport
+                ? std::nullopt
+                : reader.rows().primitives[primitive].shape.visit(values::Overloaded{
+                      [&](const rasm_rhino_ruler& ruler) { return lettered(look_with(reader, ruler.label_style, placement.state, now)); },
+                      [&](const rasm_rhino_label&) { return lettered(look_with(reader, reader.row().style, placement.state, now)); },
+                      [](const values::One_of<rasm_rhino_geometry_primitive, rasm_rhino_place, rasm_rhino_sector, rasm_rhino_path, rasm_rhino_shape, rasm_rhino_image, rasm_rhino_uuid> auto&) static {
+                          return std::optional<double>{};
+                      }
+                  });
+        return std::ranges::fold_left(copies, joined, [&](ON_BoundingBox box, const ON_Xform& transform) {
+            ON_BoundingBox placed = local;
+            double pixels = 0.0;
+            const auto joined_box = [&] {
+                const double across = height && viewport->VP().GetWorldToScreenScale(placed.Center(), &pixels) && pixels > 0.0 ? *height / pixels : 0.0;
+                const ON_3dVector reach{across, across, across};
+                box.Union(ON_BoundingBox{placed.m_min - reach, placed.m_max + reach});
+                return box;
+            };
+            return placed.IsValid() && placed.Transform(transform) ? joined_box() : box;
+        });
+    });
+}
+
+auto list_bounds(List& list, Evaluation& evaluation, std::optional<const CRhinoViewport&> viewport, Clock::time_point now) -> ON_BoundingBox {
+    const bool hidden = magic_enum::enum_flags_test(list.rows->presence, rasm_rhino_presence_flags_hidden);
+    const auto measured = [&] {
+        auto visible = indices_of(list.rows->parts) | std::views::filter([&](std::uint32_t index) { return evaluation.placements[index].shown > 0.0 && !list.marked[index].hidden; });
+        return std::ranges::fold_left(visible, ON_BoundingBox::EmptyBoundingBox, [&](ON_BoundingBox box, std::uint32_t part) {
+            box.Union(part_bounds(Reader{list, evaluation, part}, viewport, now));
+            return box;
+        });
+    };
+    const bool held = !list.rows->referencing && evaluation.viewport == (viewport ? viewport->RuntimeSerialNumber() : 0U);
+    return hidden ? ON_BoundingBox::EmptyBoundingBox : held && evaluation.bounds ? *evaluation.bounds : held ? evaluation.bounds.emplace(measured()) : measured();
+}
+
+}
+
+// --- [PARTS]
+
+auto shown_in(List& list, const CRhinoViewport& viewport, std::optional<Clock::time_point> unseen) -> std::optional<Evaluation&> {
+    const auto held = list.evaluation(viewport.RuntimeSerialNumber());
+    const auto renewed = [&](Clock::time_point at) {
+        return values::borrowed(viewport.DisplayPipeline()).and_then(view_of).and_then([&](const View& view) -> std::optional<Evaluation&> { return prepare(list, view, at); });
+    };
+    const auto defined = held.and_then([](const Evaluation& evaluation) { return evaluation.refreshed.transform([](const Refresh_key& key) static { return key.values.lettering.defined; }); });
+    return defined == list.defined ? held : held.transform([](const Evaluation& evaluation) { return evaluation.at; }).or_else([&] { return unseen; }).and_then(renewed);
+}
+
+auto pick(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection) -> std::optional<Hit> {
+    CRhinoPickContext context;
+    context.m_view = viewport.ParentView();
+    context.m_pick_mode = viewport.DisplayModeIsShaded() ? CRhinoPickContext::shaded_pick : CRhinoPickContext::wireframe_pick;
+    context.UpdateClippingPlanes();
+    return pick_point(list, viewport, pointer, selection, context);
+}
+
+auto pick(List& list, const CRhinoPickContext& context, const Selection& selection) -> std::optional<Hit> {
+    return values::borrowed(context.m_view).and_then([&](const CRhinoView& view) {
+        const CRhinoViewport& viewport = view.ActiveViewport();
+        ON_Xform screen;
+        return viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen) ? pick_point(list, viewport, ON_2dPoint{screen * context.m_pick_line.from}, selection, clipped_context(context))
+                                                                           : std::nullopt;
+    });
+}
+
+auto pick(const CRhinoObject& object, List& list, const CRhinoPickContext& context, const Selection& selection, CRhinoObjRefArray& picked, Clock::time_point now) -> int {
+    const auto point = [&](const Hit& hit) {
+        CRhinoObjRef reference{&object, context};
+        reference.SetSelectionPoint(hit.selection_point);
+        reference.SetSelectionDepth(hit.selection_depth);
+        reference.SetSelectionDistance(hit.selection_distance);
+        return reference;
+    };
+    const auto region = [&](ON_PickType type) -> std::optional<CRhinoObjRef> {
+        const bool window = type == ON_PickType::WindowPick;
+        const auto shown = values::borrowed(context.m_view).and_then([&](const CRhinoView& view) { return shown_in(list, view.ActiveViewport()); });
+        Evaluation& evaluation = shown ? *shown : viewless(list, now);
+        const CRhinoPickContext clipped = clipped_context(context);
+        auto parts = selected(list, evaluation, selection);
+        const auto matches = [window](auto&& range, auto test) { return window ? !std::ranges::empty(range) && std::ranges::all_of(range, test) : std::ranges::any_of(range, test); };
+        const auto picked_copy = [&](const Reader& reader, const ON_Xform& placed) {
+            Copy_pick picking{.world = clipped, .placed = placed};
+            return matches(indices_of(reader.row().primitives), [&](std::uint32_t primitive) { return pick_sample(reader, primitive, picking, {}, {}, 1.0).has_value(); });
+        };
+        const bool found = matches(parts, [&](const Reader& reader) { return matches(placed_parts(reader), [&](const ON_Xform& xform) { return picked_copy(reader, xform); }); });
+        return found ? std::optional{CRhinoObjRef{&object, context}} : std::nullopt;
+    };
+    const ON_PickType type = context.PickType();
+    const auto hit = type == ON_PickType::PointPick ? pick(list, context, selection).transform(point) : type == ON_PickType::Unset ? std::nullopt : region(type);
+    std::ranges::for_each(hit, [&](const CRhinoObjRef& reference) { picked.Append(reference); });
+    return static_cast<int>(hit.has_value());
+}
+
+auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport, Clock::time_point now) -> ON_BoundingBox {
+    const std::optional<const CRhinoDisplayPipeline&> pipeline = viewport.and_then([](const CRhinoViewport& held) { return values::borrowed<const CRhinoDisplayPipeline>(held.DisplayPipeline()); });
+    return pipeline ? bounds_of(list, *pipeline, now) : list_bounds(list, viewless(list, now), viewport, now);
+}
+
+auto bounds_of(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> ON_BoundingBox {
+    return prepare_frame(list, pipeline, now)
+        .transform([&](Evaluation& evaluation) { return list_bounds(list, evaluation, values::borrowed(pipeline.GetRhinoVP()), evaluation.frame->at); })
+        .value_or(ON_BoundingBox::EmptyBoundingBox);
+}
+
+auto span_of(List& list, const CRhinoViewport& viewport, std::uint32_t part) -> std::optional<double> {
+    return (part < list.rows->parts.size() ? shown_in(list, viewport) : std::nullopt).and_then([&](Evaluation& evaluation) -> std::optional<double> {
+        const ON_BoundingBox box = screen_box_of(Reader{list, evaluation, part}, evaluation.screen);
+        const double extent = box.IsValid() ? std::max(box.m_max.x - box.m_min.x, box.m_max.y - box.m_min.y) : 0.0;
+        return extent > 0.0 ? std::optional{extent} : std::nullopt;
+    });
 }
 
 }

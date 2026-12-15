@@ -16,14 +16,17 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/core/decoding.hpp"
-#include "rhino/core/interop.hpp"
-#include "rhino/core/status.hpp"
-#include "rhino/interactive/lists.h"
+#include "rhino/interactive/lists/primitives.h"
+#include "rhino/interactive/lists/rulers.h"
+#include "rhino/interactive/lists/scalars.h"
+#include "rhino/interactive/lists/styles.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/rulers.hpp"
+#include "rhino/values/decoding.hpp"
+#include "rhino/values/interop.hpp"
+#include "rhino/values/records.h"
 
-namespace rasm::rhino::scene {
+namespace rhino::interactive::scene {
 
 namespace {
 
@@ -92,7 +95,7 @@ public:
 
     auto AddClippingPlane(ON_3dPoint corner_a, ON_3dPoint corner_b, ON_3dPoint corner_c, ON_3dPoint corner_d, const UUID&) -> void override {
         ON_3dPointArray corners;
-        add(assign_range(corners, std::array{corner_a, corner_b, corner_c, corner_d, corner_a}) ? std::make_unique<ON_PolylineCurve>(corners) : nullptr, ON_Arrowhead::arrow_type::None);
+        add(values::assign_range(corners, std::array{corner_a, corner_b, corner_c, corner_d, corner_a}) ? std::make_unique<ON_PolylineCurve>(corners) : nullptr, ON_Arrowhead::arrow_type::None);
     }
 
     auto take() && -> std::vector<Stroke> { return std::move(strokes_); }
@@ -150,7 +153,7 @@ auto samples_of(const Reader& reader, const rasm_rhino_path& path) {
 auto curve_through(const std::ranges::sized_range auto& source, int degree, rasm_rhino_path_flags flags) -> std::unique_ptr<ON_Curve> {
     const bool closed = magic_enum::enum_flags_test(flags, rasm_rhino_path_flags_closed);
     ON_3dPointArray points;
-    const int count = assign_range(points, source) ? points.Count() : 0;
+    const int count = values::assign_range(points, source) ? points.Count() : 0;
     const auto linear = [&] -> std::unique_ptr<ON_Curve> {
         const auto finish = [&] {
             points.Append(points[0]);
@@ -194,7 +197,7 @@ struct Gradient {
 auto gradient_of(const Reader& reader, rasm_rhino_range fill) -> std::optional<Gradient> {
     const std::span<const rasm_rhino_gradient> stated = slice(reader.rows().gradients, fill);
     const auto decoded = [&reader](const rasm_rhino_gradient& gradient) {
-        return simple_array_of(slice(reader.rows().stops, gradient.stops),
+        return values::simple_array_of(slice(reader.rows().stops, gradient.stops),
             [&reader](const rasm_rhino_stop& stop) { return ON_ColorStop{color_at(reader, stop.color_components, stop.color), evaluate(reader, stop.position)}; })
             .transform([&](ON_SimpleArray<ON_ColorStop> stops) {
                 return std::optional{Gradient{
@@ -336,7 +339,7 @@ auto build_geometry(const Reader& reader, const rasm_rhino_geometry_primitive& g
                 Solid{.form = std::move(form), .edges = std::move(edges), .subd = std::move(subd), .material = CDisplayPipelineMaterial{texture.IsEmpty() ? ON_Material{} : textured()}})
         };
     };
-    return reader.rows().geometries[geometry.geometry].visit(Overloaded{
+    return reader.rows().geometries[geometry.geometry].visit(values::Overloaded{
         [&](const std::shared_ptr<const ON_Curve>& curve) { return outlined(reader, fill, stroke_of(std::unique_ptr<ON_Curve>{curve->DuplicateCurve()}, {})); },
         [&](const std::shared_ptr<const ON_Hatch>& hatch) {
             std::vector<Stroke> strokes = std::views::indices(hatch->LoopCount())
@@ -352,11 +355,9 @@ auto build_geometry(const Reader& reader, const rasm_rhino_geometry_primitive& g
         [](const std::shared_ptr<const ON_Annotation>& annotation) {
             return Primitive_cache{.solid = std::make_unique<Solid>(Solid{.annotation = decltype(Solid::annotation){annotation->Duplicate()}})};
         },
-        [](const One_of<std::shared_ptr<const ON_PointCloud>,
-            std::shared_ptr<const ON_TextDot>,
-            std::shared_ptr<const ON_Light>,
-            std::shared_ptr<const ON_NurbsCage>,
-            std::shared_ptr<const ON_Viewport>> auto&) static { return Primitive_cache{}; }
+        [](const values::One_of<std::shared_ptr<const ON_PointCloud>, std::shared_ptr<const ON_TextDot>, std::shared_ptr<const ON_Light>, std::shared_ptr<const ON_NurbsCage>> auto&) static {
+            return Primitive_cache{};
+        }
     });
 }
 
@@ -403,7 +404,7 @@ auto build_path(const Reader& reader, const rasm_rhino_path& path, rasm_rhino_ra
 
 auto cache_of(const Reader& reader, std::uint32_t primitive) -> Primitive_cache {
     const Primitive& row = reader.rows().primitives[primitive];
-    return row.shape.visit(Overloaded{
+    return row.shape.visit(values::Overloaded{
         [&reader, fill = row.fill](const rasm_rhino_geometry_primitive& geometry) { return build_geometry(reader, geometry, fill); },
         [&reader, fill = row.fill](const rasm_rhino_sector& sector) { return build_sector(reader, sector, fill); },
         [&reader, fill = row.fill](const rasm_rhino_path& path) { return build_path(reader, path, fill); },
@@ -412,7 +413,7 @@ auto cache_of(const Reader& reader, std::uint32_t primitive) -> Primitive_cache 
             return Primitive_cache{.strokes = stroke_of(track ? ruler_curve_of(reader, ruler, *track) : nullptr, {})};
         },
         [](const rasm_rhino_shape& shape) { return Primitive_cache{.strokes = record_shape(shape)}; },
-        [](const One_of<rasm_rhino_place, rasm_rhino_label, rasm_rhino_image, rasm_rhino_uuid> auto&) static { return Primitive_cache{}; }
+        [](const values::One_of<rasm_rhino_place, rasm_rhino_label, rasm_rhino_image, rasm_rhino_uuid> auto&) static { return Primitive_cache{}; }
     });
 }
 
@@ -424,7 +425,7 @@ auto extent_of(const Reader& reader, std::uint32_t primitive, const Primitive_ca
     const auto stated = as<rasm_rhino_geometry_primitive>(reader.rows().primitives[primitive]).transform([&reader](const rasm_rhino_geometry_primitive& geometry) {
         return reader.rows().geometries[geometry.geometry].visit([](const auto& held) static { return held->BoundingBox(); });
     });
-    const auto filled = borrowed(built.fill.get()).transform([](const ON_Hatch& hatch) static { return hatch.BoundingBox(); });
+    const auto filled = values::borrowed(built.fill.get()).transform([](const ON_Hatch& hatch) static { return hatch.BoundingBox(); });
     return std::ranges::fold_left(
         built.strokes | std::views::transform(&Stroke::bounds), joined(stated.value_or(ON_BoundingBox::EmptyBoundingBox), filled.value_or(ON_BoundingBox::EmptyBoundingBox)), joined);
 }
@@ -435,11 +436,11 @@ auto extent_of(const Reader& reader, std::uint32_t primitive, const Primitive_ca
 
 auto document_of(const Evaluation& evaluation) -> std::optional<const CRhinoDoc&> {
     const CRhinoViewport* const viewport = CRhinoViewport::FromRuntimeSerialNumber(evaluation.viewport);
-    return borrowed<const CRhinoDoc>(viewport == nullptr ? nullptr : CRhinoDoc::FromRuntimeSerialNumber(viewport->DocumentRuntimeSerialNumber()));
+    return values::borrowed<const CRhinoDoc>(viewport == nullptr ? nullptr : CRhinoDoc::FromRuntimeSerialNumber(viewport->DocumentRuntimeSerialNumber()));
 }
 
 auto object_of(std::optional<const CRhinoDoc&> document, const rasm_rhino_uuid& id) -> std::optional<const CRhinoObject&> {
-    return document.and_then([&id](const CRhinoDoc& found) { return borrowed(CRhinoObject::FromId(found.RuntimeSerialNumber(), std::bit_cast<ON_UUID>(id))); });
+    return document.and_then([&id](const CRhinoDoc& found) { return values::borrowed(CRhinoObject::FromId(found.RuntimeSerialNumber(), std::bit_cast<ON_UUID>(id))); });
 }
 
 auto snaps_of(const rasm_rhino_shape& shape) noexcept -> eRhSnapGeom {
@@ -464,7 +465,7 @@ auto render_form(Solid& solid, CRhinoCacheHandle& filled, std::optional<const CR
         };
         return *(solid.rendered && solid.rendered->parameters == key ? *solid.rendered : renewed()).form;
     };
-    return borrowed(solid.form.get()).and_then([&](const ON_Brep& source [[clang::lifetimebound]]) -> std::optional<const ON_Brep&> {
+    return values::borrowed(solid.form.get()).and_then([&](const ON_Brep& source [[clang::lifetimebound]]) -> std::optional<const ON_Brep&> {
         return solid.rendered || std::ranges::any_of(source.m_F, needs_render_mesh) ? meshed(source) : source;
     });
 }

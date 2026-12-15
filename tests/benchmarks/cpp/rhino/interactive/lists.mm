@@ -1,4 +1,4 @@
-#include "rhino/interactive/lists.h"
+#include "rhino/session/lists.h"
 
 #include <benchmark/state.h>
 
@@ -14,7 +14,11 @@
 #include "bench/runner.hpp"
 #include "cases.hpp"
 #include "display_lists.hpp"
-#include "rhino/core/runtime.h"
+#include "rhino/interactive/lists/parts.h"
+#include "rhino/interactive/lists/primitives.h"
+#include "rhino/interactive/lists/scalars.h"
+#include "rhino/interactive/lists/styles.h"
+#include "rhino/values/errors.h"
 
 namespace rasm::bench::interactive {
 
@@ -22,56 +26,41 @@ namespace {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr rasm_rhino_transition eased{.seconds = 1.0e6, .x1 = 0.25, .y1 = 0.1, .x2 = 0.25, .y2 = 1.0};
+constexpr rasm_rhino_transition eased{.seconds = 1.0e6, .x1 = 0.25, .y1 = 0.1, .x2 = 0.25, .y2 = 1.0, .easing = rasm_rhino_easing_bezier, .reserved = 0U};
 constexpr double lift = 12.5;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Program_row {
-    auto (*origin)(std::uint32_t part, std::uint32_t first, std::uint32_t second) -> std::vector<rasm_rhino_operation>;
-    rasm_rhino_frame_kind odd_frame;
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto program_of(Program program) -> Program_row {
+constexpr auto program_of(Program program) -> auto (*)(std::uint32_t part, std::uint32_t first, std::uint32_t second) -> std::vector<rasm_rhino_operation> {
     switch (program) {
     case Program::arithmetic:
-        return {
-            .origin =
-                [](std::uint32_t part, std::uint32_t first, std::uint32_t second) static {
-                    return std::vector{
-                        operation(rasm_rhino_operation_kind_component, first),
-                        operation(rasm_rhino_operation_kind_initial, second),
-                        operation(rasm_rhino_operation_kind_add),
-                        constant(0.75 + (0.01 * static_cast<double>(part % 19U))),
-                        operation(rasm_rhino_operation_kind_multiply),
-                        operation(rasm_rhino_operation_kind_requested, first),
-                        operation(rasm_rhino_operation_kind_minimum)
-                    };
-                },
-            .odd_frame = rasm_rhino_frame_kind_model
+        return [](std::uint32_t part, std::uint32_t first, std::uint32_t second) static {
+            return std::vector{
+                operation(rasm_rhino_operation_kind_component, first),
+                operation(rasm_rhino_operation_kind_initial, second),
+                operation(rasm_rhino_operation_kind_add),
+                constant(0.75 + (0.01 * static_cast<double>(part % 19U))),
+                operation(rasm_rhino_operation_kind_multiply),
+                operation(rasm_rhino_operation_kind_requested, first),
+                operation(rasm_rhino_operation_kind_minimum)
+            };
         };
     case Program::trig_placed:
-        return {
-            .origin =
-                [](std::uint32_t part, std::uint32_t first, std::uint32_t second) static {
-                    return part == 0U ? std::vector{constant(1.0)}
-                                      : std::vector{
-                                            operation(rasm_rhino_operation_kind_placed, parent_of(part), part % 3U),
-                                            operation(rasm_rhino_operation_kind_component, first),
-                                            operation(rasm_rhino_operation_kind_cosine),
-                                            operation(rasm_rhino_operation_kind_requested, second),
-                                            operation(rasm_rhino_operation_kind_initial, first),
-                                            operation(rasm_rhino_operation_kind_sine),
-                                            operation(rasm_rhino_operation_kind_arctangent),
-                                            constant(2.0),
-                                            operation(rasm_rhino_operation_kind_component, second),
-                                            operation(rasm_rhino_operation_kind_logarithm),
-                                            operation(rasm_rhino_operation_kind_add)
-                                        };
-                },
-            .odd_frame = rasm_rhino_frame_kind_screen
+        return [](std::uint32_t part, std::uint32_t first, std::uint32_t second) static {
+            return part == 0U ? std::vector{constant(1.0)}
+                              : std::vector{
+                                    operation(rasm_rhino_operation_kind_placed, parent_of(part), part % 3U),
+                                    operation(rasm_rhino_operation_kind_component, first),
+                                    operation(rasm_rhino_operation_kind_cosine),
+                                    operation(rasm_rhino_operation_kind_requested, second),
+                                    operation(rasm_rhino_operation_kind_initial, first),
+                                    operation(rasm_rhino_operation_kind_sine),
+                                    operation(rasm_rhino_operation_kind_arctangent),
+                                    constant(2.0),
+                                    operation(rasm_rhino_operation_kind_component, second),
+                                    operation(rasm_rhino_operation_kind_logarithm),
+                                    operation(rasm_rhino_operation_kind_add)
+                                };
         };
     }
 }
@@ -107,10 +96,9 @@ auto lifted(Display_list list) -> Display_list {
 }
 
 [[gnu::aligned(128)]] auto display_list_values_set(benchmark::State& state, Program program) -> void {
-    const auto row = program_of(program);
     const auto count = static_cast<std::uint32_t>(state.range(0));
     Deterministic_lcg lcg{interactive_seed ^ count};
-    const auto fixture = display_list_of(count, list_components, lcg, row.origin, marker_of, row.odd_frame);
+    const auto fixture = display_list_of(count, list_components, lcg, program_of(program), marker_of);
     const auto targets = fixture.values | std::views::transform([](double value) { return value + 0.5; }) | std::ranges::to<std::vector>();
     with_list(state, fixture, [&](auto* session, auto list) {
         const auto initial = bounds_of(*session, list);

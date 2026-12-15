@@ -44,6 +44,7 @@ auto rasm::bench::register_benchmarks() -> void {
         200,
         20000,
         10);
+    family(interactive::edge_slider_track, std::array{std::pair{"interactive/edge_slider_track/absolute", true}, std::pair{"interactive/edge_slider_track/relative", false}}, "edges", 8, 512, 4);
     benchmark::RegisterBenchmark("interactive/display_list_define", interactive::display_list_define)->ArgName("parts")->RangeMultiplier(10)->Range(50, 5000)->Complexity(benchmark::oAuto);
     benchmark::RegisterBenchmark("interactive/display_list_draw", interactive::display_list_draw)->ArgName("parts")->RangeMultiplier(10)->Range(50, 5000)->Complexity(benchmark::oAuto);
     benchmark::RegisterBenchmark("interactive/gumball_frame_read", interactive::gumball_frame_read)->ArgName("objects")->RangeMultiplier(4)->Range(4, 4096)->Complexity(benchmark::oAuto);
