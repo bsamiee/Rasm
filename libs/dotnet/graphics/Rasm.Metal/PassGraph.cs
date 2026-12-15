@@ -82,13 +82,12 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashKernel(Work.Kernel kernel)
         => HashDispatch((new XxHash128().Integer(2).Integer(kernel.Textures.Count).Integer(kernel.Tables.Count), []), kernel.Dispatch)
             .Bind(dispatched => kernel.Textures.FoldM(dispatched, HashPass).As())
-            .Bind(held => {
-                XxHash128 tabled = kernel.Tables.Fold(held.Digest, static (written, table) => written.Integer(TexturePool.Digest(table)));
-                XxHash128 sized = kernel.Extent.Fold(tabled, static (written, extent) => written.Integer(extent.Width).Integer(extent.Height));
-                return kernel.Coded.Bind(static coded => coded.Resampling).Match(
-                    Some: steps => (steps.Into + steps.Back).FoldM((Digest: sized.Integer(steps.Into.Count).Integer(steps.Back.Count), held.Edges), HashDispatch).As(),
-                    None: () => (sized, held.Edges));
-            });
+            .Map(held => (Digest: kernel.Extent.Fold(
+                kernel.Tables.Fold(held.Digest, static (written, table) => written.Integer(TexturePool.Digest(table))),
+                static (written, extent) => written.Integer(extent.Width).Integer(extent.Height)), held.Edges))
+            .Bind(sized => kernel.Coded.Bind(static coded => coded.Resampling).Match(
+                Some: steps => (steps.Into + steps.Back).FoldM((Digest: sized.Digest.Integer(steps.Into.Count).Integer(steps.Back.Count), sized.Edges), HashDispatch).As(),
+                None: () => sized));
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashDispatch((XxHash128 Digest, Seq<UInt128> Edges) held, KernelDispatch dispatch)
         => dispatch.Parameters.Bindings.FoldM(

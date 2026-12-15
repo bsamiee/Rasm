@@ -1,5 +1,4 @@
 using System.Numerics;
-using CommunityToolkit.HighPerformance;
 using Foundation;
 using Metal;
 using MetalPerformanceShaders;
@@ -26,6 +25,14 @@ internal sealed record Target(CommandScope Scope, MPSImage Source, MPSImage Dest
 
 internal static class Filters {
     private const float SliceSpacing = 12f / 31f;
+
+    private static readonly int s_slices = 2 * ((int)float.Ceiling((float.Log2((float)Half.MaxValue) - float.Log2(FrameStatistic.Floor)) / SliceSpacing / 2f) + 1);
+    private static readonly ImageFilter.Convolution s_scharr = EdgeOperator.Scharr.Kernels[0];
+    private static readonly Convolution s_structureWindow = Window(s_scharr);
+    private static readonly float[] s_structure = [
+        .. s_scharr.Weights.Select(static weight => weight * EdgeOperator.Scharr.Gain),
+        .. Range(0, s_scharr.Weights.Length).Select(static at => s_scharr.Weights[at % s_scharr.Height * s_scharr.Width + at / s_scharr.Height] * EdgeOperator.Scharr.Gain),
+    ];
 
     // --- [EXTENT]
 
@@ -110,10 +117,8 @@ internal static class Filters {
 
     private static bool Vertical(Convolution window) => window.width is 1 && window.height > 1;
 
-    private static bool Tiled(Convolution window) {
-        (long width, long height) = Vertical(window) ? (8L, 32L) : (32L, 8L);
-        return (width + window.width - 1L) * (height + window.height - 1L) <= 1024L;
-    }
+    private static bool Tiled(Convolution window)
+        => (Vertical(window) ? (Width: 8L, Height: 32L) : (Width: 32L, Height: 8L)) is var (width, height) && (width + window.width - 1L) * (height + window.height - 1L) <= 1024L;
 
     private static IO<Unit> Convolve(Target target, ImageFilter.Convolution convolution)
         => Convolve(target, Window(convolution), convolution.Weights.AsMemory());
@@ -127,14 +132,13 @@ internal static class Filters {
         };
 
     private static Fin<(int Width, int Height, float[] Values)> Odd(ImageFilter.Dilate dilation)
-        => guard<Error>(dilation.Width > 0 && dilation.Height > 0 && (long)dilation.Width * dilation.Height == dilation.Probe.Length,
-            () => Fault.Of(ImagingReason.Miscounted, (dilation.Width, dilation.Height, dilation.Probe.Length))).ToFin().Map(_ => {
-                (int width, int height) = (dilation.Width | 1, dilation.Height | 1);
-                float[] odd = GC.AllocateUninitializedArray<float>(checked(width * height));
-                odd.AsSpan().Fill(float.MaxValue);
-                dilation.Probe.AsSpan().AsSpan2D(dilation.Height, dilation.Width).CopyTo(odd.AsSpan().AsSpan2D(height, width)[..dilation.Height, ..dilation.Width]);
-                return (width, height, odd);
-            });
+        => from counted in Fault.Unless(
+               dilation.Width > 0 && dilation.Height > 0 && (long)dilation.Width * dilation.Height == dilation.Probe.Length,
+               ImagingReason.Miscounted, (dilation.Width, dilation.Height, dilation.Probe.Length))
+           let width = dilation.Width | 1
+           let height = dilation.Height | 1
+           select (width, height, Range(0, checked(width * height))
+               .Select(at => at / width < dilation.Height && at % width < dilation.Width ? dilation.Probe[at / width * dilation.Width + at % width] : float.MaxValue).ToArray());
 
     // --- [RESAMPLING]
 
@@ -170,14 +174,12 @@ internal static class Filters {
            from reduced in scope.Dispatch(new Bloom_downsample { weighted = (level is 0).Flag }, coarse, [state.Coarse])
            select (half, (MPSImage)coarse, state.Levels.Add((half, coarse)));
 
-    private static IO<MPSImage> Merge(Target target, Seq<(PixelExtent Extent, MPSImage Image)> levels, int level, MPSImage coarse) {
-        Bloom_merge weights = new() { fine = 1f / (levels.Count - level + 1), coarse = (float)(levels.Count - level) / (levels.Count - level + 1) };
-        return level is 0
-            ? target.Scope.Dispatch(weights, target.Destination, [target.Source, coarse]).Map(_ => target.Destination)
-            : from finer in target.Scope.Scratch(levels[level - 1].Extent)
-              from merged in target.Scope.Dispatch(weights, finer, [levels[level - 1].Image, coarse])
-              select (MPSImage)finer;
-    }
+    private static IO<MPSImage> Merge(Target target, Seq<(PixelExtent Extent, MPSImage Image)> levels, int level, MPSImage coarse)
+        => from finer in level is 0 ? IO.pure(target.Destination) : target.Scope.Scratch(levels[level - 1].Extent).Map<MPSImage>(static image => image)
+           from merged in target.Scope.Dispatch(
+               new Bloom_merge { fine = 1f / (levels.Count - level + 1), coarse = (float)(levels.Count - level) / (levels.Count - level + 1) }, finer,
+               [level is 0 ? target.Source : levels[level - 1].Image, coarse])
+           select finer;
 
     private static IO<Unit> Ghosts(Target target, ImageFilter.Ghosts ghosts)
         => ghosts.Iterations < 2
@@ -234,33 +236,30 @@ internal static class Filters {
 
     // --- [LOCAL_TONE]
 
-    private static IO<Unit> Tone(Target target, ImageFilter.LocalTone tone) {
-        int pitch = (int)double.Ceiling(tone.Cell);
-        int slices = 2 * ((int)float.Ceiling((float.Log2((float)Half.MaxValue) - float.Log2(FrameStatistic.Floor)) / SliceSpacing / 2f) + 1);
-        return (
-            from _ in IO.lift(Fault.Unless(pitch >= 1 && double.IsFinite(tone.Surround), ImagingReason.Range, (tone.Cell, tone.Surround)))
+    private static IO<Unit> Tone(Target target, ImageFilter.LocalTone tone)
+        => (from _ in IO.lift(Fault.Unless(tone.Cell is > 0d and <= int.MaxValue && double.IsFinite(tone.Surround), ImagingReason.Range, (tone.Cell, tone.Surround)))
+            let pitch = (int)double.Ceiling(tone.Cell)
             from grid in IO.lift(PixelExtent.Validated((target.Extent.Width + pitch - 1) / pitch, (target.Extent.Height + pitch - 1) / pitch))
-            let lattice = new ToneLattice(target.Extent, grid, pitch, slices)
+            let lattice = new ToneLattice(target.Extent, grid, pitch, s_slices)
             from levels in target.Scratch
             from range in target.Scope.Scratch(Statistics.Bounds)
             from stops in target.Scratch
             from sums in lattice.Targets.MapM(image => target.Scope.Scratch(image.Extent))
-            from slabs in target.Scope.Scratch(grid, 2 * slices)
+            from slabs in target.Scope.Scratch(grid, 2 * s_slices)
             from cells in target.Scope.Scratch(grid)
             from logged in target.Scope.Dispatch(Statistics.Luminance(Statistics.Region(target.Extent), tone.Working) with { logarithmic = true.Flag, stored = true.Flag, uncovered = float.PositiveInfinity }, levels, [target.Source])
             from bounded in target.Scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageStatisticsMinAndMax(d), levels, range)
-            from placed in target.Scope.Dispatch(new Tone_stops { density = 1f / SliceSpacing, slices = slices }, stops, [target.Source, levels, range])
+            from placed in target.Scope.Dispatch(new Tone_stops { density = 1f / SliceSpacing, slices = s_slices }, stops, [target.Source, levels, range])
             from splatted in target.Scope.Execute(lattice, [stops], sums.Map(static image => (MPSImage)image))
             from taps in IO.lift(Gaussian.Kernel(Spread(tone.Cell, pitch)))
             from layers in Fourier.Slices(slabs)
             from layered in sums.Zip(layers).MapM(pair =>
                 Separate(new Target(target.Scope, pair.First, pair.Second, grid), new ImageFilter.Separable(taps, taps, WrapMode.Black)))
-            from surrounded in Blur(new Target(target.Scope, sums[slices / 2], cells, grid), Spread(tone.Surround, pitch), WrapMode.Black)
+            from surrounded in Blur(new Target(target.Scope, sums[s_slices / 2], cells, grid), Spread(tone.Surround, pitch), WrapMode.Black)
             from graded in target.Dispatch(
                 Parameters.Of(new Local_tone_parameters { highlights = tone.Highlights, shadows = tone.Shadows, detail = tone.Detail, scale = 1f / pitch, pivot = float.Log2(Metering.MiddleGray) }).Called(ShaderCalls.Named(tone)),
                 [target.Source, stops, slabs, cells])
             select graded).Bracket();
-    }
 
     private static double Spread(double sigma, int pitch) => double.Sqrt(double.Max(sigma * sigma - (double)pitch * pitch / 4d, 0d)) / pitch;
 
@@ -286,48 +285,37 @@ internal static class Filters {
             from chosen in target.Dispatch(Parameters.Of(new Kuwahara_quadrants_parameters { reach = reach }).Called(ShaderCalls.Named(quadrants)), [means, squares])
             select chosen).Bracket();
 
-    private static IO<Unit> Sectors(Target target, ImageFilter.KuwaharaSectors sectors) {
-        EdgeOperator scharr = EdgeOperator.Scharr;
-        ImageFilter.Convolution kernel = scharr.Kernels[0];
-        float gain = scharr.Gain;
-        float[] across = [.. kernel.Weights.Select(weight => weight * gain)];
-        float[] weights = [.. across, .. Range(0, across.Length).Select(at => across[at % kernel.Height * kernel.Width + at / kernel.Height])];
-        Convolution window = Window(kernel);
-        return (
-            from tensor in target.Scratch
+    private static IO<Unit> Sectors(Target target, ImageFilter.KuwaharaSectors sectors)
+        => (from tensor in target.Scratch
             from structure in target.Scratch
             from multiplied in target.Scope.Dispatch(
-                Parameters.Of(window).Called("convolution_tensor_tiled") with { WorkUnits = weights.Length }, tensor, [target.Source], inlineWeights: weights)
+                Parameters.Of(s_structureWindow).Called("convolution_tensor_tiled") with { WorkUnits = s_structure.Length }, tensor, [target.Source], inlineWeights: s_structure)
             from smoothed in Blur(target with { Source = tensor, Destination = structure }, sectors.Uniformity, WrapMode.Clamp)
             from side in IO.lift(Gaussian.Taps(sectors.Radius * double.Max(1d + sectors.Eccentricity, 1d / (1d + sectors.Eccentricity))))
             from filtered in target.Dispatch(
                 Parameters.Of(ParameterMaps.Map(sectors)).Called(ShaderCalls.Named(sectors)) with { WorkUnits = (long)side * (side + 1) / 2 },
                 [target.Source, structure])
             select filtered).Bracket();
-    }
 
     // --- [EDGES]
 
-    private static IO<Unit> Respond(Target target, ImageFilter.EdgeResponse edges) {
-        EdgeOperator edge = edges.Operator;
-        Edge_response_parameters response = new() { strongest = edge.Strongest.Flag, gain = edge.Gain };
-        return edge.Kernels switch {
-            [var first, ..] when first is { Width: > 0, Height: > 0 } && Window(first) is var window && Tiled(window) && edge.Kernels.All(kernel =>
+    private static IO<Unit> Respond(Target target, ImageFilter.EdgeResponse edges)
+        => edges.Operator switch {
+            { Kernels: [var first, ..] } edge when first is { Width: > 0, Height: > 0 } && Window(first) is var window && Tiled(window) && edge.Kernels.All(kernel =>
                 (kernel.Width, kernel.Height, kernel.Border, kernel.Weights.Length) == (first.Width, first.Height, first.Border, (long)first.Width * first.Height)) =>
                 target.Scope.Dispatch(
-                    Parameters.Of(new Convolution_edges { window = window, response = response, count = (uint)edge.Kernels.Count }).Called("convolution_edges_tiled") with {
+                    Parameters.Of(new Convolution_edges { window = window, response = Response(edge), count = (uint)edge.Kernels.Count }).Called("convolution_edges_tiled") with {
                         WorkUnits = (long)first.Weights.Length * edge.Kernels.Count,
                         Vertical = Vertical(window),
                     }, target.Destination, [target.Source], inlineWeights: edge.Kernels.SelectMany(static kernel => kernel.Weights).ToArray()),
-            _ => Respond(target, edge, response),
+            var edge => (
+                from folded in edge.Kernels.FoldM(Option<MPSTemporaryImage>.None, (prior, kernel) => Fold(target, kernel, edge.Strongest, prior))
+                from total in IO.lift(folded.ToFin(Fault.Of(ImagingReason.NoSamples, edge.Key)))
+                from scaled in target.Dispatch(Parameters.Of(Response(edge)).Called("edge_response"), [total])
+                select scaled).Bracket(),
         };
-    }
 
-    private static IO<Unit> Respond(Target target, EdgeOperator edge, Edge_response_parameters response)
-        => (from folded in edge.Kernels.FoldM(Option<MPSTemporaryImage>.None, (prior, kernel) => Fold(target, kernel, edge.Strongest, prior))
-            from total in IO.lift(folded.ToFin(Fault.Of(ImagingReason.NoSamples, edge.Key)))
-            from scaled in target.Dispatch(Parameters.Of(response).Called("edge_response"), [total])
-            select scaled).Bracket();
+    private static Edge_response_parameters Response(EdgeOperator edge) => new() { strongest = edge.Strongest.Flag, gain = edge.Gain };
 
     private static IO<Option<MPSTemporaryImage>> Fold(Target target, ImageFilter.Convolution kernel, bool strongest, Option<MPSTemporaryImage> prior)
         => from response in target.Scratch

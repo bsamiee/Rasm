@@ -16,6 +16,19 @@ namespace Rasm.Imaging.Procedural;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public sealed record PointCells(ShortSideLength Spacing, float Density, float Size, float Variation, float Spread, float Softness) {
+    public const float Randomness = 0.5f;
+    public const float Largest = (1f - Randomness) / 2f;
+
+    public bool IsEmpty => Size is 0f || Density is 0f;
+
+    public double Reach => (double)(float)Spacing * Size * Largest;
+}
+
+public sealed record FilmMark(float Likelihood, float White, HashSeed Seed);
+
+public sealed record SpotMarks(FilmMark Mark, PointCells Cells);
+
 public closed record ProceduralField {
 
     // --- [NOISE]
@@ -45,19 +58,19 @@ public closed record ProceduralField {
         public PixelExtent Extent { get; }
         public int Side => Extent.Width / Columns;
 
-        public static Fin<Glyphs> Validated(string characters, string font, double cell) {
-            int[] starts = StringInfo.ParseCombiningCharacters(characters);
-            Seq<string> glyphs = toSeq(starts.Zip(starts.Skip(1).Append(characters.Length), (start, end) => characters[start..end]).ToArray());
-            return from _ in Fault.Unless(
-                       cell is > 0d and <= int.MaxValue && !glyphs.IsEmpty && glyphs.Distinct().Count == glyphs.Count
-                       && glyphs.ForAll(static glyph => char.GetUnicodeCategory(glyph, 0) is not (UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)),
-                       ImagingReason.Range, (characters, cell))
-                   let side = (int)double.Ceiling(cell)
-                   let columns = (int)double.Ceiling(double.Sqrt(glyphs.Count))
-                   let rows = 1 + (glyphs.Count - 1) / columns
-                   from atlas in PixelExtent.Validated(int.CreateSaturating((long)columns * side), int.CreateSaturating((long)rows * side))
-                   select new Glyphs(glyphs, font, cell, columns, atlas);
-        }
+        public static Fin<Glyphs> Validated(string characters, string font, double cell)
+            => from sized in Fault.Unless(cell is > 0d and <= int.MaxValue, ImagingReason.Range, (characters, cell))
+               let starts = StringInfo.ParseCombiningCharacters(characters)
+               let glyphs = toSeq(starts.Zip(starts.Skip(1).Append(characters.Length), (start, end) => characters[start..end]).ToArray())
+               from distinct in Fault.Unless(
+                   !glyphs.IsEmpty && glyphs.Distinct().Count == glyphs.Count
+                   && glyphs.ForAll(static glyph => char.GetUnicodeCategory(glyph, 0) is not (UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)),
+                   ImagingReason.Range, (characters, cell))
+               let side = (int)double.Ceiling(cell)
+               let columns = (int)double.Ceiling(double.Sqrt(glyphs.Count))
+               let rows = 1 + (glyphs.Count - 1) / columns
+               from atlas in PixelExtent.Validated(int.CreateSaturating((long)columns * side), int.CreateSaturating((long)rows * side))
+               select new Glyphs(glyphs, font, cell, columns, atlas);
     }
 
     public sealed record Noise(NoiseSource Source, Matrix3x2 Frame, double Time, HashSeed Seed) : ProceduralField;
@@ -129,12 +142,7 @@ public closed record ProceduralField {
         private const int Strata = 4;
         private const double Period = 1 << 24;
 
-        public Vector2 Velocity {
-            get {
-                (float sin, float cos) = float.SinCos((float)Heading.Radians);
-                return new Vector2(Speed * cos, -Speed * sin);
-            }
-        }
+        public Vector2 Velocity => new Vector2(float.Cos((float)Heading.Radians), -float.Sin((float)Heading.Radians)) * Speed;
 
         public double Focal => double.Pow(Depth, -(double)FocusPlane);
 

@@ -379,11 +379,9 @@ internal static class Statistics {
     private static ImmutableArray<int> Channels(Vector4 counts) => [.. Seq(counts.X, counts.Y, counts.Z).Map(static count => int.CreateSaturating(float.Round(count, MidpointRounding.ToEven)))];
 
     private static Seq<ReadOnlyMemory2D<float>> Planes(ReadOnlyMemory2D<Vector4> texels, int planes)
-        => toSeq(Range(0, planes)).Map(plane => {
-            Memory2D<float> counts = new(GC.AllocateUninitializedArray<float>(texels.Height * texels.Width), texels.Height, texels.Width);
-            Range(0, texels.Height).Iter(row => MemoryMarshal.Cast<Vector4, float>(texels.Span.GetRowSpan(row)).AsSpan2D(texels.Width, 4).GetColumn(plane).CopyTo(counts.Span.GetRowSpan(row)));
-            return (ReadOnlyMemory2D<float>)counts;
-        }).Strict();
+        => toSeq(Range(0, planes)).Map(plane => new ReadOnlyMemory2D<float>(
+            Range(0, texels.Height).SelectMany(row => MemoryMarshal.Cast<Vector4, float>(texels.Span.GetRowSpan(row)).AsSpan2D(texels.Width, 4).GetColumn(plane).ToArray()).ToArray(),
+            texels.Height, texels.Width)).Strict();
 
     private static Seq<PaletteEntry> Entries(ReadOnlyMemory2D<Vector4> texels, int top)
         => toSeq(Range(0, texels.Width)).Map(at => new PaletteEntry(texels.Span[top, at].AsVector3(), texels.Span[top + 1, at].AsVector2(), texels.Span[top, at].W)).Filter(static entry => entry.Share > 0f);

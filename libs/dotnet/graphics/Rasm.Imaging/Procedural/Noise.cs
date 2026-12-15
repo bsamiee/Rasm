@@ -89,14 +89,12 @@ public sealed partial class VoronoiNoise {
     public float Smoothness { get; }
 
     static partial void ValidateFactoryArguments(
-        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref VoronoiFeature feature, ref float exponent, ref float randomness, ref float smoothness) {
-        bool scaled = float.IsNormal(float.Pow(octaves.Lacunarity, float.Ceiling(octaves.Detail)));
-        bool averaged = scaled && exponent > 0f && float.IsNormal(exponent);
-        validationError = randomness is >= 0f and <= 1f && smoothness is >= 0f and <= float.MaxValue && float.IsFinite(exponent)
+        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref VoronoiFeature feature, ref float exponent, ref float randomness, ref float smoothness)
+        => validationError = randomness is >= 0f and <= 1f && smoothness is >= 0f and <= float.MaxValue && float.IsFinite(exponent)
+            && float.IsNormal(float.Pow(octaves.Lacunarity, float.Ceiling(octaves.Detail))) is var scaled && (scaled && exponent > 0f && float.IsNormal(exponent)) is var averaged
             && feature.Map(f1: averaged, f2: averaged, distanceToEdge: scaled, nSphereRadius: true)
                 ? null
                 : Fault.Of(ImagingReason.Degenerate, (feature, octaves, exponent, randomness, smoothness));
-    }
 }
 
 [ComplexValueObject]
@@ -162,12 +160,9 @@ public sealed partial class WaveNoise {
 public closed record NoiseBasis {
     public sealed record Perlin(PerlinNoise Noise) : NoiseBasis {
         public static Perlin Default { get; } = new(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(2f, 0.5f, 2f), 0f, Fractal.Fbm, 0f, 1f));
-        public static Perlin Plain { get; }
-
-        static Perlin() {
-            PerlinNoise noise = Default.Noise;
-            Plain = new(PerlinNoise.Create(noise.Dimensions, Octaves.Create(0f, noise.Octaves.Roughness, noise.Octaves.Lacunarity), noise.Distortion, noise.Fractal, noise.Offset, noise.Gain));
-        }
+        public static Perlin Plain { get; } = new(PerlinNoise.Create(
+            Default.Noise.Dimensions, Octaves.Create(0f, Default.Noise.Octaves.Roughness, Default.Noise.Octaves.Lacunarity), Default.Noise.Distortion, Default.Noise.Fractal,
+            Default.Noise.Offset, Default.Noise.Gain));
     }
 
     public sealed record Voronoi(VoronoiNoise Noise) : NoiseBasis {
