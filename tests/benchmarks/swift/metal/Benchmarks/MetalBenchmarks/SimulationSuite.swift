@@ -34,7 +34,7 @@ internal enum SimulationSuite {
                 let forceB = try velocity2DTexture(device: surfaces.device, width: 512, height: 512, frame: 1)
                 let session = ComputeEffectSession(device: surfaces.device)
                 let fluid = FieldSimulation.Fluid(damping: 0.25, dissipation: 0.35, buoyancy: 0.1, swirl: 0.2, pressureIterations: pressureIterations)
-                return WorkloadDescriptor(label: "Sim.fluid", outputTexture: surfaces.output, evolves: true, trackedAllocations: surfaces.allocations + [forceA, forceB]) {
+                return WorkloadDescriptor(label: "Sim.fluid", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [forceA, forceB], evolves: true) {
                     frame, graph throws(RenderingError) in
                     try FieldSimulation.fluid(
                         fluid, deltaTime: 1 / 60, force: frame == 0 ? forceA : forceB, injection: frame == 0 ? surfaces.naturalA : surfaces.naturalB, destination: surfaces.output, session: session,
@@ -65,7 +65,7 @@ internal enum SimulationSuite {
                 let forcing = try scalarR16Texture(device: surfaces.device, width: 512, height: 512, frame: 1)
                 let session = ComputeEffectSession(device: surfaces.device)
                 let wave = FieldSimulation.Wave(speed: Float(maxSubsteps) * 45, damping: 0.15, gradientStrength: 1, maximumSubsteps: maxSubsteps)
-                return WorkloadDescriptor(label: "Sim.wave", outputTexture: surfaces.output, evolves: true, trackedAllocations: surfaces.allocations + [elevA, elevB, forcing]) {
+                return WorkloadDescriptor(label: "Sim.wave", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [elevA, elevB, forcing], evolves: true) {
                     frame, graph throws(RenderingError) in
                     try FieldSimulation.wave(wave, deltaTime: 1 / 60, initialElevation: frame == 0 ? elevA : elevB, forcing: forcing, gradient: surfaces.output, session: session, into: &graph)
                 }
@@ -110,7 +110,7 @@ internal enum SimulationSuite {
                 let surfaces = try sharedSurfaces(width: width, height: height)
                 let session = ComputeEffectSession(device: surfaces.device)
                 let effect = FieldEffect.reactionDiffusion()
-                return WorkloadDescriptor(label: "Sim.reactionDiffusion", outputTexture: surfaces.output, evolves: true, trackedAllocations: surfaces.allocations) {
+                return WorkloadDescriptor(label: "Sim.reactionDiffusion", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations, evolves: true) {
                     frame, graph throws(RenderingError) in
                     let stepped = try effect.encodeStep(session: session, width: width, height: height, context: EffectContext(time: Double(frame) * 0.1), budget: .full, into: &graph)
                     try effect.encode(source: stepped, destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
@@ -141,7 +141,7 @@ internal enum SimulationSuite {
                 let session = ComputeEffectSession(device: surfaces.device)
                 let dynamics = flocking ? ParticleEffect.Dynamics(flocking: .init(radius: 48, separation: 1.2, alignment: 0.7, cohesion: 0.5)) : nil
                 let effect = ParticleEffect.simulation(preset: .ambient, particleCount: count, dynamics: dynamics)
-                return WorkloadDescriptor(label: "Sim.particles", outputTexture: surfaces.output, evolves: true, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
+                return WorkloadDescriptor(label: "Sim.particles", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations, evolves: true) { frame, graph throws(RenderingError) in
                     try effect.encode(session: session, destination: surfaces.output, context: EffectContext(time: Double(frame) * 0.05 + 0.1), budget: .full, into: &graph)
                 }
             }
@@ -182,7 +182,7 @@ internal enum SimulationSuite {
                     case 2: .volume(normalizedVelocity: vel3D, minimum: SIMD3(-2, -2, -6), maximum: SIMD3(2, 2, -1), camera: camera)
                     default: .curl(scale: 180)
                     }
-                return WorkloadDescriptor(label: "Sim.ribbons", outputTexture: surfaces.output, evolves: true, trackedAllocations: surfaces.allocations + [vel2D, vel3D]) {
+                return WorkloadDescriptor(label: "Sim.ribbons", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [vel2D, vel3D], evolves: true) {
                     _, graph throws(RenderingError) in
                     try ParticleLayers.curlRibbons(
                         destination: surfaces.output, session: session, count: 256, halfWidth: .pixels(2.5), step: .authored(seconds: 1 / 60), root: SIMD4(0.2, 0.7, 1, 0.9),
@@ -277,7 +277,7 @@ internal enum SimulationSuite {
                 let norm = try worldNormalTexture(device: surfaces.device, width: width, height: height, frame: 0)
                 let motion = try motionTexture(device: surfaces.device, width: width, height: height, frame: 0)
                 let session = ComputeEffectSession(device: surfaces.device)
-                return WorkloadDescriptor(label: "Sim.bounceLight", outputTexture: surfaces.output, evolves: true, trackedAllocations: surfaces.allocations + [pos, norm, motion]) {
+                return WorkloadDescriptor(label: "Sim.bounceLight", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [pos, norm, motion], evolves: true) {
                     frame, graph throws(RenderingError) in
                     try PlatformImagePass.bounceLight(
                         lighting: frame == 0 ? surfaces.naturalA : surfaces.naturalB, position: pos, normals: norm, motion: motion, destination: surfaces.output, frame: UInt32(frame + 1),
@@ -326,7 +326,7 @@ internal enum SimulationSuite {
             let curr = try defaultViewportCamera(width: 960, height: 540)
             let prev = try defaultViewportCamera(width: 960, height: 540, shift: 0.02)
             let invCurr = simd_inverse(curr.clipFromWorld)
-            return WorkloadDescriptor(label: "Sim.temporalUpscale", outputTexture: output, evolves: true, trackedAllocations: [colorA, colorB, depth, ids, motion, reactive, output]) {
+            return WorkloadDescriptor(label: "Sim.temporalUpscale", outputTexture: output, trackedAllocations: [colorA, colorB, depth, ids, motion, reactive, output], evolves: true) {
                 frame, graph throws(RenderingError) in
                 let temporalFrame = TemporalUpscaler.Frame(
                     color: frame == 0 ? colorA : colorB, depth: depth, motion: motion, into: output, at: Double(frame + 1) * (1.0 / 60.0),
@@ -344,7 +344,7 @@ internal enum SimulationSuite {
                 let foodB = try scalarR16Texture(device: surfaces.device, width: 1_920, height: 1_080, frame: 1)
                 let session = ComputeEffectSession(device: surfaces.device)
                 let trails = TrailAgents(count: agents, seed: 17)
-                return WorkloadDescriptor(label: "Sim.trailAgents", outputTexture: surfaces.output, evolves: true, trackedAllocations: surfaces.allocations + [foodA, foodB]) {
+                return WorkloadDescriptor(label: "Sim.trailAgents", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [foodA, foodB], evolves: true) {
                     frame, graph throws(RenderingError) in
                     try trails.encode(
                         food: frame == 0 ? foodA : foodB, destination: surfaces.output, ink: SIMD4(0.95, 0.85, 0.3, 1), frame: UInt32(frame + 1), deltaTime: 1 / 60, session: session, into: &graph)

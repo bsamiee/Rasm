@@ -32,18 +32,15 @@ private struct PassTimingFixture: Sendable {
             var lcg = DeterministicLCG(seed: BenchScales.seedBase ^ 0xA101 ^ frame)
             let points = (0..<8_192).map { _ in SIMD2<Float>(lcg.nextUnit(), lcg.nextUnit()) }
             let terrain = try scalarR16Texture(device: device, width: width, height: height, frame: frame)
-            return try ChartVisualization.density(makeBuffer(points, device: device), count: points.count, into: density, grid: grid, viewport: region, ramp: ramp, referenceCount: 8)
-                + [RasterVisualization.hillshade(terrain, into: hillshade, cellSize: SIMD2(1, 1), exaggeration: 2, lights: lights, ramp: ramp)]
+            return try ChartVisualization.density(makeBuffer(points, device: device), count: points.count, into: density, grid: grid, viewport: region, ramp: ramp, referenceCount: 8) + [
+                RasterVisualization.hillshade(terrain, into: hillshade, cellSize: SIMD2(1, 1), exaggeration: 2, lights: lights, ramp: ramp)
+            ]
         }
         _ = try await renderer.run(frames[0], bundle: EffectLibrary.bundle)
         let first = try await Self.outputDigest(density: density, hillshade: hillshade, on: renderer)
         _ = try await renderer.run(frames[1], bundle: EffectLibrary.bundle)
         let second = try await Self.outputDigest(density: density, hillshade: hillshade, on: renderer)
-        digests = [first, second]
-        switch first == second {
-        case true: throw WorkloadFailure.framesAlike("Pipeline.passTimings")
-        case false: ()
-        }
+        digests = try alternating(first, second, for: "Pipeline.passTimings")
     }
 
     func verify(frame: Int) async throws(any Error) {
@@ -54,7 +51,7 @@ private struct PassTimingFixture: Sendable {
     }
 
     private static func outputDigest(density: any MTLTexture, hillshade: any MTLTexture, on renderer: Renderer) async throws(any Error) -> Int {
-        [try await digest(of: .texture(density), for: "Pipeline.passTimings", on: renderer), try await digest(of: .texture(hillshade), for: "Pipeline.passTimings", on: renderer)].hashValue
+        try await [digest(of: .texture(density), for: "Pipeline.passTimings", on: renderer), digest(of: .texture(hillshade), for: "Pipeline.passTimings", on: renderer)].hashValue
     }
 }
 

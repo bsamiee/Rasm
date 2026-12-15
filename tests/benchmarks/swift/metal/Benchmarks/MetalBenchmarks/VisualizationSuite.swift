@@ -150,7 +150,7 @@ internal enum VisualizationSuite {
                 _ = try await renderer.run(started.passes, bundle: EffectLibrary.bundle)
                 let stepped0 = try started.state.advance(with: velA, deltaTime: 1 / 60, speed: 120, persistence: 0.9, radius: 1.5, colorReferenceStep: 3, ramp: ramp)
                 let stepped1 = try stepped0.next.advance(with: velB, deltaTime: 1 / 60, speed: 120, persistence: 0.9, radius: 1.5, colorReferenceStep: 3, ramp: ramp)
-                return WorkloadDescriptor(label: "Viz.flowTrails", evolves: true, trackedAllocations: [velA, velB, started.state.texture, stepped0.next.texture]) {
+                return WorkloadDescriptor(label: "Viz.flowTrails", trackedAllocations: [velA, velB, started.state.texture, stepped0.next.texture], evolves: true) {
                     frame, graph throws(RenderingError) in
                     let stepped = frame == 0 ? stepped0 : stepped1
                     try graph.encode(stepped.passes)

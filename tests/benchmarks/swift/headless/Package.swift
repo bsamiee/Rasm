@@ -6,8 +6,6 @@ import PackageDescription
 
 let workspace = URL(filePath: "../../../..", directoryHint: .isDirectory, relativeTo: URL(filePath: Context.packageDirectory, directoryHint: .isDirectory)).standardizedFileURL
 let workspaceIdentity = (workspace.pathExtension == "git" ? workspace.deletingPathExtension() : workspace).lastPathComponent
-let swiftFlags = SwiftSetting.unsafeFlags(["-Xcc", "-std=\(CLanguageStandard.c2x.rawValue)", "-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"])
-let linkerFlags = LinkerSetting.unsafeFlags(["-Xlinker", "-fatal_warnings"])
 
 let suites: KeyValuePairs<String, KeyValuePairs<String, [String]>> = [
     "DataBenchmarks": [workspaceIdentity: ["Encoding", "Search"]], "AppearanceBenchmarks": [workspaceIdentity: ["Color", "Encoding"]],
@@ -35,5 +33,7 @@ let package = Package(
             name: suite,
             dependencies: [.product(name: "Benchmark", package: "benchmark"), .product(name: "BenchmarkSupport", package: "BenchmarkSupport")]
                 + packages.flatMap { package, names in names.map { name in Target.Dependency.product(name: name, package: package) } }, path: "Benchmarks/\(suite)",
-            swiftSettings: [.defaults, swiftFlags], linkerSettings: [linkerFlags], plugins: [.plugin(name: "BenchmarkPlugin", package: "benchmark")])
+            swiftSettings: [
+                .defaults, .unsafeFlags(["-Xcc", "-std=\(CLanguageStandard.c2x.rawValue)", "-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"])
+            ], linkerSettings: [.unsafeFlags(["-Xlinker", "-fatal_warnings"])], plugins: [.plugin(name: "BenchmarkPlugin", package: "benchmark")])
     })

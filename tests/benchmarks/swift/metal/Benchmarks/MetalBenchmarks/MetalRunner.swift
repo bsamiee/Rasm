@@ -36,17 +36,16 @@ internal enum WorkloadOutput: Sendable {
 /// waives the match of the last frame with its warmup digest.
 internal struct WorkloadDescriptor: Sendable {
     internal let label: String
-    internal var evolves = false
     internal let trackedAllocations: [any MTLAllocation]
+    internal var evolves = false
     internal let encode: @Sendable (Int, inout PassGraph) throws(RenderingError) -> WorkloadOutput
 }
 
 extension WorkloadDescriptor {
     internal init(
-        label: String, outputTexture: any MTLTexture, evolves: Bool = false, trackedAllocations: [any MTLAllocation],
-        encode: @escaping @Sendable (Int, inout PassGraph) throws(RenderingError) -> Void
+        label: String, outputTexture: any MTLTexture, trackedAllocations: [any MTLAllocation], evolves: Bool = false, encode: @escaping @Sendable (Int, inout PassGraph) throws(RenderingError) -> Void
     ) {
-        self.init(label: label, evolves: evolves, trackedAllocations: trackedAllocations) { frame, graph throws(RenderingError) in
+        self.init(label: label, trackedAllocations: trackedAllocations, evolves: evolves) { frame, graph throws(RenderingError) in
             try encode(frame, &graph)
             return .texture(outputTexture)
         }
@@ -72,7 +71,7 @@ internal func elapsedNanoseconds(_ duration: Duration) -> Int { Int(duration / .
 internal func digest(of output: WorkloadOutput, for label: String, on renderer: Renderer) async throws(any Error) -> Int {
     switch output {
     case .texture(let texture):
-        let levels = try (0..<texture.mipmapLevelCount).map { level throws(WorkloadFailure) in
+        let levels = try (0..<texture.mipmapLevelCount).map { level throws(WorkloadFailure) -> any MTLTexture in
             switch texture.makeTextureView(pixelFormat: texture.pixelFormat, textureType: texture.textureType, levels: level..<(level + 1), slices: 0..<texture.arrayLength) {
             case let view?: view
             case nil: throw .pixelsInvalid(label)
@@ -88,10 +87,9 @@ internal func digest(of output: WorkloadOutput, for label: String, on renderer: 
                 count = storage.count
             }
         }
-        let valid = pixels.allSatisfy { level in
-            level.allSatisfy { pixel in pixel.x.isFinite && pixel.y.isFinite && pixel.z.isFinite && pixel.w.isFinite } && level.contains { pixel in pixel != level[0] }
-        }
-        return switch valid {
+        let finite = pixels.allSatisfy { level in level.allSatisfy { pixel in pixel.x.isFinite && pixel.y.isFinite && pixel.z.isFinite && pixel.w.isFinite } }
+        let varied = pixels.allSatisfy { level in level.contains { pixel in pixel != level[0] } }
+        return switch finite && varied {
         case true: pixels.hashValue
         case false: throw WorkloadFailure.pixelsInvalid(label)
         }
@@ -107,6 +105,13 @@ internal func digest(of output: WorkloadOutput, for label: String, on renderer: 
         case true: bytes.hashValue
         case false: throw WorkloadFailure.pixelsInvalid(label)
         }
+    }
+}
+
+internal func alternating(_ first: Int, _ second: Int, for label: String) throws(WorkloadFailure) -> [Int] {
+    switch first == second {
+    case true: throw .framesAlike(label)
+    case false: [first, second]
     }
 }
 
@@ -134,9 +139,9 @@ extension FrameRing {
     }
 
     fileprivate func frameDigest(of workload: WorkloadDescriptor, frame: Int, on renderer: Renderer) async throws(any Error) -> Int {
-        let submitted = try await submitted(workload, frame: frame)
-        _ = try await awaitCompletion(submitted.submission)
-        return try await digest(of: submitted.output, for: workload.label, on: renderer)
+        let ticket = try await submitted(workload, frame: frame)
+        _ = try await awaitCompletion(ticket.submission)
+        return try await digest(of: ticket.output, for: workload.label, on: renderer)
     }
 }
 
@@ -168,11 +173,8 @@ internal actor PipelinedSession {
         let residency = try requestedResidency(workload.trackedAllocations, on: ring.commandQueue)
         let first = try await ring.frameDigest(of: workload, frame: 0, on: renderer)
         let second = try await ring.frameDigest(of: workload, frame: 1, on: renderer)
-        switch first == second {
-        case true: throw WorkloadFailure.framesAlike(workload.label)
-        case false: ()
-        }
-        let session = PipelinedSession(workload: workload, renderer: renderer, ring: ring, residency: residency, digests: [first, second], inFlight: try await ring.submitted(workload, frame: 0))
+        let digests = try alternating(first, second, for: workload.label)
+        let session = PipelinedSession(workload: workload, renderer: renderer, ring: ring, residency: residency, digests: digests, inFlight: try await ring.submitted(workload, frame: 0))
         switch Measurement.current {
         case .smoke: ()
         case .timed, .counted, .instructions: try await session.settle()
@@ -254,7 +256,7 @@ internal func registerEffect(_ label: String, evolves: Bool = false, _ make: @es
             let surfaces = try sharedSurfaces(width: width, height: height)
             let effect = try make(surfaces)
             let session = ComputeEffectSession(device: surfaces.device)
-            return WorkloadDescriptor(label: label, outputTexture: surfaces.output, evolves: evolves, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
+            return WorkloadDescriptor(label: label, outputTexture: surfaces.output, trackedAllocations: surfaces.allocations, evolves: evolves) { frame, graph throws(RenderingError) in
                 try effect.encode(
                     source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, destination: surfaces.output, context: EffectContext(time: Double(frame) * 0.75 + 0.5), budget: .full, session: session,
                     into: &graph)

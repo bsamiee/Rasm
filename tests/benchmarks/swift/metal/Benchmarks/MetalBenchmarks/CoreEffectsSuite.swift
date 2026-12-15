@@ -116,7 +116,7 @@ internal enum CoreEffectsSuite {
                 let containerB = try signedDistanceMaskTexture(device: surfaces.device, width: 1_920, height: 1_080, frame: 1)
                 let session = ComputeEffectSession(device: surfaces.device)
                 let liquid = LiquidParticles(count: count, spawnPixels: SIMD4(400, 200, 800, 400), cellSize: cellSize, seed: 7)
-                return WorkloadDescriptor(label: "LiquidParticles", outputTexture: surfaces.output, evolves: true, trackedAllocations: surfaces.allocations + [containerA, containerB]) {
+                return WorkloadDescriptor(label: "LiquidParticles", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [containerA, containerB], evolves: true) {
                     frame, graph throws(RenderingError) in
                     try liquid.encode(
                         source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, container: frame == 0 ? containerA : containerB, destination: surfaces.output, deltaTime: 1 / 60,
