@@ -15,7 +15,24 @@
 
 namespace rhino::viewport {
 
+namespace {
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto bytes_per_pixel(CRhinoDisplayEngine::PixelFormat format) noexcept -> std::size_t {
+    switch (format) {
+    case CRhinoDisplayEngine::PixelFormat::RGBA32F:
+        return 16U;
+    case CRhinoDisplayEngine::PixelFormat::RGBA16F:
+        return 8U;
+    case CRhinoDisplayEngine::PixelFormat::RGBA8:
+    case CRhinoDisplayEngine::PixelFormat::BGRA8:
+        return 4U;
+    }
+    std::unreachable();
+}
+
+}
 
 auto bitmap_of(const rasm_rhino_pixels& pixels) -> std::expected<Drawing, values::Rhino_error> {
     return values::build_from(

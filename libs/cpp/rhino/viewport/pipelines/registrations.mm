@@ -50,10 +50,10 @@ struct Slot {
 
 class Staged_pipeline final : public CRhinoDisplayPipeline {
 public:
-    explicit Staged_pipeline(std::size_t slot)
-        : slot_{slots[slot]}, identity_{slots[slot].identity == nullptr ? ON_CLASS_RTTI(CRhinoDisplayPipeline) : *slots[slot].identity} {}
+    explicit Staged_pipeline(Slot& slot [[clang::lifetimebound]]) noexcept
+        : slot_{slot} {}
 
-    auto ClassId() const -> const ON_ClassId* override { return &identity_.get(); }
+    auto ClassId() const -> const ON_ClassId* override { return slot_.get().identity; }
 
     // --- [STAGES]
 
@@ -132,7 +132,6 @@ private:
     }
 
     std::reference_wrapper<Slot> slot_;
-    std::reference_wrapper<const ON_ClassId> identity_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -141,7 +140,7 @@ private:
 
 template <std::size_t Index>
 auto create() noexcept -> ON_Object* _Nullable {
-    return values::contain(nullptr, [] static -> ON_Object* { return std::make_unique<Staged_pipeline>(Index).release(); });
+    return values::contain(nullptr, [] static -> ON_Object* { return std::make_unique<Staged_pipeline>(slots[Index]).release(); });
 }
 
 constexpr auto creators = []<std::size_t... Index>(std::index_sequence<Index...>) static { return std::array{&create<Index>...}; }(std::make_index_sequence<slot_count>{});
@@ -178,7 +177,8 @@ Pipeline::~Pipeline() {
 
 auto register_pipeline(State& state, const rasm_rhino_pipeline& pipeline, rasm_rhino_pipeline_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
     const ON_UUID id = std::bit_cast<ON_UUID>(pipeline.id);
-    const auto slot = std::ranges::find(slots, ON_ClassId::ClassId(id), &Slot::identity);
+    const ON_ClassId* const existing = ON_ClassId::ClassId(id);
+    const auto slot = std::ranges::find(slots, existing, &Slot::identity);
     const auto vacant = [&] { return slot->gate.run([&] { return slot->registered.expired(); }); };
     return values::build_from(
         [&](const ON_wString& name, rasm_rhino_pipeline_stages replaced, rasm_rhino_pipeline_stages observed) {
@@ -196,7 +196,7 @@ auto register_pipeline(State& state, const rasm_rhino_pipeline& pipeline, rasm_r
         },
         values::require_callbacks(callbacks)
             .and_then([&] { return values::require(!ON_UuidIsNil(id), values::Rhino_error::invalid); })
-            .and_then([&] { return values::require(slot != slots.end(), values::Rhino_error::out_of_memory); })
+            .and_then([&] { return values::require(slot != slots.end(), existing == nullptr ? values::Rhino_error::out_of_memory : values::Rhino_error::declined); })
             .and_then([&] { return values::require(vacant(), values::Rhino_error::declined); })
             .and_then([&] { return values::wide_text(pipeline.name); }),
         values::flag_set_of(pipeline.replaced),

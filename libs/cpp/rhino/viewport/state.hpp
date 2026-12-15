@@ -8,6 +8,7 @@
 #include <flat_map>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -46,6 +47,16 @@ struct Release_path {
 };
 
 struct Path {
+    struct Stroke {
+        std::unique_ptr<CRhinoDisplayPen, Release_pen> pen;
+        CRhinoCacheHandle cache{};
+    };
+
+    struct Color {
+        std::int32_t argb;
+        CRhinoCacheHandle cache{};
+    };
+
     struct Gradient {
         std::vector<std::int32_t> colors;
         std::vector<double> stops;
@@ -53,18 +64,22 @@ struct Path {
         ON_3dPoint to;
         float repeat;
         bool linear;
+        CRhinoCacheHandle cache{};
     };
 
-    struct Fill : std::variant<std::monostate, std::int32_t, Gradient, std::unique_ptr<CRhinoDib>> {
+    struct Texture {
+        std::unique_ptr<CRhinoDib> image;
+        ON_Xform placement;
+        float opacity;
+    };
+
+    struct Fill : std::variant<std::monostate, Color, Gradient, Texture> {
         using variant::variant;
     };
 
     std::unique_ptr<CRhino2dDisplayPath, Release_path> outline;
-    std::unique_ptr<CRhinoDisplayPen, Release_pen> pen;
+    std::optional<Stroke> stroke;
     Fill fill;
-    CRhinoCacheHandle stroke_cache{};
-    CRhinoCacheHandle color_cache{};
-    CRhinoCacheHandle gradient_cache{};
 };
 
 struct Drawing : std::variant<Bitmap, Path> {
@@ -90,10 +105,13 @@ struct Pipeline final : values::Protected_region::Retire_node {
 class Realtime_engine;
 
 struct Realtime_mode final : values::Protected_region::Retire_node {
-    explicit Realtime_mode(values::Registration<rasm_rhino_realtime_callbacks> held) noexcept
-        : callbacks{std::move(held)} {}
+    Realtime_mode(values::Registration<rasm_rhino_realtime_callbacks> held, rasm_rhino_realtime_hud_flags shown, bool fast, bool captured) noexcept
+        : callbacks{std::move(held)}, hud{shown}, fast_draw{fast}, capture_progress{captured} {}
 
     values::Registration<rasm_rhino_realtime_callbacks> callbacks;
+    rasm_rhino_realtime_hud_flags hud;
+    bool fast_draw;
+    bool capture_progress;
     values::Unfair_lock gate{};
     std::flat_map<std::uint32_t, std::weak_ptr<Realtime_engine>> engines{};
 };
@@ -112,6 +130,9 @@ struct Settings {
     ON_UUID viewport;
     rasm_rhino_viewport_flags applied{rasm_rhino_viewport_flags_none};
     int samples{};
+    int mark{};
+    ON_Xform model_pose{};
+    ON_Xform marked_pose{};
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -139,12 +160,6 @@ struct State {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [DRAWINGS]
-
-static_assert(magic_enum::enum_count<CRhinoDisplayEngine::PixelFormat>() == 4U);
-
-constexpr auto bytes_per_pixel(CRhinoDisplayEngine::PixelFormat format) noexcept -> std::size_t {
-    return format == CRhinoDisplayEngine::PixelFormat::RGBA32F ? 16U : format == CRhinoDisplayEngine::PixelFormat::RGBA16F ? 8U : 4U;
-}
 
 auto bitmap_of(const rasm_rhino_pixels& pixels) -> std::expected<Drawing, values::Rhino_error>;
 

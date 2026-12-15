@@ -24,17 +24,32 @@ typedef enum rasm_rhino_realtime_event_kind : uint32_t {
     rasm_rhino_realtime_event_kind_before_objects,
     rasm_rhino_realtime_event_kind_after_objects,
     rasm_rhino_realtime_event_kind_status_bar,
-    rasm_rhino_realtime_event_kind_maximum_passes
+    rasm_rhino_realtime_event_kind_maximum_passes,
+    rasm_rhino_realtime_event_kind_paused,
+    rasm_rhino_realtime_event_kind_locked,
+    rasm_rhino_realtime_event_kind_post_effects
 } rasm_rhino_realtime_event_kind;
+
+typedef enum __attribute__((flag_enum)) rasm_rhino_realtime_hud_flags : uint32_t {
+    rasm_rhino_realtime_hud_flags_none = 0U,
+    rasm_rhino_realtime_hud_flags_shown = 1U << 0U,
+    rasm_rhino_realtime_hud_flags_controls = 1U << 1U,
+    rasm_rhino_realtime_hud_flags_passes = 1U << 2U,
+    rasm_rhino_realtime_hud_flags_maximum_passes = 1U << 3U,
+    rasm_rhino_realtime_hud_flags_maximum_passes_edit = 1U << 4U,
+    rasm_rhino_realtime_hud_flags_status_text = 1U << 5U,
+    rasm_rhino_realtime_hud_flags_post_effects = 1U << 6U
+} rasm_rhino_realtime_hud_flags;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct rasm_rhino_realtime_mode {
     rasm_rhino_uuid id;
     rasm_rhino_text name;
+    rasm_rhino_realtime_hud_flags hud;
     bool fast_draw;
     bool capture_progress;
-    uint8_t reserved[6];
+    uint8_t reserved[2];
 } rasm_rhino_realtime_mode;
 
 typedef struct rasm_rhino_realtime_event {
@@ -53,6 +68,8 @@ typedef struct rasm_rhino_realtime_event {
     uint32_t component;
     uint32_t click;
     rasm_rhino_realtime_event_kind kind;
+    bool enabled;
+    uint8_t reserved[7];
 } rasm_rhino_realtime_event;
 
 typedef struct rasm_rhino_realtime_callbacks {

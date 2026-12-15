@@ -11,6 +11,15 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum rasm_rhino_path_fill_kind : uint32_t {
+    rasm_rhino_path_fill_kind_none,
+    rasm_rhino_path_fill_kind_color,
+    rasm_rhino_path_fill_kind_gradient,
+    rasm_rhino_path_fill_kind_texture
+} rasm_rhino_path_fill_kind;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct rasm_rhino_path_segment {
@@ -53,15 +62,29 @@ typedef struct rasm_rhino_path_gradient {
     uint8_t reserved[3];
 } rasm_rhino_path_gradient;
 
+typedef struct rasm_rhino_path_texture {
+    rasm_rhino_xform placement;
+    rasm_rhino_handle bitmap;
+    float opacity;
+} rasm_rhino_path_texture;
+
+typedef union rasm_rhino_path_fill_data {
+    rasm_rhino_color color;
+    rasm_rhino_path_gradient gradient;
+    rasm_rhino_path_texture texture;
+} rasm_rhino_path_fill_data;
+
+typedef struct rasm_rhino_path_fill {
+    rasm_rhino_path_fill_kind kind;
+    uint32_t reserved;
+    rasm_rhino_path_fill_data data;
+} rasm_rhino_path_fill;
+
 typedef struct rasm_rhino_path_drawing {
     const rasm_rhino_path_segment* segments;
     size_t count;
     const rasm_rhino_pen* _Nullable stroke;
-    const rasm_rhino_path_gradient* _Nullable gradient;
-    rasm_rhino_handle texture;
-    rasm_rhino_color fill;
-    bool fills;
-    uint8_t reserved[7];
+    rasm_rhino_path_fill fill;
 } rasm_rhino_path_drawing;
 
 #pragma clang assume_nonnull end

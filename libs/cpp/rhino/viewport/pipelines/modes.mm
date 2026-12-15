@@ -4,7 +4,6 @@
 #include <bit>
 #include <compare>
 #include <concepts>
-#include <cstddef>
 #include <expected>
 #include <flat_map>
 #include <functional>
@@ -86,9 +85,7 @@ public:
         values::Text_rows texts;
         const auto rows = rows_ | std::views::transform([&texts](const auto& pair) {
             const auto& [key, value] = pair;
-            return rasm_rhino_mode_row{
-                .section = texts.view(key.section), .key = texts.view(key.name), .value = texts.view(std::wstring_view{static_cast<const wchar_t*>(value), static_cast<std::size_t>(value.Length())})
-            };
+            return rasm_rhino_mode_row{.section = texts.view(key.section), .key = texts.view(key.name), .value = texts.view(value)};
         }) | std::ranges::to<std::vector>();
         receive(rows);
     }

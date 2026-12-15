@@ -1,5 +1,7 @@
 #include "rhino/viewport/pipelines/realtime.h"
 
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -11,7 +13,7 @@
 #include <flat_map>
 #include <functional>
 #include <memory>
-#include <optional>
+#include <mutex>
 #include <utility>
 
 #include "rhino/values/decoding.hpp"
@@ -25,20 +27,25 @@
 
 namespace rhino::viewport {
 
+namespace {
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Mode_class {
+    values::Unfair_lock gate{};
+    std::weak_ptr<Realtime_mode> live{};
+    ON_wString name{};
+    std::once_flag registered{};
+};
+
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Realtime_engine final : public RhRdk::Realtime::DisplayMode {
 public:
-    struct Facts {
-        ON_UUID id;
-        ON_wString name;
-        std::weak_ptr<Realtime_mode> live;
-        bool fast_draw;
-        bool capture_progress;
-    };
-
-    Realtime_engine(const CRhinoDisplayPipeline& pipeline, Facts facts, std::uint32_t instance)
-        : DisplayMode{pipeline}, facts_{std::move(facts)}, instance_{instance} {}
+    Realtime_engine(const CRhinoDisplayPipeline& pipeline, const ON_UUID& id, std::shared_ptr<const Mode_class> named, std::weak_ptr<Realtime_mode> mode, std::uint32_t instance)
+        : DisplayMode{pipeline}, id_{id}, class_{std::move(named)}, mode_{std::move(mode)}, instance_{instance} {}
 
     auto instance() const noexcept -> std::uint32_t { return instance_; }
 
@@ -53,7 +60,7 @@ public:
 
     // --- [RENDERER]
 
-    auto ClassId() const -> const UUID& override { return facts_.id; }
+    auto ClassId() const -> const UUID& override { return id_; }
 
     auto StartRenderer(const ON_2iSize& size, const CRhinoDoc& document, const ON_3dmView& view, const ON_Viewport& viewport, const DisplayMode*) -> bool override {
         return values::contain(false, [&] {
@@ -88,7 +95,7 @@ public:
         window_.reset();
     }
 
-    auto RendererIsAvailable() const -> bool override { return !facts_.live.expired(); }
+    auto RendererIsAvailable() const -> bool override { return !mode_.expired(); }
 
     auto CreateWorld(const CRhinoDoc& document, const ON_3dmView& view, const CDisplayPipelineAttributes& attributes) -> void override {
         raise(rasm_rhino_realtime_event_kind_settings, [&](rasm_rhino_realtime_event& event) {
@@ -98,9 +105,14 @@ public:
         });
     }
 
-    auto UseFastDraw() -> bool override { return facts_.fast_draw; }
+    auto OnDisplayPipelineSettingsChanged(const CDisplayPipelineAttributes& attributes) -> void override {
+        raise(rasm_rhino_realtime_event_kind_settings, [&attributes](rasm_rhino_realtime_event& event) { event.attributes = &attributes; });
+        DisplayMode::OnDisplayPipelineSettingsChanged(attributes);
+    }
 
-    auto ShowCaptureProgress() const -> bool override { return facts_.capture_progress; }
+    auto UseFastDraw() -> bool override { return holds(&Realtime_mode::fast_draw); }
+
+    auto ShowCaptureProgress() const -> bool override { return holds(&Realtime_mode::capture_progress); }
 
     // --- [STATE]
 
@@ -148,7 +160,10 @@ private:
         explicit Hud(const Realtime_engine& engine [[clang::lifetimebound]]) noexcept
             : engine_{engine} {}
 
-        auto ProductName() const -> ON_wString override { return engine_.get().facts_.name; }
+        auto ProductName() const -> ON_wString override {
+            const Mode_class& named = *engine_.get().class_;
+            return named.gate.run([&named] { return named.name; });
+        }
 
         auto CustomStatusText() const -> ON_wString override {
             const Realtime_engine& engine = engine_;
@@ -171,40 +186,46 @@ private:
             return static_cast<ON__UINT64>(std::chrono::duration_cast<std::chrono::milliseconds>(engine_.get().started().time_since_epoch()).count());
         }
 
-        auto Show() const -> bool override { return true; }
+        auto Show() const -> bool override { return shows(rasm_rhino_realtime_hud_flags_shown); }
 
-        auto ShowControls() const -> bool override { return true; }
+        auto ShowControls() const -> bool override { return shows(rasm_rhino_realtime_hud_flags_controls); }
 
-        auto ShowPasses() const -> bool override { return true; }
+        auto ShowPasses() const -> bool override { return shows(rasm_rhino_realtime_hud_flags_passes); }
 
-        auto ShowMaximumPasses() const -> bool override { return MaximumPasses() > 0; }
+        auto ShowMaximumPasses() const -> bool override { return shows(rasm_rhino_realtime_hud_flags_maximum_passes); }
 
-        auto ShowCustomStatusText() const -> bool override { return CustomStatusText().IsNotEmpty(); }
+        auto AllowMaximumPassesEdit() const -> bool override { return shows(rasm_rhino_realtime_hud_flags_maximum_passes_edit); }
 
-        auto ShowPostEffectsOnControl() const -> bool override { return true; }
+        auto ShowCustomStatusText() const -> bool override { return shows(rasm_rhino_realtime_hud_flags_status_text); }
 
-        auto AllowMaximumPassesEdit() const -> bool override { return true; }
+        auto ShowPostEffectsOnControl() const -> bool override { return shows(rasm_rhino_realtime_hud_flags_post_effects); }
 
         auto SetMaximumPasses(int passes) const -> void override {
             engine_.get().raise(rasm_rhino_realtime_event_kind_maximum_passes, [passes](rasm_rhino_realtime_event& event) { event.maximum_passes = passes; });
         }
 
-        auto SetPaused(bool paused) const -> void override { press(paused ? StatusBarComponent::Pause : StatusBarComponent::Play, MouseClickType::LeftClick); }
+        auto SetPaused(bool paused) const -> void override { request(rasm_rhino_realtime_event_kind_paused, paused); }
 
-        auto SetLocked(bool locked) const -> void override { press(locked ? StatusBarComponent::Lock : StatusBarComponent::Unlock, MouseClickType::LeftClick); }
+        auto SetLocked(bool locked) const -> void override { request(rasm_rhino_realtime_event_kind_locked, locked); }
 
-        auto SetPostEffectsOn(bool shown) const -> void override { press(shown ? StatusBarComponent::PostEffectsOn : StatusBarComponent::PostEffectsOff, MouseClickType::LeftClick); }
+        auto SetPostEffectsOn(bool shown) const -> void override { request(rasm_rhino_realtime_event_kind_post_effects, shown); }
 
-        auto OnStatusBarMouseEvent(StatusBarComponent component, MouseClickType click, int) const -> void override { press(component, click); }
+        auto OnStatusBarMouseEvent(StatusBarComponent component, MouseClickType click, int) const -> void override {
+            engine_.get().raise(rasm_rhino_realtime_event_kind_status_bar, [component, click](rasm_rhino_realtime_event& event) {
+                event.component = static_cast<std::uint32_t>(std::to_underlying(component));
+                event.click = static_cast<std::uint32_t>(std::to_underlying(click));
+            });
+        }
 
         auto EVF(const wchar_t*, void*) -> void* override { return nullptr; }
 
     private:
-        auto press(StatusBarComponent component, MouseClickType click) const -> void {
-            engine_.get().raise(rasm_rhino_realtime_event_kind_status_bar, [component, click](rasm_rhino_realtime_event& event) {
-                event.component = static_cast<std::uint32_t>(component);
-                event.click = static_cast<std::uint32_t>(click);
-            });
+        auto shows(rasm_rhino_realtime_hud_flags flag) const -> bool {
+            return engine_.get().holds([flag](const Realtime_mode& mode) { return magic_enum::enum_flags_test(mode.hud, flag); });
+        }
+
+        auto request(rasm_rhino_realtime_event_kind kind, bool enabled) const -> void {
+            engine_.get().raise(kind, [enabled](rasm_rhino_realtime_event& event) { event.enabled = enabled; });
         }
 
         std::reference_wrapper<const Realtime_engine> engine_;
@@ -229,6 +250,11 @@ private:
         return gate_.run([this] { return started_; });
     }
 
+    auto holds(std::predicate<const Realtime_mode&> auto test) const -> bool {
+        const std::shared_ptr<const Realtime_mode> live = mode_.lock();
+        return live != nullptr && std::invoke(test, *live);
+    }
+
     auto raise(rasm_rhino_realtime_event_kind kind, std::invocable<rasm_rhino_realtime_event&> auto fill) const noexcept -> bool {
         return values::contain(false, [&] {
             rasm_rhino_realtime_event event{
@@ -246,15 +272,19 @@ private:
                 .maximum_passes = 0,
                 .component = 0U,
                 .click = 0U,
-                .kind = kind
+                .kind = kind,
+                .enabled = false,
+                .reserved = {}
             };
             std::invoke(fill, event);
-            const std::shared_ptr<Realtime_mode> live = facts_.live.lock();
+            const std::shared_ptr<const Realtime_mode> live = mode_.lock();
             return live != nullptr && live->callbacks.ask(event).has_value();
         });
     }
 
-    Facts facts_;
+    ON_UUID id_;
+    std::shared_ptr<const Mode_class> class_;
+    std::weak_ptr<Realtime_mode> mode_;
     std::uint32_t instance_;
     Hud hud_{*this};
     values::Unfair_lock gate_{};
@@ -268,17 +298,19 @@ namespace {
 
 class Mode_factory final : public RhRdk::Realtime::DisplayMode::Factory {
 public:
-    explicit Mode_factory(Realtime_engine::Facts facts)
-        : facts_{std::move(facts)} {}
+    Mode_factory(const ON_UUID& id, std::shared_ptr<Mode_class> named) noexcept
+        : id_{id}, class_{std::move(named)} {}
 
-    auto Name() const -> ON_wString override { return facts_.name; }
+    auto Name() const -> ON_wString override {
+        return class_->gate.run([this] { return class_->name; });
+    }
 
-    auto ClassId() const -> const UUID& override { return facts_.id; }
+    auto ClassId() const -> const UUID& override { return id_; }
 
     auto MakeDisplayEngine(const CRhinoDisplayPipeline& pipeline) const -> std::shared_ptr<RhRdk::Realtime::DisplayMode> override {
         return values::contain(nullptr, [&]() -> std::shared_ptr<RhRdk::Realtime::DisplayMode> {
-            const auto engine = std::make_shared<Realtime_engine>(pipeline, facts_, next_.fetch_add(1U));
-            const std::shared_ptr<Realtime_mode> live = facts_.live.lock();
+            const std::shared_ptr<Realtime_mode> live = class_->gate.run([this] { return class_->live.lock(); });
+            const auto engine = std::make_shared<Realtime_engine>(pipeline, id_, class_, live, next_.fetch_add(1U));
             std::ranges::for_each(values::borrowed(live.get()), [&engine](Realtime_mode& mode) {
                 mode.gate.run([&] {
                     std::erase_if(mode.engines, [](const auto& held) static { return held.second.expired(); });
@@ -292,7 +324,8 @@ public:
     auto EVF(const wchar_t*, void*) -> void* override { return nullptr; }
 
 private:
-    Realtime_engine::Facts facts_;
+    ON_UUID id_;
+    std::shared_ptr<Mode_class> class_;
     mutable std::atomic<std::uint32_t> next_{};
 };
 
@@ -302,18 +335,24 @@ private:
 
 auto register_mode(State& state, const rasm_rhino_realtime_mode& mode, rasm_rhino_realtime_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
     const ON_UUID id = std::bit_cast<ON_UUID>(mode.id);
-    return values::require_callbacks(callbacks)
-        .and_then([&id] { return values::require(!ON_UuidIsNil(id), values::Rhino_error::invalid); })
-        .and_then([&mode] { return values::wide_text(mode.name); })
-        .and_then([&](const ON_wString& name) {
-            return state.modes.add([&](rasm_rhino_handle) {
-                auto held = std::make_shared<Realtime_mode>(values::Registration{callbacks});
-                RhRdk::Realtime::DisplayMode::Factory::Register(
-                    std::make_unique<Mode_factory>(Realtime_engine::Facts{.id = id, .name = name, .live = held, .fast_draw = mode.fast_draw, .capture_progress = mode.capture_progress}));
-                held->callbacks.adopt();
-                return held;
+    return values::build_from(
+        [&](const ON_wString& name, rasm_rhino_realtime_hud_flags hud) {
+            const std::shared_ptr<Mode_class> named = values::Process_slots<Mode_class>::slot_for(id);
+            return values::require(named->gate.run([&named] { return named->live.expired(); }), values::Rhino_error::declined).and_then([&] {
+                return state.modes.add([&](rasm_rhino_handle) {
+                    auto held = std::make_shared<Realtime_mode>(values::Registration{callbacks}, hud, mode.fast_draw, mode.capture_progress);
+                    std::call_once(named->registered, [&] { RhRdk::Realtime::DisplayMode::Factory::Register(std::make_unique<Mode_factory>(id, named)); });
+                    named->gate.run([&] {
+                        named->live = held;
+                        named->name = name;
+                    });
+                    held->callbacks.adopt();
+                    return held;
+                });
             });
-        });
+        },
+        values::require_callbacks(callbacks).and_then([&id] { return values::require(!ON_UuidIsNil(id), values::Rhino_error::invalid); }).and_then([&mode] { return values::wide_text(mode.name); }),
+        values::flag_set_of(mode.hud));
 }
 
 auto set_mode_state(State& state, rasm_rhino_handle mode, std::uint32_t instance, const rasm_rhino_realtime_state& stated) -> std::expected<void, values::Rhino_error> {

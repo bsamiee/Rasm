@@ -90,18 +90,25 @@ constexpr std::array fields{
     },
     Field{
         .flag = rasm_rhino_viewport_flags_model_pose,
-        .apply = [](CRhinoViewport& viewport,
-                     const rasm_rhino_viewport_settings& settings,
-                     Settings&) static { return values::check(std::bit_cast<ON_Xform>(settings.model_pose)).transform([&viewport](const ON_Xform& pose) { viewport.SetModelXform(pose); }); },
-        .restore = [](CRhinoViewport& viewport, const Settings&) static { viewport.SetModelXform(ON_Xform::IdentityTransformation); }
+        .apply =
+            [](CRhinoViewport& viewport, const rasm_rhino_viewport_settings& settings, Settings& held) static {
+                return values::check(std::bit_cast<ON_Xform>(settings.model_pose)).transform([&](const ON_Xform& pose) {
+                    viewport.GetModelXform(held.model_pose);
+                    viewport.SetModelXform(pose);
+                });
+            },
+        .restore = [](CRhinoViewport& viewport, const Settings& held) static { viewport.SetModelXform(held.model_pose); }
     },
     Field{
         .flag = rasm_rhino_viewport_flags_marked_pose,
         .apply =
-            [](CRhinoViewport& viewport, const rasm_rhino_viewport_settings& settings, Settings&) static {
-                return values::check(std::bit_cast<ON_Xform>(settings.marked_pose)).transform([&](const ON_Xform& pose) { viewport.SetMarkedObjectXform(settings.mark, pose); });
+            [](CRhinoViewport& viewport, const rasm_rhino_viewport_settings& settings, Settings& held) static {
+                return values::check(std::bit_cast<ON_Xform>(settings.marked_pose)).transform([&](const ON_Xform& pose) {
+                    viewport.GetMarkedObjectXform(&held.mark, held.marked_pose);
+                    viewport.SetMarkedObjectXform(settings.mark, pose);
+                });
             },
-        .restore = [](CRhinoViewport& viewport, const Settings&) static { viewport.SetMarkedObjectXform(0, ON_Xform::IdentityTransformation); }
+        .restore = [](CRhinoViewport& viewport, const Settings& held) static { viewport.SetMarkedObjectXform(held.mark, held.marked_pose); }
     }
 };
 
