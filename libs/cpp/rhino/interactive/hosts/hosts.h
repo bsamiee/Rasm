@@ -3,27 +3,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "rhino/core/runtime.h"
-#include "rhino/interactive/lists.h"
+#include "rhino/interactive/lists/scalars.h"
+#include "rhino/values/records.h"
 
-RASM_RHINO_BEGIN
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-// --- [MODELS] --------------------------------------------------------------------------
+#pragma clang assume_nonnull begin
 
-typedef struct rasm_rhino_overlay {
-    rasm_rhino_uuid viewport;
-    rasm_rhino_uuid owner;
-    uint32_t document;
-} rasm_rhino_overlay;
-
-typedef struct rasm_rhino_object_host {
-    const rasm_rhino_uuid* _Nullable associated;
-    const void* _Nullable attributes;
-    size_t associated_count;
-    uint32_t document;
-    bool follows;
-    uint8_t reserved[3];
-} rasm_rhino_object_host;
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum rasm_rhino_look_kind : uint32_t {
     rasm_rhino_look_kind_tinted,
@@ -41,6 +30,37 @@ typedef enum rasm_rhino_selection_scope : uint32_t {
     rasm_rhino_selection_scope_selected_including_subobjects,
     rasm_rhino_selection_scope_unselected
 } rasm_rhino_selection_scope;
+
+typedef enum __attribute__((flag_enum)) rasm_rhino_conduit_flags : uint32_t {
+    rasm_rhino_conduit_flags_none = 0U,
+    rasm_rhino_conduit_flags_exclusive = 1U << 0U,
+    rasm_rhino_conduit_flags_extents = 1U << 1U
+} rasm_rhino_conduit_flags;
+
+typedef enum rasm_rhino_host_kind : uint32_t {
+    rasm_rhino_host_kind_overlay,
+    rasm_rhino_host_kind_widget,
+    rasm_rhino_host_kind_phantom,
+    rasm_rhino_host_kind_grips,
+    rasm_rhino_host_kind_conduit
+} rasm_rhino_host_kind;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+typedef struct rasm_rhino_overlay {
+    rasm_rhino_uuid viewport;
+    rasm_rhino_uuid owner;
+    uint32_t document;
+} rasm_rhino_overlay;
+
+typedef struct rasm_rhino_object_host {
+    const rasm_rhino_uuid* _Nullable associated;
+    const void* _Nullable attributes;
+    size_t associated_count;
+    uint32_t document;
+    bool follows;
+    uint8_t reserved[3];
+} rasm_rhino_object_host;
 
 typedef struct rasm_rhino_object_scope {
     const rasm_rhino_uuid* _Nullable objects;
@@ -85,12 +105,6 @@ typedef struct rasm_rhino_object_look {
     size_t effect_count;
 } rasm_rhino_object_look;
 
-typedef enum __attribute__((flag_enum)) rasm_rhino_conduit_flags : uint32_t {
-    rasm_rhino_conduit_flags_none = 0U,
-    rasm_rhino_conduit_flags_exclusive = 1U << 0U,
-    rasm_rhino_conduit_flags_extents = 1U << 1U
-} rasm_rhino_conduit_flags;
-
 typedef struct rasm_rhino_conduit {
     const rasm_rhino_uuid* _Nullable viewports;
     const rasm_rhino_object_look* _Nullable looks;
@@ -106,14 +120,6 @@ typedef struct rasm_rhino_conduit {
     rasm_rhino_conduit_flags flags;
 } rasm_rhino_conduit;
 
-typedef enum rasm_rhino_host_kind : uint32_t {
-    rasm_rhino_host_kind_overlay,
-    rasm_rhino_host_kind_widget,
-    rasm_rhino_host_kind_phantom,
-    rasm_rhino_host_kind_grips,
-    rasm_rhino_host_kind_conduit
-} rasm_rhino_host_kind;
-
 typedef union rasm_rhino_host_data {
     rasm_rhino_overlay overlay;
     rasm_rhino_object_host widget;
@@ -128,10 +134,8 @@ typedef struct rasm_rhino_host {
     uint32_t reserved;
 } rasm_rhino_host;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+#pragma clang assume_nonnull end
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_host_add(rasm_rhino_session* session, rasm_rhino_handle list, const rasm_rhino_host* spec, rasm_rhino_handle* host);
-
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_host_focus(rasm_rhino_session* session, uint32_t document);
-
-RASM_RHINO_END
+#ifdef __cplusplus
+}
+#endif

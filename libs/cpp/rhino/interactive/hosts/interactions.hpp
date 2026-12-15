@@ -1,7 +1,5 @@
 #pragma once
 
-#include <boost/scope/unique_resource.hpp>
-
 #include <algorithm>
 #include <concepts>
 #include <cstdint>
@@ -17,18 +15,20 @@
 #include <variant>
 #include <vector>
 
-#include "rhino/core/decoding.hpp"
-#include "rhino/core/runtime.h"
-#include "rhino/core/status.hpp"
-#include "rhino/interactive/gestures/drags.hpp"
-#include "rhino/interactive/lists.h"
+#include "rhino/interactive/gestures/solvers.hpp"
+#include "rhino/interactive/gestures/transforms.hpp"
+#include "rhino/interactive/lists/motions.h"
+#include "rhino/interactive/lists/parts.h"
+#include "rhino/interactive/lists/styles.h"
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/records.h"
 
 @class NSCursor;
 @class NSEvent;
 
-namespace rasm::rhino::ui {
+namespace rhino::interactive::hosts {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -49,7 +49,6 @@ enum class Scroll_phase : std::uint8_t { unphased, began, changed, ended, cancel
 struct Target {
     rasm_rhino_handle list;
     rasm_rhino_range parts;
-    bool cell;
 };
 
 struct Part {
@@ -68,7 +67,6 @@ struct Held_row {
 
 struct Focus {
     Part part;
-    boost::scope::unique_resource<id, input::Remove_monitor> shortcuts;
 };
 
 struct Hover {
@@ -91,14 +89,13 @@ struct Dragging {
 };
 
 struct Committing {
-    input::Hold held;
+    gestures::Hold held;
 };
 
 struct Raised {
     std::uint64_t defined;
     rasm_rhino_handle list;
     std::uint32_t edit;
-    ON_wString text{};
 };
 
 struct Raising {
@@ -117,13 +114,13 @@ struct Pressing {
 struct Running {};
 
 struct Solving {
-    input::Hold held;
-    std::unique_ptr<input::Resolver> solver;
+    gestures::Hold held;
+    std::unique_ptr<gestures::Resolver> solver;
     bool moved{};
 };
 
 struct Stepping {
-    input::Hold held;
+    gestures::Hold held;
     CRhinoMouseEventArgs mouse;
     double steps{};
 };
@@ -175,9 +172,7 @@ struct Key_stroke {
     unsigned int key;
     std::optional<unsigned int> unmodified;
     std::uint32_t modifiers;
-    std::expected<Key, Refusal> navigation;
-
-    auto edit_in(const scene::Rows& rows) const -> std::optional<std::uint32_t>;
+    std::expected<Key, values::Rhino_error> navigation;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -193,7 +188,7 @@ auto row_of(std::shared_ptr<scene::List> list, std::vector<Element> scene::Rows:
 
 auto owns(const scene::Rows& rows, const Target& target, std::uint32_t part) -> bool;
 
-auto selection_of(const Target& target, std::optional<ON_4iRect> port) -> scene::Selection;
+auto selection_of(const Target& target) -> scene::Selection;
 
 auto stops_of(const Overlay& overlay, std::span<const Target> targets) -> std::vector<Part>;
 
@@ -227,8 +222,6 @@ auto center_of(const CRhinoViewport& viewport) -> std::optional<ON_2iPoint>;
 
 auto key_stroke_of(Key_delivery delivery, unsigned int received, unsigned int flags, NSEvent* _Nullable event) -> std::optional<Key_stroke>;
 
-auto shortcuts_of(std::weak_ptr<Overlay> overlay) -> boost::scope::unique_resource<id, input::Remove_monitor>;
-
 auto scroll_phase_of(NSEvent* _Nullable event) -> std::optional<Scroll_phase>;
 
 auto key_action_of(const scene::List& list, const Target& target, std::uint32_t part, Activate keyed) -> std::optional<Key_action>;
@@ -243,22 +236,20 @@ auto viewport_for(const Overlay& overlay, unsigned int document) -> std::optiona
 
 auto mouse_at(const Overlay& overlay, unsigned int document) -> std::optional<CRhinoMouseEventArgs>;
 
-auto run(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Waiting waiting, scene::Clock::time_point now) -> std::expected<void, Refusal>;
+auto run(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Waiting waiting, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
 auto commit(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rasm_rhino_handle list, std::optional<std::uint32_t> part, std::uint32_t component, double value, scene::Clock::time_point now)
-    -> std::expected<void, Refusal>;
+    -> std::expected<void, values::Rhino_error>;
 
-auto raise(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rasm_rhino_handle list, std::uint32_t edit, ON_wString text, scene::Clock::time_point now) -> std::expected<void, Refusal>;
+auto raise(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rasm_rhino_handle list, std::uint32_t edit, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
 auto stage_of(const Gesture& gesture) -> Stage;
 
 auto abandon(const Overlay& overlay, Gesture& gesture, scene::Clock::time_point now) -> void;
 
-auto vacate(Overlay& overlay, scene::Clock::time_point now) -> std::expected<void, Refusal>;
+auto vacate(Overlay& overlay, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
-auto enter_value(const std::shared_ptr<Overlay>& overlay, CRhinoDoc& document, Part part, scene::Clock::time_point now, std::optional<wchar_t> initial = std::nullopt) -> bool;
-
-auto locate_in(const Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::span<const Target> targets, std::optional<ON_4iRect> port) -> std::optional<Part>;
+auto locate_in(const Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::span<const Target> targets) -> std::optional<Part>;
 
 auto hover_in(const Overlay& overlay, Focusable& self, std::optional<Part>& hovered, std::span<const Target> targets, std::optional<Part> hit, scene::Clock::time_point now) -> std::optional<Hover>;
 
@@ -271,13 +262,13 @@ auto handle_mouse_move(
     Overlay& overlay, Focusable& self, std::optional<Part>& hovered, std::span<const Target> targets, const CRhinoMouseEventArgs& mouse, std::optional<Part> hit, scene::Clock::time_point now)
     -> std::optional<Hover>;
 
-auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::span<const Target> targets, std::optional<ON_4iRect> port, scene::Clock::time_point now) -> void;
+auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::span<const Target> targets, scene::Clock::time_point now) -> void;
 
-auto handle_double_click(const std::shared_ptr<Overlay>& overlay, CRhinoDoc& document, Part hit, scene::Clock::time_point now) -> bool;
+auto handle_double_click(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Part hit, scene::Clock::time_point now) -> bool;
 
-auto step_scroll(Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::optional<Part> pointed, std::optional<ON_4iRect> port, const Scroll& scroll, scene::Clock::time_point now) -> void;
+auto step_scroll(Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::optional<Part> pointed, const Scroll& scroll, scene::Clock::time_point now) -> void;
 
-auto handle_run_command(Overlay& overlay, scene::State& state, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> std::optional<CRhinoCommand::result>;
+auto handle_run_command(Overlay& overlay, scene::Scene& display, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> std::optional<CRhinoCommand::result>;
 
 auto handle_key(Overlay& overlay, Focusable& self, CRhinoDoc& document, std::span<const Target> targets, const CRhinoMouseEventArgs& mouse, const Key_stroke& stroke, scene::Clock::time_point now)
     -> bool;

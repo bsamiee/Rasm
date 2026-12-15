@@ -5,26 +5,13 @@
 #include <expected>
 #include <functional>
 #include <memory>
-#include <optional>
-#include <utility>
 
-#include "rhino/core/runtime.h"
-#include "rhino/core/status.hpp"
-#include "rhino/interactive/hosts.h"
+#include "rhino/interactive/hosts/hosts.h"
+#include "rhino/interactive/scene/model.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/records.h"
 
-namespace rasm::rhino::grips {
-
-class State;
-
-}
-
-namespace rasm::rhino::scene {
-
-struct State;
-
-}
-
-namespace rasm::rhino::widgets {
+namespace rhino::interactive::hosts {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -32,12 +19,11 @@ struct Object_binding;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class State : public std::enable_shared_from_this<State> {
-public:
-    explicit State(const ON_UUID& product);
-    State(State&&) = delete("document objects read interned names by address");
-    auto operator=(State&&) -> State& = delete("document objects read interned names by address");
-    ~State() = default;
+struct Widgets : std::enable_shared_from_this<Widgets> {
+    explicit Widgets(const ON_UUID& product);
+    Widgets(Widgets&&) = delete("document objects read interned names by address");
+    auto operator=(Widgets&&) -> Widgets& = delete("document objects read interned names by address");
+    ~Widgets() = default;
 
     auto widget() const noexcept -> const ON_ClassId& { return widget_; }
 
@@ -59,8 +45,9 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto add_object(scene::State& scene_state, State& widgets, const grips::State& grips, rasm_rhino_handle list, const rasm_rhino_object_host& object_host) -> std::expected<rasm_rhino_handle, Refusal>;
+auto add_object(scene::Scene& display, Widgets& widgets, const Grips& grips, rasm_rhino_handle list, const rasm_rhino_object_host& object_host)
+    -> std::expected<rasm_rhino_handle, values::Rhino_error>;
 
-auto add_phantom(scene::State& scene_state, State& widgets, const grips::State& grips, rasm_rhino_handle list, std::uint32_t document) -> std::expected<rasm_rhino_handle, Refusal>;
+auto add_phantom(scene::Scene& display, Widgets& widgets, const Grips& grips, rasm_rhino_handle list, std::uint32_t document) -> std::expected<rasm_rhino_handle, values::Rhino_error>;
 
 }

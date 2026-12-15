@@ -1,0 +1,42 @@
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <vector>
+
+#include "rhino/interactive/hosts/hosts.h"
+#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/model.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/records.h"
+
+namespace rhino::interactive::hosts {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [VIEWPORTS]
+
+inline auto covers(unsigned int document, std::span<const unsigned int> viewports, const CRhinoViewport& viewport) -> bool {
+    return (document == CRhinoDoc::NullRuntimeSerialNumber || document == viewport.DocumentRuntimeSerialNumber())
+           && (viewports.empty() || std::ranges::contains(viewports, viewport.RuntimeSerialNumber()));
+}
+
+inline auto covers(const CRhinoObject& object, const CRhinoViewport& viewport) -> bool {
+    return object.DocumentRuntimeSerialNumber() == viewport.DocumentRuntimeSerialNumber() && object.IsVisible() && object.IsActiveInViewport(viewport);
+}
+
+// --- [HOSTS]
+
+auto add_conduit(scene::Scene& display, rasm_rhino_handle list, const rasm_rhino_conduit& spec) -> std::expected<rasm_rhino_handle, values::Rhino_error>;
+
+auto add(State& state, rasm_rhino_handle list, const rasm_rhino_host& host, scene::Clock::time_point now) -> std::expected<rasm_rhino_handle, values::Rhino_error>;
+
+auto rebind(State& state, rasm_rhino_handle host, const ON_UUID& from, const ON_UUID& to) -> std::expected<void, values::Rhino_error>;
+
+auto focus(State& state, std::uint32_t document, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+
+auto widgets_of(State& state, const CRhinoObject& object) -> std::vector<rasm_rhino_handle>;
+
+}

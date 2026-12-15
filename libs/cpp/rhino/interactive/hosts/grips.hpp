@@ -9,22 +9,20 @@
 #include <optional>
 #include <vector>
 
-#include "rhino/core/decoding.hpp"
-#include "rhino/core/runtime.h"
-#include "rhino/core/status.hpp"
-#include "rhino/interactive/gestures/drags.hpp"
+#include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/values/decoding.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/records.h"
 
-namespace rasm::rhino::grips {
-
-class State;
+namespace rhino::interactive::hosts {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Grip_owner {
-    std::weak_ptr<scene::State> display;
-    std::weak_ptr<State> grips;
+    std::weak_ptr<scene::Scene> display;
+    std::weak_ptr<Grips> grips;
     rasm_rhino_handle list;
     unsigned int document;
     ON_UUID object;
@@ -34,23 +32,22 @@ struct Grip_owner {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 struct Enabler_slot {
-    std::vector<State*> states{};
+    std::vector<Grips*> states{};
     std::unique_ptr<CRhinoGripsEnabler> enabler{};
     std::uint64_t next_token{};
 };
 
-class State : public std::enable_shared_from_this<State> {
-public:
-    explicit State(const ON_UUID& product);
-    State(State&&) = delete("Rhino's grips enabler reads the open state by address");
-    auto operator=(State&&) -> State& = delete("Rhino's grips enabler reads the open state by address");
-    ~State();
+struct Grips : std::enable_shared_from_this<Grips> {
+    explicit Grips(const ON_UUID& product);
+    Grips(Grips&&) = delete("Rhino's grips enabler reads the open state by address");
+    auto operator=(Grips&&) -> Grips& = delete("Rhino's grips enabler reads the open state by address");
+    ~Grips();
 
     auto id() const noexcept [[clang::lifetimebound]] -> const ON_UUID& { return id_; }
 
     auto allocate_token() noexcept -> std::uint64_t { return ++slot_->next_token; }
 
-    auto reserve_owner() -> void { ensure_slot(owners_); }
+    auto reserve_owner() -> void { values::ensure_slot(owners_); }
 
     auto find(const CRhinoObject& object) const [[clang::lifetimebound]] -> std::optional<const Grip_owner&>;
 
@@ -74,15 +71,15 @@ private:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto enable(const CRhinoObject& object,
-    std::weak_ptr<scene::State> display,
+    std::weak_ptr<scene::Scene> display,
     rasm_rhino_handle list,
     const ON_UUID& id,
     std::optional<std::uint32_t> inputs,
-    std::function<std::unique_ptr<CRhinoObject>(input::Hold, scene::Clock::time_point)> drop,
+    std::function<std::unique_ptr<CRhinoObject>(gestures::Hold, scene::Clock::time_point)> drop,
     scene::Clock::time_point now,
-    std::weak_ptr<State> registration = {},
-    std::uint64_t token = 0U) -> std::expected<std::reference_wrapper<CRhinoObjectGrips>, Refusal>;
+    std::weak_ptr<Grips> registration = {},
+    std::uint64_t token = 0U) -> std::expected<std::reference_wrapper<CRhinoObjectGrips>, values::Rhino_error>;
 
-auto attach_grips(scene::State& scene_state, State& grips, rasm_rhino_handle list, rasm_rhino_object object, scene::Clock::time_point now) -> std::expected<rasm_rhino_handle, Refusal>;
+auto attach_grips(scene::Scene& display, Grips& grips, rasm_rhino_handle list, rasm_rhino_object object, scene::Clock::time_point now) -> std::expected<rasm_rhino_handle, values::Rhino_error>;
 
 }

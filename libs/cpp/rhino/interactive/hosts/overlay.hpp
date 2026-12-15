@@ -10,16 +10,16 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/core/decoding.hpp"
-#include "rhino/core/runtime.h"
-#include "rhino/core/status.hpp"
-#include "rhino/interactive/gestures/drags.hpp"
-#include "rhino/interactive/hosts.h"
-#include "rhino/interactive/hosts/overlay/interactions.hpp"
+#include "rhino/interactive/gestures/monitors.hpp"
+#include "rhino/interactive/hosts/hosts.h"
+#include "rhino/interactive/hosts/interactions.hpp"
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/values/decoding.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/records.h"
 
-namespace rasm::rhino::ui {
+namespace rhino::interactive::hosts {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -29,6 +29,13 @@ struct Binding {
     unsigned int viewport;
 
     friend auto operator==(const Binding&, const Binding&) -> bool = default;
+};
+
+struct Eased {
+    rasm_rhino_handle list;
+    std::uint32_t component;
+    double target;
+    std::unique_ptr<CRhinoAnimatingDouble> value;
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -66,10 +73,6 @@ public:
 
     auto release_keyboard_focus(CRhinoDoc& document) -> void override { this->ReleaseKeyboardFocus(&document); }
 };
-
-struct Panels;
-
-struct Typed_entry;
 
 template <std::derived_from<CRhinoUserInterfaceObject> Base>
 class Defined_user_interface_object : public Focusable_object<Base> {
@@ -112,8 +115,6 @@ public:
 
     virtual auto targets() const -> std::span<const Target> = 0;
 
-    virtual auto port_of(const CRhinoDisplayPipeline& pipeline) const -> std::optional<ON_4iRect> = 0;
-
 protected:
     auto overlay() const -> std::shared_ptr<Overlay> { return overlay_.lock(); }
 
@@ -134,14 +135,9 @@ private:
         std::optional<Part> part;
     };
 
-    virtual auto covered(const Overlay&, const CRhinoMouseEventArgs&) const -> bool { return false; }
+    auto on_pointer(const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now, std::invocable auto built_in, std::invocable<Overlay&, const CRhinoViewport&> auto work) -> void;
 
-    auto port_at(const CRhinoMouseEventArgs& mouse) const -> std::optional<ON_4iRect>;
-
-    auto on_pointer(const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now, std::invocable auto built_in, std::invocable<Overlay&, const CRhinoViewport&, std::optional<ON_4iRect>> auto work)
-        -> void;
-
-    auto hit(const Overlay& owner, const CRhinoMouseEventArgs& mouse, std::span<const Target> current, std::optional<ON_4iRect> port) -> std::optional<Part>;
+    auto hit(const Overlay& owner, const CRhinoMouseEventArgs& mouse, std::span<const Target> current) -> std::optional<Part>;
 
     auto step(const CRhinoMouseEventArgs& mouse, const Scroll& scroll, scene::Clock::time_point now) -> void;
 
@@ -154,18 +150,16 @@ private:
 
 extern template class Defined_user_interface_object<CRhinoUserInterfaceObject>;
 
-extern template class Defined_user_interface_object<CRhinoUserInterfaceLabel>;
-
 // --- [OVERLAYS]
 
 class Overlay : public std::enable_shared_from_this<Overlay> {
 public:
-    Overlay(std::weak_ptr<scene::State> state, const Binding& bound, scene::Clock::time_point now) noexcept;
+    Overlay(std::weak_ptr<scene::Scene> state, const Binding& bound, scene::Clock::time_point now) noexcept;
     Overlay(Overlay&&) = delete("UI objects reach their overlay through a weak pointer");
     auto operator=(Overlay&&) -> Overlay& = delete("UI objects reach their overlay through a weak pointer");
     ~Overlay() noexcept;
 
-    auto attach(const std::shared_ptr<scene::List>& list) -> std::expected<void, Refusal>;
+    auto attach(const std::shared_ptr<scene::List>& list) -> std::expected<void, values::Rhino_error>;
 
     auto detach(rasm_rhino_handle list, std::optional<scene::Clock::time_point> now) -> void;
 
@@ -177,19 +171,16 @@ public:
 
     auto with_list(rasm_rhino_handle list, std::invocable<scene::List&> auto work) const -> void {
         const std::shared_ptr<scene::List> held = list_of(list);
-        std::ranges::for_each(borrowed(held.get()), std::move(work));
+        std::ranges::for_each(values::borrowed(held.get()), std::move(work));
     }
 
-    auto end_typed(const Typed_entry& entry) -> void;
-
-    std::weak_ptr<scene::State> display;
+    std::weak_ptr<scene::Scene> display;
     Binding binding;
     std::vector<std::shared_ptr<scene::List>> lists;
     std::vector<Target> targets;
     std::uint64_t layout_revision{};
     std::shared_ptr<Defined_user_interface_object<CRhinoUserInterfaceObject>> canvas;
-    std::shared_ptr<Panels> panels;
-    std::shared_ptr<Typed_entry> typed;
+    std::vector<Eased> eased;
     Gesture gesture;
     std::optional<Focus> focus;
     std::optional<Pointer_position> pointer;
@@ -207,14 +198,16 @@ public:
 
     auto shows(const CRhinoViewport& viewport) const -> bool override;
 
+    auto overlaid() const noexcept -> bool override { return true; }
+
     auto redefined() -> void override;
 
 private:
     std::shared_ptr<Overlay> overlay_;
-    input::Gestures gestures_;
+    gestures::Gestures gestures_;
 };
 
-struct State {
+struct Overlays {
     std::vector<std::weak_ptr<Overlay>> overlays;
 };
 
@@ -224,8 +217,7 @@ auto adopt(const Binding& binding, const std::shared_ptr<CRhinoUserInterfaceObje
 
 auto retire(CRhinoUserInterfaceObject& object) -> void;
 
-auto add_ui_object(scene::State& scene_state, State& state, rasm_rhino_handle list, const rasm_rhino_overlay& overlay, scene::Clock::time_point now) -> std::expected<rasm_rhino_handle, Refusal>;
-
-auto focus_ui_object(State& state, std::uint32_t document, scene::Clock::time_point now) -> std::expected<void, Refusal>;
+auto add_ui_object(scene::Scene& display, Overlays& overlays, rasm_rhino_handle list, const rasm_rhino_overlay& overlay, scene::Clock::time_point now)
+    -> std::expected<rasm_rhino_handle, values::Rhino_error>;
 
 }
