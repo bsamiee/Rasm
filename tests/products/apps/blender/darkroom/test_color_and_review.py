@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import bpy
-from expression import NOTHING, Some
+from expression import NOTHING, Ok, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
@@ -211,11 +211,17 @@ def test_auto_exposure_meters_exact_stops_enforces_dead_band_and_refuses_missing
 
 
 def test_frame_charts_capture_and_history_view_includes_scene_exposure_gain(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
-    """`FrameCharts.shown` is `NOTHING` before capture and returns captured frame afterward; `history.view` adds scene `gain` to `current_view.exposure`."""
+    """`FrameCharts.read` is `NOTHING` before capture and reads the captured frame afterward; `history.view` adds scene `gain` to `current_view.exposure`."""
     exposure_mod = darkroom.module("effects.grade.exposure")
     charts = next(row for row in darkroom.results.rows if isinstance(row, darkroom.results.FrameCharts))
+    manager = bpy.context.window_manager
+    assert manager is not None
 
-    assert settled(charts.shown(darkroom.identity)) == NOTHING
+    def framed() -> object:
+        with bpy.context.temp_override(window=manager.windows[0], scene=camera_scene):
+            return settled(charts.read(darkroom.identity, lambda _: True, lambda _switches, frame: Ok(Some(frame))))
+
+    assert framed() == NOTHING
 
     linear = ocio_config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName()
     plane = uniform_rgba((0.25, 0.25, 0.25))
@@ -226,9 +232,7 @@ def test_frame_charts_capture_and_history_view_includes_scene_exposure_gain(dark
     consumer = settled(charts.captured(darkroom.identity, camera_scene, ocio_config))
     settled(consumer(completed))
 
-    shown = settled(charts.shown(darkroom.identity))
-    _, held_frame = shown.value
-    assert_pixels_close(held_frame.source.pixels, plane, rtol=0.0, atol=0.0, label="captured-frame")
+    assert_pixels_close(framed().value.source.pixels, plane, rtol=0.0, atol=0.0, label="captured-frame")
 
     base_view = settled(darkroom.results.history.view(darkroom.identity, camera_scene))
     darkroom.place(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 1.5})
