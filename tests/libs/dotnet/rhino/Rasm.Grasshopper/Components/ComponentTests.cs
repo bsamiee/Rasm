@@ -1,55 +1,44 @@
 using System.Globalization;
 using CsCheck;
+using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Extensions;
-using Grasshopper2.Parameters.Standard;
-using Grasshopper2.UI;
 using Rasm.Grasshopper.Components;
-using Rasm.Grasshopper.Data;
-using Rasm.Grasshopper.Doc;
-using Rasm.RhinoCommon;
+using Rasm.Grasshopper.Documents;
+using Rasm.Grasshopper.Objects;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Components;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record Difference(double Value);
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class Subtraction : DefinedComponent {
-
-    // --- [CONSTRUCTION]
-
-    public Subtraction() : base(new Nomen("Subtraction", "First value less the second", "Maths", "Tests")) { }
-
-    public Subtraction(GrasshopperIO.IReader reader) : base(reader) { }
-
-    // --- [DEFINITION]
-
-    protected override Func<IDataAccess, Fin<Unit>> Define(Ports ports) {
-        Func<IDataAccess, Fin<double>> minuend = ports.Input(Port.Item(new NumberParameter("Minuend", "A", "Value to subtract from")));
-        Func<IDataAccess, Fin<double>> subtrahend = ports.Input(Port.Item(new NumberParameter("Subtrahend", "B", "Value to subtract")));
-        Func<IDataAccess, double, Unit> difference = ports.Output(Port.Item(new NumberParameter("Subtraction", "D", "First value less the second")));
-        return access =>
-            from a in minuend(access)
-            from b in subtrahend(access)
-            from kept in Fault.Unless(a >= b, RhinoReason.Invalid, b)
-            select difference(access, a - b);
-    }
+public sealed class Subtraction : IDefined<ObjectDefinition> {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new("6e32c3f3-7f19-578a-bf3f-12ffb0ed9c0b"),
+        static Fin<Difference> (double minuend, double subtrahend) => Fault.Unless(minuend >= subtrahend, RhinoReason.Invalid, subtrahend).Map(_ => new Difference(minuend - subtrahend)));
 
     // --- [INPUTS]
 
-    public static IO<(Document Document, Subtraction Component)> Placed(Seq<double> minuends, Seq<double> subtrahends)
+    public static IO<(Document Document, Component Component)> Placed(Seq<double> minuends, Seq<double> subtrahends)
         => from document in use(static () => Document.NewInertDocument(), static held => IO.lift(held.Close))
-           from component in DocumentEdits.Add(document, new Subtraction())
+           from applied in DocumentEdit.Apply(document, ("Place", nameof(Subtraction)), new DocumentEdit.Place(new ObjectSource.Instance(new ModularHost<Subtraction>()), PointF.Empty))
+           from component in IO.lift(applied.Placed.Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(Subtraction))).Bind(static placed => Conversions.Cast<Component>(placed, nameof(Subtraction))))
            from fed in IO.lift(() => {
-               component.Parameters.Input(0).PersistentDataWeak = Garden.ITreeFromList(minuends);
-               component.Parameters.Input(1).PersistentDataWeak = Garden.ITreeFromList(subtrahends);
+               component.Parameters.Input(0).PersistentDataWeak = Garden.ITreeFromList(minuends, [], []);
+               component.Parameters.Input(1).PersistentDataWeak = Garden.ITreeFromList(subtrahends, [], []);
            })
            select (document, component);
 
-    public static Seq<double> Solved(Subtraction component) => toSeq(component.Parameters.Output(0).State.Data.Tree().TryConvert<double>(CancellationToken.None).AllItems).Strict();
+    public static Seq<double> Solved(Component component) => toSeq(component.Parameters.Output(0).State.Data.Tree().TryConvert<double>(CancellationToken.None).AllItems).Strict();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -64,7 +53,7 @@ public sealed class ComponentTests {
         => s_pairs.SampleAsync(static async pairs => {
             (Seq<double> outputs, Seq<MessageLevel> messages) = await RhinoHost.RunAsync((
                 from placed in Subtraction.Placed(pairs.Map(static pair => pair.Minuend), pairs.Map(static pair => pair.Subtrahend))
-                from solved in Solutions.Run(placed.Document, SolutionMode.Headless)
+                from solved in Solutions.Solve(placed.Document, SolutionMode.Headless)
                 select (Subtraction.Solved(placed.Component), toSeq(placed.Component.IterateOverAllMessages()).Map(static message => message.Level).Strict())).Bracket());
             Assert.Equal(pairs.Map(static pair => pair.Margin), outputs, static (want, got) => Math.Abs(want - got) <= RhinoMath.SqrtEpsilon * Math.Max(1d, Math.Abs(want)));
             Assert.Empty(messages);
@@ -74,22 +63,16 @@ public sealed class ComponentTests {
     public Task SubtrahendAboveItsMinuendFailsTheSolutionWithTheFullComponentMessage()
         => Gen.Int[-1_000_000, 1_000_000].Select(Gen.Int[1, 1_000_000]).SampleAsync(static async (minuend, excess) => {
             double subtrahend = (minuend + excess) * ModelGrid.Model.Absolute;
-            Fault<RhinoReason> fault = (await Subtraction.Placed([minuend * ModelGrid.Model.Absolute], [subtrahend]).Bind(static placed => Solutions.Run(placed.Document, SolutionMode.Headless)).Bracket().RequireFailureAsync()).Single<Fault<RhinoReason>>();
+            Fault<RhinoReason> fault = (await Subtraction.Placed([minuend * ModelGrid.Model.Absolute], [subtrahend])
+                .Bind(static placed => Solutions.Solve(placed.Document, SolutionMode.Headless))
+                .Bind(static report => IO.lift(report.Valid))
+                .Bracket()
+                .RequireFailureAsync()).Single<Fault<RhinoReason>>();
             Assert.Equal(RhinoReason.Unfinished, fault.Reason);
             Assert.Equal(
                 [string.Create(CultureInfo.InvariantCulture, $"({nameof(Subtraction)}, {subtrahend} {RhinoReason.Invalid.Message}) {RhinoReason.Unfinished.Message}")],
                 fault.Inner.ToSeq().Bind(static inner => inner.AsIterable().ToSeq()).Map(static leaf => leaf.Message));
         });
-
-    // --- [IDENTITY]
-
-    [Fact]
-    public async Task ComponentIdentityIsTheVersionFiveUuidOfItsTypeNameUnderItsAssemblyGuid()
-        => Assert.Equal(new Guid(0x6e32c3f3, 0x7f19, 0x578a, 0xbf, 0x3f, 0x12, 0xff, 0xb0, 0xed, 0x9c, 0x0b), await RhinoHost.RunAsync(IO.lift(static () => new Subtraction().CustomIoId).OnUiThread()));
-
-    [Fact]
-    public async Task IdentityWithoutAnOwnerFailsAsMissing()
-        => Assert.Equal(RhinoReason.Missing, (await IO.lift(static () => new ValueParameter<double>().CustomIoId).OnUiThread().RequireFailureAsync()).Single<Fault<RhinoReason>>().Reason);
 
     // --- [GENERATORS]
 

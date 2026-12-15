@@ -1,6 +1,7 @@
 using Grasshopper2.Framework;
+using Rasm.Grasshopper;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
-using Rhino.PlugIns;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Host;
@@ -10,17 +11,17 @@ namespace Rasm.RhinoCommon.Host;
 [CollectionDefinition]
 public sealed class Grasshopper2PlugIn : ICollectionFixture<Grasshopper2PlugIn>, IAsyncLifetime {
     public async ValueTask InitializeAsync()
-        => await RhinoHost.RunAsync((PlugInRegistry.LoadPlugIns([PlugIn.IdFromName("Grasshopper2")]) >> IO.lift(static () => {
+        => await RhinoHost.RunAsync((InstalledPlugIns.Load(new PlugInReference.Named("Grasshopper2"), new LoadOptions()) >> IO.lift(static () => {
             Assert.Equal(0, PluginServer.LoadAllScopedPlugins().failed);
             Assert.All(
-                typeof(Grasshopper2PlugIn).Assembly.GetTypes().Where(static type => type is { IsAbstract: false, ContainsGenericParameters: false } && type.IsAssignableTo(typeof(GrasshopperIO.IStorable))),
-                static type => {
+                PluginShell.Registered(typeof(Grasshopper2PlugIn).Assembly, None),
+                static row => {
+                    Type type = row.ThrowIfFail();
                     Assert.True(GrasshopperIO.IO.ValidateIStorable(type, out string reason), $"{type.FullName} could not be deserialized. {reason}");
                     Assert.True(GrasshopperIO.IO.TryGetIoId(type, out Guid id), $"{type.FullName} did not expose a Grasshopper serialization ID.");
-                    _ = GrasshopperIO.IO.RegisterRestorableType(type, id);
                     Assert.Equal(type, GrasshopperIO.IO.ResolveType(id));
                 });
-        })).OnUiThread());
+        })).OnMainThread);
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

@@ -10,18 +10,25 @@ namespace Rasm.Grasshopper.Plugins;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class PluginInfo : Plugin {
-    private readonly (Action OnLoaded, IIcon Icon) members;
+    private readonly (Action HarvestCustomTypes, Action OnLoaded, IIcon Icon, Assembly[] SatelliteAssemblies, string? LicenceDescription, string? LicenceAgreement, string? DocumentationFolder) members;
 
     public PluginInfo() {
         AssemblyLoadContext.GetLoadContext(Assembly)?.LoadFromAssemblyPath(Path.ChangeExtension(Path.ChangeExtension(Location, extension: null), Path.GetExtension(Location)));
         Delegate attach = GrasshopperShell.Attach;
-        members = ((Func<Plugin, (Action OnLoaded, IIcon Icon)>)attach)(this);
-        SatelliteAssemblies = [attach.Method.Module.Assembly];
+        members = ((Func<Plugin, (Action, Action, IIcon, Assembly[], string?, string?, string?)>)attach)(this);
     }
 
     public override IIcon Icon => members.Icon;
 
-    protected override Assembly[] SatelliteAssemblies { get; }
+    public override string LicenceDescription => members.LicenceDescription ?? base.LicenceDescription;
+
+    public override string LicenceAgreement => members.LicenceAgreement ?? base.LicenceAgreement;
+
+    public override string DocumentationFolder => members.DocumentationFolder ?? base.DocumentationFolder;
+
+    protected override Assembly[] SatelliteAssemblies => members.SatelliteAssemblies;
+
+    protected override void HarvestCustomTypes() => members.HarvestCustomTypes();
 
     public override void OnLoaded() => members.OnLoaded();
 }

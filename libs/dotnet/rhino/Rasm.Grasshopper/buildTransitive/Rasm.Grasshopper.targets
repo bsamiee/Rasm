@@ -4,7 +4,6 @@
     <PropertyGroup Label="Grasshopper Plug-In">
         <_GrasshopperShell>$(TargetName).Grasshopper$(TargetExt)</_GrasshopperShell>
         <_GrasshopperShellAttributes>$(IntermediateOutputPath)$(TargetName).Grasshopper.AssemblyInfo.cs</_GrasshopperShellAttributes>
-        <PlugInShellTypes>$(PlugInShellTypes)|T:Rasm.Grasshopper.PluginShell=GrasshopperShell</PlugInShellTypes>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -15,6 +14,12 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
+    <Target Name="DeclareGrasshopperShell" AfterTargets="ResolveAssemblyReferences" BeforeTargets="GenerateMSBuildEditorConfigFileCore" Condition="'@(ReferencePath->WithMetadataValue('Filename', 'Rasm.Grasshopper'))' != ''">
+        <PropertyGroup>
+            <PlugInShellTypes>$(PlugInShellTypes)|T:Rasm.Grasshopper.PluginShell=GrasshopperShell</PlugInShellTypes>
+        </PropertyGroup>
+    </Target>
+
     <Target Name="ListGrasshopperShell" AfterTargets="ListPlugInShells" Condition="'@(PlugInShell)' != '' and '@(ReferencePath->WithMetadataValue('Filename', 'Rasm.Grasshopper'))' != ''" Inputs="$(GeneratedAssemblyInfoFile);$(MSBuildThisFileFullPath);$(MSBuildProjectFullPath)" Outputs="$(_GrasshopperShellAttributes)">
         <ItemGroup>
             <_PlugInIdentity Include="@(AssemblyAttribute->WithMetadataValue('Identity', 'System.Runtime.InteropServices.GuidAttribute')->Metadata('_Parameter1'))" />
@@ -24,7 +29,7 @@
             <_GrasshopperShellId>$(_GrasshopperShellHash.Substring(0, 8))-$(_GrasshopperShellHash.Substring(8, 4))-$(_GrasshopperShellHash.Substring(12, 4))-$(_GrasshopperShellHash.Substring(16, 4))-$(_GrasshopperShellHash.Substring(20, 12))</_GrasshopperShellId>
         </PropertyGroup>
         <ItemGroup>
-            <_GrasshopperShellAttribute Include="@(AssemblyAttribute)" Exclude="System.Runtime.InteropServices.GuidAttribute;Rhino.PlugIns.PlugInDescriptionAttribute" />
+            <_GrasshopperShellAttribute Include="@(AssemblyAttribute)" Exclude="System.Runtime.InteropServices.GuidAttribute" />
             <_GrasshopperShellAttribute Include="System.Runtime.InteropServices.GuidAttribute"><_Parameter1>$(_GrasshopperShellId)</_Parameter1></_GrasshopperShellAttribute>
         </ItemGroup>
         <WriteCodeFragment Language="C#" AssemblyAttributes="@(_GrasshopperShellAttribute)" OutputFile="$(_GrasshopperShellAttributes)" />
