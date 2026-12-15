@@ -26,10 +26,13 @@
         "@rasm/errors": "workspace:*",
         "@rasm/process": "workspace:*",
         "@stdlib/stats-padjust": "catalog:",
-        "effect": "catalog:",
         "simple-statistics": "catalog:"
     },
     "devDependencies": {
-        "@types/node": "catalog:"
+        "@types/node": "catalog:",
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
     }
 }

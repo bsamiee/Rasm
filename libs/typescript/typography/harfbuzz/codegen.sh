@@ -7,6 +7,7 @@ trap 'printf "defect: %s exited %s (pipeline %s) at %s:%s in %s\n" "${BASH_COMMA
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 readonly REVISION=2c6aa35a4140e067767e0e72970a553af1c9dc39
+declare -Ar PATCHES=([emscripten]=native [tsdown]=typescript)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -24,6 +25,8 @@ Dist.exchange() { mkdir -p "$1" && mv --exchange --no-copy -T -- "${work}/dist" 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
+step=${1:?${!PATCHES[*]}}
+patch=${NX_WORKSPACE_ROOT:?}/.config/patches/git/harfbuzzjs-${PATCHES[${step}]:?${!PATCHES[*]}}.patch
 cache=${CACHE_DIR:?}/harfbuzzjs
 mirror=${cache}/checkout
 wasm=${ARTIFACTS_DIR:?}/emscripten/${NX_TASK_TARGET_PROJECT:?}
@@ -38,5 +41,5 @@ trap 'rm -rf -- "${work}" ${mirror_stage:+"${mirror_stage}"}' EXIT
     mv --exchange --no-copy -T -- "${mirror_stage}" "${mirror}"
 }
 cp -a --reflink=auto "${mirror}/." "${work}/"
-git -C "${work}" apply "${NX_WORKSPACE_ROOT:?}/.config/patches/git/harfbuzzjs.patch"
-"Build.${1:?${ compgen -A function Build.;}}"
+git -C "${work}" apply "${patch}"
+"Build.${step}"

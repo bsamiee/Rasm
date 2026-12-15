@@ -68,6 +68,7 @@ Published libraries expose their source modules directly in the workspace.
 - Add `imports` only for paths the package uses. Internal `#/` imports omit `.ts` and keep asset extensions (`.json`, `.css`, `.svg`)
 - `@rasm/vite/checks` resolves queries such as `#/style.css?inline`. Oxlint enforces internal import spelling and Knip flags unused mappings
 - Use `sideEffects: false` for pure modules. List registration files (`host.*`) and asset globs (`./styles/*.css`) when importing them has effects
+- `os` limits a package to the systems it runs on, and every workspace package depending on it, development dependencies included, inherits the limit into `metadata.platforms`
 - Keep `nx` for metadata and target options that Nx cannot infer
 
 ## [03]-[TSCONFIG]
@@ -124,7 +125,7 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 - Browser and Worker projects select `**/*.browser.test.ts` and `**/*.workers.test.ts` respectively
 - Both configs select packages with a `vitest` development dependency and skip peers, fixtures, and packages with a local Vitest config
 - Inline projects share `threads`, and `nx.metadata.vitestIsolate`, a `global-setup.ts`, or an `nx` or `@nx/devkit` dependency select isolated `forks`
-- `nx.metadata.vitestLong`, a `global-setup.ts`, or a container, WebDriver, or MCP conformance dependency select `vitestConfig.long` timeouts
+- `nx.metadata.vitestLong`, a `global-setup.ts`, or an Nx, container, or MCP conformance dependency select `vitestConfig.long` timeouts
 - Forks outside benchmarks have a process timeout while the inspector is off
 - Shared defaults disallow `.only`, refuse snapshot writes, and restore mocks, stubs, and randomness
 - Each suite writes attachments under `.artifacts/vitest/<package>/attachments`

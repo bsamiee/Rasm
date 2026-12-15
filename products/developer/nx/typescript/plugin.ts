@@ -32,7 +32,6 @@ const KNIP_COVERED = /\.(?:[cm]?[jt]sx?|json[5c]?|\{[cm]?[jt]sx?(?:,[cm]?[jt]sx?
 const STYLESHEETS = '**/*.css';
 const THEME_CONFIG = 'theme.config.ts';
 const OXLINT_GLOB = '**/{.oxlintrc.json,.oxlintrc.jsonc,oxlint.config.ts,oxlint.config.mts}';
-const DARWIN_RUNTIME = /\b(?:sw_vers|swift|xcodebuild|xcrun)\b/v;
 const MANAGER_ROWS = {
     pnpm: { lock: [['dedupe']], pending: [], prune: ['store', 'prune'], exact: true },
     npm: { lock: [['install'], ['dedupe']], pending: [['rebuild']], prune: ['cache', 'verify'], exact: true },
@@ -75,11 +74,9 @@ const OxlintJsonRaw = Schema.Struct({
     overrides: Schema.Struct({ files: Schema.String.pipe(Schema.Array, Schema.optionalKey), jsPlugins: Schema.Union([Schema.String, Schema.Struct({ specifier: Schema.String })]).pipe(Schema.Array, Schema.NullOr, Schema.optionalKey) }).pipe(Schema.Array, Schema.optionalKey),
     options: Schema.Struct({ denyWarnings: Schema.optionalKey(Schema.Boolean), maxWarnings: Schema.optionalKey(Schema.Finite) }).pipe(Schema.optionalKey),
 });
-const ManifestTargets = Schema.Struct({ nx: Schema.optionalKey(Schema.Struct({ targets: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ inputs: Schema.Array(Schema.Unknown).pipe(Schema.optionalKey) }))) })) });
 const decodeOxlintJson = Schema.decodeUnknownEffect(OxlintJsonRaw);
 const decodeDependencies = Schema.decodeOption(NxWorkspace.Dependencies);
 const decodeKnipPlugins = Schema.decodeUnknownEffect(KnipPlugins);
-const decodeManifestTargets = Schema.decodeUnknownOption(ManifestTargets);
 const decodeExecutableFiles = Schema.decodeUnknownOption(Schema.Array(Schema.String));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -119,30 +116,24 @@ const plugin = Plugin({
             return root === '.' ? [] : [{ file, root, manifest: manifestOf(root) }];
         });
         const rootByPackageName = new Map(packageEntries.flatMap(({ root, manifest }) => (manifest.name === undefined ? [] : [[manifest.name, root] as const])));
-        const dependentsByRoot = Map.groupBy(
-            packageEntries.flatMap(({ root, manifest }) =>
-                Option.toArray(decodeDependencies(manifest))
-                    .flatMap((deps) => NxWorkspace.Dependencies.names(deps, ['dependencies', 'devDependencies']))
-                    .flatMap((dep) => Array.fromNullishOr(rootByPackageName.get(dep)).map((targetRoot) => ({ targetRoot, root }))),
-            ),
-            Struct.get('targetRoot'),
-        );
-        const darwinSeeds = packageEntries.flatMap(({ root, manifest }) =>
-            Option.exists(decodeManifestTargets(manifest), ({ nx }) =>
-                Record.values(nx?.targets ?? {}).some(({ inputs = [] }) =>
-                    inputs.some((entry) => (Predicate.isString(entry) ? entry === 'xcode' || entry === 'Package.swift' || entry.endsWith('/Package.swift') : Predicate.isReadonlyObject(entry) && Predicate.isString(entry['runtime']) && DARWIN_RUNTIME.test(entry['runtime']))),
-                ),
-            )
-                ? [root]
-                : [],
-        );
-        const darwinRoots = new Set(Reach.from(darwinSeeds, (at) => (dependentsByRoot.get(at) ?? []).map(Struct.get('root'))));
-        const darwinSources = darwinSeeds.map((at) => escapeGlob(posix.join(at, MANIFEST)));
-        const platformsOf = (root: string) => {
-            const { os = [] } = manifestOf(root);
-            const allowed = os.filter((system) => !system.startsWith('!'));
-            return NxWorkspace.Platform.literals.filter((system) => (system === 'darwin' || !darwinRoots.has(root)) && !os.includes(`!${system}`) && (allowed.length === 0 || allowed.includes(system)));
-        };
+        const closures = new Map<string, readonly string[]>();
+        const closureOf = (root: string) =>
+            closures.getOrInsertComputed(root, (at) =>
+                at === '.'
+                    ? []
+                    : Reach.from([at], (from) =>
+                          Option.toArray(decodeDependencies(manifestOf(from)))
+                              .flatMap((deps) => NxWorkspace.Dependencies.names(deps, ['dependencies', 'devDependencies']))
+                              .flatMap((dep) => Array.fromNullishOr(rootByPackageName.get(dep))),
+                      ),
+            );
+        const closureSources = (root: string) => closureOf(root).map((at) => escapeGlob(posix.join(at, MANIFEST)));
+        const platformsOf = (root: string) =>
+            NxWorkspace.Platform.literals.filter((system) =>
+                closureOf(root)
+                    .map((at) => manifestOf(at).os ?? [])
+                    .every((os) => !os.includes(`!${system}`) && (os.includes(system) || os.every((entry) => entry.startsWith('!')))),
+            );
         const isForeignRoot = (root: string): boolean => !platformsOf(root).some((system) => system === platform);
         const missedTsconfigs = Array.dedupe([...missed.filter((file) => posix.basename(file) === TSCONFIG && owners.has(posix.dirname(file))), ...(rootMissed && tsRoots.has('.') ? [TSCONFIG] : [])]);
         const namedInputs = context.nxJsonConfiguration.namedInputs ?? {};
@@ -392,7 +383,7 @@ const plugin = Plugin({
 
         const handleNode = {
             unregistered: (file: string, root: string) => Effect.succeed(context.unregistered(root, [escapeGlob(file)])),
-            foreignTsconfig: (file: string, root: string) => Effect.succeed({ sources: Array.dedupe([escapeGlob(file), escapeGlob(posix.join(root, MANIFEST)), ...darwinSources]) }),
+            foreignTsconfig: (file: string, root: string) => Effect.succeed({ sources: Array.dedupe([escapeGlob(file), ...closureSources(root)]) }),
             tsconfig: Effect.fnUntraced(function* (file: string, root: string) {
                 const program = yield* Effect.fromNullishOr(programs[file]).pipe(Effect.flatMap(Effect.fromResult));
                 const activeSub = root !== '.' && program.commands.length > 0;
@@ -432,7 +423,7 @@ const plugin = Plugin({
                 ];
                 return {
                     ...(Array.isReadonlyArrayNonEmpty(targets) && { projects: { [root]: { ...(!manifestRoots.has(root) && { metadata: { technologies: ['typescript'] } }), targets } } }),
-                    sources: Array.dedupe([...program.sources, ...Option.toArray(linted).flatMap(Struct.get('sources')), ...(context.options.oxlintConfig === undefined && Option.isSome(linted) ? [OXLINT_GLOB] : []), ...stylelint.sources]),
+                    sources: Array.dedupe([...program.sources, ...(manifest === undefined ? [] : closureSources(root)), ...Option.toArray(linted).flatMap(Struct.get('sources')), ...(context.options.oxlintConfig === undefined && Option.isSome(linted) ? [OXLINT_GLOB] : []), ...stylelint.sources]),
                     listings: Array.dedupe([posix.join(escapeGlob(root), `**/{${MANIFEST},${TSCONFIG},project.json}`), ...overrideGlobs]),
                     installed: Array.dedupe([...program.installed, ...Option.toArray(linted).flatMap(Struct.get('installed')), ...stylelint.installed, ...Array.fromNullishOr(publint)]),
                 };
@@ -572,7 +563,6 @@ const plugin = Plugin({
                 const buildFiles = decodeExecutableFiles(manifest?.publishConfig?.['executableFiles'])
                     .pipe(Option.getOrElse(Array.empty<string>))
                     .map((at) => posix.join(root, at));
-                const platforms = manifest === undefined ? [] : platformsOf(root);
                 const hasTs = tsRoots.has(root);
                 const publint = publishable && !hasTs ? NxWorkspace.findManifest('publint', join(workspaceRoot, file)) : undefined;
                 const harness = Option.fromUndefinedOr(context.options.benchHarness).pipe(
@@ -683,12 +673,11 @@ const plugin = Plugin({
                 const technologies = [...(hasTs && manifest !== undefined ? ['typescript'] : []), ...(publishable ? ['npm'] : []), ...worker.pipe(Option.as('cloudflare'), Option.toArray)];
                 return {
                     ...((manifest !== undefined || Array.isReadonlyArrayNonEmpty(targets)) && {
-                        projects: { [root]: { ...(publishable && { release: {} }), metadata: { ...(technologies.length > 0 && { technologies }), ...(platforms.length > 0 && { platforms }), ...(buildFiles.length > 0 && { buildFiles }) }, targets } },
+                        projects: { [root]: { ...(publishable && { release: {} }), metadata: { ...(technologies.length > 0 && { technologies }), ...(manifest !== undefined && { platforms: platformsOf(root) }), ...(buildFiles.length > 0 && { buildFiles }) }, targets } },
                     }),
                     sources: Array.dedupe([
                         escapeGlob(file),
-                        ...(manifest === undefined ? [] : [escapeGlob(posix.join(root, TSCONFIG))]),
-                        ...(darwinRoots.has(root) ? darwinSources : []),
+                        ...(manifest === undefined ? [] : [escapeGlob(posix.join(root, TSCONFIG)), ...closureSources(root)]),
                         escapeGlob(cloudflare),
                         ...(catalogDigest === undefined ? [] : catalogFiles.map(escapeGlob)),
                         ...stylelint.sources,

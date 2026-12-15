@@ -31,31 +31,10 @@
         },
         "targets": {
             "bench": {
-                "executor": "nx:run-commands",
-                "cache": false,
-                "parallelism": false,
-                "options": {
-                    "command": "node {projectRoot}/cli.ts"
-                },
                 "configurations": {
-                    "paired": {
-                        "args": [
-                            "--base-ref=origin/main"
-                        ]
-                    },
-                    "update": {
-                        "args": [
-                            "--mode=update"
-                        ]
-                    },
                     "profile": {
                         "args": [
                             "--mode=profile"
-                        ]
-                    },
-                    "smoke": {
-                        "args": [
-                            "--mode=smoke"
                         ]
                     }
                 }

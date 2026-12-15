@@ -7,6 +7,8 @@ import { Config, Effect, FileSystem, Path, Record, Schema, String } from 'effect
 
 const PRODUCT = 'DarwinExports';
 
+const PACKAGES = 'libs/swift/macos';
+
 const FRAMEWORKS = ['CoreFoundation', 'CoreGraphics', 'IOKit', 'Security'] as const;
 
 const HARDENING_FLAGS = ['-std=c++26', '-fno-exceptions', '-ftrap-function=abort', '-fstrict-flex-arrays=3', '-fstack-protector-strong'] as const;
@@ -36,14 +38,11 @@ runMain(
         const [fs, path, workspace, cache, artifactsRoot] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.NonEmptyString('NX_WORKSPACE_ROOT'), Config.NonEmptyString('CACHE_DIR'), Config.NonEmptyString('ARTIFACTS_DIR')]).pipe(Effect.orDie);
         const artifacts = path.join(artifactsRoot, 'darwin');
         const staging = path.join(cache, 'darwin');
-        const packageDir = path.join(workspace, 'libs/swift/macos/DarwinExports');
-        const swiftpm = path.join(cache, 'swiftpm', 'libs/swift/macos/DarwinExports', '.build');
-        const products = path.join(swiftpm, 'out', 'Products', 'Release');
-        yield* Effect.forEach([staging, artifacts, path.dirname(swiftpm)], (folder) => fs.makeDirectory(folder, { recursive: true }), { concurrency: 'unbounded', discard: true });
+        const products = path.join(cache, 'swiftpm', PACKAGES, PRODUCT, '.build', 'out', 'Products', 'Release');
+        yield* Effect.forEach([staging, artifacts], (folder) => fs.makeDirectory(folder, { recursive: true }), { concurrency: 'unbounded', discard: true });
         const scratch = yield* fs.makeTempDirectoryScoped({ directory: staging, prefix: 'sdk.' });
         const { clangxx, sdkPath } = yield* Effect.all({ clangxx: xcrun(['--find', 'clang++']), sdkPath: xcrun(['--show-sdk-path']) }, { concurrency: 'unbounded' });
-        yield* run(['/usr/bin/lockf', '-k', `${swiftpm}.lock`, 'swift', 'build', '--package-path', packageDir, '--scratch-path', swiftpm, '--configuration', 'release', '--product', PRODUCT, '--explicit-target-dependency-import-check', 'error', '--no-color-diagnostics', '--disable-index-store'], INHERITED);
-        const headers = path.join(workspace, 'libs/swift/macos/DarwinExportsABI');
+        const headers = path.join(workspace, PACKAGES, `${PRODUCT}ABI`);
         const compileArgs = [...HARDENING_FLAGS, '-isysroot', sdkPath, `-I${headers}`, ...WARNING_FLAGS] as const;
         const binary = path.join(scratch, 'sdk');
         yield* run([clangxx, ...compileArgs, ...FRAMEWORKS.flatMap((name) => ['-framework', name]), `-L${products}`, `-l${PRODUCT}`, `-Wl,-rpath,${products}`, '-o', binary, 'sdk.cpp'], INHERITED);

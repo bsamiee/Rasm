@@ -2,6 +2,9 @@
     "name": "@rasm/test-nx-metal",
     "private": true,
     "description": "@rasm/nx-metal suites over Metal shader static analysis, AIR recursion checks, and plugin inference in temporary workspaces",
+    "os": [
+        "darwin"
+    ],
     "type": "module",
     "devDependencies": {
         "@nx/devkit": "catalog:",

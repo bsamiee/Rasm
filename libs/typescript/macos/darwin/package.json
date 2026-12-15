@@ -10,6 +10,9 @@
         "include/module.modulemap",
         "include/ABI.md"
     ],
+    "os": [
+        "darwin"
+    ],
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -65,7 +68,7 @@
                 ]
             },
             "check--clang-tidy": {
-                "command": "clang-tidy -p .artifacts/darwin --experimental-custom-checks --allow-enabling-analyzer-alpha-checkers --checks='custom-*' --quiet {projectRoot}/sdk.cpp",
+                "command": "clang-tidy -p \"$ARTIFACTS_DIR/darwin\" --experimental-custom-checks --allow-enabling-analyzer-alpha-checkers --checks='custom-*' --quiet {projectRoot}/sdk.cpp",
                 "dependsOn": [
                     "codegen"
                 ],
@@ -90,22 +93,20 @@
                 "options": {
                     "cwd": "{projectRoot}"
                 },
+                "dependsOn": [
+                    {
+                        "projects": [
+                            "DarwinExports"
+                        ],
+                        "target": "build"
+                    }
+                ],
                 "cache": true,
                 "inputs": [
                     "{projectRoot}/codegen.ts",
                     "{projectRoot}/sdk.cpp",
                     {
-                        "input": "default",
-                        "projects": [
-                            "DarwinExports"
-                        ]
-                    },
-                    {
-                        "input": "default",
-                        "projects": [
-                            "DarwinExports"
-                        ],
-                        "dependencies": true
+                        "dependentTasksOutputFiles": "**/*.dylib"
                     },
                     {
                         "input": "production",
@@ -119,9 +120,6 @@
                     },
                     {
                         "runtime": "xcrun clang --version"
-                    },
-                    {
-                        "runtime": "xcrun swift --version"
                     },
                     "xcode",
                     "platform",
@@ -139,7 +137,7 @@
                     "{workspaceRoot}/.artifacts/darwin/compile_commands.json"
                 ],
                 "metadata": {
-                    "description": "Builds the DarwinExports dynamic library, compiles sdk.cpp against the macOS SDK and that library, writes the layouts, constants, names, node:ffi signatures, and image install names it prints to sdk.ts, writes the clangd compilation database, and copies the library beside it"
+                    "description": "Compiles sdk.cpp against the macOS SDK and the release DarwinExports dynamic library, writes the layouts, constants, names, node:ffi signatures, and image install names it prints to sdk.ts, writes the clangd compilation database, and copies the library beside it"
                 }
             }
         }

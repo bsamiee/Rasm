@@ -41,7 +41,7 @@
                 "cache": true,
                 "inputs": [
                     "{projectRoot}/codegen.sh",
-                    "{workspaceRoot}/.config/patches/git/harfbuzzjs.patch",
+                    "{workspaceRoot}/.config/patches/git/harfbuzzjs-native.patch",
                     {
                         "runtime": "em++ --version"
                     },
@@ -67,7 +67,7 @@
                 "cache": true,
                 "inputs": [
                     "{projectRoot}/codegen.sh",
-                    "{workspaceRoot}/.config/patches/git/harfbuzzjs.patch",
+                    "{workspaceRoot}/.config/patches/git/harfbuzzjs-typescript.patch",
                     {
                         "dependentTasksOutputFiles": "**/*"
                     },

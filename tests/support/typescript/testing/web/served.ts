@@ -25,7 +25,7 @@ const Served = {
                 Effect.fromOption(() => new Cause.UnknownError(product, `nx.json states no Vite outputPath to run ${product} from`)),
             ),
         ]);
-        const limit = Option.getOrElse(Duration.fromInput(timeout), () => Duration.seconds(30));
+        const limit = Duration.fromInputUnsafe(timeout);
         const scope = yield* Effect.flatMap(Effect.scope, Scope.fork);
         const boot = Effect.gen(function* () {
             const tail = yield* Ref.make<readonly string[]>([]);

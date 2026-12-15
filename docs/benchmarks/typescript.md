@@ -70,7 +70,7 @@ Layout rules:
 - `libraries/macos/provider.config.ts` records instruction counts and performance-core ratio. Benchmark targets own its code generation dependencies
 - Hosts keep a top-level folder named for the host, with no `hosts/` level, and headless packages of a host stay in their category
 - Products keep one project each, as products differ in dependencies, fixtures, and harness kind
-- Harnesses outside Vitest declare `bench` in their manifest and call `BenchGate` from `cli.ts`
+- Harnesses outside Vitest call `BenchCli` from `cli.ts`, and `@rasm/nx-typescript` infers their `bench` target from it
 - Support modules sit in `@rasm/bench/*`, so a category project holds benchmark files and fixtures alone
 
 Series identities come from names, and renaming any level starts a new series:
@@ -186,7 +186,7 @@ Use `docs/benchmarks/gate.md` for metric classes, statistics, thresholds, baseli
 |  [01]   | `nx bench <project>`                 | Fresh-process rounds, counts compared with the stored baseline  | Ledger rows |
 |  [02]   | `-c smoke`                           | 1 round under `BENCH_SMOKE=1`, each case once with its oracle   | Nothing     |
 |  [03]   | `-c update`                          | Count rounds recorded after ratchet checks against `HEAD`       | Baseline    |
-|  [04]   | `-c update --forceBaselineReset`     | Baseline update without the ratchet                             | Baseline    |
+|  [04]   | `-c update-force`                    | Baseline update without the ratchet                             | Baseline    |
 |  [05]   | `nx bench <project> -c smoke -- <f>` | Filtered run, refused outside smoke under a `benchmarks` folder | Nothing     |
 |  [06]   | `-c paired`                          | Merge-base and head rounds alternating in fresh processes       | Ledger rows |
 
@@ -202,7 +202,7 @@ Raw samples reach the gate through one path:
 - `Suite.merge` keeps each round's series per metric, refusing rounds with different coverage, digest, or unit
 - `BenchGate` writes the `Suite` (`ecosystem: typescript`, `suite: <project>`) to `outputDir` and calls the gate
 - Vitest's `writeResult` and `bench.from()` baselines stay unused, as stored baselines hold counts alone
-- Harnesses outside Vitest run hyperfine through `Hyperfine.measure` into the same `Suite` and call `BenchGate.open(...).check`
+- Harnesses outside Vitest return `Suite` rows from `measure`, hyperfine rows through `Hyperfine.measure`, and `BenchCli` merges rounds through `BenchGate.open(...).measure`
 
 Paired configuration:
 - `BenchGate.base` writes `git archive <base>` into the gate's cached tree and runs `pnpm install --frozen-lockfile --offline` there

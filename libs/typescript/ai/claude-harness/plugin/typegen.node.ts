@@ -3,7 +3,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { spawn } from '@rasm/process/child/spawn';
 import { systemError } from '@rasm/process/posix/errno';
 import { ProcessTree } from '@rasm/process/tree';
-import { Config, Effect, Fiber, FileSystem, HashSet, Option, Path, Record, Result, Schema, Stream } from 'effect';
+import { Config, Deferred, Effect, Fiber, FileSystem, HashSet, Option, Path, Record, Result, Schema, Stream } from 'effect';
 import { type ChildProcessSpawner, CommandLine } from 'effect/process';
 import { HarnessError } from '#/errors';
 import { Mod } from '#/plugin/mod';
@@ -35,12 +35,12 @@ const main = Effect.gen(function* () {
         { discard: true },
     );
     const declarations = Record.mapKeys(DECLARATIONS, (laid) => path.join(Mod.types, laid, 'index.d.ts'));
-    const ready = Promise.withResolvers<void>();
+    const ready = yield* Deferred.make<void>();
     const watcher = yield* fs
         .watch(mod, {
             recursive: true,
             onReady: () => {
-                ready.resolve();
+                Deferred.doneUnsafe(ready, Effect.void);
             },
         })
         .pipe(
@@ -50,7 +50,7 @@ const main = Effect.gen(function* () {
             Stream.runHead,
             Effect.forkScoped,
         );
-    yield* Effect.promise(() => ready.promise);
+    yield* Deferred.await(ready).pipe(Effect.raceFirst(Fiber.join(watcher)));
     const argv = yield* Effect.fromResult(terminal(['claude', '--plugin-dir', mod, '--strict-mcp-config', '--setting-sources', '']));
     const session = yield* Effect.acquireRelease(
         spawn(argv, { cwd: folder, env: { CLAUDE_CONFIG_DIR: folder }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: false }),

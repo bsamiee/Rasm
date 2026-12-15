@@ -3,7 +3,6 @@
     "compilerOptions": {
         "composite": true,
         "outDir": "${configDir}/dist",
-        "sourceMap": true,
         "noEmitOnError": true,
         "noErrorTruncation": true,
         "lib": ["esnext"],

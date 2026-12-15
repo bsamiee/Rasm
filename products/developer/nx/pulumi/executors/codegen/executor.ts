@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { install } from '@rasm/nx/delivery/install';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
-import { Effect, FileSystem, Record, Schema } from 'effect';
+import { Config, Effect, FileSystem, Record, Schema } from 'effect';
 import { PulumiProject } from '#/project';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -11,7 +11,7 @@ const codegen = executor(Schema.Struct({ packages: PulumiProject.Packages }).ann
     const cwd = join(root, project.data.root);
     const sdks = join(cwd, PulumiProject.sdks);
     const fs = yield* FileSystem.FileSystem;
-    const cache = join(cwd, '.cache', 'pulumi');
+    const cache = join(yield* Config.NonEmptyString('CACHE_DIR'), 'pulumi');
     yield* fs.makeDirectory(cache, { recursive: true });
     const stage = yield* fs.makeTempDirectoryScoped({ directory: cache, prefix: 'codegen.' });
     const staged = yield* Effect.forEach(

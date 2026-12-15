@@ -14,6 +14,6 @@ let sections = section::sections(self)
     "description": get(yaml::yaml_parse(to_text(matter)), "description"),
     "properties": rows(concat(map(section::title_is(section::by_level(sections, 2), "Properties"), section::body))),
     "methods": map(section::by_level(sections, 3), fn(s):
-      let texts = lines(section::body(s))
-      | {"name": section::title(s), "returns": labeled(texts, "Returns:"), "since": labeled(texts, "Since:"), "description": first(filter(texts, fn(t): !starts_with(t, "Returns:") && !starts_with(t, "Since:") && t != "";)), "parameters": rows(section::body(s))};)
-  }
+        let texts = lines(section::body(s))
+        | {"name": section::title(s), "returns": labeled(texts, "Returns:"), "since": labeled(texts, "Since:"), "description": first(filter(texts, fn(t): !starts_with(t, "Returns:") && !starts_with(t, "Since:") && t != "";)), "parameters": rows(section::body(s))};)
+}
