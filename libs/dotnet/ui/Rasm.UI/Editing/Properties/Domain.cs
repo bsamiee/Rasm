@@ -94,10 +94,10 @@ public closed record Domain<T> where T : notnull {
             Any or Offered or Text or File => None,
         };
 
-    internal Seq<T> Spread(int count)
+    internal Seq<T> Spread(Option<T> current, int count)
         => this switch {
             Measured { Scale: { Ends: ( > double.NegativeInfinity and var low, < double.PositiveInfinity) } scale } => s_number.ToSeq().Bind(number =>
-                Fraction.Partition(count).Choose(share => number.Written(None, scale.Moved(low, (float)share, Gear.Normal)).ToOption())),
+                Fraction.Partition(count).Choose(share => number.Written(current, scale.Moved(low, (float)share, Gear.Normal)).ToOption())),
             Measured => [],
             Offered { Items: var items } => Fraction.Partition(count).Choose(share => items.At((int)float.Round((float)share * int.Max(items.Count - 1, 0)))).Distinct(),
             Any or Text or File => [],

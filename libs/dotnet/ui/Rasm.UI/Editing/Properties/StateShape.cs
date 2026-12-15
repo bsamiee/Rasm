@@ -15,6 +15,12 @@ using Thinktecture.Internal;
 
 namespace Rasm.UI.Editing.Properties;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public interface IShapeReader<R> {
+    public R Read<T>() where T : notnull;
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed partial record StateShape {
@@ -25,16 +31,22 @@ public closed partial record StateShape {
 
     private static readonly AtomHashMap<Type, StateShape> s_shapes = AtomHashMap<Type, StateShape>();
     private static readonly AtomHashMap<Type, HashMap<Key, Func<object, object>>> s_rules = AtomHashMap<Type, HashMap<Key, Func<object, object>>>();
+    private static readonly AtomHashMap<Type, Opener> s_openers = AtomHashMap<Type, Opener>();
     private static readonly ReflectionTypeShapeProvider s_provider = ReflectionTypeShapeProvider.Default;
     private static readonly ParameterExpression s_owner = Expression.Parameter(typeof(object));
     private static readonly ParameterExpression s_value = Expression.Parameter(typeof(object));
-    private static readonly MethodInfo s_erased = ((Func<Seq<DomainRule<object>>, HashMap<Key, Func<object, object>>>)Erased).Method.GetGenericMethodDefinition();
 
     public required Type Type { get; init; }
 
     public static StateShape Of<T>() => Of(typeof(T));
 
     public static StateShape Of(Type type) => s_shapes.FindOrAdd(type, () => Shaped(type));
+
+    public R Read<R>(IShapeReader<R> reader)
+        => s_openers.FindOrAdd(Type, () => Activator.CreateInstance(typeof(Opener<>).MakeGenericType(Type)) switch {
+            Opener opener => opener,
+            _ => Fault.Of(UIReason.Derived, Type).Throw<Opener>(),
+        }).Read(reader);
 
     private static StateShape Shaped(Type type)
         => (type, MetadataLookup.Find(type)) switch {
@@ -179,16 +191,27 @@ public closed partial record StateShape {
 
     // --- [RULES]
 
-    internal static HashMap<Key, Func<object, object>> Ruled(Type owner)
-        => s_rules.FindOrAdd(owner, () => toSeq(owner.GetInterfaces()).Find(static held => held.IsGenericType && held.GetGenericTypeDefinition() == typeof(IDomains<>))
-            .Bind(held => toSeq(owner.GetInterfaceMap(held).TargetMethods).Head)
-            .Bind(static getter => Prelude.Optional(getter.Invoke(null, null)))
-            .Bind(rules => Prelude.Optional(s_erased.MakeGenericMethod(owner).Invoke(null, [rules])))
-            .Bind(static held => held is HashMap<Key, Func<object, object>> erased ? Some(erased) : None)
-            .IfNone(default(HashMap<Key, Func<object, object>>)));
+    internal static HashMap<Key, Func<object, object>> Ruled(Type owner) => s_rules.FindOrAdd(owner, () => Of(owner).Read(new Erased()));
 
-    private static HashMap<Key, Func<object, object>> Erased<TOwner>(Seq<DomainRule<TOwner>> rules) where TOwner : notnull
-        => toHashMap(rules.Map(static rule => (rule.Key, new Func<object, object>(owner => rule.Domain((TOwner)owner)))));
+    private sealed record Erased : IShapeReader<HashMap<Key, Func<object, object>>> {
+        public HashMap<Key, Func<object, object>> Read<TOwner>() where TOwner : notnull
+            => toSeq(typeof(TOwner).GetInterfaces()).Find(static held => held.IsGenericType && held.GetGenericTypeDefinition() == typeof(IDomains<>))
+                .Bind(static held => toSeq(typeof(TOwner).GetInterfaceMap(held).TargetMethods).Head)
+                .Bind(static getter => Prelude.Optional(getter.Invoke(null, null)))
+                .Bind(static held => held is Seq<DomainRule<TOwner>> rules ? Some(rules) : None)
+                .Map(static rules => toHashMap(rules.Map(static rule => (rule.Key, new Func<object, object>(owner => rule.Domain((TOwner)owner))))))
+                .IfNone(default(HashMap<Key, Func<object, object>>));
+    }
+
+    // --- [OPENERS]
+
+    private abstract record Opener {
+        internal abstract R Read<R>(IShapeReader<R> reader);
+    }
+
+    private sealed record Opener<T> : Opener where T : notnull {
+        internal override R Read<R>(IShapeReader<R> reader) => reader.Read<T>();
+    }
 
     // --- [CASES]
 
