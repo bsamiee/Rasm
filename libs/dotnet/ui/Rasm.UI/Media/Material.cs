@@ -13,8 +13,6 @@ public closed record Material {
 
     // --- [SHADERS]
 
-    private static readonly SKSamplingOptions s_sampling = new(SKFilterMode.Linear);
-
     internal virtual PaintInputs Inputs => default;
 
     internal abstract Option<SKShader> Shader(PaintTarget target);
@@ -83,7 +81,7 @@ public closed record Material {
         public SKShaderTileMode Tile { get; init; } = SKShaderTileMode.Clamp;
         public Option<Matrix3x2> Transform { get; init; }
 
-        internal override Option<SKShader> Shader(PaintTarget target) => Source.ToShader(Tile, Tile, s_sampling, Placed(target.Frame, Source.Info.Rect, Transform));
+        internal override Option<SKShader> Shader(PaintTarget target) => Source.ToShader(Tile, Tile, new SKSamplingOptions(SKFilterMode.Linear), Placed(target.Frame, Source.Info.Rect, Transform));
     }
 
     public sealed record Art(Icon Icon) : Material {
@@ -105,27 +103,21 @@ public closed record GradientShape {
 
     private static SKPoint Point(SKRect frame, UnitPoint at) => new(frame.Left + frame.Width * (float)at.X, frame.Top + frame.Height * (float)at.Y);
 
-    private static float Reach(SKRect frame, SKPoint from)
-        => float.Hypot(float.MaxMagnitude(from.X - frame.Left, frame.Right - from.X), float.MaxMagnitude(from.Y - frame.Top, frame.Bottom - from.Y));
+    private static float Reach(SKRect frame, UnitPoint at) => (Vector2.Max(at.Vector, Vector2.One - at.Vector) * new Vector2(frame.Width, frame.Height)).Length();
 
     // --- [CASES]
 
     public sealed record Linear(float Angle) : GradientShape {
-        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions)
-            => Spanned(frame, Along(frame, MathF.SinCos(float.DegreesToRadians(Angle))), colors, positions);
-
-        private static SKPoint Along(SKRect frame, (float Sin, float Cos) turn)
-            => (SKPoint)(new Vector2(turn.Cos, turn.Sin) * ((MathF.Abs(turn.Cos * frame.Width) + MathF.Abs(turn.Sin * frame.Height)) / 2f));
-
-        private static SKShader Spanned(SKRect frame, SKPoint along, SKColorF[] colors, float[] positions)
-            => SKShader.CreateLinearGradient(new SKPoint(frame.MidX, frame.MidY) - along, new SKPoint(frame.MidX, frame.MidY) + along, colors, colorspace: null, positions, SKShaderTileMode.Clamp);
+        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions) {
+            SKMatrix turn = SKMatrix.CreateRotationDegrees(Angle);
+            return SKShader.CreateLinearGradient(new SKPoint(-0.5f, 0f), new SKPoint(0.5f, 0f), colors, colorspace: null, positions, SKShaderTileMode.Clamp,
+                SKMatrix.CreateScale(turn.MapRect(frame).Width, 1f).PostConcat(turn).PostConcat(SKMatrix.CreateTranslation(frame.MidX, frame.MidY)));
+        }
     }
 
     public sealed record Radial(UnitPoint Center) : GradientShape {
-        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions) => Radiated(frame, Point(frame, Center), colors, positions);
-
-        private static SKShader Radiated(SKRect frame, SKPoint center, SKColorF[] colors, float[] positions)
-            => SKShader.CreateRadialGradient(center, Reach(frame, center), colors, colorspace: null, positions, SKShaderTileMode.Clamp);
+        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions)
+            => SKShader.CreateRadialGradient(Point(frame, Center), Reach(frame, Center), colors, colorspace: null, positions, SKShaderTileMode.Clamp);
     }
 
     public sealed record Sweep(UnitPoint Center, float Start) : GradientShape {
@@ -134,9 +126,8 @@ public closed record GradientShape {
     }
 
     public sealed record Conical(UnitPoint From, Fraction FromRadius, UnitPoint To, Fraction ToRadius) : GradientShape {
-        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions) => Coned(frame, Point(frame, From), Point(frame, To), colors, positions);
-
-        private SKShader Coned(SKRect frame, SKPoint start, SKPoint end, SKColorF[] colors, float[] positions)
-            => SKShader.CreateTwoPointConicalGradient(start, (float)FromRadius * Reach(frame, start), end, (float)ToRadius * Reach(frame, end), colors, colorspace: null, positions, SKShaderTileMode.Clamp);
+        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions)
+            => SKShader.CreateTwoPointConicalGradient(Point(frame, From), (float)FromRadius * Reach(frame, From), Point(frame, To), (float)ToRadius * Reach(frame, To), colors, colorspace: null,
+                positions, SKShaderTileMode.Clamp);
     }
 }

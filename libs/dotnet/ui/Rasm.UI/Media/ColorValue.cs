@@ -15,21 +15,20 @@ public closed record ColorValue {
     public Fraction Alpha { get; init; } = Fraction.MaxValue;
     public Option<ColorValue> Fallback { get; init; }
 
-    internal Option<Unicolour> Literal
+    public Option<Unicolour> Literal
         => (this switch {
             Fixed { Color: var color } => Some(color),
-            Mixed mixed => from from in mixed.From.Literal
-                           from to in mixed.To.Literal
-                           select from.Mix(to, mixed.Space, (float)mixed.Amount, mixed.Hue, premultiplyAlpha: true),
-            Contrasting contrasting => from over in contrasting.Over.Literal
+            Mixed mixed => from start in mixed.From.Literal
+                           from end in mixed.To.Literal
+                           select start.Mix(end, mixed.Space, (float)mixed.Amount, mixed.Hue),
+            Contrasting contrasting => from over in contrasting.Over.Literal.Map(static over => new Unicolour(over.Configuration, ColourSpace.Rgb, over.Rgb.Tuple))
                                        from candidates in contrasting.Candidates.Traverse(static candidate => candidate.Literal).As()
-                                       from strongest in toSeq(candidates.OrderByDescending(candidate => candidate.Contrast(over))).Head
+                                       from strongest in Optional(candidates.MaxBy(candidate => candidate.Blend(over, BlendMode.Normal).Contrast(over)))
                                        select strongest,
             Relative relative => relative.From.Literal.Map(origin => relative.Shifted(origin.ToSKColorF())),
             Ground or Ink or Fill or Hue or Current or Data => None,
-        }).Map(Faded);
-
-    private Unicolour Faded(Unicolour color) => new(color.Configuration, ColourSpace.Rgb, color.Rgb.Tuple, color.Alpha.A * (float)Alpha);
+        } || Fallback.Bind(static fallback => fallback.Literal))
+            .Map(color => new Unicolour(color.Configuration, ColourSpace.Rgb, color.Rgb.Tuple, color.Alpha.A * (float)Alpha));
 
     // --- [CASES]
 
@@ -60,17 +59,16 @@ public closed record ColorValue {
         public Vector4 Scale { get; init; } = Vector4.One;
         public Vector4 Offset { get; init; } = Vector4.Zero;
 
-        internal Unicolour Shifted(SKColorF origin) => Built(Vector4.FusedMultiplyAdd(Channels(origin.ToUnicolour().GetRepresentation(Space), origin.Alpha), Scale, Offset));
-
-        private Unicolour Built(Vector4 shifted) => new(Space, shifted.X, shifted.Y, shifted.Z, float.Clamp(shifted.W, 0f, 1f));
-
-        private static Vector4 Channels(ColourRepresentation channels, float alpha) => new(Defined(channels.First), Defined(channels.Second), Defined(channels.Third), alpha);
-
-        private static float Defined(double channel)
-            => channel switch {
-                double.NaN => 0f,
-                _ => (float)channel,
-            };
+        internal Unicolour Shifted(SKColorF origin) {
+            Vector4 shifted = Vector4.FusedMultiplyAdd(Vector4.Create([
+                .. origin.ToUnicolour().GetRepresentation(Space).ToArray().Select(static channel => channel switch {
+                    double.NaN => 0f,
+                    _ => (float)channel,
+                }),
+                origin.Alpha,
+            ]), Scale, Offset);
+            return new(Space, shifted.X, shifted.Y, shifted.Z, float.Clamp(shifted.W, 0f, 1f));
+        }
     }
 }
 

@@ -22,7 +22,8 @@ public sealed partial class FilterFunction {
     public static readonly FilterFunction Saturate = new(0f, NonNegative, Matrixed(static amount => Matrix4x4.Lerp(s_luminance, Matrix4x4.Identity, amount)));
     public static readonly FilterFunction Brightness = new(0f, NonNegative, Matrixed(Matrix4x4.CreateScale));
     public static readonly FilterFunction Contrast = new(0f, NonNegative, Matrixed(static amount => Matrix4x4.Lerp(s_midGray, Matrix4x4.Identity, amount)));
-    public static readonly FilterFunction HueRotate = new(0f, float.IsFinite, Matrixed(static amount => Rotated(MathF.SinCos(float.DegreesToRadians(amount)))));
+    public static readonly FilterFunction HueRotate = new(0f, float.IsFinite,
+        Matrixed(static amount => Matrix4x4.Lerp(s_luminance, Matrix4x4.Identity, float.CosPi(amount / 180f)) + s_hueRotation * float.SinPi(amount / 180f)));
     public static readonly FilterFunction Invert = new(0f, NonNegative, Matrixed(static amount => Toward(s_negative, amount)));
     public static readonly FilterFunction Sepia = new(0f, NonNegative, Matrixed(static amount => Toward(s_sepiaMatrix, amount)));
 
@@ -40,18 +41,16 @@ public sealed partial class FilterFunction {
 
     private static Matrix4x4 Toward(Matrix4x4 full, float amount) => Matrix4x4.Lerp(full, Matrix4x4.Identity, 1f - float.Min(amount, 1f));
 
-    private static Matrix4x4 Rotated((float Sin, float Cos) turn) => Matrix4x4.Lerp(s_luminance, Matrix4x4.Identity, turn.Cos) + s_hueRotation * turn.Sin;
-
     private static Func<float, SKImageFilter?, SKImageFilter> Matrixed(Func<float, Matrix4x4> affine)
-        => (amount, input) => Colored(affine(amount)).Using(color => SKImageFilter.CreateColorFilter(color, input));
-
-    private static SKColorFilter Colored(Matrix4x4 rows)
-        => SKColorFilter.CreateColorMatrix([
-            rows.M11, rows.M12, rows.M13, 0f, rows.M41,
-            rows.M21, rows.M22, rows.M23, 0f, rows.M42,
-            rows.M31, rows.M32, rows.M33, 0f, rows.M43,
-            0f, 0f, 0f, 1f, 0f,
-        ]);
+        => (amount, input) => {
+            Matrix4x4 rows = affine(amount);
+            return SKColorFilter.CreateColorMatrix([
+                rows.M11, rows.M12, rows.M13, 0f, rows.M41,
+                rows.M21, rows.M22, rows.M23, 0f, rows.M42,
+                rows.M31, rows.M32, rows.M33, 0f, rows.M43,
+                0f, 0f, 0f, 1f, 0f,
+            ]).Using(color => SKImageFilter.CreateColorFilter(color, input));
+        };
 }
 
 public closed record Filter {
@@ -60,23 +59,24 @@ public closed record Filter {
 
     internal static float Outset(Seq<Filter> filters) => filters.Sum(static filter => filter.Reach);
 
-    internal abstract float Reach { get; }
+    internal float Reach
+        => this switch {
+            Css { Function.Reach: var reach, Amount: var amount } => reach * amount,
+            Displace { Scale: var scale } => MathF.Abs(scale) / 2f,
+            Lit => 1f,
+            Convolve { Size: var size } => int.Max(size.Width, size.Height) / 2,
+            Magnify or Effect or ColorFilter => 0f,
+        };
 
     internal virtual PaintInputs Inputs => default;
 
     private protected abstract Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input);
 
     internal static Option<SKImageFilter> Chained(Seq<Filter> filters, PaintTarget target, SKRect region)
-        => filters.Fold(Option<SKImageFilter>.None, (input, filter) =>
-            filter.Built(target, input.ValueUnsafe()).Map(built => Superseded(input, built)) | input)
-            .Map(chained => Bounded(chained, target.Frame) ? chained : chained.Using(flooding => SKImageFilter.CreateOffset(0f, 0f, flooding, region)));
-
-    private static SKImageFilter Superseded(Option<SKImageFilter> input, SKImageFilter built) {
-        input.Filter(held => !ReferenceEquals(held, built)).Iter(static held => held.Dispose());
-        return built;
-    }
-
-    private static bool Bounded(SKImageFilter filter, SKRect frame) => new SKPaint { ImageFilter = filter }.Using(paint => paint.GetFastBounds(frame, out _));
+        => filters.Fold(Option<SKImageFilter>.None, (input, filter) => filter.Built(target, input.ValueUnsafe()).Map(built => input.Map(held => held.Using(_ => built)).IfNone(built)) | input)
+            .Map(chained => new SKPaint { ImageFilter = chained }.Using(paint => paint.GetFastBounds(target.Frame, out _))
+                ? chained
+                : chained.Using(unbounded => SKImageFilter.CreateCrop(region, SKShaderTileMode.Decal, unbounded)));
 
     // --- [CASES]
 
@@ -86,8 +86,6 @@ public closed record Filter {
         public FilterFunction Function { get; }
         public float Amount { get; }
 
-        internal override float Reach => Function.Reach * Amount;
-
         public static Fin<Css> Validated(FilterFunction function, float amount) => Fault.Unless(function.Accepts(amount), UIReason.Range, amount).Map(_ => new Css(function, amount));
 
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) => Function.Built(Amount, input);
@@ -95,8 +93,6 @@ public closed record Filter {
 
     public sealed record Displace(Material Source, float Scale) : Filter {
         internal override PaintInputs Inputs => Source.Inputs;
-
-        internal override float Reach => MathF.Abs(Scale) / 2f;
 
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
             => Source.Shader(target).Map(map => map.Using(static shader => SKImageFilter.CreateShader(shader))
@@ -106,8 +102,6 @@ public closed record Filter {
     public sealed record Lit(SKPoint3 Direction, ColorValue Light, float SurfaceScale, float Strength) : Filter {
         public Option<float> Shine { get; init; }
 
-        internal override float Reach => 1f;
-
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
             => target.Resolve(Light).Map(light => Shine.Match(
                 Some: shine => SKImageFilter.CreateDistantLitSpecular(Direction, (SKColor)light, SurfaceScale, Strength, shine, input),
@@ -115,8 +109,6 @@ public closed record Filter {
     }
 
     public sealed record Magnify(float Zoom, float Inset) : Filter {
-        internal override float Reach => 0f;
-
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
             => SKImageFilter.CreateMagnifier(target.Frame, Zoom, Inset, new SKSamplingOptions(SKFilterMode.Linear), input);
     }
@@ -128,8 +120,6 @@ public closed record Filter {
         public Seq<float> Kernel { get; }
         public float Gain { get; }
         public float Bias { get; }
-
-        internal override float Reach => int.Max(Size.Width, Size.Height) / 2;
 
         public static Fin<Convolve> Validated(SKSizeI size, Seq<float> kernel, float gain, float bias)
             => Fault.Unless(size is { Width: > 0, Height: > 0 } && kernel.Count == Math.BigMul(size.Width, size.Height), UIReason.Range, (size, kernel.Count))
@@ -144,8 +134,6 @@ public closed record Filter {
 
         private Effect(RuntimeEffect effect) => _effect = effect;
 
-        internal override float Reach => 0f;
-
         internal override PaintInputs Inputs => _effect.Inputs;
 
         public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default, HashMap<string, Material> children = default)
@@ -157,8 +145,6 @@ public closed record Filter {
     }
 
     public sealed record ColorFilter(SKColorFilter Source) : Filter {
-        internal override float Reach => 0f;
-
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) => SKImageFilter.CreateColorFilter(Source, input);
     }
 }

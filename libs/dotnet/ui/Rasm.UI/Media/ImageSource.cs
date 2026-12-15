@@ -14,9 +14,10 @@ public sealed partial class ImageFit {
     [UseDelegateFromConstructor]
     public partial SKRect Fitted(SKRect content, SKSize natural);
 
-    internal static SKMatrix Mapping(SKRect from, SKRect to) => Scaled(from, to, Ratio(to.Width, from.Width), Ratio(to.Height, from.Height));
-
-    private static SKMatrix Scaled(SKRect from, SKRect to, float x, float y) => SKMatrix.CreateScaleTranslation(x, y, to.Left - from.Left * x, to.Top - from.Top * y);
+    internal static SKMatrix Mapping(SKRect from, SKRect to)
+        => SKMatrix.CreateTranslation(-from.Left, -from.Top)
+            .PostConcat(SKMatrix.CreateScale(Ratio(to.Width, from.Width), Ratio(to.Height, from.Height)))
+            .PostConcat(SKMatrix.CreateTranslation(to.Left, to.Top));
 
     private static float Ratio(float to, float from)
         => from switch {

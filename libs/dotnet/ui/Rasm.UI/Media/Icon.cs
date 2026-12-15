@@ -13,15 +13,15 @@ public closed record Icon {
 
     private static readonly Seq<string> s_kinds = ["svg", "json"];
 
-    public static Fin<Icon> Embedded(Assembly assembly, string name)
-        => s_kinds.Map(kind => (Light: $"icons/{name}.{kind}", Dark: $"icons/{name}.dark.{kind}"))
-            .Choose(resources => Read(assembly, resources.Light).Map(light => (Resources: resources, Light: light)))
+    public static Fin<Icon> Embedded(Assembly assembly, string name) {
+        Seq<(string Light, string Dark)> tried = s_kinds.Map(kind => (Light: $"icons/{name}.{kind}", Dark: $"icons/{name}.dark.{kind}")).Strict();
+        return tried
+            .Choose(resources => from light in Read(assembly, resources.Light)
+                                 let dark = Read(assembly, resources.Dark)
+                                 select (Icon)new Art(string.Join('/', [assembly.GetName().Name, resources.Light, .. dark.Map(_ => resources.Dark).ToSeq()]), light) { Dark = dark })
             .Head
-            .ToFin(Fault.Of(UIReason.Missing, s_kinds.Map(kind => $"icons/{name}.{kind}")))
-            .Map(found => Made(assembly, found.Resources, found.Light, Read(assembly, found.Resources.Dark)));
-
-    private static Icon Made(Assembly assembly, (string Light, string Dark) resources, SKData light, Option<SKData> dark)
-        => new Art(string.Join('/', [assembly.GetName().Name, resources.Light, .. dark.Map(_ => resources.Dark).ToSeq()]), light) { Dark = dark };
+            .ToFin(Fault.Of(UIReason.Missing, tried.Map(static resources => resources.Light)));
+    }
 
     private static Option<SKData> Read(Assembly assembly, string resource)
         => Optional(assembly.GetManifestResourceStream(resource)).Map(static stream => stream.Using(static held => SKData.Create(held)));
