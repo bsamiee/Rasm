@@ -12,7 +12,6 @@ Use `rhino-mcp-platform` for Rhino documents and Grasshopper 2 canvases. Use Rhi
 
 [SCRIPTS]:
 - [01]-[INSTANCES](scripts/Instances.cs): Documents, slots, and Grasshopper 2 documents of each Rhino the router reaches
-- [02]-[STARTHOPS](scripts/StartHops.csx): Direct Mac worker for an unpatched Hops installation with a confirmed proxy startup failure
 
 ## [01]-[TOOLS]
 
@@ -45,14 +44,14 @@ Slots can change owners, and writes check their document:
 - Write an issue copy with `Write3dmFile` and `UpdateDocumentPath = false`
 - Reopen the written file with `File3dm.Read` and compare the changed object's ID, geometry, and units
 - `save_doc` success and a matching object count can describe another revision
-- Match `rhinocode list --json` to the process role and document path. A lone `compute.geometry` entry belongs to the worker
+- Match `rhinocode list --json` to the process role and document path. Pass the full `pipeId` to `--rhino`. A `compute.geometry` entry belongs to the worker
 - GH2 edits target the active canvas. Record its document and existing wires before replacing connections
 
 ## [03]-[GRASSHOPPER_2]
 
 - Use `g2_get_canvas_graph` to identify the current graph, document objects and wires before changing the active canvas
 - Use `g2_describe_component` for port order and accepted types. Apply connected components together with `g2_apply_graph`. Read diagnostics from `g2_solve_canvas` after edits
-- Save the definition as `.ghz`. For a batch, load it into a Rhino process with Grasshopper 2 available. Duplicate it into an inert document and expose the inner graph as a cluster
+- Save `.ghz` with `DocumentIO.Save`. Use `DocumentIO.Open` to read the archive. For a batch, load it into a Rhino process with Grasshopper 2 available. Duplicate it into an inert document and expose the inner graph as a cluster
 - Bind `Listen` and `Shout` by unique, case-sensitive user name. Preserve tree paths, nulls, units and tolerances across the boundary. Treat a missing output separately from an empty tree
 - Check solution phase, messages and the actual geometric invariant before publishing. A completed solution can still produce overlapping rooms
 
@@ -62,5 +61,5 @@ Hops 9.0.2 manages a local Rhino.Compute proxy and its geometry workers. Its def
 
 - Use the configured loopback proxy, normally port 6500. `/healthcheck` covers the proxy, `/activechildren` can report zero while idle, and `/version` can start Rhino
 - On macOS 27 use the managed Hops 9.0.2 correction when a child answers but the proxy times out. Confirm a solve through the proxy before relying on it
-- For direct recovery on an unpatched Mac, turn off local mode, set a single HTTP loopback server with a free port, restart Rhino and load Hops. Run `_-ScriptEditor _R "<absolute path to scripts/StartHops.csx>"`
+- If the proxy answers but admits no child, inspect `$TMPDIR/Compute/Logs` and the installed Yak package. Keep the Hops client on the proxy when a child restarts
 - Remote clients send the request to the licensed host. Compare the returned geometry, identifiers, units and attributes against the source. Compressed byte equality alone cannot establish a correct result
