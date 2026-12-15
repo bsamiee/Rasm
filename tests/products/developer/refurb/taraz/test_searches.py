@@ -75,6 +75,12 @@ CASES = frozendict(
                 any(row > 0 for row in rows),
                 len([row for row in rows if row > 0]) == 2,
             )
+
+        def kept(rows: list[int], names: frozenset[str], wanted: list[str]) -> tuple[str, ...]:
+            return (
+                *(name for name in wanted if name in set(names)),  # expect: TRZ121 "once before the loop"
+                *(name for name in wanted for row in rows if name in {str(other) for other in rows if other > row}),  # expect: TRZ121 `any(<test> for <item> in <source>)`
+            )
     """),
     decisions=dedent("""\
         import os

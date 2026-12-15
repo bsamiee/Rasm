@@ -2,7 +2,7 @@
 
 from typing import Protocol
 
-from mypy.nodes import Expression, MemberExpr, RefExpr, SymbolNode, TypeInfo
+from mypy.nodes import Decorator, Expression, MemberExpr, RefExpr, SymbolNode, TypeInfo
 from mypy.typeops import try_getting_instance_fallback
 from mypy.types import FunctionLike, get_proper_type, Type, TypeType
 from refurb.checks.common import get_mypy_type
@@ -26,8 +26,12 @@ def fullname(declared: Declared, /) -> str:
 
 
 def typed(expression: Expression, /) -> Type | SymbolNode | None:
-    """Type of an expression with its alias expanded, or the module, class, or alias it names."""
-    return get_proper_type(found) if isinstance(found := get_mypy_type(expression), Type) else found
+    """Type of an expression with its alias expanded, the type a decorated function's decorators return, or the module, class, or alias it names."""
+    return (
+        get_proper_type(found)
+        if isinstance(found := expression.node.var.type if isinstance(expression, RefExpr) and isinstance(expression.node, Decorator) else get_mypy_type(expression), Type)
+        else found
+    )
 
 
 def classed(expression: Expression, /) -> TypeInfo | None:

@@ -7,14 +7,10 @@ from typing import Literal
 import numpy
 from numpy.typing import NDArray
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type _Array = NDArray[numpy.generic[object]]
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def digest_array(array: _Array, /) -> str:
+def digest_array(array: NDArray[numpy.generic[object]], /) -> str:
     """Computes a deterministic 64-bit BLAKE2b digest over array shape, dtype, and logical bytes."""
     match array.dtype.hasobject:
         case True:

@@ -21,7 +21,6 @@ from mypy.nodes import (
     IfStmt,
     ImportFrom,
     IntExpr,
-    ListExpr,
     MemberExpr,
     NameExpr,
     Node,
@@ -227,9 +226,7 @@ class ErrorNameReaders(Rule):
             ),
             (
                 cls.at(item, f"`{item.value}` has no reader outside its file, remove it from `__all__`", (Edit.of(item),))
-                for target, value in (() if entry or not any(part.startswith("_") for part in module.split(".")) else chain.from_iterable(map(_assigned, node.defs)))
-                if target.name == "__all__" and isinstance(value, ListExpr | TupleExpr)
-                for item in value.items
-                if isinstance(item, StrExpr) and (module, item.value) not in project.public and (module, item.value) not in project.imported
+                for item in (() if entry or not any(part.startswith("_") for part in module.split(".")) else file.exports)
+                if item not in file.reexports and (module, item.value) not in project.public and (module, item.value) not in project.imported
             ),
         )

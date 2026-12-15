@@ -53,6 +53,21 @@ CASES = frozendict(
 
         type Fields = Annotated[tuple[str, int], "wire"]
         type Input = str | bytes
+        type Tree = tuple[str, tuple[Tree, ...]]
+        type Scores = dict[str, float]
+
+        def best(scores: Scores, tree: Tree) -> Scores:
+            return scores
+    """),
+    renames=dedent("""
+        from pathlib import Path as File  # expect: TRZ115 `File` `Path`
+
+        type Location = File  # expect: TRZ115 `Location` `File`
+        type Pairs[K, V] = dict[K, V]  # expect: TRZ115 `Pairs` `dict[K, V]`
+        type Counts = dict[str, int]  # expect: TRZ115 `Counts` `dict[str, int]`
+
+        def counted(rows: Counts, pairs: Pairs[str, int], where: Location) -> int:
+            return len(rows) + len(pairs)
     """),
 )
 REPAIRS = frozendict(
@@ -76,7 +91,7 @@ REPAIRS = frozendict(
 
 
 def test_only_bindings_relaying_an_existing_declaration_report(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
-    """Reports each relay and accepts ownership, deferred types, and snapshots."""
+    """Reports each relay, renaming import, and renaming `type` statement, and accepts ownership, deferred types, domains, shared instantiations, and snapshots."""
     assert unmatched[case] == ((), ())
 
 

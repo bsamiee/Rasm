@@ -5,8 +5,11 @@ from itertools import chain, filterfalse
 from typing import override, Self
 
 from mypy.nodes import (
+    AssignmentExpr,
+    AssignmentStmt,
     CallExpr,
     ComparisonExpr,
+    DelStmt,
     DictionaryComprehension,
     Expression,
     ForStmt,
@@ -16,8 +19,10 @@ from mypy.nodes import (
     MemberExpr,
     NameExpr,
     Node,
+    OperatorAssignmentStmt,
     RefExpr,
     SetComprehension,
+    SymbolNode,
     WhileStmt,
 )
 from refurb.checks.common import is_true_literal
@@ -26,13 +31,14 @@ from .consumption import populations
 from .edits import Edit
 from .patterns import captured
 from .rules import File, Rule
-from .symbols import classed, fullname
+from .symbols import classed, fullname, resolved
 from .traversal import inert, walked
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _COLLECTIONS = ("list(items)", "tuple(items)", "set(items)", "frozenset(items)", "dict(items)", "sorted(items)")
 _LAZY = frozenset((fullname(filter), "builtins.map", fullname(filterfalse)))
+_BINDERS = (AssignmentStmt, AssignmentExpr, OperatorAssignmentStmt, ForStmt, DelStmt, GeneratorExpr, DictionaryComprehension)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -96,16 +102,55 @@ class ErrorMaterializedTest(Rule):
     def found(cls, file: File, /) -> Iterable[Self]:
         """Reports each collection built for a truth test, a count compared with zero or one, or a membership test, one a loop rebuilds from a name aside, as an index hoisted out of the loop answers it."""
 
-        def repeated() -> frozenset[Node]:
-            """Comparisons a loop or comprehension evaluates once per item."""
-            parts = chain(
-                chain.from_iterable((found.body, *((found.expr,) if isinstance(found, WhileStmt) else ())) for found in file.nodes(ForStmt, WhileStmt)),
-                chain.from_iterable(
-                    (*chain.from_iterable(found.condlists), *found.sequences[1:], *((found.left_expr,) if isinstance(found, GeneratorExpr) else (found.key, found.value)))
+        def source(items: Expression) -> RefExpr | None:
+            """Named source a membership index is built from: the one sequence a comprehension iterates, or the argument of a collection call."""
+            match items:
+                case (
+                    ListComprehension(generator=GeneratorExpr(sequences=[RefExpr() as named]))
+                    | SetComprehension(generator=GeneratorExpr(sequences=[RefExpr() as named]))
+                    | DictionaryComprehension(sequences=[RefExpr() as named])
+                ):
+                    return named
+                case _:
+                    return held if isinstance(held := captured(items, *_COLLECTIONS), RefExpr) else None
+
+        def declared(binder: Node) -> Iterable[SymbolNode | None]:
+            """Declarations the targets of an assignment, loop, deletion, or comprehension name."""
+            match binder:
+                case AssignmentStmt(lvalues=targets) | GeneratorExpr(indices=targets) | DictionaryComprehension(indices=targets):
+                    return (found.node for target in targets for found in walked(target, NameExpr))
+                case AssignmentExpr(target=target) | OperatorAssignmentStmt(lvalue=target) | ForStmt(index=target) | DelStmt(expr=target):
+                    return (found.node for found in walked(target, NameExpr))
+                case _:
+                    return ()
+
+        def loops() -> Iterable[tuple[tuple[Node, ...], tuple[Expression, ...]]]:
+            """Parts each loop or comprehension evaluates once per item, with the targets its items bind."""
+            return chain(
+                (((found.body,), (found.index,)) for found in file.nodes(ForStmt)),
+                (((found.expr, found.body), ()) for found in file.nodes(WhileStmt)),
+                (
+                    (
+                        tuple(filter(None, (*chain.from_iterable(found.condlists), *found.sequences[1:], *((found.left_expr,) if isinstance(found, GeneratorExpr) else (found.key, found.value))))),
+                        tuple(found.indices),
+                    )
                     for found in file.nodes(GeneratorExpr, DictionaryComprehension)
                 ),
             )
-            return frozenset(chain.from_iterable(walked(part, ComparisonExpr) for part in filter(None, parts)))
+
+        def hoisted(items: Expression, named: RefExpr, parts: tuple[Node, ...], indices: tuple[Expression, ...]) -> bool:
+            """Whether a loop builds the same index on every item: an inert build whose names no step of the loop rebinds, over a source no step can change."""
+            own = frozenset(chain.from_iterable(map(declared, walked(items, GeneratorExpr, DictionaryComprehension))))
+            written = frozenset(
+                chain(chain.from_iterable(map(declared, chain.from_iterable(walked(part, *_BINDERS) for part in parts))), (found.node for index in indices for found in walked(index, NameExpr)))
+            )
+            fixed = (
+                (info := classed(named)) is not None and info.has_base("typing.Collection") and not any(map(info.has_base, ("typing.MutableSequence", "typing.MutableSet", "typing.MutableMapping")))
+            )
+            mutated = not fixed and any(isinstance(call.callee, MemberExpr) and resolved(call.callee.expr) == resolved(named) for part in parts for call in walked(part, CallExpr))
+            return inert(named if captured(items, *_COLLECTIONS) is named else items) and not mutated and not any(found.node in written - own for found in walked(items, NameExpr))
+
+        repeated = tuple((frozenset(chain.from_iterable(walked(part, ComparisonExpr) for part in parts)), parts, indices) for parts, indices in loops())
 
         def counted(count: Expression) -> Expression | None:
             """The collection a count builds, or the generator `sum` adds one for each item of."""
@@ -114,18 +159,6 @@ class ErrorMaterializedTest(Rule):
                     return generator
                 case _:
                     return held if (held := captured(count, "len(items)")) is not None and _built(held) else None
-
-        def indexed(part: Expression) -> bool:
-            """Whether a comprehension iterates one named source."""
-            match part:
-                case (
-                    ListComprehension(generator=GeneratorExpr(sequences=[NameExpr() | MemberExpr()]))
-                    | SetComprehension(generator=GeneratorExpr(sequences=[NameExpr() | MemberExpr()]))
-                    | DictionaryComprehension(sequences=[NameExpr() | MemberExpr()])
-                ):
-                    return True
-                case _:
-                    return False
 
         def member(part: Expression) -> tuple[Edit, ...]:
             match part, captured(part, "list(items)", "tuple(items)"):
@@ -145,16 +178,25 @@ class ErrorMaterializedTest(Rule):
                     return ()
 
         coerced = {held["value"]: found for found, held in file.matches("bool(value)")}
-        members = tuple(
-            (found, member(held["items"])) for found, held in file.matches("item in items", "item not in items") if _built(held["items"]) and not (indexed(held["items"]) and found in repeated())
+        tests = tuple(file.matches("item in items", "item not in items"))
+        rebuilt = frozenset(
+            found
+            for found, held in tests
+            if (named := source(held["items"])) is not None
+            for comparisons, parts, indices in repeated
+            if found in comparisons and hoisted(held["items"], named, parts, indices)
         )
+        members = tuple((found, member(held["items"])) for found, held in tests if found not in rebuilt and _built(held["items"]))
         counts = ((found, existing(found, held, "" if populated else "not ")) for found, count, populated in populations(file) if (held := counted(count)) is not None)
         truths = ((found, existing(coerced.get(found, found), found, "")) for found in file.truths if _built(found))
-        return (
-            cls.at(
-                found,
-                f"`{file.line(found)}` builds every match to test whether one exists, call `any(<test> for <item> in <source>)`, negated for an emptiness test, with `<needle> == <item>` as `<test>` for membership",
-                edits,
-            )
-            for found, edits in (*members, *counts, *truths)
+        return chain(
+            (
+                cls.at(
+                    found,
+                    f"`{file.line(found)}` builds every match to test whether one exists, call `any(<test> for <item> in <source>)`, negated for an emptiness test, with `<needle> == <item>` as `<test>` for membership",
+                    edits,
+                )
+                for found, edits in (*members, *counts, *truths)
+            ),
+            (cls.at(found, f"`{file.line(found)}` rebuilds one index on every pass of its loop, build it once before the loop and test membership against that value") for found in rebuilt),
         )

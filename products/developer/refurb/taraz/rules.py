@@ -20,16 +20,21 @@ from mypy.nodes import (
     Context,
     DictionaryComprehension,
     Expression,
+    GDEF,
     GeneratorExpr,
     IfStmt,
     ListComprehension,
+    ListExpr,
     MemberExpr,
     MypyFile,
     NameExpr,
     Node,
+    OperatorAssignmentStmt,
     OpExpr,
     SetComprehension,
+    StrExpr,
     SymbolNode,
+    TupleExpr,
     UnaryExpr,
     WhileStmt,
 )
@@ -86,6 +91,30 @@ class File(msgspec.Struct, frozen=True, eq=False, dict=True):
     def bindings(self) -> tuple[tuple[AssignmentStmt, Expression, Expression | None], ...]:
         """Targets assignment statements bind, each with the value it takes where the source spells one."""
         return tuple((found, target, value) for found in self.nodes(AssignmentStmt) for written in found.lvalues for target, value in paired(written, found.rvalue))
+
+    @cached_property
+    def exports(self) -> tuple[StrExpr, ...]:
+        """Items the module's `__all__` lists, through assignment or extension."""
+        return tuple(
+            item
+            for target, value in chain(
+                ((found.lvalues[0], found.rvalue) for found in self.nodes(AssignmentStmt) if len(found.lvalues) == 1), ((found.lvalue, found.rvalue) for found in self.nodes(OperatorAssignmentStmt))
+            )
+            if isinstance(target, NameExpr) and target.kind == GDEF and target.name == "__all__" and isinstance(value, ListExpr | TupleExpr)
+            for item in value.items
+            if isinstance(item, StrExpr)
+        )
+
+    @cached_property
+    def reexports(self) -> frozenset[StrExpr]:
+        """Exported items naming an imported module or a declaration whose fullname lies outside the module."""
+        return frozenset(
+            item
+            for item in self.exports
+            if (symbol := self.tree.names.get(item.value)) is not None
+            and symbol.node is not None
+            and (isinstance(symbol.node, MypyFile) or symbol.node.fullname != f"{self.tree.fullname}.{item.value}")
+        )
 
     @cached_property
     def generators(self) -> tuple[GeneratorExpr, ...]:

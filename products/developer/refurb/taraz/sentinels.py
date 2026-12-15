@@ -57,6 +57,9 @@ class ErrorIdentitySentinel(Rule):
 
     ```
     def named(key: str) -> Option[Row]: ...
+
+
+    KEEP = sentinel("KEEP")
     ```
     """
 
@@ -67,19 +70,17 @@ class ErrorIdentitySentinel(Rule):
     @classmethod
     def found(cls, file: File, /) -> Iterable[Self]:
         """Reports each module or class binding whose value, or one branch of it, is a sentinel, less instances of a class the module declares optional."""
-
-        def optional() -> frozenset[TypeInfo]:
-            declared = (
-                *chain.from_iterable((*function.type.arg_types, function.type.ret_type) for function in file.nodes(FuncDef) if isinstance(function.type, CallableType)),
-                *(found.type for found in file.nodes(AssignmentStmt) if found.type is not None),
-            )
-            return frozenset(
-                member.type
-                for proper in map(get_proper_type, descended(declared, _parts))
-                if isinstance(proper, UnionType) and any(isinstance(get_proper_type(item), NoneType) for item in proper.items)
-                for member in map(get_proper_type, proper.items)
-                if isinstance(member, Instance)
-            )
+        declared = (
+            *chain.from_iterable((*function.type.arg_types, function.type.ret_type) for function in file.nodes(FuncDef) if isinstance(function.type, CallableType)),
+            *(found.type for found in file.nodes(AssignmentStmt) if found.type is not None),
+        )
+        optional = frozenset(
+            member.type
+            for proper in map(get_proper_type, descended(declared, _parts))
+            if isinstance(proper, UnionType) and any(isinstance(get_proper_type(item), NoneType) for item in proper.items)
+            for member in map(get_proper_type, proper.items)
+            if isinstance(member, Instance)
+        )
 
         def marker(info: TypeInfo) -> bool:
             definition = info.defn
@@ -89,7 +90,7 @@ class ErrorIdentitySentinel(Rule):
                 and definition.metaclass is None
                 and all(isinstance(base, RefExpr) and base.fullname == "builtins.object" for base in definition.base_type_exprs)
                 and all(map(_marking, definition.defs.body))
-                and info not in optional()
+                and info not in optional
             )
 
         def sentinel(value: Expression) -> bool:
@@ -102,7 +103,12 @@ class ErrorIdentitySentinel(Rule):
                     return False
 
         return (
-            cls.at(found, f"`{file.line(target)}` is a sentinel that marks absence by identity, use `Option[<T>]` with `Nothing`, and `<T> | None` or `UnsetType = UNSET` on fields msgspec decodes")
+            cls.at(
+                found,
+                f'`{file.line(target)}` is a sentinel that marks absence by identity, use `sentinel("<NAME>")` where `None` is a value the binding holds, `Option[<T>]` with `Nothing`, and `<T> | None` or `UnsetType = UNSET` on fields msgspec decodes'
+                if file.version >= (3, 15)
+                else f"`{file.line(target)}` is a sentinel that marks absence by identity, use `Option[<T>]` with `Nothing`, and `<T> | None` or `UnsetType = UNSET` on fields msgspec decodes",
+            )
             for found, target, value in file.bindings
             if value is not None and isinstance(target, NameExpr) and any(map(sentinel, bound((value,)))) and found in file.outer
         )

@@ -435,7 +435,7 @@ warn_unreachable         = true
 # --- [ERROR_CODES]
 
 disable_error_code = ["abstract", "arg-type", "assert-type", "assignment", "attr-defined", "call-arg", "call-overload", "import-not-found", "index", "name-defined", "no-redef", "operator", "override", "redundant-cast", "return", "return-value", "type-arg", "union-attr", "unused-coroutine", "valid-type", "var-annotated"] # ty owns each defect these codes report except `var-annotated`, which mypy raises on comprehension variables of each lambda a generic call infers, ruff PGH003 owns suppressions without a code
-enable_error_code  = ["exhaustive-match", "redundant-self", "truthy-bool"]                                                                                                                                                                                                                                                        # ty owns `deprecated`, `missing-override-decorator`, `truthiness-test-of-iterable`, and `unused-awaitable`
+enable_error_code  = ["exhaustive-match", "redundant-self", "truthy-bool", "unused-awaitable"]                                                                                                                                                                                                                                    # ty owns `deprecated`, `missing-override-decorator`, `truthiness-test-of-iterable`, and `unused-coroutine`, which reads coroutines alone
 
 # --- [MODULES]
 
@@ -451,78 +451,61 @@ warn_required_dynamic_aliases = true
 
 [tool.refurb]
 disable    = [
-    # --- [RUFF_CODES]
-
-    "#pathlib",
-    "FURB105",
-    "FURB110",
-    "FURB116",
-    "FURB136",
-    "FURB140",
-    "FURB152",
-    "FURB154",
-    "FURB156",
-    "FURB157",
-    "FURB161",
-    "FURB162",
-    "FURB163",
-    "FURB164",
-    "FURB166",
-    "FURB167",
-    "FURB168",
-    "FURB169",
-    "FURB171",
-    "FURB180",
-    "FURB188",
-    "FURB189",
-    "FURB192",
-
-    # --- [RUFF_EQUIVALENTS]
-
-    "FURB108",
-    "FURB111",
-    "FURB112",
-    "FURB114",
-    "FURB119",
-    "FURB121",
-    "FURB125",
-    "FURB128",
-    "FURB130",
-    "FURB134",
-    "FURB135",
-    "FURB137",
-    "FURB138",
-    "FURB160",
-    "FURB176",
-
-    # --- [REJECTED_REWRITES]
-
-    "FURB107",
-    "FURB109",
-    "FURB118",
-    "FURB124",
-    "FURB126",
-    "FURB173",
-
-    # --- [CHANGED_RESULTS]
-
-    "FURB106",
-    "FURB183",
-    "FURB184",
-    "FURB186",
-    "FURB187",
-    "FURB190",
-
-    # --- [RECEIVER_TYPES]
-
-    "FURB113",
-    "FURB132",
-    "FURB142",
-
-    # --- [PLUGIN_CHECKS]
-
-    "FURB120",
-    "FURB179",
+    "#pathlib",      # Ruff PTH rules report the forms, FURB100, FURB151, and FURB172 rewrites change suffix, truncation, and dotfile results
+    "FURB105",       # Ruff runs FURB105
+    "FURB106",       # `expandtabs` differs from its replacement unless tabs lead the string
+    "FURB107",       # Rewrites to `contextlib.suppress` `banned-api` rejects, Ruff SIM105 and S110 report swallowed exceptions
+    "FURB108",       # Ruff PLR1714 reports the form
+    "FURB109",       # Rewrites to a tuple membership Ruff PLR6201 rejects
+    "FURB110",       # Ruff runs FURB110
+    "FURB111",       # Ruff PLW0108 reports the form
+    "FURB112",       # Ruff C408 reports the form
+    "FURB113",       # Named receiver types do not prove exact builtin list mutation
+    "FURB114",       # Ruff SIM208 reports the form
+    "FURB116",       # Ruff runs FURB116
+    "FURB118",       # Rewrites to `operator` functions typeshed types as returning `Any`, `banned-api` rejects the getters
+    "FURB119",       # Ruff RUF010 reports the form
+    "FURB120",       # Crashes on argument lists the mypy cache drops (`'FuncItem' arguments undefined`), TRZ102 reports restated defaults
+    "FURB121",       # Ruff SIM101 reports the form
+    "FURB124",       # Chained `x is y is z` compares outer operands mypy comparison-overlap rejects when types differ
+    "FURB125",       # Ruff PLR1711 reports the form
+    "FURB126",       # Dropping a trailing `case _` arm fails mypy exhaustive-match
+    "FURB128",       # Ruff PLR1712 reports the form
+    "FURB130",       # Ruff SIM118 reports the form
+    "FURB132",       # Named receiver types do not prove exact builtin mutation, hashing, or equality
+    "FURB134",       # Ruff UP033 reports the form
+    "FURB135",       # Ruff PERF102 reports the form
+    "FURB136",       # Ruff runs FURB136
+    "FURB137",       # Ruff C400, C401, C409, and C419 report the form
+    "FURB138",       # Ruff PERF401 reports the form
+    "FURB140",       # Starmap suggestion ignores comprehension `if` filters, Ruff's FURB140 checks them
+    "FURB142",       # Named receiver types do not prove exact builtin set mutation
+    "FURB152",       # Ruff runs FURB152
+    "FURB154",       # Ruff runs FURB154
+    "FURB156",       # Ruff runs FURB156
+    "FURB157",       # Ruff runs FURB157
+    "FURB160",       # Ruff PLW0127 reports the form
+    "FURB161",       # Ruff runs FURB161
+    "FURB162",       # Ruff runs FURB162
+    "FURB163",       # Ruff runs FURB163
+    "FURB164",       # Ruff runs FURB164
+    "FURB166",       # Ruff runs FURB166
+    "FURB167",       # Ruff runs FURB167
+    "FURB168",       # Ruff runs FURB168
+    "FURB169",       # Ruff runs FURB169
+    "FURB171",       # Ruff runs FURB171
+    "FURB173",       # Merged literal `{...} | d` infers its own value type, mypy rejects it at target parameter type
+    "FURB176",       # Ruff DTZ003 and DTZ004 report the form
+    "FURB179",       # Reports `reduce(add, ...)` over arithmetic values as list concatenation, TRZ107 owns `chain` flattening per Python version
+    "FURB180",       # Ruff runs FURB180
+    "FURB183",       # `str(value)` calls `__str__`, formatting calls `__format__`
+    "FURB184",       # Matches names with no type or binding check, chaining drops annotations and reused bindings
+    "FURB186",       # In-place sorting changes list identity and aliases, functional code keeps `sorted`
+    "FURB187",       # In-place reversal changes list identity and aliases, functional code keeps a reversed copy
+    "FURB188",       # Ruff runs FURB188
+    "FURB189",       # Ruff runs FURB189
+    "FURB190",       # Unbound `str` methods lose receiver overrides and reject bytes accepted by an untyped lambda
+    "FURB192",       # Ruff runs FURB192
 ]
 enable_all = true
 mypy_args  = ["-n0"]
@@ -618,9 +601,9 @@ ignore                    = [
 
     "batched-without-explicit-strict",                                                                                                                                                   # `strict=True` asserts lengths the code constructs
     "compare-with-tuple",                                                                                                                                                                # PLR1714 reports the form as a set membership PLR6201 accepts
-    "exception-class-without-error-suffix",                                                                                                                                              # Reads base names, so refurb Error records, which are no exceptions, take a suffix
     "float-equality-comparison",                                                                                                                                                         # Authored controls compare against exact identity values (`0.0`, `1.0`)
     "function-uses-loop-variable",                                                                                                                                                       # Reports closures `Result` and `Option` combinators call before the loop advances
+    "list-reverse-copy",                                                                                                                                                                 # Rewrites to in-place `reverse()`, which changes list identity and aliases
     "missing-copyright-notice",                                                                                                                                                          # Files hold no license header
     "non-empty-init-module",                                                                                                                                                             # Host loaders read package-level entry points and their shared registration scope
     "os-path-abspath",                                                                                                                                                                   # `os.path.abspath` drops `..` without following symlinks, a combination no `pathlib` member has
@@ -632,7 +615,7 @@ flake8-import-conventions = { aliases = {}, banned-from = ["builtins"] }
 flake8-self               = { extend-ignore-names = ["_PropertyDeferred", "_is_gil_enabled", "_jit"] }                                                                                   # Blender's deferred property type and CPython's documented runtime queries
 flake8-pytest-style       = { parametrize-names-type = "csv", raises-extend-require-match-for = ["AttributeError", "KeyError", "RuntimeError", "TypeError", "msgspec.ValidationError"] }
 flake8-type-checking      = { runtime-evaluated-base-classes = ["msgspec.Struct"] }
-isort                     = { combine-as-imports = true, force-sort-within-sections = true, known-first-party = ["rasm"], order-by-type = false, split-on-trailing-comma = false }
+isort                     = { force-sort-within-sections = true, known-first-party = ["rasm"], order-by-type = false, split-on-trailing-comma = false }
 pycodestyle               = { max-line-length = 300 }
 pydoclint                 = { ignore-one-line-docstrings = true }
 pydocstyle                = { convention = "google" }
@@ -668,7 +651,8 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 
 # --- [PRODUCTS]
 
-"products/ai/derang/inject.py" = ["banned-api", "debugger", "implicit-namespace-package", "import-outside-top-level"] # derang runs it in a foreign interpreter through `sys.remote_exec`, holding the standard library alone until debugpy's site joins its path
+"products/ai/derang/inject.py"             = ["banned-api", "debugger", "implicit-namespace-package", "import-outside-top-level"] # derang runs it in a foreign interpreter through `sys.remote_exec`, holding the standard library alone until debugpy's site joins its path
+"products/developer/refurb/taraz/rules.py" = ["exception-class-without-error-suffix"]                                             # Rule bases subclass refurb `Error` records, which are no exceptions
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-lazy     = ["abc", "os", "sys"] # Interpreter startup loads them before any module runs
@@ -809,7 +793,7 @@ require-lazy = [
 analysis        = { allowed-unresolved-imports = ["icu.**", "uharfbuzz.**"], respect-type-ignore-comments = false, strict-equality-semantics = true, strict-generic-narrowing = true } # icu and uharfbuzz re-export compiled extensions without stubs, and ty reads `ty: ignore` alone
 environment     = { python-platform = "all" }
 project-manager = { project = "uv", script = "uv" }                                                                                                                                    # uv names the workspace root and environment, and each PEP 723 script's own, as preview rule `missing-direct-dependency` needs them under `all = "error"`
-rules           = { all = "error", unsound-return = "ignore" }                                                                                                                         # mypy `no-any-return` owns `Any` returned through a typed boundary
+rules           = { all = "error", unsound-return = "ignore" }                                                                                                                         # Reports the `Unknown` ty infers for lambdas, comprehensions, and empty `frozendict()` calls as returned `Any`, mypy `no-any-return` reports real `Any` returns
 src             = { exclude = ["libs/python/blender/", "products/apps/blender/", "tests/**/blender*/", "tests/support/python/testing/ocio.py"], exclude-scripts = true }               # Blender folders and the 3.13-only OCIO plugin resolve through the Blender uv root; PEP 723 scripts check through their own inline environments
 terminal        = { error-on-warning = true }
 
