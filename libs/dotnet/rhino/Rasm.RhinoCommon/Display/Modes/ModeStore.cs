@@ -131,7 +131,7 @@ internal sealed record ModeStore(
         => (from before in NativeKeys(staged)
             from written in StagedRows(staged, before, table, keys, package)
             from identified in IO.lift(() => Native.Value<Unit>(id, _ => HostNative.rasm_rhino_display_mode_identity_set(
-                (void*)NonConstPointer(staged), id, persistent ? (byte)1 : (byte)0), staged))
+                (void*)NonConstPointer(staged), id, persistent), staged))
             from registered in IO.lift(() => DisplayModeDescription.AddDisplayMode(staged))
             from added in IO.lift(Conversions.Required(Conversions.Present(registered), subject: id))
             from placed in (from matched in IO.lift(Fault.Unless(added == id, RhinoReason.Mismatched, (id, added)))
@@ -229,7 +229,7 @@ internal sealed record ModeStore(
         => IO.lift(() => Native.Rows<rasm_rhino_mode_row, (ModeKey Key, string Value)>(
                 mode.Id,
                 static row => (new ModeKey(Conversions.Present(Native.Text(row.section)), Native.Text(row.key)), Native.Text(row.value)),
-                rows => HostNative.rasm_rhino_display_mode_rows_read((void*)ConstPointer(mode), factory ? (byte)1 : (byte)0, *rows),
+                rows => HostNative.rasm_rhino_display_mode_rows_read((void*)ConstPointer(mode), factory, *rows),
                 mode)
             .Map(static rows => new ModeTable(toHashMap(rows))))
             .OnMainThread;

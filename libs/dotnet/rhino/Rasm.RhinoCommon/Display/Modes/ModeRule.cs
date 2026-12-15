@@ -13,8 +13,6 @@ namespace Rasm.RhinoCommon.Display.Modes;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record RuledObject(Guid Id, HashMap<Guid, Option<Guid>> Writes, HashMap<Guid, Guid> Mark);
-
 public sealed record ModeRule(Func<RhinoObject, bool> Applies, Option<ViewportTarget> Viewport, Guid Mode) {
 
     // --- [OVERRIDES]
@@ -47,17 +45,17 @@ public sealed record ModeRule(Func<RhinoObject, bool> Applies, Option<ViewportTa
                     .Map(static committed => committed.Value)
             select written).OnMainThread;
 
-    private static IO<Option<RuledObject>> Planned(RhinoObject found, Seq<(Guid Slot, ModeRule Rule)> slots, HashMap<Guid, Guid> current)
+    private static IO<Option<(Guid Id, HashMap<Guid, Option<Guid>> Writes, HashMap<Guid, Guid> Mark)>> Planned(RhinoObject found, Seq<(Guid Slot, ModeRule Rule)> slots, HashMap<Guid, Guid> current)
         => from marked in DictionaryOwner.Of(IO.pure(found.Attributes)).Load(s_mark).Map(static mark => mark.IfNone(HashMap<Guid, Guid>()))
            from desired in IO.lift(() => toHashMap(slots.Filter(row => row.Rule.Applies(found)).Map(static row => (row.Slot, row.Rule.Mode))))
            let ruled = toHashSet(desired.Keys.Concat(marked.Keys).Filter(slot => current.Find(slot).ForAll(mode => marked.Find(slot) == Some(mode))))
-           let planned = new RuledObject(
+           let planned = (
                found.Id,
-               toHashMap(toSeq(ruled).Filter(slot => current.Find(slot) != desired.Find(slot)).Map(slot => (slot, desired.Find(slot)))),
-               desired.Filter((slot, _) => ruled.Contains(slot)))
+               Writes: toHashMap(toSeq(ruled).Filter(slot => current.Find(slot) != desired.Find(slot)).Map(slot => (slot, desired.Find(slot)))),
+               Mark: desired.Filter((slot, _) => ruled.Contains(slot)))
            select Conversions.Present(!planned.Writes.IsEmpty || planned.Mark != marked, planned);
 
-    private static Seq<Step<ObjectAttributes>> Steps(RuledObject row)
+    private static Seq<Step<ObjectAttributes>> Steps((Guid Id, HashMap<Guid, Option<Guid>> Writes, HashMap<Guid, Guid> Mark) row)
         => toSeq<(Guid Slot, Option<Guid> Mode)>(row.Writes)
             .Map(static write => AttributeSteps.DisplayMode(write.Mode, Conversions.Present(write.Slot)))
             .Add(Step.Write<ObjectAttributes>(staged => Marked(DictionaryOwner.Of(IO.pure(staged)), row.Mark)));
@@ -79,7 +77,7 @@ public sealed record ModeRule(Func<RhinoObject, bool> Applies, Option<ViewportTa
             .Map(static _ => unit);
 
     private static HostEvent<(uint Document, Option<Guid> Object)> Touched
-        => (DocumentEvents.ObjectAdded + DocumentEvents.ObjectRestored)
+        => (DocumentEvents.ObjectAdded + DocumentEvents.ObjectUndeleted)
                 .Choose(static args => Conversions.Serial(args.TheObject?.Document).Map(serial => (serial, Optional(args.TheObject).Map(static found => found.Id))))
             + DocumentEvents.AttributesChanged
                 .Choose(static args => args.Document is { UndoActive: false, RedoActive: false } doc ? Some((doc.RuntimeSerialNumber, Some(args.RhinoObject.Id))) : None)

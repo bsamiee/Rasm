@@ -52,28 +52,24 @@ public closed record DrawState {
                 Flags = ((Flags | inner.Flags) & ~DepthFlags) | ((Flags & DepthFlags) is not rasm_rhino_frame_push_flags.none ? Flags & DepthFlags : inner.Flags & DepthFlags),
             };
 
-        public unsafe Fin<Unit> Pushed(DisplayPipeline pipeline, Func<DisplayPipeline, Fin<Unit>> body)
-            => Framed(pipeline, this, prior => {
-                using SimpleArrayGeometryPointer? lights = Lights.Map(static held => new SimpleArrayGeometryPointer(held)).ValueUnsafe();
-                rasm_rhino_frame_scope scope = new() {
-                    kind = rasm_rhino_frame_scope_kind.projection,
-                    data = new() {
-                        projection = new() {
-                            projection = (void*)View.Map(Interop.NativeNonConstPointer).IfNone(nint.Zero),
-                            lights = (void*)(lights?.ConstPointer() ?? nint.Zero),
-                            flags = Flags,
-                        },
+        public unsafe Fin<Unit> Pushed(DisplayPipeline pipeline, Func<DisplayPipeline, Fin<Unit>> body) {
+            using SimpleArrayGeometryPointer? lights = Lights.Map(static held => new SimpleArrayGeometryPointer(held)).ValueUnsafe();
+            return Framed(pipeline, this, new() {
+                kind = rasm_rhino_frame_scope_kind.projection,
+                data = new() {
+                    projection = new() {
+                        projection = (void*)View.Map(Interop.NativeNonConstPointer).IfNone(nint.Zero),
+                        lights = (void*)(lights?.ConstPointer() ?? nint.Zero),
+                        flags = Flags,
                     },
-                };
-                rasm_rhino_status status = HostNative.rasm_rhino_frame_push((void*)Interop.NativeNonConstPointer(pipeline), &scope, (rasm_rhino_prior_frame**)prior);
-                GC.KeepAlive(this);
-                return status;
+                },
             }, inner => Steps.IsEmpty
                 ? body(inner)
                 : EditStage.InPlace<DisplayPipelineAttributes>().Apply(inner.DisplayPipelineAttributes, Steps).RunSafe().Bind(_ => body(inner)));
+        }
     }
 
-    private Either<FrameState, Func<Func<DisplayPipeline, Fin<Unit>>, Func<DisplayPipeline, Fin<Unit>>>> Lowered
+    private unsafe Either<FrameState, Func<Func<DisplayPipeline, Fin<Unit>>, Func<DisplayPipeline, Fin<Unit>>>> Lowered
         => this switch {
             Testing { Enabled: var enabled } => Right(Pushed(pipeline => pipeline.PushDepthTesting(enabled), static pipeline => pipeline.PopDepthTesting())),
             Writing { Enabled: var enabled } => Right(Pushed(pipeline => pipeline.PushDepthWriting(enabled), static pipeline => pipeline.PopDepthWriting())),
@@ -82,8 +78,9 @@ public closed record DrawState {
             Screen => Right(Pushed(static pipeline => pipeline.Push2dProjection(), static pipeline => pipeline.PopProjection())),
             Depth { Mode: var mode } => Right(Replaced(static pipeline => pipeline.DepthMode, static (pipeline, held) => pipeline.DepthMode = held, mode)),
             Bias { Mode: var mode } => Right(Replaced(static pipeline => pipeline.ZBiasMode, static (pipeline, held) => pipeline.ZBiasMode = held, mode)),
-            Lighting { Enabled: var enabled } => Right(Pushed(pipeline => pipeline.EnableLighting(enabled), static pipeline => pipeline.EnableLighting(enable: true))),
             Clipped { Planes: var planes } => Right(Pushed(pipeline => Clip(pipeline, planes), static (pipeline, indices) => indices.Iter(index => pipeline.RemoveClippingPlane(index)))),
+            Lighting { Enabled: true } => Right(identity<Func<DisplayPipeline, Fin<Unit>>>),
+            Lighting => Left(new FrameState { Lights = Seq<Light>() }),
             Scoped { Around: var around } => Right(body => pipeline => Try.lift(fun(() => around(pipeline, inner => _ = body(inner).IfFail(error => Session.Failed(error, nameof(Scoped)))))).Run()),
             Projection { View: var view } => Left(new FrameState { View = view }),
             Lights { Values: var lights } => Left(new FrameState { Lights = lights }),
@@ -92,8 +89,21 @@ public closed record DrawState {
             BackBuffer => Left(new FrameState { Flags = rasm_rhino_frame_push_flags.saves_back_buffer }),
             ColorLocked => Left(new FrameState { Flags = rasm_rhino_frame_push_flags.disables_color_write }),
             Attributes { Steps: var steps } => Left(new FrameState { Steps = steps, Flags = rasm_rhino_frame_push_flags.saves_attributes }),
-            Nested nested => Right(body => pipeline => Nest(pipeline, nested, body)),
-            Captured { Destination: var destination } => Right(body => pipeline => Capture(pipeline, destination, body)),
+            Nested nested => Right(body => pipeline => Framed(pipeline, nested, new() {
+                kind = rasm_rhino_frame_scope_kind.nested,
+                data = new() {
+                    nested = new() {
+                        attributes = (void*)nested.Attributes.Map(AttributesPointer).IfNone(nint.Zero),
+                        channels = (uint)nested.Stages,
+                        level = nested.Level,
+                        active = nested.Active,
+                    },
+                },
+            }, body)),
+            Captured { Destination: var destination } => Right(body => pipeline => Framed(pipeline, destination, new() {
+                kind = rasm_rhino_frame_scope_kind.captured,
+                data = new() { captured = (void*)Interop.NativeNonConstPointer(destination) },
+            }, body)),
         };
 
     // --- [DRAWING]
@@ -101,20 +111,18 @@ public closed record DrawState {
     public static Action<DisplayPipeline> Around(Seq<DrawState> states, Action<DisplayPipeline> draw)
         => pipeline => _ = Within(states, pipeline, inner => Try.lift(fun(() => draw(inner))).Run()).IfFail(static error => Session.Failed(error, nameof(Around)));
 
-    internal static Fin<Unit> Within(Seq<DrawState> states, DisplayPipeline pipeline, Func<DisplayPipeline, Fin<Unit>> draw) {
-        (Option<FrameState> Frame, Func<DisplayPipeline, Fin<Unit>> Body) plan = states.FoldBack(
+    internal static Fin<Unit> Within(Seq<DrawState> states, DisplayPipeline pipeline, Func<DisplayPipeline, Fin<Unit>> draw)
+        => Composed(states.FoldBack(
             (Frame: Option<FrameState>.None, Body: draw),
             static (next, state) => state.Lowered.Match(
                 Left: frame => frame.Flags.HasFlag(rasm_rhino_frame_push_flags.clears_depth_in_place)
                     && next.Frame.Exists(static inner => inner.Flags.HasFlag(rasm_rhino_frame_push_flags.clears_depth))
-                    ? (Some(frame), Framed(next.Frame, next.Body))
+                    ? (Some(frame), Composed(next))
                     : (Some(next.Frame.Match(Some: frame.Then, None: () => frame)), next.Body),
-                Right: around => (Option<FrameState>.None, around(Framed(next.Frame, next.Body)))));
-        return Framed(plan.Frame, plan.Body)(pipeline);
-    }
+                Right: around => (Option<FrameState>.None, around(Composed(next))))))(pipeline);
 
-    private static Func<DisplayPipeline, Fin<Unit>> Framed(Option<FrameState> frame, Func<DisplayPipeline, Fin<Unit>> body)
-        => frame.Match(Some: state => pipeline => state.Pushed(pipeline, body), None: () => body);
+    private static Func<DisplayPipeline, Fin<Unit>> Composed((Option<FrameState> Frame, Func<DisplayPipeline, Fin<Unit>> Body) plan)
+        => plan.Frame.Match(Some: state => pipeline => state.Pushed(pipeline, plan.Body), None: () => plan.Body);
 
     private static Func<Func<DisplayPipeline, Fin<Unit>>, Func<DisplayPipeline, Fin<Unit>>> Pushed<T>(Func<DisplayPipeline, Fin<T>> push, Action<DisplayPipeline, T> pop)
         => body => pipeline => push(pipeline).Bind(held => Popped(pipeline, body, () => Try.lift(fun(() => pop(pipeline, held))).Run()));
@@ -142,39 +150,13 @@ public closed record DrawState {
 
     // --- [NATIVE]
 
-    private static unsafe Fin<Unit> Nest(DisplayPipeline pipeline, Nested nested, Func<DisplayPipeline, Fin<Unit>> body)
-        => Framed(pipeline, nested, prior => {
-            rasm_rhino_frame_scope scope = new() {
-                kind = rasm_rhino_frame_scope_kind.nested,
-                data = new() {
-                    nested = new() {
-                        attributes = (void*)nested.Attributes.Map(AttributesPointer).IfNone(nint.Zero),
-                        channels = (uint)nested.Stages,
-                        level = nested.Level,
-                        active = nested.Active,
-                    },
-                },
-            };
-            rasm_rhino_status status = HostNative.rasm_rhino_frame_push((void*)Interop.NativeNonConstPointer(pipeline), &scope, (rasm_rhino_prior_frame**)prior);
-            GC.KeepAlive(nested);
-            return status;
-        }, body);
-
-    private static unsafe Fin<Unit> Capture(DisplayPipeline pipeline, ViewportInfo destination, Func<DisplayPipeline, Fin<Unit>> body)
-        => Framed(pipeline, destination, prior => {
-            rasm_rhino_frame_scope scope = new() {
-                kind = rasm_rhino_frame_scope_kind.captured,
-                data = new() { captured = (void*)Interop.NativeNonConstPointer(destination) },
-            };
-            rasm_rhino_status status = HostNative.rasm_rhino_frame_push((void*)Interop.NativeNonConstPointer(pipeline), &scope, (rasm_rhino_prior_frame**)prior);
-            GC.KeepAlive(destination);
-            return status;
-        }, body);
-
-    private static unsafe Fin<Unit> Framed(DisplayPipeline pipeline, object subject, NativeEntry<nint> push, Func<DisplayPipeline, Fin<Unit>> body)
+    private static unsafe Fin<Unit> Framed(DisplayPipeline pipeline, object subject, rasm_rhino_frame_scope scope, Func<DisplayPipeline, Fin<Unit>> body)
         => Native.Available
             ? Try.lift(fun(pipeline.Flush)).Run()
-                .Bind(_ => Native.Value(subject, push, pipeline))
+                .Bind(_ => Native.Value<nint>(subject, prior => {
+                    rasm_rhino_frame_scope pushed = scope;
+                    return HostNative.rasm_rhino_frame_push((void*)Interop.NativeNonConstPointer(pipeline), &pushed, (rasm_rhino_prior_frame**)prior);
+                }, pipeline, subject))
                 .Bind(prior => Popped(
                     pipeline,
                     inner => body(inner).Bind(drawn => Try.lift(fun(inner.Flush)).Run().Map(_ => drawn)),

@@ -21,8 +21,8 @@ public sealed partial class DisplayPixelFormat {
 
 public sealed record ScreenPath(params Seq<PathFigure> Figures) {
     internal rasm_rhino_path_segment[] Rows
-        => [.. Figures.Bind(static figure => Seq(figure.Start)
-            .Cons(figure.Segments.Map(static segment => segment.Points))
+        => [.. Figures.Bind(static figure => figure.Segments.Map(static segment => segment.Points)
+            .Cons([figure.Start])
             .Map((points, index) => Segment(points, starts: index is 0, closes: figure.Closed && index == figure.Segments.Count)))];
 
     private static rasm_rhino_path_segment Segment(Seq<PointF> points, bool starts, bool closes) {
@@ -68,7 +68,7 @@ public closed record DisplayImage {
 
     internal unsafe IO<rasm_rhino_handle> Added
         => this switch {
-            Svg { Text: var text, Pixels: var size } => IO.lift(() => Optional(DrawingUtilities.PixelsFromSvg(text, size.Width, size.Height, premultiplyAlpha: false, Color.Empty, adjustForDarkMode: false))
+            Svg { Text: var text, Pixels: var size } => IO.lift(() => Optional(DrawingUtilities.PixelsFromSvg(text, size.Width, size.Height, premultiplyAlpha: false, Color.Empty))
                     .ToFin(Fault.Of(RhinoReason.Declined, (Type: typeof(Svg), Size: size))))
                 .Bind(bytes => new Pixels(bytes, size) { Format = DisplayPixelFormat.Rgba8 }.Added),
             Pixels pixels => Native.Acquire(pixels, (session, handle) => {

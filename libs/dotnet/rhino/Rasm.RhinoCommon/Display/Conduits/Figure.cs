@@ -101,7 +101,10 @@ public closed record Figure {
             Object { Value: var found } => found.Geometry.GetBoundingBox(accurate: false),
             Outlined { Object: var found } => found.Geometry.GetBoundingBox(accurate: false),
             Block { Value: var block } => Spanned(toSeq(block.GetObjects()).Map(static member => member.Geometry)),
-            Placed { Motion: var motion, Figures: var figures } => new BoundingBox(Joined(figures).GetCorners().Select(corner => motion * corner)),
+            Placed { Motion: var motion, Figures: var figures } => Joined(figures) switch {
+                { IsValid: true } box => new BoundingBox(box.GetCorners().Select(corner => motion * corner)),
+                _ => BoundingBox.Empty,
+            },
             Held { Figures: var figures } => Joined(figures),
             Custom { Area: var area } => area,
         };
@@ -109,7 +112,7 @@ public closed record Figure {
     private static BoundingBox Spanned(Seq<GeometryBase> geometry)
         => geometry.Fold(BoundingBox.Empty, static (box, piece) => BoundingBox.Union(box, piece.GetBoundingBox(accurate: false)));
 
-    private static BoundingBox Joined(Seq<Figure> figures) => figures.Fold(BoundingBox.Empty, static (box, figure) => BoundingBox.Union(box, figure.Bounds));
+    internal static BoundingBox Joined(Seq<Figure> figures) => figures.Fold(BoundingBox.Empty, static (box, figure) => BoundingBox.Union(box, figure.Bounds));
 
     // --- [DRAWING]
 

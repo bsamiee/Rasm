@@ -8,10 +8,7 @@ namespace Rasm.RhinoCommon.Display.Analysis;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public closed record AnalysisDefinition {
-    private AnalysisDefinition(LocalizeStringPair name) => Name = name;
-
-    public LocalizeStringPair Name { get; }
+public closed record AnalysisDefinition(LocalizeStringPair Name) {
     public Option<Func<RhinoObject, bool>> Supports { get; init; }
     public Option<bool> ShowIsoCurves { get; init; }
     public Option<Func<bool, IO<Unit>>> UserInterface { get; init; }

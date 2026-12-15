@@ -15,7 +15,7 @@ namespace Rasm.RhinoCommon.Display.Conduits;
 
 public closed record ConduitBinding {
     public sealed record Everywhere : ConduitBinding;
-    public sealed record Bound(RhinoDoc Document, IterableNE<ViewportSet> Sets, bool Exclusive = false) : ConduitBinding;
+    public sealed record Bound(RhinoDoc Document, Seq<ViewportSet> Sets, bool Exclusive = false) : ConduitBinding;
 }
 
 public sealed record ConduitLighting(DisplayPipelineAttributes.LightingSchema Scheme, Seq<Light> Lights);
@@ -79,7 +79,7 @@ public sealed record Conduit(params Seq<ConduitChannel> Channels) {
         };
 
     private static IO<Seq<(Guid Id, RhinoViewport Viewport)>> Resolved(ConduitBinding.Bound bound)
-        => toSeq(bound.Sets).MapM(set => Viewports.Resolve(bound.Document, set))
+        => bound.Sets.MapM(set => Viewports.Resolve(bound.Document, set))
             .Map(static sets => toSeq(sets.Flatten().Map(static row => (row.Viewport.Id, row.Viewport)).DistinctBy(static row => row.Id)).Strict());
 
     private static HostEvent<Unit> Changed(RhinoDoc document)
@@ -101,8 +101,7 @@ public sealed record Conduit(params Seq<ConduitChannel> Channels) {
     // --- [MANAGED]
 
     private DisplayConduit Filtered(DisplayConduit conduit) {
-        conduit.GeometryFilter = Scope.Geometry;
-        conduit.SpaceFilter = Space;
+        (conduit.GeometryFilter, conduit.SpaceFilter) = (Scope.Geometry, Space);
         conduit.SetSelectionFilter(Scope.Selection is SelectionScope.Selected or SelectionScope.SelectedIncludingSubobjects,
             checkSubObjects: Scope.Selection is SelectionScope.SelectedIncludingSubobjects);
         conduit.SetObjectIdFilter(Scope.Objects);
@@ -118,28 +117,24 @@ public sealed record Conduit(params Seq<ConduitChannel> Channels) {
                     .Bind(rows => IO.lift(() => managed.Iter(conduit => BindAll(conduit, bound.Exclusive, rows))).Map(_ => rows.Map(static row => row.Id).Strict()))
                     .Bracket()
                 from marked in ports.SwapIO(_ => resolved)
-                from native in (prior.Count == resolved.Count && !prior.IsEmpty, hosts.Value) switch {
-                    (true, { IsSome: true } held) => Rebind(held.Map(static owned => owned.Value).IfNone([]), prior.Zip(resolved)
-                        .Filter(static pair => pair.First != pair.Second)
-                        .Map(static pair => (From: pair.First, To: pair.Second))),
-                    _ => Products.Replace(hosts, Hosted(resolved)).Map(static _ => unit),
-                }
+                from native in hosts.Value.Filter(_ => prior.Count == resolved.Count && !prior.IsEmpty).Match(
+                    Some: held => Rebind(held.Value, prior.Zip(resolved).Filter(static pair => pair.First != pair.Second)),
+                    None: () => Products.Replace(hosts, Hosted(resolved)).Map(static _ => unit))
                 select unit,
         };
 
     private static Unit BindAll(DisplayConduit conduit, bool exclusive, Seq<(Guid Id, RhinoViewport Viewport)> ports) {
-        Action<RhinoViewport> bind = exclusive ? conduit.ExclusiveBind : conduit.Bind;
         conduit.Enabled = false;
         conduit.UnbindAll();
-        ports.Iter(port => bind(port.Viewport));
+        ports.Iter(port => (exclusive ? (Action<RhinoViewport>)conduit.ExclusiveBind : conduit.Bind)(port.Viewport));
         conduit.Enabled = !ports.IsEmpty;
         return unit;
     }
 
     // --- [NATIVE]
 
-    private unsafe IO<Unit> Rebind(Seq<rasm_rhino_handle> handles, Seq<(Guid From, Guid To)> moved)
-        => handles.Bind(handle => moved.Map(pair => (Handle: handle, pair.From, pair.To)))
+    private unsafe IO<Unit> Rebind(Seq<rasm_rhino_handle> handles, Seq<(Guid First, Guid Second)> moved)
+        => handles.Bind(handle => moved.Map(pair => (Handle: handle, From: pair.First, To: pair.Second)))
             .MapM(row => Native.Call<Unit>(this, (session, _) => HostNative.rasm_rhino_host_rebind(session, row.Handle, row.From, row.To)))
             .Map(static _ => unit);
 

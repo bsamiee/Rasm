@@ -1,6 +1,5 @@
 using System.Drawing;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -70,22 +69,20 @@ public closed record ConduitChannel {
             AfterObject { Draw: var draw } => IO.pure(Seq<ChannelHost>(new ChannelHost.Raised(Scoped(scope, shows, draw)))),
             Drawn { Stage: var stage, Draw: var draw } => IO.pure(Seq(stage.Hosted(draw, shows))),
             Figures { Shown: var shown, Stage: var stage } => Figure.Drawn(shown).Map(draw => Seq(
-                new ChannelHost.Managed(new BoundsConduit(_ => Conversions.Present(shown.Value.Fold(BoundingBox.Empty, static (box, figure) => BoundingBox.Union(box, figure.Bounds))))),
+                new ChannelHost.Managed(new BoundsConduit(_ => Conversions.Present(Figure.Joined(shown.Value)))),
                 stage.Hosted(args => draw(args.Display), shows),
                 new ChannelHost.Raised(HostEvent.Of(shown).Within(_ => redrawn)))),
             Pixels { Read: var read, Alpha: var alpha } => IO.pure(Seq<ChannelHost>(new ChannelHost.Managed(new PixelsConduit(read, alpha)))),
             Widget => IO.pure(Seq<ChannelHost>()),
         };
 
-    private static IO<Unit> Scoped(ObjectScope scope, Func<RhinoViewport, bool> shows, Action<DrawObjectEventArgs> draw) {
-        FrozenSet<Guid> ids = scope.Objects.ToFrozenSet();
-        FrameScope frame = new(shows);
-        return HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.PreDrawObjects += handler, static handler => DisplayPipeline.PreDrawObjects -= handler)
-                .Subscribe(args => frame.Open(args.Viewport))
+    private static IO<Unit> Scoped(ObjectScope scope, Func<RhinoViewport, bool> shows, Action<DrawObjectEventArgs> draw)
+        => IO.lift(() => (Ids: scope.Objects.ToFrozenSet(), Frame: new FrameScope(shows))).Bind(held =>
+            HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.PreDrawObjects += handler, static handler => DisplayPipeline.PreDrawObjects -= handler)
+                .Subscribe(args => held.Frame.Open(args.Viewport))
             >> HostEvent.Of<DrawObjectEventArgs>(static handler => DisplayPipeline.PostDrawObject += handler, static handler => DisplayPipeline.PostDrawObject -= handler)
-                .Choose(args => Conversions.Present(frame.Shows(args.Viewport) && (args.RhinoObject is not { } drawn || scope.Holds(drawn, ids)), args))
-                .Subscribe(draw);
-    }
+                .Choose(args => Conversions.Present(held.Frame.Shows(args.Viewport) && (args.RhinoObject is not { } drawn || scope.Holds(drawn, held.Ids)), args))
+                .Subscribe(draw));
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_pDisplayPipeline")]
     private static extern ref nint FramePipeline(InitFrameBufferEventArgs args);
@@ -144,8 +141,8 @@ file sealed class PixelsConduit(FrameReader read, bool alpha) : DisplayConduit {
         Size size = e.FrameBufferSize;
         int stride = size.Width * DisplayPixelFormat.Bgra8.Bytes;
         int length = stride * size.Height;
-        _frame = length > _frame.Length ? GC.AllocateUninitializedArray<byte>(length, pinned: true) : _frame;
-        Conversions.Present(length > 0 && e.TryCopyFrameBuffer(Marshal.UnsafeAddrOfPinnedArrayElement(_frame, 0), stride, length, alpha), length)
+        _frame = length > _frame.Length ? GC.AllocateUninitializedArray<byte>(length) : _frame;
+        Conversions.Present(length > 0 && e.TryCopyFrameBuffer(_frame, stride, alpha), length)
             .Iter(copied => read(e.Viewport, new PixelView(size, stride, DisplayPixelFormat.Bgra8, _frame.AsSpan(0, copied))));
     }
 
