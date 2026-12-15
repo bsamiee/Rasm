@@ -21,13 +21,17 @@ public closed record Domain<T> where T : notnull {
     private static readonly ParameterExpression s_held = Expression.Parameter(typeof(T));
     private static readonly ParameterExpression s_current = Expression.Parameter(typeof(Option<T>));
     private static readonly ParameterExpression s_given = Expression.Parameter(typeof(double));
-    private static readonly Option<(Func<T, double> Read, Func<Option<T>, double, Fin<T>> Written)> s_number = Numbered();
+    private static readonly Option<(Func<T, double> Read, Func<Option<T>, double, Fin<T>> Written)> s_number = Crossing();
     private static readonly Quantity s_quantity = StateShape.Of<T>() switch {
         StateShape.Value { Quantity: var quantity } => quantity.IfNone(Scale.Free.Quantity),
         StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Optional => Scale.Free.Quantity,
     };
 
-    private static Option<(Func<T, double> Read, Func<Option<T>, double, Fin<T>> Written)> Numbered()
+    public static Option<double> Number(T value) => s_number.Map(number => number.Read(value));
+
+    public static Option<Fin<T>> Numbered(Option<T> current, double number) => s_number.Map(crossing => crossing.Written(current, number));
+
+    private static Option<(Func<T, double> Read, Func<Option<T>, double, Fin<T>> Written)> Crossing()
         => (typeof(T), MetadataLookup.Find(typeof(T))) switch {
             ( { IsEnum: false } number, _) when Type.GetTypeCode(number) is >= TypeCode.SByte and <= TypeCode.Decimal
                 => (Reading(Expression.Convert(s_held, typeof(double))), Guarded(Making<T>(Cast(number)))),
@@ -74,25 +78,25 @@ public closed record Domain<T> where T : notnull {
     // --- [VALUES]
 
     internal string Written(QuantityFormat format, T value)
-        => s_number
+        => Number(value)
             .Map(number => format.Write(
                 this switch {
                     Measured { Scale.Quantity: var quantity } => quantity,
                     Any or Offered or Text or File => s_quantity,
                 },
-                number.Read(value)))
+                number))
             .IfNone(() => StateShape.Of<T>().Named(value).IfNone(() => string.Create(format.Culture, $"{value}")));
 
     internal Option<Fin<T>> Nudged(T value, int steps, Gear gear)
         => this switch {
-            Measured { Scale: var scale } => s_number.Map(number => number.Written(Some(value), scale.Nudged(number.Read(value), steps, gear))),
+            Measured { Scale: var scale } => Number(value).Bind(number => Numbered(Some(value), scale.Nudged(number, steps, gear))),
             Any or Offered or Text or File => None,
         };
 
     internal Seq<T> Spread(Option<T> current, int count)
         => this switch {
-            Measured { Scale: { Ends: ( > double.NegativeInfinity and var low, < double.PositiveInfinity) } scale } => s_number.ToSeq().Bind(number =>
-                Fraction.Partition(count).Choose(share => number.Written(current, scale.Moved(low, (float)share, Gear.Normal)).ToOption())),
+            Measured { Scale: { Ends: ( > double.NegativeInfinity and var low, < double.PositiveInfinity) } scale }
+                => Fraction.Partition(count).Choose(share => Numbered(current, scale.Moved(low, (float)share, Gear.Normal)).Bind(static made => made.ToOption())),
             Measured => [],
             Offered { Items: var items } => Fraction.Partition(count).Choose(share => items.At((int)float.Round((float)share * int.Max(items.Count - 1, 0)))).Distinct(),
             Any or Text or File => [],

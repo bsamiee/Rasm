@@ -75,7 +75,8 @@ public closed record Row<TState> where TState : notnull {
 
 public abstract record Field<TState> : Row<TState> where TState : notnull {
     public abstract Property<TState> Property { get; }
-    public Option<ControlForm> Control { get; init; }
+
+    internal abstract Option<ControlForm> Form { get; }
 
     public abstract R Read<R>(FieldReader<TState, R> reader);
 
@@ -89,10 +90,17 @@ public abstract record FieldReader<TState, R> where TState : notnull {
 }
 
 public sealed record Field<TState, T>(Property<TState, T> Member) : Field<TState> where TState : notnull where T : notnull {
+    public FieldForm<T> Control { get; init; } = new FieldForm<T>.Derived();
     public Func<TState, T, Item<T>> Face { get; init; } = Item<T>.Named;
     public Seq<(string Name, T Value)> Presets { get; init; }
 
     public override Property<TState> Property => Member;
+
+    internal override Option<ControlForm> Form
+        => Control switch {
+            FieldForm<T>.Stated { Form: var form } => Some(form),
+            FieldForm<T>.Derived or FieldForm<T>.Drawn => None,
+        };
 
     public override R Read<R>(FieldReader<TState, R> reader) => reader.Read(this);
 
@@ -119,6 +127,7 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
         StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Optional => None,
     };
 
+    public Option<ControlForm> Control { get; init; }
     public Func<TState, T, bool> Holds { get; init; } = static (_, _) => true;
     public Func<TState, T, Item<T>> Face { get; init; } = Item<T>.Named;
     public Option<Func<T, Key>> Identity { get; init; } = s_identity;
@@ -128,6 +137,8 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
     public bool Removable { get; init; } = true;
 
     public override Property<TState> Property => Member;
+
+    internal override Option<ControlForm> Form => Control;
 
     public override R Read<R>(FieldReader<TState, R> reader) => reader.Read(this);
 
@@ -437,6 +448,16 @@ public sealed partial class ControlForm {
 
     private static bool Numbers(StateShape shape, int least, int most)
         => shape is StateShape.Record { Members: var members } && members.Count >= least && members.Count <= most && members.ForAll(static member => Measured(member.Shape));
+}
+
+public closed record FieldForm<T> where T : notnull {
+    public sealed record Derived : FieldForm<T>;
+
+    public sealed record Stated(ControlForm Form) : FieldForm<T>;
+
+    public sealed record Drawn(Func<Bound<T>, View> Draw) : FieldForm<T>;
+
+    public static implicit operator FieldForm<T>(ControlForm form) => new Stated(form);
 }
 
 public sealed record Item<T>(string Name) where T : notnull {

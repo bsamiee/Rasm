@@ -25,7 +25,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
     public Search Filter { get; init; } = Search.Everything;
     public Option<Key> Labels { get; init; }
     public Arrangement Arrangement { get; init; } = new Arrangement.Form();
-    public Func<ItemPicture.Live, Option<ImageSource>> Pictures { get; init; } = static _ => None;
+    public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
 
     // --- [DRAWING]
 
@@ -128,7 +128,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
             Layout = new() { MaxLines = 1 },
             Behavior = Behavior.None with { Help = (field.Help || field.Property.Help).Map(static help => (View)new View.Text(help) { Role = TypeRole.Note }) },
         }, key);
-        Seq<View> line = field.Control.Exists(static form => form == ControlForm.Scrub)
+        Seq<View> line = field.Form.Exists(static form => form == ControlForm.Scrub)
             ? [Spanned(held is View.Grid grid ? grid with { Columns = grid.Columns with { Shared = shared } } : held, columns)]
             : [caption, held];
         Seq<Seq<View>> note = State.Refused.Find(key).Map(error => Seq(Spanned(new View.Text(error.Message) {
@@ -174,14 +174,17 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
 internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<TState, View> where TState : notnull {
     public Option<SessionLayout> Layout { get; init; }
     public Func<Func<SessionLayout, SessionLayout>, IO<Unit>> Relaid { get; init; } = static _ => IO.pure(unit);
-    public Func<ItemPicture.Live, Option<ImageSource>> Pictures { get; init; } = static _ => None;
+    public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
 
     // --- [FIELDS]
 
     public override View Read<T>(Field<TState, T> field) {
         Bound<T> bound = Linked(field.Member.In(State));
         Func<T, Item<T>> face = State.Targets.Head.Match<Func<T, Item<T>>>(Some: head => value => field.Face(head, value), None: static () => static value => Item<T>.Named(unit, value));
-        View control = Locked(bound, Chosen(field, bound, face));
+        View control = Locked(bound, field.Control switch {
+            FieldForm<T>.Drawn { Draw: var draw } => draw(bound),
+            FieldForm<T>.Stated or FieldForm<T>.Derived => Chosen(field, bound, face),
+        });
         return control with {
             Key = field.Member.Key,
             Behavior = control.Behavior with {
@@ -218,7 +221,7 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
     // --- [CHOICE]
 
     private View Chosen<T>(Field<TState, T> field, Bound<T> bound, Func<T, Item<T>> face) where T : notnull
-        => (bound, field.Control) switch {
+        => (bound, field.Form) switch {
             ( { Settable: false }, var form) => new Reading<T>(bound) { Form = form },
             (Bound<bool> flag, var form) => new Toggle(flag) { Form = form.IfNone(ControlForm.Switch) },
             ( { Domain: Domain<T>.Offered }, var form) => new Choice<T>(new Chosen<T>.One(bound)) { Form = form, Arrangement = field.Arrangement, Face = face, Query = Query(bound.Key), Pictures = Pictures },
@@ -259,7 +262,7 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
         };
     }
 
-    private sealed record Many<T>(Bound<T> Values, Option<ControlForm> Form, Option<Arrangement> Arrangement, Option<Bound<string>> Query, Func<ItemPicture.Live, Option<ImageSource>> Pictures)
+    private sealed record Many<T>(Bound<T> Values, Option<ControlForm> Form, Option<Arrangement> Arrangement, Option<Bound<string>> Query, Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures)
         : IShapeReader<View> where T : notnull {
         public View Read<TItem>() where TItem : notnull
             => Values switch {

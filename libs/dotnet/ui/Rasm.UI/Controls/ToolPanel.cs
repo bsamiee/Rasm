@@ -16,7 +16,7 @@ namespace Rasm.UI.Controls;
 public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TState> State, Bound<Key> Open) : View.Component where TState : notnull {
     public Option<Bound<string>> Query { get; init; }
     public Option<Bound<SessionLayout>> Layout { get; init; }
-    public Func<ItemPicture.Live, Option<ImageSource>> Pictures { get; init; } = static _ => None;
+    public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
 
     private Seq<Tool<TState>> Shown => Declared.Tools.Filter(tool => State.Targets.Head.Map(tool.Shown).IfNone(true));
 

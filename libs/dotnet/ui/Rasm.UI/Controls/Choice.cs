@@ -21,7 +21,7 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
     public Option<Seq<T>> Offered { get; init; }
     public Func<T, Item<T>> Face { get; init; } = static value => Item<T>.Named(unit, value);
     public Option<Bound<string>> Query { get; init; }
-    public Func<ItemPicture.Live, Option<ImageSource>> Pictures { get; init; } = static _ => None;
+    public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
 
     // --- [DRAWING]
 

@@ -122,16 +122,19 @@ internal static class PaneLayout {
         SKRect source = ask.Source.IfNone(SKRect.Create(stage.Bounds.MidX, stage.Bounds.MidY, 0f, 0f));
         Option<SKRect> docked = stage.Panel.Map(static panel => panel.Frame).Filter(frame => frame.Contains(source));
         SKRect area = SKRect.Inflate(docked.Map(frame => SKRect.Union(stage.Bounds, frame)).IfNone(stage.Bounds), -margin, -margin);
-        bool framed = ask.Place is Place.Beside { Source: var key } && key.Exists(stage.Targets.ContainsKey);
+        Option<Key> target = ask.Place switch {
+            Place.Beside { Source: var key } => key.Filter(stage.Targets.ContainsKey),
+            Place.Panel or Place.Floating or Place.Pointer or Place.Modal => None,
+        };
         return Sized(ask, theme, area.Width, area.Height)
             .Map(size => SKRect.Create(new SKPoint(
                 Start(PhysicalAxis.Horizontal, ask, source, size, area, theme[ask.Gap], culture.TextInfo.IsRightToLeft ? 1f : 0f),
                 Start(PhysicalAxis.Vertical, ask, source, size, area, theme[ask.Gap], 0f)), size))
-            .Map(frame => new PaneFrame(ask.Pane, frame, (framed, docked.Exists(panel => !panel.Contains(frame))) switch {
+            .Map(frame => new PaneFrame(ask.Pane, frame, (target.IsSome, docked.Exists(panel => !panel.Contains(frame))) switch {
                 (true, _) => PanePlane.Framed,
                 (false, true) => PanePlane.Window,
                 (false, false) => PanePlane.Above,
-            }, Nearest(frame, stage, culture)));
+            }, Nearest(frame, stage, culture)) { Region = target });
     }
 
     private static float Start(PhysicalAxis axis, PaneAsk ask, SKRect source, SKSize size, SKRect area, float gap, float align) {

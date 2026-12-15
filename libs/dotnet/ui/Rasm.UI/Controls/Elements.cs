@@ -40,7 +40,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
     public Option<Func<HashSet<Key>, IO<Unit>>> Viewed { get; init; }
     public Option<SessionLayout> Layout { get; init; }
     public Func<Func<SessionLayout, SessionLayout>, IO<Unit>> Relaid { get; init; } = static _ => IO.pure(unit);
-    public Func<ItemPicture.Live, Option<ImageSource>> Pictures { get; init; } = static _ => None;
+    public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
 
     private Seq<T> Current => Items.Value.IfNone([]);
 
@@ -145,7 +145,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
             + face.On.Map(on => Form.Control<T>(on, held)).ToSeq());
 
     internal static Seq<View> Bodied(Item<T> face, Snapshot<T> held, Key key, Option<SessionLayout> layout, Func<Func<SessionLayout, SessionLayout>, IO<Unit>> relaid,
-        Func<ItemPicture.Live, Option<ImageSource>> pictures)
+        Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures)
         => face.Body.IsEmpty ? [] : [new Form<T>(held, face.Body) { Layout = layout.IfNone(() => new SessionLayout(key)), Relaid = relaid, Pictures = pictures }];
 
     private static Seq<View> Actioned(Item<T> face, Snapshot<T> held)
@@ -192,7 +192,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
 
     // --- [CARDS]
 
-    internal static View Card(Item<T> face, Snapshot<T> held, Seq<View> body, Option<Shortcut> shortcut, Func<ItemPicture.Live, Option<ImageSource>> pictures)
+    internal static View Card(Item<T> face, Snapshot<T> held, Seq<View> body, Option<Shortcut> shortcut, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures)
         => new View.Layers(
             face.Picture.Map(picture => Pictured(picture, pictures)).IfNone(() => new View.Layers { Style = new(StyleRole.Well) }).Grown,
             new View.Stack(PhysicalAxis.Vertical,
@@ -213,7 +213,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
             Spoken = Accessible.Derived with { Label = face.Name, Help = face.Note, Shortcut = shortcut },
         };
 
-    internal static View Pictured(ItemPicture picture, Func<ItemPicture.Live, Option<ImageSource>> pictures)
+    internal static View Pictured(ItemPicture picture, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures)
         => picture switch {
             ItemPicture.Still still => Covered(still.Source),
             ItemPicture.Drawn drawn => drawn.View,
@@ -327,7 +327,7 @@ public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> 
     public Option<Bound<Selection>> Chosen { get; init; }
     public Option<SessionLayout> Layout { get; init; }
     public Func<Func<SessionLayout, SessionLayout>, IO<Unit>> Relaid { get; init; } = static _ => IO.pure(unit);
-    public Func<ItemPicture.Live, Option<ImageSource>> Pictures { get; init; } = static _ => None;
+    public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
 
     public override View Drawn(Context context) {
         int columns = int.Max(1, (int)(context.Width / context.Theme[Tile]));
@@ -350,10 +350,15 @@ public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> 
 
 }
 
-internal sealed record LivePicture(ItemPicture.Live Picture, Option<ImageSource> Shown) : View.Component {
+internal sealed record LivePicture(ItemPicture.Live Picture, Option<Fin<ImageSource>> Shown) : View.Component {
     public override View Drawn(Context context)
-        => new View.Layers(Seq<View>(new View.Layers { Style = new(StyleRole.Well) { States = Shown.IsNone ? [StyleState.Busy] : [] } }.Grown)
-            + Shown.Map(static source => new View.Image(source) { Rules = new ImageRules { Fit = ImageFit.Cover } }.Grown).ToSeq());
+        => Shown.Match<View>(
+            Some: static shown => shown.Match<View>(
+                Succ: static source => new View.Layers(Well([]), new View.Image(source) { Rules = new ImageRules { Fit = ImageFit.Cover } }.Grown),
+                Fail: static reason => Well([StyleState.Refused]) with { Behavior = Behavior.None with { Help = Some<View>(new View.Text(reason.Message) { Role = TypeRole.Note }) } }),
+            None: static () => Well([StyleState.Busy]));
+
+    private static View Well(HashSet<StyleState> states) => new View.Layers { Style = new(StyleRole.Well) { States = states } }.Grown;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

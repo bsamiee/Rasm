@@ -59,7 +59,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
             + Placed.Add(Commands)
                 .Bind(Within)
                 .Choose(static row => row switch {
-                    Field<TState> field => field.Control.Map(form => Fault.Unless(form.Takes(field.Read(s_opened).Shape), UIReason.Unfit, Named(field))),
+                    Field<TState> field => field.Form.Map(form => Fault.Unless(form.Takes(field.Read(s_opened).Shape), UIReason.Unfit, Named(field))),
                     Command<TState> or Display<TState> or Group<TState> => Option<Fin<Unit>>.None,
                 }))
             .Traverse(static check => check).As()

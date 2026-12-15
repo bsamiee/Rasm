@@ -62,8 +62,8 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         internal bool Typing { get; init; }
         internal HashMap<KeyName, (KeyModifiers Modifiers, IO<Unit> Released)> Holding { get; init; }
         internal Option<(Shortcut.Pressed Next, Binding Binding, NodaTime.Duration Due)> Pending { get; init; }
-        internal HashMap<object, (SKSizeI Size, Option<ImageSource> Shown)> Pictures { get; init; }
-        internal Func<ItemPicture.Live, Option<ImageSource>> Pictured { get; init; } = static _ => None;
+        internal HashMap<object, (SKSizeI Size, Option<Fin<ImageSource>> Shown)> Pictures { get; init; }
+        internal Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictured { get; init; } = static _ => None;
     }
 
     private sealed record Binding(Shortcut Keys, Func<Held, Fin<(Held Next, Output Output)>> Struck) {
@@ -418,25 +418,27 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     private (Held Next, Output Output) Rendered((Held Next, Output Output) stepped) {
         Seq<(ItemPicture.Live Picture, SKSizeI Size)> laid = stepped.Next.Mount.Pictured;
-        HashMap<object, (SKSizeI Size, Option<ImageSource> Shown)> pictures = toHashMap(laid.Map(held =>
+        HashMap<object, (SKSizeI Size, Option<Fin<ImageSource>> Shown)> pictures = toHashMap(laid.Map(held =>
             (held.Picture.Identity, (held.Size, stepped.Next.Pictures.Find(held.Picture.Identity).Bind(static kept => kept.Shown)))));
         bool released = stepped.Next.Pictures.Exists((identity, kept) => kept.Shown.IsSome && !pictures.ContainsKey(identity));
         return (stepped.Next with { Pictures = pictures, Pictured = released ? Answered(pictures) : stepped.Next.Pictured },
             stepped.Output with {
                 Effects = stepped.Output.Effects + laid.Filter(held => stepped.Next.Pictures.Find(held.Picture.Identity).ForAll(kept => kept.Size != held.Size))
-                    .Map(held => Posted(from image in held.Picture.Render(held.Size)
-                                        from landed in Stepped(next => Landed(next, held.Picture.Identity, held.Size, image))
+                    .Map(held => Posted(from shown in held.Picture.Render(held.Size)
+                                            .Map(static image => FinSucc<ImageSource>(new ImageSource.Still(image)))
+                                            .Catch(static error => IO.pure(FinFail<ImageSource>(error))).As()
+                                        from landed in Stepped(next => Landed(next, held.Picture.Identity, held.Size, shown))
                                         select landed)),
             });
     }
 
-    private Fin<(Held Next, Output Output)> Landed(Held held, object identity, SKSizeI size, SKImage image)
+    private Fin<(Held Next, Output Output)> Landed(Held held, object identity, SKSizeI size, Fin<ImageSource> shown)
         => held.Pictures.Find(identity).Filter(kept => kept.Size == size)
-            .Map(_ => held.Pictures.SetItem(identity, (size, Some<ImageSource>(new ImageSource.Still(image)))))
+            .Map(_ => held.Pictures.SetItem(identity, (size, Some(shown))))
             .Map(pictures => Reshown(held with { Pictures = pictures, Pictured = Answered(pictures) }, held.State))
             .IfNone(() => Unchanged(held));
 
-    private static Func<ItemPicture.Live, Option<ImageSource>> Answered(HashMap<object, (SKSizeI Size, Option<ImageSource> Shown)> pictures)
+    private static Func<ItemPicture.Live, Option<Fin<ImageSource>>> Answered(HashMap<object, (SKSizeI Size, Option<Fin<ImageSource>> Shown)> pictures)
         => live => pictures.Find(live.Identity).Bind(static held => held.Shown);
 
     private Fin<(SessionState Prior, Held Next, Output Output)> Locked(Func<Held, Fin<(Held Next, Output Output)>> step) {
