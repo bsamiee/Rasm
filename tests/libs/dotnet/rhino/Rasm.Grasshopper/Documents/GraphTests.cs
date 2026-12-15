@@ -1,14 +1,15 @@
 using CsCheck;
+using Eto.Drawing;
 using Grasshopper2.Doc;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.Undo;
 using QuikGraph;
-using Rasm.Grasshopper.Doc;
-using Rasm.RhinoCommon.Blocks;
+using Rasm.Grasshopper.Documents;
+using Rasm.RhinoCommon.Host;
 using Rasm.Traversals;
 using Xunit;
 
-namespace Rasm.Grasshopper.Tests.Doc;
+namespace Rasm.Grasshopper.Tests.Documents;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -27,8 +28,9 @@ public sealed class GraphTests {
                 select (From: source, To: target)).Strict();
             (WireGraph graph, Seq<Guid> ids) = await RhinoHost.RunAsync((
                 from document in use(static () => Document.NewInertDocument(), static held => IO.lift(held.Close))
-                from relays in toSeq(Enumerable.Range(0, wiring.Count)).MapM(_ => DocumentEdits.Add(document, new Relay()))
-                from wired in wires.MapM(wire => DocumentEdits.Connect(relays[wire.From], relays[wire.To], ActionList.Empty))
+                let relays = toSeq(Enumerable.Range(0, wiring.Count)).Map(static _ => new Relay()).Strict()
+                from placed in DocumentEdit.Apply(document, new VerbNoun("Place", "Relays"), relays.Map(static relay => (DocumentEdit)new DocumentEdit.Place(new ObjectSource.Instance(relay), PointF.Empty)))
+                from wired in DocumentEdit.Apply(document, new VerbNoun("Wire", "Relays"), wires.Map(wire => (DocumentEdit)new DocumentEdit.Wire(new WireEdit.Connect(relays[wire.From], relays[wire.To]))))
                 select (WireGraph.Of(document.Objects.Connectivity), relays.Map(static relay => relay.InstanceId).Strict())).Bracket());
             Seq<Set<int>> reach = Range(0, wiring.Count).Fold(
                 toSeq(Enumerable.Range(0, wiring.Count)).Map(source => toSet(wires.Filter(wire => wire.From == source).Map(static wire => wire.To))).Strict(),
@@ -40,7 +42,7 @@ public sealed class GraphTests {
             Assert.Equal(ranks, ids.Map(id => graph.Ranks[id]));
             Assert.Equal(
                 toHashSet(component.Filter(static members => members.Count > 1).Map(members => members.Map(member => ids[member]))),
-                toHashSet(graph.Graph.Cycles.Map(static members => toSet(members))));
+                toHashSet(graph.Cycles.Map(static members => toSet(members))));
             Assert.Equal(
                 toHashSet(wires.Filter(wire => !component[wire.From].Contains(wire.To)
                         && toSeq(Enumerable.Range(0, wiring.Count)).Exists(via => !component[via].Contains(wire.From) && !component[via].Contains(wire.To) && reach[wire.From].Contains(via) && reach[via].Contains(wire.To)))

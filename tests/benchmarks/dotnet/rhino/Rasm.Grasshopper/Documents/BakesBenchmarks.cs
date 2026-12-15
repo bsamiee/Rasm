@@ -2,12 +2,12 @@ using System.Collections.Generic;
 using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Grasshopper2.Data;
-using Grasshopper2.Parameters.Special;
 using Rasm.Benchmarking;
-using Rasm.Grasshopper.Components;
+using Rasm.Grasshopper.Documents;
+using Rasm.RhinoCommon.Host;
 using Rhino.FileIO;
 
-namespace Rasm.Grasshopper.Benchmarks.Components;
+namespace Rasm.Grasshopper.Benchmarks.Documents;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ public sealed record BakesCase(string Name, int Items, BakesRegime Regime) {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Components")]
+[BenchmarkCategory("Documents")]
 public class BakesBenchmarks : IDisposable {
     private static readonly Guid s_process = new(0x5241534d, 0x0042, 0x0041, 0x4b, 0x45, 0, 0, 0, 0, 0, 1);
     private Tree<Point3d>? _anchors;
@@ -82,7 +82,7 @@ public class BakesBenchmarks : IDisposable {
         });
 
     private Seq<Guid> Reconciled(File3dm target)
-        => RhinoBenchHost.Run(Bakes.Reconcile(target, "Facade Anchors", s_process, ProceduralFixtures.Required(_anchors), StashOverwriteMode.Overwrite));
+        => RhinoBenchHost.Run(new Bake("Facade Anchors", s_process, ProceduralFixtures.Required(_anchors)).Into(target));
 
     private T WithBake<T>(Func<File3dm, Seq<Guid>, T> read) {
         using File3dm? fresh = _baked is null ? new File3dm() : null;

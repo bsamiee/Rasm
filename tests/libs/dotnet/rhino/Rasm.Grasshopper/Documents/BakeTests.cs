@@ -5,15 +5,16 @@ using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.Types.Assistant;
-using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Data;
-using Rasm.RhinoCommon;
+using Rasm.Grasshopper.Documents;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Host;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.FileIO;
 using Xunit;
 
-namespace Rasm.Grasshopper.Tests.Components;
+namespace Rasm.Grasshopper.Tests.Documents;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -27,15 +28,15 @@ public sealed class BakeTests {
         => await RhinoHost.RunAsync(RhinoHost.Headless(static target =>
             from process in IO.lift(Guid.NewGuid)
             from other in IO.lift(Guid.NewGuid)
-            from first in Bakes.Reconcile(target, "span", process, Points(3, 7), StashOverwriteMode.Overwrite)
-            from unrelated in Bakes.Reconcile(target, "other", other, Points(29), StashOverwriteMode.Overwrite)
-            from second in Bakes.Reconcile(target, "span", process, Points(13), StashOverwriteMode.Overwrite)
+            from first in new Bake("span", process, Points(3, 7)).Into(target)
+            from unrelated in new Bake("other", other, Points(29)).Into(target)
+            from second in new Bake("span", process, Points(13)).Into(target)
             select AssertLive(target, first, second, unrelated)));
 
     [Fact]
     public async Task RhinoBakeRecordsOneUndoForAllOfItsObjects() {
         (Seq<string> descriptions, bool undone, int objects) = await RhinoHost.RunAsync(RhinoHost.Headless(static target =>
-            from written in Bakes.Reconcile(target, "span", Guid.NewGuid(), Points(3, 7, 11), StashOverwriteMode.Overwrite)
+            from written in new Bake("span", Guid.NewGuid(), Points(3, 7, 11)).Into(target)
             let records = toSeq(target.GetUndoRecords()).Map(static record => record.Description).Strict()
             from reverted in IO.lift(target.Undo)
             select (records, reverted, target.Objects.ObjectCount(new ObjectEnumeratorSettings()))));
@@ -54,13 +55,13 @@ public sealed class BakeTests {
             using MorphControl morph = new(axis, axis);
             Assert.True(TypeAssistantServer.Register(new MorphAssistant()));
             Guid process = Guid.NewGuid();
-            Seq<Guid> originals = Bakes.Reconcile(target, "span", process, Points(3, 7), StashOverwriteMode.Overwrite).Run();
-            Fin<Seq<Guid>> refused = Bakes.Reconcile(target, "span", process, Garden.TreeFromList([morph]), StashOverwriteMode.Overwrite).RunSafe();
+            Seq<Guid> originals = new Bake("span", process, Points(3, 7)).Into(target).Run();
+            Fin<Seq<Guid>> refused = new Bake("span", process, Garden.TreeFromList([morph])).Into(target).RunSafe();
 
             Assert.True(Assert.IsType<Fin<Seq<Guid>>.Fail>(refused).Error.HasException<NotSupportedException>());
             Assert.Equal(2, target.Objects.Count);
             Assert.Equal(Seq(3d, 7d), originals.Map(id => Assert.IsType<Point>(target.Objects.FindId(id).Geometry).Location.X));
-        }).OnUiThread());
+        }).OnMainThread);
 
     [Fact]
     public Task AnUnkeyedBakeAddsObjectsAndLeavesTheCallerAttributesUntouched()
@@ -68,13 +69,13 @@ public sealed class BakeTests {
             using File3dm target = new();
             using ObjectAttributes attributes = new() { Name = "source" };
             UserPattern user = new() { Name = "baked" };
-            Guid prior = Assert.Single(Bakes.Reconcile(target, "first", Guid.Empty, Points(3), StashOverwriteMode.Overwrite, user, attributes: Some(attributes)).Run());
-            Guid added = Assert.Single(Bakes.Reconcile(target, "second", Guid.Empty, Points(7), StashOverwriteMode.Overwrite, user, attributes: Some(attributes)).Run());
+            Guid prior = Assert.Single(new Bake("first", Guid.Empty, Points(3)) { Pattern = user, Fallback = Some(attributes) }.Into(target).Run());
+            Guid added = Assert.Single(new Bake("second", Guid.Empty, Points(7)) { Pattern = user, Fallback = Some(attributes) }.Into(target).Run());
             Assert.Equal("source", attributes.Name);
             Assert.Equal("baked", target.Objects.FindId(added).Attributes.Name);
             Assert.Equal(3d, Assert.IsType<Point>(target.Objects.FindId(prior).Geometry).Location.X);
             Assert.Equal(7d, Assert.IsType<Point>(target.Objects.FindId(added).Geometry).Location.X);
-        }).OnUiThread());
+        }).OnMainThread);
 
     [Theory]
     [InlineData(StashOverwriteMode.Overwrite, 1, new[] { 31d }, new[] { BakeDataState.Valid })]
@@ -84,7 +85,7 @@ public sealed class BakeTests {
         (BakeDataState changed, Seq<(double X, BakeDataState State)> held, int count) = await RhinoHost.RunAsync(IO.lift(() => {
             using File3dm target = new();
             Guid process = Guid.NewGuid();
-            Guid original = Assert.Single(Bakes.Reconcile(target, "span", process, Points(3), StashOverwriteMode.Overwrite).Run());
+            Guid original = Assert.Single(new Bake("span", process, Points(3)).Into(target).Run());
             using ObjectAttributes attributes = target.Objects.FindId(original).Attributes.Duplicate();
             using Point moved = new(new Point3d(13, 0, 0));
             attributes.UserDictionary.Set(BakeKey.BakeObjectHash, (moved.DataCRC(0u) ^ 1u).ToString(CultureInfo.InvariantCulture));
@@ -94,9 +95,9 @@ public sealed class BakeTests {
             File3dmObject editedObject = target.Objects.FindId(edited);
             editedObject.Attributes.UserDictionary.Set(BakeKey.BakeObjectGuid, edited);
             BakeDataState expired = BakeKey.HarvestFromObject(editedObject, out _);
-            Seq<Guid> written = Bakes.Reconcile(target, "span", process, Points(31), mode).Run();
+            Seq<Guid> written = new Bake("span", process, Points(31)) { Edited = mode }.Into(target).Run();
             return (expired, toSeq(Conversions.Rows(target.Objects).Map(static obj => (Assert.IsType<Point>(obj.Geometry).Location.X, BakeKey.HarvestFromObject(obj, out _))).OrderBy(static row => row.X)).Strict(), written.Count);
-        }).OnUiThread());
+        }).OnMainThread);
         Assert.Equal(BakeDataState.Expired, changed);
         Assert.Equal(writtenCount, count);
         Assert.Equal(toSeq(expectedPoints.Zip(expectedStates)), held);
@@ -107,18 +108,18 @@ public sealed class BakeTests {
         (Seq<(int Twig, int Item, int Part, double X)> slots, string? label) = await RhinoHost.RunAsync(IO.lift(static () => {
             using File3dm target = new();
             Guid process = Guid.NewGuid();
-            MetaName labelKey = MetaName.Create("Label");
-            MetaData meta = labelKey.Write(new MetaData(), "brace").ThrowIfFail();
+            MetaField<string> label = new(MetaName.Create("Label"));
+            MetaData meta = label.Write(new MetaData(), "brace").ThrowIfFail();
             ITree desired = Garden.TreeFromArrays([[new Point3d(3, 0, 0)], [new Point3d(7, 0, 0), new Point3d(11, 0, 0)]],
                 [[meta], [meta, meta]]);
-            Seq<Guid> ids = Bakes.Reconcile(target, "span", process, desired, StashOverwriteMode.Overwrite).Run();
+            Seq<Guid> ids = new Bake("span", process, desired).Into(target).Run();
             return (ids.Map(id => {
                 File3dmObject obj = target.Objects.FindId(id);
                 Assert.Equal(BakeDataState.Valid, BakeKey.HarvestFromObject(obj, out BakeKey key));
                 Assert.Equal(process, key.ProcessGuid);
                 return (key.TwigIndex, key.ItemIndex, key.PartIndex, Assert.IsType<Point>(obj.Geometry).Location.X);
-            }).Strict(), target.Objects.FindId(ids[0]).Attributes.GetUserString(labelKey.ToString()));
-        }).OnUiThread());
+            }).Strict(), target.Objects.FindId(ids[0]).Attributes.GetUserString(label.Name.ToString()));
+        }).OnMainThread);
         Assert.Equal(Seq((0, 0, 0, 3d), (1, 0, 0, 7d), (1, 1, 0, 11d)), slots);
         Assert.Equal("brace", label);
     }

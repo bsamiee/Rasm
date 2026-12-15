@@ -2,13 +2,14 @@ using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using QuikGraph;
 using Rasm.Benchmarking;
-using Rasm.Grasshopper.Doc;
+using Rasm.Grasshopper.Documents;
+using Rasm.RhinoCommon.Host;
 
-namespace Rasm.Grasshopper.Benchmarks.Doc;
+namespace Rasm.Grasshopper.Benchmarks.Documents;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Doc")]
+[BenchmarkCategory("Documents")]
 public class WireGraphBenchmarks {
     private Ladder? _ladder;
     private WireGraph? _graph;
@@ -38,7 +39,7 @@ public class WireGraphBenchmarks {
         try {
             _ = Checked();
         } finally {
-            _ = RhinoBenchHost.OnUiThread(() => _ladder?.Document.Close());
+            _ = RhinoBenchHost.OnMainThread(() => _ladder?.Document.Close());
         }
     }
 
