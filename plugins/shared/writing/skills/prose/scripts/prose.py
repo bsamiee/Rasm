@@ -211,9 +211,16 @@ class _Grammar(msgspec.Struct, frozen=True, gc=False):
         def span(node: tree_sitter.Node, /) -> bytes:
             return raw[node.start_byte : node.end_byte]
 
+        def erred(node: tree_sitter.Node | None, /) -> bool:
+            return node is not None and (node.is_error or erred(node.parent) or ((left := node.prev_sibling) is not None and left.is_error and left.end_byte == node.start_byte))
+
         c_rows = {n.start_point.row for n in cap.get("comment", ()) if ok(n)}
         loose = (
-            *((n.start_point.row, span(n).decode()) for n in cap.get("comment", ()) if self.strict and not (ok(n) and not span(n).startswith(f"{self.marker}{self.marker[-1]}".encode()))),
+            *(
+                (n.start_point.row, span(n).decode())
+                for n in cap.get("comment", ())
+                if self.strict and not erred(n) and not (ok(n) and not span(n).startswith(f"{self.marker}{self.marker[-1]}".encode()))
+            ),
             *((n.start_point.row, found["comment"]) for n in cap.get("argument", ()) if b'"' not in (body := span(n)) and (found := _DIRECTIVE_ARGUMENT.search(body.decode()))),
         )
         refused = {
