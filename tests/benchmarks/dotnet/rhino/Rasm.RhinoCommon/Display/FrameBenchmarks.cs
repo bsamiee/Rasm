@@ -6,7 +6,7 @@ using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.RhinoCommon.Viewport.Camera;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Viewport.Depth;
 using Rhino;
 using Rhino.Display;
@@ -60,10 +60,9 @@ public class FrameBenchmarks {
 
     [Benchmark]
     [BenchmarkCategory("Render")]
-    public Memory2D<byte> Overlays() {
-        return RhinoBenchHost.Run(FrameOverlay.Draw(ProceduralFixtures.Required(_document), ProceduralFixtures.Required(_camera), _displayMode,
+    public Memory2D<byte> Overlays()
+        => RhinoBenchHost.Run(FrameOverlay.Draw(ProceduralFixtures.Required(_document), ProceduralFixtures.Required(_camera), _displayMode,
             OverlayFeatures.Curves | OverlayFeatures.MeshWires | OverlayFeatures.Edges, new OverlayFormat.Coverage()));
-    }
 
     [GlobalCleanup]
     public void Verify() {

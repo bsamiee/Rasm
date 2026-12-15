@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.Threading;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
+using Rhino.PlugIns;
 using Rhino.Runtime;
 using Rhino.Runtime.InProcess;
 
@@ -151,6 +153,17 @@ internal static partial class RhinoProcess {
         }));
 
     internal static IO<Unit> Closed(RhinoDoc doc) => IO.lift(() => RhinoPlatform.Close(doc, HostKind));
+
+    // --- [SESSIONS]
+
+    internal static IO<Unit> Bound(Either<Skin, PlugIn> host) => use(Session.Bind(host, typeof(RhinoProcess).Assembly, NullLogger.Instance), static _ => Session.Close);
+
+    internal static IO<Unit> Native
+        => from id in IO.lift(static () => PlugIn.IdFromName("Grasshopper2"))
+           from loaded in Products.Accepted(() => PlugIn.LoadPlugIn(id))
+           from plugIn in IO.lift(() => Conversions.Required(PlugIn.Find(id)))
+           from bound in Bound(plugIn)
+           select bound;
 
     // --- [ENTRY]
 

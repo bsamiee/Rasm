@@ -1,10 +1,8 @@
 using System.Runtime.InteropServices;
-using Microsoft.Extensions.Logging.Abstractions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.FileIO;
-using Rhino.PlugIns;
 using Rhino.Runtime;
 using Xunit;
 using Xunit.MicrosoftTestingPlatform;
@@ -51,17 +49,9 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
 
     public static async Task<T> RunAsync<T>(IO<T> effect) => (await RunSafeAsync(effect).ConfigureAwait(false)).ThrowIfFail();
 
-    public static IO<T> Bound<T>(IO<T> body)
-        => use(Session.Bind(new TestSkin(), typeof(RhinoHost).Assembly, NullLogger.Instance), static _ => Session.Close)
-            .Bind(_ => body).Bracket().OnMainThread;
+    public static IO<T> Bound<T>(IO<T> body) => RhinoProcess.Bound(new TestSkin()).Bind(_ => body).Bracket().OnMainThread;
 
-    public static IO<T> Native<T>(IO<T> body)
-        => (from id in IO.lift(static () => PlugIn.IdFromName("Grasshopper2"))
-            from loaded in Products.Accepted(() => PlugIn.LoadPlugIn(id))
-            from plugIn in IO.lift(() => Conversions.Required(PlugIn.Find(id)))
-            from session in use(Session.Bind(plugIn, typeof(RhinoHost).Assembly, NullLogger.Instance), static _ => Session.Close)
-            from result in body
-            select result).Bracket().OnMainThread;
+    public static IO<T> Native<T>(IO<T> body) => RhinoProcess.Native.Bind(_ => body).Bracket().OnMainThread;
 
     internal static IO<Unit> CancelBeforeResume(CancellationTokenSource source)
         => IO.liftAsync(async () => {

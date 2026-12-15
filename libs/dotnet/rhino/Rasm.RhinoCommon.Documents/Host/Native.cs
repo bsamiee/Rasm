@@ -33,7 +33,7 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
         rasm_rhino_session* opened = null;
         rasm_rhino_status status = DocumentNative.rasm_rhino_open(product, &opened);
         held.SetHandle((nint)opened);
-        return status.ToFin(product, held);
+        return status.ToFin(product, held).MapFail(refusal => fun(held.Dispose)().Return(refusal));
     }
 
     protected override bool ReleaseHandle() {
@@ -126,9 +126,9 @@ public static unsafe class Native {
         => Called(subject, entry, default, held).Bind(made => Products.Checked<T>(Interop.CreateFromNativePointer(made), subject));
 
     public static Fin<Seq<T>> Rows<TRow, T>(object subject, Func<TRow, T> read, NativeEntry<rasm_rhino_rows> entry, params ReadOnlySpan<object?> held) where TRow : unmanaged {
-        StrongBox<Fin<Seq<T>>> result = new(Fault.Of(RhinoReason.Missing, subject));
+        Atom<Fin<Seq<T>>> result = Atom<Fin<Seq<T>>>(Fault.Of(RhinoReason.Missing, subject));
         using GCHandle<Action<nint, nuint>> retained = new((rows, count) =>
-            result.Value = Try.lift(() => toSeq(new ReadOnlySpan<TRow>((void*)rows, checked((int)count)).ToArray()).Map(read).Strict()).Run());
+            result.Swap(_ => Try.lift(() => toSeq(new ReadOnlySpan<TRow>((void*)rows, checked((int)count)).ToArray()).Map(read).Strict()).Run()));
         return Called(subject, entry, new rasm_rhino_rows { context = (void*)GCHandle<Action<nint, nuint>>.ToIntPtr(retained), receive = &Delivered }, held)
             .Bind(_ => result.Value);
     }

@@ -24,13 +24,13 @@ public static class Session {
         public JoinableTaskFactory Starting { get; } = Pending.Context.CreateFactory(Pending);
     }
 
-    private static readonly Lazy<Fin<JoinableTaskContext>> s_threading = new(static () => new JoinableTaskContext());
+    private static readonly Lazy<JoinableTaskContext> s_threading = new(static () => new JoinableTaskContext());
     private static readonly Atom<(Option<Bound> Current, Option<Bound> Closing)> s_state = Atom((Current: Option<Bound>.None, Closing: Option<Bound>.None));
 
     private static IO<JoinableTaskContext> Threading
-        => IO.liftVAsync(static async environment => (s_threading.IsValueCreated || RhinoApp.IsOnMainThread
+        => IO.liftVAsync(static async environment => s_threading.IsValueCreated || RhinoApp.IsOnMainThread
             ? s_threading.Value
-            : await Application.Instance.InvokeAsync(static () => s_threading.Value).WaitAsync(environment.Token).ConfigureAwait(false)).ThrowIfFail());
+            : await Application.Instance.InvokeAsync(static () => s_threading.Value).WaitAsync(environment.Token).ConfigureAwait(false));
 
     private static Fin<Bound> Current => s_state.Value.Current.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(Session)));
 
@@ -103,8 +103,7 @@ public static class Session {
                return await Ran(work, environment.Token).ConfigureAwait(false);
            }, environment.Token);
 
-    internal static Fin<T> Joined<T>(IO<T> work)
-        => (s_threading.IsValueCreated ? s_threading.Value : Threading.RunSafe()).Bind(threading => threading.Factory.Run(() => Ran(work, CancellationToken.None)));
+    internal static Fin<T> Joined<T>(IO<T> work) => Threading.RunSafe().Bind(threading => threading.Factory.Run(() => Ran(work, CancellationToken.None)));
 
     private static Task<Fin<T>> Ran<T>(IO<T> work, CancellationToken token) => IO.liftVAsync(() => work.RunAsync(token)).RunSafeAsync().AsTask();
 
@@ -118,15 +117,14 @@ public static class Session {
 
     extension<T>(IO<T> work) {
         public IO<T> OnMainThread
-            => IO.liftVAsync(environment => s_threading.IsValueCreated && s_threading.Value.Exists(static held => held.IsOnMainThread) ? work.RunAsync(environment) : Switched(work, environment));
+            => IO.liftVAsync(environment => s_threading.IsValueCreated && s_threading.Value.IsOnMainThread ? work.RunAsync(environment) : Switched(work, environment));
 
         public IO<T> Scoped(Option<EnvIO> scope = default)
             => IO.liftVAsync(environment => work.RunAsync((scope || s_state.Value.Current.Map(static bound => bound.Scope)).IfNone(environment)));
 
-        public IO<T> Scoped(Resources resources) => IO.liftVAsync(async environment => {
-            using EnvIO scope = EnvIO.New(resources, environment.Token, environment.Source, environment.SyncContext);
-            return await work.RunAsync(scope).ConfigureAwait(false);
-        });
+        public IO<T> Scoped(Resources resources)
+            => IO.env.Bind(environment => use(() => EnvIO.New(resources, environment.Token, environment.Source, environment.SyncContext))
+                .Bind(scope => IO.liftVAsync(_ => work.RunAsync(scope))).Bracket());
     }
 
     private static async ValueTask<T> Switched<T>(IO<T> work, EnvIO environment) {

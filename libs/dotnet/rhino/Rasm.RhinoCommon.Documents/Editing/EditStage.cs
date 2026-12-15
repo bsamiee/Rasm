@@ -1,6 +1,6 @@
-using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rhino.FileIO;
 using Rhino.Runtime;
 
@@ -22,24 +22,28 @@ public sealed record EditStage<T>(Func<T, IO<T>> Copy, Func<T, T, bool> Unchange
             : (this with { Unchanged = (prior, staged) => steps.ForAll(step => step.Holds.ForAll(holds => holds(prior))) && Unchanged(prior, staged) })
                 .Staged(live, staged => steps.Map(static (step, index) => (Step: step, Index: index))
                     .FoldM((Current: staged, Versions: Seq(staged)), (edit, entry) =>
-                        from next in Products.Retained(live, Products.OnGeometry(edit.Current is GeometryBase geometry ? [geometry] : [],
+                        Products.OnGeometry(edit.Current is GeometryBase geometry ? [geometry] : [],
                                 IO.lift(() => entry.Step.Holds.Exists(holds => holds(edit.Current))).Bind(skipped => skipped ? IO.pure(edit.Current) : entry.Step.Run(edit.Current)))
-                            | @catch(static error => !error.Is(Errors.Cancelled), error => IO.fail<T>(Indexed(error, entry.Step.Subject, entry.Index))))
-                        select (Current: next, Versions: ReferenceEquals(edit.Current, next) ? edit.Versions : edit.Versions.Add(next)))
+                            .Map(next => (Current: next, Versions: ReferenceEquals(edit.Current, next) ? edit.Versions : edit.Versions.Add(next)))
+                        | @catch(error => Dropped(live, edit.Versions)
+                            >> IO.fail<(T Current, Seq<T> Versions)>(error.Is(Errors.Cancelled) ? error : Indexed(error, entry.Step.Subject, entry.Index))))
                     .Map(static edited => (edited.Current, edited.Versions, unit)))
                 .Map(static edited => edited.Value));
 
     public IO<(T Value, TResult Result)> Apply<TResult>(T live, Func<T, IO<TResult>> edit)
-        => Staged(live, staged => edit(staged).Map(result => (staged, Seq(staged), result)));
+        => Staged(live, staged => edit(staged).Map(result => (staged, Seq(staged), result))
+            | @catch(error => Dropped(live, Seq(staged)) >> IO.fail<(T, Seq<T>, TResult)>(error)));
 
     private IO<(T Value, TResult Result)> Staged<TResult>(T live, Func<T, IO<(T Current, Seq<T> Versions, TResult Result)>> edit)
-        => (from staged in Products.Retained(live, Products.OnGeometry(live is GeometryBase source ? [source] : [], IO.pure(live).Bind(Copy)))
-            from edited in edit(staged)
-            from committed in Products.Retained(live, Products.OnGeometry(toSeq(new[] { live, edited.Current }.OfType<GeometryBase>()),
-                IO.lift(() => Unchanged(live, edited.Current)).Bind(unchanged => unchanged ? IO.pure(live) : Commit(live, edited.Current))))
-            from released in Products.Each(toSeq(edited.Versions.Reverse().DistinctBy(static value => value, ReferenceEqualityComparer.Instance))
-                .Filter(value => value is IDisposable && !ReferenceEquals(value, committed) && !ReferenceEquals(value, live)).Map(static value => release(value)))
-            select (committed, edited.Result)).BracketFail();
+        => from staged in Products.OnGeometry(live is GeometryBase source ? [source] : [], Copy(live))
+           from edited in edit(staged)
+           from committed in Products.OnGeometry(toSeq(new[] { live, edited.Current }.OfType<GeometryBase>()),
+                   IO.lift(() => Unchanged(live, edited.Current)).Bind(unchanged => unchanged ? IO.pure(live) : Commit(live, edited.Current)))
+               | @catch(error => Dropped(live, edited.Versions) >> IO.fail<T>(error))
+           from dropped in Dropped(live, edited.Versions.Filter(version => !ReferenceEquals(version, committed)))
+           select (committed, edited.Result);
+
+    private static IO<Unit> Dropped(T live, Seq<T> versions) => IO.lift(() => Products.Disposed(versions.Filter(version => !ReferenceEquals(version, live))));
 
     private static Fault<RhinoReason> Indexed(Error error, object subject, int index)
         => error.Count is 1 && error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault
@@ -76,31 +80,33 @@ public static class Step {
 
     public static Step<T> Transformed<T>(Transform xform) where T : GeometryBase
         => new(copy =>
-            from shape in copy is Curve or Surface && xform.SimilarityType is TransformSimilarityType.NotSimilarity ? Products.Retained(copy, Deformed(copy, None)) : IO.pure(copy)
+            from shape in copy is Curve or Surface && xform.SimilarityType is TransformSimilarityType.NotSimilarity ? Deformed(copy, None) : IO.pure(copy)
             let reversed = xform.Determinant < 0d && shape switch {
                 Brep brep => brep.SolidOrientation is BrepSolidOrientation.Outward,
                 Mesh mesh => mesh.SolidOrientation() > 0,
                 SubD subdivision => subdivision.IsSolid,
                 _ => false,
             }
-            from moved in Products.Accepted(() => shape.Transform(xform))
-            from oriented in shape switch {
-                Brep brep when reversed && brep.SolidOrientation is BrepSolidOrientation.Inward => IO.lift(brep.Flip),
-                Mesh mesh when reversed => IO.lift(() => mesh.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true)),
-                SubD subdivision when reversed => Products.Accepted(subdivision.Flip),
-                _ => IO.pure(unit),
-            }
+            from oriented in (from moved in Products.Accepted(() => shape.Transform(xform))
+                              from flipped in shape switch {
+                                  Brep brep when reversed && brep.SolidOrientation is BrepSolidOrientation.Inward => IO.lift(brep.Flip),
+                                  Mesh mesh when reversed => IO.lift(() => mesh.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true)),
+                                  SubD subdivision when reversed => Products.Accepted(subdivision.Flip),
+                                  _ => IO.pure(unit),
+                              }
+                              select flipped)
+                | @catch(error => IO.lift(() => Products.Disposed(Seq(shape).Filter(made => !ReferenceEquals(made, copy)))) >> IO.fail<Unit>(error))
             select shape, xform);
 
     public static Step<T> Deformable<T>(Option<int> index = default) where T : GeometryBase => new(copy => Deformed(copy, index), index);
 
     private static IO<T> Deformed<T>(T copy, Option<int> index) where T : GeometryBase
-        => IO.lift(copy.MakeDeformable).Bind(ready => ready ? IO.pure(copy) : Products.Acquired(copy switch {
+        => IO.lift(copy.MakeDeformable).Bind(ready => ready ? IO.pure(copy) : Products.Transfer(copy switch {
             Extrusion extrusion => Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false)),
             Surface surface => Products.Of<GeometryBase>(surface.ToNurbsSurface),
             Curve curve => Products.Of<GeometryBase>(curve.ToNurbsCurve),
             _ => IO.fail<GeometryBase>(Fault.Of(RhinoReason.Unsupported, copy.ObjectType, index)),
-        }).Bind(static made => IO.lift(Conversions.Cast<T>(made))).BracketFail());
+        }, static made => IO.lift(Conversions.Cast<T>(made))));
 
     // --- [COMPONENTS]
 

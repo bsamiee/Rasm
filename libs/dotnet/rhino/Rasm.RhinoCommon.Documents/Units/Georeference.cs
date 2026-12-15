@@ -54,7 +54,7 @@ public sealed record EarthAnchor(EarthLocation Location, EarthCoordinateSystem D
                UndoRecords.Write(doc, nameof(RhinoDoc.EarthAnchorPoint), IO.pure(held), anchor => anchor.Write(doc), wanted)).As()
            select written;
 
-    private static Fin<EarthAnchor> Of(EarthAnchorPoint anchor)
+    internal static Fin<EarthAnchor> Of(EarthAnchorPoint anchor)
         => GeoCoordinate.From(anchor.EarthBasepointLatitude, anchor.EarthBasepointLongitude).Map(place => new EarthAnchor(
             new EarthLocation(place, UnitsNet.Length.FromMeters(Quantities.Exact(anchor.EarthBasepointElevation))), anchor.EarthBasepointElevationCoordinateSystem, anchor.GetModelCompass()) {
             Name = anchor.Name, Description = anchor.Description,

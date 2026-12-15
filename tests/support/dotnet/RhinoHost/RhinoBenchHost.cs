@@ -1,12 +1,10 @@
 using System.Runtime.InteropServices;
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Filters;
-using Microsoft.Extensions.Logging.Abstractions;
 using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
-using Rhino.PlugIns;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
@@ -34,12 +32,7 @@ public static class RhinoBenchHost {
 
     public static Unit OnMainThread(Action body) => Run(IO.lift(body).OnMainThread);
 
-    public static IO<Unit> Native
-        => (from id in IO.lift(static () => PlugIn.IdFromName("Grasshopper2"))
-            from loaded in Products.Accepted(() => PlugIn.LoadPlugIn(id))
-            from plugIn in IO.lift(() => Conversions.Required(PlugIn.Find(id)))
-            from session in use(Session.Bind(plugIn, typeof(RhinoBenchHost).Assembly, NullLogger.Instance), static _ => Session.Close)
-            select unit).OnMainThread;
+    public static IO<Unit> Native => RhinoProcess.Native.OnMainThread;
 
     // --- [DOCUMENTS]
 

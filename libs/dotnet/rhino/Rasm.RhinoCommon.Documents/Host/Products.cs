@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.Threading;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
 using Rhino.Runtime;
@@ -52,11 +53,10 @@ public static class Products {
         => IO.lift(() => Fault.Unless(call(), RhinoReason.Declined, (member, line)));
 
     public static IO<T> Copied<T>(T source, Action<T>? prepare = null) where T : GeometryBase
-        => OnGeometry([source],
-            (from copy in Acquired(IO.lift(() => Conversions.Required(source.Duplicate(), subject: source.ObjectType)))
-             from typed in IO.lift(Conversions.Cast<T>(copy, source.ObjectType))
-             from prepared in IO.lift(() => prepare?.Invoke(typed))
-             select typed).BracketFail());
+        => OnGeometry([source], Transfer(IO.lift(() => Conversions.Required(source.Duplicate(), subject: source.ObjectType)), copy =>
+            from typed in IO.lift(Conversions.Cast<T>(copy, source.ObjectType))
+            from prepared in IO.lift(() => prepare?.Invoke(typed))
+            select typed));
 
     public static IO<T> OnGeometry<T>(Seq<GeometryBase> sources, IO<T> work)
         => IO.lift(() => sources.Exists(static geometry => geometry.IsDocumentControlled)).Bind(held => held ? work.OnMainThread : work);
@@ -73,8 +73,12 @@ public static class Products {
         => Conversions.Required(Optional(products).Map(static rows => toSeq(rows).Strict()).Filter(rows => !required || !rows.IsEmpty), subject: caller)
             .Bind(rows => Each(rows, (row, index) => Checked<T>(row, caller, index)).MapFail(refusal => Discarded(rows, refusal)));
 
-    private static Error Discarded<T>(Seq<T> products, Error refusal)
-        => toSeq(products.OfType<IDisposable>()).Filter(static product => product is not CommonObject { IsDocumentControlled: true }).Iter(static product => product.Dispose()).Return(refusal);
+    private static Error Discarded<T>(Seq<T> products, Error refusal) => Disposed(products).Return(refusal);
+
+    internal static Unit Disposed<T>(Seq<T> products)
+        => toSeq(products.OfType<IDisposable>().Distinct(ReferenceEqualityComparer.Instance))
+            .Filter(static product => product is not CommonObject { IsDocumentControlled: true })
+            .Iter(static product => product.Dispose());
 
     // --- [SCOPES]
 
@@ -120,15 +124,14 @@ public static class Products {
     // --- [TRAVERSALS]
 
     public static Fin<Seq<T>> Each<TItem, T>(Seq<TItem> items, Func<TItem, int, Fin<T>> element)
-        => items.AsEnumerable().Select(element).ToArray() switch {
-            var all when System.Array.Exists(all, static held => held.IsFail) => Error.Many(toSeq(all.OfType<Fin<T>.Fail>().Select(static held => held.Error))),
-            var all => toSeq(System.Array.ConvertAll(all, static held => (T)held)),
+        => items.Map(element).Strict() switch {
+            var outcomes when outcomes.Exists(static outcome => outcome.IsFail) => Error.Many(outcomes.Choose(static outcome => outcome.Match(static _ => Option<Error>.None, static error => Some(error)))),
+            var outcomes => outcomes.Choose(static outcome => outcome.ToOption()),
         };
 
     public static IO<Seq<T>> Each<T>(Seq<IO<T>> effects)
-        => IO.lift(() => effects.FoldM((Fails: Seq<Error>(), Succs: Seq<T>()), static (state, effect) =>
-                effect.Match(value => (state.Fails, state.Succs.Add(value)), error => (state.Fails.Add(error), state.Succs))).As())
-            .Bind(static fold => fold.Bind(static state => state.Fails.IsEmpty ? IO.pure(state.Succs) : IO.fail<Seq<T>>(Error.Many(state.Fails))));
+        => effects.MapM(static effect => effect.Match(static value => Fin.Succ(value), static error => Fin.Fail<T>(error)))
+            .Bind(static outcomes => IO.lift(Each(outcomes, static (outcome, _) => outcome)));
 
     // --- [RELEASES]
 
@@ -149,11 +152,7 @@ public static class Products {
 
     extension<T>(Ref<T> cell) {
         public IO<T> Exchange(Func<T, T> next)
-            => atomicIO(() => {
-                T held = cell.Value;
-                cell.Value = next(held);
-                return held;
-            });
+            => atomicIO(() => (Held: cell.Value, Next: cell.Swap(next)).Held);
     }
 
     // --- [OWNERSHIP]
@@ -210,16 +209,20 @@ public static class Products {
             .Map(static held => held.Value).Uninterruptible();
 
     public static IO<TOut> Transfer<T, TOut>(Func<T?> make, Func<T, IO<TOut>> to, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class, IDisposable
-        => Acquired(IO.lift(() => Conversions.Required(make(), member: member, line: line))).Bind(to).BracketFail();
+        => Transfer(IO.lift(() => Conversions.Required(make(), member: member, line: line)), to);
 
-    public static IO<Seq<T>> Transfer<T>(Seq<IO<T>> products) where T : IDisposable => Transferred(products, static product => Acquired(product));
+    public static IO<TOut> Transfer<T, TOut>(IO<T> make, Func<T, IO<TOut>> to) where T : class, IDisposable
+        => make.Bind(product => to(product).BracketFail() | @catch(error => IO.lift(() => Disposed(Seq(product))) >> IO.fail<TOut>(error)));
 
-    public static IO<Seq<Option<T>>> Transfer<T>(Seq<IO<Option<T>>> products) where T : IDisposable => Transferred(products, static product => Acquired(product));
+    public static IO<Seq<T>> Transfer<T>(Seq<IO<T>> products) where T : IDisposable => Transferred(products, static product => Seq(product));
 
-    public static IO<Seq<Seq<T>>> Transfer<T>(Seq<IO<Seq<T>>> products) where T : IDisposable => Transferred(products, static product => Acquired(product));
+    public static IO<Seq<Option<T>>> Transfer<T>(Seq<IO<Option<T>>> products) where T : IDisposable => Transferred(products, static found => found.ToSeq());
 
-    private static IO<Seq<T>> Transferred<T>(Seq<IO<T>> products, Func<IO<T>, IO<T>> acquired)
-        => IO.env.Bind(environment => Each(products.Map(product => acquired(product.Scoped(Some(environment))))).BracketFail());
+    public static IO<Seq<Seq<T>>> Transfer<T>(Seq<IO<Seq<T>>> products) where T : IDisposable => Transferred(products, static rows => rows);
+
+    private static IO<Seq<TProduct>> Transferred<TProduct, T>(Seq<IO<TProduct>> products, Func<TProduct, Seq<T>> owned) where T : IDisposable
+        => products.MapM(static product => product.Match(static made => Fin.Succ(made), static error => Fin.Fail<TProduct>(error)))
+            .Bind(outcomes => IO.lift(Each(outcomes, static (outcome, _) => outcome).MapFail(error => Disposed(outcomes.Choose(static outcome => outcome.ToOption()).Bind(owned)).Return(error))));
 
     public static IO<T> Replace<T>(Ref<Option<Owned<T>>> slot, IO<T> body) => Replaced(body, owned => slot.Exchange(_ => Some(owned)));
 

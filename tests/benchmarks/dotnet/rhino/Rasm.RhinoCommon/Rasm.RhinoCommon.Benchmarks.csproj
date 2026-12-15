@@ -13,5 +13,6 @@
 
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
     </ItemGroup>
 </Project>

@@ -47,15 +47,18 @@ public static class Commits {
     // --- [REDRAW]
 
     public static IO<T> Drawn<T>(RhinoDoc doc, Redraw redraw, IO<T> body)
-        => IO.liftVAsync(environment => ((redraw, body.Scoped(Some(environment))) switch {
-            (Redraw.Silent, var scoped) => scoped,
-            (Redraw.View view, var scoped) => scoped.Finally(IO.lift(view.Target.Redraw)),
-            (Redraw.AllViews all, var scoped) => scoped.Finally(IO.lift(() => doc.Views.Redraw(all.Deferred))),
-            (Redraw.Overlays overlays, var scoped) => scoped.Finally(IO.lift(() =>
+        => IO.liftVAsync(environment => Redrawn(doc, redraw, body.Scoped(Some(environment))).RunAsync(CancellationToken.None));
+
+    private static IO<T> Redrawn<T>(RhinoDoc doc, Redraw redraw, IO<T> scoped)
+        => redraw switch {
+            Redraw.Silent => scoped,
+            Redraw.View view => scoped.Finally(IO.lift(view.Target.Redraw)),
+            Redraw.AllViews all => scoped.Finally(IO.lift(() => doc.Views.Redraw(all.Deferred))),
+            Redraw.Overlays overlays => scoped.Finally(IO.lift(() =>
                 overlays.Target.Match(Some: static view => Seq(view), None: () => toSeq(doc.Views.GetViewList(ViewTypeFilter.All))).Iter(static view => view.RedrawOverlays()))),
-            (Redraw.Suppressed suppressed, var scoped) => IO.lift(() => doc.Views.RedrawEnabled).Bind(prior =>
-                (IO.lift(() => doc.Views.EnableRedraw(enable: false, redrawDocument: false, redrawLayers: false)) >> scoped).Finally(Products.Each(Seq(
+            Redraw.Suppressed suppressed => IO.lift(() => doc.Views.RedrawEnabled).Bind(prior =>
+                (IO.lift(() => doc.Views.EnableRedraw(enable: false, redrawDocument: false, redrawLayers: false)) >> scoped).As().Finally(Products.Each(Seq(
                     IO.lift(() => doc.Views.EnableRedraw(prior, redrawDocument: false, suppressed.RepaintLayers)),
                     when(prior, IO.lift(() => doc.Views.Redraw(suppressed.Deferred))).As())))),
-        }).RunAsync(CancellationToken.None));
+        };
 }
