@@ -12,9 +12,10 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
     // --- [DERIVATION]
 
     private static readonly ParameterExpression s_state = Expression.Parameter(typeof(TState));
-    private static readonly Group<TState> s_expansion = Expanded(StateShape.Of<TState>());
+    private static readonly MethodInfo s_opened = ((Func<Opening, Seq<Row<TState>>>)Opened<object>).Method.GetGenericMethodDefinition();
+    private static readonly Lazy<Seq<Group<TState>>> s_derived = new(static () => Grouped(StateShape.Of<TState>()));
 
-    public static Seq<Group<TState>> Derived { get; } = Shaped(StateShape.Of<TState>());
+    public static Seq<Group<TState>> Derived => s_derived.Value;
 
     // --- [STATE]
 
@@ -25,121 +26,165 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
     // --- [LIFTING]
 
     public Group<TOuter> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull
-        => new(Rows.Map(Row<TOuter> (row) => row switch {
+        => Lifted(this, new Group<TOuter>(Rows.Map(Row<TOuter> (row) => row switch {
             Field<TState> field => field.Under(read, write),
             Command<TState> command => command.Under(read, write),
-            Display<TState> display => new Display<TOuter>((outer, spot) => read(outer).Bind(state => display.View(state, spot))) {
-                Name = display.Name, Help = display.Help, Icon = display.Icon, Keys = display.Keys, Arrangement = display.Arrangement,
-                Shown = outer => read(outer).Exists(display.Shown),
-            },
+            Display<TState> display => Lifted(display, new Display<TOuter>((outer, spot) => read(outer).Bind(state => display.View(state, spot))), read),
             Group<TState> group => group.Under(read, write),
         })) {
-            Name = Name, Help = Help, Icon = Icon, Keys = Keys, Arrangement = Arrangement, Shown = outer => read(outer).Exists(Shown),
             On = On.Map(on => on.Under(read, write)),
             Actions = Actions.Map(action => action.Under(read, write)),
             Folded = Folded,
-        };
+        }, read);
+
+    internal static TRow Lifted<TOuter, TRow>(Row<TState> row, TRow lifted, Func<TOuter, Option<TState>> read) where TOuter : notnull where TRow : Row<TOuter>
+        => (TRow)(((Row<TOuter>)lifted) with {
+            Name = row.Name,
+            Help = row.Help,
+            Icon = row.Icon,
+            Keys = row.Keys,
+            Arrangement = row.Arrangement,
+            Shown = outer => read(outer).Exists(row.Shown),
+        });
 
     // --- [SHAPES]
 
-    private static Seq<Group<TState>> Shaped(StateShape shape)
+    private static Seq<Group<TState>> Grouped(StateShape shape)
         => shape switch {
             StateShape.Record { Members: var members }
-                => Seq(new Group<TState>(members.Filter(static member => member.Shape is not StateShape.Record).Bind(Membered))).Filter(static group => !group.Rows.IsEmpty)
-                + members.Filter(static member => member.Shape is StateShape.Record).Bind(Membered).Choose(static Option<Group<TState>> (row) => row switch {
-                    Group<TState> group => group,
-                    Field<TState> or Command<TState> or Display<TState> => None,
-                }),
-            StateShape.Cases { Instances: var instances } => [new Group<TState>(Rowed(new Field<TState, TState>(Property.Of<TState, TState>(static state => state) with {
-                Domain = _ => new Domain<TState>.Offered(instances.Choose(static item => item is TState held ? Some(held) : None)),
-            }), shape))],
-            StateShape.Value or StateShape.Choice or StateShape.Sequence or StateShape.Optional => [new Group<TState>(Rowed(Of(static state => state), shape))],
+                => Seq(new Group<TState>(members.Filter(static member => member.Shape is not StateShape.Record).Bind(Membered([typeof(TState)]))))
+                        .Filter(static group => !group.Rows.IsEmpty)
+                    + members.Filter(static member => member.Shape is StateShape.Record).Bind(Membered([typeof(TState)])).Choose(static row => row switch {
+                        Group<TState> group => Some(group),
+                        Field<TState> or Command<TState> or Display<TState> => None,
+                    }),
+            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Optional => [new Group<TState>(Whole(shape, []))],
         };
 
-    private static Group<TState> Expanded(StateShape shape)
-        => new((shape, typeof(TState)) switch {
-            (StateShape.Record { Members: var members }, _) => members.Bind(Membered),
-            (StateShape.Cases { Of: var cases }, _) => cases.Bind(static held => Dispatched(nameof(Cased), [held.Shape.Type], held.Name)),
-            (StateShape.Optional { Of: var inner }, _) => Dispatched(nameof(Opened), [inner.Type]),
-            (StateShape.Sequence, { IsGenericType: true } map)
-                when map.GetGenericTypeDefinition() == typeof(HashMap<,>) && StateShape.Of(map.GetGenericArguments()[0]) is StateShape.Choice { Items: var keys }
-                => Dispatched(nameof(Keyed), map.GetGenericArguments(), keys),
-            (StateShape.Sequence or StateShape.Value or StateShape.Choice, _) => Seq<Row<TState>>(),
-        });
-
-    private static Seq<Row<TState>> Membered(StateShape.Member member)
-        => member.Info.ToSeq().Bind(info => Dispatched(
-            nameof(Accessed),
-            [member.Shape.Type],
-            Expression.Lambda(typeof(Func<,>).MakeGenericType(typeof(TState), member.Shape.Type), Expression.MakeMemberAccess(s_state, info), s_state),
-            member.Shape));
-
-    private static Seq<Row<TState>> Accessed<T>(Expression<Func<TState, T>> access, StateShape shape) where T : notnull => Rowed(Of(access), shape);
-
-    private static Seq<Row<TState>> Rowed<T>(Field<TState, T> field, StateShape shape) where T : notnull {
-        Group<TState> nested = Group<T>.s_expansion.Under<TState>(
-            field.Member.Read,
-            field.Member.Write.IfNone(() => (_, _) => FinFail<TState>(Fault.Of(UIReason.Derived, field.Member.Key))));
-        return (shape, typeof(T)) switch {
-            (StateShape.Record, _) => [nested with { Name = field.Member.Name, Help = field.Member.Help }],
-            (StateShape.Sequence, { IsGenericType: true } listed) when listed.GetGenericTypeDefinition() == typeof(Seq<>)
-                => Dispatched(nameof(Listed), listed.GetGenericArguments(), field.Member),
-            (StateShape.Value or StateShape.Choice, _) => [field],
-            (StateShape.Cases or StateShape.Optional or StateShape.Sequence, _) => Seq<Row<TState>>(field) + nested.Rows,
+    private static Seq<Row<TState>> Whole(StateShape shape, Seq<Type> path)
+        => shape switch {
+            StateShape.Record => Expanded(shape, path),
+            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Optional => Rowed(Rooted(shape), shape, path),
         };
-    }
 
-    // --- [CASES]
+    private static Field<TState, TState> Rooted(StateShape shape)
+        => (shape switch {
+            StateShape.Choice { Items: var items } => Some(items.Map(static item => item.Item)),
+            StateShape.Cases { Instances: var instances } => Some(instances),
+            StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Optional => None,
+        })
+            .Map(static items => new Domain<TState>.Offered(items.Choose(static item => item is TState held ? Some(held) : None)))
+            .Fold(Of(static state => state), static (field, offered) => field with { Member = field.Member with { Domain = _ => offered } });
 
-    private static Seq<Row<TState>> Listed<T>(object member) where T : notnull
-        => member switch {
-            Property<TState, Seq<T>> held => [new Items<TState, T>(held)],
+    private static Seq<Row<TState>> Expanded(StateShape shape, Seq<Type> path)
+        => path.Exists(static seen => seen == typeof(TState)) ? [] : Spread(shape, path.Add(typeof(TState)));
+
+    private static Seq<Row<TState>> Spread(StateShape shape, Seq<Type> path)
+        => shape switch {
+            StateShape.Record { Members: var members } => members.Bind(Membered(path)),
+            StateShape.Cases { Of: var cases } => cases.Bind(held => Open(held.Shape.Type, new Opening.Case(held.Name, held.Shape, path))),
+            StateShape.Optional { Of: var inner } => Open(inner.Type, new Opening.Inner(inner, path)),
+            StateShape.Sequence => typeof(TState) switch {
+                { IsConstructedGenericType: true, GenericTypeArguments: [var key, var value] } map
+                    when map.GetGenericTypeDefinition() is var definition
+                        && (definition == typeof(HashMap<,>) || definition == typeof(Map<,>))
+                        && StateShape.Of(key) is StateShape.Choice { Items: var keys }
+                    => Open(key, new Opening.Keyed(value, keys)),
+                _ => [],
+            },
+            StateShape.Value or StateShape.Choice => [],
+        };
+
+    private static Func<StateShape.Member, Seq<Row<TState>>> Membered(Seq<Type> path)
+        => member => member.Info.ToSeq().Bind(info => Open(member.Shape.Type, new Opening.Member(info, member.Shape, path)));
+
+    private static Seq<Row<TState>> Rowed<T>(Field<TState, T> field, StateShape shape, Seq<Type> path) where T : notnull
+        => shape switch {
+            StateShape.Record => [Nested(field, shape, path) with { Name = field.Member.Name, Help = field.Member.Help }],
+            StateShape.Sequence { Element.Type: var element } => Open(element, new Opening.Listed(field.Member)) switch {
+                { IsEmpty: true } => [field, .. Nested(field, shape, path).Rows],
+                var items => items,
+            },
+            StateShape.Value or StateShape.Choice => [field],
+            StateShape.Cases or StateShape.Optional => [field, .. Nested(field, shape, path).Rows],
+        };
+
+    private static Group<TState> Nested<T>(Field<TState, T> field, StateShape shape, Seq<Type> path) where T : notnull
+        => new Group<T>(Group<T>.Expanded(shape, path)).Under(field.Member.Read, field.Member.Write.IfNone(() => (_, _) => Fault.Of(UIReason.Derived, field.Member.Key)));
+
+    // --- [OPENINGS]
+
+    private static Seq<Row<TState>> Open(Type type, Opening opening)
+        => s_opened.MakeGenericMethod(type).Invoke(null, [opening]) switch {
+            Seq<Row<TState>> rows => rows,
             _ => [],
         };
 
-    private static Seq<Row<TState>> Cased<TCase>(string name) where TCase : notnull, TState
-        => Group<TCase>.s_expansion switch {
-            { Rows.IsEmpty: false } expansion
-                => [expansion.Under<TState>(static state => state is TCase held ? Some(held) : None, static (_, held) => FinSucc<TState>(held)) with { Name = name }],
-            _ => [],
-        };
+    private static Seq<Row<TState>> Opened<T>(Opening opening) where T : notnull => opening.Read<T>();
 
-    private static Seq<Row<TState>> Opened<TInner>() where TInner : notnull
-        => new Group<TInner>(Group<TInner>.Derived.Bind(static group => group switch {
-                { Name.IsSome: true } => Seq<Row<TInner>>(group),
-            _ => group.Rows,
-        }))
-            .Under<TState>(
-                static state => state switch {
-                    Option<TInner> held => held,
-                    TInner held => Some(held),
+    private abstract record Opening {
+        internal abstract Seq<Row<TState>> Read<T>() where T : notnull;
+
+        internal sealed record Member(MemberInfo Info, StateShape Shape, Seq<Type> Path) : Opening {
+            internal override Seq<Row<TState>> Read<T>() => Rowed(Of(Expression.Lambda<Func<TState, T>>(Expression.MakeMemberAccess(s_state, Info), s_state)), Shape, Path);
+        }
+
+        internal sealed record Listed(Property<TState> Member) : Opening {
+            internal override Seq<Row<TState>> Read<T>()
+                => Member switch {
+                    Property<TState, Seq<T>> held => [new Items<TState, T>(held)],
+                    _ => [],
+                };
+        }
+
+        internal sealed record Case(string Name, StateShape Shape, Seq<Type> Path) : Opening {
+            internal override Seq<Row<TState>> Read<T>()
+                => Group<T>.Expanded(Shape, Path) switch {
+                    { IsEmpty: true } => [],
+                    var rows => [new Group<T>(rows).Under<TState>(
+                        static state => state switch {
+                            T held => Some(held),
+                            _ => None,
+                        },
+                        static (_, held) => held switch {
+                            TState made => FinSucc(made),
+                            _ => Fault.Of(UIReason.Derived, typeof(TState)),
+                        }) with { Name = Name }],
+                };
+        }
+
+        internal sealed record Inner(StateShape Shape, Seq<Type> Path) : Opening {
+            internal override Seq<Row<TState>> Read<T>()
+                => new Group<T>(Group<T>.Whole(Shape, Path)).Under<TState>(
+                    static state => state switch {
+                        Option<T> held => held,
+                        T held => Some(held),
+                        _ => None,
+                    },
+                    static (_, inner) => (Some(inner), inner) switch {
+                        (TState made, _) => FinSucc(made),
+                        (_, TState made) => FinSucc(made),
+                        _ => Fault.Of(UIReason.Derived, typeof(TState)),
+                    }).Rows;
+        }
+
+        internal sealed record Keyed(Type Value, Seq<(string Name, object Item)> Items) : Opening {
+            internal override Seq<Row<TState>> Read<T>() => Open(Value, new Entries<T>(Items.Choose(static item => item.Item is T key ? Some((item.Name, Key: key)) : None)));
+        }
+
+        internal sealed record Entries<TKey>(Seq<(string Name, TKey Key)> Keys) : Opening where TKey : notnull {
+            internal override Seq<Row<TState>> Read<T>()
+                => Keys.Map(static Row<TState> (entry) => new Field<TState, T>(new Property<TState, T>(new Key.Named(entry.Name), entry.Name, state => state switch {
+                    HashMap<TKey, T> map => map.Find(entry.Key),
+                    Map<TKey, T> map => map.Find(entry.Key),
                     _ => None,
-                },
-                static (_, inner) => (Some(inner), inner) switch {
-                    (TState made, _) => FinSucc(made),
-                    (_, TState made) => FinSucc(made),
-                    _ => FinFail<TState>(Fault.Of(UIReason.Derived, typeof(TState))),
-                })
-            .Rows;
-
-    private static Seq<Row<TState>> Keyed<TKey, TValue>(Seq<(string Name, object Item)> keys) where TKey : notnull where TValue : notnull
-        => keys.Choose(static entry => entry.Item is TKey held ? Some((entry.Name, Held: held)) : None)
-            .Map(static Row<TState> (entry) => new Field<TState, TValue>(new Property<TState, TValue>(new Key.Named(entry.Name), entry.Name, state => state switch {
-                HashMap<TKey, TValue> map => map.Find(entry.Held),
-                _ => None,
-            }) {
-                Write = (state, value) => state switch {
-                    HashMap<TKey, TValue> map when map.AddOrUpdate(entry.Held, value) is TState made => FinSucc(made),
-                    _ => FinFail<TState>(Fault.Of(UIReason.Derived, entry.Name)),
-                },
-            }));
-
-    private static Seq<Row<TState>> Dispatched(string method, Type[] types, params object[] arguments)
-        => Optional(typeof(Group<TState>).GetMethod(method, BindingFlags.NonPublic | BindingFlags.Static))
-            .Bind(found => Optional(found.MakeGenericMethod(types).Invoke(null, arguments)))
-            .Bind(static made => made switch {
-                Seq<Row<TState>> rows => Some(rows),
-                _ => None,
-            })
-            .IfNone(Seq<Row<TState>>());
+                }) {
+                    Write = (state, value) => state switch {
+                        HashMap<TKey, T> map when map.AddOrUpdate(entry.Key, value) is TState made => FinSucc(made),
+                        Map<TKey, T> map when map.AddOrUpdate(entry.Key, value) is TState made => FinSucc(made),
+                        _ => Fault.Of(UIReason.Derived, entry.Name),
+                    },
+                }));
+        }
+    }
 }

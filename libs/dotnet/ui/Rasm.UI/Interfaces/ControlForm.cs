@@ -8,13 +8,13 @@ namespace Rasm.UI.Interfaces;
 
 [SmartEnum]
 public sealed partial class ControlForm {
-    private static readonly Func<StateShape, bool> s_flag = static shape => shape is StateShape.Optional || (shape is StateShape.Value && shape.Type == typeof(bool));
+    private static readonly Func<StateShape, bool> s_flag = static shape => shape is StateShape.Optional || (shape is StateShape.Value && Holds<bool>(shape));
     private static readonly Func<StateShape, bool> s_series = static shape => Measured(shape) || (shape is StateShape.Sequence { Element: var element } && Measured(element));
-    private static readonly Func<StateShape, bool> s_point = static shape => Numbers(shape, 2, 3) || shape.Type == typeof(UnitPoint);
+    private static readonly Func<StateShape, bool> s_point = static shape => Numbers(shape, 2, 3) || Holds<UnitPoint>(shape);
     private static readonly Func<StateShape, bool> s_offered = static shape => shape is StateShape.Choice or StateShape.Cases or StateShape.Value or StateShape.Record
         || shape is StateShape.Sequence { Element: StateShape.Choice };
-    private static readonly Func<StateShape, bool> s_color = static shape => shape.Type == typeof(Unicolour);
-    private static readonly Func<StateShape, bool> s_text = static shape => shape.Type == typeof(string);
+    private static readonly Func<StateShape, bool> s_color = Holds<Unicolour>;
+    private static readonly Func<StateShape, bool> s_text = Holds<string>;
 
     public static readonly ControlForm Switch = new(s_flag);
     public static readonly ControlForm Check = new(s_flag);
@@ -25,7 +25,7 @@ public sealed partial class ControlForm {
     public static readonly ControlForm Dial = new(Measured);
     public static readonly ControlForm Meter = new(Measured);
     public static readonly ControlForm Gauge = new(Measured);
-    public static readonly ControlForm Pad = new(static shape => s_point(shape) || shape.Type == typeof(UnitLine) || shape.Type == typeof(UnitRect) || shape.Type == typeof(ToneCurve));
+    public static readonly ControlForm Pad = new(static shape => s_point(shape) || Holds<UnitLine>(shape) || Holds<UnitRect>(shape) || Holds<ToneCurve>(shape));
     public static readonly ControlForm Sphere = new(s_point);
     public static readonly ControlForm Menu = new(s_offered);
     public static readonly ControlForm Radio = new(s_offered);
@@ -37,13 +37,15 @@ public sealed partial class ControlForm {
     public static readonly ControlForm Search = new(s_text);
     public static readonly ControlForm Secret = new(s_text);
     public static readonly ControlForm Code = new(s_text);
-    public static readonly ControlForm Tokens = new(static shape => shape is StateShape.Sequence { Element: var element } && (element is StateShape.Choice || element.Type == typeof(string)));
-    public static readonly ControlForm Path = new(static shape => (shape is StateShape.Value { Quantity.IsNone: true } && shape.Type != typeof(bool)) || shape.Type.IsAssignableTo(typeof(FileSystemInfo)));
+    public static readonly ControlForm Tokens = new(static shape => shape is StateShape.Sequence { Element: var element } && (element is StateShape.Choice || s_text(element)));
+    public static readonly ControlForm Path = new(static shape => (shape is StateShape.Value { Quantity.IsNone: true } && !Holds<bool>(shape)) || shape.Type.IsAssignableTo(typeof(FileSystemInfo)));
     public static readonly ControlForm Stat = new(Measured);
     public static readonly ControlForm Spark = new(s_series);
     public static readonly ControlForm Summary = new(static shape => shape is StateShape.Record);
 
     public Func<StateShape, bool> Takes { get; }
+
+    private static bool Holds<T>(StateShape shape) => shape.Type == typeof(T);
 
     private static bool Measured(StateShape shape) => shape is StateShape.Value { Quantity.IsSome: true };
 

@@ -9,7 +9,10 @@ public abstract record Command<TState> : Row<TState> where TState : notnull {
 
     public abstract Func<TState, Fin<Unit>> Ready { get; }
 
-    internal abstract Command<TOuter> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull;
+    internal Command<TOuter> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull
+        => Group<TState>.Lifted(this, Within(read, write) with { Emphasis = Emphasis }, read);
+
+    private protected abstract Command<TOuter> Within<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull;
 }
 
 [SmartEnum]
@@ -20,11 +23,8 @@ public sealed partial class Emphasis {
 public sealed record Change<TState>(Func<TState, Fin<TState>> Apply) : Command<TState> where TState : notnull {
     public override Func<TState, Fin<Unit>> Ready => state => Apply(state).Map(static _ => unit);
 
-    internal override Change<TOuter> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
-        => new(new Edit<TState>(EditPhase.Commit, Apply).In(read, write).Change) {
-            Name = Name, Help = Help, Icon = Icon, Keys = Keys, Arrangement = Arrangement, Shown = outer => read(outer).Exists(Shown),
-            Emphasis = Emphasis,
-        };
+    private protected override Command<TOuter> Within<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
+        => new Change<TOuter>(new Edit<TState>(EditPhase.Commit, Apply).In(read, write).Change);
 }
 
 public sealed record Effect<TState>(Func<TState, Fin<IO<Unit>>> Run) : Command<TState> where TState : notnull {
@@ -32,11 +32,8 @@ public sealed record Effect<TState>(Func<TState, Fin<IO<Unit>>> Run) : Command<T
 
     public override Func<TState, Fin<Unit>> Ready => state => Run(state).Map(static _ => unit);
 
-    internal override Effect<TOuter> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
-        => new(outer => read(outer).ToFin(Fault.Of(UIReason.Missing, typeof(TState))).Bind(Run)) {
-            Name = Name, Help = Help, Icon = Icon, Keys = Keys, Arrangement = Arrangement, Shown = outer => read(outer).Exists(Shown),
-            Emphasis = Emphasis,
-        };
+    private protected override Command<TOuter> Within<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
+        => new Effect<TOuter>(outer => read(outer).ToFin(Fault.Of(UIReason.Missing, typeof(TState))).Bind(Run));
 }
 
 public sealed record Offer<TState, T>(Func<TState, Seq<T>> Offered, Func<TState, T, Fin<TState>> Apply) : Command<TState> where TState : notnull where T : notnull {
@@ -47,10 +44,10 @@ public sealed record Offer<TState, T>(Func<TState, Seq<T>> Offered, Func<TState,
             .Map(item => Apply(state, item).Map(static _ => unit))
             .Fold(FinFail<Unit>(Fault.Of(UIReason.Missing, typeof(T))), static (held, next) => held | next);
 
-    internal override Offer<TOuter, T> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
-        => new(outer => read(outer).ToSeq().Bind(Offered), (outer, item) => new Edit<TState>(EditPhase.Commit, state => Apply(state, item)).In(read, write).Change(outer)) {
-            Name = Name, Help = Help, Icon = Icon, Keys = Keys, Arrangement = Arrangement, Shown = outer => read(outer).Exists(Shown),
-            Emphasis = Emphasis,
+    private protected override Command<TOuter> Within<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
+        => new Offer<TOuter, T>(
+            outer => read(outer).ToSeq().Bind(Offered),
+            (outer, item) => new Edit<TState>(EditPhase.Commit, state => Apply(state, item)).In(read, write).Change(outer)) {
             Face = Faced(Face, read),
         };
 }

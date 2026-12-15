@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Linq.Expressions;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 
@@ -30,16 +31,27 @@ public sealed record Field<TState, T>(Property<TState, T> Member) : Field<TState
     public override R Read<R>(FieldReader<TState, R> reader) => reader.Read(this);
 
     internal override Field<TOuter, T> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
-        => new(Member.Under(read, write)) {
-            Name = Name, Help = Help, Icon = Icon, Keys = Keys, Arrangement = Arrangement, Shown = outer => read(outer).Exists(Shown),
+        => Group<TState>.Lifted(this, new Field<TOuter, T>(Member.Under(read, write)) {
             Control = Control,
             Face = Faced(Face, read),
             Presets = Presets,
-        };
+        }, read);
 }
 
 public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<TState> where TState : notnull where T : notnull {
-    private static readonly Option<Func<T, Key>> s_identity = Identified();
+    private static readonly ParameterExpression s_item = Expression.Parameter(typeof(T));
+    private static readonly Option<Func<T, Key>> s_identity = StateShape.Of<T>() switch {
+        StateShape.Record { Members: var members } => Seq(new Key.Named("Id"), new Key.Named("Name"))
+            .Choose(key => members.Find(member => member.Key == key))
+            .Head
+            .Bind(static member => member.Info)
+            .Map(static info => Expression.Lambda<Func<T, object?>>(Expression.Convert(Expression.MakeMemberAccess(s_item, info), typeof(object)), s_item).Compile())
+            .Map<Func<T, Key>>(static read => item => read(item) switch {
+                Key key => key,
+                var value => new Key.Named(string.Create(CultureInfo.InvariantCulture, $"{value}")),
+            }),
+        StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Optional => None,
+    };
 
     public Func<TState, T, bool> Holds { get; init; } = static (_, _) => true;
     public Func<TState, T, Item<T>> Face { get; init; } = Item<T>.Named;
@@ -54,8 +66,7 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
     public override R Read<R>(FieldReader<TState, R> reader) => reader.Read(this);
 
     internal override Items<TOuter, T> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
-        => new(Member.Under(read, write)) {
-            Name = Name, Help = Help, Icon = Icon, Keys = Keys, Arrangement = Arrangement, Shown = outer => read(outer).Exists(Shown),
+        => Group<TState>.Lifted(this, new Items<TOuter, T>(Member.Under(read, write)) {
             Control = Control,
             Holds = (outer, item) => read(outer).Exists(state => Holds(state, item)),
             Face = Faced(Face, read),
@@ -64,16 +75,5 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
             Added = Added.Map(command => command.Under(read, write)),
             Ordered = Ordered,
             Removable = Removable,
-        };
-
-    private static Option<Func<T, Key>> Identified()
-        => StateShape.Of<T>() switch {
-            StateShape.Record { Members: var members } => Seq("Id", "Name")
-                .Choose(name => members.Find(member => member.Key == new Key.Named(name)))
-                .Head
-                .Bind(static member => member.Info)
-                .Map(StateShape.Held)
-                .Map<Func<T, Key>>(static read => item => new Key.Named(string.Create(CultureInfo.InvariantCulture, $"{read(item)}"))),
-            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Optional => None,
-        };
+        }, read);
 }
