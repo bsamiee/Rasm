@@ -40,6 +40,7 @@ module ImagingLayout {
     header "procedural/cells.h"
     header "procedural/particles.h"
     header "procedural/patterns.h"
+    header "procedural/bolt_limit.h"
     header "procedural/shapes.h"
     header "procedural/textures.h"
     export *

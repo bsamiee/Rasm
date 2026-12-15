@@ -217,12 +217,6 @@ public static class ShaderTypes {
             };
     }
 
-    // --- [LIMITS]
-
-    extension(ProceduralField.Bolt) {
-        public static int Levels => (int)Bolt_limit.levels;
-    }
-
     // --- [RECORDS]
 
     extension(HashSeed seed) {

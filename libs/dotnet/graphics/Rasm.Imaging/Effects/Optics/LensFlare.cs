@@ -29,7 +29,7 @@ public sealed record LensFlare(
     public ColorRamp BarColors { get; init; } = Ramps.White;
     public ColorRamp RingColors { get; init; } = Ramps.White;
     public ColorRamp GhostColors { get; init; } = Ramps.White;
-    public ShortSideLength HotspotSize { get; init; } = ShortSideLength.Across(0.03f, PixelExtent.Reference);
+    public ShortSideLength HotspotSize { get; init; } = FlareSource.Radius;
     public ShortSideLength HotspotSoftness { get; init; } = ShortSideLength.Across(0.01f, PixelExtent.Reference);
     public ShortSideLength StarburstLength { get; init; } = ShortSideLength.Create(0.5f);
     public ShortSideLength BarLength { get; init; } = ShortSideLength.Across(0.972f / 2f, PixelExtent.Reference);
@@ -37,7 +37,7 @@ public sealed record LensFlare(
     public ShortSideLength RingRadius { get; init; } = ShortSideLength.Create(1f / 2.1f);
     public ShortSideLength RingWidth { get; init; } = ShortSideLength.Across(0.02f, PixelExtent.Reference);
     public ShortSideLength RingSoftness { get; init; } = ShortSideLength.Across(0.02f, PixelExtent.Reference);
-    public ShortSideLength GhostSize { get; init; } = ShortSideLength.Across(0.03f, PixelExtent.Reference);
+    public ShortSideLength GhostSize { get; init; } = FlareSource.Radius;
     public NoiseBasis Basis { get; init; } = new NoiseBasis.Perlin(PerlinNoise.Create(
         NoiseDimensions.Three, Octaves.Create(NoiseBasis.Perlin.Default.Noise.Octaves.Detail, 0.563f, NoiseBasis.Perlin.Default.Noise.Octaves.Lacunarity), 0f, Fractal.Fbm, 0f, 1f));
     public Hold Hold { get; init; } = Hold.MinValue;

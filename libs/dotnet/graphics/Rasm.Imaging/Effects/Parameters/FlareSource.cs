@@ -15,6 +15,8 @@ public closed record FlareSource {
 
     public static FlareSource Default { get; } = new Point(new Vector2(0.5f));
 
+    public static ShortSideLength Radius { get; } = ShortSideLength.Across(0.03f, PixelExtent.Reference);
+
     public bool Occlusion { get; init; } = true;
 
     public EffectNeeds Needs

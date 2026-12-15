@@ -3,10 +3,7 @@
 #include "../../shading/hash.h"
 #include "../../shading/noise.h"
 #include "../../shading/primitives.h"
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-typedef enum Bolt_limit { bolt_limit_forks = 3, bolt_limit_levels = 5 } Bolt_limit;
+#include "bolt_limit.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
