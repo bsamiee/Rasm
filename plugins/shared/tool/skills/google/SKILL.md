@@ -1,24 +1,23 @@
 ---
 name: google
-description: "Use when work reads or writes any Google account or service (Gmail, Calendar, Drive, Docs, Sheets, Slides, Contacts, Tasks, Forms, Chat, Keep, YouTube, Apps Script, Cloud APIs, Colab, Workspace admin) or drives the owner's signed-in Chrome, web and chrome:// pages alike, covering account routing across gog, GAM, colab, and Drive mounts, output shapes, edits, misleading errors, and Chrome settings, flags, and extensions through chrome-devtools"
+description: "Use when working in signed-in Chrome, managing Google accounts or Workspace, or using Google Cloud, Gemini, NotebookLM, and Colab"
 ---
 
 # [TOOL_GOOGLE]
 
-Use the owner's connected Workspace service or Google's Workspace MCP for agent work on mail, calendars and documents. Use `gwscli` for Google's terminal interface, `gog` for direct user commands and data jobs, GAM for tenant administration and `gcloud` for infrastructure. A mounted native Google document is a pointer.
+Use the owner's connected Workspace service or Google's Workspace MCP for agent work on mail, calendars and documents.
 
 [REFERENCES]:
 - [01]-[CHROME](references/chrome.md): Connection, pages, settings, flags, and extensions of the owner's signed-in Chrome
-- [02]-[COLAB](references/colab.md): Isolated multi-account ADC auth, GPU gates, staging, loopback SSH tunnels, and teardown for `colab` CLI
+- [02]-[COLAB](references/colab.md): Run and release an attended Colab job
 
 ## [01]-[ACCOUNTS]
 
-On Forge, `gslot open` lists browser destinations. A slot requests a browser identity only for the named services. Confirm the avatar inside the app. `gslot chat` separates the browser, the project for one conversation and the monthly Gemini API default. Pick a project with capacity before starting work and keep a job on it through retrieval.
-
-Accounts resolve per client, and `gog auth list` names each `gog` account and its alias:
-- `gslot exec <slot> -- <command>` sets the Cloud configuration, `GOG_ACCOUNT`, and `GOOGLE_SLOT` for one process
-- `gslot exec` passes the slot's Gemini key to general clients, and Cloud, BigQuery, `gog`, and Colab commands skip it
+- `gslot open` lists browser destinations. Confirm the signed-in account inside the app after opening a named slot
+- `gslot exec <slot> -- <command>` sets the Cloud configuration, `GOG_ACCOUNT` and `GOOGLE_SLOT` for one process
+- Scoped `gcloud`, `bq`, `gog` and `colab` commands use their own credentials
 - `gwscli` holds its own Workspace sign-in and runs outside `gslot exec`
+- `gog auth list` lists each account and its aliases
 - No `-a` -> `GOG_ACCOUNT`, else the default `gog auth manage` sets, else the only stored token, else exit 2 with `missing --account`
 - `-a <workspace>` -> Workspace account alias, a service account with domain-wide delegation and no OAuth
 - Chat, Keep, Groups, Admin, directory, Drive labels, and Gmail delegates answer under a Workspace alias alone, a personal account refuses them
@@ -50,8 +49,26 @@ Errors naming a missing token or `gog auth add` have causes other than an expire
 |  [10]   | YouTube download, transcript                                  | `yt-dlp`, Gemini Notebook     | `gog youtube` holds no media           |
 |  [11]   | Read status, Split Inbox, snippets, reminders, shared threads | `superhuman-mail` MCP         | Superhuman state Gmail lacks           |
 |  [12]   | Chrome pages, settings, flags, extensions                     | `chrome-devtools`             | Owner's profile and `chrome://` pages  |
-|  [13]   | GPU sessions, interactive model and Mac tools                 | `colab`, `gslot colab --pi`   | One runtime per attended task          |
+|  [13]   | GPU sessions and interactive inference                        | `colab`, `pi-colab`           | Tools run on the Pi host               |
 |  [14]   | Gemini Notebook libraries, sources and quota                  | `gslot notebook <slot>`       | Separate library and profile owners    |
+
+### [02.1]-[CLOUD_INVENTORY]
+
+Use `gslot inventory [slot] --json` or Cloud inventory in `gslot chat` to find Cloud projects, enabled services, published APIs, deployments, and key metadata. Visibility depends on the selected Cloud profiles. Open the service console for unavailable scopes and Apps Script deployments. Request 30 days of API request counts with `--traffic` when needed. Cloud Monitoring read charges can apply.
+
+### [02.2]-[GEMINI_JOBS]
+
+Select the account under This chat in `gslot chat` to bind the conversation to a verified project and payer. Set the monthly default with `gslot use <slot>`. Set `GOOGLE_API_SLOT` for a process override or use `gslot exec <slot> -- gemini-api <command>` for a single call with the slot's API key.
+
+1. In Gemini jobs, record Pacific month-to-date gross spend, eligible grants, and payment mode. For CLI inputs, run `gslot route observe --help`
+2. Use `gslot route recommend <estimate>` for a new job. Pass `--complete-by` to require grants that remain eligible through that date
+3. Run `gslot route reserve <job> <estimate> --slot <slot>` with the recommendation's `--project`, `--payer`, and `--complete-by`
+4. Use `gslot api --job <job> <command>` for related uploads, submissions and retrieval. Save the provider ID and read its state before resubmitting
+5. Record posted cost with `gslot route settle <job> --gross <usd> --credits <usd>`, or cancel an unused job with `gslot route cancel <job>`
+
+Use `--posted-at` for when the cost appeared in billing and `--used-on` when a receipt covers one Pacific usage month and posts in another. Reservations stay open until settlement or cancellation.
+
+The ledger estimates headroom for the current billing month. Keep grants on their own billing accounts and keep Prepay positive to use eligible credits.
 
 ## [03]-[DISCOVERY]
 

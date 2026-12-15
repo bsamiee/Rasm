@@ -7,8 +7,11 @@ description: "Apply for AI image, video, music, voice, or SVG generation, edits,
 
 - Compare accepted references, duration, resolution and editing controls. Use the quote from the service running the operation
 - Use Flow for interactive visual studies and Flow Music for arranging a cue. Read the signed-in account and the quote shown for the operation
-- Use `gemini-api models` and the relevant subcommand help and schema. When `gslot` is present, use `gslot exec <slot> -- gemini-api`
-- Keep Gemini uploads and interactions in the originating key project. Resume an existing video with `gemini-api video --resume <id>`
+- Read `gemini-api models` for the CLI catalog or `gemini-api models list` for live availability
+- Read the operation's `--help` for inputs and its `--schema` when supplying a JSON `--body`
+- Use `tool:google` for Gemini funding and project selection
+- Save the interaction ID from `video --async`. Resume a reserved video with `gslot api --job <job> video --resume <id>`
+- Resume an unreserved video under its originating project with `gemini-api video --resume <id>`
 - Read the exact model and operation in the Gemini price list before choosing Batch or Flex
 - Use `higgsfield workspace status` and `model get`. Quote with `generate cost` and keep the generation ID. A quote can upload local files
 - Close stdin for promptless Higgsfield calls. Read `generate get` or job history before repeating a submission with an unknown result

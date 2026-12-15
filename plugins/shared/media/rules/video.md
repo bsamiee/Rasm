@@ -22,6 +22,7 @@ description: "Apply for video probing, HDR tone-mapping, frame rate conformance,
 - Agents read frames and a transcript, never a transcript alone: `video-sheets <video> <dir>` writes labeled 2x2 sheets
 - `video-sheets` keeps the last frame before each screen change, `0.01 3 10` after `<dir>` for a room-filmed talk, `0.1 3 30` for a podcast
 - Cut detection (`scdet`, `select='gt(scene,0.3)'`) finds hard cuts alone and misses slides and screen recordings
-- Public YouTube video with no local frames needed: `gemini-api analyze -i <url> '<question>'` has a Gemini model watch it
-- YouTube splits by job: `gog youtube` lists, `gemini-api` watches a public URL, `yt-dlp` downloads for frames, captions, and member videos
+- Ask about a public YouTube video with `gemini-api analyze -i '<url>' '<question>'`
+- Use `tool:google` for the Gemini project that owns a Files API reference or pays for an analysis
+- Use `gog youtube` to list videos and `yt-dlp` for downloads, frames, captions and member videos
 - Download the best source with its provenance: `yt-dlp -f 'bv*+ba/b' -S res,fps --write-info-json <url>`
