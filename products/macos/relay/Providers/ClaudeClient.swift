@@ -318,7 +318,7 @@ actor ClaudeClient: ProviderClient {
         func printed(within limit: Duration) async throws(AccountError) -> Data {
             try await run(
                 ["-p", "--safe-mode", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"], in: store, within: limit,
-                input: .string(Self.usageRequest), output: .data(limit: Configuration.outputByteLimit))
+                output: .data(limit: Configuration.outputByteLimit), input: .string(Self.usageRequest))
         }
         let output =
             token?.refreshesSoon == false ? try await printed(within: .seconds(60)) : try await withTaskCancellationShield { () async throws(AccountError) in try await printed(within: .seconds(180)) }
@@ -332,7 +332,7 @@ actor ClaudeClient: ProviderClient {
     }
 
     @discardableResult private func run<Output: OutputProtocol>(
-        _ arguments: Arguments, in store: LoginStore, within timeout: Duration, input: some InputProtocol = .none, output: Output
+        _ arguments: Arguments, in store: LoginStore, within timeout: Duration, output: Output, input: some InputProtocol = .none
     ) async throws(AccountError) -> Output.OutputType {
         let credentials = credentials(in: store)
         try credentials.directory.createDirectory()
