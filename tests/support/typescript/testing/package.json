@@ -77,8 +77,8 @@
         "metadata": {
             "docker": {
                 "images": {
-                    "postgres": "postgres:19.0-alpine3.24@sha256:49d9f0e13889c07cc04f112a627f3a8804eaf61a01048f646de94e54eca54a04",
-                    "clickhouse": "clickhouse/clickhouse-server:26.11.11.13-alpine@sha256:4059401d2af53aed71fb4bfa45d9de4bd58e91a83c27c1c4dff0f9afe0dbcab6",
+                    "postgres": "postgres:19.0-alpine3.25@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89",
+                    "clickhouse": "clickhouse/clickhouse-server:26.11.20.21-alpine@sha256:01f02c921d5fe5ea2e22c5a44768ac9b356cfb3915807de4ddd873b42a2b4849",
                     "rustfs": "rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c",
                     "sshd": "testcontainers/sshd:1.4.0@sha256:bdae17f702908bee93c877ab3e97eddd782e2fb5bdd23a9f29869b9a87b30acd"
                 }
