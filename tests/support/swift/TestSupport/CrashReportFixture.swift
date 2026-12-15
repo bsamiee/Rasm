@@ -1,8 +1,8 @@
-public import Foundation
+package import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct CrashReportFixture: Encodable, Sendable {
+package struct CrashReportFixture: Encodable, Sendable {
     // --- [FIELDS]
 
     let pid: pid_t
@@ -12,7 +12,7 @@ public struct CrashReportFixture: Encodable, Sendable {
     let bundleInfo: [String: String]?
     let isSimulated: Int?
 
-    public init(pid: pid_t, executable: String? = nil, captured: String = "2026-11-30 16:55:31.5000 -0600", launched: String? = nil, bundleIdentifier: String? = nil, isSimulated: Bool = false) {
+    package init(pid: pid_t, executable: String? = nil, captured: String = "2026-11-30 16:55:31.5000 -0600", launched: String? = nil, bundleIdentifier: String? = nil, isSimulated: Bool = false) {
         self.pid = pid
         captureTime = captured
         procLaunch = launched
@@ -23,7 +23,7 @@ public struct CrashReportFixture: Encodable, Sendable {
 
     // --- [WRITING]
 
-    public func write(to file: URL) throws(any Error) { try Self.write(body: JSONEncoder().encode(self), to: file) }
+    package func write(to file: URL) throws(any Error) { try Self.write(body: JSONEncoder().encode(self), to: file) }
 
-    public static func write(body: Data, to file: URL) throws(any Error) { try (Data("{\"bug_type\":\"309\"}\n".utf8) + body).write(to: file) }
+    package static func write(body: Data, to file: URL) throws(any Error) { try (Data("{\"bug_type\":\"309\"}\n".utf8) + body).write(to: file) }
 }

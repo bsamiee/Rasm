@@ -186,7 +186,7 @@ Packages that can fail declare one error type at their root, over typed reasons 
 
 Configuration, patches, and generated files sit where their tool reads them:
 - Settings and flags go in the configuration file their tool already reads, in place of a new file beside the code (`compile_flags.txt`)
-- Tool configuration sits under `.config/`, and patches to a dependency or tool under `.config/patches/`
+- Tool configuration sits under `.config/`, and patches under `.config/patches/<tool>/`, vcpkg overlay ports aside
 - Generated sources stay untracked output of the target generating them
 - One subject takes one folder or one file, and a folder and file covering one concept merge
 

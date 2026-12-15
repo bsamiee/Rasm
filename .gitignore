@@ -35,8 +35,7 @@ __pycache__/
 TestResults/
 dist/
 infra/sdks/
-libs/typescript/typography/typesetting/hyphenation/languages.ts
-libs/typescript/typography/typesetting/hyphenation/tables/
+libs/typescript/typography/typesetting/hyphenation/
 libs/typescript/typography/typesetting/composition/operator-dictionary.ts
 libs/typescript/typography/typesetting/font/mac-encodings.ts
 libs/typescript/typography/typesetting/text/italic-mappings.ts

@@ -123,7 +123,6 @@ Projects inherit versions and settings from their ecosystem root:
 Ecosystem details where a host or tool decides:
 - Host SDKs come from packages so every OS builds, checks, and packs host projects without installing the host (Unreal and native code aside)
 - Projects compiling Metal sources build only on macOS; platform-limited projects record supported OSes in `metadata.platforms`
-- Forge's ClangSharp, whose patches the Windows SDK action also applies, binds `flag_enum` as `[Flags]` and escapes keyword enum members
 - Use `docs/DotNet.md` for any .NET project, MSBuild, NuGet, or solution file
 - Use `docs/Swift.md` for Swift and Xcode workspace files
 - Use `docs/Cpp.md` for C++ workspace files

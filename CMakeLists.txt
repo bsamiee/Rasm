@@ -74,24 +74,6 @@ add_subdirectory(tests/support/cpp/metal)
 add_subdirectory(tests/support/cpp/background)
 add_subdirectory(tests/support/cpp/rhino)
 
-if(TARGET rasm-handles AND TARGET rasm-test-catch2-main)
-    block(SCOPE_FOR VARIABLES)
-        cmake_path(GET CMAKE_CXX_COMPILER PARENT_PATH compiler_bin)
-        execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-resource-dir OUTPUT_VARIABLE resource_dir OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-        find_path(
-            compiler_rt_fuzzer_headers
-            fuzzer/FuzzedDataProvider.h
-            HINTS "${resource_dir}/include" "${compiler_bin}/../include" ${CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES}
-            NO_DEFAULT_PATH
-            NO_CACHE
-            REQUIRED
-        )
-        add_library(compiler-rt::fuzzer INTERFACE IMPORTED)
-        # clang-tidy keeps its own resource headers, so the compiler's remaining headers come after them
-        target_compile_options(compiler-rt::fuzzer INTERFACE "SHELL:-idirafter \"${compiler_rt_fuzzer_headers}\"")
-    endblock()
-endif()
-
 # --- [SUITES] ---------------------------------------------------------------------------
 
 add_subdirectory(tests/libs/cpp/data/handles)

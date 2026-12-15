@@ -1,26 +1,26 @@
-public import Encoding
-public import Foundation
-public import Metal
+package import Encoding
+package import Foundation
+package import Metal
 internal import MetalFX
-public import SwiftUI
+package import SwiftUI
 internal import Synchronization
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct BufferBindingContract: Equatable, Sendable {
-    public let name: String
-    public let index: Int
-    public let dataSize: Int
-    public let memberOffsets: [String: Int]
+package struct BufferBindingContract: Equatable, Sendable {
+    package let name: String
+    package let index: Int
+    package let dataSize: Int
+    package let memberOffsets: [String: Int]
 
-    public init(name: String, index: Int, dataSize: Int, memberOffsets: [String: Int]) {
+    package init(name: String, index: Int, dataSize: Int, memberOffsets: [String: Int]) {
         self.name = name
         self.index = index
         self.dataSize = dataSize
         self.memberOffsets = memberOffsets
     }
 
-    public init(in bindings: [any MTLBinding], index: Int) throws(MetalOracleError) {
+    package init(in bindings: [any MTLBinding], index: Int) throws(MetalOracleError) {
         let binding: any MTLBufferBinding =
             switch bindings.first(where: { binding in binding.type == .buffer && binding.index == index }) as? any MTLBufferBinding {
             case let binding?: binding
@@ -33,16 +33,16 @@ public struct BufferBindingContract: Equatable, Sendable {
     }
 }
 
-public struct TexelParityResult: Equatable, Sendable {
-    public let maxAbsoluteDifference: Float
-    public let mismatchedCount: Int
-    public let totalComponents: Int
+package struct TexelParityResult: Equatable, Sendable {
+    package let maxAbsoluteDifference: Float
+    package let mismatchedCount: Int
+    package let totalComponents: Int
 
-    public var isExactWithinTolerance: Bool { mismatchedCount == 0 }
+    package var isExactWithinTolerance: Bool { mismatchedCount == 0 }
 }
 
-public enum MetalCapability: Hashable, Sendable, ErrorFactFormattable {
-    public enum Effect: Hashable, Sendable { case spatialScaler, temporalScaler, temporalDenoisedScaler, frameInterpolator }
+package enum MetalCapability: Hashable, Sendable, ErrorFactFormattable {
+    package enum Effect: Hashable, Sendable { case spatialScaler, temporalScaler, temporalDenoisedScaler, frameInterpolator }
 
     case family(MTLGPUFamily)
     case textureSampleCount(Int)
@@ -54,7 +54,7 @@ public enum MetalCapability: Hashable, Sendable, ErrorFactFormattable {
 
     static let appleFamilies: [MTLGPUFamily] = [.apple11, .apple10, .apple9, .apple8, .apple7, .apple6, .apple5, .apple4, .apple3, .apple2, .apple1]
 
-    public func isHeld(by device: any MTLDevice) -> Bool {
+    package func isHeld(by device: any MTLDevice) -> Bool {
         switch self {
         case .family(let family): device.supportsFamily(family)
         case .textureSampleCount(let count): device.supportsTextureSampleCount(count)
@@ -81,7 +81,7 @@ public enum MetalCapability: Hashable, Sendable, ErrorFactFormattable {
         }
     }
 
-    public func formattedFact() -> String? {
+    package func formattedFact() -> String? {
         switch self {
         case .family(.metal3): "Metal 3 GPU family"
         case .family(.metal4): "Metal 4 GPU family"
@@ -116,15 +116,15 @@ public enum MetalCapability: Hashable, Sendable, ErrorFactFormattable {
     }
 }
 
-public struct MetalRequirement: Hashable, Sendable {
-    @TaskLocal public static var selected: (any MTLDevice)?
-    public static let metal4 = Self([.family(.metal4)])
+package struct MetalRequirement: Hashable, Sendable {
+    @TaskLocal package static var selected: (any MTLDevice)?
+    package static let metal4 = Self([.family(.metal4)])
 
-    public let capabilities: [MetalCapability]
+    package let capabilities: [MetalCapability]
 
-    public init(_ capabilities: [MetalCapability]) { self.capabilities = capabilities }
+    package init(_ capabilities: [MetalCapability]) { self.capabilities = capabilities }
 
-    public var selection: Result<any MTLDevice, MetalOracleError> {
+    package var selection: Result<any MTLDevice, MetalOracleError> {
         let ranked = MTLCopyAllDevices().sorted { first, second in Self.rank(of: first) < Self.rank(of: second) } + [MTLCreateSystemDefaultDevice()].compactMap(\.self)
         let shortfalls = ranked.map { device in (device: device, absent: missing(on: device)) }
         return switch (shortfalls.first(where: \.absent.isEmpty), shortfalls.min { first, second in first.absent.count < second.absent.count }) {
@@ -134,9 +134,9 @@ public struct MetalRequirement: Hashable, Sendable {
         }
     }
 
-    public func missing(on device: any MTLDevice) -> [MetalCapability] { capabilities.filter { capability in !capability.isHeld(by: device) } }
+    package func missing(on device: any MTLDevice) -> [MetalCapability] { capabilities.filter { capability in !capability.isHeld(by: device) } }
 
-    public func admitting(_ device: any MTLDevice) throws(MetalOracleError) -> any MTLDevice {
+    package func admitting(_ device: any MTLDevice) throws(MetalOracleError) -> any MTLDevice {
         switch missing(on: device) {
         case let absent where absent.isEmpty: device
         case let absent: throw MetalOracleError(.deviceUnavailable(device.name, absent))
@@ -148,14 +148,14 @@ public struct MetalRequirement: Hashable, Sendable {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@ErrorStorage public struct MetalOracleError: DomainError {
-    public enum Resource: Equatable, Sendable {
+@ErrorStorage package struct MetalOracleError: DomainError {
+    package enum Resource: Equatable, Sendable {
         case commandQueue, sharedEvent, commandAllocator, commandBuffer, computeEncoder, compiler, argumentTable, residencySet
         case buffer(length: Int)
         case texture(width: Int, height: Int)
     }
 
-    @ErrorReason public enum Reason {
+    @ErrorReason package enum Reason {
         case deviceUnavailable(String?, [MetalCapability])
         case resourceCreationFailed(Resource, NSError?)
         case functionNotFound(String)
@@ -170,15 +170,15 @@ public struct MetalRequirement: Hashable, Sendable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public final class MetalOracleHarness: Sendable {
+package final class MetalOracleHarness: Sendable {
     // --- [STATE]
 
-    public let device: any MTLDevice
-    public let commandQueue: any MTL4CommandQueue
-    public let sharedEvent: any MTLSharedEvent
+    package let device: any MTLDevice
+    package let commandQueue: any MTL4CommandQueue
+    package let sharedEvent: any MTLSharedEvent
     private let nextSignalValue = Mutex<UInt64>(0)
 
-    public convenience init() throws(MetalOracleError) {
+    package convenience init() throws(MetalOracleError) {
         let device: any MTLDevice =
             switch MetalRequirement.selected {
             case let device?: device
@@ -187,7 +187,7 @@ public final class MetalOracleHarness: Sendable {
         try self.init(device: device)
     }
 
-    public init(device: any MTLDevice) throws(MetalOracleError) {
+    package init(device: any MTLDevice) throws(MetalOracleError) {
         self.device = try MetalRequirement.metal4.admitting(device)
         commandQueue = try Self.requiredResource(device.makeMTL4CommandQueue(), .commandQueue)
         sharedEvent = try Self.requiredResource(device.makeSharedEvent(), .sharedEvent)
@@ -195,15 +195,15 @@ public final class MetalOracleHarness: Sendable {
 
     // --- [CONTRACTS]
 
-    public func loadLibrary(url: URL) throws(MetalOracleError) -> any MTLLibrary {
+    package func loadLibrary(url: URL) throws(MetalOracleError) -> any MTLLibrary {
         try MetalOracleError.catching(as: { (error: any Error) in .compilationFailed(nil, error as NSError) }, { try device.makeLibrary(URL: url) })
     }
 
-    public func verifySwiftUIShader(_ shader: Shader, usage: Shader.UsageType) async throws(MetalOracleError) {
+    package func verifySwiftUIShader(_ shader: Shader, usage: Shader.UsageType) async throws(MetalOracleError) {
         try await MetalOracleError.catching(as: { (error: any Error) in .compilationFailed(nil, error as NSError) }, { try await shader.compile(as: usage) })
     }
 
-    public func reflectComputeBindings(in library: any MTLLibrary, functionName: String) async throws(MetalOracleError) -> [any MTLBinding] {
+    package func reflectComputeBindings(in library: any MTLLibrary, functionName: String) async throws(MetalOracleError) -> [any MTLBinding] {
         let pipeline = try await computePipeline(in: library, functionName: functionName, reflection: [.bindingInfo, .bufferTypeInfo])
         switch pipeline.reflection?.bindings {
         case let bindings?: return bindings
@@ -211,7 +211,7 @@ public final class MetalOracleHarness: Sendable {
         }
     }
 
-    public static func verifyStructLayout<T>(_: T.Type, against contract: BufferBindingContract, expectedOffsets: [String: Int]) throws(MetalOracleError) {
+    package static func verifyStructLayout<T>(_: T.Type, against contract: BufferBindingContract, expectedOffsets: [String: Int]) throws(MetalOracleError) {
         let swiftStride: Int = MemoryLayout<T>.stride
         switch contract.dataSize {
         case swiftStride:
@@ -232,14 +232,14 @@ public final class MetalOracleHarness: Sendable {
 
     // --- [EXECUTION]
 
-    public func makeBuffer<T: BitwiseCopyable>(copying value: T) throws(MetalOracleError) -> any MTLBuffer {
+    package func makeBuffer<T: BitwiseCopyable>(copying value: T) throws(MetalOracleError) -> any MTLBuffer {
         let length: Int = MemoryLayout<T>.stride
         let buffer = try Self.requiredResource(device.makeBuffer(length: length, options: .storageModeShared), .buffer(length: length))
         withUnsafeBytes(of: value) { source in _ = unsafe source.baseAddress.map { base in unsafe buffer.contents().copyMemory(from: base, byteCount: source.count) } }
         return buffer
     }
 
-    public func makeTexture(
+    package func makeTexture(
         width: Int, height: Int, pixelFormat: MTLPixelFormat = .rgba8Unorm, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]
     ) throws(MetalOracleError) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
@@ -248,7 +248,7 @@ public final class MetalOracleHarness: Sendable {
         return try Self.requiredResource(device.makeTexture(descriptor: descriptor), .texture(width: width, height: height))
     }
 
-    public func makeTexture<Texel: BitwiseCopyable>(
+    package func makeTexture<Texel: BitwiseCopyable>(
         width: Int, height: Int, pixelFormat: MTLPixelFormat = .rgba8Unorm, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget], texel: (_ x: Int, _ y: Int) -> Texel
     ) throws(MetalOracleError) -> any MTLTexture {
         let texture = try makeTexture(width: width, height: height, pixelFormat: pixelFormat, usage: usage)
@@ -256,14 +256,14 @@ public final class MetalOracleHarness: Sendable {
         return texture
     }
 
-    public static func upload<Texel: BitwiseCopyable>(_ texels: [Texel], to texture: any MTLTexture, region: MTLRegion, mipmapLevel: Int = 0) {
+    package static func upload<Texel: BitwiseCopyable>(_ texels: [Texel], to texture: any MTLTexture, region: MTLRegion, mipmapLevel: Int = 0) {
         precondition(texels.count >= region.size.width * region.size.height, "\(texels.count) texels leave part of a \(region.size.width)x\(region.size.height) region unwritten")
         texels.withUnsafeBytes { source in
             _ = unsafe source.baseAddress.map { base in unsafe texture.replace(region: region, mipmapLevel: mipmapLevel, withBytes: base, bytesPerRow: region.size.width * MemoryLayout<Texel>.stride) }
         }
     }
 
-    public func runCompute(
+    package func runCompute(
         library: any MTLLibrary, functionName: String, gridSize: MTLSize, threadgroupSize: MTLSize, residentAllocations: [any MTLAllocation] = [], maxBufferBindings: Int = 8,
         maxTextureBindings: Int = 4, configure: (any MTL4ArgumentTable) -> Void
     ) async throws(MetalOracleError) {
@@ -307,7 +307,7 @@ public final class MetalOracleHarness: Sendable {
 
     // --- [PARITY]
 
-    public static func readTexels<Component: BitwiseCopyable & ExpressibleByIntegerLiteral>(from texture: any MTLTexture, region: MTLRegion? = nil, as _: Component.Type = UInt8.self) -> [Component] {
+    package static func readTexels<Component: BitwiseCopyable & ExpressibleByIntegerLiteral>(from texture: any MTLTexture, region: MTLRegion? = nil, as _: Component.Type = UInt8.self) -> [Component] {
         let region = region ?? MTLRegionMake2D(0, 0, texture.width, texture.height)
         let componentsPerRow: Int = region.size.width * 4
         var output = [Component](repeating: 0, count: componentsPerRow * region.size.height)
@@ -317,7 +317,7 @@ public final class MetalOracleHarness: Sendable {
         return output
     }
 
-    public static func compareRGBA8(_ actual: [UInt8], expected: [UInt8], tolerance: UInt8 = 1) -> TexelParityResult {
+    package static func compareRGBA8(_ actual: [UInt8], expected: [UInt8], tolerance: UInt8 = 1) -> TexelParityResult {
         let summary: (maxDiff: UInt8, mismatches: Int) = zip(actual, expected).reduce((maxDiff: UInt8(0), mismatches: 0)) { state, pair in
             let diff: UInt8 = pair.0 >= pair.1 ? pair.0 - pair.1 : pair.1 - pair.0
             return (max(state.maxDiff, diff), state.mismatches + (diff > tolerance ? 1 : 0))
@@ -326,7 +326,7 @@ public final class MetalOracleHarness: Sendable {
             maxAbsoluteDifference: Float(summary.maxDiff) / 255.0, mismatchedCount: summary.mismatches + abs(actual.count - expected.count), totalComponents: max(actual.count, expected.count))
     }
 
-    public static func compareFloat(_ actual: [Float], expected: [Float], tolerance: Float = 2e-3) -> TexelParityResult {
+    package static func compareFloat(_ actual: [Float], expected: [Float], tolerance: Float = 2e-3) -> TexelParityResult {
         let summary: (maxDiff: Float, mismatches: Int) = zip(actual, expected).reduce((maxDiff: Float(0), mismatches: 0)) { state, pair in
             let diff: Float = abs(pair.0 - pair.1)
             return (diff > state.maxDiff ? diff : state.maxDiff, state.mismatches + (diff.isNaN || diff > tolerance ? 1 : 0))

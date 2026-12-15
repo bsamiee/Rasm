@@ -147,7 +147,7 @@ printf '%s\0' "${ids[@]}" | parallel -0 --halt now,fail=1 Order.sync
 Functions return through `REPLY`, namerefs, and statuses, brackets and coprocesses scope effects, and dependencies are command arrays:
 ```bash
 Tmp.with() (
-    mktemp -d -v dir &&
+    dir=${ mktemp -d;} &&
         trap 'rm -rf -- "${dir}"' EXIT &&
         cd "${dir}" && "$@"
 )
@@ -159,7 +159,7 @@ declare -a Http=(curl -fsS)
 trap "${ trap -P EXIT;}"$'\n''rm -f -- run.lock' EXIT
 ```
 - `Tmp.with` ends cwd, options, traps, and the directory with its subshell, its `EXIT` trap running after a failing step that `set -E` reports twice
-- `mktemp -d -v dir` creates a directory under `TMPDIR` and stores its path without a fork, as the loadable shadows the external `mktemp`
+- `${ mktemp -d;}` creates a directory under `TMPDIR` and captures its path without a fork, as the loadable shadows the external `mktemp`
 - Named coprocesses run side by side, each exposing `Name[0]`, `Name[1]`, and `Name_PID`, and `wait "${Jq_PID}"` reads its status
 - Scripts end in `exec cmd` only while no `EXIT` trap is pending, which `exec` skips, saving a fork and giving `cmd` the script's parent as `$PPID`
 - Flags and goals a tool derives or a later flag overrides go (`shasum -a` under `-c`), and one switch skips user config (`rg --no-config`)
@@ -201,7 +201,7 @@ Each smell maps to the construct that removes it:
 |  [07]   | `for` or `while read` mapping, summing, or taking a max        | `[@]` expansions, `$((${xs[*]/%/+}0))`, nested `fmax`, `mapfile -C`     |
 |  [08]   | Shell loop counting or grouping keyed lines or JSON fields     | One `jq` filter (`reduce`, `group_by`, `paths`), `sort \| uniq -c`      |
 |  [09]   | Job pool of `&`, `wait`, and counters, or a `failed=1` flag    | `parallel -0 --halt`, `PIPESTATUS`, or `wait -n -p` on producers        |
-|  [10]   | `cleanup` function, temp path passed down or opening each path | `Tmp.with` per command, or `mktemp -v`, `EXIT` trap, and one `cd`       |
+|  [10]   | `cleanup` function, temp path passed down or opening each path | `Tmp.with` per command, or `${ mktemp -d;}`, `EXIT` trap, and one `cd`  |
 |  [11]   | Function per table row, `cat <<'EOF'` or `eval` per fixed file | One `printf` template over the table, `printf '%s\n' "<text>" >file`    |
 |  [12]   | `$(cmd \|\| true)` or `a && b \|\| true` hiding a defect       | Defect to ERR, expected fault to its `case $?` arm                      |
 |  [13]   | Nested `if` over pre-initialized empty variables               | Straight-line total steps, `${x:?}` and `${x:-d}` expansions            |
@@ -210,7 +210,7 @@ Each smell maps to the construct that removes it:
 |  [16]   | Loop forking `grep`, `cat >>`, or `rm` per file                | `keep[${p##*/}]` lookup, `awk '{ print >>(d "/" FILENAME) }'`, one `rm` |
 |  [17]   | `x=$(f)` returning a scalar, `local x=$(f)` masking its status | `${\|f;}` for a total `f`, `f \|\| case $? in` for a partial one        |
 |  [18]   | `$(date +%s)`, `$(basename "$p")`, `ls -t \| head -1`          | `${EPOCHSECONDS}`, `${p##*/}`, a `GLOBSORT=-mtime` glob                 |
-|  [19]   | `$(stat -f %z "$f")`, `$(date -j -f %F "$d" +%s)`, `$(mktemp)` | `stat -A st "$f"`, `${ strptime -f %F "$d";}`, `mktemp -v`              |
+|  [19]   | `$(stat -f %z "$f")`, `$(date -j -f %F "$d" +%s)`, `$(mktemp)` | `stat -A st "$f"`, `${ strptime -f %F "$d";}`, `${ mktemp;}`            |
 |  [20]   | `echo "$x" \| bc`, `cut -d` per line, `IFS='=' read` loop      | `fltexpr`, `dsv -a f "${line}"`, `kv -A cfg -s ' ='`                    |
 |  [21]   | `printf '%s\n' "${xs[@]}" \| sort -n` read back into an array  | `asort -n xs`, `asort -i` for map keys by value                         |
 |  [22]   | `declare -i n=${in}`, `((x == ${in}))`, `local -n r=${in}`     | `[[ =~ ]]` first: arithmetic and namerefs run `$(...)` in subscripts    |

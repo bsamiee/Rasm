@@ -1,19 +1,19 @@
-public import Foundation
+package import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct LineTransport<Message: Decodable & Sendable>: Sendable {
-    public let lines: AsyncThrowingStream<Data, any Error>
-    public let input: AsyncThrowingStream<Data, any Error>.Continuation
-    public let messages: AsyncStream<Message>
+package struct LineTransport<Message: Decodable & Sendable>: Sendable {
+    package let lines: AsyncThrowingStream<Data, any Error>
+    package let input: AsyncThrowingStream<Data, any Error>.Continuation
+    package let messages: AsyncStream<Message>
     private let output: AsyncStream<Message>.Continuation
 
-    public init(of _: Message.Type) {
+    package init(of _: Message.Type) {
         (lines, input) = AsyncThrowingStream<Data, any Error>.makeStream()
         (messages, output) = AsyncStream<Message>.makeStream()
     }
 
-    public func write(_ line: Data) throws(any Error) { output.yield(try JSONDecoder().decode(Message.self, from: line)) }
+    package func write(_ line: Data) throws(any Error) { output.yield(try JSONDecoder().decode(Message.self, from: line)) }
 
-    public func finishWriting() { output.finish() }
+    package func finishWriting() { output.finish() }
 }

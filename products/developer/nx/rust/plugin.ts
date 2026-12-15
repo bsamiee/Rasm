@@ -32,7 +32,7 @@ const TARGET_KINDS = [
     ['bench', 'autobenches', 'benches', false, false],
 ] as const;
 const BUILTIN_PARENTS: Record.ReadonlyRecord<string, string> = { test: 'dev', bench: 'release' };
-const README_NAMES =['README.md', 'README.txt', 'README'] as const;
+const README_NAMES = ['README.md', 'README.txt', 'README'] as const;
 const DEP_TABLES = { dependencies: null, 'dev-dependencies': 'dev', dev_dependencies: 'dev', 'build-dependencies': 'build', build_dependencies: 'build' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -306,7 +306,7 @@ const plugin = Plugin({
                 { apply: ['cargo', 'upgrade', '--incompatible', 'allow', '--ignore-rust-version', '--recursive=false'] as const, preview: ['cargo', 'upgrade', '--incompatible', 'allow', '--ignore-rust-version', '--recursive=false', '--dry-run'] as const },
                 { apply: ['cargo', 'update'] as const, preview: ['cargo', 'update', '--dry-run'] as const },
             ] as const;
-            const upgradeCommands = linted ? ([{ apply: ['cargo', 'dylint', 'upgrade', '--quiet'] as const }, ...baseUpgrade] as const) : baseUpgrade;
+            const upgradeCommands = linted ? ([{ apply: ['cargo', 'dylint', 'upgrade', '--quiet', '--auto-correct'] as const }, ...baseUpgrade] as const) : baseUpgrade;
             const workspaceTargets = (crated: boolean): readonly Plugin['TargetRow'][] => [
                 ...(sheared
                     ? [

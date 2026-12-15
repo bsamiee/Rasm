@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, posix, relative, resolve } from 'node:path';
+import { basename, dirname, join, posix, relative, resolve } from 'node:path';
 import { type ConformanceViolation, createConformanceRule } from '@nx/conformance';
-import { getOutputsForTargetAndConfiguration, joinPathFragments, normalizePath, parseJson, type ProjectGraphProjectNode, type Tree } from '@nx/devkit';
+import { getOutputsForTargetAndConfiguration, joinPathFragments, normalizePath, parseJson, type ProjectGraphProjectNode, serializeJson, type Tree } from '@nx/devkit';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { API, ModuleKind, type ParsedCommandLine, ScriptTarget } from '@typescript/native/async';
 import { serverFS } from '@typescript/native/fs';
@@ -350,6 +350,7 @@ const rule = createConformanceRule<Options>({
                 onEmpty: () => Effect.succeed([Array.empty<never>(), Array.empty<ConformanceViolation>()] as const),
                 onNonEmpty: Effect.fnUntraced(function* (entries) {
                     const workspaceRel = (abs: string) => Option.liftPredicate(normalizePath(relative(tree.root, abs)), NxWorkspace.isWorkspacePath);
+                    const unincluded = new Map<string, string>();
                     const api = yield* Effect.acquireDisposable(
                         Effect.sync(
                             () =>
@@ -357,9 +358,16 @@ const rule = createConformanceRule<Options>({
                                     cwd: tree.root,
                                     fs: {
                                         directoryExists: (abs) => Option.match(workspaceRel(abs), { onNone: () => serverFS.useOS, onSome: (rel) => rel === '' || (tree.exists(rel) && !tree.isFile(rel)) }),
-                                        fileExists: (abs) => Option.match(workspaceRel(abs), { onNone: () => serverFS.useOS, onSome: (rel) => rel !== '' && tree.isFile(rel) }),
-                                        readFile: (abs) => Option.match(workspaceRel(abs), { onNone: () => serverFS.useOS, onSome: (rel) => (rel !== '' && tree.isFile(rel) ? (tree.read(rel, 'utf-8') ?? undefined) : undefined) }),
-                                        getAccessibleEntries: (abs) => (Option.isSome(workspaceRel(abs)) ? { files: [], directories: [], symlinks: undefined } : serverFS.useOS),
+                                        fileExists: (abs) => unincluded.has(normalizePath(abs)) || Option.match(workspaceRel(abs), { onNone: () => serverFS.useOS, onSome: (rel) => rel !== '' && tree.isFile(rel) }),
+                                        readFile: (abs) => unincluded.get(normalizePath(abs)) ?? Option.match(workspaceRel(abs), { onNone: () => serverFS.useOS, onSome: (rel) => (rel !== '' && tree.isFile(rel) ? (tree.read(rel, 'utf-8') ?? undefined) : undefined) }),
+                                        getAccessibleEntries: (abs) =>
+                                            Option.match(workspaceRel(abs), {
+                                                onNone: () => serverFS.useOS,
+                                                onSome: (rel) => {
+                                                    const [directories, files] = Array.partition(tree.children(rel), (entry) => (tree.isFile(posix.join(rel, entry)) ? Result.succeed(entry) : Result.fail(entry)));
+                                                    return { files, directories, symlinks: undefined };
+                                                },
+                                            }),
                                         realpath: (abs) => (Option.isSome(workspaceRel(abs)) ? serverFS.identity : serverFS.useOS),
                                         stat: (abs) => (Option.isSome(workspaceRel(abs)) ? serverFS.fakeStat : serverFS.useOS),
                                         writeFile: serverFS.noop,
@@ -401,26 +409,26 @@ const rule = createConformanceRule<Options>({
                         ({ name, root, entry, file, fullPath }) =>
                             Effect.gen(function* () {
                                 const parsed = yield* Effect.tryPromise({ try: () => api.parseConfigFile(fullPath), catch: (cause) => (Error.isError(cause) ? cause.message : Formatter.format(cause)) });
-                                const raw = yield* UndefinedOr.match(
+                                const stated = yield* UndefinedOr.match(
                                     parsed.errors.find((diag) => diag.code !== 18_003),
-                                    {
-                                        onDefined: (diag) => Effect.fail(diag.text),
-                                        onUndefined: () =>
-                                            Effect.try({ try: (): unknown => parseJson(tree.read(file, 'utf-8') ?? ''), catch: (cause) => (Error.isError(cause) ? cause.message : Formatter.format(cause)) }).pipe(
-                                                Effect.flatMap((stated) => Effect.fromResult(decodeTsConfigRaw(stated).pipe(Result.mapError((cause) => cause.message)))),
-                                            ),
-                                    },
+                                    { onDefined: (diag) => Effect.fail(diag.text), onUndefined: () => Effect.try({ try: (): Record.ReadonlyRecord<string, unknown> => parseJson(tree.read(file, 'utf-8') ?? ''), catch: (cause) => (Error.isError(cause) ? cause.message : Formatter.format(cause)) }) },
                                 );
+                                const raw = yield* Effect.fromResult(decodeTsConfigRaw(stated).pipe(Result.mapError((cause) => cause.message)));
                                 const effectiveOptions = decodeCompilerOptions(parsed.options).pipe(Option.getOrElse(() => ({})));
                                 const chain = collectAncestors(fullPath, new Set());
                                 const visited = new Set(chain.map(([abs]) => normalizePath(abs)));
                                 const inherited = new Map(chain.slice(1));
                                 const directParents = Array.ensure(raw.extends ?? []).flatMap((spec) => Option.toArray(resolveParent(fullPath, spec)));
-                                const selectedByDefault = Option.exists(Option.fromUndefinedOr(raw.include), (include) => {
-                                    const selected = inherited.entries().find(([, config]) => config.include !== undefined);
-                                    const absolutePatterns = (path: string, patterns: readonly string[]) => new Set(patterns.map((pattern) => resolve(dirname(path), pattern)));
-                                    const previous = selected?.[1].include ?? (raw.files === undefined && inherited.values().every((config) => config.files === undefined) ? ['**/*'] : []);
-                                    return absolutePatterns(fullPath, include).symmetricDifference(absolutePatterns(selected?.[0] ?? fullPath, previous)).size === 0;
+                                const selectedByDefault = yield* UndefinedOr.match(raw.include, {
+                                    onUndefined: () => Effect.succeed(false),
+                                    onDefined: () => {
+                                        const sibling = normalizePath(join(dirname(fullPath), `.unincluded.${basename(fullPath)}`));
+                                        return Effect.acquireUseRelease(
+                                            Effect.sync(() => unincluded.set(sibling, serializeJson(Record.remove(stated, 'include')))),
+                                            () => Effect.tryPromise({ try: () => api.parseConfigFile(sibling), catch: (cause) => (Error.isError(cause) ? cause.message : Formatter.format(cause)) }),
+                                            () => Effect.sync(() => unincluded.delete(sibling)),
+                                        ).pipe(Effect.map(({ fileNames }) => new Set(fileNames).symmetricDifference(new Set(parsed.fileNames)).size === 0));
+                                    },
                                 });
                                 const isSolution = raw.files?.length === 0 && (raw.include === undefined || raw.include.length === 0);
                                 const isConcrete = entry !== 'tsconfig.base.json' && !isSolution;

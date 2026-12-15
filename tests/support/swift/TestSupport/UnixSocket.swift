@@ -1,11 +1,11 @@
 internal import Darwin
-public import Foundation
-public import System
+package import Foundation
+package import System
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public enum UnixSocket: Sendable {
-    public static func withClient(
+package enum UnixSocket: Sendable {
+    package static func withClient(
         at path: FilePath, receiveTimeout: Duration = .seconds(5), serving serve: @escaping @Sendable (@escaping @Sendable () -> Void) async throws(any Error) -> Void,
         client body: (FileDescriptor) async throws(any Error) -> Void
     ) async throws(any Error) {
@@ -31,7 +31,7 @@ public enum UnixSocket: Sendable {
         }
     }
 
-    public static func bind(to path: FilePath) throws(Errno) -> FileDescriptor { try unsafe open(at: path) { socket, address, length in unsafe Darwin.bind(socket, address, length) } }
+    package static func bind(to path: FilePath) throws(Errno) -> FileDescriptor { try unsafe open(at: path) { socket, address, length in unsafe Darwin.bind(socket, address, length) } }
 
     private static func open(at path: FilePath, receiveTimeout: Duration = .zero, _ attach: (Int32, UnsafePointer<sockaddr>, socklen_t) -> Int32) throws(Errno) -> FileDescriptor {
         var address = sockaddr_un()
@@ -79,7 +79,7 @@ public enum UnixSocket: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FileDescriptor {
-    public func readLine() throws(any Error) -> Data {
+    package func readLine() throws(any Error) -> Data {
         let receive = { () -> Result<UInt8?, any Error> in
             Result {
                 var byte: UInt8 = 0

@@ -128,7 +128,7 @@ New rules go to the first owner of their language able to express them, and each
 |  [10]   | PowerShell | None                       | `PSScriptAnalyzerSettings.psd1` | None                              | `Invoke-Formatter`   |
 
 Settings with an owner outside their linter:
-- `.editorconfig` states charset, line ending, and indentation for formatters and editors, and `editorconfig-checker` reports breaks in files no formatter owns
+- `.editorconfig` states charset, line ending, and indentation, and `editorconfig-checker` reports breaks in files no formatter owns
 - Lint levels sit in the manifest table their tool reads, and settings a tool reads from its own file alone sit in `.config/` (`clippy.toml`)
 - Members banned by name go to restriction rows: `no-restricted-imports`, Ruff `banned-api`, Clippy `disallowed-*`, `BannedSymbols` files
 
@@ -181,6 +181,7 @@ Owners in order: `ty`, `mypy`, Ruff, refurb plugin, `ast-grep`, review. Checkers
 
 Owners in order: compiler, swift-format, SwiftLint, `ast-grep`, review:
 - `swift-format` owns trailing commas through `multilineTrailingCommaBehavior`
+- `hk` runs `swiftlint lint` on changed files, and Nx `check` runs analyzer rules through `swiftlint analyze` over the build's compiler log
 - `plutil` checks property lists and entitlements, and `xcprojformatter` formats Xcode project files
 
 ### [04.7]-[CPP]
@@ -227,7 +228,7 @@ Remaining file kinds hold one checker each:
 
 `hk` steps share one form:
 - `recheck_on` lists configuration deciding results of unchanged files
-- Hook `check` keeps a step's `depends` only on steps whose check writes files (`pmd` reads `javac` classes), and hook `fix` keeps every `depends`
+- Hook `check` keeps a `depends` edge only to a check writing files the step reads (`checkWrites`, `checkReads`), and hook `fix` keeps every edge
 - Formatters depend on each step whose fix writes their files (`ruff-format` on `ruff` and `ast-grep`), so `hk fix` formats last
 - `cache = true` sits on steps whose result reads their files and `recheck_on` inputs alone, as `hk` keys a passed check on those contents
 - Tools skip paths their own configuration ignores, and a step derives an `exclude` only where a tool fails a run whose files it all ignores

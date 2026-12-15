@@ -1,17 +1,17 @@
-public import Accelerate
-public import CoreGraphics
+package import Accelerate
+package import CoreGraphics
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum OffscreenCanvas: Sendable {
-    public enum Preset: String, CaseIterable, Sendable {
+package enum OffscreenCanvas: Sendable {
+    package enum Preset: String, CaseIterable, Sendable {
         case tile256
         case hd1080
         case uhd4k
         case retina5k
         case unaligned257x63
 
-        public var width: Int {
+        package var width: Int {
             switch self {
             case .tile256: 256
             case .hd1080: 1920
@@ -21,7 +21,7 @@ public enum OffscreenCanvas: Sendable {
             }
         }
 
-        public var height: Int {
+        package var height: Int {
             switch self {
             case .tile256: 256
             case .hd1080: 1080
@@ -31,14 +31,14 @@ public enum OffscreenCanvas: Sendable {
             }
         }
 
-        public var size: CGSize { CGSize(width: width, height: height) }
+        package var size: CGSize { CGSize(width: width, height: height) }
     }
 
-    public enum Gamut: String, CaseIterable, Sendable {
+    package enum Gamut: String, CaseIterable, Sendable {
         case displayP3
         case sRGB
 
-        public var colorSpaceName: CFString {
+        package var colorSpaceName: CFString {
             switch self {
             case .displayP3: CGColorSpace.displayP3
             case .sRGB: CGColorSpace.sRGB
@@ -46,13 +46,13 @@ public enum OffscreenCanvas: Sendable {
         }
     }
 
-    public enum PixelLayout: String, CaseIterable, Sendable {
+    package enum PixelLayout: String, CaseIterable, Sendable {
         case bgra32Little
         case rgba32Big
         case rgba32Little
         case argb32Big
 
-        public var bitmapInfo: CGBitmapInfo {
+        package var bitmapInfo: CGBitmapInfo {
             switch self {
             case .bgra32Little: CGBitmapInfo(alpha: .premultipliedFirst, byteOrder: .order32Little)
             case .rgba32Big: CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Big)
@@ -62,38 +62,38 @@ public enum OffscreenCanvas: Sendable {
         }
     }
 
-    public struct Spec: Hashable, Sendable {
-        public let width: Int
-        public let height: Int
-        public let gamut: Gamut
-        public let layout: PixelLayout
+    package struct Spec: Hashable, Sendable {
+        package let width: Int
+        package let height: Int
+        package let gamut: Gamut
+        package let layout: PixelLayout
 
-        public init(width: Int, height: Int, gamut: Gamut = .displayP3, layout: PixelLayout = .bgra32Little) {
+        package init(width: Int, height: Int, gamut: Gamut = .displayP3, layout: PixelLayout = .bgra32Little) {
             self.width = width
             self.height = height
             self.gamut = gamut
             self.layout = layout
         }
 
-        public init(preset: Preset, gamut: Gamut = .displayP3, layout: PixelLayout = .bgra32Little) { self.init(width: preset.width, height: preset.height, gamut: gamut, layout: layout) }
+        package init(preset: Preset, gamut: Gamut = .displayP3, layout: PixelLayout = .bgra32Little) { self.init(width: preset.width, height: preset.height, gamut: gamut, layout: layout) }
     }
 
     // --- [CONSTANTS]
 
-    public static let allCombinations: [Spec] = Preset.allCases.flatMap { preset in
+    package static let allCombinations: [Spec] = Preset.allCases.flatMap { preset in
         Gamut.allCases.flatMap { gamut in PixelLayout.allCases.map { layout in Spec(preset: preset, gamut: gamut, layout: layout) } }
     }
 
     // --- [FACTORIES]
 
-    public static func makeColorSpace(_ gamut: Gamut) throws(OffscreenCanvasError) -> CGColorSpace {
+    package static func makeColorSpace(_ gamut: Gamut) throws(OffscreenCanvasError) -> CGColorSpace {
         switch CGColorSpace(name: gamut.colorSpaceName) {
         case let colorSpace?: colorSpace
         case nil: throw .colorSpaceUnavailable(gamut)
         }
     }
 
-    public static func makeContext(_ spec: Spec) throws(OffscreenCanvasError) -> CGContext {
+    package static func makeContext(_ spec: Spec) throws(OffscreenCanvasError) -> CGContext {
         let colorSpace: CGColorSpace = try makeColorSpace(spec.gamut)
         switch unsafe CGContext(data: nil, width: spec.width, height: spec.height, bitsPerComponent: 8, bytesPerRow: spec.width * 4, space: colorSpace, bitmapInfo: spec.layout.bitmapInfo) {
         case let context?: return context
@@ -101,7 +101,7 @@ public enum OffscreenCanvas: Sendable {
         }
     }
 
-    public static func makeImage(_ spec: Spec, draw: (CGContext) -> Void) throws(OffscreenCanvasError) -> CGImage {
+    package static func makeImage(_ spec: Spec, draw: (CGContext) -> Void) throws(OffscreenCanvasError) -> CGImage {
         let context: CGContext = try makeContext(spec)
         draw(context)
         switch context.makeImage() {
@@ -110,7 +110,7 @@ public enum OffscreenCanvas: Sendable {
         }
     }
 
-    public static func makeSolidImage(_ spec: Spec, red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat = 1) throws(OffscreenCanvasError) -> CGImage {
+    package static func makeSolidImage(_ spec: Spec, red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat = 1) throws(OffscreenCanvasError) -> CGImage {
         let colorSpace = try makeColorSpace(spec.gamut)
         let color =
             switch unsafe CGColor(colorSpace: colorSpace, components: [red, green, blue, alpha]) {
@@ -123,7 +123,7 @@ public enum OffscreenCanvas: Sendable {
         }
     }
 
-    public static func makeBandsImage(_ spec: Spec, bands: Int = 16) throws(OffscreenCanvasError) -> CGImage {
+    package static func makeBandsImage(_ spec: Spec, bands: Int = 16) throws(OffscreenCanvasError) -> CGImage {
         let count: Int = max(2, bands)
         return try makeImage(spec) { context in
             let width: Int = context.width
@@ -138,7 +138,7 @@ public enum OffscreenCanvas: Sendable {
         }
     }
 
-    public static func makePixelBuffer(_ spec: Spec) -> vImage.PixelBuffer<vImage.Interleaved8x4> {
+    package static func makePixelBuffer(_ spec: Spec) -> vImage.PixelBuffer<vImage.Interleaved8x4> {
         let width: Int = spec.width
         let height: Int = spec.height
         let buffer = vImage.PixelBuffer<vImage.Interleaved8x4>(width: width, height: height)
@@ -166,7 +166,7 @@ public enum OffscreenCanvas: Sendable {
         return buffer
     }
 
-    public static func rgba8Pixels(from image: CGImage, gamut: Gamut = .displayP3) throws(OffscreenCanvasError) -> [UInt8] {
+    package static func rgba8Pixels(from image: CGImage, gamut: Gamut = .displayP3) throws(OffscreenCanvasError) -> [UInt8] {
         let width: Int = image.width
         let height: Int = image.height
         let spec = Spec(width: width, height: height, gamut: gamut, layout: .rgba32Big)
@@ -186,7 +186,7 @@ public enum OffscreenCanvas: Sendable {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-public enum OffscreenCanvasError: Error, Equatable, Sendable {
+package enum OffscreenCanvasError: Error, Equatable, Sendable {
     case colorSpaceUnavailable(OffscreenCanvas.Gamut)
     case contextCreationFailed(OffscreenCanvas.Spec)
     case imageCreationFailed(OffscreenCanvas.Spec)

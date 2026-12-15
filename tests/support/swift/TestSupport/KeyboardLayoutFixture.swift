@@ -1,8 +1,8 @@
-public import Foundation
+package import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct KeyboardLayoutFixture: Sendable {
+package struct KeyboardLayoutFixture: Sendable {
     // --- [TYPES]
 
     private struct KeyMapping: Sendable {
@@ -39,7 +39,7 @@ public struct KeyboardLayoutFixture: Sendable {
 
     // --- [CONSTANTS]
 
-    public static let ansiKeyboardType: UInt32 = 40
+    package static let ansiKeyboardType: UInt32 = 40
 
     private static let keyCount: Int = 128
     private static let modifierTableCount: Int = 16
@@ -81,7 +81,7 @@ public struct KeyboardLayoutFixture: Sendable {
 
     // --- [LAYOUT]
 
-    public static func usANSI(keyboardType: UInt32 = ansiKeyboardType) -> Data {
+    package static func usANSI(keyboardType: UInt32 = ansiKeyboardType) -> Data {
         let mappings = Dictionary(uniqueKeysWithValues: usANSIMap.map { mapping in (mapping.code, mapping) })
         let deadKeys: [Int: UInt16] = [14: stateIndexMask, 50: stateIndexMask | 1]
         let vowels: [Int: UInt16] = Dictionary(uniqueKeysWithValues: deadKeyVowels.enumerated().map { index, vowel in (vowel.code, stateIndexMask | UInt16(deadKeys.count + 2 * index)) })
@@ -141,4 +141,4 @@ public struct KeyboardLayoutFixture: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension FixedWidthInteger { public var littleEndianBytes: [UInt8] { (0..<(Self.bitWidth / UInt8.bitWidth)).map { index in UInt8(truncatingIfNeeded: self >> (index * UInt8.bitWidth)) } } }
+extension FixedWidthInteger { package var littleEndianBytes: [UInt8] { (0..<(Self.bitWidth / UInt8.bitWidth)).map { index in UInt8(truncatingIfNeeded: self >> (index * UInt8.bitWidth)) } } }

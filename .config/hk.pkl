@@ -103,11 +103,15 @@ local function outsideMembers(run: String): Dependent = new Dependent {
       #"""
       [ "{{workspace}}" = . ] || exit 0
       declare -A groups
+      status=0
+      interpreter=$(uv python find)
       for file in {{files}}; do
-        python=$(uv sync --locked --quiet --script "$file" 2>/dev/null && uv python find --script "$file" || uv python find)
+        python=$interpreter
+        if rg --quiet '^# /// script$' -- "$file"; then
+          python=$(uv sync --locked --quiet --script "$file" && uv python find --script "$file") || { status=1; continue; }
+        fi
         groups[$python]+="$file"$'\n'
       done
-      status=0
       for python in "${!groups[@]}"; do
         mapfile -t files <<< "${groups[$python]%$'\n'}"
         \#(run) || status=$?
@@ -152,13 +156,17 @@ local function standaloneClang(pattern: String, flags: List<String>): Dependent 
 
 local macOS = platform.current.operatingSystem.name == "macOS"
 local nxPlugins = (new json.Parser {}.parse(read("../nx.json").text) as Dynamic).plugins.toList()
-local typescript =
-  nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-typescript").options
+local function pluginOptions(name: String): Dynamic =
+  nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == name).options
+local typescript = pluginOptions("@rasm/nx-typescript")
 local typescriptInputs =
   List("**/tsconfig*.json", "**/package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml")
 local clangFormatConfig = "**/{.clang-format,_clang-format}"
 local cmakeFiles = "{CMakeLists.txt,*.cmake}{,.in}"
 local astGrep = new yaml.Parser {}.parse(read("../sgconfig.yml").text) as Dynamic
+local javacClasses = "${ARTIFACTS_DIR:?}/javac"
+local checkWrites = new Mapping<String, List<String>> { ["javac"] = List(javacClasses) }
+local checkReads = new Mapping<String, List<String>> { ["pmd"] = List(javacClasses) }
 
 fail_fast = false
 recheck_after_fix = true
@@ -480,7 +488,7 @@ local configured: Mapping<String, Step> = new {
     local lint = "-path"
     check = new CommandSpec {
       command =
-        "javac -J--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED -J--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED -J--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED -XDcompilePolicy=simple --should-stop=ifError=FLOW -processorpath \"${JAVAC_PLUGINS:?javac plugin classpath missing, enter nix devShell (flakenv sync)}\" \"-Xplugin:ErrorProne -XepAllDisabledChecksAsWarnings -XepAllSuggestionsAsWarnings \(off.map((check) -> "-Xep:\(check):OFF").join(" ")) -XepOpt:NullAway:AnnotatedPackages=[^.]+$,headless\" -Xlint:all,\(lint) -Werror -d \"${ARTIFACTS_DIR:?}/javac\" -cp \"\(ghidraClasspath):${JAVAC_PLUGINS}\" -sourcepath plugins/shared/tool/skills/ghidra/scripts {{files}}"
+        "javac -J--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED -J--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED -J--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED -XDcompilePolicy=simple --should-stop=ifError=FLOW -processorpath \"${JAVAC_PLUGINS:?javac plugin classpath missing, enter nix devShell (flakenv sync)}\" \"-Xplugin:ErrorProne -XepAllDisabledChecksAsWarnings -XepAllSuggestionsAsWarnings \(off.map((check) -> "-Xep:\(check):OFF").join(" ")) -XepOpt:NullAway:AnnotatedPackages=[^.]+$,headless\" -Xlint:all,\(lint) -Werror -d \"\(javacClasses)\" -cp \"\(ghidraClasspath):${JAVAC_PLUGINS}\" -sourcepath plugins/shared/tool/skills/ghidra/scripts {{files}}"
       effect = "write"
     }
     diagnostic_format = "gcc"
@@ -492,7 +500,7 @@ local configured: Mapping<String, Step> = new {
     depends = "javac"
     check = new CommandSpec {
       command =
-        "mkdir -p \"${CACHE_DIR:?}/pmd\" && pmd check --rulesets \(ruleset) --format sarif --cache \"${CACHE_DIR:?}/pmd/analysis.bin\" --no-progress --aux-classpath \"${ARTIFACTS_DIR:?}/javac:${JAVA_HOME:?}/lib/jrt-fs.jar:\(ghidraClasspath)\" {{files}}"
+        "mkdir -p \"${CACHE_DIR:?}/pmd\" && pmd check --rulesets \(ruleset) --format sarif --cache \"${CACHE_DIR:?}/pmd/analysis.bin\" --no-progress --aux-classpath \"\(javacClasses):${JAVA_HOME:?}/lib/jrt-fs.jar:\(ghidraClasspath)\" {{files}}"
       effect = "read"
     }
     diagnostic_format = "sarif"
@@ -569,8 +577,11 @@ local configured: Mapping<String, Step> = new {
         "plugins/**/Directory.Build.props",
         "Directory.Packages.props",
         "NuGet.config",
+        "global.json",
         ".editorconfig",
         ".config/dotnet/.globalconfig",
+        ".config/dotnet/Analyzers.targets",
+        "products/developer/roslyn/**",
       )
     batch = true
     env { ["DOTNET_EnableDiagnostics"] = "0" }
@@ -745,14 +756,14 @@ local configured: Mapping<String, Step> = new {
   }
   when (macOS) {
     ["metal"] = new Dependent {
-      local metal =
-        nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-metal").options
+      local metal = pluginOptions("@rasm/nx-metal")
+      local checks = metal.getPropertyOrNull("checks")?.toList() ?? List("**/*.metal")
       local runner = "products/developer/nx/metal/metal.ts"
       local config = ".config/metal.cfg"
       local manifest = "Package.swift"
-      dependency_sources = metal.checks.toList()
+      dependency_sources = checks
       glob =
-        metal.checks.toList()
+        checks
           + metal.headers.toList()
           + List("**/*.h", config, manifest, runner)
       stdin =
@@ -791,7 +802,7 @@ local configured: Mapping<String, Step> = new {
 
   // --- [SWIFT]
 
-  local swiftlintConfig = ".config/swiftlint.yml"
+  local swiftlintConfig = pluginOptions("@rasm/nx-swift").swiftlint
   when (macOS) {
     ["plutil"] = new Step {
       glob = "**/*.{plist,entitlements}"
@@ -948,11 +959,11 @@ hooks {
         [name] = (step) {
           depends =
             let (declared = step.depends)
+            let (inputs = checkReads.getOrNull(name) ?? List())
               (if (declared is String) List(declared) else declared as List<String>).filter((
                 dependency,
               ) ->
-                let (check = configured.getOrNull(dependency)?.check)
-                  check is CommandSpec && check.effect == "write"
+                (checkWrites.getOrNull(dependency) ?? List()).any((path) -> inputs.contains(path))
               )
         }
       }
