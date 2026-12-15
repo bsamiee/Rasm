@@ -534,17 +534,27 @@ ignore                    = [
 
     # --- [COUNTS]
 
-    "complex-structure",                                                                                                                                                                 # Complexity scores push one-caller helper extraction, ast-grep `no-fourth-nesting-level` bounds nesting
+    "complex-structure",                                                                                                                                                                 # Complexity scores push one-caller helper extraction
     "too-many-boolean-expressions",                                                                                                                                                      # Boolean counts push one-caller predicate helpers
-    "too-many-branches",                                                                                                                                                                 # Branch counts push one-caller helper extraction, ast-grep `no-fourth-nesting-level` bounds nesting
+    "too-many-branches",                                                                                                                                                                 # Branch counts push one-caller helper extraction
     "too-many-locals",                                                                                                                                                                   # Local counts push one-caller helper extraction
-    "too-many-nested-blocks",                                                                                                                                                            # Counts blocks alone, ast-grep `no-fourth-nesting-level` counts logic levels and TRZ106 refuses the one-reader function extraction leaves
+    "too-many-nested-blocks",                                                                                                                                                            # Block counts push one-caller helper extraction
     "too-many-parameters",                                                                                                                                                               # Parameter counts push one-caller parameter records and wrappers
     "too-many-positional-parameters",                                                                                                                                                    # Positional counts do not establish a domain record or keyword contract
     "too-many-public-methods",                                                                                                                                                           # Member counts push one-caller helper extraction
     "too-many-return-statements",                                                                                                                                                        # Return counts push one-caller helper extraction, `match` arms return per case
     "too-many-statements",                                                                                                                                                               # Statement counts push one-caller helper extraction
     "too-many-statements-in-try-clause",                                                                                                                                                 # Statement counts do not establish exception scope for native effects and typed refusals
+
+    # --- [BRANCH_REWRITES]
+
+    "collapsible-else-if",                                                                                                                                                               # Respells a nested branch as `elif`, the decision stays a statement chain
+    "if-else-assignment-to-same-variable",                                                                                                                                               # Respells a statement branch as a ternary in place of a decision moved into data, a decoder, or a pattern
+    "non-augmented-assignment",                                                                                                                                                          # Pushes `+=` on a reassigned local in place of the next value returned
+    "unnecessary-else-after-break",                                                                                                                                                      # Pushes guard-clause statement chains over one expression per decision
+    "unnecessary-else-after-continue",                                                                                                                                                   # Pushes guard-clause statement chains over one expression per decision
+    "unnecessary-else-after-raise",                                                                                                                                                      # Pushes guard-clause statement chains over one expression per decision
+    "unnecessary-else-after-return",                                                                                                                                                     # Pushes guard-clause statement chains over one expression per decision
 
     # --- [EXTRACTION]
 

@@ -90,12 +90,11 @@ Nesting depth counts levels of logic (branch, loop, closure, conditional express
 | :-----: | :--------- | :----------------------------------- | :--------------------- |
 |  [01]   | C#         | `TRZ3047`                            | `TRZ3001`, `TRZ3015`   |
 |  [02]   | Rust       | Dylint `NESTED_LOGIC`                | Dylint `SINGLE_READER` |
-|  [03]   | Python     | `ast-grep` `no-fourth-nesting-level` | Refurb `TRZ106`        |
 
 ## [03]-[AST_GREP]
 
 `ast-grep` matches syntax trees with no scope, symbol, or type resolution, and owns syntax shapes no rule API reaches:
-- Statement control flow in Swift, Bash, and C++ (Objective-C++ and Metal included), nesting depth in Python, and type aliases in Swift and C++
+- Statement control flow in Swift, Bash, and C++ (Objective-C++ and Metal included), and type aliases in Swift and C++
 - SDK traps of Swift frameworks, grouped by framework
 - Metal shaders and the headers they include, type names among them, as `clang-tidy` parses no MSL
 - Bash that ShellCheck never reads, in JSON command strings `languageInjections` hand to Bash rules
@@ -172,7 +171,7 @@ Owners in order: rustc lint, Clippy lint or `clippy.toml` key, Dylint lint, revi
 Owners in order: `ty`, `mypy`, Ruff, refurb plugin, `ast-grep`, review. Checkers divide by what each one resolves:
 - `ty` owns types per uv root, and `mypy` owns what `ty` lacks (explicit `Any`, `Any` returned through a typed boundary, `exhaustive-match`)
 - Ruff owns syntax, style, and members banned by name, and `flake8-tidy-imports` owns lazy and eager import lists
-- `refurb` checks a `mypy` build for control flow, aliases, re-exports, existence tests, and `bpy` traps, skipping untyped receivers
+- `refurb` checks a `mypy` build for aliases, re-exports, existence tests, and `bpy` traps, skipping untyped receivers
 - Ruff `D` and `DOC` stay on, as `help()` and `__doc__` read docstrings at run time
 - `vulture` reports dead private names, as public names are API
 - `hk` steps run `mypy`, `refurb`, and `vulture` on files outside every uv member, each PEP 723 script against its own lock
