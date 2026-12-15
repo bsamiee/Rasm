@@ -11,7 +11,7 @@ Rhino units compile with the settings `Base.xcconfig`, `Debug.xcconfig`, and `Re
 - `rhinoSdkStdafxPreamble.h`, `rhinoSdk.h`, `RhRdkHeaders.h`, and `rhinoSdkChecks.h` precede every other include in that order, precompiled
 - Targets with `DISABLE_PRECOMPILE_HEADERS` on, header set verification targets among them, take the headers as `-include` options
 - SDK tags spell the last version field in five digits (`v9.0.26300.09401`), where NuGet drops leading zeros (`9.0.26300.9401`)
-- Use the published RhinoCommon and Grasshopper 2 pair for managed compilation. A daily host can supply newer native headers and link stubs before NuGet publishes its managed references
+- Compile managed code against the host's build or an older one. nuget.org holds no dailies, and a daily's installer holds its assemblies
 - Libraries link the `.tbd` stub in `lib/` of each framework with types they name, and a member no stub exports fails the link
 
 Rhino loads a `.rhp` built against its exact SDK version and a service release at most its own:

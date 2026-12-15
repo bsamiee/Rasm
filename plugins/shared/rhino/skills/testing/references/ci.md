@@ -41,7 +41,8 @@ curl -fsS -o /dev/null -w '%{redirect_url}' --get --data-urlencode 'slug=rhino-f
 
 - Slugs end in `latest`, `latest/rc`, or `wip` after the major
 - Pinned Windows builds install with no slug from `https://files.mcneel.com/dujour/exe/<yyyymmdd>/rhino_<build>.exe`
-- Read `RhinoWindowsBuild` from `Directory.Build.props`. Convert its third field from `yyddd` to `yyyymmdd` for the directory. Mac and Windows builds of the same daily can have different fourth fields
+- Read `RhinoSdkBuild` from `Directory.Build.props`, and convert its third field from `yyddd` to `yyyymmdd` for the directory
+- Mac and Windows builds of one daily differ in their fourth field
 
 Linux installs from McNeel's apt repository:
 

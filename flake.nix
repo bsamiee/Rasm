@@ -256,6 +256,7 @@
                 variables = {
                   MonoGac = "${pkgs.mono}/lib/mono/gac";
                   NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
+                  RHINO_SDK_DOTNET_ROOT = "${pkgs.local.rhino-sdk-dotnet}";
                   ROSLYN_CACHE_PATH = "@root@/.cache/roslyn";
                 }
                 // lib.optionalAttrs isLinux {
@@ -477,7 +478,7 @@
             # --- [OUTPUTS]
 
             packages = {
-              inherit (pkgs.local) hk;
+              inherit (pkgs.local) hk rhino-sdk-dotnet;
               rustc-source = inputs.platform.lib.envs.fetchRustcSource pkgs {
                 toolchain = ./rust-toolchain.toml;
                 hash = "sha256-z2lW9nSBYwm0ojVueBMXi1/Ax+40asRa4AkkB/46he4=";

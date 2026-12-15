@@ -124,11 +124,11 @@ public sealed record GrasshopperTheme(string Name) {
     // --- [SIGNALS]
 
     public static IO<Unit> Changed(Func<Skin, IO<Unit>> react)
-        => from armed in IO.lift(static () => SkinServer.Lit)
+        => from armed in IO.lift(static () => SkinServer.CurrentSkin)
            from followed in Subscriptions.Merged([
                    Subscriptions.On<EventHandler, EventArgs>(static h => SkinServer.CurrentChanged += h, static h => SkinServer.CurrentChanged -= h, static handler => handler.Invoke).Signal,
                    Subscriptions.On<EventHandler, EventArgs>(static h => Layout.LayoutConstantsChanged += h, static h => Layout.LayoutConstantsChanged -= h, static handler => handler.Invoke).Signal,
-                   GrasshopperPreferences.Changed(Settings.DarkMode),
+                   Subscriptions.On<EventHandler, EventArgs>(static h => Settings.DarkModeChanged += h, static h => Settings.DarkModeChanged -= h, static handler => handler.Invoke).Signal,
                    GrasshopperPreferences.Changed(Settings.Animations),
                    .. Seq(Settings.TypefaceSans, Settings.TypefaceSerif, Settings.TypefaceMono, Settings.TypefaceScript).Map(GrasshopperPreferences.Changed)])
                .Within(_ => IO.lift(static () => SkinServer.CurrentSkin).Bind(react))

@@ -162,12 +162,13 @@ Catalog rules (`Directory.Packages.props`):
 - `nx upgrade` moves each row on its own and realigns comments
 - `GlobalPackageReference` adds the Roslyn compiler and every analyzer package to every project, as direct references where central management is off
 - `Version="$(<Line>)"` reads a range property from root props (`RhinoSdkLine`, `DotNetRuntimeLine`), and `nx upgrade` rewrites that property
-- `Version="$(DotNetRuntimeVersion)"` reads the .NET runtime patch from root props on every row the runtime release ships, and the Metal hosts' targeting pack reads it too
+- `Version="$(DotNetRuntimeVersion)"` reads the .NET runtime patch on rows that release includes, as does the Metal hosts' targeting pack
 - `Rhino SDK` rows hold compile references, and `Rhino Host` rows hold Rhino.Inside and the macOS reference pack Rhino for Mac loads
 - `assets/sdks/rhino/` holds the daily's API XML (`rhino/managed/`, `gh2/`) and no host DLL, as `RhinoCommon` and `Grasshopper2` restore as packages
 - `Runtime Line` rows cap packages released with each .NET major below the next major for target frameworks before it
 - `Transitive Pinning` rows hold packages no project names, pinned where `CentralPackageTransitivePinningEnabled` reaches them
 - Feeds other than nuget.org need a `packageSourceMapping` pattern in `NuGet.config`, as nuget.org's `*` pattern otherwise wins
+- Source `rhino-daily` is Forge's `rhino-sdk-dotnet` folder, which `RHINO_SDK_DOTNET_ROOT` names, and its versions end in `-daily`
 
 Solution (`Workspace.slnx`):
 - Every project joins `Workspace.slnx`, in solution folders repeating each path segment above the project folder
@@ -365,8 +366,8 @@ Change a setting:
 Upgrade:
 1. Run `nx upgrade rasm`, which moves every catalog version and range property, then rewrites every lock file
 2. Move the SDK through a Forge input update in `flake.lock`, then restore `Workspace.slnx` for SDK-implicit packages
-3. Set `RhinoWindowsBuild` to the published Windows installer
-4. Move `RhinoSdkLine` and [Instances.cs](../plugins/shared/rhino/skills/host/scripts/Instances.cs) pins to one RhinoCommon and Grasshopper 2 pair
+3. Set the lower bound of `RhinoSdkLine` to the version of Forge's `rhino-sdk-dotnet` packages, a build Windows CI also installs as its Rhino
+4. Move [Instances.cs](../plugins/shared/rhino/skills/host/scripts/Instances.cs) pins to the newest pair on nuget.org, as it also runs outside Rasm
 5. Restore `Workspace.slnx` and build `Instances.cs` to rewrite their locks
 
 Add a suite:

@@ -88,8 +88,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino SDK">
-        <RhinoSdkLine>[9.3.26342.14001-rc, 9.5)</RhinoSdkLine>
-        <RhinoWindowsBuild>9.4.26348.18001</RhinoWindowsBuild>
+        <RhinoSdkLine>[9.4.26348.18001-daily, 9.5)</RhinoSdkLine>
         <RhinoSdkVersion>$(RhinoSdkLine.TrimStart(`[`).Split(`,`)[0])</RhinoSdkVersion>
         <RhinoSdkBuild>$(RhinoSdkVersion.Split(`-`)[0])</RhinoSdkBuild>
         <RhinoSdkMajor>$(RhinoSdkBuild.Split(`.`)[0])</RhinoSdkMajor>
