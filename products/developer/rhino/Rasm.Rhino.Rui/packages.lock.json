@@ -16,9 +16,9 @@
       },
       "Meziantou.Analyzer": {
         "type": "Direct",
-        "requested": "[3.0.354, )",
-        "resolved": "3.0.354",
-        "contentHash": "YNLhRctGEHazSMLbG9mwHjt4Tyl7r2Qd/dZl4OclI0NO2t25M+ZrH/93rDfKKLcWhOGrUjYpBKJYazihnPeMDg=="
+        "requested": "[3.0.357, )",
+        "resolved": "3.0.357",
+        "contentHash": "nzWNUgf4ajISwua79dVBrv0fFCXwHWIFGUONrKsmdysiuRrkok8UIvmmETY5ZRmRGhcdrCBBBTyj2ce34Dny9w=="
       },
       "Microsoft.CodeAnalysis.BannedApiAnalyzers": {
         "type": "Direct",
@@ -55,9 +55,9 @@
       },
       "Roslynator.Analyzers": {
         "type": "Direct",
-        "requested": "[5.0.1, )",
-        "resolved": "5.0.1",
-        "contentHash": "sCZ0Di4B937wKa9pwKbdsE6Njr8A/FdCLw28+yDKyMaDZ/f8JWxcFn6NOCukzKhCG/eA6M2DbXlKkrPi0g0lIA=="
+        "requested": "[5.1.0, )",
+        "resolved": "5.1.0",
+        "contentHash": "hNU0wdJkQpr3VUAYwOboaIReWSLKmKH6kybXggES3dLZ9J9vtfVsZvCRyl7QMaKgsOMgjPwVc9BiUCth+tmefQ=="
       },
       "SuperLinq": {
         "type": "Direct",
@@ -132,7 +132,7 @@
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, 11.0.0)",
           "Microsoft.Extensions.Logging": "[10.0.15, 11.0.0)",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, 11.0.0)",
-          "Microsoft.VisualStudio.Threading.Only": "[18.12.1, )",
+          "Microsoft.VisualStudio.Threading.Only": "[18.13.4, )",
           "Mono.Unix": "[7.1.0-final.1.21458.1, )",
           "NodaTime": "[3.3.7, )",
           "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
@@ -364,9 +364,9 @@
       },
       "Microsoft.VisualStudio.Threading.Only": {
         "type": "CentralTransitive",
-        "requested": "[18.12.1, )",
-        "resolved": "18.12.1",
-        "contentHash": "2i4Gy3X3M0W7KM9ZfAQBH0C5xEPXfy3JpgH8DPPkGcIe0bSEbuG1cIJlxlq2COGf8NeKGmUWRQOI1OjDVDndZg==",
+        "requested": "[18.13.4, )",
+        "resolved": "18.13.4",
+        "contentHash": "2SKrtrRZ45LeztBA2xmIJ7IVo3/vz7ULDjKniCMv0O+SVyNdpGJMapOD8BtHDEPQTyqx8kGmT5cDmk4SANQ2yg==",
         "dependencies": {
           "Microsoft.VisualStudio.Validation": "17.13.22"
         }

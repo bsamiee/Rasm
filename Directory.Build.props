@@ -48,7 +48,17 @@
     <PropertyGroup Label="Diagnostics">
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
         <MSBuildTreatWarningsAsErrors>true</MSBuildTreatWarningsAsErrors>
-        <AnalysisLevel>latest-all</AnalysisLevel> <!-- SDKs ship CA severity files up to the released level, and preview loads none -->
+        <AnalysisLevel>latest</AnalysisLevel> <!-- SDKs ship CA severity files up to the released level, and preview loads none -->
+        <AnalysisLevelDesign>latest-all</AnalysisLevelDesign> <!-- Each category but Security enables every rule, as an `all` level enables Security rules the category's `none` file omits -->
+        <AnalysisLevelDocumentation>latest-all</AnalysisLevelDocumentation>
+        <AnalysisLevelGlobalization>latest-all</AnalysisLevelGlobalization>
+        <AnalysisLevelInteroperability>latest-all</AnalysisLevelInteroperability>
+        <AnalysisLevelMaintainability>latest-all</AnalysisLevelMaintainability>
+        <AnalysisLevelNaming>latest-all</AnalysisLevelNaming>
+        <AnalysisLevelPerformance>latest-all</AnalysisLevelPerformance>
+        <AnalysisLevelReliability>latest-all</AnalysisLevelReliability>
+        <AnalysisLevelSecurity>latest-none</AnalysisLevelSecurity>
+        <AnalysisLevelUsage>latest-all</AnalysisLevelUsage>
         <AnalysisLevelStyle>preview-all</AnalysisLevelStyle>
         <WarningLevel>9999</WarningLevel> <!-- Every compiler warning wave, past the one the target framework selects -->
         <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>

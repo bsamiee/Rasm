@@ -1,6 +1,6 @@
 # [CSHARP]
 
-C# targets hold `.cs` files of projects the solution lists. Placeholders: `<project>` names project folder holding `.csproj`, `<name>` its project name, `<obj>` its intermediate folder holding `project.assets.json`, `<packages>` the NuGet global packages folder, `<paths>` files each pass touches, `<dir>` session scratch folder, `<roots>` folders holding C# code, `<config>` the folder holding the repository's checker configuration, and `<nesting rule>` the repository's ast-grep nesting rule.
+C# targets hold `.cs` files of projects the solution lists. Placeholders: `<project>` names project folder holding `.csproj`, `<name>` its project name, `<obj>` its intermediate folder holding `project.assets.json`, `<packages>` the NuGet global packages folder, `<paths>` files each pass touches, `<dir>` session scratch folder, `<roots>` folders holding C# code, `<config>` the folder holding the repository's checker configuration, and `<nesting rule>` the analyzer ID reporting nesting depth (`TRZ3047`).
 
 ## [01]-[SKILLS]
 
@@ -88,7 +88,7 @@ ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r
     | select(.signature | test("static readonly " + $o + "\\b") | not) | "\($p):\(.range.start.line + 1)\t\(.signature | sub("\\s*=.*"; ""))"'
 fd -g '<name>.GlobalUsings.g.cs' <obj> -X cat
 rg -nw '<name>' .
-ast-grep scan --filter <nesting rule> --report-style short <paths>
+nx check <name> | rg -F '<nesting rule>'
 ```
 
 ```text

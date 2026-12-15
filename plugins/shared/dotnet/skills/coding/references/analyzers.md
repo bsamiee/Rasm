@@ -18,7 +18,7 @@ Custom packages take one shape:
 - `CompilerVisibleProperty` items in `buildTransitive` props expose MSBuild properties a rule reads through `AnalyzerConfigOptionsProvider`
 - `PrivateAssets="none"` on the BannedApiAnalyzers reference carries it to each consumer with the lists
 - Use `DiagnosticSuppressor` for a generated construct (`CA1034` and `CA1000` on nested union cases). Keep the diagnostic active elsewhere
-- Use ast-grep for syntax counts analyzers lack, such as nesting depth. Symbol rules belong to analyzers
+- Nesting depth and other syntax counts are syntax node actions of the custom package, so `nx check` reports them beside every other diagnostic
 
 ## [02]-[REGISTRATION]
 

@@ -102,8 +102,9 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
         Node own = analyzed.Node("release/Own/Own.csproj");
         Node inherited = analyzed.Node("release/Inherited/Inherited.csproj");
 
-        Assert.Equal(("fixture-own", true), (own.Name, own.Versioned));
-        Assert.Equal(("Inherited", false), (inherited.Name, inherited.Versioned));
+        Assert.Equal(("fixture-own", "1.0.0"), (own.Name, own.Version));
+        Assert.Equal("Inherited", inherited.Name);
+        Assert.Null(inherited.Version);
     }
 
     // --- [INCREMENTAL_AND_ENV]

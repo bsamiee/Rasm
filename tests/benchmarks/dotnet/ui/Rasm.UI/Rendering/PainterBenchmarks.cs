@@ -37,9 +37,9 @@ public class PainterBenchmarks {
         _scene = scene;
         IO<SKSurface> Draw(View view)
             => from shown in scene.Show(view)
-            from surface in scene.Paint(Scale)
-            from raster in IO.lift(surface.ToFin(Error.New("Missing raster.")))
-            select raster;
+               from surface in scene.Paint(Scale)
+               from raster in IO.lift(surface.ToFin(Error.New("Missing raster.")))
+               select raster;
         _redraw = Draw(next).Bind(_ => Draw(original));
         _expected = Digest();
     }
