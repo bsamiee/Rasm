@@ -381,9 +381,9 @@
       },
       "System.ClientModel": {
         "type": "CentralTransitive",
-        "requested": "[1.17.0, )",
-        "resolved": "1.17.0",
-        "contentHash": "Qosgq/NjCWa8PgZpPfglyR0D/7NvznGWVrIkKV+bAni/dq/GqiRA2/n3+p5y7Mtk7VXb6SABsc7TEAiJIROr4w==",
+        "requested": "[1.17.1, )",
+        "resolved": "1.17.1",
+        "contentHash": "ltK6IgyDvC4LYOFzKyOVUWr3U44zMkqZI/v5KGENU7efNNKXHxneEzFBcQVY7tyP+otCdeknIwofK21Yl685fA==",
         "dependencies": {
           "Microsoft.Extensions.Configuration.Abstractions": "10.0.10",
           "Microsoft.Extensions.Hosting.Abstractions": "10.0.10",

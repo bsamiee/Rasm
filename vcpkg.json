@@ -8,7 +8,7 @@
       ".config/cmake/triplets"
     ]
   },
-  "builtin-baseline": "0e54c56a29db185d784a3afeb864b8ca822c1866",
+  "builtin-baseline": "40e3fc79b577f7f60955249d249d85b54057d4a4",
   "features": {
     "benchmark": {
       "description": "Microbenchmark runner, call sites by name, result digests, and JSON records of the C++ benchmark harness",

@@ -345,7 +345,7 @@
           "QuikGraph": "[2.5.0, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
-          "Singulink.Collections.Weak": "[3.0.2, )",
+          "Singulink.Collections.Weak": "[3.0.3, )",
           "SkiaSharp": "[4.159.0, )",
           "SkiaSharp.HarfBuzz": "[4.159.0, )",
           "SkiaSharp.NativeAssets.Linux": "[4.159.0, )",
@@ -544,9 +544,9 @@
       },
       "Singulink.Collections.Weak": {
         "type": "CentralTransitive",
-        "requested": "[3.0.2, )",
-        "resolved": "3.0.2",
-        "contentHash": "X5BuveZK4aESR8BxCkeACIkjqKZjbU0FcBGqgdVUuI0wc30idtjVyu+9VEluMLqAoj0NeWzQWx+pQH1oPPpvGA=="
+        "requested": "[3.0.3, )",
+        "resolved": "3.0.3",
+        "contentHash": "b0fWcwuUB99tUxpgelnbjxIHR3PA0jor6/VfBEqquGtlmgmpf398e+7S4KnGiv2KrEtT48E4tPdjEMA8u4FzGg=="
       },
       "SkiaSharp.HarfBuzz": {
         "type": "CentralTransitive",

@@ -142,9 +142,9 @@
       },
       "Singulink.Collections.Weak": {
         "type": "Direct",
-        "requested": "[3.0.2, )",
-        "resolved": "3.0.2",
-        "contentHash": "X5BuveZK4aESR8BxCkeACIkjqKZjbU0FcBGqgdVUuI0wc30idtjVyu+9VEluMLqAoj0NeWzQWx+pQH1oPPpvGA=="
+        "requested": "[3.0.3, )",
+        "resolved": "3.0.3",
+        "contentHash": "b0fWcwuUB99tUxpgelnbjxIHR3PA0jor6/VfBEqquGtlmgmpf398e+7S4KnGiv2KrEtT48E4tPdjEMA8u4FzGg=="
       },
       "SkiaSharp": {
         "type": "Direct",
