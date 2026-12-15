@@ -48,9 +48,10 @@ auto renderer_of(const ON_UUID& id) -> std::expected<std::reference_wrapper<CRhi
                               });
 }
 
-auto started(CRhinoRenderPlugIn& renderer, const CRhinoCommandContext& context, const rasm_rhino_render_request& asked, rasm_rhino_render_region_output output)
-    -> std::expected<CRhinoCommand::result, values::Rhino_error> {
+auto start(CRhinoRenderPlugIn& renderer, CRhinoDoc& doc, rasm_rhino_render_region_output output, const rasm_rhino_render_request& asked) -> std::expected<CRhinoCommand::result, values::Rhino_error> {
     const auto [x, y, width, height] = asked.area;
+    CRhinoCommandContext context{doc};
+    context.m_style = asked.scripted ? CRhinoCommandContext::script_ui : CRhinoCommandContext::interactive_ui;
     return asked.view == 0U
                ? values::require(x == 0 && y == 0 && width == 0 && height == 0 && output == rasm_rhino_render_region_output_window, values::Rhino_error::unsupported).transform([&] {
                      return renderer.Render(context, asked.preview);
@@ -75,6 +76,8 @@ auto session_of(const ON_UUID& id) -> std::expected<std::reference_wrapper<IRhRd
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+// --- [STARTS]
+
 extern "C" rasm_rhino_status rasm_rhino_render_start(uint32_t document, const rasm_rhino_render_request* request, uint32_t* command_result) noexcept {
     return values::boundary(
         values::borrowed(command_result),
@@ -82,24 +85,19 @@ extern "C" rasm_rhino_status rasm_rhino_render_start(uint32_t document, const ra
             return values::require(values::on_main_thread(), values::Rhino_error::declined)
                 .and_then([&] {
                     return values::build_from(
-                        [&](CRhinoRenderPlugIn& renderer, CRhinoDoc& doc, rasm_rhino_render_region_output output) {
-                            CRhinoCommandContext context{doc};
-                            context.m_style = asked.scripted ? CRhinoCommandContext::script_ui : CRhinoCommandContext::interactive_ui;
-                            return started(renderer, context, asked, output);
-                        },
-                        renderer_of(std::bit_cast<ON_UUID>(asked.renderer)),
-                        values::document_of(document),
-                        values::enumerator_of(asked.output));
+                        std::bind_back(start, std::cref(asked)), renderer_of(std::bit_cast<ON_UUID>(asked.renderer)), values::document_of(document), values::enumerator_of(asked.output));
                 })
                 .transform([](CRhinoCommand::result ended) static { return static_cast<std::uint32_t>(ended); });
         },
         values::borrowed(request));
 }
 
+// --- [SESSIONS]
+
 extern "C" rasm_rhino_status rasm_rhino_render_session_read(const rasm_rhino_render_session_request* request, rasm_rhino_render_session* session) noexcept {
     return values::boundary(
         values::borrowed(session),
-        [](const rasm_rhino_render_session_request& asked) {
+        [](const rasm_rhino_render_session_request& asked) static {
             const auto id = std::bit_cast<ON_UUID>(asked.id);
             return session_orders.decode(asked.order)
                 .and_then([&](auto order) {
@@ -108,7 +106,7 @@ extern "C" rasm_rhino_status rasm_rhino_render_session_read(const rasm_rhino_ren
                                        | (asked.initializing ? static_cast<unsigned int>(frs_initializing_ok) : 0U);
                     return values::present(asked.by_renderer ? RhRdkFindRenderSession(id, flags) : RhRdkFindRenderSession(id), values::Rhino_error::missing);
                 })
-                .and_then([](const IRhRdkRenderSession& held) {
+                .and_then([](const IRhRdkRenderSession& held) static {
                     const auto status = session_statuses.encode(held.GetStatus());
                     return values::require(status.has_value(), values::Rhino_error::unsupported).transform([&] {
                         return rasm_rhino_render_session{

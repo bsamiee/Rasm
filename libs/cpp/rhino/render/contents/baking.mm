@@ -51,13 +51,11 @@ auto with_surface(const rasm_rhino_bake_surface& surface, auto operate) {
             values::require(surface.document == 0U || surface.document == document, values::Rhino_error::mismatched))
             .and_then([&] { return values::elements_of(surface.ancestors, surface.ancestor_count); })
             .and_then([&](auto serials) { return read_ancestors(object, serials); })
-            .and_then([&](const auto& instances) {
-                CRhRdkObjectAncestry ancestry;
-                std::ranges::for_each(instances, [&ancestry](const CRhinoInstanceObject& instance) { ancestry += &instance; });
+            .and_then([](const auto& instances) static { return values::simple_array_of(instances, [](const CRhinoInstanceObject& instance) static { return &instance; }); })
+            .and_then([&](const ON_SimpleArray<const CRhinoInstanceObject*>& parents) {
+                const CRhRdkObjectAncestry ancestry{parents};
                 const auto* const material = RhRdkContentAsMaterial(static_cast<const CRhRdkContent*>(surface.material));
-                return values::all(values::require(ancestry.Ancestry().UnsignedCount() == instances.size(), values::Rhino_error::out_of_memory),
-                    values::require(surface.material == nullptr || material != nullptr, values::Rhino_error::mismatched))
-                    .and_then([&] { return std::invoke(operate, object, ancestry, material); });
+                return values::require(surface.material == nullptr || material != nullptr, values::Rhino_error::mismatched).and_then([&] { return std::invoke(operate, object, ancestry, material); });
             });
     });
 }

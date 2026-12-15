@@ -70,7 +70,11 @@ typedef struct rasm_rhino_render_session {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [STARTS]
+
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_start(uint32_t document, const rasm_rhino_render_request* request, uint32_t* command_result);
+
+// --- [SESSIONS]
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_session_read(const rasm_rhino_render_session_request* request, rasm_rhino_render_session* session);
 

@@ -3,7 +3,6 @@
 #include <Accelerate/Accelerate.h>
 #include <RhinoSdkRenderOverlays.h>
 
-#include <algorithm>
 #include <array>
 #include <bit>
 #include <concepts>
@@ -45,24 +44,21 @@ static_assert(std::to_underlying(rasm_rhino_overlay_features_section_boundary) =
 auto copy_overlay(const rasm_rhino_pixels& from, const rasm_rhino_pixels& into, std::invocable<const vImage_Buffer&, const vImage_Buffer&> auto convert) -> std::expected<void, values::Rhino_error> {
     return values::build_from(
         [&](auto sources, auto targets) {
-            return values::require(std::ranges::all_of(std::views::zip(sources, targets),
-                                       [&](const auto& rows) {
-                                           const auto& [source, target] = rows;
-                                           const vImage_Buffer read{.data = source.data(), .height = 1U, .width = static_cast<vImagePixelCount>(from.region.width), .rowBytes = source.size()};
-                                           const vImage_Buffer written{.data = target.data(), .height = 1U, .width = read.width, .rowBytes = target.size()};
-                                           return std::invoke(convert, read, written) == kvImageNoError;
-                                       }),
-                values::Rhino_error::failed);
+            return values::each(std::views::zip(sources, targets), [&](const auto& rows) {
+                const auto& [source, target] = rows;
+                const vImage_Buffer read{.data = source.data(), .height = 1U, .width = static_cast<vImagePixelCount>(from.region.width), .rowBytes = source.size()};
+                const vImage_Buffer written{.data = target.data(), .height = 1U, .width = read.width, .rowBytes = target.size()};
+                return values::require(std::invoke(convert, read, written) == kvImageNoError, values::Rhino_error::failed);
+            });
         },
         values::rows_of(from),
         values::rows_of(into));
 }
 
-auto overlay(const CRhinoDoc& doc, const ON_3dmView& view, const CDisplayPipelineAttributes& attributes, const rasm_rhino_render_overlay& spec, const rasm_rhino_pixels& output)
-    -> std::expected<void, values::Rhino_error> {
+auto overlay(const rasm_rhino_render_overlay& spec, const rasm_rhino_pixels& output) -> std::expected<void, values::Rhino_error> {
     const auto [left, top, width, height] = output.region;
     return values::build_from(
-        [&](rasm_rhino_overlay_format selected, rasm_rhino_overlay_features mask) {
+        [&](const ON_3dmView& view, const CRhinoDoc& doc, const CDisplayPipelineAttributes& attributes, rasm_rhino_overlay_format selected, rasm_rhino_overlay_features mask) {
             const bool coverage = selected == rasm_rhino_overlay_format_coverage;
             const auto flags = std::to_underlying(mask);
             const auto read = coverage ? &CRhinoRenderOverlays::GetOverlayAsAlpha : &CRhinoRenderOverlays::GetOverlay;
@@ -85,6 +81,11 @@ auto overlay(const CRhinoDoc& doc, const ON_3dmView& view, const CDisplayPipelin
                 .and_then([&] { return values::require(dib.Width() == width && dib.Height() == height, values::Rhino_error::mismatched); })
                 .and_then([&] { return spec.combines ? combined() : shown(dib, coverage ? covered : colored); });
         },
+        values::present(static_cast<const ON_3dmView*>(spec.view), values::Rhino_error::invalid),
+        values::document_of(spec.document),
+        values::present(CRhinoDisplayAttrsMgr::FindDisplayAttrsDesc(std::bit_cast<ON_UUID>(spec.mode)), values::Rhino_error::missing).and_then([](const DisplayAttrsMgrListDesc& mode) static {
+            return values::present(mode.m_pAttrs, values::Rhino_error::missing);
+        }),
         values::enumerator_of(spec.format),
         values::flag_set_of(spec.features));
 }
@@ -94,20 +95,7 @@ auto overlay(const CRhinoDoc& doc, const ON_3dmView& view, const CDisplayPipelin
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" rasm_rhino_status rasm_rhino_render_overlay_read(const rasm_rhino_render_overlay* overlay, const rasm_rhino_pixels* pixels) noexcept {
-    return values::boundary(
-        [](const rasm_rhino_render_overlay& spec, const rasm_rhino_pixels& output) {
-            return values::build_from(
-                [&](const ON_3dmView& view, const CRhinoDoc& doc, const DisplayAttrsMgrListDesc& mode) {
-                    return values::present(mode.m_pAttrs, values::Rhino_error::missing).and_then([&](const CDisplayPipelineAttributes& attributes) {
-                        return render::overlay(doc, view, attributes, spec, output);
-                    });
-                },
-                values::present(static_cast<const ON_3dmView*>(spec.view), values::Rhino_error::invalid),
-                values::document_of(spec.document),
-                values::present(CRhinoDisplayAttrsMgr::FindDisplayAttrsDesc(std::bit_cast<ON_UUID>(spec.mode)), values::Rhino_error::missing));
-        },
-        values::borrowed(overlay),
-        values::borrowed(pixels));
+    return values::boundary(render::overlay, values::borrowed(overlay), values::borrowed(pixels));
 }
 
 }

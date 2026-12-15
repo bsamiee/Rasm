@@ -47,7 +47,7 @@ extern "C" rasm_rhino_status rasm_rhino_content_selection_read(uint32_t document
     return values::boundary([=] {
         return with_selector(document, kind, [&](const CRhRdkSdkContentSelector& selector) {
             CRhRdkInstanceIdArray selected;
-            return values::require(selector.GetSelection(selected), values::Rhino_error::declined).transform([&] { values::deliver(ids, std::span{selected.Array(), selected.UnsignedCount()}); });
+            return values::require(selector.GetSelection(selected), values::Rhino_error::declined).transform([&] { values::deliver(ids, selected); });
         });
     });
 }
