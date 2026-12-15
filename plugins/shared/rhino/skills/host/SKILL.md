@@ -9,6 +9,7 @@ Use `rhino-mcp-platform` for Rhino documents and Grasshopper 2 canvases. Use Rhi
 
 [REFERENCES]:
 - [01]-[CPP_SDK](references/cpp-sdk.md): Build settings, types, ownership, threads, and interop of the C++ SDK
+- [02]-[NATIVE_SURFACE](references/native-surface.md): Native or managed route to a Rhino capability
 
 [SCRIPTS]:
 - [01]-[INSTANCES](scripts/Instances.cs): Documents, slots, and Grasshopper 2 documents of each Rhino the router reaches
