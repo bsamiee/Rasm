@@ -13,7 +13,7 @@ Default `--auth=oauth2` shares one macOS Keychain slot regardless of `HOME`, so 
 - `GOOGLE_SLOT=<slot> colab` and `gslot exec <slot> -- colab` add `--auth=adc`, slot `--config`, and `-i ~/.config/ssh/id_ed25519.pub` on `ssh`
 - The wrapper sets a 90 s request timeout and the Pi launcher one assign retry, and explicit flags override each
 - Keep each job's assigned name, and inspect `colab usage` for the owner
-- Responses 412 (concurrency) and 503 (capacity) stop allocation
+- Response 412 (concurrency) stops allocation, and 503 (capacity) repeats the G4 and H100 requests in rounds five minutes apart for up to 30 minutes, since tight request loops get an account denylisted
 - `--public-api` (`COLAB_CLI_PUBLIC_API=1`) targets the public `colaboratory.googleapis.com` API
 
 ## [02]-[HARDWARE]
