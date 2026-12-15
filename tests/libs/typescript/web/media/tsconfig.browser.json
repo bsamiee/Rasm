@@ -12,7 +12,7 @@
             "path": "../../../../../libs/typescript/web/media"
         },
         {
-            "path": "../../../../support/typescript"
+            "path": "../../../../support/typescript/testing"
         }
     ]
 }

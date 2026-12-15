@@ -21,7 +21,6 @@ const STUBS = '*.pyi';
 const PYTHON: readonly string[] = ['*.py', STUBS];
 const TYPED_SOURCES = [...PYTHON, 'py.typed'];
 const BENCHMARKS = 'bench_*.py';
-const SCRIPT_LOCKS = '*.py.lock';
 const DISCOVERY_ENV = ['UV_CONFIG_FILE', 'UV_NO_CONFIG', 'UV_PREVIEW_FEATURES', 'UV_PYTHON', 'UV_PYTHON_PREFERENCE'];
 const RESOLUTION_ENV = [...DISCOVERY_ENV, 'UV_PYTHON_ARCH', 'UV_PYTHON_DOWNLOADS'];
 const UV_ENV = [...RESOLUTION_ENV, 'CC', 'CXX', 'SDKROOT', 'MACOSX_DEPLOYMENT_TARGET', 'CMAKE_PREFIX_PATH', 'CPATH', 'HDF5_DIR', 'PKG_CONFIG_PATH', 'CFLAGS', 'CPPFLAGS', 'CXXFLAGS', 'LDFLAGS'];
@@ -429,7 +428,7 @@ const plugin = Plugin({
                         }),
                         bench: check(['pytest'], { ...pytest, matches: [BENCHMARKS], select: (g) => environment('pytest-benchmark', g, 'bench') }),
                     };
-                    const scriptLocks = posix.join(escapeGlob(root), '**', SCRIPT_LOCKS);
+                    const scriptLocks = posix.join(escapeGlob(root), '**', '*.py.lock');
                     return {
                         lock,
                         root: member.root,
@@ -489,10 +488,18 @@ const plugin = Plugin({
                                           target: { executor: context.nxExecutor('run'), cache: true, options: { commands: checkCommands, parallel: synced.size === 0 }, inputs: checkInputs, metadata: { help: checkHelp } } satisfies TargetConfiguration,
                                       };
                             const outside = new Set(excluded);
-                            const scripts = (hits.get(scriptLocks) ?? []).filter((at) => outside.isDisjointFrom(new Set(NxWorkspace.ancestors(at)))).map((at) => posix.relative(member.root, posix.format(Struct.pick(posix.parse(at), ['dir', 'name']))));
                             const upgradeTarget = owner
                                 ? context.upgrade({
-                                      options: { cwd: member.root, commands: Array.map(Array.prepend(scripts.map((script) => ['--script', script]), ['--project', '.']), (locked) => ({ apply: Array.make('uv', 'lock', '--upgrade', ...locked), preview: Array.make('uv', 'lock', '--upgrade', ...locked, '--dry-run') })) },
+                                      options: {
+                                          cwd: member.root,
+                                          commands: Array.map(
+                                              Array.prepend(
+                                                  (hits.get(scriptLocks) ?? []).filter((at) => outside.isDisjointFrom(new Set(NxWorkspace.ancestors(at)))).map((at) => ['--script', posix.relative(member.root, posix.format(Struct.pick(posix.parse(at), ['dir', 'name'])))]),
+                                                  ['--project', '.'],
+                                              ),
+                                              (locked) => ({ apply: Array.make('uv', 'lock', '--upgrade', ...locked), preview: Array.make('uv', 'lock', '--upgrade', ...locked, '--dry-run') }),
+                                          ),
+                                      },
                                       inputs: workspaceManifestInputs,
                                       help: 'uv lock --help',
                                   })

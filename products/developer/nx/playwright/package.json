@@ -21,7 +21,6 @@
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",
-        "@playwright/test": "catalog:",
         "@types/node": "catalog:"
     },
     "peerDependencies": {

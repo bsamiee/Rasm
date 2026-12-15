@@ -1,7 +1,7 @@
 import { suppressDialogs } from '@rasm/acrobat/suppress-dialogs.es5';
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { ExtendScriptHost } from '@rasm/extendscript/host.es5';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, Option, Predicate, Schema, Struct } from 'effect';
 import { assert, describe, it, type RandomSource } from 'vitest';
 

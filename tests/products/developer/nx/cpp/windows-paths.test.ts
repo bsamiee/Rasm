@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { Fixtures } from '#/fixtures';
@@ -8,7 +8,7 @@ const { it } = Workspace;
 const { configuredGraph, presets, tree } = Fixtures;
 
 vi.mock(import('node:path'), async (actual) => {
-    const { windows } = await import('@rasm/testing/nx/windows-path');
+    const { windows } = await import('@rasm/testing-nx/windows-path');
     return windows(await actual());
 });
 

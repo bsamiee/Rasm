@@ -1,5 +1,5 @@
 import { join, parse } from 'node:path';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import { vi } from 'vitest';
 

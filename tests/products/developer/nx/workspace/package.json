@@ -6,7 +6,7 @@
     "devDependencies": {
         "@nx/devkit": "catalog:",
         "@rasm/nx-workspace": "workspace:*",
-        "@rasm/testing": "workspace:*",
+        "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "nx": "catalog:",

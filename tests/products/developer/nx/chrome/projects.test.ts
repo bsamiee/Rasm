@@ -1,6 +1,6 @@
 import chrome from '@rasm/nx-chrome';
-import { refused } from '@rasm/testing/nx/refused';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { refused } from '@rasm/testing-nx/refused';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { readNxJson } from 'nx/src/config/nx-json';

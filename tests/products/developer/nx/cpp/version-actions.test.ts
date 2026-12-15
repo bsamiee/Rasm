@@ -1,7 +1,7 @@
 import type { ProjectGraph } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import CppVersionActions from '@rasm/nx-cpp/version-actions';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

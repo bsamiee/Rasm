@@ -15,7 +15,7 @@
             "path": "../../../../../../libs/typescript/adobe/platform/uxp"
         },
         {
-            "path": "../../../../../support/typescript"
+            "path": "../../../../../support/typescript/testing"
         }
     ]
 }

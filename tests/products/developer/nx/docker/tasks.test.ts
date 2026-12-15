@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stderr } from 'node:process';
 import docker from '@rasm/nx-docker';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 

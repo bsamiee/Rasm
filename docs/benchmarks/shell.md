@@ -58,7 +58,7 @@ tests/support/typescript/bench/command.ts             CommandSession: scratch fo
 Project shape follows the bench layout rule, one project per build unit a host or toolchain separates, with suites as the inner axis:
 - `Hyperfine.measure` builds each hyperfine call here and in `@rasm/bench-nx` with named host metrics and `extendEnv: false`
 - `CommandSession` holds the scratch folder, fixed environment, and oracle output files
-- `cli.ts` calls `BenchCli` from `@rasm/testing/bench/cli`, so the project holds its suite table alone
+- `cli.ts` calls `BenchCli` from `@rasm/bench/cli`, so the project holds its suite table alone
 - Drivers stay TypeScript, as `BenchGate`, `Suite`, and `Policy` are TypeScript and Rasm manifests hold no `scripts` or `project.json`
 
 Names inside the project:

@@ -1,7 +1,7 @@
 import { readJson } from '@nx/devkit';
 import plugin from '@rasm/nx-unreal';
 import UnrealVersionActions from '@rasm/nx-unreal/version-actions';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { FsTree } from 'nx/src/generators/tree';

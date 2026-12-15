@@ -1,5 +1,5 @@
 import plugin from '@rasm/nx-unreal';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect, vi } from 'vitest';
 
 const { it } = Workspace;

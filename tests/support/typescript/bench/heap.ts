@@ -1,7 +1,7 @@
 import { getHeapStatistics, startHeapProfile } from 'node:v8';
 import { Array, Effect, Number, Schema } from 'effect';
-import { BenchEnvironment } from '#/bench/environment';
-import { Sampler } from '#/bench/sampler';
+import { BenchEnvironment } from '#/environment';
+import { Sampler } from '#/sampler';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

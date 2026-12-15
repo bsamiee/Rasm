@@ -6,7 +6,7 @@ import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import blender from '@rasm/nx-blender';
 import BlenderVersionActions from '@rasm/nx-blender/version-actions';
 import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { FsTree } from 'nx/src/generators/tree';

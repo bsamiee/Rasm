@@ -4,7 +4,7 @@ import { join, relative } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, type Record, String } from 'effect';
 import { assert, describe, expect } from 'vitest';
 

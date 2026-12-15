@@ -9,7 +9,7 @@
             "path": "../../../../../products/developer/nx/uxp"
         },
         {
-            "path": "../../../../support/typescript"
+            "path": "../../../../support/typescript/nx"
         }
     ]
 }

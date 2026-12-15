@@ -2,7 +2,7 @@ import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-playwright';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { PlaywrightFixture } from '#/fixtures';

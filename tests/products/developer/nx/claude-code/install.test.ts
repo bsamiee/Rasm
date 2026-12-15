@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-claude-code';
 import { install } from '@rasm/nx-claude-code/executors/install/executor';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 

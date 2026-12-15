@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { basename } from 'node:path';
 import plugin from '@rasm/nx-playwright';
 import { clean } from '@rasm/nx/executors/clean/executor';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect, vi } from 'vitest';
 import { PlaywrightFixture } from '#/fixtures';
 

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { symlinkSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import python from '@rasm/nx-python';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Predicate, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/fixtures';

@@ -7,7 +7,7 @@
         "@effect/vitest": "catalog:",
         "@nx/devkit": "catalog:",
         "@rasm/nx-uxp": "workspace:*",
-        "@rasm/testing": "workspace:*",
+        "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "nx": "catalog:",

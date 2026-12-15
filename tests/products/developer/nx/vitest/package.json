@@ -8,10 +8,11 @@
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",
+        "@rasm/bench": "workspace:*",
         "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/nx-vitest": "workspace:*",
-        "@rasm/testing": "workspace:*",
+        "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",
         "@vitest/browser-playwright": "catalog:",
         "effect": "catalog:",

@@ -3,7 +3,7 @@ import type { ProjectGraph } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import uxp from '@rasm/nx-uxp';
 import UxpVersionActions from '@rasm/nx-uxp/version-actions';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { FsTree } from 'nx/src/generators/tree';

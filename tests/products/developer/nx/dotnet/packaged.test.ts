@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-dotnet';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/analyzer';
 

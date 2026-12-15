@@ -5,8 +5,8 @@ import { arch, platform, versions } from 'node:process';
 import { Suite } from '@rasm/benchmark/suite';
 import plugin from '@rasm/nx-vitest';
 import { bench } from '@rasm/nx-vitest/executors/bench/executor';
-import { refused } from '@rasm/testing/nx/refused';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { refused } from '@rasm/testing-nx/refused';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Schema, Stream } from 'effect';
 import { Csv } from 'effect/encoding';
 import { describe, expect, vi } from 'vitest';
@@ -65,17 +65,15 @@ describe('benchmark runs', () => {
     it('selects a package and preserves its benchmark identity under the shared configuration', async ({ workspace }) => {
         const options = { outputPath: '.artifacts/vitest/{projectName}' };
         const before = await workspace
-            .install(import.meta.resolve('@rasm/testing/package.json'))
+            .install(import.meta.resolve('@rasm/bench/package.json'))
             .write({
                 ...ROOT,
-                'benchmarks/vitest.config.ts': "import { vitestConfig } from '@rasm/testing/vitest';\n\nexport default vitestConfig.workspace(import.meta.dirname, { benchmark: '**/package.json' });\n",
+                'benchmarks/vitest.config.ts': "import { benchConfig } from '@rasm/bench/vitest';\n\nexport default benchConfig(import.meta.dirname, { benchmark: '**/package.json' });\n",
                 'benchmarks/a/package.json': '{"name":"a","private":true,"type":"module","devDependencies":{"vitest":"*"}}',
                 'benchmarks/a/a.test.ts': "throw new Error('portable test ran in benchmark mode');\n",
-                'benchmarks/a/nested/a.bench.ts': [
-                    "import { BenchmarkCase } from '@rasm/testing/bench/case';",
-                    "import { expect, it } from 'vitest';",
-                    "it('adds', ({ bench }) => BenchmarkCase.sync(bench, 'sum', { work: () => [3, 9].reduce((total, n) => total + n, 0), validate: (sum) => expect(sum).toBe(12) }).run());",
-                ].join('\n'),
+                'benchmarks/a/nested/a.bench.ts': ["import { BenchmarkCase } from '@rasm/bench/case';", "import { expect, it } from 'vitest';", "it('adds', ({ bench }) => BenchmarkCase.sync(bench, 'sum', { work: () => [3, 9].reduce((total, n) => total + n, 0), validate: (sum) => expect(sum).toBe(12) }).run());"].join(
+                    '\n',
+                ),
                 'benchmarks/b/package.json': '{"name":"b","private":true,"type":"module","devDependencies":{"vitest":"*"}}',
             })
             .graph(plugin, options);

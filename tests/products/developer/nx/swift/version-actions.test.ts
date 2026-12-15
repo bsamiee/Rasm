@@ -2,7 +2,7 @@ import { assert, describe, expect, it } from '@effect/vitest';
 import type { Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import SwiftVersionActions from '@rasm/nx-swift/version-actions';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Record, Schema, Struct } from 'effect';
 import { Fixture } from '#/fixtures';
 

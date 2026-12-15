@@ -1,6 +1,6 @@
 import { identity } from 'effect';
 import type { Bench, BenchFnOptions } from 'vitest';
-import { Sink } from '#/bench/sink';
+import { Sink } from '#/sink';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

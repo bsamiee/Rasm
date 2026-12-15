@@ -3,8 +3,8 @@ import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
+import { BenchCli } from '@rasm/bench/cli';
 import { run } from '@rasm/process/child/run';
-import { BenchCli } from '@rasm/testing/bench/cli';
 import compiler from '@typescript/native/package.json' with { type: 'json' };
 import { Array, Effect, FileSystem, Option, Record, Schema } from 'effect';
 

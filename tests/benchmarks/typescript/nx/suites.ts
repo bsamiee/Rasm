@@ -9,7 +9,7 @@ import { Hyperfine } from '@rasm/benchmark/hyperfine';
 import type { Suite } from '@rasm/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { run } from '@rasm/process/child/run';
-import { Invalidation } from '@rasm/testing/nx/invalidation';
+import { Invalidation } from '@rasm/testing-nx/invalidation';
 import { Array, Effect, FileSystem, Formatter, Function, Match, Number, Option, Order, Predicate, Record, Schema, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { hashFile } from 'nx/src/native';

@@ -1,5 +1,5 @@
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { Listbox } from '@rasm/web-ui/collection/listbox';
 import { Array, Effect, Schema } from 'effect';
 import { BrowserHost } from 'effect/ui/html';

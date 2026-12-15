@@ -1,6 +1,6 @@
 import type { TaskResult } from '@nx/devkit';
 import plugin from '@rasm/nx-workspace';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 

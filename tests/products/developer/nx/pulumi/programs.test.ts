@@ -1,5 +1,5 @@
 import pulumi from '@rasm/nx-pulumi';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';

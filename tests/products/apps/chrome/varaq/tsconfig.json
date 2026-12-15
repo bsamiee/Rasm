@@ -10,7 +10,7 @@
             "path": "../../../../../products/apps/chrome/varaq"
         },
         {
-            "path": "../../../../support/typescript"
+            "path": "../../../../support/typescript/testing"
         },
         {
             "path": "../../../../../libs/typescript/graphics/color"

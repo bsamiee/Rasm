@@ -1,8 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { output } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
-import { refused } from '@rasm/testing/nx/refused';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { refused } from '@rasm/testing-nx/refused';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { assert, describe, expect, vi } from 'vitest';
 

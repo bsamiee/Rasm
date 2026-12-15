@@ -1,5 +1,5 @@
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { Array, Effect, Option, Record, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 import { Wasm } from '#/wasm';

@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { createServer, type RequestListener } from 'node:http';
 import { basename, dirname, join } from 'node:path';
-import type { Workspace } from '@rasm/testing/nx/workspace';
+import type { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Record, Schema } from 'effect';
 import { onTestFinished } from 'vitest';
 

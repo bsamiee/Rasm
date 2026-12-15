@@ -8,7 +8,7 @@
             "path": "../../../../../../libs/typescript/adobe/platform/uxp"
         },
         {
-            "path": "../../../../../support/typescript"
+            "path": "../../../../../support/typescript/testing"
         },
         {
             "path": "../../../../../../libs/typescript/network/rpc"

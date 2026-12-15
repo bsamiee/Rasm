@@ -171,7 +171,7 @@ const knip = () =>
                 {
                     '.': { entry: vitestConfigs.filter((file) => !roots.has(dirname(file))), project: [] },
                     'products/apps/adobe/atelier/server': { ignoreDependencies: ['@adobe/premierepro', 'es5-shim'] },
-                    'tests/support/typescript': { entry: ['bench/provider.config.ts', 'bench/browser-provider.ts'] },
+                    'tests/support/typescript/bench': { entry: ['provider.config.ts', 'browser-provider.ts'] },
                 },
                 Record.union(Record.fromEntries([...entries, ...extensions, ...webApps, ...conformance, ...targetIgnores]), benchmarkInputs, (discovered, project) => ({ ...discovered, ...project })),
                 (stated, derived) => ({ ...stated, ...derived }),

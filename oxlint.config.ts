@@ -276,7 +276,7 @@ export default defineConfig({
 
     overrides: [
         {
-            files: ['**/*.config.ts', '**/server/main{,.worker}.ts', '**/nx/*/plugin.ts', '**/{oxlint,stylelint}/*/plugin.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tools/ast-grep/grammars/*.js', '**/tests/support/typescript/bench/{provider,browser-provider}.ts'],
+            files: ['**/*.config.ts', '**/server/main{,.worker}.ts', '**/nx/*/plugin.ts', '**/{oxlint,stylelint}/*/plugin.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tools/ast-grep/grammars/*.js', '**/tests/support/typescript/bench/browser-provider.ts'],
             rules: { 'import/no-default-export': 'off' },
         },
         { files: ['pnpmfile.mjs'], rules: { 'effecttsgo/global-json': 'off' } },
@@ -343,7 +343,7 @@ export default defineConfig({
             rules: { 'import/no-nodejs-modules': 'error' },
         },
         {
-            files: ['**/*.{spec,media}.ts', 'tests/support/typescript/playwright/**/*.ts'],
+            files: ['**/*.{spec,media}.ts', 'tests/support/typescript/testing/playwright/**/*.ts'],
             jsPlugins: ['eslint-plugin-playwright'],
             rules: {
                 ...Object.fromEntries(Object.entries(playwright.configs['flat/recommended'].rules ?? {}).flatMap(([name, level]) => (name.startsWith('playwright/') && level !== 'off' ? [[name, 'error']] : []))),

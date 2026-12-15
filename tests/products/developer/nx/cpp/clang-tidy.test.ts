@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Predicate } from 'effect';
 import { describe, expect } from 'vitest';
 import { Fixtures } from '#/fixtures';

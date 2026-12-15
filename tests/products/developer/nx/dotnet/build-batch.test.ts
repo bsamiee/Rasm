@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { build } from '@rasm/nx-dotnet/executors/build/executor';
-import { refused } from '@rasm/testing/nx/refused';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { refused } from '@rasm/testing-nx/refused';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record, Schema, String } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/analyzer';

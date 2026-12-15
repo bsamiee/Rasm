@@ -1,7 +1,7 @@
 import { readJson } from '@nx/devkit';
 import { flushChanges, FsTree } from '@nx/devkit/internal';
 import { generate } from '@rasm/nx-swift/generators/package-schemes/generator';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Formatter, Predicate, Record, Stream } from 'effect';
 import { Xml } from 'effect/encoding';
 import { describe, expect } from 'vitest';

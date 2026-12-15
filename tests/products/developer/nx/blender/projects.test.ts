@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import blender from '@rasm/nx-blender';
-import { refused } from '@rasm/testing/nx/refused';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { refused } from '@rasm/testing-nx/refused';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Record, Schema, Struct } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';

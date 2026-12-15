@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { NxError } from '@rasm/nx/errors';
+import { BenchmarkError } from '@rasm/benchmark/errors';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { Array, Effect, FileSystem, Formatter, Number, Record, Schema, String, UndefinedOr } from 'effect';
 import { Hex } from 'effect/encoding';
@@ -203,7 +203,7 @@ return "caro:" + limit + ":" + hash.toString(16);`;
 const exported = (fs: FileSystem.FileSystem, file: string, valid: (text: string) => boolean) => ({
     before: fs.remove(file, { force: true }),
     after: fs.readFileString(file).pipe(
-        Effect.filterOrFail(valid, () => NxError.of({ _tag: 'Refused', detail: `${file} holds no valid export` }, file)),
+        Effect.filterOrFail(valid, () => BenchmarkError.of({ _tag: 'Refused', detail: `${file} holds no valid export` }, file)),
         Effect.andThen(fs.remove(file)),
     ),
 });
@@ -281,11 +281,11 @@ try {
                         }),
                         Effect.filterOrFail(
                             ({ slope }) => slope <= MAX_FOOTPRINT_SLOPE_BYTES,
-                            ({ slope }) => NxError.of({ _tag: 'Refused', detail: `imageData.dispose() grows the Photoshop footprint ${Math.round(slope)} bytes per cycle` }, 'photoshop'),
+                            ({ slope }) => BenchmarkError.of({ _tag: 'Refused', detail: `imageData.dispose() grows the Photoshop footprint ${Math.round(slope)} bytes per cycle` }, 'photoshop'),
                         ),
                         Effect.filterOrFail(
                             ({ digests }) => digests.length === 1,
-                            ({ digests }) => NxError.of({ _tag: 'Refused', detail: 'disposal cycles read unequal pixels', findings: digests }, 'photoshop'),
+                            ({ digests }) => BenchmarkError.of({ _tag: 'Refused', detail: 'disposal cycles read unequal pixels', findings: digests }, 'photoshop'),
                         ),
                         Effect.map(({ cycles, digests, slope }) => ({
                             metrics: {

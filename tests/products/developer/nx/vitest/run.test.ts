@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import plugin from '@rasm/nx-vitest';
 import { run } from '@rasm/nx-vitest/executors/run/executor';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { installVitest } from '#/installed';

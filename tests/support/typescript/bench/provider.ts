@@ -2,9 +2,9 @@ import { inspect } from 'node:util';
 import { layer } from '@effect/platform-node/NodeFileSystem';
 import { Effect, FileSystem, Formatter, Option, Schema } from 'effect';
 import type { BenchmarkProvider } from 'vitest';
-import { BenchEnvironment } from '#/bench/environment';
-import { HeapProfiler } from '#/bench/heap';
-import { Sampler } from '#/bench/sampler';
+import { BenchEnvironment } from '#/environment';
+import { HeapProfiler } from '#/heap';
+import { Sampler } from '#/sampler';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

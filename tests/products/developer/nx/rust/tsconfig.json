@@ -6,7 +6,7 @@
     },
     "references": [
         {
-            "path": "../../../../support/typescript"
+            "path": "../../../../support/typescript/nx"
         },
         {
             "path": "../../../../../libs/typescript/developer/benchmark"

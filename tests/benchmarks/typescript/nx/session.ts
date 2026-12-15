@@ -74,8 +74,6 @@ const TaskTrace = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const resolveNx = (workspace: string): string => Result.try({ try: () => createRequire(join(workspace, 'package.json')).resolve('nx/bin/nx'), catch: () => FALLBACK_NX }).pipe(Result.getOrElse(() => FALLBACK_NX));
-
 const wallMsOf = (entries: readonly { readonly durationMs: number; readonly startTime?: number }[], fallback?: number): Option.Option<number> => {
     const timed = entries.flatMap(({ durationMs, startTime }) => (startTime === undefined ? [] : [{ startTime, duration: durationMs }]));
     return Option.liftPredicate(timed, Array.isReadonlyArrayNonEmpty).pipe(
@@ -143,7 +141,7 @@ const NxSession = {
 
     open: Effect.fnUntraced(function* (daemon: 'true' | 'false', { workspace, mode, profiles, nxJson }: { readonly workspace: string; readonly mode: 'default' | 'update' | 'profile' | 'smoke'; readonly profiles: string; readonly nxJson?: NxJsonConfiguration }) {
         const fs = yield* FileSystem.FileSystem;
-        const nxBin = resolveNx(workspace);
+        const nxBin = Result.try({ try: () => createRequire(join(workspace, 'package.json')).resolve('nx/bin/nx'), catch: () => FALLBACK_NX }).pipe(Result.getOrElse(() => FALLBACK_NX));
         const stopDaemon = [execPath, nxBin, 'reset', '--onlyDaemon'] as const;
         const removeDir = (dir: string) => Effect.tryPromise({ try: () => rm(dir, { recursive: true, force: true, maxRetries: 10 }), catch: NxError.from({ _tag: 'Unavailable' }, dir) }).pipe(Effect.ignore);
         const data = yield* Effect.acquireRelease(fs.makeTempDirectory({ prefix: 'nx-bench-' }), removeDir);
@@ -208,7 +206,12 @@ const NxSession = {
                 const resident = yield* server.pipe(
                     Option.map(({ processId }) =>
                         run(['ps', '-o', 'rss=', '-p', `${processId}`], { cwd: workspace }).pipe(
-                            Effect.flatMap(({ stdout: rss }) => Option.filter(Number.parse(rss.trim()), (kib) => kib > 0).pipe(Option.map((kib) => kib * 1024), Effect.fromOption)),
+                            Effect.flatMap(({ stdout }) =>
+                                Option.filter(Number.parse(stdout.trim()), (kib) => kib > 0).pipe(
+                                    Option.map((kib) => kib * 1024),
+                                    Effect.fromOption,
+                                ),
+                            ),
                             Effect.mapError(NxError.from({ _tag: 'Missing', expected: `resident bytes of daemon ${processId}` }, name)),
                         ),
                     ),

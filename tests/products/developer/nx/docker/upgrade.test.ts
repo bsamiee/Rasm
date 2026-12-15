@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import docker from '@rasm/nx-docker';
 import { upgradeImages } from '@rasm/nx-docker/executors/upgrade/executor';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 

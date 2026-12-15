@@ -4,7 +4,7 @@ import { basename, delimiter, dirname, join } from 'node:path';
 import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { workspaceRoot } from '@nx/devkit';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { vitestConfig } from '@rasm/testing/vitest';
 import { Schema } from 'effect';
 import { nxProjectGraph } from 'nx/src/project-graph/nx-deps-cache';

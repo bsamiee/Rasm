@@ -3,7 +3,7 @@ import { posix, relative } from 'node:path';
 import { platform } from 'node:process';
 import plugin from '@rasm/nx-dotnet';
 import { build } from '@rasm/nx-dotnet/executors/build/executor';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Option, Record, Schema, Struct } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/analyzer';

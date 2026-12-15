@@ -1,5 +1,5 @@
 import plugin from '@rasm/nx-workspace';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect } from 'vitest';
 

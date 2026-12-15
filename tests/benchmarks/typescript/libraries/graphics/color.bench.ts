@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { Color } from '@rasm/color/color';
 import { GamutBoundary } from '@rasm/color/icc/gamut-boundary';
 import { IccProfile } from '@rasm/color/icc/profile';
@@ -10,8 +12,6 @@ import { Pigment } from '@rasm/color/spectral/pigment';
 import { Material } from '@rasm/color/theme/material';
 import { Palette } from '@rasm/color/theme/palette';
 import { ColorScheme } from '@rasm/color/theme/scheme';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
 import { type PlainColorObject, spaces, to } from 'colorjs.io/fn';
 import { Array, Match, Number, Option, Record, Result, Schema, Struct } from 'effect';
 import { assert, describe, it, type RandomSource } from 'vitest';

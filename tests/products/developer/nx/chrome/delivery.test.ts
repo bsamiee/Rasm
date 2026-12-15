@@ -4,7 +4,7 @@ import chrome from '@rasm/nx-chrome';
 import { install } from '@rasm/nx-chrome/executors/install/executor';
 import { attach } from '@rasm/nx/executors/attach/executor';
 import { packageArchive } from '@rasm/nx/executors/package/executor';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

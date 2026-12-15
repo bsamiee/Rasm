@@ -1,6 +1,6 @@
 import { hash } from 'node:crypto';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { Line } from '@rasm/typography/composition/line';
 import { Paragraph } from '@rasm/typography/composition/paragraph';
 import { Face } from '@rasm/typography/font/face';

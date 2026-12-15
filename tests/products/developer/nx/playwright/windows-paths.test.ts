@@ -1,5 +1,5 @@
 import plugin from '@rasm/nx-playwright';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { PlaywrightFixture } from '#/fixtures';
@@ -7,7 +7,7 @@ import { PlaywrightFixture } from '#/fixtures';
 const { it } = Workspace;
 
 vi.mock(import('node:path'), async (actual) => {
-    const { windows } = await import('@rasm/testing/nx/windows-path');
+    const { windows } = await import('@rasm/testing-nx/windows-path');
     return windows(await actual());
 });
 

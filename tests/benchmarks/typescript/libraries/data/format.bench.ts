@@ -1,7 +1,7 @@
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { Digits } from '@rasm/format/digits';
 import { Format } from '@rasm/format/format';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, ByteSize, DateTime, Duration, Record, Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 

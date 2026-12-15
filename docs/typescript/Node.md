@@ -81,7 +81,7 @@ Inspector probe mode, source maps, and Vitest worker execution:
 |  [02]   | `--enable-source-maps` / `SourceMap`                    | Lazily decodes ECMA-426 `scopes` and `ranges` for stack-frame resolution |
 
 Diagnostics rules in workspace runs:
-- Vitest defaults to isolated forks, and each `vitest.config.ts` calls a preset from `@rasm/testing/vitest`
+- Vitest defaults to isolated forks, and each `vitest.config.ts` calls a preset from `@rasm/testing/vitest` or `@rasm/bench/vitest`
 - Root inline projects run `threads` with `isolate: false` unless an `nx`/`@nx/devkit` dependency, `global-setup.ts`, or `vitestIsolate` applies
 - `@rasm/testing/vitest` adds `--process-timeout*` flags to `forks` projects outside benchmarks while inspector mode is off
 - Passing `--config-file` inside `NODE_OPTIONS` fails (`--config-file= is not allowed in NODE_OPTIONS`); pass it as a direct CLI flag

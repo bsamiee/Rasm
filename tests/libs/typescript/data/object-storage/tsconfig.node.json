@@ -8,7 +8,7 @@
     "exclude": ["**/*.workers.test.ts"],
     "references": [
         {
-            "path": "../../../../support/typescript"
+            "path": "../../../../support/typescript/testing"
         },
         {
             "path": "../../../../../libs/typescript/data/object-storage/tsconfig.lib.json"

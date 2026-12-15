@@ -10,7 +10,7 @@
             "path": "../../../../../libs/typescript/graphics/color"
         },
         {
-            "path": "../../../../support/typescript"
+            "path": "../../../../support/typescript/testing"
         }
     ],
     "nx": {

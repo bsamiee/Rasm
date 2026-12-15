@@ -1,6 +1,6 @@
 import { XcodeProject } from '@rasm/nx-swift/xcode-project';
 import { Runtime } from '@rasm/nx/runtime';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect } from 'vitest';
 
 const { it } = Workspace;

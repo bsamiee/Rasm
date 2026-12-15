@@ -78,7 +78,13 @@
             "path": "./tests/libs/typescript/network/ssh"
         },
         {
-            "path": "./tests/support/typescript"
+            "path": "./tests/support/typescript/bench"
+        },
+        {
+            "path": "./tests/support/typescript/testing"
+        },
+        {
+            "path": "./tests/support/typescript/nx"
         },
         {
             "path": "./tests/tools/conformance"

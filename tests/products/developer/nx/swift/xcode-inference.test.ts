@@ -3,7 +3,7 @@ import swiftPlugin from '@rasm/nx-swift';
 import { pack } from '@rasm/nx-swift/executors/pack/executor';
 import { run } from '@rasm/nx-swift/executors/run/executor';
 import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { Fixture } from '#/fixtures';

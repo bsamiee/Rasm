@@ -1,0 +1,47 @@
+{
+    "name": "@rasm/testing-nx",
+    "private": true,
+    "description": "Nx plugin test harness: scratch workspaces, graph and executor runs, invalidation probes, and refusal matchers",
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./invalidation": "./invalidation.ts",
+        "./probe": "./probe.ts",
+        "./refused": "./refused.ts",
+        "./windows-path": "./windows-path.ts",
+        "./workspace": "./workspace.ts",
+        "./package.json": "./package.json"
+    },
+    "dependencies": {
+        "@rasm/nx": "workspace:*",
+        "@typescript/native": "catalog:"
+    },
+    "devDependencies": {
+        "@nx/devkit": "catalog:",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "nx": "catalog:",
+        "typescript": "catalog:",
+        "vitest": "catalog:"
+    },
+    "peerDependencies": {
+        "@nx/devkit": "catalog:peers",
+        "effect": "catalog:peers",
+        "nx": "catalog:peers",
+        "vitest": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@nx/devkit": {
+            "optional": true
+        },
+        "nx": {
+            "optional": true
+        },
+        "vitest": {
+            "optional": true
+        }
+    }
+}

@@ -1,7 +1,7 @@
 import type { ProjectGraph, Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import ChromeVersionActions from '@rasm/nx-chrome/version-actions';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record, Schema } from 'effect';
 import { FsTree } from 'nx/src/generators/tree';
 import { describe, expect, vi } from 'vitest';

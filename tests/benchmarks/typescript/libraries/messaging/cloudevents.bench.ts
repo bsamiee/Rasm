@@ -1,9 +1,9 @@
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { CloudEvent } from '@rasm/cloudevents/event';
 import type { EventFormat } from '@rasm/cloudevents/format';
 import { JsonFormat } from '@rasm/cloudevents/formats/json';
 import { ProtobufFormat } from '@rasm/cloudevents/formats/protobuf';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, DateTime, Effect, Option, Record, Result, Stream, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 

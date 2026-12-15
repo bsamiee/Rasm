@@ -1,11 +1,11 @@
 import { layer } from '@effect/platform-node/NodeServices';
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { Catalog } from '@rasm/database/catalog';
 import { Pglite } from '@rasm/database/dialects/postgres/pglite';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
 import type { Engine } from '@rasm/database/engine';
 import { Table } from '@rasm/database/schema/table';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, Effect, Layer, Number, Option, Record, Ref, Schema } from 'effect';
 import { SqlClient, type SqlError, Statement } from 'effect/sql';
 import { assert, describe, it } from 'vitest';

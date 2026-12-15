@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import type { CreateNodes, ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-vitest';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 import { describe, expect } from 'vitest';
 import { installVitest } from '#/installed';

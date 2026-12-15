@@ -1,5 +1,5 @@
-import { benchmarkProvider } from '#/bench/provider';
-import { Sampler } from '#/bench/sampler';
+import { benchmarkProvider } from '#/provider';
+import { Sampler } from '#/sampler';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

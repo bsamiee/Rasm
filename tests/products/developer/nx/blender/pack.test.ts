@@ -6,7 +6,7 @@ import { createServer, type RequestListener } from 'node:http';
 import { join } from 'node:path';
 import blender from '@rasm/nx-blender';
 import { pack } from '@rasm/nx-blender/executors/pack/executor';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record, Schema, UndefinedOr } from 'effect';
 import { describe, expect, onTestFinished, vi } from 'vitest';
 

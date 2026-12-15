@@ -1,6 +1,6 @@
 import { layer } from '@effect/platform-node/NodeCrypto';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import { Receiver } from '@rasm/webhooks/receiver';
 import { Scheme } from '@rasm/webhooks/signing/scheme';

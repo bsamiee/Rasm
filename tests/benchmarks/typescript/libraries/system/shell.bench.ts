@@ -1,9 +1,9 @@
 import { layer } from '@effect/platform-node/NodeServices';
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { Shell } from '@rasm/shell/shell';
 import { Dialect } from '@rasm/shell/syntax/dialect';
 import type { Script } from '@rasm/shell/syntax/script';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, Context, Effect, Function, Layer, Option, Record, Result, Struct } from 'effect';
 import { LangVariant } from 'sh-syntax';
 import { processor } from 'sh-syntax/sync';

@@ -4,7 +4,7 @@ import { Suite } from '@rasm/benchmark/suite';
 import python from '@rasm/nx-python';
 import { bench } from '@rasm/nx-python/executors/bench/executor';
 import { runCommands } from '@rasm/nx/executors/run/executor';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/fixtures';

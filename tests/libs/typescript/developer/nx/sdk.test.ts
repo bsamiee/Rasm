@@ -14,7 +14,7 @@ import { Release } from '@rasm/nx/release';
 import { Runtime } from '@rasm/nx/runtime';
 import { versionActions } from '@rasm/nx/version-actions';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { DateTime, Effect, Formatter, MutableRef, Option, Schema, SchemaTransformation, SemVer, Stream } from 'effect';
 import { describe, expect, vi } from 'vitest';
 

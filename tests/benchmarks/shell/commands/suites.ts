@@ -1,8 +1,8 @@
 import { join } from 'node:path';
+import { CommandSession } from '@rasm/bench/command';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import type { Suite } from '@rasm/benchmark/suite';
 import { run } from '@rasm/process/child/run';
-import { CommandSession } from '@rasm/testing/bench/command';
 import { Array, Effect, FileSystem, Schema, String } from 'effect';
 import { CommandLine } from 'effect/process';
 

@@ -4,10 +4,10 @@
     "description": "Benchmarks of macOS interface map observation and pairing, and of the node:ffi crossings into libSystem and the Swift DarwinExports",
     "type": "module",
     "devDependencies": {
+        "@rasm/bench": "workspace:*",
         "@rasm/darwin": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
         "@rasm/telemetry": "workspace:*",
-        "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"

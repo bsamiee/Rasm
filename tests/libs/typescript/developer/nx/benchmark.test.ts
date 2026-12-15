@@ -8,7 +8,7 @@ import { Ratchet } from '@rasm/benchmark/ratchet';
 import { Sample } from '@rasm/benchmark/sample';
 import { Suite } from '@rasm/benchmark/suite';
 import { Runtime } from '@rasm/nx/runtime';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Effect, MutableRef, Number, Option, Order, Record, Schema, Stream, Struct } from 'effect';
 import { Csv } from 'effect/encoding';
 import { describe, expect } from 'vitest';
@@ -377,7 +377,11 @@ describe('benchmark gate', () => {
         expect(paired.base.benchmarks[0]?.metrics['wall_ns']?.rounds).toStrictEqual([[100], [101], [102], [103]]);
 
         const runPaired = (headValue: number) =>
-            Runtime(BenchGate.open({ root: workspace.root, project: 'unit', ecosystem: 'cpp', suite: 'unit', alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 1 }).pipe(Effect.flatMap((gate) => gate.paired({ base: () => Effect.succeed(timing([[1000]])), head: () => Effect.succeed(timing([[headValue]])), baseCommit: 'abc1234' }))));
+            Runtime(
+                BenchGate.open({ root: workspace.root, project: 'unit', ecosystem: 'cpp', suite: 'unit', alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 1 }).pipe(
+                    Effect.flatMap((gate) => gate.paired({ base: () => Effect.succeed(timing([[1000]])), head: () => Effect.succeed(timing([[headValue]])), baseCommit: 'abc1234' })),
+                ),
+            );
 
         await expect(runPaired(1000)).resolves.toBeUndefined();
         await expect(runPaired(1200)).rejects.toThrow(/regressed:median-regression/u);

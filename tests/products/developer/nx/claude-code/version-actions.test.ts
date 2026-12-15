@@ -1,6 +1,6 @@
 import plugin from '@rasm/nx-claude-code';
 import ClaudeCodeVersionActions from '@rasm/nx-claude-code/version-actions';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, type Record } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { FsTree } from 'nx/src/generators/tree';

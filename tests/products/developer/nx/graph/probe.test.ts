@@ -1,7 +1,7 @@
 import type { NxJsonConfiguration } from '@nx/devkit';
-import { Invalidation } from '@rasm/testing/nx/invalidation';
-import { ProbeFixture } from '@rasm/testing/nx/probe';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Invalidation } from '@rasm/testing-nx/invalidation';
+import { ProbeFixture } from '@rasm/testing-nx/probe';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Predicate, Struct } from 'effect';
 import { expect } from 'vitest';
 

@@ -1,10 +1,10 @@
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { OtlpTelemetry } from '@rasm/telemetry/otlp';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, ByteSize, Chunk, ConfigProvider, Effect, FileSystem, Layer, Number, Record, Ref, Struct } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { OtlpExporter } from 'effect/observability';

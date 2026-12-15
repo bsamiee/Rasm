@@ -1,9 +1,9 @@
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { Inspection } from '@rasm/pdf/content/inspection';
 import { Text } from '@rasm/pdf/content/text';
 import { Document } from '@rasm/pdf/document';
 import { Structure } from '@rasm/pdf/interchange/structure';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, Effect, Number, Option, Predicate, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 import { SpecSheets } from '#/spec-sheets';

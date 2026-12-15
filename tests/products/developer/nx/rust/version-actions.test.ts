@@ -6,7 +6,7 @@ import { DependencyType, type NxJsonConfiguration, type ProjectGraph, type Tree 
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import rust from '@rasm/nx-rust';
 import RustVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-rust/version-actions';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Arbitrary, Effect, Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/fixtures';

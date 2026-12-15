@@ -4,7 +4,7 @@ import { execPath } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DependencyType, type ProjectGraph } from '@nx/devkit';
 import pulumi from '@rasm/nx-pulumi';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import { describe, expect } from 'vitest';
 

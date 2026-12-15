@@ -1,0 +1,50 @@
+{
+    "name": "@rasm/bench",
+    "private": true,
+    "description": "Benchmark harness for Vitest and hyperfine suites: cases, oracles, providers, samplers, commands, and the gate CLI",
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./case": "./case.ts",
+        "./cli": "./cli.ts",
+        "./command": "./command.ts",
+        "./oracle": "./oracle.ts",
+        "./provider": "./provider.ts",
+        "./sampler": "./sampler.ts",
+        "./vitest": "./vitest.ts",
+        "./package.json": "./package.json"
+    },
+    "dependencies": {
+        "@effect/platform-node": "catalog:",
+        "@rasm/benchmark": "workspace:*",
+        "@rasm/process": "workspace:*",
+        "@rasm/testing": "workspace:*"
+    },
+    "devDependencies": {
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "tinybench": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers",
+        "tinybench": "catalog:peers",
+        "vite": "catalog:peers",
+        "vitest": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "tinybench": {
+            "optional": true
+        },
+        "vite": {
+            "optional": true
+        },
+        "vitest": {
+            "optional": true
+        }
+    }
+}

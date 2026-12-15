@@ -4,7 +4,7 @@
     "description": "Tab ranking benchmarks of the Varaq extension",
     "type": "module",
     "devDependencies": {
-        "@rasm/testing": "workspace:*",
+        "@rasm/bench": "workspace:*",
         "@rasm/varaq": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",

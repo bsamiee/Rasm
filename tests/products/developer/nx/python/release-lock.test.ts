@@ -4,7 +4,7 @@ import { join, normalize } from 'node:path';
 import { FsTree } from '@nx/devkit/internal';
 import python from '@rasm/nx-python';
 import PythonVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-python/version-actions';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect } from 'vitest';
 import { test } from '#/fixtures';
 import { uv } from '#/uv';

@@ -37,7 +37,7 @@
     ],
     "nx": {
         "sync": {
-            "ignoredDependencies": ["@rasm/color", "@rasm/format", "@rasm/iconography", "@rasm/nx", "@rasm/pdf", "@rasm/telemetry", "@rasm/typography", "@rasm/vite", "@rasm/web-media"]
+            "ignoredDependencies": ["@rasm/color", "@rasm/format", "@rasm/iconography", "@rasm/pdf", "@rasm/telemetry", "@rasm/typography", "@rasm/vite", "@rasm/web-media"]
         }
     }
 }

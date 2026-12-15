@@ -1,7 +1,7 @@
 import type { ProjectGraph } from '@nx/devkit';
 import cpp from '@rasm/nx-cpp';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

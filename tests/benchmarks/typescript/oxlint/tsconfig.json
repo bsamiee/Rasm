@@ -7,7 +7,7 @@
     "exclude": ["fixtures"],
     "references": [
         {
-            "path": "../../../support/typescript"
+            "path": "../../../support/typescript/bench"
         },
         {
             "path": "../../../../products/developer/oxlint/taraz"

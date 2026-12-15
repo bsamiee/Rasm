@@ -6,7 +6,7 @@ import { platform } from 'node:process';
 import { Suite } from '@rasm/benchmark/suite';
 import rust from '@rasm/nx-rust';
 import { bench } from '@rasm/nx-rust/executors/bench/executor';
-import { refused } from '@rasm/testing/nx/refused';
+import { refused } from '@rasm/testing-nx/refused';
 import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/fixtures';

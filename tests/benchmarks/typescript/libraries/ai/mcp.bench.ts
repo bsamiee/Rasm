@@ -1,9 +1,9 @@
 import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
 import { layer } from '@effect/platform-node/NodeFileSystem';
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Server } from '@rasm/mcp/server';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, Duration, Effect, Layer, Schema, Struct } from 'effect';
 import { McpTest, Tool, Toolkit } from 'effect/ai';
 import { assert, describe, it } from 'vitest';

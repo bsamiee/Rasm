@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { BoundSocket } from 'node:net';
 import plugin from '@rasm/nx-vite';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect, onTestFinished } from 'vitest';
 
 const { it } = Workspace;

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import uxp from '@rasm/nx-uxp';
 import { install } from '@rasm/nx-uxp/executors/install/executor';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 

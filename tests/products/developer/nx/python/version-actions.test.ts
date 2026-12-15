@@ -2,7 +2,7 @@ import { assert, describe, expect, it } from '@effect/vitest';
 import type { NxJsonConfiguration, ProjectGraph, Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import PythonVersionActions from '@rasm/nx-python/version-actions';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Arbitrary, Array, Effect, Record, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

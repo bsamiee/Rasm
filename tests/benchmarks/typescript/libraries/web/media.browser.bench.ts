@@ -1,5 +1,5 @@
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { MediaAsset } from '@rasm/web-media/asset';
 import { probe } from '@rasm/web-media/ingest/probe';
 import { Rendition } from '@rasm/web-media/rendition';

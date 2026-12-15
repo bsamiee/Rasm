@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Order, Record } from 'effect';
 import { describe, expect } from 'vitest';
 import { Fixtures } from '#/fixtures';

@@ -1,5 +1,5 @@
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { Theme } from '@rasm/web-ui/theme';
 import { Array, Result } from 'effect';

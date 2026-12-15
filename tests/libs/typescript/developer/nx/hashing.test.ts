@@ -7,7 +7,7 @@ import { DependencyType, type GraphJson, parseJson, type TargetConfiguration } f
 import manifest from '@rasm/nx/package.json' with { type: 'json' };
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Cause, Effect, Formatter, MutableRef, Option, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 

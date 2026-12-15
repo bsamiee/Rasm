@@ -115,9 +115,9 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 
 `@rasm/testing/vitest` owns suite discovery and shared options. `@rasm/nx-vitest` infers Nx targets.
 - Root `vitest.config.ts` discovers portable suites through `@rasm/testing/vitest` under `tests/{libs,products,tools,e2e}/`
-- `tests/benchmarks/typescript/vitest.config.ts` discovers benchmark packages and preserves their names, roots, and Nx targets
+- `tests/benchmarks/typescript/vitest.config.ts` finds benchmark packages through `@rasm/bench/vitest`, keeping names, roots, and Nx targets
 - Suites with a local `vitest.config.ts` run separately from root discovery. Keep theme, Cloudflare and container setup local
-- Nx loads Vitest beside each config. For a direct Workers run, use `pnpm --dir <suite> exec vitest run .workers.test.ts` so the suite selects its own runner
+- Nx loads Vitest beside each config, and a direct Workers run uses `pnpm --dir <suite> exec vitest run .workers.test.ts` to select the suite's runner
 - `withBrowser` prebundles Effect UI testing modules for Chromium
 - Browser and Worker projects select `**/*.browser.test.ts` and `**/*.workers.test.ts` respectively
 - Both configs select packages with a `vitest` development dependency and skip peers, fixtures, and packages with a local Vitest config

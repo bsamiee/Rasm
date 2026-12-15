@@ -50,14 +50,19 @@ tests/benchmarks/typescript/
   typecheck/                  @rasm/bench-typecheck, compiler counts for concrete library programs
   <product>/                  @rasm/bench-<product>, one project per benchmarked product (nx/ a hyperfine harness)
   atelier/                    @rasm/bench-atelier, Adobe host benchmarks with metadata.host set to adobe
-tests/support/typescript/bench/
+tests/support/typescript/bench/  @rasm/bench, the harness every benchmark project imports
+  vitest.ts                   benchConfig: Node and Chromium benchmark projects over @rasm/testing/vitest discovery
   case.ts                     BenchmarkCase: registration with output capture and validation
   oracle.ts                   Oracle.scale: size-scaling assertion over registration rows
   sink.ts                     Sink: captures the last output's fingerprint
+  sampler.ts                  Sampler: tinybench measurement, batch calibration, and suite records
   heap.ts                     HeapProfiler: allocation and retention per operation
   environment.ts              BenchEnvironment: sampling profile, smoke switch, host record
   provider.ts                 Builds a BenchmarkProvider with an optional counter probe
-  node-provider.ts            Portable Node provider
+  provider.config.ts          Portable Node provider
+  browser-provider.ts         Chromium provider reading layout, style, and script durations over CDP
+  cli.ts                      BenchCli: gate CLI for harnesses outside Vitest
+  command.ts                  CommandSession: scratch folder, fixed env, oracle output
 ```
 
 Layout rules:
@@ -68,7 +73,7 @@ Layout rules:
 - Hosts keep a top-level folder named for the host, with no `hosts/` level, and headless packages of a host stay in their category
 - Products keep one project each, as products differ in dependencies, fixtures, and harness kind
 - Harnesses outside Vitest declare `bench` in their manifest and call `BenchGate` from `cli.ts`
-- Support modules sit in `@rasm/testing/bench/*`, so a category project holds benchmark files and fixtures alone
+- Support modules sit in `@rasm/bench/*`, so a category project holds benchmark files and fixtures alone
 
 Series identities come from names, and renaming any level starts a new series:
 - Decoded names join the module path relative to the project, the test's full name, the group, and the bench name
@@ -224,8 +229,8 @@ Hosted `ubuntu-26.04-arm` and Derby run no TypeScript configuration, as heap cou
 One family registers each size through `BenchmarkCase` and asserts scaling through `Oracle.scale`. `plan(rooms)` stands for a fixture generator of the file:
 
 ```ts
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { Path } from '@rasm/vector/path';
 import { PathMeasure } from '@rasm/vector/queries/path-measure';
 import { Array, Schema } from 'effect';

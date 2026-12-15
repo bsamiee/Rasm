@@ -11,7 +11,7 @@
         "@playwright/test": "catalog:",
         "@rasm/nx": "workspace:*",
         "@rasm/nx-playwright": "workspace:*",
-        "@rasm/testing": "workspace:*",
+        "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"

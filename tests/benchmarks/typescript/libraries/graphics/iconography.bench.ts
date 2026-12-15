@@ -1,6 +1,8 @@
 import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { Icns } from '@rasm/iconography/containers/icns';
 import { Ico } from '@rasm/iconography/containers/ico';
 import { Icon } from '@rasm/iconography/icon';
@@ -10,8 +12,6 @@ import { ResvgRenderer } from '@rasm/iconography/rendition/renderer.node';
 import { Theme } from '@rasm/iconography/rendition/theme';
 import { Master } from '@rasm/iconography/source/master';
 import { SpriteSheet } from '@rasm/iconography/sprite/sheet';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, Effect, FileSystem, Layer, Option, Order, Record, Schema, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { decode } from 'fast-png';

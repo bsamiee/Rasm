@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
+import { BenchmarkCase } from '@rasm/bench/case';
 import { Array, Effect, FileSystem, Formatter, Option, PathFilter, Record, Schema } from 'effect';
 import plugin from 'oxlint-plugin-taraz';
 import manifest from 'oxlint/package.json' with { type: 'json' };

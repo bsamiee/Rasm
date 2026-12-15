@@ -1,7 +1,6 @@
 import { existsSync, globSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { env, pid } from 'node:process';
-import { fileURLToPath } from 'node:url';
 import { playwright } from '@vitest/browser-playwright';
 import { Record, Schema } from 'effect';
 import { searchForWorkspaceRoot } from 'vite';
@@ -11,7 +10,6 @@ import { defaultExclude, mergeConfig, type Plugin, type TestProjectInlineConfigu
 
 const ISOLATED = ['nx', '@nx/devkit'];
 const LONG = ['testcontainers', '@testcontainers/postgresql', '@testcontainers/clickhouse', '@modelcontextprotocol/conformance', 'selenium-webdriver'];
-const BROWSER_BENCHMARKS = '**/*.browser.bench.ts';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -98,7 +96,8 @@ const vitestConfig = {
         testTimeout: 5 * 60_000,
         hookTimeout: 5 * 60_000,
     } satisfies TestUserConfig,
-    workspace: (folder: string, mode: { readonly test: string } | { readonly benchmark: string; readonly provider?: string }): ViteUserConfig => {
+    chromium,
+    workspace: (folder: string, mode: { readonly test: string } | { readonly benchmark: string; readonly projects: (member: ReturnType<typeof locate>) => readonly TestProjectInlineConfiguration[] }): ViteUserConfig => {
         const workspace = searchForWorkspaceRoot(folder);
         const suite = locate(workspace, workspace);
         const portable = 'test' in mode;
@@ -123,38 +122,7 @@ const vitestConfig = {
                       },
                   };
               })
-            : members.flatMap(({ root, name, artifacts, cacheDir, vitestCacheDir }) => {
-                  const node = {
-                      root,
-                      cacheDir,
-                      test: {
-                          name: `${name} node`,
-                          fsModuleCachePath: vitestCacheDir,
-                          include: [],
-                          experimental: { viteModuleRunner: false },
-                          execArgv: ['--expose-gc', '--hash-seed=1', '--random-seed=1'],
-                          env: { NODE_DISABLE_COMPILE_CACHE: '1' },
-                          benchmark: { include: ['**/*.bench.ts'], exclude: [...defaultExclude, BROWSER_BENCHMARKS], provider: mode.provider ?? fileURLToPath(import.meta.resolve('#/bench/provider.config')) },
-                      },
-                  } satisfies TestProjectInlineConfiguration;
-                  return globSync(BROWSER_BENCHMARKS, { cwd: root, exclude: defaultExclude }).length === 0
-                      ? [node]
-                      : [
-                            node,
-                            {
-                                root,
-                                cacheDir,
-                                test: {
-                                    name: `${name} browser`,
-                                    fsModuleCachePath: vitestCacheDir,
-                                    include: [],
-                                    provide: { benchSmoke: env['BENCH_SMOKE'] === '1' },
-                                    benchmark: { include: [BROWSER_BENCHMARKS], provider: fileURLToPath(import.meta.resolve('#/bench/browser-provider')) },
-                                    browser: chromium(artifacts),
-                                },
-                            },
-                        ];
-              });
+            : members.flatMap(mode.projects);
         return base(suite, { ...(!portable && { seed: 'bench', testTimeout: 600_000, outputFile: { json: join(suite.artifacts, 'bench.json') } }), projects }, members);
     },
     partition: (root: string, parts: (suite: ReturnType<typeof locate>) => Record.ReadonlyRecord<string, TestProjectInlineConfiguration>): ViteUserConfig => {

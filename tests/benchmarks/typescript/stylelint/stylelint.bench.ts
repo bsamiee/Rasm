@@ -2,7 +2,7 @@ import { on } from 'node:events';
 import { join, relative } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { layer } from '@effect/platform-node/NodeServices';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
+import { BenchmarkCase } from '@rasm/bench/case';
 import { Array, Effect, FileSystem, Order, PathFilter, Record, Schema, Struct } from 'effect';
 import stylelint, { type Config, type LinterResult } from 'stylelint';
 import taraz from 'stylelint-taraz';

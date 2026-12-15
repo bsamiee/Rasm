@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { arch, platform } from 'node:process';
 import blender from '@rasm/nx-blender';
 import { install } from '@rasm/nx-blender/executors/install/executor';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import type { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 

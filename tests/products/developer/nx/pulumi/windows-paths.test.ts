@@ -1,13 +1,13 @@
 import { readFileSync } from 'node:fs';
 import pulumi from '@rasm/nx-pulumi';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 const { it } = Workspace;
 
 vi.mock(import('node:path'), async (actual) => {
-    const { windows } = await import('@rasm/testing/nx/windows-path');
+    const { windows } = await import('@rasm/testing-nx/windows-path');
     return windows(await actual());
 });
 

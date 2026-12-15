@@ -1,10 +1,10 @@
 import { Buffer } from 'node:buffer';
 import { hash } from 'node:crypto';
 import { layer } from '@effect/platform-node/NodeServices';
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { SshClient } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, Effect, FileSystem, Layer, Path, Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 import { ControlMaster } from '#/control-master';

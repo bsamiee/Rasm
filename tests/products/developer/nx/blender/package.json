@@ -9,7 +9,7 @@
         "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/nx-blender": "workspace:*",
-        "@rasm/testing": "workspace:*",
+        "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "nx": "catalog:",

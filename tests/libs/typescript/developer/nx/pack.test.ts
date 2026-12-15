@@ -3,7 +3,7 @@ import { chmodSync, existsSync, globSync, readdirSync, readFileSync } from 'node
 import { join } from 'node:path';
 import { packageArchive } from '@rasm/nx/executors/package/executor';
 import { Plugin } from '@rasm/nx/plugin';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Schema, Stream } from 'effect';
 import { Zip } from 'effect/encoding';
 import { describe, expect } from 'vitest';

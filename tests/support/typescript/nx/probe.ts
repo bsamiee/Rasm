@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { createProjectFileMapUsingProjectGraph, type ProjectGraph, type TargetConfiguration } from '@nx/devkit';
 import { NxError } from '@rasm/nx/errors';
 import { Effect, Record } from 'effect';
-import { Invalidation } from '#/nx/invalidation';
+import { Invalidation } from '#/invalidation';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

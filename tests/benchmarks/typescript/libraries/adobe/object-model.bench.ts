@@ -1,8 +1,8 @@
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { Containment } from '@rasm/object-model/containment';
 import { encode } from '@rasm/object-model/encode.es5';
 import { Specifier } from '@rasm/object-model/specifier';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, Effect, Equivalence, Option, Schema, Struct } from 'effect';
 import { assert, describe, it, type RandomSource } from 'vitest';
 

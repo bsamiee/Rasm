@@ -112,7 +112,13 @@ const runBench = executor(
                 const measure = paired ? (at: string, label: string, classes?: Report['classes']) => invoke(at, label, timedFlags, {}, classes) : count;
                 const first = yield* measure(root, 'head');
                 yield* refuse(paired ? first.conditions : [], 'a timed run needs nominal thermal state, external power, and Low Power Mode off', suite);
-                const file = smoke || paired || partial ? undefined : Option.getOrUndefined(Option.map(layout, ({ baselines }) => Suite.resolvePath({ directory: resolve(root, baselines), ecosystem: 'cpp', suite, cpuCores: availableParallelism(), ...first.suite.host })));
+                const file =
+                    smoke || paired || partial
+                        ? undefined
+                        : layout.pipe(
+                              Option.map(({ baselines }) => Suite.resolvePath({ directory: resolve(root, baselines), ecosystem: 'cpp', suite, cpuCores: availableParallelism(), ...first.suite.host })),
+                              Option.getOrUndefined,
+                          );
                 const recorded = file !== undefined && (gating.updateBaseline || (yield* fs.exists(file)));
                 const gate = yield* BenchGate.open({ root, project: project.data.root, ecosystem: 'cpp', suite, artifact: join(outFolder, `${suite}.suite.json`), ...gating, ...(smoke || paired || partial || !recorded ? { diagnostic: true } : { words }) });
                 const headRound = (index: number) => (index === 0 ? Effect.succeed(first.suite) : Effect.map(measure(root, `head.${index}`), Struct.get('suite')));

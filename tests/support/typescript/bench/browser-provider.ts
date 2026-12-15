@@ -1,7 +1,7 @@
 import { Array, Effect, Formatter, Number, Record, Schema, Struct } from 'effect';
 import { type BenchmarkProvider, inject } from 'vitest';
 import { cdp } from 'vitest/browser';
-import { Sampler } from '#/bench/sampler';
+import { Sampler } from '#/sampler';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -8,9 +8,8 @@
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
+        "@rasm/bench": "workspace:*",
         "@rasm/benchmark": "workspace:*",
-        "@rasm/nx": "workspace:*",
-        "@rasm/testing": "workspace:*",
         "@rasm/uxp": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",

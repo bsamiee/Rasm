@@ -1,5 +1,5 @@
 import plugin from '@rasm/nx-playwright';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record, UndefinedOr } from 'effect';
 import { describe, expect } from 'vitest';
 import { PlaywrightFixture } from '#/fixtures';

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 
 const { it } = Workspace;
 

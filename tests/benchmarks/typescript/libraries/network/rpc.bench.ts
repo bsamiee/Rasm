@@ -1,6 +1,6 @@
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { Duplex } from '@rasm/rpc/transport/duplex';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, type Cause, Effect, Layer, Queue, Record, Schema } from 'effect';
 import { Rpc, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';

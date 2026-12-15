@@ -6,7 +6,7 @@
     },
     "references": [
         {
-            "path": "../../../../support/typescript"
+            "path": "../../../../support/typescript/bench"
         },
         {
             "path": "../../../../../libs/typescript/adobe/applications/acrobat"

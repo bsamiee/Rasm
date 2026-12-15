@@ -21,7 +21,10 @@
             "path": "./libs/typescript/web/ui"
         },
         {
-            "path": "./tests/support/typescript"
+            "path": "./tests/support/typescript/bench"
+        },
+        {
+            "path": "./tests/support/typescript/testing"
         },
         {
             "path": "./products/developer/oxlint/taraz"

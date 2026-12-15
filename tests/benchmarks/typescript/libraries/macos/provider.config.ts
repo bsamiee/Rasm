@@ -1,9 +1,9 @@
 import { pid } from 'node:process';
+import { benchmarkProvider } from '@rasm/bench/provider';
+import { Sampler } from '@rasm/bench/sampler';
 import { Ffi } from '@rasm/darwin/ffi';
 import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
 import { Processes } from '@rasm/darwin/processes';
-import { benchmarkProvider } from '@rasm/testing/bench/provider';
-import { Sampler } from '@rasm/testing/bench/sampler';
 import { Array, Cause, Effect, Layer } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

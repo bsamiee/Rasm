@@ -5,8 +5,8 @@ import { Suite } from '@rasm/benchmark/suite';
 import blender from '@rasm/nx-blender';
 import { decodeBlenderBenchmark } from '@rasm/nx-blender/executors/test-host/decode';
 import { testHost } from '@rasm/nx-blender/executors/test-host/executor';
-import { refused } from '@rasm/testing/nx/refused';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { refused } from '@rasm/testing-nx/refused';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 

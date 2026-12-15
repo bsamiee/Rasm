@@ -1,6 +1,6 @@
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { Corpus } from '@rasm/quran/corpus';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, Effect, Function, Number, Option } from 'effect';
 import { assert, describe, it } from 'vitest';
 

@@ -8,7 +8,7 @@
         "@nx/js": "catalog:",
         "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
-        "@rasm/testing": "workspace:*",
+        "@rasm/testing-nx": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",

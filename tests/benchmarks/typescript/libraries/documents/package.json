@@ -8,8 +8,8 @@
     },
     "devDependencies": {
         "@libpdf/core": "catalog:",
+        "@rasm/bench": "workspace:*",
         "@rasm/pdf": "workspace:*",
-        "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "asn1js": "catalog:",
         "effect": "catalog:",

@@ -4,7 +4,7 @@ import docker from '@rasm/nx-docker';
 import { upgradeImages } from '@rasm/nx-docker/executors/upgrade/executor';
 import pulumi from '@rasm/nx-pulumi';
 import { upgrade } from '@rasm/nx-pulumi/executors/upgrade/executor';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Formatter, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 

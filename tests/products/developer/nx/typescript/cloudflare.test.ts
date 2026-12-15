@@ -6,8 +6,8 @@ import { loadConfig } from '@cloudflare/config';
 import plugin from '@rasm/nx-typescript';
 import { typegen } from '@rasm/nx-typescript/executors/typegen/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { refused } from '@rasm/testing/nx/refused';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { refused } from '@rasm/testing-nx/refused';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Option, Record } from 'effect';
 import { describe, expect } from 'vitest';
 

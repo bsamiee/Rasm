@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import metalPlugin from '@rasm/nx-metal';
 import { analyze } from '@rasm/nx-metal/executors/analyze/executor';
 import { bench } from '@rasm/nx-metal/executors/bench/executor';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Predicate, Record } from 'effect';
 import { filterUsingGlobPatterns } from 'nx/src/hasher/task-hasher';
 import { describe, expect } from 'vitest';

@@ -1,4 +1,6 @@
 import { CryptoKeySigner } from '@libpdf/core';
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { Assembly } from '@rasm/pdf/assembly';
 import { Kura } from '@rasm/pdf/conformance/kura';
 import { Validation } from '@rasm/pdf/conformance/validation';
@@ -6,8 +8,6 @@ import { Text } from '@rasm/pdf/content/text';
 import { Document } from '@rasm/pdf/document';
 import { Imposition } from '@rasm/pdf/prepress/imposition';
 import { Signatures } from '@rasm/pdf/protection/signatures';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
 import { Integer, Utf8String } from 'asn1js';
 import { Array, DateTime, Effect, Option, Stream } from 'effect';
 import { AttributeTypeAndValue, Certificate, RelativeDistinguishedNames, Time } from 'pkijs';

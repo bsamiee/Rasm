@@ -1,6 +1,6 @@
 import { readJson } from '@nx/devkit';
 import { generate } from '@rasm/nx-claude-code/generators/marketplaces/generator';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { FsTree } from 'nx/src/generators/tree';
 import { describe, expect } from 'vitest';

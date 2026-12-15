@@ -12,7 +12,7 @@
             "path": "../../../../../products/developer/nx/chrome"
         },
         {
-            "path": "../../../../support/typescript"
+            "path": "../../../../support/typescript/nx"
         }
     ]
 }

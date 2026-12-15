@@ -3,9 +3,9 @@ import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { createProjectGraphAsync } from '@nx/devkit';
 import { readNxJsonFromDisk, resetWorkspaceContext, setWorkspaceRoot } from '@nx/devkit/internal';
+import { BenchCli } from '@rasm/bench/cli';
 import { NxError } from '@rasm/nx/errors';
-import { BenchCli } from '@rasm/testing/bench/cli';
-import { ProbeFixture } from '@rasm/testing/nx/probe';
+import { ProbeFixture } from '@rasm/testing-nx/probe';
 import { Effect, Struct } from 'effect';
 import { suites } from '#/suites';
 

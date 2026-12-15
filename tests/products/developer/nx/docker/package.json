@@ -5,7 +5,7 @@
     "type": "module",
     "devDependencies": {
         "@rasm/nx-docker": "workspace:*",
-        "@rasm/testing": "workspace:*",
+        "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"

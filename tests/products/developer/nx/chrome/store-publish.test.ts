@@ -1,7 +1,7 @@
 import chrome from '@rasm/nx-chrome';
 import { publish } from '@rasm/nx-chrome/executors/publish/executor';
 import type { Runtime } from '@rasm/nx/runtime';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Chunk, Clock, Deferred, Effect, Fiber, Formatter, MutableRef, Scheduler } from 'effect';
 import { HttpClient, type HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { TestClock } from 'effect/testing';

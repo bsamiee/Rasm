@@ -1,9 +1,9 @@
 import { InterfaceIndex } from '@rasm/automation-tools/handle/interface-index';
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, DateTime, HashMap, Option, Record, Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 

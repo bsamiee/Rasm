@@ -1,12 +1,12 @@
 import { readJson } from '@nx/devkit';
 import plugin from '@rasm/nx-claude-code';
 import { generate } from '@rasm/nx-claude-code/generators/marketplaces/generator';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { FsTree } from 'nx/src/generators/tree';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:path'), async (actual) => {
-    const { windows } = await import('@rasm/testing/nx/windows-path');
+    const { windows } = await import('@rasm/testing-nx/windows-path');
     return windows(await actual());
 });
 

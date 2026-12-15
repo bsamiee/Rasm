@@ -1,5 +1,5 @@
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { Placeholder } from '@rasm/web-media/placeholder';
 import { Array, Schema } from 'effect';
 import { rgbaToThumbHash } from 'thumbhash';

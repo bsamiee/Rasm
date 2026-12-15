@@ -1,3 +1,5 @@
+import { BenchmarkCase } from '@rasm/bench/case';
+import { Oracle } from '@rasm/bench/oracle';
 import { Ffi } from '@rasm/darwin/ffi';
 import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
 import { Vision } from '@rasm/darwin/frameworks/vision';
@@ -7,8 +9,6 @@ import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
 import { SystemLog } from '@rasm/telemetry/logs/system';
 import { OsCounters } from '@rasm/telemetry/metrics/os-counters';
-import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, Effect, Layer, Option, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { assert, describe, it } from 'vitest';

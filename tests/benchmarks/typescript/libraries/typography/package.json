@@ -11,7 +11,7 @@
         "@fontsource-variable/noto-naskh-arabic": "catalog:",
         "@fontsource-variable/noto-nastaliq-urdu": "catalog:",
         "@fontsource-variable/source-serif-4": "catalog:",
-        "@rasm/testing": "workspace:*",
+        "@rasm/bench": "workspace:*",
         "@rasm/typography": "workspace:*",
         "@rasm/vector": "workspace:*",
         "@types/node": "catalog:",

@@ -20,7 +20,7 @@
             "path": "../../../../../libs/typescript/web/ui"
         },
         {
-            "path": "../../../../support/typescript"
+            "path": "../../../../support/typescript/testing"
         }
     ]
 }

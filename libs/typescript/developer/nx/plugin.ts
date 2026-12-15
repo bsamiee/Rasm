@@ -161,7 +161,6 @@ const quoteCommand = (cmd: unknown): unknown => {
     return Predicate.hasProperty(w, 'command') ? Struct.evolve(w, { command: quoteCommand }) : w;
 };
 const quoteCommands = Struct.evolve({ command: quoteCommand, commands: Array.map(quoteCommand) });
-const withMemory = <A>(run: () => A): A => (freshOnDisk() ? requestToken.run({}, run) : run());
 const hasConfig = (folder: string, tool: string): boolean => ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].some((ext) => existsSync(join(folder, `${tool}.config.${ext}`)));
 const extendsChain = (at: string, jsonCache: RawTsconfigJsonCache): readonly (readonly [file: string, raw: unknown])[] => {
     const load: (id: '@nx/js/internal') => { readonly walkTsconfigExtendsChain: typeof walkTsconfigExtendsChain } = createRequire(import.meta.url);
@@ -186,7 +185,9 @@ const readTsconfigEmit = (workspaceRoot: string, root: string, jsonCache: RawTsc
     const chains = new Map<string, readonly (readonly [string, unknown])[]>();
     const visited = existsSync(config)
         ? Reach.from([config], (abs) =>
-              (Option.getOrUndefined(decodeTsconfig(chains.getOrInsertComputed(abs, () => extendsChain(abs, jsonCache))[0]?.[1]))?.references ?? []).map(({ path }) => resolve(dirname(abs), extname(path) === '.json' ? path : join(path, 'tsconfig.json'))).filter((ref) => NxWorkspace.isContained(relative(packageDir, ref))),
+              (Option.getOrUndefined(decodeTsconfig(chains.getOrInsertComputed(abs, () => extendsChain(abs, jsonCache))[0]?.[1]))?.references ?? [])
+                  .map(({ path }) => resolve(dirname(abs), extname(path) === '.json' ? path : join(path, 'tsconfig.json')))
+                  .filter((ref) => NxWorkspace.isContained(relative(packageDir, ref))),
           )
         : [];
     const emitting = visited.some((abs) => {
@@ -244,7 +245,15 @@ const imports = (input: { readonly workspaceRoot: string; readonly file?: string
                     .map((s) => state.targets.getOrInsertComputed(from, () => new Map()).getOrInsertComputed(s, () => Result.try({ try: () => createRequire(from).resolve(s), catch: () => manifestOf(s.startsWith('#') ? pathToFileURL(from).href : s, from) }))),
             );
         const scannedFiles = follow === false ? entryFiles : Reach.from(entryFiles, (current) => Array.getSuccesses(resolutions(current)).filter((r) => isAbsolute(r) && !DECLARATION_FILE.test(r) && follows(r)));
-        const fallbackDirs = follow === false ? [] : scannedFiles.flatMap((at) => Array.getFailures(resolutions(at)).flatMap((m) => Array.fromNullishOr(UndefinedOr.map(m, (p) => dirname(realpathOf(p))))).filter(follows).map((d) => join(d, '**/*')));
+        const fallbackDirs =
+            follow === false
+                ? []
+                : scannedFiles.flatMap((at) =>
+                      Array.getFailures(resolutions(at))
+                          .flatMap((m) => Array.fromNullishOr(UndefinedOr.map(m, (p) => dirname(realpathOf(p)))))
+                          .filter(follows)
+                          .map((d) => join(d, '**/*')),
+                  );
         const resolvePkgs = (edges: readonly (readonly [string, string])[]): PackageClosure => {
             const manifests = Reach.from(
                 edges.filter(([s]) => !isBuiltin(s) && !/^[#.]/u.test(s)).flatMap(([s, from]) => Array.fromNullishOr(manifestOf(s, from))),
@@ -660,7 +669,7 @@ const Plugin = Object.assign(
         const postTasksExecution = UndefinedOr.map(spec.hooks?.postTasksExecution, (fn) => hook<Parameters<PostTasksExecution>[1]>(fn));
         const createNodes: CreateNodes<Encoded & TargetNames> = [
             spec.glob,
-            (files, raw, context) => (isPluginDisabled(pluginName) || !Array.isReadonlyArrayNonEmpty(files) ? Promise.resolve(Array.empty<readonly [string, CreateNodesResult]>()) : withMemory(() => Effect.runPromise(runNodes(files, raw, context)))),
+            (files, raw, context) => (isPluginDisabled(pluginName) || !Array.isReadonlyArrayNonEmpty(files) ? Promise.resolve(Array.empty<readonly [string, CreateNodesResult]>()) : requestToken.run({}, () => Effect.runPromise(runNodes(files, raw, context)))),
         ];
         return { name: pluginName, createNodes, ...(createDependencies !== undefined && { createDependencies }), ...(preTasksExecution !== undefined && { preTasksExecution }), ...(postTasksExecution !== undefined && { postTasksExecution }) };
     },
@@ -686,10 +695,7 @@ const Plugin = Object.assign(
             const inputs = configInputs({ workspaceRoot, root, input: context.input(root), loaded: evaluated.loaded, packages: deps.packages, folders: folders ?? [root], ...(codegen !== undefined && { codegen }) });
             return { root, evaluated, ...deps, ...inputs, sources: Array.dedupe([...evaluated.loaded, ...inputs.tsconfigs, ...extraSources].map(escapeGlob)) };
         }),
-        bench: (
-            context: Pick<PluginContext<unknown>, 'executor'>,
-            spec: Described & Pick<TargetConfiguration, 'executor' | 'dependsOn' | 'inputs' | 'outputs' | 'configurations'> & { readonly tool?: string; readonly options?: Record.ReadonlyRecord<string, unknown> },
-        ): TargetRow => {
+        bench: (context: Pick<PluginContext<unknown>, 'executor'>, spec: Described & Pick<TargetConfiguration, 'executor' | 'dependsOn' | 'inputs' | 'outputs' | 'configurations'> & { readonly tool?: string; readonly options?: Record.ReadonlyRecord<string, unknown> }): TargetRow => {
             const configurations = { update: { updateBaseline: true }, 'update-force': { updateBaseline: true, forceBaselineReset: true }, ...spec.configurations };
             const target: TargetConfiguration = { ...Struct.pick(spec, ['dependsOn', 'inputs', 'outputs']), executor: spec.executor ?? context.executor('bench'), parallelism: false, options: spec.options ?? {}, configurations, metadata: describe(spec) };
             return { verb: 'bench', ...(spec.tool !== undefined && { tool: spec.tool }), ...(spec.technology !== undefined && { technology: spec.technology }), target };

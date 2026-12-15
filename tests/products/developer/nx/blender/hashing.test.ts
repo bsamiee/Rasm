@@ -1,5 +1,5 @@
 import blender from '@rasm/nx-blender';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect } from 'vitest';
 
 const { it } = Workspace;

@@ -1,6 +1,6 @@
 import plugin from '@rasm/nx-vite';
 import { clean } from '@rasm/nx/executors/clean/executor';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 

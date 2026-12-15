@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import plugin from '@rasm/nx-dotnet';
 import { build } from '@rasm/nx-dotnet/executors/build/executor';
 import { runCommands } from '@rasm/nx/executors/run/executor';
-import { Workspace } from '@rasm/testing/nx/workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { vitestConfig } from '@rasm/testing/vitest';
 import { describe, expect } from 'vitest';
 import { test } from '#/analyzer';

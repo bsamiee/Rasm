@@ -6,16 +6,13 @@
     },
     "references": [
         {
-            "path": "../../../../libs/typescript/developer/benchmark"
-        },
-        {
-            "path": "../../../../libs/typescript/developer/nx"
-        },
-        {
             "path": "../../../../libs/typescript/adobe/platform/uxp"
         },
         {
-            "path": "../../../support/typescript"
+            "path": "../../../../libs/typescript/developer/benchmark"
+        },
+        {
+            "path": "../../../support/typescript/bench"
         }
     ]
 }

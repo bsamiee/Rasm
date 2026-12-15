@@ -4,7 +4,7 @@
     "description": "Benchmarks of UI theme and layout solves, Chromium collection rendering, and media placeholders",
     "type": "module",
     "devDependencies": {
-        "@rasm/testing": "workspace:*",
+        "@rasm/bench": "workspace:*",
         "@rasm/web-media": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",

@@ -15,7 +15,10 @@
             "path": "../../../../libs/typescript/developer/nx"
         },
         {
-            "path": "../../../support/typescript"
+            "path": "../../../support/typescript/bench"
+        },
+        {
+            "path": "../../../support/typescript/nx"
         }
     ]
 }
