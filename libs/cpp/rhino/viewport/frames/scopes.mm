@@ -114,7 +114,7 @@ namespace {
 
 auto push_frame(CRhinoDisplayPipeline& target, std::optional<const ON_Viewport&> projection, std::optional<const ON_SimpleArray<ON_Geometry*>&> lights, rasm_rhino_frame_push_flags flags)
     -> std::expected<std::unique_ptr<rasm_rhino_prior_frame>, values::Rhino_error> {
-    const auto attributes = values::borrowed(std::as_const(target.m_pDisplayAttrs));
+    const auto attributes = values::borrowed(target.DisplayAttrs());
     return values::build_from(
         [&target, projection, attributes](rasm_rhino_frame_push_flags held,
             const std::optional<std::vector<std::reference_wrapper<const ON_Light>>>& listed) -> std::expected<std::unique_ptr<rasm_rhino_prior_frame>, values::Rhino_error> {

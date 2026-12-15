@@ -1,8 +1,10 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "rhino/values/errors.h"
+#include "rhino/values/records.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -11,6 +13,26 @@ extern "C" {
 #pragma clang assume_nonnull begin
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [VISIBILITY]
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_visible_objects_read(uint32_t view, const rasm_rhino_region* _Nullable region, rasm_rhino_rows ids);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_screen_hits_read(uint32_t view, const rasm_rhino_screen_point* points, rasm_rhino_object_component* hits, size_t count);
+
+// --- [CAMERAS]
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_perspective_match(uint32_t view, const rasm_rhino_point* world, const rasm_rhino_screen_point* screen, size_t count, void* viewport);
+
+// --- [TILES]
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_print_tile_draw(const void* print_info, const void* _Nullable attributes, rasm_rhino_region tile, rasm_rhino_rows pixels);
+
+// --- [INDICATORS]
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_surface_indicators_set(const bool* _Nullable shown, bool* prior);
+
+// --- [CONTENT]
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_view_content_read(uint32_t view, void* _Nullable* _Nonnull content);
 

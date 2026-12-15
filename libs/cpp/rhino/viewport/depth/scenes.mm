@@ -174,12 +174,12 @@ auto capture(const ON_DepthImage& image, const ON_Extrusion& extrusion, const ON
     });
 }
 
-auto capture(const ON_DepthImage& image, const ON_SubD& subd, const ON_MeshParameters&) -> std::expected<rasm_rhino_depth_scene::Geometry, values::Rhino_error> {
-    return capture_mesh(image, std::unique_ptr<ON_Mesh>{ON_SubD{subd}.GetSurfaceMesh(ON_SubDDisplayParameters::Default, nullptr)});
+auto capture(const ON_DepthImage& image, const ON_SubD& subd, const ON_MeshParameters& parameters) -> std::expected<rasm_rhino_depth_scene::Geometry, values::Rhino_error> {
+    return capture_mesh(image, std::unique_ptr<ON_Mesh>{ON_SubD{subd}.GetSurfaceMesh(parameters.SubDDisplayParameters(), nullptr)});
 }
 
-auto capture(const ON_DepthImage& image, const ON_Surface& surface, const ON_MeshParameters&) -> std::expected<rasm_rhino_depth_scene::Geometry, values::Rhino_error> {
-    return capture_mesh(image, std::unique_ptr<ON_Mesh>{surface.CreateMesh(ON_MeshParameters::DefaultMesh)});
+auto capture(const ON_DepthImage& image, const ON_Surface& surface, const ON_MeshParameters& parameters) -> std::expected<rasm_rhino_depth_scene::Geometry, values::Rhino_error> {
+    return capture_mesh(image, std::unique_ptr<ON_Mesh>{surface.CreateMesh(parameters)});
 }
 
 template <typename... None>

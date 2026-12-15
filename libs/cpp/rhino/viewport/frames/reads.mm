@@ -3,9 +3,8 @@
 #import <Metal/MTLPixelFormat.h>
 #include <magic_enum/magic_enum_bitwise.hpp>
 
-#include <algorithm>
-#include <array>
 #include <cstdint>
+#include <expected>
 #include <optional>
 
 #include "rhino/values/decoding.hpp"
@@ -20,9 +19,14 @@ namespace {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Pass {
+struct Stage {
     UINT channel;
     rasm_rhino_frame_flags frame;
+
+    auto operator==(const Stage&) const -> bool = default;
+};
+
+struct Pass {
     bool resolves{};
     bool technical{};
 };
@@ -38,13 +42,14 @@ struct Attachments {
 
 // --- [TABLES] --------------------------------------------------------------------------
 
-constexpr auto passes = std::to_array<Pass>(
-    {{.channel = CSupportChannels::SC_PREDRAWOBJECTS, .frame = rasm_rhino_frame_flags_none, .technical = true},
-        {.channel = CSupportChannels::SC_POSTDRAWOBJECTS, .frame = rasm_rhino_frame_flags_none},
-        {.channel = CSupportChannels::SC_DRAWFOREGROUND, .frame = rasm_rhino_frame_flags_none},
-        {.channel = CSupportChannels::SC_POSTPROCESSFRAMEBUFFER, .frame = rasm_rhino_frame_flags_none, .resolves = true},
-        {.channel = CSupportChannels::SC_DRAWOVERLAY, .frame = rasm_rhino_frame_flags_none, .resolves = true},
-        {.channel = CSupportChannels::SC_DRAWOVERLAY, .frame = rasm_rhino_frame_flags_overlay_redraw, .technical = true}});
+constexpr values::Correspondence passes{
+    values::Row{.encoded = Stage{.channel = CSupportChannels::SC_PREDRAWOBJECTS, .frame = rasm_rhino_frame_flags_none}, .decoded = Pass{.technical = true}},
+    values::Row{.encoded = Stage{.channel = CSupportChannels::SC_POSTDRAWOBJECTS, .frame = rasm_rhino_frame_flags_none}, .decoded = Pass{}},
+    values::Row{.encoded = Stage{.channel = CSupportChannels::SC_DRAWFOREGROUND, .frame = rasm_rhino_frame_flags_none}, .decoded = Pass{}},
+    values::Row{.encoded = Stage{.channel = CSupportChannels::SC_POSTPROCESSFRAMEBUFFER, .frame = rasm_rhino_frame_flags_none}, .decoded = Pass{.resolves = true}},
+    values::Row{.encoded = Stage{.channel = CSupportChannels::SC_DRAWOVERLAY, .frame = rasm_rhino_frame_flags_none}, .decoded = Pass{.resolves = true}},
+    values::Row{.encoded = Stage{.channel = CSupportChannels::SC_DRAWOVERLAY, .frame = rasm_rhino_frame_flags_overlay_redraw}, .decoded = Pass{.technical = true}}
+};
 
 constexpr values::Correspondence color_formats{
     values::Row{.encoded = CRhinoDisplayEngine::EDynamicRange::DR_STANDARD, .decoded = MTLPixelFormatRGBA8Unorm},
@@ -54,41 +59,45 @@ constexpr values::Correspondence color_formats{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto attachments_of(CRhinoDisplayPipeline& pipeline, rasm_rhino_frame_flags frame) -> std::optional<Attachments> {
+auto attachments_of(CRhinoDisplayPipeline& pipeline, rasm_rhino_frame_flags frame) -> std::expected<Attachments, values::Rhino_error> {
     void* const encoder = (__bridge void*)pipeline.GetMetalRenderCommandEncoder();
-    const CRhinoDisplayEngine* const engine = pipeline.Engine();
-    const CDisplayPipelineAttributes* const attributes = pipeline.DisplayAttrs();
-    const CChannelAttributes* const active = pipeline.ChannelAttrs();
-    const auto pass = active == nullptr ? passes.end() : std::ranges::find_if(passes, [active, frame](const Pass& row) { return row.channel == active->m_nActiveChannel && row.frame == frame; });
-    return encoder == nullptr || engine == nullptr || attributes == nullptr || pass == passes.end()
-               ? std::nullopt
-               : color_formats.decode(engine->DynamicRangeQuality())
-                     .transform([&](MTLPixelFormat color) {
-                         const bool resolved = pass->resolves && engine->LinearWorkflow().PostProcessFrameBufferOn();
-                         return std::optional{Attachments{
-                             .render_encoder = encoder,
-                             .color = color,
-                             .technical_color = pass->technical && attributes->m_nTechMask != 0U ? MTLPixelFormatR8Unorm : MTLPixelFormatInvalid,
-                             .depth = MTLPixelFormatDepth32Float_Stencil8,
-                             .stencil = resolved ? MTLPixelFormatInvalid : MTLPixelFormatDepth32Float_Stencil8,
-                             .samples = resolved ? 1U : static_cast<NSUInteger>(RhinoApp().AppSettings().DisplaySettings().m_MsaaSampleCount)
-                         }};
-                     })
-                     .value_or(std::nullopt);
+    return values::require(encoder != nullptr, values::Rhino_error::missing).and_then([&pipeline, encoder, frame] {
+        return values::build_from(
+            [encoder, frame](const CRhinoDisplayEngine& engine, const CDisplayPipelineAttributes& attributes, const CChannelAttributes& active) {
+                return values::build_from(
+                    [&](MTLPixelFormat color, Pass pass) {
+                        const bool resolved = pass.resolves && engine.LinearWorkflow().PostProcessFrameBufferOn();
+                        return Attachments{
+                            .render_encoder = encoder,
+                            .color = color,
+                            .technical_color = pass.technical && attributes.m_nTechMask != 0U ? MTLPixelFormatR8Unorm : MTLPixelFormatInvalid,
+                            .depth = MTLPixelFormatDepth32Float_Stencil8,
+                            .stencil = resolved ? MTLPixelFormatInvalid : MTLPixelFormatDepth32Float_Stencil8,
+                            .samples = resolved ? 1U : static_cast<NSUInteger>(RhinoApp().AppSettings().DisplaySettings().m_MsaaSampleCount)
+                        };
+                    },
+                    color_formats.decode(engine.DynamicRangeQuality()),
+                    passes.decode(Stage{.channel = active.m_nActiveChannel, .frame = frame}));
+            },
+            values::present(pipeline.Engine(), values::Rhino_error::missing),
+            values::present(pipeline.DisplayAttrs(), values::Rhino_error::missing),
+            values::present(pipeline.ChannelAttrs(), values::Rhino_error::missing));
+    });
 }
 
 auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> rasm_rhino_frame {
     using magic_enum::bitwise_operators::operator|;
-    double thickness = 0.0;
-    const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
-    const bool thick = viewport != nullptr && viewport->IsThickDisplayActive(&thickness);
+    const auto thickness = values::borrowed(pipeline.GetRhinoVP()).and_then([](const CRhinoViewport& viewport) static {
+        double scale = 0.0;
+        return viewport.IsThickDisplayActive(&scale) ? std::optional{scale} : std::nullopt;
+    });
     const CChannelAttributes* const active = pipeline.ChannelAttrs();
     const auto frame = pipeline.InQuickDrawSurface()                         ? rasm_rhino_frame_flags_auxiliary_pass
                        : active != nullptr && !active->m_bFramebufferCleared ? rasm_rhino_frame_flags_overlay_redraw
                                                                              : rasm_rhino_frame_flags_none;
     const auto attachments = attachments_of(pipeline, frame).value_or(Attachments{});
     return {
-        .thickness_scale = thick ? thickness : 0.0,
+        .thickness_scale = thickness.value_or(0.0),
         .print_info = CRhinoPrintInfo::GetActiveDrawPrintInfo(),
         .device = (__bridge void*)pipeline.GetMetalDevice(),
         .command_queue = (__bridge void*)pipeline.GetMetalCommandQueue(),
@@ -99,7 +108,7 @@ auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> rasm_rhino_f
         .raster_sample_count = static_cast<std::uint32_t>(attachments.samples),
         .serial = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber(),
         .stereo_eye = static_cast<std::uint32_t>(pipeline.ActiveStereoProjection()),
-        .flags = (thick ? rasm_rhino_frame_flags_thick_display_active : rasm_rhino_frame_flags_none)
+        .flags = (thickness ? rasm_rhino_frame_flags_thick_display_active : rasm_rhino_frame_flags_none)
                  | (pipeline.IsDisplayPrecisionErrorGreaterThan(tolerance) ? rasm_rhino_frame_flags_display_precision_error_greater : rasm_rhino_frame_flags_none)
                  | (pipeline.RequiresCompleteDraw() ? rasm_rhino_frame_flags_requires_complete_draw : rasm_rhino_frame_flags_none)
                  | frame
