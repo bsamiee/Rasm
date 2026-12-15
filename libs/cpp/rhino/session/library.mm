@@ -1,5 +1,6 @@
 #include "rhino/session/library.h"
 
+#include <magic_enum/magic_enum.hpp>
 #include <rhinoSdkPlugInDeclare.h>
 
 #include <algorithm>
@@ -14,13 +15,23 @@
 #include <memory>
 #include <numeric>
 #include <optional>
+#include <span>
 #include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "rhino/document/state.hpp"
+#include "rhino/events/events.h"
 #include "rhino/events/watchers.hpp"
+#include "rhino/interactive/gestures/transforms.hpp"
+#include "rhino/interactive/hosts/dispatch.hpp"
+#include "rhino/interactive/hosts/hosts.h"
+#include "rhino/interactive/lists/pools.h"
+#include "rhino/interactive/lists/styles.h"
+#include "rhino/interactive/picks/filters.h"
+#include "rhino/interactive/picks/filters.hpp"
+#include "rhino/interactive/scene/cache.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/render/state.hpp"
 #include "rhino/session/session.hpp"
@@ -30,12 +41,25 @@
 #include "rhino/values/interop.hpp"
 #include "rhino/values/outcomes.hpp"
 #include "rhino/values/records.h"
+#include "rhino/values/registrations.hpp"
 #include "rhino/values/retirement.hpp"
+#include "rhino/viewport/drawings/bitmaps.h"
+#include "rhino/viewport/pipelines/realtime.h"
+#include "rhino/viewport/pipelines/registrations.h"
+#include "rhino/viewport/pipelines/settings.h"
 #include "rhino/viewport/state.hpp"
 
 namespace rhino::session {
 
 namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Session_key : std::uintptr_t {};
+
+constexpr auto session_key_of = [](const rasm_rhino_session* _Nullable session) static noexcept -> std::optional<Session_key> {
+    return session == nullptr ? std::nullopt : std::optional{std::bit_cast<Session_key>(session)};
+};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -77,6 +101,11 @@ struct Sessions {
 constinit Sessions Sessions::open{};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr values::Overloaded reach{
+    [](this const auto&, auto& owner [[clang::lifetimebound]]) -> auto& { return owner; },
+    [](this const auto& self, auto& owner [[clang::lifetimebound]], auto member, auto... rest) -> auto& { return self(*(owner.*member), rest...); }
+};
 
 constexpr auto pool_groups = std::tuple{
     Pool_group<&rasm_rhino_session::document>{},
@@ -143,8 +172,6 @@ auto release_handle(rasm_rhino_session& session, rasm_rhino_handle handle) -> st
     });
 }
 
-}
-
 auto pin_session(std::optional<Session_key> session) -> std::expected<std::shared_ptr<rasm_rhino_session>, values::Rhino_error> {
     return values::require(session.has_value(), values::Rhino_error::invalid).and_then([session] {
         return Sessions::open.gate.run([key = *session] {
@@ -156,7 +183,30 @@ auto pin_session(std::optional<Session_key> session) -> std::expected<std::share
     });
 }
 
+template <auto... Path, typename Work>
+auto with_session(const rasm_rhino_session* _Nullable session, Work&& work [[clang::lifetimebound]]) noexcept {
+    return [key = session_key_of(session), &work](auto&... inputs) {
+        return pin_session(key).and_then([&](const std::shared_ptr<rasm_rhino_session>& held) { return std::invoke(std::forward<Work>(work), reach(*held, Path...), inputs...); });
+    };
+}
+
+template <auto... Path, typename... Lent, typename Work>
+auto entry(const rasm_rhino_session* _Nullable session, Work&& work, std::optional<Lent&>... lent) noexcept -> rasm_rhino_status {
+    const values::Protected_region region;
+    return values::boundary(with_session<Path...>(session, std::forward<Work>(work)), lent...);
+}
+
+template <auto... Path, typename Out, typename... Lent, typename Work>
+auto entry(const rasm_rhino_session* _Nullable session, std::optional<Out&> out, Work&& work, std::optional<Lent&>... lent) noexcept -> rasm_rhino_status {
+    const values::Protected_region region;
+    return values::boundary(out, with_session<Path...>(session, std::forward<Work>(work)), lent...);
+}
+
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+// --- [LIBRARY]
 
 extern "C" rasm_rhino_status rasm_rhino_interface_verify(uint64_t digest) noexcept {
     return values::status_of(values::require(digest == RASM_RHINO_INTERFACE_DIGEST, values::Rhino_error::unsupported));
@@ -185,7 +235,146 @@ extern "C" void rasm_rhino_close(rasm_rhino_session* _Nullable session) noexcept
 }
 
 extern "C" rasm_rhino_status rasm_rhino_release(rasm_rhino_session* session, rasm_rhino_handle handle) noexcept {
-    return values::boundary(with_session(session_key_of(session), std::bind_back(release_handle, handle)));
+    return values::boundary(with_session(session, std::bind_back(release_handle, handle)));
+}
+
+// --- [HOLDS]
+
+extern "C" rasm_rhino_status rasm_rhino_hold_add(rasm_rhino_session* session, const rasm_rhino_hold* hold, rasm_rhino_handle* handle) noexcept {
+    return entry(
+        session,
+        values::borrowed(handle),
+        [](rasm_rhino_session& held, const rasm_rhino_hold& asked) static {
+            return values::visit_enumerator(asked.kind,
+                values::Overloaded{
+                    [&](magic_enum::enum_constant<rasm_rhino_hold_kind_snapshot>) { return held.document->hold_snapshot(asked.data.document); },
+                    [&](magic_enum::enum_constant<rasm_rhino_hold_kind_history_recording>) { return held.document->pause_history(asked.data.document); },
+                    [&](magic_enum::enum_constant<rasm_rhino_hold_kind_content_changes>) { return held.render->pause(asked.data.contents.expected_changes, asked.data.contents.wait_cursor); },
+                    [&](magic_enum::enum_constant<rasm_rhino_hold_kind_main_loop>) { return held.events->continue_main_loop(); }
+                });
+        },
+        values::borrowed(hold));
+}
+
+extern "C" rasm_rhino_status rasm_rhino_hold_restore(rasm_rhino_session* session, rasm_rhino_handle handle) noexcept {
+    return entry<&rasm_rhino_session::document>(session, std::bind_back(&document::State::restore_snapshot_hold, handle));
+}
+
+// --- [WATCHES]
+
+extern "C" rasm_rhino_status rasm_rhino_watch_register(rasm_rhino_session* session, const rasm_rhino_watch* watch, rasm_rhino_watch_callbacks callbacks, rasm_rhino_handle* handle) noexcept {
+    return entry<&rasm_rhino_session::events>(session, values::borrowed(handle), std::bind_back(&events::State::watch, callbacks), values::borrowed(watch));
+}
+
+// --- [DRAWINGS]
+
+extern "C" rasm_rhino_status rasm_rhino_drawing_add(rasm_rhino_session* session, const rasm_rhino_drawing* drawing, rasm_rhino_handle* handle) noexcept {
+    return entry<&rasm_rhino_session::viewport>(session, values::borrowed(handle), viewport::add_drawing, values::borrowed(drawing));
+}
+
+extern "C" rasm_rhino_status rasm_rhino_drawing_draw(rasm_rhino_session* session, void* pipeline, rasm_rhino_handle handle, rasm_rhino_region destination) noexcept {
+    return entry<&rasm_rhino_session::viewport>(
+        session,
+        [handle, destination](viewport::State& held, CRhinoDisplayPipeline& target) { return viewport::draw(held, target, handle, destination); },
+        values::borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
+}
+
+// --- [PIPELINES]
+
+extern "C" rasm_rhino_status rasm_rhino_pipeline_register(
+    rasm_rhino_session* session, const rasm_rhino_pipeline* pipeline, rasm_rhino_pipeline_callbacks callbacks, rasm_rhino_handle* handle) noexcept {
+    return entry<&rasm_rhino_session::viewport>(session, values::borrowed(handle), std::bind_back(viewport::register_pipeline, callbacks), values::borrowed(pipeline));
+}
+
+extern "C" rasm_rhino_status rasm_rhino_realtime_mode_register(
+    rasm_rhino_session* session, const rasm_rhino_realtime_mode* mode, rasm_rhino_realtime_callbacks callbacks, rasm_rhino_handle* handle) noexcept {
+    return entry<&rasm_rhino_session::viewport>(session, values::borrowed(handle), std::bind_back(viewport::register_mode, callbacks), values::borrowed(mode));
+}
+
+extern "C" rasm_rhino_status rasm_rhino_realtime_state_set(rasm_rhino_session* session, rasm_rhino_handle mode, uint32_t instance, const rasm_rhino_realtime_state* state) noexcept {
+    return entry<&rasm_rhino_session::viewport>(
+        session, [mode, instance](viewport::State& held, const rasm_rhino_realtime_state& stated) { return viewport::set_mode_state(held, mode, instance, stated); }, values::borrowed(state));
+}
+
+extern "C" rasm_rhino_status rasm_rhino_viewport_settings_add(rasm_rhino_session* session, const rasm_rhino_viewport_settings* settings, rasm_rhino_handle* handle) noexcept {
+    return entry<&rasm_rhino_session::viewport>(session, values::borrowed(handle), viewport::apply_settings, values::borrowed(settings));
+}
+
+// --- [LISTS]
+
+extern "C" rasm_rhino_status rasm_rhino_display_list_add(rasm_rhino_session* session, const rasm_rhino_display_list* list, rasm_rhino_display_callbacks callbacks, rasm_rhino_handle* handle) noexcept {
+    return entry<&rasm_rhino_session::interactive, &interactive::State::scene>(
+        session,
+        values::borrowed(handle),
+        [callbacks](interactive::scene::Scene& held, const rasm_rhino_display_list& spec) {
+            return values::require_callbacks(callbacks).and_then([&held, &spec, callbacks] { return interactive::scene::add_list(held, spec, callbacks); });
+        },
+        values::borrowed(list));
+}
+
+extern "C" rasm_rhino_status rasm_rhino_display_list_define(rasm_rhino_session* session, rasm_rhino_handle handle, const rasm_rhino_display_list* list) noexcept {
+    return entry<&rasm_rhino_session::interactive, &interactive::State::scene>(
+        session, [handle](interactive::scene::Scene& held, const rasm_rhino_display_list& spec) { return interactive::scene::define_list(held, handle, spec); }, values::borrowed(list));
+}
+
+extern "C" rasm_rhino_status rasm_rhino_display_list_values_set(
+    rasm_rhino_session* session, rasm_rhino_handle handle, uint32_t first, const double* _Nullable values, size_t count, rasm_rhino_transition transition) noexcept {
+    return entry<&rasm_rhino_session::interactive, &interactive::State::scene>(
+        session, [handle, first, values, count, transition, now = interactive::scene::Clock::now()](interactive::scene::Scene& held) {
+            return values::elements_of(values, count).and_then([&](std::span<const double> taken) { return interactive::scene::set_list_values(held, handle, first, taken, transition, now); });
+        });
+}
+
+extern "C" rasm_rhino_status rasm_rhino_display_list_bounds_read(rasm_rhino_session* session, rasm_rhino_handle handle, rasm_rhino_bounding_box* bounds) noexcept {
+    return entry<&rasm_rhino_session::interactive, &interactive::State::scene>(
+        session, values::borrowed(bounds), std::bind_back(interactive::scene::read_list_bounds, handle, interactive::scene::Clock::now()));
+}
+
+extern "C" rasm_rhino_status rasm_rhino_display_list_draw(rasm_rhino_session* session, rasm_rhino_handle handle, void* pipeline) noexcept {
+    return entry<&rasm_rhino_session::interactive, &interactive::State::scene>(
+        session,
+        [handle, now = interactive::scene::Clock::now()](interactive::scene::Scene& held, CRhinoDisplayPipeline& target) { return interactive::scene::draw_list(held, handle, target, now); },
+        values::borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
+}
+
+extern "C" rasm_rhino_status rasm_rhino_display_list_drag(rasm_rhino_session* session, rasm_rhino_handle handle, uint32_t document) noexcept {
+    return entry<&rasm_rhino_session::interactive, &interactive::State::scene>(session, [handle, document, now = interactive::scene::Clock::now()](interactive::scene::Scene& held) {
+        return values::build_from([&held, now](const std::shared_ptr<interactive::scene::List>& list, const CRhinoDoc& target) { return interactive::gestures::gizmo(held, list, target, now); },
+            held.lists.find(handle),
+            values::document_of(document));
+    });
+}
+
+// --- [PICKS]
+
+extern "C" rasm_rhino_status rasm_rhino_pick_filter_register(
+    rasm_rhino_session* session, const rasm_rhino_pick_filter* filter, rasm_rhino_pick_filter_callbacks callbacks, rasm_rhino_handle* handle) noexcept {
+    return entry<&rasm_rhino_session::interactive, &interactive::State::filters>(
+        session, values::borrowed(handle), std::bind_back(&interactive::picks::Pick_filters::add, callbacks), values::borrowed(filter));
+}
+
+// --- [HOSTS]
+
+extern "C" rasm_rhino_status rasm_rhino_host_add(rasm_rhino_session* session, rasm_rhino_handle list, const rasm_rhino_host* host, rasm_rhino_handle* handle) noexcept {
+    return entry<&rasm_rhino_session::interactive>(
+        session,
+        values::borrowed(handle),
+        [list, now = interactive::scene::Clock::now()](interactive::State& held, const rasm_rhino_host& described) { return interactive::hosts::add(held, list, described, now); },
+        values::borrowed(host));
+}
+
+extern "C" rasm_rhino_status rasm_rhino_host_rebind(rasm_rhino_session* session, rasm_rhino_handle host, rasm_rhino_uuid from, rasm_rhino_uuid to) noexcept {
+    return entry<&rasm_rhino_session::interactive>(session, std::bind_back(interactive::hosts::rebind, host, std::bit_cast<ON_UUID>(from), std::bit_cast<ON_UUID>(to)));
+}
+
+extern "C" rasm_rhino_status rasm_rhino_host_focus(rasm_rhino_session* session, uint32_t document) noexcept {
+    return entry<&rasm_rhino_session::interactive>(session, std::bind_back(interactive::hosts::focus, document, interactive::scene::Clock::now()));
+}
+
+extern "C" rasm_rhino_status rasm_rhino_host_widgets_read(rasm_rhino_session* session, rasm_rhino_object object, rasm_rhino_rows handles) noexcept {
+    return entry<&rasm_rhino_session::interactive>(session, [object, handles](interactive::State& held) {
+        return values::object_of(object).transform([&](const CRhinoObject& found) { values::deliver(handles, interactive::hosts::widgets_of(held, found)); });
+    });
 }
 
 }

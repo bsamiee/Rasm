@@ -14,7 +14,7 @@
 #include "cases.hpp"
 #include "rhino/events/events.h"
 #include "rhino/runtime.hpp"
-#include "rhino/session/watches.h"
+#include "rhino/session/library.h"
 
 namespace rasm::bench::events {
 

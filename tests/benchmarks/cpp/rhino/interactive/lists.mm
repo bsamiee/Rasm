@@ -1,5 +1,3 @@
-#include "rhino/session/lists.h"
-
 #include <benchmark/state.h>
 
 #include <algorithm>
@@ -18,6 +16,7 @@
 #include "rhino/interactive/lists/primitives.h"
 #include "rhino/interactive/lists/scalars.h"
 #include "rhino/interactive/lists/styles.h"
+#include "rhino/session/library.h"
 #include "rhino/values/errors.h"
 
 namespace rasm::bench::interactive {

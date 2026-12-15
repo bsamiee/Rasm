@@ -28,7 +28,6 @@
 #include "rhino/interactive/lists/styles.h"
 #include "rhino/runtime.hpp"
 #include "rhino/session/library.h"
-#include "rhino/session/lists.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/records.h"
 

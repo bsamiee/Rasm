@@ -34,7 +34,6 @@
 #include "rhino/interactive/lists/styles.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/session/library.h"
-#include "rhino/session/lists.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/records.h"
