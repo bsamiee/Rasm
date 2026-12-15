@@ -13,6 +13,7 @@ One store owns every trigger and account state change, views call it and provide
 - New accounts switch in only when their provider has no active account
 - Credential-store mutations serialize by provider on one FIFO turn queue, with independent providers running concurrently
 - Switches, removals, and finished sign-ins cancel their provider's running usage reads before taking a turn and start them again after it
+- Usage reads run outside their provider's turn, so a switch never waits for a canceled read, and a removal waits for its own account's read
 - Active accounts follow each provider's active store, and a switch selects its account once the store holds the login
 - Switches quit and reopen the provider's running desktop app after the store changed, and leave a closed app closed
 - Desktop apps reopen with their restored state, and an app refusing to quit shows as a failure on its card
@@ -42,6 +43,7 @@ Claude stores are Claude Code config directories, each with an account file and 
 - Claude Code alone refreshes tokens, since refresh tokens are single use and a second refresher revokes the token family
 - Print-mode `/usage` starts no Remote Control bridge, so a read creates no claude.ai session
 - Usage reads serialize across Claude stores, running one `claude` at a time
+- Claude Code reads its login again under its refresh lock, so a login moved under that lock ends a running read and revokes nothing
 - Claude Code refreshes a token within 5 minutes of expiry and waits 2 seconds for a refresh in progress at `SIGTERM`
 - Usage reads starting on a token expiring within 10 minutes run under a 180-second limit, every other read under 60 seconds
 - Cancel and quit signal a running usage read only while its token expires over 10 minutes out, and a canceled queued read starts no `claude`

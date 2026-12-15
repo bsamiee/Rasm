@@ -171,7 +171,10 @@ internal import os
                 case .activate, .refresh, .remove: break
                 }
             }
-            await previous?.value
+            switch operation {
+            case .refresh, .remove: await previous?.value
+            case .activate, .signIn: break
+            }
             switch lifecycle {
             case .ready where !Task.isCancelled && (model.map { accounts[id: id] === $0 } ?? true):
                 let interval = signposter.beginInterval(operation.name, id: signposter.makeSignpostID(), "\(id, privacy: .public)")
@@ -228,7 +231,11 @@ internal import os
     }
 
     private func relaunchApplications(using model: AccountModel) async {
-        do throws(AccountError) { try await client(for: model.provider).relaunchApplications(using: model.account) } catch { record(error, of: .activate, for: model) }
+        do throws(AccountError) {
+            try await client(for: model.provider).relaunchApplications(using: model.account).forEach { application in
+                logger.notice("reopened application", metadata: model.account.metadata(["application": "\(application.bundleIdentifier ?? "", privacy: .public)"]))
+            }
+        } catch { record(error, of: .activate, for: model) }
     }
 
     func remove(_ id: UUID) {

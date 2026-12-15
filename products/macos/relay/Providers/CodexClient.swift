@@ -1,4 +1,5 @@
 internal import AppKit
+internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
@@ -118,11 +119,11 @@ actor CodexClient: ProviderClient {
         }
     }
 
-    func relaunchApplications(using _: Account) async throws(AccountError) {
+    func relaunchApplications(using _: Account) async throws(AccountError) -> [RunningApplication] {
         async let daemon = Result { () async throws(AccountError) in try await restartDaemon() }
         let desktop = await Result { () async throws(AccountError) in try await Provider.openAI.relaunchDesktop() }
         try await daemon.get()
-        try desktop.get()
+        return try desktop.get()
     }
 
     private func restartDaemon() async throws(AccountError) {

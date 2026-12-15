@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
@@ -264,7 +265,7 @@ actor ClaudeClient: ProviderClient {
         return credential.identity
     }
 
-    func relaunchApplications(using _: Account) throws(AccountError) {}
+    func relaunchApplications(using _: Account) -> [RunningApplication] { [] }
 
     // --- [SIGN_IN]
 
@@ -298,14 +299,14 @@ actor ClaudeClient: ProviderClient {
 
     // --- [USAGE]
 
-    func usage(of account: Account, in store: LoginStore) async throws(AccountError) -> @Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage) {
+    func usage(of account: Account, in store: LoginStore) -> @Sendable () async throws(AccountError) -> (AccountIdentity, AccountUsage) {
         let credentials = credentials(of: account, in: store)
-        let held = try await credential(in: credentials)
-        switch held.identity {
-        case let identity where identity.isSameAccount(as: account.identity):
-            let reading = try await readUsage(of: credentials, holding: held)
-            return { () async throws(AccountError) in (identity, reading) }
-        default: throw AccountError(store == .active ? .activeAccountChanged(.claude) : .signInRequired(.claude, .otherAccount))
+        return { () async throws(AccountError) in
+            let held = try await self.credential(in: credentials)
+            return switch held.identity {
+            case let identity where identity.isSameAccount(as: account.identity): (identity, try await self.readUsage(of: credentials, holding: held))
+            default: throw AccountError(store == .active ? .activeAccountChanged(.claude) : .signInRequired(.claude, .otherAccount))
+            }
         }
     }
 

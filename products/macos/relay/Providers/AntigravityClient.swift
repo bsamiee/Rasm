@@ -163,7 +163,7 @@ nonisolated struct AntigravityClient: ProviderClient {
         return incoming.identity
     }
 
-    func relaunchApplications(using account: Account) async throws(AccountError) {
+    func relaunchApplications(using account: Account) async throws(AccountError) -> [RunningApplication] {
         try await Provider.antigravity.relaunchDesktop { () async throws(AccountError) in
             switch try await activeLogin() {
             case let current? where current.identity.isSameAccount(as: account.identity): break
