@@ -1,4 +1,5 @@
 using System.Drawing;
+using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Runtime;
 using Rhino.Runtime.RhinoAccounts;
@@ -7,8 +8,7 @@ namespace Rasm.RhinoCommon.PlugIns.Licenses;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[RegularUnion]
-public abstract partial record Entitlement {
+public closed record Entitlement {
     public sealed record Entitled(Option<string> Signature) : Entitlement;
 
     public sealed record Denied(Option<string> Reason) : Entitlement;
@@ -63,12 +63,10 @@ public static class Accounts {
     // --- [ENTITLEMENT]
 
     public static IO<Entitlement> CheckEntitlement
-        => IO.lift(static Entitlement () => {
-            CloudHostUtils.CheckEntitlement();
-            return (CloudHostUtils.AppliesToThisInstance, CloudHostUtils.IsEntitled) switch {
+        => IO.lift(CloudHostUtils.CheckEntitlement)
+            >> IO.lift(static Entitlement () => (CloudHostUtils.AppliesToThisInstance, CloudHostUtils.IsEntitled) switch {
                 (false, _) => new Entitlement.NotApplicable(),
-                (_, true) => new Entitlement.Entitled(Conversions.Present(CloudHostUtils.Signature)),
-                _ => new Entitlement.Denied(Conversions.Present(CloudHostUtils.DenyReason)),
-            };
-        });
+                (true, true) => new Entitlement.Entitled(Conversions.Present(CloudHostUtils.Signature)),
+                (true, false) => new Entitlement.Denied(Conversions.Present(CloudHostUtils.DenyReason)),
+            });
 }

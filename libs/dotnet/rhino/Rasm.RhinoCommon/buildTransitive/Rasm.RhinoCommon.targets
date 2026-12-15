@@ -39,6 +39,8 @@
         <None Include="@(IntermediateAssembly)" TargetPath="$(PlugInBody)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
         <_IconTone Include="$(_IconDir)plugin.css" Color="$(RhinoPlugInIconColor)" />
         <RhinoIcon Include="icons/*.svg" />
+        <_SkinLayout Include="layouts/*.rhw" />
+        <None Include="@(_SkinLayout)" TargetPath="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
         <_PlugInIconFrame Include="256;48;32;24;16" />
         <NxRuntimeInput Include="resvg --version;svg_to_ico --version" />
     </ItemGroup>
@@ -49,7 +51,11 @@
         <RhinoIcon Update="@(RhinoIcon)" Master="%(FullPath)" />
         <_ThemedIcon Include="@(RhinoIcon->'$(_IconDir)%(Filename)%(Extension)')" Stylesheet="$(_IconDir)light.css" />
         <_ThemedIcon Include="@(RhinoIcon->'$(_IconDir)%(Filename)_darkmode%(Extension)')" Stylesheet="$(_IconDir)dark.css" />
-        <EmbeddedResource Include="@(_ThemedIcon)" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
+        <_ResourceIcon Include="@(RhinoIcon->'$(_IconDir)icons/%(Filename)%(Extension)')" Stylesheet="$(_IconDir)light.css" />
+        <_ResourceIcon Include="@(RhinoIcon->'$(_IconDir)icons/%(Filename).dark%(Extension)')" Stylesheet="$(_IconDir)dark.css" />
+        <_ThemedIcon Include="@(_ResourceIcon)" />
+        <EmbeddedResource Include="@(_ThemedIcon)" Exclude="@(_ResourceIcon)" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
+        <EmbeddedResource Include="@(_ResourceIcon)" LogicalName="icons/%(Filename)%(Extension)" WithCulture="false" />
         <FileWrites Include="@(_ThemedIcon);@(_IconTone)" />
         <NxRuntimeInput Include="usvg --version" Condition="'@(_ThemedIcon)' != ''" />
     </ItemGroup>
@@ -66,7 +72,7 @@
         <PropertyGroup>
             <_IconParts>@(RhinoIconPart->'.%(Identity) { fill: %(Fill)%3B stroke: %(Stroke) }', ' ')</_IconParts>
         </PropertyGroup>
-        <MakeDir Directories="$(_IconDir)" />
+        <MakeDir Directories="$(_IconDir);$(_IconDir)icons" />
         <WriteLinesToFile File="%(_IconTone.FullPath)" Lines="svg { color: %(_IconTone.Color) } $(_IconParts)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
@@ -135,7 +141,7 @@
 
     <Target Name="ListPlugInShells">
         <ItemGroup>
-            <PlugInShell Include="$(PlugInShell)" TargetPath="$(TargetFileName)" Sources="$(GeneratedAssemblyInfoFile)" References="@(IntermediateAssembly)" Resources="$(_PlugInAssetDir)$(_PlugInIcon)" />
+            <PlugInShell Include="$(PlugInShell)" TargetPath="$(TargetFileName)" Sources="$(GeneratedAssemblyInfoFile)" References="@(IntermediateAssembly)" Resources="$(_PlugInAssetDir)$(_PlugInIcon);@(_SkinLayout->'%(FullPath)')" />
         </ItemGroup>
     </Target>
 

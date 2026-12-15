@@ -1,0 +1,171 @@
+using System.Collections.Generic;
+using System.Drawing;
+using Rasm.Data.Files;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Content;
+using Rasm.RhinoCommon.Render.Engines;
+using Rasm.RhinoCommon.Render.Sessions;
+using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.Views;
+using Rasm.RhinoCommon.Viewport;
+using Rhino;
+using Rhino.Commands;
+using Rhino.Display;
+using Rhino.DocObjects;
+using Rhino.FileIO;
+using Rhino.PlugIns;
+using Rhino.Render;
+using Rhino.UI;
+using Rhino.UI.Controls;
+
+namespace Rasm.RhinoCommon.PlugIns;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record SaveType(FileExtension Extension, string Description, Func<RenderWindow, FilePath, bool, IO<Unit>> Write);
+
+public sealed record RendererDefinition {
+    public required PlugInDefinition PlugIn { get; init; }
+    public required RenderEngine Engine { get; init; }
+    public HashSet<RenderPlugIn.RenderFeature> Features { get; init; }
+    public Seq<SaveType> SaveTypes { get; init; }
+    public Seq<HostView.Tab> Tabs { get; init; }
+    public Seq<HostView.Pane> Panes { get; init; }
+    public Seq<HostView.Section> SettingsSections { get; init; }
+    public Seq<HostView.Section> SunSections { get; init; }
+    public Option<HostView.Page> RenderPage { get; init; }
+    public Option<PreviewProvider> Preview { get; init; }
+
+    internal Seq<HostView> Views => [.. Tabs, .. Panes, .. SettingsSections, .. SunSections];
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+public sealed class RenderBody {
+
+    // --- [STATE]
+
+    private readonly RenderPlugIn _host;
+    private readonly RendererDefinition _definition;
+
+    internal RenderBody(RenderPlugIn host, RendererDefinition definition) => (_host, _definition) = (host, definition);
+
+    // --- [RENDERING]
+
+    public OptionsDialogPage? RenderOptionsDialogPage(RhinoDoc doc)
+        => Session.Run(_definition.RenderPage.Traverse(page => ViewCatalog.Page(page, new RowScope(page.Identity, Some(doc), new CommitMode.Immediate()))).As().Map(static page => page.Bind(static inner => inner)))
+            .IfFail(Option<OptionsDialogPage>.None)
+            .ValueUnsafe();
+
+    public Result Render(RhinoDoc doc, RunMode mode, bool fastPreview) => Rendered(doc, mode, new RenderStart.Full(), fastPreview);
+
+    public Result RenderWindow(RhinoDoc doc, RunMode modes, bool fastPreview, RhinoView view, Rectangle rect, bool inWindow, bool blowup)
+        => Rendered(doc, modes, new RenderStart.Region(new ViewportTarget.Serial(view.RuntimeSerialNumber), new RenderRegion.Pixels(rect), (blowup, inWindow) switch {
+            (true, _) => RegionOutput.Enlarged,
+            (false, true) => RegionOutput.Viewport,
+            (false, false) => RegionOutput.Window,
+        }), fastPreview);
+
+    private Result Rendered(RhinoDoc doc, RunMode mode, RenderStart start, bool preview)
+        => Session.Run(EnginePipeline.Render(doc, _definition.Engine, start, mode, preview).Map(static rendered => rendered.Command), $"{nameof(RenderPlugIn)}.{nameof(Render)}")
+            .IfFail(Result.Failure);
+
+    public bool SupportsFeature(RenderPlugIn.RenderFeature feature) => feature is RenderPlugIn.RenderFeature.RenderBlowup || _definition.Features.Contains(feature);
+
+    public void OnSetCurrent(bool current) => ignore(Session.Run(current ? _definition.Engine.Entered : _definition.Engine.Left));
+
+    public Func<IEnumerable<FileType>, List<FileType>> SupportedOutputTypes => inherited => [.. _definition.Engine.OutputTypes(toSeq(inherited))];
+
+    // --- [CHANNELS]
+
+    public Guid[] SupportedChannels() => [.. _definition.Engine.SupportedChannels];
+
+    public Guid? InitialChannelToDisplay => _definition.Engine.InitialChannel.Map(static channel => channel.Id).ToNullable();
+
+    public string CustomChannelName(Guid id)
+        => Conversions.Unset(_definition.Engine.RenderChannels
+            .Choose(static channel => channel switch {
+                RenderChannel.Custom custom => Some(custom),
+                RenderChannel.Standard => Option<RenderChannel.Custom>.None,
+            })
+            .Find(custom => custom.ChannelId == id)
+            .Map(static custom => LocalText.Of(custom.Name).Local));
+
+    // --- [CONTENT]
+
+    public IEnumerable<RenderContentSerializer> RenderContentSerializers() => _definition.Engine.Serializers.Map(static serializer => serializer.Serializer);
+
+    public bool AllowChooseContent(RenderContent content) => _definition.Engine.Choosable(content);
+
+    public Func<IEnumerable<Guid>, List<Guid>> UiContentTypes
+        => inherited => [.. inherited, .. Session.Run(Products.Acquired(Products.Many(RenderContentType.GetAllAvailableTypes))
+            .Map(types => types.Filter(type => type.PlugInId == _host.Id).Map(static type => type.Id).Strict())).IfFail(Seq<Guid>())];
+
+    // --- [DECALS]
+
+    public bool SupportsEditProperties => _definition.Engine.Decals.IsSome;
+
+    public (bool Shown, List<NamedValue> Properties) ShowDecalProperties(IEnumerable<NamedValue> properties)
+        => Session.Run(_definition.Engine.Decals
+                .Map(decals => decals.Edit(toSeq(properties).Strict()).Map(static edited => (Shown: true, Properties: edited.ToList())))
+                .IfNone(() => IO.pure((Shown: false, Properties: properties.ToList()))))
+            .IfFail(_ => (false, properties.ToList()));
+
+    public void InitializeDecalProperties(ICollection<NamedValue> properties) => ignore(_definition.Engine.Decals.Iter(decals => decals.Defaults.Iter(properties.Add)));
+
+    // --- [MATERIALS]
+
+    public bool EnableAssignMaterialButton => _definition.Engine.MaterialButtons.ContainsKey(MaterialButton.Assign);
+
+    public (bool Pressed, Material Material) OnAssignMaterial(RhinoDoc doc, Material material) => Pressed(MaterialButton.Assign, doc, material);
+
+    public bool EnableEditMaterialButton(RhinoDoc doc, Material material) => _definition.Engine.MaterialButtons.ContainsKey(MaterialButton.Edit);
+
+    public (bool Pressed, Material Material) OnEditMaterial(RhinoDoc doc, Material material) => Pressed(MaterialButton.Edit, doc, material);
+
+    public bool EnableCreateMaterialButton => _definition.Engine.MaterialButtons.ContainsKey(MaterialButton.Create);
+
+    public (bool Pressed, Material Material) OnCreateMaterial(RhinoDoc doc, Material material) => Pressed(MaterialButton.Create, doc, material);
+
+    private (bool Pressed, Material Material) Pressed(MaterialButton button, RhinoDoc doc, Material material)
+        => Session.Run(_definition.Engine.MaterialButtons.Find(button).Traverse(press => press(doc, material)).As())
+            .IfFail(Option<Material>.None)
+            .Match(Some: static held => (true, held), None: () => (false, material));
+
+    // --- [REGISTRATION]
+
+    public static void RegisterRenderPanels(RenderPanels panels) => ignore(Session.Run(ViewCatalog.RenderPanes(panels)));
+
+    public static void RegisterRenderTabs(RenderTabs tabs) => ignore(Session.Run(ViewCatalog.RenderTabs(tabs)));
+
+    public void RenderSettingsCustomSections(ICollection<ICollapsibleSection> sections) => ignore(Session.Run(ViewCatalog.Sections(_definition.SettingsSections, sections)));
+
+    public void SunCustomSections(ICollection<ICollapsibleSection> sections) => ignore(Session.Run(ViewCatalog.Sections(_definition.SunSections, sections)));
+
+    public void RegisterCustomRenderSaveFileTypes(CustomRenderSaveFileTypes types)
+        => ignore(Session.Run(_definition.SaveTypes.MapM(type => IO.lift(() => types.RegisterFileType(
+            Seq(type.Extension.To().TrimStart('.')),
+            LocalText.Of(type.Description).Local,
+            (fileName, includeAlpha, window) => Session.Run(IO.lift(FilePath.From(fileName)).Bind(path => type.Write(window, path, includeAlpha)).Map(static _ => true)).IfFail(false))))));
+
+    // --- [PREVIEWS]
+
+    public RenderPlugIn.PreviewRenderTypes? PreviewRenderType => _definition.Preview.Map(static provider => provider.Type).ToNullable();
+
+    public void CreatePreview(CreatePreviewEventArgs args)
+        => ignore(Session.Run(_definition.Preview.Traverse(provider => provider.Content(args).Bind(image => IO.lift(() => image.Iter(bitmap => args.PreviewImage = bitmap)))).As()));
+
+    public void CreateTexture2dPreview(CreateTexture2dPreviewEventArgs args)
+        => ignore(Session.Run(_definition.Preview.Traverse(provider => provider.Texture(args).Bind(image => IO.lift(() => image.Iter(bitmap => args.PreviewImage = bitmap)))).As()));
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+public static partial class PlugInShell {
+    public static (PlugInBody PlugIn, RenderBody Render) Render<TDefinition>(RenderPlugIn host, HostMembers members) where TDefinition : IDefined<RendererDefinition> {
+        RendererDefinition definition = TDefinition.Definition;
+        return (new(host, typeof(TDefinition).Assembly, definition.PlugIn, definition.Views, members), new(host, definition));
+    }
+}

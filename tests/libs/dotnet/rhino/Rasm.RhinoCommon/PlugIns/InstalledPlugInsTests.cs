@@ -1,38 +1,42 @@
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.InteropServices;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
 using Rhino.PlugIns;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Tests;
+namespace Rasm.RhinoCommon.Tests.PlugIns;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class PlugInRegistryTests {
+public sealed class InstalledPlugInsTests {
 
     // --- [IDENTITY]
 
     [Fact]
     public void DeclaredAssemblyGuidIsThePlugInIdentity() {
-        Assembly assembly = typeof(PlugInRegistryTests).Assembly;
+        Assembly assembly = typeof(InstalledPlugInsTests).Assembly;
         GuidAttribute declaration = Assert.IsType<GuidAttribute>(assembly.GetCustomAttribute<GuidAttribute>());
-        Assert.Equal(Guid.Parse(declaration.Value), PlugInRegistry.Identity(assembly).ThrowIfFail());
+        Assert.Equal(Guid.Parse(declaration.Value), InstalledPlugIns.Identity(new PlugInReference.Declared(assembly)).ThrowIfFail());
     }
 
     [Fact]
     public void AssemblyWithoutAGuidDeclarationHasNoIdentity()
-        => Expect.FailedReason(PlugInRegistry.Identity(AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("NoIdentity"), AssemblyBuilderAccess.RunAndCollect)), RhinoReason.Missing);
+        => Expect.FailedReason(
+            InstalledPlugIns.Identity(new PlugInReference.Declared(AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("NoIdentity"), AssemblyBuilderAccess.RunAndCollect))),
+            RhinoReason.Missing);
 
     [Fact]
     public void MalformedDeclaredGuidIsAnInvalidIdentityRatherThanAMissingOne() {
         ConstructorInfo? constructor = typeof(GuidAttribute).GetConstructor([typeof(string)]);
         Assert.NotNull(constructor);
         PersistedAssemblyBuilder assembly = new(new AssemblyName("InvalidIdentity"), typeof(object).Assembly, [new CustomAttributeBuilder(constructor, ["not-a-guid"])]);
-        _ = assembly.DefineDynamicModule(nameof(PlugInRegistryTests));
+        _ = assembly.DefineDynamicModule(nameof(InstalledPlugInsTests));
         using MemoryStream image = new();
         assembly.Save(image);
-        Expect.FailedReason(PlugInRegistry.Identity(Assembly.Load(image.ToArray())), RhinoReason.Invalid);
+        Expect.FailedReason(InstalledPlugIns.Identity(new PlugInReference.Declared(Assembly.Load(image.ToArray()))), RhinoReason.Invalid);
     }
 
     // --- [REGISTRY]
@@ -40,26 +44,26 @@ public sealed class PlugInRegistryTests {
     [Fact]
     public async Task UnknownPlugInCannotBeLoadedOrHaveItsProtectionChanged() {
         Guid unknown = Guid.NewGuid();
-        Assert.Null(await RhinoHost.RunAsync(IO.lift(() => PlugIn.GetPlugInInfo(unknown)).OnUiThread()));
-        await Expect.FailReasonAsync(PlugInRegistry.LoadPlugIns([unknown]).OnUiThread(), RhinoReason.Missing);
-        await Expect.FailReasonAsync(PlugInRegistry.SetLoadProtection(unknown, loadSilently: true).OnUiThread(), RhinoReason.Missing);
+        Assert.Null(await RhinoHost.RunAsync(IO.lift(() => PlugIn.GetPlugInInfo(unknown)).OnMainThread));
+        await Expect.FailReasonAsync(InstalledPlugIns.Load(unknown, new LoadOptions()).OnMainThread, RhinoReason.Missing);
+        await Expect.FailReasonAsync(InstalledPlugIns.LoadsSilently(unknown).Write(true).OnMainThread, RhinoReason.Missing);
     }
 
     [Fact]
     public async Task LoadedPlugInRejectsAChangeOfLoadProtectionButAcceptsTheExistingSetting() {
-        (Guid id, bool silent) = await RhinoHost.RunAsync(PlugInRegistry.InstalledPlugIns.Map(static rows => {
+        (Guid id, bool silent) = await RhinoHost.RunAsync(InstalledPlugIns.Find(new()).Map(static rows => {
             PlugInInfo loaded = rows.First(static row => row.IsLoaded);
             loaded.IsLoadProtected(out bool silent);
             return (loaded.Id, silent);
-        }).OnUiThread());
+        }).OnMainThread);
 
-        await RhinoHost.RunAsync(PlugInRegistry.SetLoadProtection(id, silent).OnUiThread());
-        await Expect.FailReasonAsync(PlugInRegistry.SetLoadProtection(id, !silent).OnUiThread(), RhinoReason.Unavailable);
+        await RhinoHost.RunAsync(InstalledPlugIns.LoadsSilently(id).Write(silent).OnMainThread);
+        await Expect.FailReasonAsync(InstalledPlugIns.LoadsSilently(id).Write(!silent).OnMainThread, RhinoReason.Unavailable);
 
         Assert.Equal((true, silent), await RhinoHost.RunAsync(IO.lift(() => {
             PlugInInfo actual = PlugIn.GetPlugInInfo(id);
             actual.IsLoadProtected(out bool retained);
             return (actual.IsLoaded, retained);
-        }).OnUiThread()));
+        }).OnMainThread));
     }
 }
