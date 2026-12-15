@@ -77,8 +77,7 @@ struct Event {
 
     auto with_texts(const auto& first, const auto& second) && -> Event {
         values::Text_rows rows;
-        const auto units = [](rasm_rhino_text text) static { return std::span{text.units, text.count}; };
-        return std::move(*this).with_groups(&Event::text, units(rows.view(first)), units(rows.view(second)));
+        return std::move(*this).with_groups(&Event::text, rows.units(first), rows.units(second));
     }
 
     auto encode(rasm_rhino_event_kind kind, std::span<std::int32_t> layers = {}) const -> rasm_rhino_event {

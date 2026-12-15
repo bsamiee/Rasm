@@ -44,7 +44,7 @@ auto visible(CRhinoView& view, std::optional<const rasm_rhino_region&> region) -
                                    .value_or(client);
         ON_SimpleArray<const CRhinoObject*> objects;
         const int appended = rect.right > rect.left && rect.bottom > rect.top ? view.GetVisibleObjects(region ? rect : ON_4iRect::Zero, objects) : 0;
-        return std::span{objects.Array(), static_cast<std::size_t>(appended)}
+        return std::views::counted(objects.Array(), appended)
                | std::views::transform([](const CRhinoObject* object) static { return values::borrowed(object); })
                | std::views::join
                | std::views::transform([](const CRhinoObject& found) static { return std::bit_cast<rasm_rhino_uuid>(found.ModelObjectId()); })

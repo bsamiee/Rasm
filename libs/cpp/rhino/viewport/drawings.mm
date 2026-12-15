@@ -129,7 +129,7 @@ auto draw(Bitmap& bitmap, CRhinoDisplayPipeline& pipeline, const rasm_rhino_regi
 
 // --- [OUTLINES]
 
-constexpr auto corner = [](const rasm_rhino_path_segment& segment, std::size_t index) static { return std::bit_cast<ON_2dPoint>(segment.points[index]); };
+constexpr auto corner = [](const rasm_rhino_path_segment& segment, std::size_t index) static { return std::bit_cast<ON_2dPoint>(std::span{segment.points}[index]); };
 
 constexpr auto opens = +[](CRhino2dDisplayPath& outline, const rasm_rhino_path_segment& segment) static {
     start_native_figure(&outline);

@@ -2,6 +2,7 @@
 
 #include <boost/scope/scope_fail.hpp>
 #include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_bitwise.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -141,19 +142,20 @@ private:
             const std::shared_ptr<Pipeline> held = slot_.get().gate.run([this] { return slot_.get().registered.lock(); });
             const auto raise = [&](const Pipeline& live) {
                 auto bounds = box.transform([](const ON_BoundingBox& stated) static { return std::bit_cast<rasm_rhino_bounding_box>(stated); });
-                const auto answer =
-                    live.callbacks.ask(rasm_rhino_pipeline_stage{.pipeline = static_cast<CRhinoDisplayPipeline*>(this), .bounds = bounds ? &*bounds : nullptr, .stage = stage, .reserved = 0U});
+                const bool answered =
+                    live.callbacks.ask(rasm_rhino_pipeline_stage{.pipeline = static_cast<CRhinoDisplayPipeline*>(this), .bounds = bounds ? &*bounds : nullptr, .stage = stage, .reserved = 0U})
+                        .has_value();
                 std::ranges::for_each(box, [&bounds](ON_BoundingBox& stated) { stated = std::bit_cast<ON_BoundingBox>(*bounds); });
-                return answer;
+                return answered;
             };
             const auto flagged = [&](rasm_rhino_pipeline_stages Pipeline::* stages) { return held != nullptr && magic_enum::enum_flags_test((*held).*stages, stage); };
             const auto observer = flagged(&Pipeline::observed) ? std::optional<const Pipeline&>{*held} : std::nullopt;
             const auto observe = [&] {
                 const bool drawn = std::invoke(base);
-                std::ranges::for_each(observer, [&](const Pipeline& live) { return raise(live).has_value(); });
+                std::ranges::for_each(observer, [&](const Pipeline& live) { return raise(live); });
                 return drawn;
             };
-            return flagged(&Pipeline::replaced) ? raise(*held).has_value() : observe();
+            return flagged(&Pipeline::replaced) ? raise(*held) : observe();
         });
     }
 

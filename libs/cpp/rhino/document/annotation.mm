@@ -195,7 +195,7 @@ auto installed_face(const std::wstring& face) -> bool {
 
 auto font_census(const CRhinoDoc& doc) -> Font_census {
     Font_census census;
-    std::ranges::for_each(values::live_rows(doc.m_dimstyle_table, &CRhinoDimStyleTable::DimStyleCount),
+    std::ranges::for_each(values::live_rows<&CRhinoDimStyleTable::DimStyleCount>(doc.m_dimstyle_table),
         [&](const CRhinoDimStyle& style) { style.FontSubstituted() ? census.substituted.insert(&style.FontCharacteristics()) : census.used.insert(&style.Font()); });
     CRhinoObjectIterator objects{doc, CRhinoObjectIterator::undeleted_and_idef_objects, CRhinoObjectIterator::active_and_reference_objects};
     objects.SetObjectFilter(static_cast<unsigned>(ON::annotation_object) | static_cast<unsigned>(ON::text_dot));

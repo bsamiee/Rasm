@@ -28,6 +28,16 @@
 #include "rhino/values/outcomes.hpp"
 #include "rhino/values/records.h"
 
+extern "C" auto convert_wide_to_utf16(int test_byte_order,
+    const wchar_t* _Nullable wide,
+    int wide_count,
+    std::uint16_t* _Nullable utf16,
+    int utf16_count,
+    unsigned int* _Nullable error_status,
+    unsigned int error_mask,
+    ON__UINT32 error_code_point,
+    const wchar_t* _Nullable* _Nullable next) -> int asm("__Z25ON_ConvertWideCharToUTF16iPKwiPciPjjjPS0_");
+
 namespace rhino::values {
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -87,18 +97,18 @@ private:
 
 class Text_rows {
 public:
-    auto view(std::wstring_view text) [[clang::lifetimebound]] -> rasm_rhino_text {
+    auto units(std::wstring_view text) [[clang::lifetimebound]] -> std::span<const std::uint16_t> {
         const auto& [_, mask, replacement] = ON_UnicodeErrorParameters::MaskErrors;
         const std::size_t capacity{text.size() * 2U};
         auto* const units = std::pmr::polymorphic_allocator<>{&units_}.allocate_object<std::uint16_t>(capacity);
-        return {
-            .units = units,
-            .count =
-                static_cast<std::size_t>(std::max(ON_ConvertWideCharToUTF16(0, text.data(), static_cast<int>(text.size()), units, static_cast<int>(capacity), nullptr, mask, replacement, nullptr), 0))
-        };
+        return std::views::counted(units, std::max(convert_wide_to_utf16(0, text.data(), static_cast<int>(text.size()), units, static_cast<int>(capacity), nullptr, mask, replacement, nullptr), 0));
     }
 
-    auto view(const ON_wString& text) [[clang::lifetimebound]] -> rasm_rhino_text { return view(std::wstring_view{text.Array(), text.UnsignedLength()}); }
+    auto units(const ON_wString& text) [[clang::lifetimebound]] -> std::span<const std::uint16_t> { return units(std::wstring_view{text.Array(), text.UnsignedLength()}); }
+
+    auto view(const auto& text) [[clang::lifetimebound]] -> rasm_rhino_text {
+        return std::invoke([](std::span<const std::uint16_t> held) static { return rasm_rhino_text{.units = held.data(), .count = held.size()}; }, units(text));
+    }
 
 private:
     std::pmr::monotonic_buffer_resource units_{};
@@ -180,12 +190,12 @@ inline auto objects_in(CRhinoObjectIterator& source [[clang::lifetimebound]]) ->
     return {Object_cursor{source}, std::default_sentinel};
 }
 
-template <typename Table, typename Row = std::remove_cvref_t<decltype(std::declval<const Table&>()[0])>>
-    requires requires(const Row& row) {
+template <auto Count, typename Table, typename Row = std::remove_cvref_t<decltype(std::declval<const Table&>()[0])>>
+    requires std::is_invocable_r_v<int, decltype(Count), const Table&> && requires(const Row& row) {
         { row.IsDeleted() } -> std::convertible_to<bool>;
     }
-auto live_rows(const Table& table [[clang::lifetimebound]], int (Table::*count)() const) {
-    return std::views::indices(std::invoke(count, table))
+auto live_rows(const Table& table [[clang::lifetimebound]]) {
+    return std::views::indices(std::invoke(Count, table))
            | std::views::transform([&table](int index) -> const Row& { return table[index]; })
            | std::views::filter([](const Row& row) static { return !row.IsDeleted(); });
 }

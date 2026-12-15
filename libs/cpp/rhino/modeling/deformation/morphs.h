@@ -88,7 +88,7 @@ typedef struct rasm_rhino_morph_settings {
 typedef union rasm_rhino_morph_subject_data {
     rasm_rhino_point* points;
     rasm_rhino_plane* planes;
-    void* _Nullable const* geometries;
+    void* _Nullable const* _Nonnull geometries;
 } rasm_rhino_morph_subject_data;
 
 typedef struct rasm_rhino_morph_subjects {

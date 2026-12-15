@@ -48,6 +48,8 @@ public:
     Realtime_engine(const CRhinoDisplayPipeline& pipeline, const ON_UUID& id, std::shared_ptr<const Mode_class> named, std::weak_ptr<Realtime_mode> mode, std::uint32_t instance)
         : DisplayMode{pipeline}, id_{id}, class_{std::move(named)}, mode_{std::move(mode)}, instance_{instance} {}
 
+    ~Realtime_engine() override;
+
     auto instance() const noexcept -> std::uint32_t { return instance_; }
 
     auto show(rasm_rhino_realtime_state stated, ON_wString status) -> void {
@@ -163,6 +165,8 @@ private:
         explicit Hud(const Realtime_engine& engine [[clang::lifetimebound]]) noexcept
             : engine_{engine} {}
 
+        ~Hud() override;
+
         auto ProductName() const -> ON_wString override {
             const Mode_class& named = *engine_.get().class_;
             return named.gate.run([&named] { return named.name; });
@@ -245,7 +249,7 @@ private:
     }
 
     template <auto Member>
-    auto stated() const {
+    auto stated() const -> std::remove_cvref_t<std::invoke_result_t<decltype(Member), const rasm_rhino_realtime_state&>> {
         return gate_.run([this] { return state_.*Member; });
     }
 
@@ -296,6 +300,10 @@ private:
     std::chrono::system_clock::time_point started_{};
     std::unique_ptr<IRhRdkRenderWindow> window_{};
 };
+
+Realtime_engine::~Realtime_engine() = default;
+
+Realtime_engine::Hud::~Hud() = default;
 
 namespace {
 
