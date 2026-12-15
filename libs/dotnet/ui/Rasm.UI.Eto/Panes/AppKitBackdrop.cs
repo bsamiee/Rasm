@@ -4,7 +4,6 @@ using CoreAnimation;
 using CoreGraphics;
 using Foundation;
 using ObjCRuntime;
-using Rasm.UI.Eto.Styling;
 using Rasm.UI.Hosting;
 using Rasm.UI.Media;
 using Rasm.UI.Styling;
@@ -29,7 +28,7 @@ internal sealed class AppKitBackdrop : IDisposable {
 
     internal Seq<NSView> Below => Embedded.IsSome ? [] : _views.Map(static held => held.View);
 
-    internal float Spacing => _views.Fold(0f, static (most, held) => float.Max(most, held.Shape.Spacing));
+    internal float Spacing => _views.Map(static held => held.Shape.Spacing).Max(0f);
 
     private Option<(NSGlassEffectView Glass, SKRect Frame)> Embedded
         => _views.Head.Filter(_ => _views.Count is 1).Bind(static held => Optional(held.View as NSGlassEffectView).Map(glass => (glass, held.Shape.Frame)));
@@ -84,7 +83,6 @@ internal sealed class AppKitBackdrop : IDisposable {
         => new() {
             Style = style.Map(regular: NSGlassEffectViewStyle.Regular, clear: NSGlassEffectViewStyle.Clear),
             CornerRadius = Radius(shape.Corners),
-            TintColor = AppKitAppearance.Tint(shape.Tint),
         };
 
     private static float Radius(Corners corners) => float.Max(float.Max(corners.TopLeft, corners.TopRight), float.Max(corners.BottomRight, corners.BottomLeft));

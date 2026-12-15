@@ -33,17 +33,17 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     private readonly TimeProvider _clock;
     private readonly AppKitHostView _docked;
-    private readonly Lazy<Painter> _standard = new(static () => Made(extended: false));
-    private readonly Lazy<Painter> _extended = new(static () => Made(extended: true));
     private readonly IDisposable _appearing;
     private readonly NSObject _monitored;
     private readonly NSObject _resigned;
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(false);
     private HashMap<Key, (AppKitPaneView View, PanePlane Plane, int Order)> _panes;
+    private HashMap<(PaintDevice Device, bool Extended), Painter> _painters;
     private HashMap<Key, (NSPanel Panel, AppKitHostView View)> _floated;
     private Option<(AppKitHostView View, HashMap<Key, NSView> Views, EnvIO Watched)> _covered;
     private Option<NSResponder> _rested;
     private Option<KeyName> _chorded;
+    private Option<AppKitPaneView> _scrolling;
     private Option<Key> _focused;
     private Option<Key> _entering;
     private CursorShape _cursor = CursorShape.Default;
@@ -82,12 +82,15 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     private Seq<AppKitHostView> Seats => toSeq(_floated.Values).Map(static held => held.View) + _covered.Map(static held => held.View).ToSeq() + Seq(_docked);
 
-    private static Painter Made(bool extended) {
-        (_, _, SKColorType color, SKColorSpace space) = AppKitPaneView.Formatted(extended);
-        return new Painter(new PaintDevice.Raster(), new SKImageInfo(0, 0, color, SKAlphaType.Premul, space), new SKSurfaceProperties(SKPixelGeometry.Unknown));
-    }
-
-    private Painter Painted(bool extended) => (extended ? _extended : _standard).Value;
+    private Painter Painting(PaintDevice device, bool extended)
+        => _painters.Find((device, extended)).IfNone(() => {
+            (_, _, SKColorType color, SKColorSpace space) = AppKitPaneView.Formatted(extended);
+            Painter made = new(device, new SKImageInfo(0, 0, color, SKAlphaType.Premul, space), new SKSurfaceProperties(SKPixelGeometry.Unknown));
+            HashMap<(PaintDevice Device, bool Extended), Painter> lost = _painters.Filter((key, _) => (key.Device, device) is (PaintDevice.Graphite, PaintDevice.Graphite) && key.Device != device);
+            lost.Iter(static (_, painter) => painter.Dispose());
+            _painters = _painters.RemoveRange(lost.Keys).Add((device, extended), made);
+            return made;
+        });
 
     // --- [STAGE]
 
@@ -163,7 +166,7 @@ public sealed class AppKitPaneHost : IPaneHost {
         => Seats.Iter(seat => {
             Seq<AppKitPaneView> seated = toSeq(_panes.OrderBy(static held => held.Value.Order)).Filter(held => ReferenceEquals(Seated(held.Key, held.Value.Plane), seat)).Map(static held => held.Value.View);
             seat.Content.Subviews = [.. seated.Bind(static pane => pane.Layers)];
-            seat.Spaced(seated.Fold(0f, static (most, pane) => float.Max(most, pane.Spacing)));
+            seat.Spaced(seated.Map(static pane => pane.Spacing).Max(0f));
         });
 
     private Unit Laid(Key key, AppKitPaneView pane) {
@@ -201,6 +204,27 @@ public sealed class AppKitPaneHost : IPaneHost {
                                 select keyed.Key;
         _chorded = taken || _chorded;
         return taken.IsSome;
+    }
+
+    internal NSView? Scrolled(NSEvent current, Func<NSView?> tested)
+        => (current.Type, current.Phase, current.MomentumPhase) switch {
+            (NSEventType.ScrollWheel, NSEventPhase.Began or NSEventPhase.MayBegin, _) => Unlatched(tested),
+            (NSEventType.ScrollWheel, NSEventPhase.None, NSEventPhase.None) => tested(),
+            (NSEventType.ScrollWheel, _, _) => _scrolling.Map(static NSView (pane) => pane).ValueUnsafe(),
+            _ => tested(),
+        };
+
+    internal bool Latched(AppKitPaneView pane, NSEvent current, bool taken) {
+        _scrolling = (taken, current.Phase) switch {
+            (true, NSEventPhase.Began or NSEventPhase.MayBegin) => pane,
+            _ => _scrolling,
+        };
+        return taken;
+    }
+
+    private NSView? Unlatched(Func<NSView?> tested) {
+        _scrolling = None;
+        return tested();
     }
 
     internal Option<NSResponder> Covered(AppKitPaneView pane, NSEvent theEvent) {
@@ -267,7 +291,7 @@ public sealed class AppKitPaneHost : IPaneHost {
             }),
             PaneChange.Closed closed => IO.lift(() => _panes.Find(closed.Pane).ToFin(Fault.Of(UIReason.Missing, closed.Pane)).Map(held => {
                 _panes = _panes.Remove(closed.Pane);
-                (_focused, _entering) = (_focused.Filter(key => key != closed.Pane), _entering.Filter(key => key != closed.Pane));
+                (_focused, _entering, _scrolling) = (_focused.Filter(key => key != closed.Pane), _entering.Filter(key => key != closed.Pane), _scrolling.Filter(pane => !ReferenceEquals(pane, held.View)));
                 Stacked();
                 _floated.Find(closed.Pane).Iter(static floated => {
                     Optional(floated.Panel.ParentWindow).Iter(parent => parent.RemoveChildWindow(floated.Panel));
@@ -306,7 +330,7 @@ public sealed class AppKitPaneHost : IPaneHost {
     private Fin<Unit> Kept(PaneChange.Opened opened) {
         AppKitPaneView pane = new(this, opened.Pane);
         pane.RegisterForDraggedTypes(Transfer.Kinds);
-        _panes = _panes.AddOrUpdate(opened.Pane, (pane, opened.Plane, toSeq(_panes.Values).Fold(0, static (most, held) => int.Max(most, held.Order + 1))));
+        _panes = _panes.AddOrUpdate(opened.Pane, (pane, opened.Plane, toSeq(_panes.Values).Map(static held => held.Order + 1).Max(0)));
         return Stacked();
     }
 
@@ -342,16 +366,16 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     // --- [DRAWING]
 
-    private Fin<Unit> Presented() {
-        Seq<(AppKitPaneView Pane, ICAMetalDrawable Drawable, GraphiteTarget Target)> frames = toSeq(_panes.Values).Filter(static held => held.View.Stale).Choose(held => held.View.Framed(Painted)).Strict();
-        return frames switch {
+    private Fin<Unit> Presented()
+        => toSeq(_panes.Values).Filter(static held => held.View.Stale).Strict() switch {
             { IsEmpty: true } => unit,
-            _ => from device in GraphiteDevice.Shared
-                 from drawn in device.Draw(frames.Map(static frame => frame.Target))
-                 from buffer in Optional(device.Queue.CommandBuffer()).ToFin(Fault.Of(UIReason.Refused, device.Device.Name))
-                 select Shown(buffer, frames),
+            var stale => from device in GraphiteDevice.Shared
+                         let graphite = new PaintDevice.Graphite(device.Recorder)
+                         let frames = stale.Choose(held => held.View.Framed(extended => Painting(graphite, extended))).Strict()
+                         from drawn in device.Draw(frames.Map(static frame => frame.Target))
+                         from buffer in Optional(device.Queue.CommandBuffer()).ToFin(Fault.Of(UIReason.Refused, device.Device.Name))
+                         select Shown(buffer, frames),
         };
-    }
 
     private static Unit Shown(IMTLCommandBuffer buffer, Seq<(AppKitPaneView Pane, ICAMetalDrawable Drawable, GraphiteTarget Target)> frames) {
         Seq<(AppKitPaneView Pane, ICAMetalDrawable Drawable, GraphiteTarget Target)> synced = frames.Filter(static frame => frame.Pane.Shifted);
@@ -370,7 +394,7 @@ public sealed class AppKitPaneHost : IPaneHost {
         return Optional(surface).Map(held => {
             held.Canvas.Scale(scale);
             held.Canvas.Translate(-preview.Bounds.Left, -preview.Bounds.Top);
-            ignore(Painted(preview.Extended).Draw(held.Canvas, preview, []).RunSafe());
+            ignore(Painting(new PaintDevice.Raster(), preview.Extended).Draw(held.Canvas, preview, []).RunSafe());
             using SKImage image = held.Snapshot();
             using SKData encoded = image.Encode(SKEncodedImageFormat.Png, 100);
             return new NSImage(NSData.FromArray(encoded.ToArray())) { Size = new CGSize(preview.Bounds.Width, preview.Bounds.Height) };
@@ -410,7 +434,8 @@ public sealed class AppKitPaneHost : IPaneHost {
                 held.Panel.Dispose();
             });
             (_panes, _floated, _covered) = (_panes.Clear(), _floated.Clear(), None);
-            Seq(_standard, _extended).Filter(static painter => painter.IsValueCreated).Iter(static painter => painter.Value.Dispose());
+            _painters.Iter(static (_, painter) => painter.Dispose());
+            _painters = _painters.Clear();
             Transfer.Dispose();
             Shaping.Dispose();
             Docked.Dispose();

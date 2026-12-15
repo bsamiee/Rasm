@@ -26,13 +26,14 @@ public closed record PaneHost {
 
     public IPaneHost Hosted => this switch { AppKit appKit => appKit.Host, Raster raster => raster.Host };
 
-    internal static bool Holds(TouchShape shape, SKPoint at)
-        => shape.Frame.Contains(at) && Seq(
-                (Radius: shape.Corners.TopLeft, Center: new SKPoint(shape.Frame.Left + shape.Corners.TopLeft, shape.Frame.Top + shape.Corners.TopLeft), Beyond: new SKPoint(-1f, -1f)),
-                (Radius: shape.Corners.TopRight, Center: new SKPoint(shape.Frame.Right - shape.Corners.TopRight, shape.Frame.Top + shape.Corners.TopRight), Beyond: new SKPoint(1f, -1f)),
-                (Radius: shape.Corners.BottomRight, Center: new SKPoint(shape.Frame.Right - shape.Corners.BottomRight, shape.Frame.Bottom - shape.Corners.BottomRight), Beyond: new SKPoint(1f, 1f)),
-                (Radius: shape.Corners.BottomLeft, Center: new SKPoint(shape.Frame.Left + shape.Corners.BottomLeft, shape.Frame.Bottom - shape.Corners.BottomLeft), Beyond: new SKPoint(-1f, 1f)))
-            .ForAll(corner => (at.X - corner.Center.X) * corner.Beyond.X <= 0f || (at.Y - corner.Center.Y) * corner.Beyond.Y <= 0f || SKPoint.Distance(at, corner.Center) <= corner.Radius);
+    internal static bool Holds(TouchShape shape, SKPoint at) {
+        using SKRoundRect rounded = new();
+        rounded.SetRectRadii(shape.Frame, [new SKPoint(shape.Corners.TopLeft, shape.Corners.TopLeft), new SKPoint(shape.Corners.TopRight, shape.Corners.TopRight),
+            new SKPoint(shape.Corners.BottomRight, shape.Corners.BottomRight), new SKPoint(shape.Corners.BottomLeft, shape.Corners.BottomLeft)]);
+        using SKPath outline = new();
+        outline.AddRoundRect(rounded);
+        return outline.Contains(at.X, at.Y);
+    }
 
     internal static Option<(UnitPoint Edge, SKRect Frame)> Edged(SKRect union, SKRect docked)
         => Seq(

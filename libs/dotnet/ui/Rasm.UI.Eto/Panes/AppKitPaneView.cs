@@ -296,14 +296,14 @@ internal sealed class AppKitPaneView : NSView {
 
     public override void ScrollWheel(NSEvent theEvent)
         => Routed(
-            Sent(new InputEvent.Scroll(
+            _held.Exists(held => held.Host.Latched(this, theEvent, Sent(new InputEvent.Scroll(
                 Phased(theEvent.MomentumPhase switch { NSEventPhase.None => theEvent.Phase, var coasting => coasting }),
                 At(theEvent.LocationInWindow),
                 new Vector2(-(float)theEvent.ScrollingDeltaX, -(float)theEvent.ScrollingDeltaY)) {
                 Coasting = theEvent.MomentumPhase is not NSEventPhase.None,
                 Precise = theEvent.HasPreciseScrollingDeltas,
                 Modifiers = Modifiers(theEvent.ModifierFlags),
-            }),
+            }))),
             theEvent,
             static (below, held) => below.ScrollWheel(held));
 

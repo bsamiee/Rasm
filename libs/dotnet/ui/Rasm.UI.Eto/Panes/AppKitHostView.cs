@@ -97,6 +97,11 @@ internal sealed class AppKitHostView : NSView {
     // --- [INPUT]
 
     public override NSView? HitTest(CGPoint aPoint)
+        => _host.Bind(static host => Optional(NSApplication.SharedApplication.CurrentEvent).Map(current => (Host: host, Current: current))).Match(
+            Some: held => held.Host.Scrolled(held.Current, () => Tested(aPoint)),
+            None: () => Tested(aPoint));
+
+    private NSView? Tested(CGPoint aPoint)
         => base.HitTest(aPoint) switch {
             AppKitPaneView pane when pane.Takes(pane.ConvertPointFromView(aPoint, Superview), Needed) => pane,
             AppKitPaneView => null,

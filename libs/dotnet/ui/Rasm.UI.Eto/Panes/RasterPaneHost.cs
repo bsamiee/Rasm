@@ -314,7 +314,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
             framed: static state => FinFail<Unit>(Fault.Of(UIReason.Refused, state.Opened.Plane)));
 
     private Fin<Unit> Kept(PaneChange.Opened opened, Option<Owned> window) {
-        _panes = _panes.AddOrUpdate(opened.Pane, new Pane(opened.Plane, toSeq(_panes.Values).Fold(0, static (most, pane) => int.Max(most, pane.Order + 1)), Placing(opened.Pane)) { Window = window });
+        _panes = _panes.AddOrUpdate(opened.Pane, new Pane(opened.Plane, toSeq(_panes.Values).Map(static pane => pane.Order + 1).Max(0), Placing(opened.Pane)) { Window = window });
         return unit;
     }
 
@@ -357,6 +357,12 @@ public sealed partial class RasterPaneHost : IPaneHost {
 
     private readonly record struct MARGINS(int cxLeftWidth, int cxRightWidth, int cyTopHeight, int cyBottomHeight);
 
+    private static readonly Seq<(float Radius, DWM_WINDOW_CORNER_PREFERENCE Corner)> s_corners = [
+        (0f, DWM_WINDOW_CORNER_PREFERENCE.DONOTROUND),
+        (4f, DWM_WINDOW_CORNER_PREFERENCE.ROUNDSMALL),
+        (8f, DWM_WINDOW_CORNER_PREFERENCE.ROUND),
+    ];
+
     [LibraryImport("dwmapi")]
     [SupportedOSPlatform("windows")]
     private static partial int DwmSetWindowAttribute(nint hwnd, DWMWINDOWATTRIBUTE dwAttribute, in int pvAttribute, uint cbAttribute);
@@ -367,11 +373,8 @@ public sealed partial class RasterPaneHost : IPaneHost {
 
     [SupportedOSPlatform("windows")]
     private static bool Backdropped(nint window, Seq<BackdropShape> shapes) {
-        DWM_WINDOW_CORNER_PREFERENCE corner = shapes.Fold(0f, static (most, shape) => float.Max(most, float.Max(float.Max(shape.Corners.TopLeft, shape.Corners.TopRight), float.Max(shape.Corners.BottomRight, shape.Corners.BottomLeft)))) switch {
-            <= 0f => DWM_WINDOW_CORNER_PREFERENCE.DONOTROUND,
-            < 6f => DWM_WINDOW_CORNER_PREFERENCE.ROUNDSMALL,
-            _ => DWM_WINDOW_CORNER_PREFERENCE.ROUND,
-        };
+        float most = shapes.Map(static shape => shape.Corners.Clockwise).Map(static radii => float.Max(float.Max(radii.X, radii.Y), float.Max(radii.Z, radii.W))).Max(0f);
+        DWM_WINDOW_CORNER_PREFERENCE corner = s_corners.MinBy(row => float.Abs(row.Radius - most)).Corner;
         ignore(DwmSetWindowAttribute(window, DWMWINDOWATTRIBUTE.WINDOW_CORNER_PREFERENCE, (int)corner, sizeof(int)));
         return shapes.Exists(static shape => shape.Backdrop switch { Backdrop.Solid => false, Backdrop.Blur or Backdrop.Glass => true })
             && Optional(System.Windows.Interop.HwndSource.FromHwnd(window)).Exists(static source => {

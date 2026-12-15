@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Reflection;
 using System.Runtime.Versioning;
 using AppKit;
 using CoreGraphics;
@@ -36,11 +35,6 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
         (AccessRole.TabList, (NSAccessibilityRoles.TabGroupRole, None)), (AccessRole.List, (NSAccessibilityRoles.ListRole, None)), (AccessRole.Tree, (NSAccessibilityRoles.OutlineRole, None)),
         (AccessRole.Row, (NSAccessibilityRoles.RowRole, None)), (AccessRole.Grid, (NSAccessibilityRoles.TableRole, None)), (AccessRole.Menu, (NSAccessibilityRoles.MenuRole, None)));
 
-    private static readonly HashMap<Act, string> s_named = toHashMap(toSeq(typeof(Act).GetFields(BindingFlags.Public | BindingFlags.Static))
-        .Choose(static field => Optional(field.GetValue(null) as Act).Map(act => (act, field.Name))));
-
-    private static readonly Seq<Act> s_native = [Act.Press, Act.Increment, Act.Decrement, Act.ShowMenu, Act.Cancel, Act.Confirm, Act.Delete];
-
     private readonly Func<Act, bool> _performed;
 
     internal AppKitAccessibility(Func<Act, bool> performed) => _performed = performed;
@@ -70,9 +64,16 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
         node.Spoken.Expanded.Iter(expanded => AccessibilityExpanded = expanded);
         node.Spoken.Orientation.Iter(along => AccessibilityOrientation = along.Map(horizontal: NSAccessibilityOrientation.Horizontal, vertical: NSAccessibilityOrientation.Vertical));
         AccessibilityChildren = [.. children];
-        AccessibilityCustomActions = [.. node.Actions.Filter(static act => !s_native.Exists(native => native == act)).Choose(act => s_named.Find(act).Map(name => new NSAccessibilityCustomAction(name, () => _performed(act))))];
+        AccessibilityCustomActions = [.. node.Actions.Choose(act => Custom(act).Map(name => new NSAccessibilityCustomAction(name, () => _performed(act))))];
         return unit;
     }
+
+    private static Option<string> Custom(Act act)
+        => act.Map<Option<string>>(
+            press: None, confirm: None, cancel: None, showMenu: None, increment: None, decrement: None, delete: None,
+            scrollToVisible: nameof(Act.ScrollToVisible), reset: nameof(Act.Reset), next: nameof(Act.Next), previous: nameof(Act.Previous), selectAll: nameof(Act.SelectAll),
+            left: nameof(Act.Left), right: nameof(Act.Right), up: nameof(Act.Up), down: nameof(Act.Down), pageUp: nameof(Act.PageUp), pageDown: nameof(Act.PageDown),
+            home: nameof(Act.Home), end: nameof(Act.End), top: nameof(Act.Top), bottom: nameof(Act.Bottom), copy: nameof(Act.Copy), cut: nameof(Act.Cut), paste: nameof(Act.Paste));
 
     internal static Unit Posted(AccessibilityNotice notice, NSView pane, Func<Key, Option<NSObject>> element)
         => notice switch {
