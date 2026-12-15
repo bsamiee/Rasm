@@ -44,17 +44,6 @@ struct Render_mark {
     std::string_view suffix;
 };
 
-struct Sample_buffers {
-    id<MTLCounterSampleBuffer> _Nullable timestamp;
-    id<MTLCounterSampleBuffer> _Nullable stage_utilization;
-    id<MTLCounterSampleBuffer> _Nullable statistic;
-};
-
-struct Sample_window {
-    NSUInteger start;
-    NSUInteger end;
-};
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr std::array feature_rows{
@@ -107,7 +96,6 @@ struct Compute_harness::State {
     std::filesystem::path library_path;
     id<MTLDevice> _Nonnull device;
     id<MTL4CommandQueue> _Nonnull queue;
-    id<MTLCommandQueue> _Nonnull legacy_queue;
     id<MTLLibrary> _Nonnull library;
     id<MTL4Compiler> _Nonnull compiler;
     id<MTL4ArgumentTable> _Nonnull compute_table;
@@ -317,42 +305,6 @@ auto find_counter_set(id<MTLDevice> _Nonnull device, MTLCommonCounterSet target)
     return found != indices.end() ? sets[*found] : nil;
 }
 
-auto make_sample_buffer(id<MTLDevice> _Nonnull device, id<MTLCounterSet> _Nullable counter_set, NSUInteger sample_count) -> id<MTLCounterSampleBuffer> _Nullable {
-    const auto allocated = [&] {
-        MTLCounterSampleBufferDescriptor* const descriptor = [MTLCounterSampleBufferDescriptor new];
-        descriptor.counterSet = counter_set;
-        descriptor.storageMode = MTLStorageModeShared;
-        descriptor.sampleCount = sample_count;
-        NSError* error = nil;
-        const id<MTLCounterSampleBuffer> made = [device newCounterSampleBufferWithDescriptor:descriptor error:&error];
-        return error == nil ? made : nil;
-    };
-    return counter_set == nil || sample_count == 0U ? nil : allocated();
-}
-
-auto sample_window(MTLRenderPassSampleBufferAttachmentDescriptor* _Nonnull attachment, Sample_window window) -> void {
-    attachment.startOfVertexSampleIndex = window.start;
-    attachment.endOfVertexSampleIndex = MTLCounterDontSample;
-    attachment.startOfFragmentSampleIndex = MTLCounterDontSample;
-    attachment.endOfFragmentSampleIndex = window.end;
-}
-
-template <typename Attachment>
-auto sample_window(Attachment attachment, Sample_window window) -> void {
-    attachment.startOfEncoderSampleIndex = window.start;
-    attachment.endOfEncoderSampleIndex = window.end;
-}
-
-template <typename Pass>
-auto sampled_pass(Pass pass, const Sample_buffers& buffers, Sample_window window) -> Pass {
-    const std::array<id<MTLCounterSampleBuffer>, 3> slots{buffers.timestamp, buffers.stage_utilization, buffers.statistic};
-    std::ranges::for_each(std::views::indices(slots.size()) | std::views::filter([&slots](std::size_t at) { return slots[at] != nil; }), [&](std::size_t at) {
-        pass.sampleBufferAttachments[at].sampleBuffer = slots[at];
-        sample_window(pass.sampleBufferAttachments[at], window);
-    });
-    return pass;
-}
-
 auto attach_colors(MTLRenderPassColorAttachmentDescriptorArray* _Nonnull attachments, std::span<const Render_attachment> colors) -> void {
     std::ranges::for_each(std::views::indices(colors.size()), [attachments, colors](std::size_t at) {
         attachments[at].texture = colors[at].texture;
@@ -492,83 +444,6 @@ auto encode_compute(id<MTL4CommandBuffer> _Nonnull command_buffer,
     });
 }
 
-auto encode_sampled(id<MTLCommandBuffer> _Nonnull command_buffer, const std::variant<Kernel, Fill, Copy, Compiled_render>& command, const Sample_buffers& buffers, Sample_window window)
-    -> std::expected<void, Compute_error> {
-    const auto blit = [&](auto work) -> std::expected<void, Compute_error> {
-        return present([command_buffer blitCommandEncoderWithDescriptor:sampled_pass([MTLBlitPassDescriptor new], buffers, window)], Compute_failure::command, "Cannot create legacy blit encoder")
-            .transform([&](id<MTLBlitCommandEncoder> _Nonnull encoder) {
-                std::invoke(work, encoder);
-                [encoder endEncoding];
-            });
-    };
-    const Overloaded encode{
-        [&](const Kernel& kernel) -> std::expected<void, Compute_error> {
-            return present(
-                [command_buffer computeCommandEncoderWithDescriptor:sampled_pass([MTLComputePassDescriptor new], buffers, window)], Compute_failure::command, "Cannot create legacy compute encoder")
-                .transform([&](id<MTLComputeCommandEncoder> _Nonnull encoder) {
-                    const Dispatch& dispatch = kernel.dispatch;
-                    auto resources = dispatch.indirect_resources | std::views::filter([](id<MTLAllocation> allocation) { return [allocation conformsToProtocol:@protocol(MTLResource)]; });
-                    std::ranges::for_each(dispatch.buffers, [encoder](const Buffer_binding& binding) { [encoder setBuffer:binding.buffer offset:binding.offset atIndex:binding.index]; });
-                    std::ranges::for_each(dispatch.textures, [encoder](const Texture_binding& binding) { [encoder setTexture:binding.texture atIndex:binding.index]; });
-                    std::ranges::for_each(resources, [encoder](id<MTLAllocation> resource) { [encoder useResource:static_cast<id<MTLResource>>(resource) usage:MTLResourceUsageRead]; });
-                    launch(encoder, kernel);
-                    [encoder endEncoding];
-                });
-        },
-        [&](const Fill& fill) { return blit([&fill](id<MTLBlitCommandEncoder> _Nonnull encoder) { [encoder fillBuffer:fill.buffer range:NSMakeRange(0U, fill.buffer.length) value:fill.value]; }); },
-        [&](const Copy& copy) {
-            return blit([&copy](id<MTLBlitCommandEncoder> _Nonnull encoder) {
-                [encoder copyFromBuffer:copy.source sourceOffset:0U toBuffer:copy.destination destinationOffset:0U size:std::min(copy.source.length, copy.destination.length)];
-            });
-        },
-        [&](const Compiled_render& render) -> std::expected<void, Compute_error> {
-            const auto pass = sampled_pass([MTLRenderPassDescriptor new], buffers, window);
-            attach_colors(pass.colorAttachments, render.colors);
-            return present([command_buffer renderCommandEncoderWithDescriptor:pass], Compute_failure::command, "Cannot create legacy render encoder")
-                .transform([&](id<MTLRenderCommandEncoder> _Nonnull encoder) {
-                    std::ranges::for_each(render.draws, [encoder](const Compiled_draw& compiled) {
-                        std::ranges::for_each(
-                            compiled.draw.vertex_buffers, [encoder](const Buffer_binding& binding) { [encoder setVertexBuffer:binding.buffer offset:binding.offset atIndex:binding.index]; });
-                        std::ranges::for_each(
-                            compiled.draw.fragment_buffers, [encoder](const Buffer_binding& binding) { [encoder setFragmentBuffer:binding.buffer offset:binding.offset atIndex:binding.index]; });
-                        std::ranges::for_each(compiled.draw.fragment_textures, [encoder](const Texture_binding& binding) { [encoder setFragmentTexture:binding.texture atIndex:binding.index]; });
-                        launch(encoder, compiled);
-                    });
-                    [encoder endEncoding];
-                });
-        },
-    };
-    return command.visit(encode);
-}
-
-auto sampled_reading(const Sample_buffers& buffers, NSUInteger sample_count, double ns_per_gpu_tick, double fallback_ns) -> Sample_buffer_reading {
-    const auto ends = [sample_count]<typename Result>(std::type_identity<Result>, id<MTLCounterSampleBuffer> _Nullable buffer) {
-        return entries_at<Result>([buffer resolveCounterRange : NSMakeRange(0U, sample_count)], std::array<NSUInteger, 2> { 0U, sample_count - 1U });
-    };
-    const auto elapsed = [](const auto& window, auto counter) -> std::optional<std::uint64_t> {
-        return window.and_then([counter](const auto& edges) -> std::optional<std::uint64_t> {
-            const std::uint64_t begin = edges.front().*counter;
-            const std::uint64_t end = edges.back().*counter;
-            return begin != MTLCounterErrorValue && end != MTLCounterErrorValue && end >= begin ? std::optional{end - begin} : std::nullopt;
-        });
-    };
-    const auto stages = ends(std::type_identity<MTLCounterResultStageUtilization>{}, buffers.stage_utilization);
-    const auto statistics = ends(std::type_identity<MTLCounterResultStatistic>{}, buffers.statistic);
-    return Sample_buffer_reading{
-        .gpu_ns = elapsed(ends(std::type_identity<MTLCounterResultTimestamp>{}, buffers.timestamp), &MTLCounterResultTimestamp::timestamp)
-            .transform([ns_per_gpu_tick](std::uint64_t ticks) { return static_cast<double>(ticks) * ns_per_gpu_tick; })
-            .value_or(fallback_ns),
-        .total_cycles = elapsed(stages, &MTLCounterResultStageUtilization::totalCycles),
-        .vertex_cycles = elapsed(stages, &MTLCounterResultStageUtilization::vertexCycles),
-        .fragment_cycles = elapsed(stages, &MTLCounterResultStageUtilization::fragmentCycles),
-        .render_target_cycles = elapsed(stages, &MTLCounterResultStageUtilization::renderTargetCycles),
-        .compute_invocations = elapsed(statistics, &MTLCounterResultStatistic::computeKernelInvocations),
-        .vertex_invocations = elapsed(statistics, &MTLCounterResultStatistic::vertexInvocations),
-        .fragment_invocations = elapsed(statistics, &MTLCounterResultStatistic::fragmentInvocations),
-        .fragments_passed = elapsed(statistics, &MTLCounterResultStatistic::fragmentsPassed),
-    };
-}
-
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -614,8 +489,7 @@ auto Compute_harness::open(const std::filesystem::path& library_path) -> std::ex
                 std::ranges::generate(allocators, [device] { return [device newCommandAllocator]; });
                 std::ranges::generate(commands, [device] { return [device newCommandBuffer]; });
                 const auto queue = present([device newMTL4CommandQueue], Compute_failure::queue, "Cannot create MTL4CommandQueue");
-                const auto legacy_queue = queue.and_then([device](id<MTL4CommandQueue>) { return present([device newCommandQueue], Compute_failure::queue, "Cannot create MTLCommandQueue"); });
-                const auto library = legacy_queue.and_then([&](id<MTLCommandQueue>) { return load_library(device, library_path); });
+                const auto library = queue.and_then([&](id<MTL4CommandQueue>) { return load_library(device, library_path); });
                 const auto compiler = library.and_then([&](id<MTLLibrary>) {
                     NSError* error = nil;
                     const auto made = [device newCompilerWithDescriptor:[MTL4CompilerDescriptor new] error:&error];
@@ -637,7 +511,6 @@ auto Compute_harness::open(const std::filesystem::path& library_path) -> std::ex
                         .library_path = library_path,
                         .device = device,
                         .queue = *queue,
-                        .legacy_queue = *legacy_queue,
                         .library = *library,
                         .compiler = *compiler,
                         .compute_table = *compute_table,
@@ -949,44 +822,6 @@ auto Compute_harness::dispatch(std::string_view entry, MTLSize grid, std::span<c
         },
     };
     return run(steps).transform([](const Commit_timing&) {});
-}
-
-auto Compute_harness::sample_counter_pass(std::span<const std::variant<Kernel, Fill, Copy, Compiled_render>> commands) const -> std::expected<Sample_buffer_reading, Compute_error> {
-    @autoreleasepool {
-        State& held = *state_;
-        const Counter_capabilities caps = query_counter_capabilities(held.device);
-        const NSUInteger sample_count = commands.size() * 2U;
-        return require(!commands.empty() && caps.at_stage_boundary && caps.has_timestamp, Compute_failure::feature, "Device lacks stage-boundary MTLCounterSampleBuffer timestamp sampling")
-            .and_then([&] { return present([held.legacy_queue commandBuffer], Compute_failure::command, "Cannot create legacy MTLCommandBuffer for counter sampling"); })
-            .and_then([&](id<MTLCommandBuffer> _Nonnull command_buffer) -> std::expected<Sample_buffer_reading, Compute_error> {
-                const auto sample_buffer = [&](MTLCommonCounterSet set) { return make_sample_buffer(held.device, find_counter_set(held.device, set), sample_count); };
-                const Sample_buffers buffers{
-                    .timestamp = sample_buffer(MTLCommonCounterSetTimestamp),
-                    .stage_utilization = sample_buffer(MTLCommonCounterSetStageUtilization),
-                    .statistic = sample_buffer(MTLCommonCounterSetStatistic),
-                };
-                const auto clocks = [&held] {
-                    std::pair<MTLTimestamp, MTLTimestamp> read{};
-                    [held.device sampleTimestamps:&read.first gpuTimestamp:&read.second];
-                    return read;
-                };
-                return require(buffers.timestamp != nil, Compute_failure::command, "Cannot allocate timestamp MTLCounterSampleBuffer")
-                    .and_then([&] {
-                        return std::ranges::fold_left(std::views::indices(commands.size()), std::expected<void, Compute_error>{}, [&](std::expected<void, Compute_error> status, std::size_t at) {
-                            return status.and_then([&] { return encode_sampled(command_buffer, commands[at], buffers, Sample_window{.start = at * 2U, .end = (at * 2U) + 1U}); });
-                        });
-                    })
-                    .and_then([&] {
-                        const auto [cpu_start, gpu_start] = clocks();
-                        [command_buffer commit];
-                        [command_buffer waitUntilCompleted];
-                        const auto [cpu_end, gpu_end] = clocks();
-                        const double ns_per_gpu_tick = cpu_end > cpu_start && gpu_end > gpu_start ? static_cast<double>(cpu_end - cpu_start) / static_cast<double>(gpu_end - gpu_start) : 1.0;
-                        return require(command_buffer.status == MTLCommandBufferStatusCompleted, Compute_failure::command, "Counter-sampled command buffer failed", command_buffer.error)
-                            .transform([&] { return sampled_reading(buffers, sample_count, ns_per_gpu_tick, (command_buffer.GPUEndTime - command_buffer.GPUStartTime) * 1.0e9); });
-                    });
-            });
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

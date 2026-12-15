@@ -18,14 +18,14 @@ auto rasm::bench::register_benchmarks() -> void {
     };
     family(interactive::display_list_values_set,
         std::array{std::pair{"interactive/display_list_values_set/arithmetic", interactive::Program::arithmetic},
-            std::pair{"interactive/display_list_values_set/trig_placed", interactive::Program::trig_placed}},
+            std::pair{"interactive/display_list_values_set/trig_placed", interactive::Program::trig_placed},},
         "parts",
         16,
         4096,
         4);
     family(interactive::display_list_bounds_read,
         std::array{std::pair{"interactive/display_list_bounds_read/settled", interactive::Motion::settled},
-            std::pair{"interactive/display_list_bounds_read/animating", interactive::Motion::animating}},
+            std::pair{"interactive/display_list_bounds_read/animating", interactive::Motion::animating},},
         "parts",
         50,
         5000,

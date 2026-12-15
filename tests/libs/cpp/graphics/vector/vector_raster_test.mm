@@ -270,7 +270,7 @@ TEST_CASE("Compute resolve rasterizes a curved quadratic Bezier lens against its
         constexpr std::uint32_t width = 16;
         constexpr std::uint32_t height = 16;
         const std::array<simd_float2, 5> points{{{2.0F, 8.0F}, {8.0F, -2.0F}, {14.0F, 8.0F}, {8.0F, 18.0F}, {2.0F, 8.0F}}};
-        const auto primitive = filled({2.0F, -2.0F, 12.0F, 20.0F}, (points.size() - 1U) / 2U, rasm_vector_fill_rule_non_zero);
+        const auto primitive = filled(simd_float4{2.0F, -2.0F, 12.0F, 20.0F}, (points.size() - 1U) / 2U, rasm_vector_fill_rule_non_zero);
         const rasm_vector_tile_uniforms uniforms{.background_color = {0, 0, 1, 0.25F}, .viewport_width = width, .viewport_height = height, .tile_size = 8, .primitive_count = 1};
         const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
         const auto pixels = resolve(harness, uniforms, std::array{primitive}, pack_chain(points, primitive.bounds));

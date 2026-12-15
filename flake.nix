@@ -137,7 +137,6 @@
                 requires = [ "base" ];
                 packages = [
                   pkgs.local.jscpd
-                  pkgs.local.oxfmt
                   pkgs.local.ryl
                   pkgs.editorconfig-checker
                   pkgs.jactionlint
@@ -275,7 +274,6 @@
                 swift = { };
                 variables = {
                   NX_SWIFT_REQUIRE_PROJECT_GRAPH = "true";
-                  TEST_RUNNER_SWIFT_BACKTRACE = "enable=yes,interactive=no";
                 }
                 // lib.optionalAttrs isDarwin { NODE_SEA_EXECUTABLE = "${nodeSea}/bin/node"; };
               };

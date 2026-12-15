@@ -9,7 +9,6 @@
     "devDependencies": {
         "@nx/devkit": "catalog:",
         "@rasm/benchmark": "workspace:*",
-        "@rasm/nx": "workspace:*",
         "@rasm/nx-cpp": "workspace:*",
         "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",

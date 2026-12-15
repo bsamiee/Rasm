@@ -10,7 +10,7 @@ Each concept has one owner type, a closed sum of its states over refined fields,
 - Siblings differing by a type become one generic (`Id<T>` never reads `T`), by payload one sum of cases, and by data one smart enum table
 - `DomainType<D, R>` gives each refinement a static `From` decoder and a `To` projection, so generic code decodes through `D.From` and no caller casts
 - `closed` bases refuse cases from other assemblies, so a `switch` naming every case needs no discard and a new case reports CS8509 where unhandled
-- `PolySharp` supplies the compiler types for `closed` and `union` on `net10.0`, and `TRZ1101` reports a `_` or `var` arm over either, which takes each later case in silence
+- `PolySharp` supplies `closed` and `union` compiler types on `net10.0`, and `TRZ1101` reports a `_` or `var` arm over either as it hides later cases
 - Products multiply states where sums add them (`bool` beside `T?` holds 4), so each state holds only what it proves (`Placed` holds its `Draft`)
 - `Option<bool>` is a flag with 3 values, which an enum or union names, and one `None` never stands for 2 reasons
 

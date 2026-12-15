@@ -11,6 +11,7 @@ use newtype_uuid::TypedUuid;
 use nonempty_collections::NEVec;
 use rasm_bcf::{AspectRatio, BcfError, Camera, Components, Document, Extension, FieldOfView, Image, Issues, Project, Text, Topic, Viewpoint, Visualization};
 use rasm_drawing::{PositiveLength, PositiveLengthError};
+use rasm_testing::PNG_1X1;
 use uom::si::angle::degree;
 use uom::si::f64::{Angle, Length};
 use uom::si::length::meter;
@@ -30,8 +31,6 @@ enum Missing {
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
-
-const PNG_1X1: &[u8] = include_bytes!("../../../../support/rust/testing/fixtures/pixel.png");
 
 const JPEG_1X1: &[u8] = &[
     0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01, 0x00, 0x48, 0x00, 0x48, 0x00, 0x00, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11,

@@ -230,7 +230,6 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
                             let mut primaries = diagnostic.spans.iter().filter(|span| span.is_primary);
                             let (path, line, primaries) = primaries.next().map_or((PathBuf::new(), 0, 0), |span| (root.join(&span.file_name), span.line_start, primaries.count() + 1));
                             found.entry(path).or_default().push(Finding { line, lint: code.code.clone(), target: message.target.name.clone(), primaries, diagnostic: diagnostic.clone() });
-                            _ = compiled.insert((message.target.src_path, message.target.name));
                         }
                         _ if matches!(diagnostic.level, DiagnosticLevel::Warning | DiagnosticLevel::Error | DiagnosticLevel::Ice) => errors.extend([rendered, "\n\n"]),
                         _ => (),
@@ -243,7 +242,7 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
             Ok::<_, Failure>((errors, found, compiled, finished))
         },
     )?;
-    (output.status.code().is_some() && finished == Some(found.is_empty()) && output.status.success() == found.is_empty() && errors.is_empty()).ok_or_else(|| Failure::Compile {
+    (output.status.code().is_some() && finished == Some(true) && output.status.success() == found.is_empty() && errors.is_empty()).ok_or_else(|| Failure::Compile {
         errors,
         status: output.status,
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -253,7 +252,7 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
         finding.line == annotation.line
             && finding.lint == annotation.lint
             && finding.primaries == 1
-            && finding.diagnostic.level == DiagnosticLevel::Error
+            && finding.diagnostic.level == DiagnosticLevel::Warning
             && annotation.target.as_ref().is_none_or(|target| *target == finding.target)
             && match &annotation.claim {
                 Some(Claim::Wording(text)) => worded(&finding.diagnostic).contains(text.as_str()),

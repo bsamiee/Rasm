@@ -3,7 +3,7 @@
 [package]
 name              = "rasm-testing"
 edition.workspace = true
-description       = "Test fixtures kept after a failed test: folders and isolated commands"
+description       = "Test support: folders kept after a failed test, isolated commands, and a 1x1 PNG"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -13,10 +13,6 @@ test    = false
 doctest = false
 bench   = false
 
-[[test]]
-name = "testing"
-path = "main.rs"
-
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
@@ -24,11 +20,6 @@ futures   = { workspace = true }
 tempfile  = { workspace = true }
 thiserror = { workspace = true }
 tokio     = { workspace = true, features = ["process"], public = true }
-
-[dev-dependencies]
-fs-err = { workspace = true, features = ["tokio"] }
-rstest = { workspace = true }
-tokio  = { workspace = true, features = ["macros", "rt"] }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

@@ -66,6 +66,64 @@ describe('projects nx check type-checks', () => {
         expect(Record.keys(tasks).filter((task) => task.endsWith(':check'))).toStrictEqual(checked);
     });
 
+    it.for([
+        {
+            case: 'a program emitting into an outDir apart from its sources clears earlier outputs and build information first',
+            target: 'build--tsc',
+            files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"composite":true,"outDir":"dist"}}' },
+            expected: {
+                executor: '@rasm/nx-typescript:build',
+                options: { commands: [['tsc']], stale: ['dist/**/*.{js,cjs,mjs,jsx}', 'dist/**/*.{d.ts,d.cts,d.mts}', 'dist/tsconfig.tsbuildinfo'], cwd: 'libs/lib' },
+                description: 'Removes earlier outputs and build information, then emits JavaScript and declarations, type-checking every program it builds',
+            },
+        },
+        {
+            case: 'a program emitting beside its sources clears nothing',
+            target: 'build--tsc',
+            files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"declaration":true}}' },
+            expected: {
+                executor: '@rasm/nx-typescript:build',
+                options: { commands: [['tsc']], cwd: 'libs/lib' },
+                description: 'Emits JavaScript and declarations, type-checking every program it builds',
+            },
+        },
+        {
+            case: 'a solution compiles each program it lists in reference order',
+            target: 'build--tsc',
+            files: {
+                'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig.lib.json"},{"path":"./tsconfig.core.json"}]}',
+                'libs/lib/tsconfig.lib.json': '{"files":["index.ts"],"references":[{"path":"./tsconfig.core.json"}],"compilerOptions":{"composite":true}}',
+                'libs/lib/tsconfig.core.json': '{"files":["core.ts"],"compilerOptions":{"composite":true}}',
+                'libs/lib/core.ts': 'export {};',
+            },
+            expected: {
+                executor: '@rasm/nx-typescript:build',
+                options: {
+                    commands: [
+                        ['tsc', '-p', 'tsconfig.core.json'],
+                        ['tsc', '-p', 'tsconfig.lib.json'],
+                    ],
+                    cwd: 'libs/lib',
+                },
+                description: 'Emits JavaScript and declarations, type-checking every program it builds',
+            },
+        },
+        {
+            case: 'a noEmit program checks types and clears nothing',
+            target: 'check--tsc',
+            files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true,"incremental":true}}' },
+            expected: { executor: '@rasm/nx-typescript:build', options: { commands: [['tsc']], cwd: 'libs/lib' }, description: 'Checks TypeScript types' },
+        },
+    ])('infers $target where $case', async ({ target, files, expected: { executor, options, description } }, { workspace }) => {
+        const graph = await workspace
+            .install(Workspace.typescript)
+            .write({ ...ROOT, 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/index.ts': 'export {};', ...files })
+            .graph(plugin);
+        const inferred = graph.nodes['lib']?.data.targets?.[target];
+
+        expect({ executor: inferred?.executor, options: inferred?.options, description: inferred?.metadata?.description }).toStrictEqual({ executor, options, description });
+    });
+
     it('builds an emitting project with vite.config.* through build--tsc under an nx:noop build aggregator, and schedules downstream checks after that build', async ({ workspace }) => {
         const graph = await workspace
             .install(Workspace.typescript)

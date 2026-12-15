@@ -1,5 +1,4 @@
 import { join, posix } from 'node:path';
-import { env } from 'node:process';
 import { escapeGlob } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -9,12 +8,13 @@ import { Array, Effect, Option, Order, Record, Result, Schema, Struct, Undefined
 
 const NX_RUN = /^(?:(?:npx|yarn|bunx?|bun x|pnpm(?: exec)?|pnpx) )?nx (?:run (?<project>[^\s:]+):(?<target>[^\s:]+)|(?<target>\S+) (?<project>[^\s:]+))$/u;
 const NX_COMMAND = /(?:^|\s)nx(?:@\S+)?\s/u;
+const OUTPUT_DIR = 'PLAYWRIGHT_OUTPUT_DIR';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const decodeTarget = Schema.decodeUnknownResult(Schema.Struct(Struct.Record(['project', 'target'], Schema.String)));
 const Reply = Schema.Struct({
-    ...Struct.Record(['environment', 'routes', 'reported', 'commands'], Schema.Array(Schema.String)),
+    ...Struct.Record(['environment', 'routes', 'reported', 'quiet', 'commands'], Schema.Array(Schema.String)),
     hasWebServer: Schema.Boolean,
     suites: Schema.Array(Schema.Struct({ ...Struct.Record(['name', 'outputDir', 'testDir'], Schema.String), default: Schema.Boolean, ...Struct.Record(['closure', 'files', 'patterns'], Schema.Array(Schema.String)) })),
 });
@@ -43,7 +43,7 @@ const plugin = Plugin({
                           file,
                           worker: import.meta.resolve('#/worker'),
                           reply: Reply,
-                          task: { ...(resolvedOutput !== undefined && { outputPath: resolvedOutput }) },
+                          task: { ...(resolvedOutput !== undefined && { outputPath: resolvedOutput, variables: { [OUTPUT_DIR]: join(workspaceRoot, resolvedOutput) } }) },
                           specifiers: ['@playwright/test', ...declaredPackages],
                           codegen: targetName('codegen'),
                           extraSources: [posix.join(home, 'package.json')],
@@ -67,6 +67,7 @@ const plugin = Plugin({
                       const vitestAncestors = [home, ...(declaredPackages.includes('vitest') ? NxWorkspace.ancestors(home) : [])];
                       const hasVitest = vitestAncestors.some((dir) => Plugin.hasConfig(join(workspaceRoot, dir), 'vitest'));
                       const dependsOn = [...config.dependsOn, `^${targetName('build')}`, ...Record.collect(Array.groupBy(tasks, Struct.get('target')), (target, servers) => ({ projects: Array.dedupe(servers.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const }))];
+                      const located = UndefinedOr.map(resolvedOutput, () => ({ [OUTPUT_DIR]: to }));
                       const envInputs = Array.dedupe([...resolved.environment.filter((name) => name !== 'CI' && name !== 'GITHUB_ACTIONS'), ...(resolved.hasWebServer ? ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'NODE_EXTRA_CA_CERTS'] : [])]).map(
                           (name) => ({ env: name }),
                       );
@@ -76,7 +77,7 @@ const plugin = Plugin({
                               tool: hasVitest ? 'playwright' : undefined,
                               chosen: tested,
                               flags: resolvedOutput === undefined ? [] : [`--output=${posix.join(to, 'test-results')}`],
-                              variables: Array.match(resolved.routes, { onEmpty: () => undefined, onNonEmpty: (routes) => Record.fromIterableWith(routes, (name) => [`PLAYWRIGHT_${name.toUpperCase()}_OUTPUT_DIR`, posix.join(to, name)]) }),
+                              variables: UndefinedOr.map(located, (held) => ({ ...held, ...Record.fromIterableWith(resolved.routes, (name) => [`PLAYWRIGHT_${name.toUpperCase()}_OUTPUT_DIR`, posix.join(to, name)]) })),
                               inputs: [],
                               outputs: [...outputFolders, ...(resolvedOutput === undefined ? tested.map(Struct.get('outputDir')) : []), ...reported.filter(apart)],
                               description: `Runs every Playwright project a run without --project selects and ${targetName('pack')} does not run, with the projects each depends on and its teardown, after builds of dependencies and once each reused webServer task is ready`,
@@ -85,11 +86,11 @@ const plugin = Plugin({
                               verb: 'pack',
                               tool: undefined,
                               chosen: packed,
-                              flags: [`--reporter=${env['GITHUB_ACTIONS'] === 'true' ? 'list,github' : 'list'}`],
-                              variables: undefined,
+                              flags: resolved.routes.length > 0 || resolved.reported.length > 0 ? [`--reporter=${resolved.quiet.join(',')}`] : [],
+                              variables: located,
                               inputs: [platformInput],
                               outputs: reach(packed).map(Struct.get('outputDir')),
-                              description: `Writes files of Playwright projects ${packed.map(({ name }) => name).join(', ')} into their outputDir, which playwright test empties first, with the projects each depends on and its teardown`,
+                              description: `Writes files of Playwright projects ${packed.map(({ name }) => name).join(', ')} into their outputDir, which playwright test empties first, with the projects each depends on and its teardown, reporting through the config reporters that write no files, else the Playwright default reporter`,
                           },
                       ]
                           .values()
@@ -135,7 +136,7 @@ const plugin = Plugin({
                           sources: config.sources,
                           listings: Array.dedupe([...scanned, ...vitestAncestors.map((dir) => posix.join(escapeGlob(dir), 'vitest.config.{js,mjs,ts,cjs,mts,cts}'))]),
                           installed: config.installed,
-                          environment: [...resolved.environment, 'GITHUB_ACTIONS'],
+                          environment: resolved.environment,
                           warnings: unparsed.flatMap((line) => (NX_COMMAND.test(line) ? [`${file}: webServer command "${line}" names no Nx task, so ${targetName('test')} waits for none`] : [])),
                       };
                   })

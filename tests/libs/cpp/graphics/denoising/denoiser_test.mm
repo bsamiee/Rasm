@@ -27,6 +27,7 @@
 #include <ranges>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <tuple>
@@ -244,21 +245,45 @@ constexpr auto alone = [](const Request_shape& shape, const std::vector<std::arr
 
 // --- [REFERENCE]
 
+constexpr auto input_name(rasm_metal_denoise_kind kind) noexcept -> std::string_view {
+    switch (kind) {
+    case rasm_metal_denoise_kind_beauty:
+    case rasm_metal_denoise_kind_lightmap:
+        return "color";
+    case rasm_metal_denoise_kind_albedo:
+        return "albedo";
+    case rasm_metal_denoise_kind_normal:
+        return "normal";
+    }
+    std::unreachable();
+}
+
+constexpr auto quality_of(rasm_metal_denoise_quality quality) noexcept -> oidn::Quality {
+    switch (quality) {
+    case rasm_metal_denoise_quality_fast:
+        return oidn::Quality::Fast;
+    case rasm_metal_denoise_quality_balanced:
+        return oidn::Quality::Balanced;
+    case rasm_metal_denoise_quality_high:
+        return oidn::Quality::High;
+    }
+    std::unreachable();
+}
+
 template <typename Channel>
 auto reference_denoise(const Fixture& fixture, const Request_shape& shape, id<MTLBuffer> input, id<MTLBuffer> output) -> void {
-    constexpr std::array qualities{oidn::Quality::Fast, oidn::Quality::Balanced, oidn::Quality::High};
     const auto flagged = [&shape](rasm_metal_denoise_flags flag) { return (shape.flags & flag) != 0U; };
     auto device = oidn::newMetalDevice(fixture.queue);
     REQUIRE(device);
     device.commit();
     auto filter = device.newFilter(shape.kind == rasm_metal_denoise_kind_lightmap ? "RTLightmap" : "RT");
     REQUIRE(filter);
-    const auto bind = [&](const char* name, id<MTLBuffer> buffer) {
+    const auto bind = [&](std::string_view name, id<MTLBuffer> buffer) {
         auto mapped = device.newBuffer(buffer);
         REQUIRE(mapped);
-        filter.setImage(name, mapped, std::same_as<Channel, float> ? oidn::Format::Float3 : oidn::Format::Half3, shape.width, shape.height, 0U, sizeof(std::array<Channel, 4>));
+        filter.setImage(std::string{name}.c_str(), mapped, std::same_as<Channel, float> ? oidn::Format::Float3 : oidn::Format::Half3, shape.width, shape.height, 0U, sizeof(std::array<Channel, 4>));
     };
-    bind(shape.kind == rasm_metal_denoise_kind_albedo ? "albedo" : shape.kind == rasm_metal_denoise_kind_normal ? "normal" : "color", input);
+    bind(input_name(shape.kind), input);
     bind("output", output);
     const std::array guides{std::tuple{shape.albedo, "albedo", fixture.albedo}, std::tuple{shape.normal, "normal", fixture.normal}};
     std::ranges::for_each(guides | std::views::filter([](const auto& guide) static { return std::get<0>(guide); }), [&](const auto& guide) { bind(std::get<1>(guide), std::get<2>(guide)); });
@@ -271,7 +296,7 @@ auto reference_denoise(const Fixture& fixture, const Request_shape& shape, id<MT
     std::ranges::for_each(options | std::views::filter([&shape](const auto& option) { return std::get<0>(option) == shape.kind; }),
         [&](const auto& option) { filter.set(std::get<1>(option), std::get<2>(option)); });
     filter.set("inputScale", shape.input_scale > 0.0F ? shape.input_scale : std::numeric_limits<float>::quiet_NaN());
-    filter.set("quality", qualities.at(std::to_underlying(shape.quality)));
+    filter.set("quality", quality_of(shape.quality));
     filter.commit();
     filter.execute();
     const char* diagnostic = nullptr;
@@ -463,15 +488,16 @@ TEST_CASE("Concurrent submissions and synchronizations each match a denoiser of 
         const std::array contents{image_of(pixels, noisy), image_of(pixels, [](std::size_t index) static -> std::array<float, 4> {
                                       const auto [red, green, blue, alpha] = noisy(index);
                                       return {blue, red, green, alpha};
-                                  })};
+                                  }),
+        };
         const std::array images{fixture.buffer(contents[0]), fixture.buffer(contents[1])};
         std::array<Execution_statuses, 2> statuses{};
         std::latch start{2};
         const auto run = [&](std::size_t index) {
             @autoreleasepool {
-                const auto request = fixture.request({}, images.at(index));
+                const auto request = fixture.request({}, images[index]);
                 start.arrive_and_wait();
-                statuses.at(index) = {
+                statuses[index] = {
                     .executed = rasm_metal_denoiser_execute(fixture.denoiser.get(), &request, nullptr),
                     .synced = rasm_metal_denoiser_sync(fixture.denoiser.get(), nullptr),
                 };

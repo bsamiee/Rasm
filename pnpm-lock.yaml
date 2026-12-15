@@ -3518,6 +3518,9 @@ importers:
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
+      '@rasm/nx-dotnet':
+        specifier: workspace:*
+        version: link:../dotnet
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../../libs/typescript/system/process
@@ -3565,6 +3568,9 @@ importers:
       '@rasm/darwin':
         specifier: workspace:*
         version: link:../../../../libs/typescript/macos/darwin
+      '@rasm/iconography':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/graphics/iconography
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
@@ -3730,6 +3736,9 @@ importers:
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      nx:
+        specifier: 'catalog:'
+        version: 24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(@typescript/typescript6@6.0.2)
       vite:
         specifier: 'catalog:'
         version: 8.4.2(@types/node@26.6.11(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
@@ -5050,6 +5059,9 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430))(vitest@5.2.0-beta.2)
+      '@modelcontextprotocol/conformance':
+        specifier: 'catalog:'
+        version: 0.2.0-alpha.12(@types/express@4.17.25)(supports-color@10.2.2)
       '@rasm/mcp':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/ai/mcp
@@ -6268,9 +6280,6 @@ importers:
       '@rasm/benchmark':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/benchmark
-      '@rasm/nx':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/developer/nx
       '@rasm/nx-cpp':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/cpp
@@ -6427,9 +6436,6 @@ importers:
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(@typescript/typescript6@6.0.2))
-      '@rasm/nx':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/developer/nx
       '@rasm/nx-docker':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/docker
@@ -6487,9 +6493,6 @@ importers:
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(@typescript/typescript6@6.0.2))
-      '@rasm/nx':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/developer/nx
       '@rasm/nx-rhino':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/rhino

@@ -185,7 +185,7 @@ describe('test host, benchmark, and affected discovery', () => {
     it('uses NxTestPackage for host tests without adding build, check or fix dependencies', async ({ workspace }) => {
         const graph = await workspace
             .write({
-                'tests/installed/Installed.csproj': project('<IsTestProject>true</IsTestProject><TestHost>rhino</TestHost><EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>', `${CORE_REFERENCE}<NxTestPackage Include="Plugin" />`),
+                'tests/installed/Installed.csproj': project('<IsTestProject>true</IsTestProject><TestHost>rhino</TestHost>', `${CORE_REFERENCE}<NxTestPackage Include="Plugin" />`),
                 'libs/Core/Core.csproj': project('<IsPackable>true</IsPackable>', ''),
                 'apps/Plugin/Plugin.csproj': project('<IsPackable>true</IsPackable>', ''),
                 'apps/Plugin/Plugin.cs': 'class Plugin;',

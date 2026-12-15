@@ -17,7 +17,7 @@
 
 `seq.TraverseM(f)` with `f` returning `IO` binds each step inside every step before it. The nested continuations make allocation grow quadratically. Traverse the sequence once, awaiting each step in order with the same `EnvIO`. Preserve cancellation, short-circuiting, and the lifetime of resources acquired with `use`. A method signature alone cannot guarantee these properties, so this rule offers no automatic replacement.
 
-`Option.TraverseM` runs one effect. `Traverse` allows concurrency. `TraverseM` under `Fin` is linear. The rule leaves all three alone.
+`Option.TraverseM` runs one effect. `Traverse` allows concurrency. `TraverseM` under `Fin` is linear. The rule reports none of them.
 
 ## [03]-[MESSAGE]
 

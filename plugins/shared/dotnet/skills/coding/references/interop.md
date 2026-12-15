@@ -4,11 +4,11 @@ Covers the C# half of a C interface, from generated bindings to statuses, handle
 
 ## [01]-[GENERATION]
 
-`ClangSharpPInvokeGenerator` parses each interface header as freestanding C17 for one target and writes one C# file of entries and types:
+`ClangSharpPInvokeGenerator` parses each interface header as freestanding C23 for one target and writes one C# file of entries and types:
 
 | [INDEX] | [OPTION]                                               | [EFFECT]                                                             |
 | :-----: | :----------------------------------------------------- | :------------------------------------------------------------------- |
-|  [01]   | `--language c --std c17`                               | Parses each header as C17, where the default is C++                  |
+|  [01]   | `--language c --std c23`                               | Parses each header as C23, where the default is C++                  |
 |  [02]   | `--additional -ffreestanding`                          | Reads `stddef.h` and `stdint.h` from clang's resource directory      |
 |  [03]   | `--additional --target=<triple>`                       | Parses for the library's target, whatever the host                   |
 |  [04]   | `--additional -Werror`                                 | Makes each clang warning an error                                    |

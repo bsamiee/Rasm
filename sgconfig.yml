@@ -14,7 +14,7 @@ customLanguages:
     csharplang:
         libraryPath: .cache/ast-grep/c-sharp.so
         languageSymbol: tree_sitter_c_sharp
-        extensions: [cs]
+        extensions: [cs, csx]
         expandoChar: µ
         outlineRules: tools/ast-grep/outline/csharp.yml
     pythonlang:

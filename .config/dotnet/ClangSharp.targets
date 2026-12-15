@@ -86,7 +86,7 @@
     </Target>
 
     <Target Name="WriteInterfaceDigest" BeforeTargets="CoreCompile" DependsOnTargets="PrepareBindingSets" Condition="'@(BindingHeader)' != '' and '$(NativeMember)' != ''" Inputs="@(BindingHeader->HasMetadata('LibraryPath'));@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).inputs');$(_InterfaceDigestScript);$(MSBuildThisFileFullPath)" Outputs="@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).InterfaceDigest.g.cs')">
-        <Error Condition="'@(_BindingLibrary->WithMetadataValue(`IncludeDirectory`, ``))' != ''" Text="$(MSBuildProjectName) binds library set @(_BindingLibrary) without the IncludeDirectory its interface digest names headers from" />
+        <Error Condition="'@(_BindingLibrary->WithMetadataValue(`IncludeDirectory`, ``))' != ''" Text="$(MSBuildProjectName) binds library set @(_BindingLibrary) without IncludeDirectory, which must equal the HEADERS file set BASE_DIRS of $(NativeMember) for its interface digest to match the native library" />
         <Exec Command="cmake -Dinterface_headers:STRING=&quot;@(BindingHeader->HasMetadata('LibraryPath')->'%(FullPath)')&quot; @(_BindingLibrary->'-Dinterface_root:PATH=&quot;%(IncludeDirectory)&quot;') -P &quot;$(_InterfaceDigestScript)&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" PropertyName="_InterfaceDigest" />
         </Exec>

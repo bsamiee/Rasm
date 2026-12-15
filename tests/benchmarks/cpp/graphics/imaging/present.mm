@@ -59,7 +59,7 @@ constexpr std::array present_modes{
                         .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = distances}},
                     };
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {{frame(first)}, {frame(second)}},
                     .output = output,
                     .pixels = extent.pixels(),
@@ -89,10 +89,11 @@ constexpr std::array present_modes{
                             .vertex_buffers = {{.index = 0, .buffer = uniforms}},
                             .fragment_buffers = {{.index = 0, .buffer = uniforms}},
                             .fragment_textures = {{.index = 0, .texture = source}},
-                        }},
+                        },
+                        },
                     };
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {{frame(first)}, {frame(second)}},
                     .output = target,
                     .pixels = extent.pixels(),

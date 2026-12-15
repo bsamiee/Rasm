@@ -221,7 +221,7 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
                         .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = colors}, {.index = 2, .texture = depth}},
                     };
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {{frame(first)}, {frame(second)}},
                     .output = output,
                     .pixels = extent.pixels(),
@@ -265,13 +265,13 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
         return joined(plane_of(harness, cells, MTLPixelFormatRGBA32Float), plane_of(harness, extent, MTLPixelFormatRGBA32Float), image_of(harness, extent, 0U), image_of(harness, extent, 1U))
             .transform([&](const auto& held) {
                 const auto& [means, output, first, second] = held;
-                const auto frame = [&](id<MTLTexture> source) -> std::ranges::range_value_t<decltype(Workload::frames)> {
+                const auto frame = [&](id<MTLTexture> source) -> std::ranges::range_value_t<decltype(Gpu_workload::frames)> {
                     return {
                         Dispatch{.entry = "cell_means", .grid = cells.size(), .textures = {{.index = 0, .texture = means}, {.index = 1, .texture = source}}},
                         Dispatch{.entry = "mosaic_cells", .grid = extent.size(), .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = source}, {.index = 2, .texture = means}}},
                     };
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {frame(first), frame(second)},
                     .output = output,
                     .pixels = extent.pixels(),
@@ -337,7 +337,7 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
             image_of(harness, extent, 1U))
             .transform([&](const auto& held) {
                 const auto& [record, atlas, atlas_means, ranks, means, colors, output, first, second] = held;
-                const auto frame = [&](id<MTLTexture> source) -> std::ranges::range_value_t<decltype(Workload::frames)> {
+                const auto frame = [&](id<MTLTexture> source) -> std::ranges::range_value_t<decltype(Gpu_workload::frames)> {
                     return {
                         Dispatch{.entry = "cell_means", .grid = cells.size(), .textures = {{.index = 0, .texture = means}, {.index = 1, .texture = source}}},
                         Dispatch{.entry = "cell_means", .grid = atlas_cells.size(), .textures = {{.index = 0, .texture = atlas_means}, {.index = 1, .texture = atlas}}},
@@ -358,7 +358,7 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
                         },
                     };
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {frame(first), frame(second)},
                     .output = output,
                     .pixels = extent.pixels(),
@@ -482,7 +482,7 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
                 const std::array pair{even, odd};
                 const auto frame = [&](id<MTLBuffer> dust, id<MTLBuffer> record) {
                     return std::views::indices(stages.size() + 2U)
-                           | std::views::transform([&](std::size_t pass) -> std::ranges::range_value_t<std::ranges::range_value_t<decltype(Workload::frames)>> {
+                           | std::views::transform([&](std::size_t pass) -> std::ranges::range_value_t<std::ranges::range_value_t<decltype(Gpu_workload::frames)>> {
                                  return pass == 0U ? Dispatch{
                                                          .entry = "dust_field",
                                                          .grid = candidates.size(),
@@ -513,7 +513,7 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
                              })
                            | std::ranges::to<std::vector>();
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {frame(dust_a, layer_a), frame(dust_b, layer_b)},
                     .output = output,
                     .pixels = extent.pixels(),
@@ -549,7 +549,7 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
                         .threadgroup = MTLSizeMake(span.width, 1U, 1U),
                     };
                 };
-                const auto frame = [&](id<MTLBuffer> binning) -> std::ranges::range_value_t<decltype(Workload::frames)> {
+                const auto frame = [&](id<MTLBuffer> binning) -> std::ranges::range_value_t<decltype(Gpu_workload::frames)> {
                     return {
                         Dispatch{
                             .entry = "ramp_bins",
@@ -579,7 +579,7 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
                         },
                     };
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {frame(opening), frame(closing)},
                     .output = output,
                     .pixels = extent.pixels(),
@@ -598,7 +598,7 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
             const auto frame = [&](id<MTLTexture> corners) {
                 return Dispatch{.entry = "corner_colors", .grid = extent.size(), .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = corners}}};
             };
-            return Workload{
+            return Gpu_workload{
                 .frames = {{frame(first)}, {frame(second)}},
                 .output = output,
                 .pixels = extent.pixels(),
@@ -670,7 +670,7 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
             plane_of(harness, extent, MTLPixelFormatRGBA32Float))
             .transform([&](const auto& held) {
                 const auto& [opening, closing, field, shape, colors, paths, distances, output] = held;
-                const auto frame = [&](id<MTLBuffer> walk) -> std::ranges::range_value_t<decltype(Workload::frames)> {
+                const auto frame = [&](id<MTLBuffer> walk) -> std::ranges::range_value_t<decltype(Gpu_workload::frames)> {
                     return {
                         Dispatch{.entry = "bolt_path", .grid = paths_extent.size(), .buffers = {{.index = 0, .buffer = walk}}, .textures = {{.index = 0, .texture = paths}}},
                         Dispatch{
@@ -687,7 +687,7 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
                         },
                     };
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {frame(opening), frame(closing)},
                     .output = output,
                     .pixels = extent.pixels(),
@@ -742,7 +742,7 @@ auto register_procedural(const std::expected<std::shared_ptr<Bench_context>, std
     sized(*benchmark::RegisterBenchmark("imaging/procedural/tiled", tiled_case, context));
     std::ranges::for_each(noise_rows, [&](const Noise_row& row) {
         auto& registered = *benchmark::RegisterBenchmark(std::format("imaging/procedural/noise/{}", row.name), noise_case, context, row);
-        return row.octaves ? sized_with_param(registered, "octaves", octave_counts) : sized(registered);
+        row.octaves ? sized_with_param(registered, "octaves", octave_counts) : sized(registered);
     });
     sized_with_param(*benchmark::RegisterBenchmark("imaging/procedural/particle_layer", particle_layer_case, context), "samples", shutter_samples);
     std::ranges::for_each(ramp_rows, [&](const Ramp_row& row) { sized(*benchmark::RegisterBenchmark(std::format("imaging/procedural/{}", row.entry), ramp_case, context, row)); });

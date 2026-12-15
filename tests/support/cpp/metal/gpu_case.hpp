@@ -39,7 +39,6 @@ struct Gpu_case_options {
     std::size_t bytes{};
     std::size_t complexity{};
     test::metal::Commit_mode mode{test::metal::Commit_mode::unmeasured};
-    bool include_counter_sample{false};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -98,7 +97,6 @@ private:
         std::function<std::chrono::steady_clock::time_point()> clock,
         test::metal::Residency_scope residency,
         test::metal::Pipeline_metrics pipeline,
-        std::optional<test::metal::Sample_buffer_reading> sample_reading,
         Gpu_case_options options)
         : harness_{std::move(harness)},
           frames_{std::move(frames)},
@@ -107,7 +105,6 @@ private:
           clock_{std::move(clock)},
           residency_{std::move(residency)},
           pipeline_{pipeline},
-          sample_reading_{sample_reading},
           options_{std::move(options)} {}
 
     auto schedule(std::size_t repeats) -> void;
@@ -122,7 +119,6 @@ private:
     std::function<std::chrono::steady_clock::time_point()> clock_;
     test::metal::Residency_scope residency_;
     test::metal::Pipeline_metrics pipeline_;
-    std::optional<test::metal::Sample_buffer_reading> sample_reading_;
     Gpu_case_options options_{};
     std::vector<std::vector<std::variant<test::metal::Kernel, test::metal::Fill, test::metal::Copy, test::metal::Compiled_render>>> batches_{};
     std::optional<Submission> pending_{};

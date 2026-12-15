@@ -80,9 +80,9 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 |  [02]   | Root `tsconfig.json`      | Extends the base for Nx solution detection and references workspace projects with `files: []` |
 |  [03]   | Root `tsconfig.node.json` | Checks root tooling, the pnpm hook and its JSON import, skill scripts and Derang fixtures     |
 |  [04]   | Package program           | Extends the workspace base and selects runtime options, file boundaries and dependencies      |
-|  [05]   | Package solution          | Lists child programs in `references` with `files: []` and only `composite: true` in options   |
+|  [05]   | Package solution          | Extends the workspace base and lists child programs in `references` with `files: []`          |
 |  [06]   | UXP `tsconfig.base.json`  | Self-contained published options for the UXP runtime, applied after the workspace base        |
-|  [07]   | Hook `tsconfig.base.json` | Extends the workspace base and includes generated declarations from `.artifacts/claude-code`  |
+|  [07]   | Hook `tsconfig.base.json` | Extends the workspace base and lists the declarations `@rasm/claude-harness:typegen` writes   |
 
 - Use `tsconfig.json` for a package with one program, or as the solution for packages with per-runtime `tsconfig.<runtime>.json` programs
 - Omit `include` when compiler discovery suffices. List runtime splits, generated declarations, and local JSON imported by composite programs
@@ -108,7 +108,7 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 - Keep `composite` enabled and resolve packages through their manifests. UXP apps inherit `@adobe-uxp-types/uxp/with-protocol` from the runtime base
 - ExtendScript programs use `lib: ["es5"]` over ES3 with `es5-shim` and `es5-sham`; Vite and swc targets derive from `UxpManifest.engine`
 - Worker configs import constructors from `@cloudflare/config/public`. Run `nx typegen <project>` to write `.cloudflare/types/index.d.ts`
-- Claude Code hook programs list generated `.artifacts/claude-code` declarations from `@rasm/claude-harness:typegen` in `files`
+- Claude Code hook programs list the `.artifacts/claude-code/@rasm/claude-harness` declarations of `@rasm/claude-harness:typegen` in `files`
 - Declare `@types/node` in `devDependencies` when a program requests Node globals or code generation runs `node` or `tsdown`
 - `nx sync` updates references through `@nx/js:typescript-sync`. Maintain `references` by hand in custom Node, browser, and Worker configs
 - Web apps under `products/web` use `"outDir": "${configDir}/.types"` to keep declarations and build info outside Vite's `dist/`
@@ -132,6 +132,7 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 - Omitted inline `include` lets Vitest skip `*.test-d.ts` (type-checked by `tsc --noEmit`) while Knip still recognizes `*.test-d.ts` entries
 - Hybrid Vitest and Playwright projects emit `test--vitest` and `test--playwright` behind an aggregate `test` target
 - `@rasm/nx-vitest` infers `bench` where `*.bench.ts` files match and runs benchmarks serially without task caching
+- `@rasm/nx-typescript` infers `bench` on packages depending on `benchHarness.package`, running its `entry` with `--mode` and `--base-ref` per configuration
 
 ## [05]-[PUBLISHING]
 

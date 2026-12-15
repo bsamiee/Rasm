@@ -12,7 +12,9 @@ description: "Apply for AI image, video, music, voice, or SVG generation, edits,
 - Read the exact model and operation in the Gemini price list before choosing Batch or Flex
 - Use `higgsfield workspace status` and `model get`. Quote with `generate cost` and keep the generation ID. A quote can upload local files
 - Close stdin for promptless Higgsfield calls. Read `generate get` or job history before repeating a submission with an unknown result
-- Use a matched camera and compare openings and silhouettes across frames. Preserve measured geometry in the render and use generated work on separate layers
+- Match the camera and compare openings and silhouettes across frames
+- Keep measured geometry in the render and generated work on separate layers
 - Keep the source clip and sound separate. Remove the audio from an edit input with `ffmpeg -i <in> -c:v copy -an <out>`
-- Use Colab for attended, exportable experiments and an explicit worker for delivery renders. Hand off files with their revision, settings and usage terms
+- Use Colab for attended, exportable experiments and an explicit worker for delivery renders
+- Hand off files with their revision, settings, and usage terms
 - Finish titles and motion graphics over the accepted master in HyperFrames

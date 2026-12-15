@@ -25,6 +25,7 @@ nonempty-collections = { workspace = true }
 proptest             = { workspace = true }
 rasm-bcf             = { workspace = true }
 rasm-drawing         = { workspace = true }
+rasm-testing         = { workspace = true }
 rstest               = { workspace = true }
 similar-asserts      = { workspace = true }
 thiserror            = { workspace = true }

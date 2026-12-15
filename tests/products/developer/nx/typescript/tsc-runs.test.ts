@@ -133,7 +133,7 @@ describe('running the tsc targets', () => {
         const graph = await workspace.graph(plugin);
         const before = workspace.files('node_modules', 'tmp');
 
-        const { success } = target === 'build--tsc' ? await workspace.execute(build, { graph, project: 'lib', target }) : await workspace.run({ graph, project: 'lib', target });
+        const { success } = await workspace.execute(build, { graph, project: 'lib', target });
 
         const written = workspace.files('node_modules', 'tmp').difference(before);
         const cached = workspace.cached({ graph, project: 'lib', target });
@@ -170,7 +170,7 @@ describe('running the tsc targets', () => {
 
         const before = workspace.files('node_modules', 'tmp');
 
-        const { success } = await workspace.run({ graph, project: 'lib', target: 'check--tsc' });
+        const { success } = await workspace.execute(build, { graph, project: 'lib', target: 'check--tsc' });
 
         expect(success).toBe(true);
         expect([...workspace.files('node_modules', 'tmp').difference(before)]).toStrictEqual([]);
@@ -188,7 +188,7 @@ describe('running the tsc targets', () => {
         const graph = await workspace.graph(plugin);
         const before = workspace.files('node_modules', 'tmp');
 
-        const { success } = await workspace.run({ graph, project: 'root', target: 'check--tsc' });
+        const { success } = await workspace.execute(build, { graph, project: 'root', target: 'check--tsc' });
 
         expect(success).toBe(true);
         expect([...workspace.files('node_modules', 'tmp').difference(before)]).toStrictEqual(['tsconfig.node.tsbuildinfo']);
@@ -202,7 +202,7 @@ describe('running the tsc targets', () => {
         });
         const graph = await workspace.graph(plugin);
 
-        const { success } = await workspace.run({ graph, project: 'lib', target: 'check--tsc' });
+        const { success } = await workspace.execute(build, { graph, project: 'lib', target: 'check--tsc' });
 
         expect(success).toBe(true);
         expect(existsSync(join(workspace.root, 'libs/lib/pwned'))).toBe(false);
@@ -267,20 +267,18 @@ describe('running native @nx/oxlint:lint check--oxlint', () => {
             projects: ['clean', 'lint-bad', 'type-bad'],
             target: 'check--oxlint',
         });
-        const typeBadTsc = await workspace.run({ graph, project: 'type-bad', target: 'check--tsc' });
 
         expect({
             clean: lintResults['clean:check--oxlint']?.success,
             lintBad: lintResults['lint-bad:check--oxlint']?.success,
             typeBadLint: lintResults['type-bad:check--oxlint']?.success,
-            typeBadTsc: typeBadTsc.success,
             cleanTargets: Record.keys(graph.nodes['clean']?.data.targets ?? {}).toSorted(),
         }).toStrictEqual({
             clean: true,
             lintBad: false,
             typeBadLint: true,
-            typeBadTsc: false,
             cleanTargets: ['check', 'check--oxlint', 'check--tsc', 'fix'],
         });
+        await expect(workspace.execute(build, { graph, project: 'type-bad', target: 'check--tsc' })).rejects.toThrow(/tsc exited/u);
     });
 });

@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <memory>
 #include <numbers>
 #include <ranges>
@@ -116,9 +117,10 @@ auto homogeneous_points(const ON_SimpleArray<double>& values [[clang::lifetimebo
     });
 }
 
-auto surface_of(const ON_Geometry* geometry) -> const ON_Surface* {
-    const auto* const brep = ON_Brep::Cast(geometry);
-    return brep != nullptr && brep->m_F.Count() == 1 ? brep->m_S[0] : ON_Surface::Cast(geometry);
+auto surface_of(const ON_Geometry& geometry) -> std::optional<const ON_Surface&> {
+    const auto* const brep = ON_Brep::Cast(&geometry);
+    const auto* const surface = brep != nullptr && brep->m_F.Count() == 1 ? brep->m_S[0] : ON_Surface::Cast(&geometry);
+    return surface == nullptr ? std::nullopt : std::optional<const ON_Surface&>{*surface};
 }
 
 auto plane_surface() -> ON_NurbsSurface {
@@ -379,9 +381,8 @@ TEST_CASE("straightening removes a near-G1 kink from a surface or from the face 
     const auto source = fixture(kind);
     const auto fit = made([&](void** out) { return rasm_rhino_modeling_geometry_fit(source.get(), rasm_rhino_fit_kind_straighten, repair_limit, out); });
     REQUIRE(fit.status == rasm_rhino_status_done);
-    const auto* const straightened = surface_of(fit.geometry.get());
-    REQUIRE(straightened != nullptr);
-    CHECK_THAT(tangent_jump(*straightened), WithinAbs(0.0, 1.0e-10));
+    const auto jump = surface_of(*fit.geometry).transform([](const ON_Surface& straightened) { return tangent_jump(straightened); });
+    CHECK_THAT(jump.value_or(std::numeric_limits<double>::quiet_NaN()), WithinAbs(0.0, 1.0e-10));
 }
 
 // --- [BREPS]
@@ -499,7 +500,7 @@ TEST_CASE("a SubD edge slider outlives its source and measures picks on either s
     };
     const auto below = pick({.x = 0.0, .y = 0.0, .z = 1.0});
     const auto above = pick({.x = 0.0, .y = 0.0, .z = 3.0});
-    CHECK_THAT(std::array{std::abs(below[0]), std::abs(below[1]), std::abs(above[0]), std::abs(above[1])}, approx_vec(std::array{1.0, 0.5, 1.0, 0.25}, tolerance, 0.0));
+    CHECK_THAT((std::array{std::abs(below[0]), std::abs(below[1]), std::abs(above[0]), std::abs(above[1])}), approx_vec(std::array{1.0, 0.5, 1.0, 0.25}, tolerance, 0.0));
     CHECK(std::signbit(below[0]) == std::signbit(below[1]));
     CHECK(std::signbit(above[0]) == std::signbit(above[1]));
     CHECK(std::signbit(below[0]) != std::signbit(above[0]));
@@ -643,7 +644,7 @@ TEST_CASE("each morph localizer restricts deformation to the region its own shap
         const auto& [probe, bounds] = paired;
         CAPTURE(probe.x, probe.y, probe.z);
         const auto moved = morph.MorphPoint(probe);
-        CHECK_THAT(std::array{moved.x, moved.y}, approx_vec(std::array{probe.x, probe.y}, tolerance, 0.0));
+        CHECK_THAT((std::array{moved.x, moved.y}), approx_vec(std::array{probe.x, probe.y}, tolerance, 0.0));
         CHECK(moved.z - probe.z >= bounds[0]);
         CHECK(moved.z - probe.z <= bounds[1]);
     });

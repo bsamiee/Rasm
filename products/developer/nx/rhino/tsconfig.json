@@ -8,6 +8,9 @@
             "path": "../../../../libs/typescript/developer/nx"
         },
         {
+            "path": "../dotnet"
+        },
+        {
             "path": "../../../../libs/typescript/system/process"
         }
     ]

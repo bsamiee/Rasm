@@ -27,11 +27,13 @@
     "devDependencies": {
         "@nx/devkit": "catalog:",
         "@types/node": "catalog:",
+        "nx": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     },
     "peerDependencies": {
         "@nx/devkit": "catalog:peers",
+        "nx": "catalog:peers",
         "vite": "catalog:peers",
         "vitest": "catalog:peers"
     },

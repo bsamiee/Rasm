@@ -59,11 +59,11 @@ Layout rules:
 
 Case names state the subject and its variant, parameters stay parameters:
 
-| [INDEX] | [HOST] | [NAME]                                | [PARAMETERS]                             |
-| :-----: | :----- | :------------------------------------ | :--------------------------------------- |
-|  [01]   | C++    | `imaging/convolution/5x5`             | `ArgNames({"width", "height"})`          |
-|  [02]   | Swift  | `ComputeEffect.encode`                | Tags `effect`, `resolution`              |
-|  [03]   | .NET   | `DenoiserBenchmarks.DenoiseGuidedHdr` | `[ParamsAllValues]` over a workload enum |
+| [INDEX] | [HOST] | [NAME]                                 | [PARAMETERS]                             |
+| :-----: | :----- | :------------------------------------- | :--------------------------------------- |
+|  [01]   | C++    | `imaging/optics/convolution_tiled/5x5` | `ArgNames({"width", "height"})`          |
+|  [02]   | Swift  | `ComputeEffect.encode`                 | Tags `effect`, `resolution`              |
+|  [03]   | .NET   | `DenoiserBenchmarks.DenoiseGuidedHdr`  | `[ParamsAllValues]` over a workload enum |
 
 Metal metrics take `docs/benchmarks/gate.md` names and classes in every host:
 
@@ -90,8 +90,8 @@ Inputs are frames and scenes at production sizes, built in setup from seeded gen
 Compilation stays out of every timed region:
 - Pipelines compile in setup through the production library, as a renderer compiling on first submission otherwise times the compile
 - Metal keeps compiled libraries and pipelines in a system shader cache across processes, and a process reuses pipelines it created
+- Compile cost cases live in the Swift suite beside `PipelineLibrary`, the production compile path, starting with `Pipeline.compileCold`
 - Cold compile cases pass a function constant value unique to the run, which forces specialization and back-end compilation past both caches
-- Compile cost has its own cases: cold, `MTL4Archive` lookup, and in-process hit
 - `graphics-compiler-activity-intervals` rows inside a measured window of a trace mark a compile the setup missed
 
 Residency stays out of every timed region:

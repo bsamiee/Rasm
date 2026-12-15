@@ -12,7 +12,7 @@ Use `rhino-mcp-platform` for Rhino documents and Grasshopper 2 canvases. Use Com
 
 [SCRIPTS]:
 - [01]-[INSTANCES](scripts/Instances.cs): Documents, slots, and Grasshopper definitions of each Rhino the router reaches
-- [02]-[STARTHOPS](scripts/StartHops.csx): Run inside Rhino on Mac to start the packaged GH1 worker at the configured loopback address
+- [02]-[STARTHOPS](scripts/StartHops.csx): One packaged GH1 worker per Rhino process at the Hops loopback port, an occupied port left alone
 
 ## [01]-[TOOLS]
 
@@ -40,12 +40,26 @@ Rhino and its router follow host rules:
 - Start, progress, Settings, and About panels hide while Rhino is inactive, and a window capture still shows them
 - Quits with an edited document ask in a file panel, where Delete discards
 
-When several documents are open, resolve the intended `RhinoDoc` by full path and a known object ID inside the same `run_csharp` call that writes it. Slots can change owners. Prefer `Write3dmFile` with `UpdateDocumentPath = false` for an issue copy. Open the result with `File3dm.Read` and compare the changed object's ID, geometry and units. A successful `save_doc` and a matching object count can describe the wrong revision.
+Slots can change owners, and writes check their document:
+- Resolve the `RhinoDoc` by full path and a known object ID inside the `run_csharp` call that writes it
+- Write an issue copy with `Write3dmFile` and `UpdateDocumentPath = false`
+- Reopen the written file with `File3dm.Read` and compare the changed object's ID, geometry, and units
+- `save_doc` success and a matching object count can describe another revision
 
 ## [03]-[GRASSHOPPER_COMPUTE]
 
-Use a RhinoAI slot for an open Rhino document or GH2 canvas. Use Hops or Compute for a GH1 definition with named inputs and outputs. Read its `/io` schema before posting trees to `/grasshopper`. Hops with Rhino 9 on both ends carries Model Objects and their attributes through Grasshopper serialization. Open the working file for an explicit Content Cache push after reviewing the returned objects. [Hops wire format and room plan](https://discourse.mcneel.com/t/hops-version-9-0-0-is-now-available-for-rhino-9/224067)
+Hops and Compute run GH1 definitions with named inputs and outputs:
+- Read the `/io` schema before posting trees to `/grasshopper`
+- Hops with Rhino 9 on both ends carries Model Objects and their attributes through Grasshopper serialization
+- Review returned objects, then open the working file for an explicit Content Cache push
 
-Rhino 9.2 and Hops 9.0.2 include a native Mac worker. If the proxy responds but `/activechildren` stays at zero, choose a single HTTP loopback address and port in GH1 Hops preferences with automatic local mode off. Open GH1 and use `_-ScriptEditor _R "<absolute path to scripts/StartHops.csx>"`. The script reads the loaded package and Hops settings. It starts one worker tied to the current Rhino process and leaves an occupied port alone. Confirm the worker answers `/version` before sending a job. [Mac Hops release](https://discourse.mcneel.com/t/hops-9-0-2-rhino-compute-now-runs-on-your-mac/225751) · [Worker arguments](https://github.com/mcneel/compute.rhino3d/blob/f7c4be13857d3543b6d4130f4646fe311d7c22f2/src/compute.geometry/Program.cs)
+When the Hops proxy answers and `/activechildren` stays at zero, start the native Mac worker of Rhino 9.2 and Hops 9.0.2 in order:
+1. Set one HTTP loopback address and port in GH1 Hops preferences, with automatic local mode off
+2. Run `_-ScriptEditor _R "<absolute path to scripts/StartHops.csx>"` in GH1
+3. Confirm the worker answers `/version` before sending a job
 
-An exported request can contain a worker-local cache key. To move a self-contained graph to another worker, supply the reviewed GH bytes in `algo` as base64, clear `pointer` and disable `cachesolve` for a fresh solve. Keep referenced files with their original layout for linked definitions. Compare decoded geometry and units against the source. Equivalent Grasshopper archives may have different compressed bytes. Preserve the requested model units separately from the response envelope.
+Exported requests can hold a worker-local cache key, and moves to another worker follow cache rules:
+- Send a self-contained graph as reviewed GH bytes in `algo` (base64), with `pointer` cleared and `cachesolve` off
+- Keep referenced files of linked definitions in their original layout
+- Compare decoded geometry and units against the source, as equivalent Grasshopper archives can differ in compressed bytes
+- Keep requested model units apart from the response envelope

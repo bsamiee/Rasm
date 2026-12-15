@@ -1,14 +1,13 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
 name: Nx comparison base
-description: Sets NX_BASE to the last commit where the calling job passed, a pull request's merge base, or the first commit, and NX_HEAD to this commit
+description: Sets NX_BASE to a pull request's merge base, else the newest of the last 100 commits where a non-pull-request run passed the calling job, else the first commit, and NX_HEAD to this commit
 
 # --- [RUNS] -----------------------------------------------------------------------------
 
 runs:
     using: composite
     steps:
-        # Each history page names the newest earlier commit where a non-pull-request run of this workflow passed this exact job, else the next page
         - name: Find base commit
           shell: bash
           env:
@@ -17,24 +16,15 @@ runs:
               GH_TOKEN: ${{ github.token }}
           run: |-
               shopt -s inherit_errexit
-              pass() {
-                  local page
-                  page=$(gh api graphql -F query="@${GITHUB_ACTION_PATH}/last-pass.graphql" -f owner="${GITHUB_REPOSITORY_OWNER}" -f name="${GITHUB_REPOSITORY#*/}" \
-                      -f head="${GITHUB_SHA}" -f job="${job}" ${1:+-f "cursor=$1"} --jq '
-                          .data.repository.object.history
-                          | first(
-                              (.nodes[] | select(.oid != env.GITHUB_SHA and any(.checkSuites.nodes[]; .checkRuns.totalCount > 0 and .workflowRun.event != "pull_request" and .workflowRun.workflow.name == env.GITHUB_WORKFLOW)) | .oid),
-                              (.pageInfo | select(.hasNextPage) | "after=\(.endCursor)"))')
-                  case ${page} in
-                      after=*) pass "${page#after=}" ;;
-                      *) printf '%s' "${page}" ;;
-                  esac
-              }
               case ${GITHUB_EVENT_NAME} in
                   pull_request) base=$(git merge-base "${BASE_SHA}" "${GITHUB_SHA}") ;;
                   *)
                       job=$(gh api "repos/${GITHUB_REPOSITORY}/check-runs/${CHECK_RUN_ID}" --jq .name)
-                      base=$(pass)
+                      base=$(gh api graphql -F query="@${GITHUB_ACTION_PATH}/last-pass.graphql" -f owner="${GITHUB_REPOSITORY_OWNER}" -f name="${GITHUB_REPOSITORY#*/}" \
+                          -f head="${GITHUB_SHA}" -f job="${job}" --jq '
+                              first(.data.repository.object.history.nodes[]
+                                  | select(.oid != env.GITHUB_SHA and any(.checkSuites.nodes[]; .checkRuns.totalCount > 0 and .workflowRun.event != "pull_request" and .workflowRun.workflow.name == env.GITHUB_WORKFLOW))
+                                  | .oid)')
                       ;;
               esac
               [[ -n ${base} ]] || base=$(git rev-list --max-parents=0 HEAD | tail -n 1)

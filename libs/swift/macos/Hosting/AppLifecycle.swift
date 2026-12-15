@@ -73,9 +73,9 @@ public import UnixSignals
     private static var processObservabilityInstalled = false
 
     public static func main(
-        scopes: [Any.Type], registering: @escaping @MainActor ([LaunchdService]) throws -> [LaunchdService] = { _ in [] }, observability: Observability = .process(),
+        scopes: [Any.Type], registering: @escaping @MainActor ([LaunchdService]) throws(any Error) -> [LaunchdService] = { _ in [] }, observability: Observability = .process(),
         updates: SoftwareUpdate? = .automatic, disclaimingResponsibility: Bool = false, gracefulShutdownSignals: [UnixSignal] = Self.defaultGracefulShutdownSignals,
-        maximumShutdownDuration: Duration? = nil, _ services: @escaping @MainActor () throws -> [any Service]
+        maximumShutdownDuration: Duration? = nil, _ services: @escaping @MainActor () throws(any Error) -> [any Service]
     ) -> Never {
         switch Result(catching: { () throws(HostingError) in try disclaim(disclaimingResponsibility) }) {
         case .failure(let error):
@@ -104,9 +104,9 @@ public import UnixSignals
     }
 
     public static func run(
-        scopes: [Any.Type], registering: @MainActor ([LaunchdService]) throws -> [LaunchdService] = { _ in [] }, observability: Observability = .process(), updates: SoftwareUpdate? = .automatic,
-        disclaimingResponsibility: Bool = false, gracefulShutdownSignals: [UnixSignal] = Self.defaultGracefulShutdownSignals, maximumShutdownDuration: Duration? = nil,
-        _ services: @MainActor () throws -> [any Service]
+        scopes: [Any.Type], registering: @MainActor ([LaunchdService]) throws(any Error) -> [LaunchdService] = { _ in [] }, observability: Observability = .process(),
+        updates: SoftwareUpdate? = .automatic, disclaimingResponsibility: Bool = false, gracefulShutdownSignals: [UnixSignal] = Self.defaultGracefulShutdownSignals,
+        maximumShutdownDuration: Duration? = nil, _ services: @MainActor () throws(any Error) -> [any Service]
     ) async throws(HostingError) {
         try disclaim(disclaimingResponsibility)
         try await host(
@@ -126,8 +126,8 @@ public import UnixSignals
     }
 
     private static func host(
-        scopes: [Any.Type], registering: @MainActor ([LaunchdService]) throws -> [LaunchdService], observability: Observability, updates: SoftwareUpdate?, gracefulShutdownSignals: [UnixSignal],
-        maximumShutdownDuration: Duration?, quitting: AsyncStream<Void>?, _ services: @MainActor () throws -> [any Service]
+        scopes: [Any.Type], registering: @MainActor ([LaunchdService]) throws(any Error) -> [LaunchdService], observability: Observability, updates: SoftwareUpdate?,
+        gracefulShutdownSignals: [UnixSignal], maximumShutdownDuration: Duration?, quitting: AsyncStream<Void>?, _ services: @MainActor () throws(any Error) -> [any Service]
     ) async throws(HostingError) {
         let installed = try installTelemetry(observability: observability, scopes: scopes)
         let logger = Logger(label: String(reflecting: scopes.first ?? Self.self))

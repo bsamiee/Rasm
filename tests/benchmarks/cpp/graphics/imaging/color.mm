@@ -47,7 +47,7 @@ struct Color_step {
 
 struct Chain_row {
     std::string_view name;
-    auto (*build)(const Compute_harness& harness, Extent extent) -> std::expected<Workload, Compute_error>;
+    auto (*build)(const Compute_harness& harness, Extent extent) -> std::expected<Gpu_workload, Compute_error>;
 };
 
 struct Cube_row {
@@ -126,7 +126,7 @@ auto step(std::string name, const Payload& payload) -> Color_step {
 }
 
 auto program_of(const Compute_harness& harness, Extent extent, std::span<const Color_step> steps, std::vector<id<MTLAllocation>> tables = {}, Content content = Content::natural)
-    -> std::expected<Workload, Compute_error> {
+    -> std::expected<Gpu_workload, Compute_error> {
     return stitched_of(harness,
         extent,
         steps | std::views::transform(&Color_step::name) | std::ranges::to<std::vector>(),
@@ -141,7 +141,7 @@ auto cube_texture_of(const Compute_harness& harness, std::uint32_t size) -> std:
         const auto level = [size, inverse](std::uint32_t axis) { return static_cast<float>(axis % size) * inverse; };
         return std::array{std::pow(level(at), 0.95F), level(at / size) * 1.02F, std::pow(level(at / (size * size)), 1.05F), 1.0F};
     }) | std::ranges::to<std::vector>();
-    return texels_of(harness, MTLSizeMake(size * size, size, 1), entries);
+    return texels_of(harness, MTLSizeMake(NSUInteger{size} * size, size, 1), entries);
 }
 
 auto curve_table_of(const Compute_harness& harness, std::uint32_t rows) -> std::expected<id<MTLTexture>, Compute_error> {
@@ -171,7 +171,7 @@ auto zone_table_of(const Compute_harness& harness) -> std::expected<id<MTLTextur
     return texels_of(harness, MTLSizeMake(columns, rows, 1), entries);
 }
 
-auto grade_chain(const Compute_harness& harness, Extent extent) -> std::expected<Workload, Compute_error> {
+auto grade_chain(const Compute_harness& harness, Extent extent) -> std::expected<Gpu_workload, Compute_error> {
     return program_of(harness,
         extent,
         std::array{
@@ -184,7 +184,7 @@ auto grade_chain(const Compute_harness& harness, Extent extent) -> std::expected
         });
 }
 
-auto grading(const Compute_harness& harness, Extent extent) -> std::expected<Workload, Compute_error> {
+auto grading(const Compute_harness& harness, Extent extent) -> std::expected<Gpu_workload, Compute_error> {
     return joined(zone_table_of(harness), curve_table_of(harness, 4U), curve_table_of(harness, 8U), ramp_of(harness, 256U, 0U), ramp_of(harness, 64U, 0U), ramp_of(harness, 64U, 1U))
         .and_then([&](const auto& held) {
             const auto& [zones, rgb_curves, hue_curves, shaper, ramp_colors, ramp_opacity] = held;
@@ -209,8 +209,8 @@ auto grading(const Compute_harness& harness, Extent extent) -> std::expected<Wor
             };
             const Channel_curve_parameters channel_curve{
                 .table = table_handle(shaper),
-                .domain_minimum = {0.0F, 0.0F, 0.0F},
-                .domain_maximum = {1.0F, 1.0F, 1.0F},
+                .domain_minimum = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
+                .domain_maximum = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
                 .red = {.rising = 1U, .start = 0, .end = 255},
                 .green = {.rising = 1U, .start = 0, .end = 255},
                 .blue = {.rising = 1U, .start = 0, .end = 255},
@@ -246,7 +246,7 @@ auto grading(const Compute_harness& harness, Extent extent) -> std::expected<Wor
         });
 }
 
-auto transfers(const Compute_harness& harness, Extent extent) -> std::expected<Workload, Compute_error> {
+auto transfers(const Compute_harness& harness, Extent extent) -> std::expected<Gpu_workload, Compute_error> {
     const Exponent_parameters exponent{
         .mon_curve = 1U,
         .mirror = 1U,
@@ -279,7 +279,7 @@ auto transfers(const Compute_harness& harness, Extent extent) -> std::expected<W
         });
 }
 
-auto tone_curves(const Compute_harness& harness, Extent extent) -> std::expected<Workload, Compute_error> {
+auto tone_curves(const Compute_harness& harness, Extent extent) -> std::expected<Gpu_workload, Compute_error> {
     return joined(texel_of(harness, {1.5F, 1.5F, 1.5F, 1.0F}),
         texel_of(harness, {0.2F, 0.2F, 0.2F, 1.0F}),
         texel_of(harness, {2.0F, 2.0F, 2.0F, 1.0F}),
@@ -365,7 +365,7 @@ auto tone_curves(const Compute_harness& harness, Extent extent) -> std::expected
         });
 }
 
-auto channels_matte(const Compute_harness& harness, Extent extent) -> std::expected<Workload, Compute_error> {
+auto channels_matte(const Compute_harness& harness, Extent extent) -> std::expected<Gpu_workload, Compute_error> {
     return joined(image_of(harness, extent, 2U), ramp_of(harness, 256U, 0U)).and_then([&](const auto& held) {
         const auto& [secondary, matte] = held;
         const Channels_parameters channels{
@@ -383,7 +383,7 @@ auto channels_matte(const Compute_harness& harness, Extent extent) -> std::expec
     });
 }
 
-auto world_position(const Compute_harness& harness, Extent extent) -> std::expected<Workload, Compute_error> {
+auto world_position(const Compute_harness& harness, Extent extent) -> std::expected<Gpu_workload, Compute_error> {
     return program_of(harness, extent, std::array{step("world_position", World_position_parameters{.camera = default_camera(extent), .axes = identity_mat4()})}, {}, Content::depth);
 }
 
@@ -396,23 +396,23 @@ constexpr std::array chain_rows{
     Chain_row{.name = "imaging/color/world_position", .build = world_position},
 };
 
-auto built(const Compute_harness& harness, const benchmark::State& state, const Chain_row& row) -> std::expected<Workload, Compute_error> { return row.build(harness, extent_of(state)); }
+auto built(const Compute_harness& harness, const benchmark::State& state, const Chain_row& row) -> std::expected<Gpu_workload, Compute_error> { return row.build(harness, extent_of(state)); }
 
-auto built(const Compute_harness& harness, const benchmark::State& state, const Cube_row& row) -> std::expected<Workload, Compute_error> {
+auto built(const Compute_harness& harness, const benchmark::State& state, const Cube_row& row) -> std::expected<Gpu_workload, Compute_error> {
     const auto size = static_cast<std::uint32_t>(state.range(2));
     return cube_texture_of(harness, size).and_then([&](id<MTLTexture> lattice) {
         const Cube_parameters cube{
             .interpolation = row.interpolation,
             .size = size,
-            .domain_minimum = {0.0F, 0.0F, 0.0F},
-            .domain_maximum = {1.0F, 1.0F, 1.0F},
+            .domain_minimum = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
+            .domain_maximum = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
             .lattice = table_handle(lattice),
         };
         return program_of(harness, extent_of(state), std::array{step("cube", cube)}, {lattice});
     });
 }
 
-auto built(const Compute_harness& harness, const benchmark::State& state, const Composite_row& row) -> std::expected<Workload, Compute_error> {
+auto built(const Compute_harness& harness, const benchmark::State& state, const Composite_row& row) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     return joined(image_of(harness, extent, 0U),
         image_of(harness, extent, 1U),
@@ -443,7 +443,7 @@ auto built(const Compute_harness& harness, const benchmark::State& state, const 
                         .indirect_resources = row.masks > 0U ? std::vector<id<MTLAllocation>>{matte} : std::vector<id<MTLAllocation>>{},
                     };
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {{frame(first)}, {frame(second)}},
                     .output = output,
                     .pixels = extent.pixels(),

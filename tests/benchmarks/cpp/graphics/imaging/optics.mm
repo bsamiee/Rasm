@@ -12,10 +12,12 @@
 #include <functional>
 #include <initializer_list>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -132,7 +134,7 @@ constexpr auto fits_tile(Convolution window) noexcept -> bool {
     return (tile_group.width + window.width - 1U) * (tile_group.height + window.height - 1U) <= convolution_tile_capacity;
 }
 
-auto convolution_entry(Convolution window) -> std::string { return fits_tile(window) ? "convolution_tiled" : "convolution"; }
+auto convolution_entry(Convolution window) -> std::string_view { return fits_tile(window) ? "convolution_tiled" : "convolution"; }
 
 auto gaussian_of(std::uint32_t reach, float sigma) -> std::vector<float> {
     const auto weights = std::views::iota(-static_cast<std::int32_t>(reach), static_cast<std::int32_t>(reach) + 1)
@@ -146,10 +148,11 @@ auto kernel(const Dispatch& shape, Extent grid, id<MTLTexture> into, std::initia
     return Dispatch{
         .entry = shape.entry,
         .grid = grid.size(),
-        .buffers = std::views::indices(buffers.size()) | std::views::transform([&buffers](std::size_t at) { return Buffer_binding{.index = at, .buffer = buffers.begin()[at]}; })
+        .buffers = std::views::zip(std::views::iota(NSUInteger{}), buffers)
+                   | std::views::transform([](const auto& bound) { return Buffer_binding{.index = std::get<0>(bound), .buffer = std::get<1>(bound)}; })
                    | std::ranges::to<std::vector>(),
-        .textures = std::views::indices(reading.size() + 1U)
-                    | std::views::transform([&](std::size_t at) { return Texture_binding{.index = at, .texture = at == 0U ? into : reading.begin()[at - 1U]}; })
+        .textures = std::views::zip(std::views::iota(NSUInteger{}), std::views::concat(std::views::single(into), reading))
+                    | std::views::transform([](const auto& bound) { return Texture_binding{.index = std::get<0>(bound), .texture = std::get<1>(bound)}; })
                     | std::ranges::to<std::vector>(),
         .threadgroup = shape.threadgroup,
         .indirect_resources = shape.indirect_resources,
@@ -158,8 +161,8 @@ auto kernel(const Dispatch& shape, Extent grid, id<MTLTexture> into, std::initia
     };
 }
 
-auto swept(std::string entry, Convolution window, std::array<id<MTLBuffer>, 3> buffers, Extent extent, id<MTLTexture> into, id<MTLTexture> source) -> Dispatch {
-    return kernel({.entry = std::move(entry), .threadgroup = fits_tile(window) ? std::optional{tile_group} : std::nullopt}, extent, into, {source}, {buffers[0], buffers[1], buffers[2]});
+auto swept(std::string_view entry, Convolution window, std::array<id<MTLBuffer>, 3> buffers, Extent extent, id<MTLTexture> into, id<MTLTexture> source) -> Dispatch {
+    return kernel({.entry = std::string{entry}, .threadgroup = fits_tile(window) ? std::optional{tile_group} : std::nullopt}, extent, into, {source}, {buffers[0], buffers[1], buffers[2]});
 }
 
 auto chained(std::initializer_list<std::vector<Step>> parts) -> std::vector<Step> { return parts | std::views::join | std::ranges::to<std::vector>(); }
@@ -167,7 +170,7 @@ auto chained(std::initializer_list<std::vector<Step>> parts) -> std::vector<Step
 auto flood_steps(Extent extent) -> std::vector<Jump_flood> {
     const auto levels = static_cast<std::uint32_t>(std::bit_width(std::max(extent.width, extent.height) - 1U));
     return std::views::indices(levels + 1U)
-           | std::views::transform([levels](std::uint32_t at) { return Jump_flood{.step = at < levels ? std::int32_t{1} << (levels - 1U - at) : 1}; })
+           | std::views::transform([levels](std::uint32_t at) { return Jump_flood{.step = at < levels ? static_cast<std::int32_t>(1U << (levels - 1U - at)) : 1}; })
            | std::ranges::to<std::vector>();
 }
 
@@ -291,7 +294,8 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
 [[gnu::aligned(128)]] auto convolution_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, std::uint32_t side) -> void {
     const Extent extent = extent_of(state);
     const Convolution window = centered(side, side);
-    const auto row = gaussian_of(side / 2U, static_cast<float>(side / 2U) / 3.0F);
+    const std::uint32_t reach = side / 2U;
+    const auto row = gaussian_of(reach, static_cast<float>(reach) / 3.0F);
     const auto weights = std::views::indices(row.size() * row.size()) | std::views::transform([&row](std::size_t at) { return row[at / row.size()] * row[at % row.size()]; })
                          | std::ranges::to<std::vector>();
     run_workload(state, context, [&](const Compute_harness& harness) {
@@ -304,7 +308,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
             .transform([&](const auto& held) {
                 const auto& [settings, origin, taps, output, first, second] = held;
                 const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> { return {swept(convolution_entry(window), window, {settings, origin, taps}, extent, output, source)}; };
-                return Workload{
+                return Gpu_workload{
                     .frames = {frame(first), frame(second)},
                     .output = output,
                     .pixels = extent.pixels(),
@@ -330,7 +334,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
             .transform([&](const auto& held) {
                 const auto& [settings, origin, taps, output, first, second] = held;
                 const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> { return {swept("convolution_edges_tiled", record.window, {settings, origin, taps}, extent, output, source)}; };
-                return Workload{
+                return Gpu_workload{
                     .frames = {frame(first), frame(second)},
                     .output = output,
                     .pixels = extent.pixels(),
@@ -373,7 +377,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                                              : kernel({.entry = "bloom_merge", .pass_label = "bloom_merge"}, size(at), blended(at), {finer(at), blended(at + 1U)}, {merged[at]});
                     }) | std::ranges::to<std::vector>();
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {frame(first), frame(second)},
                     .output = target,
                     .pixels = extent.pixels(),
@@ -413,7 +417,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                         }) | std::ranges::to<std::vector>(),
                     });
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {frame(first), frame(second)},
                     .output = target,
                     .pixels = extent.pixels(),
@@ -488,7 +492,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                         {kernel({.entry = "bokeh_gather"}, extent, output, {source, radii, nearest.back()}, {gather, origin})},
                     });
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {frame(first, first_depth), frame(second, second_depth)},
                     .output = output,
                     .pixels = extent.pixels(),
@@ -527,7 +531,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                             kernel({.entry = "diffraction", .indirect_resources = {matching}}, extent, output, {power, totals}, {settings, origin}),
                         };
                     };
-                    return Workload{
+                    return Gpu_workload{
                         .frames = {frame(first), frame(second)},
                         .output = output,
                         .pixels = extent.pixels(),
@@ -563,7 +567,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                         kernel({.entry = "flare_layer"}, extent, output, {table, visibility}, {layer, origin}),
                     };
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {frame(first_occlusion, first_layer, first_depth), frame(second_occlusion, second_layer, second_depth)},
                     .output = output,
                     .pixels = extent.pixels(),
@@ -595,7 +599,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                         kernel({.entry = "ray_march"}, extent, output, {occluded, tint}, {march, origin}),
                     };
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {frame(first), frame(second)},
                     .output = output,
                     .pixels = extent.pixels(),
@@ -633,7 +637,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                         kernel({.entry = "kuwahara_quadrants"}, extent, output, {means, squares}, {choice}),
                     };
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {frame(first), frame(second)},
                     .output = output,
                     .pixels = extent.pixels(),
@@ -675,7 +679,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                         kernel({.entry = "kuwahara_sectors"}, extent, output, {source, smooth}, {settings, origin}),
                     };
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {frame(first), frame(second)},
                     .output = output,
                     .pixels = extent.pixels(),
@@ -757,7 +761,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                         {kernel({.entry = "outlines"}, extent, output, {flood.labels, claim, light, light, light}, {paint})},
                     });
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {frame(first_depth, first_normals, first_ids), frame(second_depth, second_normals, second_ids)},
                     .output = output,
                     .pixels = extent.pixels(),
@@ -806,7 +810,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                         },
                     });
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {frame(first), frame(second)},
                     .output = output,
                     .pixels = extent.pixels(),
@@ -844,7 +848,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                         kernel({.entry = "local_tone"}, extent, output, {source, samples, slab_array, cells}, {grade}),
                     };
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {frame(first, first_levels), frame(second, second_levels)},
                     .output = output,
                     .pixels = extent.pixels(),
@@ -875,7 +879,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                         .entry = "warped",
                         .indirect_resources = kind == Warp_kind::reprojection_polar ? std::vector<id<MTLAllocation>>{window} : std::vector<id<MTLAllocation>>{},
                     };
-                    return Workload{
+                    return Gpu_workload{
                         .frames = {{kernel(shape, extent, output, {first}, {maps, origin})}, {kernel(shape, extent, output, {second}, {maps, origin})}},
                         .output = output,
                         .pixels = extent.pixels(),
@@ -899,7 +903,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                 };
                 return joined(mapped(1.0F), mapped(1.5F)).transform([&](const auto& maps) {
                     const auto& [opening, closing] = maps;
-                    return Workload{
+                    return Gpu_workload{
                         .frames = {{kernel({.entry = "st_map"}, extent, output, {}, {opening, origin})}, {kernel({.entry = "st_map"}, extent, output, {}, {closing, origin})}},
                         .output = output,
                         .pixels = extent.pixels(),
@@ -914,22 +918,8 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
 [[gnu::aligned(128)]] auto fitted_edges_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
     const Extent extent = extent_of(state);
     const Extent edges{.width = std::max(extent.width, extent.height) + 1U, .height = 4U};
-    const rasm_metal_projection_parameters lens = default_projection(extent);
-    const auto distorted = [&lens](float k1) {
-        return Fitted_edges{.lens = {.kind = lens.kind,
-                                .upright = lens.upright,
-                                .width = lens.width,
-                                .height = lens.height,
-                                .across = lens.across,
-                                .down = lens.down,
-                                .center = lens.center,
-                                .size = lens.size,
-                                .has_distortion = 1U,
-                                .distortion = {.k1 = k1, .k2 = lens.distortion.k2, .p1 = lens.distortion.p1, .p2 = lens.distortion.p2, .k3 = lens.distortion.k3, .fold = lens.distortion.fold},
-                                .sweep = lens.sweep,
-                                .focal_ratio = lens.focal_ratio,
-                                .panini = lens.panini,
-                                .alpha = lens.alpha}};
+    const auto distorted = [extent](float k1) {
+        return Fitted_edges{.lens = default_projection(extent, rasm_metal_projection_code_rectilinear, rasm_metal_lens_distortion_parameters{.k1 = k1, .k2 = 0.02F, .p1 = 0.0F, .p2 = 0.0F, .k3 = 0.0F, .fold = 2.0F})};
     };
     run_workload(state, context, [&](const Compute_harness& harness) {
         return generator_of(harness, edges, {.entry = "fitted_edges"}, uploaded_value(harness, distorted(-0.08F)), uploaded_value(harness, distorted(-0.14F)));

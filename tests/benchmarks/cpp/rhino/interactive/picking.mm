@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <ranges>
@@ -15,6 +16,7 @@
 #include "bench/runner.hpp"
 #include "cases.hpp"
 #include "display_lists.hpp"
+#include "rhino/core/decoding.hpp"
 #include "rhino/core/runtime.h"
 #include "rhino/interactive/hosts.h"
 #include "rhino/interactive/lists.h"
@@ -28,7 +30,7 @@ namespace {
 
 auto pixels_of(CRhinoDisplayPipeline_GDI& pipeline) -> std::optional<std::uint64_t> {
     CRhinoDib frame;
-    return pipeline.CopyFrameBufferTo(frame) && frame.FindDIBBits() != nullptr ? std::optional{digest(std::span{frame.FindDIBBits(), frame.SizeBits()})} : std::nullopt;
+    return pipeline.CopyFrameBufferTo(frame) && frame.FindDIBBits() != nullptr ? std::optional{digest(std::views::counted(frame.FindDIBBits(), static_cast<std::ptrdiff_t>(frame.SizeBits())))} : std::nullopt;
 }
 
 }
@@ -64,7 +66,6 @@ auto pixels_of(CRhinoDisplayPipeline_GDI& pipeline) -> std::optional<std::uint64
             const bool added = rasm_rhino_host_add(session, list, &spec, &host) == rasm_rhino_status_done;
             CRhinoObjectIterator objects{document, CRhinoObjectIterator::undeleted_objects, CRhinoObjectIterator::active_and_reference_objects};
             const auto* const phantom = added ? objects.First() : nullptr;
-            verify_oracle(state, phantom != nullptr, "Rhino refused the selection phantom");
             const auto select = [&](const CRhinoObject& object, CRhinoViewport& viewport, const ON_Xform& transform) {
                 std::vector<CRhinoPickContext> contexts(pointer_count);
                 const bool configured = std::ranges::all_of(contexts, [&](CRhinoPickContext& context) {
@@ -99,8 +100,8 @@ auto pixels_of(CRhinoDisplayPipeline_GDI& pipeline) -> std::optional<std::uint64
                     select(object, viewport, transform);
                 });
             };
-            std::ranges::for_each(phantom == nullptr ? std::nullopt : std::optional<const CRhinoObject&>{*phantom},
-                [&](const CRhinoObject& object) { kind == ON_PickType::PointPick ? point(object) : crossing(object); });
+            const auto pick_with = kind == ON_PickType::PointPick ? std::function<void(const CRhinoObject&)>{point} : std::function<void(const CRhinoObject&)>{crossing};
+            verify_oracle(state, rhino::present(phantom, rhino::Refusal::missing).transform(pick_with).has_value(), "Rhino refused the selection phantom");
             verify_oracle(state, added && rasm_rhino_release(session, host) == rasm_rhino_status_done, "phantom release failed");
         });
     });

@@ -275,8 +275,8 @@ internal sealed partial class TextOrCount {
 ### [03.2]-[REGULAR_UNIONS]
 
 Generator gives the base a private constructor, types declared outside the base cannot derive from it:
-- Bases are `closed` where the target framework or the project declares `IsClosedTypeAttribute`, which `net11.0` does, 111 then flags `abstract`, and `abstract` elsewhere
-- `switch` expressions over a `closed` base need no discard arm, and a discard arm after every case compiles and takes the next case in silence, which `TRZ1101` reports
+- Bases are `closed` where `net11.0` or the project declares `IsClosedTypeAttribute` (111 reports `abstract` there), else `abstract`
+- `switch` expressions over a `closed` base need no discard arm, and `TRZ1101` reports a discard arm after every case
 - Class cases are `sealed` or keep private constructors (054), record cases are `sealed` (055)
 - Non-abstract cases are no less accessible than the base (056), a nested type that does not derive from the base is 106
 - Cases any caller builds are positional records, and transitions pass their context through the `Switch` state overload as a tuple

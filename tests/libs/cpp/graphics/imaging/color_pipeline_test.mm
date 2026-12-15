@@ -41,12 +41,12 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum Exponent_form : std::uint8_t {
-    exponent_power = 0U,
-    exponent_mon_curve = 1U << 0U,
-    exponent_mirror = 1U << 1U,
-    exponent_pass_through = 1U << 2U,
-    exponent_mon_curve_mirror = exponent_mon_curve | exponent_mirror,
+enum class Exponent_form : std::uint8_t {
+    power = 0U,
+    mon_curve = 1U << 0U,
+    mirror = 1U << 1U,
+    pass_through = 1U << 2U,
+    mon_curve_mirror = mon_curve | mirror,
 };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -199,20 +199,20 @@ TEST_CASE("Camera log remains continuous and invertible across its linear join",
 
 TEST_CASE("Exponent transforms preserve their declared negative-domain extension and moncurve join", "[gpu][color]") {
     const auto [form, light, signal, decoded] = GENERATE(table<Exponent_form, float, double, double>({
-        {exponent_power, -0.5F, 0.0, 0.0},
-        {exponent_power, 0.5F, 0.25, 0.5},
-        {exponent_mirror, -0.5F, -0.25, -0.5},
-        {exponent_pass_through, -0.5F, -0.5, -0.5},
-        {exponent_pass_through, 0.5F, 0.25, 0.5},
-        {exponent_mon_curve, 0.2499F, 0.159936, 0.2499},
-        {exponent_mon_curve, 0.25F, 0.16, 0.25},
-        {exponent_mon_curve, 0.2501F, 0.1600640064, 0.2501},
-        {exponent_mon_curve, 0.75F, 0.64, 0.75},
-        {exponent_mon_curve_mirror, -0.125F, -0.08, -0.125},
-        {exponent_mon_curve_mirror, -0.75F, -0.64, -0.75},
+        {Exponent_form::power, -0.5F, 0.0, 0.0},
+        {Exponent_form::power, 0.5F, 0.25, 0.5},
+        {Exponent_form::mirror, -0.5F, -0.25, -0.5},
+        {Exponent_form::pass_through, -0.5F, -0.5, -0.5},
+        {Exponent_form::pass_through, 0.5F, 0.25, 0.5},
+        {Exponent_form::mon_curve, 0.2499F, 0.159936, 0.2499},
+        {Exponent_form::mon_curve, 0.25F, 0.16, 0.25},
+        {Exponent_form::mon_curve, 0.2501F, 0.1600640064, 0.2501},
+        {Exponent_form::mon_curve, 0.75F, 0.64, 0.75},
+        {Exponent_form::mon_curve_mirror, -0.125F, -0.08, -0.125},
+        {Exponent_form::mon_curve_mirror, -0.75F, -0.64, -0.75},
     }));
     CAPTURE(form, light, signal);
-    const auto parameter = static_cast<float>(form);
+    const auto parameter = static_cast<float>(std::to_underlying(form));
     const auto actual = compute("exponent", std::array{gray(light, parameter), gray(static_cast<float>(signal), parameter)});
     CHECK_THAT(actual[0], approx_vec(gray(signal, static_cast<double>(parameter)), fp32_tolerance, transfer_tolerance));
     CHECK_THAT(actual[1], approx_vec(gray(decoded, static_cast<double>(parameter)), fp32_tolerance, transfer_tolerance));

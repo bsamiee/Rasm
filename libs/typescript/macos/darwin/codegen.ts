@@ -66,9 +66,8 @@ const capture = (command: string, args: readonly string[]) =>
 
 runMain(
     Effect.gen(function* () {
-        const [fs, path, workspace, configuredCache] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.NonEmptyString('NX_WORKSPACE_ROOT'), Config.NonEmptyString('CACHE_DIR').pipe(Config.withDefault('.cache'))]).pipe(Effect.orDie);
-        const cache = path.resolve(workspace, configuredCache);
-        const artifacts = path.join(workspace, '.artifacts', 'darwin');
+        const [fs, path, workspace, cache, artifactsRoot] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.NonEmptyString('NX_WORKSPACE_ROOT'), Config.NonEmptyString('CACHE_DIR'), Config.NonEmptyString('ARTIFACTS_DIR')]).pipe(Effect.orDie);
+        const artifacts = path.join(artifactsRoot, 'darwin');
         const staging = path.join(cache, 'darwin');
         const packageDir = path.join(workspace, 'libs/swift/macos/DarwinExports');
         const swiftpm = path.join(cache, 'swiftpm', 'libs/swift/macos/DarwinExports', '.build');

@@ -17,11 +17,10 @@ readonly REVISION=2c6aa35a4140e067767e0e72970a553af1c9dc39
 cache=${CACHE_DIR:?}/harfbuzzjs
 mirror=${cache}/checkout
 mkdir -p "${cache}" "${CACHE_DIR}/emscripten"
-mktemp -d -v work "${cache}/work.XXXXXXXX"
-mirror_stage=
+work=${ mktemp -d "${cache}/work.XXXXXXXX";} mirror_stage=
 trap 'rm -rf -- "${work}" ${mirror_stage:+"${mirror_stage}"}' EXIT
 [[ -d "${mirror}/.git" && -e "${mirror}/harfbuzz/.git" && ${ git -C "${mirror}" rev-parse HEAD 2>/dev/null || :;} == "${REVISION}" ]] || {
-    mktemp -d -v mirror_stage "${mirror}.XXXXXXXX"
+    mirror_stage=${ mktemp -d "${mirror}.XXXXXXXX";}
     git --no-advice clone --quiet --depth 1 --revision "${REVISION}" \
         --recurse-submodules --shallow-submodules https://github.com/harfbuzz/harfbuzzjs.git "${mirror_stage}"
     mkdir -p "${mirror}"

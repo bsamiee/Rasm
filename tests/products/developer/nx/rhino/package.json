@@ -3,12 +3,8 @@
     "private": true,
     "description": "@rasm/nx-rhino suites over Yak packaging, Rhino host inference, install staging, and Yak registry version actions",
     "type": "module",
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "devDependencies": {
         "@nx/devkit": "catalog:",
-        "@rasm/nx": "workspace:*",
         "@rasm/nx-rhino": "workspace:*",
         "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",

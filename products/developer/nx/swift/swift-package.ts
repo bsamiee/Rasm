@@ -3,7 +3,7 @@ import { escapeGlob } from '@nx/devkit';
 import { hashFile, hashObject } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Config, Effect, FileSystem, Option, Record, Schema, String, Struct } from 'effect';
+import { Array, Cause, Config, Effect, FileSystem, Option, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import { hashMultiGlobWithWorkspaceContext, multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
 import { runSanitized } from '#/run-sanitized';
@@ -35,7 +35,13 @@ const Dumped = Schema.Struct({
     defaultSettings: Settings.pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     platforms: Schema.Array(Schema.Struct({ platformName: Schema.String, version: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     ...Struct.Record(['cLanguageStandard', 'cxxLanguageStandard'], Schema.NonEmptyString.pipe(Schema.NullOr, Schema.optionalKey)),
-    products: Schema.Array(Schema.Struct({ name: Schema.String, targets: Schema.Array(Schema.String), type: Schema.Record(Schema.String, Schema.Unknown) })),
+    products: Schema.Array(
+        Schema.Struct({
+            name: Schema.String,
+            targets: Schema.Array(Schema.String),
+            type: Schema.Struct({ executable: Schema.optionalKey(Schema.Null), library: Schema.optionalKey(Schema.Tuple([Schema.Literals(['automatic', 'static', 'dynamic'])])) }),
+        }),
+    ),
     dependencies: Schema.Array(
         Schema.Struct({
             fileSystem: Schema.Struct({ identity: Schema.String, path: Schema.String, nameForTargetDependencyResolutionOnly: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
@@ -148,10 +154,18 @@ const SwiftPackage = {
                 const fileGroups = listings.length > 0 ? yield* Effect.tryPromise({ try: () => multiGlobWithWorkspaceContext(workspaceRoot, targetDirs.map(globOf)), catch: (cause) => new Cause.UnknownError(cause, 'Failed to list Swift package sources') }) : [];
                 const targetNames = new Set(resolvedTargets.map(Struct.get('name')));
                 const explicitExecutables = new Set(dumped.products.filter(({ type }) => 'executable' in type).flatMap(Struct.get('targets')));
-                const products: readonly { readonly name: string; readonly targets: readonly string[]; readonly type: Readonly<Record<string, unknown>> }[] = [
-                    ...dumped.products,
-                    ...resolvedTargets.filter(({ type, name }) => type === 'executable' && !explicitExecutables.has(name)).map(({ name }) => ({ name, targets: [name], type: { executable: null } })),
-                ];
+                const products = [...dumped.products, ...resolvedTargets.filter(({ type, name }) => type === 'executable' && !explicitExecutables.has(name)).map(({ name }) => ({ name, targets: [name], type: { executable: null } }))].map(({ name, targets, type }: (typeof dumped.products)[number]) => ({
+                    name,
+                    targets,
+                    type,
+                    binary:
+                        'executable' in type
+                            ? name
+                            : UndefinedOr.map(
+                                  type.library?.find((linkage) => linkage === 'dynamic'),
+                                  () => `lib${name}.dylib`,
+                              ),
+                }));
                 const targets = resolvedTargets.map((target, index) => {
                     const targetDir = targetDirs[index] ?? posix.join(folder, target.path);
                     const excluded = target.exclude.map((entry) => posix.join(targetDir, entry));

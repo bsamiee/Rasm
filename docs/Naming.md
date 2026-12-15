@@ -91,10 +91,8 @@ Swift takes these forms:
 - `camelCase`: functions, properties, variables, enum cases, and argument labels (`sampleCount`, `.ready`)
 - Acronyms take one case by position (`utf8Bytes`, `URLFinder`, `isASCII`)
 - Files take the name of the type they hold (`RenderQueue.swift`)
-- Benchmark targets take `<Library>Benchmarks` at `tests/benchmarks/swift/Benchmarks/<Library>Benchmarks/`
-- Benchmark registration takes `func <subject>Benchmarks(_ mode: MeasurementMode)`
+- Benchmark targets take `<Subject>Benchmarks` at `tests/benchmarks/swift/<host>/Benchmarks/<Subject>Benchmarks/`, with host `headless` or `metal`
 - Benchmark names take `"<Type>.<member>"`, and tag keys are lowerCamelCase with values free of spaces and `/`
-- Benchmark corpora take `enum <Subject>Corpus`, and regimes `enum <Subject>Regime`
 
 ## [06]-[PYTHON]
 

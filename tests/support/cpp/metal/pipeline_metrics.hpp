@@ -6,11 +6,9 @@
 
 #import <Metal/Metal.h>
 
-#include <chrono>
 #include <concepts>
 #include <cstdint>
 #include <expected>
-#include <filesystem>
 #include <functional>
 #include <map>
 #include <span>
@@ -49,17 +47,6 @@ struct Pipeline_metrics {
     Air_counts air{};
 };
 
-struct Compile_metrics {
-    double cold_ns{};
-    double archive_ns{};
-    double binary_archive_ns{};
-    double cached_ns{};
-    std::uint64_t archive_bytes{};
-    std::uint64_t binary_archive_bytes{};
-    std::uint64_t binary_bytes{};
-    std::uint64_t code_bytes{};
-};
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Pipeline_inspector {
@@ -70,7 +57,6 @@ public:
     auto inspect_kernel(const Kernel& kernel) -> Pipeline_metrics;
     auto inspect_draw(const Compiled_draw& compiled_draw) -> Pipeline_metrics;
     auto inspect_graph(std::span<const std::variant<Kernel, Fill, Copy, Compiled_render>> commands) -> Pipeline_metrics;
-    auto measure_compile(const Dispatch& dispatch, const std::function<std::chrono::steady_clock::time_point()>& clock, std::uint32_t cold_salt) const -> std::expected<Compile_metrics, Compute_error>;
 
 private:
     explicit Pipeline_inspector(Compute_harness harness, std::map<std::string, Air_counts, std::less<>> air_table) noexcept

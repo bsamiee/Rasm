@@ -2,10 +2,13 @@ include_guard(GLOBAL)
 
 # --- [OPERATIONS] ----------------------------------------------------------------------
 
-function(rasm_test_metallib target output)
-    cmake_parse_arguments(PARSE_ARGV 2 library "" "" "SOURCES;INCLUDE_TARGETS;INCLUDE_DIRS;OPTIONS")
+function(rasm_test_metallib target)
+    cmake_parse_arguments(PARSE_ARGV 1 library "" "DEFINITION" "SOURCES;INCLUDE_TARGETS;INCLUDE_DIRS;OPTIONS")
     if(library_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR "Unexpected arguments to rasm_test_metallib(${target}): ${library_UNPARSED_ARGUMENTS}")
+    endif()
+    if(NOT TARGET ${target})
+        message(FATAL_ERROR "rasm_test_metallib(${target}) requires an existing consuming target")
     endif()
     if(NOT library_SOURCES)
         message(FATAL_ERROR "rasm_test_metallib(${target}) requires at least one Metal source file")
@@ -60,16 +63,17 @@ function(rasm_test_metallib target output)
         -gline-tables-only
         -frecord-sources
     )
-    set(compile_inputs "${CMAKE_CURRENT_BINARY_DIR}/${target}.compiler")
+    set(metallib ${target}-metallib)
+    set(output "${CMAKE_CURRENT_BINARY_DIR}/${target}.metallib")
+    set(compile_inputs "${CMAKE_CURRENT_BINARY_DIR}/${metallib}.compiler")
     file(GENERATE OUTPUT "${compile_inputs}" CONTENT "${metal_compiler}\n${metal_version}\n${metal_compile}\n${include_flags}\n")
 
-    cmake_path(GET output PARENT_PATH output_dir)
     set(units "")
     set(air_files "")
     foreach(source IN LISTS library_SOURCES)
         cmake_path(ABSOLUTE_PATH source NORMALIZE OUTPUT_VARIABLE unit)
         cmake_path(RELATIVE_PATH unit BASE_DIRECTORY "${repository}" OUTPUT_VARIABLE relative)
-        set(air "${CMAKE_CURRENT_BINARY_DIR}/${target}.air/${relative}.air")
+        set(air "${CMAKE_CURRENT_BINARY_DIR}/${metallib}.air/${relative}.air")
         cmake_path(GET air PARENT_PATH air_dir)
         set(depfile "${air}.d")
         add_custom_command(
@@ -85,14 +89,20 @@ function(rasm_test_metallib target output)
         list(APPEND air_files "${air}")
     endforeach()
 
-    set(link_inputs "${CMAKE_CURRENT_BINARY_DIR}/${target}.link")
+    set(link_inputs "${CMAKE_CURRENT_BINARY_DIR}/${metallib}.link")
     file(CONFIGURE OUTPUT "${link_inputs}" CONTENT "@air_files@\n" @ONLY)
     add_custom_command(
         OUTPUT "${output}"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${output_dir}"
         COMMAND "${xcrun}" -sdk macosx metal "${deployment}" ${air_files} -o "${output}"
         DEPENDS ${air_files} "${link_inputs}"
         VERBATIM
     )
-    add_custom_target(${target} DEPENDS "${output}" SOURCES ${units} "${metal_config}")
+    add_custom_target(${metallib} DEPENDS "${output}" SOURCES ${units} "${metal_config}")
+
+    if(NOT library_DEFINITION)
+        set(library_DEFINITION RASM_TEST_METALLIB)
+    endif()
+    target_sources(${target} PRIVATE FILE_SET generated_artifacts TYPE SOURCES BASE_DIRS "${CMAKE_CURRENT_BINARY_DIR}" FILES "${output}")
+    target_compile_definitions(${target} PRIVATE "${library_DEFINITION}=\"${output}\"")
+    add_dependencies(${target} ${metallib})
 endfunction()

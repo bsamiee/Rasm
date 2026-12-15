@@ -6,9 +6,10 @@ use indexmap::IndexSet;
 use itertools::{Either, EitherOrBoth};
 use newtype_uuid::{GenericUuid as _, TypedUuid};
 use rasm_bcf::{Comment, Extension, IfcGuid, Uuid, ViewSetupHint, presentation, read};
+use rasm_testing::PNG_1X1;
 use rstest::rstest;
 
-use crate::{Failure, Missing, PNG_1X1, text, topic_uuid, viewpoint_uuid, zip_bytes};
+use crate::{Failure, Missing, text, topic_uuid, viewpoint_uuid, zip_bytes};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

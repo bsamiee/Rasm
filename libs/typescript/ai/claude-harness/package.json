@@ -70,14 +70,14 @@
                     }
                 ],
                 "outputs": [
-                    "{workspaceRoot}/.artifacts/claude-code/index.d.ts",
-                    "{workspaceRoot}/.artifacts/claude-code/tools.d.ts"
+                    "{workspaceRoot}/.artifacts/claude-code/{projectName}/index.d.ts",
+                    "{workspaceRoot}/.artifacts/claude-code/{projectName}/tools.d.ts"
                 ],
                 "metadata": {
                     "technologies": [
                         "claude-code"
                     ],
-                    "description": "Starts one interactive Claude Code session on a temporary mod and copies the declarations it writes into .artifacts/claude-code"
+                    "description": "Starts one interactive Claude Code session on a temporary mod and copies the declarations it writes into .artifacts/claude-code/@rasm/claude-harness"
                 }
             }
         }

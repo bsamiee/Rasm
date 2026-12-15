@@ -32,8 +32,8 @@ target_sources(rasm-test-metal-compute PUBLIC FILE_SET HEADERS BASE_DIRS .. FILE
 target_link_libraries(rasm-test-metal-compute PRIVATE rasm-imaging-shaders PUBLIC "${metal_framework}" "${foundation_framework}")
 
 if(TARGET rasm-bench)
-    add_library(rasm-bench-metal STATIC gpu_case.mm)
-    target_sources(rasm-bench-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES gpu_case.hpp)
+    add_library(rasm-bench-metal STATIC gpu_case.mm workload.mm)
+    target_sources(rasm-bench-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES gpu_case.hpp workload.hpp)
     target_link_libraries(rasm-bench-metal PRIVATE "${iokit_framework}" PUBLIC rasm-bench rasm-test-metal-compute)
 endif()
 
@@ -45,11 +45,7 @@ add_library(rasm-test-metal STATIC compute_harness.mm)
 target_sources(rasm-test-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES compute_harness.hpp)
 target_link_libraries(rasm-test-metal PUBLIC rasm-test-metal-compute rasm-test-catch2)
 
-set(probe_library "${CMAKE_CURRENT_BINARY_DIR}/compute.metallib")
-rasm_test_metallib(rasm-test-metal-metallib "${probe_library}" SOURCES compute_probe.metal)
 add_executable(rasm-test-metal-tests compute_harness_test.mm)
-target_sources(rasm-test-metal-tests PRIVATE FILE_SET generated_artifacts TYPE SOURCES BASE_DIRS "${CMAKE_CURRENT_BINARY_DIR}" FILES "${probe_library}")
-target_compile_definitions(rasm-test-metal-tests PRIVATE "RASM_TEST_METALLIB=\"${probe_library}\"")
 target_link_libraries(rasm-test-metal-tests PRIVATE rasm-test-metal rasm-test-catch2-main)
-add_dependencies(rasm-test-metal-tests rasm-test-metal-metallib)
+rasm_test_metallib(rasm-test-metal-tests SOURCES compute_probe.metal)
 rasm_test(rasm-test-metal-tests GPU TIMEOUT 60)

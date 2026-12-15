@@ -19,6 +19,7 @@
     },
     "exports": {
         ".": "./plugin.ts",
+        "./analyzer": "./analyzer.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
         "./executors/bench/decode": "./executors/bench/decode.ts",

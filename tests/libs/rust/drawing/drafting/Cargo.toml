@@ -28,6 +28,7 @@ parlance                   = { workspace = true }
 proptest                   = { workspace = true }
 rasm-drafting              = { workspace = true }
 rasm-drawing               = { workspace = true }
+rasm-testing               = { workspace = true }
 rstest                     = { workspace = true }
 rust_decimal               = { workspace = true }
 stacksafe                  = { workspace = true }

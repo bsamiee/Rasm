@@ -861,7 +861,7 @@ TEST_CASE("Gradient noise of every rank stays within its declared peak and slope
     const auto rank = GENERATE(1, 2, 3, 4);
     CAPTURE(rank);
     const auto along = [&direction](int at) {
-        return [&]<std::size_t... Axis>(std::index_sequence<Axis...>) { return std::array{(noise_point[Axis] + (float(at) * step * direction[Axis]))...}; }(std::make_index_sequence<4>{});
+        return std::apply([at](auto... toward) { return std::apply([&](auto... point) { return std::array{(point + (float(at) * step * toward))...}; }, noise_point); }, direction);
     };
     const auto inputs = std::views::indices(steps) | std::views::transform([rank, along](int at) {
         return noise_input(rank, rasm_metal_noise_basis_code_perlin, single_octave, {.fractal = rasm_metal_fractal_code_fbm, .offset = 0, .gain = 0}, {}, along(at));
@@ -879,7 +879,7 @@ TEST_CASE("Gradient noise of every rank stays within its declared peak and slope
 TEST_CASE("Fractal noise folds its single octaves into Musgrave sums and products", "[gpu][shading][noise]") {
     constexpr rasm_metal_octaves_parameters several{.detail = 2.5F, .roughness = 0.625F, .lacunarity = 2.5F};
     constexpr std::size_t octaves = std::size_t(several.detail) + 2U;
-    const auto octave = [&several](std::size_t level) {
+    const auto octave = [](std::size_t level) {
         const float scale = std::pow(several.lacunarity, float(level));
         return noise_input(3,
             rasm_metal_noise_basis_code_perlin,

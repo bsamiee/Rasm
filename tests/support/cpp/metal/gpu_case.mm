@@ -35,18 +35,14 @@ using test::metal::Pass_timing;
 using test::metal::Pipeline_inspector;
 using test::metal::Pipeline_metrics;
 using test::metal::Render_pass;
-using test::metal::Sample_buffer_reading;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr std::array gpu_metrics{
     Metric{.name = "*_ns", .unit = Unit::nanoseconds},
-    Metric{.name = "*_cycles"},
     Metric{.name = "*_bytes", .budget = Budget::ceiling, .unit = Unit::bytes},
     Metric{.name = "pipeline_*_instructions", .budget = Budget::instructions},
-    Metric{.name = "*_invocations", .budget = Budget::ceiling},
     Metric{.name = "residency_allocations", .budget = Budget::ceiling},
-    Metric{.name = "fragments_passed", .sampling = Sampling::context},
     Metric{.name = "max_threads_per_threadgroup", .polarity = Polarity::higher, .sampling = Sampling::context},
     Metric{.name = "simd_width", .polarity = Polarity::higher, .sampling = Sampling::context},
     Metric{.name = "occupancy_ratio", .polarity = Polarity::higher, .sampling = Sampling::context},
@@ -79,17 +75,6 @@ auto sanitized_metric_label(std::string_view raw) -> std::string {
            | std::views::transform([](char ch) { return std::isalnum(static_cast<unsigned char>(ch)) != 0 ? static_cast<char>(std::tolower(static_cast<unsigned char>(ch))) : '_'; })
            | std::ranges::to<std::string>();
 }
-
-constexpr std::array sample_counters{
-    std::pair{std::string_view{"gpu_cycles"}, &Sample_buffer_reading::total_cycles},
-    std::pair{std::string_view{"vertex_cycles"}, &Sample_buffer_reading::vertex_cycles},
-    std::pair{std::string_view{"fragment_cycles"}, &Sample_buffer_reading::fragment_cycles},
-    std::pair{std::string_view{"render_target_cycles"}, &Sample_buffer_reading::render_target_cycles},
-    std::pair{std::string_view{"compute_invocations"}, &Sample_buffer_reading::compute_invocations},
-    std::pair{std::string_view{"vertex_invocations"}, &Sample_buffer_reading::vertex_invocations},
-    std::pair{std::string_view{"fragment_invocations"}, &Sample_buffer_reading::fragment_invocations},
-    std::pair{std::string_view{"fragments_passed"}, &Sample_buffer_reading::fragments_passed},
-};
 
 auto counter_sets_summary(Counter_capabilities caps) -> std::string {
     return std::format("timestamp={},stage_utilization={},statistic={}", caps.has_timestamp ? 1 : 0, caps.has_stage_utilization ? 1 : 0, caps.has_statistic ? 1 : 0);
@@ -138,10 +123,6 @@ auto Gpu_case::open(const Compute_harness& harness,
                     const Pipeline_metrics metrics = !distinct           ? Pipeline_metrics{}
                                                      : options.inspector ? options.inspector->get().inspect_graph(compiled.front())
                                                                          : Pipeline_inspector::open(harness).inspect_graph(compiled.front());
-                    const std::optional<Sample_buffer_reading> sample_reading =
-                        distinct && options.include_counter_sample
-                            ? harness.sample_counter_pass(compiled.front()).transform([](Sample_buffer_reading reading) { return std::optional{reading}; }).value_or(std::nullopt)
-                            : std::nullopt;
                     return distinct ? std::expected<Gpu_case, std::string>{Gpu_case{
                                           harness,
                                           std::move(compiled),
@@ -150,7 +131,6 @@ auto Gpu_case::open(const Compute_harness& harness,
                                           std::move(clock),
                                           std::move(residency),
                                           metrics,
-                                          sample_reading,
                                           options,
                                       }}
                                     : std::unexpected{std::string{"Alternating frames produced equal output digests, so a skipped dispatch would pass the oracle"}};
@@ -235,12 +215,6 @@ auto Gpu_case::record_counters(benchmark::State& state, const Totals& totals, NS
     state.counters["pipeline_memory_instructions"] = benchmark::Counter{static_cast<double>(pipeline_.air.memory)};
     std::ranges::for_each(totals.spans, [&, kind = options_.mode == Commit_mode::pass_timestamps ? "pass" : "stage"](const auto& span) {
         state.counters[std::format("{}_{}_ns", kind, span.first)] = benchmark::Counter{span.second / frames_divisor};
-    });
-    std::ranges::for_each(sample_reading_, [&](const Sample_buffer_reading& reading) {
-        state.counters["sample_buffer_gpu_ns"] = benchmark::Counter{reading.gpu_ns};
-        std::ranges::for_each(sample_counters, [&](const auto& row) {
-            std::ranges::for_each(reading.*row.second, [&](std::uint64_t count) { state.counters[std::string{row.first}] = benchmark::Counter{static_cast<double>(count)}; });
-        });
     });
     const std::array workloads{
         std::pair{options_.pixels,

@@ -50,7 +50,7 @@ constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
             image_of(harness, extent, 1U, content))
             .transform([&](const auto& held) {
                 const auto& [settings, origin, bins, counts, first, second] = held;
-                const auto frame = [&](id<MTLTexture> source) -> std::ranges::range_value_t<decltype(Workload::frames)> {
+                const auto frame = [&](id<MTLTexture> source) -> std::ranges::range_value_t<decltype(Gpu_workload::frames)> {
                     return {
                         Fill{.buffer = bins},
                         Dispatch{
@@ -67,7 +67,7 @@ constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
                         },
                     };
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {frame(first), frame(second)},
                     .output = counts,
                     .pixels = extent.pixels(),
@@ -102,7 +102,7 @@ constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
                 const auto& [settings, stages, keys, even, odd, first, second] = held;
                 const std::array pair{even, odd};
                 const auto frame = [&](id<MTLTexture> source) {
-                    return std::views::indices(network.size() + 1U) | std::views::transform([&](std::size_t pass) -> std::ranges::range_value_t<std::ranges::range_value_t<decltype(Workload::frames)>> {
+                    return std::views::indices(network.size() + 1U) | std::views::transform([&](std::size_t pass) -> std::ranges::range_value_t<std::ranges::range_value_t<decltype(Gpu_workload::frames)>> {
                         return pass == 0U ? Dispatch{
                                                 .entry = "spans",
                                                 .grid = extent.size(),
@@ -118,7 +118,7 @@ constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
                                             };
                     }) | std::ranges::to<std::vector>();
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {frame(first), frame(second)},
                     .output = network.empty() ? keys : pair[(network.size() - 1U) % 2U],
                     .pixels = extent.pixels(),
@@ -134,13 +134,13 @@ constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
     run_workload(state, context, [&](const Compute_harness& harness) {
         return joined(harness.buffer(NSUInteger{4U * sizeof(std::uint32_t)}), image_of(harness, extent, 0U), image_of(harness, extent, 1U)).transform([&](const auto& held) {
             const auto& [sums, first, second] = held;
-            const auto frame = [&](id<MTLTexture> source) -> std::ranges::range_value_t<decltype(Workload::frames)> {
+            const auto frame = [&](id<MTLTexture> source) -> std::ranges::range_value_t<decltype(Gpu_workload::frames)> {
                 return {
                     Fill{.buffer = sums},
                     Dispatch{.entry = "texture_digest", .grid = extent.size(), .buffers = {{.index = 0, .buffer = sums}}, .textures = {{.index = 0, .texture = source}}},
                 };
             };
-            return Workload{
+            return Gpu_workload{
                 .frames = {frame(first), frame(second)},
                 .output = sums,
                 .pixels = extent.pixels(),
@@ -166,7 +166,7 @@ constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
     const Extent extent = extent_of(state);
     const auto per_level = static_cast<std::uint32_t>(std::countr_zero(minimum_side));
     const auto depth = (static_cast<std::uint32_t>(std::bit_width(std::max(extent.width, extent.height) - 1U)) + per_level - 1U) / per_level;
-    const auto levels = std::views::iota(1U, depth + 1U) | std::views::transform([&](std::uint32_t level) { return extent.reduced(per_level * level); }) | std::ranges::to<std::vector>();
+    const auto levels = std::views::iota(1U, depth + 1U) | std::views::transform([&](std::uint32_t level) { return extent.reduced(std::size_t{per_level} * level); }) | std::ranges::to<std::vector>();
     const std::size_t reduced_pixels = std::ranges::fold_left(levels | std::views::transform(&Extent::pixels), extent.pixels(), std::plus{});
     run_workload(state, context, [&](const Compute_harness& harness) {
         return joined(uploaded_value(harness, minimum_side / 2U),
@@ -176,7 +176,7 @@ constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
             .transform([&](const auto& held) {
                 const auto& [quads, first, second, reduced] = held;
                 const auto frame = [&](id<MTLTexture> source) {
-                    return std::views::indices(levels.size()) | std::views::transform([&](std::size_t at) -> std::ranges::range_value_t<std::ranges::range_value_t<decltype(Workload::frames)>> {
+                    return std::views::indices(levels.size()) | std::views::transform([&](std::size_t at) -> std::ranges::range_value_t<std::ranges::range_value_t<decltype(Gpu_workload::frames)>> {
                         return Dispatch{
                             .entry = "image_minimum",
                             .grid = levels[at].size(),
@@ -185,7 +185,7 @@ constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
                         };
                     }) | std::ranges::to<std::vector>();
                 };
-                return Workload{
+                return Gpu_workload{
                     .frames = {frame(first), frame(second)},
                     .output = reduced.back(),
                     .pixels = extent.pixels(),

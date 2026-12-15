@@ -24,7 +24,7 @@ const encodeTrusted = Schema.encodeEffect(Trusted);
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const main = Effect.gen(function* () {
-    const [fs, path, root] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.String('NX_WORKSPACE_ROOT')]);
+    const [fs, path, artifacts, project] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.NonEmptyString('ARTIFACTS_DIR'), Config.NonEmptyString('NX_TASK_TARGET_PROJECT')]);
     const terminal = yield* Effect.fromOption(Record.get(TERMINAL, process.platform), () => HarnessError.of({ _tag: 'Unconfigured' }, `platform ${process.platform}`));
     const folder = yield* fs.makeTempDirectoryScoped({ prefix: 'claude-code-typegen-' }).pipe(Effect.flatMap(fs.realPath));
     const mod = path.join(folder, 'mod');
@@ -75,7 +75,7 @@ const main = Effect.gen(function* () {
     );
     const written = yield* watcher.pipe(Fiber.join, Effect.raceFirst(Effect.as(session.exitStatus, Option.none())));
     yield* Effect.fromOption(written, () => HarnessError.of({ _tag: 'Failed', event: 'typegen' }, Record.keys(declarations).join(', ')));
-    const into = path.join(root, '.artifacts', 'claude-code');
+    const into = path.join(artifacts, 'claude-code', project);
     yield* fs.makeDirectory(into, { recursive: true });
     yield* Effect.forEach(Record.toEntries(declarations), ([laid, file]) => fs.copyFile(path.join(mod, laid), path.join(into, file)), { discard: true });
     yield* Effect.logInfo(`declarations: ${into}`);

@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { isAbsolute, posix, relative, resolve, sep } from 'node:path';
 import process from 'node:process';
-import { Array, Cause, Effect, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Function, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -15,6 +15,7 @@ const Server = Schema.Struct({ command: Schema.optional(Schema.String), reuseExi
 const Project = Schema.Struct({ default: Schema.Boolean, project: Schema.Struct({ ...Struct.Record(['name', 'outputDir', 'testDir'], Schema.String), testMatch: Schema.optionalKey(Schema.Unknown), webServer: Schema.Array(Server) }) }).pipe(Schema.is, Schema.declare);
 const decodeLoader = Schema.decodeUnknownEffect(
     Schema.Struct({
+        config: Schema.Struct({ defaultReporter: Schema.String }),
         configLoader: Schema.Struct({ loadConfigFromFile: Schema.declare((input: unknown): input is (file: string) => Promise<unknown> => Predicate.isFunction(input)) }),
         resolveReporterOutputPath: Schema.declare((input: unknown): input is (defaultValue: string, configDir: string, configValue: string | undefined) => string => Predicate.isFunction(input)),
         projectUtils: Schema.Struct({
@@ -30,11 +31,11 @@ const decodeReporter = Schema.decodeUnknownOption(Schema.Struct(Struct.Record(['
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const handle = Effect.fnUntraced(function* ({ workspaceRoot, entry, outputPath }: { readonly workspaceRoot: string; readonly entry: string; readonly outputPath?: string }) {
+const handle = Effect.fnUntraced(function* ({ workspaceRoot, entry, outputPath, variables = {} }: { readonly workspaceRoot: string; readonly entry: string; readonly outputPath?: string; readonly variables?: Record.ReadonlyRecord<string, string> }) {
     const pwEntry = yield* Effect.try({ try: () => createRequire(entry).resolve('@playwright/test'), catch: (cause) => new Cause.UnknownError(cause, 'resolves no @playwright/test package') });
     const pwRequire: (specifier: string) => unknown = createRequire(pwEntry);
     const modules = yield* Effect.try({ try: (): readonly unknown[] => ['playwright/lib/common', 'playwright/lib/util', 'playwright/lib/runner'].map((specifier) => pwRequire(specifier)), catch: (cause) => new Cause.UnknownError(cause, 'could not load Playwright internal modules') });
-    const { configLoader, resolveReporterOutputPath, projectUtils } = yield* decodeLoader(Object.assign({}, ...modules));
+    const { config: { defaultReporter }, configLoader, resolveReporterOutputPath, projectUtils } = yield* decodeLoader(Object.assign({}, ...modules));
     const environment = new Set<string>();
     const track = (key: string | symbol) => {
         Array.fromNullishOr(Predicate.isString(key) && !IGNORED_ENV.test(key) ? key : undefined).forEach((name) => {
@@ -42,13 +43,19 @@ const handle = Effect.fnUntraced(function* ({ workspaceRoot, entry, outputPath }
         });
         return key;
     };
+    const stated = (key: string | symbol): Option.Option<string> => (Predicate.isString(key) ? Record.get(variables, key) : Option.none());
     const full = yield* Effect.scoped(
         Effect.acquireRelease(
             Effect.sync(() => {
                 const originalEnv = process.env;
                 Reflect.deleteProperty(process, '__pw_initiator__');
                 Object.assign(process, {
-                    env: new Proxy(originalEnv, { get: (held, key): unknown => Reflect.get(held, track(key)), has: (held, key) => Reflect.has(held, track(key)), getOwnPropertyDescriptor: (held, key) => Reflect.getOwnPropertyDescriptor(held, track(key)), set: (held, key, value) => Reflect.set(held, key, value) }),
+                    env: new Proxy(originalEnv, {
+                        get: (held, key): unknown => Option.getOrElse(stated(key), () => Reflect.get(held, track(key))),
+                        has: (held, key) => Option.isSome(stated(key)) || Reflect.has(held, track(key)),
+                        getOwnPropertyDescriptor: (held, key) => Option.match(stated(key), { onSome: (value) => ({ value, writable: true, enumerable: true, configurable: true }), onNone: () => Reflect.getOwnPropertyDescriptor(held, track(key)) }),
+                        set: (held, key, value) => Reflect.set(held, key, value),
+                    }),
                 });
                 return originalEnv;
             }),
@@ -79,12 +86,14 @@ const handle = Effect.fnUntraced(function* ({ workspaceRoot, entry, outputPath }
         const folder = Option.map(Option.firstSomeOf([preset, Option.fromUndefinedOr(outputDir)]), (fallback) => resolveReporterOutputPath(fallback, configDir, outputDir));
         return { name, routes, written: Option.toArray(Option.firstSomeOf([Option.map(Option.fromUndefinedOr(decoded?.outputFile), (at) => resolve(configDir, at)), routes ? Option.none() : folder])) };
     });
+    const silent = Array.dedupe(reports.flatMap(({ name, routes, written }) => (routes || written.length > 0 ? [] : [name])));
     const allWebServers = [...webServers, ...projects.flatMap(({ project }) => project.webServer)];
     return {
         loaded: Array.dedupe([...globalSetups, ...globalTeardowns]),
-        environment: Array.dedupe([...environment]),
+        environment: Array.dedupe([...environment, ...(silent.length === 0 ? ['CI'] : [])]),
         routes: Array.dedupe(reports.flatMap(({ name, routes }) => (routes ? [name] : []))),
         reported: Array.dedupe(reports.flatMap(Struct.get('written'))),
+        quiet: Array.match(silent, { onEmpty: () => [defaultReporter], onNonEmpty: Function.identity }),
         hasWebServer: allWebServers.length > 0,
         commands: allWebServers.flatMap(({ command, reuseExistingServer, env, wait }) => (reuseExistingServer === true && wait?.stdout === undefined && wait?.stderr === undefined && Record.isEmptyRecord(env ?? {}) ? Array.fromNullishOr(command) : [])),
         suites: Iterator.zip([projects, found])

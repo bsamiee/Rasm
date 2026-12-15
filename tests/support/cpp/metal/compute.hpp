@@ -179,18 +179,6 @@ struct Counter_capabilities {
     bool at_blit_boundary;
 };
 
-struct Sample_buffer_reading {
-    double gpu_ns;
-    std::optional<std::uint64_t> total_cycles{};
-    std::optional<std::uint64_t> vertex_cycles{};
-    std::optional<std::uint64_t> fragment_cycles{};
-    std::optional<std::uint64_t> render_target_cycles{};
-    std::optional<std::uint64_t> compute_invocations{};
-    std::optional<std::uint64_t> vertex_invocations{};
-    std::optional<std::uint64_t> fragment_invocations{};
-    std::optional<std::uint64_t> fragments_passed{};
-};
-
 struct Residency_metrics {
     double residency_ns;
     NSUInteger residency_bytes;
@@ -361,8 +349,6 @@ public:
         const std::function<std::chrono::steady_clock::time_point()>& clock = std::chrono::steady_clock::now) const -> std::expected<Commit_timing, Compute_error>;
     auto dispatch(std::string_view entry, MTLSize grid, std::span<const Buffer_binding> bindings, std::optional<MTLSize> threadgroup = {}, std::span<const Texture_binding> textures = {}) const
         -> std::expected<void, Compute_error>;
-    auto sample_counter_pass(std::span<const std::variant<Kernel, Fill, Copy, Compiled_render>> commands) const -> std::expected<Sample_buffer_reading, Compute_error>;
-
     // --- [READBACK]
 
     template <typename T>

@@ -28,6 +28,7 @@
     "dependencies": {
         "@rasm/benchmark": "workspace:*",
         "@rasm/darwin": "workspace:*",
+        "@rasm/iconography": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "effect": "catalog:",

@@ -9,7 +9,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <format>
+#include <filesystem>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -97,11 +97,6 @@ struct Macho_walk {
 struct Captured_compiler {
     id<MTL4PipelineDataSetSerializer> _Nonnull serializer;
     id<MTL4Compiler> _Nonnull compiler;
-};
-
-struct Binary_archive_lookup {
-    std::uint64_t bytes{};
-    double lookup_ns{};
 };
 
 struct Air_parse_state {
@@ -285,41 +280,6 @@ auto compiled_sizes(const Compute_harness& harness, std::string_view entry, Comp
     }
 }
 
-auto binary_archive_lookup(const Compute_harness& harness, std::string_view entry, const std::function<std::chrono::steady_clock::time_point()>& clock)
-    -> std::expected<Binary_archive_lookup, Compute_error> {
-    const id<MTLDevice> device = harness.device();
-    const Temporary_archive stored{entry};
-    MTLComputePipelineDescriptor* const pipeline = [MTLComputePipelineDescriptor new];
-    const auto opened = [device](NSURL* _Nullable url) {
-        MTLBinaryArchiveDescriptor* const descriptor = [MTLBinaryArchiveDescriptor new];
-        descriptor.url = url;
-        NSError* error = nil;
-        const auto archive = [device newBinaryArchiveWithDescriptor:descriptor error:&error];
-        return present(archive, Compute_failure::pipeline, "Cannot open MTLBinaryArchive", error);
-    };
-    return present([harness.library() newFunctionWithName:ns_string(entry)], Compute_failure::function, std::format("No Metal function named {}", entry))
-        .and_then([&](id<MTLFunction> _Nonnull function) {
-            pipeline.computeFunction = function;
-            return opened(nil);
-        })
-        .and_then([&](id<MTLBinaryArchive> _Nonnull archive) {
-            NSError* error = nil;
-            const BOOL written = [archive addComputePipelineFunctionsWithDescriptor:pipeline error:&error] && [archive serializeToURL:stored.url() error:&error];
-            return require(written == YES, Compute_failure::pipeline, "Cannot serialize MTLBinaryArchive", error);
-        })
-        .and_then([&] { return opened(stored.url()); })
-        .and_then([&](id<MTLBinaryArchive> _Nonnull archive) {
-            pipeline.binaryArchives = @[ archive ];
-            NSError* error = nil;
-            const auto start = clock();
-            const auto made = [device newComputePipelineStateWithDescriptor:pipeline options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:&error];
-            const double lookup_ns = std::chrono::duration<double, std::nano>{clock() - start}.count();
-            return present(made, Compute_failure::pipeline, std::format("MTLBinaryArchive lookup missed {}", entry), error).transform([&](id<MTLComputePipelineState> _Nonnull) {
-                return Binary_archive_lookup{.bytes = stored.contents().length, .lookup_ns = lookup_ns};
-            });
-        });
-}
-
 auto compiled(id<MTL4Compiler> _Nonnull compiler, MTL4ComputePipelineDescriptor* _Nonnull descriptor, MTL4CompilerTaskOptions* _Nullable options, std::string detail)
     -> std::expected<id<MTLComputePipelineState>, Compute_error> {
     NSError* error = nil;
@@ -463,63 +423,6 @@ auto Pipeline_inspector::inspect_graph(std::span<const std::variant<Kernel, Fill
     return std::ranges::fold_left(pipelines | std::views::values, std::optional<Pipeline_metrics>{}, [&joined](const std::optional<Pipeline_metrics>& held, const Pipeline_metrics& item) {
         return std::optional{held ? joined(*held, item) : item};
     }).value_or(Pipeline_metrics{});
-}
-
-auto Pipeline_inspector::measure_compile(const Dispatch& dispatch, const std::function<std::chrono::steady_clock::time_point()>& clock, std::uint32_t cold_salt) const
-    -> std::expected<Compile_metrics, Compute_error> {
-    @autoreleasepool {
-        const id<MTLDevice> device = harness_.device();
-        Dispatch salted = dispatch;
-        std::ranges::for_each(salted.constants | std::views::take(cold_salt != 0U ? 1 : 0), [cold_salt](Function_constant& constant) { constant.value = cold_salt; });
-        const auto timed = [&](id<MTL4Compiler> _Nonnull compiler, MTL4ComputePipelineDescriptor* _Nonnull descriptor, MTL4CompilerTaskOptions* _Nullable options, std::string_view phase) {
-            const auto start = clock();
-            const auto made = compiled(compiler, descriptor, options, std::format("{} compile failed for {}", phase, dispatch.entry));
-            const double elapsed_ns = std::chrono::duration<double, std::nano>{clock() - start}.count();
-            return made.transform([elapsed_ns](id<MTLComputePipelineState>) { return elapsed_ns; });
-        };
-        return pipeline_descriptor(harness_.library(), salted).and_then([&](MTL4ComputePipelineDescriptor* _Nonnull descriptor) {
-            return capturing_compiler(device).and_then([&](const Captured_compiler& captured) {
-                const Temporary_archive stored{dispatch.entry};
-                Compile_metrics metrics{};
-                return timed(captured.compiler, descriptor, nil, "Cold")
-                    .and_then([&](double cold_ns) {
-                        metrics.cold_ns = cold_ns;
-                        return flushed(captured.serializer, stored);
-                    })
-                    .and_then([&] {
-                        const Binary_sizes sizes = archive_sizes(stored.contents());
-                        metrics.archive_bytes = sizes.archive_bytes;
-                        metrics.binary_bytes = sizes.binary_bytes;
-                        metrics.code_bytes = sizes.code_bytes;
-                        NSError* error = nil;
-                        const auto archive = [device newArchiveWithURL:stored.url() error:&error];
-                        return present(archive, Compute_failure::pipeline, "Cannot open MTL4Archive", error);
-                    })
-                    .and_then([&](id<MTL4Archive> _Nonnull archive) {
-                        MTL4CompilerTaskOptions* const options = [MTL4CompilerTaskOptions new];
-                        options.lookupArchives = @[ archive ];
-                        NSError* error = nil;
-                        const auto compiler = [device newCompilerWithDescriptor:[MTL4CompilerDescriptor new] error:&error];
-                        return present(compiler, Compute_failure::pipeline, "Cannot create MTL4Compiler", error).and_then([&](id<MTL4Compiler> _Nonnull made) {
-                            return timed(made, descriptor, options, "MTL4Archive lookup");
-                        });
-                    })
-                    .and_then([&](double archive_ns) {
-                        metrics.archive_ns = archive_ns;
-                        return dispatch.stitched || !dispatch.constants.empty() ? std::expected<Binary_archive_lookup, Compute_error>{} : binary_archive_lookup(harness_, dispatch.entry, clock);
-                    })
-                    .and_then([&](const Binary_archive_lookup& lookup) {
-                        metrics.binary_archive_bytes = lookup.bytes;
-                        metrics.binary_archive_ns = lookup.lookup_ns;
-                        return timed(captured.compiler, descriptor, nil, "Cached");
-                    })
-                    .transform([&](double cached_ns) {
-                        metrics.cached_ns = cached_ns;
-                        return metrics;
-                    });
-            });
-        });
-    }
 }
 
 }

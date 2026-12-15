@@ -30,7 +30,7 @@ Coupling and configuration constraints:
 - UXP programs extend the root `tsconfig.base.json` followed by `@rasm/uxp/tsconfig.base.json`
 - Claude hooks and tests extend `libs/typescript/ai/claude-harness/tsconfig.base.json` by relative path for Rolldown and Vitest workspace resolution
 - `@rasm/uxp/tsconfig.base.json` is published and self-contained, extending nothing outside its tarball
-- Package solution configs (`"files": []` and `references`) extend nothing and set `composite` alone, which TS6306 requires of a referenced project
+- Package solution configs (`"files": []` and `references`) extend the base, whose `composite` TS6306 requires of a referenced project and whose `outDir` holds their build info
 - Root `tsconfig.json` extends the base for `@nx/js` solution detection
 
 ## [02]-[PARALLEL_FLAGS]

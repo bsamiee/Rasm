@@ -9,10 +9,11 @@ description       = "Debugger suite: the built derang binary driving one fixture
 ignored = ["derang"] # Artifact dependency the suite reads through `CARGO_BIN_FILE_DERANG`, no source names it
 
 [package.metadata.nx]
-implicitDependencies = ["Derang.Fixture"] # The .NET fixture the suite builds at test time, whose sources hash into its tasks
+implicitDependencies = ["Derang.Fixture"] # The .NET fixture, whose sources hash into this project's tasks
 
 [package.metadata.nx.targets.test]
-inputs = [
+dependsOn = [{ projects = ["Derang.Fixture"], target = "build" }] # The suite reads the fixture's TargetPath and launches the built assembly
+inputs    = [
     "...",
     "{workspaceRoot}/flake.nix",
     "{workspaceRoot}/flake.lock",

@@ -111,34 +111,6 @@ describe('Yak and Rhino target inference', () => {
         await expect(workspace.graph(plugin, { yakCredential: 'BAD NAME' })).rejects.toSatisfy(refused(Schema.TaggedStruct('SchemaError', { stack: Schema.String.check(Schema.isPattern(/yakCredential/u)) })));
     });
 
-    it('infers Rhino host metadata and overlays Rhino host test and benchmark target settings', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                'tests/rhino/Directory.Build.props': '<Project><Import Project="$(RepositoryRoot)tests/support/dotnet/RhinoHost/RhinoHost.props" /></Project>\n',
-                'tests/rhino/Suite/Suite.Tests.csproj': '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>\n',
-                'tests/rhino/Suite/project.json': Formatter.formatJson({ name: 'Suite.Tests', targets: { 'test-host': { executor: '@rasm/nx-dotnet:test' } } }),
-                'tests/rhino/Bench/Suite.Benchmarks.csproj': '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>\n',
-                'tests/rhino/Bench/project.json': Formatter.formatJson({ name: 'Suite.Benchmarks', targets: { bench: { executor: '@rasm/nx-dotnet:bench', options: { project: 'tests/rhino/Bench/Suite.Benchmarks.csproj' } } } }),
-            })
-            .graph(plugin);
-        const suiteHost: unknown = graph.nodes['Suite.Tests']?.data.metadata?.['host'];
-        const benchHost: unknown = graph.nodes['Suite.Benchmarks']?.data.metadata?.['host'];
-
-        expect({
-            suiteHost,
-            suiteTarget: graph.nodes['Suite.Tests']?.data.targets?.['test-host'],
-            benchHost,
-            benchTags: graph.nodes['Suite.Benchmarks']?.data.tags,
-            benchTarget: graph.nodes['Suite.Benchmarks']?.data.targets?.['bench'],
-        }).toMatchObject({
-            suiteHost: 'rhino',
-            suiteTarget: { executor: '@rasm/nx-dotnet:test', cache: false, parallelism: false },
-            benchHost: 'rhino',
-            benchTags: [],
-            benchTarget: { executor: '@rasm/nx-dotnet:bench', parallelism: false, options: { project: 'tests/rhino/Bench/Suite.Benchmarks.csproj', benchHost: 'rhino' } },
-        });
-    });
-
     it('matches the YAK_TOKEN credential configured in the release workflow', async ({ workspace }) => {
         const workflow = Effect.fromResult(Yaml.parse(readFileSync(new URL('../../../../../.github/workflows/release.yml', import.meta.url), 'utf-8')));
         const {

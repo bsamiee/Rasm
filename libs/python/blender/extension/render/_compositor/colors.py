@@ -109,7 +109,6 @@ def _logarithmic(direction: PyOpenColorIO.TransformDirection) -> Outcome[NodeGro
     )
     argument = tuple(slope * point + offset for slope, point, offset in zip(lin_slope, lin_break, lin_offset))
     log_break = tuple(side * log(value, base) + shift for side, value, shift in zip(log_slope, argument, log_offset))
-    # OCIO uses the tangent at the break when the transform leaves the linear slope unset.
     linear_slope = transform.getLinearSlopeValue() if transform.isLinearSlopeValueSet() else tuple(side * slope / (value * log(base)) for side, slope, value in zip(log_slope, lin_slope, argument))
     linear_offset = tuple(held - slope * point for held, slope, point in zip(log_break, linear_slope, lin_break))
 

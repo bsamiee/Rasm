@@ -32,7 +32,7 @@ namespace rasm::bench::document {
         const auto delivered = measure(state, [&] {
             std::uint64_t rows{};
             const auto status = rasm_rhino_document_overrides_read(serial, ids.data(), ids.size(), &rows, [](void* context, const rasm_rhino_override* found, std::size_t length) {
-                *static_cast<std::uint64_t*>(context) = digest(std::span{found, length});
+                *static_cast<std::uint64_t*>(context) = digest(std::views::counted(found, static_cast<std::ptrdiff_t>(length)));
             });
             return status == rasm_rhino_status_done ? rows : std::uint64_t{};
         });

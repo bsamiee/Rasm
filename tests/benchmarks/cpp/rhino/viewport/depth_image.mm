@@ -83,8 +83,9 @@ auto expected_frame(const Frame& frame) -> bool {
     const double tolerance = 1.0e-4 * (std::fabs(across) + std::fabs(down));
     const bool sloped = std::fabs(across) <= tolerance && std::fabs(down) > 1.0e-6;
     return sloped && std::ranges::all_of(std::views::indices(std::size_t{frame.width} * frame.height), [&](std::size_t pixel) {
+        const std::size_t scanline = pixel / frame.width;
         const auto column = static_cast<double>(pixel % frame.width);
-        const auto row = static_cast<double>(pixel / frame.width);
+        const auto row = static_cast<double>(scanline);
         const double ramp = corners[0] + (column * across / (width - 1.0)) + (row * down / (height - 1.0));
         const std::uint32_t id = frame.ids[pixel];
         return std::isfinite(frame.depths[pixel])

@@ -96,7 +96,7 @@ describe('task hashes', () => {
     ])('limits build and check hashes to source inputs after editing $edited', async ({ edited, changes }, { workspace, report }) => {
         const file = 'libs/App/App.csproj';
         const bases = ['libs/App/bin', 'libs/App/obj'];
-        const before = await workspace.write({ [file]: PROJECT, [edited]: 'class Written;\n', ...report({ [file]: { bases, enforceCodeStyle: true } }) }).graph(plugin);
+        const before = await workspace.write({ [file]: PROJECT, [edited]: 'class Written;\n', ...report({ [file]: { bases } }) }).graph(plugin);
         const hashes = (graph: typeof before) => Promise.all(['build', 'check'].map((target) => hashed(workspace, { graph, project: 'App', target })));
         const prior = await hashes(before);
 

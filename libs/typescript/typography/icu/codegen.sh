@@ -183,21 +183,21 @@ declare -ar BAKED_MARKERS=(
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-mktemp -d -v work
-staging='' crate_stage=''
+work=${ mktemp -d;} staging='' crate_stage=''
 trap 'rm -rf -- "${work}" ${staging:+"${staging}"} ${crate_stage:+"${crate_stage}"}' EXIT
 root=${PWD}
 cache=${CACHE_DIR:?}/icu4x
+export ICU4X_SOURCE_CACHE=${cache}/source
 binaryen=${ em-config BINARYEN_ROOT;}
 mkdir -p "${cache}/crates"
-mktemp -d -v staging "${cache}/dist.XXXXXXXX"
+staging=${ mktemp -d "${cache}/dist.XXXXXXXX";}
 output=${staging}/dist
 mkdir "${output}"
 cd "${work}"
 icu4x-datagen --version | read -r _ version
 cached_crate=${cache}/crates/${CRATE}-${version}.crate
 [[ -f ${cached_crate} ]] || {
-    mktemp -v crate_stage "${cache}/crates/.${CRATE}-${version}.XXXXXXXX"
+    crate_stage=${ mktemp "${cache}/crates/.${CRATE}-${version}.XXXXXXXX";}
     curl --parallel --fail-early -fsSL \
         -o "${crate_stage}" "https://static.crates.io/crates/${CRATE}/${CRATE}-${version}.crate" \
         -o index "https://index.crates.io/${CRATE:0:2}/${CRATE:2:2}/${CRATE}"
@@ -241,16 +241,15 @@ CARGO_TARGET_DIR="${cache}/target" ICU4X_DATA_DIR="${work}/data" RUSTFLAGS='-Zun
     --target=wasm32-unknown-unknown \
     -- --emit "link=${output}/${CRATE}.wasm"
 "${binaryen}/bin/wasm-opt" -Oz --all-features --strip-debug "${output}/${CRATE}.wasm" -o "${output}/${CRATE}.wasm"
-mv bindings/js "${output}/lib"
 printf '%s\n' "export default { wasm_path: new URL('${CRATE}.wasm', import.meta.url) };" >"${output}/diplomat.config.mjs"
 printf '%s\n' "import { DataProvider } from './lib/index.mjs';
 const blob = new URL('dictionaries.postcard', import.meta.url);
 export const dictionaries = DataProvider.fromByteSlice(globalThis.process?.getBuiltinModule('fs').readFileSync(blob) ?? new Uint8Array(await (await fetch(blob)).arrayBuffer()));" >"${output}/dictionaries.mjs"
 printf '%s\n' "import type { DataProvider } from './lib/DataProvider.mjs';
 export declare const dictionaries: DataProvider;" >"${output}/dictionaries.d.mts"
-cd "${output}/lib"
+cd bindings/js
 fd -e d.ts -x mv -- '{}' '{.}.mts'
-"${binaryen}/bin/wasm-dis" "../${CRATE}.wasm" | rg --no-config -o '^\s*\(export "(\w+)"' -r '$1' >"${work}/exports"
+"${binaryen}/bin/wasm-dis" "${output}/${CRATE}.wasm" | rg --no-config -o '^\s*\(export "(\w+)"' -r '$1' >"${work}/exports"
 rg --no-config -o -r '$1' 'wasm\.(icu4x_\w+)' -g '*.mjs' . >"${work}/calls"
 rg --no-config -o -r '$1' "from [\"']\./([\w-]+)\.mjs[\"']" -g '!index.*' . >"${work}/imports"
 rg --no-config --files -g '*.mjs' -g '!index.mjs' . |
@@ -270,6 +269,16 @@ rg --no-config --files -g '*.mjs' -g '!index.mjs' . |
     mapfile -t dead
 rm -f -- "${dead[@]/%/.mjs}" "${dead[@]/%/.d.mts}"
 printf -v alternation '%s|' "${dead[@]}"
-sd -A "^[^\n]*[\"']\./(?:${alternation%|})\.mjs[\"'][^\n]*\n" '' index.mjs index.d.mts
+dead_statement="{ any: [{ kind: import_statement }, { kind: export_statement }], has: { field: source, regex: '^.\./(${alternation%|})\.mjs.\$' } }"
+ast-grep scan --update-all --inline-rules "id: dead-modules
+language: JavaScript
+rule: ${dead_statement}
+fix: ''
+---
+id: dead-declarations
+language: TypeScript
+rule: ${dead_statement}
+fix: ''" index.mjs index.d.mts
+mv -- "${work}/bindings/js" "${output}/lib"
 mkdir -p "${root}/dist"
 mv --exchange --no-copy -T -- "${output}" "${root}/dist"

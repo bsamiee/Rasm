@@ -2,8 +2,8 @@
 
 Taraz analyzers report C# rule violations as errors, and both packages run in one compilation:
 
-| [INDEX] | [PACKAGE]               | [COVERAGE]                                                                                                     |
-| :-----: | :---------------------- | :------------------------------------------------------------------------------------------------------------- |
+| [INDEX] | [PACKAGE]               | [COVERAGE]                                                                                                    |
+| :-----: | :---------------------- | :------------------------------------------------------------------------------------------------------------ |
 |  [01]   | `Taraz.Analyzers`       | C# expressions, declarations, state, resource ownership, LanguageExt, Thinktecture, Mapperly, and banned APIs |
 |  [02]   | `Taraz.Analyzers.Rhino` | RhinoCommon document and geometry lifetimes, Grasshopper 2, and Eto UI dispatch                               |
 

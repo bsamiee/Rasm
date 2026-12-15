@@ -44,7 +44,7 @@ struct Palette_row {
 struct Program_step {
     std::string function;
     std::vector<std::byte> record;
-    std::vector<id<MTLAllocation>> reads;
+    std::vector<id<MTLAllocation>> reads{};
 };
 
 struct Program_row {
@@ -89,7 +89,7 @@ auto threshold_tile_of(const Compute_harness& harness) -> std::expected<id<MTLTe
 }
 
 auto wavefront_of(const Compute_harness& harness, Extent extent, std::string entry, id<MTLBuffer> _Nonnull settings, id<MTLTexture> _Nonnull weights, std::vector<Texture_binding> reads)
-    -> std::expected<Workload, Compute_error> {
+    -> std::expected<Gpu_workload, Compute_error> {
     const rasm_metal_step_window window{.start = 0U, .end = static_cast<std::uint32_t>(extent.width + (weights.width * (extent.height - 1U)))};
     return uploaded_value(harness, window).and_then([&](id<MTLBuffer> steps) {
         return filter_of(harness,
@@ -106,7 +106,7 @@ auto wavefront_of(const Compute_harness& harness, Extent extent, std::string ent
 }
 
 auto scaled(std::size_t factor) {
-    return [factor](Workload workload) {
+    return [factor](Gpu_workload workload) {
         workload.complexity *= factor;
         return workload;
     };
@@ -123,7 +123,8 @@ auto uniform_step(const Compute_harness& harness, std::string function, float ma
             .function = std::move(function),
             .record = record_bytes(settings),
             .reads = thresholded ? std::vector<id<MTLAllocation>>{thresholds} : std::vector<id<MTLAllocation>>{},
-        }};
+        },
+        };
     });
 }
 
@@ -149,7 +150,8 @@ constexpr std::array program_rows{
                         .function = "posterized",
                         .record = record_bytes(Posterized_parameters{.max_code = 15.0F, .amount = 0.85F, .preserve_hue = 0.35F, .cell = 2.0F, .thresholds = table_handle(thresholds)}),
                         .reads = {thresholds},
-                    }};
+                    },
+                    };
                 });
             },
     },

@@ -24,15 +24,16 @@ Files of the C++ workspace, each the one place to edit what it owns:
 |  [14]   | `tests/benchmarks/cpp/<category>/<suite>/`     | Benchmark executables                                                        |
 |  [15]   | `tests/support/cpp/catch2/`                    | `rasm-test-catch2-main` and `rasm_test`                                      |
 |  [16]   | `tests/support/cpp/metal/`                     | `rasm-test-metal` and `rasm_test_metallib`                                   |
-|  [17]   | `tests/support/cpp/{bench,rhino,background}/`  | `rasm-bench`, `rasm-rhino-bench`, and `rasm-background`                      |
-|  [18]   | `.clang-tidy`                                  | Checks, check options, `CustomChecks` queries, `ExtraArgs`                   |
-|  [19]   | `.clang-format`                                | Format of C, C++, Objective-C, and Objective-C++                             |
-|  [20]   | `.clangd`                                      | Compile database per folder, editor diagnostics, index scope                 |
-|  [21]   | `.config/hk.pkl` step `gersemi`                | CMake format: line length, command definitions                               |
-|  [22]   | `products/developer/nx/cpp/`                   | `@rasm/nx-cpp` plugin, executors, version actions                            |
-|  [23]   | `nx.json` `@rasm/nx-cpp` rows                  | Output path, `hostPackages`, dSYM outputs of release builds                  |
-|  [24]   | `flake.nix` C++ slices and `sysroot`           | Tools, environment variables, LLVM major                                     |
-|  [25]   | `flake.lock`                                   | Forge releases of every C++ tool and the Rhino C++ SDK                       |
+|  [17]   | `tests/support/cpp/package/`                   | `test_package` and the `test_consumer` every package consumer calls          |
+|  [18]   | `tests/support/cpp/{bench,rhino,background}/`  | `rasm-bench`, `rasm-rhino-bench`, and `rasm-background`                      |
+|  [19]   | `.clang-tidy`                                  | Checks, check options, `CustomChecks` queries, `ExtraArgs`                   |
+|  [20]   | `.clang-format`                                | Format of C, C++, Objective-C, and Objective-C++                             |
+|  [21]   | `.clangd`                                      | Compile database per folder, editor diagnostics, index scope                 |
+|  [22]   | `.config/hk.pkl` step `gersemi`                | CMake format: line length, command definitions                               |
+|  [23]   | `products/developer/nx/cpp/`                   | `@rasm/nx-cpp` plugin, executors, version actions                            |
+|  [24]   | `nx.json` `@rasm/nx-cpp` rows                  | Output path, `hostPackages`, dSYM outputs of release builds                  |
+|  [25]   | `flake.nix` C++ slices and `sysroot`           | Tools, environment variables, LLVM major                                     |
+|  [26]   | `flake.lock`                                   | Forge releases of every C++ tool and the Rhino C++ SDK                       |
 
 Generated paths, which Git ignores:
 
@@ -290,11 +291,12 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` and return before `project(
 - `rasm_test(<target> [GPU] [TIMEOUT <seconds>])` registers each Catch2 case at test time as `<target>::<case>` with tags as labels
 - `rasm_test` runs each Catch2 case as its own CTest process, isolating main-loop startup, and `SKIP_IS_FAILURE` fails a skipped case
 - Suites running GPU work take `GPU`, which runs them one at a time under Metal API and shader validation, where a validation error ends the case
-- `rasm_test_metallib(<target> <output> SOURCES <files> ...)` compiles Metal through `xcrun metal` with `.config/metal.cfg` at the deployment target
+- `rasm_test_metallib(<target> [DEFINITION <macro>] SOURCES <files> ...)` compiles Metal through `xcrun metal` with `.config/metal.cfg` at the deployment target into `<target>.metallib`, which `<target>` depends on and reads through `<macro>` (`RASM_TEST_METALLIB`)
 - `rasm-test-metal` builds on arm64 macOS in the `xcode` family alone, and Metal suites run there
 - `compiler-rt::fuzzer` adds the compiler's fuzzer headers through `-idirafter`, and clang-tidy keeps its own resource headers first
 - Fuzz harnesses link `compiler-rt::fuzzer`, and their fuzzer and its test exist where `TOOLCHAIN_SANITIZERS` holds `fuzzer-no-link` (preset `asan`)
-- Package suites use `test_package` to install, relocate, and build a consumer with the tree's toolchain, then remove the fixture
+- Package suites use `test_package` to install, relocate, and build a consumer with the tree's toolchain, standards, and warning policy, then remove the fixture
+- Consumers call `test_consumer(<package> SYMBOLS <prefix>)`, which checks the relocated prefix, include inventory, interface digest, standalone headers, exports, and load commands
 - `rhino_sdk_cpp` component `Runtime` finds the Rhino app of the SDK's major release, and `rhino_sdk_cpp_Runtime_ROOT` names another
 - `RASM_REQUIRE_RHINO_RUNTIME=ON` fails a configure finding no Rhino app
 - Use `docs/Swift.md` for Metal compiler flags in `.config/metal.cfg`

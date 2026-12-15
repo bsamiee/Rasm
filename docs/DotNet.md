@@ -15,7 +15,7 @@ Files of the .NET workspace and the change each owns:
 |  [05]   | `Directory.Build.targets`                                      | Properties and items reading SDK results or project items, imports    |
 |  [06]   | `Directory.Packages.props`                                     | Central package switches and every package version                    |
 |  [07]   | `.config/dotnet/.globalconfig`                                 | Analyzer severities of every C# file                                  |
-|  [08]   | `.editorconfig` `[*.cs]` and path sections                     | C# style options, naming, severities of one path                      |
+|  [08]   | `.editorconfig` `[*.{cs,csx}]` and path sections               | C# style options, naming, severities of one path                      |
 |  [09]   | `.editorconfig` `[*.{csproj,props,targets}]`                   | BuildCheck severities (`build_check.*`)                               |
 |  [10]   | `.config/dotnet/ClangSharp.targets`                            | C header bindings generated at build                                  |
 |  [11]   | `.config/dotnet/ClangSharp.NativeLibrary.cs`                   | Native library resolver of projects setting `NativeMember`            |
@@ -29,18 +29,19 @@ Files of the .NET workspace and the change each owns:
 |  [19]   | `tests/Directory.Build.{props,targets}`                        | Kind from name, runner packages and arguments, Verify, plug-in bodies |
 |  [20]   | `tests/benchmarks/dotnet/Directory.Build.props`                | BenchmarkDotNet references, portable PDBs, generated-project settings |
 |  [21]   | `tests/support/dotnet/RhinoHost/RhinoHost.{props,targets}`     | Rhino host harness                                                    |
-|  [22]   | Hosted suite or benchmark folder `Directory.Build.props`       | Parent import, then harness import                                    |
-|  [23]   | Debugger fixture folder `Directory.Build.props`                | `Debug` configuration of debugger fixtures                            |
-|  [24]   | `libs/dotnet/rhino/Rasm.RhinoCommon/buildTransitive/`          | Plug-in layout, icons, Yak manifest, `Rasm.RhinoCommon.globalconfig`  |
-|  [25]   | `libs/dotnet/rhino/Rasm.Grasshopper/buildTransitive/`          | Grasshopper shell of plug-ins referencing it                          |
-|  [26]   | `libs/dotnet/graphics/Rasm.Metal/buildTransitive/`             | Metal library compile, embed, and `AnalyzeMetal`                      |
-|  [27]   | `products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/`     | `.rui` of plug-ins declaring toolbars or menus, `RUI` diagnostics     |
-|  [28]   | `libs/dotnet/rhino/Rasm.RhinoCommon.Shells/`                   | Plug-in shell generator `Rasm.RhinoCommon` packs under `analyzers/`   |
-|  [29]   | `products/developer/roslyn/Taraz.Analyzers/AnalyzerReleases.*` | Released and unreleased analyzer rules                                |
-|  [30]   | `<project>/<Name>.csproj`                                      | `Version`, `Description`, references, settings of one project         |
-|  [31]   | `<project>/packages.lock.json`                                 | Resolved package graph, written by restore alone                      |
-|  [32]   | `products/developer/nx/dotnet/`                                | `@rasm/nx-dotnet` plugin, executors, `MsbuildAnalyzer`                |
-|  [33]   | `products/developer/nx/rhino/`                                 | `@rasm/nx-rhino` plugin: Yak pack, install, push, registry versions   |
+|  [22]   | `tests/support/dotnet/MetalHost/MetalHost.props`               | Metal macOS app on `osx-arm64` SDK hosts, unhosted library elsewhere  |
+|  [23]   | Hosted suite or benchmark folder `Directory.Build.props`       | Parent import, then harness import                                    |
+|  [24]   | Debugger fixture folder `Directory.Build.props`                | `Debug` configuration of debugger fixtures                            |
+|  [25]   | `libs/dotnet/rhino/Rasm.RhinoCommon/buildTransitive/`          | Plug-in layout, icons, Yak manifest, `Rasm.RhinoCommon.globalconfig`  |
+|  [26]   | `libs/dotnet/rhino/Rasm.Grasshopper/buildTransitive/`          | Grasshopper shell of plug-ins referencing it                          |
+|  [27]   | `libs/dotnet/graphics/Rasm.Metal/buildTransitive/`             | Metal library compile, embed, and `AnalyzeMetal`                      |
+|  [28]   | `products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/`     | `.rui` of plug-ins declaring toolbars or menus, `RUI` diagnostics     |
+|  [29]   | `libs/dotnet/rhino/Rasm.RhinoCommon.Shells/`                   | Plug-in shell generator `Rasm.RhinoCommon` packs under `analyzers/`   |
+|  [30]   | `products/developer/roslyn/Taraz.Analyzers/AnalyzerReleases.*` | Released and unreleased analyzer rules                                |
+|  [31]   | `<project>/<Name>.csproj`                                      | `Version`, `Description`, references, settings of one project         |
+|  [32]   | `<project>/packages.lock.json`                                 | Resolved package graph, written by restore alone                      |
+|  [33]   | `products/developer/nx/dotnet/`                                | `@rasm/nx-dotnet` plugin, executors, `MsbuildAnalyzer`                |
+|  [34]   | `products/developer/nx/rhino/`                                 | `@rasm/nx-rhino` plugin: Yak pack, install, push, registry versions   |
 
 Placement rules:
 - Properties every project reads go in root props, and properties or items reading SDK results or project items go in root targets
@@ -82,7 +83,8 @@ Nix and NuGet ownership:
 - Nix SDK is read-only, and `dotnet workload` writes into `DOTNET_CLI_HOME` for each feature band holding a `userlocal` marker
 - Install `wasm-tools-net11` from Microsoft's daily feed for the .NET 12 preview SDK's `Microsoft.NET.Runtime.MonoTargets.Sdk.net11` import on macOS
 - Metal apps run on CoreCLR
-- `flake.lock` is an input of the ClangSharp toolchain probe, and a Forge update regenerates bindings
+- Forge's ClangSharp patches bind `flag_enum` as `[Flags]` and escape keyword enum members, and the Windows SDK action applies them too
+- Each binding set writes `<Set>.inputs` from `ClangSharpPInvokeGenerator --version` and its arguments, so a ClangSharp or LLVM update regenerates it
 
 ## [03]-[MANIFESTS]
 
@@ -116,7 +118,7 @@ Projects inherit `TargetFramework` and state one only where it departs from `Rep
 |  [01]   | Library or plug-in Rhino loads        | `$(RepoTargetFramework)` from root props                                |
 |  [02]   | Tool running on SDK's own runtime     | `$(BundledNETCoreAppTargetFramework)`                                   |
 |  [03]   | Roslyn component                      | `netstandard2.0` from `products/developer/roslyn`                       |
-|  [04]   | Metal suite or benchmark, a macOS app | `net11.0-macos` where `NETCoreSdkRuntimeIdentifier` is `osx-arm64`      |
+|  [04]   | Metal suite or benchmark, a macOS app | `net11.0-macos` on `osx-arm64` SDK hosts from `MetalHost.props`         |
 |  [05]   | In-process Rhino suite or benchmark   | `$(RepoTargetFramework)` and its `-windows` form from `RhinoHost.props` |
 
 Project file rules:
@@ -210,7 +212,7 @@ Facts the files cannot show:
 
 ## [05]-[TARGETS]
 
-`@rasm/nx-dotnet` infers projects from `**/*.{csproj,fsproj,vbproj,slnx,sln}` through one MSBuild evaluation, and `@rasm/nx-rhino` adds the Yak targets of `.rhp` and `.gha` plug-ins:
+`@rasm/nx-dotnet` infers projects from `**/*.{csproj,fsproj,vbproj,slnx,sln}` through one MSBuild evaluation, and `@rasm/nx-rhino` runs the same `MsbuildAnalyzer` to add Yak targets to publishable `.rhp` and `.gha` plug-ins:
 
 | [INDEX] | [TARGET]             | [PROJECTS]                                 | [RUNS]                                                       |
 | :-----: | :------------------- | :----------------------------------------- | :----------------------------------------------------------- |
@@ -228,7 +230,7 @@ Facts the files cannot show:
 
 Graph evaluation:
 - `MsbuildAnalyzer` evaluates every project in one process, registering the MSBuild of the SDK on `PATH`
-- Inside the workspace the plugin builds `MsbuildAnalyzer` with incremental `dotnet build` on graph load, and a package runs its packaged DLL
+- Inside the workspace the plugins publish `MsbuildAnalyzer` into Nx workspace data once per source digest, and a package runs its packaged DLL
 - `RunAnalyzers=false` drops the source-built `Taraz.Analyzers` references from that build, so a broken analyzer leaves the graph intact
 - `NX_DOTNET_PROJECT_GRAPH_TIMEOUT` sets the analyzer time limit in seconds
 - Edits to an ancestor `*.props`, `*.targets`, `global.json`, or `NuGet.config` of a project rebuild its graph node
@@ -289,7 +291,7 @@ Rhino host harness:
 - Headless and Interface test runs collect a hang dump when a native call stops responding
 
 Other hosts and benchmarks:
-- Metal suite sets `TestHost` `metal` and builds a self-contained macOS app on `osx-arm64` SDK hosts, elsewhere a library with no lock file
+- Metal suite sets `TestHost` `metal`, and `MetalHost.props` builds it as an app on `osx-arm64` SDK hosts and a lock-free library elsewhere
 - Benchmarks sit at `tests/benchmarks/dotnet/<category>/<Assembly>/<Assembly>.Benchmarks.csproj`
 - Benchmark folder props add BenchmarkDotNet and `Rasm.Benchmarking`
 - BenchmarkDotNet writes `<benchmark>/.bdn/<id>/gen.csproj`, which the folder props release from lock files and documentation

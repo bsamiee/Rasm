@@ -11,6 +11,7 @@ use linesweeper::FillRule;
 use rasm_drafting::{Annotation, Base, Definition, DraftingError, Fit, Instance, Label, Layer, Lookup, Mention, Note, Reference, Set, Sheet, Usage, Viewport, compose, draw, raster};
 use rasm_drawing::pages::{self, Destination, Scale};
 use rasm_drawing::{Element, Path, Placement, Region, Resolution, ResolutionError, Visibility};
+use rasm_testing::PNG_1X1;
 use rstest::rstest;
 use strict_num::NormalizedF64;
 use uom::si::f64::LinearNumberDensity;
@@ -55,7 +56,7 @@ fn assert_wiped(elements: &[Element], y: f64, expected: &[(f64, f64)]) {
 )]
 fn raster_placement_matches_the_fit_bounds(#[case] fit: Result<Fit, ResolutionError>, #[case] expected: [f64; 4]) -> Result<(), Failure> {
     let style = default_style()?;
-    let png = Arc::<[u8]>::from(include_bytes!("../../../../support/rust/testing/fixtures/pixel.png").as_slice());
+    let png = Arc::<[u8]>::from(PNG_1X1);
     let placement = match raster(png, fit?, style.unit, NormalizedF64::ONE)? {
         Element::Placed { placement, .. } => Ok(placement),
         Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Stroke { .. } | Element::Clip { .. } => Err(Failure::Missing(Missing::PlacedRaster)),

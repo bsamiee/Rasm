@@ -5,6 +5,7 @@ import { build } from '@rasm/nx-dotnet/executors/build/executor';
 import { runCommands } from '@rasm/nx/executors/run/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { vitestConfig } from '@rasm/testing/vitest';
+import { Schema } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/analyzer';
 
@@ -12,15 +13,22 @@ import { test } from '#/analyzer';
 
 const ACCESSIBILITY = 'root = true\n\n[*.cs]\ndotnet_style_require_accessibility_modifiers = always\ndotnet_diagnostic.IDE0040.severity = warning\n';
 const DEPENDENCY = 'namespace Nested;\n\nstatic class Dependency;\n';
+const FRAMEWORKS = ['net10.0', 'net11.0'] as const;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Commands = Schema.Struct({ commands: Schema.Array(Schema.NonEmptyArray(Schema.String)) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const style = (file: string, framework: string) => ['dotnet', 'format', 'style', '--verify-no-changes', '--no-restore', file, '--framework', framework];
+const mode = (configuration: string) => ({ configuration, packed: '', outputs: [], published: [], documents: [], testFrameworks: [] });
 const project = (references: readonly string[]) => `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n  <ItemGroup>\n${references.map((reference) => `    <ProjectReference Include="${reference}" />\n`).join('')}  </ItemGroup>\n</Project>\n`;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('format project', { timeout: vitestConfig.long.testTimeout }, () => {
-    test('checks unused imports and implicit locals through the compiler once and lets fix run on a failing project', async ({ workspace }) => {
+    test('reports unused imports and implicit locals through the build that check depends on, and lets fix run on a failing project', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 '.editorconfig': 'root = true\n\n[*.cs]\ndotnet_diagnostic.IDE0005.severity = error\ndotnet_diagnostic.IDE0008.severity = error\n',
@@ -55,6 +63,7 @@ describe('format project', { timeout: vitestConfig.long.testTimeout }, () => {
                 'shared/Linked.cs': unformatted,
             })
             .graph(plugin, { formatTempDir: '.cache/dotnet-format' });
+        await workspace.execute(build, { graph, project: 'a', target: 'build' });
 
         await expect(workspace.execute(runCommands, { graph, project: 'a', target: 'check' })).rejects.toThrow(/exited 2/u);
 
@@ -84,13 +93,29 @@ describe('format project', { timeout: vitestConfig.long.testTimeout }, () => {
         const graph = await workspace
             .write({
                 '.editorconfig': ACCESSIBILITY,
-                'a/a.csproj': '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net10.0;net11.0</TargetFrameworks><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup><ItemGroup><Compile Include="$(TargetFramework).cs" /></ItemGroup></Project>\n',
+                'a/a.csproj': `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>${FRAMEWORKS.join(';')}</TargetFrameworks><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup><ItemGroup><Compile Include="$(TargetFramework).cs" /></ItemGroup></Project>\n`,
                 'a/net10.0.cs': 'namespace A;\n\ninternal static class ForTen;\n',
                 'a/net11.0.cs': 'namespace A;\n\nstatic class ForEleven;\n',
             })
             .graph(plugin);
+        const { commands } = Schema.decodeUnknownSync(Commands)(graph.nodes['a']?.data.targets?.['check']?.options);
+        await workspace.execute(build, { graph, project: 'a', target: 'build' });
 
+        expect(commands).toStrictEqual(FRAMEWORKS.map((framework) => style('a/a.csproj', framework)));
         await expect(workspace.execute(runCommands, { graph, project: 'a', target: 'check' })).rejects.toThrow(/exited 2/u);
-        await expect(runCommands({ commands: [['dotnet', 'format', 'style', '--verify-no-changes', 'a/a.csproj', '--framework', 'net10.0']] }, workspace.context({ graph, project: 'a', target: 'check' }))).resolves.toStrictEqual({ success: true });
+        await expect(runCommands({ commands: commands.filter((command) => command.includes('net10.0')) }, workspace.context({ graph, project: 'a', target: 'check' }))).resolves.toStrictEqual({ success: true });
+    });
+
+    test('runs dotnet format style per target framework, then each NxCheckTarget, in one configuration per declared mode', async ({ workspace, report }) => {
+        const file = 'a/a.csproj';
+        const graph = await workspace.write({ [file]: '<Project Sdk="Microsoft.NET.Sdk" />\n', ...report({ [file]: { frameworks: FRAMEWORKS, checks: ['ValidatePackage'], declared: [mode('Debug'), mode('Release')] } }) }).graph(plugin);
+        const commands = (configuration: string) => [...FRAMEWORKS.map((framework) => style(file, framework)), ['dotnet', 'msbuild', file, '-t:ValidatePackage', `-p:Configuration=${configuration}`]];
+
+        expect(graph.nodes['a']?.data.targets?.['check']).toMatchObject({
+            executor: '@rasm/nx:run',
+            dependsOn: ['build'],
+            options: { commands: commands('Debug') },
+            configurations: { debug: { commands: commands('Debug') }, release: { commands: commands('Release') } },
+        });
     });
 });

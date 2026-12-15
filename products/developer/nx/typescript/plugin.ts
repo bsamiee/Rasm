@@ -2,13 +2,14 @@ import { existsSync } from 'node:fs';
 import { join, posix, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { pathToFileURL } from 'node:url';
-import { detectPackageManager, escapeGlob, getPackageManagerCommand, readJsonFile, type TargetConfiguration, type TargetDependencyConfig } from '@nx/devkit';
+import { detectPackageManager, escapeGlob, getPackageManagerCommand, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getCatalogManager, getLockFileName, hashObject, isRelativePath, type PackageJson } from '@nx/devkit/internal';
 import { evaluate } from '@rasm/nx/evaluate';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, Function, Match, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { Tsconfig } from '#/tsconfig';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -44,6 +45,7 @@ const Options = Schema.Struct({
     ...Struct.Record(['outputPath', 'oxlintConfig', 'stylelintConfig', 'knipConfig', 'jscpdConfig'], Schema.optionalKey(Schema.NonEmptyString)),
     compiler: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('typescript'))),
     supported: Schema.optionalKey(Schema.Struct({ package: Schema.NonEmptyString, file: Schema.NonEmptyString, path: Schema.Array(Schema.String) })),
+    benchHarness: Schema.optionalKey(Schema.Struct({ package: Schema.NonEmptyString, entry: Schema.NonEmptyString })),
 });
 const KnipPlugins = Schema.Struct({
     Plugins: Schema.Record(
@@ -370,8 +372,8 @@ const plugin = Plugin({
             },
         });
         const synced = NxWorkspace.findManifest('@nx/js', base) === undefined ? {} : { syncGenerators: ['@nx/js:typescript-sync'] };
-        const dependsOnFor = (generated: string | TargetDependencyConfig = `^${targetName('codegen')}`): (string | TargetDependencyConfig)[] => ['...', targetName('codegen'), targetName('typegen'), generated, `^${targetName('typegen')}`, `^${targetName('build')}`];
-        const tscCheckRow = (program: { readonly commands: readonly Array.NonEmptyReadonlyArray<string>[]; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly informed: readonly string[] }, cwd: string, dependsOn: NonNullable<TargetConfiguration['dependsOn']>): Plugin['TargetRow'] => ({
+        const dependsOn = ['...', targetName('codegen'), targetName('typegen'), `^${targetName('codegen')}`, `^${targetName('typegen')}`, `^${targetName('build')}`];
+        const tscCheckRow = (program: { readonly commands: readonly Array.NonEmptyReadonlyArray<string>[]; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly informed: readonly string[] }, cwd: string): Plugin['TargetRow'] => ({
             verb: 'check',
             tool: 'tsc',
             technology: 'typescript',
@@ -398,7 +400,6 @@ const plugin = Plugin({
                 const published = root !== '.' && manifest !== undefined && isPublishable(manifest);
                 const publint = published ? NxWorkspace.findManifest('publint', join(workspaceRoot, root, MANIFEST)) : undefined;
                 const linted = activeSub ? Option.flatMap(linter, (forProject) => forProject(root)) : Option.none();
-                const dependsOn = dependsOnFor();
                 const checkDependsOn = emitting ? [...dependsOn, targetName('build')] : dependsOn;
                 const stylelint = stylelintTargets(root, checkDependsOn, Option.isSome(linted));
                 const targets: readonly Plugin['TargetRow'][] = [
@@ -422,7 +423,7 @@ const plugin = Plugin({
                           ]
                         : []),
                     ...(emitting && published ? [{ verb: 'pack', target: { dependsOn: ['...', targetName('build')] } satisfies TargetConfiguration }] : []),
-                    ...(activeSub && !emitting ? [tscCheckRow(program, root, dependsOn)] : []),
+                    ...(activeSub && !emitting ? [tscCheckRow(program, root)] : []),
                     ...Option.toArray(linted).flatMap((data) => oxlintRows(data, { checkDependsOn, fixDependsOn: dependsOn, inputs: Plugin.joinInputs([...program.inputs, ...data.inputs]), splitFix: Option.isSome(stylelint.fix), fixDescription: 'Applies oxlint fixes to files of the project folder' })),
                     ...(publint !== undefined && manifest !== undefined ? [publintRow(root, manifest)] : []),
                     ...Option.toArray(stylelint.check),
@@ -458,8 +459,7 @@ const plugin = Plugin({
                         ),
                 });
                 const foreign = packageEntries.flatMap(({ root, manifest }) => (manifest.name !== undefined && isForeignRoot(root) ? [`!${manifest.name}`] : []));
-                const codegen = targetName('codegen');
-                const generated = packageEntries.some(({ root, manifest }) => manifest.nx?.targets?.[codegen] !== undefined && !isForeignRoot(root)) ? { projects: ['*', ...foreign], target: codegen } : `^${codegen}`;
+                const workspaces = packageEntries.flatMap(({ root, manifest }) => (manifest.name !== undefined && !isForeignRoot(root) ? [manifest.name] : []));
                 const rootManifest = manifestOf('.');
                 const allWorkspaceDeps = new Set([rootManifest, ...packageEntries.values().map(Struct.get('manifest'))].flatMap((manifest) => Option.match(decodeDependencies(manifest), { onNone: Array.empty<string>, onSome: (deps) => NxWorkspace.Dependencies.names(deps) })));
                 const knip = yield* UndefinedOr.match(NxWorkspace.findManifest('knip', base), {
@@ -493,7 +493,7 @@ const plugin = Plugin({
                                         target: {
                                             executor: 'nx:run-commands',
                                             options: { command: ['knip', '--cache', '--cache-location', '.cache/knip', ...Array.fromNullishOr(context.options.knipConfig).flatMap((at) => ['--config', at]), ...foreign.flatMap((w) => ['--workspace', w])], cwd: '.' },
-                                            dependsOn: [generated],
+                                            dependsOn: Array.match(workspaces, { onEmpty: Array.empty, onNonEmpty: (projects) => [{ projects, target: targetName('codegen') }] }),
                                             cache: true,
                                             inputs: [
                                                 '{workspaceRoot}/**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc,json5}',
@@ -512,17 +512,16 @@ const plugin = Plugin({
                 const rootProgram = yield* UndefinedOr.match(programs[TSCONFIG], { onUndefined: () => Effect.succeedNone, onDefined: (result) => result.pipe(Effect.fromResult, Effect.asSome) });
                 const rootOxlint = Option.flatMap(linter, (forProject) => forProject('.'));
                 const prune: Array.NonEmptyReadonlyArray<string> = [manager, ...row.prune];
-                const rootDependsOn = dependsOnFor(generated);
                 return {
                     projects: {
                         '.': {
                             metadata: { technologies: ['typescript', manager] },
                             targets: [
                                 ...Option.filter(rootProgram, ({ commands, outputs }) => commands.length > 0 && outputs.length === 0).pipe(
-                                    Option.map((program) => tscCheckRow(program, '.', rootDependsOn)),
+                                    Option.map((program) => tscCheckRow(program, '.')),
                                     Option.toArray,
                                 ),
-                                ...Option.toArray(rootOxlint).flatMap((data) => oxlintRows(data, { checkDependsOn: rootDependsOn, fixDependsOn: rootDependsOn, inputs: Plugin.joinInputs(data.inputs), splitFix: false, fixDescription: 'Applies oxlint fixes to files outside every other TypeScript project' })),
+                                ...Option.toArray(rootOxlint).flatMap((data) => oxlintRows(data, { checkDependsOn: dependsOn, fixDependsOn: dependsOn, inputs: Plugin.joinInputs(data.inputs), splitFix: false, fixDescription: 'Applies oxlint fixes to files outside every other TypeScript project' })),
                                 ...Option.match(knip, { onNone: Array.empty, onSome: ({ row: knipRow }) => [knipRow] }),
                                 ...Option.toArray(jscpd),
                                 context.upgrade({
@@ -567,7 +566,11 @@ const plugin = Plugin({
                 const platforms = manifest === undefined ? [] : platformsOf(root);
                 const hasTs = tsRoots.has(root);
                 const publint = publishable && !hasTs ? NxWorkspace.findManifest('publint', join(workspaceRoot, file)) : undefined;
-                const stylelint = hasTs ? emptyStylelint : stylelintTargets(root, dependsOnFor(), false);
+                const harness = Option.fromUndefinedOr(context.options.benchHarness).pipe(
+                    Option.filter(({ package: library }) => manifest !== undefined && Option.exists(decodeDependencies(manifest), (deps) => NxWorkspace.Dependencies.names(deps).includes(library))),
+                    Option.map(Struct.get('entry')),
+                );
+                const stylelint = hasTs ? emptyStylelint : stylelintTargets(root, dependsOn, false);
                 const cloudflare = posix.join(root, 'cloudflare.config.ts');
                 const config = join(workspaceRoot, cloudflare);
                 const worker = existsSync(config)
@@ -653,6 +656,19 @@ const plugin = Plugin({
                         Option.map(({ target }) => ({ verb: 'typegen', technology: 'cloudflare', target })),
                         Option.toArray,
                     ),
+                    ...Option.toArray(Option.filter(harness, (entry) => existsSync(join(workspaceRoot, root, entry)))).map((entry) =>
+                        Plugin.bench(context, {
+                            executor: 'nx:run-commands',
+                            description: `Measures the suites of benchmark harness ${entry} against the committed baseline`,
+                            help: `node ${entry} --help`,
+                            options: { command: ['node', entry], cwd: root },
+                            configurations: {
+                                ...Record.fromIterableWith(['update', 'smoke'], (mode) => [mode, { args: [`--mode=${mode}`] }]),
+                                'update-force': { args: ['--mode=update', '--forceBaselineReset'] },
+                                paired: { args: [`--base-ref=${getBaseRef(context.nxJsonConfiguration)}`] },
+                            },
+                        }),
+                    ),
                 ];
                 const technologies = [...(hasTs && manifest !== undefined ? ['typescript'] : []), ...(publishable ? ['npm'] : []), ...worker.pipe(Option.as('cloudflare'), Option.toArray)];
                 return {
@@ -668,6 +684,7 @@ const plugin = Plugin({
                         ...stylelint.sources,
                         ...Option.toArray(worker).flatMap(({ sources }) => sources.map(escapeGlob)),
                     ]),
+                    listings: Option.toArray(harness).map((entry) => escapeGlob(posix.join(root, entry))),
                     installed: Array.dedupe([...Option.toArray(worker).flatMap(Struct.get('installed')), ...stylelint.installed, ...Array.fromNullishOr(publint)]),
                 };
             }),

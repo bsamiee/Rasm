@@ -129,7 +129,6 @@ local typescript =
 local typescriptInputs =
   List("**/tsconfig*.json", "**/package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml")
 local clangFormatConfig = "**/{.clang-format,_clang-format}"
-local checkDependsKeep = Set("pmd")
 
 fail_fast = false
 recheck_after_fix = true
@@ -143,7 +142,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
   ["lint"] {
     ["ast-grep"] = new Dependent {
       glob =
-        "**/*.{sh,bash,c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,m,mm,metal,cs,java,json,py,py3,pyi,swift,swiftinterface,yml,yaml}"
+        "**/*.{sh,bash,c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,m,mm,metal,cs,csx,java,json,py,py3,pyi,swift,swiftinterface,yml,yaml}"
       exclude = List("**/pnpm-lock.yaml", "**/packages*.lock.json")
       cache = true
       recheck_on =
@@ -908,13 +907,23 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
 
 // --- [STEPS] ---------------------------------------------------------------------------
 
-local function buildSteps(includeDepends: Boolean): Mapping<String, Step> = new {
-  for (lane, members in lanes) {
-    for (name, step in members) {
+local members: Map<String, Step> =
+  lanes.toMap().values.fold(Map(), (all, lane) -> all + lane.toMap())
+
+local function writes(name: String): Boolean =
+  let (check = members.getOrNull(name)?.check) check is CommandSpec && check.effect == "write"
+
+local function buildSteps(fix: Boolean): Mapping<String, Step> = new {
+  for (lane, steps in lanes) {
+    for (name, step in steps) {
       [name] = (step) {
         profile_condition =
           if (lane == "local") "not profile('ci')" else "not profile('ci') or profile('\(lane)')"
-        depends = if (includeDepends || checkDependsKeep.contains(name)) step.depends else List()
+        depends =
+          let (
+            named = if (step.depends is String) List(step.depends) else step.depends as List<String>
+          )
+            if (fix) named else named.filter((dependency) -> writes(dependency))
       }
     }
   }

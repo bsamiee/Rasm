@@ -146,9 +146,11 @@ const Tsconfig = {
                                 const scripts = isNoEmit || options.emitDeclarationOnly === true ? [] : [join(emitBase, `**/*.{js,cjs,mjs,jsx}${options.sourceMap === true ? '{,.map}' : ''}`), ...(distinctOut && resolveJson ? [join(emitBase, '**/*.json')] : [])];
                                 const declarations = isNoEmit || (options.declaration !== true && !isComposite) ? [] : [join(options.declarationDir ?? emitBase, `**/*.{d.ts,d.cts,d.mts}${options.declarationMap === true ? '{,.map}' : ''}`)];
                                 const emitted = [...scripts, ...declarations].map(relativize);
-                                const emitTarget = options.outDir === undefined ? (options.declarationDir ?? configDir) : emitBase;
-                                const infoDir = isNoEmit ? configDir : emitTarget;
-                                const informed = options.incremental === true || isComposite ? [relativize(options.tsBuildInfoFile ?? join(infoDir, `${basename(file, '.json')}.tsbuildinfo`))] : [];
+                                const named = join(configDir, basename(file, '.json'));
+                                const informed =
+                                    options.incremental === true || isComposite
+                                        ? [relativize(options.tsBuildInfoFile ?? `${UndefinedOr.match(options.outDir, { onUndefined: () => named, onDefined: (out) => (options.rootDir === undefined ? join(out, basename(named)) : resolve(out, relative(options.rootDir, named))) })}.tsbuildinfo`)]
+                                        : [];
                                 const cleared = Array.isReadonlyArrayEmpty(emitted) || [emitBase, options.declarationDir ?? emitBase].some((at) => NxWorkspace.isContained(relative(at, configDir))) ? [] : emitted;
                                 const excludeDir = (dir: string | undefined) => UndefinedOr.match(dir, { onUndefined: Array.empty<string>, onDefined: (at) => (normalizePath(at) === normalizePath(configDir) ? [] : Option.toArray(toExcludeGlob(workspaceRoot, at)).map((g) => `!{workspaceRoot}/${g}`)) });
                                 return { emitted, informed, cleared, outputExcludes: [...excludeDir(options.outDir), ...excludeDir(options.declarationDir), ...informed.map((at) => `!${NxWorkspace.fileset(at)}`)] };

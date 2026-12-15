@@ -290,6 +290,7 @@ Placement:
 - Each step sits under one CI profile, and steps under `local` (`oxlint`, `tsc`, `metal`) run outside profile `ci`, as Nx `check` owns them in CI
 - `check` exits nonzero on any finding, and `fix` writes only files whose content changes
 - Steps whose configuration decides results of unchanged files list it in `recheck_on`
+- Hook `check` keeps a step's `depends` only on steps whose check writes files (`pmd` reads `javac` classes), and hook `fix` keeps every `depends`
 - Tools skip paths their own configuration ignores when `hk` passes them
 - Steps derive an `exclude` from a tool's configuration only where the tool fails a run whose every file it ignores (`oxfmt`)
 - `cache = true` sits on steps whose result reads their files and `recheck_on` inputs alone, as `hk` keys a passed check on those contents

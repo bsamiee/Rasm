@@ -111,8 +111,7 @@
         "baseRef": {
             "type": "string",
             "minLength": 1,
-            "description": "Ref whose merge base with HEAD a paired run measures as its base",
-            "default": "origin/main"
+            "description": "Ref whose merge base with HEAD a paired run measures as its base, defaulting to the nx.json base"
         },
         "__unparsed__": {
             "type": "array",

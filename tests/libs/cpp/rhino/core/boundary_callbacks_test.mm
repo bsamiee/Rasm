@@ -3,7 +3,9 @@
 #endif
 
 #include <CoreFoundation/CFRunLoop.h>
+#include <Foundation/NSArray.h>
 #include <Foundation/NSException.h>
+#include <Foundation/NSValue.h>
 #include <Foundation/NSString.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -99,7 +101,7 @@ auto refused() -> std::expected<int, Refusal> { return std::unexpected{Refusal::
 
 [[noreturn]] auto unknown_failure() -> std::expected<int, Refusal> { std::rethrow_exception(std::make_exception_ptr(79)); }
 
-[[noreturn]] auto objc_failure() -> std::expected<int, Refusal> { @throw [NSException exceptionWithName:@"TestFailure" reason:@"foreign failure" userInfo:nil]; }
+auto objc_failure() -> std::expected<int, Refusal> { return [[NSArray<NSNumber*> array] objectAtIndex:1].intValue; }
 
 auto callbacks(Callback_state& state) -> Callbacks {
     return {
@@ -304,7 +306,7 @@ TEST_CASE("posted work runs on the main loop in order even when an earlier task 
             const std::scoped_lock guard{observed->lock};
             observed->on_main_thread = CFRunLoopGetCurrent() == CFRunLoopGetMain();
             observed->ids.push_back(29);
-            static_cast<void>(standard_failure());
+            std::rethrow_exception(std::make_exception_ptr(std::runtime_error{"foreign failure"}));
         });
         rasm::rhino::post([observed] {
             const std::scoped_lock guard{observed->lock};

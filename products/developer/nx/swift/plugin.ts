@@ -206,7 +206,7 @@ const plugin = Plugin({
     nodes: (_missed, context) =>
         platform === 'darwin'
             ? Effect.gen(function* () {
-                  const { options, workspaceRoot, configFiles, glob, relativize, executor, targetName, resolveOutput, publish, readDeclaredTargets } = context;
+                  const { options, workspaceRoot, configFiles, glob, relativize, executor, targetName, resolveOutput, publish } = context;
                   const fs = yield* FileSystem.FileSystem;
                   const runTarget = (technology: ProjectPart['technology'], verb: string, target: TargetConfiguration): TargetRow => ({ verb, technology, target: { executor: executor('run'), cache: true, ...target } });
                   const allFiles = new Set(configFiles);
@@ -237,6 +237,8 @@ const plugin = Plugin({
                       const isWs = extname(path) === '.xcworkspace';
                       const packaging = Array.dedupe(schemes.filter((s) => isWs && s.containers.some(isPackagePath)).map(Struct.get('name')));
                       const ownerWorkspaces = xcodeReport.report.containers.filter((e) => extname(e.path) === '.xcworkspace' && e.projects.includes(path));
+                      const root = isWs ? path : dirname(path);
+                      const documents = container.buildFiles.filter((at) => NxWorkspace.isContained(at) && extname(at) === '.icon');
                       return {
                           ...container,
                           inputs: [...container.inputs, ...xcconfigOverride],
@@ -246,7 +248,9 @@ const plugin = Plugin({
                               .filter(isPackagePath)
                               .map((at) => resolve(workspaceRoot, at)),
                           file: markerOf(path),
-                          root: isWs ? path : dirname(path),
+                          root,
+                          documents,
+                          masters: Array.isReadonlyArrayNonEmpty(documents) ? [join(root, 'icons')] : [],
                           name: Predicate.isTupleOf(packaging, 1) ? packaging[0] : basename(path, extname(path)),
                           built: Predicate.isTupleOf(ownerWorkspaces, 1) ? ownerWorkspaces[0].path : path,
                       };
@@ -383,8 +387,9 @@ const plugin = Plugin({
                           const resolvedLock = hasRemote ? [NxWorkspace.fileset(folder, 'Package.resolved')] : [];
                           const buildInputs = [...buildMembers(local).flatMap(inputsOf), ...resolvedLock];
                           const testInputs = [...reach([local, ...targets]).flatMap(inputsOf), ...resolvedLock];
-                          const pureExecutables = Array.isReadonlyArrayNonEmpty(products) && products.every(({ type }) => 'executable' in type) && targets.every(({ resources }) => resources.length === 0);
-                          const listOutputs = (bin: string) => (pureExecutables && NxWorkspace.isWorkspacePath(bin) ? products.map((p) => NxWorkspace.fileset(join(bin, p.name))) : []);
+                          const releaseDefault = Array.isReadonlyArrayNonEmpty(shipped) || products.some(({ type }) => type.library?.[0] === 'dynamic');
+                          const fileProducts = Array.isReadonlyArrayNonEmpty(products) && products.every(({ binary }) => binary !== undefined) && targets.every(({ resources }) => resources.length === 0);
+                          const listOutputs = (bin: string) => (fileProducts && NxWorkspace.isWorkspacePath(bin) ? products.flatMap(({ binary }) => Array.fromNullishOr(binary)).map((at) => NxWorkspace.fileset(join(bin, at))) : []);
                           const located = ['--package-path', folder, '--scratch-path', scratch] as const;
                           const pin = (at: string, ...flags: readonly string[]) =>
                               ['--package-path', folder, '--scratch-path', at, ...flags, ...(hasRemote ? ['--force-resolved-versions'] : []), ...SwiftPackage.buildCacheArgs(casPath), '--explicit-target-dependency-import-check', 'error', '--no-color-diagnostics', '--disable-index-store'] as const;
@@ -399,8 +404,8 @@ const plugin = Plugin({
                                             inputs: buildInputs,
                                             options: { runs: [buildCmd], outputs: listOutputs(debugProducts) },
                                             configurations: { debug: { runs: [buildCmd], outputs: listOutputs(debugProducts) }, release: { runs: [releaseCmd], outputs: listOutputs(releaseProducts) } },
-                                            ...(Array.isReadonlyArrayNonEmpty(shipped) && { defaultConfiguration: 'release' }),
-                                            metadata: { description: `Builds ${title}, caching its products where every one is an executable and no target holds resources`, help: Plugin.help('swift build --help', '--product', products[0]?.name ?? title) },
+                                            ...(releaseDefault && { defaultConfiguration: 'release' }),
+                                            metadata: { description: `Builds ${title}${releaseDefault ? ' in release by default' : ''}${fileProducts ? ', caching its product files' : ''}`, help: Plugin.help('swift build --help', '--product', products[0]?.name ?? title) },
                                         }),
                                         ...(analyzedContainers.some((c) => c.root === root) ? [] : [runTarget('swift', 'check', { dependsOn: [buildTarget], inputs: buildInputs, options: { runs: [] }, metadata: { description: `Checks ${title} by building its SwiftPM targets` } })]),
                                         ...Array.fromNullishOr(targets.find(({ type }) => type === 'test')).map(({ name: tested }) =>
@@ -568,7 +573,7 @@ const plugin = Plugin({
                           ];
                       }),
                       ...analyzedContainers.flatMap((container): readonly ProjectPart[] => {
-                          const { path, schemes, file, root, name, built } = container;
+                          const { path, schemes, file, root, name, built, documents, masters } = container;
                           const resolvedOutput = UndefinedOr.map(options.outputPath, (at) => resolveOutput(at, root, name));
                           const buildTarget = targetName('build');
                           const packTarget = targetName('pack');
@@ -670,7 +675,19 @@ const plugin = Plugin({
                           const maxTestResults = Record.reduce(plans, defaults.length, (max, { length }) => Math.max(max, length));
                           const otherPackageNames = Array.dedupe(packages.map(Struct.get('name'))).filter((n) => n !== name);
                           const feeds = Array.dedupe(archived.flatMap(({ feed }) => Array.fromNullishOr(feed)));
-                          const generating = codegenTarget in readDeclaredTargets(root) ? [codegenTarget] : [];
+                          const codegen = masters.map((folder): TargetRow => ({
+                              name: codegenTarget,
+                              technology: 'xcode',
+                              target: {
+                                  executor: executor('codegen'),
+                                  cache: true,
+                                  inputs: [NxWorkspace.fileset(folder, '**/*')],
+                                  outputs: documents.map((document) => NxWorkspace.fileset(document)),
+                                  options: { documents },
+                                  metadata: { description: 'Writes each Icon Composer document the project builds from the master in its icons folder' },
+                              },
+                          }));
+                          const generating = masters.map(() => codegenTarget);
                           const compiling = [...(released ? [`^${buildTarget}`] : []), ...generating];
                           const testDependsOn = Array.dedupe([...(buildsForTesting ? [buildTarget] : []), ...compiling]);
                           const { sparkle } = options;
@@ -704,6 +721,7 @@ const plugin = Plugin({
                                   : [];
                           const analyzes = schemes.map((s) => invoke('analyze', s.name, ...destination));
                           const targets: readonly TargetRow[] = [
+                              ...codegen,
                               ...(schemes.length > 0
                                   ? [
                                         runTarget('xcode', 'build', {
@@ -850,7 +868,7 @@ const plugin = Plugin({
                       ...packageFailures,
                       ...conflictGroups.map(([root, group]) => [group[0].file, new Cause.UnknownError(root, `${root} holds projects named ${group.map(Struct.get('name')).join(' and ')}`)] as const),
                   ]);
-                  const listedResources = Array.dedupe(describedPackages.flatMap(({ targets }) => targets.flatMap(Struct.get('resources')))).flatMap((at) => [escapeGlob(at), join(escapeGlob(at), '**/*')]);
+                  const listedResources = Array.dedupe([...describedPackages.flatMap(({ targets }) => targets.flatMap(Struct.get('resources'))), ...analyzedContainers.flatMap(Struct.get('masters'))]).flatMap((at) => [escapeGlob(at), join(escapeGlob(at), '**/*')]);
                   const symlinks = yield* Effect.filterMapEffect(
                       (yield* listedResources.length > 0 ? glob(listedResources) : Effect.succeed(Array.empty<readonly string[]>())).flat(),
                       (entry) =>

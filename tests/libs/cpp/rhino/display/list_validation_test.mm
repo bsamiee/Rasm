@@ -636,7 +636,7 @@ TEST_CASE("Primitive owners follow their authored ranges, independent of part or
     bind(list, rasm_rhino_display_pool_parts, parts);
     auto rows = validate(list);
     REQUIRE(rows.has_value());
-    CHECK(prepare_list_parts(std::move(*rows)).transform([](Rows prepared) { return std::move(prepared.owners); }) == want);
+    CHECK(prepare_list_parts(*rows).transform([](const Rows& prepared) { return prepared.owners; }) == want);
 }
 
 TEST_CASE("A rail with explicit places requires at least two complete points and a positive degree", "[unit][rhino][lists]") {

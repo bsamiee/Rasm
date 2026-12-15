@@ -100,7 +100,8 @@ let exported: [(target: Target, suite: [String]?)] = [
         library(
             "Rendering", "libs/swift/graphics/Rendering",
             ["Color", "Concurrency", "Containers", "Denoising", "Encoding", "Host", "ImagingLayout", "ShadingLayout", "VectorLayout", "Algorithms", "DequeModule", "OrderedCollections", "Tagged"],
-            exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]), ["Encoding", "ImagingLayout", "ShadingLayout", "VectorLayout", "Clocks", "Tagged"]
+            exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin", "MetalShaderPlugin"]),
+        ["Encoding", "ImagingLayout", "ShadingLayout", "VectorLayout", "Clocks", "Tagged"]
     ), (library("Concurrency", "libs/swift/system/Concurrency", ["DequeModule"]), ["Clocks"]),
     (library("Files", "libs/swift/system/Files", ["Concurrency", "Encoding", "AsyncAlgorithms", "CasePaths", "CasePathsCore"]), ["Encoding", "Clocks"]),
     (
@@ -206,7 +207,10 @@ let exported: [(target: Target, suite: [String]?)] = [
 let darwinExportsSuite: Target = .testTarget(
     name: "DarwinExportsTests", dependencies: (["DarwinExports", "DarwinExportsABI", "VisionRecognition"] + suiteDependencies).map(dependency), path: "tests/libs/swift/macos/DarwinExports",
     swiftSettings: swiftSettings, linkerSettings: linkerSettings)
-let plugins: [Target] = [.plugin(name: "MetalShaderPlugin", capability: .buildTool(), dependencies: [dependency("MetalCompiler")], path: "libs/swift/graphics/MetalShaderPlugin")]
+let plugins: [Target] = [
+    .plugin(name: "InterfaceDigestPlugin", capability: .buildTool(), path: "libs/swift/system/InterfaceDigestPlugin"),
+    .plugin(name: "MetalShaderPlugin", capability: .buildTool(), dependencies: [dependency("MetalCompiler")], path: "libs/swift/graphics/MetalShaderPlugin")
+]
 let unexported: [(target: Target, suite: [String]?)] = [
 
     // --- [NATIVE]

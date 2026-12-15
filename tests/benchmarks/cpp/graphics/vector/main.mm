@@ -26,7 +26,7 @@
 #include "bench/runner.hpp"
 #include "metal/compute.hpp"
 #include "metal/gpu_case.hpp"
-#include "metal/pipeline_metrics.hpp"
+#include "metal/workload.hpp"
 
 extern "C" {
 #include "graphics/shading/primitives.h"
@@ -38,10 +38,8 @@ namespace rasm::bench::vector_bench {
 namespace {
 
 using test::metal::Commit_mode;
-using test::metal::Compute_error;
 using test::metal::Compute_harness;
 using test::metal::Dispatch;
-using test::metal::Pipeline_inspector;
 using test::metal::Render_attachment;
 using test::metal::Render_draw;
 using test::metal::Render_pass;
@@ -54,19 +52,6 @@ enum class Vector_path : std::uint8_t {
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-struct Extent {
-    std::uint32_t width;
-    std::uint32_t height;
-
-    constexpr auto pixels() const noexcept -> std::size_t { return std::size_t{width} * height; }
-};
-
-struct Bench_context {
-    Compute_harness harness;
-    Pipeline_inspector inspector;
-    std::function<std::chrono::steady_clock::time_point()> clock;
-};
 
 struct Scene_data {
     rasm_vector_tile_uniforms uniforms;
@@ -91,11 +76,6 @@ struct Vector_row {
 constexpr std::uint32_t vector_seed = 0x5EC7'2026U;
 constexpr std::uint32_t tile_size = 16U;
 constexpr std::uint32_t clip_every = 4U;
-constexpr std::array<std::array<std::int64_t, 2>, 3> resolutions{
-    std::array<std::int64_t, 2>{512, 512},
-    std::array<std::int64_t, 2>{1920, 1080},
-    std::array<std::int64_t, 2>{3840, 2160},
-};
 constexpr std::array<std::array<std::int64_t, 2>, 1> timing_resolutions{std::array<std::int64_t, 2>{1920, 1080}};
 constexpr std::array<std::int64_t, 3> path_counts{64, 256, 1024};
 constexpr std::array<std::int64_t, 1> timing_path_counts{256};
@@ -126,24 +106,24 @@ constexpr std::array vector_rows{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto packed_point(float across, float down, bool curved) noexcept -> std::uint32_t {
-    const auto quantized = [](float unit) { return static_cast<std::uint32_t>((std::clamp(unit, 0.0F, 1.0F) * 32767.0F) + 0.5F); };
-    return quantized(across) | (curved ? 0x8000U : 0U) | (quantized(down) << 16U);
+constexpr auto packed_point(std::uint32_t across_percent, std::uint32_t down_percent, bool curved) noexcept -> std::uint32_t {
+    const auto quantized = [](std::uint32_t percent) static { return ((std::min(percent, 100U) * 32'767U) + 50U) / 100U; };
+    return quantized(across_percent) | (curved ? 0x8000U : 0U) | (quantized(down_percent) << 16U);
 }
 
 constexpr std::array diamond{
-    packed_point(0.50F, 0.02F, false),
-    packed_point(0.95F, 0.15F, true),
-    packed_point(0.98F, 0.50F, false),
-    packed_point(0.98F, 0.50F, false),
-    packed_point(0.85F, 0.95F, true),
-    packed_point(0.50F, 0.98F, false),
-    packed_point(0.50F, 0.98F, false),
-    packed_point(0.05F, 0.85F, true),
-    packed_point(0.02F, 0.50F, false),
-    packed_point(0.02F, 0.50F, false),
-    packed_point(0.15F, 0.05F, true),
-    packed_point(0.50F, 0.02F, false),
+    packed_point(50U, 2U, false),
+    packed_point(95U, 15U, true),
+    packed_point(98U, 50U, false),
+    packed_point(98U, 50U, false),
+    packed_point(85U, 95U, true),
+    packed_point(50U, 98U, false),
+    packed_point(50U, 98U, false),
+    packed_point(5U, 85U, true),
+    packed_point(2U, 50U, false),
+    packed_point(2U, 50U, false),
+    packed_point(15U, 5U, true),
+    packed_point(50U, 2U, false),
 };
 
 auto scene_of(Extent extent, std::uint32_t count, rasm_vector_fill_rule rule, std::uint32_t frame) -> Scene_data {
@@ -184,28 +164,10 @@ auto scene_of(Extent extent, std::uint32_t count, rasm_vector_fill_rule rule, st
     };
 }
 
-template <typename... Values>
-auto joined(std::expected<Values, Compute_error>... parts) -> std::expected<std::tuple<Values...>, Compute_error> {
-    const std::array refused{(parts ? std::optional<Compute_error>{} : std::optional{parts.error()})...};
-    const auto first = std::ranges::find_if(refused, [](const std::optional<Compute_error>& held) { return held.has_value(); });
-    return first == refused.end() ? std::expected<std::tuple<Values...>, Compute_error>{std::tuple{*std::move(parts)...}} : std::unexpected{**first};
-}
-
-auto uploaded(const Compute_harness& harness, const std::ranges::contiguous_range auto& values) -> std::expected<id<MTLBuffer>, Compute_error> {
-    return harness.buffer(std::as_bytes(std::span{values}));
-}
-
-auto open_context(std::function<std::chrono::steady_clock::time_point()> now_fn) -> std::expected<std::shared_ptr<Bench_context>, std::string> {
-    return Compute_harness::open(std::filesystem::path{RASM_VECTOR_METALLIB}).transform_error(described).transform([&now_fn](Compute_harness harness) {
-        auto inspector = Pipeline_inspector::open(harness);
-        return std::make_shared<Bench_context>(Bench_context{.harness = std::move(harness), .inspector = std::move(inspector), .clock = std::move(now_fn)});
-    });
-}
-
 // --- [WORKLOADS] -----------------------------------------------------------------------
 
 [[gnu::aligned(128)]] auto vector_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, Vector_row row) -> void {
-    const Extent extent{.width = static_cast<std::uint32_t>(state.range(0)), .height = static_cast<std::uint32_t>(state.range(1))};
+    const Extent extent = extent_of(state);
     const auto count = static_cast<std::uint32_t>(state.range(2));
     const std::array scenes{scene_of(extent, count, row.rule, 0U), scene_of(extent, count, row.rule, 1U)};
     const Scene_data& opening = scenes.front();
@@ -220,8 +182,7 @@ auto open_context(std::function<std::chrono::steady_clock::time_point()> now_fn)
         .opacity = 1.0F,
     };
     const MTLTextureUsage usage = MTLTextureUsageShaderRead | (row.path == Vector_path::render ? MTLTextureUsageRenderTarget : MTLTextureUsageShaderWrite);
-    const auto measured = context.and_then([&](const std::shared_ptr<Bench_context>& held) {
-        const Compute_harness& harness = held->harness;
+    run_workload(state, context, [&](const Compute_harness& harness) {
         return joined(uploaded(harness, std::array{opening.uniforms}),
             uploaded(harness, scenes[0].primitives),
             uploaded(harness, scenes[1].primitives),
@@ -233,10 +194,9 @@ auto open_context(std::function<std::chrono::steady_clock::time_point()> now_fn)
             harness.buffer(NSUInteger{tile_count * sizeof(rasm_vector_tile_bin)}),
             harness.buffer(NSUInteger{tile_hits * sizeof(std::uint32_t)}),
             harness.texture(MTLSizeMake(extent.width, extent.height, 1), MTLPixelFormatRGBA16Float, usage))
-            .transform_error(described)
-            .and_then([&](const auto& bound) {
+            .transform([&](const auto& bound) {
                 const auto& [uniforms, primitives_a, primitives_b, ranges_a, ranges_b, molecules, spans, clips, bins, indices, output] = bound;
-                const auto compute_frame = [&](id<MTLBuffer> primitives, id<MTLBuffer> ranges) -> std::vector<std::variant<Dispatch, test::metal::Fill, test::metal::Copy, Render_pass>> {
+                const auto compute_frame = [&](id<MTLBuffer> primitives, id<MTLBuffer> ranges) -> std::vector<Step> {
                     return {
                         Dispatch{
                             .entry = "vector_tile_bins",
@@ -262,11 +222,11 @@ auto open_context(std::function<std::chrono::steady_clock::time_point()> now_fn)
                         },
                     };
                 };
-                const auto render_frame = [&](id<MTLBuffer> primitives) -> std::vector<std::variant<Dispatch, test::metal::Fill, test::metal::Copy, Render_pass>> {
+                const auto render_frame = [&](id<MTLBuffer> primitives) -> std::vector<Step> {
                     return {
                         Render_pass{
                             .label = "vector_render",
-                            .colors = {Render_attachment{.texture = output, .clear = MTLClearColorMake(background.x, background.y, background.z, background.w)}},
+                            .colors = {Render_attachment{.texture = output, .clear = MTLClearColorMake(static_cast<double>(background.x), static_cast<double>(background.y), static_cast<double>(background.z), static_cast<double>(background.w))}},
                             .draws =
                                 {
                                     Render_draw{
@@ -283,31 +243,22 @@ auto open_context(std::function<std::chrono::steady_clock::time_point()> now_fn)
                         },
                     };
                 };
-                const std::vector frames = row.path == Vector_path::compute ? std::vector{compute_frame(primitives_a, ranges_a), compute_frame(primitives_b, ranges_b)}
-                                                                            : std::vector{render_frame(primitives_a), render_frame(primitives_b)};
-                const Gpu_case_options options{
-                    .inspector = std::ref(held->inspector),
+                return Gpu_workload{
+                    .frames = row.path == Vector_path::compute ? std::vector{compute_frame(primitives_a, ranges_a), compute_frame(primitives_b, ranges_b)}
+                                                               : std::vector{render_frame(primitives_a), render_frame(primitives_b)},
+                    .output = output,
                     .pixels = extent.pixels(),
                     .bytes = (extent.pixels() * 4U * sizeof(_Float16)) + (count * sizeof(rasm_vector_primitive)),
                     .complexity = extent.pixels() * count,
                     .mode = row.mode,
                 };
-                return Gpu_case::open(harness, frames, output, held->clock, options).transform([&](Gpu_case gpu) { gpu.measure(state); });
             });
     });
-    verify_oracle(state, measured.has_value(), measured.error_or(""));
 }
 
 auto register_vector_benchmarks() -> void {
-    const auto context = open_context(std::ref(std::chrono::steady_clock::now));
-    std::ranges::for_each(vector_rows, [&](const Vector_row& row) {
-        auto& registered = *benchmark::RegisterBenchmark(std::string{row.name}, vector_case, context, row)
-                                ->ArgNames({"width", "height", "paths"})
-                                ->UseManualTime()
-                                ->Unit(benchmark::kMicrosecond)
-                                ->Complexity(benchmark::oN);
-        std::ranges::for_each(row.sizes, [&](const std::array<std::int64_t, 2>& size) { registered.ArgsProduct({{size[0]}, {size[1]}, {row.paths.begin(), row.paths.end()}}); });
-    });
+    const auto context = open_context(RASM_VECTOR_METALLIB, std::ref(std::chrono::steady_clock::now));
+    std::ranges::for_each(vector_rows, [&](const Vector_row& row) { sized_with_param(*benchmark::RegisterBenchmark(std::string{row.name}, vector_case, context, row), "paths", row.paths, row.sizes); });
 }
 
 }

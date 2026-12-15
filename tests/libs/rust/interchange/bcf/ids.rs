@@ -2,11 +2,12 @@ use std::assert_matches;
 
 use proptest::{prop_assert_eq, property_test};
 use rasm_bcf::{Alphabet, AspectRatio, BcfError, Constraint, FieldOfView, IfcGuid, Image, ImageFormat, Text, Uuid};
+use rasm_testing::PNG_1X1;
 use rstest::rstest;
 use uom::si::angle::degree;
 use uom::si::f64::Angle;
 
-use crate::{Failure, JPEG_1X1, PNG_1X1};
+use crate::{Failure, JPEG_1X1};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

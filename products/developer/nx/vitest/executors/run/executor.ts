@@ -156,7 +156,7 @@ const runGroup = Effect.fnUntraced(
                                                 : [
                                                       {
                                                           name: benchmarkArtifacts ? benchTask.name : `${prefix} > ${benchGroup.name} > ${benchTask.name}`,
-                                                          metrics: benchmarkArtifacts ? {} : { ...reported?.metrics, latency_ns: { samples: benchTask.latency.samples?.map((ms) => ms * 1e6), unit: 'ns', polarity: 'lower', budget: 'latency' } },
+                                                          metrics: benchmarkArtifacts ? {} : { ...reported?.metrics, wall_ns: { samples: benchTask.latency.samples?.map((ms) => ms * 1e6), unit: 'ns' } },
                                                           ...(reported?.digest !== undefined && { digest: reported.digest }),
                                                       },
                                                   ];

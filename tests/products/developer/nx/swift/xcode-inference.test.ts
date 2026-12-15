@@ -304,15 +304,15 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
 
     it('keeps standalone SwiftPM build stable when only a test target source changes while invalidating test', async ({ workspace }) => {
         workspace.install(import.meta.resolve('@rasm/nx-swift/package.json')).write({
-            'analyzer/Package.swift': `${Fixture.TOOLS}let package = Package(name: "Standalone", targets: [.executableTarget(name: "cli"), .testTarget(name: "CliTests", dependencies: ["cli"])])\n`,
-            'analyzer/Sources/cli/main.swift': 'print("cli")\n',
-            'analyzer/Tests/CliTests/CliTests.swift': 'import Testing\n@Test func ok() { #expect(true) }\n',
+            'standalone/Package.swift': `${Fixture.TOOLS}let package = Package(name: "Standalone", targets: [.executableTarget(name: "cli"), .testTarget(name: "CliTests", dependencies: ["cli"])])\n`,
+            'standalone/Sources/cli/main.swift': 'print("cli")\n',
+            'standalone/Tests/CliTests/CliTests.swift': 'import Testing\n@Test func ok() { #expect(true) }\n',
         });
 
         const before = await workspace.graph(swiftPlugin);
         const [buildBefore, testBefore] = await Promise.all([workspace.hashed({ graph: before, project: 'Standalone', target: 'build' }), workspace.hashed({ graph: before, project: 'Standalone', target: 'test' })]);
 
-        workspace.write({ 'analyzer/Tests/CliTests/CliTests.swift': 'import Testing\n@Test func ok() { #expect(1 == 1) }\n' });
+        workspace.write({ 'standalone/Tests/CliTests/CliTests.swift': 'import Testing\n@Test func ok() { #expect(1 == 1) }\n' });
         const after = await workspace.graph(swiftPlugin);
         const [buildAfter, testAfter] = await Promise.all([workspace.hashed({ graph: after, project: 'Standalone', target: 'build' }), workspace.hashed({ graph: after, project: 'Standalone', target: 'test' })]);
 

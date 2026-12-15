@@ -15,9 +15,10 @@ Use the owner's connected Workspace service or Google's Workspace MCP for agent 
 
 On Forge, `gslot open` lists browser destinations. A slot requests a browser identity only for the named services. Confirm the avatar inside the app. `gslot chat` separates the browser, the project for one conversation and the monthly Gemini API default. Pick a project with capacity before starting work and keep a job on it through retrieval.
 
-For operator commands, `gog auth list` names each account and its alias.
-- `gslot exec <slot> -- <command>` sets the Cloud configuration, `GOG_ACCOUNT` and `GOOGLE_SLOT` for one process. General clients can receive the selected Gemini key. The Cloud, BigQuery, gog and Colab commands skip it
-- `gwscli` owns its Workspace sign-in independently. Run it directly. Inspect a tool's arguments and required scopes before use. [Google Workspace CLI](https://developers.google.com/workspace/guides/workspace-cli)
+Accounts resolve per client, and `gog auth list` names each `gog` account and its alias:
+- `gslot exec <slot> -- <command>` sets the Cloud configuration, `GOG_ACCOUNT`, and `GOOGLE_SLOT` for one process
+- `gslot exec` passes the slot's Gemini key to general clients, and Cloud, BigQuery, `gog`, and Colab commands skip it
+- `gwscli` holds its own Workspace sign-in and runs outside `gslot exec`
 - No `-a` -> `GOG_ACCOUNT`, else the default `gog auth manage` sets, else the only stored token, else exit 2 with `missing --account`
 - `-a <workspace>` -> Workspace account alias, a service account with domain-wide delegation and no OAuth
 - Chat, Keep, Groups, Admin, directory, Drive labels, and Gmail delegates answer under a Workspace alias alone, a personal account refuses them
@@ -54,8 +55,8 @@ Errors naming a missing token or `gog auth add` have causes other than an expire
 
 ## [03]-[DISCOVERY]
 
-Read the contract for the installed client.
-- `gwscli drive read_file_content --help` describes the Workspace tool. Use `--show-scopes` for its authorizations. [Google Workspace tools](https://developers.google.com/workspace/guides/mcp-server-tools)
+Installed clients print their own contracts:
+- `gwscli <service> <tool> --help` describes a Workspace tool, `--show-scopes` its authorizations
 - `GOG_HELP=agent gog --help` prints the automation contract and exit codes, `gog schema <command path> --json` one command's flags and output
 - `gog schema --json` without a path prints every command at once, a size no context holds
 - Exit codes decide the next step: 3 empty, 4 auth, 5 not found, 6 denied, 7 rate limited, 8 retryable
@@ -64,7 +65,7 @@ Read the contract for the installed client.
 
 ## [04]-[OUTPUT]
 
-The examples below use `gog` or GAM. Workspace MCP returns each tool's declared result.
+Workspace MCP returns each tool's declared result, and `gog` and GAM print shapes of their own:
 - `gog` JSON renames API fields (`email` and `admin` for `primaryEmail` and `isAdmin`), so one record is read before `--select` names fields
 - `raw` subcommands and `--raw` flags print the API's own shape
 - `--results-only` drops `nextPageToken`, `--all` reads every page, `gmail search --count` totals a query, `--ids-only` skips per-thread fetches
@@ -74,7 +75,7 @@ The examples below use `gog` or GAM. Workspace MCP returns each tool's declared 
 
 ## [05]-[EDITS]
 
-For a direct `gog` job, choose a stable document anchor or object ID before changing content.
+Direct `gog` edits choose a stable document anchor or object ID before changing content:
 - Docs: `docs update --at '<text>'` replaces a match, `--occurrence <n>` picks one, `docs find-range` prints UTF-16 ranges for `--replace-range`
 - Docs: `docs cat` reads the default tab alone, `--all-tabs` reads every tab, `docs list-tabs` names tab IDs that `--tab` takes on reads and writes
 - Docs: `docs write --markdown --replace --tab <tab>` replaces a whole tab with formatted content, `docs update --markdown` inserts and keeps the tab

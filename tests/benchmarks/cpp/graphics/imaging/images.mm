@@ -42,7 +42,7 @@ auto natural_pixels(Extent extent, std::uint32_t frame) -> std::vector<std::arra
     const std::array phases{lcg.next_unit() * 2.0 * std::numbers::pi, lcg.next_unit() * 2.0 * std::numbers::pi, lcg.next_unit() * 2.0 * std::numbers::pi};
     return generated(extent, [&](const Texel_at& at) {
         const auto channel = [&](std::size_t plane) {
-            const double wave = 0.5 + (0.4 * std::sin((at.across * (7.0 + static_cast<double>(plane))) + (at.down * 5.0) + phases[plane]));
+            const double wave = 0.5 + (0.4 * std::sin((static_cast<double>(at.across) * (7.0 + static_cast<double>(plane))) + (static_cast<double>(at.down) * 5.0) + phases[plane]));
             return static_cast<float>(std::max(0.0, wave + (lcg.next_signed_unit() * 0.05)));
         };
         const std::array rgb{channel(0U), channel(1U), channel(2U)};
@@ -68,7 +68,8 @@ auto pixels_of(Extent extent, std::uint32_t frame, Content content) -> std::vect
         return generated(extent, [twist = 0.25F * (shift + 1.0F), fold = (extent.width / 2UZ) + (frame * 19UZ)](const Texel_at& at) {
             const float sign = at.column >= fold ? -1.0F : 1.0F;
             const std::array normal{
-                sign * std::sin((((at.across * 2.0F) - 1.0F) * std::numbers::pi_v<float>) + twist), std::cos((((at.down * 2.0F) - 1.0F) * std::numbers::pi_v<float>) - twist), 1.25F};
+                sign * std::sin((((at.across * 2.0F) - 1.0F) * std::numbers::pi_v<float>) + twist), std::cos((((at.down * 2.0F) - 1.0F) * std::numbers::pi_v<float>) - twist), 1.25F,
+            };
             const float inverse = 1.0F / std::hypot(normal[0], normal[1], normal[2]);
             return std::array{normal[0] * inverse, normal[1] * inverse, normal[2] * inverse, 1.0F};
         });
@@ -89,15 +90,6 @@ auto pixels_of(Extent extent, std::uint32_t frame, Content content) -> std::vect
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto open_context(const std::filesystem::path& metallib, std::function<std::chrono::steady_clock::time_point()> now_fn) -> std::expected<std::shared_ptr<Bench_context>, std::string> {
-    return test::metal::Compute_harness::open(metallib).transform_error(described).transform([&now_fn](test::metal::Compute_harness harness) {
-        auto inspector = test::metal::Pipeline_inspector::open(harness);
-        return std::make_shared<Bench_context>(Bench_context{.harness = std::move(harness), .inspector = std::move(inspector), .clock = std::move(now_fn)});
-    });
-}
-
-auto extent_of(const benchmark::State& state) -> Extent { return {.width = static_cast<std::uint32_t>(state.range(0)), .height = static_cast<std::uint32_t>(state.range(1))}; }
 
 auto image_of(const test::metal::Compute_harness& harness, Extent extent, std::uint32_t frame, Content content) -> std::expected<id<MTLTexture>, test::metal::Compute_error> {
     const auto pixels = pixels_of(extent, frame, content);
@@ -147,7 +139,7 @@ auto generator_of(const test::metal::Compute_harness& harness,
     test::metal::Dispatch shape,
     std::expected<id<MTLBuffer>, test::metal::Compute_error> first,
     std::expected<id<MTLBuffer>, test::metal::Compute_error> second,
-    std::size_t passes) -> std::expected<Workload, test::metal::Compute_error> {
+    std::size_t passes) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     return joined(std::move(first), std::move(second), plane_of(harness, extent, MTLPixelFormatRGBA32Float)).transform([&](const auto& held) {
         const auto& [opening, closing, output] = held;
         const auto frame = [&](id<MTLBuffer> settings) -> test::metal::Dispatch {
@@ -157,7 +149,7 @@ auto generator_of(const test::metal::Compute_harness& harness,
             bound.textures.push_back({.index = 0, .texture = output});
             return bound;
         };
-        return Workload{
+        return Gpu_workload{
             .frames = {{frame(opening)}, {frame(closing)}},
             .output = output,
             .pixels = extent.pixels(),
@@ -167,7 +159,7 @@ auto generator_of(const test::metal::Compute_harness& harness,
     });
 }
 
-auto filter_of(const test::metal::Compute_harness& harness, Extent extent, test::metal::Dispatch shape, Content content) -> std::expected<Workload, test::metal::Compute_error> {
+auto filter_of(const test::metal::Compute_harness& harness, Extent extent, test::metal::Dispatch shape, Content content) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     return joined(plane_of(harness, extent, MTLPixelFormatRGBA32Float), image_of(harness, extent, 0U, content), image_of(harness, extent, 1U, content)).transform([&](const auto& held) {
         const auto& [output, first, second] = held;
         const auto frame = [&](id<MTLTexture> source) -> test::metal::Dispatch {
@@ -176,7 +168,7 @@ auto filter_of(const test::metal::Compute_harness& harness, Extent extent, test:
             bound.textures.append_range(std::array{test::metal::Texture_binding{.index = 0, .texture = output}, test::metal::Texture_binding{.index = 1, .texture = source}});
             return bound;
         };
-        return Workload{
+        return Gpu_workload{
             .frames = {{frame(first)}, {frame(second)}},
             .output = output,
             .pixels = extent.pixels(),
@@ -188,7 +180,7 @@ auto filter_of(const test::metal::Compute_harness& harness, Extent extent, test:
 
 auto stitched_of(
     const test::metal::Compute_harness& harness, Extent extent, std::vector<std::string> steps, std::span<const std::byte> records, std::vector<id<MTLAllocation>> indirect, Content content)
-    -> std::expected<Workload, test::metal::Compute_error> {
+    -> std::expected<Gpu_workload, test::metal::Compute_error> {
     return joined(uploaded(harness, records), uploaded_value(harness, rasm_metal_grid_origin{})).and_then([&](const auto& held) {
         const auto& [program, origin] = held;
         return filter_of(harness,
@@ -248,21 +240,5 @@ auto field_program_of(std::uint32_t shapes) -> Field_program {
     };
 }
 
-auto sized(benchmark::Benchmark& registered, std::span<const std::array<std::int64_t, 2>> sizes) -> void {
-    std::ranges::for_each(sizes, [&registered](const auto& size) {
-        const auto& [width, height] = size;
-        registered.ArgPair(width, height);
-    });
-    registered.ArgNames({"width", "height"})->UseManualTime()->Unit(benchmark::kMicrosecond)->Complexity(benchmark::oN);
-}
-
-auto sized_with_param(benchmark::Benchmark& registered, std::string_view param_name, std::span<const std::int64_t> values, std::span<const std::array<std::int64_t, 2>> sizes) -> void {
-    const std::vector<std::int64_t> param_values{values.begin(), values.end()};
-    std::ranges::for_each(sizes, [&registered, &param_values](const auto& size) {
-        const auto& [width, height] = size;
-        registered.ArgsProduct({{width}, {height}, param_values});
-    });
-    registered.ArgNames({"width", "height", std::string{param_name}})->UseManualTime()->Unit(benchmark::kMicrosecond)->Complexity(benchmark::oN);
-}
 
 }

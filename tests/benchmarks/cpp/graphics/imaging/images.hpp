@@ -32,6 +32,7 @@
 #include "bench/oracle.hpp"
 #include "metal/compute.hpp"
 #include "metal/gpu_case.hpp"
+#include "metal/workload.hpp"
 #include "metal/pipeline_metrics.hpp"
 
 extern "C" {
@@ -68,49 +69,15 @@ inline constexpr std::size_t texel_bytes = 4U * sizeof(float);
 inline constexpr std::size_t half_texel_bytes = 4U * sizeof(_Float16);
 inline constexpr packed_float3 rec709_luminance{.x = 0.2126F, .y = 0.7152F, .z = 0.0722F};
 inline constexpr std::array<std::int64_t, 2> full_hd{1920, 1080};
-inline constexpr std::array resolutions{std::array<std::int64_t, 2>{512, 512}, full_hd, std::array<std::int64_t, 2>{3840, 2160}};
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-struct Extent {
-    std::uint32_t width;
-    std::uint32_t height;
-
-    constexpr auto pixels() const noexcept -> std::size_t { return std::size_t{width} * height; }
-
-    constexpr auto reduced(std::size_t level) const noexcept -> Extent { return {.width = 1U + ((width - 1U) >> level), .height = 1U + ((height - 1U) >> level)}; }
-
-    auto size() const noexcept -> MTLSize { return MTLSizeMake(width, height, 1); }
-};
-
-struct Bench_context {
-    test::metal::Compute_harness harness;
-    test::metal::Pipeline_inspector inspector;
-    std::function<std::chrono::steady_clock::time_point()> clock;
-};
 
 struct Field_program {
     rasm_metal_field_program_parameters layout;
     std::vector<std::byte> steps;
 };
 
-using Step = std::variant<test::metal::Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>;
-
-struct Workload {
-    std::vector<std::vector<Step>> frames;
-    std::variant<id<MTLBuffer>, id<MTLTexture>> output;
-    std::size_t pixels{};
-    std::size_t bytes{};
-    std::size_t complexity{};
-    test::metal::Commit_mode mode{test::metal::Commit_mode::unmeasured};
-    bool include_counter_sample{false};
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto open_context(const std::filesystem::path& metallib, std::function<std::chrono::steady_clock::time_point()> now_fn) -> std::expected<std::shared_ptr<Bench_context>, std::string>;
-
-auto extent_of(const benchmark::State& state) -> Extent;
 
 auto image_of(const test::metal::Compute_harness& harness, Extent extent, std::uint32_t frame, Content content = Content::natural) -> std::expected<id<MTLTexture>, test::metal::Compute_error>;
 
@@ -131,16 +98,16 @@ auto generator_of(const test::metal::Compute_harness& harness,
     test::metal::Dispatch shape,
     std::expected<id<MTLBuffer>, test::metal::Compute_error> first,
     std::expected<id<MTLBuffer>, test::metal::Compute_error> second,
-    std::size_t passes = 1U) -> std::expected<Workload, test::metal::Compute_error>;
+    std::size_t passes = 1U) -> std::expected<Gpu_workload, test::metal::Compute_error>;
 
-auto filter_of(const test::metal::Compute_harness& harness, Extent extent, test::metal::Dispatch shape, Content content = Content::natural) -> std::expected<Workload, test::metal::Compute_error>;
+auto filter_of(const test::metal::Compute_harness& harness, Extent extent, test::metal::Dispatch shape, Content content = Content::natural) -> std::expected<Gpu_workload, test::metal::Compute_error>;
 
 auto stitched_of(const test::metal::Compute_harness& harness,
     Extent extent,
     std::vector<std::string> steps,
     std::span<const std::byte> records,
     std::vector<id<MTLAllocation>> indirect = {},
-    Content content = Content::natural) -> std::expected<Workload, test::metal::Compute_error>;
+    Content content = Content::natural) -> std::expected<Gpu_workload, test::metal::Compute_error>;
 
 auto filter_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, std::string entry, Content content) -> void;
 
@@ -166,15 +133,12 @@ constexpr auto identity_frame() noexcept -> rasm_metal_packed_float3x2 { return 
 
 constexpr auto identity_mat4() noexcept -> rasm_metal_packed_float4x4 { return {.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}}; }
 
-constexpr auto identity_mat3() noexcept -> rasm_metal_packed_float3x3 {
-    return {.c0 = {.x = 1.0F, .y = 0.0F, .z = 0.0F}, .c1 = {.x = 0.0F, .y = 1.0F, .z = 0.0F}, .c2 = {.x = 0.0F, .y = 0.0F, .z = 1.0F}};
-}
-
 constexpr auto default_seed(std::uint32_t frame) noexcept -> rasm_metal_seed_parameters {
     return {.seed = static_cast<std::int32_t>(imaging_seed ^ (frame * 0x9E37U)), .period = 1024U, .stream = frame + 1U};
 }
 
-constexpr auto default_projection(Extent extent, rasm_metal_projection_code kind = rasm_metal_projection_code_rectilinear) noexcept -> rasm_metal_projection_parameters {
+constexpr auto default_projection(Extent extent, rasm_metal_projection_code kind = rasm_metal_projection_code_rectilinear, std::optional<rasm_metal_lens_distortion_parameters> distortion = {}) noexcept
+    -> rasm_metal_projection_parameters {
     return rasm_metal_projection_parameters{
         .kind = kind,
         .upright = 1U,
@@ -184,8 +148,8 @@ constexpr auto default_projection(Extent extent, rasm_metal_projection_code kind
         .down = rasm_metal_wrap_mode_code_clamp,
         .center = {0.0F, 0.0F},
         .size = {2.0F, 2.0F},
-        .has_distortion = 0U,
-        .distortion = {.k1 = -0.08F, .k2 = 0.02F, .p1 = 0.0F, .p2 = 0.0F, .k3 = 0.0F, .fold = 2.0F},
+        .has_distortion = distortion.has_value() ? 1U : 0U,
+        .distortion = distortion.value_or(rasm_metal_lens_distortion_parameters{.k1 = -0.08F, .k2 = 0.02F, .p1 = 0.0F, .p2 = 0.0F, .k3 = 0.0F, .fold = 2.0F}),
         .sweep = 2.2F,
         .focal_ratio = 0.5F,
         .panini = {1.2F, 0.0F},
@@ -247,45 +211,5 @@ auto sort_group_of(std::uint32_t width) -> MTLSize;
 auto sort_network_of(std::uint32_t width) -> std::vector<Row_sort_stage>;
 
 auto field_program_of(std::uint32_t shapes) -> Field_program;
-
-auto sized(benchmark::Benchmark& registered, std::span<const std::array<std::int64_t, 2>> sizes = resolutions) -> void;
-
-auto sized_with_param(benchmark::Benchmark& registered, std::string_view param_name, std::span<const std::int64_t> values, std::span<const std::array<std::int64_t, 2>> sizes = resolutions) -> void;
-
-template <typename Values>
-    requires std::ranges::contiguous_range<const Values> && std::ranges::sized_range<const Values>
-auto uploaded(const test::metal::Compute_harness& harness, const Values& values) -> std::expected<id<MTLBuffer>, test::metal::Compute_error> {
-    return harness.buffer(std::as_bytes(std::span{values}));
-}
-
-template <typename Value>
-    requires std::is_trivially_copyable_v<Value>
-auto uploaded_value(const test::metal::Compute_harness& harness, const Value& value) -> std::expected<id<MTLBuffer>, test::metal::Compute_error> {
-    return harness.buffer(std::as_bytes(std::span{&value, 1U}));
-}
-
-template <typename... Values>
-auto joined(std::expected<Values, test::metal::Compute_error>... parts) -> std::expected<std::tuple<Values...>, test::metal::Compute_error> {
-    const std::array refused{(parts ? std::optional<test::metal::Compute_error>{} : std::optional{parts.error()})...};
-    const auto first = std::ranges::find_if(refused, [](const std::optional<test::metal::Compute_error>& held) { return held.has_value(); });
-    return first == refused.end() ? std::expected<std::tuple<Values...>, test::metal::Compute_error>{std::tuple{*std::move(parts)...}} : std::unexpected{**first};
-}
-
-auto run_workload(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, std::invocable<const test::metal::Compute_harness&> auto build) -> void {
-    const auto measured = context.and_then([&](const std::shared_ptr<Bench_context>& ctx) {
-        return build(ctx->harness).transform_error(described).and_then([&](Workload workload) {
-            const Gpu_case_options options{
-                .inspector = std::ref(ctx->inspector),
-                .pixels = workload.pixels,
-                .bytes = workload.bytes,
-                .complexity = workload.complexity,
-                .mode = workload.mode,
-                .include_counter_sample = workload.include_counter_sample,
-            };
-            return Gpu_case::open(ctx->harness, workload.frames, workload.output, ctx->clock, options).transform([&](Gpu_case gpu) { gpu.measure(state); });
-        });
-    });
-    verify_oracle(state, measured.has_value(), measured.error_or(""));
-}
 
 }
