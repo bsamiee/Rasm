@@ -136,7 +136,7 @@ describe('Xcode projects and their shared schemes', () => {
         const graph = await workspace.graph(swiftPlugin);
         const { runs } = await Workspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'check' });
 
-        expect(runs.map(([tool, action]) => [tool, action])).toStrictEqual([['xcodebuild', 'analyze']]);
+        expect(runs.map(([tool, ...words]) => [tool, ...words.filter((word) => word === 'clean' || word === 'analyze')])).toStrictEqual([['xcodebuild', 'clean', 'analyze']]);
     });
 
     test('hashes each Info.plist and entitlements file xcodebuild resolves for the target in every configuration', ({ fixture: { root, graph, workspace } }) => {

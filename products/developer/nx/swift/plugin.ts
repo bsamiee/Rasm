@@ -749,8 +749,7 @@ const plugin = Plugin({
                                   : [];
                           const analysis = (added: readonly string[]) => ({
                               runs: [
-                                  ...Option.toArray(Array.head(schemes)).map(({ name: scheme }) => analyze('clean', scheme, ...added)),
-                                  ...schemes.map((s) => analyze('analyze', s.name, ...destination, ...added)),
+                                  ...Array.matchLeft(schemes, { onEmpty: () => [], onNonEmpty: ({ name: first }, rest) => [analyze('clean', first, 'analyze', ...destination, ...added), ...rest.map(({ name: scheme }) => analyze('analyze', scheme, ...destination, ...added))] }),
                                   ...Option.toArray(linted).map((config): Array.NonEmptyReadonlyArray<string> => ['swiftlint', 'analyze', '--quiet', '--config', config, '--compiler-log-path', compilerLog, ...swiftSources]),
                               ],
                               log: compilerLog,

@@ -51,7 +51,7 @@ const runSanitized = Object.assign(
         const resolved: readonly [program: string, ...args: readonly CommandLine.Word[]] =
             Predicate.isString(action) && !isHelp
                 ? Match.value(basename(program)).pipe(
-                      Match.when('xcodebuild', () => (XCODE_JOB_ACTIONS.has(action) && !rest.some((word) => word === '-jobs') ? ([program, action, '-jobs', jobs, ...rest] as const) : argv)),
+                      Match.when('xcodebuild', () => (argv.some((word) => Predicate.isString(word) && XCODE_JOB_ACTIONS.has(word)) && !rest.some((word) => word === '-jobs') ? ([program, action, '-jobs', jobs, ...rest] as const) : argv)),
                       Match.when('swift', () => (SWIFT_JOB_ACTIONS.has(action) && !rest.some((word) => word === '--jobs' || word === '-j' || (Predicate.isString(word) && word.startsWith('--jobs='))) ? ([program, action, '--jobs', jobs, ...rest] as const) : argv)),
                       Match.orElse(() => argv),
                   )
