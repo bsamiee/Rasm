@@ -54,9 +54,11 @@ public sealed record SceneBatch {
         };
 
     private static HashMap<TKey, T> Merged<TKey, T>(HashMap<TKey, T> earlier, HashMap<TKey, T> later)
-        => later.IsEmpty ? earlier
-            : later.Count >= earlier.Count ? later + earlier
-            : earlier.AddOrUpdateRange(later.AsIterable());
+        => later.Count switch {
+            0 => earlier,
+            var count when count >= earlier.Count => later + earlier,
+            _ => earlier.AddOrUpdateRange(later.AsIterable()),
+        };
 }
 
 public sealed record SceneLight(Light Data, Option<uint> MaterialId);

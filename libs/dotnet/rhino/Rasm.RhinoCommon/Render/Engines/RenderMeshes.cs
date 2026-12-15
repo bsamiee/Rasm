@@ -26,16 +26,18 @@ public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
         => Awaited(rhinoObject.Document, Finished(rhinoObject, ancestry));
 
     public static IO<Unit> Ready(RhinoDoc doc, Seq<Guid> objects, Option<IProgress<double>> progress = default)
-        => Awaited(doc, IO.lift(() => toSeq(RenderMeshProvider.ProgressForAll(doc, objects.IsEmpty ? null : [.. objects])))
-            .Bind(rows => IO.lift(() => progress.Iter(report => report.Report((Amount: rows.Sum(static row => row.Amount), Target: rows.Sum(static row => row.Target)) switch {
-                    { Target: > 0d } held => held.Amount / held.Target,
+        => Awaited(doc,
+            from rows in IO.lift(() => toSeq(RenderMeshProvider.ProgressForAll(doc, objects.IsEmpty ? null : [.. objects])))
+            let target = rows.Sum(static row => row.Target)
+            from reported in IO.lift(() => progress.Iter(report => report.Report(target switch {
+                > 0d => rows.Sum(static row => row.Amount) / target,
                 _ => 1d,
             })))
-                .Map(_ => Conversions.Present(rows.ForAll(static row => row.IsComplete), unit))));
+            select Conversions.Present(rows.ForAll(static row => row.IsComplete), unit));
 
     private static IO<T> Awaited<T>(RhinoDoc doc, IO<Option<T>> read)
         => (from turns in IO.lift(static () => new AsyncAutoResetEvent())
-            from woken in (Native.Available ? DocumentEvents.RenderMeshesChanged.In(doc).Signal : MainLoop.Idle).Within(_ => IO.lift(() => turns.Set()))
+            from woken in (Native.Available ? DocumentEvents.RenderMeshesChanged.In(doc).Signal : MainLoop.Idle).Within(_ => IO.lift(turns.Set))
             from found in read.OnMainThread
                 .Bind(found => found.IsSome ? IO.pure(found) : Session.Waited(token => turns.WaitAsync(token).ToUnit()).Map(_ => found))
                 .RepeatUntil(static found => found.IsSome)
@@ -43,12 +45,10 @@ public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
             select value).Bracket();
 
     private IO<Option<RenderMeshes>> Finished(RhinoObject rhinoObject, Seq<InstanceObject> ancestry)
-        => IO.lift(() => Read(rhinoObject, ancestry)).Bind(read => read.Out switch {
-            var flags when flags.HasFlag(RenderMeshProvider.Flags.Canceled) =>
-                IO.lift(() => read.Value?.Dispose()).Bind(static _ => IO.fail<Option<RenderMeshes>>(Errors.Cancelled)),
-            var flags when flags.HasFlag(RenderMeshProvider.Flags.Incomplete) =>
-                IO.lift(() => read.Value?.Dispose()).Map(static _ => Option<RenderMeshes>.None),
-            _ => IO.lift(() => Conversions.Required(read.Value, subject: rhinoObject.Id).Map(Some)),
+        => IO.lift(() => Read(rhinoObject, ancestry)).Bind(read => (read.Out.HasFlag(RenderMeshProvider.Flags.Canceled), read.Out.HasFlag(RenderMeshProvider.Flags.Incomplete)) switch {
+            (true, _) => IO.lift(() => read.Value?.Dispose()).Bind(static _ => IO.fail<Option<RenderMeshes>>(Errors.Cancelled)),
+            (false, true) => IO.lift(() => read.Value?.Dispose()).Map(static _ => Option<RenderMeshes>.None),
+            (false, false) => IO.lift(() => Conversions.Required(read.Value, subject: rhinoObject.Id).Map(Some)),
         }).Uninterruptible();
 
     private (RenderMeshes? Value, RenderMeshProvider.Flags Out) Read(RhinoObject rhinoObject, Seq<InstanceObject> ancestry) {
@@ -109,7 +109,8 @@ file sealed class ProviderHost(MeshProvider provider) : RenderMeshProvider {
             from previous in IO.lift(() => toSeq(previousPrimitives).Strict())
             from built in provider.Build(request, doc, objectId, Conversions.Rows(ancestry), previous)
             let hash = uint.CreateTruncating(ContentKeys.Of("defined-mesh", stream => stream.Integer(previousPrimitives.Hash).Id(ProviderId).Integer(built.Inputs)))
-            from meshes in Products.Transfer(() => new RenderMeshes(doc, objectId, ProviderId, hash, (uint)built.Flags), held => IO.lift(() => built.Instances.Iter(held.AddInstance)).Map(_ => held))
+            from meshes in IO.lift(() => new RenderMeshes(doc, objectId, ProviderId, hash, (uint)built.Flags)).Bind(made => IO.lift(() => built.Instances.Iter(made.AddInstance)).Map(_ => made)
+                .Catch(error => IO.lift(made.Dispose) >> IO.fail<RenderMeshes>(error)).As())
             select (Some(meshes), built.Flags)).IfFail((None, request.Flags));
         flags = answer.Flags;
         return answer.Meshes.ValueUnsafe();

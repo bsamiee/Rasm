@@ -150,7 +150,7 @@ public abstract unsafe class RealtimeEngine<TSelf> : RealtimeDisplayMode where T
     private static Fin<rasm_rhino_status> Dispatched(rasm_rhino_realtime_event raised) => Session.Run(Raised(raised)).Map(static _ => rasm_rhino_status.done);
 
     private static IO<Unit> Raised(rasm_rhino_realtime_event raised)
-        => from flushed in raised.kind is rasm_rhino_realtime_event_kind.dynamic_mesh ? unitIO : Flushed(raised.instance)
+        => from flushed in unless(raised.kind is rasm_rhino_realtime_event_kind.dynamic_mesh, Flushed(raised.instance)).As()
            from handled in raised.kind switch {
                rasm_rhino_realtime_event_kind.start => Opened(raised),
                rasm_rhino_realtime_event_kind.resize => Hosting(raised.instance, engine => engine.Resized(new Size(raised.width, raised.height)).Map(static _ => unit)),
@@ -241,7 +241,7 @@ public abstract unsafe class RealtimeEngine<TSelf> : RealtimeDisplayMode where T
                 from world in feed.World
                 from work in Start(new RealtimeStart(target, doc, view, viewport, feed))
                 let run = new RealtimeRun(Atom(new RealtimeSession(target, now, Pass: 0, limit)), work, viewport.Id, native)
-                from attached in native.IsSome ? unitIO : (Attached(run) | @catch(error => work.Stop.Bind(_ => IO.fail<Unit>(error)))).As()
+                from attached in unless(native.IsSome, Attached(run) | @catch(error => work.Stop.Bind(_ => IO.fail<Unit>(error)))).As()
                 select run).Scoped()
             from registered in s_running.SwapIO(held => held.AddOrUpdate(run.Viewport, (TSelf)this))
             select unit)

@@ -43,15 +43,13 @@ public sealed record RealtimeSession(RealtimeTarget Target, Instant Started, int
     public bool Locked { get; init; }
     public bool Effects { get; init; } = true;
 
-    public bool Completed => !Locked && Frame.IsSome && Limit.Match(Some: limit => Pass >= limit, None: () => Target.ForCapture);
+    public bool Completed => !Locked && Frame.IsSome && Limit.Map(limit => Pass >= limit).IfNone(Target.ForCapture);
 
-    public Option<double> Progress => Limit.Map(limit => Pass >= limit ? 1d : (double)Pass / limit);
+    public Option<double> Progress => Limit.Map(limit => limit switch { > 0 => double.Min(1d, (double)Pass / limit), _ => 1d });
 
     public RealtimeSession With(RealtimeControl control, Instant now)
         => control switch {
-            RealtimeControl.Pause { Paused: false } => PausedAt.Match(
-                Some: at => this with { Started = Started + (now - at), PausedAt = None },
-                None: () => this),
+            RealtimeControl.Pause { Paused: false } => PausedAt.Map(at => this with { Started = Started + (now - at), PausedAt = None }).IfNone(this),
             RealtimeControl.Pause => this with { PausedAt = PausedAt | Some(now) },
             RealtimeControl.Lock { Locked: var locked } => this with { Locked = locked },
             RealtimeControl.Effects { Shown: var shown } => this with { Effects = shown },

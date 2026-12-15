@@ -58,27 +58,23 @@ internal sealed class EnginePipeline : RenderPipeline {
 
     // --- [STATE]
 
-    private static readonly Seq<RenderChannel> s_standard = toSeq(Enum.GetValues<RenderWindow.StandardChannels>())
-        .Filter(static channel => channel is not RenderWindow.StandardChannels.None)
-        .Map<RenderChannel>(static channel => new RenderChannel.Standard(channel))
-        .Strict();
+    private sealed record Region(ViewportRef Port, Rectangle Area, RegionOutput Output);
 
     private readonly RhinoDoc _document;
-    private readonly RunMode _mode;
     private readonly RenderEngine _engine;
     private readonly RenderStart _start;
     private readonly bool _preview;
-    private readonly Option<(ViewportRef Port, Rectangle Area, RegionOutput Output)> _region;
+    private readonly Option<Region> _region;
     private readonly EngineContext _context;
 
     private EnginePipeline(
         RhinoDoc doc, PlugIn plugIn, RunMode mode, RenderEngine engine, RenderStart start, bool preview,
-        Option<(ViewportRef Port, Rectangle Area, RegionOutput Output)> region, Size size, EngineContext context)
+        Option<Region> region, Size size, EngineContext context)
         : this(doc, plugIn, mode, engine, start, preview, region, size, context, context) { }
 
     private EnginePipeline(
         RhinoDoc doc, PlugIn plugIn, RunMode mode, RenderEngine engine, RenderStart start, bool preview,
-        Option<(ViewportRef Port, Rectangle Area, RegionOutput Output)> region, Size size, EngineContext context, AsyncRenderContext handed)
+        Option<Region> region, Size size, EngineContext context, AsyncRenderContext handed)
         : base(
             doc,
             mode,
@@ -94,46 +90,44 @@ internal sealed class EnginePipeline : RenderPipeline {
             reuseRenderWindow: false,
             clearLastRendering: false,
             ref handed)
-        => (_document, _mode, _engine, _start, _preview, _region, _context) = (doc, mode, engine, start, preview, region, context);
+        => (_document, _engine, _start, _preview, _region, _context) = (doc, engine, start, preview, region, context);
 
     // --- [RENDERS]
 
-    internal static IO<(Result Command, Guid Session)> Render(RhinoDoc doc, RenderEngine engine, RenderStart start, RunMode mode, bool preview)
+    internal static IO<Guid> Start(RhinoDoc doc, RenderEngine engine, RenderStart start, RunMode mode, bool preview)
         => (from plugIn in IO.lift(Session.PlugIn)
-            from region in Region(doc, start)
-            from pipeline in Products.Transfer(static () => new EngineContext(), context => use(() => new EnginePipeline(doc, plugIn, mode, engine, start, preview, region, Sized(doc, region), context)))
-            from confirmed in engine.ConfirmationSeconds.Traverse(seconds => IO.lift(() => { pipeline.ConfirmationSeconds = seconds; })).As()
-            from code in IO.lift(() => region.Match(
-                Some: held => held.Output is RegionOutput.Enlarged ? pipeline.Render() : pipeline.RenderWindow(held.Port.View, held.Area, held.Output is RegionOutput.Viewport),
-                None: pipeline.Render))
-            from result in IO.lift(Fin<(Result Command, Guid Session)> () => pipeline.CommandResult() switch {
-                Result.Failure => Fault.Of(RhinoReason.Declined, LocalizeRenderReturnCode(code)),
-                var ended => (ended, pipeline.RenderSessionId),
-            })
-            select result).Bracket();
+            from region in Resolved(doc, start)
+            from context in Products.Acquired(IO.lift(static () => new EngineContext()), context => when(mode is RunMode.Scripted, IO.lift(context.Dispose)).As())
+            from pipeline in use(() => new EnginePipeline(doc, plugIn, mode, engine, start, preview, region, Sized(doc, region), context))
+            from confirmed in engine.ConfirmationSeconds.Traverse(seconds => IO.lift(() => ignore(pipeline.ConfirmationSeconds = seconds))).As()
+            from code in IO.lift(() => region
+                .Map(held => held.Output is RegionOutput.Enlarged ? pipeline.Render() : pipeline.RenderWindow(held.Port.View, held.Area, held.Output is RegionOutput.Viewport))
+                .IfNone(pipeline.Render))
+            from ended in IO.lift(pipeline.CommandResult().ToFin(LocalizeRenderReturnCode(code)))
+            select pipeline.RenderSessionId).Bracket();
 
     internal static IO<Unit> Requested(RenderFrame frame, Seq<RenderChannel> own, Option<RenderChannel> initial)
-        => frame.Channels.Bind(channels => frame.Add(toSeq((s_standard.Filter(channel => channels.Requested.Exists(id => id == channel.Id))
-                + own.Filter(channel => channels.Requested.Exists(id => id == channel.Id) || initial.Exists(output => output.Id == channel.Id)))
+        => frame.Channels.Bind(channels => frame.Add(toSeq(RenderChannel.Standards.Map(static RenderChannel (standard) => standard).Concat(own)
+            .Filter(channel => channels.Requested.Exists(id => id == channel.Id) || initial.Exists(output => output.Id == channel.Id))
             .DistinctBy(static channel => channel.Id))));
 
-    private static IO<Option<(ViewportRef Port, Rectangle Area, RegionOutput Output)>> Region(RhinoDoc doc, RenderStart start)
+    private static IO<Option<Region>> Resolved(RhinoDoc doc, RenderStart start)
         => start switch {
-            RenderStart.Full => IO.pure(Option<(ViewportRef Port, Rectangle Area, RegionOutput Output)>.None),
+            RenderStart.Full => IO.pure(Option<Region>.None),
             RenderStart.Region { Viewport: var target, Area: var area, Output: var output } =>
                 from port in Viewports.Resolve(doc, target)
                 from frame in use(() => new SafeFrame(doc))
                 from rectangle in IO.lift(area.Of(port.Viewport.Size, frame))
-                select Some((Port: port, Area: rectangle, Output: output)),
+                select Some(new Region(port, rectangle, output)),
         };
 
-    private static Size Sized(RhinoDoc doc, Option<(ViewportRef Port, Rectangle Area, RegionOutput Output)> region)
-        => region.Match(
-            Some: held => (held.Output, held.Area, Whole: RenderSize(doc)) switch {
+    private static Size Sized(RhinoDoc doc, Option<Region> region)
+        => region
+            .Map(held => (held.Output, held.Area, Whole: RenderSize(doc)) switch {
                 (RegionOutput.Enlarged, { Width: > 0 } area, var whole) => new Size(whole.Width, (int)double.Round(whole.Width * (double)area.Height / area.Width)),
                 (_, var area, _) => area.Size,
-            },
-            None: () => RenderSize(doc, fromRenderSources: true));
+            })
+            .IfNone(() => RenderSize(doc, fromRenderSources: true));
 
     // --- [CALLBACKS]
 
@@ -152,11 +146,6 @@ internal sealed class EnginePipeline : RenderPipeline {
     public override void PauseRendering() => Paused(static pause => pause.Hold);
 
     public override void ResumeRendering() => Paused(static pause => pause.Resume);
-
-    protected override void Dispose(bool isDisposing)
-        => ignore(Session.Run(Products.Each(isDisposing && _mode is RunMode.Scripted
-            ? Seq(IO.lift(_context.Dispose), IO.lift(() => base.Dispose(isDisposing)))
-            : Seq(IO.lift(() => base.Dispose(isDisposing))))));
 
     private void Paused(Func<RenderPause, IO<Unit>> change, [CallerMemberName] string member = "")
         => ignore(Session.Run(_context.Work.Bind(static work => work.Pause).Traverse(change).As(), member));
@@ -194,14 +183,13 @@ internal sealed class EnginePipeline : RenderPipeline {
         => _region.Filter(static held => held.Output is RegionOutput.Enlarged)
             .Map(static held => (Extent: held.Port.Viewport.Size, held.Area))
             .Filter(static held => held.Extent is { Width: > 0, Height: > 0 })
-            .Match(
-            Some: held => camera with {
+            .Map(held => camera with {
                 Window = camera.Window with {
                     Left = camera.Window.Left + ((camera.Window.Right - camera.Window.Left) * held.Area.Left / held.Extent.Width),
                     Right = camera.Window.Left + ((camera.Window.Right - camera.Window.Left) * held.Area.Right / held.Extent.Width),
                     Top = camera.Window.Top - ((camera.Window.Top - camera.Window.Bottom) * held.Area.Top / held.Extent.Height),
                     Bottom = camera.Window.Top - ((camera.Window.Top - camera.Window.Bottom) * held.Area.Bottom / held.Extent.Height),
                 },
-            },
-            None: () => camera);
+            })
+            .IfNone(camera);
 }

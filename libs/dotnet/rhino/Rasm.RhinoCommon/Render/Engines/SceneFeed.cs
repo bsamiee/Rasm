@@ -148,8 +148,10 @@ public sealed class SceneFeed : ChangeQueue {
     protected override void ApplyMeshChanges(Guid[] deleted, List<Rhino.Render.ChangeQueue.Mesh> added)
         => Collect(toSeq(added).MapM(static source =>
                 from meshes in toSeq(source.GetMeshes()).MapM(static lent => Products.Copied(lent))
-                from mappings in toSeq(source.Mappings).MapM(static channel => Products.Acquired(Products.Of(() => channel.Mapping))
-                    .Map(mapping => new TexturePlacement(channel.Channel, new TextureShape.Stored(mapping)) { Local = Some(channel.Local) }))
+                from mappings in toSeq(source.Mappings).MapM(static channel =>
+                    from mapping in Products.Acquired(Products.Of(() => channel.Mapping))
+                    from shape in TextureShape.Of(mapping)
+                    select new TexturePlacement(channel.Channel, shape) { Local = Some(channel.Local) })
                 from attributes in Products.Acquired(Products.Maybe(() => source.Attributes?.Duplicate()))
                 from original in Products.Acquired(Products.Acquired(Products.Maybe(() => source.Object))
                     .Bind(static held => held.Bind(static lent => Optional(lent.Geometry)).TraverseM(static lent => Products.Of(lent.Duplicate)).As())
@@ -218,10 +220,11 @@ public sealed class SceneFeed : ChangeQueue {
 
     private void Collect(IO<SceneBatch> change, [CallerMemberName] string member = "")
         => ignore(Session.Run(
-            Products.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
-                from batch in change.Scoped(scope)
-                from collected in atomicIO(() => _batches.Swap(held => from state in held select state with { Collecting = state.Collecting.Combine(batch), Held = state.Held.Add(scope) }))
-                from closed in when(collected.IsNone, IO.lift(scope.Dispose)).As()
-                select unit),
+            from scope in IO.lift(static () => EnvIO.New(token: CancellationToken.None))
+            from collected in change.Scoped(Some(scope))
+                .Bind(batch => atomicIO(() => _batches.Swap(held => from state in held select state with { Collecting = state.Collecting.Combine(batch), Held = state.Held.Add(scope) })))
+                .Catch(error => IO.lift(scope.Dispose) >> IO.fail<Option<Batches>>(error)).As()
+            from closed in when(collected.IsNone, IO.lift(scope.Dispose)).As()
+            select unit,
             member));
 }
