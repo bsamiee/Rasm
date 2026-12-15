@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Imaging.Effects.Parameters;
 using Rasm.Imaging.Pixels;
@@ -10,8 +11,18 @@ namespace Rasm.Imaging.Effects.Video;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record Glitch(
-    ShortSideLength BlockWidth, ShortSideLength BlockHeight, float BlockDensity, ShortSideLength TearPeriod, Angle SplitDirection, float SplitJitter, float Slide,
-    VideoStandard Matrix, float LumaCorruption, float ChromaCorruption, WrapMode Wrap, int Seed) : IEffect<Glitch> {
+    ShortSideLength BlockWidth,
+    ShortSideLength BlockHeight,
+    [property: Description("Share of blocks each held frame moves and corrupts")] float BlockDensity,
+    [property: Description("Height of one sawtooth of tearing")] ShortSideLength TearPeriod,
+    Angle SplitDirection,
+    [property: Description("Share by which split reach varies from one held frame to the next")] float SplitJitter,
+    [property: Description("Share of split reach the red and blue channels smear across")] float Slide,
+    [property: Description("Luma matrix separating the planes that corruption bends")] VideoStandard Matrix,
+    [property: Description("Bend of luma inside a corrupted block")] float LumaCorruption,
+    [property: Description("Bend of chroma inside a corrupted block")] float ChromaCorruption,
+    [property: Description("Edge rule where moved blocks and split channels read past the picture")] WrapMode Wrap,
+    int Seed) : IEffect<Glitch> {
 
     // --- [STATE]
 
@@ -34,10 +45,18 @@ public sealed record Glitch(
         Hold = Hold.Create(NodaTime.Duration.FromSeconds(1d / 12d)),
     };
 
+    [Description("Farthest a moved block travels across")]
     public Option<ShortSideLength> BlockShift { get; init; }
+
+    [Description("Farthest a moved block travels up or down")]
     public Option<ShortSideLength> BlockLift { get; init; }
+
+    [Description("Sideways sweep of each sawtooth of tearing")]
     public Option<ShortSideLength> Tear { get; init; }
+
+    [Description("Reach of the red and blue channels away from green")]
     public Option<ShortSideLength> Split { get; init; }
+
     public EffectClock Clock { get; init; } = EffectClock.Default;
     public Hold Hold { get; init; } = Hold.MinValue;
 
@@ -50,37 +69,29 @@ public sealed record Glitch(
     // --- [PIPELINE]
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => (Displaced(input, context), Corrupts) switch {
-            (var displaced, true) => Matrix.Decomposed(displaced.IfNone(input), context, signal => Corrupted(signal, context)).Map(static corrupted => Some(corrupted)),
-            (var displaced, false) => displaced,
-        };
+        => Corrupts
+            ? Matrix.Decomposed(Displaced(input, context).IfNone(input), context, signal => Corrupted(signal, context)).Map(static corrupted => Some(corrupted))
+            : Displaced(input, context);
 
     private Option<PixelPass> Displaced(PixelPass input, EffectContext context)
-        => (Split.IsSome, Moves) switch {
-            (true, _) => Some<PixelPass>(new PixelPass.Warped(input, Separated(Sampled(Offsets(context)), context))),
-            (false, true) => Some<PixelPass>(new PixelPass.Warped(input, [new WarpSample(Moved(Offsets(context)), Vector4.One)])),
-            (false, false) => None,
-        };
+        => Split.Map(PixelPass (split) => new PixelPass.Warped(input, Separated(
+                Offsets(context), Vector2.TransformNormal(new Vector2(-(float)split.Pixels(context.Extent), 0f), Matrix3x2.CreateRotation(-(float)SplitDirection.Radians)), context)))
+            || Moved(Offsets(context)).Map(input.Through);
 
-    private Seq<WarpSample> Separated(Func<double, Vector4, WarpSample> sample, EffectContext context)
-        => (CoordinateMap.Integrated(context.Integration, tau => sample(1d - Slide + Slide * tau, Vector4.UnitX))
-            + CoordinateMap.Integrated(context.Integration, tau => sample(Slide * (1d - tau) - 1d, Vector4.UnitZ)))
-        .Add(sample(0d, new Vector4(0f, 1f, 0f, 1f)));
+    private Seq<WarpSample> Separated(PixelPass.Generated plane, Vector2 reach, EffectContext context)
+        => (CoordinateMap.Integrated(context.Integration, tau => Sample(plane, reach * (float)(1d - Slide + Slide * tau), Vector4.UnitX))
+            + CoordinateMap.Integrated(context.Integration, tau => Sample(plane, reach * (float)(Slide * (1d - tau) - 1d), Vector4.UnitZ)))
+            .Add(Sample(plane, Vector2.Zero, new Vector4(0f, 1f, 0f, 1f)));
 
-    private Func<double, Vector4, WarpSample> Sampled(PixelPass.Generated plane)
-        => (share, gains) => new CoordinateMap.Offsets(
-                plane,
-                Matrix4x4.Create(
-                    Vector4.Zero, Vector4.Zero,
-                    new Vector4(Vector2.TransformNormal(new Vector2((float)(-share * Split.Pixels(plane.Extent)), 0f), Matrix3x2.CreateRotation(-(float)SplitDirection.Radians)), 0f, 0f),
-                    Vector4.UnitW),
-                Sampling.Linear,
-                (Wrap, Wrap)) switch {
-                    var split when Moves => new WarpSample(new CoordinateMap.Composed(Moved(plane), split), gains),
-                    var split => new WarpSample(split, gains),
-                };
+    private WarpSample Sample(PixelPass.Generated plane, Vector2 reach, Vector4 gains)
+        => new(
+            Moved(plane).Fold(
+                new CoordinateMap.Offsets(plane, Matrix4x4.Create(Vector4.Zero, Vector4.Zero, new Vector4(reach, 0f, 0f), Vector4.UnitW), Sampling.Linear, (Wrap, Wrap)),
+                static (CoordinateMap split, CoordinateMap moved) => new CoordinateMap.Composed(moved, split)),
+            gains);
 
-    private CoordinateMap.Offsets Moved(PixelPass.Generated plane) => new(plane, Matrix4x4.CreateScale(1f, 1f, 0f), Sampling.Nearest, (Wrap, Wrap));
+    private Option<CoordinateMap> Moved(PixelPass.Generated plane)
+        => Moves ? Some<CoordinateMap>(new CoordinateMap.Offsets(plane, Matrix4x4.CreateScale(1f, 1f, 0f), Sampling.Nearest, (Wrap, Wrap))) : None;
 
     // --- [FIELDS]
 

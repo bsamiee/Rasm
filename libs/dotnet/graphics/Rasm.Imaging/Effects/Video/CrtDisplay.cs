@@ -13,14 +13,14 @@ namespace Rasm.Imaging.Effects.Video;
 
 public sealed record CrtDisplay(
     PhosphorMask Mask,
-    ShortSideLength Pitch,
-    float MaskStrength,
+    [property: Description("Width of one phosphor triad")] ShortSideLength Pitch,
+    [property: Description("0 hides the phosphor mask, 1 shows it whole")] float MaskStrength,
     ScanLines Lines,
     bool Interlaced,
-    float ScanlineDepth,
+    [property: Description("Darkening between scan lines, 0 none, 1 full")] float ScanlineDepth,
     [property: Description("0 fills the screen, 0.5 collapses the picture to a line, 1 to a point")] float Collapse,
     [property: Description("Barrel distortion of curved glass")] float Curvature,
-    float Framing) : IEffect<CrtDisplay> {
+    [property: Description("0 crops the curved picture to fill the screen, 1 keeps the whole picture inside the glass")] float Framing) : IEffect<CrtDisplay> {
 
     // --- [STATE]
 
@@ -39,6 +39,7 @@ public sealed record CrtDisplay(
 
     public static CrtDisplay Scanlines { get; } = Default with { MaskStrength = 0f, ScanlineDepth = 0.4f };
 
+    [Description("Spread of glow around lit phosphors")]
     public Option<ShortSideLength> Glow { get; init; }
 
     [Description("Weight of the near lobe of glow, its far lobe taking the rest")]
@@ -57,17 +58,20 @@ public sealed record CrtDisplay(
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
         => !Lit && Glow.IsNone && Curvature is 0f ? Option<PixelPass>.None
-            : from glowed in Glow.Map(glow => VideoSignal.Halation(Collapsed(input, context), Lobes(glow.Pixels(context.Extent)))).IfNone(() => Collapsed(input, context))
+            : from glowed in Glowed(Collapsed(input, context), context.Extent)
               let rastered = Lit ? Rastered(glowed, context) : glowed
               from glassed in Curvature is 0f ? rastered : Glass(context.Extent).Map(glass => rastered.Through(glass))
               select Some(glassed);
-
-    private Seq<(Vector2 Sigma, float Weight)> Lobes(double sigma) => [(new Vector2((float)sigma), GlowShare), (new Vector2(float.Sqrt(17f), float.Sqrt(2f)) * (float)sigma, 1f - GlowShare)];
 
     private PixelPass Collapsed(PixelPass input, EffectContext context)
         => Collapse is 0f ? input
             : input.Through(new CoordinateMap.Planar(
                 Matrix3x2.CreateScale(Vector2.One / Scales, context.Extent.Point(UnitPoint.Center.Vector)), Sampling.Linear, (WrapMode.Black, WrapMode.Black)));
+
+    private Fin<PixelPass> Glowed(PixelPass collapsed, PixelExtent extent)
+        => Glow.Map(glow => (float)glow.Pixels(extent))
+            .Map(sigma => VideoSignal.Halation(collapsed, [(new Vector2(sigma), GlowShare), (new Vector2(float.Sqrt(17f), float.Sqrt(2f)) * sigma, 1f - GlowShare)]))
+            .IfNone(collapsed);
 
     private PixelPass.Positional Rastered(PixelPass input, EffectContext context)
         => new(input, new PositionalOperation.Raster(
@@ -76,5 +80,5 @@ public sealed record CrtDisplay(
     private Fin<CoordinateMap> Glass(PixelExtent extent)
         => from window in ViewWindow.Centered(2f * extent.Width / int.Max(extent.Width, extent.Height), extent)
            from lens in LensDistortion.Validated(-Curvature, 0d, 0d, 0d, 0d)
-           select new LensProfile(0d, Framing) { Lens = lens, Resampling = Resampling.Default }.Map(new Projection.Rectilinear(extent, window));
+           select new LensProfile(Dispersion: 0d, Fit: Framing) { Lens = lens, Resampling = Resampling.Default }.Map(new Projection.Rectilinear(extent, window));
 }

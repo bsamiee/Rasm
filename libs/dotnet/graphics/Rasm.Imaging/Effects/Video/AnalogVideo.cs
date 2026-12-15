@@ -12,58 +12,90 @@ namespace Rasm.Imaging.Effects.Video;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record AnalogSync(
-    [property: Description("Offset of alternate fields as a share of the short side")] float Interlace,
-    ShortSideLength JitterPeriod,
-    float Wrinkle,
-    ShortSideLength WrinkleHeight,
+    [property: Description("Sideways shift of odd lines as a share of the short side")] float Interlace,
+    [property: Description("Span of neighboring lines that jitter together")] ShortSideLength JitterPeriod,
+    [property: Description("Sideways shift at the crest of a wrinkle as a share of the short side")] float Wrinkle,
+    [property: Description("Height a wrinkle fades over from its crest")] ShortSideLength WrinkleHeight,
     [property: Description("Wrinkles passing down the picture per second")] float WrinkleRate,
-    float HeadSwitch,
-    ShortSideLength HeadSwitchHeight,
+    [property: Description("Sideways shift at the bottom edge where the heads switch, as a share of the short side")] float HeadSwitch,
+    [property: Description("Height of the band at the bottom edge where the heads switch")] ShortSideLength HeadSwitchHeight,
     [property: Description("Rolls of the picture per second")] float RollRate) {
     public static AnalogSync Default { get; } = new(0f, ShortSideLength.Create(1f / 65f), 0f, ShortSideLength.Create(0.15f), 0f, 0f, ShortSideLength.Create(0.31f / 17.6f), 0f);
 
+    [Description("Farthest a line jitters sideways")]
     public Option<ShortSideLength> Jitter { get; init; }
+
+    [Description("Farthest the picture bounces up or down each frame")]
     public Option<ShortSideLength> Bounce { get; init; }
 
     public bool Moves => Interlace is not 0f || Jitter.IsSome || Wrinkle is not 0f || HeadSwitch is not 0f || Bounce.IsSome || RollRate is not 0f;
 }
 
 public sealed record AnalogLuma(
-    float SmearMix, float Ringing, [property: Description("Ringing delay as a share of the short side")] float RingingDelay, float Emboss) {
+    [property: Description("Share of luma a smear trails behind it")] float SmearMix,
+    [property: Description("Strength of overshoot beside luma edges")] float Ringing,
+    [property: Description("Ringing delay as a share of the short side")] float RingingDelay,
+    [property: Description("Strength of relief along luma edges")] float Emboss) {
     public static AnalogLuma Default { get; } = new(0.075f, 0f, 0f, 0f);
 
+    [Description("Blur of luma along each line, which ringing and emboss need")]
     public Option<ShortSideLength> Bandwidth { get; init; }
+
+    [Description("Length a smear trails along each line")]
     public Option<ShortSideLength> Smear { get; init; }
 
     public bool Filters => Bandwidth.IsSome || (Smear.IsSome && SmearMix is not 0f);
 }
 
-public sealed record AnalogChroma([property: Description("Chroma delay as a share of the short side")] float Delay, float CrossColor) {
+public sealed record AnalogChroma(
+    [property: Description("Chroma delay as a share of the short side")] float Delay,
+    [property: Description("Share of fine luma detail leaking into chroma as color fringes")] float CrossColor) {
     public static AnalogChroma Default { get; } = new(0f, 0f);
 
+    [Description("Blur of chroma along each line")]
     public Option<ShortSideLength> Bandwidth { get; init; }
+
+    [Description("Blur of chroma across lines")]
     public Option<ShortSideLength> Vertical { get; init; }
+
+    [Description("Width of the cells chroma averages over along each line")]
     public Option<ShortSideLength> Pitch { get; init; }
 
     public bool Filters(PixelExtent extent)
         => Bandwidth.IsSome || Vertical.IsSome || Pitch.Exists(pitch => pitch.Pixels(extent) > 1d) || Delay is not 0f || CrossColor is not 0f;
 }
 
-public sealed record AnalogNoise(float Luma, float Chroma, ShortSideLength Length) {
+public sealed record AnalogNoise(
+    [property: Description("Level of noise added to luma")] float Luma,
+    [property: Description("Level of noise added to chroma")] float Chroma,
+    [property: Description("Length noise smooths over along each line")] ShortSideLength Length) {
     public static AnalogNoise Default { get; } = new(0f, 0f, ShortSideLength.Of(48d, PixelExtent.Reference));
 
     public bool Adds => Luma is not 0f || Chroma is not 0f;
 }
 
-public sealed record AnalogSnow(float Amount, float Density, ShortSideLength Length, float Hum, [property: Description("Hum bars passing per second")] float HumRate) {
+public sealed record AnalogSnow(
+    [property: Description("Brightness of each streak of snow")] float Amount,
+    [property: Description("Share of cells along each line that streak")] float Density,
+    [property: Description("Length of one streak of snow")] ShortSideLength Length,
+    [property: Description("Dimming at the middle of a hum bar")] float Hum,
+    [property: Description("Hum bars passing per second")] float HumRate) {
     public static AnalogSnow Default { get; } = new(0f, 0f, ShortSideLength.Of(76.8d, PixelExtent.Reference), 0f, 60f / 1001f);
 
     public bool Falls => (Amount is not 0f && Density is not 0f) || Hum is not 0f;
 }
 
 public sealed record AnalogVideo(
-    VideoStandard Matrix, ScanLines Lines, AnalogSync Sync, AnalogLuma Luma, AnalogChroma Chroma, AnalogNoise Noise, AnalogSnow Snow,
-    float Ghost = 0f, [property: Description("Ghost delay as a share of the short side")] float GhostDelay = 0f, int Seed = 0) : IEffect<AnalogVideo> {
+    [property: Description("Luma matrix of the signal, which its filtered planes and snow read")] VideoStandard Matrix,
+    ScanLines Lines,
+    AnalogSync Sync,
+    AnalogLuma Luma,
+    AnalogChroma Chroma,
+    AnalogNoise Noise,
+    AnalogSnow Snow,
+    [property: Description("Share of each plane a ghost echo carries")] float Ghost = 0f,
+    [property: Description("Ghost delay as a share of the short side")] float GhostDelay = 0f,
+    int Seed = 0) : IEffect<AnalogVideo> {
 
     // --- [STATE]
 

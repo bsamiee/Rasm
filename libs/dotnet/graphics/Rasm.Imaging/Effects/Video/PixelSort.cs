@@ -8,7 +8,7 @@ namespace Rasm.Imaging.Effects.Video;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record PixelSort(
-    SortMetric Key,
+    [property: Description("Measure that bounds each run and orders its pixels")] SortMetric Key,
     [property: Description("Lowest metric a sorted run holds")] float Low,
     [property: Description("Highest metric a sorted run holds")] float High,
     SortDirection Direction) : IEffect<PixelSort> {
