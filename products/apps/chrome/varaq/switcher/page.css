@@ -203,15 +203,22 @@
         padding: var(--scrim-pad);
         font: 500 0.625rem/1.2 var(--font);
         color: var(--scrim-ink-muted);
-        background: var(--scrim-tint);
 
-        &::before {
+        &::before,
+        &::after {
             position: absolute;
             inset: 0;
             z-index: -1;
-            content: var(--scrim-before, '');
+            content: var(--scrim-layers, '');
+        }
+
+        &::before {
             backdrop-filter: var(--scrim-blur);
             mask-image: linear-gradient(transparent, currentcolor 28%);
+        }
+
+        &::after {
+            background: var(--scrim-tint);
         }
     }
 
@@ -400,8 +407,7 @@
         &[data-mode='popup'] {
             --scrim-ink: var(--ink);
             --scrim-ink-muted: var(--ink-muted);
-            --scrim-tint: none;
-            --scrim-before: none;
+            --scrim-layers: none;
             --scrim-pad: 0;
             --shadow-key: transparent;
 
