@@ -3,12 +3,16 @@
 
     <PropertyGroup Label="Package Metadata">
         <Version>0.1.0</Version>
-        <Description>Ordered, stack-safe traversals and folds of LanguageExt sequences in linear time</Description>
+        <Description>Ordered, stack-safe traversals and folds of LanguageExt sequences, and condensations, components, cycles, source-first orders, and reached graphs of QuikGraph graphs</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
+    </ItemGroup>
+
+    <ItemGroup Label="Algorithms and Data Structures">
+        <PackageReference Include="QuikGraph" />
     </ItemGroup>
 </Project>

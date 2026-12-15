@@ -1,14 +1,14 @@
 using System.Drawing;
 using Rasm.Drafting;
-using Rasm.RhinoCommon.Document.Files;
-using Rasm.RhinoCommon.Document.Tables;
+using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Tables;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
 
-namespace Rasm.RhinoCommon.Annotation.Styles;
+namespace Rasm.RhinoCommon.Documents.Annotation.Styles;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class SectionStyles : Table<SectionStyle> {
 
@@ -39,10 +39,8 @@ public sealed class SectionStyles : Table<SectionStyle> {
         return ((detached.HatchIndex, detached.BoundaryLinetypeIndex) == (row.HatchIndex, row.BoundaryLinetypeIndex) || Write(doc, detached, row.Index)) && base.Delete(doc, row);
     }
 
-    internal static Func<T, bool> Uses<T>(RhinoDoc doc, Func<SectionStyle, int> reference) where T : ModelComponent {
-        HashSet<int> referenced = toHashSet(Table.Live(doc).Map(reference));
-        return row => referenced.Contains(row.Index);
-    }
+    internal static Func<T, bool> Uses<T>(RhinoDoc doc, Func<SectionStyle, int> reference) where T : ModelComponent
+        => map(toHashSet(Table.Live(doc).Map(reference)), referenced => (T row) => referenced.Contains(row.Index));
 
     // --- [EDITS]
 
@@ -55,14 +53,14 @@ public sealed class SectionStyles : Table<SectionStyle> {
     public static Step<SectionStyle> SetBoundary(Seq<Step<Linetype>> linetype)
         => Step.Write<SectionStyle>(style =>
             (from fresh in use(static () => new Linetype())
-             from written in Edits.Apply(Stage.InPlace<Linetype>(), fresh, linetype)
+             from written in EditStage.InPlace<Linetype>().Apply(fresh, linetype)
              from held in IO.lift(() => style.SetBoundaryLinetype(written))
              select held).Bracket());
 
     // --- [STANDARD]
 
     public static RowSpec<SectionStyle> Standard(RhinoDoc doc, LineGroup lines)
-        => new(StyleTables.Sized("ISO 128 section", lines.Width(LineRole.Cut.Weight)), [
+        => new(StyleSets.Sized("ISO 128 section", lines.Width(LineRole.Cut.Weight)), [
             Step.Write<SectionStyle>(style => IO.lift(() => {
                 (double cut, double hatching) = (PlotWeight.Of(lines.Width(LineRole.Cut.Weight)).ToHost(), PlotWeight.Of(lines.Width(LineRole.Hatching.Weight)).ToHost());
                 style.RemoveBoundaryLinetype();
@@ -73,31 +71,6 @@ public sealed class SectionStyles : Table<SectionStyle> {
                 (style.HatchScale, style.HatchRotationRadians, style.HatchPatternPlotWeightMillimeters, style.HatchPatternColor, style.HatchPatternPrintColor) =
                     (1d, 0d, hatching, Color.Empty, Color.Empty);
             })),
-            SetHatch(doc, HatchPatterns.Name(lines)),
+            SetHatch(doc, new ComponentRef<HatchPattern>.ByName(HatchPatterns.Name(lines))),
         ]);
-
-    // --- [FILES]
-
-    public static IO<StyleSpec> ReadFile(RhinoDoc doc, InputPath path)
-        => from native in IO.lift(() => (Read: SectionStyle.ReadFromFile(path, out SectionStyle[] styles, out HatchPattern[] patterns), Styles: styles, Patterns: patterns))
-           from read in IO.lift(Fault.Unless(native.Read, RhinoReason.Unreadable, path))
-           from styles in Products.Acquired(Products.Many(() => native.Styles, required: false))
-           from patterns in Products.Acquired(Products.Many(() => native.Patterns, required: false))
-           let bound = toHashSet(styles.Choose(static style => Conversions.Present(style.BoundaryLinetypeIndex)))
-           from linetypes in bound.IsEmpty ? IO.pure(Seq<Linetype>()) : Products.Acquired(Products.Many(() => Linetype.ReadFromFile(path)))
-           let boundaries = linetypes.Filter(row => bound.Contains(row.Index)).Strict()
-           let byIndex = toHashMap(boundaries.Map(static row => (row.Index, row)))
-           from rows in IO.lift(styles.Traverse(style => Row(doc, style, patterns, byIndex)).As())
-           select new StyleSpec {
-               HatchPatterns = patterns.Map(HatchPatterns.Table.Copied).Strict(),
-               Linetypes = boundaries.Map(Linetypes.Table.Copied).Strict(),
-               SectionStyles = rows,
-           };
-
-    private static Fin<RowSpec<SectionStyle>> Row(RhinoDoc doc, SectionStyle style, Seq<HatchPattern> patterns, HashMap<int, Linetype> linetypes)
-        => (Conversions.Present(style.HatchIndex).Traverse(index => Conversions.Within(index, patterns.Count).Map(_ => SetHatch(doc, patterns[index].Name))).As(),
-            Conversions.Present(style.BoundaryLinetypeIndex).Traverse(index => linetypes.Find(index)
-                .Map(row => SetBoundary(doc, new LinetypeRef.Row(row.Name)))
-                .ToFin(Fault.Of(RhinoReason.Missing, (style.Name, nameof(Linetype), index)))).As())
-            .Apply((hatch, boundary) => new RowSpec<SectionStyle>(style.Name, Table.Copied(style).Edits + hatch.ToSeq() + boundary.ToSeq())).As();
 }

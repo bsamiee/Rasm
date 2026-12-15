@@ -1,27 +1,32 @@
 using System.Collections.Generic;
 using Rasm.Drafting;
+using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Runtime;
 
-namespace Rasm.RhinoCommon.Document.Units;
+namespace Rasm.RhinoCommon.Documents.Annotation;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[RegularUnion]
-public abstract partial record FieldRun {
+public closed record FieldRun {
     public sealed record Literal(string Text) : FieldRun;
 
     public sealed record Evaluator(string Function, Seq<Option<string>> Arguments) : FieldRun;
+
+    public static implicit operator FieldRun(string text) => new Literal(text);
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public abstract partial record TitleSource {
+public closed record TitleSource {
     public virtual Option<string> Key => None;
 
-    public sealed record DocumentText(string Stored) : TitleSource { public override Option<string> Key => Stored; }
+    public sealed record DocumentText(string Stored) : TitleSource {
+        public override Option<string> Key => Stored;
+    }
 
-    public sealed record LayoutText(string Stored) : TitleSource { public override Option<string> Key => Stored; }
+    public sealed record LayoutText(string Stored) : TitleSource {
+        public override Option<string> Key => Stored;
+    }
 
     public sealed record PageName : TitleSource;
 
@@ -61,19 +66,20 @@ public static class FieldFormulas {
     public static FieldRun Field(string function, params Seq<Option<string>> arguments) => new FieldRun.Evaluator(function, arguments);
 
     public static Option<FieldRun> Title(TitleSource source, Option<Sheet> sheet)
-        => source.Switch(
-            sheet,
-            documentText: static (_, document) => Some(Field(nameof(TextFields.DocumentText), document.Stored)),
-            layoutText: static (_, layout) => Some(Field(nameof(TextFields.LayoutUserText), layout.Stored)),
-            pageName: static (_, _) => Some(Field(nameof(TextFields.PageName))),
-            sheetFact: static (held, fact) => held.Map<FieldRun>(page => fact.Read(page)));
+        => source switch {
+            TitleSource.DocumentText { Stored: var stored } => Some(Field(nameof(TextFields.DocumentText), stored)),
+            TitleSource.LayoutText { Stored: var stored } => Some(Field(nameof(TextFields.LayoutUserText), stored)),
+            TitleSource.PageName => Some(Field(nameof(TextFields.PageName))),
+            TitleSource.SheetFact { Read: var read } => sheet.Map<FieldRun>(page => read(page)),
+        };
 
     // --- [RENDERING]
 
     public static string Text(Seq<FieldRun> runs)
-        => string.Concat(runs.Map(static run => run.Switch(
-            literal: static literal => literal.Text.Replace("%", $"%<{Quoted("%")}>%", StringComparison.Ordinal),
-            evaluator: static evaluator => $"%<{evaluator.Function}({string.Join(',', evaluator.Arguments.Map(static argument => argument.Match(Quoted, "None")))})>%")));
+        => string.Concat(runs.Map(static run => run switch {
+            FieldRun.Literal { Text: var text } => text.Replace("%", $"%<{Quoted("%")}>%", StringComparison.Ordinal),
+            FieldRun.Evaluator { Function: var function, Arguments: var arguments } => $"%<{function}({string.Join(',', arguments.Map(static argument => argument.Match(Quoted, "None")))})>%",
+        }));
 
     private static string Quoted(string text)
         => $"""
@@ -92,8 +98,8 @@ public static class FieldFormulas {
                : Products.Accepted(() => (TextFields.TryParse(Text(evaluators), doc, out List<string> parsed), parsed))
                    .Map(static parsed => toSeq(parsed).Map(static value => Optional(value).Filter(static text => text is not "####")).Strict())
            from aligned in IO.lift(Fault.Unless(values.Count == evaluators.Count, RhinoReason.Mismatched, (Fields: evaluators.Count, Values: values.Count)))
-           select runs.Zip(runs.Scan(0, static (count, run) => count + (run is FieldRun.Evaluator ? 1 : 0)), (run, at) => run.Switch(
-               (Values: values, At: at),
-               literal: static (_, literal) => Some(literal.Text),
-               evaluator: static (state, _) => state.Values[state.At])).Strict();
+           select runs.Zip(runs.Scan(0, static (count, run) => count + (run is FieldRun.Evaluator ? 1 : 0)), (run, at) => run switch {
+               FieldRun.Literal { Text: var text } => Some(text),
+               FieldRun.Evaluator => values[at],
+           }).Strict();
 }

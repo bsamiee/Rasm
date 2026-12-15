@@ -1,15 +1,16 @@
 using System.Drawing;
 using System.Numerics;
 using Rasm.Drafting;
-using Rasm.RhinoCommon.Document.Files;
-using Rasm.RhinoCommon.Document.Tables;
+using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Tables;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
 
-namespace Rasm.RhinoCommon.Annotation.Styles;
+namespace Rasm.RhinoCommon.Documents.Annotation.Styles;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class HatchPatterns : CurrentTable<HatchPattern> {
 
@@ -31,21 +32,22 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
 
     protected override bool Write(RhinoDoc doc, HatchPattern row, int index) => doc.HatchPatterns.Modify(row, index, quiet: true);
 
-    protected override int Current(RhinoDoc doc) => doc.HatchPatterns.CurrentHatchPatternIndex;
+    protected override int CurrentIndex(RhinoDoc doc) => doc.HatchPatterns.CurrentHatchPatternIndex;
 
-    protected override bool MakeCurrent(RhinoDoc doc, int index) {
+    protected override bool Activate(RhinoDoc doc, int index) {
         doc.HatchPatterns.CurrentHatchPatternIndex = index;
         return doc.HatchPatterns.CurrentHatchPatternIndex == index;
     }
 
-    protected override Func<HatchPattern, bool> InUse(RhinoDoc doc) {
-        Func<HatchPattern, bool> styled = SectionStyles.Uses<HatchPattern>(doc, static style => style.HatchIndex);
-        return row => row.InUse || row.Index == doc.HatchPatterns.CurrentHatchPatternIndex || styled(row);
-    }
+    protected override Option<Func<RhinoDoc, int>> Unused => Some<Func<RhinoDoc, int>>(static doc => doc.HatchPatterns.PurgeUnused());
+
+    protected override Func<HatchPattern, bool> InUse(RhinoDoc doc)
+        => map(SectionStyles.Uses<HatchPattern>(doc, static style => style.HatchIndex), styled =>
+            (HatchPattern row) => row.InUse || row.Index == doc.HatchPatterns.CurrentHatchPatternIndex || styled(row));
 
     // --- [STANDARD]
 
-    public static string Name(LineGroup lines) => StyleTables.Sized("ISO 128-50", lines.Width(LineRole.Hatching.Weight));
+    public static string Name(LineGroup lines) => StyleSets.Sized("ISO 128-50", lines.Width(LineRole.Hatching.Weight));
 
     public static RowSpec<HatchPattern> Standard(LineGroup lines)
         => new(Name(lines), [Step.Write<HatchPattern>(pattern =>
@@ -80,16 +82,11 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
     // --- [DEFAULTS]
 
     public static IO<int> FromDefaults(RhinoDoc doc, string name)
-        => Table.Find(doc, name)
+        => Table.Find(doc, new ComponentRef<HatchPattern>.ByName(name))
             .Map(static live => live.Index)
-            | @catch(static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason == RhinoReason.Missing, error =>
+            | @catch(static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason.Exists(static reason => reason == RhinoReason.Missing), error =>
                 (from defaults in Products.Acquired(Products.Many(HatchPattern.GetDefaultHatchPatterns))
                  from held in IO.lift(defaults.Find(row => Table.Names.Equals(row.Name, name)).ToFin(error))
-                 from added in Table.Add(doc, Some(held.Name), Table.Copied(held).Edits)
+                 from added in Table.Put(doc, Some<ComponentRef<HatchPattern>>(new ComponentRef<HatchPattern>.ByName(held.Name)), Table.Copied(held).Edits)
                  select added.Index).Bracket());
-
-    // --- [FILES]
-
-    public static IO<StyleSpec> ReadFile(InputPath path)
-        => Products.Acquired(Products.Many(() => HatchPattern.ReadFromFile(path, quiet: true))).Map(static rows => new StyleSpec { HatchPatterns = rows.Map(Table.Copied).Strict() });
 }

@@ -1,15 +1,16 @@
-using Rasm.RhinoCommon.Blocks;
-using Rasm.RhinoCommon.Document;
-using Rasm.RhinoCommon.Document.Files;
-using Rasm.RhinoCommon.Document.Units;
-using Rasm.RhinoCommon.PlugIns;
+using Rasm.RhinoCommon.Documents.Annotation;
+using Rasm.RhinoCommon.Documents.Blocks;
+using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.FileIO;
+using Rhino.PlugIns;
 using Rhino.Runtime;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Tests.Blocks;
+namespace Rasm.RhinoCommon.Documents.Tests.Blocks;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -42,23 +43,22 @@ public sealed class InstancesTests(Fixtures fixtures) {
         const string Key = "Tag";
         const string Value = "D-27";
         string fieldCode = FieldFormulas.Text([FieldFormulas.Field(nameof(TextFields.UserText), "block", Key, "Door tag", "Unset")]);
-        const string PlugIn = "RhinoDLR_Python.rhp";
+        const string Engine = "RhinoDLR_Python.rhp";
         (Guid id, Guid definition, string field, bool undone, Point3d redo, (bool Valid, string Log) audit) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            (from engine in when(OperatingSystem.IsMacOS(), IO.lift(() => InputPath.Of(Path.Combine(HostUtils.RhinoAssemblyDirectory, "ManagedPlugIns", PlugIn, PlugIn)))
-                 .Bind(PlugInRegistry.LoadPlugIn).Map(unit)).As()
+            (from engine in when(OperatingSystem.IsMacOS(), IO.lift(() => PlugIn.LoadPlugIn(Path.Combine(HostUtils.RhinoAssemblyDirectory, "ManagedPlugIns", Engine, Engine), out _)).Map(unit)).As()
              from style in use(() => doc.DimStyles.Current)
              from text in use(Products.Of(() => TextEntity.Create(fieldCode, Plane.WorldXY, style, wrapped: false, rectWidth: 0d, rotationRadians: 0d)))
              from block in Defined(doc, "Door tag", text)
-             from placed in Commits.Commit(doc, "Place marker", new RedrawPolicy.Silent(),
-                 Instances.Place(doc, block.Id, [Transform.Translation(7d, 11d, 13d)], HashMap((Key, Value))))
+             from placed in Commits.Commit(doc, "Place marker",
+                 Instances.Place(doc, block.Id, [Transform.Translation(7d, 11d, 13d)], HashMap((Key, Value))), Some<Redraw>(new Redraw.Silent()))
              let id = Assert.Single(placed.Value)
              let live = Assert.IsType<InstanceObject>(doc.Objects.FindId(id))
              from fields in live.AttributeFields()
              from options in use(static () => new FileWriteOptions { SuppressDialogBoxes = true, UpdateDocumentPath = false })
              from saved in Products.Accepted(() => doc.Write3dmFile(path, options))
-             from reverted in Commits.Undo(doc)
+             from reverted in UndoRecords.Undo(doc)
              let undone = doc.Objects.FindId(id) is null
-             from restored in Commits.Redo(doc)
+             from restored in UndoRecords.Redo(doc)
              let position = Assert.IsType<InstanceObject>(doc.Objects.FindId(id)).InsertionPoint
              select (id, block.Id, Assert.Single(fields).Value, undone, position, RhinoHost.Audit(doc))).Bracket()));
 
@@ -86,8 +86,7 @@ public sealed class InstancesTests(Fixtures fixtures) {
              from parent in Defined(doc, "Nested", nested)
              from placed in Instances.Place(doc, parent.Id, [outer])
              let id = Assert.Single(placed)
-             let original = Assert.IsType<InstanceObject>(doc.Objects.FindId(id))
-             from exploded in original.AddExplodedPieces(doc, explodeNested: false, new PieceVisibility.Every(), deleteInstance: true)
+             from exploded in Instances.Explode(doc, new ObjectTarget.Ids([id]), nested: false, deleteInstances: true)
              let retained = Assert.IsType<InstanceObject>(doc.Objects.FindId(Assert.Single(exploded)))
              select (child.Id, retained.InstanceDefinition.Id, retained.InstanceXform * mark.Location, doc.Objects.FindId(id) is null)).Bracket()));
 
@@ -104,7 +103,7 @@ public sealed class InstancesTests(Fixtures fixtures) {
             from definition in Defined(doc, "Solid", box)
             from placed in Instances.Place(doc, definition.Id, [reflection])
             let instance = Assert.IsType<InstanceObject>(doc.Objects.FindId(Assert.Single(placed)))
-            from exploded in instance.AddExplodedPieces(doc, explodeNested: true, new PieceVisibility.Every(), deleteInstance: false)
+            from exploded in Instances.Explode(doc, new ObjectTarget.Ids([instance.Id]), nested: true, deleteInstances: false)
             let solid = Assert.IsType<Brep>(doc.Objects.FindId(Assert.Single(exploded)).Geometry)
             select (solid.SolidOrientation, solid.GetBoundingBox(accurate: true), solid.GetVolume())));
 
@@ -122,7 +121,7 @@ public sealed class InstancesTests(Fixtures fixtures) {
             from definition in Defined(doc, "Circle", circle)
             from placed in Instances.Place(doc, definition.Id, [scale])
             let instance = Assert.IsType<InstanceObject>(doc.Objects.FindId(Assert.Single(placed)))
-            from exploded in instance.AddExplodedPieces(doc, explodeNested: true, new PieceVisibility.Every(), deleteInstance: false)
+            from exploded in Instances.Explode(doc, new ObjectTarget.Ids([instance.Id]), nested: true, deleteInstances: false)
             let outline = Assert.IsType<Curve>(doc.Objects.FindId(Assert.Single(exploded)).Geometry, exactMatch: false)
             select outline.GetBoundingBox(accurate: true)));
 
@@ -137,8 +136,7 @@ public sealed class InstancesTests(Fixtures fixtures) {
             from definition in Defined(source, "Marker", mark)
             from ids in Instances.Place(source, definition.Id, [Transform.Identity])
             let id = Assert.Single(ids)
-            let instance = Assert.IsType<InstanceObject>(source.Objects.FindId(id))
-            from attempt in instance.AddExplodedPieces(target, explodeNested: true, new PieceVisibility.Every(), deleteInstance: true).Try().runFin.As()
+            from attempt in Instances.Explode(target, new ObjectTarget.Ids([id]), nested: true, deleteInstances: true).Try().runFin.As()
             select (id, attempt, source.Objects.FindId(id) is not null, target.Objects.ObjectCount(new ObjectEnumeratorSettings())))));
 
         Fault<RhinoReason> fault = result.RequireFailure().Single<Fault<RhinoReason>>();

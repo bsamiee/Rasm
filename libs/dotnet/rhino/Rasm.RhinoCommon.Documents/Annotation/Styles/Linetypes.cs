@@ -1,16 +1,17 @@
 using System.Drawing;
 using System.Numerics;
 using Rasm.Drafting;
-using Rasm.RhinoCommon.Document.Files;
-using Rasm.RhinoCommon.Document.Tables;
-using Rasm.RhinoCommon.Document.Units;
+using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
 using Rhino.UI;
 
-namespace Rasm.RhinoCommon.Annotation.Styles;
+namespace Rasm.RhinoCommon.Documents.Annotation.Styles;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -18,7 +19,7 @@ public sealed record LinetypeTableState(LinetypeRef Current, ObjectLinetypeSourc
 
 public sealed record LinetypePreview(Seq<Seq<Vector2>> Dashes, Seq<Seq<Vector2>> CurveShapes, Seq<Seq<Vector2>> TextSurfaceShapes);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class Linetypes : CurrentTable<Linetype> {
 
@@ -42,14 +43,15 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     protected override bool Write(RhinoDoc doc, Linetype row, int index) => doc.Linetypes.Modify(row, index, quiet: true);
 
-    protected override int Current(RhinoDoc doc) => doc.Linetypes.CurrentLinetypeIndex;
+    protected override int CurrentIndex(RhinoDoc doc) => doc.Linetypes.CurrentLinetypeIndex;
 
-    protected override bool MakeCurrent(RhinoDoc doc, int index) => doc.Linetypes.SetCurrentLinetypeIndex(index, quiet: true);
+    protected override bool Activate(RhinoDoc doc, int index) => doc.Linetypes.SetCurrentLinetypeIndex(index, quiet: true);
 
-    protected override Func<Linetype, bool> InUse(RhinoDoc doc) {
-        Func<Linetype, bool> styled = SectionStyles.Uses<Linetype>(doc, static style => style.BoundaryLinetypeIndex);
-        return row => row.InUse || row.Index == doc.Linetypes.CurrentLinetypeIndex || styled(row);
-    }
+    protected override Option<Func<RhinoDoc, int>> Unused => Some<Func<RhinoDoc, int>>(static doc => doc.Linetypes.PurgeUnused());
+
+    protected override Func<Linetype, bool> InUse(RhinoDoc doc)
+        => map(SectionStyles.Uses<Linetype>(doc, static style => style.BoundaryLinetypeIndex), styled =>
+            (Linetype row) => row.InUse || row.Index == doc.Linetypes.CurrentLinetypeIndex || styled(row));
 
     // --- [PATTERN]
 
@@ -89,7 +91,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
     // --- [STANDARD]
 
     public static string Name(LineType type, LineWidth width)
-        => StyleTables.Sized($"ISO 128 {type.Key}", width);
+        => StyleSets.Sized($"ISO 128 {type.Key}", width);
 
     public static RowSpec<Linetype> Standard(LineType type, LineWidth width, LineCap cap)
         => new(Name(type, width), [SetPattern(toSeq(type.Pattern(width, cap))), Step.Write<Linetype>(row => IO.lift(() => {
@@ -107,14 +109,9 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     public static IO<Unit> WriteTable(RhinoDoc doc, LinetypeTableState state)
         => from index in state.Current.Resolve(doc)
-           from current in Table.SetCurrent(doc, index)
+           from current in Table.MakeCurrent(doc, new ComponentRef<Linetype>.ByIndex(index))
            from source in IO.lift(() => { (doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale) = (state.CurrentLinetypeSource, state.LinetypeScale); })
            select source;
-
-    // --- [FILES]
-
-    public static IO<StyleSpec> ReadFile(InputPath path)
-        => Products.Acquired(Products.Many(() => Linetype.ReadFromFile(path))).Map(static rows => new StyleSpec { Linetypes = rows.Map(Table.Copied).Strict() });
 
     // --- [PREVIEW]
 
@@ -129,7 +126,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
     private static IO<LinetypePreview> Previewed(Curve curve, Linetype linetype, Size pixels, double extent)
         => (from copy in use(() => new Linetype(linetype) { WidthUnits = UnitSystem.None })
             let factor = copy.SegmentCount > 1 && copy.PatternLength > 0d && (Span / copy.PatternLength is < 5d or > 50d) ? 10d / copy.PatternLength : 1d
-            from rescaled in Edits.Apply(Stage.InPlace<Linetype>(), copy, [SetSegments(Segments(copy).Map(length => length * factor).Strict())])
+            from rescaled in EditStage.InPlace<Linetype>().Apply(copy, [SetSegments(Segments(copy).Map(length => length * factor).Strict())])
             let scale = extent > 0d ? 0.6d * Span * pixels.Height / pixels.Width / extent : factor
             select new LinetypePreview(Channel(curve, rescaled, pixels, scale, 0), Channel(curve, rescaled, pixels, scale, 1), Channel(curve, rescaled, pixels, scale, 2))).Bracket();
 

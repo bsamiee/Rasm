@@ -1,18 +1,16 @@
-using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using QuikGraph;
 using Rasm.Drafting;
-using Rasm.RhinoCommon.Blocks;
-using Rasm.RhinoCommon.Document.Tables;
-using Rasm.RhinoCommon.Document.Units;
-using Rasm.RhinoCommon.Persistence;
+using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
-using UnitsNet;
 
-namespace Rasm.RhinoCommon.Annotation.Styles;
+namespace Rasm.RhinoCommon.Documents.Annotation.Styles;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -20,7 +18,7 @@ public sealed record DimensionStyleSpec(string Name, Seq<Step<DimensionStyle>> E
     public Option<ComponentRef<DimensionStyle>> Source { get; init; }
 }
 
-// --- [TABLES] --------------------------------------------------------------------------
+// --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
 
@@ -44,73 +42,45 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
 
     protected override bool Write(RhinoDoc doc, DimensionStyle row, int index) => doc.DimStyles.Modify(row, index, quiet: true);
 
-    protected override int Current(RhinoDoc doc) => doc.DimStyles.CurrentIndex;
+    protected override int CurrentIndex(RhinoDoc doc) => doc.DimStyles.CurrentIndex;
 
-    protected override bool MakeCurrent(RhinoDoc doc, int index) => doc.DimStyles.SetCurrent(index, quiet: true);
+    protected override bool Activate(RhinoDoc doc, int index) => doc.DimStyles.SetCurrent(index, quiet: true);
 
     protected override Option<Guid> Parent(DimensionStyle row) => Conversions.Present(row.ParentId);
 
-    protected override Func<DimensionStyle, bool> InUse(RhinoDoc doc) {
-        LanguageExt.HashSet<Guid> used = toHashSet(ObjectTarget.All(doc.Objects, ObjectType.Annotation | ObjectType.ClipPlane).Choose(static user => user switch {
-            AnnotationObjectBase annotation => Some(annotation.AnnotationGeometry.DimensionStyleId),
-            ClippingPlaneObject plane => Some(plane.ClippingPlaneGeometry.DimensionStyleId),
-            _ => Option<Guid>.None,
-        }));
-        ILookup<Guid, Guid> children = Live(doc).ToLookup(static style => style.ParentId, static style => style.Id);
-        return row => used.Contains(row.Id) || row.Index == doc.DimStyles.CurrentIndex || children[row.Id].Any(child => doc.DimStyles.Find(child, ignoreDeleted: true) is not null);
-    }
+    protected override Option<Func<RhinoDoc, int>> Unused => Some<Func<RhinoDoc, int>>(static doc => doc.DimStyles.PurgeUnused());
 
-    protected override bool Unchanged(DimensionStyle live, DimensionStyle staged)
-        => Same(live, staged, static style => (style.Name, style.ParentId, style.DecimalSeparator, style.FitText, style.FitArrow))
-            && DimensionFields.All.ForAll(field => Same(live, staged, style => (
-                style.IsChild && style.IsFieldOverriden(field), GetDouble(style, field), GetInt(style, field), GetBool(style, field), GetGuid(style, field), GetColor(style, field).ToArgb(), GetString(style, field))))
-            && SameFont(live.Font, staged.Font)
-            && Same(live, staged, static style => UserStrings.Of(style.GetUserStrings()));
-
-    private static bool Same<T, TStated>(T live, T staged, Func<T, TStated> stated) => EqualityComparer<TStated>.Default.Equals(stated(live), stated(staged));
+    protected override Func<DimensionStyle, bool> InUse(RhinoDoc doc)
+        => map(toHashSet(ObjectTarget.All.Every(ObjectType.Annotation | ObjectType.ClipPlane).Settings
+                .Bind(settings => Conversions.Rows(doc.Objects.GetObjectList(settings)))
+                .Choose(static user => user switch {
+                    AnnotationObjectBase annotation => Some(annotation.AnnotationGeometry.DimensionStyleId),
+                    ClippingPlaneObject plane => Some(plane.ClippingPlaneGeometry.DimensionStyleId),
+                    _ => Option<Guid>.None,
+                })), used =>
+            map(Live(doc).ToLookup(static style => style.ParentId, static style => style.Id), children =>
+                (DimensionStyle row) => used.Contains(row.Id) || row.Index == doc.DimStyles.CurrentIndex || children[row.Id].Any(child => doc.DimStyles.Find(child, ignoreDeleted: true) is not null)));
 
     // --- [SOURCES]
 
     internal static IO<Seq<RowSpec<DimensionStyle>>> Ordered(RhinoDoc doc, Seq<DimensionStyleSpec> specs)
-        => from declared in IO.lift(() => specs.ToLookup(static spec => spec.Name, Table.Names))
+        => from declared in IO.lift(() => specs.ToLookup(static spec => spec.Name, ComponentRef<DimensionStyle>.Names))
            from edges in specs.MapM(spec => Source(doc, declared, spec))
            let dependents = edges.Somes().ToLookup(static edge => edge.Source)
-           from order in IO.lift(specs.ToBidirectionalGraph(spec => dependents[spec], allowParallelEdges: false).SourceFirst)
-           select order.Map(spec => new RowSpec<DimensionStyle>(spec.Name, spec.Source.Map(source => Copied(Rows.Find(doc.DimStyles, source))).ToSeq() + spec.Edits))
-               .Strict();
+           from order in IO.lift(specs.ToBidirectionalGraph(spec => dependents[spec], allowParallelEdges: false).SourceFirst(static cycle => Fault.Of(RhinoReason.Repeated, cycle)))
+           select order.Map(spec => new RowSpec<DimensionStyle>(spec.Name, spec.Source.Map(source => Copied(source.Find(doc.DimStyles))).ToSeq() + spec.Edits)).Strict();
 
     private static IO<Option<SEquatableEdge<DimensionStyleSpec>>> Source(RhinoDoc doc, ILookup<string, DimensionStyleSpec> declared, DimensionStyleSpec dependent)
-        => from name in dependent.Source.Traverse(source => source is ComponentRef<DimensionStyle>.ByName named ? IO.pure(named.Name) : Rows.Find(doc.DimStyles, source).Map(static row => row.Name)).As()
+        => from name in dependent.Source.Traverse(source => source switch {
+            ComponentRef<DimensionStyle>.ByName { Name: var named } => IO.pure(named),
+            ComponentRef<DimensionStyle>.ById or ComponentRef<DimensionStyle>.ByIndex => source.Find(doc.DimStyles).Map(static row => row.Name),
+        }).As()
            select from held in name
                   from dependency in toSeq(declared[held]).Find(spec => spec != dependent)
                   select new SEquatableEdge<DimensionStyleSpec>(dependency, dependent);
 
     private static Step<DimensionStyle> Copied(IO<DimensionStyle> source)
-        => Step.Write<DimensionStyle>(style =>
-            source.Bind(found => IO.lift(() => style.CopyFrom(found))).Bracket());
-
-    // --- [COMPARISON]
-
-    private static bool SameFont(Font left, Font right)
-        => Same(left, right, static font => (font.PostScriptName, font.RichTextFontName, font.Weight, font.Style, font.Stretch, font.Underlined, font.Strikeout, font.PointSize));
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern double GetDouble(DimensionStyle style, DimensionStyle.Field field);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern int GetInt(DimensionStyle style, DimensionStyle.Field field);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern bool GetBool(DimensionStyle style, DimensionStyle.Field field);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern string GetString(DimensionStyle style, DimensionStyle.Field field);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern System.Drawing.Color GetColor(DimensionStyle style, DimensionStyle.Field field);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern Guid GetGuid(DimensionStyle style, DimensionStyle.Field field);
+        => Step.Write<DimensionStyle>(style => source.Bind(found => IO.lift(() => style.CopyFrom(found))).Bracket());
 
     // --- [EFFECTIVE]
 
@@ -131,8 +101,8 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
         => Step.Write<DimensionStyle>(style => IO.lift(() => { style.Font = font; })) with { Holds = Some<Func<DimensionStyle, bool>>(style => SameFont(style.Font, font)) };
 
     public static Step<DimensionStyle> SetBuiltIn(RhinoDoc doc, string name)
-        => Copied(
-            Products.Acquired(Products.Many(() => doc.DimStyles.BuiltInStyles)).Bind(styles => IO.lift(styles.Find(row => Table.Names.Equals(row.Name, name)).ToFin(Fault.Of(RhinoReason.Missing, name)))));
+        => Copied(Products.Acquired(Products.Many(() => doc.DimStyles.BuiltInStyles))
+            .Bind(styles => IO.lift(styles.Find(row => ComponentRef<DimensionStyle>.Names.Equals(row.Name, name)).ToFin(Fault.Of(RhinoReason.Missing, name)))));
 
     public static Step<DimensionStyle> SetLettering(RhinoDoc doc, StyleMetrics metrics)
         => Step.Write<DimensionStyle>(staged =>
@@ -166,11 +136,15 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
             from lines in use(Products.Of(() => TextEntity.Create("H\nH", Plane.WorldXY, probe, wrapped: false, rectWidth: 0d, rotationRadians: 0d)))
             select lines.GetBoundingBox(accurate: true).Diagonal.Y - probe.TextHeight).Bracket();
 
+    private static bool SameFont(Font left, Font right)
+        => (left.PostScriptName, left.RichTextFontName, left.Weight, left.Style, left.Stretch, left.Underlined, left.Strikeout, left.PointSize)
+            == (right.PostScriptName, right.RichTextFontName, right.Weight, right.Style, right.Stretch, right.Underlined, right.Strikeout, right.PointSize);
+
     // --- [OVERRIDES]
 
     public static IO<Unit> Override(RhinoDoc doc, AnnotationBase annotation, Seq<Step<DimensionStyle>> steps)
         => (from effective in Effective(doc, annotation, None)
-            from edited in Edits.Apply(Stage.InPlace<DimensionStyle>(), effective, steps)
+            from edited in EditStage.InPlace<DimensionStyle>().Apply(effective, steps)
             from candidate in use(() => edited.Duplicate())
             from assigned in Products.Accepted(() => {
                 candidate.ClearName();

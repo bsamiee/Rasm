@@ -1,12 +1,13 @@
-using Rasm.RhinoCommon.Annotation;
-using Rasm.RhinoCommon.Annotation.Styles;
-using Rasm.RhinoCommon.Document;
-using Rasm.RhinoCommon.Document.Units;
-using Rasm.RhinoCommon.Document.Tables;
+using Rasm.RhinoCommon.Documents.Annotation;
+using Rasm.RhinoCommon.Documents.Annotation.Styles;
+using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Documents.Units;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Tests;
+namespace Rasm.RhinoCommon.Documents.Tests.Annotation;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -18,20 +19,20 @@ public sealed class AnnotationAndStylesTests {
     public async Task StaleSectionStyleIsRemovedBeforeItsHatchAndBoundaryLinetype() {
         (Seq<ComponentIdentity> removed, Guid hatchId, Guid lineId, Guid sectionId, bool remains, (bool Valid, string Log) audit) =
             await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-                from hatch in HatchPatterns.Table.Add(doc, Some("Obsolete fill"), [
+                from hatch in HatchPatterns.Table.Put(doc, Some<ComponentRef<HatchPattern>>(new ComponentRef<HatchPattern>.ByName("Obsolete fill")), [
                     Step.Set<HatchPattern, HatchPatternFillType>(static row => row.FillType, static (row, fill) => row.FillType = fill, HatchPatternFillType.Solid),
                 ])
-                from line in Linetypes.Table.Add(doc, Some("Obsolete boundary"), [
+                from line in Linetypes.Table.Put(doc, Some<ComponentRef<Linetype>>(new ComponentRef<Linetype>.ByName("Obsolete boundary")), [
                     Step.Write<Linetype>(static row => Products.Accepted(() => row.SetSegments([3d, -1d]))),
                 ])
-                from section in SectionStyles.Table.Add(doc, Some("Obsolete section"), [
+                from section in SectionStyles.Table.Put(doc, Some<ComponentRef<SectionStyle>>(new ComponentRef<SectionStyle>.ByName("Obsolete section")), [
                     SectionStyles.SetHatch(doc, new ComponentRef<HatchPattern>.ById(hatch.Id)),
                     SectionStyles.SetBoundary(doc, new LinetypeRef.Row(new ComponentRef<Linetype>.ById(line.Id))),
                 ])
                 let hatchId = hatch.Id
                 let lineId = line.Id
                 let sectionId = section.Id
-                from pruned in StyleTables.Reconcile(doc, new StyleSpec { Prune = Prune.Delete }, "Prune dependent styles", new RedrawPolicy.Silent())
+                from pruned in Commits.Commit(doc, "Prune dependent styles", StyleSets.Reconcile(doc, new StyleSpec { Prune = Prune.Delete }), Some<Redraw>(new Redraw.Silent()))
                 select (
                     pruned.Value.Removed, hatchId, lineId, sectionId,
                     doc.HatchPatterns.Any(row => row.Id == hatchId && !row.IsDeleted)
@@ -52,13 +53,14 @@ public sealed class AnnotationAndStylesTests {
     public async Task ExplicitStyleAndOverridesApplyToAnnotationWithoutChangingParent() {
         (Guid requested, Guid used, double height, double gap, double parentHeight, double parentGap, bool overrides) =
             await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-                from parent in DimensionStyles.Table.Add(doc, Some("Label style"), [
+                from parent in DimensionStyles.Table.Put(doc, Some<ComponentRef<DimensionStyle>>(new ComponentRef<DimensionStyle>.ByName("Label style")), [
                     Step.Set<DimensionStyle, double>(static row => row.TextHeight, static (row, height) => row.TextHeight = height, 3d),
                     Step.Set<DimensionStyle, double>(static row => row.TextGap, static (row, gap) => row.TextGap = gap, 1.25d),
                 ])
-                from text in use(Annotations.Create(doc, Some<ComponentRef<DimensionStyle>>(new ComponentRef<DimensionStyle>.ById(parent.Id)), [
-                    Step.Of<DimensionStyle>(static row => { row.TextHeight = 7.5d; return true; }),
-                ], static style => TextEntity.Create("Label", Plane.WorldXY, style, wrapped: false, 0d, 0d)))
+                from text in use(Annotations.Create(doc, static style => TextEntity.Create("Label", Plane.WorldXY, style, wrapped: false, 0d, 0d),
+                    Some<ComponentRef<DimensionStyle>>(new ComponentRef<DimensionStyle>.ById(parent.Id)), [
+                        Step.Of<DimensionStyle>(static row => { row.TextHeight = 7.5d; return true; }),
+                    ]))
                 from effective in use(() => text.GetDimensionStyle(parent))
                 select (parent.Id, text.DimensionStyleId, effective.TextHeight, effective.TextGap, parent.TextHeight, parent.TextGap, text.HasPropertyOverrides)));
 
@@ -73,12 +75,12 @@ public sealed class AnnotationAndStylesTests {
         Point2d waist = new(0.5d, 0.75d);
         Point2d end = new(1d, 0.25d);
         (double[] stored, Seq<double> decoded, Point2d[] tapered, Point2d[] simplified) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from row in Linetypes.Table.Add(doc, Some("Asymmetric dash"), [
+            from row in Linetypes.Table.Put(doc, Some<ComponentRef<Linetype>>(new ComponentRef<Linetype>.ByName("Asymmetric dash")), [
                 Linetypes.SetPattern(toSeq(pattern).Map(static value => UnitsNet.Length.FromMillimeters(Quantities.Exact(value)))),
                 Linetypes.SetTaper(start.Y, waist, end.Y),
             ])
             let before = row.GetTaperPoints()
-            from edited in Linetypes.Table.Edit(doc, new ComponentRef<Linetype>.ById(row.Id), [Linetypes.SetTaper(start.Y, None, end.Y)])
+            from edited in Linetypes.Table.Put(doc, Some<ComponentRef<Linetype>>(new ComponentRef<Linetype>.ById(row.Id)), [Linetypes.SetTaper(start.Y, None, end.Y)])
             select (Enumerable.Range(0, edited.SegmentCount).Select(index => {
                 edited.GetSegment(index, out double length, out bool solid);
                 return solid ? length : -length;

@@ -1,6 +1,7 @@
 using QuikGraph;
-using Rasm.RhinoCommon.Blocks;
+using Rasm.RhinoCommon.Documents;
 using Rasm.Testing;
+using Rasm.Traversals;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests;
@@ -16,7 +17,7 @@ public sealed class GraphsTests {
         ];
         Assert.All(paths.Map(static edges => edges.ToAdjacencyGraph()), static graph => {
             Assert.Empty(graph.Cycles);
-            Assert.Equal(Seq("a", "b", "c"), graph.SourceFirst.ThrowIfFail());
+            Assert.Equal(Seq("a", "b", "c"), graph.SourceFirst(static cycle => Fault.Of(RhinoReason.Repeated, cycle)).ThrowIfFail());
         });
     }
 
@@ -28,7 +29,7 @@ public sealed class GraphsTests {
         ];
         Assert.All(cases.Map(static row => (Graph: row.Edges.ToAdjacencyGraph(), row.Members)), static row => {
             Assert.Equal(row.Members, toSet(Assert.Single(row.Graph.Cycles)));
-            _ = Expect.FailedReason(row.Graph.SourceFirst, RhinoReason.Repeated);
+            _ = Expect.FailedReason(row.Graph.SourceFirst(static cycle => Fault.Of(RhinoReason.Repeated, cycle)), RhinoReason.Repeated);
         });
     }
 
@@ -38,7 +39,7 @@ public sealed class GraphsTests {
             ("root", Seq("ok", "missing")),
             ("ok", Seq("leaf")),
             ("leaf", Seq<string>()));
-        (ArrayBidirectionalGraph<string, SEquatableEdge<string>> reached, HashMap<string, Fin<Seq<SEquatableEdge<string>>>> readings) = await Graphs.Reached(
+        (ArrayBidirectionalGraph<string, SEquatableEdge<string>> reached, HashMap<string, Fin<Seq<SEquatableEdge<string>>>> readings) = await GraphTraversals.Reached(
             "root",
             vertex => IO.lift(adj.Find(vertex).ToFin(Fault.Of(RhinoReason.Missing, vertex)))
                 .Map(neighbors => neighbors.Map(target => new SEquatableEdge<string>(vertex, target)).Strict()),

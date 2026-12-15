@@ -1,12 +1,73 @@
 using System.Collections.Generic;
-using Rasm.RhinoCommon.Annotation.Styles;
+using System.Runtime.CompilerServices;
+using Rasm.RhinoCommon.Documents.Annotation.Styles;
+using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Documents.Tables;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 
-namespace Rasm.RhinoCommon.Annotation;
+namespace Rasm.RhinoCommon.Documents.Annotation;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public closed record AnnotationSpace {
+    public sealed record Model : AnnotationSpace;
+
+    public sealed record Page(Guid Viewport) : AnnotationSpace;
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class Annotations {
+
+    // --- [CREATION]
+
+    public static IO<T> Create<T>(
+        RhinoDoc doc, Func<DimensionStyle, T?> create, Option<ComponentRef<DimensionStyle>> style = default, Seq<Step<DimensionStyle>> overrides = default,
+        [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : AnnotationBase
+        => style.Match(Some: address => address.Find(doc.DimStyles), None: () => IO.lift(() => doc.DimStyles.Current)).Bind(parent => Products.Transfer(() => create(parent), made =>
+            Products.Of(() => made, member, line).Bind(valid => unless(overrides.IsEmpty, DimensionStyles.Override(doc, valid, overrides)).As().Map(_ => valid)), member, line));
+
+    public static IO<Guid> Add(RhinoDoc doc, AnnotationBase annotation, Option<AnnotationSpace> space = default)
+        => (from held in use(doc.CreateDefaultAttributes)
+            let placement = space.IfNone(new AnnotationSpace.Model()) switch {
+                AnnotationSpace.Model => (Space: ActiveSpace.ModelSpace, Viewport: Guid.Empty),
+                AnnotationSpace.Page { Viewport: var viewport } => (Space: ActiveSpace.PageSpace, Viewport: viewport),
+            }
+            from placed in IO.lift(() => { (held.Space, held.ViewportId) = placement; })
+            from layer in iff(Native.Available, DimensionLayer(doc), IO.pure(Option<Guid>.None)).As()
+            from layered in IO.lift(() => layer.Bind(dimension => Optional(doc.Layers.FindId(dimension))).Iter(row => held.LayerIndex = row.Index))
+            from id in IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.Add(annotation, held))))
+            select id).Bracket();
+
+    public static IO<Guid> Measured(
+        RhinoDoc doc, DetailViewObject detail, Line span, Point3d through, Option<ComponentRef<DimensionStyle>> style = default, Seq<Step<DimensionStyle>> overrides = default)
+        => (from page in IO.lift(() => (Xform: detail.WorldToPageTransform, Scale: LengthUnit.Scale(doc.PageUnits, doc.ModelUnits) / detail.DetailGeometry.PageToModelRatio))
+            let points = (Start: page.Xform * span.From, End: page.Xform * span.To, Line: page.Xform * through)
+            from dimension in use(Create(doc, parent => LinearDimension.Create(
+                AnnotationType.Rotated, parent, Plane.WorldXY, Vector3d.XAxis, points.Start, points.End, points.Line, Math.Atan2(points.End.Y - points.Start.Y, points.End.X - points.Start.X)), style, overrides))
+            from measured in IO.lift(() => { (dimension.DetailMeasured, dimension.DistanceScale) = (detail.Id, page.Scale); })
+            from id in Add(doc, dimension, Some<AnnotationSpace>(new AnnotationSpace.Page(detail.Attributes.ViewportId)))
+            select id).Bracket();
+
+    // --- [EDITS]
+
+    public static IO<Unit> SaveOverrides(RhinoDoc doc, ObjectTarget annotations)
+        => ObjectEdits.Edit<AnnotationBase>(doc, annotations, _ => [Step.Write<AnnotationBase>(copy => DimensionStyles.Saved(doc, copy))]).Map(static _ => unit);
+
+    // --- [LAYERS]
+
+    public static unsafe IO<Option<Guid>> DimensionLayer(RhinoDoc doc)
+        => IO.lift(() => Native.Value<Guid>(doc.RuntimeSerialNumber, layer => DocumentNative.rasm_rhino_dimension_layer_read(doc.RuntimeSerialNumber, layer)))
+            .Map(Conversions.Present).OnMainThread;
+
+    public static unsafe IO<Unit> DimensionLayer(RhinoDoc doc, Option<Guid> layer)
+        => IO.lift(() => Native.Value<byte>(doc.RuntimeSerialNumber, _ => DocumentNative.rasm_rhino_dimension_layer_set(doc.RuntimeSerialNumber, Conversions.Unset(layer))))
+            .Map(static _ => unit).OnMainThread;
+}
 
 public static class AnnotationText {
 

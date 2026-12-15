@@ -1,12 +1,12 @@
 using System.Globalization;
 using CsCheck;
-using Rasm.RhinoCommon.Blocks;
-using Rasm.RhinoCommon.Document;
-using Rasm.RhinoCommon.Document.Tables;
+using Rasm.RhinoCommon.Documents.Blocks;
+using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Tables;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Tests.Blocks;
+namespace Rasm.RhinoCommon.Documents.Tests.Blocks;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -23,8 +23,8 @@ public sealed class PlansTests {
                 .Map(at => (PlannedDefinition)new PlannedDefinition.Embedded(Metadata(Named(at)), nesting.BasePoint, placed[at].Map(member => (PlannedMember)new PlannedMember.Instance(Named(member), nesting.Xform)).Add(new PlannedMember.Shape(mark))))
                 .Strict();
             (string[] created, int again, (bool Valid, string Log) audit) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-                from first in Plans.Reconcile(doc, plans, None, new RedrawPolicy.Silent())
-                from second in Plans.Plan(doc, plans, None)
+                from first in Commits.Commit(doc, nameof(Plans.Reconcile), Plans.Reconcile(doc, plans), Some<Redraw>(new Redraw.Silent()))
+                from second in Plans.Plan(doc, plans)
                 select (first.Value.Created.Map(row => doc.InstanceDefinitions.FindId(row.Id).Name).ToArray(), second.Count, RhinoHost.Audit(doc))));
             Assert.Equal(Enumerable.Range(0, nesting.Count).Select(Named).Order(StringComparer.Ordinal), created.Order(StringComparer.Ordinal));
             FrozenDictionary<string, int> positions = created.Index().ToFrozenDictionary(static row => row.Item, static row => row.Index, StringComparer.Ordinal);
@@ -43,7 +43,7 @@ public sealed class PlansTests {
             .Add(new PlannedDefinition.Embedded(Metadata("T"), Point3d.Origin, [new PlannedMember.Instance(ring[0], Transform.Identity)]))
             .Add(new PlannedDefinition.Embedded(Metadata("U"), Point3d.Origin, [new PlannedMember.Instance("T", Transform.Identity)]))
             .Strict();
-        Error error = (await RhinoHost.Headless(doc => Plans.Plan(doc, plans, None)).RequireFailureAsync()).Single<Error>();
+        Error error = (await RhinoHost.Headless(doc => Plans.Plan(doc, plans)).RequireFailureAsync()).Single<Error>();
         Fault<RhinoReason> fault = Assert.IsType<Fault<RhinoReason>>(Assert.Single(error.AsIterable().ToSeq()));
         Assert.Equal(RhinoReason.Repeated, fault.Reason);
         Assert.Equal(ring.Order(StringComparer.Ordinal), Assert.IsType<Seq<string>>(fault.Subject).Order(StringComparer.Ordinal));
@@ -54,9 +54,9 @@ public sealed class PlansTests {
         using Point first = new(new Point3d(1, 2, 3));
         using Point moved = new(new Point3d(4, 5, 6));
         (RowChanges changes, Guid before, Guid after, Seq<Point3d> locations) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from added in Plans.Reconcile(doc, [new PlannedDefinition.Embedded(Metadata("D"), Point3d.Origin, [new PlannedMember.Shape(first)])], None, new RedrawPolicy.Silent())
+            from added in Commits.Commit(doc, nameof(Plans.Reconcile), Plans.Reconcile(doc, [new PlannedDefinition.Embedded(Metadata("D"), Point3d.Origin, [new PlannedMember.Shape(first)])]), Some<Redraw>(new Redraw.Silent()))
             let original = doc.InstanceDefinitions.Find("D").Id
-            from changed in Plans.Reconcile(doc, [new PlannedDefinition.Embedded(Metadata("D"), Point3d.Origin, [new PlannedMember.Shape(moved)])], None, new RedrawPolicy.Silent())
+            from changed in Commits.Commit(doc, nameof(Plans.Reconcile), Plans.Reconcile(doc, [new PlannedDefinition.Embedded(Metadata("D"), Point3d.Origin, [new PlannedMember.Shape(moved)])]), Some<Redraw>(new Redraw.Silent()))
             let definition = doc.InstanceDefinitions.Find("D")
             select (
                 changed.Value,
@@ -73,9 +73,9 @@ public sealed class PlansTests {
     public async Task PurgedStaleDefinitionLeavesTheTable() {
         using Point mark = new(Point3d.Origin);
         Assert.True(await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from added in Plans.Reconcile(doc, [new PlannedDefinition.Embedded(Metadata("Stale"), Point3d.Origin, [new PlannedMember.Shape(mark)])], None, new RedrawPolicy.Silent())
+            from added in Commits.Commit(doc, nameof(Plans.Reconcile), Plans.Reconcile(doc, [new PlannedDefinition.Embedded(Metadata("Stale"), Point3d.Origin, [new PlannedMember.Shape(mark)])]), Some<Redraw>(new Redraw.Silent()))
             let id = doc.InstanceDefinitions.Find("Stale").Id
-            from purged in Plans.Reconcile(doc, [], Prune.Purge, new RedrawPolicy.Silent())
+            from purged in Commits.Commit(doc, nameof(Plans.Reconcile), Plans.Reconcile(doc, [], Prune.Purge), Some<Redraw>(new Redraw.Silent()))
             select doc.InstanceDefinitions.Find(id, ignoreDeletedInstanceDefinitions: false) is null)));
     }
 
@@ -88,12 +88,12 @@ public sealed class PlansTests {
         PlannedDefinition.Embedded child = new(Metadata("Child"), Point3d.Origin, [new PlannedMember.Shape(original)]);
         PlannedDefinition.Embedded parent = new(Metadata("Parent"), Point3d.Origin, [new PlannedMember.Instance(child.Metadata.Name, Transform.Identity)]);
         (bool kept, Guid childId, Guid restored, (bool Valid, string Log) audit) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from added in Plans.Reconcile(doc, [parent, child], None, new RedrawPolicy.Silent())
+            from added in Commits.Commit(doc, nameof(Plans.Reconcile), Plans.Reconcile(doc, [parent, child]), Some<Redraw>(new Redraw.Silent()))
             let childId = doc.InstanceDefinitions.Find(child.Metadata.Name).Id
             let parentId = doc.InstanceDefinitions.Find(parent.Metadata.Name).Id
-            from changed in Plans.Reconcile(doc, [parent with { Members = [new PlannedMember.Shape(replacement)] }], purge ? Prune.Purge : Prune.Delete, new RedrawPolicy.Silent())
+            from changed in Commits.Commit(doc, nameof(Plans.Reconcile), Plans.Reconcile(doc, [parent with { Members = [new PlannedMember.Shape(replacement)] }], purge ? Prune.Purge : Prune.Delete), Some<Redraw>(new Redraw.Silent()))
             let kept = doc.InstanceDefinitions.FindId(childId) is not null
-            from undone in Commits.Undo(doc)
+            from undone in UndoRecords.Undo(doc)
             let restored = Assert.IsType<InstanceReferenceGeometry>(Assert.Single(doc.InstanceDefinitions.FindId(parentId).GetObjects()).Geometry)
             select (kept, childId, restored.ParentIdefId, RhinoHost.Audit(doc))));
 
