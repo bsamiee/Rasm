@@ -45,7 +45,7 @@ GPU faults take the switch of their kind:
 
 Captures run the [capture template](../templates/gpu_capture.py) in a Blender launched with `MTL_CAPTURE_ENABLED=1`:
 1. `<absolute file>` names the `.gputrace` file
-2. `try` block holds `bpy.ops.render.render()`, or `bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)` for a viewport draw
+2. `with` block holds `bpy.ops.render.render()`, or `bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)` for a viewport draw
 3. `gpudebug --oneshot --json -t <file> -c list` reads it headless, `-c "go commands/cb<n>"` descending into a command buffer
 
 - `RuntimeError` naming `MTL_CAPTURE_ENABLED=1` -> the launch lacked the variable

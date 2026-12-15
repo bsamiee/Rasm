@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --locked --script
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["expression", "msgspec", "portalocker", "pygit2", "pyromark", "pyyaml", "types-pyyaml"]
+# dependencies = ["cyclopts", "expression", "msgspec", "portalocker", "pygit2", "pyromark", "pyyaml", "types-pyyaml"]
 #
 # [tool.uv]
 # prerelease = "allow"
@@ -12,34 +12,36 @@ from contextlib import contextmanager
 import os
 import sys
 from typing import Annotated, Literal
-lazy import argparse
-lazy from bisect import bisect_left
 lazy from collections import Counter
-lazy from collections.abc import Callable, Container, Generator, Iterator, Sequence
+lazy from collections.abc import Container, Generator, Iterable, Mapping
+lazy import copy
+lazy from functools import partial
 lazy from itertools import accumulate, groupby
-lazy from pathlib import Path
+lazy from pathlib import Path, PurePosixPath
 lazy import re
 lazy import tempfile
 lazy import textwrap
 
-from expression import Error, Ok, Result
+from cyclopts import App, Parameter
+from expression import Error, Ok, option, Result
 from expression.extra.result import catch
 import msgspec
 lazy import portalocker
 lazy import pygit2
-lazy import pyromark
+lazy import pyromark.event
 lazy import yaml
-lazy from yaml.cyaml import CSafeLoader
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type _Kind = Literal["user", "feedback", "project", "reference"]
 type _Text = Annotated[str, msgspec.Meta(pattern=r"\S")]
+type _Oid = Annotated[str, msgspec.Meta(pattern=r"^(?:[0-9a-fA-F]{40})?$")]
 type _Row = _Issue | _Change | _Head | _Reverted | _Refusal
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _INDEX_NAME = "MEMORY.md"
+_TOPIC = "[!.]*.md"
 _LOCK_NAME = ".dreamweave.lock"
 _FRONTMATTER_LIMIT = 30
 _DESCRIPTION_LIMIT = 150
@@ -73,13 +75,6 @@ class _Frontmatter(msgspec.Struct, frozen=True, gc=False):
         return " ".join(self.description.split())
 
 
-class _Finding(msgspec.Struct, frozen=True, order=True, gc=False):
-    path: str
-    line: int
-    message: str
-    blocking: bool = True
-
-
 class _Issue(msgspec.Struct, frozen=True, gc=False, tag="Finding", tag_field="_tag"):
     severity: Literal["error", "warning"]
     path: str
@@ -111,171 +106,120 @@ class _Refusal(msgspec.Struct, frozen=True, gc=False, tag="Refusal", tag_field="
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [LOCK]
-
-
-@contextmanager
-def _locked(memory: Path, /) -> Generator[None]:
-    with (memory / _LOCK_NAME).open("ab") as handle:
-        portalocker.lock(handle, portalocker.LockFlags.EXCLUSIVE)
-        yield
-
-
-# --- [REPOSITORY]
-
-
-def _ensure_excludes(repo: pygit2.Repository, /) -> None:
-    exclude = Path(repo.path, "info", "exclude")
-    exclude.parent.mkdir(exist_ok=True)
-    with exclude.open("a", encoding="utf-8") as handle:
-        handle.writelines(f"\n{entry}\n" for entry in (_LOCK_NAME, ".consolidate-lock") if not repo.path_is_ignored(entry))
-
-
-def _tree(repo: pygit2.Repository, revision: pygit2.Object | pygit2.Commit | pygit2.Reference | None, /) -> pygit2.Tree:
-    return repo[repo.TreeBuilder().write()].peel(pygit2.Tree) if revision is None else revision.peel(pygit2.Tree)
-
-
-def _commit(repo: pygit2.Repository, tree_id: pygit2.Oid, headline: str, /, *, source: str, reverts: str) -> None:
-    sig = catch(lambda: repo.default_signature, exception=KeyError)().default_with(lambda _: pygit2.Signature("dreamweave", "dreamweave@localhost"))
-    trailers = {"Session": os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "Source": source, "Reverts": reverts}
-    message = f"{headline}\n\n{''.join(f'{key}: {value}\n' for key, value in trailers.items() if value)}"
-    repo.create_commit("HEAD", sig, sig, message, tree_id, [] if repo.head_is_unborn else [repo.head.peel(pygit2.Commit).id])
-
-
-def _write_atomic(target: Path, held: str, text: str, /) -> None:
-    match text == held:
-        case False:
-            with tempfile.TemporaryDirectory(dir=target.parent, prefix=f".{target.name}.") as directory:
-                staged = Path(directory, target.name)
-                with staged.open("wb") as handle:
-                    handle.write(text.encode())
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                mode = catch(target.stat, exception=FileNotFoundError)().map(lambda info: info.st_mode).default_value(0o644)
-                staged.chmod(mode)
-                staged.replace(target)
-        case _:
-            pass
-
-
 # --- [VALIDATION]
 
 
-def _parse_entry(text: str, /) -> tuple[Result[_Frontmatter, tuple[int, str]], tuple[tuple[str, bool, int], ...]]:
-    def linked(event: object, /) -> tuple[str, bool] | None:
-        match event:
-            case {
-                "Start": (
-                    {"Link": {"link_type": {"WikiLink": {"has_pothole": bool(pothole)}}, "dest_url": str(dest)}}
-                    | {"Image": {"link_type": {"WikiLink": {"has_pothole": bool(pothole)}}, "dest_url": str(dest)}}
+@catch(exception=msgspec.DecodeError)
+def _frontmatter(header: str, /) -> _Frontmatter:
+    return msgspec.yaml.decode(header, type=_Frontmatter)
+
+
+def _located(error: msgspec.DecodeError, /) -> tuple[int, str]:
+    match error.__context__:
+        case yaml.MarkedYAMLError(problem=str(problem), problem_mark=object(line=int(line))):
+            return line + 2, problem
+        case _:
+            return 1, str(error)
+
+
+def _wikilink(event: pyromark.event.Event, /) -> tuple[tuple[str, bool], ...]:
+    match event:
+        case {
+            "Start": {"Link": {"link_type": {"WikiLink": {"has_pothole": bool(pothole)}}, "dest_url": str(dest)}}
+            | {"Image": {"link_type": {"WikiLink": {"has_pothole": bool(pothole)}}, "dest_url": str(dest)}}
+        }:
+            return ((dest, pothole),)
+        case _:
+            return ()
+
+
+def _entry(listed: Mapping[str, str], stems: Container[str], path: Path, /) -> tuple[str, tuple[_Issue, ...], _Kind | None]:
+    raw = path.read_bytes()
+    kept = listed.get(path.stem, f"- [{path.stem}]({path.name})")
+    oversize = (_Issue("warning", path.name, 1, f"file: {len(raw)} bytes, recall limit {_RECALL_BYTES}"),) if len(raw) > _RECALL_BYTES else ()
+    match catch(raw.decode, exception=UnicodeDecodeError)("utf-8-sig"):
+        case Error():
+            return kept, (_Issue("error", path.name, 1, "encoding: invalid UTF-8"), *oversize), None
+        case Ok(text):
+            found = re.match(r"---\r?\n((?s:.*?))(?:^(---|\.\.\.)\r?(?:\n|\Z)|\Z)", text, re.MULTILINE)
+            body = text if found is None else "\n" * found[0].count("\n") + text[found.end() :]
+            encoded = body.encode()
+            links = tuple(
+                _Issue("error", path.name, line, message)
+                for event, span in (pyromark.events_with_range(body, options=pyromark.Options.ENABLE_WIKILINKS) if "[[" in body else ())
+                for dest, pothole in _wikilink(event)
+                for line in (encoded.count(b"\n", 0, span["start"]) + 1,)
+                for refused, message in (
+                    (pothole, f"link [[{dest}|...]]: aliased wikilink forbidden"),
+                    ("#" in dest, f"link [[{dest}]]: section anchor forbidden"),
+                    ("#" not in dest and dest not in stems, f"link [[{dest}]]: no memory file"),
                 )
-            }:
-                return dest, pothole
-            case _:
-                return None
-
-    found = re.match(r"---\r?\n((?s:.*?))(?:^(---|\.\.\.)\r?(?:\n|\Z)|\Z)", text, re.MULTILINE)
-    body = text if found is None else "\n" * found[0].count("\n") + text[found.end() :]
-    links = tuple(
-        (dest, pothole, bisect_left(newlines, rng["start"]) + 1)
-        for newlines in ((tuple(hit.start() for hit in re.finditer(rb"\n", body.encode())),) if "[[" in body else ())
-        for event, rng in pyromark.events_with_range(body, options=pyromark.Options.ENABLE_WIKILINKS)
-        if (link := linked(event)) is not None
-        for dest, pothole in (link,)
-    )
-    match found:
-        case None:
-            return Error((1, "absent")), links
-        case re.Match() as hit:
-            closing = hit[1].count("\n") + 2
-            match hit[2]:
-                case None:
-                    return Error((1, "unclosed opening '---'")), links
-                case "...":
-                    return Error((closing, "closed with '...' instead of '---'")), links
-                case _ if closing > _FRONTMATTER_LIMIT:
-                    return Error((1, f"past line {_FRONTMATTER_LIMIT}, where the harness stops reading")), links
-                case _:
-
-                    def parsed_header() -> Result[_Frontmatter, yaml.YAMLError | ValueError | msgspec.ValidationError]:
-                        try:
-                            return Ok(msgspec.convert(yaml.load(hit[1], Loader=CSafeLoader), _Frontmatter))
-                        except (yaml.YAMLError, msgspec.ValidationError, ValueError) as error:
-                            return Error(error)
-
-                    match parsed_header():
-                        case Ok(ok=parsed):
-                            return Ok(parsed), links
-                        case Error(error=yaml.MarkedYAMLError(problem=str(problem), problem_mark=mark)) if mark is not None:
-                            return Error((mark.line + 2, problem)), links
-                        case Error(error=error):
-                            return Error((1, str(error))), links
+                if refused
+            )
+            header = (
+                option
+                .of_optional(found)
+                .to_result((1, "absent"))
+                .filter_with(lambda hit: hit[2] is not None, lambda _: (1, "unclosed opening '---'"))
+                .filter_with(lambda hit: hit[2] != "...", lambda hit: (hit[1].count("\n") + 2, "closed with '...' instead of '---'"))
+                .filter_with(lambda hit: hit[1].count("\n") + 2 <= _FRONTMATTER_LIMIT, lambda _: (1, f"past line {_FRONTMATTER_LIMIT}, where the harness stops reading"))
+                .bind(lambda hit: _frontmatter(hit[1]).map_error(_located))
+                .map_error(lambda refused: (refused[0], f"frontmatter: {refused[1]}, index line {'kept' if path.stem in listed else 'bare'}"))
+            )
+            match header:
+                case Ok(front):
+                    checks = (
+                        (front.name != path.stem, f"name: {front.name}, file stem {path.stem}"),
+                        ("\n" in front.description.strip(), "description: more than one line"),
+                        (len(front.hook) > _DESCRIPTION_LIMIT, f"description: {len(front.hook)} characters, limit {_DESCRIPTION_LIMIT}"),
+                    )
+                    issues = (_Issue("error", path.name, 1, message) for refused, message in checks if refused)
+                    return f"- [{path.stem}]({path.name}) — {front.hook}", (*issues, *links, *oversize), front.type
+                case Error(refused):
+                    return kept, (_Issue("error", path.name, *refused), *links, *oversize), None
 
 
 # --- [INDEXING]
 
 
-def _build_index(memory: Path, /) -> tuple[str, str, tuple[_Finding, ...]]:
-    previous = "".join(path.read_text(encoding="utf-8") for path in memory.glob(_INDEX_NAME))
+def _indexed(memory: Path, /) -> tuple[str, str, tuple[_Issue, ...]]:
+    previous = catch(Path.read_text, exception=FileNotFoundError)(memory / _INDEX_NAME, encoding="utf-8").default_value("")
     lines = tuple((number, line, re.fullmatch(r"## [^\s#]+|- \[([^\]\n]+)\]\(\1\.md\)(?: — .+)?", line)) for number, line in enumerate(previous.split("\n"), 1) if line.strip())
     listed = frozendict({hit[1]: line for _, line, hit in lines if hit and hit[1]})
-    foreign = (_Finding(_INDEX_NAME, number, f"line dropped: {textwrap.shorten(line, _DESCRIPTION_LIMIT)}", blocking=False) for number, line, hit in lines if not hit)
-    paths = frozendict({path.stem: path for path in memory.glob("[!.]*.md") if path.name != _INDEX_NAME})
-    read = tuple(
-        (
-            stem.partition("-")[0],
-            stem,
-            header.map(lambda front: f"- [{stem}]({path.name}) — {front.hook}").default_with(lambda _: listed.get(stem, f"- [{stem}]({path.name})")),
-            (
-                *(
-                    _Finding(path.name, line, message)
-                    for refused, line, message in (
-                        *header.map(
-                            lambda front: (
-                                (front.name != stem, 1, f"name: {front.name}, file stem {stem}"),
-                                ("\n" in front.description.strip(), 1, "description: more than one line"),
-                                (len(front.hook) > _DESCRIPTION_LIMIT, 1, f"description: {len(front.hook)} characters, limit {_DESCRIPTION_LIMIT}"),
-                            )
-                        ).default_with(lambda refusal: ((True, *refusal),)),
-                        *(
-                            row
-                            for dest, pothole, line in parsed.map(lambda entry: entry[1]).default_value(())
-                            for row in (
-                                (pothole, line, f"link [[{dest}|...]]: aliased wikilink forbidden"),
-                                ("#" in dest, line, f"link [[{dest}]]: section anchor forbidden"),
-                                ("#" not in dest and dest not in paths, line, f"link [[{dest}]]: no memory file"),
-                            )
-                        ),
-                    )
-                    if refused
-                ),
-                *((_Finding(path.name, 1, f"file: {len(raw)} bytes, recall limit {_RECALL_BYTES}", blocking=False),) if len(raw) > _RECALL_BYTES else ()),
-            ),
-            header.map(lambda front: front.type).default_value(None),
-        )
-        for stem, path in paths.items()
-        for raw in (path.read_bytes(),)
-        for parsed in (catch(raw.decode, exception=UnicodeDecodeError)("utf-8-sig").map(_parse_entry),)
-        for header in (
-            parsed.map_error(lambda _: (1, "encoding: invalid UTF-8")).bind(
-                lambda entry: entry[0].map_error(lambda refused: (refused[0], f"frontmatter: {refused[1]}, index line {'kept' if stem in listed else 'bare'}"))
-            ),
-        )
-    )
-    shared = Counter(field for field, *_ in read)
-    headings = frozendict({field: f"## {field}\n" for field, *_, kind in read if shared[field] > 1 and kind in {"project", "reference"}})
-    entries = sorted((headings.get(field, ""), stem, index_line) for field, stem, index_line, *_ in read)
+    foreign = (_Issue("warning", _INDEX_NAME, number, f"line dropped: {textwrap.shorten(line, _DESCRIPTION_LIMIT)}") for number, line, hit in lines if not hit)
+    paths = frozendict({path.stem: path for path in memory.glob(_TOPIC) if path.name != _INDEX_NAME})
+    fields = frozendict({stem: stem.partition("-")[0] for stem in paths})
+    read = frozendict(zip(paths, map(partial(_entry, listed, paths), paths.values()), strict=True))
+    shared = Counter(fields.values())
+    headings = frozendict({fields[stem]: f"## {fields[stem]}\n" for stem, (*_, kind) in read.items() if shared[fields[stem]] > 1 and kind in {"project", "reference"}})
+    entries = sorted((headings.get(fields[stem], ""), stem, index_line) for stem, (index_line, *_) in read.items())
     text = "\n".join(heading + "".join(f"{line}\n" for *_, line in group) for heading, group in groupby(entries, key=lambda entry: entry[0]))
     sized = (
-        _Finding(_INDEX_NAME, 1, f"index: {size} {unit}, {f'load limit {limit}' if size > limit else f'compaction from {limit * 4 // 5}'}", blocking=size > limit)
+        _Issue("error" if size > limit else "warning", _INDEX_NAME, 1, f"index: {size} {unit}, {f'load limit {limit}' if size > limit else f'compaction from {limit * 4 // 5}'}")
         for size, (limit, unit) in zip((text.count("\n"), len(text.strip().encode("utf-16-le")) // 2), ((200, "lines"), (25_000, "characters")), strict=True)
         if size * 5 >= limit * 4
     )
-    return previous, text, tuple(sorted((*foreign, *(*found for *_, found, _ in read), *sized)))
+    issues = (*foreign, *(issue for _, found, _ in read.values() for issue in found), *sized)
+    return previous, text, tuple(sorted(issues, key=lambda issue: (issue.path, issue.line, issue.message)))
 
 
-def _graded(findings: Sequence[_Finding], blocks: Callable[[_Finding], bool], /) -> tuple[_Issue, ...]:
-    return tuple(_Issue("error" if blocks(finding) else "warning", finding.path, finding.line, finding.message) for finding in findings)
+def _written(target: Path, previous: str, text: str, /) -> None:
+    match text:
+        case _ if text == previous:
+            return
+        case _:
+            with tempfile.TemporaryDirectory(dir=target.parent, prefix=f".{target.name}.") as staging:
+                staged = Path(staging, target.name)
+                with staged.open("wb") as handle:
+                    handle.write(text.encode())
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                staged.chmod(catch(target.stat, exception=FileNotFoundError)().map(lambda info: info.st_mode).default_value(0o644))
+                staged.replace(target)
+
+
+def _graded(issues: Iterable[_Issue], blocking: Container[str], /) -> tuple[_Issue, ...]:
+    return tuple(issue if issue.path in blocking else copy.replace(issue, severity="warning") for issue in issues)
 
 
 def _fails(row: _Row, /) -> bool:
@@ -286,126 +230,185 @@ def _fails(row: _Row, /) -> bool:
             return False
 
 
-def _emit(*rows: _Row) -> int:
-    sys.stdout.buffer.write(_ENCODER.encode_lines(rows))
-    return int(any(map(_fails, rows)))
+def _emitted(rows: tuple[_Row, ...] | None, /) -> int:
+    match rows:
+        case None:
+            return 0
+        case _:
+            sys.stdout.buffer.write(_ENCODER.encode_lines(rows))
+            return int(any(map(_fails, rows)))
 
 
-def _is_topic(path: str, /) -> bool:
-    return path.endswith(".md") and not path.startswith(".") and "/" not in path and path != _INDEX_NAME
+# --- [REPOSITORY]
 
 
-def _changes(diff: pygit2.Diff, held: Container[str], /) -> Iterator[_Change]:
-    def change(patch: pygit2.Patch, /) -> _Change | None:
-        match patch:
-            case pygit2.Patch(delta=pygit2.DiffDelta(status=pygit2.enums.DeltaStatus.DELETED, old_file=side), line_stats=(_, insertions, deletions)) if _is_topic(side.path):
-                return _Change(side.path, side.path.removesuffix(".md"), "deleted", insertions, deletions, side.size, side.path in held)
-            case pygit2.Patch(delta=pygit2.DiffDelta(status=status, new_file=side), line_stats=(_, insertions, deletions)) if _is_topic(side.path):
-                added = status in {pygit2.enums.DeltaStatus.ADDED, pygit2.enums.DeltaStatus.UNTRACKED}
-                return _Change(side.path, side.path.removesuffix(".md"), "added" if added else "modified", insertions, deletions, side.size, side.path in held)
-            case _:
-                return None
+@contextmanager
+def _opened(memory: Path, /) -> Generator[tuple[pygit2.Repository, bool]]:
+    with portalocker.Lock(memory / _LOCK_NAME, "ab", flags=portalocker.LockFlags.EXCLUSIVE):
+        fresh = not (memory / ".git").exists()
+        repo = pygit2.init_repository(memory, initial_head="main") if fresh else pygit2.Repository(memory)
+        exclude = Path(repo.path, "info", "exclude")
+        exclude.parent.mkdir(exist_ok=True)
+        with exclude.open("a", encoding="utf-8") as handle:
+            handle.writelines(f"\n{entry}\n" for entry in (_LOCK_NAME, ".consolidate-lock") if not repo.path_is_ignored(entry))
+        yield repo, fresh
 
-    return (row for patch in diff if patch is not None and (row := change(patch)) is not None)
+
+def _tree(repo: pygit2.Repository, revision: pygit2.Object | pygit2.Commit | pygit2.Reference | None, /) -> pygit2.Tree:
+    return repo[repo.TreeBuilder().write()].peel(pygit2.Tree) if revision is None else revision.peel(pygit2.Tree)
+
+
+def _staged(index: pygit2.Index, paths: list[str | os.PathLike[str]] | None, /) -> pygit2.Oid:
+    index.add_all(paths)
+    index.write()
+    return index.write_tree()
+
+
+def _commit(repo: pygit2.Repository, tree_id: pygit2.Oid, headline: str, /, *, source: str, reverts: str) -> None:
+    sig = catch(lambda: repo.default_signature, exception=KeyError)().default_with(lambda _: pygit2.Signature("dreamweave", "dreamweave@localhost"))
+    trailers = {"Session": os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "Source": source, "Reverts": reverts}
+    message = f"{headline}\n\n{''.join(f'{key}: {value}\n' for key, value in trailers.items() if value)}"
+    repo.create_commit("HEAD", sig, sig, message, tree_id, [] if repo.head_is_unborn else [repo.head.peel(pygit2.Commit).id])
+
+
+def _changes(diff: pygit2.Diff, held: Container[str], /) -> tuple[_Change, ...]:
+    return tuple(
+        _Change(side.path, side.path.removesuffix(".md"), status, insertions, deletions, side.size, side.path in held)
+        for patch in diff
+        if patch is not None
+        for status in (
+            "deleted"
+            if patch.delta.status == pygit2.enums.DeltaStatus.DELETED
+            else "added"
+            if patch.delta.status in {pygit2.enums.DeltaStatus.ADDED, pygit2.enums.DeltaStatus.UNTRACKED}
+            else "modified",
+        )
+        for side in (patch.delta.old_file if status == "deleted" else patch.delta.new_file,)
+        if side.path != _INDEX_NAME and PurePosixPath(side.path).full_match(_TOPIC)
+        for _, insertions, deletions in (patch.line_stats,)
+    )
 
 
 def _head(repo: pygit2.Repository, /) -> tuple[_Head, ...]:
     return () if repo.head_is_unborn else (_Head(str(repo.head.target)),)
 
 
+def _reversal(repo: pygit2.Repository, /) -> Result[tuple[pygit2.Commit, pygit2.Commit, pygit2.Tree, list[str]], _Refusal]:
+    match repo.head_is_unborn, sorted(repo.status()):
+        case True, _:
+            return Error(_Refusal("undo: repository has no commits"))
+        case _, [_, *_] as dirty:
+            return Error(_Refusal(f"undo: working tree has uncommitted changes: {', '.join(dirty)}"))
+        case _:
+            head = repo.head.peel(pygit2.Commit)
+            newest = repo.walk(head.id, pygit2.enums.SortMode.TOPOLOGICAL | pygit2.enums.SortMode.TIME)
+            walked = accumulate(newest, lambda held, commit: (held[0] | {commit.message_trailers.get("Reverts", "").lower()}, commit), initial=(frozenset[str](), head))
+            match next((commit for reverted, commit in walked if commit.message_trailers.get("Source") == "dream" and str(commit.id) not in reverted), None):
+                case None:
+                    return Error(_Refusal("undo: no un-reverted dream commit found"))
+                case target:
+                    before = _tree(repo, target.parents[0] if target.parents else None)
+                    undone = sorted(delta.new_file.path for delta in before.diff_to_tree(target.tree).deltas if delta.new_file.path != _INDEX_NAME)
+                    match sorted(frozenset(undone) & {delta.new_file.path for delta in target.tree.diff_to_tree(head.tree).deltas}):
+                        case []:
+                            return Ok((head, target, before, undone))
+                        case drifted:
+                            return Error(_Refusal(f"undo: drifted since {target.short_id}: {', '.join(drifted)}"))
+
+
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
+app = App(help=__doc__, result_action=(_emitted, "sys_exit"), default_parameter=Parameter(negative=()), version_flags=())
 
-def main(argv: Sequence[str] | None = None, /) -> int:
-    """Validate memory files, regenerate MEMORY.md, and commit or revert the folder, printing one JSON row per finding, change, and commit."""
-    parser = argparse.ArgumentParser(description=main.__doc__)
-    parser.add_argument("memory", type=Path, help="Memory directory.")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--check", action="store_true", help="Audit all files without writing or committing.")
-    mode.add_argument("--undo", action="store_true", help="Atomically revert the latest un-reverted dream commit.")
-    parser.add_argument("--source", default=os.environ.get("DREAMWEAVE_SOURCE", "manual"), help="Commit Source trailer.")
-    parser.add_argument("--reverts", default=os.environ.get("DREAMWEAVE_REVERTS", ""), help="Optional 40-hex Reverts trailer OID.")
-    parser.add_argument("--since", help="Commit the Change rows diff from, HEAD when absent.")
-    match parser.parse_args(argv):
-        case argparse.Namespace(reverts=reverts) if re.fullmatch(r"(?:[0-9a-fA-F]{40})?", reverts) is None:
-            return parser.error("--reverts must be a 40-character hexadecimal OID")
-        case argparse.Namespace(undo=True, memory=memory) if not (memory / ".git").exists():
-            return _emit(_Refusal(f"undo: no git repository in {memory}"))
-        case argparse.Namespace(undo=True, memory=memory):
-            with _locked(memory):
-                repo = pygit2.Repository(memory)
-                _ensure_excludes(repo)
-                match repo.head_is_unborn, sorted(repo.status()):
-                    case True, _:
-                        return _emit(_Refusal("undo: repository has no commits"))
-                    case _, [_, *_] as dirty:
-                        return _emit(_Refusal(f"undo: working tree has uncommitted changes: {', '.join(dirty)}"))
-                    case _:
-                        pass
-                head = repo.head.peel(pygit2.Commit)
-                newest = repo.walk(head.id, pygit2.enums.SortMode.TOPOLOGICAL | pygit2.enums.SortMode.TIME)
-                walked = accumulate(newest, lambda held, commit: (held[0] | {commit.message_trailers.get("Reverts", "").lower()}, commit), initial=(frozenset[str](), head))
-                target = next((commit for reverted, commit in walked if commit.message_trailers.get("Source") == "dream" and str(commit.id) not in reverted), None)
-                match target:
-                    case None:
-                        return _emit(_Refusal("undo: no un-reverted dream commit found"))
-                    case _:
-                        pass
-                before = _tree(repo, target.parents[0] if target.parents else None)
-                undone = frozenset(delta.new_file.path for delta in before.diff_to_tree(target.tree).deltas if delta.new_file.path != _INDEX_NAME)
-                match sorted(undone & {delta.new_file.path for delta in target.tree.diff_to_tree(head.tree).deltas}), undone:
-                    case [_, *_] as drifted, _:
-                        return _emit(_Refusal(f"undo: drifted since {target.short_id}: {', '.join(drifted)}"))
-                    case _, paths if paths:
-                        repo.checkout_tree(before, strategy=pygit2.enums.CheckoutStrategy.SAFE | pygit2.enums.CheckoutStrategy.DISABLE_PATHSPEC_MATCH, paths=[*paths])
-                    case _:
-                        pass
-                previous, text, findings = _build_index(memory)
-                _write_atomic(memory / _INDEX_NAME, previous, text)
-                repo.index.add_all()
-                repo.index.write()
-                tree_id = repo.index.write_tree()
-                _commit(repo, tree_id, f"Undo dream {target.short_id}", source="undo", reverts=str(target.id))
-                _emit(*_graded(findings, lambda _: False), *_changes(head.tree.diff_to_tree(repo[tree_id].peel(pygit2.Tree)), ()), _Reverted(target.short_id), *_head(repo))
-                return 0
-        case argparse.Namespace(memory=memory) if not memory.is_dir():
-            return _emit(_Refusal(f"{memory}: not a directory"))
-        case argparse.Namespace(check=True, memory=memory):
-            return _emit(*_graded(_build_index(memory)[2], lambda finding: finding.blocking))
-        case argparse.Namespace(memory=memory, source=source, reverts=reverts, since=since):
-            with _locked(memory):
-                fresh = not (memory / ".git").exists()
-                repo = pygit2.init_repository(memory, initial_head="main") if fresh else pygit2.Repository(memory)
-                match fresh:
-                    case True:
-                        repo.config["commit.gpgsign"] = False
-                    case _:
-                        pass
-                _ensure_excludes(repo)
-                previous, text, findings = _build_index(memory)
-                _write_atomic(memory / _INDEX_NAME, previous, text)
+
+@app.default
+def commit(
+    memory: Path,
+    /,
+    *,
+    source: Annotated[str, Parameter(env_var="DREAMWEAVE_SOURCE")] = "manual",
+    reverts: Annotated[str, Parameter(env_var="DREAMWEAVE_REVERTS", validator=lambda _, value: msgspec.convert(value, _Oid))] = "",
+    since: str | None = None,
+) -> tuple[_Row, ...]:
+    """Validate memory files, regenerate MEMORY.md, and commit every change free of errors under the folder lock.
+
+    Args:
+        memory: Memory directory.
+        source: Commit Source trailer.
+        reverts: Optional 40-hex Reverts trailer OID.
+        since: Commit the Change rows diff from, HEAD when absent.
+
+    Returns:
+        Issue, change, and head rows, erring when an error holds a changed file back, or the refusal of a missing folder.
+    """
+    match memory:
+        case _ if not memory.is_dir():
+            return (_Refusal(f"{memory}: not a directory"),)
+        case _:
+            with _opened(memory) as (repo, fresh):
+                previous, text, issues = _indexed(memory)
+                _written(memory / _INDEX_NAME, previous, text)
                 statuses = repo.status()
-                issues = _graded(findings, lambda finding: finding.blocking and not fresh and finding.path in statuses)
-                held = frozenset(issue.path for issue in issues if issue.severity == "error")
-                base = _tree(repo, repo.revparse_single(since) if since is not None else None if repo.head_is_unborn else repo.head)
-                changes = tuple(_changes(base.diff_to_workdir(pygit2.enums.DiffOption.INCLUDE_UNTRACKED | pygit2.enums.DiffOption.SHOW_UNTRACKED_CONTENT), held))
+                graded = _graded(issues, () if fresh else statuses)
+                held = frozenset(issue.path for issue in graded if issue.severity == "error")
+                parent = None if repo.head_is_unborn else repo.head
+                changes = _changes(
+                    _tree(repo, parent if since is None else repo.revparse_single(since)).diff_to_workdir(pygit2.enums.DiffOption.INCLUDE_UNTRACKED | pygit2.enums.DiffOption.SHOW_UNTRACKED_CONTENT),
+                    held,
+                )
                 committed = sorted(statuses.keys() - held)
+                topics = [path.removesuffix(".md") for path in committed if path != _INDEX_NAME]
                 match committed:
-                    case []:
-                        pass
+                    case [_, *_] if (tree_id := _staged(repo.index, [*committed])) != _tree(repo, parent).id:
+                        _commit(repo, tree_id, f"Update {topics[0] if len(topics) == 1 else f'{len(topics)} files' if topics else _INDEX_NAME}", source=source, reverts=reverts.lower())
                     case _:
-                        topics = [path.removesuffix(".md") for path in committed if path != _INDEX_NAME]
-                        headline = f"Update {topics[0] if len(topics) == 1 else f'{len(topics)} files' if topics else _INDEX_NAME}"
-                        repo.index.add_all([*committed])
-                        repo.index.write()
-                        tree_id = repo.index.write_tree()
-                        match repo.head_is_unborn or repo.head.peel(pygit2.Tree).id != tree_id:
-                            case True:
-                                _commit(repo, tree_id, headline, source=source, reverts=reverts.lower())
-                            case _:
+                        pass
+                return (*graded, *changes, *_head(repo))
+
+
+@app.command(name="--check")
+def check(memory: Path, /) -> tuple[_Row, ...]:
+    """Audit all files without a lock, write, or commit.
+
+    Args:
+        memory: Memory directory.
+
+    Returns:
+        Issue rows of every file, or the refusal of a missing folder.
+    """
+    return _indexed(memory)[2] if memory.is_dir() else (_Refusal(f"{memory}: not a directory"),)
+
+
+@app.command(name="--undo")
+def undo(memory: Path, /) -> tuple[_Row, ...]:
+    """Revert the latest un-reverted dream commit when no file it touched drifted since.
+
+    Args:
+        memory: Memory directory.
+
+    Returns:
+        Warning, change, reverted, and head rows, or the refusal that kept the commit.
+    """
+    match memory / ".git":
+        case git if not git.exists():
+            return (_Refusal(f"undo: no git repository in {memory}"),)
+        case _:
+            with _opened(memory) as (repo, _):
+                match _reversal(repo):
+                    case Error(refusal):
+                        return (refusal,)
+                    case Ok((head, target, before, undone)):
+                        match undone:
+                            case []:
                                 pass
-                return _emit(*issues, *changes, *_head(repo))
+                            case paths:
+                                repo.checkout_tree(before, strategy=pygit2.enums.CheckoutStrategy.SAFE | pygit2.enums.CheckoutStrategy.DISABLE_PATHSPEC_MATCH, paths=paths)
+                        previous, text, issues = _indexed(memory)
+                        _written(memory / _INDEX_NAME, previous, text)
+                        tree_id = _staged(repo.index, None)
+                        _commit(repo, tree_id, f"Undo dream {target.short_id}", source="undo", reverts=str(target.id))
+                        return (*_graded(issues, ()), *_changes(head.tree.diff_to_tree(repo[tree_id].peel(pygit2.Tree)), ()), _Reverted(target.short_id), *_head(repo))
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    app()

@@ -29,11 +29,8 @@ def listen(port: int, /) -> None:
 
 def watch(reader: int, /) -> None:
     """Opens the endpoint once a signal.SIGUSR2 dump arrives, as a main thread idle in Blender's event loop runs no Python signal handler."""
-    match os.read(reader, 1):
-        case b"":
-            pass
-        case _:
-            listen(0)
+    os.read(reader, 1)
+    listen(0)
 
 
 def release() -> tuple[None, ...]:
@@ -54,18 +51,17 @@ def register() -> None:
     atexit.register(stacks.close)
     faulthandler.enable(stacks)
     atexit.register(faulthandler.disable)
-    match signal:
-        case _ if hasattr(signal, "SIGUSR1") and hasattr(signal, "SIGUSR2") and hasattr(faulthandler, "register") and hasattr(faulthandler, "unregister"):
+    match sys.platform:
+        case "win32":
+            pass
+        case _:
             faulthandler.register(signal.SIGUSR1, stacks)
             atexit.register(faulthandler.unregister, signal.SIGUSR1)
             match port:
                 case "":
                     reader, writer = os.pipe()
-                    atexit.register(os.close, reader)
-                    atexit.register(os.close, writer)
                     os.set_blocking(writer, False)
                     faulthandler.register(signal.SIGUSR2, writer, all_threads=False)
-                    atexit.register(faulthandler.unregister, signal.SIGUSR2)
                     threading.Thread(target=watch, args=(reader,), daemon=True).start()
                 case _:
                     signal.signal(signal.SIGUSR2, signal.SIG_IGN)

@@ -1,6 +1,5 @@
 """Captures the Metal work of one call in a Blender launched with MTL_CAPTURE_ENABLED=1 into a .gputrace file."""
 
-from collections.abc import Callable
 from contextlib import ExitStack
 import ctypes
 import os
@@ -25,8 +24,7 @@ OBJC.objc_getClass.restype = OBJC.sel_registerName.restype = METAL.MTLCreateSyst
 
 def send(receiver: Id, selector: str, /, *arguments: Id | ctypes.c_long | ctypes.c_char_p) -> Id:
     """Returns the answer of one Objective-C message typed by its arguments."""
-    message: Callable[[Id, Id, *tuple[Id | ctypes.c_long | ctypes.c_char_p, ...]], Id] = ctypes.CFUNCTYPE(Id, Id, Id, *(type(argument) for argument in arguments))(("objc_msgSend", OBJC))
-    return message(receiver, OBJC.sel_registerName(selector.encode()), *arguments)
+    return Id(ctypes.CFUNCTYPE(ctypes.c_void_p, Id, Id, *(type(argument) for argument in arguments))(("objc_msgSend", OBJC))(receiver, OBJC.sel_registerName(selector.encode()), *arguments))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
