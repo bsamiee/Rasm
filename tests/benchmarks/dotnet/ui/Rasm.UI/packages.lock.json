@@ -186,6 +186,28 @@
         "resolved": "1.0.0",
         "contentHash": "V0AJQt8FC5HXkvFhBqB0WgMADVL+vG+qiMK9p39OHdqfNwYOh1durk8j9rKPklWasBxpk8ifVdzoJmEgUWVoeg=="
       },
+      "NCalc.Core": {
+        "type": "Transitive",
+        "resolved": "7.7.0",
+        "contentHash": "lCwQ8vmPiBIiNmScBUM8MyYuFTAMrxSKL3wFDqhpk5a7+rgXZFjaGv77g/jsQUdzJK7G8OF760XW/W1dgo6Bpg==",
+        "dependencies": {
+          "Microsoft.Extensions.Logging.Abstractions": "10.0.15",
+          "NCalc.Parser": "7.7.0"
+        }
+      },
+      "NCalc.Domain": {
+        "type": "Transitive",
+        "resolved": "7.7.0",
+        "contentHash": "Hqnrz3yLtui6+1RAMSb8ILq73uZAxRSfPlBTKnrB+v3eE1qg8ZEFWi+ODHNkLvh01V5AqSdJTmIvurh75+4xGQ=="
+      },
+      "NCalc.Parser": {
+        "type": "Transitive",
+        "resolved": "7.7.0",
+        "contentHash": "aOMGf/CEE+4smPliQGtRoph7EzBGfKDSiKig6tvU7jxlbKoJdb273bNpB7wBmv2EWleBjB/BjHNmbpHz79J5KQ==",
+        "dependencies": {
+          "NCalc.Domain": "7.7.0"
+        }
+      },
       "Perfolizer": {
         "type": "Transitive",
         "resolved": "0.7.5",
@@ -304,17 +326,20 @@
         "dependencies": {
           "BitFaster.Caching": "[2.6.1, )",
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
-          "Delaunator": "[1.0.11, )",
           "GraphShape": "[1.2.1, )",
           "HarfBuzzSharp": "[15.0.0.100, )",
           "HarfBuzzSharp.NativeAssets.Linux": "[15.0.0.100, )",
           "ICU4N": "[60.1.0-alpha.440, )",
           "IconPacks.Lucide": "[1.0.9768.17-build, )",
           "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "LanguageExt.Streaming": "[5.0.0-beta-78, )",
           "Markdig": "[1.6.0, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
+          "MessageFormat": "[8.0.0, )",
+          "NCalc": "[7.7.0, )",
           "NetTopologySuite": "[2.6.0, )",
           "NodaTime": "[3.3.7, )",
+          "PolyType": "[2.0.0-rc.4, )",
           "ProjNET": "[2.1.0, )",
           "QuikGraph": "[2.5.0, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
@@ -333,6 +358,7 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Topten.RichTextKit": "[0.7.178, )",
           "UnicodeInformation": "[2.7.1, )",
+          "UnitsNet": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )",
           "Wacton.Unicolour.Datasets": "[5.0.0, )"
         }
@@ -357,12 +383,6 @@
         "requested": "[8.4.2, )",
         "resolved": "8.4.2",
         "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
-      },
-      "Delaunator": {
-        "type": "CentralTransitive",
-        "requested": "[1.0.11, )",
-        "resolved": "1.0.11",
-        "contentHash": "1G1A/OtQwv/Dad2N+u8RCtUTRsdbz9oqjvxYXZMcmxfUYMpUZ4AV0cU4qUM/EDZa0iTemSbYMNg3ICYO7fFNgg=="
       },
       "GraphShape": {
         "type": "CentralTransitive",
@@ -418,6 +438,15 @@
           "Microsoft.Extensions.Caching.Memory": "6.0.2"
         }
       },
+      "LanguageExt.Streaming": {
+        "type": "CentralTransitive",
+        "requested": "[5.0.0-beta-78, )",
+        "resolved": "5.0.0-beta-78",
+        "contentHash": "32ZYTd+YP2jyauqxW709EFJ4wj/9RAQVpwH8OGwCQDQr4IBo2P7BoDTv6hcz+G8d/Vkbea/dEZtAPiZeESoaBg==",
+        "dependencies": {
+          "LanguageExt.Core": "5.0.0-beta-78"
+        }
+      },
       "Markdig": {
         "type": "CentralTransitive",
         "requested": "[1.6.0, )",
@@ -429,6 +458,12 @@
         "requested": "[6.0.0-beta2, )",
         "resolved": "6.0.0-beta2",
         "contentHash": "ew55vr5MqCEokG0jRsndoRSPNxdDvSgGwhWyxEFhzc8EuGn3TNtSGKRppCcpHnwXtjFiUvFBN+BBo75yrdKOrQ=="
+      },
+      "MessageFormat": {
+        "type": "CentralTransitive",
+        "requested": "[8.0.0, )",
+        "resolved": "8.0.0",
+        "contentHash": "+nmYgGQVhGXmvQd+AMYILZGTxOP4J9tOR3KbjoxMDDICRrSzHYB9v1aRRVnXkD1ZeBapscFWIf5B/ck3p9R1mg=="
       },
       "Microsoft.CodeAnalysis.Analyzers": {
         "type": "CentralTransitive",
@@ -570,11 +605,26 @@
         "resolved": "10.0.15",
         "contentHash": "NjzLiZ1/bYx8VwLqHxNnCfDTQQbCY7P1dwT7JM5FiANiaSfI6UKHi0/sla+jyRbOIbPAMJkhWQ/9pH3tMf+IrQ=="
       },
+      "NCalc": {
+        "type": "CentralTransitive",
+        "requested": "[7.7.0, )",
+        "resolved": "7.7.0",
+        "contentHash": "heWP8YpMkZGf+lMZxF2BAh5c1TxLv2OHeZrFm03+IlsYrRgfBp3SSO0fIHLytpfTw19jrvk/7c4UqvrANNZpNQ==",
+        "dependencies": {
+          "NCalc.Core": "7.7.0"
+        }
+      },
       "NetTopologySuite": {
         "type": "CentralTransitive",
         "requested": "[2.6.0, )",
         "resolved": "2.6.0",
         "contentHash": "1B1OTacTd4QtFyBeuIOcThwSSLUdRZU3bSFIwM8vk36XiZlBMi3K36u74e4OqwwHRHUuJC1PhbDx4hyI266X1Q=="
+      },
+      "PolyType": {
+        "type": "CentralTransitive",
+        "requested": "[2.0.0-rc.4, )",
+        "resolved": "2.0.0-rc.4",
+        "contentHash": "HQ2hTrIyfDBywB2VfQ6byzSuLwYrQ1bS0Em50Nuut3CsIjhtidiWStG6TpJAWUtI+yOHDCianZBBewVZ3tDhZQ=="
       },
       "ProjNET": {
         "type": "CentralTransitive",
@@ -757,6 +807,12 @@
         "dependencies": {
           "System.ComponentModel.Annotations": "4.5.0"
         }
+      },
+      "UnitsNet": {
+        "type": "CentralTransitive",
+        "requested": "[6.0.0-pre021, )",
+        "resolved": "6.0.0-pre021",
+        "contentHash": "1MYivnmzd93fTcPmRMEF7M1W6Pkr2rclOj0qeBUqyNl9z2h100bMvjIls5wunnwKa1svQDa1wTT7tDll3WhqRw=="
       },
       "Wacton.Unicolour.Datasets": {
         "type": "CentralTransitive",

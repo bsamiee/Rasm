@@ -107,7 +107,7 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
     internal sealed record Line(Seq<(Run Run, float X)> Runs, int End, float Y, float Width, (float Baseline, float Height) Metrics) {
         internal HitTestResult HitTest(float x)
             => Runs[^1] switch {
-                ( { Kind: FontRunKind.TrailingWhitespace or FontRunKind.Ellipsis, Text: [.., '\n' or 0x2029] } last, var at) when last.Direction is TextDirection.LTR ? x >= at + last.Width : x < at
+                ( { Kind: FontRunKind.TrailingWhitespace or FontRunKind.Ellipsis, Text: [.., '\n' or 0x2029] } last, var at) when (last.Direction is TextDirection.LTR ? x >= at + last.Width : x < at)
                     => HitTestResult.None with { ClosestCodePointIndex = last.End - 1 },
                 _ => (Over(x) | Beside(x)).Map(hit => new HitTestResult { ClosestCodePointIndex = hit.Index, OverCodePointIndex = hit.Over, AltCaretPosition = hit.Index == End })
                     .IfNone(HitTestResult.None),

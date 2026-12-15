@@ -152,7 +152,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
     private View Flag(Lane<T> lane, StyleRole glyph, Func<Lane<T>, bool> read, Func<Lane<T>, bool, Lane<T>> write)
         => new Toggle(new Bound<bool>(lane.Key, lane.Name, Some(read(lane)), edit => Lanes.Edited(edit.In<Seq<Lane<T>>>(
             lanes => Found(lanes, lane.Key).Map(read),
-            (lanes, on) => Replaced(lanes, lane.Key, held => write(held, on)))) {
+            (lanes, on) => Replaced(lanes, lane.Key, held => write(held, on))))) {
             Settable = Lanes.Settable,
         }) {
             Form = ControlForm.Button,

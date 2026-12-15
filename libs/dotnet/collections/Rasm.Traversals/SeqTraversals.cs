@@ -15,10 +15,8 @@ public static class SeqTraversals {
 
         // --- [OUTCOMES]
 
-        public Fin<Seq<TResult>> MapM<TResult>(Func<TItem, Fin<TResult>> step)
-            => items.FoldM(Seq<TResult>(), (results, item) => step(item).Map(results.Add)).As();
+        public Fin<Seq<TResult>> MapM<TResult>(Func<TItem, Fin<TResult>> step) => items.FoldM(Seq<TResult>(), (results, item) => step(item).Map(results.Add)).As();
 
-        public Option<Seq<TResult>> MapM<TResult>(Func<TItem, Option<TResult>> step)
-            => items.FoldM(Seq<TResult>(), (results, item) => step(item).Map(results.Add)).As();
+        public Option<Seq<TResult>> MapM<TResult>(Func<TItem, Option<TResult>> step) => items.FoldM(Seq<TResult>(), (results, item) => step(item).Map(results.Add)).As();
     }
 }

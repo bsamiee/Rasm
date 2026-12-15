@@ -70,52 +70,52 @@ public static class StateSource {
 
     // --- [JOINS]
 
-    public static StateSource<TState> Join<T1, T2, TState>(StateSource<T1> first, StateSource<T2> second, Func<T1, T2, TState> join, Func<TState, (T1, T2)> split)
+    public static StateSource<TState> Join<T1, T2, TState>(StateSource<T1> first, StateSource<T2> second, Func<T1, T2, TState> combine, Func<TState, (T1, T2)> split)
         where T1 : notnull where T2 : notnull where TState : notnull
         => new(
             from ones in first.Read
             from twos in second.Read
-            select ones.Bind(one => twos.Map(two => join(one, two))),
+            select ones.Bind(one => twos.Map(two => combine(one, two))),
             Source.merge(first.Changed, second.Changed),
             commit =>
                 from ones in first.Read
                 from twos in second.Read
-                from _ in Written(first, commit.Name, ones, one => twos.Head.Map(two => commit.Change(join (one, two)).Map(state => split(state).Item1)).IfNone(() => one))
-                from __ in Written(second, commit.Name, twos, two => ones.Head.Map(one => commit.Change(join(one, two)).Map(state => split(state).Item2)).IfNone(() => two))
+                from _ in Written(first, commit.Name, ones, one => twos.Head.Map(two => commit.Change(combine(one, two)).Map(state => split(state).Item1)).IfNone(() => one))
+                from __ in Written(second, commit.Name, twos, two => ones.Head.Map(one => commit.Change(combine(one, two)).Map(state => split(state).Item2)).IfNone(() => two))
                 select unit);
 
     public static StateSource<TState> Join<T1, T2, T3, TState>(
-        StateSource<T1> first, StateSource<T2> second, StateSource<T3> third, Func<T1, T2, T3, TState> join, Func<TState, (T1, T2, T3)> split)
+        StateSource<T1> first, StateSource<T2> second, StateSource<T3> third, Func<T1, T2, T3, TState> combine, Func<TState, (T1, T2, T3)> split)
         where T1 : notnull where T2 : notnull where T3 : notnull where TState : notnull
         => Join(
             Join(first, second, static (one, two) => (one, two), static pair => pair), third,
-            (pair, three) => join(pair.Item1, pair.Item2, three),
+            (pair, three) => combine(pair.Item1, pair.Item2, three),
             compose(split, static parts => ((parts.Item1, parts.Item2), parts.Item3)));
 
     public static StateSource<TState> Join<T1, T2, T3, T4, TState>(
-        StateSource<T1> first, StateSource<T2> second, StateSource<T3> third, StateSource<T4> fourth, Func<T1, T2, T3, T4, TState> join, Func<TState, (T1, T2, T3, T4)> split)
+        StateSource<T1> first, StateSource<T2> second, StateSource<T3> third, StateSource<T4> fourth, Func<T1, T2, T3, T4, TState> combine, Func<TState, (T1, T2, T3, T4)> split)
         where T1 : notnull where T2 : notnull where T3 : notnull where T4 : notnull where TState : notnull
         => Join(
             Join(first, second, third, static (one, two, three) => (one, two, three), static parts => parts), fourth,
-            (parts, four) => join(parts.Item1, parts.Item2, parts.Item3, four),
+            (parts, four) => combine(parts.Item1, parts.Item2, parts.Item3, four),
             compose(split, static parts => ((parts.Item1, parts.Item2, parts.Item3), parts.Item4)));
 
     public static StateSource<TState> Join<T1, T2, T3, T4, T5, TState>(
         StateSource<T1> first, StateSource<T2> second, StateSource<T3> third, StateSource<T4> fourth, StateSource<T5> fifth,
-        Func<T1, T2, T3, T4, T5, TState> join, Func<TState, (T1, T2, T3, T4, T5)> split)
+        Func<T1, T2, T3, T4, T5, TState> combine, Func<TState, (T1, T2, T3, T4, T5)> split)
         where T1 : notnull where T2 : notnull where T3 : notnull where T4 : notnull where T5 : notnull where TState : notnull
         => Join(
             Join(first, second, third, fourth, static (one, two, three, four) => (one, two, three, four), static parts => parts), fifth,
-            (parts, five) => join(parts.Item1, parts.Item2, parts.Item3, parts.Item4, five),
+            (parts, five) => combine(parts.Item1, parts.Item2, parts.Item3, parts.Item4, five),
             compose(split, static parts => ((parts.Item1, parts.Item2, parts.Item3, parts.Item4), parts.Item5)));
 
     public static StateSource<TState> Join<T1, T2, T3, T4, T5, T6, TState>(
         StateSource<T1> first, StateSource<T2> second, StateSource<T3> third, StateSource<T4> fourth, StateSource<T5> fifth, StateSource<T6> sixth,
-        Func<T1, T2, T3, T4, T5, T6, TState> join, Func<TState, (T1, T2, T3, T4, T5, T6)> split)
+        Func<T1, T2, T3, T4, T5, T6, TState> combine, Func<TState, (T1, T2, T3, T4, T5, T6)> split)
         where T1 : notnull where T2 : notnull where T3 : notnull where T4 : notnull where T5 : notnull where T6 : notnull where TState : notnull
         => Join(
             Join(first, second, third, fourth, fifth, static (one, two, three, four, five) => (one, two, three, four, five), static parts => parts), sixth,
-            (parts, six) => join(parts.Item1, parts.Item2, parts.Item3, parts.Item4, parts.Item5, six),
+            (parts, six) => combine(parts.Item1, parts.Item2, parts.Item3, parts.Item4, parts.Item5, six),
             compose(split, static parts => ((parts.Item1, parts.Item2, parts.Item3, parts.Item4, parts.Item5), parts.Item6)));
 
     private static IO<Unit> Written<T>(StateSource<T> part, string name, Seq<T> held, Func<T, Fin<T>> change) where T : notnull
