@@ -8,7 +8,6 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.StockDialogs;
-using Rasm.RhinoCommon.Viewport;
 using Rasm.Traversals;
 using Rasm.UI.Editing.Properties;
 using Rhino;
@@ -44,7 +43,7 @@ public sealed record RenderFindings(Seq<RenderFinding> Found) {
         };
 
     public static IO<RenderFindings> Of(RenderPlan plan, Option<Seq<RenderCheck>> checks = default)
-        => checks.IfNone(RenderCheck.Standard).MapM(check => check.Find(plan)).Map(static found => new RenderFindings(found.Flatten()));
+        => checks.IfNone(static () => RenderCheck.Standard()).MapM(check => check.Find(plan)).Map(static found => new RenderFindings(found.Flatten()));
 }
 
 public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) {
@@ -89,17 +88,15 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
         job.Overscan > 0d && job.View.Exists(static view => view is RenderView.Snapshot),
         Found(CheckGrade.Refusal, RhinoReason.Unsupported, (job.View, job.Overscan), index)).ToSeq()));
 
-    public static RenderCheck SizeValid { get; } = Each(static (doc, job, index) => RenderSettingsSource.Within(doc, job.Steps, RenderFraming.Extent.Read(doc))
-        .Bind(extent => job.Start switch {
-            RenderStart.Full => IO.pure(Conversions.Present(extent is not { Width: > 0, Height: > 0 }, Found(CheckGrade.Refusal, RhinoReason.OutOfRange, extent, index)).ToSeq()),
-            RenderStart.Region { Viewport: var viewport, Area: var area } => Viewports.With(doc, viewport, row => RenderSettingsSource.Read(doc, scope => use(() => scope.Settings.SafeFrame)
-                .Map(frame => area.Of(row.Viewport.Size, frame).Match(
-                    Succ: static _ => Seq<RenderFinding>(),
-                    Fail: error => Seq(Found(CheckGrade.Refusal, RhinoReason.OutOfRange, (area, row.Viewport.Size), index, error))))
-                .Bracket())),
-        }));
+    public static RenderCheck SizeValid { get; } = Each(static (doc, job, index) => RenderSettingsSource.Within(doc, job.Steps, job.Start switch {
+        RenderStart.Full => RenderFraming.Extent.Read(doc)
+            .Map(extent => Conversions.Present(extent is not { Width: > 0, Height: > 0 }, Found(CheckGrade.Refusal, RhinoReason.OutOfRange, extent, index)).ToSeq()),
+        RenderStart.Region region => region.Framed(doc, (port, area) => IO.pure(area.Match(
+            Succ: static _ => Seq<RenderFinding>(),
+            Fail: error => Seq(Found(CheckGrade.Refusal, RhinoReason.OutOfRange, (region.Area, port.Viewport.Size), index, error))))),
+    }));
 
-    public static RenderCheck Memory(double share = 0.8d)
+    public static RenderCheck Memory(double share)
         => Each((doc, job, index) =>
             from read in RenderSettingsSource.Within(doc, job.Steps,
                 from extent in RenderFraming.Extent.Read(doc)
@@ -123,14 +120,13 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
     // --- [OUTPUTS]
 
     public static RenderCheck OutputWritable { get; } = Outputs(static rows => rows.Bind(static row => row.Folder.Match(
-        Succ: folder => row.Nearest.Filter(static existing => !existing.Attributes.HasFlag(FileAttributes.ReadOnly)).Match(
-            Some: static _ => Seq<RenderFinding>(),
-            None: () => Seq(Found(CheckGrade.Refusal, RhinoReason.Unwritable, folder) with {
-                Remedy = Conversions.Present(!Directory.Exists(folder.To()), new Remedy(LocalText.Of("Create the output folder").Local, IO.lift(() => ignore(Directory.CreateDirectory(folder.To()))))),
-            })),
+        Succ: folder => row.Nearest.Exists(static existing => !existing.Attributes.HasFlag(FileAttributes.ReadOnly)) switch {
+            true => Seq<RenderFinding>(),
+            false => Seq(Found(CheckGrade.Refusal, RhinoReason.Unwritable, folder)),
+        },
         Fail: error => Seq(Found(CheckGrade.Refusal, RhinoReason.Unwritable, row.Output.Folder, None, error))))));
 
-    public static RenderCheck Space(long reserve = 256L << 20)
+    public static RenderCheck Space(long reserve)
         => Outputs(rows => rows.Choose(row =>
             from folder in row.Folder.ToOption()
             from existing in row.Nearest
@@ -180,8 +176,8 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
 
     // --- [SETS]
 
-    public static Seq<RenderCheck> Standard
-        => [RendererInstalled, ViewExists, OverscanPossible, SizeValid, OutputWritable, RhinoIdle, Space(), LinksReadable, LinksCurrent, TexturesFound, FontsFound, GpuAvailable, Memory(), AutoSaveOff];
+    public static Seq<RenderCheck> Standard(long reserve = 256L << 20, double share = 0.8d)
+        => [RendererInstalled, ViewExists, OverscanPossible, SizeValid, OutputWritable, RhinoIdle, Space(reserve), LinksReadable, LinksCurrent, TexturesFound, FontsFound, GpuAvailable, Memory(share), AutoSaveOff];
 
     // --- [ROWS]
 

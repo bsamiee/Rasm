@@ -126,8 +126,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
     private static IO<EffectFrame<TPixels>> Framed<TPixels>(
         PostEffectPipeline pipeline, Rectangle rect, TPixels read, TPixels write, HashMap<Guid, TPixels> guides, HashMap<Guid, Memory2D<byte>> custom, Atom<bool> open)
         => from session in RenderSession.Find(pipeline.RenderingId)
-           from state in session.Traverse(static found => found.State).As()
-           let document = state.Bind(static held => held.Document)
+           let document = session.Bind(static found => found.Document)
            select new EffectFrame<TPixels>(rect, pipeline.Dimensions(), read, write) {
                Guides = guides,
                CustomGuides = custom,

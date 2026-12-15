@@ -2,6 +2,7 @@ using System.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Viewport;
 using Rasm.UI.Editing.Values;
 using Rhino;
 using Rhino.Render;
@@ -27,6 +28,12 @@ public closed record RenderView {
             Named { View: var name } => ignore((settings.RenderSource, settings.NamedView) = (RenderSettings.RenderingSources.NamedView, name)),
             Snapshot { State: var name } => ignore((settings.RenderSource, settings.Snapshot) = (RenderSettings.RenderingSources.SnapShot, name)),
         }));
+
+    public ViewportTarget Target
+        => this switch {
+            Specific { Viewport: var name } => new ViewportTarget.Named(name),
+            Active or Named or Snapshot => new ViewportTarget.Active(),
+        };
 
     public static Fin<RenderView> Of(RenderSettings settings)
         => settings.RenderSource switch {

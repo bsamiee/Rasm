@@ -72,7 +72,7 @@ public sealed record SunSite {
 
     private int Minutes => Saving.Map(static saving => (int)saving.TotalMinutes).IfNone(0);
 
-    private static DateInterval Dated => new(new LocalDate(Sun.MinYear, 1, 1), new LocalDate(Sun.MaxYear, 12, 31));
+    private static DateInterval Supported => new(new LocalDate(Sun.MinYear, 1, 1), new LocalDate(Sun.MaxYear, 12, 31));
 
     public static Fin<SunSite> Validated(GeoCoordinate place, Angle north, Offset standard, Option<NodaTime.Duration> saving)
         => Clock(standard, saving).Map(clock => new SunSite(place, north, clock.Standard, clock.Saving));
@@ -109,34 +109,41 @@ public sealed record SunSite {
     public static LocalDateTime Moment(Sun sun) => LocalDateTime.FromDateTime(sun.GetDateTime(DateTimeKind.Local)).With(TimeAdjusters.TruncateToSecond);
 
     public Step<Sun> Written
-        => Step.Then<Sun>(sun => IO.lift(() => ignore((sun.Latitude, sun.Longitude, sun.North, sun.TimeZone, sun.DaylightSavingOn, sun.DaylightSavingMinutes) = (
-                Place.Latitude.Degrees.ToDouble(), Place.Longitude.Degrees.ToDouble(), North.Degrees.ToDouble(), Hours, Saving.IsSome,
-                Saving.Map(_ => Minutes).IfNone(sun.DaylightSavingMinutes))))
-            .Bind(written => IO.lift(() => Fault.Unless(sun.IsValid, RhinoReason.Invalid, this).Map(_ => sun))));
+        => Step.Then<Sun>(sun => Located(Place, North).Run(sun)
+            .Bind(located => IO.lift(() => ignore((located.TimeZone, located.DaylightSavingOn, located.DaylightSavingMinutes) = (
+                Hours, Saving.IsSome, Saving.Map(_ => Minutes).IfNone(located.DaylightSavingMinutes)))))
+            .Bind(zoned => IO.lift(() => Fault.Unless(sun.IsValid, RhinoReason.Invalid, this).Map(_ => sun))));
 
-    public static Step<Sun> At(LocalDateTime local)
-        => Step.Then<Sun>(sun => IO.lift(() => Read(sun).Bind(site => Universal(site.InstantOf(local))))
-            .Bind(utc => IO.lift(() => sun.SetDateTime(utc, DateTimeKind.Utc)))
+    public static Step<Sun> Located(GeoCoordinate place, Angle north)
+        => Step.Then<Sun>(sun => IO.lift(() => ignore((sun.Latitude, sun.Longitude, sun.North) = (place.Latitude.Degrees.ToDouble(), place.Longitude.Degrees.ToDouble(), north.Degrees.ToDouble())))
             .Map(_ => sun));
+
+    public Step<Sun> Dated(LocalDateTime local)
+        => Step.Then<Sun>(sun => IO.lift(() => Universal(InstantOf(local))).Bind(utc => IO.lift(() => sun.SetDateTime(utc, DateTimeKind.Utc))).Map(_ => sun));
+
+    public static Step<Sun> At(LocalDateTime local) => Step.Then<Sun>(sun => IO.lift(() => Read(sun)).Bind(site => site.Dated(local).Run(sun)));
 
     public IO<LocalDateTime> Now(TimeProvider clock) => IO.lift(() => clock.GetCurrentInstant().WithOffset(Wall).LocalDateTime.With(TimeAdjusters.TruncateToSecond));
 
     public Instant InstantOf(LocalDateTime local) => local.WithOffset(Wall).ToInstant();
+
+    public Vector3d Direction(Instant at)
+        => Transform.Rotation(North.Radians.ToDouble() - (Math.PI / 2d), Vector3d.ZAxis, Point3d.Origin)
+            * Sun.SunDirection(Place.Latitude.Degrees.ToDouble(), Place.Longitude.Degrees.ToDouble(), at.ToDateTimeUtc());
 
     // --- [SAMPLING]
 
     public IO<SunSample> Sample(LocalDateTime local)
         => (from sun in use(static () => new Sun { Accuracy = Sun.Accuracies.Maximum })
             from placed in Written.Run(sun)
-            from utc in IO.lift(Universal(InstantOf(local)))
-            from timed in IO.lift(() => sun.SetDateTime(utc, DateTimeKind.Utc))
+            from timed in Dated(local).Run(sun)
             from altitude in IO.lift(() => sun.Altitude)
             from sample in IO.lift(() => new SunSample(
                 sun.Vector, Angle.FromDegrees(Quantities.Exact(sun.Azimuth)), Angle.FromDegrees(Quantities.Exact(altitude)), Sun.ColorFromAltitude(altitude),
                 Sun.JulianDay(Hours, Minutes, local.ToDateTimeUnspecified(), local.TimeOfDay.TickOfDay / (double)NodaConstants.TicksPerHour)))
             select sample).Bracket();
 
-    internal static Fin<DateTime> Universal(Instant at) => Fault.Unless(Dated.Contains(at.InUtc().Date), RhinoReason.OutOfRange, at).Map(_ => at.ToDateTimeUtc());
+    internal static Fin<DateTime> Universal(Instant at) => Fault.Unless(Supported.Contains(at.InUtc().Date), RhinoReason.OutOfRange, at).Map(_ => at.ToDateTimeUtc());
 
     // --- [DAYS]
 
@@ -147,7 +154,7 @@ public sealed record SunSite {
     private const int RootIterations = 100;
 
     public Fin<SunDay> Day(LocalDate date, Option<Angle> twilight = default)
-        => from dated in Fault.Unless(Dated.Contains(date), RhinoReason.OutOfRange, date)
+        => from dated in Fault.Unless(Supported.Contains(date), RhinoReason.OutOfRange, date)
            let site = (Latitude: Place.Latitude.Degrees.ToDouble(), Longitude: Place.Longitude.Degrees.ToDouble(), Hours, Minutes, Day: date.ToDateTimeUnspecified())
            let altitude = fun((double hour) => Sun.AltitudeFromValues(site.Latitude, site.Longitude, site.Hours, site.Minutes, site.Day, hour, fast: false))
            let peak = Enumerable.Range(0, NodaConstants.HoursPerDay + 1).Select(static hour => (double)hour).MaxBy(altitude)

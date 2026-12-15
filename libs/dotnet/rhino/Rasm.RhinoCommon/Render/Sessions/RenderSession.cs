@@ -43,7 +43,7 @@ public enum RenderSetting : uint {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record RenderSessionState(RenderStatus Status, bool Canceled, Guid Renderer, Option<RhinoDoc> Document, NodaTime.Duration Elapsed, bool Valuable);
+public sealed record RenderSessionState(RenderStatus Status, bool Canceled, Guid Renderer, NodaTime.Duration Elapsed, bool Valuable);
 
 public closed record RenderingEvent {
     public sealed record SettingsChanged(RhinoDoc Document, RenderSetting Setting) : RenderingEvent;
@@ -115,20 +115,16 @@ public closed record RenderWindowEvent {
     public sealed record HistogramChanged : RenderWindowEvent;
 
     public sealed record PostEffectToggled : RenderWindowEvent;
+
+    public static EventFamily<RenderWindowEvent> Events { get; } = new(nameof(RenderWindowEvent), static _ => Option<uint>.None,
+        EventRow<RenderWindowEvent>.Of<ChannelChanged>(rasm_rhino_event_kind.render_window_channel, static _ => Some(new ChannelChanged())),
+        EventRow<RenderWindowEvent>.Of<SessionStateChanged>(rasm_rhino_event_kind.render_window_session_state, static _ => Some(new SessionStateChanged())),
+        EventRow<RenderWindowEvent>.Of<PostEffectProgressed>(rasm_rhino_event_kind.render_window_post_effect_progress, static _ => Some(new PostEffectProgressed())),
+        EventRow<RenderWindowEvent>.Of<HistogramChanged>(rasm_rhino_event_kind.render_window_histogram, static _ => Some(new HistogramChanged())),
+        EventRow<RenderWindowEvent>.Of<PostEffectToggled>(rasm_rhino_event_kind.render_window_post_effect_on_off, static _ => Some(new PostEffectToggled())));
 }
 
 public sealed unsafe record RenderSession {
-    private static readonly Seq<EventRow<RenderWindowEvent>> s_windowRows = [
-        EventRow<RenderWindowEvent>.Of<RenderWindowEvent.ChannelChanged>(rasm_rhino_event_kind.render_window_channel, static _ => Some(new RenderWindowEvent.ChannelChanged())),
-        EventRow<RenderWindowEvent>.Of<RenderWindowEvent.SessionStateChanged>(rasm_rhino_event_kind.render_window_session_state,
-            static _ => Some(new RenderWindowEvent.SessionStateChanged())),
-        EventRow<RenderWindowEvent>.Of<RenderWindowEvent.PostEffectProgressed>(rasm_rhino_event_kind.render_window_post_effect_progress,
-            static _ => Some(new RenderWindowEvent.PostEffectProgressed())),
-        EventRow<RenderWindowEvent>.Of<RenderWindowEvent.HistogramChanged>(rasm_rhino_event_kind.render_window_histogram, static _ => Some(new RenderWindowEvent.HistogramChanged())),
-        EventRow<RenderWindowEvent>.Of<RenderWindowEvent.PostEffectToggled>(rasm_rhino_event_kind.render_window_post_effect_on_off,
-            static _ => Some(new RenderWindowEvent.PostEffectToggled())),
-    ];
-
     private readonly uint _document;
 
     private RenderSession(Guid id, uint document, RenderFrame frame, Rectangle dataWindow) => (Id, _document, Frame, DataWindow) = (id, document, frame, dataWindow);
@@ -139,14 +135,13 @@ public sealed unsafe record RenderSession {
 
     public Rectangle DataWindow { get; init; }
 
-    public EventFamily<RenderWindowEvent> Events => new(nameof(RenderWindowEvent), _ => Conversions.Present(_document), s_windowRows) { Subject = Some(Id) };
+    public Option<RhinoDoc> Document => Optional(RhinoDoc.FromRuntimeSerialNumber(_document));
+
+    public EventFamily<RenderWindowEvent> Events => RenderWindowEvent.Events with { Document = _ => Conversions.Present(_document), Subject = Some(Id) };
 
     public IO<RenderSessionState> State
-        => Row(new rasm_rhino_render_session_request { id = Id })
-            .Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, Id))))
-            .Map(static row => new RenderSessionState(
-                (RenderStatus)row.status, row.canceled, row.renderer, Optional(RhinoDoc.FromRuntimeSerialNumber(row.document)),
-                NodaTime.Duration.FromSeconds(row.elapsed_seconds), row.valuable));
+        => Row(new() { id = Id }).Map(static row => new RenderSessionState(
+            (RenderStatus)row.status, row.canceled, row.renderer, NodaTime.Duration.FromSeconds(row.elapsed_seconds), row.valuable));
 
     public IO<Unit> Stop => Ended(static id => HostNative.rasm_rhino_render_session_stop(id));
 
@@ -154,29 +149,29 @@ public sealed unsafe record RenderSession {
 
     // --- [READS]
 
-    public static IO<Option<RenderSession>> Find(Guid session) => Read(new rasm_rhino_render_session_request { id = session });
+    public static IO<Option<RenderSession>> Find(Guid session) => Read(new() { id = session });
 
     public static IO<Option<RenderSession>> Latest(Renderer renderer)
-        => renderer.Id.Bind(static id => Read(new rasm_rhino_render_session_request {
+        => renderer.Id.Bind(static id => Read(new() {
             id = id, order = rasm_rhino_render_session_order.most_recent, by_renderer = true, quiescent = true, initializing = true,
         }));
 
     private static IO<Option<RenderSession>> Read(rasm_rhino_render_session_request request)
-        => Row(request).Bind(static found => found.Traverse(static row => IO.lift(() => Optional(RenderWindow.FromSessionId(row.id))
-                .Map(window => new RenderSession(row.id, row.document, RenderFrame.Of(window), new Rectangle(Point.Empty, window.Size())))))
-            .As()
-            .Map(static held => held.Flatten()));
+        => Row(request)
+            .Map(static row => Some(row))
+            .Catch(
+                static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault
+                    && fault.Reason.Exists(static reason => reason == RhinoReason.Declined || reason == RhinoReason.Missing),
+                static _ => IO.pure(Option<rasm_rhino_render_session>.None))
+            .Bind(static found => IO.lift(() => found.Bind(static row => Optional(RenderWindow.FromSessionId(row.id))
+                .Map(window => new RenderSession(row.id, row.document, RenderFrame.Of(window), new Rectangle(Point.Empty, window.Size()))))));
 
-    private static IO<Option<rasm_rhino_render_session>> Row(rasm_rhino_render_session_request request)
-        => IO.lift(() => Native.Value<rasm_rhino_render_session>(request.id, session => Requested(request, session)).Found
-                .BindFail(static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason.Exists(static reason => reason == RhinoReason.Missing)
-                    ? Fin.Succ(Option<rasm_rhino_render_session>.None)
-                    : Fin.Fail<Option<rasm_rhino_render_session>>(error)))
-            .OnMainThread;
+    private static IO<rasm_rhino_render_session> Row(rasm_rhino_render_session_request request)
+        => IO.lift(() => Native.Value<rasm_rhino_render_session>(request.id, session => Called(request, session))).OnMainThread;
 
-    private static rasm_rhino_status Requested(rasm_rhino_render_session_request request, rasm_rhino_render_session* session) => HostNative.rasm_rhino_render_session_read(&request, session);
+    private static rasm_rhino_status Called(rasm_rhino_render_session_request request, rasm_rhino_render_session* session) => HostNative.rasm_rhino_render_session_read(&request, session);
 
     // --- [ENDINGS]
 
-    private IO<Unit> Ended(Func<Guid, rasm_rhino_status> call) => IO.lift(() => Native.Value<Unit>(Id, _ => call(Id))).OnMainThread;
+    private IO<Unit> Ended(Func<Guid, rasm_rhino_status> call) => IO.lift(() => Native.Value<byte>(Id, _ => call(Id))).Map(static _ => unit).OnMainThread;
 }

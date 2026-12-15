@@ -20,14 +20,16 @@ public sealed record RenderMoment(Option<SequenceNumber> Number, Option<NodaTime
 
     public Option<CameraView> Camera { get; init; }
 
+    internal SequenceNumber Position => Number.IfNone(SequenceNumber.MinValue);
+
     // --- [SUN]
 
-    public static Fin<Seq<RenderMoment>> Of(SunWindow window, double frameRate = 24d)
+    public static Fin<Seq<RenderMoment>> Of(SunWindow window, double frameRate = 24d, Seq<Step<Sun>> site = default)
         => from rate in Fault.Unless(frameRate > 0d, RhinoReason.OutOfRange, frameRate)
            from moments in window.Frames
                .Map((local, index) => (Local: local, Index: index))
                .Traverse(frame => Numbered(frame.Index, frameRate)
-                   .Map(moment => moment with { Settings = [RenderSettingsSource.Part(static settings => settings.Sun, SunSite.At(frame.Local))] }))
+                   .Map(moment => moment with { Settings = [RenderSettingsSource.Part(static settings => settings.Sun, [.. site, SunSite.At(frame.Local)])] }))
                .As()
            select moments;
 
@@ -35,7 +37,7 @@ public sealed record RenderMoment(Option<SequenceNumber> Number, Option<NodaTime
 
     public static IO<Seq<RenderMoment>> Of(RhinoDoc doc, AnimationSequence sequence, double frameRate = 24d)
         => sequence.Kind switch {
-            AnimationKind.Sun { Window: var window } => IO.lift(Of(window, frameRate)),
+            AnimationKind.Sun { Place: var place, North: var north, Window: var window } => IO.lift(Of(window, frameRate, [SunSite.Located(place, north)])),
             AnimationKind.Turntable { Camera: var cameras, Target: var targets } => Posed(doc, sequence, frameRate, IO.pure(cameras.Zip(targets))),
             AnimationKind.CameraAndTarget { Camera: var camera, Target: var target } => Posed(doc, sequence, frameRate,
                 from located in Divided(doc, camera, sequence.Frames)
@@ -91,7 +93,7 @@ public sealed record FrameTiming(NodaTime.Duration Setup, NodaTime.Duration Rend
 public sealed record TakeProgress(Option<SequenceNumber> Last, Seq<FrameTiming> Frames, Option<OutputVersion> Version) {
     public Option<StageManifest> Pending { get; init; }
 
-    internal bool Holds(RenderMoment moment) => moment.Number.Match(Some: number => Last.Exists(last => number <= last), None: () => !Frames.IsEmpty);
+    internal bool Holds(RenderMoment moment) => Last.Exists(last => moment.Position <= last);
 }
 
 public sealed record BatchProgress(Seq<TakeProgress> Takes) {
@@ -115,11 +117,11 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
 
     // --- [RUNS]
 
-    public IO<BatchProgress> Run(RhinoDoc doc, Func<BatchEvent, IO<Unit>> report, Option<BatchProgress> from = default)
+    public IO<BatchProgress> Run(RhinoDoc doc, Func<BatchEvent, IO<Unit>> report, Option<BatchProgress> resumed = default)
         => Commits.Drawn(doc, new Redraw.Suppressed(Deferred: false, RepaintLayers: false), Takes
             .Map((take, index) => (Take: take, Index: index))
             .FoldM(
-                new BatchProgress(Takes.Map((_, index) => from.Bind(held => held.Takes.At(index)).IfNone(static () => new TakeProgress(None, [], None)))),
+                new BatchProgress(Takes.Map((_, index) => resumed.Bind(held => held.Takes.At(index)).IfNone(static () => new TakeProgress(None, [], None)))),
                 (progress, row) => Taken(doc, report, progress, row.Index, row.Take)));
 
     private IO<BatchProgress> Taken(RhinoDoc doc, Func<BatchEvent, IO<Unit>> report, BatchProgress progress, int index, RenderTake take)
@@ -159,16 +161,11 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
                        select stamped)
                    select (Rendered: rendered, Committed: committed, Named: named))
                select (Started: started, Saved: saved),
-               (body, camera) => camera.Within(doc, take.Job.View.Match(
-                   Some: static view => view switch {
-                       RenderView.Specific { Viewport: var name } => (ViewportTarget)new ViewportTarget.Named(name),
-                       RenderView.Active or RenderView.Named or RenderView.Snapshot => new ViewportTarget.Active(),
-                   },
-                   None: static () => new ViewportTarget.Active()), body))
+               (body, camera) => camera.Within(doc, take.Job.View.Map(static view => view.Target).IfNone(static () => new ViewportTarget.Active()), body))
            let timing = new FrameTiming(Elapsed(opened, shot.Started), Elapsed(shot.Started, shot.Saved.Rendered), Elapsed(shot.Saved.Rendered, shot.Saved.Committed))
            let held = progress.Takes[index]
            let next = Placed(progress, index, held with {
-               Last = moment.Number || held.Last,
+               Last = Some(moment.Position),
                Frames = held.Frames.Add(timing),
                Version = shot.Saved.Named.Head.Bind(static row => row.Name.Version switch {
                    OutputVersioning.Pinned { Version: var version } => Some(version),
@@ -185,7 +182,7 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
     private static TakeProgress Resumed(RenderTake take, TakeProgress held)
         => take.Shots.Find(moment => !held.Holds(moment)).Match(
             Some: moment => held with {
-                Last = moment.Number || held.Last,
+                Last = Some(moment.Position),
                 Frames = held.Frames.Add(new FrameTiming(NodaTime.Duration.Zero, NodaTime.Duration.Zero, NodaTime.Duration.Zero)),
                 Pending = None,
             },

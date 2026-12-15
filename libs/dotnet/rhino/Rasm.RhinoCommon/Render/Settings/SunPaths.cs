@@ -1,7 +1,6 @@
 using NodaTime;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Settings;
 
@@ -32,10 +31,8 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
            let first = new LocalDate(year, 1, 1).AtMidnight().WithOffset(site.Standard).ToInstant()
            from start in IO.lift(SunSite.Universal(first))
            from last in IO.lift(SunSite.Universal(first + NodaTime.Duration.FromDays((rows - 1) * dayStep) + NodaTime.Duration.FromMinutes((slots - 1) * lineMinutes)))
-           let turn = Transform.Rotation(site.North.Radians.ToDouble() - (Math.PI / 2d), Vector3d.ZAxis, Point3d.Origin)
            from sky in IO.lift(() => Enumerable.Range(0, rows * slots)
-               .Select(index => turn * Sun.SunDirection(
-                   site.Place.Latitude.Degrees.ToDouble(), site.Place.Longitude.Degrees.ToDouble(), start.AddDays(index / slots * dayStep).AddMinutes(index % slots * lineMinutes)))
+               .Select(index => site.Direction(first + NodaTime.Duration.FromDays(index / slots * dayStep) + NodaTime.Duration.FromMinutes(index % slots * lineMinutes)))
                .ToImmutableArray())
            let north = Math.SinCos(site.North.Radians.ToDouble())
            let latitude = Math.SinCos(site.Place.Latitude.Radians.ToDouble())

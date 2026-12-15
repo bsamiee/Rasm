@@ -36,16 +36,17 @@ public static class RenderEnvironments {
 
     public static Preference<double> Intensity(RenderEnvironment environment, Option<Seq<string>> parameters = default)
         => Preference.Of(
-            Gain(environment, parameters.IfNone(s_gains)).Map(static gain => gain.Value),
-            intensity => Gain(environment, parameters.IfNone(s_gains))
+            Gain(environment, parameters).Map(static gain => gain.Value),
+            intensity => Gain(environment, parameters)
                 .Bind(gain => Contents.Edit(gain.Texture, RenderContent.ChangeContexts.Program,
                     Step.Write<RenderContent>(texture => new ParameterOwner.Content(texture).Write(gain.Parameter, intensity))))
                 .Map(static _ => unit),
             Some(HostEvent.Of<RenderContentChangedEventArgs>(static handler => RenderContent.ContentChanged += handler, static handler => RenderContent.ContentChanged -= handler)
                 .Choose(args => Optional(args.Content).Filter(content => Optional(environment.FirstChild).Exists(child => child.Id == content.Id)).Map(static _ => unit))));
 
-    private static IO<(RenderContent Texture, string Parameter, double Value)> Gain(RenderEnvironment environment, Seq<string> parameters)
+    private static IO<(RenderContent Texture, string Parameter, double Value)> Gain(RenderEnvironment environment, Option<Seq<string>> named)
         => from texture in IO.lift(() => Conversions.Required(environment.FirstChild, subject: (environment.Id, nameof(RenderContent.FirstChild))))
+           let parameters = named.IfNone(s_gains)
            from found in parameters.MapM(parameter => new ParameterOwner.Content(texture).Read<double>(parameter).Map(value => value.Map(held => (Parameter: parameter, Value: held))))
            from gain in IO.lift(Conversions.Required(found.Somes().Head, subject: (texture.Id, parameters)))
            select (texture, gain.Parameter, gain.Value);
