@@ -3,6 +3,7 @@ using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Helpers;
+using MathNet.Numerics.Statistics;
 using Rasm.UI.Layout;
 using Rasm.UI.Mounting;
 using SuperLinq;
@@ -17,6 +18,7 @@ public sealed class Samples : IInterpolated<Samples> {
     private const int Batch = 256;
 
     private readonly Lazy<bool[]> _finite;
+    private readonly Lazy<double[]> _ordered;
     private readonly Lazy<Seq<(float[] Low, float[] High)>> _levels;
     private readonly Lazy<Reach> _reach;
 
@@ -27,6 +29,7 @@ public sealed class Samples : IInterpolated<Samples> {
             TensorPrimitives.IsFinite(values.Span, finite);
             return finite;
         });
+        _ordered = new(() => [.. MemoryMarshal.ToEnumerable(values).Where(float.IsFinite).Select(static value => (double)value).Order()]);
         _levels = new(() => toSeq(SuperEnumerable.Generate(Coarsened(values, values), static level => Coarsened(level.Low, level.High)).TakeWhile(static level => level.Low.Length > 1)).Strict());
         _reach = new(() => Reach.Of(Runs((0, values.Length)).Map(run => Spread(run.Start, run.End, _levels.Value.Count - 1)).Fold((Low: float.PositiveInfinity, High: float.NegativeInfinity), Joined), values));
     }
@@ -49,7 +52,10 @@ public sealed class Samples : IInterpolated<Samples> {
     public float Distance(Samples to) {
         using SpanOwner<float> apart = SpanOwner<float>.Allocate(int.Min(Values.Length, to.Values.Length));
         TensorPrimitives.Subtract(to.Values.Span[..apart.Length], Values.Span[..apart.Length], apart.Span);
-        return apart.Length is 0 ? 0f : MathF.Abs(TensorPrimitives.MaxMagnitudeNumber(apart.Span));
+        return apart.Length switch {
+            0 => 0f,
+            _ => MathF.Abs(TensorPrimitives.MaxMagnitudeNumber(apart.Span)),
+        };
     }
 
     internal Samples On(Option<Axis> axis)
@@ -60,7 +66,7 @@ public sealed class Samples : IInterpolated<Samples> {
             return new Samples(placed);
         }).IfNone(this);
 
-    internal double[] Finite => [.. MemoryMarshal.ToEnumerable(Values).Where(float.IsFinite).Select(static value => (double)value)];
+    internal double[] Ordered => _ordered.Value;
 
     internal Option<float> At(int index) => (uint)index < (uint)Values.Length ? Some(Values.Span[index]) : None;
 
@@ -77,11 +83,11 @@ public sealed class Samples : IInterpolated<Samples> {
     internal Option<Datum> Nearest(AxisRange domain, float across)
         => DatumAt(domain, int.Clamp(int.CreateSaturating(Math.Round(Position(domain, across), MidpointRounding.ToEven)), 0, int.Max(0, Values.Length - 1)));
 
-    internal Option<Datum> Settled(AxisRange domain, int target, int sign) {
-        Option<Datum> after = DatumAt(domain, System.Array.IndexOf(_finite.Value, value: true, target));
-        Option<Datum> before = DatumAt(domain, System.Array.LastIndexOf(_finite.Value, value: true, target));
-        return sign > 0 ? after | before : before | after;
-    }
+    internal Option<Datum> Settled(AxisRange domain, int target, int sign)
+        => (sign, DatumAt(domain, System.Array.IndexOf(_finite.Value, value: true, target)), DatumAt(domain, System.Array.LastIndexOf(_finite.Value, value: true, target))) switch {
+            ( > 0, var after, var before) => after | before,
+            (_, var after, var before) => before | after,
+        };
 
     internal (int Start, int End) Visible(PlotPlane plane, AxisRange domain) {
         (double first, double last) = (Position(domain, plane.Value(PhysicalAxis.Horizontal, 0f)), Position(domain, plane.Value(PhysicalAxis.Horizontal, 1f)));
@@ -158,4 +164,28 @@ public sealed class Samples : IInterpolated<Samples> {
             highs[i] = TensorPrimitives.MaxNumber(high.Span.Slice(start, count));
         }
     }
+}
+
+[ComplexValueObject(SkipFactoryMethods = true)]
+public sealed partial class Summary : IInterpolated<Summary> {
+    public float Minimum { get; }
+    public float Lower { get; }
+    public float Median { get; }
+    public float Upper { get; }
+    public float Maximum { get; }
+
+    public static Fin<Summary> Validated(float minimum, float lower, float median, float upper, float maximum)
+        => Fault.Unless(float.IsFinite(minimum) && float.IsFinite(maximum) && minimum <= lower && lower <= median && median <= upper && upper <= maximum, UIReason.Order, (minimum, lower, median, upper, maximum))
+            .Map(_ => new Summary(minimum, lower, median, upper, maximum));
+
+    public static Fin<Summary> Of(Samples samples)
+        => Fault.Unless(samples.Ordered.Length > 0, UIReason.Missing, samples.Values.Length)
+            .Map(_ => SortedArrayStatistics.FiveNumberSummary(samples.Ordered))
+            .Map(static five => new Summary((float)five[0], (float)five[1], (float)five[2], (float)five[3], (float)five[4]));
+
+    public Option<Summary> Toward(Summary to, float progress)
+        => Validated(float.Lerp(Minimum, to.Minimum, progress), float.Lerp(Lower, to.Lower, progress), float.Lerp(Median, to.Median, progress), float.Lerp(Upper, to.Upper, progress), float.Lerp(Maximum, to.Maximum, progress)).ToOption();
+
+    public float Distance(Summary to)
+        => TensorPrimitives.Distance([Minimum, Lower, Median, Upper, Maximum], [to.Minimum, to.Lower, to.Median, to.Upper, to.Maximum]);
 }

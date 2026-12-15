@@ -7,7 +7,6 @@ using Rasm.UI.Editing;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Media;
 using Rasm.UI.Styling;
-using SuperLinq;
 
 namespace Rasm.UI.Plotting;
 
@@ -25,42 +24,43 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
     public Option<Vector2> LabelAt { get; init; }
 
     public static Fin<Series> Histogram(Key key, string label, Samples samples, Option<Seq<float>> edges = default)
-        => edges.Match(Some: static stated => Fin.Succ(stated), None: () => Sturges(samples)).Bind(cuts => Binned(samples, [.. cuts])).Map(figure => new Series(key, label, figure));
+        => from cuts in edges.Match(
+               Some: static stated => Fin.Succ(stated),
+               None: () => Fault.Unless(samples.Ordered.Length > 0, UIReason.Missing, samples.Values.Length).Map(_ => samples.Reach.Cuts(1f / (float)(Math.Log2(samples.Values.Length) + 1d))))
+           let bins = cuts.Zip(cuts.Tail).Strict()
+           from _ in Fault.Unless(!bins.IsEmpty && cuts.ForAll(float.IsFinite) && bins.ForAll(static bin => bin.First < bin.Second), UIReason.Order, cuts)
+           let ranks = cuts.Tail.Cons(MathF.BitDecrement(cuts[0])).Map(edge => Rank(samples.Ordered, edge)).Strict()
+           let counts = ranks.Zip(ranks.Tail, static (low, high) => (float)(high - low)).Strict()
+           let width = cuts[1] - cuts[0]
+           from figure in bins.ForAll(bin => Precision.AlmostEqualRelative(bin.Second - bin.First, width))
+               ? AxisRange.Validated(cuts[0] + width / 2f, cuts[0] + width / 2f + width * int.Max(1, counts.Count - 1)).Map(domain => (Figure)new Figure.Bars(domain, new Samples(counts.ToArray())))
+               : Fin.Succ<Figure>(new Figure.Path(bins.Zip(counts, static (bin, count) => Seq(new Vector2(bin.First, count), new Vector2(bin.Second, count))).Bind(static step => step)
+                   .Cons(new Vector2(cuts[0], 0f)).Add(new Vector2(cuts[cuts.Count - 1], 0f))) { Closed = true })
+           select new Series(key, label, figure);
 
     public static Fin<Series> Density(Key key, string label, Samples samples, Option<Factor> bandwidth = default, Option<AxisRange> domain = default, int count = 256)
-        => from _ in (Fault.Unless(count > 1, UIReason.Range, count), Fault.Unless(samples.Extent.IsSome, UIReason.Missing, samples.Values.Length)).Apply(static (_, _) => unit).As()
-           let ordered = Ordered(samples)
-           from smoothing in bandwidth.Match(Some: static held => held, None: () => Factor.Validated((float)Smoothing(ordered)))
-           from across in domain.Match(Some: static held => held, None: () => AxisRange.Validated((float)(ordered[0] - Tail * (float)smoothing), (float)(ordered[^1] + Tail * (float)smoothing)))
+        => from _ in (Fault.Unless(count > 1, UIReason.Range, count), Fault.Unless(samples.Ordered.Length > 0, UIReason.Missing, samples.Values.Length)).Apply(static (_, _) => unit).As()
+           let ordered = samples.Ordered
+           let deviation = ArrayStatistics.StandardDeviation(ordered)
+           let spread = ((double[])[double.MinNumber(deviation, SortedArrayStatistics.InterquartileRange(ordered) / 1.34d), deviation, Math.Abs(ordered[0]), 1d]).First(static held => held > 0d)
+           from smoothing in bandwidth.Match(Some: static held => Fin.Succ(held), None: () => Factor.Validated((float)(0.9d * spread * Math.Pow(ordered.Length, -0.2d))))
+           from across in domain.Match(Some: static held => Fin.Succ(held), None: () => AxisRange.Validated((float)(ordered[0] - Tail * (float)smoothing), (float)(ordered[^1] + Tail * (float)smoothing)))
            select new Series(key, label, new Figure.Curve(across, new Samples(Generate.LinearSpacedMap(count, across.From, across.To, at => (float)Estimated(ordered, at, (float)smoothing)))) {
                Fill = new Floor.Baseline(0f),
                Interpolation = Interpolation.Monotone,
            });
 
-    public static Fin<Series> Regression(Key key, string label, Seq<Vector2> points, int order)
-        => Fitted(key, label, points.Filter(static point => float.IsFinite(point.X) && float.IsFinite(point.Y)).Strict(), order, points.Count);
+    public static Fin<Series> Regression(Key key, string label, Seq<Vector2> points, int order) {
+        Seq<Vector2> placed = points.Filter(static point => float.IsFinite(point.X) && float.IsFinite(point.Y)).Strict();
+        return from _ in Fault.Unless(order >= 0 && placed.Map(static point => point.X).Distinct().Skip(order).Any(), UIReason.Range, (order, points.Count))
+               from domain in Reach.Of([.. placed.Map(static point => point.X)]).Range.ToFin(Fault.Of(UIReason.Missing, points.Count))
+               let fit = Fit.PolynomialFunc([.. placed.Map(point => Centered(domain, point.X))], [.. placed.Map(static point => (double)point.Y)], order)
+               select new Series(key, label, new Figure.Graph(domain, at => (float)fit(Centered(domain, at))));
+    }
 
     public static Series Arranged(Arranged arranged, string label) => new(arranged.Key, label, arranged.Figure) { Value = (double)arranged.Weight, LabelAt = arranged.At };
 
-    private static Fin<Series> Fitted(Key key, string label, Seq<Vector2> placed, int order, int count)
-        => from _ in Fault.Unless(order >= 0 && placed.Map(static point => point.X).Distinct().Skip(order).Any(), UIReason.Range, (order, count))
-           from domain in Reach.Of([.. placed.Map(static point => point.X)]).Range.ToFin(Fault.Of(UIReason.Missing, count))
-           let fit = Fit.PolynomialFunc([.. placed.Map(point => Centered(domain, point.X))], [.. placed.Map(static point => (double)point.Y)], order)
-           select new Series(key, label, new Figure.Graph(domain, at => (float)fit(Centered(domain, at))));
-
-    private static Fin<Seq<float>> Sturges(Samples samples)
-        => Fault.Unless(samples.Extent.IsSome, UIReason.Missing, samples.Values.Length).Map(_ => samples.Reach.Cuts(1f / (float)(Math.Log2(samples.Values.Length) + 1d)));
-
     private static double Centered(AxisRange domain, float at) => 2d * ((double)at - domain.Mid) / domain.Span;
-
-    private static double[] Ordered(Samples samples) => [.. samples.Finite.Order()];
-
-    private static double Smoothing(double[] ordered) {
-        double deviation = ArrayStatistics.StandardDeviation(ordered);
-        double quartiles = SortedArrayStatistics.InterquartileRange(ordered) / 1.34d;
-        double spread = Seq(double.MinNumber(deviation, quartiles), deviation, Math.Abs(ordered[0]), 1d).Find(static held => held > 0d).IfNone(1d);
-        return 0.9d * spread * Math.Pow(ordered.Length, -0.2d);
-    }
 
     private static int Rank(double[] ordered, double highest) => ~System.Array.BinarySearch(ordered, Math.BitIncrement((float)highest));
 
@@ -73,19 +73,63 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
         TensorPrimitives.Exp(weights.Span, weights.Span);
         return TensorPrimitives.Sum(weights.Span) * Constants.InvSqrt2Pi / (ordered.Length * bandwidth);
     }
+}
 
-    private static Fin<Figure> Binned(Samples samples, float[] edges)
-        => Fault.Unless(edges.Length > 1 && edges.All(float.IsFinite) && edges.Zip(edges.Skip(1)).All(static bin => bin.First < bin.Second), UIReason.Order, toSeq(edges))
-            .Bind(_ => Counted(edges, [.. Ranks(Ordered(samples), edges).Window(2, static pair => (float)(pair[1] - pair[0]))], edges[1] - edges[0]));
+[SmartEnum]
+public sealed partial class Stacking {
+    public static readonly Stacking Overlap = new(static (series, _) => series);
+    public static readonly Stacking Stacked = new(static (series, _) => Summed(series, static _ => 1f));
+    public static readonly Stacking Grouped = new(Dodged);
+    public static readonly Stacking Normalized = new(static (series, _) => Summed(series, static total => total switch {
+        0f => 1f,
+        _ => total,
+    }));
 
-    private static int[] Ranks(double[] ordered, float[] edges) => [Rank(ordered, MathF.BitDecrement(edges[0])), .. edges.Skip(1).Select(edge => Rank(ordered, edge))];
+    [UseDelegateFromConstructor]
+    internal partial Fin<Seq<Series>> Arranged(Seq<Series> series, PlotPlane plane);
 
-    private static Fin<Figure> Counted(float[] edges, float[] counts, float width)
-        => edges.Zip(edges.Skip(1)).All(bin => Precision.AlmostEqualRelative(bin.Second - bin.First, width))
-            ? AxisRange.Validated(edges[0] + width / 2f, edges[0] + width / 2f + width * int.Max(1, counts.Length - 1)).Map(domain => (Figure)new Figure.Bars(domain, new Samples(counts)))
-            : new Figure.Path([
-                new Vector2(edges[0], 0f),
-                .. counts.SelectMany((count, bin) => (Vector2[])[new(edges[bin], count), new(edges[bin + 1], count)]),
-                new Vector2(edges[^1], 0f),
-            ]) { Closed = true };
+    private static Fin<Seq<Series>> Summed(Seq<Series> series, Func<float, float> whole)
+        => from layers in series.Traverse(static held => Layered(held)).As()
+           from _ in Fault.Unless(layers.ForAll(layer => layer.Domain == layers[0].Domain && layer.Values.Length == layers[0].Values.Length), UIReason.Range,
+               layers.Map(static layer => (layer.Domain, layer.Values.Length)))
+           let length = layers.Head.Map(static layer => layer.Values.Length).IfNone(0)
+           let stack = layers.Fold(new Stack(new float[length], new float[length], []), static (held, layer) => held.Raised(layer.Values))
+           let wholes = (float[])[.. stack.Above.Zip(stack.Below, (above, below) => whole(above - below))]
+           select series.Map((held, index) => held with { Figure = layers[index].Rebuilt(Shared(stack.Bounds[index].Lower, wholes), Shared(stack.Bounds[index].Upper, wholes)) });
+
+    private static Fin<(AxisRange Domain, ReadOnlyMemory<float> Values, Func<Samples, Samples, Figure> Rebuilt)> Layered(Series series)
+        => series.Figure switch {
+            Figure.Curve curve => (curve.Domain, curve.Samples.Values, (Samples baseline, Samples upper) => (Figure)(curve with { Samples = upper, Fill = curve.Fill.Map(_ => (Floor)new Floor.Lower(baseline)) })),
+            Figure.Bars bars => (bars.Domain, bars.Values.Values, (Samples baseline, Samples upper) => (Figure)(bars with { Values = upper, Floor = new Floor.Lower(baseline) })),
+            Figure.Path or Figure.Region or Figure.Graph or Figure.Grid or Figure.Points or Figure.Box or Figure.Field or Figure.Label => Fault.Of(UIReason.Range, series.Key),
+        };
+
+    private static Samples Shared(float[] bounds, float[] wholes) {
+        float[] shares = new float[bounds.Length];
+        TensorPrimitives.Divide(bounds, wholes, shares);
+        return new Samples(shares);
+    }
+
+    private static Fin<Seq<Series>> Dodged(Seq<Series> series, PlotPlane plane)
+        => series.Map(static (held, index) => (Series: held, Index: index)).Traverse(held => held.Series.Figure switch {
+            Figure.Bars bars => from width in Fraction.Validated((float)bars.Width / series.Count)
+                                let offset = ((held.Index + 0.5f) / series.Count - 0.5f) * (float)bars.Width * plane.Bandwidth * (float)bars.Values.Slot(bars.Domain)
+                                from domain in AxisRange.Validated(bars.Domain.From + offset, bars.Domain.To + offset)
+                                select held.Series with { Figure = bars with { Domain = domain, Width = width } },
+            Figure.Path or Figure.Region or Figure.Curve or Figure.Graph or Figure.Grid or Figure.Points or Figure.Box or Figure.Field or Figure.Label => Fault.Of(UIReason.Range, held.Series.Key, held.Index),
+        }).As();
+
+    private sealed record Stack(float[] Above, float[] Below, Seq<(float[] Lower, float[] Upper)> Bounds) {
+        internal Stack Raised(ReadOnlyMemory<float> values) {
+            float[] lower = [.. Above.Zip(Below, values.ToArray()).Select(static at => at.Third switch {
+                < 0f => at.Second,
+                _ => at.First,
+            })];
+            (float[] upper, float[] above, float[] below) = (new float[lower.Length], new float[lower.Length], new float[lower.Length]);
+            TensorPrimitives.Add(lower, values.Span, upper);
+            TensorPrimitives.MaxNumber(Above, upper, above);
+            TensorPrimitives.MinNumber(Below, upper, below);
+            return new Stack(above, below, Bounds.Add((lower, upper)));
+        }
+    }
 }
