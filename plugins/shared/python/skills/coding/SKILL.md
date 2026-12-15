@@ -273,17 +273,20 @@ class Faults(msgspec.Struct, frozen=True):
 - Consumers classify a fault by its `reason` member or by a class pattern on its `cause`
 - Suppressed or warned conditions become an `Error` or a `Result` holding the degraded value
 
-Calls raising one class run under `catch`, an overloaded one in a typed `def` under `@catch`, and calls raising unrelated classes stack one `@catch` per class. `ran` keeps native launch and exit exceptions as its fault cause:
+Calls raising one class run under `catch`, an overloaded one in a typed `def` under `@catch`. A second failure a call can report as a value (an exit status) is read as that value, as stacked `@catch` types the inner `Result` as its success under ty and drops error types under mypy. `ran` keeps native launch exceptions and exit statuses as its fault cause:
 
 ```python
-@catch(exception=subprocess.CalledProcessError)
 @catch(exception=OSError)
 def launched(command: tuple[str, ...], /, *, stdout: int | None) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(command, stdout=stdout, check=True)
+    return subprocess.run(command, stdout=stdout)
 
 
 def ran(program: str, /, *args: str, stdout: int | None = None) -> Result[subprocess.CompletedProcess[bytes], Faults]:
-    return launched((program, *args), stdout=stdout).map_error(partial(Fault.of, Reason.FAILED, (program, *args)))
+    return (
+        launched((program, *args), stdout=stdout)
+        .map_error(partial(Fault.of, Reason.FAILED, (program, *args)))
+        .filter_with(lambda done: done.returncode == 0, lambda done: Fault.of(Reason.FAILED, done.args, subprocess.CalledProcessError(done.returncode, done.args)))
+    )
 ```
 
 ### [04.2]-[COMPOSITION]

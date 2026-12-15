@@ -130,7 +130,8 @@ def validated[T, E](results: Collection[Result[T, E]], /) -> Result[tuple[T, ...
 - `T | None` with `match` holds absence that never nests, and `Option` holds absence that nests (`Option[Option[T]]`) or chains
 - Conversions take their member (`to_option()`, `option.of_result`, `option.of_optional`, `to_result_with(f)`), and `merge()` reads a shared payload
 - Decoders in msgspec stop at the first refused field, and `pydantic.TypeAdapter(T).validate_json` over a model or `TypedDict` reports every one
-- `catch(f, exception=E)` and `@catch(exception=E)` wrap a sync return in `Ok`, pass a returned `Result` through, and unite stacked error types
+- `catch(f, exception=E)` and `@catch(exception=E)` wrap a sync return in `Ok` and pass a returned `Result` through, one class per call
+- Stacked `@catch` types the inner `Result` as the success under ty and drops error types under mypy, so a second class reads as a value
 - `catch(tuple[T, ...], exception=E)(rows)` converts a raise from any row a generator yields, and the generator's first iterable evaluates outside it
 - `except* OSError` and `ExceptionGroup.split` sort a task group's defects, as tasks return expected failures and a raised defect cancels siblings
 - Programs with the standard library alone convert at one `try` whose `except A, B:` names each class, binding no name it never reads
