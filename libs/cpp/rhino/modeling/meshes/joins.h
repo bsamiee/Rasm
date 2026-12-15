@@ -3,11 +3,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "rhino/values/cancellation.h"
 #include "rhino/values/errors.h"
-#include "rhino/values/geometry.h"
-#include "rhino/values/pixels.h"
-#include "rhino/values/rows.h"
+#include "rhino/values/records.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -28,7 +25,8 @@ typedef enum rasm_rhino_mesh_boolean_fact_kind : uint32_t {
     rasm_rhino_mesh_boolean_fact_kind_open_cut_end,
     rasm_rhino_mesh_boolean_fact_kind_unmerged_pair,
     rasm_rhino_mesh_boolean_fact_kind_open_result,
-    rasm_rhino_mesh_boolean_fact_kind_failed_pair
+    rasm_rhino_mesh_boolean_fact_kind_failed_pair,
+    rasm_rhino_mesh_boolean_fact_kind_unchanged
 } rasm_rhino_mesh_boolean_fact_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------

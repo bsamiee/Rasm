@@ -25,9 +25,9 @@ typedef enum rasm_rhino_mesh_field : uint32_t {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_mesh_field_read(const void* mesh, rasm_rhino_mesh_field field, void* values, double* total_angle_defect);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_mesh_field_read(const void* mesh, rasm_rhino_mesh_field field, void* vertex_values, double* total_angle_defect);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_mesh_laplacian_read(const void* mesh, const double* input, size_t count, void* values);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_mesh_laplacian_read(const void* mesh, const double* input, size_t count, void* vertex_values);
 
 #pragma clang assume_nonnull end
 

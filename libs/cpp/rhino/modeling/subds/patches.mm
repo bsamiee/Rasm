@@ -13,7 +13,7 @@
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.hpp"
+#include "rhino/values/interop.hpp"
 #include "rhino/values/outcomes.hpp"
 
 namespace rhino::modeling {

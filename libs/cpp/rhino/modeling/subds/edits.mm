@@ -16,11 +16,9 @@
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.hpp"
-#include "rhino/values/objects.h"
+#include "rhino/values/interop.hpp"
 #include "rhino/values/outcomes.hpp"
-#include "rhino/values/pixels.hpp"
-#include "rhino/values/rows.h"
+#include "rhino/values/records.h"
 
 namespace rhino::modeling {
 
@@ -137,7 +135,7 @@ auto perform_edit(ON_SubD& subd, const rasm_rhino_subd_edit& edit, std::span<con
             },
             [&](magic_enum::enum_constant<rasm_rhino_subd_edit_kind_weld>) -> std::expected<void, values::Rhino_error> {
                 const auto location = params.join.weld_location;
-                return values::require(location >= 0.0 && location <= 1.0, values::Rhino_error::out_of_range).and_then([&] {
+                return values::require(ON_Interval::ZeroToOne.Includes(location), values::Rhino_error::out_of_range).and_then([&] {
                     return join_edges(rows, params.join, [&](const auto& first, const auto& second, ON_SubDEdgeTag tag) { return subd.CombineBoundaryEdgeChains(first, second, location, tag); });
                 });
             },
@@ -158,7 +156,7 @@ auto perform_edit(ON_SubD& subd, const rasm_rhino_subd_edit& edit, std::span<con
             },
             [&](magic_enum::enum_constant<rasm_rhino_subd_edit_kind_merge>) -> std::expected<void, values::Rhino_error> {
                 const auto& [distance, aspect, angle, boundaries, crease, smooth, _] = params.merge;
-                return values::require(ON_IS_VALID(distance) && distance >= 0.0 && ON_IS_VALID(aspect) && aspect >= 0.0 && angle >= 0.0 && angle <= (ON_PI / 2.0), values::Rhino_error::out_of_range)
+                return values::require(ON_IsValid(distance) && distance >= 0.0 && ON_IsValid(aspect) && aspect >= 0.0 && ON_Interval{0.0, ON_HALFPI}.Includes(angle), values::Rhino_error::out_of_range)
                     .and_then([&] { return values::require(subd.MergeColinearEdges(boundaries, crease, smooth, distance, aspect, std::sin(angle)) > 0, values::Rhino_error::declined); });
             },
             [&](magic_enum::enum_constant<rasm_rhino_subd_edit_kind_split_edge>) -> std::expected<void, values::Rhino_error> {
@@ -192,14 +190,16 @@ auto perform_edit(ON_SubD& subd, const rasm_rhino_subd_edit& edit, std::span<con
         });
 }
 
-auto edit_topology(ON_SubD& subd, const rasm_rhino_subd_edit& request, std::span<const rasm_rhino_subd_component> rows) -> std::expected<ON_SimpleArray<ON_SubDComponentPtr>, values::Rhino_error> {
+auto edit_topology(ON_SubD& subd, const rasm_rhino_subd_edit& request, std::span<const rasm_rhino_subd_component> rows) -> std::expected<std::vector<rasm_rhino_component_index>, values::Rhino_error> {
     return values::traverse(rows, [&](rasm_rhino_subd_component row) { return component_of(subd, row); }).and_then([&](const std::vector<ON_SubDComponentPtr>& selected) {
         const ON_SubDComponentMarksClearAndRestore marks{subd};
         visit_components(subd, [](ON_SubDComponentPtr component) static { component.SetMark(); });
         return perform_edit(subd, request, selected).transform([&] {
             ON_SimpleArray<ON_SubDComponentPtr> added;
             subd.GetMarkedComponents(false, 0, true, true, true, added);
-            return added;
+            return added
+                   | std::views::transform([](ON_SubDComponentPtr component) static { return std::bit_cast<rasm_rhino_component_index>(component.ComponentIndex()); })
+                   | std::ranges::to<std::vector>();
         });
     });
 }
@@ -214,11 +214,7 @@ extern "C" rasm_rhino_status rasm_rhino_subd_edit_apply(void* staged, const rasm
             return values::build_from([&](ON_SubD& subd, std::span<const rasm_rhino_subd_component> rows) { return edit_topology(subd, request, rows); },
                 values::present(ON_SubD::Cast(&lent), values::Rhino_error::mismatched),
                 values::elements_of(request.components, request.count))
-                .transform([&](const ON_SimpleArray<ON_SubDComponentPtr>& made) {
-                    values::deliver(added, made | std::views::transform([](ON_SubDComponentPtr component) static {
-                        return std::bit_cast<rasm_rhino_component_index>(component.ComponentIndex());
-                    }) | std::ranges::to<std::vector>());
-                });
+                .transform([&](const std::vector<rasm_rhino_component_index>& made) { values::deliver(added, made); });
         },
         values::borrowed(static_cast<ON_Object*>(staged)),
         values::borrowed(edit));
