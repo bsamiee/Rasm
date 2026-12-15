@@ -197,7 +197,7 @@ auto capture_as(const ON_DepthImage& image, const ON_Geometry& source, const ON_
 auto capture_object(const ON_DepthImage& image, const rasm_rhino_depth_object& entry) -> std::expected<rasm_rhino_depth_scene::Object, values::Rhino_error> {
     const auto parameters = values::borrowed(static_cast<const ON_MeshParameters*>(entry.mesh_parameters));
     return values::require(entry.id != 0U, values::Rhino_error::invalid)
-        .and_then([&] { return values::present(static_cast<const ON_Geometry*>(entry.geometry), values::Rhino_error::invalid); })
+        .and_then([&] { return values::as<ON_Geometry>(entry.geometry); })
         .and_then([&](const ON_Geometry& source) {
             return capture_as<ON_Mesh, ON_Point, ON_PointCloud, ON_Curve, ON_Brep, ON_Extrusion, ON_SubD, ON_Surface>(image, source, parameters ? *parameters : ON_MeshParameters::DefaultMesh);
         })
@@ -277,17 +277,17 @@ extern "C" rasm_rhino_status rasm_rhino_depth_scene_create(const void* projectio
     const rasm_rhino_plane* _Nullable clipping,
     size_t clipping_count,
     rasm_rhino_depth_scene* _Nullable* _Nonnull scene) noexcept {
-    return values::boundary(
-        values::borrowed(scene),
-        [=](const ON_Viewport& view) {
-            return values::build_from(
-                [&](std::span<const rasm_rhino_depth_object> entries, std::vector<ON_PlaneEquation> planes) { return capture_scene(view, width, height, entries, std::move(planes)); },
-                values::elements_of(objects, object_count),
-                values::require(clipping_count <= ON_DepthImage::MaximumCustomClippingPlaneCount(), values::Rhino_error::out_of_range)
-                    .and_then([&] { return values::elements_of(clipping, clipping_count); })
-                    .and_then([](auto sides) static { return values::traverse(sides, equation_of); }));
-        },
-        values::borrowed(static_cast<const ON_Viewport*>(projection)));
+    return values::boundary(values::borrowed(scene), [=] {
+        return values::build_from(
+            [&](const ON_Viewport& view, std::span<const rasm_rhino_depth_object> entries, std::vector<ON_PlaneEquation> planes) {
+                return capture_scene(view, width, height, entries, std::move(planes));
+            },
+            values::as<ON_Viewport>(projection),
+            values::elements_of(objects, object_count),
+            values::require(clipping_count <= ON_DepthImage::MaximumCustomClippingPlaneCount(), values::Rhino_error::out_of_range)
+                .and_then([&] { return values::elements_of(clipping, clipping_count); })
+                .and_then([](auto sides) static { return values::traverse(sides, equation_of); }));
+    });
 }
 
 extern "C" void rasm_rhino_depth_scene_destroy(rasm_rhino_depth_scene* _Nullable scene) noexcept { const std::unique_ptr<rasm_rhino_depth_scene> owned{scene}; }

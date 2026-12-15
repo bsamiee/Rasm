@@ -48,7 +48,7 @@ struct Slot {
 
 [[clang::no_destroy]] constinit std::array<Slot, slot_count> slots{};
 
-class Staged_pipeline final : public CRhinoDisplayPipeline {
+class Staged_pipeline final : public CRhinoDisplayPipeline_OGL {
 public:
     explicit Staged_pipeline(Slot& slot [[clang::lifetimebound]]) noexcept
         : slot_{slot} {}
@@ -58,50 +58,50 @@ public:
     // --- [STAGES]
 
     auto InitFrameBuffer() -> bool override {
-        return staged(rasm_rhino_pipeline_stages_frame_buffer, std::nullopt, [this] { return CRhinoDisplayPipeline::InitFrameBuffer(); });
+        return staged(rasm_rhino_pipeline_stages_frame_buffer, std::nullopt, [this] { return CRhinoDisplayPipeline_OGL::InitFrameBuffer(); });
     }
 
     auto CalcBoundingBox(ON_BoundingBox& box) -> bool override {
-        return staged(rasm_rhino_pipeline_stages_bounding_box, std::optional<ON_BoundingBox&>{box}, [&] { return CRhinoDisplayPipeline::CalcBoundingBox(box); });
+        return staged(rasm_rhino_pipeline_stages_bounding_box, std::optional<ON_BoundingBox&>{box}, [&] { return CRhinoDisplayPipeline_OGL::CalcBoundingBox(box); });
     }
 
     auto CalcClippingPlanes(ClippingInfo& clipping) -> bool override {
-        return staged(rasm_rhino_pipeline_stages_clipping_planes, std::nullopt, [&] { return CRhinoDisplayPipeline::CalcClippingPlanes(clipping); });
+        return staged(rasm_rhino_pipeline_stages_clipping_planes, std::nullopt, [&] { return CRhinoDisplayPipeline_OGL::CalcClippingPlanes(clipping); });
     }
 
     auto SetupFrustum(const ClippingInfo& clipping) -> bool override {
-        return staged(rasm_rhino_pipeline_stages_frustum, std::nullopt, [&] { return CRhinoDisplayPipeline::SetupFrustum(clipping); });
+        return staged(rasm_rhino_pipeline_stages_frustum, std::nullopt, [&] { return CRhinoDisplayPipeline_OGL::SetupFrustum(clipping); });
     }
 
     auto SetupLighting() -> bool override {
-        return staged(rasm_rhino_pipeline_stages_lighting, std::nullopt, [this] { return CRhinoDisplayPipeline::SetupLighting(); });
+        return staged(rasm_rhino_pipeline_stages_lighting, std::nullopt, [this] { return CRhinoDisplayPipeline_OGL::SetupLighting(); });
     }
 
     auto DrawBackground() -> bool override {
-        return staged(rasm_rhino_pipeline_stages_background, std::nullopt, [this] { return CRhinoDisplayPipeline::DrawBackground(); });
+        return staged(rasm_rhino_pipeline_stages_background, std::nullopt, [this] { return CRhinoDisplayPipeline_OGL::DrawBackground(); });
     }
 
     auto DrawMiddleground() -> bool override {
-        return staged(rasm_rhino_pipeline_stages_middleground, std::nullopt, [this] { return CRhinoDisplayPipeline::DrawMiddleground(); });
+        return staged(rasm_rhino_pipeline_stages_middleground, std::nullopt, [this] { return CRhinoDisplayPipeline_OGL::DrawMiddleground(); });
     }
 
     auto DrawForeground() -> bool override {
-        return staged(rasm_rhino_pipeline_stages_foreground, std::nullopt, [this] { return CRhinoDisplayPipeline::DrawForeground(); });
+        return staged(rasm_rhino_pipeline_stages_foreground, std::nullopt, [this] { return CRhinoDisplayPipeline_OGL::DrawForeground(); });
     }
 
     auto DrawOverlays() -> void override {
         staged(rasm_rhino_pipeline_stages_overlays, std::nullopt, [this] {
-            CRhinoDisplayPipeline::DrawOverlays();
+            CRhinoDisplayPipeline_OGL::DrawOverlays();
             return true;
         });
     }
 
     auto PostProcessFrameBuffer() -> bool override {
-        return staged(rasm_rhino_pipeline_stages_post_process, std::nullopt, [this] { return CRhinoDisplayPipeline::PostProcessFrameBuffer(); });
+        return staged(rasm_rhino_pipeline_stages_post_process, std::nullopt, [this] { return CRhinoDisplayPipeline_OGL::PostProcessFrameBuffer(); });
     }
 
     auto ShowFrameBuffer(HDC context) -> bool override {
-        return staged(rasm_rhino_pipeline_stages_show, std::nullopt, [&] { return CRhinoDisplayPipeline::ShowFrameBuffer(context); });
+        return staged(rasm_rhino_pipeline_stages_show, std::nullopt, [&] { return CRhinoDisplayPipeline_OGL::ShowFrameBuffer(context); });
     }
 
 private:
@@ -122,12 +122,7 @@ private:
                 std::ranges::for_each(observer, [&](const Pipeline& live) { return raise(live).has_value(); });
                 return drawn;
             };
-            return flagged(&Pipeline::replaced)
-                       ? raise(*held)
-                             .transform([] static { return true; })
-                             .or_else([&](values::Rhino_error refusal) { return std::expected<bool, values::Rhino_error>{refusal != values::Rhino_error::declined && observe()}; })
-                             .value_or(false)
-                       : observe();
+            return flagged(&Pipeline::replaced) ? raise(*held).has_value() : observe();
         });
     }
 
@@ -154,7 +149,7 @@ auto reset_pipelines() -> void {
 
 auto identity_of(Slot& slot, std::size_t index, const ON_UUID& id) -> const ON_ClassId& {
     const auto claim = [&]() -> const ON_ClassId& {
-        const ON_ClassId& base = ON_CLASS_RTTI(CRhinoDisplayPipeline);
+        const ON_ClassId& base = ON_CLASS_RTTI(CRhinoDisplayPipeline_OGL);
         ON_String text;
         const std::string name = std::format("{} {}", base.ClassName(), ON_UuidToString(id, text));
         const ON_ClassId& made = values::Process_slots<std::optional<ON_ClassId>>::slot_for(id)->emplace(name.c_str(), base.ClassName(), creators[index], ON_UuidToString(id, text));

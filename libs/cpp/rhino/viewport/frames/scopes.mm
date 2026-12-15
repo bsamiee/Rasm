@@ -190,9 +190,7 @@ extern "C" rasm_rhino_status rasm_rhino_frame_push(void* pipeline, const rasm_rh
                             .transform(no_prior);
                     },
                     [&](magic_enum::enum_constant<rasm_rhino_frame_scope_kind_captured>) {
-                        return values::present(static_cast<const ON_Viewport*>(stated.data.captured), values::Rhino_error::invalid)
-                            .and_then([&target](const ON_Viewport& destination) { return draw_captured(target, destination); })
-                            .transform(no_prior);
+                        return values::as<ON_Viewport>(stated.data.captured).and_then([&target](const ON_Viewport& destination) { return draw_captured(target, destination); }).transform(no_prior);
                     }
                 });
         },

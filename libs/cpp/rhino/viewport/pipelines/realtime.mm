@@ -14,6 +14,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string_view>
 #include <utility>
 
 #include "rhino/values/decoding.hpp"
@@ -114,6 +115,8 @@ public:
 
     auto ShowCaptureProgress() const -> bool override { return holds(&Realtime_mode::capture_progress); }
 
+    auto EVF(const wchar_t* function, void* data) -> void* override { return function != nullptr && std::wstring_view{function} == L"RenderWindow" ? window_.get() : DisplayMode::EVF(function, data); }
+
     // --- [STATE]
 
     auto LastRenderedPass() const -> int override { return stated<&rasm_rhino_realtime_state::pass>(); }
@@ -132,8 +135,8 @@ public:
 
     auto DrawOrLockRendererFrameBuffer(const FRAME_BUFFER_INFO_INPUTS& input, FRAME_BUFFER_INFO_OUTPUTS& outputs) -> bool override {
         return values::contain(false, [&] {
-            return window_ != nullptr && DrawOrLockRendererFrameBufferImpl(*this, *window_, input, outputs)
-                   && raise(rasm_rhino_realtime_event_kind_frame_buffer, [&input](rasm_rhino_realtime_event& event) { event.pipeline = input.pipeline; });
+            return window_ != nullptr && raise(rasm_rhino_realtime_event_kind_frame_buffer, [&input](rasm_rhino_realtime_event& event) { event.pipeline = input.pipeline; })
+                   && DrawOrLockRendererFrameBufferImpl(*this, *window_, input, outputs);
         });
     }
 

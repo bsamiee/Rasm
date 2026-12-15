@@ -56,7 +56,7 @@ auto draft_angle_of(const rasm_rhino_draft_angle_preview& settings) -> std::expe
 // --- [DRAWING]
 
 template <typename Analysis>
-auto draw_analysis(CRhinoDisplayPipeline& target, const rasm_rhino_preview& preview, const std::expected<Analysis, values::Rhino_error>& analysis, auto draw)
+auto draw_preview(CRhinoDisplayPipeline& target, const rasm_rhino_preview& preview, const std::expected<Analysis, values::Rhino_error>& analysis, auto draw)
     -> std::expected<void, values::Rhino_error> {
     const ON_Color tint = values::color_of(preview.color);
     const auto* const stated = static_cast<const ON_MeshParameters*>(preview.mesh_parameters);
@@ -71,7 +71,7 @@ auto draw_analysis(CRhinoDisplayPipeline& target, const rasm_rhino_preview& prev
                     });
                 });
         },
-        values::present(static_cast<const ON_Geometry*>(preview.geometry), values::Rhino_error::invalid),
+        values::as<ON_Geometry>(preview.geometry),
         analysis);
 }
 
@@ -89,15 +89,15 @@ extern "C" rasm_rhino_status rasm_rhino_preview_draw(void* pipeline, const rasm_
             return values::visit_enumerator(described.kind,
                 values::Overloaded{
                     [&](magic_enum::enum_constant<rasm_rhino_preview_kind_zebra>) -> std::expected<void, values::Rhino_error> {
-                        return draw_analysis(
+                        return draw_preview(
                             target, described, zebra_of(described.data.zebra), [](CRhinoDisplayPipeline& host, const auto&... arguments) static { host.DrawZebraPreview(arguments...); });
                     },
                     [&](magic_enum::enum_constant<rasm_rhino_preview_kind_curvature>) -> std::expected<void, values::Rhino_error> {
-                        return draw_analysis(
+                        return draw_preview(
                             target, described, curvature_of(described.data.curvature), [](CRhinoDisplayPipeline& host, const auto&... arguments) static { host.DrawCurvaturePreview(arguments...); });
                     },
                     [&](magic_enum::enum_constant<rasm_rhino_preview_kind_draft_angle>) -> std::expected<void, values::Rhino_error> {
-                        return draw_analysis(target, described, draft_angle_of(described.data.draft_angle), [](CRhinoDisplayPipeline& host, const auto&... arguments) static {
+                        return draw_preview(target, described, draft_angle_of(described.data.draft_angle), [](CRhinoDisplayPipeline& host, const auto&... arguments) static {
                             host.DrawDraftAnglePreview(arguments...);
                         });
                     },

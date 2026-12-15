@@ -1,10 +1,14 @@
 #include "rhino/viewport/frames/reads.h"
 
 #import <Metal/MTLPixelFormat.h>
+#include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_bitwise.hpp>
 
+#include <array>
+#include <concepts>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <optional>
 
 #include "rhino/values/decoding.hpp"
@@ -12,6 +16,7 @@
 #include "rhino/values/errors.hpp"
 #include "rhino/values/interop.hpp"
 #include "rhino/values/outcomes.hpp"
+#include "rhino/values/records.h"
 
 namespace rhino::viewport {
 
@@ -59,30 +64,29 @@ constexpr values::Correspondence color_formats{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [FRAMES]
+
 auto attachments_of(CRhinoDisplayPipeline& pipeline, rasm_rhino_frame_flags frame) -> std::expected<Attachments, values::Rhino_error> {
     void* const encoder = (__bridge void*)pipeline.GetMetalRenderCommandEncoder();
-    return values::require(encoder != nullptr, values::Rhino_error::missing).and_then([&pipeline, encoder, frame] {
-        return values::build_from(
-            [encoder, frame](const CRhinoDisplayEngine& engine, const CDisplayPipelineAttributes& attributes, const CChannelAttributes& active) {
-                return values::build_from(
-                    [&](MTLPixelFormat color, Pass pass) {
-                        const bool resolved = pass.resolves && engine.LinearWorkflow().PostProcessFrameBufferOn();
-                        return Attachments{
-                            .render_encoder = encoder,
-                            .color = color,
-                            .technical_color = pass.technical && attributes.m_nTechMask != 0U ? MTLPixelFormatR8Unorm : MTLPixelFormatInvalid,
-                            .depth = MTLPixelFormatDepth32Float_Stencil8,
-                            .stencil = resolved ? MTLPixelFormatInvalid : MTLPixelFormatDepth32Float_Stencil8,
-                            .samples = resolved ? 1U : static_cast<NSUInteger>(RhinoApp().AppSettings().DisplaySettings().m_MsaaSampleCount)
-                        };
-                    },
-                    color_formats.decode(engine.DynamicRangeQuality()),
-                    passes.decode(Stage{.channel = active.m_nActiveChannel, .frame = frame}));
-            },
-            values::present(pipeline.Engine(), values::Rhino_error::missing),
-            values::present(pipeline.DisplayAttrs(), values::Rhino_error::missing),
-            values::present(pipeline.ChannelAttrs(), values::Rhino_error::missing));
-    });
+    const auto engine = values::require(encoder != nullptr, values::Rhino_error::missing).and_then([&pipeline] { return values::present(pipeline.Engine(), values::Rhino_error::missing); });
+    return values::build_from(
+        [encoder](const CRhinoDisplayEngine& drawing, const CDisplayPipelineAttributes& attributes, MTLPixelFormat color, Pass pass) {
+            const bool resolved = pass.resolves && drawing.LinearWorkflow().PostProcessFrameBufferOn();
+            return Attachments{
+                .render_encoder = encoder,
+                .color = color,
+                .technical_color = pass.technical && attributes.m_nTechMask != 0U ? MTLPixelFormatR8Unorm : MTLPixelFormatInvalid,
+                .depth = MTLPixelFormatDepth32Float_Stencil8,
+                .stencil = resolved ? MTLPixelFormatInvalid : MTLPixelFormatDepth32Float_Stencil8,
+                .samples = resolved ? 1U : static_cast<NSUInteger>(RhinoApp().AppSettings().DisplaySettings().m_MsaaSampleCount)
+            };
+        },
+        engine,
+        values::present(pipeline.DisplayAttrs(), values::Rhino_error::missing),
+        engine.and_then([](const CRhinoDisplayEngine& drawing) static { return color_formats.decode(drawing.DynamicRangeQuality()); }),
+        values::present(pipeline.ChannelAttrs(), values::Rhino_error::missing).and_then([frame](const CChannelAttributes& active) {
+            return passes.decode(Stage{.channel = active.m_nActiveChannel, .frame = frame});
+        }));
 }
 
 auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> rasm_rhino_frame {
@@ -115,6 +119,46 @@ auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> rasm_rhino_f
     };
 }
 
+// --- [IMAGES]
+
+auto read_image(CRhinoDisplayPipeline& pipeline, const rasm_rhino_frame_image& image, const rasm_rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
+    CRhinoDib drawn;
+    const auto filled = [&drawn](bool answered) { return values::require(answered, values::Rhino_error::declined).transform([&drawn] { return std::ref(drawn); }); };
+    const auto masked = [&](std::predicate<const CDisplayPipelineAttributes&> auto fill) {
+        return values::present(static_cast<const CDisplayPipelineAttributes*>(image.attributes), values::Rhino_error::invalid).and_then([&](const CDisplayPipelineAttributes& attributes) {
+            return values::require(image.width > 0 && image.height > 0 && image.scale >= 1, values::Rhino_error::out_of_range).and_then([&] { return filled(std::invoke(fill, attributes)); });
+        });
+    };
+    return values::visit_enumerator(image.kind,
+        values::Overloaded{
+            [&](magic_enum::enum_constant<rasm_rhino_frame_image_kind_depth>) { return filled(pipeline.CopyDepthBufferTo(drawn, true, image.inverts_depth)); },
+            [&](magic_enum::enum_constant<rasm_rhino_frame_image_kind_selection>) {
+                return values::require(pipeline.CreateSelectionMap(), values::Rhino_error::declined).and_then([&pipeline] {
+                    return values::present(pipeline.GetSelectionMap(), values::Rhino_error::declined);
+                });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_frame_image_kind_wires_alpha>) {
+                return masked([&](const CDisplayPipelineAttributes& attributes) {
+                    return pipeline.GetWiresAlphaMask(drawn, image.width, image.height, attributes, image.scale, values::color_of(image.mask), values::color_of(image.background));
+                });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_frame_image_kind_objects_alpha>) {
+                return masked([&](const CDisplayPipelineAttributes& attributes) {
+                    return pipeline.GetObjectsAlphaMask(drawn, image.width, image.height, attributes, values::color_of(image.mask), values::color_of(image.background));
+                });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_frame_image_kind_wires>) {
+                return masked(
+                    [&](const CDisplayPipelineAttributes& attributes) { return pipeline.GetWiresMask(drawn, image.width, image.height, attributes, image.scale, values::color_of(image.background)); });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_frame_image_kind_specular>) {
+                return masked([&](const CDisplayPipelineAttributes& attributes) { return pipeline.GetSpecularMask(drawn, image.width, image.height, attributes, image.ignores_transparency); });
+            }
+        })
+        .and_then(values::pixels_of)
+        .transform([&receiver](const rasm_rhino_pixels& block) { values::deliver(receiver, std::array{block}); });
+}
+
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -122,6 +166,12 @@ auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> rasm_rhino_f
 extern "C" rasm_rhino_status rasm_rhino_frame_read(void* pipeline, double tolerance, rasm_rhino_frame* frame) noexcept {
     return values::boundary(values::borrowed(frame),
         [pipeline, tolerance] { return values::build_from(frame_of, values::present(static_cast<CRhinoDisplayPipeline*>(pipeline), values::Rhino_error::invalid), values::positive(tolerance)); });
+}
+
+extern "C" rasm_rhino_status rasm_rhino_frame_image_read(void* pipeline, const rasm_rhino_frame_image* image, rasm_rhino_rows pixels) noexcept {
+    return values::boundary([&pixels](CRhinoDisplayPipeline& target, const rasm_rhino_frame_image& stated) { return read_image(target, stated, pixels); },
+        values::borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)),
+        values::borrowed(image));
 }
 
 }
