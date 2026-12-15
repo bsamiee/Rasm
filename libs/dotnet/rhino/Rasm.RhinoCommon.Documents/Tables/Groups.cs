@@ -44,13 +44,7 @@ public static class Groups {
     public static IO<Group> Put(RhinoDoc doc, Option<ComponentRef<Group>> address, GroupSpec spec)
         => spec.Members.In(doc).Map(static found => found.Map(static held => held.Id).Distinct().Strict())
             .Bind(members => address.Match(
-                Some: held => held switch {
-                    ComponentRef<Group>.ByName => (Changed(doc, held, spec.Name, members) | @catch(
-                            static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason.Exists(static reason => reason == RhinoReason.Missing),
-                            _ => Added(doc, spec.Name, members)))
-                        .As(),
-                    ComponentRef<Group>.ById or ComponentRef<Group>.ByIndex => Changed(doc, held, spec.Name, members),
-                },
+                Some: held => held.OrAdded(Changed(doc, held, spec.Name, members), _ => Added(doc, spec.Name, members)),
                 None: () => Added(doc, spec.Name, members)))
             .OnMainThread;
 

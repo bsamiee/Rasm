@@ -16,22 +16,32 @@ public closed record ComponentRef<T> where T : ModelComponent {
 
     public sealed record ByName(string Name) : ComponentRef<T>;
 
-    public static IEqualityComparer<string> Names { get; } = map(
-        ModelComponent.ModelComponentTypeIgnoresCase(ManifestTable.GetModelComponentTypeFromGenericType<T>()),
-        static ignoresCase => EqualityComparer<string>.Create(
-            (left, right) => string.Equals(left, right, StringComparison.Ordinal) || new NameHash(left, Guid.Empty, ignoresCase) == new NameHash(right, Guid.Empty, ignoresCase),
-            name => new NameHash(name, Guid.Empty, ignoresCase).GetHashCode()));
+    private static ModelComponentType Kind { get; } = ManifestTable.GetModelComponentTypeFromGenericType<T>();
+
+    private static bool IgnoresCase { get; } = ModelComponent.ModelComponentTypeIgnoresCase(Kind);
+
+    public static IEqualityComparer<string> Names { get; } = EqualityComparer<string>.Create(
+        static (left, right) => string.Equals(left, right, StringComparison.Ordinal) || new NameHash(left, Guid.Empty, IgnoresCase) == new NameHash(right, Guid.Empty, IgnoresCase),
+        static name => new NameHash(name, Guid.Empty, IgnoresCase).GetHashCode());
 
     public IO<T> Find(RhinoDocCommonTable<T> table, bool deleted = false)
         => IO.lift(() => (this switch {
             ById { Id: var id } => Fin.Succ(Optional(table.Document.Manifest.FindId<T>(id))),
             ByIndex { Index: var index } => Fin.Succ(Optional(table.Document.Manifest.FindIndex<T>(index))),
             ByName { Name: var name } => Fault.Unless(
-                    ModelComponent.ModelComponentTypeRequiresUniqueName(table.ComponentType) && !ModelComponent.ModelComponentTypeIncludesParent(table.ComponentType),
-                    RhinoReason.Unsupported, table.ComponentType)
+                    ModelComponent.ModelComponentTypeRequiresUniqueName(Kind) && !ModelComponent.ModelComponentTypeIncludesParent(Kind), RhinoReason.Unsupported, Kind)
                 .Map(_ => Optional(table.Document.Manifest.FindName<T>(name, Guid.Empty))),
         })
-            .Bind(found => found.Filter(row => deleted || !row.IsDeleted).ToFin(Fault.Of(RhinoReason.Missing, (Address: this, table.ComponentType)))));
+            .Bind(found => found.Filter(row => deleted || !row.IsDeleted).ToFin(Fault.Of(RhinoReason.Missing, (Address: this, Kind)))));
+
+    internal IO<T> OrAdded(IO<T> found, Func<string, IO<T>> add)
+        => this switch {
+            ByName { Name: var name } => (found | @catch(
+                    static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason.Exists(static reason => reason == RhinoReason.Missing),
+                    _ => add(name)))
+                .As(),
+            ById or ByIndex => found,
+        };
 }
 
 public sealed record ComponentIdentity(Guid Id, ModelComponentType Type) {

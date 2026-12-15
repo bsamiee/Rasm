@@ -49,7 +49,7 @@ internal sealed record QueuePlacement(RenderSettings.RenderingSources Source) {
 }
 
 internal sealed record QueueState(Seq<QueuedEntry> Entries) {
-    private static readonly DictionaryCodec<QueueState> s_codec = ArchivableDictionaries.Json<QueueState>(nameof(QueueState), 3);
+    private static readonly DictionaryCodec<QueueState> s_codec = DictionaryCodec<QueueState>.Json(nameof(QueueState), 3);
 
     public static IO<QueueState> Read(RhinoDoc doc)
         => ArchivableDictionaries.Read(RenderSettingsSource.Dictionary(doc), s_codec).Map(static held => held.IfNone(static () => new QueueState([])));

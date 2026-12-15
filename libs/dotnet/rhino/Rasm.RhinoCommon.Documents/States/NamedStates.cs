@@ -38,7 +38,7 @@ public sealed record NamedWrite(IO<Unit> Revert, IO<Unit> Release) {
 
     internal IO<Unit> Undone => Products.Each(Seq(Revert, Release)).Map(unit);
 
-    internal IO<T> OrUndo<T>(IO<T> body) => body.Catch(error => Undone >> IO.fail<T>(error)).As();
+    public IO<T> OrUndo<T>(IO<T> body) => body.Catch(error => Undone >> IO.fail<T>(error)).As();
 }
 
 public sealed record NamedEntry(NamedTable Table, string Name, Option<Guid> Id) {

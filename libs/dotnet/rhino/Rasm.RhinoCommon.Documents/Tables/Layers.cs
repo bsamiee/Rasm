@@ -120,8 +120,7 @@ public sealed class Layers : CurrentTable<Layer> {
             .Map(static children => toSeq(SuperEnumerable.TraverseDepthFirst("", parent => children[parent]).Skip(1)));
 
     private static Seq<string> Lineage(string key)
-        => LanguageExt.List.unfold(key, static path => path.Length is 0 ? None : Some((path, Layer.GetParentName(path))))
-            .Aggregate(Seq<string>(), static (parents, path) => path.Cons(parents));
+        => toSeq(LanguageExt.List.unfold(key, static path => path.Length is 0 ? None : Some((path, Layer.GetParentName(path))))).Rev();
 
     protected override Fin<Seq<Step<Layer>>> Placed(RhinoDoc doc, Option<Layer> live, string key)
         => map(Layer.GetLeafName(key), leaf =>

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -104,7 +105,7 @@ public closed record AttachmentAddress : StoreAddress {
 
     public sealed record Attached(CommonObject Owner, string Slot, Func<AttachedDocuments> Create) : AttachmentAddress;
 
-    public sealed record UserText(TextOwner Owner, Option<KeyName> Section = default) : AttachmentAddress;
+    public sealed record UserText(TextOwner Owner, Option<string> Section = default) : AttachmentAddress;
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
         => this switch {
@@ -117,7 +118,8 @@ public closed record AttachmentAddress : StoreAddress {
                         .ToFin(Fault.Of(DataReason.AccessDenied, (Owner: owner.GetType(), Slot: slot)))
                         .Bind(held => edit(held.Documents)))),
                 slot)),
-            UserText { Owner: var owner, Section: var section } => IO.pure<StoreInterpreter>(new UserTextInterpreter(now, owner, section)),
+            UserText { Owner: var owner, Section: var section } => IO.lift(() => section.Traverse(KeyName.Validated).As())
+                .Map(StoreInterpreter (named) => new UserTextInterpreter(now, owner, named)),
         };
 }
 
@@ -139,9 +141,7 @@ internal sealed class DictionaryInterpreter(IO<Instant> now, DictionaryOwner own
             .Map(static found => IO.pure(found));
 
     protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
-        => when.Match(
-            Some: held => Unsupported<Revision>((Name: name, Precondition: held)),
-            None: () => Revision.From(ContentDigest.Compute(DigestKind.XxHash128, content.Bytes.Span).Hex).Map(revision =>
+        => Fault.Unless(when.IsNone, DataReason.Unsupported, (Name: name, Precondition: when)).Bind(_ => Revision.From(ContentDigest.Compute(DigestKind.XxHash128, content.Bytes.Span).Hex).Map(revision =>
                 (from at in Now
                  from written in owner.Edit(root =>
                      from bucket in Made(root, name).Bind(held => Made(held, collection))
@@ -158,9 +158,7 @@ internal sealed class DictionaryInterpreter(IO<Instant> now, DictionaryOwner own
                 .Map(static written => IO.pure(written))));
 
     protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when)
-        => when.Match(
-            Some: held => Unsupported<bool>((Name: name, Precondition: held)),
-            None: () => Fin.Succ(
+        => Fault.Unless(when.IsNone, DataReason.Unsupported, (Name: name, Precondition: when)).Map(_ =>
                 (from root in owner.Read
                  let removed = Found(root, name).Bind(bucket => Found(bucket, collection)).Exists(bucket => bucket.ContainsKey(key))
                  from edited in iff(
@@ -170,7 +168,7 @@ internal sealed class DictionaryInterpreter(IO<Instant> now, DictionaryOwner own
                      .As()
                  select removed)
                 .OnMainThread
-                .Map(static removed => IO.pure(removed))));
+                .Map(static removed => IO.pure(removed)));
 
     protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Option<string> prefix, Option<int> limit)
         => owner.Read.Bind(root => IO.lift(() => Found(root, name).Bind(bucket => Found(bucket, collection))
@@ -216,7 +214,7 @@ internal sealed class UserTextInterpreter(IO<Instant> now, TextOwner owner, Opti
     protected override Fin<IO<IO<Unit>>> SetValue(string scope, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
         => (when, expiry, value) switch {
             ( { IsSome: true }, _, _) or (_, { IsSome: true }, _) or (_, _, EncodedBytes.MsgPack or EncodedBytes.Cbor)
-                => Unsupported<Unit>((owner, Scope: scope, Key: key, When: when, Expiry: expiry, Content: value.GetType())),
+                => Fault.Of(DataReason.Unsupported, (owner, Scope: scope, Key: key, When: when, Expiry: expiry, Content: value.GetType())),
             (_, _, EncodedBytes.Json { Bytes: var bytes }) => Placed(scope, key).Map(place => UserText.Write(
                     owner,
                     HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((place.Entry, Some(Encoding.UTF8.GetString(bytes.Span)))),
@@ -225,9 +223,7 @@ internal sealed class UserTextInterpreter(IO<Instant> now, TextOwner owner, Opti
         };
 
     protected override Fin<IO<IO<bool>>> RemoveValue(string scope, string key, Option<Precondition> when)
-        => when.Match(
-            Some: held => Unsupported<bool>((owner, Scope: scope, Key: key, Precondition: held)),
-            None: () => Placed(scope, key).Map(place => (
+        => Fault.Unless(when.IsNone, DataReason.Unsupported, (owner, Scope: scope, Key: key, Precondition: when)).Bind(_ => Placed(scope, key).Map(place => (
                     from held in UserText.Read(owner, place.Section)
                     from removed in iff(
                             held.ContainsKey(place.Entry),
@@ -262,7 +258,7 @@ internal sealed class UserTextInterpreter(IO<Instant> now, TextOwner owner, Opti
                     .Filter(key => change.Before.Find(key) != change.After.Find(key))
                     .Map(key => (key, change.After.ContainsKey(key) ? ChangeKind.Upserted : ChangeKind.Deleted)))),
             File3dm or ObjectAttributes or GeometryBase or RhinoViewport or Layer or Group or PageViewGroup or DimensionStyle or HatchPattern or Linetype or Material
-                => Unsupported<Source<ChangeNotice>>((owner, Channel: channel)),
+                => Fault.Of(DataReason.Unsupported, (owner, Channel: channel)),
         };
 
     private Fin<IO<IO<Source<ChangeNotice>>>> Noticed(string channel, Option<string> prefix, Source<Seq<(string Key, ChangeKind Kind)>> changes)
@@ -284,7 +280,9 @@ internal sealed class UserTextInterpreter(IO<Instant> now, TextOwner owner, Opti
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DictionaryCodec {
-    public static JsonSerializerOptions Options { get; } = new(StoreCodec.JsonOptions()) { Converters = { new TypeConverterJson<Color>(), new UnicolourJson() } };
+    public static JsonSerializerOptions Options { get; } = new(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver { Modifiers = { Cased } })) {
+        Converters = { new TypeConverterJson<Color>(), new UnicolourJson() },
+    };
 
     internal static Seq<(string Name, Func<ReadOnlyMemory<byte>, EncodedBytes> Content)> Encodings { get; } = [
         (nameof(EncodedBytes.Json), static bytes => new EncodedBytes.Json(bytes)),
@@ -293,6 +291,17 @@ public static class DictionaryCodec {
     ];
 
     public static JsonTypeInfo<T> Info<T>() => (JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T));
+
+    private static void Cased(JsonTypeInfo info)
+        => info.PolymorphismOptions ??= (info is { Kind: JsonTypeInfoKind.Object, Type.IsAbstract: true }
+                ? toSeq(info.Type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
+                    .Map(nested => info.Type.IsGenericType ? nested.MakeGenericType(info.Type.GenericTypeArguments) : nested)
+                    .Filter(nested => nested.IsSealed && nested.IsAssignableTo(info.Type))
+                    .Strict()
+                : []) switch {
+            { IsEmpty: true } => null,
+                    var cases => cases.Fold(new JsonPolymorphismOptions(), static (options, nested) => fun(() => options.DerivedTypes.Add(new JsonDerivedType(nested, nested.Name)))().Return(options)),
+                };
 
     public static Fin<T> Decoded<T>(string name, Func<T?> read)
         => Try.lift(read).Run()

@@ -64,7 +64,7 @@ internal sealed record ArchState(ArchChoice Choice, ArchSpan Span, double Rise, 
     // --- [DOCUMENTS]
 
     public static ObjectDefinition<ArchState> Definition { get; } =
-        new(ArchivableDictionaries.Json<ArchState>(nameof(ArchState), version: 1), static (tolerances, arch) => arch.Form.Geometry(tolerances, arch), static (arch, xform) =>
+        new(DictionaryCodec<ArchState>.Json(nameof(ArchState), version: 1), static (tolerances, arch) => arch.Form.Geometry(tolerances, arch), static (arch, xform) =>
             from frame in Fin.Succ(arch.Span.Frame)
             let up = xform * frame.YAxis
             from span in ArchSpan.Validated(xform * arch.Span.Start, xform * arch.Span.End, Vector3d.CrossProduct(xform * frame.XAxis, up))

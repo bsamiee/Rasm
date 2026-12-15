@@ -259,9 +259,9 @@ public sealed unsafe class Snapshots : NamedTable {
     private static IO<SnapshotThumbnail> Thumbnail(RhinoDoc doc, SnapshotName name, int width, int height)
         => IO.lift(() => Requested(
                 doc, name, rasm_rhino_snapshot_read_kind.thumbnail,
-                static (rasm_rhino_pixels image) => (SnapshotThumbnail)new SnapshotThumbnail.Pixels(image.region.width, image.region.height, Enumerable.Range(0, image.region.height)
+                static (rasm_rhino_pixels image) => (SnapshotThumbnail)new SnapshotThumbnail.Pixels(image.region.Width, image.region.Height, Enumerable.Range(0, image.region.Height)
                     .SelectMany(row => new ReadOnlySpan<uint>(
-                        (byte*)image.data + checked((nint)image.stride * (image.bottom_up ? image.region.height - 1 - row : row)), image.region.width).ToArray())
+                        (byte*)image.data + checked((nint)image.stride * (image.bottom_up ? image.region.Height - 1 - row : row)), image.region.Width).ToArray())
                     .ToArray()),
                 width: width, height: height)
             .Bind(static images => images.Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(SnapshotThumbnail)))))
@@ -332,9 +332,8 @@ internal sealed class SnapshotInterpreter(IO<Instant> now, RhinoDoc doc, Snapsho
             .Map(static found => IO.pure(found)));
 
     protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
-        => when.Match(
-            Some: held => Unsupported<Revision>((Address: name, Precondition: held)),
-            None: () => from client in Addressed(collection, key)
+        => Fault.Unless(when.IsNone, DataReason.Unsupported, (Address: name, Precondition: when)).Bind(_ =>
+                        from client in Addressed(collection, key)
                         from codec in DictionaryCodec.Encodings.Map(static (encoding, index) => (encoding.Name, Index: index))
                             .Find(encoding => encoding.Name == content.GetType().Name)
                             .Map(static encoding => (byte)encoding.Index)

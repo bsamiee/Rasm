@@ -51,19 +51,13 @@ public abstract class Table<T> where T : ModelComponent {
 
     public IO<T> Put(RhinoDoc doc, Option<ComponentRef<T>> address, Seq<Step<T>> edits, bool reference = false)
         => address.Match(
-                Some: held => map(
+                Some: held => held.OrAdded(
                     Find(doc, held).Bind(live => new EditStage<T>(
                             Copy: row => IO.lift(() => Copy(row)),
                             Unchanged: Unchanged,
                             Commit: (row, staged) => Products.Accepted(() => Write(doc, staged, row.Index)).Map(_ => row))
                         .Apply(live, edits)),
-                    edited => held switch {
-                        ComponentRef<T>.ByName { Name: var name } => (edited | @catch(
-                                static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason.Exists(static reason => reason == RhinoReason.Missing),
-                                _ => Added(doc, Some(name), edits, reference)))
-                            .As(),
-                        ComponentRef<T>.ById or ComponentRef<T>.ByIndex => edited,
-                    }),
+                    name => Added(doc, Some(name), edits, reference)),
                 None: () => Added(doc, None, edits, reference))
             .Bracket().OnMainThread;
 
@@ -98,7 +92,7 @@ public abstract class Table<T> where T : ModelComponent {
         => IO.lift(() => Unused.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(PurgeUnused), typeof(T))))).Bind(purge => IO.lift(() => purge(doc))).OnMainThread;
 
     private Fin<Func<RhinoDoc, T, bool>> Removal(Prune prune)
-        => prune.Map(delete: fun<RhinoDoc, T, bool>(Delete), purge: Purge.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Prune.Purge), typeof(T)))));
+        => prune.Map(delete: Fin.Succ<Func<RhinoDoc, T, bool>>(Delete), purge: Purge.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Prune.Purge), typeof(T)))));
 
     private IO<ComponentIdentity> Removed(RhinoDoc doc, T row, Prune prune)
         => from removal in IO.lift(() => Removal(prune))

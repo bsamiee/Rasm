@@ -133,7 +133,7 @@ internal sealed record OutputCapture(Lst<OutputTarget> Targets, OutputFolder Fol
 
     // --- [STATE]
 
-    private static readonly DictionaryCodec<OutputCapture> s_codec = ArchivableDictionaries.Json<OutputCapture>(nameof(OutputCapture), 7);
+    private static readonly DictionaryCodec<OutputCapture> s_codec = DictionaryCodec<OutputCapture>.Json(nameof(OutputCapture), 7);
 
     public static OutputCapture Default { get; } = new([OutputTarget.Default], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
 

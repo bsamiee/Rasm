@@ -34,7 +34,7 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
         Load = [
             IO.lift(static () => new SnapshotDefinition<ChainState, Unit>(new Guid(0x6affd2cd, 0x7fc8, 0x41fb, 0x8c, 0x42, 0x79, 0x67, 0x63, 0x65, 0x60, 0xb3), Session.PlugIn.Name, SnapShotsClient.RenderingCategory) {
                 Document = Some(new SnapshotRecord<RhinoDoc, ChainState>(
-                    ChainSnapshot, ArchivableDictionaries.Json<ChainState>(nameof(ChainState), 5), ChainState.Read,
+                    ChainSnapshot, DictionaryCodec<ChainState>.Json(nameof(ChainState), 5), ChainState.Read,
                     static (doc, state) => state.Restored(doc).Map(static _ => unit))),
             }).Bind(static snapshots => snapshots.Register),
             Documents.PropertiesChanged.Attach(static args => ChainState.Read(args.Document).Bind(chain => GuideRoles.Requested(args.Document, chain.Needs))),
