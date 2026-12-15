@@ -7,7 +7,7 @@ from typing import Annotated, ClassVar, Final
 
 from bl_ui.space_image import IMAGE_HT_header, IMAGE_PT_render_slots, IMAGE_PT_view_histogram
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, option, Some
 import gpu
 import msgspec
 import numpy
@@ -127,13 +127,15 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
         return current_view(identity, scene).map(lambda view: partial(kept, view))
 
     @staticmethod
-    def shown(identity: Identity) -> Outcome[Option[tuple[Charted, _Frames]]]:
-        """Returns the context screen's switches with the context scene's last render, `Nothing` before its first render."""
+    def read[S](identity: Identity, on: Callable[[Charted], bool], drawn: Callable[[Charted, _Frames], Outcome[Option[S]]]) -> Outcome[Option[S]]:
+        """Reads the context scene's last render through `drawn` while the context screen's switches hold `on`, `Nothing` before its first render."""
         frames = _FRAMES[identity]
         retained(frames, bpy.data.scenes)
         match bpy.context.screen, bpy.context.scene:
             case bpy.types.Screen() as screen, bpy.types.Scene() as scene:
-                return FrameCharts.switches.read(identity, screen).map(lambda switches: option.of_optional(frames.get(Handle.of(scene))).map(lambda frames: (switches, frames)))
+                return FrameCharts.switches.read(identity, screen).bind(
+                    lambda switches: option.of_optional(frames.get(Handle.of(scene))).map(partial(drawn, switches)).default_value(Ok(NOTHING)) if on(switches) else Ok(NOTHING)
+                )
             case _:
                 return Ok(NOTHING)
 
@@ -142,23 +144,14 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
     def charted(self, identity: Identity, on: Callable[[Charted], bool], chart: Callable[[Metrics, PyOpenColorIO.Config, NDArray[numpy.float32], DisplayView], Outcome[Chart]]) -> DrawingPart[Chart]:
         """Reads a chart of the shown last render while its switch is on."""
         return DrawingPart(
-            drawn=Chart.drawn,
-            read=lambda metrics: self.shown(identity).bind(
-                lambda found: found.filter(lambda pair: on(pair[0])).map(lambda pair: pair[1].chart(metrics, PyOpenColorIO.GetCurrentConfig().getCacheID(), chart).map(Some)).default_value(Ok(NOTHING))
-            ),
+            drawn=Chart.drawn, read=lambda metrics: self.read(identity, on, lambda _switches, frame: frame.chart(metrics, PyOpenColorIO.GetCurrentConfig().getCacheID(), chart).map(Some))
         )
 
-    def tints(self, identity: Identity) -> Outcome[Option[tuple[Texture[Color], ...]]]:
-        """Returns the clipping tints the context screen switches on over the shown last render."""
-        match self.shown(identity):
-            case Ok(Some((switches, frame))) if switches.low or switches.high:
-                return frame.textures.bind(
-                    lambda builders: accumulated(paired(builder(), Ok(color)) for builder, color, on in zip(builders, (self.under, self.over), (switches.low, switches.high)) if on)
-                ).map(lambda tints: Some(tints).filter(bool))
-            case Ok(_):
-                return Ok(NOTHING)
-            case Error(faults):
-                return Error(faults)
+    def tinted(self, switches: Charted, frame: _Frames) -> Outcome[Option[tuple[Texture[Color], ...]]]:
+        """Returns the clipping tints the switches turn on over a last render, `Nothing` while its written file holds no codes."""
+        return frame.textures.bind(
+            lambda builders: accumulated(paired(builder(), Ok(color)) for builder, color, on in zip(builders, (self.under, self.over), (switches.low, switches.high)) if on)
+        ).map(lambda tints: Some(tints).filter(bool))
 
     # --- [SECTIONS]
 
@@ -191,7 +184,7 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
                 ResultRead(capture=partial(self.captured, identity), codes=True),
                 overlaid(self.charted(identity, lambda held: held.outline, partial(histogram, stops=(EXPOSURE.hard_min, EXPOSURE.hard_max))), RESULT, refreshes),
                 overlaid(self.charted(identity, lambda held: held.chromaticity, chromaticity), RESULT, refreshes),
-                overlaid(Masks(read=lambda _metrics: self.tints(identity)), RESULT, refreshes),
+                overlaid(Masks(read=lambda _metrics: self.read(identity, lambda held: held.low or held.high, self.tinted)), RESULT, refreshes),
                 Keymap(
                     keymap="Image",
                     bindings=tuple((chord, Placement.context(bpy.ops.wm.context_toggle, ("screen", attached.name, name))) for chord, name in ((Chord(type="O"), "high"), (Chord(type="U"), "low"))),

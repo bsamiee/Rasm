@@ -7,7 +7,6 @@ from typing import Annotated, Final
 from bl_ui.space_topbar import TOPBAR_MT_file_export
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
-from expression.collections import Block
 import PyOpenColorIO
 
 from rasm.blender.commands import Answer, Call, Done, Empty, Operator, Popup, Save
@@ -45,8 +44,8 @@ def selected(identity: Identity, scene: bpy.types.Scene, kinds: Option[frozenset
         unpinned = option.of_optional(entry.node_group).bind(partial(Mark.read, identity)).filter(lambda mark: mark.key in pinned).is_none()
         return unpinned and kinds.map(lambda held: chain.row(identity, entry).filter(lambda row: row.kind in held).is_some()).default_value(value=True)
 
-    checked = Block((entry, chain.pointwise(identity, entry)) for entry in scene.compositor_effects if entry.enable_for_render and wanted(entry))
-    return tuple(entry for entry, read in checked if read.is_ok()), tuple(fault for faults in checked.choose(lambda pair: pair[1].swap().to_option()) for fault in faults)
+    checked = tuple((entry, chain.pointwise(identity, entry)) for entry in scene.compositor_effects if entry.enable_for_render and wanted(entry))
+    return tuple(entry for entry, read in checked if read.is_ok()), tuple(fault for _, read in checked for fault in read.swap().default_value(()))
 
 
 def closing(identity: Identity, scene: bpy.types.Scene, entries: tuple[bpy.types.SceneCompositorEffect, ...]) -> Option[DisplayView]:

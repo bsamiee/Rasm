@@ -4,28 +4,28 @@ from collections.abc import Generator
 from contextlib import contextmanager, nullcontext
 from functools import partial
 import math
-from operator import delitem
 from typing import Annotated, ClassVar, Final
 
 from bl_ui.space_image import IMAGE_HT_header
 import bpy
 from expression import NOTHING, Ok, Option, option, Some, try_downcast
-from expression.collections import Block, seq
+from expression.collections import Block
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.blender.data import Acquisitions, Handle, Identity, Key, Resource, root_in
-from rasm.blender.render import fingerprinted, Job, Latest, PreviewFeed, PreviewScene, Rank, rate
+from rasm.blender.render import Job, Latest, PreviewFeed, PreviewScene, Rank
 from rasm.blender.settings import Attachment
 from rasm.blender.ui import Append, AreaQuery, Chart, DrawingPart, GRID, image_type, Label, Layer, Layout, Member, Metrics, overlaid, Property, ruled, Signal, TRACE
-from rasm.imaging.color.processors import DisplayView, GRAY
+from rasm.imaging.color.processors import GRAY
 from rasm.imaging.files.buffers import applied
-from rasm.records import accumulated, ContentHash, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, Fault, Outcome, paired, Reason
 
 from ..catalog import tones
 from ..effects.formation.display import encoding, formation
+from ..render.sampling import Sampling
 from .luts import closing, selected
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -42,17 +42,12 @@ class ResponseChart(bpy.types.PropertyGroup):
 
 
 class _Request(msgspec.Struct, frozen=True, kw_only=True):
-    """Tone response sampling with scene, frame, plot dimensions, guide levels, OCIO configuration, and each entry's fingerprint."""
+    """Tone response sampling over plot columns, with the compositing log window its levels span and the guide codes of the charted levels."""
 
-    scene: Handle[bpy.types.Scene]
-    entries: tuple[str, ...]
-    view: Option[DisplayView]
-    frame: tuple[float, float]
+    sampling: Sampling
     columns: int
     window: tuple[float, float]
     codes: tuple[float, ...]
-    config: str
-    content: tuple[Option[ContentHash], ...]
 
     @property
     def centers(self) -> NDArray[numpy.float32]:
@@ -62,75 +57,57 @@ class _Request(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [SERVICES] -------------------------------------------------------------------------
 
-_LATEST: Final = Resource[Latest[tuple[int, int], _Request, Chart]](made=lambda _identity: nullcontext(Latest()))
-_COLUMNS: Final = Resource[dict[Handle[bpy.types.Screen], int]](made=lambda _identity: nullcontext({}), renewed=Some(lambda _columns: {}))
+_LATEST: Final = Resource[Latest[int, _Request, Chart]](made=lambda _identity: nullcontext(Latest()))
 
 
 class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
-    """Response of the render-enabled entries of `kinds` at middle gray scaled across the compositing log window, closed through the scene view without a formation entry, and guided through the encoding view of the formed display."""
+    """Response of the render-enabled entries of `kinds` at middle gray scaled across the compositing log window, closed through the scene view without a formation entry, guided through the encoding view of the formed display, and plotted `units` widget units wide."""
 
     # --- [STATE]
 
     kinds: frozenset[Key]
+    units: int = 10
     levels: ClassVar[tuple[float, ...]] = (*(GRAY * 2.0**stop for stop in range(-4, 3)), 1.0)
     key: ClassVar[Key] = "tone_response"
 
     # --- [READOUT]
 
-    @staticmethod
-    def chart(identity: Identity, metrics: Metrics) -> Outcome[Option[Chart]]:
-        """Charts the response of the wanted request at the plot columns the interface scale gives, while the context screen shows it."""
-        latest, columns = _LATEST[identity], metrics.unit * 10
+    def chart(self, identity: Identity, metrics: Metrics) -> Outcome[Option[Chart]]:
+        """Charts the context scene's response sampled at the plot columns the interface scale gives, while the context screen shows it."""
+        columns = self.units * metrics.unit
 
-        def shown(screen: bpy.types.Screen, held: ResponseChart) -> Option[Chart]:
-            match held.shown:
-                case True:
-                    _COLUMNS[identity][Handle.of(screen)] = columns
-                    return root_in(bpy.types.Scene, bpy.context).bind(lambda scene: latest.shown((scene.session_uid, columns))).map(lambda pair: pair[1])
-                case _:
-                    return NOTHING
+        def shown(held: ResponseChart) -> Option[Chart]:
+            return (
+                root_in(bpy.types.Scene, bpy.context).bind(lambda scene: _LATEST[identity].shown(scene.session_uid)).filter(lambda pair: pair[0].columns == columns).map(lambda pair: pair[1])
+                if held.shown
+                else NOTHING
+            )
 
-        return root_in(bpy.types.Screen, bpy.context).map(lambda screen: _CHARTED.read(identity, screen).map(partial(shown, screen))).default_value(Ok(NOTHING))
+        return root_in(bpy.types.Screen, bpy.context).map(lambda screen: _CHARTED.read(identity, screen).map(shown)).default_value(Ok(NOTHING))
 
     # --- [DEMAND]
 
     def fed(self, signal: Signal, editors: AreaQuery, identity: Identity, context: bpy.types.Context) -> Outcome[tuple[Job, ...]]:
-        """Returns sampling per actual scene and plot size demanded by chart-enabled windows of the editors the chart draws over, equal requests keeping their responses."""
-        latest, columns, config = _LATEST[identity], _COLUMNS[identity], PyOpenColorIO.GetCurrentConfig()
-        config_id = config.getCacheID()
+        """Returns sampling per scene of the chart-enabled windows over the editors the chart draws in, equal requests keeping their responses."""
+        latest, config, columns = _LATEST[identity], PyOpenColorIO.GetCurrentConfig(), self.units * Metrics.read().unit
         windows = (window for manager in root_in(bpy.types.WindowManager, context).to_list() for window in manager.windows)
         visible = tuple(dict.fromkeys(at.window for at in editors.located(windows)))
 
         def queued(request: _Request) -> Outcome[tuple[Job, ...]]:
-            slot = request.scene.uid, request.columns
-            changed, token, value = latest.wanting(slot, request, same=lambda prior, wanted: prior == wanted and all(key.is_some() for key in wanted.content))
+            slot = request.sampling.scene.uid
+            changed, token, value = latest.wanting(slot, request, same=lambda prior, wanted: prior == wanted and wanted.sampling.cached)
             return (signal.fired() if changed else Ok(None)).map(
                 lambda _: () if value.is_some() else (Job(place=slot, key=token, rank=Rank.SHOWN, run=partial(self.rendered, signal, identity, request, token)),)
             )
 
-        def requested(
-            scene: bpy.types.Scene, entries: tuple[bpy.types.SceneCompositorEffect, ...], sizes: tuple[int, ...], window: tuple[float, float], guide: PyOpenColorIO.Processor
-        ) -> Outcome[tuple[tuple[Job, ...], ...]]:
+        def requested(scene: bpy.types.Scene, entries: tuple[bpy.types.SceneCompositorEffect, ...], window: tuple[float, float], guide: PyOpenColorIO.Processor) -> Outcome[tuple[Job, ...]]:
             codes = tuple(map(float, applied(guide.getDefaultCPUProcessor(), numpy.repeat(numpy.asarray(self.levels, dtype=numpy.float32)[:, None], 3, axis=1)).mean(axis=1)))
-            source, names, view, frame = Handle.of(scene), tuple(entry.name for entry in entries), closing(identity, scene, entries), (scene.frame_current_final, rate(scene))
-            return fingerprinted(entries).bind(
-                lambda content: accumulated(
-                    queued(_Request(scene=source, entries=names, view=view, frame=frame, columns=size, window=window, codes=codes, config=config_id, content=content)) for size in sizes
-                )
-            )
+            return Sampling.of(config, scene, entries, closing(identity, scene, entries)).bind(lambda sampling: queued(_Request(sampling=sampling, columns=columns, window=window, codes=codes)))
 
         def prepared(windows: tuple[bpy.types.Window, ...]) -> Outcome[tuple[Job, ...]]:
-            screens = frozenset(Handle.of(window.screen) for window in windows)
-            seq.iter(partial(delitem, columns))(columns.keys() - screens)
-            sources = dict.fromkeys((window.scene, size) for window in windows if (size := columns.get(Handle.of(window.screen))) is not None)
-            active = tuple(
-                (scene, entries, tuple(size for owner, size in sources if owner == scene))
-                for scene in dict.fromkeys(owner for owner, _ in sources)
-                for entries, left in (selected(identity, scene, Some(self.kinds)),)
-                if entries and not left
-            )
-            wanted = frozenset((Handle.of(scene), size) for scene, _, sizes in active for size in sizes)
-            return (signal.fired() if latest.cleared(lambda request: (request.scene, request.columns) not in wanted) else Ok(None)).bind(
+            active = tuple((scene, entries) for scene in dict.fromkeys(window.scene for window in windows) for entries, left in (selected(identity, scene, Some(self.kinds)),) if entries and not left)
+            wanted = frozenset(Handle.of(scene) for scene, _ in active)
+            return (signal.fired() if latest.cleared(lambda request: request.sampling.scene not in wanted) else Ok(None)).bind(
                 lambda _: (
                     paired(
                         option
@@ -147,10 +124,10 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
                         .map(PyOpenColorIO.AllocationTransform.getVars)
                         .map(lambda bounds: (bounds[0] - math.log2(GRAY), bounds[1] - math.log2(GRAY)))
                         .to_result_with(partial(Fault.of, Reason.ABSENT, PyOpenColorIO.ROLE_COMPOSITING_LOG, member=PyOpenColorIO.AllocationTransform)),
-                        accumulated(encoding(identity, scene, config).map(lambda found: found[1]) for scene, _, _ in active),
+                        accumulated(encoding(identity, scene, config).map(lambda found: found[1]) for scene, _ in active),
                     ).bind(
-                        lambda parts: accumulated(requested(scene, entries, sizes, parts[0], guide) for (scene, entries, sizes), guide in zip(active, parts[1])).map(
-                            lambda batches: tuple(job for sized in batches for jobs in sized for job in jobs)
+                        lambda parts: accumulated(requested(scene, entries, parts[0], guide) for (scene, entries), guide in zip(active, parts[1])).map(
+                            lambda batches: tuple(job for jobs in batches for job in jobs)
                         )
                     )
                     if active
@@ -181,22 +158,21 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
             )
 
         return (
-            PreviewScene()
-            .sampled_from(identity, request.scene, request.entries, numpy.repeat(levels[None, :, None], 3, axis=2))
-            .bind(lambda values: request.view.map(lambda view: view.form(PyOpenColorIO.GetCurrentConfig(), values)).default_value(Ok(values)))
+            request.sampling
+            .sampled(identity, numpy.repeat(levels[None, :, None], 3, axis=2))
             .map(plotted)
-            .bind(lambda chart: signal.fired() if _LATEST[identity].published((request.scene.uid, request.columns), token, chart) else Ok(None))
+            .bind(lambda chart: signal.fired() if _LATEST[identity].published(request.sampling.scene.uid, token, chart) else Ok(None))
         )
 
     # --- [REGISTRATION]
 
     @contextmanager
     def acquisitions(self, identity: Identity) -> Generator[Outcome[Acquisitions]]:
-        """Holds the request cell, the screen switch, the queue feed, the chart over the Viewer image refreshed by its signal and switch, and the invalidations of requests covering no content."""
+        """Holds the request cell, the screen switch, the queue feed, the chart over the Viewer image refreshed by its signal and switch, and the invalidations of requests covering uncached content."""
         signal = Signal()
         overlay = overlaid(DrawingPart(read=partial(self.chart, identity), drawn=Chart.drawn), _VIEWER, (signal, (ResponseChart, "shown")))
-        with Latest.invalidating(identity, _LATEST, lambda request, _scene: any(key.is_none() for key in request.content), signal.fired) as lifecycle:
-            yield Ok((*lifecycle, _COLUMNS, _CHARTED, PreviewScene(), PreviewFeed(feed=partial(self.fed, signal, overlay.drawing.area)), overlay))
+        with Latest.invalidating(identity, _LATEST, lambda request, _scene: not request.sampling.cached, signal.fired) as lifecycle:
+            yield Ok((*lifecycle, _CHARTED, PreviewScene(), PreviewFeed(feed=partial(self.fed, signal, overlay.drawing.area)), overlay))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

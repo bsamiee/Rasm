@@ -1,1 +1,1 @@
-"""Darkroom renders and temporal denoise."""
+"""Darkroom renders, preview sampling, and temporal denoise."""

@@ -9,7 +9,7 @@ from typing import Annotated, ClassVar, Final
 
 from bl_ui.properties_render import RENDER_PT_color_management
 import bpy
-from expression import NOTHING, Nothing, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
 import numpy
@@ -18,7 +18,7 @@ import PyOpenColorIO
 from rasm.blender import render
 from rasm.blender.commands import Answer, Button, Call, Chord, Done, Empty, Operator, Placement
 from rasm.blender.data import Acquisitions, assigned, Declaration, Descriptor, Handle, Handler, Identity, Job, Resource, root_in, rooted, Setting, Timer
-from rasm.blender.render import Enabled, entered, fingerprinted, Latest, path_key, PreviewFeed, PreviewScene, queue, Rank, rate, READ, value, valued, viewed
+from rasm.blender.render import Enabled, entered, Latest, path_key, PreviewFeed, PreviewScene, queue, Rank, READ, value, valued, viewed
 from rasm.blender.scene import camera_frame
 from rasm.blender.settings import Attachment
 from rasm.blender.ui import (
@@ -45,14 +45,15 @@ from rasm.blender.ui import (
 )
 from rasm.imaging.analysis.metering import Meter
 from rasm.imaging.color.luts import Lattice, Logarithmic
-from rasm.imaging.color.processors import DisplayView, processor
+from rasm.imaging.color.processors import processor
 from rasm.imaging.files.buffers import applied
 from rasm.imaging.files.images import ImageFile
 from rasm.imaging.geometry.frames import Quad, Region
-from rasm.records import accumulated, ContentHash, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, Fault, Outcome, paired, Reason
 
 from ..catalog import chain
 from ..effects.grade.exposure import exposure, gain, STOPS
+from ..render.sampling import Sampling
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -109,20 +110,9 @@ class _Following(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     inverse: Option[tuple[PyOpenColorIO.CPUProcessor, float]]
 
 
-class _Formation(msgspec.Struct, frozen=True, kw_only=True):
-    """Viewport formation request with its frame, view, OCIO configuration, and each entry's fingerprint."""
-
-    scene: Handle[bpy.types.Scene]
-    entries: tuple[str, ...]
-    frame: tuple[float, float]
-    view: DisplayView
-    config: str
-    content: tuple[Option[ContentHash], ...]
-
-
 # --- [SERVICES] -------------------------------------------------------------------------
 
-_INVERSES: Final = Resource[Latest[int, _Formation, PyOpenColorIO.CPUProcessor]](made=lambda _identity: nullcontext(Latest()))
+_INVERSES: Final = Resource[Latest[int, Sampling, PyOpenColorIO.CPUProcessor]](made=lambda _identity: nullcontext(Latest()))
 _READINGS: Final = Resource[dict[Handle[bpy.types.Scene], tuple[object, float]]](made=lambda _identity: nullcontext({}), renewed=Some(lambda _readings: {}))
 _SIGNAL: Final = Resource[Signal](made=lambda _identity: nullcontext(Signal()))
 
@@ -196,23 +186,13 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     @staticmethod
-    def requested(config: PyOpenColorIO.Config, scene: bpy.types.Scene, entries: tuple[bpy.types.SceneCompositorEffect, ...], view: DisplayView) -> Outcome[_Formation]:
-        """Returns the frame and content requested through the entries and view."""
-        return fingerprinted(entries).map(
-            lambda content: _Formation(
-                scene=Handle.of(scene), entries=tuple(entry.name for entry in entries), frame=(scene.frame_current_final, rate(scene)), view=view, config=config.getCacheID(), content=content
-            )
-        )
-
-    @staticmethod
-    def inverted(identity: Identity, request: _Formation, token: object) -> Outcome[None]:
+    def inverted(identity: Identity, request: Sampling, token: object) -> Outcome[None]:
         """Samples the requested formation, publishes its inverse while the request stays wanted, and refreshes viewport following."""
         config, lattice = PyOpenColorIO.GetCurrentConfig(), Lattice(spacing=Logarithmic())
         return (
             lattice
             .samples()
-            .bind(lambda samples: PreviewScene().sampled_from(identity, request.scene, request.entries, samples))
-            .bind(lambda plane: request.view.form(config, plane))
+            .bind(partial(request.sampled, identity))
             .bind(lambda formed: processor(config, PyOpenColorIO.GroupTransform([lattice.transform(formed)], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE)))
             .bind(lambda built: _SIGNAL[identity].fired() if _INVERSES[identity].published(request.scene.uid, token, built.getDefaultCPUProcessor()) else Ok(None))
         )
@@ -233,8 +213,8 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
         """Returns lattice sampling per followed window scene whose formation inverse is absent."""
         held, config = _INVERSES[identity], PyOpenColorIO.GetCurrentConfig()
 
-        def queued(request: _Formation) -> tuple[queue.Job, ...]:
-            _, token, value = held.wanting(request.scene.uid, request, same=lambda prior, wanted: prior == wanted and all(key.is_some() for key in wanted.content))
+        def queued(request: Sampling) -> tuple[queue.Job, ...]:
+            _, token, value = held.wanting(request.scene.uid, request, same=lambda prior, wanted: prior == wanted and wanted.cached)
             return () if value.is_some() else (queue.Job(place=request.scene.uid, key=token, rank=Rank.SHOWN, run=partial(AutoExposure.inverted, identity, request, token)),)
 
         def wanted(located: tuple[Located, ...]) -> Outcome[tuple[queue.Job, ...]]:
@@ -249,7 +229,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
             seq.iter(partial(delitem, readings))(readings.keys() - following)
             sampled = frozenset(Handle.of(scene) for scene, _ in active)
             return (_SIGNAL[identity].fired() if held.cleared(lambda request: request.scene not in sampled) else Ok(None)).bind(
-                lambda _: accumulated(AutoExposure.requested(config, scene, entries, viewed(scene)).map(queued) for scene, entries in active).map(
+                lambda _: accumulated(Sampling.of(config, scene, entries, Some(viewed(scene))).map(queued) for scene, entries in active).map(
                     lambda batches: tuple(job for jobs in batches for job in jobs)
                 )
             )
@@ -264,16 +244,10 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
         config = PyOpenColorIO.GetCurrentConfig()
 
         def followed(scene: bpy.types.Scene, metering: Metering) -> Outcome[Option[_Following]]:
-            match metering.use_follow:
-                case False:
-                    _READINGS[identity].pop(Handle.of(scene), None)
-                    return Ok(NOTHING)
-                case True:
-                    pass
             view, composited = viewed(scene), _COMPOSITED.holds(bpy.context)
             entries = AutoExposure.viewport_entries(identity, scene) if composited else ()
             inverse = (
-                AutoExposure.requested(config, scene, entries, view).map(lambda request: _INVERSES[identity].value(scene.session_uid, request))
+                Sampling.of(config, scene, entries, Some(view)).map(lambda request: _INVERSES[identity].value(scene.session_uid, request))
                 if entries
                 else view
                 .processor(config)
@@ -293,16 +267,20 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
                 )
             )
 
-        return root_in(bpy.types.Scene, bpy.context).map(lambda scene: AutoExposure.attachment.read(identity, scene).bind(partial(followed, scene))).default_value(Ok(NOTHING))
+        return (
+            root_in(bpy.types.Scene, bpy.context)
+            .map(lambda scene: AutoExposure.attachment.read(identity, scene).bind(lambda metering: followed(scene, metering) if metering.use_follow else Ok(NOTHING)))
+            .default_value(Ok(NOTHING))
+        )
 
     @staticmethod
-    def metered(identity: Identity, step: Callable[[Handle[bpy.types.Scene], object], None], state: _Following, canvas: Canvas) -> None:
-        """Meters the scene ahead of the chain in the visible camera frame, through the composited formation's inverse with the Exposure gain divided out while the viewport composites and the view's inverse otherwise, and defers targets two readings agree on."""
-        reports, previous = identity.reports, _READINGS[identity]
+    def reading(identity: Identity, state: _Following, canvas: Canvas) -> Option[float]:
+        """Returns the stops metered ahead of the chain in the visible camera frame plus bias, through the composited formation's inverse with the Exposure gain divided out while the viewport composites and the view's inverse otherwise, `Nothing` outside a 3D View region."""
+        reports = identity.reports
         match bpy.context.scene, canvas.region, bpy.context.region_data:
             case bpy.types.Scene() as scene, bpy.types.Region() as region, bpy.types.RegionView3D() as view:
                 rect = camera_frame(scene, region, view, canvas.extent) if view.view_perspective == "CAMERA" else Some(canvas.extent)
-                reading = (
+                return (
                     state.inverse
                     .bind(lambda held: rect.bind(reports.reported(captured)).map(lambda plane: applied(held[0], plane) * numpy.array((held[1], held[1], held[1], 1.0), numpy.float32)))
                     .bind(reports.reported(partial(state.meter.stops, state.config)))
@@ -310,20 +288,20 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
                     .map(lambda value: value + state.bias)
                 )
             case _:
-                reading = NOTHING
+                return NOTHING
 
-        match reading:
-            case Some(value):
-                agreed = option.of_optional(previous.get(state.scene)).filter(lambda prior: abs(value - prior[1]) <= state.tolerance).is_some()
-                token = object()
-                previous[state.scene] = token, value
-                match agreed:
-                    case True:
-                        step(state.scene, token)
-                    case False:
-                        pass
-            case Nothing():
-                previous.pop(state.scene, None)
+    @staticmethod
+    def metered(identity: Identity, step: Callable[[Handle[bpy.types.Scene], object], None], state: _Following, canvas: Canvas) -> None:
+        """Holds each reading under a fresh token and defers the step toward a reading its prior agrees with, a missing reading dropping the prior."""
+        readings = _READINGS[identity]
+        match AutoExposure.reading(identity, state, canvas), readings.get(state.scene):
+            case Some(value), (_, prior) if abs(value - prior) <= state.tolerance:
+                readings[state.scene] = (token := object()), value
+                step(state.scene, token)
+            case Some(value), _:
+                readings[state.scene] = object(), value
+            case _:
+                readings.pop(state.scene, None)
 
     # --- [REGISTRATION]
 
