@@ -20,6 +20,7 @@ public sealed partial class ShapeOperation {
 public closed record ShapeJoin {
     public sealed record Combined : ShapeJoin {
         public ShapeOperation Operation { get; init; } = ShapeOperation.Union;
+        [Description("Width over which the two shapes blend where they meet")]
         public Option<ShortSideLength> Smoothing { get; init; }
     }
 

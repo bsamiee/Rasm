@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Imaging.Effects.Parameters;
 using Rasm.Imaging.Pixels;
@@ -23,16 +24,23 @@ public sealed record Letterbox(ShapeStyle Style, GeneratedLayer Layer, int Seed 
         },
     };
 
+    [Description("Width over height of the window, the frame's own when none")]
     public Option<Factor> Aspect { get; init; }
+
+    [Description("Margin between the frame's edges and the window")]
     public Option<ShortSideLength> Inset { get; init; }
+
+    [Description("Corner radius of the window, up to its shorter half")]
     public Option<ShortSideLength> Radius { get; init; }
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => Some(Layer.Over(input, Style.Layer(Window(new Vector2(context.Extent.Width, context.Extent.Height) / context.Extent.ShortSide), context, Seed)));
-
-    private DistanceField Window(Vector2 frame)
-        => (Aspect.Map(aspect => Vector2.Min(frame, new Vector2(frame.Y * aspect, frame.X / aspect))).IfNone(frame) / 2f - new Vector2(Inset.Share)) switch {
-            var half when Vector2.GreaterThanAll(half, Vector2.Zero) => new DistanceField.Box(half, float.Min(Radius.Share / float.Min(half.X, half.Y), 1f)),
-            _ => new DistanceField.Empty(),
-        };
+    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) {
+        Vector2 frame = new Vector2(context.Extent.Width, context.Extent.Height) / context.Extent.ShortSide;
+        return Some(Layer.Over(input, Style.Layer(
+            (Aspect.Map(static aspect => (float)aspect).Map(aspect => Vector2.Min(frame, new Vector2(frame.Y * aspect, frame.X / aspect))).IfNone(frame) / 2f - new Vector2(Inset.Share)) switch {
+                var half when Vector2.GreaterThanAll(half, Vector2.Zero) => new DistanceField.Box(half, float.Min(Radius.Share / float.Min(half.X, half.Y), 1f)),
+                _ => new DistanceField.Empty(),
+            },
+            context,
+            Seed)));
+    }
 }

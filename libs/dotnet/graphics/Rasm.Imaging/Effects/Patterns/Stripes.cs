@@ -14,7 +14,7 @@ public sealed record Stripes(
     WaveProfile Profile,
     FieldPlacement Placement,
     ShortSideLength Wavelength,
-    Angle Bend,
+    [property: Description("Angle folding the stripes into chevrons about the vertical axis of their placement")] Angle Bend,
     [property: Description("Start of the first wave in turns")] float Phase,
     [property: Description("Waves passing per second")] float Speed,
     ColorRamp Colors,
@@ -24,7 +24,11 @@ public sealed record Stripes(
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    public EffectNeeds Needs => Speed is 0f ? EffectNeeds.None : Clock.Needs;
+    public EffectNeeds Needs
+        => Speed switch {
+            0f => EffectNeeds.None,
+            _ => Clock.Needs,
+        };
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
         => from colors in RampTable.Levels(Colors, context.Working)
