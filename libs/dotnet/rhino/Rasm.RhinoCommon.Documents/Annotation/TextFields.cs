@@ -18,15 +18,16 @@ public closed record FieldRun {
 }
 
 public closed record TitleSource {
-    public virtual Option<string> Key => None;
+    public Option<string> Key
+        => this switch {
+            DocumentText { Stored: var stored } => stored,
+            LayoutText { Stored: var stored } => stored,
+            PageName or SheetFact => None,
+        };
 
-    public sealed record DocumentText(string Stored) : TitleSource {
-        public override Option<string> Key => Stored;
-    }
+    public sealed record DocumentText(string Stored) : TitleSource;
 
-    public sealed record LayoutText(string Stored) : TitleSource {
-        public override Option<string> Key => Stored;
-    }
+    public sealed record LayoutText(string Stored) : TitleSource;
 
     public sealed record PageName : TitleSource;
 
@@ -91,15 +92,22 @@ public static class FieldFormulas {
     public static IO<string> Format(RhinoDoc doc, string text, Option<RhinoObject> obj = default, Option<RhinoObject> topParent = default, Option<InstanceObject> immediateParent = default)
         => Products.Accepted(() => (TextFields.TryFormat(text, doc, obj.ValueUnsafe(), topParent.ValueUnsafe(), immediateParent.ValueUnsafe(), out string result), result));
 
-    public static IO<Seq<Option<string>>> Parse(RhinoDoc doc, Seq<FieldRun> runs)
-        => from evaluators in IO.pure(runs.Filter(static run => run is FieldRun.Evaluator).Strict())
-           from values in evaluators.IsEmpty
-               ? IO.pure(Seq<Option<string>>())
-               : Products.Accepted(() => (TextFields.TryParse(Text(evaluators), doc, out List<string> parsed), parsed))
-                   .Map(static parsed => toSeq(parsed).Map(static value => Optional(value).Filter(static text => text is not "####")).Strict())
-           from aligned in IO.lift(Fault.Unless(values.Count == evaluators.Count, RhinoReason.Mismatched, (Fields: evaluators.Count, Values: values.Count)))
-           select runs.Zip(runs.Scan(0, static (count, run) => count + (run is FieldRun.Evaluator ? 1 : 0)), (run, at) => run switch {
-               FieldRun.Literal { Text: var text } => Some(text),
-               FieldRun.Evaluator => values[at],
-           }).Strict();
+    public static IO<Seq<Option<string>>> Parse(RhinoDoc doc, Seq<FieldRun> runs) {
+        Seq<FieldRun> evaluators = runs.Choose(static run => run switch {
+            FieldRun.Evaluator => Some(run),
+            FieldRun.Literal => Option<FieldRun>.None,
+        }).Strict();
+        return from values in evaluators.IsEmpty
+                   ? IO.pure(Seq<Option<string>>())
+                   : Products.Accepted(() => (TextFields.TryParse(Text(evaluators), doc, out List<string> parsed), parsed))
+                       .Map(static parsed => toSeq(parsed).Map(static value => Optional(value).Filter(static text => text is not "####")).Strict())
+               from aligned in IO.lift(Fault.Unless(values.Count == evaluators.Count, RhinoReason.Mismatched, (Fields: evaluators.Count, Values: values.Count)))
+               select runs.Zip(runs.Scan(0, static (total, run) => run switch {
+                   FieldRun.Evaluator => total + 1,
+                   FieldRun.Literal => total,
+               }), (run, at) => run switch {
+                   FieldRun.Literal { Text: var text } => Some(text),
+                   FieldRun.Evaluator => values[at],
+               }).Strict();
+    }
 }

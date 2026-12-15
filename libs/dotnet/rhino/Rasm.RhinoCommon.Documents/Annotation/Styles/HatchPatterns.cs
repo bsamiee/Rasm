@@ -56,8 +56,7 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
                  (pattern.FillType, pattern.PatternUnitSystem, pattern.AlwaysModelDistances, pattern.Description) = (HatchPatternFillType.Lines, UnitSystem.Millimeters, false, "");
                  pattern.DeleteAllUserStrings();
              })
-             let lines = Seq(line)
-             from lined in IO.lift(Fault.Unless(pattern.SetHatchLines(lines) == lines.Count, RhinoReason.Declined, (nameof(HatchPattern.SetHatchLines), lines.Count)))
+             from lined in IO.lift(Fault.Unless(pattern.SetHatchLines([line]) is 1, RhinoReason.Declined, nameof(HatchPattern.SetHatchLines)))
              select lined).Bracket())]);
 
     // --- [PREVIEW]
@@ -82,11 +81,11 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
     // --- [DEFAULTS]
 
     public static IO<int> FromDefaults(RhinoDoc doc, string name)
-        => Table.Find(doc, new ComponentRef<HatchPattern>.ByName(name))
-            .Map(static live => live.Index)
-            | @catch(static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason.Exists(static reason => reason == RhinoReason.Missing), error =>
+        => IO.lift(() => Optional(doc.HatchPatterns.FindName(name)).Filter(static live => !live.IsDeleted))
+            .Bind(found => found.Map(static live => IO.pure(live.Index)).IfNone(() =>
                 (from defaults in Products.Acquired(Products.Many(HatchPattern.GetDefaultHatchPatterns))
-                 from held in IO.lift(defaults.Find(row => Table.Names.Equals(row.Name, name)).ToFin(error))
+                 from held in IO.lift(defaults.Find(row => Table.Names.Equals(row.Name, name)).ToFin(Fault.Of(RhinoReason.Missing, name)))
                  from added in Table.Put(doc, Some<ComponentRef<HatchPattern>>(new ComponentRef<HatchPattern>.ByName(held.Name)), Table.Copied(held).Edits)
-                 select added.Index).Bracket());
+                 select added.Index).Bracket()))
+            .OnMainThread;
 }

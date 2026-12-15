@@ -28,7 +28,7 @@ public static class Annotations {
     public static IO<T> Create<T>(
         RhinoDoc doc, Func<DimensionStyle, T?> create, Option<ComponentRef<DimensionStyle>> style = default, Seq<Step<DimensionStyle>> overrides = default,
         [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : AnnotationBase
-        => style.Match(Some: address => address.Find(doc.DimStyles), None: () => IO.lift(() => doc.DimStyles.Current)).Bind(parent => Products.Transfer(() => create(parent), made =>
+        => style.Map(address => DimensionStyles.Table.Find(doc, address)).IfNone(() => DimensionStyles.Table.Current(doc)).Bind(parent => Products.Transfer(() => create(parent), made =>
             Products.Of(() => made, member, line).Bind(valid => unless(overrides.IsEmpty, DimensionStyles.Override(doc, valid, overrides)).As().Map(_ => valid)), member, line));
 
     public static IO<Guid> Add(RhinoDoc doc, AnnotationBase annotation, Option<AnnotationSpace> space = default)

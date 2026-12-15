@@ -50,16 +50,17 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
 
     protected override Option<Func<RhinoDoc, int>> Unused => Some<Func<RhinoDoc, int>>(static doc => doc.DimStyles.PurgeUnused());
 
-    protected override Func<DimensionStyle, bool> InUse(RhinoDoc doc)
-        => map(toHashSet(ObjectTarget.All.Every(ObjectType.Annotation | ObjectType.ClipPlane).Settings
-                .Bind(settings => Conversions.Rows(doc.Objects.GetObjectList(settings)))
-                .Choose(static user => user switch {
-                    AnnotationObjectBase annotation => Some(annotation.AnnotationGeometry.DimensionStyleId),
-                    ClippingPlaneObject plane => Some(plane.ClippingPlaneGeometry.DimensionStyleId),
-                    _ => Option<Guid>.None,
-                })), used =>
-            map(Live(doc).ToLookup(static style => style.ParentId, static style => style.Id), children =>
-                (DimensionStyle row) => used.Contains(row.Id) || row.Index == doc.DimStyles.CurrentIndex || children[row.Id].Any(child => doc.DimStyles.Find(child, ignoreDeleted: true) is not null)));
+    protected override Func<DimensionStyle, bool> InUse(RhinoDoc doc) {
+        HashSet<Guid> used = toHashSet(ObjectTarget.All.Every(ObjectType.Annotation | ObjectType.ClipPlane).Settings
+            .Bind(settings => Conversions.Rows(doc.Objects.GetObjectList(settings)))
+            .Choose(static user => user switch {
+                AnnotationObjectBase annotation => Some(annotation.AnnotationGeometry.DimensionStyleId),
+                ClippingPlaneObject plane => Some(plane.ClippingPlaneGeometry.DimensionStyleId),
+                _ => Option<Guid>.None,
+            }));
+        ILookup<Guid, Guid> children = Live(doc).ToLookup(static style => style.ParentId, static style => style.Id);
+        return row => used.Contains(row.Id) || row.Index == doc.DimStyles.CurrentIndex || children[row.Id].Any(child => doc.DimStyles.Find(child, ignoreDeleted: true) is not null);
+    }
 
     // --- [SOURCES]
 

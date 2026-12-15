@@ -47,7 +47,6 @@ public sealed record StylePlan(
     Seq<RowPlan<SectionStyle, RowSpec<SectionStyle>>> SectionStyles, Seq<RowPlan<DimensionStyle, RowSpec<DimensionStyle>>> DimensionStyles);
 
 [SmartEnum<string>]
-[KeyMemberEqualityComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 internal sealed partial class StyleFile {
     public static readonly StyleFile Model = new(".3dm", static (doc, path) =>
         from native in IO.lift(() => (Read: SectionStyle.ReadFromFile(path.To(), out SectionStyle[] styles, out HatchPattern[] patterns), Styles: styles, Patterns: patterns))

@@ -23,7 +23,10 @@ public closed record PlannedMember {
 public closed record PlannedDefinition(DefinitionMetadata Metadata) {
     internal Seq<string> Nested
         => this switch {
-            Embedded embedded => embedded.Members.Choose(static member => member is PlannedMember.Instance nested ? Some(nested.Definition) : None),
+            Embedded embedded => embedded.Members.Choose(static member => member switch {
+                PlannedMember.Instance { Definition: var nested } => Some(nested),
+                PlannedMember.Shape => None,
+            }),
             FromFile => [],
         };
 
@@ -62,10 +65,18 @@ public static class Plans {
            from nesting in DefinitionGraph.Read(doc)
            from written in steps.MapM(step => Pending(doc, step).Map(write => write.Map(held => (Step: step, Write: held))))
            let placed = planned.Bind(static spec => spec.Nested).ToHashSet(StringComparer.OrdinalIgnoreCase)
-           let stale = toHashMap(steps.Choose(step => step is RowPlan<InstanceDefinition, PlannedDefinition>.Remove remove && !placed.Contains(remove.Row.Name) ? Some((remove.Row.Id, remove)) : None))
+           let stale = toHashMap(steps.Choose(step => step switch {
+               RowPlan<InstanceDefinition, PlannedDefinition>.Remove remove when !placed.Contains(remove.Row.Name) => Some((remove.Row.Id, remove)),
+               RowPlan<InstanceDefinition, PlannedDefinition>.Remove or RowPlan<InstanceDefinition, PlannedDefinition>.Create
+                   or RowPlan<InstanceDefinition, PlannedDefinition>.Change or RowPlan<InstanceDefinition, PlannedDefinition>.Order => None,
+           }))
            let rewritten = prune == Some(Prune.Purge)
                ? HashSet<Guid>()
-               : toHashSet(steps.Choose(static step => step is RowPlan<InstanceDefinition, PlannedDefinition>.Change { Spec: PlannedDefinition.Embedded } change ? Some(change.Row.Id) : None))
+               : toHashSet(steps.Choose(static step => step switch {
+                   RowPlan<InstanceDefinition, PlannedDefinition>.Change { Row: var row, Spec: PlannedDefinition.Embedded } => Some(row.Id),
+                   RowPlan<InstanceDefinition, PlannedDefinition>.Change or RowPlan<InstanceDefinition, PlannedDefinition>.Create
+                       or RowPlan<InstanceDefinition, PlannedDefinition>.Remove or RowPlan<InstanceDefinition, PlannedDefinition>.Order => None,
+               }))
            let removed = nesting.Removable(toHashSet(stale.Keys), rewritten).Choose(stale.Find)
                .Map(remove => (Step: (RowPlan<InstanceDefinition, PlannedDefinition>)remove, Write: Removed(doc, remove).Map(static row => new RowChanges { Removed = [row] })))
            select (written.Somes() + removed).Strict();
@@ -83,13 +94,12 @@ public static class Plans {
 
     // --- [ORDER]
 
-    private static Fin<Seq<PlannedDefinition>> Ordered(Seq<PlannedDefinition> planned)
-        => map(planned.Bind(static row => row.Nested.Map(nested => (Nested: nested, Parent: row.Metadata.Name)))
-                .ToLookup(static pair => pair.Nested, static pair => pair.Parent, StringComparer.OrdinalIgnoreCase), parents =>
-            map(toHashMap(planned.Map(static row => (row.Metadata.Name, row))), named => planned.Map(static row => row.Metadata.Name)
-                .ToBidirectionalGraph(name => parents[name].Select(parent => new SEquatableEdge<string>(name, parent)), allowParallelEdges: false)
-                .SourceFirst(static cycle => Fault.Of(RhinoReason.Repeated, cycle))
-                .Map(order => order.Map(name => named[name]).Strict())));
+    private static Fin<Seq<PlannedDefinition>> Ordered(Seq<PlannedDefinition> planned) {
+        ILookup<string, PlannedDefinition> parents = planned.Bind(static row => row.Nested.Map(nested => (Nested: nested, Parent: row)))
+            .ToLookup(static pair => pair.Nested, static pair => pair.Parent, StringComparer.OrdinalIgnoreCase);
+        return planned.ToBidirectionalGraph(row => parents[row.Metadata.Name].Select(parent => new SEquatableEdge<PlannedDefinition>(row, parent)), allowParallelEdges: false)
+            .SourceFirst(static cycle => Fault.Of(RhinoReason.Repeated, cycle.Map(static row => row.Metadata.Name).Strict()));
+    }
 
     // --- [CHANGES]
 

@@ -97,7 +97,8 @@ public static class Links {
     private static IO<LinkReading> Read(LinkedModel model)
         => model switch {
             LinkedModel.Opened { Document: var serial } => IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial))
-                .Map(doc => new LinkReading(doc.ModelUnits, None, Linked(model, Conversions.Present(doc.Path), doc.FindFile, doc.InstanceDefinitions.GetList(ignoreDeleted: true)))),
+                .Map(doc => new LinkReading(doc.ModelUnits, None, Linked(model, Conversions.Present(doc.Path), doc.FindFile, doc.InstanceDefinitions.GetList(ignoreDeleted: true))))
+                .OnMainThread,
             LinkedModel.Stored { Path: var stored } => IO.lift(FilePath.From(stored)).Bind(path => Archives.Use(
                 new ArchiveSource.Located(path) {
                     Filter = Some((Tables: File3dm.TableTypeFilter.InstanceDefinition | File3dm.TableTypeFilter.Settings, Objects: File3dm.ObjectTypeFilter.InstanceReference)),
@@ -132,7 +133,7 @@ public static class Links {
                 .Map(found => Relink(doc, definition, found, definition.UpdateType, definition.LayerStyle, style)),
             (LinkRepair.Reload, _) => Conversions.Present(definition.ArchiveFileStatus.Outdated, Products.Accepted(() => doc.InstanceDefinitions.RefreshLinkedBlock(definition))),
         })
-            .Bind(static write => write.Match(Some: static held => held.Map(static _ => true), None: static () => IO.pure(false)));
+            .Bind(static write => write.Traverse(static held => held).As().Map(static wrote => wrote.IsSome));
 
     internal static IO<Unit> Relink(RhinoDoc doc, InstanceDefinition definition, FilePath path, InstanceDefinitionUpdateType type, InstanceDefinitionLayerStyle style, PathStyle paths)
         => (from beside in IO.lift(() => paths.Beside(doc, path))
