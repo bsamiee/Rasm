@@ -279,7 +279,7 @@ public struct RichTextEditor: View {
     private var isDisabledBar: Bool {
         switch storage {
         case .binding: !isEnabled
-        case .session(let session): !isEnabled || session.hasActiveInput
+        case .session(let session): !isEnabled || session.document.hasActiveInput
         }
     }
 

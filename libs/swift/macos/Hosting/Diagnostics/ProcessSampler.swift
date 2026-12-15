@@ -35,14 +35,17 @@ package enum ProcessSampler: Sendable {
 
     package static func samples(of process: ProcessInstance, since earliest: Date = .distantPast, in directory: URL? = nil, configuration: Configuration = .init()) throws(HostingError) -> [URL] {
         let reports = directory ?? self.directory(for: process, configuration: configuration)
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey]
+        let suffix = "." + configuration.fileExtension
         let written: [(report: URL, at: Date)] = try HostingError.catching(at: reports) {
             try reports.ifPresent {
-                try FileManager.default.contentsOfDirectory(at: reports, includingPropertiesForKeys: [.contentModificationDateKey]).compactMap { report in
-                    try report.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate.map { at in (report, at) }
+                try FileManager.default.contentsOfDirectory(at: reports, includingPropertiesForKeys: Array(keys)).filter { $0.lastPathComponent.hasSuffix(suffix) }.compactMap { report in
+                    let values = try report.resourceValues(forKeys: keys)
+                    return values.isRegularFile == true ? values.contentModificationDate.map { at in (report, at) } : nil
                 }
             } ?? []
         }
-        return written.filter { sample in sample.at >= earliest }.sorted(using: KeyPathComparator(\.at, order: .reverse)).map(\.report)
+        return written.filter { sample in sample.at >= earliest }.sorted { first, second in (first.at, first.report.lastPathComponent) > (second.at, second.report.lastPathComponent) }.map(\.report)
     }
 
     package static func sample(_ process: ProcessInstance, for duration: Duration, in directory: URL? = nil, configuration: Configuration = .init()) async throws(HostingError) -> URL {

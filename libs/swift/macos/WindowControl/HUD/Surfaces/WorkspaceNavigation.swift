@@ -19,17 +19,6 @@ struct StripEdgePeek: Hashable, Sendable {
 }
 
 public struct WorkspaceNavigationConfiguration: Codable, Equatable, Sendable {
-    public struct Defaults: Hashable, Codable, Sendable {
-        public static let standard = Self()
-
-        public var peekSize: CGFloat = 1
-        public var marginRatio: CGFloat = 0.08
-        public var hitOutset: CGFloat = 6
-        public var hdrBoost: Float = 0.15
-
-        public init() {}
-    }
-
     public var tabHeight: CGFloat?
     public var peekSize: CGFloat
     public var marginRatio: CGFloat
@@ -39,8 +28,8 @@ public struct WorkspaceNavigationConfiguration: Codable, Equatable, Sendable {
     public var hdrBoost: Float
 
     public init(
-        tabHeight: CGFloat? = nil, peekSize: CGFloat = Defaults.standard.peekSize, marginRatio: CGFloat = Defaults.standard.marginRatio, hitOutset: CGFloat = Defaults.standard.hitOutset,
-        indicatorColor: PerceptualColor? = nil, rimColor: PerceptualColor? = nil, hdrBoost: Float = Defaults.standard.hdrBoost
+        tabHeight: CGFloat? = nil, peekSize: CGFloat = 1, marginRatio: CGFloat = 0.08, hitOutset: CGFloat = 6, indicatorColor: PerceptualColor? = nil, rimColor: PerceptualColor? = nil,
+        hdrBoost: Float = 0.15
     ) {
         self.tabHeight = tabHeight
         self.peekSize = peekSize

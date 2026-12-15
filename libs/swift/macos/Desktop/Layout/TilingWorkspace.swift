@@ -13,11 +13,11 @@ public enum DropZone: Hashable, Codable, Sendable {
 
     // --- [GEOMETRY]
 
-    package static let centerHalfFraction = 0.25
+    public static let centerHalfFraction: CGFloat = 0.25
 
-    public init(at point: CGPoint, in rect: CGRect, center: Self = .centerSwap) {
+    public init(at point: CGPoint, in rect: CGRect, center: Self = .centerSwap, centerHalfFraction: CGFloat = DropZone.centerHalfFraction) {
         let (x, y) = ((point.x - rect.minX) / rect.width, (point.y - rect.minY) / rect.height)
-        let inCenter = abs(x - 0.5) <= Self.centerHalfFraction && abs(y - 0.5) <= Self.centerHalfFraction
+        let inCenter = max(abs(x - 0.5), abs(y - 0.5)) <= min(0.5, max(0, centerHalfFraction))
         self =
             switch (rect.width > 0 && rect.height > 0, inCenter, y < x, y < 1 - x) {
             case (false, _, _, _): .centerSwap
@@ -146,7 +146,7 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
     }
 
     private static func normalizedLeaf(_ members: [WindowID], mruOrder: [WindowID], activeIndex: Int, retaining includes: (WindowID) -> Bool, limit: Int) -> Self? {
-        let retained = Array(members.filter(includes).uniqued().prefix(limit))
+        let retained = Array(members.filter(includes).uniqued().prefix(max(0, limit)))
         let allowed = Set(retained)
         let order = Array(chain(members.dropFirst(Swift.min(Swift.max(activeIndex, 0), max(0, members.count - 1))).prefix(1), chain(mruOrder, retained)).lazy.filter(allowed.contains).uniqued())
         return order.first.map { active in .leaf(members: retained, mruOrder: order, activeIndex: retained.firstIndex(of: active) ?? 0) }
@@ -688,6 +688,7 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
         case (_, _, _, true): return .unchanged
         case (.centerSwap, _, .floating, _): return .refused(.unavailableSource)
         case (.centerSwap, _, _, _): edited = with(root: root?.swapping(id, with: target))
+        case (.centerStack, let members?, .floating, _) where members.contains(id): edited = settingState(.tiled, for: id)
         case (.centerStack, let members?, _, _) where members.contains(id): return .unchanged
         case (.centerStack, let members?, _, _) where members.count >= maxLeafMembers: return .refused(.stackCapacity)
         case (.centerStack, _, _, _): edited = relocating(id, beside: target) { leaf in leaf.focusing(id) }
@@ -714,32 +715,15 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
 extension TilingWorkspace: Codable where WindowID: Codable {
     private enum CodingKeys: String, CodingKey {
         case root
-        case states
+        case overrides = "states"
         case frozenFocus
         case maxLeafMembers
-        case floating
-        case policy
     }
-
-    private struct Policy: Decodable { let maxLeafMembers: Int }
 
     public init(from decoder: any Decoder) throws(DecodingError) {
         let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
-        let maxLeafMembers =
-            switch try fields.decodeField(forKey: .maxLeafMembers, as: Int?.self) {
-            case let stated?: stated
-            case nil: try fields.decodeField(forKey: .policy, as: Policy?.self)?.maxLeafMembers ?? 32
-            }
         try self.init(
-            root: fields.decodeField(forKey: .root), floating: fields.decodeField(forKey: .floating, as: Set<WindowID>?.self) ?? [], maxLeafMembers: maxLeafMembers,
-            states: fields.decodeField(forKey: .states, as: [WindowID: MemberState]?.self) ?? [:], frozenFocus: fields.decodeField(forKey: .frozenFocus))
-    }
-
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encodeField(root, forKey: .root)
-        try fields.encodeField(overrides, forKey: .states)
-        try fields.encodeField(frozenFocus, forKey: .frozenFocus)
-        try fields.encodeField(maxLeafMembers, forKey: .maxLeafMembers)
+            root: fields.decodeField(forKey: .root), maxLeafMembers: fields.decodeField(forKey: .maxLeafMembers), states: fields.decodeField(forKey: .overrides),
+            frozenFocus: fields.decodeField(forKey: .frozenFocus))
     }
 }

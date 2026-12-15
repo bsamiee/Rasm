@@ -68,7 +68,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private var settings: WindowSettings.Overlays
     private var lockScreen: LockScreenSpace?
     private lazy var managedPanels = NSHashTable<GlassVariantPanel>.weakObjects()
-    private lazy var radial = RadialMenuOverlayController(configuration: settings.radial, makePanel: makePanel, spaceBinder: bindSpace, onTap: { [send] in send(.radialCycleAdvance) })
+    private lazy var radial = RadialMenuOverlayController(configuration: settings.radial, makePanel: makePanel, spaceBinder: bindSpace, onTap: { [send] in send(.input(.radialCycleAdvance)) })
     private lazy var zonePreview = ZonePreviewOverlayController(configuration: settings.zones, makePanel: makePanel, spaceBinder: bindSpace)
     private lazy var focusBorder = FocusBorderOverlayController(configuration: settings.focusBorder, makePanel: makePanel, spaceBinder: bindSpace)
     private var navigation: [UUID: WorkspaceNavigationController] = [:]
@@ -134,7 +134,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
             }
         let items = captures.isEmpty ? items : proxyPaintOrder(items, on: connection)
         let canvas = items.reduce(CGRect.null) { bounds, item in bounds.union(item.proxy.bounds).union(item.proxy.targetBounds) }
-        let animation = ProxyAnimatorController(strategy: strategy, style: WindowProxyPassInput(style: settings.proxy), captures: captures, makePanel: makePanel, spaceBinder: bindSpace)
+        let animation = ProxyAnimatorController(strategy: strategy, style: settings.proxy, captures: captures, makePanel: makePanel, spaceBinder: bindSpace)
         let animationResult = await Result { () async throws(WindowServerError) in
             try await WindowServerError.catching {
                 try await policy.timings(clock: self.clock).prefix(while: { !items.isEmpty && !$0.isFinal }).forEach { timing in

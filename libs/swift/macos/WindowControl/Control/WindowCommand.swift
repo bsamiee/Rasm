@@ -8,13 +8,6 @@ public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@TaggedCodable public enum DisplaySelector: Hashable, Sendable {
-    case next
-    case previous
-    case direction(direction: DisplayDirection)
-    case index(slot: Int)
-}
-
 @TaggedCodable public enum SpaceSelector: Hashable, Sendable {
     case next
     case previous
@@ -209,16 +202,7 @@ public struct GridCell: Hashable, Codable, Sendable {
 }
 
 @TaggedCodable public enum PlacementPreset: Hashable, Sendable {
-    // --- [DEFAULTS]
-
-    public struct Defaults: Hashable, Codable, Sendable {
-        public static let standard = Self()
-
-        public var almostMaximizeMargin = 0.05
-        public var sidebarFraction = 0.22
-
-        public init(almostMaximizeMargin: Double = 0.05, sidebarFraction: Double = 0.22) { (self.almostMaximizeMargin, self.sidebarFraction) = (almostMaximizeMargin, sidebarFraction) }
-    }
+    // --- [TYPES]
 
     public struct CatalogEntry: Hashable, Sendable {
         public let id: String
@@ -270,10 +254,10 @@ public struct GridCell: Hashable, Codable, Sendable {
     public static let leftThreeFourths: Self = .grid(cell: GridCell(columns: 4, rows: 1, column: 0, columnSpan: 3))
     public static let centerThreeFourths: Self = .grid(cell: GridCell(columns: 8, rows: 1, column: 1, columnSpan: 6))
     public static let rightThreeFourths: Self = .grid(cell: GridCell(columns: 4, rows: 1, column: 1, columnSpan: 3))
-    public static let almostMaximize: Self = .inset(margin: Defaults.standard.almostMaximizeMargin)
+    public static let almostMaximize: Self = .inset(margin: 0.05)
     public static let maximizeWidth: Self = .maximizeAxis(axis: .horizontal)
     public static let maximizeHeight: Self = .maximizeAxis(axis: .vertical)
-    public static let todo: Self = .edgeBand(edge: .right, fraction: Defaults.standard.sidebarFraction)
+    public static let rightSidebar: Self = .edgeBand(edge: .right, fraction: 0.22)
     public static let center: Self = .anchor(anchor: .center)
     public static let macOSCenter: Self = .anchor(anchor: .macOSCenter)
     public static let doubleWidth: Self = .scale(axis: .horizontal, factor: 2)
@@ -312,9 +296,10 @@ public struct GridCell: Hashable, Codable, Sendable {
             + matrix(rows: twoRows, columns: fourCols, suffix: "eighth") + matrix(rows: threeRows, columns: threeCols, suffix: "ninth") + matrix(rows: threeRows, columns: fourCols, suffix: "twelfth")
             + matrix(rows: fourRows, columns: fourCols, suffix: "sixteenth") + strips(["first", "second", "third", "fourth", "fifth", "last"], suffix: "vertical-sixth")
             + strips(["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "last"], suffix: "vertical-eighth") + [
-                entry("maximize", .maximize), entry("almost-maximize", .almostMaximize), entry("maximize-width", .maximizeWidth), entry("maximize-height", .maximizeHeight), entry("todo", .todo),
-                entry("center", .center), entry("macos-center", .macOSCenter, title: "macOS Center"), entry("reasonable-size", .reasonableSize), entry("fill", .fill, title: "Fill Empty Space"),
-                entry("double-width", .doubleWidth), entry("double-height", .doubleHeight), entry("halve-width", .halveWidth), entry("halve-height", .halveHeight)
+                entry("maximize", .maximize), entry("almost-maximize", .almostMaximize), entry("maximize-width", .maximizeWidth), entry("maximize-height", .maximizeHeight),
+                entry("right-sidebar", .rightSidebar), entry("center", .center), entry("macos-center", .macOSCenter, title: "macOS Center"), entry("reasonable-size", .reasonableSize),
+                entry("fill", .fill, title: "Fill Empty Space"), entry("double-width", .doubleWidth), entry("double-height", .doubleHeight), entry("halve-width", .halveWidth),
+                entry("halve-height", .halveHeight)
             ]
     }()
 
@@ -442,7 +427,7 @@ public final class RulePattern: RawRepresentable, Hashable, Codable, Sendable {
 
 public struct WindowRuleOutcome: Hashable, Codable, Sendable {
     public let displayIndex: Int?
-    public let spaceIndex: Int?
+    public let workspaceSlot: Tagged<VirtualWorkspace, Int>?
     public let zoneIndex: Int?
     public let manageFloating: Bool?
     public let stickyAcrossSpaces: Bool?
@@ -452,10 +437,10 @@ public struct WindowRuleOutcome: Hashable, Codable, Sendable {
     public let isOneShot: Bool
 
     public init(
-        displayIndex: Int? = nil, spaceIndex: Int? = nil, zoneIndex: Int? = nil, manageFloating: Bool? = nil, stickyAcrossSpaces: Bool? = nil, opacity: Double? = nil, scratchpadName: String? = nil,
-        command: WindowCommand? = nil, isOneShot: Bool = false
+        displayIndex: Int? = nil, workspaceSlot: Tagged<VirtualWorkspace, Int>? = nil, zoneIndex: Int? = nil, manageFloating: Bool? = nil, stickyAcrossSpaces: Bool? = nil, opacity: Double? = nil,
+        scratchpadName: String? = nil, command: WindowCommand? = nil, isOneShot: Bool = false
     ) {
-        (self.displayIndex, self.spaceIndex, self.zoneIndex) = (displayIndex, spaceIndex, zoneIndex)
+        (self.displayIndex, self.workspaceSlot, self.zoneIndex) = (displayIndex, workspaceSlot, zoneIndex)
         (self.manageFloating, self.stickyAcrossSpaces, self.opacity) = (manageFloating, stickyAcrossSpaces, opacity)
         (self.scratchpadName, self.command, self.isOneShot) = (scratchpadName, command, isOneShot)
     }
@@ -480,8 +465,8 @@ public struct WindowRule: Identifiable, Hashable, Codable, Sendable {
     // --- [MATCHING]
 
     public func matches(_ target: RuleTarget) -> Bool {
-        let texts: [String?] = [target.appBundleID, target.title, target.role, target.subrole]
-        return zip([appBundlePattern, titlePattern, rolePattern, subrolePattern], texts).allSatisfy { pattern, text in pattern?.matches(text) ?? true }
+        (appBundlePattern?.matches(target.appBundleID) ?? true) && (titlePattern?.matches(target.title) ?? true) && (rolePattern?.matches(target.role) ?? true)
+            && (subrolePattern?.matches(target.subrole) ?? true)
     }
 }
 

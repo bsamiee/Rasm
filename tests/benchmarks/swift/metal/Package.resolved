@@ -1,5 +1,5 @@
 {
-  "originHash" : "1c3907c6fc02ac73cb566aabd8dc8fb48126b39d5fd4c2807112a1a4b3079d91",
+  "originHash" : "a551b055d25cea4dc8c73c3c5735c3939ee56d0d9243138081ddfee8c989dd97",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -87,8 +87,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/pointfreeco/swift-case-paths",
       "state" : {
-        "revision" : "8cf1baa777366e5f4bf911a5fb653da5a7b121f2",
-        "version" : "1.11.0"
+        "revision" : "62b28ae0c444549f8a9ea398fbe3d809937737e8"
       }
     },
     {

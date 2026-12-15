@@ -91,16 +91,16 @@ package struct SurfaceTransitionSample: Equatable, Sendable {
         }
     }
 
-    func animate(window: NSWindow, phase: SurfaceTransitionPhase, configuration: SurfaceTransitionConfiguration, anchorAtTop: Bool = false, onComplete: (@MainActor () -> Void)? = nil) {
-        let interruption = active.flatMap { transition in transition.window === window ? SurfaceTransitionSample(opacity: window.alphaValue, scale: transition.scale) : nil }
+    func animate(window: NSWindow?, phase: SurfaceTransitionPhase, configuration: SurfaceTransitionConfiguration, anchorAtTop: Bool = false, onComplete: (@MainActor () -> Void)? = nil) {
+        let interruption = window.flatMap { window in active.flatMap { $0.window === window ? SurfaceTransitionSample(opacity: window.alphaValue, scale: $0.scale) : nil } }
         cancel()
 
         let duration = configuration.duration(for: phase)
-        let final = SurfaceTransitionMath.interpolate(phase: phase, progress: 1, configuration: configuration)
+        let final = configuration.sample(phase: phase, progress: 1)
 
-        switch window.screen ?? NSScreen.main {
-        case let screen? where duration > 0:
-            let initial = interruption ?? SurfaceTransitionMath.interpolate(phase: phase, progress: 0, configuration: configuration)
+        switch (window, duration > 0 ? window.flatMap { $0.screen ?? NSScreen.main } : nil) {
+        case (let window?, let screen?):
+            let initial = interruption ?? configuration.sample(phase: phase, progress: 0)
             let id = UUID()
             let start = CACurrentMediaTime()
             let content = window.contentView
@@ -128,7 +128,7 @@ package struct SurfaceTransitionSample: Equatable, Sendable {
             pacer.attach(to: screen)
 
         default:
-            window.alphaValue = final.opacity
+            window?.alphaValue = final.opacity
             onComplete?()
         }
     }
@@ -166,13 +166,10 @@ extension SurfaceTransitionSample {
     fileprivate func interpolated(toward end: Self, fraction: Double) -> Self { Self(opacity: opacity + (end.opacity - opacity) * fraction, scale: scale + (end.scale - scale) * CGFloat(fraction)) }
 }
 
-package enum SurfaceTransitionMath: Sendable {
-    package static func interpolate(phase: SurfaceTransitionPhase, progress: Double, configuration: SurfaceTransitionConfiguration) -> SurfaceTransitionSample {
-        let (initial, final): (SurfaceTransitionSample, SurfaceTransitionSample) =
-            switch phase {
-            case .opening: (SurfaceTransitionSample(opacity: 0, scale: configuration.closedScale), SurfaceTransitionSample(opacity: 1, scale: 1))
-            case .closing: (SurfaceTransitionSample(opacity: 1, scale: 1), SurfaceTransitionSample(opacity: 0, scale: configuration.closedScale))
-            }
-        return initial.interpolated(toward: final, fraction: configuration.curve.value(at: min(max(progress, 0), 1)))
+extension SurfaceTransitionConfiguration {
+    func sample(phase: SurfaceTransitionPhase, progress: Double) -> SurfaceTransitionSample {
+        let fraction = curve.value(at: min(max(progress, 0), 1))
+        let opacity = phase == .opening ? fraction : 1 - fraction
+        return SurfaceTransitionSample(opacity: opacity, scale: closedScale.addingProduct(1 - closedScale, CGFloat(opacity)))
     }
 }

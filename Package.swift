@@ -103,15 +103,14 @@ let exported: [(target: Target, suite: [String]?)] = [
     (
         library(
             "Rendering", "libs/swift/graphics/Rendering",
-            ["Color", "Concurrency", "Containers", "Denoising", "Encoding", "Host", "ImagingLayout", "ShadingLayout", "VectorLayout", "Algorithms", "DequeModule", "OrderedCollections", "Tagged"],
-            exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin", "MetalShaderPlugin"]),
-        ["Encoding", "ImagingLayout", "ShadingLayout", "VectorLayout", "Clocks", "Tagged"]
+            [
+                "Color", "Concurrency", "Containers", "Denoising", "Encoding", "Host", "ImagingLayout", "ShadingLayout", "VectorLayout", "Algorithms", "AsyncAlgorithms", "DequeModule",
+                "OrderedCollections", "Tagged"
+            ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin", "MetalShaderPlugin"]), ["Encoding", "ImagingLayout", "ShadingLayout", "VectorLayout", "Tagged"]
     ), (library("Concurrency", "libs/swift/system/Concurrency", ["DequeModule"]), ["Clocks"]),
     (library("Files", "libs/swift/system/Files", ["Concurrency", "Encoding", "AsyncAlgorithms", "CasePaths", "CasePathsCore"]), ["Encoding", "Clocks"]),
-    (
-        library("Processes", "libs/swift/system/Processes", ["CDarwin", "Concurrency", "Encoding", "Files", "CasePaths", "Subprocess"], linker: [.linkedLibrary("bsm")]),
-        ["Encoding", "Clocks", "Subprocess"]
-    ), (library("Host", "libs/swift/system/Host", ["CDarwin", "Concurrency", "Encoding", "Processes", "AsyncAlgorithms", "CasePaths", "OrderedCollections"]), ["CDarwin", "Encoding", "Processes"]),
+    (library("Processes", "libs/swift/system/Processes", ["CDarwin", "Concurrency", "Encoding", "Files", "CasePaths", "Subprocess"], linker: [.linkedLibrary("bsm")]), ["Encoding", "Subprocess"]),
+    (library("Host", "libs/swift/system/Host", ["CDarwin", "Concurrency", "Encoding", "Processes", "AsyncAlgorithms", "CasePaths", "OrderedCollections"]), ["CDarwin", "Encoding", "Processes"]),
     (
         library(
             "JSONRPC", "libs/swift/network/JSONRPC",
@@ -130,11 +129,7 @@ let exported: [(target: Target, suite: [String]?)] = [
             [
                 "Applications", "Concurrency", "Containers", "Encoding", "Files", "Host", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Configuration", "CoreMetrics",
                 "Instrumentation", "Logging", "OTel", "OTelSemanticConventions", "OrderedCollections", "ServiceLifecycle", "Sparkle", "Subprocess", "Tracing", "UnixSignals"
-            ]),
-        [
-            "Applications", "Encoding", "Files", "Processes", "CasePathsCore", "Clocks", "Configuration", "InMemoryLogging", "InMemoryTracing", "Instrumentation", "Logging", "OTel",
-            "ServiceLifecycle", "Tracing"
-        ]
+            ]), ["Encoding", "Files", "Processes", "CasePathsCore", "Configuration", "InMemoryLogging", "InMemoryTracing", "Instrumentation", "Logging", "OTel", "ServiceLifecycle", "Tracing"]
     ),
     (
         library("Desktop", "libs/swift/macos/Desktop", ["Concurrency", "Encoding", "Host", "Keyboard", "Algorithms", "AsyncAlgorithms", "CasePaths", "OrderedCollections", "Tagged"]),
@@ -146,7 +141,7 @@ let exported: [(target: Target, suite: [String]?)] = [
             [
                 "Concurrency", "Desktop", "Encoding", "Files", "MacOSSPI", "Privacy", "Processes", "Rendering", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "IdentifiedCollections",
                 "OrderedCollections", "Tagged"
-            ], linker: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("IOSurface")]), ["Desktop", "Encoding", "Privacy", "Rendering", "Clocks", "Tagged"]
+            ], linker: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("IOSurface")]), ["Desktop", "Encoding", "Privacy", "Rendering", "AsyncAlgorithms", "Tagged"]
     ),
     (
         library(
@@ -157,7 +152,7 @@ let exported: [(target: Target, suite: [String]?)] = [
             ]),
         [
             "Applications", "Desktop", "Encoding", "Host", "Hosting", "JSONRPC", "Keyboard", "Privacy", "Processes", "Search", "VisionRecognition", "WindowServer", "AsyncAlgorithms", "CasePathsCore",
-            "Clocks", "PropertyBased", "Subprocess", "Tagged"
+            "PropertyBased", "Subprocess", "Tagged"
         ]
     ),
     (
@@ -169,8 +164,8 @@ let exported: [(target: Target, suite: [String]?)] = [
                 "ServiceLifecycle", "Tagged"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
         [
-            "Concurrency", "Desktop", "Effects", "Encoding", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Privacy", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms", "CasePaths",
-            "CasePathsCore", "Clocks", "Tagged"
+            "Concurrency", "Desktop", "Effects", "Encoding", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Pointer", "Privacy", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms",
+            "CasePaths", "CasePathsCore", "Clocks", "Tagged"
         ]
     ),
     (
@@ -187,7 +182,7 @@ let exported: [(target: Target, suite: [String]?)] = [
     ),
     (
         library(
-            "Effects", "libs/swift/ui/Effects", ["Color", "EffectsLayout", "Encoding", "Interface", "Rendering", "ShadingLayout", "Algorithms", "ConcurrencyExtras"], exclude: ["Metal"],
+            "Effects", "libs/swift/ui/Effects", ["Color", "Concurrency", "EffectsLayout", "Encoding", "Interface", "Rendering", "ShadingLayout", "Algorithms", "ConcurrencyExtras"], exclude: ["Metal"],
             swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]), ["EffectsLayout", "Encoding", "Interface", "Rendering"]
     ),
     (
@@ -256,7 +251,7 @@ let unexported: [(target: Target, suite: [String]?)] = [
 
     // --- [SUPPORT]
 
-    (library("TestSupport", "tests/support/swift/TestSupport", ["Encoding", "Files"], swift: suiteSwiftSettings), nil)
+    (library("TestSupport", "tests/support/swift/TestSupport", ["Files", "ImagingLayout", "ConcurrencyExtras"], swift: suiteSwiftSettings), nil)
 ]
 
 let package = Package(

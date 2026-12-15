@@ -1,6 +1,5 @@
 internal import ConcurrencyExtras
 public import CoreGraphics
-public import Foundation
 public import Interface
 @unsafe @preconcurrency public import Metal
 @unsafe @preconcurrency public import QuartzCore
@@ -42,28 +41,31 @@ public enum EffectPass: Sendable {
         encode: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget, ComputeEffectSession) throws(RenderingError) -> Void)
 }
 
-public protocol SurfaceEffect: Equatable, Sendable {
+public protocol Effect: Sendable {
     var drivers: EffectDriver { get }
     var authoredColors: Set<Color> { get }
     var degradesOnReduceTransparency: Bool { get }
-    func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass]
 }
+
+public protocol SurfaceEffect: Effect, Equatable { func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] }
 
 public protocol InlineSurfaceEffect: SurfaceEffect { func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass }
 
-public protocol ComputeEffect: Sendable {
+public protocol ComputeEffect: Effect {
     func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError)
 }
 
 internal protocol FiniteSurfaceEffect: SurfaceEffect { func animationWindows(in size: CGSize, budget: EffectBudget) -> [Range<Double>]? }
 
-extension SurfaceEffect {
+extension Effect {
     public var drivers: EffectDriver { [] }
     public var authoredColors: Set<Color> { [] }
     public var degradesOnReduceTransparency: Bool { false }
 
-    fileprivate func matches(_ other: any SurfaceEffect) -> Bool { self == other as? Self }
+    internal func isEnabled(context: EffectContext, budget: EffectBudget) -> Bool { budget.permitsShaders && !(context.reduceTransparency && degradesOnReduceTransparency) }
 }
+
+extension SurfaceEffect { fileprivate func matches(_ other: any SurfaceEffect) -> Bool { self == other as? Self } }
 
 extension InlineSurfaceEffect { public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { [.inline { size in inlinePass(in: size, context: context, budget: budget) }] } }
 
@@ -89,30 +91,26 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
 @resultBuilder public struct EffectChain: SurfaceEffect {
     private let entries: [(effect: any SurfaceEffect, key: ResolvedEffectPass.EffectKey, occurrence: Int)]
 
-    public var drivers: EffectDriver { drivers(reducesTransparency: false) }
+    public var drivers: EffectDriver { EffectDriver(entries.lazy.map(\.effect.drivers)) }
     public var authoredColors: Set<Color> { Set(entries.lazy.flatMap(\.effect.authoredColors)) }
 
     public var degradesOnReduceTransparency: Bool { entries.contains(where: \.effect.degradesOnReduceTransparency) }
 
-    internal func drivers(reducesTransparency: Bool) -> EffectDriver { EffectDriver(entries.lazy.map(\.effect).filter { !reducesTransparency || !$0.degradesOnReduceTransparency }.map(\.drivers)) }
+    private func active(in context: EffectContext, budget: EffectBudget) -> some Sequence<any SurfaceEffect> { entries.lazy.map(\.effect).filter { $0.isEnabled(context: context, budget: budget) } }
 
-    internal func animationWindows(in size: CGSize, budget: EffectBudget, reducesTransparency: Bool) -> [Range<Double>]? {
-        let animated = entries.compactMap { entry -> (any SurfaceEffect)? in
-            let effect = entry.effect
-            return effect.drivers.contains(.clock) && (!reducesTransparency || !effect.degradesOnReduceTransparency) ? effect : nil
-        }
+    internal func drivers(context: EffectContext, budget: EffectBudget) -> EffectDriver { EffectDriver(active(in: context, budget: budget).map(\.drivers)) }
+
+    internal func animationWindows(in size: CGSize, context: EffectContext, budget: EffectBudget) -> [Range<Double>]? {
+        let animated = active(in: context, budget: budget).filter { $0.drivers.contains(.clock) }
         let windows = animated.compactMap { ($0 as? any FiniteSurfaceEffect)?.animationWindows(in: size, budget: budget) }
         return windows.count == animated.count ? windows.flatMap(\.self) : nil
     }
 
-    public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
-        budget.permitsShaders
-            ? Array(entries.lazy.map(\.effect).filter { !context.reduceTransparency || !$0.degradesOnReduceTransparency }.flatMap { $0.passes(context: context, budget: budget) }) : []
-    }
+    public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { active(in: context, budget: budget).flatMap { $0.passes(context: context, budget: budget) } }
 
     internal func resolvedPasses(context: EffectContext, budget: EffectBudget) -> [ResolvedEffectPass] {
         entries.flatMap { effect, key, occurrence in
-            let enabled = budget.permitsShaders && !(context.reduceTransparency && effect.degradesOnReduceTransparency)
+            let enabled = effect.isEnabled(context: context, budget: budget)
             return effect.passes(context: context, budget: budget).enumerated().map { offset, pass in
                 ResolvedEffectPass(id: .init(effect: key, occurrence: occurrence, passIndex: offset), pass: pass, isEnabled: enabled)
             }
@@ -151,14 +149,12 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
     public static func buildLimitedAvailability(_ chain: Self) -> Self { chain }
 }
 
-private struct ImageCopy: ComputeEffect {
-    func encode(
-        source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) { try EffectLibrary.encode([EffectLibrary.pass("field_copy", textures: [destination, source])], into: &graph) }
-}
-
 @resultBuilder public struct ImageEffectChain: ComputeEffect {
     private let effects: [any ComputeEffect]
+
+    public var drivers: EffectDriver { EffectDriver(effects.lazy.map(\.drivers)) }
+    public var authoredColors: Set<Color> { Set(effects.lazy.flatMap(\.authoredColors)) }
+    public var degradesOnReduceTransparency: Bool { effects.contains(where: \.degradesOnReduceTransparency) }
 
     public init(@ImageEffectChain _ build: () -> Self) { self = build() }
 
@@ -167,20 +163,30 @@ private struct ImageCopy: ComputeEffect {
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        let (width, height) = (destination.width, destination.height)
-        let format: MTLPixelFormat = destination.pixelFormat == .rgba32Float ? .rgba32Float : .rgba16Float
-        let effects = effects.isEmpty ? [ImageCopy()] : effects
-        let count = min(effects.count - 1, 2)
-        let links = try session.resources(of: Self.self, for: (width, height, format, count), in: graph) { () throws(RenderingError) in
-            try (0..<count).map { index throws(RenderingError) in
-                try session.makeTexture(width: width, height: height, pixelFormat: format, label: "Effects.Chain.\(index)", usage: [.shaderRead, .shaderWrite, .renderTarget])
+        let active = effects.enumerated().filter { $0.element.isEnabled(context: context, budget: budget) }
+        switch active.count {
+        case 0 where source.canCopy(to: destination): try graph.encode(.copy(from: source, to: destination))
+        case 0:
+            try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
+            try EffectLibrary.encode([EffectLibrary.pass("field_copy", textures: [destination, source])], into: &graph)
+        default:
+            let (width, height) = (destination.width, destination.height)
+            let format: MTLPixelFormat = destination.pixelFormat == .rgba32Float ? .rgba32Float : .rgba16Float
+            let count = min(active.count - 1, 2)
+            let links =
+                count == 0
+                ? []
+                : try session.resources(of: Self.self, for: (width, height, format, count), in: graph) { () throws(RenderingError) in
+                    try (0..<count).map { index throws(RenderingError) in
+                        try session.makeTexture(width: width, height: height, pixelFormat: format, label: "Effects.Chain.\(index)", usage: [.shaderRead, .shaderWrite, .renderTarget])
+                    }
+                }
+            let working = context.withTime(context.time, destination: context.destination.stored(in: destination.pixelFormat))
+            _ = try active.enumerated().map { index, entry throws(RenderingError) in
+                try entry.element.encode(
+                    source: index == 0 ? source : links[(index - 1) % count], destination: index == active.count - 1 ? destination : links[index % count], context: working, budget: budget,
+                    session: session.instance(entry.offset), into: &graph)
             }
-        }
-        let working = context.withTime(context.time, destination: context.destination.stored(in: destination.pixelFormat))
-        _ = try effects.enumerated().map { index, effect throws(RenderingError) in
-            try effect.encode(
-                source: index == 0 ? source : links[(index - 1) % 2], destination: index == effects.count - 1 ? destination : links[index % 2], context: working, budget: budget,
-                session: session.instance(index), into: &graph)
         }
     }
 
@@ -252,12 +258,6 @@ public struct ShaderEffect: InlineSurfaceEffect {
         case .distortion(let offset): .distortion(shader, maxSampleOffset: offset)
         case .layer(let offset): .layer(shader, maxSampleOffset: offset)
         }
-    }
-}
-
-extension SurfaceEffect where Self == ShaderEffect {
-    public static func shader(_ function: String, bundle: Bundle, _ arguments: ShaderEffect.Argument..., kind: ShaderEffect.Kind = .color) -> Self {
-        Self(ShaderFunction(library: .bundle(bundle), name: function), kind: kind, arguments: arguments)
     }
 }
 

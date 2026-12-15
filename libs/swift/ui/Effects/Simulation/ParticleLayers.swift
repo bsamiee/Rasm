@@ -42,9 +42,9 @@ public struct CelebrationBurst: SurfaceEffect, FiniteSurfaceEffect {
     public var drivers: EffectDriver { .clock }
 
     private func lifetime(in budget: EffectBudget) -> Range<Double>? {
-        let lifetime = budget == .reduced || budget == .minimal ? min(0.25, duration) : duration
-        let end = startTime + Double(lifetime)
-        return startTime.isFinite && end.isFinite && end > startTime ? startTime..<end : nil
+        let length = budget.prefersTransitionCrossfade ? min(budget.transitionDuration, Double(duration)) : Double(duration)
+        let end = startTime + length
+        return budget.permitsShaders && startTime.isFinite && end.isFinite && end > startTime ? startTime..<end : nil
     }
 
     internal func animationWindows(in _: CGSize, budget: EffectBudget) -> [Range<Double>]? { lifetime(in: budget).map { [$0] } ?? [] }
@@ -62,8 +62,10 @@ public struct CelebrationBurst: SurfaceEffect, FiniteSurfaceEffect {
         try RenderingError.require(
             [origin.x, origin.y, duration, sizePixels, speedPixels, gravity, drag, spread].allSatisfy(\.isFinite) && startTime.isFinite && time.isFinite && duration > 0 && sizePixels > 0
                 && speedPixels >= 0 && drag >= 0 && 1...Int(UInt32.max) ~= count, .parameters)
-        let reduced = budget == .reduced || budget == .minimal
-        let lifetime = reduced ? min(0.25, duration) : duration
+        let interval = lifetime(in: budget)
+        let visible = interval?.contains(time) == true
+        let reduced = budget.prefersTransitionCrossfade
+        let lifetime = interval.map { Float($0.upperBound - $0.lowerBound) } ?? 0
         let age = Float(max(0, time - startTime))
         let tint = colors.isEmpty ? [context.theme.accent] : colors
         try RenderingError.require(UInt32(exactly: tint.count) != nil, .capacity(tint.count, limit: Int(UInt32.max)))
@@ -73,7 +75,6 @@ public struct CelebrationBurst: SurfaceEffect, FiniteSurfaceEffect {
         let palette = try graph.scratch.allocate(tint.span).binding
         let size = try graph.scratch.allocate(UInt32(tint.count)).binding
         let key = try graph.scratch.allocate(seed).binding
-        let visible = time >= startTime && age < lifetime
         try ParticleLayers.draw(
             Self.functions, destination: destination, vertices: 4, instances: visible ? (reduced ? 1 : count) : 0, buffers: [layout, launch, physics, palette, size, key], into: &graph)
     }
@@ -134,7 +135,7 @@ public enum ParticleLayers: Sendable {
             countsOffset = drawOffset + MemoryLayout<MTLDrawPrimitivesIndirectArguments>.stride
             dispatchOffset = countsOffset + MemoryLayout<SIMD2<UInt32>>.stride
             let length = dispatchOffset + MemoryLayout<MTLDispatchThreadsIndirectArguments>.stride
-            buffer = try ComputeEffectSession(device: device).makeBuffer(length: length, options: options, label: "ImageParticles.Order")
+            buffer = try device.buffer(of: UInt8.self, count: length, options: options, label: "ImageParticles.Order")
         }
     }
 
@@ -243,7 +244,7 @@ public enum ParticleLayers: Sendable {
         switch pairing.count {
         case 0: try draw(functions, destination: destination, vertices: imageParticleVertices, instances: 0, buffers: [], into: &graph)
         default:
-            let particles = try ComputeEffectSession(device: device).makeBuffer(length: pairing.count * particleStride, options: .storageModePrivate, label: "ImageParticles.Points")
+            let particles = try device.buffer(of: SIMD4<Float>.self, count: 2 * pairing.count, label: "ImageParticles.Points")
             let parameters = SIMD2(pairing.halfSlots, seed)
             let motion = SIMD4(min(max(0, progress), 1), turbulence, pointRadius, 0)
             let viewport = try graph.scratch.allocate(layout.pixels).binding
@@ -254,11 +255,8 @@ public enum ParticleLayers: Sendable {
             let sortPasses = pairing.dynamic.map { sortImagePoints(images, keys: $0.keys, order: $0.order, minimumAlpha: $0.minimumAlpha, layout: layout, groupWidth: UInt32(group.width)) } ?? []
             let dispatchGrid: Pass.Grid = pairing.dynamic.map { .indirect(arguments: $0.keys.buffer, offset: $0.keys.dispatchOffset) } ?? .threads(grid)
             let evaluate = Pass(
-                pipeline: pipeline,
-                bindings: [
-                    .texture(0): .texture(images[0]), .texture(1): .texture(images[1]), .buffer(0): .buffer(particles), .buffer(1): .value(layout.grids), .buffer(2): .value(layout.bounds),
-                    .buffer(3): .value(motion), .buffer(4): .value(parameters), .buffer(5): pairing.argument
-                ], grid: dispatchGrid)
+                pipeline: pipeline, bindings: Pass.bindings(images, buffers: [.buffer(particles), .value(layout.grids), .value(layout.bounds), .value(motion), .value(parameters), pairing.argument]),
+                grid: dispatchGrid)
             try EffectLibrary.encode(sortPasses + [evaluate], into: &graph, label: function)
             try draw(
                 functions, destination: destination, vertices: imageParticleVertices, instances: pairing.count, buffers: [.buffer(particles), viewport], into: &graph,
@@ -383,10 +381,8 @@ public enum ParticleLayers: Sendable {
         let drawOffset = MemoryLayout<SIMD4<UInt32>>.stride
         let shape = (domain.minimum, domain.extent, count, length, seed)
         let cache: RibbonHistory = try session.resources(of: RibbonHistory.self, for: shape, in: graph) { () throws(RenderingError) in
-            let samples = try session.makeBuffer(length: count * length * stride, options: .storageModePrivate, label: "Ribbons.Samples")
-            let head = try session.makeBuffer(length: drawOffset + MemoryLayout<MTLDrawPrimitivesIndirectArguments>.stride, options: .storageModeShared, label: "Ribbons.Head")
-            unsafe head.contents().storeBytes(of: SIMD4<UInt32>.zero, as: SIMD4<UInt32>.self)
-            unsafe head.contents().storeBytes(of: MTLDrawPrimitivesIndirectArguments(), toByteOffset: drawOffset, as: MTLDrawPrimitivesIndirectArguments.self)
+            let samples = try device.buffer(of: SIMD4<Float>.self, count: 2 * count * length, label: "Ribbons.Samples")
+            let head = try device.buffer(copying: (SIMD4<UInt32>.zero, MTLDrawPrimitivesIndirectArguments()), label: "Ribbons.Head")
             return RibbonHistory(samples: samples, head: head)
         }
         let settings = SIMD4(UInt32(length), seed, UInt32(count), UInt32(verticesPerSegment))
@@ -432,12 +428,7 @@ public enum ParticleLayers: Sendable {
                     try graph.argumentTable(buffers: buffers)
                 )
             }
-        let descriptor = MTL4RenderPassDescriptor()
-        let attachment = descriptor.colorAttachments[0]
-        attachment?.texture = destination
-        attachment?.loadAction = .clear
-        attachment?.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        attachment?.storeAction = .store
+        let descriptor = MTL4RenderPassDescriptor.color(destination, load: .clear)
         let usages = buffers.compactMap(\.allocation).map { PassResourceUsage(resource: $0, access: .read(stages: .vertex)) }
         let indirectUsage = indirect.map { PassResourceUsage(resource: $0.buffer, access: .read(stages: .vertex)) }
         try graph.renderPass(descriptor: descriptor, label: functions.vertex, usages: usages + [indirectUsage].compactMap(\.self)) { scope throws(RenderingError) in

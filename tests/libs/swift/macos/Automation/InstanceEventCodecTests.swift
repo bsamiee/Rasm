@@ -53,16 +53,14 @@ struct InstanceEventCodecTests {
 
     @Test func encodesRecordingKeyFrameFlatWithTaggedMarkers() throws {
         let process = try #require(ProcessInstance(rawValue: "42@1700000000"))
-        let image = try OffscreenCanvas.makeImage(OffscreenCanvas.Spec(preset: .tile256)) { context in
-            context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
-            context.fill(CGRect(x: 0, y: 0, width: 256, height: 256))
-        }
-        let screenshot = Capture(image: image, frame: CGRect(x: 0, y: 0, width: 256, height: 256), windows: [101], backingStore: false, document: nil, activation: .foreground, recognized: nil)
+        let image = try CGImage.bitmap(width: 12, height: 8, fill: .white)
+        let frame = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let screenshot = Capture(image: image, frame: frame, windows: [101], backingStore: false, document: nil, activation: .foreground, recognized: nil)
         let event = InstanceEvent(instance: process, sequence: 1, at: .testEpoch, change: .announced(text: "Saved", priority: .high))
         let keyFrame = Recording.KeyFrame(at: .testEpoch, changed: CGRect(x: 1, y: 1, width: 4, height: 4), screenshot: screenshot, markers: [.step(index: 0, at: .testEpoch), .event(event)])
         let fields = try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(keyFrame))
-        expectNoDifference(fields["width"], .integer(256))
-        expectNoDifference(fields["height"], .integer(256))
+        expectNoDifference(fields["width"], .integer(12))
+        expectNoDifference(fields["height"], .integer(8))
         expectNoDifference(fields["backingStore"], .bool(false))
         expectNoDifference(fields["cropped"], nil)
         let markers: [JSONValue]? =

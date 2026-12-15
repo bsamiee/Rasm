@@ -135,7 +135,7 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
         }
     }
 
-    public static var ratioLimits: ClosedRange<Double> { 0.1...0.9 }
+    public static var ratioLimits: ClosedRange<Double> { Double.ulpOfOne...Double(1).nextDown }
     public static var unitBounds: CGRect { CGRect(x: 0, y: 0, width: 1, height: 1) }
 
     public let root: Node
@@ -277,7 +277,13 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
         return Self(admitted: equalized.0, zoomedPane: zoomedPane)
     }
 
-    func revealing(_ pane: PaneID) -> Self {
+    func insertion(beside target: PaneID?, allows: (PaneID, SplitPlacement) -> Bool) -> (PaneID, SplitPlacement)? {
+        let anchors = ((target.flatMap { contains($0) ? [$0] : nil } ?? []) + leaves).uniqued()
+        let placements = [SplitPlacement.trailing] + SplitPlacement.allCases.filter { $0 != .trailing }
+        return product(anchors, placements).first { anchor, placement in allows(anchor, placement) }
+    }
+
+    func revealing(_ pane: PaneID, beside target: PaneID? = nil, allows: (PaneID, SplitPlacement) -> Bool = { _, _ in true }) -> Self {
         let visible = root.fold(
             empty: (Node.empty, false), leaf: { leaf in (.leaf(leaf), leaf == pane) },
             split: { split, first, second in
@@ -286,7 +292,11 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
                 let updated = Split(axis: split.axis, first: first.0, second: second.0, ratio: split.ratio, id: split.id, collapsedBranch: collapsed ? nil : split.collapsedBranch)
                 return (.split(updated), contains)
             })
-        return visible.1 ? Self(admitted: visible.0, zoomedPane: zoomedPane == pane ? pane : nil) : self
+        return switch (visible.1, isEmpty) {
+        case (true, _): Self(admitted: visible.0, zoomedPane: zoomedPane == pane ? pane : nil)
+        case (false, true): Self(pane: pane)
+        case (false, false): insertion(beside: target, allows: allows).map { anchor, placement in inserting(pane, relativeTo: anchor, placement: placement) } ?? self
+        }
     }
 
     public func settingZoom(_ pane: PaneID?) -> Self { Self(admitted: root, zoomedPane: pane) }
@@ -358,7 +368,7 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
                         case .down: candidate.minY - origin.maxY
                         @unknown default: -CGFloat.infinity
                         }
-                    let epsilon: CGFloat = 0.0001
+                    let epsilon = max(abs(origin.maxX), abs(origin.maxY), abs(candidate.maxX), abs(candidate.maxY)).ulp
                     let intersects = min(candidate[keyPath: axes.upper], origin[keyPath: axes.upper]) > max(candidate[keyPath: axes.lower], origin[keyPath: axes.lower])
                     let offset = abs(candidate[keyPath: axes.midpoint] - origin[keyPath: axes.midpoint])
                     return gap >= -epsilon ? (candidateID, (intersects ? 0 : 1, gap <= epsilon ? 0 : gap, offset)) : nil

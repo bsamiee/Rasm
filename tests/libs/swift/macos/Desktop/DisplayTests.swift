@@ -1,18 +1,11 @@
-import CoreGraphics
-import CustomDump
-import Foundation
-import Tagged
-import Testing
+internal import CoreGraphics
+internal import CustomDump
+internal import Desktop
+internal import Foundation
+internal import Tagged
+internal import Testing
 
-@testable import Desktop
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-private func makeDisplay(id: CGDirectDisplayID, bounds: CGRect, isMain: Bool = false) -> Display {
-    Display(displayFrame: DisplayFrame(id: DisplayFrame.ID(rawValue: id), bounds: bounds, isMain: isMain), pixelSize: bounds.size, refreshInterval: nil)
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct DisplayTests {
     @Test func graphicsStatusAndDesktopErrorBridgeCoreGraphicsErrors() {
@@ -31,94 +24,70 @@ struct DisplayTests {
             let column = index % 3
             let row = index / 3
             let x = column == 2 && row < 2 ? 4600 : column * 1920
-            return makeDisplay(id: CGDirectDisplayID(index + 1), bounds: CGRect(origin: CGPoint(x: x, y: row * 1080), size: size), isMain: index == 0)
+            return DisplayFrame(id: DisplayFrame.ID(rawValue: CGDirectDisplayID(index + 1)), bounds: CGRect(origin: CGPoint(x: x, y: row * 1080), size: size), isMain: index == 0)
         }
         let first = try #require(displays.first { display in display.id == 1 })
-        let ordered: [CGDirectDisplayID] = Array(sequence(first: first) { current in Display.step(.forward, from: current.id, in: displays.reversed(), order: .clockwise) }.prefix(9).map(\.id))
+        let ordered = sequence(first: first) { current in DisplaySelector.next.destination(from: current.id, in: displays.reversed()) }.prefix(displays.count).map(\.id)
         expectNoDifference(ordered, [1, 2, 3, 6, 9, 8, 7, 4, 5])
     }
 
     @Test func neighborAndContainingResolveSyntheticDisplayLayouts() {
-        let left = makeDisplay(id: 1, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), isMain: true)
-        let right = makeDisplay(id: 2, bounds: CGRect(x: 1920, y: 0, width: 1920, height: 1080))
-        let displays = [right, left]
+        let left = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), isMain: true)
+        let right = DisplayFrame(id: 2, bounds: CGRect(x: 1920, y: 0, width: 1920, height: 1080))
+        let sleeping = DisplayFrame(id: 3, bounds: right.bounds, isAsleep: true)
+        let overflowing = DisplayFrame(id: 4, bounds: CGRect(x: CGFloat.greatestFiniteMagnitude, y: 0, width: CGFloat.greatestFiniteMagnitude, height: 1080))
+        let displays = [sleeping, right, overflowing, left]
+        let east = DisplaySelector.direction(direction: .right)
 
-        expectNoDifference(left.neighbor(toward: .right, in: displays, wraps: false)?.id, 2)
-        expectNoDifference(right.neighbor(toward: .right, in: displays, wraps: false)?.id, nil)
-        expectNoDifference(right.neighbor(toward: .right, in: displays, wraps: true)?.id, 1)
-
-        expectNoDifference(Display.containing(CGRect(x: 100, y: 100, width: 400, height: 300), in: displays)?.id, 1)
-        expectNoDifference(Display.containing(CGRect(x: 1800, y: 100, width: 1200, height: 500), in: displays)?.id, 2)
-        expectNoDifference(Display.containing(.zero, in: displays), nil)
+        expectNoDifference(east.destination(from: left.id, in: displays, wraps: false)?.id, 2)
+        expectNoDifference(east.destination(from: right.id, in: displays, wraps: false), nil)
+        expectNoDifference(east.destination(from: right.id, in: displays)?.id, 1)
+        expectNoDifference(DisplaySelector.index(slot: 3).destination(from: left.id, in: displays), nil)
+        expectNoDifference(DisplayFrame.greatestOverlap(for: CGRect(x: 1800, y: 100, width: 1200, height: 500), in: displays)?.id, 2)
     }
 
-    @Test func edgeSnapOverWorkAreasResolvesThirdsAndSuppressesSeamCrossings() throws {
-        let square = Display.WorkArea(displayFrame: DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000)), frame: CGRect(x: 0, y: 0, width: 1000, height: 1000))
-        let snapped = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1, y: 500), on: square.displayFrame))
-        expectNoDifference(snapped.action, .region(rect: WindowPlacement.leftThird))
-
-        let neighbor = Display.WorkArea(displayFrame: DisplayFrame(id: 2, bounds: CGRect(x: 1000, y: 0, width: 1000, height: 1000)), frame: CGRect(x: 1000, y: 0, width: 1000, height: 1000))
-        let suppressed = EdgeSnapState.resolve(cursor: CGPoint(x: 999, y: 500), on: square.displayFrame, velocity: CGVector(dx: 700, dy: 0), otherDisplays: [neighbor.displayFrame])
-        expectNoDifference(suppressed, nil)
-
-        let topRight = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 999, y: 1), on: square.displayFrame))
+    @Test func edgeSnappingUsesPhysicalCornersAndExcludesTheMenuBarFromPreviews() throws {
+        let withMenuBar = DisplayFrame(id: 3, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), usableBounds: CGRect(x: 0, y: 30, width: 1440, height: 870))
+        let topRight = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1439, y: 1), on: withMenuBar))
         expectNoDifference(topRight.action, .region(rect: WindowPlacement.gridRegion(columns: 2, rows: 2, column: 1, row: 0)))
         expectNoDifference(topRight.activeEdge, .up)
 
-        let withMenuBar = Display.WorkArea(
-            displayFrame: DisplayFrame(id: 3, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), usableBounds: CGRect(x: 0, y: 30, width: 1440, height: 870)),
-            frame: CGRect(x: 0, y: 0, width: 1440, height: 900))
-        let maximized = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 720, y: 10), on: withMenuBar.displayFrame))
+        let maximized = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 720, y: 10), on: withMenuBar))
         expectNoDifference(maximized.action, .region(rect: WindowPlacement.maximize))
         expectNoDifference(maximized.previewFrame, withMenuBar.usableBounds)
 
-        let suppressedTop = EdgeSnapState.resolve(cursor: CGPoint(x: 720, y: 10), on: withMenuBar.displayFrame, policy: EdgeSnapPolicy(edges: [.left, .right, .down]))
+        let suppressedTop = EdgeSnapState.resolve(cursor: CGPoint(x: 720, y: 10), on: withMenuBar, policy: EdgeSnapPolicy(edges: [.left, .right, .down]))
         expectNoDifference(suppressedTop, nil)
 
-        let compoundBottomLeft = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 20, y: 894), on: withMenuBar.displayFrame, mode: .compoundGrid(areas: CompoundSnapArea.halvesAndThirds)))
+        let compoundBottomLeft = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 20, y: 894), on: withMenuBar, mode: .compoundGrid(areas: CompoundSnapArea.halvesAndThirds)))
         expectNoDifference(compoundBottomLeft.action, .region(rect: WindowPlacement.leftHalf))
         expectNoDifference(compoundBottomLeft.activeEdge, .down)
     }
 
     @Test func displayFrameProjectionAndFallbackUUIDAreDeterministic() {
-        let firstArea = Display.WorkArea(
-            displayFrame: DisplayFrame(
-                id: 7, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), usableBounds: CGRect(x: 0, y: 25, width: 1920, height: 1055), diagonalInches: 27, scale: 2, isMain: true, isBuiltIn: true,
-                rotation: 90), frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), safeAreaInsets: PaddingInsets(top: 32, bottom: 0, left: 0, right: 0),
-            auxiliaryTopLeftArea: CGRect(x: 0, y: 0, width: 860, height: 32), auxiliaryTopRightArea: CGRect(x: 1060, y: 0, width: 860, height: 32), refreshInterval: .milliseconds(8))
-        let secondArea = Display.WorkArea(
-            displayFrame: DisplayFrame(id: 8, bounds: CGRect(x: 1920, y: 0, width: 1920, height: 1080), usableBounds: CGRect(x: 1920, y: 25, width: 1920, height: 1055)),
-            frame: CGRect(x: 1920, y: 0, width: 1920, height: 1080))
-        expectNoDifference(firstArea.displayFrame, firstArea.displayFrame)
-        expectNoDifference(firstArea.displayFrame.diagonalInches, 27)
-        expectNoDifference(firstArea.displayFrame.scale, 2)
-        expectNoDifference(firstArea.displayFrame.usableBounds, firstArea.usableBounds)
-        #expect(firstArea.displayFrame.isMain)
-        #expect(firstArea.displayFrame.isBuiltIn)
-        expectNoDifference(firstArea.displayFrame.rotation, 90)
-        expectNoDifference(firstArea.notchRect, CGRect(x: 860, y: 0, width: 200, height: 32))
-        expectNoDifference(firstArea.refreshInterval, .milliseconds(8))
-        expectNoDifference(firstArea.displayFrame.paddedBounds(using: PaddingPolicy(), stageManager: (.left, 120)), CGRect(x: 120, y: 25, width: 1800, height: 1055))
-        #expect(firstArea.displayFrame.uuid != secondArea.displayFrame.uuid)
-
-        let display = Display(
-            displayFrame: DisplayFrame(id: 7, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), scale: 2, isMain: true, isBuiltIn: true), pixelSize: CGSize(width: 3840, height: 2160),
-            refreshInterval: .seconds(1.0 / 120.0))
-        expectNoDifference(display.displayFrame, display.displayFrame)
-        #expect(display.displayFrame.isMain)
-        expectNoDifference(display.refreshInterval, .seconds(1.0 / 120.0))
+        let frame = DisplayFrame(id: 7, bounds: CGRect(x: 0, y: -1080, width: 1920, height: 1080), usableBounds: CGRect(x: 0, y: -1048, width: 1920, height: 1048), scale: 2)
+        let area = Display.WorkArea(
+            displayFrame: frame, frame: CGRect(x: 0, y: 900, width: 1920, height: 1080), safeAreaInsets: PaddingInsets(top: 32, bottom: 0, left: 0, right: 0),
+            auxiliaryTopLeftArea: CGRect(x: 0, y: -1080, width: 860, height: 32), auxiliaryTopRightArea: CGRect(x: 1060, y: -1080, width: 860, height: 32))
+        expectNoDifference(area.notchRect, CGRect(x: 860, y: -1080, width: 200, height: 32))
+        expectNoDifference(area.frame.applying(area.toQuartz), frame.bounds)
+        expectNoDifference(area.usableBounds.applying(area.toAppKit), CGRect(x: 0, y: 900, width: 1920, height: 1048))
+        expectNoDifference(frame.paddedBounds(using: .standard, stageManager: (.left, 120)), CGRect(x: 120, y: -1048, width: 1800, height: 1048))
+        expectNoDifference(Display(displayFrame: frame).pixelSize, CGSize(width: 3840, height: 2160))
+        expectNoDifference(DisplayFrame(id: 7, bounds: area.frame).uuid, frame.uuid)
+        #expect(DisplayFrame(id: 8, bounds: area.frame).uuid != frame.uuid)
     }
 
     @Test func stepSupportsBackwardDirectionNoWrapAndSmallLayouts() {
-        let left = makeDisplay(id: 1, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), isMain: true)
-        let right = makeDisplay(id: 2, bounds: CGRect(x: 1920, y: 0, width: 1920, height: 1080))
+        let left = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), isMain: true)
+        let right = DisplayFrame(id: 2, bounds: CGRect(x: 1920, y: 0, width: 1920, height: 1080))
         let pair = [right, left]
 
-        expectNoDifference(Display.step(.backward, from: 1, in: pair, order: .clockwise, wraps: false), nil)
-        expectNoDifference(Display.step(.backward, from: 1, in: pair, order: .clockwise, wraps: true)?.id, 2)
-        expectNoDifference(Display.step(.forward, from: 99, in: pair, order: .rows), nil)
-        expectNoDifference(Display.containing(.zero, in: pair), nil)
-        expectNoDifference(Display.containing(.infinite, in: pair), nil)
-        expectNoDifference(Display.containing(CGRect(x: Double.nan, y: 0, width: 100, height: 100), in: pair), nil)
+        expectNoDifference(DisplaySelector.previous.destination(from: 1, in: pair, wraps: false), nil)
+        expectNoDifference(DisplaySelector.previous.destination(from: 1, in: pair)?.id, 2)
+        expectNoDifference(DisplaySelector.next.destination(from: 99, in: pair, order: .rows), nil)
+        expectNoDifference(DisplayFrame.greatestOverlap(for: .zero, in: pair), nil)
+        expectNoDifference(DisplayFrame.greatestOverlap(for: .infinite, in: pair), nil)
+        expectNoDifference(DisplayFrame.greatestOverlap(for: CGRect(x: Double.nan, y: 0, width: 100, height: 100), in: pair), nil)
     }
 }

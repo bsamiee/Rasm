@@ -37,15 +37,7 @@ internal import Keyboard
     }
 }
 
-@MainActor final class WindowObservation {
-    private let cancel: @MainActor () -> Void
-
-    init(for window: NSWindow, _ handle: @escaping @MainActor (WindowEvent, WindowState) -> Void) {
-        let observer = WindowObserver.for(window)
-        let token = observer.addHandler(handle)
-        cancel = { observer.removeHandler(token) }
-    }
-
+extension WindowObservation {
     convenience init(for window: NSWindow, onInterruption handle: @escaping @MainActor (WindowInputInterruption) -> Void) {
         self.init(for: window) { [weak window] event, state in
             switch WindowInputInterruption.classify(event, state: state, window: window) {
@@ -54,8 +46,6 @@ internal import Keyboard
             }
         }
     }
-
-    isolated deinit { cancel() }
 }
 
 @MainActor final class MouseMoveDelivery {

@@ -86,8 +86,8 @@ struct DragSession: Equatable, Sendable {
                     spannedIndices: zones.count > 1 ? Set(slices.indices) : [], windowFrame: frame, windowCornerRadii: radii, displays: state.displays, isSnapping: true)
             case .tile(let plan, let guide):
                 ZonePreviewSnapshot(
-                    displayID: plan.display.id, canvasBounds: plan.display.bounds, zoneRects: [plan.previewFrame], activeIndices: [0], guide: .init(bounds: guide.bounds, zone: guide.zone),
-                    windowFrame: frame, windowCornerRadii: radii, displays: state.displays, isSnapping: true)
+                    displayID: plan.display.id, canvasBounds: plan.display.bounds, zoneRects: [plan.previewFrame], activeIndices: [0], guide: guide, windowFrame: frame, windowCornerRadii: radii,
+                    displays: state.displays, isSnapping: true)
             case .stash, nil: nil
             }
         return snapshot.map { snapshot in .presentZonePreview(snapshot: snapshot, cursor: cursor) } ?? .hideZonePreview

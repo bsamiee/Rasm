@@ -15,16 +15,14 @@ package enum OverlayCapability: CaseIterable, Sendable {
     fileprivate var isPresent: Bool {
         switch self {
         case .layerRim:
-            unsafe class_getInstanceMethod(CALayer.self, #selector(getter: CALayer.cornerRadii)).flatMap { method in unsafe method_getTypeEncoding(method) }.map { encoding in
-                unsafe String(cString: encoding)
-            }?.hasPrefix("{CACornerRadii={CGSize=dd}{CGSize=dd}{CGSize=dd}{CGSize=dd}}") == true
+            hasLayerCornerRadii()
                 && [#selector(setter: CALayer.cornerRadii), #selector(setter: CALayer.rimColor), #selector(setter: CALayer.rimWidth), #selector(setter: CALayer.rimOpacity)].allSatisfy(
                     CALayer.instancesRespond(to:))
         case .layerContext:
-            SLSSetWindowLayerContext != nil && NSClassFromString("CAContext") != nil && CAContext.responds(to: #selector(CAContext.init(cgsConnection:options:)))
+            SLSSetWindowLayerContext != nil && isLayerContextAvailable() && CAContext.responds(to: #selector(CAContext.init(cgsConnection:options:)))
                 && [#selector(setter: CAContext.layer), #selector(setter: CAContext.colorSpace), #selector(CAContext.invalidate)].allSatisfy(CAContext.instancesRespond(to:))
         case .glassVariant: [#selector(getter: NSGlassEffectView._variant), #selector(setter: NSGlassEffectView._variant)].allSatisfy(NSGlassEffectView.instancesRespond(to:))
-        case .sdfLayer: NSClassFromString("CASDFLayer") != nil
+        case .sdfLayer: isSDFLayerAvailable()
         }
     }
 }

@@ -8,6 +8,7 @@ internal import Darwin
 internal import Dispatch
 internal import Encoding
 internal import Foundation
+internal import MacOSSPI
 internal import OrderedCollections
 package import Processes
 internal import Synchronization
@@ -15,6 +16,13 @@ internal import System
 internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+package enum SystemWindowAction: Sendable {
+    case enterFullScreen, minimize, minimizeAll, close, zoom
+    case fill, center, returnToPreviousSize
+    case leftHalf, rightHalf, topHalf, bottomHalf
+    case topLeftQuarter, topRightQuarter, bottomLeftQuarter, bottomRightQuarter
+}
 
 package enum AXCallPriority: Comparable, CaseIterable, Sendable {
     case low
@@ -89,14 +97,14 @@ package struct AXWorkerPolicy: Equatable, Sendable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
+package final class ProcessAXWorker: Sendable {
     // --- [TYPES]
 
     private enum Circuit: Sendable {
         case closed(failures: Int)
-        case open(until: ClockType.Instant)
+        case open(until: ContinuousClock.Instant)
 
-        func tripped(_ threshold: Int, until deadline: ClockType.Instant) -> Self {
+        func tripped(_ threshold: Int, until deadline: ContinuousClock.Instant) -> Self {
             let failures =
                 switch self {
                 case .closed(let failures): failures + 1
@@ -166,7 +174,7 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
     private let pid: pid_t
     private let policy: AXWorkerPolicy
     private let identity: ProcessInstance?
-    private let clock: ClockType
+    private let currentInstant: @Sendable () -> ContinuousClock.Instant
     private let stall: @Sendable () -> Duration?
     private let startObserver:
         (
@@ -193,9 +201,9 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
         startObserver: (
             @Sendable (pid_t, [NSAccessibility.Notification], @escaping @Sendable ((notification: NSAccessibility.Notification, window: CGWindowID?)) -> Void) throws(WindowServerError) ->
                 @Sendable () -> Void
-        )? = nil, clock: ClockType = ContinuousClock(), route: AXWorkerRoute? = nil, identity: ProcessInstance? = nil
+        )? = nil, currentInstant: @escaping @Sendable () -> ContinuousClock.Instant = { .now }, route: AXWorkerRoute? = nil, identity: ProcessInstance? = nil
     ) {
-        (self.pid, self.policy, self.identity, self.clock, self.startObserver) = (pid, policy, identity, clock, startObserver)
+        (self.pid, self.policy, self.identity, self.currentInstant, self.startObserver) = (pid, policy, identity, currentInstant, startObserver)
         stall = { [own = pid == getpid()] in own ? nil : responsivenessProbe(pid, connectionID) }
         let lane: Lane =
             switch (route, pid) {
@@ -351,7 +359,7 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
     // --- [EXECUTION]
 
     private func execute<Value: Sendable>(_ operation: () throws(WindowServerError) -> Value) -> AXCallOutcome<Value> {
-        let now = clock.now
+        let now = currentInstant()
         let (running, circuit) = state.withLock { held in (held.live != nil, held.circuit) }
         let refusals: [() -> AXCallOutcome<Value>?] = [
             { [self] in Task.isCancelled || !running ? .failed(cancellation) : nil },
@@ -364,7 +372,7 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
             }, { [self] in stall().flatMap { age -> AXCallOutcome<Value>? in age >= policy.unresponsiveStallThreshold ? .unresponsive(stall: age) : nil } }
         ]
         let outcome = refusals.lazy.compactMap { refusal in refusal() }.first ?? AXCallOutcome(catching: operation)
-        let deadline = clock.now.advanced(by: policy.circuitBreakerCooldown)
+        let deadline = currentInstant().advanced(by: policy.circuitBreakerCooldown)
         state.withLock { held in
             held.circuit =
                 switch outcome {
@@ -476,7 +484,8 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
         }
     }
 
-    fileprivate func menuItem(_ identifier: String) throws(WindowServerError) -> AXUIElement {
+    fileprivate func menuItem(_ selector: Selector) throws(WindowServerError) -> AXUIElement {
+        let identifier = NSStringFromSelector(selector)
         let bar = application.rawAttribute(.menuBar).value.flatMap(AXUIElement.decode)
         let item = bar.flatMap { (bar: AXUIElement) -> AXUIElement? in
             let levels = sequence(first: (frontier: [bar], seen: Set([bar]))) { level in
@@ -485,9 +494,9 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
             }
             return levels.prefix(policy.menuSearchMaxDepth + 1).lazy.flatMap(\.frontier).first { candidate in candidate.value(.identifier).value?.text == identifier }
         }
-        return switch (bar, item) {
-        case (_, let item?): item
-        case (_, nil): throw WindowServerError(.absent)
+        return switch item {
+        case let item?: item
+        case nil: throw .init(.absent)
         }
     }
 
@@ -513,7 +522,7 @@ package final class ProcessAXWorkerPool: Sendable {
     private let connectionID: Int32
     private let policy: AXWorkerPolicy
     private struct Worker: Sendable {
-        let worker: ProcessAXWorker<ContinuousClock>
+        let worker: ProcessAXWorker
         let watch: Task<Void, Never>
 
         func retire() {
@@ -534,7 +543,7 @@ package final class ProcessAXWorkerPool: Sendable {
 
     package func shutdown() { workers.withLock { table in table.take() }?.values.forEach { held in held.retire() } }
 
-    package func worker(for pid: pid_t) throws(WindowServerError) -> ProcessAXWorker<ContinuousClock> {
+    package func worker(for pid: pid_t) throws(WindowServerError) -> ProcessAXWorker {
         let identity = try WindowServerError.catching(as: { _ in .noSuchProcess }, { try ProcessInstance(of: pid) })
         let (held, retired) = try workers.withLock { table throws(WindowServerError) -> (Worker, [Worker]) in
             switch (table != nil, table?[identity]) {
@@ -542,7 +551,7 @@ package final class ProcessAXWorkerPool: Sendable {
             case (_, let held?): return (held, [])
             case (true, nil):
                 let retired = table?.filter { instance, _ in instance.pid == pid || instance.hasExited } ?? [:]
-                let held = Worker(worker: ProcessAXWorker<ContinuousClock>(pid: pid, connectionID: connectionID, policy: policy, identity: identity), watch: watch(identity))
+                let held = Worker(worker: ProcessAXWorker(pid: pid, connectionID: connectionID, policy: policy, identity: identity), watch: watch(identity))
                 retired.keys.forEach { instance in table?[instance] = nil }
                 table?[identity] = held
                 return (held, Array(retired.values))
@@ -571,16 +580,16 @@ package struct AXWindowAccess: Sendable {
     package let setEnhancedUserInterface: @Sendable (Bool, pid_t) throws(WindowServerError) -> Void
     package let performRaise: @Sendable (CGWindowID, pid_t) throws(WindowServerError) -> Void
     package let performSystemMenuAction: @Sendable (SystemWindowAction, CGWindowID, pid_t) throws(WindowServerError) -> Void
-    var workers: (@Sendable (pid_t) throws(WindowServerError) -> ProcessAXWorker<ContinuousClock>)?
+    var workers: (@Sendable (pid_t) throws(WindowServerError) -> ProcessAXWorker)?
 
     // --- [FACTORIES]
 
     package static func live(in pool: ProcessAXWorkerPool) -> Self { hosted(by: pool.worker(for:), target: nil) }
 
     package static func targeted(_ element: AXUIElement, windowID: CGWindowID, pid: pid_t, connectionID: Int32) -> Self {
-        let worker: ProcessAXWorker<ContinuousClock>? =
+        let worker: ProcessAXWorker? =
             switch Result(catching: { () throws(Errno) in try ProcessInstance(of: pid) }) {
-            case .success(let identity): ProcessAXWorker<ContinuousClock>(pid: pid, connectionID: connectionID, identity: identity)
+            case .success(let identity): ProcessAXWorker(pid: pid, connectionID: connectionID, identity: identity)
             case .failure: nil
             }
         return hosted(
@@ -601,20 +610,20 @@ package struct AXWindowAccess: Sendable {
         }
     }
 
-    private static func hosted(by workers: @escaping @Sendable (pid_t) throws(WindowServerError) -> ProcessAXWorker<ContinuousClock>, target: (element: AXUIElement, id: CGWindowID)?) -> Self {
+    private static func hosted(by workers: @escaping @Sendable (pid_t) throws(WindowServerError) -> ProcessAXWorker, target: (element: AXUIElement, id: CGWindowID)?) -> Self {
         @Sendable func run<Value: Sendable>(
-            _ pid: pid_t, _ priority: AXCallPriority, _ body: @escaping @Sendable (ProcessAXWorker<ContinuousClock>) throws(WindowServerError) -> Value
+            _ pid: pid_t, _ priority: AXCallPriority, _ body: @escaping @Sendable (ProcessAXWorker) throws(WindowServerError) -> Value
         ) throws(WindowServerError) -> Value {
             let worker = try workers(pid)
             return try worker.performSync(priority: priority) { () throws(WindowServerError) -> Value in try body(worker) }.get()
         }
-        @Sendable func window(_ id: CGWindowID, of worker: ProcessAXWorker<ContinuousClock>) throws(WindowServerError) -> AXUIElement? {
+        @Sendable func window(_ id: CGWindowID, of worker: ProcessAXWorker) throws(WindowServerError) -> AXUIElement? {
             switch target {
             case let target?: target.id == id ? worker.timed(target.element) : nil
             case nil: try worker.window(id).map(worker.timed)
             }
         }
-        @Sendable func existing(_ id: CGWindowID, of worker: ProcessAXWorker<ContinuousClock>) throws(WindowServerError) -> AXUIElement {
+        @Sendable func existing(_ id: CGWindowID, of worker: ProcessAXWorker) throws(WindowServerError) -> AXUIElement {
             switch try window(id, of: worker) {
             case let located?: located
             case nil: throw WindowServerError(.absent)
@@ -699,19 +708,28 @@ package struct AXWindowAccess: Sendable {
             performSystemMenuAction: { action, id, pid throws(WindowServerError) in
                 try run(pid, .medium) { worker throws(WindowServerError) -> Void in
                     let located = try existing(id, of: worker)
-                    let direct: AXError =
+                    let (direct, selector): (AXError, Selector) =
                         switch action {
-                        case .enterFullScreen: located.writeAttribute(.fullScreen, value: true as NSNumber)
-                        case .minimize: located.writeAttribute(.minimized, value: true as NSNumber)
-                        case .close: located.press(.closeButton)
-                        case .zoom: located.press(.zoomButton)
-                        case .minimizeAll, .fill, .center, .leftHalf, .rightHalf, .topHalf, .bottomHalf, .topLeftQuarter, .topRightQuarter, .bottomLeftQuarter, .bottomRightQuarter,
-                            .returnToPreviousSize:
-                            .notImplemented
+                        case .enterFullScreen: (located.writeAttribute(.fullScreen, value: true as NSNumber), #selector(NSWindow.toggleFullScreen(_:)))
+                        case .minimize: (located.writeAttribute(.minimized, value: true as NSNumber), #selector(NSWindow.performMiniaturize(_:)))
+                        case .close: (located.press(.closeButton), #selector(NSWindow.performClose(_:)))
+                        case .zoom: (located.press(.zoomButton), #selector(NSWindow.performZoom(_:)))
+                        case .minimizeAll: (.notImplemented, #selector(NSApplication.miniaturizeAll(_:)))
+                        case .fill: (.notImplemented, #selector(NSWindow._zoomFill(_:)))
+                        case .center: (.notImplemented, #selector(NSWindow._zoomCenter(_:)))
+                        case .leftHalf: (.notImplemented, #selector(NSWindow._zoomLeft(_:)))
+                        case .rightHalf: (.notImplemented, #selector(NSWindow._zoomRight(_:)))
+                        case .topHalf: (.notImplemented, #selector(NSWindow._zoomTop(_:)))
+                        case .bottomHalf: (.notImplemented, #selector(NSWindow._zoomBottom(_:)))
+                        case .topLeftQuarter: (.notImplemented, #selector(NSWindow._zoomTopLeft(_:)))
+                        case .topRightQuarter: (.notImplemented, #selector(NSWindow._zoomTopRight(_:)))
+                        case .bottomLeftQuarter: (.notImplemented, #selector(NSWindow._zoomBottomLeft(_:)))
+                        case .bottomRightQuarter: (.notImplemented, #selector(NSWindow._zoomBottomRight(_:)))
+                        case .returnToPreviousSize: (.notImplemented, #selector(NSWindow._zoomUndo(_:)))
                         }
                     let status: AXError =
                         switch direct {
-                        case .attributeUnsupported, .actionUnsupported, .noValue, .notImplemented: try worker.menuItem(action.rawValue).performAction(.press)
+                        case .attributeUnsupported, .actionUnsupported, .noValue, .notImplemented: try worker.menuItem(selector).performAction(.press)
                         case let answered: answered
                         }
                     try worker.check(status, window: id, call: .action)

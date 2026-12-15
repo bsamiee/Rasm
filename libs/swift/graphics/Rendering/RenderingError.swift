@@ -2,42 +2,8 @@ public import CasePaths
 public import CoreVideo
 public import Encoding
 public import Foundation
-internal import ImageIO
 public import Metal
 public import Tagged
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum AuxiliaryImageKind: Hashable, Sendable {
-    case depth
-    case disparity
-    case portraitEffectsMatte
-    case semanticSegmentationSkinMatte
-    case semanticSegmentationHairMatte
-    case semanticSegmentationTeethMatte
-    case semanticSegmentationGlassesMatte
-    case semanticSegmentationSkyMatte
-    case hdrGainMap
-    case isoGainMap
-    case custom(String)
-
-    public init(_ identifier: CFString) {
-        self =
-            switch identifier {
-            case kCGImageAuxiliaryDataTypeDepth: .depth
-            case kCGImageAuxiliaryDataTypeDisparity: .disparity
-            case kCGImageAuxiliaryDataTypePortraitEffectsMatte: .portraitEffectsMatte
-            case kCGImageAuxiliaryDataTypeSemanticSegmentationSkinMatte: .semanticSegmentationSkinMatte
-            case kCGImageAuxiliaryDataTypeSemanticSegmentationHairMatte: .semanticSegmentationHairMatte
-            case kCGImageAuxiliaryDataTypeSemanticSegmentationTeethMatte: .semanticSegmentationTeethMatte
-            case kCGImageAuxiliaryDataTypeSemanticSegmentationGlassesMatte: .semanticSegmentationGlassesMatte
-            case kCGImageAuxiliaryDataTypeSemanticSegmentationSkyMatte: .semanticSegmentationSkyMatte
-            case kCGImageAuxiliaryDataTypeHDRGainMap: .hdrGainMap
-            case kCGImageAuxiliaryDataTypeISOGainMap: .isoGainMap
-            default: .custom(identifier as String)
-            }
-    }
-}
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -118,7 +84,6 @@ public enum AuxiliaryImageKind: Hashable, Sendable {
         case encoderStages(MTLStages)
         case binding(name: String, index: Int)
         case argument(Pass.Binding)
-        case argumentNames([String])
         case functionConstant(Int)
         case preparedPipeline(String)
         case bindingReflection

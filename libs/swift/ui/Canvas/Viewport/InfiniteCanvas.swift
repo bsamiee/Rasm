@@ -214,18 +214,16 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
                 case .some where !allowed: cancelInertia()
                 default: break
                 }
-            }.onChange(of: navigable ? navigation : []) { cancelNavigation() }.onWindowEvent { event, state in
+            }.onChange(of: navigable ? navigation : []) { cancelNavigation() }.observeWindow(onEvent: { event, state in
                 switch event {
                 case .willResignActive, .resignedKey, .willClose, .willMiniaturize, .willBeginSheet: cancelNavigation()
                 case .changedOcclusion where state.isOccluded: cancelNavigation()
                 default: break
                 }
-            }.onDisappear(perform: cancelNavigation)
+            }).onDisappear(perform: cancelNavigation)
     }
 
-    private func resize(to size: CGSize, backingScale: CGFloat) {
-        viewport = viewport.resized(to: size, backingScale: backingScale, contentBounds: contentBounds, fit: fit).constrained(to: contentBounds)
-    }
+    private func resize(to size: CGSize, backingScale: CGFloat) { viewport = viewport.resized(to: size, backingScale: backingScale, contentBounds: contentBounds, fit: fit) }
 
     // --- [NAVIGATION]
 
@@ -496,7 +494,7 @@ private enum CanvasGesture: Equatable {
     func projected(from origin: CanvasViewport, anchor: CGPoint?) -> CanvasViewport {
         switch self {
         case .pan(_, let translation, _, _): origin.translated(by: translation)
-        case .transform(let scale, let rotation, _): origin.transformed(by: scale, rotation: rotation, anchoredAt: anchor ?? origin.center)
+        case .transform(let scale, let rotation, _): origin.transformed(anchoredAt: anchor ?? origin.center, by: scale, rotation: rotation)
         }
     }
 }
@@ -556,13 +554,13 @@ public struct CanvasZoomControls: View {
     @Environment(\.theme) private var theme
     @Environment(\.canvasFit) private var inheritedFit
     @Binding private var viewport: CanvasViewport
-    private let bounds: CGRect
+    private let bounds: CGRect?
     private let contentBounds: CGRect?
     private let fit: CanvasFit?
     private let requestedPresets: [CGFloat]?
     private let requestedStepFactor: CGFloat?
 
-    public init(viewport: Binding<CanvasViewport>, bounds: CGRect, contentBounds: CGRect? = nil, fit: CanvasFit? = nil, presets: [CGFloat]? = nil, stepFactor: CGFloat? = nil) {
+    public init(viewport: Binding<CanvasViewport>, bounds: CGRect? = nil, contentBounds: CGRect? = nil, fit: CanvasFit? = nil, presets: [CGFloat]? = nil, stepFactor: CGFloat? = nil) {
         _viewport = viewport
         self.bounds = bounds
         self.contentBounds = contentBounds
@@ -576,6 +574,7 @@ public struct CanvasZoomControls: View {
     private var activeStepFactor: CGFloat { requestedStepFactor ?? canvasStyle.zoomStepFactor }
 
     public var body: some View {
+        let bounds = bounds ?? viewport.bounds
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
         let validPresets = activePresets.filter(viewport.scaleRange.contains)
         GlassEffectContainer(spacing: theme.spacing.sm) {
@@ -592,7 +591,7 @@ public struct CanvasZoomControls: View {
                         }
                         ForEach(Array(validPresets.uniqued()), id: \.self) { scale in
                             Button {
-                                viewport.zoom(to: scale, anchoredAt: center)
+                                viewport = viewport.transformed(to: scale, anchoredAt: center).constrained(to: contentBounds, in: bounds)
                             } label: {
                                 Text(Double(scale), format: .percent)
                             }

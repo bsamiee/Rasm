@@ -85,7 +85,6 @@ enum DesktopEvent: Equatable, Sendable {
     case frontmostChanged(pid_t?)
     case focusObserved(WindowSnapshot.ID?)
     case displaysChanged(displays: [DisplayFrame], activeDisplayID: DisplayFrame.ID?, spacesByDisplay: [UUID: Tagged<Space, UInt64>], managed: Set<ZoneSurfaceKey> = [])
-    case radialCycleAdvance
     case cooperativeResize(windowID: WindowSnapshot.ID, proposedFrame: CGRect)
     case switcherInteraction(session: UInt64, action: SwitcherInteraction)
     case stripMotionTick(workspace: LogicalWorkspaceKey, motion: StripMotion, elapsed: Double)
@@ -233,18 +232,6 @@ public struct StashInteractionPolicy: Hashable, Codable, Sendable {
 }
 
 public struct DesktopPolicy: Hashable, Codable, Sendable {
-    // --- [DEFAULTS]
-
-    public struct Defaults: Hashable, Codable, Sendable {
-        public static let standard = Self()
-
-        public var minimumDragOpacity: Float = 0.1
-        public var minimumRuleOpacity = 0.05
-        public var directionalProjectionThreshold: CGFloat = 0.5
-
-        public init() {}
-    }
-
     // --- [SETTINGS]
 
     public static let standard = Self()
@@ -271,9 +258,15 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
     ]
     public var switcherColumns = 4
     public var dragOpacity: Float = 0.65
+    public var minimumDragOpacity: Float = 0.1
+    public var minimumRuleOpacity = 0.05
+    public var directionalProjectionThreshold: CGFloat = 0.5
     public var makeDraggedWindowTransparent = false
     public var restoreWindowFrameOnDrag = false
     public var repositionOnDisplayChange = true
+    public var displayOrder = DisplaySelector.Order.clockwise
+    public var wrapDisplays = true
+    public var cascade = WindowArrangement.CascadeMetrics.standard
     public var openWindowOnActiveMonitor = false
     public var cursorFollowFocus = false
     public var cooperativeResizeTolerance = 6.0
@@ -295,7 +288,10 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
         switcherProfiles = switcherProfiles.isEmpty ? Self.standard.switcherProfiles : switcherProfiles
         switcherColumns = max(1, switcherColumns)
         maximumTileStack = max(1, maximumTileStack)
-        dragOpacity = min(max(dragOpacity, Defaults.standard.minimumDragOpacity), 1)
+        minimumDragOpacity = min(1, max(0, minimumDragOpacity))
+        minimumRuleOpacity = min(1, max(0, minimumRuleOpacity))
+        directionalProjectionThreshold = max(0, directionalProjectionThreshold)
+        dragOpacity = min(1, max(minimumDragOpacity, dragOpacity))
         cooperativeResizeTolerance = max(0, cooperativeResizeTolerance)
         minimumWindowSize = CGSize(width: max(1, minimumWindowSize.width), height: max(1, minimumWindowSize.height))
         flashDuration = max(.zero, flashDuration)
@@ -372,7 +368,7 @@ struct DesktopState: Equatable, Sendable {
 
     var activeDisplay: DisplayFrame? { activeDisplayID.flatMap(display(id:)) ?? displays.first(where: \.isMain) ?? displays.first }
 
-    var activeSpaceID: Tagged<Space, UInt64>? { activeDisplay.flatMap { display in activeSpaceByDisplay[display.uuid] } ?? activeSpaceByDisplay.values.first }
+    var activeSpaceID: Tagged<Space, UInt64>? { activeDisplay.flatMap { display in activeSpaceByDisplay[display.uuid] } }
 
     func display(id: DisplayFrame.ID) -> DisplayFrame? { displays.first { display in display.id == id } }
 
@@ -388,21 +384,19 @@ struct DesktopState: Equatable, Sendable {
 
     var orderedWindows: [WindowSnapshot] { windows.values.sorted(by: Self.precedes) }
 
-    var frontmostWindow: WindowSnapshot? { firstWindow { isProjectedVisible($0) } }
+    var frontmostWindow: WindowSnapshot? { firstWindow { _ in true } }
 
     func resolveWindow(for target: WindowTarget) -> WindowSnapshot? {
         switch target {
         case .focused: focusedWindowID.flatMap { windows[$0] }.flatMap { window in isProjectedVisible(window) && (frontmostPID == nil || window.pid == frontmostPID) ? window : nil }
         case .window(let id): windows[id]
         case .frontmost: frontmostWindow
-        case .underCursor(let point): firstWindow { window in isProjectedVisible(window) && window.frame.contains(point) }
-        case .application(let bundleID): firstWindow { window in window.bundleID == bundleID && isProjectedVisible(window) }
+        case .underCursor(let point): firstWindow { window in window.frame.contains(point) }
+        case .application(let bundleID): firstWindow { window in window.bundleID == bundleID }
         }
     }
 
-    private func firstWindow(where predicate: @escaping (WindowSnapshot) -> Bool) -> WindowSnapshot? {
-        windows.values.lazy.filter(predicate).min { lhs, rhs in (lhs.stackingOrder, lhs.mruRank, lhs.id) < (rhs.stackingOrder, rhs.mruRank, rhs.id) }
-    }
+    private func firstWindow(where predicate: (WindowSnapshot) -> Bool) -> WindowSnapshot? { projectedWindows(where: predicate).min { lhs, rhs in lhs.stackingOrder < rhs.stackingOrder } }
 
     private static func precedes(_ lhs: WindowSnapshot, _ rhs: WindowSnapshot) -> Bool { (lhs.mruRank, lhs.id) < (rhs.mruRank, rhs.id) }
 

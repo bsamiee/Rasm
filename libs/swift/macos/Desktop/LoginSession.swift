@@ -7,31 +7,35 @@ internal import Keyboard
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct LoginSession: Codable, Equatable, Sendable {
+public struct LoginSession: Codable, Equatable, Sendable {
     // --- [STATE]
 
-    package enum Availability: Equatable, Sendable {
+    public enum Availability: Equatable, Sendable {
         case available
         case notOnConsole
         case screenLocked
         case displayAsleep
     }
 
-    package let onConsole: Bool
-    package let locked: Bool
-    package let asleep: Bool
-    package let secureInput: Bool
+    public let onConsole: Bool
+    public let locked: Bool
+    public let asleep: Bool
+    public let secureInput: Bool
 
-    package init(onConsole: Bool, locked: Bool, asleep: Bool, secureInput: Bool) { (self.onConsole, self.locked, self.asleep, self.secureInput) = (onConsole, locked, asleep, secureInput) }
+    public init(onConsole: Bool, locked: Bool, asleep: Bool, secureInput: Bool) { (self.onConsole, self.locked, self.asleep, self.secureInput) = (onConsole, locked, asleep, secureInput) }
 
-    package var availability: Availability {
-        let blocking: [(blocks: Bool, availability: Availability)] = [(!onConsole, .notOnConsole), (locked, .screenLocked), (asleep, .displayAsleep)]
-        return blocking.first(where: \.blocks)?.availability ?? .available
+    public var availability: Availability {
+        switch (onConsole, locked, asleep) {
+        case (false, _, _): .notOnConsole
+        case (true, true, _): .screenLocked
+        case (true, false, true): .displayAsleep
+        case (true, false, false): .available
+        }
     }
 
     // --- [OBSERVATION]
 
-    package static func current() -> Self {
+    public static func current() -> Self {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
         let displays: [CGDirectDisplayID] =
             switch Result(catching: { () throws(DesktopError) in try Display.ids(.online) }) {
@@ -43,9 +47,11 @@ package struct LoginSession: Codable, Equatable, Sendable {
             asleep: !displays.isEmpty && displays.allSatisfy { display in CGDisplayIsAsleep(display) != 0 }, secureInput: isSecureInputEnabled())
     }
 
-    package static func changes(
-        extraTriggers: some AsyncSequence<Void, Never> & Sendable = AsyncStream<Void>(unfolding: { nil }), read: @escaping @Sendable () -> Self = current
-    ) -> some AsyncSequence<Self, Never> & Sendable {
+    public static func changes(on triggers: some AsyncSequence<Void, Never> & Sendable = systemEvents(), read: @escaping @Sendable () -> Self = current) -> some AsyncSequence<Self, Never> & Sendable {
+        chain([()].async, triggers).map { _ in read() }.removeDuplicates()
+    }
+
+    public static func systemEvents() -> some AsyncSequence<Void, Never> & Sendable {
         let workspace = NSWorkspace.shared.notificationCenter
         let (activity, active) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let tokens = [
@@ -60,6 +66,6 @@ package struct LoginSession: Codable, Equatable, Sendable {
             case .success(let stream): stream
             case .failure: AsyncStream(unfolding: { nil })
             }
-        return chain([()].async, merge(merge(screens, displays), locks, extraTriggers)).map { _ in read() }.removeDuplicates()
+        return merge(screens, displays, locks)
     }
 }

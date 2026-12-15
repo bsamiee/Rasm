@@ -12,8 +12,6 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum shader_transition_alpha : uint32_t { shader_transition_alpha_premultiplied, shader_transition_alpha_straight, shader_transition_alpha_opaque } shader_transition_alpha;
-
 typedef enum shader_transition_map_kind : uint32_t {
     shader_transition_map_kind_direction,
     shader_transition_map_kind_radial,
@@ -32,16 +30,11 @@ typedef enum shader_transition_displacement : uint32_t {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct shader_transition_pixels {
-    rasm_metal_display_encoding encoding;
-    shader_transition_alpha alpha;
-} shader_transition_pixels;
-
 typedef struct shader_transition_frame {
     float progress;
-    shader_transition_pixels source;
-    shader_transition_pixels destination;
-    shader_transition_pixels output;
+    rasm_metal_pixel_encoding source;
+    rasm_metal_pixel_encoding destination;
+    rasm_metal_pixel_encoding output;
 } shader_transition_frame;
 
 typedef struct shader_transition_map {
@@ -172,27 +165,34 @@ typedef struct shader_liquid_wipe {
     float reach;
     float feather;
     float band;
+    float frequency;
+    uint32_t seed;
 } shader_liquid_wipe;
 
 typedef struct shader_genie_warp {
     float progress;
     float target;
+    float pinch;
+    float lift;
 } shader_genie_warp;
 
 typedef struct shader_crosswarp {
     float progress;
     float direction;
+    float compression;
+    float curvature;
 } shader_crosswarp;
 
 typedef struct shader_swirl {
     float progress;
     float radius;
+    float angle;
 } shader_swirl;
 
-typedef struct shader_pixellate {
+typedef struct shader_pixelate {
     float progress;
     float block;
-} shader_pixellate;
+} shader_pixelate;
 
 typedef struct shader_radial_sweep {
     float progress;
@@ -202,19 +202,26 @@ typedef struct shader_radial_sweep {
 typedef struct shader_wind_dissolve {
     float progress;
     float direction;
+    float reach;
+    float grain;
+    float feather;
+    uint32_t seed;
 } shader_wind_dissolve;
 
 typedef struct shader_geometric_grid {
     float progress;
     float cell;
+    float stagger;
+    float feather;
 } shader_geometric_grid;
 
 typedef struct shader_fluid_dust {
     float progress;
     float drift;
+    float frequency;
+    uint32_t seed;
 } shader_fluid_dust;
 
-static_assert(sizeof(shader_transition_alpha) == 4U);
 static_assert(sizeof(shader_transition_map_kind) == 4U);
 static_assert(sizeof(shader_transition_displacement) == 4U);
 static_assert(sizeof(shader_transition_frame) == 28U && alignof(shader_transition_frame) == 4U);
@@ -226,4 +233,4 @@ static_assert(sizeof(shader_page_curl) == 32U && alignof(shader_page_curl) == 16
 static_assert(sizeof(shader_tile_flip) == 64U && alignof(shader_tile_flip) == 16U);
 static_assert(sizeof(shader_shard_break) == 64U && alignof(shader_shard_break) == 16U);
 static_assert(sizeof(shader_transition_shard) == 48U && alignof(shader_transition_shard) == 8U);
-static_assert(sizeof(shader_liquid_wipe) == 32U && alignof(shader_liquid_wipe) == 8U);
+static_assert(sizeof(shader_liquid_wipe) == 40U && alignof(shader_liquid_wipe) == 8U);

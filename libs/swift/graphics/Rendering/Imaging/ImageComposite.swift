@@ -50,7 +50,7 @@ public struct ImageComposite: Sendable {
         let settings = CompositedParameters(mode: mode, opacity: opacity, alpha: alpha, masks: UInt32(masks.count))
         let record = ImageRecord(settings, prefixed: false, followedBy: masks.map(\.record))
         try ImageGPU.requireDisjoint([layer] + record.reads, from: target)
-        let buffer = try ImageGPU.buffer(record.bytes, on: target.device)
+        let buffer = try target.device.buffer(copying: record.bytes.span)
         return ImageGPU.kernel("composited", into: target, reading: [backdrop, layer], buffers: [.buffer(buffer), ImageGPU.origin], indirectReads: record.reads)
     }
 }

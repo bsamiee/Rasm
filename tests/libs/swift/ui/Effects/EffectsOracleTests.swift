@@ -15,6 +15,60 @@ internal import simd
 // --- [SUITE] ---------------------------------------------------------------------------
 
 struct EffectsOracleTests {
+    @Test(.metal4) func compilesSwiftUIEffects() async {
+        let failures = await EffectLibrary.prewarm()
+        failures.forEach { Issue.record($0) }
+    }
+
+    @Test(.metal4) func dispatchCoversTheBoundOptionalOutput() async throws {
+        let device = try MetalDevice.current
+        let renderer = try Renderer.shared(for: device)
+        let source = try device.makeTexture(width: 5, height: 3, usage: .shaderRead) { x, y in SIMD4<UInt8>(UInt8(x), UInt8(y), 0, 255) }
+        let target = try device.makeTexture(width: source.width, height: source.height)
+        let library = try renderer.pipelineLibrary(bundle: EffectLibrary.bundle)
+        let pipeline = try await library.computePipeline(functionName: "field_copy", reflection: PipelineLibrary.bindingReflection)
+        let input = try #require(pipeline.reflection?.bindings.first { $0.access == .readOnly && $0.type == .texture })
+        let key = Pass.Binding.named(input.name)
+        let copy = Pass(pipeline: pipeline, bindings: [.texture(0): .textures([target]), key: .texture(source)])
+        _ = try await renderer.run([copy])
+        expectNoDifference(try target.texels(), try source.texels())
+        let ambiguous = Pass(pipeline: pipeline, bindings: [.texture(0): .texture(target), key: .texture(source), .texture(input.index): .texture(source)])
+        await #expect(throws: RenderingError(.unmet(.argument(key)))) { _ = try await renderer.run([ambiguous]) }
+    }
+
+    @Test(.metal4) func drawsWithStageLocalAndSharedBufferSlots() async throws {
+        let device = try MetalDevice.current
+        let renderer = try Renderer.shared(for: device)
+        let chart = try device.makeTexture(width: 12, height: 6)
+        let output = try device.makeTexture(width: chart.width, height: chart.height)
+        let half = SIMD2<Float>(0.5, 1)
+        let nodes: [ChartVisualization.TreemapNode] = [
+            .init(normalizedRegion: .init(minimum: .zero, extent: half), color: SIMD4(1, 0, 0, 1)), .init(normalizedRegion: .init(minimum: SIMD2(0.5, 0), extent: half), color: SIMD4(0, 1, 0, 1))
+        ]
+        let draw = try ChartVisualization.treemap(nodes, into: chart, height: 0, attenuation: 1, light: SIMD3(0, 0, 1), load: .clear)
+        let present = try ImagePresentation().pass(chart, into: output)
+        _ = try await renderer.run([draw, present])
+        expectNoDifference(try output.texel(3, 3), SIMD4<UInt8>(255, 0, 0, 255))
+        expectNoDifference(try output.texel(9, 3), SIMD4<UInt8>(0, 255, 0, 255))
+    }
+
+    @Test(.metal4, arguments: [(CGFloat.zero, SIMD4<Float>(0.1084, 0, 0, 0.502)), (0.5, SIMD4(0.0542, 0, 0.5, 0.751)), (1, SIMD4(0, 0, 1, 1))]) func reducedTransitionBlendsLinearPremultipliedPixels(
+        _ progress: CGFloat, _ expected: SIMD4<Float>
+    ) async throws {
+        let device = try MetalDevice.current
+        let ring = try FrameRing(device: device, depth: .double)
+        let red = try device.makeTexture(width: 1, height: 1, pixelFormat: .rgba8Unorm_srgb, usage: .shaderRead) { _, _ in SIMD4<UInt8>(128, 0, 0, 128) }
+        let blue = try device.makeTexture(width: 1, height: 1, pixelFormat: .rgba8Unorm_srgb, usage: .shaderRead) { _, _ in SIMD4<UInt8>(0, 0, 255, 255) }
+        let output = try device.makeTexture(width: 1, height: 1, pixelFormat: .rgba32Float)
+        let ticket = try await ring.submit { graph throws(RenderingError) in
+            try ImageTransition.mapWipe(.noise()).encode(
+                from: red, progress: progress, into: output, graph: &graph, to: blue, pixels: (.init(space: .sRGB, alpha: .straight), nil, .init(space: .extendedLinearSRGB)), budget: .reduced)
+        }
+        _ = try await ticket.completion()
+        let pixel = try output.texel(0, 0, as: SIMD4<Float>.self)
+        #expect(pixel.indices.allSatisfy { abs(pixel[$0] - expected[$0]) <= 0.002 })
+    }
+
     @EffectChain private static func composedFour() -> EffectChain {
         SurfaceFinishEffect.foil(variant: .etched)
         SurfaceFinishEffect.glitter(density: 64)
@@ -70,28 +124,43 @@ struct EffectsOracleTests {
         #expect(twentyOK)
     }
 
-    @Test func effectBudgetMatrix() {
-        let fullOK = EffectBudget.resolve(renderActivity: .active, motionPolicy: .system, thermalState: .nominal, lowPowerMode: false) == .full
-        let fairOK = EffectBudget.resolve(renderActivity: .active, motionPolicy: .system, thermalState: .fair, lowPowerMode: false) == .balanced
-        let lowPowerOK = EffectBudget.resolve(renderActivity: .active, motionPolicy: .system, thermalState: .nominal, lowPowerMode: true) == .balanced
-        let throttledOK = EffectBudget.resolve(renderActivity: .throttled(hz: 30), motionPolicy: .system, thermalState: .nominal, lowPowerMode: false) == .balanced
-        let pausedOK = EffectBudget.resolve(renderActivity: .paused, motionPolicy: .system, thermalState: .nominal, lowPowerMode: false) == .paused
-        let reducedOK = EffectBudget.resolve(renderActivity: .active, motionPolicy: .reduced, thermalState: .nominal, lowPowerMode: false) == .reduced
-        let seriousOK = EffectBudget.resolve(renderActivity: .active, motionPolicy: .system, thermalState: .serious, lowPowerMode: false) == .reduced
-        let disabledOK = EffectBudget.resolve(renderActivity: .active, motionPolicy: .disabled, thermalState: .nominal, lowPowerMode: false) == .still
-        let criticalOK = EffectBudget.resolve(renderActivity: .active, motionPolicy: .system, thermalState: .critical, lowPowerMode: false) == .minimal
-        let durationOK = EffectBudget.reduced.transitionDuration == MotionScale.reducedDuration
-        #expect(fullOK)
-        #expect(fairOK)
-        #expect(lowPowerOK)
-        #expect(throttledOK)
-        #expect(pausedOK)
-        #expect(reducedOK)
-        #expect(seriousOK)
-        #expect(disabledOK)
-        #expect(criticalOK)
-        #expect(!EffectBudget.minimal.permitsShaders)
-        #expect(durationOK)
+    @Test(.metal4, arguments: [(EffectBudget.full, false, SIMD4<UInt8>(repeating: 255)), (.full, true, SIMD4(0, 0, 0, 255)), (.minimal, false, SIMD4(0, 255, 0, 255))])
+    func imageChainAppliesOnlyPermittedEffects(_ budget: EffectBudget, _ reduceTransparency: Bool, _ expected: SIMD4<UInt8>) async throws {
+        let device = try MetalDevice.current
+        let ring = try FrameRing(device: device, depth: .double)
+        let input = try device.makeTexture(width: 9, height: 9) { _, _ in SIMD4<UInt8>(0, 255, 0, 255) }
+        let output = try device.makeTexture(width: input.width, height: input.height)
+        let chain = ImageEffectChain {
+            ColorGradeEffect.blend(color: .black, opacity: 1)
+            GlassEffect.clearGlass(cornerRadii: .zero, tint: .white, tintOpacity: 1, rimOpacity: 0, frost: 0, specularStrength: 0)
+        }
+        let context = EffectContext(reduceTransparency: reduceTransparency)
+        let ticket = try await ring.submit { graph throws(RenderingError) in
+            try chain.encode(source: input, destination: output, context: context, budget: budget, session: ComputeEffectSession(device: device), into: &graph)
+        }
+        _ = try await ticket.completion()
+        let center = try output.texel(output.width / 2, output.height / 2)
+        #expect(center.maximumDifference(from: expected) <= 1)
+    }
+
+    @Test(arguments: [(24, Float(24)), (120, 60)]) func resolvedBudgetCapsSurfaceCadence(_ requested: Int, _ expected: Float) {
+        let budget = EffectBudget.resolve(renderActivity: .throttled(hz: requested), thermalState: .nominal, lowPowerMode: false)
+        let surface = MetalSurfaceConfiguration(preferredMinimumFrameRate: 90, preferredMaximumFrameRate: 120, preferredFrameRate: 120)
+        let cadence = surface.resolvedFrameRateRange(renderActivity: .active, budget: budget)
+        expectNoDifference(cadence.minimum, expected)
+        expectNoDifference(cadence.maximum, expected)
+        expectNoDifference(cadence.preferred, expected)
+    }
+
+    @Test func burstRespectsMotionAndThermalLimits() {
+        let burst = CelebrationBurst(startTime: 0)
+        let reduced = EffectBudget.resolve(motionPolicy: .reduced, thermalState: .nominal, lowPowerMode: false)
+        let disabled = EffectBudget.resolve(motionPolicy: .disabled, thermalState: .nominal, lowPowerMode: false)
+        let critical = EffectBudget.resolve(motionPolicy: .disabled, thermalState: .critical, lowPowerMode: false)
+        expectNoDifference(burst.passes(context: .idle, budget: reduced).count, 1)
+        expectNoDifference(burst.passes(context: EffectContext(time: MotionScale.reducedDuration), budget: reduced).count, 0)
+        expectNoDifference(burst.passes(context: .idle, budget: disabled).count, 0)
+        #expect(!critical.permitsShaders)
     }
 
     @Test func circuitBreakerStateMachine() {
@@ -136,29 +205,28 @@ struct EffectsOracleTests {
         #expect(step5)
     }
 
-    @Test(.metal4) func weightedEDRLuma() async throws {
-        let harness = try MetalOracleHarness()
-        let sensor = try SurfaceLumaSensor(device: harness.device)
+    @Test(.metal4) func weighsLinearLuminanceByCoverageAndPreservesHighlights() async throws {
+        let device = try MetalDevice.current
+        let sensor = try SurfaceLumaSensor(device: device, maxAnalysisDimension: 1)
         let pixels: [SIMD4<Float16>] = [SIMD4(1, 0, 0, 1), SIMD4(0, 0.5, 0, 0.5), .zero]
-        let mixed = try harness.makeTexture(width: 3, height: 1, pixelFormat: .rgba16Float) { x, _ in pixels[x] }
-        let weighted = try #require(try await sensor.measureLuminance(of: mixed))
+        let mixed = try device.makeTexture(width: 3, height: 1, pixelFormat: .rgba16Float) { x, _ in pixels[x] }
+        let weighted = try #require(try await sensor.measureLuminance(of: mixed, sampling: .exact))
         let expectedWeighted = (0.2126 + 0.7152 * 0.5) / 1.5
         let weightedMatches = abs(weighted - expectedWeighted) < 1e-4
         #expect(weightedMatches)
 
-        let transparent = try harness.makeTexture(width: 1, height: 1) { _, _ in SIMD4<UInt8>(0, 0, 0, 0) }
+        let transparent = try device.makeTexture(width: 1, height: 1) { _, _ in SIMD4<UInt8>(0, 0, 0, 0) }
         #expect(try await sensor.measureLuminance(of: transparent) == nil)
 
-        let width = 6016
-        let height = 3384
-        let frame = try harness.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, usage: .shaderRead)
-        let rowsPerUpload = 64
-        let bright = SIMD4<Float16>(4, 4, 4, 1)
-        let rows = Array(repeating: bright, count: width * rowsPerUpload)
-        stride(from: 0, to: height, by: rowsPerUpload).forEach { y in MetalOracleHarness.upload(rows, to: frame, region: MTLRegionMake2D(0, y, width, min(rowsPerUpload, height - y))) }
-        let edr = try #require(try await sensor.measureLuminance(of: frame))
-        let edrMatches = abs(edr - 4) < 1e-4
-        #expect(edrMatches)
+        let highlights = try device.makeTexture(width: 3, height: 1, pixelFormat: .rgba16Float) { x, _ in x == 1 ? SIMD4<Float16>(0, 0, 0, 1) : SIMD4<Float16>(4, 4, 4, 1) }
+        let bounded = try #require(try await sensor.measureLuminance(of: highlights))
+        let exact = try #require(try await sensor.measureLuminance(of: highlights, sampling: .exact))
+        #expect(abs(bounded - 4) < 1e-4)
+        #expect(abs(exact - 8.0 / 3) < 1e-4)
+
+        let gray = try CGImage.bitmap(width: 3, height: 1, fill: CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1))
+        let linear = try #require(try await sensor.measureLuminance(of: gray))
+        #expect(abs(linear - 0.214) < 0.005)
     }
 
     private static func signedDistances(_ foreground: [Bool], width: Int) -> [Float] {
@@ -178,28 +246,28 @@ struct EffectsOracleTests {
     @Test(.metal4, arguments: [(1, 1, Int?.none), (1, 1, 0), (3, 2, 5), (5, 3, 11)], [MTLPixelFormat.r8Unorm, .rgba32Float]) func jumpFloodDistance(
         _ mask: (width: Int, height: Int, seed: Int?), _ format: MTLPixelFormat
     ) async throws {
-        let oracle = try MetalOracleHarness()
-        let ring = try FrameRing(device: oracle.device, depth: .double)
+        let device = try MetalDevice.current
+        let ring = try FrameRing(device: device, depth: .double)
         let (width, height, seed) = mask
         let foreground = (0..<(width * height)).map { $0 == seed }
         let source =
             try format == .r8Unorm
-            ? oracle.makeTexture(width: width, height: height, pixelFormat: format, usage: .shaderRead) { x, y in foreground[y * width + x] ? UInt8.max : 0 }
-            : oracle.makeTexture(width: width, height: height, pixelFormat: format, usage: .shaderRead) { x, y in foreground[y * width + x] ? SIMD4<Float>(0, 0, 0, 1) : SIMD4<Float>(1, 0, 0, 0.5) }
-        let output = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, usage: [.shaderRead, .shaderWrite])
+            ? device.makeTexture(width: width, height: height, pixelFormat: format, usage: .shaderRead) { x, y in foreground[y * width + x] ? UInt8.max : 0 }
+            : device.makeTexture(width: width, height: height, pixelFormat: format, usage: .shaderRead) { x, y in foreground[y * width + x] ? SIMD4<Float>(0, 0, 0, 1) : SIMD4<Float>(1, 0, 0, 0.5) }
+        let output = try device.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, usage: [.shaderRead, .shaderWrite])
         let ticket = try await ring.submit(label: #function) { graph throws(RenderingError) in
-            try FieldImageEffect.signedDistance().encode(source: source, destination: output, context: .idle, budget: .full, session: ComputeEffectSession(device: oracle.device), into: &graph)
+            try FieldImageEffect.signedDistance().encode(source: source, destination: output, context: .idle, budget: .full, session: ComputeEffectSession(device: device), into: &graph)
         }
         let feedback = try await ring.awaitCompletion(ticket)
         expectNoDifference(feedback.error, nil)
-        let expected: [Float] = Self.signedDistances(foreground, width: width).flatMap { distance in [distance, max(0, distance), max(0, -distance), 1] }
-        let result = MetalOracleHarness.compareFloat(MetalOracleHarness.readTexels(from: output, as: Float.self), expected: expected)
-        #expect(result.isExactWithinTolerance, "\(result)")
+        let expected = Self.signedDistances(foreground, width: width).map { SIMD4($0, max(0, $0), max(0, -$0), 1) }
+        let actual = try output.texels(as: SIMD4<Float>.self)
+        #expect(actual.elementsEqual(expected) { pixel, target in pixel.indices.allSatisfy { abs(pixel[$0] - target[$0]) <= 0.002 } })
     }
 
     @Test(.metal4) func layerStylesDistance() async throws {
-        let oracle = try MetalOracleHarness()
-        let ring = try FrameRing(device: oracle.device, depth: .double)
+        let device = try MetalDevice.current
+        let ring = try FrameRing(device: device, depth: .double)
         let (width, height) = (41, 27)
         let foreground = (0..<(width * height)).map { index in
             let (x, y) = (index % width, index / width)
@@ -208,10 +276,10 @@ struct EffectsOracleTests {
             let hole = (12..<16).contains(x) && (9..<13).contains(y)
             return body && !notch && !hole
         }
-        let source = try oracle.makeTexture(width: width, height: height, usage: .shaderRead) { x, y in foreground[y * width + x] ? SIMD4<UInt8>(0, 0, 255, 255) : .zero }
-        let field = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, usage: [.shaderRead, .shaderWrite])
-        let offsets = try oracle.makeBuffer(of: SIMD2<UInt16>.self, count: foreground.count)
-        let sites = try oracle.makeBuffer(of: SIMD2<UInt16>.self, count: 2 * foreground.count)
+        let source = try device.makeTexture(width: width, height: height, usage: .shaderRead) { x, y in foreground[y * width + x] ? SIMD4<UInt8>(0, 0, 255, 255) : .zero }
+        let field = try device.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, usage: [.shaderRead, .shaderWrite])
+        let offsets = try device.buffer(of: SIMD2<UInt16>.self, count: foreground.count)
+        let sites = try device.buffer(of: SIMD2<UInt16>.self, count: 2 * foreground.count)
         let edges = EdtRecord(width: UInt32(width), height: UInt32(height), alphaThreshold: 0.5, invertMask: 0)
 
         let ticket = try await ring.submit(label: #function) { graph throws(RenderingError) in
@@ -224,8 +292,7 @@ struct EffectsOracleTests {
         let completion = try await ring.awaitCompletion(ticket)
         expectNoDifference(completion.error, nil)
 
-        let components = MetalOracleHarness.readTexels(from: field, as: Float.self)
-        let values = foreground.indices.map { index in SIMD4(components[(index * 4)..<(index * 4 + 4)]) }
+        let values = try field.texels(as: SIMD4<Float>.self)
         let expected = Self.signedDistances(foreground, width: width).map { distance in distance - (distance < 0 ? -0.5 : 0.5) }
         let maximumError = zip(values, expected).map { actual, expected in abs(actual.x - expected) }.max() ?? .infinity
         #expect(maximumError < 1e-4)

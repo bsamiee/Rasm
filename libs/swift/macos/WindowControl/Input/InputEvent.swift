@@ -61,7 +61,6 @@ struct ModifierTriggerEvent: Hashable, Sendable {
 }
 
 struct MouseTriggerEvent: Hashable, Sendable {
-    let buttonNumber: Int64
     let phase: InputTriggerPhase
     let location: CGPoint
     var delta = CGVector.zero
@@ -121,6 +120,7 @@ struct DragHoverEvent: Hashable, Sendable {
     case switcherKey(SwitcherKeyEvent)
     case modifierTrigger(ModifierTriggerEvent)
     case mouseTrigger(MouseTriggerEvent)
+    case radialCycleAdvance
     case keyChord(SystemShortcut)
     case trackpadGesture(TrackpadGestureEvent)
     case dragHover(DragHoverEvent)

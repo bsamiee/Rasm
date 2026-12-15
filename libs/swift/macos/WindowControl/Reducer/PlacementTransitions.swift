@@ -66,10 +66,12 @@ extension DesktopState {
         case .workspace(.moveWindow(let workspace)): cancelStripSwipe() + (resolveWindow(for: target).map { window in moveWorkspaceWindow(window, to: workspace) } ?? [])
         case .display(let selector):
             locate(target).flatMap { window, current in
-                destination(of: selector, from: current).flatMap { display in
-                    placement(of: .proportional(from: current.paddedBounds(using: policy.padding), to: display.paddedBounds(using: policy.padding)), for: window, on: display).map { moved in
-                        place(window.id, at: moved, on: display)
-                    }
+                selector.destination(from: current.id, in: displays, order: policy.displayOrder, wraps: policy.wrapDisplays).flatMap { display in
+                    display.id == current.id
+                        ? nil
+                        : placement(of: .proportional(from: current.paddedBounds(using: policy.padding), to: display.paddedBounds(using: policy.padding)), for: window, on: display).map { moved in
+                            place(window.id, at: moved, on: display)
+                        }
                 }
             } ?? []
         case .space(.next): switchNativeSpace(.next)
@@ -77,7 +79,7 @@ extension DesktopState {
         case .space(.index(let slot)): switchNativeSpace(.space(slot))
         case .system(.minimizeOthers):
             resolveWindow(for: target).map { window in
-                orderedWindows.filter { other in other.id != window.id && other.spaceID == window.spaceID && other.isVisible }.map { other in
+                projectedWindows { other in other.id != window.id && other.spaceID == window.spaceID && stash.entries[other.id] == nil && !other.isFullscreen }.map { other in
                     DesktopEffect.performSystemCommand(windowID: other.id, pid: other.pid, command: .minimize)
                 }
             } ?? []
@@ -94,20 +96,6 @@ extension DesktopState {
         }
     }
 
-    private func destination(of selector: DisplaySelector, from current: DisplayFrame) -> DisplayFrame? {
-        let usable = DisplayFrame.zOrdered(displays.filter(\.isUsable), bounds: \.bounds)
-        let clockwise = DisplayFrame.clockwise(usable, bounds: \.bounds)
-        let position = clockwise.firstIndex { display in display.id == current.id }
-        let chosen: DisplayFrame? =
-            switch selector {
-            case .next: position.map { index in clockwise[(index + 1) % clockwise.count] }
-            case .previous: position.map { index in clockwise[(index + clockwise.count - 1) % clockwise.count] }
-            case .direction(let direction): DisplayFrame.directionalTarget(from: current.id, direction: direction, in: usable)
-            case .index(let slot): slot > 0 && slot <= usable.count ? usable[slot - 1] : nil
-            }
-        return chosen.flatMap { display in display.id == current.id ? nil : display }
-    }
-
     private mutating func switchNativeSpace(_ target: NativeSpaceTarget) -> [DesktopEffect] {
         pendingActivation = nil
         return [.switchNativeSpace(target)]
@@ -120,7 +108,7 @@ extension DesktopState {
             commitFrames(
                 arrangement.frames(
                     of: neighbors(on: display, in: space).map { window in (id: window.id, frame: window.frame, minSize: policy.minimumWindowSize, maxSize: nil) },
-                    in: display.paddedBounds(using: policy.padding), gap: policy.padding.windowGap), on: display)
+                    in: display.paddedBounds(using: policy.padding), gap: policy.padding.windowGap, cascadeMetrics: policy.cascade), on: display)
         case (nil, _), (_, nil): []
         }
     }
@@ -321,6 +309,6 @@ extension DesktopState {
     }
 
     private func neighbors(on display: DisplayFrame, in space: Tagged<Space, UInt64>) -> [WindowSnapshot] {
-        orderedWindows.filter { window in window.displayID == display.id && window.spaceID == space && window.isVisible && stash.entries[window.id] == nil }
+        projectedWindows { window in window.displayID == display.id && window.spaceID == space && !window.isFullscreen && stash.entries[window.id] == nil }
     }
 }

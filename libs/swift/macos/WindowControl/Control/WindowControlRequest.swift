@@ -176,6 +176,7 @@ extension [QueryParameter: String] {
         case "tile-swap": try .tileSwap(direction: value(.direction))
         case "tile-move": try .tileMove(direction: value(.direction))
         case "tile-layout": try .tileLayout(style: value(.style))
+        case "tile-all": try .tileAll(columns: optionalValue(.columns) { text in Int(text).flatMap { $0 > 0 ? $0 : nil } })
         case "strip-move": try .stripMove(offset: value(.offset))
         case "strip-consume": try .stripConsume(direction: value(.direction))
         case "strip-resize":
@@ -209,7 +210,7 @@ extension [QueryParameter: String] {
                     case ("next", _, _): .next
                     case ("previous", _, _): .previous
                     case (_, let direction?, _): .direction(direction: direction)
-                    case (_, nil, let slot?) where 1...9 ~= slot: .index(slot: slot)
+                    case (_, nil, let slot?) where slot > 0: .index(slot: slot)
                     case (_, nil, _): nil
                     }
                 })
@@ -219,7 +220,7 @@ extension [QueryParameter: String] {
                     switch (text.lowercased(), Int(text)) {
                     case ("next", _): .next
                     case ("previous", _): .previous
-                    case (_, let slot?) where 1...16 ~= slot: .index(slot: slot)
+                    case (_, let slot?) where slot > 0: .index(slot: slot)
                     case (_, _): nil
                     }
                 })

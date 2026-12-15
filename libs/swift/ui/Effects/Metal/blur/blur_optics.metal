@@ -50,7 +50,7 @@ struct Gaussian_blur {
     shader_gaussian_blur record;
 
     auto operator()(const Layer_site at) const -> half4 {
-        const float limit = metal::clamp(record.taps, 1.0F, 24.0F);
+        const float limit = metal::clamp(record.taps, 1.0F, float(shader_blur_tap_limit));
         const auto filtered = [&] {
             const auto tap = linear_taps(at, record.edge);
             const Blur_axis axis{record.direction, at.site.pixel, transferred(at.site.encoding) ? 1.0F : 2.0F};

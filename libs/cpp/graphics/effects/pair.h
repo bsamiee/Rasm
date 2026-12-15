@@ -24,37 +24,25 @@ struct Pair_location {
 
 // --- [PIXELS]
 
-static inline auto pair_decoded(const float4 pixel, const shader_transition_pixels stored) -> float4 {
-    const float4 covered = float4(pixel.rgb, stored.alpha == shader_transition_alpha_opaque ? 1.0F : pixel.a);
-    return stored.alpha == shader_transition_alpha_premultiplied ? display_decoded_premultiplied(covered, stored.encoding)
-                                                                 : premultiply(float4(display_decoded(covered.rgb, stored.encoding), covered.a));
-}
-
-static inline auto pair_encoded(const float4 pixel, const shader_transition_pixels stored) -> float4 {
-    const bool opaque = stored.alpha == shader_transition_alpha_opaque;
-    return stored.alpha == shader_transition_alpha_premultiplied ? display_encoded_premultiplied(pixel, stored.encoding)
-                                                                 : float4(display_encoded(opaque ? pixel.rgb : unpremultiply(pixel).rgb, stored.encoding), opaque ? 1.0F : pixel.a);
-}
-
 static inline auto pair_texture_extent(const metal::texture2d<float> texture) -> float2 { return metal::is_null_texture(texture) ? float2(0.0F) : float2(texture_extent(texture)); }
 
-static inline auto pair_texture_sample(const metal::texture2d<float> texture, const float2 uv, const shader_transition_pixels stored = {}, const bool manual_filter = false) -> float4 {
+static inline auto pair_texture_sample(const metal::texture2d<float> texture, const float2 uv, const rasm_metal_pixel_encoding stored = {}, const bool manual_filter = false) -> float4 {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const bool nonlinear = transferred(stored.encoding) || stored.alpha == shader_transition_alpha_straight;
-    const auto decoded = [stored](const float4 pixel) { return pair_decoded(pixel, stored); };
+    const bool nonlinear = transferred(stored.encoding) || stored.alpha == rasm_metal_pixel_alpha_straight;
+    const auto decoded = [stored](const float4 pixel) { return display_decoded(pixel, stored); };
     return metal::is_null_texture(texture) ? float4(0.0F)
            : manual_filter || nonlinear    ? bilinear(texture, uv * pair_texture_extent(texture), rasm_metal_wrap_mode_code_clamp, rasm_metal_wrap_mode_code_clamp, float2(0.0F), decoded)
                                            : decoded(texture.sample(linear, uv));
 }
 
 static inline auto pair_texture_endpoint(
-    const metal::texture2d<float> image, const float2 extent, const uint2 at, const shader_transition_pixels input, const shader_transition_pixels output, const bool manual_filter = false) -> float4 {
+    const metal::texture2d<float> image, const float2 extent, const uint2 at, const rasm_metal_pixel_encoding input, const rasm_metal_pixel_encoding output, const bool manual_filter = false) -> float4 {
     const auto aligned = [&] {
         const float4 texel = image.read(at);
-        const bool preserve = input.encoding == output.encoding && input.alpha == output.alpha && output.alpha != shader_transition_alpha_opaque;
-        return preserve ? texel : pair_encoded(pair_decoded(texel, input), output);
+        const bool preserve = input.encoding == output.encoding && input.alpha == output.alpha && output.alpha != rasm_metal_pixel_alpha_opaque;
+        return preserve ? texel : display_encoded(display_decoded(texel, input), output);
     };
-    return metal::all(pair_texture_extent(image) == extent) ? aligned() : pair_encoded(pair_texture_sample(image, (float2(at) + 0.5F) / extent, input, manual_filter), output);
+    return metal::all(pair_texture_extent(image) == extent) ? aligned() : display_encoded(pair_texture_sample(image, (float2(at) + 0.5F) / extent, input, manual_filter), output);
 }
 
 // --- [GEOMETRY]

@@ -41,6 +41,32 @@ internal import Testing
     expectNoDifference(rejected.state, .finished(.replacementUnavailable))
 }
 
+@MainActor @Test func priorityClaimsPreemptEntireSlotsWhileAReplacementIsInstalling() throws {
+    let controller = OverlayController(panelHost: .headless())
+    let mount = UUID()
+    controller.attach(mount, active: true)
+    func toast(_ priority: Int) -> OverlayDescriptor<Void> { OverlayDescriptor(lane: .toast, priority: priority, queue: .priorityClaims(capacity: 1)) }
+    let original = controller.present(toast(1)) { Text("Uploading") }
+    let entry = try #require(controller.entry(for: original.id))
+    controller.install(entry, mountID: mount)
+    controller.didPresent(entry, mountID: mount)
+
+    let replacement = controller.present(toast(10), replacing: original) { Text("Upload failed") }
+    let waiting = controller.present(toast(5)) { Text("Offline") }
+    expectNoDifference(original.state, .presented)
+    expectNoDifference(replacement.state, .presenting)
+    expectNoDifference(waiting.state, .queued)
+
+    let urgent = controller.present(toast(20)) { Text("Storage full") }
+    expectNoDifference(original.state, .dismissing(.replaced))
+    expectNoDifference(replacement.state, .finished(.replaced))
+    expectNoDifference(waiting.state, .queued)
+    expectNoDifference(urgent.state, .presenting)
+    controller.didRemove(entry, mountID: mount)
+    urgent.dismiss()
+    expectNoDifference(waiting.state, .presenting)
+}
+
 @MainActor @Test func multipleQueueLifoPresentsWithinCapacityAndDrainsNewestFirst() {
     let controller = OverlayController(panelHost: .headless())
     let mountID = UUID()

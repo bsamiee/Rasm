@@ -60,16 +60,14 @@ public struct GlyphOutline: Sendable {
             let seam = corners.firstIndex(of: true).map { $0 + 1 } ?? 0
             let coloring = Array(loop.dropFirst(seam)) + Array(loop.prefix(seam))
             let cornerCount = corners.count(where: { $0 })
-            let afterCorners = coloring.reduce(into: (edgeCount: 0, pieces: [Curve]())) { result, entry in
-                let (edge, corner) = entry
-                let lane = result.edgeCount % 3
-                let final = result.edgeCount == cornerCount - 1 && lane == 0
-                let channel: UInt32 = cornerCount < 2 ? 7 : [3, 6, 5][final ? 1 : lane]
-                result.pieces.append(
-                    contentsOf: VectorGeometry.splitQuadraticMonotonic(edge.0, edge.1, edge.2).map { piece in Curve(start: piece.p0, control: piece.p1, end: piece.p2, channel: channel) })
-                result.edgeCount += corner ? 1 : 0
+            let channels: [UInt32] = [3, 6, 5]
+            let runs = coloring.lazy.reductions(0) { offset, edge in offset + (edge.1 ? 1 : 0) }
+            return zip(coloring, runs).flatMap { entry, run -> [Curve] in
+                let edge = entry.0
+                let lane = run % channels.count
+                let channel = cornerCount < 2 ? 7 : channels[run == cornerCount - 1 && lane == 0 ? 1 : lane]
+                return VectorGeometry.splitQuadraticMonotonic(edge.0, edge.1, edge.2).map { piece in Curve(start: piece.p0, control: piece.p1, end: piece.p2, channel: channel) }
             }
-            return afterCorners.pieces
         }
         self.curves = curves
         let renderCurves = contours.flatMap { contour in
@@ -180,7 +178,7 @@ public struct GlyphAtlas: Sendable {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: wide * bounds.x, height: high * bounds.y, mipmapped: false)
         descriptor.storageMode = .private
         descriptor.usage = [.shaderRead, .shaderWrite]
-        let texture = try VisualizationStorage.texture(descriptor, on: device, label: "GlyphAtlas")
+        let texture = try device.texture(descriptor, label: "GlyphAtlas")
         let payload = try GlyphVisualization.geometry(outlines.map(\.curves), uniforms: \.uniforms)
         let maps = outlines.map { outline -> SIMD4<Float> in
             let extent = simd_max(outline.bounds.highHalf, SIMD2<Float>(repeating: 1e-6))
@@ -190,30 +188,24 @@ public struct GlyphAtlas: Sendable {
             let origin = (SIMD2(Float(tile.x), Float(tile.y)) - extent * scale) * 0.5 - outline.bounds.lowHalf * scale
             return SIMD4(origin.x, origin.y, scale, 0)
         }
-        let pass = Pass(
-            "glyph_atlas",
-            [
-                "curves": .buffer(try VisualizationStorage.shared(payload.curves, on: device, label: "GlyphOutline")),
-                "spans": .buffer(try VisualizationStorage.shared(payload.spans, on: device, label: "GlyphRanges")),
-                "mappings": .buffer(try VisualizationStorage.shared(maps, on: device, label: "GlyphMaps")), "layout": .value(SIMD4(UInt32(wide), UInt32(tile.x), UInt32(tile.y), 0)),
-                "reach": .value(distanceRange), "output": .texture(texture)
-            ], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(bounds.x, bounds.y, outlines.count)))
+        let pass = EffectLibrary.pass(
+            "glyph_atlas", textures: [texture],
+            buffers: [
+                .buffer(try device.buffer(copying: payload.curves.span, label: "GlyphOutline")), .buffer(try device.buffer(copying: payload.spans.span, label: "GlyphRanges")),
+                .buffer(try device.buffer(copying: maps.span, label: "GlyphMaps")), .value(SIMD4(UInt32(wide), UInt32(tile.x), UInt32(tile.y), 0)), .value(distanceRange)
+            ], grid: .threads(RasterVisualization.grid(bounds.x, bounds.y, outlines.count)))
         return (Self(texture: texture, tile: bounds, columns: wide, glyphCount: outlines.count, distanceRange: distanceRange), pass)
     }
 
     public func render(glyph index: Int, into target: any MTLTexture, style: GlyphFieldStyle) throws(RenderingError) -> Pass {
-        try VisualizationStorage.check(target, reading: [texture])
+        try target.validateWrite(inputs: [texture], matchingSize: false)
         try RenderingError.require((0..<glyphCount).contains(index), .parameters)
         let crop = SIMD4(Float((index % columns) * tile.x), Float((index / columns) * tile.y), Float(tile.x), Float(tile.y))
         let (kernel, seed, controls) = style.uniforms(crop: crop, reach: distanceRange)
         let cuts = style.cuts
         try RenderingError.require(cuts.count <= Int(UInt32.max), .capacity(cuts.count, limit: Int(UInt32.max)))
-        return Pass(
-            kernel,
-            [
-                "output": .texture(target), "field": .texture(texture), "uniforms": .value(controls), "cuts": .buffer(try VisualizationStorage.shared(cuts, on: target.device, label: "TubeBreaks")),
-                "traits": .value(SIMD2(seed, UInt32(cuts.count)))
-            ], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(target)))
+        return EffectLibrary.pass(
+            kernel, textures: [target, texture], buffers: [.value(controls), .value(SIMD2(seed, UInt32(cuts.count))), .buffer(try target.device.buffer(copying: cuts.span, label: "TubeBreaks"))])
     }
 }
 
@@ -268,7 +260,7 @@ public enum GlyphFieldStyle: Sendable {
             return (
                 "glyph_shade_neon", seed,
                 GlyphStyleRecord(
-                    crop: crop, geometry: SIMD4(0, extent(radius), extent(wallRadius), max(0, power)), optics: SIMD4(offset.x, offset.y, extent(halo), VisualizationStorage.unit(flicker)),
+                    crop: crop, geometry: SIMD4(0, extent(radius), extent(wallRadius), max(0, power)), optics: SIMD4(offset.x, offset.y, extent(halo), RasterVisualization.unit(flicker)),
                     light: SIMD4(0, 0, 0, time.isFinite ? time.truncatingRemainder(dividingBy: 65_536) : 0), face: core, outline: gas, glow: bloom, shadow: wall)
             )
         case .ink(let tint, let spread, let stroke, let scale, let stretch, let density, let paper, let seed):
@@ -276,7 +268,7 @@ public enum GlyphFieldStyle: Sendable {
                 "glyph_shade_ink", seed,
                 GlyphStyleRecord(
                     crop: crop, geometry: SIMD4(0, extent(spread), max(0.125, scale), max(0, stroke)), optics: SIMD4(stretch.x, stretch.y, 0, 0),
-                    light: SIMD4(VisualizationStorage.unit(density), VisualizationStorage.unit(paper), 0, 0), face: tint, outline: .zero, glow: .zero, shadow: .zero)
+                    light: SIMD4(RasterVisualization.unit(density), RasterVisualization.unit(paper), 0, 0), face: tint, outline: .zero, glow: .zero, shadow: .zero)
             )
         }
     }
@@ -298,12 +290,8 @@ public struct DryMedium: Sendable {
             self.pageBounds = bounds
         }
 
-        internal var arguments: [String: Pass.Argument] {
-            [
-                "substrate": .texture(height), "substrate_bounds": .value(SIMD4(Float(pageBounds.minX), Float(pageBounds.minY), Float(pageBounds.width), Float(pageBounds.height))),
-                "substrate_height": .value(SIMD2(heightRange.lowerBound, heightRange.upperBound - heightRange.lowerBound))
-            ]
-        }
+        internal var bounds: Pass.Argument { .value(SIMD4(Float(pageBounds.minX), Float(pageBounds.minY), Float(pageBounds.width), Float(pageBounds.height))) }
+        internal var scale: Pass.Argument { .value(SIMD2(heightRange.lowerBound, heightRange.upperBound - heightRange.lowerBound)) }
     }
 
     public let color: SIMD4<Float>
@@ -324,9 +312,9 @@ public struct DryMedium: Sendable {
         self.grainSize = max(0.125, grainSize)
         self.pressureCurve = max(0.01, pressureCurve)
         self.tiltResponse = tiltResponse
-        self.opacity = VisualizationStorage.unit(opacity)
+        self.opacity = RasterVisualization.unit(opacity)
         self.pageOrigin = pageOrigin
-        self.coarseGrain = VisualizationStorage.unit(coarseGrain)
+        self.coarseGrain = RasterVisualization.unit(coarseGrain)
         self.softKnee = max(0.001, softKnee)
         self.seed = seed
     }
@@ -502,7 +490,7 @@ public enum GlyphVisualization: Sendable {
         _ instances: [Instance], into target: any MTLTexture, bands: UInt8 = 16, antialiasing: Antialiasing = .eight, embolden: Float = 0, padding: Float = 1, reveal: GlyphRevealEffect? = nil,
         load: MTLLoadAction = .load
     ) throws(RenderingError) -> Pass {
-        try VisualizationStorage.check(target, reading: [], usage: .renderTarget)
+        try target.validateWrite(usage: .renderTarget)
         let active = instances.compactMap { instance -> (Instance, Float)? in
             let phase = instance.sourceIndex.flatMap { reveal?.progress(at: $0) } ?? 1
             return phase > 0 && instance.outline?.renderCurves.isEmpty != true ? (instance, phase) : nil
@@ -515,7 +503,7 @@ public enum GlyphVisualization: Sendable {
         let offset = max(1e-6, padding)
         let (rise, blur, grain) = (reveal?.profile ?? .fade).controls
         let direction: SIMD2<Float> = reveal?.axis == .vertical ? SIMD2(1, 0) : SIMD2(0, -1)
-        let clipStep = 2 * direction / VisualizationStorage.extent(target)
+        let clipStep = 2 * direction / RasterVisualization.extent(target)
         let extents = active.map { instance, phase in
             let bounds = instance.shape.bounds + SIMD4(-offset, -offset, 2 * offset, 2 * offset)
             let spread = blur * (1 - phase)
@@ -559,50 +547,30 @@ public enum GlyphVisualization: Sendable {
                 }
             }
         }
-        let references = indices.map(\.count).reduce(0, +)
-        try RenderingError.require(references <= Int(UInt32.max), .capacity(references, limit: Int(UInt32.max)))
-        let table = indices.reduce(into: (spans: [SIMD2<UInt32>](), items: [UInt32]())) { result, band in
-            let begin = UInt32(result.items.count)
-            result.items.append(contentsOf: band)
-            result.spans.append(SIMD2(begin, UInt32(result.items.count)))
-        }
-        let entries = [
-            "glyphs": try VisualizationStorage.shared(placement, on: target.device, label: "GlyphInstances"),
-            "curves": try VisualizationStorage.shared(packed.curves, on: target.device, label: "GlyphCurves"),
-            "bands": try VisualizationStorage.shared(table.spans, on: target.device, label: "GlyphBands"),
-            "indices": try VisualizationStorage.shared(table.items, on: target.device, label: "GlyphBandIndices"),
-            "pixels": try VisualizationStorage.shared(active.flatMap { $0.0.bitmap?.pixels ?? [] }, on: target.device, label: "GlyphBitmapPixels"),
-            "colors": try VisualizationStorage.shared(
-                active.flatMap { instance, phase in [instance.color, SIMD4(phase, (1 - phase) * rise, (1 - phase) * blur, grain > 0 ? max(1, grain) : 0)] }, on: target.device, label: "GlyphAppearance"
-            )
-        ]
-        let arguments = entries.mapValues { Pass.Argument.buffer($0) }.merging(
-            ["config": .value(SIMD2(UInt32(count), antialiasing.rawValue)), "embolden": .value(VisualizationStorage.unit(embolden)), "clip_step": .value(clipStep)],
-            uniquingKeysWith: { first, _ in first })
+        let spans = try RasterVisualization.spans(indices)
+        let colors = active.flatMap { instance, phase in [instance.color, SIMD4(phase, (1 - phase) * rise, (1 - phase) * blur, grain > 0 ? max(1, grain) : 0)] }
+        let device = target.device
+        let arguments = Pass.bindings(buffers: [
+            .buffer(try device.buffer(copying: placement.span, label: "GlyphInstances")), .buffer(try device.buffer(copying: packed.curves.span, label: "GlyphCurves")),
+            .buffer(try device.buffer(copying: spans.span, label: "GlyphBands")), .buffer(try device.buffer(copying: indices.flatMap(\.self).span, label: "GlyphBandIndices")),
+            .buffer(try device.buffer(copying: colors.span, label: "GlyphAppearance")), .value(SIMD2(UInt32(count), antialiasing.rawValue)), .value(RasterVisualization.unit(embolden)),
+            .value(clipStep), .buffer(try device.buffer(copying: active.flatMap { $0.0.bitmap?.pixels ?? [] }.span, label: "GlyphBitmapPixels"))
+        ])
         return Pass(
             vertex: "glyph_curves_vertex", fragment: "glyph_curves_fragment", into: target, vertexCount: 4, primitive: .triangleStrip, instances: active.count, blend: .premultipliedAlpha, load: load,
-            library: .bundle(EffectLibrary.bundle), arguments)
+            library: .bundle(EffectLibrary.bundle), sharedBindings: arguments)
     }
 
     fileprivate static func geometry<Curve>(_ outlines: [[Curve]], uniforms: (Curve) -> [SIMD4<Float>]) throws(RenderingError) -> (spans: [SIMD2<UInt32>], curves: [SIMD4<Float>]) {
-        let counts = outlines.map(\.count)
-        let ends = counts.map(UInt64.init).reduce(UInt64(0), +)
-        try RenderingError.require(ends <= UInt64(UInt32.max) / 2, .capacity(Int(clamping: ends), limit: Int(UInt32.max / 2)))
-        let ranges = counts.reduce(into: (offset: UInt32(0), spans: [SIMD2<UInt32>]())) { result, count in
-            let end = result.offset + UInt32(count)
-            result.spans.append(SIMD2(result.offset, end))
-            result.offset = end
-        }
-        return (ranges.spans, outlines.flatMap { $0.flatMap(uniforms) })
+        (try RasterVisualization.spans(outlines, limit: Int(UInt32.max / 2)), outlines.flatMap { $0.flatMap(uniforms) })
     }
 
     // --- [PIGMENT]
 
     public static func dryMedia(_ stroke: any MTLTexture, into target: any MTLTexture, medium: DryMedium, substrate: DryMedium.Substrate? = nil) throws(RenderingError) -> Pass {
-        try VisualizationStorage.check(target, reading: [stroke, substrate?.height].compactMap(\.self))
-        let arguments: [String: Pass.Argument] = ["output": .texture(target), "stroke": .texture(stroke), "uniforms": .value(medium.uniforms), "seed": .value(medium.seed)]
-        return Pass(
-            "dry_media", arguments.merging(substrate?.arguments ?? [:], uniquingKeysWith: { first, _ in first }), library: .bundle(EffectLibrary.bundle), constants: [0: .bool(substrate != nil)],
-            grid: .threads(VisualizationStorage.grid(target)))
+        let inputs = [stroke, substrate?.height].compactMap(\.self)
+        try target.validateWrite(inputs: inputs, matchingSize: false)
+        let buffers: [Pass.Argument] = [.value(medium.uniforms), .value(medium.seed)] + (substrate.map { [$0.bounds, $0.scale] } ?? [])
+        return EffectLibrary.pass("dry_media", textures: [target] + inputs, buffers: buffers, constants: [0: .bool(substrate != nil)])
     }
 }

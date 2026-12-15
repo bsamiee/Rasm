@@ -367,15 +367,15 @@ public struct ShortcutRecorder: View {
             }
         }.modifier(FieldChromeModifier(validation: session.validation.fieldValidation, isFocused: isFocused || recording, alwaysShowsFocus: recording, pointerStyle: nil)).task {
             await KeyboardLayout.inputSourceChanges().forEach { _ in layoutGeneration &+= 1 }
-        }.onWindowEvent(onWindowChange: { window in
-            let updated = window?.windowNumber
-            let previous = exchange(&windowNumber, with: updated)
-            (previous == updated ? nil : session)?.stop()
-        }) { event, _ in
+        }.observeWindow(onEvent: { event, _ in
             switch event {
             case .resignedKey, .applicationDeactivated, .willClose, .miniaturized: session.stop()
             default: ()
             }
+        }) { window in
+            let updated = window?.windowNumber
+            let previous = exchange(&windowNumber, with: updated)
+            (previous == updated ? nil : session)?.stop()
         }.onChange(of: isFocused && isEnabled) { _, available in (available ? nil : session)?.stop() }.onDisappear(perform: session.stop)
     }
 }

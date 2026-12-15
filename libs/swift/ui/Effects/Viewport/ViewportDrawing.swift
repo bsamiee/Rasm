@@ -154,7 +154,7 @@ public struct ViewportDrawing: Sendable {
             camera: camera.uniforms, options: SIMD4(Float(target.width), Float(target.height), Float(passes), 0), visible: stroke.uniforms, hidden: (hiddenStyle?.stroke ?? stroke).uniforms,
             pencil: pencilStyle?.uniforms ?? .zero, visibility: SIMD4(max(0, hiddenStyle?.depthBias ?? 0), min(max(0, hiddenStyle?.fade ?? 0), 1), max(1e-7, hiddenStyle?.fadeDepth ?? 0), 0))
         let arguments = try renderArguments(settings, into: &graph, geometry: segments.buffer, inputs: [scene])
-        try graph.renderPass(descriptor: viewportRenderDescriptor(target, load: load), label: "Viewport.Drafting", usages: arguments.usages) { scope in
+        try graph.renderPass(descriptor: .color(target, load: load), label: "Viewport.Drafting", usages: arguments.usages) { scope in
             scope.setRenderPipelineState(pipeline)
             scope.setArgumentTable(arguments.table, atStages: [.vertex, .fragment])
             scope.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: segments.count * passes)
@@ -172,12 +172,12 @@ public struct ViewportDrawing: Sendable {
         let settings = SectionCutRecord(camera: camera.uniforms, plane: plane.uniforms, bounds: bounds, pattern: pattern, color: material.color, ink: material.ink)
         let mesh = try renderArguments(settings, into: &graph, geometry: closedMesh.buffer)
         let fill = try renderArguments(settings, into: &graph, inputs: [winding, positions], uniformStages: .fragment)
-        try graph.renderPass(descriptor: viewportRenderDescriptor(winding, load: .clear), label: "Viewport.Section.Winding", usages: mesh.usages) { scope in
+        try graph.renderPass(descriptor: .color(winding, load: .clear), label: "Viewport.Section.Winding", usages: mesh.usages) { scope in
             scope.setRenderPipelineState(sectionWinding)
             scope.setArgumentTable(mesh.table, atStages: [.vertex, .fragment])
             scope.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: closedMesh.count)
         }
-        try graph.renderPass(descriptor: viewportRenderDescriptor(target, load: load), label: "Viewport.Section.Fill", usages: fill.usages) { scope in
+        try graph.renderPass(descriptor: .color(target, load: load), label: "Viewport.Section.Fill", usages: fill.usages) { scope in
             scope.setRenderPipelineState(sectionFill)
             scope.setArgumentTable(fill.table, atStages: .fragment)
             scope.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
@@ -189,7 +189,7 @@ public struct ViewportDrawing: Sendable {
         to target: any MTLTexture, into graph: inout PassGraph, focusedObject: UInt32? = nil, otherObjectDensity: Float = 1, load: MTLLoadAction = .load
     ) throws(RenderingError) {
         try validate(target, inputs: [opaquePositions], device: graph.commandQueue.device, geometry: mesh)
-        let descriptor = viewportRenderDescriptor(target, load: load)
+        let descriptor = MTL4RenderPassDescriptor.color(target, load: load)
         descriptor.colorAttachments[1].texture = try viewportRenderTexture(target, format: .rgba32Float, storage: .memoryless)
         descriptor.colorAttachments[1].loadAction = .clear
         descriptor.colorAttachments[1].clearColor = MTLClearColorMake(0, 0, 0, 0)
@@ -213,7 +213,7 @@ public struct ViewportDrawing: Sendable {
         try validate(target, inputs: [opaquePositions], device: graph.commandQueue.device, geometry: mesh)
         let settings = GlassLayersRecord(camera: camera.uniforms, tint: tint, bias: SIMD4(max(0, depthBias), 0, 0, 0))
         let arguments = try renderArguments(settings, into: &graph, geometry: mesh.buffer, inputs: [opaquePositions])
-        let descriptor = viewportRenderDescriptor(target, load: load)
+        let descriptor = MTL4RenderPassDescriptor.color(target, load: load)
         descriptor.imageblockSampleLength = max(glassInitialize.imageblockSampleLength, glassAccumulate.imageblockSampleLength, glassResolve.imageblockSampleLength)
         try graph.renderPass(descriptor: descriptor, label: "Viewport.Transparency", usages: arguments.usages) { scope in
             scope.setRenderPipelineState(glassInitialize)
@@ -237,10 +237,9 @@ public struct ViewportDrawing: Sendable {
 func validateViewportRender(
     _ target: any MTLTexture, inputs: [any MTLTexture], device: any MTLDevice, pipelineDevice: any MTLDevice, buffers: [any MTLBuffer], format: MTLPixelFormat
 ) throws(RenderingError) {
-    try validateViewportTextures(target: target, inputs: inputs, device: device, usage: .renderTarget)
+    try target.validateWrite(inputs: inputs, device: device, usage: .renderTarget)
     try RenderingError.require(device === pipelineDevice && buffers.allSatisfy { buffer in buffer.device === device }, .sameDevice)
     try RenderingError.require(target.pixelFormat == format, .pixelFormat(target.pixelFormat))
-    try RenderingError.require(inputs.allSatisfy { input in input.width == target.width && input.height == target.height }, .matchingExtent)
 }
 
 func renderReads(_ textures: [any MTLTexture], vertexBuffers: [any MTLBuffer] = []) -> [PassResourceUsage] {
@@ -258,18 +257,9 @@ private func renderArguments(
     return (table, usages)
 }
 
-func viewportRenderDescriptor(_ target: any MTLTexture, load: MTLLoadAction) -> MTL4RenderPassDescriptor {
-    let descriptor = MTL4RenderPassDescriptor()
-    descriptor.colorAttachments[0].texture = target
-    descriptor.colorAttachments[0].loadAction = load
-    descriptor.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
-    descriptor.colorAttachments[0].storeAction = .store
-    return descriptor
-}
-
 func viewportRenderTexture(_ target: any MTLTexture, format: MTLPixelFormat, storage: MTLStorageMode = .private) throws(RenderingError) -> any MTLTexture {
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: target.width, height: target.height, mipmapped: false)
     descriptor.storageMode = storage
     descriptor.usage = storage == .memoryless ? .renderTarget : [.renderTarget, .shaderRead]
-    return try viewportResource(target.device.makeTexture(descriptor: descriptor), .texture(width: target.width, height: target.height))
+    return try target.device.texture(descriptor)
 }

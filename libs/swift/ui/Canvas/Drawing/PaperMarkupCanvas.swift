@@ -1,5 +1,6 @@
 internal import AppKit
 public import CoreGraphics
+internal import Desktop
 public import Foundation
 public import Interface
 public import PaperKit
@@ -32,7 +33,7 @@ public enum PaperMarkupAdornmentEvent: Sendable {
     private var session: Session?
     private var configuration: PaperMarkupCanvas<ID>?
     private weak var documentUndo: UndoManager?
-    private var closeWindowObservation: (() -> Void)?
+    private var windowObservation: WindowObservation?
     private var editingEnabled = false
     private var synchronizing = false
     private var committing = false
@@ -50,28 +51,20 @@ public enum PaperMarkupAdornmentEvent: Sendable {
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        closeWindowObservation.take()?()
-        closeWindowObservation =
-            switch unsafe view.window {
-            case let window?:
-                {
-                    let observer = WindowObserver.for(window)
-                    let token = observer.addHandler { [weak self] event, _ in
-                        switch event {
-                        case .changedScreen, .screenParametersChanged: self?.synchronize()
-                        default: break
-                        }
-                    }
-                    return { [weak observer] in observer?.removeHandler(token) }
-                }()
-            case nil: nil
+        windowObservation = (unsafe view.window).map { window in
+            WindowObservation(for: window) { [weak self] event, _ in
+                switch event {
+                case .changedScreen, .screenParametersChanged: self?.synchronize()
+                default: break
+                }
             }
+        }
         synchronize()
     }
 
     override func viewDidDisappear() {
         super.viewDidDisappear()
-        closeWindowObservation.take()?()
+        windowObservation = nil
     }
 
     override func viewDidLayout() {
@@ -95,7 +88,7 @@ public enum PaperMarkupAdornmentEvent: Sendable {
     func detach() {
         pendingSync?.cancel()
         pendingSync = nil
-        closeWindowObservation.take()?()
+        windowObservation = nil
         configuration = nil
         documentUndo = nil
         removePaper()
@@ -145,7 +138,7 @@ public enum PaperMarkupAdornmentEvent: Sendable {
             default: break
             }
             switch options.visibleFrame?.wrappedValue {
-            case let frame? where frame != session?.requestedFrame && Self.valid(frame):
+            case let frame? where frame != session?.requestedFrame && frame.isFiniteNonEmpty:
                 session?.requestedFrame = frame
                 session?.restoreFrame = paper.view.bounds.isEmpty ? frame : nil
                 switch session?.restoreFrame {
@@ -231,11 +224,9 @@ public enum PaperMarkupAdornmentEvent: Sendable {
         case nil: break
         }
         paper.selection = selection.filter { markup.subelements[$0] != nil }
-        session = Session(paper: paper, defaultZoomRange: defaultZoomRange, accepted: markup, restoreFrame: savedFrame.flatMap { Self.valid($0) ? $0 : nil })
+        session = Session(paper: paper, defaultZoomRange: defaultZoomRange, accepted: markup, restoreFrame: savedFrame.flatMap { $0.isFiniteNonEmpty ? $0 : nil })
         return paper
     }
-
-    private static func valid(_ frame: CGRect) -> Bool { !frame.isEmpty && frame.minX.isFinite && frame.minY.isFinite && frame.maxX.isFinite && frame.maxY.isFinite }
 
     // --- [EDITS]
 
@@ -255,7 +246,7 @@ public enum PaperMarkupAdornmentEvent: Sendable {
 
     func paperMarkupViewControllerDidChangeContentVisibleFrame(_ paper: PaperMarkupViewController) {
         switch (!synchronizing && session?.paper === paper, configuration?.visibleFrame, paper.contentVisibleFrame) {
-        case (true, let binding?, let frame) where Self.valid(frame):
+        case (true, let binding?, let frame) where frame.isFiniteNonEmpty:
             session?.requestedFrame = frame
             switch binding.wrappedValue == frame ? nil : frame {
             case let next?: binding.wrappedValue = next

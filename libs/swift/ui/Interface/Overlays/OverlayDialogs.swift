@@ -20,12 +20,12 @@ struct OverlayEntryHostView: View {
         entry.renderedContent.modifier(OverlayEscapeCue(context: entry.context)).environment(\.overlayContext, entry.context).modifier(
             OverlayGestureModifier(gesture: entry.gesture, isEnabled: canDismiss) { entry.context.dismiss(reason: .gesture) }
         ).frame(maxWidth: entry.layout.maxWidth, maxHeight: entry.layout.maxHeight).disabled(entry.interaction.acceptsInput && !entry.context.phase.isLive).accessibilityHidden(!isVisible)
-            .accessibilityAction(.escape) { controller?.handlePanelEscape(id: entry.id) }.onWindowEvent { event, _ in
+            .accessibilityAction(.escape) { controller?.handlePanelEscape(id: entry.id) }.observeWindow(onEvent: { event, _ in
                 switch event {
                 case .resignedKey: entry.context.disarmEscape()
                 default: break
                 }
-            }.onChange(of: exposure, initial: true) { _, next in controller?.panelExposure(next, for: entry.id, generation: generation) }.onHoverIntent { isHovered = $0 }.suppressesPointerHover(
+            }).onChange(of: exposure, initial: true) { _, next in controller?.panelExposure(next, for: entry.id, generation: generation) }.onHoverIntent { isHovered = $0 }.suppressesPointerHover(
                 !interactive
             ).onChange(of: interactive && isHovered) { _, hovering in controller?.panelHover(hovering, over: entry, generation: generation) }
     }

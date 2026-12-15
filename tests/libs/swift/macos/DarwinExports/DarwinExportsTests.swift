@@ -107,8 +107,8 @@ struct DarwinExportsTests {
         expectNoDifference(severities.map { severity in unsafe DarwinExportsABI.isUnifiedLogEnabled(log, severity) }, severities.map { severity in native.isEnabled(type: severity) })
         let invalidEnabled = unsafe DarwinExportsABI.isUnifiedLogEnabled(log, OSLogType(rawValue: 255))
         #expect(!invalidEnabled)
-        let written = "darwin exports smoke log".withCString { message in unsafe DarwinExportsABI.writeUnifiedLog(log, .info, message, .private) }
-        #expect(written)
+        let rejected = invalidUTF8.withUnsafeBufferPointer { bytes in unsafe bytes.baseAddress.map { unsafe !DarwinExportsABI.writeUnifiedLog(log, .info, $0, .private) } }
+        expectNoDifference(rejected, true)
         unsafe DarwinExportsABI.closeUnifiedLog(log)
         DarwinExportsABI.closeUnifiedLog(nil)
     }

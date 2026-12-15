@@ -545,7 +545,8 @@ auto Compute_harness::buffer(NSUInteger length) const -> std::expected<id<MTLBuf
 }
 
 auto Compute_harness::footprint(MTLSize extent, MTLPixelFormat format, NSUInteger pitch) const -> std::optional<Footprint> {
-    const auto [block, component, channels] = pixel_format_layout(format, MTLBlitOptionNone);
+    const auto layout = pixel_format_layout(format, MTLBlitOptionNone);
+    const auto block = layout.block;
     NSUInteger row{};
     const bool fits = nonempty(extent) && extent.depth == 1 && block.bytes != 0 && !ckd_mul(&row, 1 + (extent.width - 1) / block.width, block.bytes);
     const auto stride = pitch == 0 ? row : pitch;
@@ -554,7 +555,7 @@ auto Compute_harness::footprint(MTLSize extent, MTLPixelFormat format, NSUIntege
     NSUInteger total{};
     return fits && stride >= row && stride % block.bytes == 0 && stride / block.bytes <= maximum_row_blocks && !ckd_mul(&preceding, stride, (extent.height - 1) / block.height)
                    && !ckd_add(&total, preceding, row)
-               ? std::optional{Footprint{.row_bytes = stride, .required_bytes = total, .block_bytes = block.bytes, .channels = channels, .component = component}}
+               ? std::optional{Footprint{.row_bytes = stride, .required_bytes = total, .block_bytes = block.bytes, .channels = layout.channels, .component = layout.component}}
                : std::nullopt;
 }
 

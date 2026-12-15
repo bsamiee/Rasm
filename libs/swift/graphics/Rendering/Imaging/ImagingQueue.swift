@@ -9,6 +9,7 @@ internal import Host
 public import ImageIO
 internal import ImagingLayout
 @unsafe @preconcurrency public import Metal
+public import ShadingLayout
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -36,18 +37,12 @@ public enum PressurePolicy: Sendable {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct ImageTexture: Sendable {
-    public enum Alpha: Sendable {
-        case premultiplied
-        case straight
-        case opaque
-    }
-
     public let texture: any MTLTexture
     public let colorSpace: CGColorSpace?
     public let orientation: CGImagePropertyOrientation
-    public let alpha: Alpha
+    public let alpha: PixelAlpha
 
-    public init(_ texture: any MTLTexture, colorSpace: CGColorSpace?, orientation: CGImagePropertyOrientation, alpha: Alpha) {
+    public init(_ texture: any MTLTexture, colorSpace: CGColorSpace?, orientation: CGImagePropertyOrientation, alpha: PixelAlpha) {
         self.texture = texture
         self.colorSpace = colorSpace
         self.orientation = orientation
@@ -115,7 +110,7 @@ actor PixelBufferTextureCache {
                 isPlanar
                     ? (CVPixelBufferGetWidthOfPlane(pixelBuffer, planeIndex), CVPixelBufferGetHeightOfPlane(pixelBuffer, planeIndex))
                     : (CVPixelBufferGetWidth(pixelBuffer), CVPixelBufferGetHeight(pixelBuffer))
-            default: throw .init(.unmet(.capacity(planeIndex + 1, limit: planeCount)))
+            default: throw .init(.unmet(.parameters))
             }
         let format = pixelFormat ?? metalFormat(for: CVPixelBufferGetPixelFormatType(pixelBuffer), plane: planeIndex) ?? fallback
         var textureHandle: CVMetalTexture?
@@ -256,13 +251,7 @@ public final class ImagingQueue: Sendable {
             let staging: ScratchSlice =
                 switch upload.block.bytes.nonzeroBitCount {
                 case 1: try graph.scratch.allocate(bytes: payload, alignment: upload.block.bytes)
-                default:
-                    try payload.withUnsafeBytes { data throws(RenderingError) in
-                        switch unsafe data.baseAddress.flatMap({ address in unsafe device.makeBuffer(bytes: address, length: data.count, options: .storageModeShared) }) {
-                        case let buffer?: ScratchSlice(buffer: buffer, offset: 0, byteCount: data.count)
-                        case nil: throw .init(.unavailable(.buffer(bytes: data.count)))
-                        }
-                    }
+                default: try ScratchSlice(buffer: device.buffer(copying: Span<UInt8>(viewing: payload)), offset: 0, byteCount: payload.byteCount)
                 }
             let usages = [PassResourceUsage(resource: staging.buffer, access: .read(stages: .blit)), PassResourceUsage(resource: destinationTexture, access: .write(stages: .blit))]
             try graph.computePass(label: "StageTileCopy", usages: usages) { pass in

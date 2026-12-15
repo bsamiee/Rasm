@@ -167,24 +167,13 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
         }
     }
 
-    fileprivate var attachmentColorSpace: PixelColorSpace {
-        switch (pixels.drawablePixelFormat.appliesSRGBTransfer, pixels.drawableColorSpace) {
-        case (true, .displayP3), (true, .extendedLinearDisplayP3): .extendedLinearDisplayP3
-        case (true, _): .extendedLinearSRGB
-        case (false, let space): space
-        }
-    }
+    fileprivate var attachmentColorSpace: PixelColorSpace { pixels.drawableColorSpace.stored(in: pixels.drawablePixelFormat) }
 
     func resolvedFrameRateRange(renderActivity: RenderActivity, budget: EffectBudget) -> CAFrameRateRange {
-        let activeLimit: Float? =
-            switch renderActivity {
-            case .active, .paused: nil
-            case .throttled(let hz): Float(max(1, hz))
-            }
         let range = frameRateRange
-        let budgetLimit = budget.effectiveHz.flatMap { $0 > 0 ? Float($0) : nil }
+        let limit = renderActivity.merged(with: budget.activity).effectiveHz.flatMap { $0 > 0 ? Float($0) : nil }
         let presentationLimit = Float(1 / minimumPresentationInterval)
-        let cap = [activeLimit, budgetLimit, range.maximum > 0 ? range.maximum : nil, presentationLimit.isFinite ? presentationLimit : nil].compactMap(\.self).min()
+        let cap = [limit, range.maximum > 0 ? range.maximum : nil, presentationLimit.isFinite ? presentationLimit : nil].compactMap(\.self).min()
         return cap.map { maximum in
             let minimum = min(range.minimum, maximum)
             let preferred = range.preferred.map { min(max($0, minimum), maximum) } ?? maximum
@@ -210,8 +199,6 @@ private struct SurfaceRenderClock {
         copy.previousPresentation = nil
         return copy
     }
-
-    mutating func pause() { previousPresentation = nil }
 
     func admits(_ tick: SurfaceTick, configuration: MetalSurfaceConfiguration) -> Bool { lastSubmission.map { tick.presentation - $0 >= configuration.minimumPresentationInterval } ?? true }
 
@@ -252,12 +239,7 @@ private struct SurfaceTick: Sendable {
         let nextDrawable = { drawable }
         return try ring.trySubmit(drawable: nextDrawable, label: label) { graph throws(RenderingError) in
             try validate()
-            let descriptor = MTL4RenderPassDescriptor()
-            descriptor.colorAttachments[0].texture = drawable.texture
-            descriptor.colorAttachments[0].loadAction = .clear
-            descriptor.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
-            descriptor.colorAttachments[0].storeAction = .store
-            try graph.renderPass(descriptor: descriptor, label: label) { _ in }
+            try graph.renderPass(descriptor: .color(drawable.texture, load: .clear), label: label) { _ in }
             try validate()
             observePresentation()
         }
@@ -763,10 +745,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
         self.configuration = configuration
         requests.update(configuration.presentation)
         self.context = context
-        switch budget {
-        case .paused, .reduced, .still, .minimal: clock.pause()
-        case .full, .balanced: ()
-        }
+        clock = budget.isPaused ? clock.paused : clock
         self.budget = budget
         self.renderActivity = renderActivity
         self.scheduling = scheduling
@@ -1153,7 +1132,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
 
     private func stopMainDisplayLink() {
         generation &+= 1
-        clock.pause()
+        clock = clock.paused
         reflectedSubmission?.cancel()
         reflectedSubmission = nil
         recovery?.cancel()
@@ -1356,6 +1335,7 @@ public struct MetalSurface<State: Equatable & Sendable>: View {
 }
 
 private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentable {
+    var policy = EffectPolicy()
     let configuration: MetalSurfaceConfiguration
     let scheduling: MetalSurfaceScheduling<State>
     let authoredColors: Set<Color>
@@ -1365,8 +1345,7 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
     func makeNSView(context: Context) -> MetalSurfaceView<State> {
         let environment = context.environment
         let effectContext = EffectContext(environment: environment, authoredColors: authoredColors)
-        let budget = EffectPowerState.shared.budget(for: environment.renderActivity, motion: environment.motionPolicy, reducedResourceUsage: environment.systemPrefersReducedResourceUsage)
-        let surface = MetalSurfaceView(scheduling: scheduling, configuration: configuration, context: effectContext, budget: budget, renderActivity: environment.renderActivity, pipelines: pipelines)
+        let surface = MetalSurfaceView(scheduling: scheduling, configuration: configuration, context: effectContext, budget: policy.budget, renderActivity: policy.activity, pipelines: pipelines)
         surface.onPresentation = onPresentation
         return surface
     }
@@ -1374,9 +1353,8 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
     func updateNSView(_ nsView: MetalSurfaceView<State>, context: Context) {
         let environment = context.environment
         let effectContext = EffectContext(environment: environment, authoredColors: authoredColors)
-        let budget = EffectPowerState.shared.budget(for: environment.renderActivity, motion: environment.motionPolicy, reducedResourceUsage: environment.systemPrefersReducedResourceUsage)
         nsView.onPresentation = onPresentation
-        nsView.update(configuration: configuration, context: effectContext, budget: budget, renderActivity: environment.renderActivity, scheduling: scheduling, pipelines: pipelines)
+        nsView.update(configuration: configuration, context: effectContext, budget: policy.budget, renderActivity: policy.activity, scheduling: scheduling, pipelines: pipelines)
     }
 
     static func dismantleNSView(_ nsView: MetalSurfaceView<State>, coordinator _: ()) { nsView.tearDown() }

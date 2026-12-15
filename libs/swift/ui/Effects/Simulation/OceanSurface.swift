@@ -112,12 +112,6 @@ public struct OceanSurface: Equatable, Sendable {
         descriptor.arrayLength = layers
         descriptor.storageMode = .private
         descriptor.usage = [.shaderRead, .shaderWrite]
-        let texture =
-            switch device.makeTexture(descriptor: descriptor) {
-            case let texture?: texture
-            case nil: throw RenderingError(.unavailable(.texture(width: n, height: n)))
-            }
-        texture.label = label
-        return texture
+        return try device.texture(descriptor, label: label)
     }
 }

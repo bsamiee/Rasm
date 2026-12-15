@@ -12,6 +12,16 @@ public struct EncodedError: Encodable, Sendable {
         case nest
     }
 
+    public static func userInfo(underlying errors: [any Error]) -> [String: Any] {
+        switch errors.first {
+        case nil: [:]
+        case let error? where errors.count == 1: [NSUnderlyingErrorKey: error]
+        default: [NSMultipleUnderlyingErrorsKey: errors]
+        }
+    }
+
+    public static func userInfo(description: String) -> [String: Any] { [NSLocalizedDescriptionKey: description] }
+
     public struct Configuration: Equatable, Sendable {
         public var causes: CausePolicy
         public var maximumDepth: Int
@@ -85,7 +95,8 @@ public struct EncodedError: Encodable, Sendable {
     }
 
     public func encode(to encoder: any Encoder) throws(EncodingError) {
-        let nodes = causes(stoppingAt: { configuration.causes == .hoist && $0 is any EncodableCause })
+        let nodes = causes(
+            underlying: { node in (node.original as? any ModuleError)?.reason.underlyingErrors ?? node.underlyingErrors }, stoppingAt: { configuration.causes == .hoist && $0 is any EncodableCause })
         switch (configuration.causes, nodes.last?.original as? any EncodableCause) {
         case (.hoist, let cause?): try cause.encode(to: encoder, message: nodes[0].bridged.localizedDescription)
         default: try encodeNode(at: nodes.startIndex, in: nodes, to: encoder)
@@ -148,7 +159,7 @@ extension NSError {
             let extra: [String: Any] = [
                 NSLocalizedDescriptionKey: keys.isEmpty ? bridged.localizedDescription : "\(bridged.localizedDescription) at [\(keys.joined(separator: ", "))]",
                 NSDebugDescriptionErrorKey: detail.description
-            ].merging(Self.userInfo(underlying: [detail.underlying].compactMap(\.self))) { _, value in value }
+            ].merging(EncodedError.userInfo(underlying: [detail.underlying].compactMap(\.self))) { _, value in value }
             return NSError(domain: bridged.domain, code: bridged.code, userInfo: bridged.userInfo.merging(extra) { _, value in value })
         } ?? bridged
     }

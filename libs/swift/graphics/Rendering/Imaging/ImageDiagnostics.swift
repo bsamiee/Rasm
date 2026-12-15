@@ -87,25 +87,18 @@ public enum ImageScope: Sendable {
         try RenderingError.require(target.pixelFormat == .rgba32Float, .pixelFormat(.rgba32Float))
         try RenderingError.require(binsPerStop > 0 && target.height == 1, .parameters)
         let settings = HistogramParameters(luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), binsPerStop: binsPerStop, bins: UInt32(target.width))
-        let length = target.width * MemoryLayout<SIMD4<UInt32>>.stride
-        let counters: any MTLBuffer =
-            switch target.device.makeBuffer(length: length, options: .storageModePrivate) {
-            case let buffer?: buffer
-            case nil: throw .init(.unavailable(.buffer(bytes: length)))
-            }
-        let clear = Pass.encode(label: "Clear histogram", writes: [counters], stages: .blit) { scope in scope.fill(buffer: counters, range: 0..<length, value: 0) }
+        let counters = try target.device.buffer(of: SIMD4<UInt32>.self, count: target.width)
+        let clear = Pass.fill(counters, range: 0..<counters.length, value: 0)
         let extent = MTLSize(width: source.width, height: source.height, depth: 1)
-        let accumulate = Pass(
-            "histogram_accumulate", bindings: [.texture(0): .texture(source), .buffer(0): .value(settings), .buffer(1): ImageGPU.origin, .buffer(2): .buffer(counters)], library: .rendering,
-            grid: .threads(extent))
+        let accumulate = Pass("histogram_accumulate", bindings: Pass.bindings([source], buffers: [.value(settings), ImageGPU.origin, .buffer(counters)]), library: .rendering, grid: .threads(extent))
         let resolve = Pass("histogram_counts", bindings: [.texture(0): .texture(target), .buffer(1): ImageGPU.origin, .buffer(2): .buffer(counters)], library: .rendering)
         return [clear, accumulate, resolve]
     }
 
     public static func digest(of source: any MTLTexture, using renderer: Renderer) async throws(RenderingError) -> SIMD4<UInt32> {
-        let sums = try ImageGPU.buffer([SIMD4<UInt32>.zero], on: renderer.device)
+        let sums = try renderer.device.buffer(copying: SIMD4<UInt32>.zero)
         let size = MTLSize(width: source.width, height: source.height, depth: 1)
-        _ = try await renderer.run([Pass("texture_digest", bindings: [.texture(0): .texture(source), .buffer(0): .buffer(sums)], library: .rendering, grid: .threads(size))])
+        _ = try await renderer.run([Pass("texture_digest", bindings: Pass.bindings([source], buffers: [.buffer(sums)]), library: .rendering, grid: .threads(size))])
         return unsafe sums.contents().load(as: SIMD4<UInt32>.self)
     }
 }

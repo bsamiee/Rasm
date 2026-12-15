@@ -74,7 +74,7 @@ public struct Histogram: View {
                     case .decrement where isEnabled: selected.wrappedValue = nextSelection(forward: false)
                     default: break
                     }
-                }.chartAppearance()
+                }.chartAppearance(series: [Int]())
         }
     }
 

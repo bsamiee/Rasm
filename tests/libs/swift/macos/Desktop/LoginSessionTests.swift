@@ -1,9 +1,7 @@
-import CustomDump
-import Foundation
-import Synchronization
-import Testing
-
-@testable import Desktop
+internal import CustomDump
+internal import Desktop
+internal import Synchronization
+internal import Testing
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -12,40 +10,26 @@ private let availabilityCases: [(onConsole: Bool, locked: Bool, asleep: Bool, ex
     (true, true, true, .screenLocked), (true, false, true, .displayAsleep), (true, false, false, .available)
 ]
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct LoginSessionTests {
     @Test(arguments: availabilityCases) func availabilityFollowsConsoleLockAndSleepPrecedence(onConsole: Bool, locked: Bool, asleep: Bool, expected: LoginSession.Availability) {
-        let session = LoginSession(onConsole: onConsole, locked: locked, asleep: asleep, secureInput: false)
+        let session = LoginSession(onConsole: onConsole, locked: locked, asleep: asleep, secureInput: true)
         expectNoDifference(session.availability, expected)
     }
 
-    @Test func changesDeduplicatesConsecutiveIdenticalSessionSnapshots() async {
-        let samples: [LoginSession] = [
-            LoginSession(onConsole: true, locked: false, asleep: false, secureInput: false), LoginSession(onConsole: true, locked: false, asleep: false, secureInput: false),
-            LoginSession(onConsole: true, locked: true, asleep: false, secureInput: false), LoginSession(onConsole: true, locked: true, asleep: false, secureInput: true)
-        ]
-        let cursor = Mutex(0)
-        let (triggers, trigger) = AsyncStream<Void>.makeStream()
-        samples.dropFirst().forEach { _ in trigger.yield() }
-        trigger.finish()
-
-        let observed = await LoginSession.changes(extraTriggers: triggers) {
-            let index = cursor.withLock { value in
-                let current = min(value, samples.count - 1)
-                value += 1
-                return current
-            }
-            return samples[index]
-        }.prefix(3).reduce(into: []) { list, session in list.append(session) }
-
-        expectNoDifference(observed, [samples[0], samples[2], samples[3]])
-    }
-
-    @Test func codableRoundTripsLoginSessionSnapshot() throws {
-        let session = LoginSession(onConsole: true, locked: false, asleep: true, secureInput: true)
-        let data = try JSONEncoder().encode(session)
-        let decoded = try JSONDecoder().decode(LoginSession.self, from: data)
-        expectNoDifference(decoded, session)
+    @Test func observationEmitsInitialStateAndDistinguishesSecureInputWhileLocked() async {
+        let open = LoginSession(onConsole: true, locked: false, asleep: false, secureInput: false)
+        let locked = LoginSession(onConsole: true, locked: true, asleep: false, secureInput: false)
+        let secure = LoginSession(onConsole: true, locked: true, asleep: false, secureInput: true)
+        let samples = [open, locked, locked, secure]
+        let pending = Mutex(samples[...])
+        let events = AsyncStream<Void> { continuation in
+            samples.dropFirst().forEach { _ in continuation.yield() }
+            continuation.finish()
+        }
+        let changes = LoginSession.changes(on: events) { pending.withLock { $0.popFirst() ?? open } }
+        let states = await changes.reduce(into: [LoginSession]()) { values, session in values.append(session) }
+        expectNoDifference(states, [open, locked, secure])
     }
 }

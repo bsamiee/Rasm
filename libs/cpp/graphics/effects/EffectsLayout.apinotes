@@ -367,7 +367,6 @@ Tags:
     SwiftName: contrastScale
   - Name: pixel_scale
     SwiftName: pixelScale
-- {Name: shader_transition_alpha, SwiftName: TransitionAlpha, EnumKind: CFClosedEnum}
 - {Name: shader_field_basis, SwiftName: FieldBasis, EnumKind: CFClosedEnum}
 - {Name: shader_grid_pattern, SwiftName: PatternKind, EnumKind: CFClosedEnum}
 - {Name: shader_theme_backdrop, SwiftName: ThemeBackdropRecord}
@@ -388,7 +387,6 @@ Tags:
 - {Name: shader_alpha_outline, SwiftName: AlphaOutlineRecord}
 - {Name: shader_transition_map_kind, SwiftName: TransitionMapKind, EnumKind: CFClosedEnum}
 - {Name: shader_transition_displacement, SwiftName: TransitionDisplacement, EnumKind: CFClosedEnum}
-- {Name: shader_transition_pixels, SwiftName: TransitionPixels}
 - {Name: shader_transition_frame, SwiftName: TransitionFrame}
 - {Name: shader_transition_map, SwiftName: TransitionMap}
 - Name: shader_linear_crossfade
@@ -429,7 +427,7 @@ Tags:
 - {Name: shader_genie_warp, SwiftName: GenieWarp}
 - {Name: shader_crosswarp, SwiftName: Crosswarp}
 - {Name: shader_swirl, SwiftName: Swirl}
-- {Name: shader_pixellate, SwiftName: Pixellate}
+- {Name: shader_pixelate, SwiftName: Pixelate}
 - {Name: shader_radial_sweep, SwiftName: RadialSweep}
 - {Name: shader_wind_dissolve, SwiftName: WindDissolve}
 - {Name: shader_geometric_grid, SwiftName: GeometricGrid}
@@ -494,9 +492,6 @@ Enumerators:
 - {Name: shader_grid_pattern_grid, SwiftName: grid}
 - {Name: shader_grid_pattern_dots, SwiftName: dots}
 - {Name: shader_grid_pattern_checker, SwiftName: checker}
-- {Name: shader_transition_alpha_premultiplied, SwiftName: premultiplied}
-- {Name: shader_transition_alpha_straight, SwiftName: straight}
-- {Name: shader_transition_alpha_opaque, SwiftName: opaque}
 - {Name: shader_transition_map_kind_direction, SwiftName: direction}
 - {Name: shader_transition_map_kind_radial, SwiftName: radial}
 - {Name: shader_transition_map_kind_clock, SwiftName: clock}

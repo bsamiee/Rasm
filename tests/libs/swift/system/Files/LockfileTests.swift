@@ -20,7 +20,7 @@ private struct WorkError: Error, Equatable {}
         let outcome = await Result { () async throws(AggregateError<FileError>) in
             try await Lockfile.withLocks([Lockfile(kept, policy: .init(stale: .seconds(2))), Lockfile(lost, policy: .init(stale: .seconds(2)))]) {
                 do { try FileManager.default.removeItem(at: lost) } catch { Issue.record(error) }
-                _ = await Result { () async throws(CancellationError) in try await NeverCompleting.wait() }
+                _ = await Result(catching: Task.waitForCancellation)
             }
         }
         let failure: AggregateError<FileError>? =

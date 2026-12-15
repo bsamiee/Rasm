@@ -210,7 +210,7 @@ public enum CodeEditingCommand: Hashable, Sendable {
     }
 
     public func perform(_ command: CodeEditingCommand, tabWidth: Int = 4) {
-        switch (hasActiveInput, document.content) {
+        switch (document.hasActiveInput, document.content) {
         case (true, _), (_, .attributed): break
         case (false, .source(let text)):
             let lines = CodeLineIndex(text: text)

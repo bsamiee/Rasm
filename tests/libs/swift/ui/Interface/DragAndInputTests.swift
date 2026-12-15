@@ -1,10 +1,11 @@
 internal import AppKit
 internal import CoreGraphics
 internal import CustomDump
-internal import Interface
 internal import Pointer
 internal import SwiftUI
 internal import Testing
+
+@testable internal import Interface
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,42 +52,26 @@ struct DragAndInputTests {
         expectNoDifference(ended?.phase, .ended)
     }
 
-    @Test @MainActor func dragSessionTracksViewLocalEventsRejectsMismatchedButtonsAndCancels() throws {
-        _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
-        window.contentView = view
-
-        let session = Drag.Session(configuration: .init(minimumDistance: 4, button: .left))
-        var recorded: [(Drag.Phase, Drag.Session.ReleaseReason?)] = []
-
-        let downEvent = NSEvent.mouseEvent(
-            with: .leftMouseDown, location: NSPoint(x: 20, y: 20), modifierFlags: [], timestamp: 1.0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
-        let down = try #require(downEvent)
-        #expect(session.begin(with: down, in: view, coordinateMode: .viewLocal) { transition, reason in recorded.append((transition.phase, reason)) })
-        #expect(session.isActive)
-
-        let draggedEvent = NSEvent.mouseEvent(
-            with: .leftMouseDragged, location: NSPoint(x: 35, y: 20), modifierFlags: [], timestamp: 1.1, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
-        let dragged = try #require(draggedEvent)
-        #expect(session.update(with: dragged))
-
-        let wrongButtonUpEvent = NSEvent.mouseEvent(
-            with: .rightMouseUp, location: NSPoint(x: 35, y: 20), modifierFlags: [], timestamp: 1.15, windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0)
-        let wrongButtonUp = try #require(wrongButtonUpEvent)
-        #expect(!session.end(with: wrongButtonUp))
-        #expect(session.isActive)
-
-        let rightButtonUpEvent = NSEvent.mouseEvent(
-            with: .leftMouseUp, location: NSPoint(x: 40, y: 20), modifierFlags: [], timestamp: 1.2, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0)
-        let rightButtonUp = try #require(rightButtonUpEvent)
-        #expect(session.end(with: rightButtonUp))
-        #expect(!session.isActive)
-        expectNoDifference(recorded.map(\.0), [.pending, .active, .ended])
-        expectNoDifference(recorded.last?.1, .ended)
-
-        session.cancel(reason: .escapeKey)
-        expectNoDifference(recorded.count, 3)
+    @Test @MainActor func capturedDragRejectsEarlierOrMismatchedReleasesAndUsesProjectedPoints() throws {
+        let origin = CGPoint(x: 20, y: 20)
+        func input(_ type: NSEvent.EventType, time: TimeInterval, projected: CGPoint?) throws -> Drag.Event? {
+            let mouse = NSEvent.mouseEvent(with: type, location: origin, modifierFlags: .shift, timestamp: time, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+            return try Drag.Event(#require(mouse), for: .left, location: projected, since: 1, mouseNumber: nil)
+        }
+        var drag = Drag(configuration: .init(minimumDistance: 4))
+        _ = drag.receive(.began(location: origin, timestamp: 1))
+        let movement = try input(.leftMouseDragged, time: 1.1, projected: CGPoint(x: 35, y: 20))
+        let moved = try #require(movement)
+        expectNoDifference(drag.receive(moved)?.sample?.translation, CGSize(width: 15, height: 0))
+        expectNoDifference(try input(.rightMouseUp, time: 1.2, projected: origin), nil)
+        expectNoDifference(try input(.leftMouseUp, time: 0.8, projected: origin), nil)
+        let release = try input(.leftMouseUp, time: 1.3, projected: CGPoint(x: 40, y: 20))
+        let released = release.flatMap { drag.receive($0) }
+        let ended = try #require(released)
+        expectNoDifference(ended.phase, .ended)
+        expectNoDifference(ended.sample?.delta, CGSize(width: 5, height: 0))
+        expectNoDifference(ended.sample?.modifiers, .shift)
+        expectNoDifference(try input(.leftMouseUp, time: 1.4, projected: nil), .cancelled)
     }
 
     @Test func pressureStageMachineTransitionsCleanlyAcrossStagesAndTermination() {

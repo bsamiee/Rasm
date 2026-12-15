@@ -89,18 +89,19 @@ private struct WindowCommandPalette: ViewModifier {
                 default: break
                 }
             }
-        }.environment(\.commandCenter, center).onWindowEvent(onWindowChange: { window in dispatch.attach(to: window, center: center) }) { event, _ in dispatch.handleWindowEvent(event, center: center)
-        }.onChange(of: installation, initial: true) {
-            center.configure(overlays: overlays, recentLimit: installation.recentLimit, storage: installation.recentStorage) { [weak controller = overlays, handler = configuration.onFailure] error in
-                switch (handler, controller, mount) {
-                case (let handler?, _, _): handler(error)
-                case (nil, let controller?, let mount?) where controller.mountID == mount:
-                    controller.presentHUD(
-                        OverlayHUDConfiguration(LocalizedStringResource("Command Failed", bundle: .module), subtitle: "\(error.localizedDescription)", systemImage: "exclamationmark.circle"))
-                default: break
+        }.environment(\.commandCenter, center).observeWindow(onEvent: { event, _ in dispatch.handleWindowEvent(event, center: center) }) { window in dispatch.attach(to: window, center: center) }
+            .onChange(of: installation, initial: true) {
+                center.configure(overlays: overlays, recentLimit: installation.recentLimit, storage: installation.recentStorage) {
+                    [weak controller = overlays, handler = configuration.onFailure] error in
+                    switch (handler, controller, mount) {
+                    case (let handler?, _, _): handler(error)
+                    case (nil, let controller?, let mount?) where controller.mountID == mount:
+                        controller.presentHUD(
+                            OverlayHUDConfiguration(LocalizedStringResource("Command Failed", bundle: .module), subtitle: "\(error.localizedDescription)", systemImage: "exclamationmark.circle"))
+                    default: break
+                    }
                 }
-            }
-        }.onChange(of: [mount, overlays?.modalEntryID]) { center.rebuild() }.onAppear { dispatch.setMounted(true, center: center) }.onDisappear { dispatch.setMounted(false, center: center) }
+            }.onChange(of: [mount, overlays?.modalEntryID]) { center.rebuild() }.onAppear { dispatch.setMounted(true, center: center) }.onDisappear { dispatch.setMounted(false, center: center) }
     }
 }
 

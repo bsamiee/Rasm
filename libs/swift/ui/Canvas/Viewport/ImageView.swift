@@ -251,7 +251,7 @@ public struct ZoomableImage: View {
         case let initial? where aspectRatio.isFinite && aspectRatio > 0 && validStep && validDoubleClick:
             self.source = source
             layoutPolicy = ImageLayoutPolicy(aspectRatio: aspectRatio, scaleRange: scaleRange, nearestSamplingMinimumZoom: nearestSamplingMinimumZoom, pixelGridMinimumZoom: pixelGridMinimumZoom)
-            self.pixelSize = pixelSize.flatMap { pixels in pixels.width.isFinite && pixels.height.isFinite && pixels.width > 0 && pixels.height > 0 ? pixels : nil }
+            self.pixelSize = pixelSize.flatMap { $0.isPositiveFinite ? $0 : nil }
             self.showsPixelGrid = showsPixelGrid
             requestedPixelGrid = pixelGrid
             self.shortcuts = shortcuts
@@ -396,7 +396,7 @@ public struct ZoomableImage: View {
             zoom = nil
         case nil: break
         }
-        let nextViewport = request.map { configured.transformed(to: $0, rotation: configured.rotation, anchoredAt: configured.center).constrained(to: next.geometry.imageBounds) } ?? configured
+        let nextViewport = request.map { configured.transformed(to: $0, anchoredAt: configured.center).constrained(to: next.geometry.imageBounds) } ?? configured
         switch viewport == nextViewport ? nil : nextViewport {
         case let updated?: viewport = updated
         case nil: break
@@ -430,16 +430,14 @@ public struct ZoomableImage: View {
         let fit = CanvasFit(maximumScale: min(configured.scaleRange.upperBound, max(1, configured.scaleRange.lowerBound)))
         switch nextBounds {
         case let bounds where bounds.isEmpty: return configured
-        case let bounds where configured.followsFit: return configured.fitted(to: bounds, in: configured.bounds, policy: fit) ?? configured
+        case let bounds where configured.followsFit: return configured.fitted(to: bounds, policy: fit) ?? configured
         case let bounds:
             let anchor = oldBounds.isEmpty ? CGPoint(x: bounds.midX, y: bounds.midY) : CGPoint(x: oldCenter.x * (bounds.width / oldBounds.width), y: oldCenter.y * (bounds.height / oldBounds.height))
             return (configured.placing(anchor, at: configured.center, scale: configured.scale, rotation: configured.rotation, followsFit: false) ?? configured).constrained(to: bounds)
         }
     }
 
-    private func projected(_ action: CanvasZoomAction) -> CanvasViewport {
-        action.applying(to: viewport, in: viewport.bounds, content: imageBounds, fit: fit, step: stepFactor).constrained(to: imageBounds)
-    }
+    private func projected(_ action: CanvasZoomAction) -> CanvasViewport { action.applying(to: viewport, content: imageBounds, fit: fit, step: stepFactor) }
 
     private func canPerform(_ action: CanvasZoomAction) -> Bool { isEnabled && !imageBounds.isEmpty && projected(action) != viewport }
 
@@ -477,11 +475,10 @@ public struct ZoomableImage: View {
     }
 
     private func applyZoom(_ target: CGFloat, at anchor: CGPoint, fits: ZoomTarget = .scale) {
-        let next =
+        viewport =
             switch fits {
-            case .fit: CanvasZoomAction.fit.applying(to: viewport, in: viewport.bounds, content: imageBounds, fit: fit, step: stepFactor)
-            case .scale: viewport.transformed(to: target, rotation: viewport.rotation, anchoredAt: anchor)
+            case .fit: projected(.fit)
+            case .scale: viewport.transformed(to: target, anchoredAt: anchor).constrained(to: imageBounds)
             }
-        viewport = next.constrained(to: imageBounds)
     }
 }

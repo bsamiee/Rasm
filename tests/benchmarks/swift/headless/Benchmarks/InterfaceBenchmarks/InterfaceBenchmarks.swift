@@ -14,37 +14,34 @@ private let presets: [(label: String, parameters: SecondOrderDynamicsParameters)
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func overlayEvents(overlays: Int) -> [OverlayEvent] {
-    let lanes: [OverlayLane] = [.toast, .banner, .popover, .hud, .dialog, .floatingPanel]
-    let mount = UUID(uuid: (0x10, 0x20, 0x30, 0x40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1))
-    let lease = UUID(uuid: (0xCC, 0xDD, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3))
+    let lanes = OverlayLane.allCases
+    let mount = UUID()
+    let lease = UUID()
     let origin = OverlayInstant()
-    let instants = (0...overlays + 64).map { frame in origin.advanced(by: .milliseconds(16 * frame)) }
-    let requests: [OverlayRequestState] = (0..<overlays).map { index in
+    let lifetime = Duration.seconds(2)
+    let lifecycle = (0..<overlays).flatMap { index -> [OverlayEvent] in
         let lane = lanes[index % lanes.count]
         let defaults = lane.defaults
-        let debounceKey: String? = index.isMultiple(of: 7) ? "group-\(index % 4)" : nil
-        return OverlayRequestState(
-            id: UUID(uuid: (0xAA, 0xBB, UInt8(index >> 8 & 0xFF), UInt8(index & 0xFF), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2)), lane: lane, band: defaults.band, backend: defaults.backend,
-            placement: defaults.placement, priority: index * 7 % 11, queue: defaults.queue, interaction: defaults.interaction, debounceKey: debounceKey,
-            debounce: debounceKey == nil ? .zero : .milliseconds(40), timeout: index.isMultiple(of: 3) ? .seconds(2) : nil, requiresTwoStageEscape: index.isMultiple(of: 5),
-            hasCloseVeto: index.isMultiple(of: 9))
+        let start = origin.advanced(by: lifetime * index)
+        let end = start.advanced(by: lifetime)
+        let hoverEnd = start.advanced(by: lifetime / 2)
+        let id = UUID()
+        let request = OverlayRequestState(
+            id: id, lane: lane, band: defaults.band, backend: defaults.backend, placement: defaults.placement, priority: 0, queue: defaults.queue, interaction: defaults.interaction,
+            timeout: defaults.band == .toast ? hoverEnd.duration(to: end) : nil, hasCloseVeto: defaults.interaction.isModal)
+        let close: [OverlayEvent] =
+            switch request.backend {
+            case _ where request.queue.preemptsLowerPriority: [.acquireLease(id: lease, lane: lane, priority: request.priority + 1, now: end), .releaseLease(id: lease, now: end)]
+            case .inWindow where request.timeout != nil:
+                [.hoverChanged(id: id, isHovered: true, mountID: mount, now: start), .hoverChanged(id: id, isHovered: false, mountID: mount, now: hoverEnd), .wakeupFired(now: end)]
+            case .inWindow where request.hasCloseVeto: [.escapePressed(mountID: mount, now: end), .closeVetoResolved(id: id, reason: .escape, decision: .allow, now: end)]
+            case .inWindow: [.escapePressed(mountID: mount, now: end)]
+            case .panel where request.interaction.acceptsInput: [.panelEscapePressed(id: id, now: end)]
+            case .panel: [.requestDismiss(id: id, reason: .programmatic, disablesAnimations: false, now: end)]
+            }
+        return [.submit(request, now: start), .install(id: id, mountID: mount, now: start), .didPresent(id: id, mountID: mount, now: start)] + close + [.didRemove(id: id, mountID: mount, now: end)]
     }
-    let lifecycle: [OverlayEvent] = requests.enumerated().flatMap { index, request -> [OverlayEvent] in
-        let now = instants[index + 1]
-        let installed: [OverlayEvent] = request.backend == .inWindow ? [.install(id: request.id, mountID: mount, now: now)] : []
-        let hovered: [OverlayEvent] =
-            index.isMultiple(of: 4) ? [.hoverChanged(id: request.id, isHovered: true, mountID: mount, now: now), .hoverChanged(id: request.id, isHovered: false, mountID: mount, now: now)] : []
-        let leased: [OverlayEvent] = index.isMultiple(of: 8) ? [.acquireLease(id: lease, lane: request.lane, priority: 5, now: now), .releaseLease(id: lease, now: now)] : []
-        let escaped: [OverlayEvent] = index.isMultiple(of: 5) ? [.escapePressed(mountID: mount, now: now)] : []
-        let vetoed: [OverlayEvent] = request.hasCloseVeto ? [.closeVetoResolved(id: request.id, reason: .programmatic, decision: .allow, now: now)] : []
-        return [.submit(request, now: now)] + installed + [.didPresent(id: request.id, mountID: mount, now: now)] + hovered + leased + escaped + [
-            .requestDismiss(id: request.id, reason: .programmatic, disablesAnimations: false, now: now)
-        ] + vetoed + [.didRemove(id: request.id, mountID: mount, now: now)]
-    }
-    let idle: [OverlayEvent] = instants.suffix(64).map { now in .wakeupFired(now: now) }
-    return [.attach(mountID: mount, isActive: true, clickThrough: false, now: instants[0])] + lifecycle + [
-        .dismissAll(lane: nil, now: instants[overlays]), .setRenderActivity(.paused, now: instants[overlays])
-    ] + idle
+    return [.attach(mountID: mount, isActive: true, clickThrough: false, now: origin)] + lifecycle + [.detach(mountID: mount, now: origin.advanced(by: lifetime * overlays))]
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

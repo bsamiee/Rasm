@@ -2,6 +2,7 @@ internal import AppKit
 internal import AsyncAlgorithms
 internal import Clocks
 internal import CustomDump
+internal import Desktop
 internal import Foundation
 internal import Observation
 internal import SwiftUI

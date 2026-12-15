@@ -11,23 +11,36 @@ internal import Testing
 struct CommandsTests {
     @Test func physicalShortcutValidatesModifiersAndRoundTripsSystemShortcut() {
         expectNoDifference(PhysicalShortcut(keyCodes: [], modifiers: []), nil)
-        expectNoDifference(PhysicalShortcut(keyCodes: [UInt16(Keyboard::Modifier.command.key.code)], modifiers: []), nil)
-        expectNoDifference(PhysicalShortcut(keyCodes: [0x39], modifiers: [.command]), nil)
+        expectNoDifference(PhysicalShortcut(keyCodes: [Keyboard::Modifier.command.key.code], modifiers: []), nil)
+        expectNoDifference(PhysicalShortcut(keyCodes: [Key.Special.capsLock.codes.key], modifiers: [.command]), nil)
 
-        let system = SystemShortcut(keyCode: 0x00, modifiers: [.command, .shift])
+        let system = SystemShortcut(keyCode: Key.Special.space.codes.key, modifiers: [.command, .shift])
         let physical = PhysicalShortcut(system)
-        expectNoDifference(physical.keyCodes, [0x00])
+        expectNoDifference(physical.keyCodes, [system.keyCode])
         #expect(physical.modifiers.contains([.command, .shift]))
         expectNoDifference(physical.systemShortcut, system)
+    }
 
-        let leftCommandMask = NSEvent.ModifierFlags(rawValue: UInt(Keyboard::Modifier.command.key.flag.rawValue))
-        let normalized = PhysicalShortcut.normalizedModifiers(leftCommandMask)
-        #expect(normalized.contains(.command))
+    @Test func secondCommandKeyActivatesItsOwnBindingWithoutRepeatingTheGenericCommand() throws {
+        let modifier = Keyboard::Modifier.command
+        let rightKey = try #require(modifier.rightKey)
+        let left = NSEvent.ModifierFlags(rawValue: UInt(modifier.key.flag.rawValue))
+        let right = NSEvent.ModifierFlags(rawValue: UInt(rightKey.flag.rawValue))
+        let generic = try #require(PhysicalShortcut(keyCodes: [], modifiers: [.command]))
+        let sided = try #require(PhysicalShortcut(keyCodes: [], modifiers: right))
+        let held = try #require(PhysicalShortcut(keyCodes: [], modifiers: left.union(right)))
+        let gain = right.subtracting(left)
+        let commands = [Command("generic", "Toggle", physicalShortcut: generic) {}, Command("right", "Inspect", physicalShortcut: sided) {}]
+        let inventory = CommandInventory(commands)
+        expectNoDifference(inventory.command(matching: held, requiringSideGain: gain)?.id, "right")
+        expectNoDifference(inventory.command(matching: held, requiringSideGain: left.subtracting(right))?.id, nil)
+        let withBoth = CommandInventory(commands + [Command("both", "Compare", physicalShortcut: held) {}])
+        expectNoDifference(withBoth.command(matching: held, requiringSideGain: gain)?.id, "both")
     }
 
     @Test func commandInventoryDetectsPrimaryAliasAndLogicalCollisions() throws {
-        let shortcutA = try #require(PhysicalShortcut(keyCodes: [0x00], modifiers: [.command]))
-        let shortcutB = try #require(PhysicalShortcut(keyCodes: [0x01], modifiers: [.command]))
+        let shortcutA = try #require(PhysicalShortcut(keyCodes: [Key.Special.space.codes.key], modifiers: [.command]))
+        let shortcutB = try #require(PhysicalShortcut(keyCodes: [Key.Special.tab.codes.key], modifiers: [.command]))
         let commands: [Command] = [
             Command("open", "Open", shortcut: KeyboardShortcut("o", modifiers: .command), physicalShortcut: shortcutA, physicalAliases: [shortcutB], action: {}),
             Command("duplicateLogical", "Other Open", shortcut: KeyboardShortcut("o", modifiers: .command), physicalShortcut: shortcutA, action: {}),

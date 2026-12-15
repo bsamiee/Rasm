@@ -1,5 +1,4 @@
 internal import CasePathsCore
-internal import Clocks
 internal import CustomDump
 internal import Darwin
 internal import Encoding
@@ -13,9 +12,7 @@ internal import Testing
 
 @Suite(.timeLimit(.minutes(1))) struct ChildProcessTests {
     @Test(arguments: [TerminationStatus.exited(3), .signaled(SIGTERM)]) func failsWithTheExitStatusAndWholeStandardErrorOfAnUnsuccessfulChild(status: TerminationStatus) async throws {
-        let failure = await #expect(throws: ProcessError.self) {
-            try await Configuration.execute(executable: .name("child"), within: .seconds(10), clock: TestClock()) { (status, "first\nlast\n \n", ()) }
-        }
+        let failure = await #expect(throws: ProcessError.self) { try await Configuration.execute(executable: .name("child")) { (status, "first\nlast\n \n", ()) } }
         let exit = try #require(failure?.reason[case: \.exit])
         expectNoDifference(exit.0, .name("child"))
         expectNoDifference(exit.1, status)
@@ -29,7 +26,7 @@ internal import Testing
                 try await Configuration.execute(executable: .name("sleep")) { () async throws(ProcessError) in
                     markStarted.yield()
                     markStarted.finish()
-                    try await ProcessError.catching(as: { _ in .cancelled }) { () async throws(CancellationError) in try await NeverCompleting.wait() }
+                    try await ProcessError.catching(as: { _ in .cancelled }, Task.waitForCancellation)
                     return (.exited(0), "", ())
                 }
                 return nil
@@ -42,11 +39,14 @@ internal import Testing
     }
 
     @Test func expiresAtTheConfiguredTimeoutAndCancelsTheExecution() async {
-        let clock = ImmediateClock<Duration>()
+        let (started, ready) = AsyncStream<Void>.makeStream()
+        let clock = ScheduledClock { _ in _ = await started.first { _ in true } }
         let (interruptions, interrupted) = AsyncStream<Void>.makeStream()
         let failure = await #expect(throws: ProcessError.self) {
             try await Configuration.execute(executable: .name("slow-command"), within: .seconds(1), clock: clock) { () async throws(ProcessError) in
-                do throws(CancellationError) { try await NeverCompleting.wait() } catch {
+                ready.yield()
+                ready.finish()
+                do throws(CancellationError) { try await Task.waitForCancellation() } catch {
                     interrupted.yield()
                     throw ProcessError(.cancelled)
                 }
@@ -56,7 +56,6 @@ internal import Testing
         interrupted.finish()
         let cancelledCount = await interruptions.reduce(0) { count, _ in count + 1 }
         expectNoDifference(failure?.reason[case: \.timedOut], .seconds(1))
-        expectNoDifference(clock.now, ImmediateClock<Duration>.Instant(offset: .seconds(1)))
         expectNoDifference(cancelledCount, 1)
     }
 }

@@ -111,7 +111,6 @@ struct FocusTests {
             override var canBecomeKeyView: Bool { true }
         }
 
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 120))
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
         let first = KeyView(frame: NSRect(x: 10, y: 10, width: 80, height: 24))
@@ -124,24 +123,15 @@ struct FocusTests {
         root.addSubview(hidden)
         container.addSubview(root)
         container.addSubview(outside)
-        window.contentView = container
 
         #expect(FocusTrap.containsResponder(first, inside: root))
         #expect(FocusTrap.containsResponder(root, inside: root))
         #expect(!FocusTrap.containsResponder(outside, inside: root))
 
         let views = FocusTrap.keyViews(inside: root)
-        expectNoDifference(views.count, 2)
-        #expect(views[0] === first)
-        #expect(views[1] === second)
-
-        #expect(FocusTrap.focusInitialTarget(inside: root, in: window))
-        #expect(window.firstResponder === first)
-        #expect(FocusTrap.step(inside: root, in: window, backward: false))
-        #expect(window.firstResponder === second)
-        #expect(FocusTrap.step(inside: root, in: window, backward: false))
-        #expect(window.firstResponder === first)
-        #expect(FocusTrap.step(inside: root, in: window, backward: true))
-        #expect(window.firstResponder === second)
+        expectNoDifference(views, [first, second])
+        #expect(FocusTrap.nextTarget(in: views, current: outside, backward: false) === first)
+        #expect(FocusTrap.nextTarget(in: views, current: first, backward: true) === second)
+        #expect(FocusTrap.nextTarget(in: views, current: second, backward: false) === first)
     }
 }

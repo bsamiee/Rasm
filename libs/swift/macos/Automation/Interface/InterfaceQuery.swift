@@ -422,7 +422,7 @@ extension ApplicationSession {
         return InterfaceQuery.Results(matches: matched, visited: found.visited, limits: found.limits)
     }
 
-    func worker(for element: AXUIElement) throws(AutomationError) -> ProcessAXWorker<ContinuousClock> {
+    func worker(for element: AXUIElement) throws(AutomationError) -> ProcessAXWorker {
         let pid = element.process.flatMap { pid in pid > 0 ? pid : nil } ?? instance.process.pid
         return try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try axWorkers.worker(for: pid) }
     }

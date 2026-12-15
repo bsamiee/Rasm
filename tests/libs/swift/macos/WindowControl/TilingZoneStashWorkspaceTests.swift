@@ -55,18 +55,21 @@ struct TilingZoneStashWorkspaceTests {
         expectNoDifference(strip.map { strip in strip.columns[strip.viewport.activeColumnIndex].style }, .tabbed)
     }
 
-    @Test func yabaiDropZoneStacksAndSplitsDirectionally() throws {
+    @Test func centerDropStacksAndEdgesSplitTheTarget() throws {
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1), DesktopFixtures.makeWindow(id: 2)])
         _ = state.reduce(.execute(command: .workspace(action: .setLayoutMode(on: .space(id: 10), mode: .bsp))))
 
         let firstBounds = try #require(state.windows[1]?.frame)
-        let split = try #require(state.tileDrop(DragDropTarget(id: 1, ownerPID: 100, bounds: firstBounds, zone: .split(edge: .left)), dragging: 2))
+        let target = WindowRecord(id: 1, ownerPID: 100, bounds: firstBounds)
+        let split = try #require(state.tileDrop(DragDropTarget(target, at: CGPoint(x: firstBounds.minX, y: firstBounds.midY), using: .default), dragging: 2))
         _ = state.drop(split)
         expectNoDifference(state.projection(for: split.workspace)?.frames[2]?.minX, 0)
         expectNoDifference(state.projection(for: split.workspace)?.frames[1]?.minX, 960)
 
         let shiftedBounds = try #require(state.windows[1]?.frame)
-        let stack = try #require(state.tileDrop(DragDropTarget(id: 1, ownerPID: 100, bounds: shiftedBounds, zone: .centerStack), dragging: 2))
+        let shifted = WindowRecord(id: 1, ownerPID: 100, bounds: shiftedBounds)
+        let center = DragDropTarget(shifted, at: CGPoint(x: shiftedBounds.midX, y: shiftedBounds.midY), using: DragMonitorPolicy(stackAtCenter: true))
+        let stack = try #require(state.tileDrop(center, dragging: 2))
         _ = state.drop(stack)
         switch state.visibleWorkspace(for: 10)?.tiling.root {
         case .leaf(let members, _, _): expectNoDifference(members, [1, 2])
@@ -74,10 +77,10 @@ struct TilingZoneStashWorkspaceTests {
         }
     }
 
-    @Test func ruleMatcherAppliesOpacityOneShotSpaceAndScratchpadRules() {
+    @Test func rulesApplyOpacityOnceAndParkScratchpadsInTheirWorkspace() {
         let opacityRuleID = UUID()
         let opacityRule = WindowRule(outcome: WindowRuleOutcome(opacity: 0.85, isOneShot: true), id: opacityRuleID, appBundlePattern: RulePattern(rawValue: "^com\\.example\\.HUD$"))
-        let scratchRule = WindowRule(outcome: WindowRuleOutcome(spaceIndex: 2, scratchpadName: "term"), appBundlePattern: RulePattern(rawValue: "^com\\.example\\.Term$"))
+        let scratchRule = WindowRule(outcome: WindowRuleOutcome(workspaceSlot: 2, scratchpadName: "term"), appBundlePattern: RulePattern(rawValue: "^com\\.example\\.Term$"))
         var state = DesktopFixtures.makeState()
         state.rules = RuleMatcher(rules: [opacityRule, scratchRule])
 
@@ -90,6 +93,7 @@ struct TilingZoneStashWorkspaceTests {
 
         let termEffects = state.reduce(.windowObserved(DesktopFixtures.makeWindow(id: 12, bundleID: "com.example.Term")))
         expectNoDifference(state.scratchpads["term"], 12)
+        expectNoDifference(state.windowMembership[12]?.slot, 2)
         #expect(termEffects.contains { effect in effect.is(\.parkWindow) })
 
         let showScratchEffects = state.reduce(.execute(command: .workspace(action: .toggleScratchpad(name: "term"))))

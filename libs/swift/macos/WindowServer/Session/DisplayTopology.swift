@@ -52,9 +52,7 @@ package struct DisplayTopology: Equatable, Sendable {
                             }
                         return record.map { (area.uuid, $0) }
                     }, uniquingKeysWith: { first, _ in first })
-                return Self(
-                    workAreas: areas, spacesByDisplay: surfaces.compactMapValues(\.currentSpaceID), activeDisplayID: selected,
-                    managedSpaces: surfaces.mapValues { display in display.spaces.filter(\.isManaged).map(\.id) })
+                return Self(workAreas: areas, spacesByDisplay: surfaces.compactMapValues(\.currentSpaceID), activeDisplayID: selected, managedSpaces: surfaces.mapValues(\.managedSpaceIDs))
             })
     }
 

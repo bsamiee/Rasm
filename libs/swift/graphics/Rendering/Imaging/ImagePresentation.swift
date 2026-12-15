@@ -22,7 +22,7 @@ public struct ImagePresentation: Sendable {
         let record = PresentationUniforms(opacity: opacity, flipped: flipped ? 1 : 0, softwareLinear: softwareInterpolation ? 1 : 0, halfPlane: PackedFloat3())
         return Pass(
             vertex: "present_vertex", fragment: "present_fragment", into: target, vertexCount: 3, blend: blend, load: load, library: .rendering,
-            ["source": .texture(source), "uniforms": .value(record)])
+            sharedBindings: Pass.bindings([source], buffers: [.value(record)]))
     }
 }
 

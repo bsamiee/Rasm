@@ -6,13 +6,13 @@
 #include <simd/vector_types.h>
 #endif
 
-#include "transitions.h"
+#include "../shading/color.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct shader_luma_sampling {
     simd_uint2 grid;
-    shader_transition_pixels pixels;
+    rasm_metal_pixel_encoding pixels;
 } shader_luma_sampling;
 
 typedef struct shader_luma_reduce_result {

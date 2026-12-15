@@ -14,21 +14,6 @@ public enum DisplayDirection: String, Hashable, Codable, Sendable, CaseIterable 
     case up
     case down
 
-    // --- [CODING]
-
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        let name = try DecodingError.converting(at: decoder.codingPath) { try decoder.singleValueContainer().decode(String.self) }
-        self =
-            switch (Self(rawValue: name), name) {
-            case (let direction?, _): direction
-            case (nil, "minX"): .left
-            case (nil, "maxX"): .right
-            case (nil, "minY"): .up
-            case (nil, "maxY"): .down
-            case (nil, _): throw .dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unknown display direction \(name)"))
-            }
-    }
-
     // --- [GEOMETRY]
 
     public var step: (dx: Int, dy: Int) { traits.step }
@@ -47,6 +32,32 @@ public enum DisplayDirection: String, Hashable, Codable, Sendable, CaseIterable 
         case .right: ((1, 0), .left, .maxXEdge)
         case .up: ((0, -1), .down, .minYEdge)
         case .down: ((0, 1), .up, .maxYEdge)
+        }
+    }
+}
+
+@TaggedCodable public enum DisplaySelector: Hashable, Sendable {
+    case next
+    case previous
+    case direction(direction: DisplayDirection)
+    case index(slot: Int)
+
+    public enum Order: String, Codable, Sendable {
+        case rows
+        case clockwise
+    }
+
+    public func destination(from origin: DisplayFrame.ID, in displays: [DisplayFrame], order: Order = .clockwise, wraps: Bool = true) -> DisplayFrame? {
+        let usable = displays.filter(\.isUsable)
+        switch self {
+        case .direction(let direction): return DisplayFrame.directionalTarget(from: origin, direction: direction, in: usable, wrap: wraps)
+        case .index(let slot): return slot > 0 && slot <= usable.count ? DisplayFrame.zOrdered(usable, bounds: \.bounds)[slot - 1] : nil
+        case .next, .previous:
+            let ordered = order == .clockwise && usable.count > 2 ? DisplayFrame.clockwise(usable, bounds: \.bounds) : DisplayFrame.zOrdered(usable, bounds: \.bounds)
+            return ordered.firstIndex { display in display.id == origin }.flatMap { index in
+                let next = index + (self == .next ? 1 : -1)
+                return ordered.indices.contains(next) ? ordered[next] : wraps ? (self == .next ? ordered.first : ordered.last) : nil
+            }
         }
     }
 }
@@ -237,13 +248,18 @@ extension DisplayFrame {
         let usable = displays.filter(\.isUsable)
         return usable.first { display in display.id == originID }.flatMap { (origin: Self) -> Self? in
             let others = usable.filter { display in display.id != originID }
-            let ahead = others.filter { display in display.bounds.facing(direction).midX > origin.bounds.facing(direction).midX }
-            let aligned = ahead.filter { display in
+            let source = origin.bounds.facing(direction)
+            let ahead = others.filter { display in display.bounds.facing(direction).midX > source.midX }
+            func aligned(_ display: Self) -> Bool {
                 let overlap = display.bounds.overlap(origin.bounds, across: direction)
-                return display.bounds.facing(direction).midX > origin.bounds.facing(direction).maxX && max(0, overlap.shared) >= overlap.shorter * spanOverlapRatio
+                return overlap.shared >= overlap.shorter * spanOverlapRatio
             }
-            return nearest(to: origin.bounds, in: aligned) ?? nearest(to: origin.bounds, in: ahead)
-                ?? (wrap ? others.min { lhs, rhs in lhs.bounds.facing(direction).midX < rhs.bounds.facing(direction).midX } : nil)
+            func wrappedRank(_ display: Self) -> (Int, CGFloat, CGFloat, ID) {
+                let frame = display.bounds.facing(direction)
+                return (aligned(display) ? 0 : 1, frame.midX, abs(frame.midY - source.midY), display.id)
+            }
+            let direct = ahead.filter { display in display.bounds.facing(direction).midX > source.maxX && aligned(display) }
+            return nearest(to: origin.bounds, in: direct) ?? nearest(to: origin.bounds, in: ahead) ?? (wrap ? others.min { lhs, rhs in wrappedRank(lhs) < wrappedRank(rhs) } : nil)
         }
     }
 
@@ -272,7 +288,7 @@ extension DisplayFrame {
     }
 
     public static func greatestOverlap(for frame: CGRect, in displays: [Self], preferring preferred: ID? = nil) -> Self? {
-        let held: [(display: Self, area: Double)] = displays.filter(\.isUsable).compactMap { display in
+        let held: [(display: Self, area: Double)] = (frame.isFiniteNonEmpty ? displays : []).filter(\.isUsable).compactMap { display in
             frame.overlapArea(with: display.bounds).flatMap { area in area > 0 ? (display: display, area: area) : nil }
         }
         let rank = { (display: Self, area: Double) in (area, display.id == preferred ? 1 : 0, display.isMain ? 1 : 0, UInt32.max - display.id.rawValue) }
@@ -280,7 +296,8 @@ extension DisplayFrame {
     }
 
     private static func nearest(to origin: CGRect, in displays: [Self]) -> Self? {
-        displays.min { lhs, rhs in hypot(lhs.bounds.midX - origin.midX, lhs.bounds.midY - origin.midY) < hypot(rhs.bounds.midX - origin.midX, rhs.bounds.midY - origin.midY) }
+        let rank = { (display: Self) in (hypot(display.bounds.midX - origin.midX, display.bounds.midY - origin.midY), display.id) }
+        return displays.min { lhs, rhs in rank(lhs) < rank(rhs) }
     }
 
     // --- [GEOMETRY]

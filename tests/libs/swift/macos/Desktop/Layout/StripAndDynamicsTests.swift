@@ -48,10 +48,18 @@ struct StripAndDynamicsTests {
         expectNoDifference(centered.viewport.viewOffset, 0)
     }
 
-    @Test func reallocatesAfterOpposingCapsInsteadOfFreezingAnIncorrectShare() {
-        let requests = [AxisSolveRequest(min: 40, max: 100), AxisSolveRequest(min: 0, max: 10), AxisSolveRequest(min: 0, max: 100)]
-        let spans = requests.spans(in: 100, gap: 0)
-        expectNoDifference(spans, [45, 10, 45])
+    @Test func fullWidthCascadeWrapsOnlyAfterRunningOutOfVerticalSpace() {
+        let bounds = CGRect(x: 10, y: 50, width: 300, height: 400)
+        let arrangement = WindowArrangement.cascade(offset: CGVector(dx: 0, dy: -80), size: CGSize(width: bounds.width, height: 150))
+        let windows: [(id: Int, frame: CGRect, minSize: CGSize, maxSize: CGSize?)] = (1...5).map { id in (id, .zero, .zero, nil) }
+        let frames = arrangement.frames(of: windows, in: bounds)
+        expectNoDifference(windows.compactMap { window in frames[window.id]?.minY }, [300, 220, 140, 60, 300])
+        let metrics = WindowArrangement.CascadeMetrics(offset: CGVector(dx: 0, dy: -80), widthRatio: 1, heightRatio: 0.375)
+        let configured = WindowArrangement.cascade().frames(of: windows, in: bounds, cascadeMetrics: metrics)
+        expectNoDifference(configured, frames)
+        let constrained = windows.map { ($0.id, $0.frame, CGSize(width: 0, height: 300), $0.maxSize) }
+        let fitted = arrangement.frames(of: constrained, in: bounds)
+        expectNoDifference(windows.compactMap { fitted[$0.id]?.minY }, [150, 70, 150, 70, 150])
     }
 
     @Test func shrinksPreferredSpansWhenOnlyTheirMinimaAndRemainingMemberCanFit() {

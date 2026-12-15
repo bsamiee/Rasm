@@ -112,7 +112,7 @@ public struct ImageDistanceProgram: Sendable {
 
     public func distances(into target: any MTLTexture) throws(RenderingError) -> Pass {
         let program = ImageRecord(layout, prefixed: false, followedBy: steps)
-        let data = try ImageGPU.buffer(program.bytes, on: target.device)
+        let data = try target.device.buffer(copying: program.bytes.span)
         return ImageGPU.kernel("distance", into: target, buffers: [.buffer(data), ImageGPU.origin])
     }
 
@@ -120,7 +120,7 @@ public struct ImageDistanceProgram: Sendable {
         try RenderingError.require(feather.isFinite && feather > 0 && power > 0 && cap.isFinite && cap >= 0, .parameters)
         let record = DistanceFieldFocusParameters(program: layout, feather: feather, power: power, cap: cap)
         let program = ImageRecord(record, prefixed: false, followedBy: steps)
-        let data = try ImageGPU.buffer(program.bytes, on: target.device)
+        let data = try target.device.buffer(copying: program.bytes.span)
         return ImageGPU.kernel("focus", into: target, buffers: [.buffer(data), ImageGPU.origin])
     }
 }

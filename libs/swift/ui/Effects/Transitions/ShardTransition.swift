@@ -67,19 +67,12 @@ public struct ShardTransition: Equatable, Sendable {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.workingFormat, width: output.width, height: output.height, mipmapped: false)
             descriptor.storageMode = .memoryless
             descriptor.usage = .renderTarget
-            let working: any MTLTexture =
-                switch device.makeTexture(descriptor: descriptor) {
-                case let texture?: texture
-                case nil: throw .init(.unavailable(.texture(width: output.width, height: output.height)))
-                }
+            let working = try device.texture(descriptor)
             let moving = frame.progress > 0 && frame.progress < 1
             let endpoint: (any MTLTexture)? = moving ? nil : frame.progress <= 0 ? source : destination
             let rasterTable: (any MTL4ArgumentTable)? = moving ? try graph.argumentTable(buffers: [scratch.binding, .buffer(vertices, offset: 0)], textures: [source, destination]) : nil
             let resolveTable = try graph.argumentTable(buffers: [scratch.binding], textures: [endpoint])
-            let pass = MTL4RenderPassDescriptor()
-            pass.colorAttachments[0].texture = output
-            pass.colorAttachments[0].loadAction = .dontCare
-            pass.colorAttachments[0].storeAction = .store
+            let pass = MTL4RenderPassDescriptor.color(output, load: .dontCare)
             pass.colorAttachments[1].texture = working
             pass.colorAttachments[1].loadAction = .clear
             pass.colorAttachments[1].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
@@ -112,12 +105,8 @@ public struct ShardTransition: Equatable, Sendable {
             functionConstants: constants)
         let resolvePipeline = try await library.renderPipeline(
             vertexFunction: "transition_shard_resolve_vertex", fragmentFunction: "transition_shard_resolve", colorPixelFormats: formats, writeMasks: [.all, []], functionConstants: constants)
-        let buffer = mesh.withUnsafeBytes { bytes in unsafe bytes.baseAddress.flatMap { address in unsafe library.device.makeBuffer(bytes: address, length: bytes.count, options: .storageModeShared) }
-        }
-        return switch buffer {
-        case let buffer?: Prepared(settings: self, pipeline: pipeline, resolvePipeline: resolvePipeline, pixelFormat: pixelFormat, vertices: buffer, vertexCount: mesh.count)
-        case nil: throw .init(.unavailable(.buffer(bytes: mesh.count * MemoryLayout<TransitionShard>.stride)))
-        }
+        let buffer = try library.device.buffer(copying: mesh.span)
+        return Prepared(settings: self, pipeline: pipeline, resolvePipeline: resolvePipeline, pixelFormat: pixelFormat, vertices: buffer, vertexCount: mesh.count)
     }
 
     private func triangulate() -> [TransitionShard] {

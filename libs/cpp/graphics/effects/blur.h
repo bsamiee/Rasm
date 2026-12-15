@@ -13,6 +13,8 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+enum { shader_blur_tap_limit = 24 };
+
 typedef enum shader_blur_edge : uint32_t { shader_blur_edge_transparent = 0U, shader_blur_edge_clamp = 1U, shader_blur_edge_normalize = 2U } shader_blur_edge;
 
 typedef enum shader_smear : uint32_t { shader_smear_straight = 0U, shader_smear_zoom = 1U, shader_smear_spin = 2U } shader_smear;

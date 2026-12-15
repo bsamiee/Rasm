@@ -123,39 +123,6 @@ struct WorkspaceProjection {
     case file(url: URL)
     case url(url: URL)
     case executable(url: URL, arguments: [String])
-
-    private enum Tag: String, Decodable {
-        case appBundle
-        case file
-        case url
-        case executable
-    }
-
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: StringCodingKey.self) }
-        let url: URL? = try fields.decodeField(forKey: "url")
-        let path = { () throws(DecodingError) -> URL in
-            switch url {
-            case let url?: url
-            case nil: URL(filePath: try fields.decodeField(forKey: "path", as: String.self))
-            }
-        }
-        self =
-            switch try fields.decodeField(forKey: .tag, as: Tag.self) {
-            case .appBundle: .appBundle(bundleID: try fields.decodeField(forKey: "bundleID"))
-            case .file: .file(url: try path())
-            case .executable: .executable(url: try path(), arguments: try fields.decodeField(forKey: "arguments"))
-            case .url:
-                switch url {
-                case let address?: .url(url: address)
-                case nil:
-                    switch try URL(string: fields.decodeField(forKey: "urlString", as: String.self)) {
-                    case let address?: .url(url: address)
-                    case nil: throw DecodingError.dataCorruptedError(forKey: "urlString", in: fields, debugDescription: "Invalid launch URL")
-                    }
-                }
-            }
-    }
 }
 
 public struct WorkspaceAppSnapshot: Hashable, Codable, Sendable {
@@ -178,26 +145,6 @@ public struct WorkspaceAppSnapshot: Hashable, Codable, Sendable {
     {
         (self.bundleID, self.displayUUID, self.normalizedFrame) = (bundleID, displayUUID, normalizedFrame)
         (self.zoneIndices, self.launchTarget, self.windowTitle, self.documentURL) = (zoneIndices, launchTarget, windowTitle, documentURL)
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case bundleID
-        case displayUUID
-        case normalizedFrame
-        case zoneIndices
-        case launchTarget
-        case windowTitle
-        case documentURL
-    }
-    private enum LegacyCodingKeys: String, CodingKey { case zoneIndex }
-
-    public init(from decoder: any Decoder) throws(DecodingError) {
-        let (fields, legacy) = try DecodingError.converting(at: decoder.codingPath) { try (decoder.container(keyedBy: CodingKeys.self), decoder.container(keyedBy: LegacyCodingKeys.self)) }
-        self.init(
-            bundleID: try fields.decodeField(forKey: .bundleID), displayUUID: try fields.decodeField(forKey: .displayUUID), normalizedFrame: try fields.decodeField(forKey: .normalizedFrame),
-            zoneIndices: try DecodingError.converting(at: decoder.codingPath) {
-                try fields.decodeField(forKey: .zoneIndices, as: [Int]?.self) ?? legacy.decodeField(forKey: .zoneIndex, as: Int?.self).map { [$0] } ?? []
-            }, launchTarget: try fields.decodeField(forKey: .launchTarget), windowTitle: try fields.decodeField(forKey: .windowTitle), documentURL: try fields.decodeField(forKey: .documentURL))
     }
 
     fileprivate func evidence(for window: WindowSnapshot) -> Evidence? {
@@ -437,7 +384,7 @@ extension DesktopState {
 
     func workspaceKey(for target: WorkspaceTarget) -> LogicalWorkspaceKey? {
         switch target {
-        case .active: activeDisplay.map { display in workspaceKey(on: surfaceKey(for: display)) }
+        case .active: activeWorkspace
         case .space(let id): workspaceKey(for: id)
         case .logical(let key): key
         }
@@ -487,6 +434,21 @@ extension DesktopState {
     func layoutMode(for spaceID: Tagged<Space, UInt64>) -> LayoutMode { visibleWorkspace(for: spaceID)?.mode ?? policy.defaultLayoutMode }
 
     func isWorkspaceVisible(_ key: LogicalWorkspaceKey) -> Bool { activeSpaceByDisplay[key.surface.displayUUID] == key.surface.spaceID && workspaceKey(on: key.surface) == key }
+
+    func projectedWindowIDs(in groups: [LogicalWorkspaceKey?: [WindowSnapshot]], matching include: (WindowSnapshot) -> Bool = { _ in true }) -> Set<WindowSnapshot.ID> {
+        Set(
+            groups.flatMap { key, members -> [WindowSnapshot.ID] in
+                let candidates = members.filter(include)
+                let shown = key.flatMap { key in !candidates.isEmpty && isWorkspaceVisible(key) ? projection(for: key, members: members) : nil }
+                return candidates.compactMap { window in isProjectedVisible(window, in: key, using: shown) ? window.id : nil }
+            })
+    }
+
+    func projectedWindows(where include: (WindowSnapshot) -> Bool = { _ in true }) -> [WindowSnapshot] {
+        let ordered = orderedWindows
+        let ids = projectedWindowIDs(in: Dictionary(grouping: ordered, by: workspaceKey(for:)), matching: include)
+        return ordered.filter { ids.contains($0.id) }
+    }
 
     func isProjectedVisible(_ window: WindowSnapshot) -> Bool {
         let key = workspaceKey(for: window)
@@ -699,7 +661,7 @@ extension DesktopState {
     }
 
     private func captureModel(named name: String, id: WorkspaceLayoutSnapshot.ID) -> DesktopCaptureEditorModel<WindowSnapshot.ID> {
-        let windows: [DesktopCaptureCandidate<WindowSnapshot.ID>] = orderedWindows.filter { isProjectedVisible($0) }.compactMap { window in
+        let windows: [DesktopCaptureCandidate<WindowSnapshot.ID>] = projectedWindows().compactMap { window in
             display(for: window).map { display in
                 DesktopCaptureCandidate(
                     id: window.id, bundleID: window.bundleID, title: window.title, frame: window.frame, displayFrame: display,
@@ -757,12 +719,7 @@ extension DesktopState {
     }
 
     private func workspacePlacementWindows(for plan: WorkspacePlacementPlan) -> [WindowSnapshot] {
-        let byWorkspace = Dictionary(grouping: orderedWindows, by: { workspaceKey(for: $0) })
-        return byWorkspace.flatMap { key, members -> [WindowSnapshot] in
-            let candidates = members.filter { window in !window.isFullscreen && stash.entries[window.id] == nil && plan.expectsWindow(bundleID: window.bundleID, pid: window.pid) }
-            let projection = key.flatMap { key in !candidates.isEmpty && isWorkspaceVisible(key) ? self.projection(for: key, members: members) : nil }
-            return candidates.filter { window in isProjectedVisible(window, in: key, using: projection) }
-        }
+        projectedWindows { window in !window.isFullscreen && stash.entries[window.id] == nil && plan.expectsWindow(bundleID: window.bundleID, pid: window.pid) }
     }
 
     private mutating func reconcileWorkspacePlacement(in inventory: [WindowSnapshot]) -> [DesktopEffect] {

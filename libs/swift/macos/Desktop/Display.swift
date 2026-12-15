@@ -110,47 +110,6 @@ public struct MenuBarClearance: Hashable, Sendable {
         }
     }
 
-    // --- [ARRANGEMENT]
-
-    package enum Traversal: Sendable {
-        case forward
-        case backward
-    }
-
-    package enum Order: Sendable {
-        case rows
-        case clockwise
-    }
-
-    package func neighbor(toward direction: DisplayDirection, in displays: some Collection<Self>, wraps: Bool = true) -> Self? {
-        Self.matching(
-            DisplayFrame.directionalTarget(from: displayFrame.id, direction: direction, in: displays.sorted { first, second in first.id < second.id }.map(\.displayFrame), wrap: wraps), in: displays)
-    }
-
-    package static func containing(_ frame: CGRect, in displays: some Collection<Self>) -> Self? {
-        let usable = frame.isFiniteNonEmpty ? displays.filter(\.bounds.isFiniteNonEmpty) : []
-        return usable.first { display in display.bounds.contains(frame) } ?? matching(DisplayFrame.greatestOverlap(for: frame, in: usable.map(\.displayFrame)), in: usable)
-    }
-
-    package static func containing(point: CGPoint, in displays: some Collection<Self>) -> Self? { matching(DisplayFrame.containing(point, in: displays.lazy.map(\.displayFrame)), in: displays) }
-
-    package static func step(_ traversal: Traversal, from id: CGDirectDisplayID, in displays: some Collection<Self>, order: Order = .rows, wraps: Bool = true) -> Self? {
-        let positioned = displays.filter(\.bounds.isFiniteNonEmpty)
-        let ordered: [Self] =
-            switch (order, positioned.count) {
-            case (.clockwise, 3...): DisplayFrame.clockwise(positioned, bounds: \.bounds)
-            case (.rows, _), (.clockwise, _): DisplayFrame.zOrdered(positioned, bounds: \.bounds)
-            }
-        let ring: [Self] =
-            switch traversal {
-            case .forward: ordered
-            case .backward: ordered.reversed()
-            }
-        return ring.firstIndex { display in display.id == id }.flatMap { current in ring.dropFirst(current + 1).first ?? (wraps ? ring.first : nil) }
-    }
-
-    private static func matching(_ frame: DisplayFrame?, in displays: some Collection<Self>) -> Self? { frame.flatMap { frame in displays.first { display in display.id == frame.id.rawValue } } }
-
     // --- [RECONFIGURATION]
 
     private static let reconfiguration = Broadcast<Void>()

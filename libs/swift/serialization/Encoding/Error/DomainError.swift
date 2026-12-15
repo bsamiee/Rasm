@@ -7,6 +7,7 @@ public protocol ModuleError: CustomNSError, Encodable, LocalizedError, Sendable 
 
     static var errorTag: String { get }
     var reason: Reason { get }
+    var underlyingErrors: [any Error] { get }
 }
 
 public protocol DomainError: ModuleError { init(_ reason: Reason) }
@@ -24,16 +25,6 @@ private enum ModuleErrorCodingKeys: String, CodingKey {
     case recoverySuggestion
 }
 
-extension NSError {
-    public static func userInfo(underlying errors: [any Error]) -> [String: Any] {
-        switch errors.first {
-        case nil: [:]
-        case let error? where errors.count == 1: [NSUnderlyingErrorKey: error]
-        default: [NSMultipleUnderlyingErrorsKey: errors]
-        }
-    }
-}
-
 extension ModuleError {
     // --- [TEXT]
 
@@ -47,7 +38,7 @@ extension ModuleError {
 
     public var underlyingErrors: [any Error] { reason.underlyingErrors }
 
-    public var errorUserInfo: [String: Any] { NSError.userInfo(underlying: underlyingErrors) }
+    public var errorUserInfo: [String: Any] { EncodedError.userInfo(underlying: underlyingErrors) }
 
     // --- [ENCODING]
 
@@ -68,10 +59,11 @@ extension ModuleError {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@attached(member, names: named(reason), named(init)) @attached(memberAttribute) @attached(extension, conformances: Error, DomainError, ClassifyingError) public macro DomainError(tag: String? = nil) =
-    #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")
+@attached(member, names: named(reason), named(init), named(errorDomain), named(errorDescription), named(recoverySuggestion), named(errorUserInfo)) @attached(memberAttribute)
+@attached(extension, conformances: Error, DomainError, ClassifyingError) public macro DomainError(tag: String? = nil) = #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")
 
-@attached(member, names: named(reason), named(init)) public macro ErrorStorage() = #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")
+@attached(member, names: named(reason), named(init), named(errorDomain), named(errorDescription), named(recoverySuggestion), named(errorUserInfo)) public macro ErrorStorage() =
+    #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")
 
 extension DomainError {
     public static func catching<Value: ~Copyable, Failure: Error>(as reason: (Failure) -> Reason, _ body: () throws(Failure) -> Value) throws(Self) -> Value {

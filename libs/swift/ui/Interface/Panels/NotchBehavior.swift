@@ -1,7 +1,6 @@
 public import AppKit
 internal import Concurrency
 public import Desktop
-internal import Encoding
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -148,16 +147,11 @@ private struct NotchSlotKey: LayoutValueKey { static let defaultValue: NotchComp
 }
 
 @MainActor @Observable public final class NotchBehavior {
-    public enum PointerSource: Sendable {
-        case appKit
-        case owner
-    }
-
     public static let defaultHoverHorizontalSlop: CGFloat = 12
 
     public private(set) var state: NotchBehaviorState
     public private(set) var activePins: Set<UUID> = []
-    package private(set) var lastDisplayMonitorDiagnostic: SystemMonitorDiagnostic?
+    private(set) var lastDisplayError: DesktopError?
 
     public var isExpanded: Bool { state.isExpanded }
 
@@ -221,13 +215,16 @@ private struct NotchSlotKey: LayoutValueKey { static let defaultValue: NotchComp
         }
     }
 
-    package func place(_ source: NotchGeometry, size: CGSize, bleed: CGFloat, fallback: NSScreen?, hover: Bool) {
-        attachment = (source, size, bleed, fallback)
+    func place(_ source: NotchGeometry, size: CGSize, bleed: CGFloat, fallback: NSScreen?, hover: Bool, offscreen: Bool = false) {
+        attachment = offscreen ? nil : (source, size, bleed, fallback)
         hoverEnabled = hover
-        refreshDisplayGeometry()
+        switch attachment {
+        case .some: refreshDisplayGeometry()
+        case nil: updateState(geometry: source.sized(size))
+        }
     }
 
-    public func startMonitoring(pointer: PointerSource = .appKit) {
+    public func startMonitoring(pointer: PointerEventSource = .appKit) {
         screenParamToken =
             screenParamToken
             ?? NotificationCenter.default.addObserver(of: NSApplication.shared, for: NSApplication.DidChangeScreenParametersMessage.self) { [weak self] _ in self?.refreshDisplayGeometry() }
@@ -236,10 +233,10 @@ private struct NotchSlotKey: LayoutValueKey { static let defaultValue: NotchComp
             ?? {
                 switch Result(catching: Desktop.Display.changes) {
                 case .success(let stream):
-                    lastDisplayMonitorDiagnostic = nil
+                    lastDisplayError = nil
                     return Task { @MainActor [weak self] in await stream.forEach { _ in self?.refreshDisplayGeometry() } }
                 case .failure(let error):
-                    lastDisplayMonitorDiagnostic = SystemMonitorDiagnostic(domain: (error as NSError).domain, reason: error.reason.wireCase.label, message: error.localizedDescription)
+                    lastDisplayError = error
                     return nil
                 }
             }()
@@ -263,10 +260,7 @@ private struct NotchSlotKey: LayoutValueKey { static let defaultValue: NotchComp
     public func stopMonitoring() {
         displayTask?.cancel()
         displayTask = nil
-        switch screenParamToken.take() {
-        case let token?: NotificationCenter.default.removeObserver(token)
-        case nil: break
-        }
+        screenParamToken = nil
         localMouseMoveMonitor.take()?.cancel()
         globalMouseMoveMonitor.take()?.cancel()
         hoverEnabled = false

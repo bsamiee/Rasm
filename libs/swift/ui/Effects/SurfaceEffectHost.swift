@@ -74,7 +74,7 @@ extension View {
 
 extension VisualEffect {
     public func surfaceEffect(_ effect: some InlineSurfaceEffect, in proxy: GeometryProxy, context: EffectContext = .idle, budget: EffectBudget = .full, isEnabled: Bool = true) -> some VisualEffect {
-        let active = isEnabled && budget.permitsShaders && !(effect.degradesOnReduceTransparency && context.reduceTransparency)
+        let active = isEnabled && effect.isEnabled(context: context, budget: budget)
         return applying(active ? effect.inlinePass(in: proxy.size, context: context, budget: budget) : .disabled, isEnabled: active)
     }
 }
@@ -82,15 +82,13 @@ extension VisualEffect {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extension EnvironmentValues {
-    @Entry fileprivate var surfaceEffectColors: Set<Color> = []
+    @Entry var surfaceEffectColors: Set<Color> = []
 
-    fileprivate var surfaceEffectContext: EffectContext { EffectContext(resolving: self, authoredColors: surfaceEffectColors) }
+    var surfaceEffectContext: EffectContext { EffectContext(resolving: self, authoredColors: surfaceEffectColors) }
 }
 
 private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
-    @Environment(\.renderActivity) private var renderActivity
-    @Environment(\.motionPolicy) private var motionPolicy
-    @Environment(\.systemPrefersReducedResourceUsage) private var prefersReducedResourceUsage
+    var policy = EffectPolicy()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.isEnabled) private var inputEnabled
     @Environment(\.suppressesPointerHover) private var suppressesHover
@@ -111,15 +109,15 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     let ripple: (origin: UnitPoint, onTap: Bool, wave: (CGPoint, TimeInterval) -> WarpEffect.RippleWave)?
 
     func body(content: Content) -> some View {
-        let budget = EffectPowerState.shared.budget(for: renderActivity, motion: motionPolicy, reducedResourceUsage: prefersReducedResourceUsage)
+        let budget = policy.budget
         let active = isEnabled && budget.permitsShaders
         let visible = appeared && scenePhase != .background
-        let motionAllowed = active && visible && motionPolicy.permitsAmbientMotion && !budget.isPaused
+        let motionAllowed = active && visible && policy.motion.permitsAmbientMotion && !budget.isPaused
         let elapsed = clock.time(at: CACurrentMediaTime())
         let effect = ripple == nil ? self.effect : EffectChain.buildExpression(WarpEffect.ripple(waves: motionAllowed ? waves : []))
         let rendersEffect = active && (ripple == nil || (motionAllowed && !waves.isEmpty))
-        let requested = effect.drivers(reducesTransparency: colors.reduceTransparency).union(drivers)
-        let windows = drivers.contains(.clock) ? nil : effect.animationWindows(in: surfaceSize, budget: budget, reducesTransparency: colors.reduceTransparency)
+        let requested = effect.drivers(context: colors, budget: budget).union(drivers)
+        let windows = drivers.contains(.clock) ? nil : effect.animationWindows(in: surfaceSize, context: colors, budget: budget)
         let clockRunning = motionAllowed && requested.contains(.clock) && (windows.map { $0.contains { $0.contains(elapsed) } } ?? true)
         let nextBoundary = windows?.lazy.compactMap { interval -> Double? in
             switch elapsed {
@@ -129,12 +127,12 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
             }
         }.min()
         let wakeup = motionAllowed ? nextBoundary.flatMap(clock.timestamp(for:)) : nil
-        let admitsLocalInput = active && visible && !renderActivity.isPaused && inputEnabled && inheritedChannel == nil
+        let admitsLocalInput = active && visible && !policy.activity.isPaused && inputEnabled && inheritedChannel == nil
         let tracksHover = admitsLocalInput && !suppressesHover && requested.contains(.hover)
         let tracksDrag = admitsLocalInput && requested.contains(.drag)
         let hover = (tracksHover ? hoverLocation : nil).map { SurfaceInteraction(phase: .hovered, normalizedLocation: normalized($0)) }
         let interaction = inheritedChannel?.current ?? (tracksDrag ? drag : nil) ?? hover ?? .idle
-        let timeline = TimelineView(.animation(minimumInterval: [budget.frameInterval, renderActivity.frameInterval].compactMap(\.self).max(), paused: !clockRunning)) { _ in
+        let timeline = TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !clockRunning)) { _ in
             let context = colors.withTime(clock.time(at: CACurrentMediaTime()), interaction: interaction)
             content.modifier(EffectPassModifier(passes: effect.resolvedPasses(context: context, budget: budget), isEnabled: rendersEffect, context: context, clock: clock))
         }

@@ -76,6 +76,18 @@ public struct Drag: Equatable, Sendable {
         case changed(location: CGPoint, timestamp: TimeInterval, velocity: CGVector? = nil, modifiers: EventModifiers = [])
         case ended(location: CGPoint, timestamp: TimeInterval, velocity: CGVector? = nil, modifiers: EventModifiers = [])
         case cancelled
+
+        @MainActor init?(_ event: NSEvent, for button: MouseButton, location: CGPoint?, since timestamp: TimeInterval, mouseNumber: Int64?) {
+            let number = event.cgEvent?.getIntegerValueField(.mouseEventNumber)
+            let matches = event.timestamp.isFinite && event.timestamp >= timestamp && (mouseNumber == nil || number == nil || number == mouseNumber)
+            let modifiers = EventModifiers(appKitFlags: event.modifierFlags)
+            switch (MouseButton.Change(event), location) {
+            case (.dragged(button), let point?) where matches: self = .changed(location: point, timestamp: event.timestamp, modifiers: modifiers)
+            case (.up(button), _) where matches: self = location.map { .ended(location: $0, timestamp: event.timestamp, modifiers: modifiers) } ?? .cancelled
+            case (.cancelled, _) where event.timestamp >= timestamp: self = .cancelled
+            default: return nil
+            }
+        }
     }
 
     public struct Transition: Equatable, Sendable {
@@ -213,7 +225,6 @@ extension Drag {
             weak var view: NSView?
             weak var window: NSWindow?
             let coordinateMode: CoordinateMode
-            let timestamp: TimeInterval
             let mouseNumber: Int64?
             let onTransition: @MainActor (Drag.Transition, ReleaseReason?) -> Void
         }
@@ -239,9 +250,7 @@ extension Drag {
                     cancel(reason: .cancelled)
                     switch capture {
                     case nil:
-                        capture = Capture(
-                            view: view, window: window, coordinateMode: coordinateMode, timestamp: event.timestamp, mouseNumber: event.cgEvent?.getIntegerValueField(.mouseEventNumber),
-                            onTransition: onTransition)
+                        capture = Capture(view: view, window: window, coordinateMode: coordinateMode, mouseNumber: event.cgEvent?.getIntegerValueField(.mouseEventNumber), onTransition: onTransition)
                         startTimestamp = event.timestamp
                         interruption = DragInterruption(in: window, since: event.timestamp, cancelsOnEscape: drag.configuration.cancelsOnEscape) { [weak self] reason in
                             switch self {
@@ -263,36 +272,21 @@ extension Drag {
             }
         }
 
-        @discardableResult public func update(with event: NSEvent) -> Bool {
-            switch (MouseButton.Change(event), matchingCapture(for: event)) {
-            case (.dragged(let button), let capture?) where button == drag.configuration.button:
-                let transition = capture.view.flatMap { point(for: event, in: $0, mode: capture.coordinateMode) }.flatMap { location in
-                    drag.receive(.changed(location: location, timestamp: event.timestamp, modifiers: EventModifiers(appKitFlags: event.modifierFlags)))
-                }
-                switch transition {
-                case let transition?:
-                    capture.onTransition(transition, nil)
+        @discardableResult public func receive(_ event: NSEvent) -> Bool {
+            switch (capture, capture?.view, capture?.window) {
+            case (let capture?, let view?, let window?) where window === event.window && window === (unsafe view.window):
+                let update = Event(event, for: drag.configuration.button, location: point(for: event, in: view, mode: capture.coordinateMode), since: startTimestamp, mouseNumber: capture.mouseNumber)
+                return update.flatMap { drag.receive($0) }.map { transition in
+                    let reason: ReleaseReason? =
+                        switch transition.phase {
+                        case .ended: .ended
+                        case .cancelled: .cancelled
+                        case .active, .idle, .pending: nil
+                        }
+                    reason.map { _ in teardown() }
+                    capture.onTransition(transition, reason)
                     return true
-                case nil: return false
-                }
-            default: return false
-            }
-        }
-
-        @discardableResult public func end(with event: NSEvent) -> Bool {
-            switch (MouseButton.Change(event), matchingCapture(for: event, matchesNumber: event.type != .mouseCancelled)) {
-            case (.up(let button), let capture?) where button == drag.configuration.button:
-                let point = capture.view.flatMap { point(for: event, in: $0, mode: capture.coordinateMode) }
-                let transition = drag.receive(point.map { .ended(location: $0, timestamp: event.timestamp, modifiers: EventModifiers(appKitFlags: event.modifierFlags)) } ?? .cancelled)
-                teardown()
-                switch transition {
-                case let transition?: capture.onTransition(transition, transition.phase == .ended ? .ended : .cancelled)
-                case nil: break
-                }
-                return true
-            case (.cancelled, .some):
-                cancel()
-                return true
+                } ?? false
             default: return false
             }
         }
@@ -311,14 +305,6 @@ extension Drag {
         }
 
         // --- [LIFECYCLE]
-
-        private func matchingCapture(for event: NSEvent, matchesNumber: Bool = true) -> Capture? {
-            capture.flatMap { capture in
-                let matchesWindow = capture.window.map { $0 === event.window && $0 === (unsafe capture.view?.window) } ?? false
-                let numberMatches = !matchesNumber || (capture.mouseNumber.flatMap { expected in event.cgEvent.map { event in event.getIntegerValueField(.mouseEventNumber) == expected } } ?? true)
-                return matchesWindow && event.timestamp >= capture.timestamp && numberMatches ? capture : nil
-            }
-        }
 
         private func teardown() {
             capture = nil

@@ -1,0 +1,60 @@
+internal import ImagingLayout
+@unsafe @preconcurrency public import Metal
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MTL4RenderPassDescriptor {
+    package static func color(
+        _ target: any MTLTexture, load: MTLLoadAction, clear: MTLClearColor = MTLClearColorMake(0, 0, 0, 0), resolvingTo resolve: (any MTLTexture)? = nil
+    ) -> sending MTL4RenderPassDescriptor {
+        let descriptor = MTL4RenderPassDescriptor()
+        descriptor.colorAttachments[0]?.texture = target
+        descriptor.colorAttachments[0]?.resolveTexture = resolve
+        descriptor.colorAttachments[0]?.loadAction = load
+        descriptor.colorAttachments[0]?.storeAction = resolve == nil ? .store : .multisampleResolve
+        descriptor.colorAttachments[0]?.clearColor = clear
+        return descriptor
+    }
+}
+
+extension MTLDevice {
+    public var maximumTexture2DExtent: Int { pixelTransferMaximumRowBlocks(self, type: .type2D, block: PixelBlock(bytes: 1, width: 1, height: 1)) }
+
+    package func buffer<Element: BitwiseCopyable>(of _: Element.Type, count: Int, options: MTLResourceOptions = .storageModePrivate, label: String? = nil) throws(RenderingError) -> any MTLBuffer {
+        let stride = MemoryLayout<Element>.stride
+        let limit = maxBufferLength / stride
+        try RenderingError.require(count > 0 && count <= limit, .capacity(count, limit: limit))
+        let length = count * stride
+        return try allocated(makeBuffer(length: length, options: options), .buffer(bytes: length), label: label)
+    }
+
+    package func buffer(copying value: borrowing some BitwiseCopyable, label: String? = nil) throws(RenderingError) -> any MTLBuffer { try buffer(copying: Span(ofOne: value), label: label) }
+
+    package func buffer<Element: BitwiseCopyable>(copying values: Span<Element>, label: String? = nil) throws(RenderingError) -> any MTLBuffer {
+        switch values.isEmpty {
+        case true: return try buffer(of: Element.self, count: 1, options: .storageModeShared, label: label)
+        case false:
+            let stride = MemoryLayout<Element>.stride
+            let limit = maxBufferLength / stride
+            try RenderingError.require(values.count <= limit, .capacity(values.count, limit: limit))
+            let length = values.count * stride
+            let result = values.withUnsafeBytes { bytes in unsafe bytes.baseAddress.flatMap { address in unsafe makeBuffer(bytes: address, length: length, options: .storageModeShared) } }
+            return try allocated(result, .buffer(bytes: length), label: label)
+        }
+    }
+
+    package func texture(_ descriptor: MTLTextureDescriptor, label: String? = nil) throws(RenderingError) -> any MTLTexture {
+        let extent = max(descriptor.width, descriptor.height)
+        try RenderingError.require(min(descriptor.width, descriptor.height, descriptor.depth) > 0, .parameters)
+        try RenderingError.require(descriptor.textureType != .type2D || extent <= maximumTexture2DExtent, .capacity(extent, limit: maximumTexture2DExtent))
+        return try allocated(makeTexture(descriptor: descriptor), .texture(width: descriptor.width, height: descriptor.height), label: label)
+    }
+
+    private func allocated<Resource: MTLResource>(_ resource: Resource?, _ failure: RenderingError.Resource, label: String?) throws(RenderingError) -> Resource {
+        resource?.label = label
+        return switch resource {
+        case let resource?: resource
+        case nil: throw .init(.unavailable(failure))
+        }
+    }
+}

@@ -351,7 +351,7 @@ public struct SurfaceLease: ~Copyable, Sendable {
 
     public func setRenderActivity(_ activity: RenderActivity) { dispatch(.setRenderActivity(activity, now: clock.now)) }
 
-    package func observeSleepGate(_ gate: SurfaceSleepGate) {
+    func observeSleepGate(_ gate: SurfaceSleepGate) {
         sleepGateTask?.cancel()
         setRenderActivity(gate.activity)
         let stream = gate.activities()

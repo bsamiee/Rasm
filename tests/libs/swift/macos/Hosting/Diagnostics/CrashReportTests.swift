@@ -1,5 +1,4 @@
 internal import CasePathsCore
-internal import Clocks
 internal import CustomDump
 internal import Foundation
 internal import Processes
@@ -43,12 +42,10 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         expectNoDifference(found.failures.first?.reason[case: \.at]?.1.reason.is(\.decoding), true)
     }
 
-    @Test func firstTimesOutDeterministicallyOnImmediateClock() async throws {
-        let current = try ProcessInstance.current()
-        let clock = ImmediateClock()
-        let error = await #expect(throws: HostingError.self) {
-            try await CrashReport.first(writtenBy: current, since: Date(timeIntervalSinceReferenceDate: 0), within: .seconds(5), in: folder, clock: clock)
-        }
+    @Test func absentReportExpiresAtTheRequestedDeadline() async throws {
+        let process = try #require(ProcessInstance(rawValue: "42@123456"))
+        let clock = ScheduledClock()
+        let error = await #expect(throws: HostingError.self) { try await CrashReport.first(writtenBy: process, since: .testEpoch, within: .seconds(5), in: folder, clock: clock) }
         expectNoDifference(error?.reason[case: \.timedOut], .seconds(5))
     }
 }

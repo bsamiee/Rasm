@@ -28,8 +28,8 @@ struct Pair_textures {
 
     auto blend(const float2 uv, const float level, const float weight) const -> float4 {
         constexpr metal::sampler pyramid(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear);
-        const auto filtered = [&](const metal::texture2d<float> image, const shader_transition_pixels stored) {
-            return metal::is_null_texture(image) ? float4(0.0F) : pair_decoded(image.sample(pyramid, uv, metal::level(level)), stored);
+        const auto filtered = [&](const metal::texture2d<float> image, const rasm_metal_pixel_encoding stored) {
+            return metal::is_null_texture(image) ? float4(0.0F) : display_decoded(image.sample(pyramid, uv, metal::level(level)), stored);
         };
         return metal::mix(filtered(origin, frame.source), filtered(destination, frame.destination), weight);
     }
@@ -113,7 +113,7 @@ template <typename Transition, bool Bounded = true>
     const float2 extent = float2(output.get_width(), output.get_height());
     const auto applied = [&]() {
         const Pair_location location{(float2(at) + 0.5F) / extent, extent, pair_texture_extent(from), pair_texture_extent(to)};
-        return pair_encoded(paired(transition, location, frame.progress, Pair_textures{from, to, field, auxiliary, confidence, frame}), frame.output);
+        return display_encoded(paired(transition, location, frame.progress, Pair_textures{from, to, field, auxiliary, confidence, frame}), frame.output);
     };
     const auto endpoint = [&](const bool incoming) { return pair_texture_endpoint(incoming ? to : from, extent, at, incoming ? frame.destination : frame.source, frame.output); };
     output.write(Bounded ? pair_transition(frame.progress, endpoint, applied) : applied(), at);

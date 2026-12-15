@@ -2,7 +2,6 @@
 
 #include "graphics/effects/luma.h"
 #include "graphics/shading/color.h"
-#include "graphics/shading/primitives.h"
 
 #pragma METAL fp math_mode(relaxed)
 
@@ -23,13 +22,9 @@ constexpr constant uint luma_max_simdgroups = 32U;
     const uint2 extent = uint2(source.get_width(), source.get_height());
     const auto read = [&](const uint2 at) {
         const float4 pixel = source.read(at);
-        const float weight = sampling.pixels.alpha == shader_transition_alpha_opaque ? 1.0F : metal::saturate(pixel.a);
-        const auto weighted_luma = [&] {
-            const float3 straight = sampling.pixels.alpha == shader_transition_alpha_premultiplied ? safe_div(pixel.rgb, float3(weight)) : pixel.rgb;
-            const float luma = rec709_luma(display_decoded(straight, sampling.pixels.encoding));
-            return metal::isfinite(luma) ? float2(metal::max(luma, 0.0F) * weight, weight) : float2(0.0F);
-        };
-        return weight > 0.0F ? weighted_luma() : float2(0.0F);
+        const float4 linear = display_decoded(float4(pixel.rgb, metal::saturate(pixel.a)), sampling.pixels);
+        const float weighted = rec709_luma(linear.rgb);
+        return linear.a > 0.0F && metal::isfinite(weighted) ? float2(metal::max(weighted, 0.0F), linear.a) : float2(0.0F);
     };
     const auto bounded = [&]() {
         const float2 step = float2(extent) / float2(sampling.grid);

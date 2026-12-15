@@ -28,46 +28,24 @@ package enum WindowTransactionOperation: Sendable {
     case level(CGWindowID, Int32)
 }
 
-public enum WindowServerNotification: Hashable, CaseIterable, Sendable {
-    case applicationUnresponsive
-    case applicationResponsive
-    case secureInputEnabled
-    case secureInputDisabled
-    case windowDestroyed
-    case windowMoved
-    case windowResized
-    case windowReordered
-    case windowCreated
-    case windowShown
-    case windowHidden
-    case windowTitleChanged
-    case windowAddedToSpace
-    case windowRemovedFromSpace
-    case missionControlStateChanged
-    case activeSpaceChanged
-    case frontmostApplicationChanged
-
-    fileprivate var nativeCode: UInt32 {
-        switch self {
-        case .applicationUnresponsive: 750
-        case .applicationResponsive: 751
-        case .secureInputEnabled: 752
-        case .secureInputDisabled: 753
-        case .windowDestroyed: 804
-        case .windowMoved: 806
-        case .windowResized: 807
-        case .windowReordered: 808
-        case .windowCreated: 811
-        case .windowShown: 815
-        case .windowHidden: 816
-        case .windowTitleChanged: 1322
-        case .windowAddedToSpace: 1325
-        case .windowRemovedFromSpace: 1326
-        case .missionControlStateChanged: 1327
-        case .activeSpaceChanged: 1401
-        case .frontmostApplicationChanged: 1508
-        }
-    }
+public enum WindowServerNotification: UInt32, CaseIterable, Sendable {
+    case applicationUnresponsive = 750
+    case applicationResponsive = 751
+    case secureInputEnabled = 752
+    case secureInputDisabled = 753
+    case windowDestroyed = 804
+    case windowMoved = 806
+    case windowResized = 807
+    case windowReordered = 808
+    case windowCreated = 811
+    case windowShown = 815
+    case windowHidden = 816
+    case windowTitleChanged = 1322
+    case windowAddedToSpace = 1325
+    case windowRemovedFromSpace = 1326
+    case missionControlStateChanged = 1327
+    case activeSpaceChanged = 1401
+    case frontmostApplicationChanged = 1508
 }
 
 public enum WindowServerEvent: Hashable, Sendable {
@@ -280,7 +258,7 @@ package struct ServerTransport: Sendable {
         @Sendable (Set<WindowServerNotification>, Int32, @escaping @Sendable () -> Void, @escaping @Sendable (WindowServerEvent) -> Void) throws(WindowServerError) -> @Sendable () -> Void = {
             _, _, _, _ in {}
         }
-    package var processDisplayName: @Sendable (pid_t, Int32) -> String? = { pid, _ in ServerConnection.processDisplayName(of: pid) }
+    package var processDisplayName: @Sendable (pid_t, Int32) -> String? = { _, _ in nil }
     package var isExposeShieldVisible: @Sendable (Int32) -> Bool = { _ in false }
     package var authenticateEvent: @Sendable (CGEvent, pid_t, UInt32) -> Bool = { _, _, _ in false }
     package var setWindowCaptureIgnored: @Sendable (Bool, CGWindowID, Int32) -> CGError = { _, _, _ in .success }
@@ -353,11 +331,10 @@ enum SkyLightRegistry {
     // --- [NOTIFICATIONS]
 
     private static let handlers = CallbackRegistry<(missionControl: @Sendable () -> Void, event: @Sendable (WindowServerEvent) -> Void)>()
-    private static let notificationKinds = Dictionary(uniqueKeysWithValues: WindowServerNotification.allCases.map { kind in (kind.nativeCode, kind) })
 
     private static let notify: @Sendable @convention(c) (UInt32, UnsafeRawPointer?, Int, UnsafeMutableRawPointer?, Int32) -> Void = { raw, data, length, context, _ in
         let delivery: (@Sendable () -> Void)? =
-            switch (unsafe handlers[context], notificationKinds[raw]) {
+            switch (unsafe handlers[context], WindowServerNotification(rawValue: raw)) {
             case (let handler?, .missionControlStateChanged?): handler.missionControl
             case (let handler?, let notification?):
                 unsafe WindowServerEvent.decoded(notification, RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: data, count: data == nil ? 0 : max(0, length)))).map {
@@ -377,14 +354,14 @@ enum SkyLightRegistry {
             case (nil, _), (_, nil): throw .init(.absent)
             }
         let registration = handlers.register(handler)
-        let ordered = kinds.sorted { lhs, rhs in lhs.nativeCode < rhs.nativeCode }
-        let refusal = ordered.enumerated().lazy.map { index, kind in (index, kind, unsafe operations.register(connection, notify, kind.nativeCode, registration.context)) }.first { _, _, status in
+        let ordered = kinds.sorted { lhs, rhs in lhs.rawValue < rhs.rawValue }
+        let refusal = ordered.enumerated().lazy.map { index, kind in (index, kind, unsafe operations.register(connection, notify, kind.rawValue, registration.context)) }.first { _, _, status in
             status != .success
         }
         let installed = ordered.prefix(refusal?.0 ?? ordered.count)
         let stop: @Sendable () -> Void = {
             registration.cancel()
-            installed.forEach { kind in _ = unsafe operations.remove(connection, notify, kind.nativeCode, registration.context) }
+            installed.forEach { kind in _ = unsafe operations.remove(connection, notify, kind.rawValue, registration.context) }
         }
         return try refusal.map { _, _, status throws(WindowServerError) -> @Sendable () -> Void in
             stop()
@@ -428,9 +405,10 @@ extension ServerTransport {
         requestWindowNotifications: { windows, connection throws(WindowServerError) in
             try WindowServerError.check(unsafe SLSRequestNotificationsForWindows?(connection, windows, Int32(windows.count)) ?? .notImplemented)
         }, subscribeNotifications: { kinds, connection, missionControl, event throws(WindowServerError) in try SkyLightRegistry.subscribe(kinds, on: connection, (missionControl, event)) },
-        isExposeShieldVisible: SkyLightRegistry.exposeShieldVisible(on:), authenticateEvent: authenticateSkyLightEvent(_:pid:version:),
-        setWindowCaptureIgnored: SkyLightRegistry.ignoreCapture(_:of:on:), windows: { connection, ids, fields in SkyLightRegistry.windows(ids, reading: fields, on: connection) },
-        managedDisplays: SkyLightRegistry.managedDisplays(on:), windowAt: SkyLightRegistry.window(at:on:),
+        processDisplayName: { pid, _ in ServerConnection.processDisplayName(of: pid) }, isExposeShieldVisible: SkyLightRegistry.exposeShieldVisible(on:),
+        authenticateEvent: authenticateSkyLightEvent(_:pid:version:), setWindowCaptureIgnored: SkyLightRegistry.ignoreCapture(_:of:on:),
+        windows: { connection, ids, fields in SkyLightRegistry.windows(ids, reading: fields, on: connection) }, managedDisplays: SkyLightRegistry.managedDisplays(on:),
+        windowAt: SkyLightRegistry.window(at:on:),
         windowSpaces: { connection, window, options in
             (copySkyLightWindowSpaces(connection: connection, windows: [window].span, options: options, backend: .preferred) as? [NSNumber])?.map(\.uint64Value)
         }, spaceLayout: { NSScreen.screensHaveSeparateSpaces ? .separate : .shared(primary: Display.main.uuid) },
@@ -485,8 +463,9 @@ public final class ServerConnection: Sendable {
     }
 
     let transport: ServerTransport
-    let windowAccess: AXWindowAccess
-    let frameWriter: FrameWriter
+    package let workers: ProcessAXWorkerPool
+    package let windowAccess: AXWindowAccess
+    package let frameWriter: FrameWriter
     private let eventThread: DedicatedRunLoopThread
     private let state = Mutex(State())
     private let queryConnection: Mutex<OwnedConnection>
@@ -506,10 +485,10 @@ public final class ServerConnection: Sendable {
         self.transport = transport
         self.eventThread = eventThread
         let mainConnection = try transport.mainConnectionID()
-        let access = AXWindowAccess.live(in: ProcessAXWorkerPool(connectionID: mainConnection))
         sharedConnectionID = mainConnection
-        windowAccess = access
-        frameWriter = FrameWriter(accessor: access, policy: FrameWritePolicy(verifyReadBack: true))
+        workers = ProcessAXWorkerPool(connectionID: mainConnection)
+        windowAccess = .live(in: workers)
+        frameWriter = FrameWriter(accessor: windowAccess, policy: .verified)
         queryConnection = Mutex(OwnedConnection(id: try transport.openConnection(), release: transport.releaseConnection))
         eventConnection = OwnedConnection(
             id: try eventThread.runLoop.run(transport.openConnection), release: { [eventThread] connection in eventThread.runLoop.run { transport.releaseConnection(connection) } })

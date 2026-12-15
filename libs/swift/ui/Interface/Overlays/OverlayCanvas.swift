@@ -395,14 +395,13 @@ private struct MountedOverlayCanvas<Content: View>: View {
         }
         return canvas.windowCommandScope(session.commands, admission: admission, parent: inheritedCommands, context: parentContext).commandPalette(using: scopedController, commands: session.commands)
             .environment(scopedController).environment(\.actionTriggerCenter, triggers).environment(\.overlayFocusStack, focusStack).environment(\.windowFocusModality, tracker?.modality ?? .pointer)
-            .environment(\.windowInputTracker, tracker).environment(\.renderActivity, session.activity).captureWindowScope(session.scope).observingSystemColors().onWindowEvent(
-                onWindowChange: { window in session.connectWindow(window) },
-                { event, windowState in
+            .environment(\.windowInputTracker, tracker).environment(\.renderActivity, session.activity).captureWindowScope(session.scope).observingSystemColors().observeWindow(
+                onEvent: { event, windowState in
                     switch event {
                     case .willClose: session.connectWindow(nil)
                     default: session.updateWindowState(windowState)
                     }
-                }
+                }, onChange: session.connectWindow
             ).onExitCommand(perform: isEnabled ? escapeAction(mountID: mountID) : nil).onChange(of: scenePhase, initial: true) { _, phase in session.setScenePhase(phase) }.onChange(of: renderActivity)
         { _, activity in session.setInheritedActivity(activity) }.onChange(of: ObjectIdentifier(controller), initial: true) { _, _ in session.bind(controller) }.onAppear {
             session.appear(activity: renderActivity)

@@ -29,7 +29,7 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
             let ordered = glyphs.filter { glyph in !glyph.span.isEmpty && glyph.span.lowerBound.isFinite && glyph.span.upperBound.isFinite }.sorted { first, second in
                 first.span.lowerBound < second.span.lowerBound
             }
-            precondition(zip(ordered, ordered.dropFirst()).allSatisfy { first, second in first.span.upperBound <= second.span.lowerBound })
+            precondition(ordered.adjacentPairs().allSatisfy { first, second in first.span.upperBound <= second.span.lowerBound })
             self.span = span
             self.glyphs = ordered
         }
@@ -58,18 +58,14 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
     public let axis: Axis
     public let profile: Profile
 
-    public init(elapsed: Float, stagger: Float, duration: Float, axis: Axis = .horizontal, profile: Profile = .fade) {
-        self.init(lines: [], elapsed: elapsed, stagger: stagger, duration: duration, axis: axis, profile: profile)
-    }
-
     public init(glyphs: [Glyph], elapsed: Float, stagger: Float, duration: Float, axis: Axis = .horizontal, profile: Profile = .fade) {
         self.init(
-            lines: [Line(span: -Float.greatestFiniteMagnitude..<Float.greatestFiniteMagnitude, glyphs: glyphs)], elapsed: elapsed, stagger: stagger, duration: duration, axis: axis, profile: profile)
+            elapsed: elapsed, stagger: stagger, duration: duration, lines: [Line(span: -Float.greatestFiniteMagnitude..<Float.greatestFiniteMagnitude, glyphs: glyphs)], axis: axis, profile: profile)
     }
 
-    public init(lines: [Line], elapsed: Float, stagger: Float, duration: Float, axis: Axis = .horizontal, profile: Profile = .fade) {
+    public init(elapsed: Float, stagger: Float, duration: Float, lines: [Line] = [], axis: Axis = .horizontal, profile: Profile = .fade) {
         let ordered = lines.filter { line in !line.span.isEmpty && !line.glyphs.isEmpty }.sorted { first, second in first.span.lowerBound < second.span.lowerBound }
-        precondition(zip(ordered, ordered.dropFirst()).allSatisfy { first, second in first.span.upperBound <= second.span.lowerBound })
+        precondition(ordered.adjacentPairs().allSatisfy { first, second in first.span.upperBound <= second.span.lowerBound })
         self.lines = ordered
         self.elapsed = elapsed.isFinite ? elapsed : 0
         self.stagger = stagger.isFinite ? max(stagger, 0) : 0
@@ -139,7 +135,7 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
     }
 
     public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
-        let (distance, radius, grain) = budget == .full ? profile.controls : Profile.fade.controls
+        let (distance, radius, grain) = budget.sampleScale == 1 && !budget.prefersTransitionCrossfade ? profile.controls : Profile.fade.controls
         let reach = CGFloat(abs(distance) + radius)
         let offsets = lines.map(\.glyphs.count).reductions(0, +)
         let rows = zip(lines, offsets.adjacentPairs()).flatMap { line, offset in [line.span.lowerBound, line.span.upperBound, Float(offset.0), Float(offset.1)] }
@@ -213,7 +209,7 @@ public struct ImageComparisonEffect: InlineSurfaceEffect {
 
     public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
         let traits = mode.traits
-        let radius = min(traits.radius, budget == .full ? 12 : 4)
+        let radius = min(traits.radius, UInt32(budget.maxBlurTaps))
         let pixel = Float(context.pixelLength)
         let flags = traits.mode.rawValue | (traits.axis << 2) | (radius << 3)
         let reach = CGFloat(radius) * context.pixelLength

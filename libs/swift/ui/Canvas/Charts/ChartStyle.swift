@@ -11,17 +11,19 @@ public struct ChartStyle: Equatable, Hashable, Sendable {
         public var cellFillRatio: Double
         public var legendSwatchScale: CGFloat
         public var legendSwatchCornerRatio: CGFloat
-        public var intensityStops: [Double]
+        public var intensityStops: [Double] { didSet { intensityStops = Self.normalized(intensityStops) } }
 
-        public init(
-            cellSize: CGFloat = 13, cellFillRatio: Double = 0.84, legendSwatchScale: CGFloat = 0.78, legendSwatchCornerRatio: CGFloat = 0.25, intensityStops: [Double] = [0.0, 0.25, 0.5, 0.75, 1.0]
-        ) {
+        public init(cellSize: CGFloat = 13, cellFillRatio: Double = 0.84, legendSwatchScale: CGFloat = 0.78, legendSwatchCornerRatio: CGFloat = 0.25, intensityStops: [Double] = []) {
             self.cellSize = cellSize.isFinite && cellSize > 0 ? cellSize : 13
             self.cellFillRatio = cellFillRatio.isFinite && cellFillRatio > 0 ? min(cellFillRatio, 1) : 0.84
             self.legendSwatchScale = legendSwatchScale.isFinite && legendSwatchScale > 0 ? legendSwatchScale : 0.78
             self.legendSwatchCornerRatio = legendSwatchCornerRatio.isFinite && legendSwatchCornerRatio >= 0 ? min(legendSwatchCornerRatio, 0.5) : 0.25
-            let validStops = intensityStops.filter(\.isFinite).map { ratio in min(max(ratio, 0), 1) }
-            self.intensityStops = validStops.isEmpty ? [0.0, 0.25, 0.5, 0.75, 1.0] : validStops
+            self.intensityStops = Self.normalized(intensityStops)
+        }
+
+        private static func normalized(_ stops: [Double]) -> [Double] {
+            let valid = stops.filter(\.isFinite).map { min(max($0, 0), 1) }
+            return valid.isEmpty ? [0, 0.25, 0.5, 0.75, 1] : valid
         }
     }
 

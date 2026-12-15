@@ -23,7 +23,6 @@ extension DesktopState {
         case .focusObserved(let windowID): observeFocus(windowID) + refreshSwitcher()
         case .displaysChanged(let displays, let activeDisplayID, let spacesByDisplay, let managed):
             cancelStripSwipe() + updateDisplays(displays, active: activeDisplayID, spaces: spacesByDisplay, managed: managed) + reconcileWorkspacePlacement() + refreshSwitcher()
-        case .radialCycleAdvance: advanceRadial()
         case .cooperativeResize(let windowID, let proposedFrame): cooperativeResize(windowID, to: proposedFrame)
         case .switcherInteraction(let session, let action): switcherInteraction(action, in: session)
         case .stripMotionTick(let key, let motion, let elapsed): advanceStripMotion(for: key, expected: motion, elapsed: elapsed)
@@ -118,8 +117,7 @@ extension DesktopState {
         case (.keyChord(let shortcut), _): bindings.link(for: shortcut).map { link in executeKey(link) } ?? []
         case (.switcherKey(let event), _): switcherKey(event)
         case (.modifierTrigger(let trigger), _): steerRadial(trigger.phase, at: trigger.cursorLocation, movement: nil, modifiers: trigger.activeModifiers)
-        case (.mouseTrigger(let mouse), .radial) where mouse.buttonNumber == 0 && mouse.phase == .began: advanceRadial()
-        case (.mouseTrigger(let mouse), .radial) where mouse.buttonNumber == 0: []
+        case (.radialCycleAdvance, _): advanceRadial()
         case (.mouseTrigger(let mouse), _): steerRadial(mouse.phase, at: mouse.location, movement: mouse.delta, modifiers: mouse.modifiers)
         case (.trackpadGesture(let gesture), _): steer(gesture)
         case (.pointerMoved(let location, _), .radial): moveRadial(to: location)
