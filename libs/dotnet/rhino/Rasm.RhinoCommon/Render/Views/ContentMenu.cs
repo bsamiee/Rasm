@@ -1,5 +1,7 @@
-using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
+using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rhino.Commands;
 using Rhino.Render;
@@ -11,7 +13,7 @@ namespace Rasm.RhinoCommon.Render.Views;
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class EngineScope {
-    public static readonly EngineScope Own = new(alwaysShow: false, static () => Session.PlugIn.Id);
+    public static readonly EngineScope Own = new(alwaysShow: false, static () => Session.PlugIn.Map(static plugIn => plugIn.Id).IfFail(Guid.Empty));
     public static readonly EngineScope Every = new(alwaysShow: true, static () => new Guid(0x99999999, 0x9999, 0x9999, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99));
 
     public bool AlwaysShow { get; }
@@ -32,17 +34,17 @@ public sealed record ContentMenuRow(string Caption, IconResource Icon, ContentSc
     public bool TopLevel { get; init; }
 
     public static IO<Unit> Register(Seq<ContentMenuRow> rows)
-        => Products.Each(rows.Map(static (row, order) =>
-                Icons.DrawingIcon(row.Icon, IconSlot.Small).Bind(icon => IO.lift(() => RenderContentMenu.AddMenuItem(
-                    Session.PlugIn.Id,
+        => Products.Each(rows.Map(static (row, order) => Icons.DrawingIcon(row.Icon, IconSlot.Small).Bind(icon => IO.lift(() => Session.PlugIn).Bind(plugIn => IO.lift(() =>
+                RenderContentMenu.AddMenuItem(
+                    plugIn.Id,
                     LocalText.Of(row.Caption).Local,
                     order,
                     row.Separator,
                     row.TopLevel,
                     icon,
-                    collection => Session.Run(Results.Of(IO.lift(() => Conversions.Rows(collection)).Bind(row.Run)), Result.Failure),
-                    (collection, context) => Session.Run(Fin<bool> () => row.Enabled(collection, context), failed: false))))))
-            .Map(unit);
+                    collection => Session.Run(IO.lift(() => Conversions.Rows(collection)).Bind(row.Run).ToResult()).IfFail(Result.Failure),
+                    (collection, context) => Session.Run(IO.lift(() => row.Enabled(collection, context))).IfFail(false)))))))
+            .Map(static _ => unit);
 
     private bool Enabled(RenderContentCollection? collection, RenderContentMenu.Context context)
         => (Contexts.IsEmpty || Contexts.Contains(context)) && Conversions.Rows(collection) is { IsEmpty: false } selected && selected.ForAll(Scope.Covers);

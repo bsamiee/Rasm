@@ -1,0 +1,68 @@
+using System.Drawing;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
+using Rhino.Commands;
+using Rhino.PlugIns;
+using Rhino.Render;
+
+namespace Rasm.RhinoCommon.Render.Content;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum PreviewReason { ContentChanged = 0, ViewChanged = 1, RefreshDisplay = 2, Other = 99 }
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public closed record PreviewQuality {
+    public sealed record Quick(PreviewReason Reason = PreviewReason.Other) : PreviewQuality;
+
+    public sealed record Rendered(params Seq<Step<PreviewAppearance>> Look) : PreviewQuality;
+}
+
+public sealed record ContentPreview(Size Size, PreviewQuality Quality) {
+    public bool LocalMapping { get; init; } = true;
+    public Option<LinearWorkflow> Workflow { get; init; }
+
+    public IO<Option<Bitmap>> Of(RenderContent content)
+        => (from workflow in Workflow.Match(
+                Some: IO.pure,
+                None: () => use(() => Optional(content.DocumentAssoc).Map(static doc => doc.RenderSettings.LinearWorkflow).IfNone(static () => new LinearWorkflow())))
+            from image in Quality switch {
+                PreviewQuality.Quick { Reason: var reason } =>
+                    from appearance in use(() => new PreviewAppearance(content.CppPointer))
+                    from scene in use(() => new SceneServerData(appearance, SceneServerDataUsage.Synchronous))
+                    from server in Products.Acquired(Products.Of(() => content.NewPreviewSceneServer(scene)))
+                    from drawn in IO.lift(() => Quick(workflow, content, server, reason))
+                    select drawn,
+                PreviewQuality.Rendered { Look: var look } =>
+                    from appearance in use(() => new PreviewAppearance(content.CppPointer))
+                    from looked in EditStage.InPlace<PreviewAppearance>().Apply(appearance, look)
+                    from signature in use(() => new PreviewJobSignature(
+                        Size.Width, Size.Height, look.Fold(content.RenderHash, static (sig, step) => unchecked((uint)HashCode.Combine(sig, step.Subject))), content.Id))
+                    from drawn in IO.lift(() => Rendered(workflow, content, signature, looked))
+                    select drawn,
+            }
+            select image).Bracket();
+
+    private Fin<Option<Bitmap>> Quick(LinearWorkflow workflow, RenderContent content, PreviewSceneServer server, PreviewReason reason) {
+        Result result = Result.Nothing;
+        Bitmap? image = RenderContent.GenerateQuickContentPreview(workflow, content, Size.Width, Size.Height, server, !LocalMapping, (int)reason, ref result);
+        return result is Result.Success ? Optional(image) : Fault.Of(RhinoReason.Declined, (content.Id, result));
+    }
+
+    private Fin<Option<Bitmap>> Rendered(LinearWorkflow workflow, RenderContent content, PreviewJobSignature signature, PreviewAppearance appearance) {
+        Utilities.PreviewRenderResult result = Utilities.PreviewRenderResult.Nothing;
+        Bitmap? image = RenderContent.GenerateRenderContentPreview(workflow, content, Size.Width, Size.Height, !LocalMapping, signature, appearance, ref result);
+        return result switch {
+            Utilities.PreviewRenderResult.CacheOK => Optional(image),
+            Utilities.PreviewRenderResult.Rendering or Utilities.PreviewRenderResult.Nothing => Option<Bitmap>.None,
+            Utilities.PreviewRenderResult.CacheFail => Fault.Of(RhinoReason.Declined, (content.Id, result)),
+        };
+    }
+}
+
+public sealed record PreviewProvider(
+    RenderPlugIn.PreviewRenderTypes Type,
+    Func<CreatePreviewEventArgs, IO<Option<Bitmap>>> Content,
+    Func<CreateTexture2dPreviewEventArgs, IO<Option<Bitmap>>> Texture);
