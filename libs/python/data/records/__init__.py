@@ -2,7 +2,7 @@
 
 __lazy_modules__ = frozenset(f"{__name__}.{module}" for module in ("_faults", "_fields", "_stores", "_trees"))
 
-from ._faults import accumulated, Fault, Faults, Outcome, paired, Reason, shown, typed
+from ._faults import accumulated, combined, Fault, Faults, joined, Outcome, paired, Reason, shown, typed
 from ._fields import amended, AtLeastOne, Bearing, Case, Count, Dated, Finite, focused, Frozen, History, Inclination, Lens, Name, NonNegative, Percent, Positive, Retention, Rgb, Unit, words
 from ._stores import committed, content_hash, ContentHash, existing, files_copied, folder_made, mirrored, no_clobber_move, Provider, read, RecordFile, removed
 from ._trees import Deleted, diff, Edit, Inserted, merge, Moved, Owner, Place, reached, Reparametrized, revert, transfer, Tree
@@ -44,6 +44,7 @@ __all__ = [
     "Unit",
     "accumulated",
     "amended",
+    "combined",
     "committed",
     "content_hash",
     "diff",
@@ -51,6 +52,7 @@ __all__ = [
     "files_copied",
     "focused",
     "folder_made",
+    "joined",
     "merge",
     "mirrored",
     "no_clobber_move",

@@ -2,7 +2,7 @@
 
 __lazy_modules__ = ("expression",)
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import date
 from enum import StrEnum
 from functools import partial, singledispatch
@@ -116,6 +116,36 @@ def paired(*results: Outcome[object]) -> Outcome[tuple[object, ...]]:
     return accumulated(results)
 
 
+@overload
+def combined[A, B, R](join: Callable[[A, B], R], a: Outcome[A], b: Outcome[B], /) -> Outcome[R]: ...
+@overload
+def combined[A, B, C, R](join: Callable[[A, B, C], R], a: Outcome[A], b: Outcome[B], c: Outcome[C], /) -> Outcome[R]: ...
+@overload
+def combined[A, B, C, D, R](join: Callable[[A, B, C, D], R], a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], /) -> Outcome[R]: ...
+@overload
+def combined[A, B, C, D, E, R](join: Callable[[A, B, C, D, E], R], a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], e: Outcome[E], /) -> Outcome[R]: ...
+@overload
+def combined[A, B, C, D, E, G, R](join: Callable[[A, B, C, D, E, G], R], a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], e: Outcome[E], g: Outcome[G], /) -> Outcome[R]: ...
+def combined(join: Callable[..., object], /, *results: Outcome[object]) -> Outcome[object]:
+    """Applies `join` to the values of two to six results, keeping every fault in input order, so each part enters as a named parameter."""
+    return accumulated(results).map(lambda values: join(*values))
+
+
+@overload
+def joined[A, B, R](step: Callable[[A, B], Outcome[R]], a: Outcome[A], b: Outcome[B], /) -> Outcome[R]: ...
+@overload
+def joined[A, B, C, R](step: Callable[[A, B, C], Outcome[R]], a: Outcome[A], b: Outcome[B], c: Outcome[C], /) -> Outcome[R]: ...
+@overload
+def joined[A, B, C, D, R](step: Callable[[A, B, C, D], Outcome[R]], a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], /) -> Outcome[R]: ...
+@overload
+def joined[A, B, C, D, E, R](step: Callable[[A, B, C, D, E], Outcome[R]], a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], e: Outcome[E], /) -> Outcome[R]: ...
+@overload
+def joined[A, B, C, D, E, G, R](step: Callable[[A, B, C, D, E, G], Outcome[R]], a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], e: Outcome[E], g: Outcome[G], /) -> Outcome[R]: ...
+def joined(step: Callable[..., Outcome[object]], /, *results: Outcome[object]) -> Outcome[object]:
+    """Runs a fallible `step` on the values of two to six results, keeping every fault of the results in input order, then the step's."""
+    return accumulated(results).bind(lambda values: step(*values))
+
+
 def typed[T](kind: type[T], subject: object, value: object, /) -> Outcome[T]:
     """Returns value narrowed to kind, `OUTSIDE` fault naming the kind and the class found."""
     return option.of_optional(try_downcast(kind, value)).to_result_with(partial(Fault.of, Reason.OUTSIDE, subject, type(value), member=kind))
@@ -123,4 +153,4 @@ def typed[T](kind: type[T], subject: object, value: object, /) -> Outcome[T]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Fault", "Faults", "Outcome", "Reason", "accumulated", "paired", "shown", "typed"]
+__all__ = ["Fault", "Faults", "Outcome", "Reason", "accumulated", "combined", "joined", "paired", "shown", "typed"]

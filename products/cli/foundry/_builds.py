@@ -18,7 +18,7 @@ from cyclopts import Parameter
 from expression.extra.result import catch
 import msgspec
 lazy from anyio import amap, to_process, to_thread
-lazy from expression import Error, Nothing, Ok, Some
+lazy from expression import Error, fst, Nothing, Ok, snd, Some
 lazy from expression.extra import async_result
 lazy from fontTools.ttLib import TTFont, TTLibError
 lazy from fontTools.ufoLib import UFOReader
@@ -30,7 +30,7 @@ lazy from packaging.utils import canonicalize_name
 lazy import ufoLib2
 
 from rasm import foundry, typography
-from rasm.records import accumulated, committed, content_hash, ContentHash, Fault, Outcome, paired, reached, read, Reason, RecordFile
+from rasm.records import accumulated, combined, committed, content_hash, ContentHash, Fault, joined, Outcome, paired, reached, read, Reason, RecordFile
 from rasm.typography.faces.glyphs import VerticalMetrics
 from rasm.typography.shaping.corpus import Corpus
 from rasm.typography.shaping.expectations import Expected
@@ -146,25 +146,22 @@ class _Builds(msgspec.Struct, frozen=True, kw_only=True):
             .read()
             .map(lambda held: Declared(set=held, root=declaration.parent, output=output))
             .bind(
-                lambda held: paired(
-                    Ok(held),
+                lambda held: combined(
+                    lambda texts, closure, selected: cls(
+                        declaration=held,
+                        texts=texts,
+                        cache=cache,
+                        selected=selected,
+                        shared=content_hash(cls, texts, closure, sys.version_info, sys.platform),
+                        modules=modules,
+                        common=frozenset(modules.keys() - checked - {rule.__module__ for rule in (*get_args(Rules.__value__), Metrics)}),
+                        checking=tuple((module, modules[module]) for module in sorted(checked)),
+                    ),
                     RecordFile(path=held.corpus, decoder=_CORPUS_DECODER).read(),
                     _closure(package).map_error(partial(Fault.of, Reason.UNREADABLE, f"{package} dependency closure")),
                     Ok(tuple(face for face in held.set.faces if name is None or name in {held.set.name, face.family, face.typographic, face.postscript})).filter_with(
                         bool, lambda _: Fault.of(Reason.ABSENT, held.set.name, member=f"family or face {name}")
                     ),
-                )
-            )
-            .map(
-                lambda held: cls(
-                    declaration=held[0],
-                    texts=held[1],
-                    cache=cache,
-                    selected=held[3],
-                    shared=content_hash(cls, held[1], held[2], sys.version_info, sys.platform),
-                    modules=modules,
-                    common=frozenset(modules.keys() - checked - {rule.__module__ for rule in (*get_args(Rules.__value__), Metrics)}),
-                    checking=tuple((module, modules[module]) for module in sorted(checked)),
                 )
             )
         )
@@ -271,12 +268,12 @@ class _Builds(msgspec.Struct, frozen=True, kw_only=True):
             Ok((build, report)), and every fault of a failed read or compile.
         """
         started = time.monotonic_ns()
-        return (
-            read(self.declaration.original(face))
-            .bind(Binary.of)
-            .bind(lambda original: self.kept(face, original, build))
-            .map(lambda held: (held[0], Report(face=face.postscript, duration=_elapsed(started), hash=held[0].hash, current=held[1])))
-        )
+
+        def reported(held: tuple[Built, bool], /) -> tuple[Built, Report]:
+            done, current = held
+            return done, Report(face=face.postscript, duration=_elapsed(started), hash=done.hash, current=current)
+
+        return read(self.declaration.original(face)).bind(Binary.of).bind(lambda original: self.kept(face, original, build)).map(reported)
 
     # --- [VERIFICATION]
 
@@ -331,14 +328,14 @@ class _Builds(msgspec.Struct, frozen=True, kw_only=True):
             else (Finding(requirement="sanitized", subject=done.path.name, measured=sanitized.stderr.decode().strip() or f"exit {sanitized.returncode}", bound="accepted"),)
         )
         return (
-            paired(
+            joined(
+                lambda binary, original, coverage, approved, joinings: verified(binary, face, original=original, coverage=coverage, approved=approved, corpus=self.texts, joinings=joinings),
                 read(done.path).bind(Binary.of),
                 read(self.declaration.original(face)).bind(Binary.of),
                 self.covering(face),
                 RecordFile(path=self.declaration.approved(face), decoder=_EXPECTED_DECODER).found(),
                 fetched(self.cache),
             )
-            .bind(lambda held: verified(held[0], face, original=held[1], coverage=held[2], approved=held[3], corpus=self.texts, joinings=held[4]))
             .map(lambda findings: _Verdict(identity=identity, findings=(*refused, *profile, *findings)))
             .bind(lambda verdict: committed(self.declaration.check(face), msgspec.json.format(msgspec.json.encode(verdict))).map(lambda _: verdict))
             .bind(lambda verdict: self.met(face, verdict, report.extended(started)))
@@ -350,10 +347,11 @@ class _Builds(msgspec.Struct, frozen=True, kw_only=True):
         kept = sorted((done for outcome in held for done, _ in outcome.to_option().to_list()), key=lambda done: done.face.typographic)
         families = {name: tuple(members) for name, members in groupby(kept, key=lambda done: done.face.typographic)}
         aligned = dict(zip(families, await _across(self.aligned, families.values()), strict=True))
-        return [
-            outcome.bind(lambda pair: aligned[pair[0].face.typographic].map(lambda moved: moved[pair[0].path]).map(lambda done: (done, msgspec.structs.replace(pair[1], hash=done.hash))))
-            for outcome in held
-        ]
+
+        def realigned(staged: Built, report: Report, /) -> Outcome[tuple[Built, Report]]:
+            return aligned[staged.face.typographic].map(lambda moved: moved[staged.path]).map(lambda done: (done, msgspec.structs.replace(report, hash=done.hash)))
+
+        return [outcome.bind(lambda pair: realigned(*pair)) for outcome in held]
 
     async def verified(self, held: list[Outcome[tuple[Built, Report]]], /) -> Outcome[tuple[Report, ...]]:
         """Measures in parallel each staged face whose check identity moved, and runs fontspector once before them over every face of each folder holding one.
@@ -398,7 +396,7 @@ class _Builds(msgspec.Struct, frozen=True, kw_only=True):
             case Action.SOURCE:
                 return accumulated(await _across(self.sourced, self.selected))
             case Action.BUILD:
-                return accumulated(outcome.map(lambda pair: pair[1]) for outcome in await self.settled(self.selected))
+                return accumulated(outcome.map(snd) for outcome in await self.settled(self.selected))
             case Action.CHECK:
                 return await self.verified(await _across(self.staged, self.selected))
             case Action.RUN:
@@ -420,13 +418,15 @@ class _Builds(msgspec.Struct, frozen=True, kw_only=True):
         """Writes the shaping approval of a face's current build, `ABSENT` for a face no shaping requirement reads."""
         started = time.monotonic_ns()
         return (
-            self.staged(face) if any(isinstance(requirement, Expectations) for requirement in requirements(face)) else Error(Fault.of(Reason.ABSENT, face.postscript, member="shaping requirement"))
-        ).bind(
-            lambda held: (
-                read(held[0].path)
-                .bind(Binary.of)
-                .bind(lambda binary: committed(self.declaration.approved(face), Expected.of(binary, self.texts).encoded))
-                .map(lambda _: Report(face=face.postscript, duration=_elapsed(started), hash=held[0].hash))
+            (self.staged(face) if any(isinstance(requirement, Expectations) for requirement in requirements(face)) else Error(Fault.of(Reason.ABSENT, face.postscript, member="shaping requirement")))
+            .map(fst)
+            .bind(
+                lambda done: (
+                    read(done.path)
+                    .bind(Binary.of)
+                    .bind(lambda binary: committed(self.declaration.approved(face), Expected.of(binary, self.texts).encoded))
+                    .map(lambda _: Report(face=face.postscript, duration=_elapsed(started), hash=done.hash))
+                )
             )
         )
 
@@ -434,11 +434,16 @@ class _Builds(msgspec.Struct, frozen=True, kw_only=True):
         """Writes a face's current build into a destination folder as TrueType and WOFF2, `UNWRITABLE` for a failed file operation."""
         started = time.monotonic_ns()
         target = destination / self.declaration.binary(face).name
-        return self.staged(face).bind(
-            lambda held: (
-                read(held[0].path)
-                .bind(lambda data: paired(committed(target, data), committed(target.with_suffix(".woff2"), compressed(data))))
-                .map(lambda _: Report(face=face.postscript, duration=_elapsed(started), hash=held[0].hash))
+        return (
+            self
+            .staged(face)
+            .map(fst)
+            .bind(
+                lambda done: (
+                    read(done.path)
+                    .bind(lambda data: paired(committed(target, data), committed(target.with_suffix(".woff2"), compressed(data))))
+                    .map(lambda _: Report(face=face.postscript, duration=_elapsed(started), hash=done.hash))
+                )
             )
         )
 
