@@ -41,7 +41,7 @@ runs:
     steps:
         - id: nix
           name: Set up Nix and development shell
-          uses: bsamiee/Parametric_Forge/.github/actions/nix-env@c124941db176b8987e62f377768ea59935c5869e # main
+          uses: bsamiee/Parametric_Forge/.github/actions/nix-env@4d858b7afec89d0bc52d19f509339ddf3cf09ca3 # main
           with:
               cache-access-key: ${{ inputs.cache-access-key }}
               cache-secret-key: ${{ inputs.cache-secret-key }}

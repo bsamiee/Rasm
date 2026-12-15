@@ -40,6 +40,8 @@ Rhino and its router follow host rules:
 - Start, progress, Settings, and About panels hide while Rhino is inactive, and a window capture still shows them
 - Quits with an edited document ask in a file panel, where Delete discards
 
+When several documents are open, resolve the intended `RhinoDoc` by full path and a known object ID inside the same `run_csharp` call that writes it. Slots can change owners. Prefer `Write3dmFile` with `UpdateDocumentPath = false` for an issue copy. Open the result with `File3dm.Read` and compare the changed object's ID, geometry and units. A successful `save_doc` and a matching object count can describe the wrong revision.
+
 ## [03]-[GRASSHOPPER_COMPUTE]
 
 Use a RhinoAI slot for an open Rhino document or GH2 canvas. Use Hops or Compute for a GH1 definition with named inputs and outputs. Read its `/io` schema before posting trees to `/grasshopper`. Hops with Rhino 9 on both ends carries Model Objects and their attributes through Grasshopper serialization. Open the working file for an explicit Content Cache push after reviewing the returned objects. [Hops wire format and room plan](https://discourse.mcneel.com/t/hops-version-9-0-0-is-now-available-for-rhino-9/224067)
