@@ -9,9 +9,12 @@ namespace Rasm.Imaging.Effects.Grading;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record ColorWheels(GradingWheels Wheels) : IEffect<ColorWheels>, IDomains<ColorWheels> {
-    private static readonly GradingRgbm s_unit = new(1f, 1f, 1f, 1f);
-
-    public static ColorWheels Default { get; } = new(new GradingWheels(s_unit, s_unit, s_unit, s_unit, 0.333f, 0.55f, 0.45f));
+    public static ColorWheels Default {
+        get {
+            GradingRgbm unit = GradingPrimary.Neutral(GradingStyle.Linear).Gain;
+            return new(new GradingWheels(unit, unit, unit, unit, 0.333f, 0.55f, 0.45f));
+        }
+    }
 
     public static Seq<DomainRule<ColorWheels>> Domains { get; } = [
         .. Seq<Expression<Func<ColorWheels, GradingRgbm>>>(
@@ -19,9 +22,8 @@ public sealed record ColorWheels(GradingWheels Wheels) : IEffect<ColorWheels>, I
             .Bind(static wheel => Seq(nameof(GradingRgbm.Red), nameof(GradingRgbm.Green), nameof(GradingRgbm.Blue), nameof(GradingRgbm.Master))
                 .Map(channel => DomainRule.Of(
                     Expression.Lambda<Func<ColorWheels, float>>(Expression.Property(wheel.Body, channel), wheel.Parameters), static _ => Scale.Free.Within(0d, 4d)))),
-        DomainRule.Of((ColorWheels state) => state.Wheels.ShadowsEnd, static _ => Scale.Percent),
-        DomainRule.Of((ColorWheels state) => state.Wheels.HighlightsStart, static _ => Scale.Percent),
-        DomainRule.Of((ColorWheels state) => state.Wheels.HighlightsWidth, static _ => Scale.Percent),
+        .. Seq<Expression<Func<ColorWheels, float>>>(state => state.Wheels.ShadowsEnd, state => state.Wheels.HighlightsStart, state => state.Wheels.HighlightsWidth)
+            .Map(static zone => DomainRule.Of(zone, static _ => Scale.Percent)),
     ];
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) => Wheels.Graded(context.Working).Map(PixelPass (graded) => new PixelPass.Point(input, graded));
