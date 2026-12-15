@@ -24,7 +24,7 @@ internal static class QueueCommands {
     // --- [STAGES]
 
     private static IO<Unit> Queued(RhinoDoc doc)
-        => from held in RenderQueue.Of(doc).Read.Map(static read => read.Head.IfNone(RenderQueue.Empty))
+        => from held in RenderQueue.Read(doc)
            from shown in Shown(held)
            from current in atomIO(held)
            from act in new Stages<QueuedRender, RunAct>(QueuedRender.Of(new RenderView.Active()), draft => Asked(doc, current, draft)) {
@@ -51,7 +51,7 @@ internal static class QueueCommands {
                    from written in when(!touched.IsEmpty, RenderQueue.Of(doc).Write(new Commit<RenderQueue>(
                        string.Join(' ', touched.Map(static entry => entry.Label).Distinct().Cons(commit.Name)),
                        queue => commit.Change((queue, Option<RunAct>.None)).Map(static made => made.Queue)))).As()
-                   from read in RenderQueue.Of(doc).Read.Map(static queue => queue.Head.IfNone(RenderQueue.Empty))
+                   from read in RenderQueue.Read(doc)
                    from swapped in current.SwapIO(_ => read)
                    from shown in Shown(read)
                    select (StageStep<QueuedRender, RunAct>)new StageStep<QueuedRender, RunAct>.Next(draft) { Undoable = false })

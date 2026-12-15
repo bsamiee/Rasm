@@ -10,6 +10,7 @@ using NtfyCator.Resources;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Notices;
+using Rasm.RhinoCommon.Viewport;
 using Rasm.UI.Interfaces;
 using Rhino;
 using Rhino.Runtime.Notifications;
@@ -35,7 +36,7 @@ internal closed record QueueNotice {
 
     public NtfyPriority Priority => Row.Priority;
 
-    public Option<string> Tag => Some(Row.Tag);
+    public string Tag => Row.Tag;
 
     public string Title => LocalText.Of(Row.Title, Session.PlugIn.Map(static plugIn => plugIn.Name).IfFail(nameof(Darkroom))).Local;
 
@@ -84,7 +85,11 @@ internal static partial class NoticeSender {
 
     private static IO<Unit> Posted(QueueNotice notice, string description, Option<(string Caption, IO<Unit> Run)> action)
         => (from posted in new Notice.Posted(raised => Written(raised, notice, description, action)) { Reveals = Some(DarkroomPanel.Interface.Panel) }.Show().Scoped()
-            from told in Optional(RhinoDoc.ActiveDoc).Traverse(doc => DarkroomPanel.Interface.Show(doc).Bind(shown => shown.Session.Tell(new Toast(description) { Action = action }))).As()
+            from active in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
+            from told in active.Traverse(doc => iff(
+                DarkroomPanel.Interface.Panel.Host.Visible(selected: true),
+                DarkroomPanel.Interface.Show(doc).Bind(shown => shown.Session.Tell(new Toast(description) { Action = action })),
+                new Notice.Toast(doc, new ViewportSet.One(new ViewportTarget.Active()), description).Show().Map(static _ => unit)).As()).As()
             select unit).OnMainThread;
 
     private static Unit Written(Notification raised, QueueNotice notice, string description, Option<(string Caption, IO<Unit> Run)> action)
@@ -98,10 +103,12 @@ internal static partial class NoticeSender {
 
     private static IO<Unit> Sent(Uri server, string topic, QueueNotice notice, string description)
         => (from absolute in IO.lift(Fault.Unless(server.IsAbsoluteUri, DarkroomReason.Address, server))
-            from sent in IO.liftAsync(environment => notice.Tag
-                .Fold(NotificatorFactory.CreateNotificator(s_client, new NtfyCatorOptions { Uri = server.AbsoluteUri })
-                        .NotifyTopic(topic).WithTitle(notice.Title).WithBody(description).WithPriority(notice.Priority),
-                    static (built, tag) => built.WithTag(tag))
+            from sent in IO.liftAsync(environment => NotificatorFactory.CreateNotificator(s_client, new NtfyCatorOptions { Uri = server.AbsoluteUri })
+                .NotifyTopic(topic)
+                .WithTitle(notice.Title)
+                .WithBody(description)
+                .WithPriority(notice.Priority)
+                .WithTag(notice.Tag)
                 .SendAsync(environment.Token)
                 .ToUnit())
             select unit)

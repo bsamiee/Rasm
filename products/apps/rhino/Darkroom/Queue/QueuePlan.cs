@@ -38,28 +38,27 @@ internal closed record QueueTarget {
         };
 }
 
-internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<QueuedRender> Entries, OutputCapture Output) {
+internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<QueuedRender> Entries, OutputCapture Output, int RhinoVersion) {
 
     // --- [FILES]
-
-    private const string PartitionScope = "darkroom-job";
 
     private static readonly FileExtension s_model = FileExtension.Create(".3dm");
     private static readonly FileExtension s_json = FileExtension.Create(".json");
     private static readonly NamePart s_schema = NamePart.Create("Schema");
 
-    public int RhinoVersion { get; init; } = RhinoApp.ExeVersion;
-
     public static StoreCodec<QueueJob> Codec { get; } = DictionaryCodec.Info<QueueJob>();
 
-    public string Partition
+    public Fin<string> Partition
         => Codec.Encode(this with { RhinoVersion = 0, Document = Model.Map(static _ => 0u).IfNone(Document) })
-            .Map(static encoded => ContentKeys.Of(PartitionScope, hash => hash.Bytes(encoded.Bytes.Span)).Id.ToString("N"))
-            .ThrowIfFail();
+            .Map(static encoded => ContentKeys.Of("darkroom-job", hash => hash.Bytes(encoded.Bytes.Span)).Id.ToString("N"));
 
     public static IO<QueueJob> Of(RhinoDoc doc, RenderQueue queue)
         => IO.lift(() => new QueueJob(
-            Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption()), doc.RuntimeSerialNumber, queue.Entries.Filter(static entry => entry.Active), queue.Output));
+            Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption()),
+            doc.RuntimeSerialNumber,
+            queue.Entries.Filter(static entry => entry.Active),
+            queue.Output,
+            RhinoApp.ExeVersion));
 
     public static IO<QueueJob> Read(FilePath path) => FilePublication.Read(path, Codec).Bind(found => IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, path))));
 
@@ -83,14 +82,12 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
 }
 
 internal sealed record QueuePlan(RenderBatch Batch, RenderPlan Checked, Seq<(Guid Entry, Seq<OutputName> Names)> Names) {
-    private const int SampledMoments = 2;
-
-    public RenderBatch Sampled => Batch with { Takes = Batch.Takes.Map(static take => take with { Moments = take.Moments.Take(SampledMoments) }) };
+    public RenderBatch Sampled => Batch with { Takes = Batch.Takes.Map(static take => take with { Moments = take.Moments.Take(2) }) };
 
     // --- [PLANS]
 
     public static IO<QueuePlan> Of(RhinoDoc doc, QueueJob job, QueueSettings settings)
-        => from stack in DarkroomEffect.Of(doc).Read.Bind(static held => IO.lift(held.Head.ToFin(Fault.Of(DarkroomReason.Missing, nameof(DarkroomEffect)))))
+        => from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
            from targeted in IO.lift(Fault.Unless(!job.Output.Targets.IsEmpty, DarkroomReason.Unplanned, nameof(OutputCapture.Targets)))
            from takes in IO.lift(job.Entries
                .Map(static (entry, index) => (Entry: entry, Index: index))
@@ -123,7 +120,8 @@ internal sealed record QueuePlan(RenderBatch Batch, RenderPlan Checked, Seq<(Gui
         };
 
     private static IO<Unit> Kept(TakeFrame frame, EffectChain stack, QueuedRender entry, QueueSettings settings)
-        => use(GradedFrame.Open(new StackRun(Some(frame.Document), stack), frame.Session.Frame, frame.Camera))
-            .Bind(graded => KeptFrames.Keep(entry.Id, graded, settings.KeptSide))
-            .Bracket();
+        => (from run in DarkroomEffect.Definition.Run(Some(frame.Document), stack)
+            from graded in use(GradedFrame.Open(run, frame.Session.Frame, frame.Camera))
+            from kept in KeptFrames.Keep(entry.Id, graded, settings.KeptSide)
+            select kept).Bracket();
 }

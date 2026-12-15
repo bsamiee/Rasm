@@ -55,7 +55,10 @@ public closed partial record MachinePower {
 
     [SupportedOSPlatform("macos")]
     private static IO<T> Asserted<T>(string reason, IO<T> body)
-        => use(Assertion(reason), static assertion => IO.lift(() => IOPMAssertionRelease(assertion)).Bind(Accepted))
+        => use(Assertion(reason), static assertion => IO.lift(() => IOPMAssertionRelease(assertion) switch {
+            0 => Fin.Succ(unit),
+            var code => Fin.Fail<Unit>(Error.New(code, nameof(IOPMAssertionRelease))),
+        }))
             .Bind(_ => body)
             .Bracket();
 
@@ -78,13 +81,6 @@ public closed partial record MachinePower {
             }),
             static made => IO.lift(() => CFRelease(made)));
 
-    [SupportedOSPlatform("macos")]
-    private static IO<Unit> Accepted(int code)
-        => IO.lift(code switch {
-            0 => Fin.Succ(unit),
-            _ => Fin.Fail<Unit>(Error.New(code, nameof(IOPMAssertionRelease))),
-        });
-
     [SupportedOSPlatform("windows")]
     private static IO<T> Requested<T>(string reason, IO<T> body)
         => (from text in use(IO.lift(() => Marshal.StringToHGlobalUni(reason)), static held => IO.lift(() => Marshal.FreeHGlobal(held)))
@@ -94,11 +90,11 @@ public closed partial record MachinePower {
                 false => Fin.Succ(unit),
             })
             from held in use(
-                IO.lift(() => PowerSetRequest(request, PowerRequest.SystemRequired) switch {
+                IO.lift(() => PowerSetRequest(request, SystemRequired) switch {
                     true => Fin.Succ(request),
                     false => Fin.Fail<SafeFileHandle>(Failure),
                 }),
-                static set => IO.lift(() => PowerClearRequest(set, PowerRequest.SystemRequired) switch {
+                static set => IO.lift(() => PowerClearRequest(set, SystemRequired) switch {
                     true => Fin.Succ(unit),
                     false => Fin.Fail<Unit>(Failure),
                 }))
@@ -120,10 +116,7 @@ public closed partial record MachinePower {
     private const uint AssertionLevelOn = 255;
     private const uint ContextVersion = 0;
     private const uint SimpleString = 1;
-
-    private enum PowerRequest {
-        SystemRequired = 1,
-    }
+    private const int SystemRequired = 1;
 
     private readonly record struct ReasonContext(uint Version, uint Flags, nint Reason);
 
@@ -150,12 +143,12 @@ public closed partial record MachinePower {
     [LibraryImport("kernel32", SetLastError = true)]
     [SupportedOSPlatform("windows")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool PowerSetRequest(SafeFileHandle request, PowerRequest type);
+    private static partial bool PowerSetRequest(SafeFileHandle request, int type);
 
     [LibraryImport("kernel32", SetLastError = true)]
     [SupportedOSPlatform("windows")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool PowerClearRequest(SafeFileHandle request, PowerRequest type);
+    private static partial bool PowerClearRequest(SafeFileHandle request, int type);
 
     [LibraryImport("powrprof", SetLastError = true)]
     [SupportedOSPlatform("windows")]

@@ -49,19 +49,21 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
     // --- [STATE]
 
     private static readonly DictionaryCodec<RenderQueue> s_codec = DictionaryCodec<RenderQueue>.Json(nameof(RenderQueue), 1);
-    private static readonly Seq<NamedTable> s_tables = [NamedViews.Table, Snapshots.Table];
-    private static readonly ReadModel<Seq<NamedEntry>> s_named = NamedStates.Catalog(s_tables);
+    private static readonly Seq<(NamedTable Table, Func<string, RenderView> View)> s_named = [
+        (NamedViews.Table, static name => new RenderView.Named(name)),
+        (Snapshots.Table, static name => new RenderView.Snapshot(name)),
+    ];
 
     [JsonIgnore] public Seq<RenderView> Offered { get; init; }
 
     public static RenderQueue Empty { get; } = new([], OutputCapture.Default);
 
+    internal static HostEvent<uint> Marks { get; } = RenderingEvent.Events.Of<RenderingEvent>().Marks + NamedStates.Catalog(s_named.Map(static row => row.Table)).Marks;
+
     public static StateSource<RenderQueue> Of(RhinoDoc doc)
         => new(
             Read(doc).Map(static queue => Seq(queue)),
-            (RenderingEvent.Events.Of<RenderingEvent>().In(doc).Signal
-                + DocumentEvents.UndoRedone.In(doc).Signal
-                + s_named.Marks.Choose(serial => Conversions.Present(serial == doc.RuntimeSerialNumber, unit))).Source,
+            Marks.Choose(serial => Conversions.Present(serial == doc.RuntimeSerialNumber, unit)).Source,
             commit =>
                 from held in Read(doc)
                 from next in IO.lift(commit.Change(held))
@@ -69,21 +71,11 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
                 from dropped in KeptFrames.Drop(held.Entries.Filter(entry => !next.Entries.Exists(kept => kept.Id == entry.Id)).Map(static entry => entry.Id))
                 select unit);
 
-    private static IO<RenderQueue> Read(RhinoDoc doc)
+    public static IO<RenderQueue> Read(RhinoDoc doc)
         => from held in RenderSettingsSource.Dictionary(doc).Load(s_codec)
-           from named in NamedStates.Read(doc, s_tables)
-           from viewports in IO.lift(() => Conversions.Rows(doc.Views.GetViewList(ViewTypeFilter.Model)).Map(static view => view.ActiveViewport.Name).Strict())
-           select held.IfNone(Empty) with {
-               Offered = [
-                   new RenderView.Active(),
-                   .. viewports.Map(static RenderView (name) => new RenderView.Specific(name)),
-                   .. named.Choose(static entry => entry.Table switch {
-                       NamedViews => Some<RenderView>(new RenderView.Named(entry.Name)),
-                       Snapshots => Some<RenderView>(new RenderView.Snapshot(entry.Name)),
-                       _ => None,
-                   }),
-               ],
-           };
+           from named in s_named.MapM(row => NamedStates.Read(doc, [row.Table]).Map(entries => entries.Map(entry => row.View(entry.Name))))
+           from viewports in IO.lift(() => Conversions.Rows(doc.Views.GetViewList(ViewTypeFilter.Model)).Map(static RenderView (view) => new RenderView.Specific(view.ActiveViewport.Name)).Strict())
+           select held.IfNone(Empty) with { Offered = [new RenderView.Active(), .. viewports, .. named.Flatten()] };
 
     // --- [EDITS]
 
@@ -95,9 +87,9 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
 
     public RenderQueue Replaced(QueuedRender entry)
         => this with {
-            Entries = Entries.Map(held => held switch {
-                { Id: var id } when id == entry.Id => entry,
-                _ => held,
+            Entries = Entries.Map(held => (held.Id == entry.Id) switch {
+                true => entry,
+                false => held,
             }),
         };
 

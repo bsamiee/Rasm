@@ -16,19 +16,21 @@ namespace Darkroom.Queue;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class QueueChecks {
-    private static readonly Seq<RenderCheck> s_hosted = [RenderCheck.ViewExists, RenderCheck.RendererInstalled, RenderCheck.RhinoIdle, RenderCheck.GpuAvailable, RenderCheck.AutoSaveOff];
 
     // --- [SETS]
 
     public static Seq<RenderCheck> Of(QueueJob job, QueueTarget target, QueueSettings settings)
         => target switch {
-            QueueTarget.Here => [.. Standard(settings), Empty(job), Leased(settings), Viewed(job)],
+            QueueTarget.Here => [.. RenderCheck.Standard(settings.DiskReserve, without: [StandardCheck.ViewExists]), Empty(job), Leased(settings), Viewed(job)],
             QueueTarget.JobFile { Folder: var folder } => [
-                .. RenderCheck.Standard(settings.DiskReserve, double.PositiveInfinity).Filter(static check => !s_hosted.Exists(hosted => hosted == check)),
+                .. RenderCheck.Standard(settings.DiskReserve, without: [
+                    StandardCheck.ViewExists, StandardCheck.RendererInstalled, StandardCheck.RhinoIdle, StandardCheck.GpuAvailable, StandardCheck.AutoSaveOff, StandardCheck.Memory,
+                ]),
                 Empty(job), Viewed(job), Linked(folder), Roomy(folder),
             ],
             QueueTarget.OtherRhino { Folder: var folder, Quits: var quits } => [
-                .. Standard(settings), Empty(job), Leased(settings), Viewed(job), .. Conversions.Present(quits, Untitled).ToSeq(), Linked(folder), Roomy(folder),
+                .. RenderCheck.Standard(settings.DiskReserve, without: [StandardCheck.ViewExists]),
+                Empty(job), Leased(settings), Viewed(job), .. Conversions.Present(quits, Untitled).ToSeq(), Linked(folder), Roomy(folder),
             ],
         };
 
@@ -37,8 +39,6 @@ internal static class QueueChecks {
             .Bind(static open => open.MapM(static doc => Exchange.Write(doc, new WriteTarget.Save())))
             .Map(static _ => unit)
             .OnMainThread;
-
-    private static Seq<RenderCheck> Standard(QueueSettings settings) => RenderCheck.Standard(settings.DiskReserve).Filter(static check => check != RenderCheck.ViewExists);
 
     // --- [ROWS]
 
@@ -102,5 +102,5 @@ internal static class QueueChecks {
 
     private static Fin<FolderPath> Placed(RhinoDoc doc, OutputFolder folder) => folder.Of(Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption()));
 
-    private static RenderFinding Refused(DarkroomReason reason, object? subject) => new(CheckGrade.Refusal, Fault.Of(reason, subject));
+    private static RenderFinding Refused(DarkroomReason reason, object subject) => new(CheckGrade.Refusal, Fault.Of(reason, subject));
 }

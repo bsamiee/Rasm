@@ -1,8 +1,8 @@
-using Darkroom.Output;
 using Darkroom.Queue;
-using NodaTime;
-using Rasm.Data.Records;
-using Rasm.RhinoCommon.Render.Sessions;
+using Rasm.Data.Files;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Files;
+using Rasm.Testing;
 using Xunit;
 
 namespace Darkroom.Tests;
@@ -11,14 +11,11 @@ namespace Darkroom.Tests;
 
 public sealed class QueueTests {
     [Fact]
-    public void DelayedRelaunchOfACompletedJobDoesNotReopenItsDeletedPackage() {
-        Instant started = Instant.FromUnixTimeSeconds(100);
-        WorkItem<QueueJob, QueueProgress> ended = new(
-            WorkId.Create(Guid.CreateVersion7()), nameof(QueueJob), WorkStatus.Completed, new QueueJob(None, 17u, [], OutputCapture.Default),
-            Some(new QueueProgress(started, new BatchProgress([]))), Some(new WorkerId("studio", 123, started)), Some(started), Attempts: 1, MaxAttempts: 1);
+    public void PackagedJobLocationRequiresTheSameSavedDocumentAsItsRelativeOutput() {
+        OutputFolder jobs = QueueTarget.Jobs(new OutputFolder.BesideDocument([NamePart.Create("renders")]));
+        Option<FilePath> saved = FilePath.From(Path.GetFullPath(Path.Join("project", "building.3dm"))).ToOption();
 
-        RunReading reading = new(Some(ended), Alive: false, None, new RenderFindings([]));
-
-        Assert.False(reading.Interrupted);
+        Assert.Equal(Path.GetFullPath(Path.Join("project", "renders", "jobs")), jobs.Of(saved).ThrowIfFail().To());
+        Expect.FailedReason(jobs.Of(None), RhinoReason.Missing);
     }
 }

@@ -3,6 +3,7 @@ using NodaTime;
 using Rasm.Data;
 using Rasm.Data.Files;
 using Rasm.Data.Records;
+using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Frames;
@@ -58,9 +59,9 @@ internal sealed record QueueEstimate(long Completed, long Total, Option<(NodaTim
         };
 
     private static Option<NodaTime.Duration> Mean(Seq<NodaTime.Duration> times)
-        => times switch {
-            { IsEmpty: true } => None,
-            _ => Some(NodaTime.Duration.FromNanoseconds(times.Average(static each => each.ToInt64Nanoseconds()))),
+        => times.IsEmpty switch {
+            true => None,
+            false => Some(NodaTime.Duration.FromNanoseconds(times.Average(static each => each.ToInt64Nanoseconds()))),
         };
 }
 
@@ -97,27 +98,18 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
 
 internal static class KeptFrames {
     private static readonly FileExtension s_layers = FileExtension.Create(".exr");
-    private static readonly FileExtension s_camera = FileExtension.Create(".json");
-    private static readonly StoreCodec<CameraView> s_view = DictionaryCodec.Info<CameraView>();
 
-    public static IO<Unit> Keep(Guid entry, GradedFrame frame, int longSide)
-        => from folder in Folder
-           from layers in frame.Keep(folder[Named(entry), s_layers], longSide)
-           from camera in FilePublication.Write(folder[Named(entry), s_camera], frame.Camera, s_view)
-           select unit;
+    public static IO<Unit> Keep(Guid entry, GradedFrame frame, int longSide) => Folder.Bind(folder => frame.Keep(folder[Named(entry), s_layers], longSide));
 
     public static IO<Option<GradedFrame>> Find(RhinoDoc doc, Guid entry)
         => from folder in Folder
-           from camera in FilePublication.Read(folder[Named(entry), s_camera], s_view)
-           from stack in DarkroomEffect.Of(doc).Read.Bind(static held => IO.lift(held.Head.ToFin(Fault.Of(DarkroomReason.Missing, nameof(DarkroomEffect)))))
-           from frame in camera.Traverse(view => GradedFrame.Read(new StackRun(Some(doc), stack) { Camera = Some(view) }, folder[Named(entry), s_layers])).As()
+           from kept in IO.lift(() => Conversions.Present(File.Exists(folder[Named(entry), s_layers].To()), folder[Named(entry), s_layers]))
+           from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
+           from frame in kept.Traverse(layers => GradedFrame.Read(new StackRun(Some(doc), stack), layers)).As()
            select frame;
 
     public static IO<Unit> Drop(Seq<Guid> entries)
-        => Folder.Bind(folder => entries
-            .Bind(entry => Seq(folder[Named(entry), s_layers], folder[Named(entry), s_camera]))
-            .MapM(static path => IO.lift(() => File.Delete(path.To())))
-            .Map(static _ => unit));
+        => Folder.Bind(folder => entries.MapM(entry => IO.lift(() => File.Delete(folder[Named(entry), s_layers].To())))).Map(static _ => unit);
 
     private static IO<FolderPath> Folder
         => IO.lift(static () => FolderPath.From(Directory.CreateDirectory(Path.Join(
