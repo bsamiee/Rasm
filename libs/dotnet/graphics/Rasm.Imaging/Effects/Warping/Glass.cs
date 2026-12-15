@@ -21,7 +21,7 @@ public sealed record Glass(float Strength = 0f, int Seed = 0) : IEffect<Glass> {
 
     public EffectNeeds Needs
         => this switch {
-            { Texture: GlassSurface.Raindrops { Fall: not 0f } } => Clock.Needs,
+            { Texture.Falls: true } => Clock.Needs,
             _ => EffectNeeds.None,
         };
 

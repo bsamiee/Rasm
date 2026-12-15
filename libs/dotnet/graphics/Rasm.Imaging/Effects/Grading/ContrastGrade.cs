@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 
@@ -15,10 +16,19 @@ public sealed record ContrastGrade(
     public static ContrastGrade Default { get; } = new();
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => (GradingPrimary.Neutral(GradingStyle.Linear) with {
-            Contrast = new GradingRgbm(1f, 1f, 1f, Amount),
+        => input.Transformed((GradingPrimary.Neutral(GradingStyle.Linear) with {
+            Contrast = GradingRgbm.Unit with { Master = Amount },
             Pivot = Pivot,
             Vibrance = Vibrance,
             Saturation = Saturation,
-        }).Graded(GradingStyle.Linear, context.Working).Map(PixelPass (graded) => new PixelPass.Point(input, graded));
+        }).Graded(GradingStyle.Linear, context.Working));
+}
+
+public sealed record Levels(
+    [property: Description("Scene light that becomes black"), Range(-1f, 1f)] float Black = 0f,
+    [property: Description("Stops from black to scene light that becomes white"), Range(-8f, 8f)] float White = 0f) : IEffect<Levels> {
+    public static Levels Default { get; } = new();
+
+    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+        => this == Default ? None : input.Transformed(new ColorTransform.Range(Some((Black, 0f)), Some((Black + float.Exp2(White), 1f)), Clamps: false));
 }

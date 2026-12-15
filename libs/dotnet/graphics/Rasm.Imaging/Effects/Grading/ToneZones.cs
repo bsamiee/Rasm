@@ -18,7 +18,7 @@ public sealed record ToneZones(GradingTone Zones) : IEffect<ToneZones>, IDomains
                 (Members: Zoned(nameof(GradingRgbmsw.Start), nameof(GradingRgbmsw.Width)), Limit: Scale.Free.Within(-10d, 10d)))
             .Bind(static row => row.Members.Map(member => DomainRule.Of(member, _ => row.Limit)));
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) => Zones.Graded(GradingStyle.Linear).Map(PixelPass (zones) => new PixelPass.Point(input, zones));
+    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) => input.Transformed(Zones.Graded(GradingStyle.Linear));
 
     private static Seq<Expression<Func<ToneZones, float>>> Zoned(params Seq<string> fields)
         => Seq<Expression<Func<ToneZones, GradingRgbmsw>>>(

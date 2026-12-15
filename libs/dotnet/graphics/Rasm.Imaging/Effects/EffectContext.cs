@@ -42,6 +42,10 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     public Fin<Vector4> Light(Guid light) => Lights.Bind(held => held.Lights.Find(light)).ToFin(Fault.Of(ImagingReason.Missing, light));
 
+    // --- [DISPLAYS]
+
+    public EffectContext Shown(DisplayDevice display) => this with { Display = display, Working = display.Encoding.Gamut, Signal = display.Encoding.Transfer };
+
     // --- [COLORS]
 
     public SignalLight Encoded(Unicolour color) => new(Working.Linear(color), Signal.Encode);

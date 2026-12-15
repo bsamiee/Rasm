@@ -60,6 +60,6 @@ public closed record Defocus : IEffect<Defocus> {
             _ => Fin.Succ<DistanceField>(new DistanceField.Box(new Vector2(float.PositiveInfinity, extent), 0f)),
         }
            from focal in Bokeh.Focal(
-               input, Aperture, Fringe, frame, region, Matrix3x2.CreateTranslation(new Vector2(-0.5f)) * placement.Frame(frame), feather, power, (float)Radius.Pixels(frame))
+               input, Aperture, Fringe, frame, region, placement.Frame(frame), feather, power, (float)Radius.Pixels(frame))
            select Some(focal);
 }

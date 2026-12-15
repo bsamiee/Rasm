@@ -10,8 +10,8 @@ public sealed record ReferenceGamutCompression(Option<Gamut> Target, GamutCompre
     public static ReferenceGamutCompression Default { get; } = new(None, GamutCompression.Reference);
 
     public static Seq<DomainRule<ReferenceGamutCompression>> Domains { get; } =
-        [DomainRule.Of((ReferenceGamutCompression state) => state.Target, static _ => [None, .. Gamut.Known.Map(Some)])];
+        [DomainRule.Of((ReferenceGamutCompression state) => state.Target, static _ => Gamut.Known)];
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => Some<PixelPass>(new PixelPass.Point(input, Compression.Within(context.Working, Target.IfNone(context.Working))));
+        => input.Transformed(Compression.Within(context.Working, Target.IfNone(context.Working)));
 }

@@ -20,6 +20,5 @@ public sealed record ChannelMixer(Vector3 Red, Vector3 Green, Vector3 Blue) : IE
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
         => this == Default ? None
-            : Some<PixelPass>(new PixelPass.Point(
-                input, new ColorTransform.Affine(Gamut.Columns(rgb => new Vector3(Vector3.Dot(Red, rgb), Vector3.Dot(Green, rgb), Vector3.Dot(Blue, rgb))))));
+            : input.Transformed(new ColorTransform.Affine(Gamut.Columns(rgb => new Vector3(Vector3.Dot(Red, rgb), Vector3.Dot(Green, rgb), Vector3.Dot(Blue, rgb)))));
 }

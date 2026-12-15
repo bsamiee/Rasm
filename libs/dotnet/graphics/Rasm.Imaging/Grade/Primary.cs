@@ -7,6 +7,9 @@ namespace Rasm.Imaging.Grade;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record GradingRgbm(float Red, float Green, float Blue, float Master) {
+    public static GradingRgbm Zero { get; } = new(0f, 0f, 0f, 0f);
+    public static GradingRgbm Unit { get; } = new(1f, 1f, 1f, 1f);
+
     internal Vector3 Sum => new Vector3(Red, Green, Blue) + new Vector3(Master);
 
     internal Vector3 Product(float lowerBound = float.NegativeInfinity) => Vector3.Max(new(Red, Green, Blue), new(lowerBound)) * float.Max(Master, lowerBound);
@@ -20,10 +23,10 @@ public sealed record GradingPrimary(
     float Saturation, float Vibrance, float Pivot, float PivotBlack, float PivotWhite, float ClampBlack, float ClampWhite) {
     private const float LowerBound = 0.01f;
 
-    public static GradingPrimary Neutral(GradingStyle style) {
-        (GradingRgbm zero, GradingRgbm one) = (new GradingRgbm(0f, 0f, 0f, 0f), new GradingRgbm(1f, 1f, 1f, 1f));
-        return new(zero, one, one, zero, zero, zero, one, 1f, 0f, style.Map(log: -0.2f, linear: Metering.MiddleGray, video: Metering.MiddleGray), 0f, 1f, float.NegativeInfinity, float.PositiveInfinity);
-    }
+    public static GradingPrimary Neutral(GradingStyle style)
+        => new(
+            GradingRgbm.Zero, GradingRgbm.Unit, GradingRgbm.Unit, GradingRgbm.Zero, GradingRgbm.Zero, GradingRgbm.Zero, GradingRgbm.Unit, 1f, 0f,
+            style.Map(log: -0.2f, linear: Metering.MiddleGray, video: Metering.MiddleGray), 0f, 1f, float.NegativeInfinity, float.PositiveInfinity);
 
     public Option<ColorTransform> Graded(GradingStyle style, Gamut working) {
         PrimaryCorrection correction = Correction(style);

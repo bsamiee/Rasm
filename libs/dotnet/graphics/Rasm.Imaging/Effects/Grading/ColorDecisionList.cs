@@ -25,5 +25,5 @@ public sealed record ColorDecisionList(ColorTransform.Cdl Correction) : IEffect<
     ];
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => this == Default ? Option<PixelPass>.None : AgXBase.Log.Map(space => Some<PixelPass>(new PixelPass.Point(input, space.Around(context.Encoding, Correction))));
+        => this == Default ? Option<PixelPass>.None : AgXBase.Log.Map(space => input.Transformed(space.Around(context.Encoding, Correction)));
 }

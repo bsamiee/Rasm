@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using MathNet.Numerics;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
@@ -16,6 +17,11 @@ public sealed record HueCurveGrade(GradingHueCurve Curves) : IEffect<HueCurveGra
            from knots in ToneCurve.Validated(toSeq((tone.Knots + pins.Map(at => new UnitPoint(at, tone.At(at)))).DistinctBy(static knot => knot.X).OrderBy(static knot => knot.X)))
            select this with { Curves = GradingHueCurve.Create(Curves.Curves.SetItem(curve, knots), Curves.Frames) };
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => Curves.Graded(GradingStyle.Linear, context.Working).Map(PixelPass (curves) => new PixelPass.Point(input, curves));
+    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) => input.Transformed(Curves.Graded(GradingStyle.Linear, context.Working));
+}
+
+public sealed record PointCurveGrade(GradingRgbCurve Curves, [property: Range(0f, 1f)] float PreserveHue = 0f) : IEffect<PointCurveGrade> {
+    public static PointCurveGrade Default { get; } = new(GradingRgbCurve.Neutral(GradingStyle.Linear));
+
+    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) => input.Transformed(Curves.Graded(GradingStyle.Linear, PreserveHue));
 }

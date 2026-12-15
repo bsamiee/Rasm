@@ -9,12 +9,7 @@ namespace Rasm.Imaging.Effects.Grading;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record ColorWheels(GradingWheels Wheels) : IEffect<ColorWheels>, IDomains<ColorWheels> {
-    public static ColorWheels Default {
-        get {
-            GradingRgbm unit = GradingPrimary.Neutral(GradingStyle.Linear).Gain;
-            return new(new GradingWheels(unit, unit, unit, unit, 0.333f, 0.55f, 0.45f));
-        }
-    }
+    public static ColorWheels Default { get; } = new(new GradingWheels(GradingRgbm.Unit, GradingRgbm.Unit, GradingRgbm.Unit, GradingRgbm.Unit, 0.333f, 0.55f, 0.45f));
 
     public static Seq<DomainRule<ColorWheels>> Domains { get; } = [
         .. Seq<Expression<Func<ColorWheels, GradingRgbm>>>(
@@ -26,5 +21,5 @@ public sealed record ColorWheels(GradingWheels Wheels) : IEffect<ColorWheels>, I
             .Map(static zone => DomainRule.Of(zone, static _ => Scale.Percent)),
     ];
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) => Wheels.Graded(context.Working).Map(PixelPass (graded) => new PixelPass.Point(input, graded));
+    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) => input.Transformed(Wheels.Graded(context.Working));
 }

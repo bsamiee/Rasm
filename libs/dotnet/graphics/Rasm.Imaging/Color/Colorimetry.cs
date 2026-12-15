@@ -43,6 +43,10 @@ public static class StandardObserver {
         }
     }
 
+    extension(WhitePoint white) {
+        public Wacton.Unicolour.Temperature Temperature => new Unicolour(white.Chromaticity).Temperature;
+    }
+
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "cmf")]
     private static extern ref readonly Cmf Functions(Observer observer);
 

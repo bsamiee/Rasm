@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Numerics;
 using Rasm.Imaging.Effects.Parameters;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
@@ -24,8 +23,7 @@ public sealed record CornerPin([property: Description("Pulls these points out to
            let pinned = ((TopLeft, TopRight, BottomRight, BottomLeft) == (Default.TopLeft, Default.TopRight, Default.BottomRight, Default.BottomLeft), Inverse) switch {
                (true, _) => Option<CoordinateMap.Planar>.None,
                (false, false) => Some(CoordinateMap.Planar.Pinned(quad, context.Extent, Resampling.Sampling, Resampling.Edges)),
-               (false, true) => Some(new CoordinateMap.Planar(
-                   Matrix4x4.CreateScale(1f / context.Extent.Width, 1f / context.Extent.Height, 1f) * quad.Homography, Resampling.Sampling, Resampling.Edges)),
+               (false, true) => Some(CoordinateMap.Planar.Unpinned(quad, context.Extent, Resampling.Sampling, Resampling.Edges)),
            }
            select pinned.Map(input.Through);
 }

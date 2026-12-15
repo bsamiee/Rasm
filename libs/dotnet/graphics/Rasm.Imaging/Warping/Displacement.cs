@@ -59,9 +59,11 @@ public closed record GlassSurface {
 
     // --- [REFRACTION]
 
+    public bool Falls => this is Raindrops { Fall: not 0f };
+
     public PixelPass Pass(
         PixelPass input, PixelExtent extent, ShortSideLength scale, float strength, ShortSideLength smoothness, Option<ShortSideLength> blur, float time, HashSeed seed, Sampling sampling, WrapMode wrap) {
-        PixelPass.Generated surface = new(extent, new ProceduralField.Surface(this, scale, this is Raindrops { Fall: not 0f } ? time : 0f, seed));
+        PixelPass.Generated surface = new(extent, new ProceduralField.Surface(this, scale, Falls ? time : 0f, seed));
         return BlendingMode.Normal.Composite(
             input,
             new PixelPass.Warped(

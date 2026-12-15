@@ -13,5 +13,5 @@ public sealed record GradientMapping(ColorRamp Ramp) : IEffect<GradientMapping> 
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
         => RampTable.Of(Ramp, context.Working, RampSampling.Endpoint)
-            .Map(table => Some<PixelPass>(new PixelPass.Point(input, new ColorTransform.Ramp(table, context.Working, context.Signal.Encode))));
+            .Map(table => input.Transformed(new ColorTransform.Ramp(table, context.Working, context.Signal.Encode)));
 }

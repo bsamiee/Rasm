@@ -135,6 +135,9 @@ public closed record CoordinateMap {
 
         public static Planar Pinned(FrameQuad quad, PixelExtent source, Sampling sampling, (WrapMode Across, WrapMode Down) wrap)
             => new(quad.Inverse * Matrix4x4.CreateScale(source.Width, source.Height, 1f), sampling, wrap);
+
+        public static Planar Unpinned(FrameQuad quad, PixelExtent frame, Sampling sampling, (WrapMode Across, WrapMode Down) wrap)
+            => new(Matrix4x4.CreateScale(1f / frame.Width, 1f / frame.Height, 1f) * quad.Homography, sampling, wrap);
     }
 
     public sealed record Reprojection(Projection Output, Projection Input, Quaternion Turn, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap) : CoordinateMap(Sampling, Wrap) {

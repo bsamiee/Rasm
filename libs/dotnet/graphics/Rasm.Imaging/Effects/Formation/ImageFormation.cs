@@ -19,7 +19,7 @@ public sealed record CurveControls(
     Vector3 Inset = default,
     Vector3 Rotation = default) : IDomains<CurveControls> {
     public static Seq<DomainRule<CurveControls>> Domains { get; } = [
-        DomainRule.Of((CurveControls state) => state.Basis, static _ => [None, .. Gamut.Known.Map(static gamut => Some(gamut))]),
+        DomainRule.Of((CurveControls state) => state.Basis, static _ => Gamut.Known),
         .. Seq<(Expression<Func<CurveControls, Vector3>> Member, Scale Limit)>(
                 (state => state.Inset, Scale.Free.Within(0d, 0.9d)),
                 (state => state.Rotation, Scale.Free.Within(-0.785d, 0.785d)))
@@ -123,7 +123,7 @@ public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Devi
     public static ImageFormation Default { get; } = new(new ToneMapping.AgXView());
 
     public static Seq<DomainRule<ImageFormation>> Domains { get; } =
-        [DomainRule.Of((ImageFormation state) => state.Device, static _ => [None, .. DisplayDevice.Items.Map(static device => Some(device))])];
+        [DomainRule.Of((ImageFormation state) => state.Device, static _ => DisplayDevice.Items)];
 
     public static Seq<(string Name, ImageFormation State)> Looks { get; } =
         ((Seq<(string Name, ToneMapping View)>)[
@@ -135,11 +135,8 @@ public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Devi
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) {
         DisplayDevice device = Device.IfNone(context.Display);
-        return View.Transform(context.Working, device).Map(view => Some<PixelPass>(new PixelPass.Point(input, view.Formed(context.Encoding, device.Encoding))));
+        return View.Transform(context.Working, device).Map(view => input.Transformed(view.Formed(context.Encoding, device.Encoding)));
     }
 
-    public EffectContext After(float mix, EffectContext context) {
-        DisplayDevice device = Device.IfNone(context.Display);
-        return context with { Display = device, Working = device.Encoding.Gamut, Signal = device.Encoding.Transfer };
-    }
+    public EffectContext After(float mix, EffectContext context) => context.Shown(Device.IfNone(context.Display));
 }

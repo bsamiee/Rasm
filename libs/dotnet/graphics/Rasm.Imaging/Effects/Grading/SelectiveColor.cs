@@ -21,5 +21,11 @@ public sealed record SelectiveColor(
         [DomainRule.Of((SelectiveColor state) => state.Shift, static _ => Scale.Angle.Within(-double.Pi, double.Pi) with { Curve = new ScaleCurve.Periodic(double.Tau) })];
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => Range.Graded(GradingStyle.Linear, context.Working, (float)Shift.Revolutions, Saturation, Exposure).Map(PixelPass (graded) => new PixelPass.Point(input, graded));
+        => input.Transformed(Range.Graded(GradingStyle.Linear, context.Working, (float)Shift.Revolutions, Saturation, Exposure));
+}
+
+public sealed record HueIsolation(HueRange Range) : IEffect<HueIsolation> {
+    public static HueIsolation Default { get; } = new(HueRange.Open);
+
+    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) => input.Transformed(Range.Isolated(GradingStyle.Linear, context.Working));
 }

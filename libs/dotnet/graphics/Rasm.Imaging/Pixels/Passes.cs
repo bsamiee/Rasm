@@ -167,6 +167,8 @@ public closed class PixelPass {
 
     public PixelPass Graded(ColorTransform grade, float amount = 1f) => BlendingMode.Normal.Mixed(this, new Point(this, grade), amount, []).IfNone(this);
 
+    public Option<PixelPass> Transformed(Option<ColorTransform> transform) => transform.Map(PixelPass (held) => new Point(this, held));
+
     public PixelPass Recolored(PixelPass color) => new Positional(color.WithAlpha(this), new PositionalOperation.Premultiply());
 
     public PixelPass Through(CoordinateMap map) => new Warped(this, [new WarpSample(map, Vector4.One)]);
