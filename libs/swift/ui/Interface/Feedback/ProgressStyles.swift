@@ -9,6 +9,16 @@ public enum MeterLabelLayout: Hashable, Sendable {
     case inline
 }
 
+public enum MeterForm: Hashable, Sendable {
+    case track
+    case rule
+}
+
+public enum MeterCurrency: Hashable, Sendable {
+    case live
+    case previous
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct MeterSegment<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
@@ -25,11 +35,25 @@ public struct MeterSegment<ID: Hashable & Sendable>: Identifiable, Equatable, Se
     }
 }
 
+public struct MeterInset: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let value: Double
+    public let tint: AdaptiveColor
+
+    public init(id: String, value: Double, tint: AdaptiveColor) {
+        self.id = id
+        self.value = min(1, value.nonnegative)
+        self.tint = tint
+    }
+}
+
 public struct ProgressMetrics: Equatable, Hashable, Sendable {
     public static let standard = Self()
 
     public var trackThickness: CGFloat?
     public var trackCapHeightScale: CGFloat
+    public var insetThicknessScale: CGFloat
+    public var previousDash: [CGFloat]
     public var idealTrackWidth: CGFloat?
     public var ringLineWidth: CGFloat?
     public var legendSwatchCapHeightScale: CGFloat
@@ -40,12 +64,14 @@ public struct ProgressMetrics: Equatable, Hashable, Sendable {
     public var indeterminateRingArcFraction: Double
 
     public init(
-        trackThickness: CGFloat? = nil, trackCapHeightScale: CGFloat = 0.5, idealTrackWidth: CGFloat? = nil, ringLineWidth: CGFloat? = nil, legendSwatchCapHeightScale: CGFloat = 0.5,
-        indeterminateTrackPeriod: TimeInterval = 1.5, indeterminateTrackRestPhase: Double = 0.5, indeterminateTrackSegmentScale: CGFloat = 1.0 / 3.0, indeterminateRingPeriod: TimeInterval = 1.2,
-        indeterminateRingArcFraction: Double = 0.28
+        trackThickness: CGFloat? = nil, trackCapHeightScale: CGFloat = 0.5, insetThicknessScale: CGFloat = 0.5, previousDash: [CGFloat] = [1, 2], idealTrackWidth: CGFloat? = nil,
+        ringLineWidth: CGFloat? = nil, legendSwatchCapHeightScale: CGFloat = 0.5, indeterminateTrackPeriod: TimeInterval = 1.5, indeterminateTrackRestPhase: Double = 0.5,
+        indeterminateTrackSegmentScale: CGFloat = 1.0 / 3.0, indeterminateRingPeriod: TimeInterval = 1.2, indeterminateRingArcFraction: Double = 0.28
     ) {
         self.trackThickness = trackThickness?.positive
         self.trackCapHeightScale = trackCapHeightScale.positive ?? 0.5
+        self.insetThicknessScale = insetThicknessScale.positive ?? 0.5
+        self.previousDash = previousDash.filter { $0.positive != nil }
         self.idealTrackWidth = idealTrackWidth?.positive
         self.ringLineWidth = ringLineWidth?.positive
         self.legendSwatchCapHeightScale = legendSwatchCapHeightScale.positive ?? 0.5
@@ -89,8 +115,11 @@ struct MeterReading: Equatable, Sendable {
 }
 
 private struct MeterOptions {
+    let form: MeterForm
     let thickness: CGFloat?
     let tone: Palette.Role
+    let insets: [MeterInset]
+    let currency: MeterCurrency
     let thresholds: KeyValuePairs<Palette.Role, Double>
     let labels: MeterLabelLayout
 }
@@ -108,17 +137,31 @@ extension BinaryFloatingPoint {
     fileprivate var positive: Self? { isFinite && self > 0 ? self : nil }
 }
 
-extension ProgressViewStyleConfiguration { fileprivate var fraction: Double? { fractionCompleted.flatMap { fraction in fraction.isFinite ? min(1, max(0, fraction)) : nil } } }
-
-extension GaugeStyle where Self == MeterStyle {
-    public static func meter(thickness: CGFloat? = nil, tone: Palette.Role = .accent, thresholds: KeyValuePairs<Palette.Role, Double> = [:], labels: MeterLabelLayout = .stacked) -> Self {
-        Self(options: MeterOptions(thickness: thickness?.positive, tone: tone, thresholds: thresholds, labels: labels))
+extension MeterForm {
+    fileprivate var outline: AnyShape {
+        switch self {
+        case .track: AnyShape(Capsule())
+        case .rule: AnyShape(Rectangle())
+        }
     }
 }
 
+extension ProgressViewStyleConfiguration { fileprivate var fraction: Double? { fractionCompleted.flatMap { fraction in fraction.isFinite ? min(1, max(0, fraction)) : nil } } }
+
+extension GaugeStyle where Self == MeterStyle {
+    public static func meter(
+        _ form: MeterForm = .track, thickness: CGFloat? = nil, tone: Palette.Role = .accent, insets: [MeterInset] = [], currency: MeterCurrency = .live,
+        thresholds: KeyValuePairs<Palette.Role, Double> = [:], labels: MeterLabelLayout = .stacked
+    ) -> Self { Self(options: MeterOptions(form: form, thickness: thickness?.positive, tone: tone, insets: insets, currency: currency, thresholds: thresholds, labels: labels)) }
+}
+
 extension ProgressViewStyle {
-    public static func meter(thickness: CGFloat? = nil, tone: Palette.Role = .accent, thresholds: KeyValuePairs<Palette.Role, Double> = [:], labels: MeterLabelLayout = .stacked) -> Self
-    where Self == MeterProgressViewStyle { Self(options: MeterOptions(thickness: thickness?.positive, tone: tone, thresholds: thresholds, labels: labels)) }
+    public static func meter(
+        _ form: MeterForm = .track, thickness: CGFloat? = nil, tone: Palette.Role = .accent, insets: [MeterInset] = [], currency: MeterCurrency = .live,
+        thresholds: KeyValuePairs<Palette.Role, Double> = [:], labels: MeterLabelLayout = .stacked
+    ) -> Self where Self == MeterProgressViewStyle {
+        Self(options: MeterOptions(form: form, thickness: thickness?.positive, tone: tone, insets: insets, currency: currency, thresholds: thresholds, labels: labels))
+    }
 
     public static func segmented<ID>(_ segments: [MeterSegment<ID>], capacity: Double? = nil, showsLegend: Bool = true) -> Self where Self == SegmentedProgressViewStyle<ID> {
         Self(segments: segments.uniqued(on: \.id), capacity: capacity, showsLegend: showsLegend)
@@ -195,7 +238,7 @@ public struct SegmentedProgressViewStyle<ID: Hashable & Sendable>: ProgressViewS
                         Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
                     }.font(theme.typography.caption).foregroundStyle(theme.colors.warning).accessibilityElement(children: .combine).accessibilityValue(Text(.warning)) : nil
             }
-            MeterTrack(thickness: nil) { size in
+            MeterTrack(form: .track, thickness: nil) { size in
                 let ends = reading.pixelBoundaries(totalPixels: size.width / pixelLength)
                 HStack(spacing: 0) {
                     ForEach(Array(zip(segments, zip([0] + ends, ends))), id: \.0.id) { segment, span in
@@ -273,31 +316,41 @@ private struct Meter<Label: View, Value: View>: View {
     @Environment(\.progressMetrics) private var metrics
     @Environment(\.controlSize) private var controlSize
     @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.pixelLength) private var pixelLength
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.labelsVisibility) private var labelsVisibility
+
+    private var tone: AdaptiveColor {
+        let reached = fraction.flatMap { fraction in options.thresholds.filter { _, threshold in (0...fraction).contains(threshold) }.max { lhs, rhs in lhs.value < rhs.value } }
+        return theme.colors[reached?.key ?? options.tone]
+    }
 
     var body: some View {
-        let role = MeterStyle.labelRole(for: controlSize)
-        let track = MeterTrack(thickness: options.thickness) { size in
-            switch fraction {
-            case let fraction?:
-                let reached = options.thresholds.filter { _, threshold in (0...fraction).contains(threshold) }.max { lhs, rhs in lhs.value < rhs.value }
-                let edge = VerticalTextMetrics.snappedToPixel(size.width * fraction, pixelLength: pixelLength)
-                Capsule().fill(theme.colors[reached?.key ?? options.tone]).frame(width: fraction == 1 ? size.width : min(edge, size.width))
-            case nil:
-                AmbientCycle(period: metrics.indeterminateTrackPeriod, rest: metrics.indeterminateTrackRestPhase) { phase in
-                    let markWidth = min(size.width, max(size.width * metrics.indeterminateTrackSegmentScale, size.height))
-                    Capsule().fill(theme.colors[options.tone]).frame(width: markWidth).offset(x: ((size.width + markWidth) * phase - markWidth) * (layoutDirection == .rightToLeft ? -1 : 1))
+        let track = VStack(spacing: theme.spacing.xxs * metrics.insetThicknessScale) {
+            MeterTrack(form: options.form, thickness: options.thickness) { size in
+                switch fraction {
+                case let fraction?: MeterFill(form: options.form, currency: options.currency, fraction: fraction, tint: tone, size: size)
+                case nil:
+                    AmbientCycle(period: metrics.indeterminateTrackPeriod, rest: metrics.indeterminateTrackRestPhase) { phase in
+                        let markWidth = min(size.width, max(size.width * metrics.indeterminateTrackSegmentScale, size.height))
+                        MeterFill(form: options.form, currency: .live, fraction: 1, tint: tone, size: CGSize(width: markWidth, height: size.height)).offset(
+                            x: ((size.width + markWidth) * phase - markWidth) * (layoutDirection == .rightToLeft ? -1 : 1))
+                    }
                 }
             }
-        }.motionAnimation(.snappy, value: fraction, fallback: .cut).accessibilityHidden(true)
-        let labels = ReadingLabels(label: label, value: value, axis: .horizontal, role: role)
+            ForEach(options.insets) { inset in
+                MeterTrack(form: options.form, thickness: options.thickness, scale: metrics.insetThicknessScale) { size in
+                    MeterFill(form: options.form, currency: options.currency, fraction: inset.value, tint: inset.tint, size: size)
+                }.environment(\.meterTrackStyle, AnyShapeStyle(.clear))
+            }
+        }.motionAnimation(.snappy, value: [fraction] + options.insets.map(\.value), fallback: .cut).accessibilityHidden(true)
+        let labels = ReadingLabels(label: label, value: value, axis: .horizontal, role: MeterStyle.labelRole(for: controlSize))
         let stacked = VStack(alignment: .leading, spacing: theme.spacing.xs) {
             labels
             track
         }
-        switch options.labels {
-        case .inline where !dynamicTypeSize.isAccessibilitySize:
+        switch (labelsVisibility, options.labels) {
+        case (.hidden, _): track
+        case (_, .inline) where !dynamicTypeSize.isAccessibilitySize:
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: theme.spacing.sm) {
                     labels.renderedLabel
@@ -307,6 +360,33 @@ private struct Meter<Label: View, Value: View>: View {
                 stacked
             }
         default: stacked
+        }
+    }
+}
+
+private struct MeterFill: View {
+    let form: MeterForm
+    let currency: MeterCurrency
+    let fraction: Double
+    let tint: AdaptiveColor
+    let size: CGSize
+
+    @Environment(\.progressMetrics) private var metrics
+    @Environment(\.pixelLength) private var pixelLength
+
+    var body: some View {
+        let edge = max(fraction > 0 ? size.height : 0, VerticalTextMetrics.snappedToPixel(size.width * fraction, pixelLength: pixelLength))
+        let dash = currency == .previous ? metrics.previousDash : []
+        HorizontalLine().stroke(tint, style: StrokeStyle(lineWidth: size.height, lineCap: form == .track && dash.isEmpty ? .round : .butt, dash: dash)).clipShape(form.outline).frame(
+            width: fraction == 1 ? size.width : min(edge, size.width))
+    }
+}
+
+private struct HorizontalLine: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
         }
     }
 }
@@ -352,7 +432,9 @@ private struct ReadingLabels<Label: View, Value: View>: View {
 }
 
 private struct MeterTrack<Fill: View>: View {
+    let form: MeterForm
     let thickness: CGFloat?
+    var scale: CGFloat = 1
     @ContentBuilder let fill: (CGSize) -> Fill
 
     @Environment(\.theme) private var theme
@@ -361,14 +443,20 @@ private struct MeterTrack<Fill: View>: View {
     @Environment(\.controlSize) private var controlSize
     @Environment(\.fontResolutionContext) private var fontContext
     @Environment(\.pixelLength) private var pixelLength
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var natural: CGFloat {
+        switch form {
+        case .track: theme.typography.opticalCapHeight(for: MeterStyle.labelRole(for: controlSize), in: fontContext) * metrics.trackCapHeightScale
+        case .rule: theme.spacing.xxs
+        }
+    }
 
     var body: some View {
-        let role = MeterStyle.labelRole(for: controlSize)
-        let natural = theme.typography.opticalCapHeight(for: role, in: fontContext) * metrics.trackCapHeightScale
-        let height = max(pixelLength, VerticalTextMetrics.snappedToPixel(thickness ?? metrics.trackThickness ?? natural, pixelLength: pixelLength))
-        GeometryReader { geometry in fill(geometry.size).frame(maxWidth: .infinity, alignment: .leading) }.background(trackStyle).clipShape(Capsule()).frame(
-            idealWidth: metrics.idealTrackWidth ?? theme.spacing.xxl * 4
-        ).frame(height: height)
+        let height = max(pixelLength, VerticalTextMetrics.snappedToPixel((thickness ?? metrics.trackThickness ?? natural) * scale, pixelLength: pixelLength))
+        GeometryReader { geometry in fill(geometry.size).frame(maxWidth: .infinity, alignment: .leading) }.background(alignment: .bottom) {
+            Rectangle().fill(trackStyle).frame(height: form == .track ? nil : hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast))
+        }.clipShape(form.outline).frame(idealWidth: metrics.idealTrackWidth ?? theme.spacing.xxl * 4).frame(height: height)
     }
 }
 

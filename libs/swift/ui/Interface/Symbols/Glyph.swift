@@ -93,6 +93,17 @@ public struct GlyphMetrics: Equatable, Hashable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension SymbolSource {
+    var image: Image? {
+        switch self {
+        case .system(let symbol): symbol.resolved.image
+        case .resource(let resource): Image(resource)
+        case .image(let image): image
+        case .drawing, .file, .contentType: nil
+        }
+    }
+}
+
 extension EnvironmentValues { @Entry public var glyphMetrics: GlyphMetrics = .standard }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

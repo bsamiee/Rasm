@@ -119,20 +119,29 @@ public struct OptionItem<ID: Hashable & Sendable>: Identifiable, Equatable, Send
     public let title: LocalizedStringResource
     public let subtitle: LocalizedStringResource?
     public let keywords: [String]
-    public let systemImage: String?
+    public let icon: SymbolSource?
     public let isDisabled: Bool
     public let children: [Self]?
 
-    public init(
-        id: ID, title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, keywords: [String] = [], systemImage: String? = nil, isDisabled: Bool = false, children: [Self]? = nil
-    ) {
+    public init(id: ID, title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, keywords: [String] = [], icon: SymbolSource? = nil, isDisabled: Bool = false, children: [Self]? = nil)
+    {
         self.id = id
         self.title = title
         self.subtitle = subtitle
         self.keywords = keywords
-        self.systemImage = systemImage
+        self.icon = icon
         self.isDisabled = isDisabled
         self.children = children
+    }
+
+    func disabled(_ isDisabled: Bool) -> Self { Self(id: id, title: title, subtitle: subtitle, keywords: keywords, icon: icon, isDisabled: isDisabled, children: children) }
+
+    @MainActor var label: Label<Text, Glyph?> {
+        Label {
+            Text(title)
+        } icon: {
+            icon.map { Glyph($0) }
+        }
     }
 }
 
@@ -169,10 +178,6 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
     @State private var expanded: Set<ID> = []
     @State private var highlightedID: ID?
     @State private var comboFocused = false
-    @State private var segmentFrames: [ID: CGRect] = [:]
-    @State private var segmentPreview: ID?
-    @Namespace private var segmentTrack
-    @FocusState private var focusedSegment: ID?
     @FocusState private var triggerFocused: Bool
 
     private var dropdownPresentation: Binding<Bool> { Binding(get: { dropdown == .open }, set: { shown in dropdown = shown ? .open : dropdown == .open ? .closed : dropdown }) }
@@ -286,13 +291,12 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
     }
 
     @ContentBuilder private var segmented: some View {
-        let shape = theme.surfaceShape(.control)
         switch selection {
         case .single(let binding) where hierarchy.rows[binding.wrappedValue]?.isBranch == false:
             Picker(selection: Binding(get: { binding.wrappedValue }, set: { id, transaction in activate(id, transaction: transaction) })) {
                 ForEach(leaves) { item in
                     HStack {
-                        optionLabel(item)
+                        item.label
                         accessory(item)
                     }.tag(item.id).disabled(!canActivate(item))
                 }
@@ -300,63 +304,14 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
                 Text(title)
             }.pickerStyle(.segmented).labelsHidden()
         case .single, .optional, .multiple:
-            let track = segmentTrack
-            let items = leaves
-            let eligible = items.filter(canActivate).map(\.id)
-            HStack(spacing: theme.spacing.xxs) {
-                ForEach(items) { item in
-                    let selected = selection.isSelected(item.id)
-                    let previewed = segmentPreview == item.id
-                    Button {
-                        activate(item.id)
-                    } label: {
-                        HStack(spacing: theme.spacing.xxs) {
-                            optionLabel(item)
-                            accessory(item)
-                        }.font(theme.typography.callout).lineLimit(1).foregroundStyle(selected ? theme.colors.primary : theme.colors.secondary).padding(.horizontal, theme.spacing.sm).padding(
-                            .vertical, theme.spacing.xs
-                        ).surface(selected ? .selection(strength: .selected) : previewed ? .selection(strength: .highlight) : .opaque(.canvas), in: shape).focusVisibleRing(
-                            isFocused: focusedSegment == item.id, in: shape)
-                    }.buttonStyle(.plain).focused($focusedSegment, equals: item.id).focusEffectDisabled().disabled(!canActivate(item)).accessibilityAddTraits(selected ? .isSelected : [])
-                        .onGeometryChange(for: CGRect.self) { proxy in
-                            proxy.frame(in: .named(track))
-                        } action: { frame in
-                            segmentFrames[item.id] = frame
-                        }.onDisappear { segmentFrames[item.id] = nil }
+            TabRow(title, items: leaves.map { item in item.disabled(!canActivate(item)) }, selection: selection) { item in
+                HStack(spacing: theme.spacing.xxs) {
+                    item.label
+                    accessory(item)
                 }
-            }.padding(theme.spacing.xxs).coordinateSpace(.named(track)).surface(.control(), in: shape).pointerDrag(
-                Drag.Configuration(axisLock: .horizontal), coordinateSpace: .named(track), isEnabled: !eligible.isEmpty
-            ) { transition in
-                let target = transition.sample.flatMap { sample in
-                    eligible.contains { segmentFrames[$0]?.contains(sample.startLocation) == true } ? eligible.first { segmentFrames[$0]?.contains(sample.location) == true } : nil
-                }
-                switch transition.phase {
-                case .active: segmentPreview = target
-                case .ended:
-                    segmentPreview = nil
-                    switch target {
-                    case let id?:
-                        focusedSegment = id
-                        activate(id)
-                    case nil: break
-                    }
-                case .cancelled: segmentPreview = nil
-                case .idle, .pending: break
-                }
-            }.onRovingMoveCommand(axes: .horizontal) { delta in
-                let next: ID? =
-                    switch delta {
-                    case .left: RovingFocus.step(in: eligible, current: focusedSegment, offset: -1)
-                    case .right: RovingFocus.step(in: eligible, current: focusedSegment, offset: 1)
-                    case .home: eligible.first
-                    case .end: eligible.last
-                    default: nil
-                    }
-                return next.map { id in
-                    focusedSegment = id
-                    return true
-                } ?? false
-            }.motionAnimation(.micro, value: selection.selectedIDs).accessibilityElement(children: .contain).accessibilityLabel(Text(title))
+            } mark: { _ in
+                EmptyView()
+            }.transformEnvironment(\.tabRowStyle) { style in style.distribution = .fitted }
         }
     }
 
@@ -396,18 +351,10 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
     private func radioRowLabel(_ item: OptionItem<ID>) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: theme.spacing.xxs) {
-                optionLabel(item).font(theme.typography.body)
+                item.label.font(theme.typography.body)
                 item.subtitle.map { Text($0).font(theme.typography.caption).foregroundStyle(theme.colors.secondary) }
             }
             accessory(item)
-        }
-    }
-
-    private func optionLabel(_ item: OptionItem<ID>) -> some View {
-        Label {
-            Text(item.title)
-        } icon: {
-            item.systemImage.map { Image(systemName: $0).accessibilityHidden(true) }
         }
     }
 
@@ -512,7 +459,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
         return FlowLayout(spacing: theme.spacing.xs, lineSpacing: theme.spacing.xs) {
             ForEach(selected) { item in
                 let remove: @MainActor () -> Void = { activate(item.id) }
-                Badge(Text(item.title), tone: .accent, isSelected: true, onRemove: canActivate(item) ? remove : nil) { item.systemImage.map { Image(systemName: $0).accessibilityHidden(true) } }
+                Badge(Text(item.title), tone: .accent, isSelected: true, onRemove: canActivate(item) ? remove : nil) { item.icon.map { Glyph($0) } }
             }
         }
     }
@@ -548,7 +495,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
                 CollectionRow(Text(item.title), subtitle: item.subtitle.map { Text($0) }, isSelected: selected, isHighlighted: highlighted) {
                     HStack(spacing: theme.spacing.xs) {
                         Image(systemName: "checkmark").font(theme.typography.caption).foregroundStyle(theme.colors.accent).opacity(selected ? 1 : 0).accessibilityHidden(true)
-                        item.systemImage.map { Image(systemName: $0).font(theme.typography.callout).accessibilityHidden(true) }
+                        item.icon.map { Glyph($0).font(theme.typography.callout) }
                     }
                 } accessory: {
                     accessory(item)
@@ -608,7 +555,7 @@ private struct OptionMenuRows<ID: Hashable & Sendable>: View {
         Label {
             Text(item.title)
         } icon: {
-            (selected ? "checkmark" : item.systemImage).map { Image(systemName: $0).accessibilityHidden(true) }
+            selected ? Image(systemName: "checkmark") : item.icon?.image
         }
     }
 }
