@@ -1,11 +1,12 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Xml.Linq;
-using Eto.Drawing;
-using Rasm.RhinoCommon;
+using System.Drawing;
+using Rasm.Data.Files;
+using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
-using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.UI.Rows;
+using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Testing;
 
@@ -17,19 +18,20 @@ namespace Rasm.Rhino.Rui.Tests;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public abstract class FixturePlugIn : IDefined<PlugInDefinition> {
-    private static readonly Command<Macro>.Run s_run = new(
-        new CommandAppearance("SampleRun", "Sample Run") {
+    private static readonly CommandItem<Macro>.Run s_run = new(
+        new Presentation("SampleRun") {
+            Caption = "Sample Run",
             Help = Some("Run the sample command"),
-            Icon = Some(new IconResource(typeof(IconResource).Assembly, "presets.svg")),
+            Icon = Some<IconResource>(new IconResource.Embedded(typeof(IconResource).Assembly, "presets.svg")),
         },
         new Macro("SampleCommand", []));
 
-    private static readonly ToolbarRow s_bar = new(new CommandAppearance("SampleBar", "Sample Bar"), [[s_run]]);
+    private static readonly Toolbar s_bar = new(new Presentation("SampleBar") { Caption = "Sample Bar" }, [[s_run]]);
 
     static PlugInDefinition IDefined<PlugInDefinition>.Definition { get; } = new() {
         Toolbars = Some(new RuiFile {
             Toolbars = [s_bar],
-            Groups = [new ToolbarGroupRow(new CommandAppearance("SampleGroup", "Sample Group"), IterableNE.create(new ToolbarTab(s_bar)))],
+            Containers = [new ToolbarContainer(new Presentation("SampleGroup") { Caption = "Sample Group" }, IterableNE.create(new ToolbarTab(s_bar)))],
         }),
     };
 }
@@ -40,7 +42,7 @@ public sealed class DerivedFixturePlugIn : FixturePlugIn {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class RuiFilesTests(Fixtures fixtures) {
+public sealed class RuiDocumentTests(Fixtures fixtures) {
 
     // --- [TRANSLATIONS]
 
@@ -65,44 +67,45 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
         Assembly assembly = typeof(FixturePlugIn).Assembly;
         Guid plugInId = Guid.Parse(Assert.IsType<GuidAttribute>(assembly.GetCustomAttribute<GuidAttribute>()).Value);
 
-        IconResource icon = new(typeof(IconResource).Assembly, "presets.svg");
-        Command<Macro>.Run alternate = new(new CommandAppearance("AltCmd", "Alternate"), new Macro("AltCommand", []));
-        Command<Macro>.Run primary = new(
-            new CommandAppearance("PrimaryCmd", "Primary Action") {
+        IconResource icon = new IconResource.Embedded(typeof(IconResource).Assembly, "presets.svg");
+        CommandItem<Macro>.Run alternate = new(new Presentation("AltCmd") { Caption = "Alternate" }, new Macro("AltCommand", []));
+        CommandItem<Macro>.Run primary = new(
+            new Presentation("PrimaryCmd") {
+                Caption = "Primary Action",
                 Help = Some("Help text"),
                 Icon = Some(icon),
                 Display = Some(ButtonDisplay.IconAndText),
             },
-            new Macro("PrimaryCommand", [new ScriptStep.Literal(new ScriptValue.Named("All"))])) { Alternate = Some(alternate) };
-        Command<Macro>.Run choiceA = new(new CommandAppearance("ChoiceA", "Choice A") { Platforms = RuiPlatforms.Windows }, new Macro("CmdA", []));
-        Command<Macro>.Run choiceB = new(new CommandAppearance("ChoiceB", "Choice B"), new Macro("CmdB", []));
-        Command<Macro>.Choice flyoutChoice = new(new CommandAppearance("FlyoutChoice", "Choices"), [choiceA, choiceB]);
-        Command<Macro>.Menu subMenu = new(new CommandAppearance("FlyoutMenu", "More"), [[choiceB]]) { Primary = Some(choiceB) };
+            new Macro("PrimaryCommand", [new MacroStep.Literal(new ScriptValue.Named("All"))])) { Alternate = Some(alternate) };
+        CommandItem<Macro>.Run choiceA = new(new Presentation("ChoiceA") { Caption = "Choice A", Platforms = HostPlatforms.Windows }, new Macro("CmdA", []));
+        CommandItem<Macro>.Run choiceB = new(new Presentation("ChoiceB") { Caption = "Choice B" }, new Macro("CmdB", []));
+        CommandItem<Macro>.Choice flyoutChoice = new(new Presentation("FlyoutChoice") { Caption = "Choices" }, [choiceA, choiceB]);
+        CommandItem<Macro>.Menu subMenu = new(new Presentation("FlyoutMenu") { Caption = "More" }, [[choiceB]]) { Primary = Some(choiceB) };
 
-        ToolbarRow mainBar = new(new CommandAppearance("MainBar", "Main Bar") { Display = Some(ButtonDisplay.Icon) }, [[primary], [flyoutChoice, subMenu]]);
-        ToolbarRow sideBar = new(new CommandAppearance("SideBar", "Side Bar"), [[choiceB]]);
-        ToolbarRow detailBar = new(new CommandAppearance("DetailBar", "Details"), [[choiceB]]);
-        ToolbarGroupRow detailGroup = new(new CommandAppearance("DetailGroup", "Detail Group"), IterableNE.create(new ToolbarTab(detailBar)));
-        ToolbarGroupRow sideGroup = new(new CommandAppearance("SideGroup", "Side Group") { Platforms = RuiPlatforms.Mac },
+        Toolbar mainBar = new(new Presentation("MainBar") { Caption = "Main Bar", Display = Some(ButtonDisplay.Icon) }, [[primary], [flyoutChoice, subMenu]]);
+        Toolbar sideBar = new(new Presentation("SideBar") { Caption = "Side Bar" }, [[choiceB]]);
+        Toolbar detailBar = new(new Presentation("DetailBar") { Caption = "Details" }, [[choiceB]]);
+        ToolbarContainer detailGroup = new(new Presentation("DetailGroup") { Caption = "Detail Group" }, IterableNE.create(new ToolbarTab(detailBar)));
+        ToolbarContainer sideGroup = new(new Presentation("SideGroup") { Caption = "Side Group", Platforms = HostPlatforms.Mac },
             IterableNE.create(new ToolbarTab(sideBar) { Sidebar = Some(detailGroup) }));
-        ToolbarGroupRow mainGroup = new(new CommandAppearance("MainGroup", "Main Group"), IterableNE.create(new ToolbarTab(mainBar) { Sidebar = Some(sideGroup) })) {
-            Placement = new ToolbarPlacement.Floating(ToolbarSide.Left, Some(new Rectangle(12, 24, 300, 120))),
-            HideSingleTab = true,
+        ToolbarContainer mainGroup = new(new Presentation("MainGroup") { Caption = "Main Group" }, IterableNE.create(new ToolbarTab(mainBar) { Sidebar = Some(sideGroup) })) {
+            Placement = new ToolbarPlacement.Floating(DockSide.Left) { Bounds = Some(new Rectangle(12, 24, 300, 120)) },
+            HidesSingleTab = true,
             Selected = Some(mainBar),
         };
-        ToolbarGroupRow reusedGroup = new(new CommandAppearance("ReusedGroup", "Reused Group"), IterableNE.create(new ToolbarTab(mainBar)));
+        ToolbarContainer reusedGroup = new(new Presentation("ReusedGroup") { Caption = "Reused Group" }, IterableNE.create(new ToolbarTab(mainBar)));
         MenuExtension extension = MenuExtension.Of(["Tools", "Sample"], [[choiceA], [choiceB]])
-            .ThrowIfFail() with { Platforms = RuiPlatforms.Mac };
+            .ThrowIfFail() with { Platforms = HostPlatforms.Mac };
 
         RuiFile declared = new() {
             Toolbars = [mainBar],
-            Groups = [mainGroup, reusedGroup],
+            Containers = [mainGroup, reusedGroup],
             Extensions = [extension],
             Menus = [subMenu],
         };
 
-        XDocument first = RuiFiles.Document(assembly, declared, []).ThrowIfFail();
-        XDocument second = RuiFiles.Document(assembly, declared, []).ThrowIfFail();
+        XDocument first = RuiDocument.Of(assembly, declared, []).ThrowIfFail();
+        XDocument second = RuiDocument.Of(assembly, declared, []).ThrowIfFail();
         Assert.True(XNode.DeepEquals(first, second));
 
         XElement root = Assert.IsType<XElement>(first.Root);
@@ -117,7 +120,7 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
         XElement[] items = [.. mainBarXml.Elements("tool_bar_item")];
         Assert.Equal(5, items.Length);
         Assert.Equal("spacer", items[1].Attribute("button_style")?.Value);
-        Assert.All(items[2..4], static item => Assert.Equal("float_to_top", item.Element("link")?.Attribute("style")?.Value));
+        Assert.All(items[2..4], static item => Assert.Equal("floattotop", item.Element("link")?.Attribute("style")?.Value));
         Assert.Equal(items[2].Element("link")?.Value, items[3].Element("link")?.Value);
         Assert.Equal("normal", items[4].Element("link")?.Attribute("style")?.Value);
 
@@ -166,7 +169,6 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
         Assert.Equal("! _PrimaryCommand _All", primaryMacro.Element("script")?.Value);
         Assert.Equal("Hauptaktion", primaryMacro.Element("text")?.Element("locale_1031")?.Value);
         Assert.Equal("Hilfetext", primaryMacro.Element("tooltip")?.Element("locale_1031")?.Value);
-        Assert.Equal("Hilfetext", primaryMacro.Element("help_text")?.Element("locale_1031")?.Value);
 
         XElement iconXml = Assert.Single(root.Element("icons")?.Elements("icon") ?? []);
         Assert.Equal("presets.svg", iconXml.Attribute("name")?.Value);
@@ -178,34 +180,34 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
     [Fact]
     public void DocumentRefusesDynamicEnabledOrMarkedToolbarCommandsAsUnsupported() {
         Assembly assembly = typeof(FixturePlugIn).Assembly;
-        RowRule rule = new(static _ => IO.pure(value: true));
+        ItemRule rule = new(static _ => IO.pure(value: true));
 
-        Command<Macro>.Run enabledRun = new(new CommandAppearance("EnabledCmd", "Enabled"), new Macro("Cmd", [])) { Enabled = Some(rule) };
-        Command<Macro>.Run markedRun = new(new CommandAppearance("MarkedCmd", "Marked"), new Macro("Cmd", [])) { Marked = Some(rule) };
-        Command<Macro>.Run alternateMarked = new(new CommandAppearance("OuterCmd", "Outer"), new Macro("Cmd", [])) { Alternate = Some(markedRun) };
+        CommandItem<Macro>.Run enabledRun = new(new Presentation("EnabledCmd") { Caption = "Enabled" }, new Macro("Cmd", [])) { Enabled = Some(rule) };
+        CommandItem<Macro>.Run markedRun = new(new Presentation("MarkedCmd") { Caption = "Marked" }, new Macro("Cmd", [])) { Marked = Some(rule) };
+        CommandItem<Macro>.Run alternateMarked = new(new Presentation("OuterCmd") { Caption = "Outer" }, new Macro("Cmd", [])) { Alternate = Some(markedRun) };
 
-        _ = Expect.FailedReason(RuiFiles.Document(assembly, new RuiFile { Toolbars = [new(new CommandAppearance("Bar1", "Bar"), [[enabledRun]])] }, []), RuiReason.Unsupported);
-        _ = Expect.FailedReason(RuiFiles.Document(assembly, new RuiFile { Toolbars = [new(new CommandAppearance("Bar2", "Bar"), [[markedRun]])] }, []), RuiReason.Unsupported);
-        _ = Expect.FailedReason(RuiFiles.Document(assembly, new RuiFile { Toolbars = [new(new CommandAppearance("Bar3", "Bar"), [[alternateMarked]])] }, []), RuiReason.Unsupported);
+        _ = Expect.FailedReason(RuiDocument.Of(assembly, new RuiFile { Toolbars = [new(new Presentation("Bar1") { Caption = "Bar" }, [[enabledRun]])] }, []), RuiReason.Unsupported);
+        _ = Expect.FailedReason(RuiDocument.Of(assembly, new RuiFile { Toolbars = [new(new Presentation("Bar2") { Caption = "Bar" }, [[markedRun]])] }, []), RuiReason.Unsupported);
+        _ = Expect.FailedReason(RuiDocument.Of(assembly, new RuiFile { Toolbars = [new(new Presentation("Bar3") { Caption = "Bar" }, [[alternateMarked]])] }, []), RuiReason.Unsupported);
     }
 
     [Fact]
     public void DocumentRefusesConflictingDuplicateGuidsAndMissingIcons() {
         Assembly assembly = typeof(FixturePlugIn).Assembly;
-        Command<Macro>.Run run = new(new CommandAppearance("Cmd", "Cmd"), new Macro("Cmd", []));
+        CommandItem<Macro>.Run run = new(new Presentation("Cmd"), new Macro("Cmd", []));
 
         RuiFile duplicateBars = new() {
             Toolbars = [
-                new(new CommandAppearance("SameKey", "Caption One"), [[run]]),
-                new(new CommandAppearance("SameKey", "Caption Two"), [[run]]),
+                new(new Presentation("SameKey") { Caption = "Caption One" }, [[run]]),
+                new(new Presentation("SameKey") { Caption = "Caption Two" }, [[run]]),
             ],
         };
-        _ = Expect.FailedReason(RuiFiles.Document(assembly, duplicateBars, []), RuiReason.Repeated);
+        _ = Expect.FailedReason(RuiDocument.Of(assembly, duplicateBars, []), RuiReason.Repeated);
 
-        Command<Macro>.Run missingIconRun = new(
-            new CommandAppearance("BadIcon", "Bad Icon") { Icon = Some(new IconResource(typeof(IconResource).Assembly, "does_not_exist.svg")) },
+        CommandItem<Macro>.Run missingIconRun = new(
+            new Presentation("BadIcon") { Caption = "Bad Icon", Icon = Some<IconResource>(new IconResource.Embedded(typeof(IconResource).Assembly, "does_not_exist.svg")) },
             new Macro("Cmd", []));
-        _ = Expect.FailedReason(RuiFiles.Document(assembly, new RuiFile { Toolbars = [new(new CommandAppearance("Bar", "Bar"), [[missingIconRun]])] }, []), RuiReason.Missing);
+        _ = Expect.FailedReason(RuiDocument.Of(assembly, new RuiFile { Toolbars = [new(new Presentation("Bar"), [[missingIconRun]])] }, []), RuiReason.Missing);
     }
 
     // --- [FILES]
@@ -219,7 +221,8 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
         string ruiPath = Path.Combine(parent, "toolbarless.rui");
         await (parentExists ? File.WriteAllTextAsync(ruiPath, "<RhinoUI />", TestContext.Current.CancellationToken) : Task.CompletedTask);
 
-        Fin<Unit> result = await RuiFiles.Write(typeof(Fixtures).Assembly.Location, ruiPath).RunSafeAsync(EnvIO.New(token: TestContext.Current.CancellationToken));
+        Fin<Unit> result = await RuiDocument.Write(FilePath.From(typeof(Fixtures).Assembly.Location).ThrowIfFail(), FilePath.From(ruiPath).ThrowIfFail())
+            .RunSafeAsync(EnvIO.New(token: TestContext.Current.CancellationToken));
 
         Assert.True(result.IsSucc, result.ToString());
         Assert.False(File.Exists(ruiPath));

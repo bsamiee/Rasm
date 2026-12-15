@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
+using Rasm.Data.Files;
 using Rasm.Telemetry;
 
 namespace Rasm.Rhino.Rui;
@@ -16,7 +17,7 @@ internal static class Program {
         => args is [var project, var plugIn, var rui, var references]
             ? Reported(project, Try.lift(() => new PlugInContext(File.ReadLines(references)).Run(plugIn, rui)).Run()
                 .IfFail(error => [(RuiReason.UnloadableCode, $"{Path.GetFileName(plugIn)} {RuiReason.UnloadableMessage}: {error.Message.ReplaceLineEndings(": ")}")]))
-            : Reported(AppDomain.CurrentDomain.FriendlyName, [("RUI0001", "Expected <project> <plug-in> <toolbar file> <references>")]);
+            : Reported(AppDomain.CurrentDomain.FriendlyName, [(RuiReason.ArgumentsCode, RuiReason.ArgumentsMessage)]);
 
     private static int Reported(string origin, (string Code, string Message)[] found)
         => found is [] ? 0 : IO.lift(() => Console.Error.Write(string.Concat(found.Select(diagnostic =>
@@ -25,11 +26,15 @@ internal static class Program {
     // --- [OUTPUT]
 
     private static (string Code, string Message)[] Run(string plugIn, string rui)
-        => RuiFiles.Write(plugIn, rui).RunSafe().Match<(string Code, string Message)[]>(
-            Succ: static _ => [],
-            Fail: static error => [.. error.AsIterable().Map(static leaf => (
-                leaf.Filter<Fault<RuiReason>>().Head is Fault<RuiReason> fault ? fault.Reason.IfNone(RuiReason.Failed).Key : RuiReason.Failed.Key,
-                leaf.Messages().ReplaceLineEndings(": ")))]);
+        => IO.lift(() => (FilePath.From(plugIn), FilePath.From(rui)).Apply(static (located, written) => (Located: located, Written: written)).As()
+                .MapFail(error => Fault.Of(RuiReason.Arguments, (PlugIn: plugIn, Rui: rui), inner: error)))
+            .Bind(static paths => RuiDocument.Write(paths.Located, paths.Written))
+            .RunSafe()
+            .Match<(string Code, string Message)[]>(
+                Succ: static _ => [],
+                Fail: static error => [.. error.AsIterable().Map(static leaf => (
+                    leaf.Filter<Fault<RuiReason>>().Head is Fault<RuiReason> fault ? fault.Reason.IfNone(RuiReason.Failed).Key : RuiReason.Failed.Key,
+                    leaf.Messages().ReplaceLineEndings(": ")))]);
 
     // --- [LOADING]
 
