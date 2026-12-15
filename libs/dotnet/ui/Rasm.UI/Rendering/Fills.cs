@@ -37,36 +37,22 @@ internal static class Fills {
     internal static Option<Action<SKCanvas>> Fill(FillContext held, Material material, Outline shape)
         => material switch {
             Material.Solid solid => held.Color(solid.Color).Map<Action<SKCanvas>>(color => canvas => shape.Draw(canvas, held.Pass.Cache.Solid(color, held.Blend))),
-            Material.Hatch => Brushed(held, material).Map(paint => Clipped(shape, canvas => shape.Draw(canvas, paint))),
-            Material.Skin skin => Brushed(held, material).Map(paint => Clipped(shape, canvas => canvas.DrawImageNinePatch(skin.Source, skin.Center, held.Frame, SKFilterMode.Linear, paint))),
-            Material.Gradient or Material.Drawn or Material.Noise or Material.Image or Material.Art => Brushed(held, material).Map<Action<SKCanvas>>(paint => canvas => shape.Draw(canvas, paint)),
+            Material.Hatch hatch => Brushed(held, hatch, 0f, () => held.Color(hatch.Color).Map(color => hatch.Lined(color, held.Blend)))
+                .Map(paint => Clipped(shape, canvas => shape.Draw(canvas, paint))),
+            Material.Skin skin => Brushed(held, skin, 0f, () => new SKPaint { IsAntialias = true, Blender = held.Blend.ValueUnsafe() })
+                .Map(paint => Clipped(shape, canvas => canvas.DrawImageNinePatch(skin.Source, skin.Center, held.Frame, SKFilterMode.Linear, paint))),
+            Material.Drawn { Inputs: { Timed: false, Pointing: false } } drawn => Shaded(held, drawn, shape, held.Context.Scale, dither: false,
+                () => drawn.Shader((held with { Frame = SKRect.Create(held.Frame.Size) }).Target).Bind(shader => held.Pass.Cache.Rastered(shader, held.Frame, held.Context.Scale))),
+            Material.Gradient gradient => Shaded(held, gradient, shape, 0f, dither: true, () => gradient.Shader(held.Target)),
+            Material.Drawn or Material.Noise or Material.Image or Material.Art => Shaded(held, material, shape, 0f, dither: false, () => material.Shader(held.Target)),
         };
 
-    private static Option<SKPaint> Brushed(FillContext held, Material material)
-        => held.Pass.Cache.Brushes.GetOrAdd(held.Key(material switch {
-            Material.Drawn { Inputs: { Timed: false, Pointing: false } } => held.Context.Scale,
-            Material.Drawn or Material.Solid or Material.Gradient or Material.Hatch or Material.Skin or Material.Noise or Material.Image or Material.Art => 0f,
-        }, material.Inputs), () => Brush(held, material));
+    private static Option<Action<SKCanvas>> Shaded(FillContext held, Material material, Outline shape, float scale, bool dither, Func<Option<SKShader>> shader)
+        => Brushed(held, material, scale, () => shader().Map(made => made.Using(owned => new SKPaint { IsAntialias = true, Shader = owned, IsDither = dither, Blender = held.Blend.ValueUnsafe() })))
+            .Map<Action<SKCanvas>>(paint => canvas => shape.Draw(canvas, paint));
 
-    private static Option<SKPaint> Brush(FillContext held, Material material)
-        => material switch {
-            Material.Drawn { Inputs: { Timed: false, Pointing: false } } drawn
-                => drawn.Shader((held with { Frame = SKRect.Create(held.Frame.Size) }).Target).Bind(shader => held.Pass.Cache.Rastered(shader, held.Frame, held.Context.Scale)).Map(shader => Shaded(held, drawn, shader)),
-            Material.Hatch hatch => held.Color(hatch.Color).Map(color => hatch.Lined(color, held.Blend)),
-            Material.Skin => Some(new SKPaint { IsAntialias = true, Blender = held.Blend.ValueUnsafe() }),
-            Material.Drawn or Material.Solid or Material.Gradient or Material.Noise or Material.Image or Material.Art => material.Shader(held.Target).Map(shader => Shaded(held, material, shader)),
-        };
-
-    private static SKPaint Shaded(FillContext held, Material material, SKShader shader)
-        => shader.Using(owned => new SKPaint {
-            IsAntialias = true,
-            Shader = owned,
-            IsDither = material switch {
-                Material.Gradient => true,
-                Material.Solid or Material.Drawn or Material.Hatch or Material.Skin or Material.Noise or Material.Image or Material.Art => false,
-            },
-            Blender = held.Blend.ValueUnsafe(),
-        });
+    private static Option<SKPaint> Brushed(FillContext held, Material material, float scale, Func<Option<SKPaint>> brush)
+        => held.Pass.Cache.Brushes.GetOrAdd(held.Key(scale, material.Inputs), brush);
 
     private static Action<SKCanvas> Clipped(Outline shape, Action<SKCanvas> draw)
         => canvas => {

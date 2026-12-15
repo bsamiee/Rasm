@@ -51,13 +51,6 @@ internal closed record LoadedMedia : IDisposable {
             Lottie { Motion: var motion } => SKRect.Create(motion.Size),
         };
 
-    private IDisposable Owned
-        => this switch {
-            Picture { Art: var art } => art,
-            Smil { Document: var document } => document,
-            Lottie { Motion: var motion } => motion,
-        };
-
     internal SKRect Fitted(SKRect box) => ImageFit.Contain.Fitted(box, Bounds.Size);
 
     // --- [PLAYBACK]
@@ -65,8 +58,8 @@ internal closed record LoadedMedia : IDisposable {
     internal Unit Seek(NodaTime.Duration now)
         => this switch {
             Picture => unit,
-            Smil { Document: var document } => Rewound(document, now),
-            Lottie { Motion: var motion } => Scrubbed(motion, now),
+            Smil { Document: var document } => fun(() => document.SetAnimationTime(now.ToTimeSpan()))(),
+            Lottie { Motion: var motion } => fun(() => motion.Seek(Decoded.Phase(now, motion.Duration.ToDuration())))(),
         };
 
     internal Unit Draw(SKCanvas canvas, SKRect into, Option<SKPaint> tint) {
@@ -74,22 +67,18 @@ internal closed record LoadedMedia : IDisposable {
         SKRect bounds = Bounds;
         canvas.Concat(ImageFit.Mapping(bounds, into));
         return this switch {
-            Picture { Art: var art } => Painted(canvas, tint, art),
-            Smil smil => smil.Still.Iter(art => Painted(canvas, tint, art)),
+            Picture or Smil => Still.Iter(art => Painted(canvas, tint, art)),
             Lottie { Motion: var motion } => Played(canvas, tint, motion, bounds),
         };
     }
 
-    public void Dispose() => Owned.Dispose();
-
-    private static Unit Rewound(SKSvg document, NodaTime.Duration now) {
-        document.SetAnimationTime(now.ToTimeSpan());
-        return unit;
-    }
-
-    private static Unit Scrubbed(Animation motion, NodaTime.Duration now) {
-        motion.Seek(Decoded.Phase(now, motion.Duration.ToDuration()));
-        return unit;
+    public void Dispose() {
+        IDisposable owned = this switch {
+            Picture { Art: var art } => art,
+            Smil { Document: var document } => document,
+            Lottie { Motion: var motion } => motion,
+        };
+        owned.Dispose();
     }
 
     private static Unit Painted(SKCanvas canvas, Option<SKPaint> tint, SKPicture art)
@@ -225,16 +214,17 @@ internal sealed class Decoding {
     private readonly SkiaSvgAssetLoader _loader;
 
     internal Decoding(SKImageInfo target, Shaping shaping, Func<SKImageInfo, Option<SKSurface>> offscreen) {
-        SKSvgSettings settings = new() { ColorType = target.ColorType, AlphaType = target.AlphaType };
-        settings.TypefaceProviders = [new EmbeddedFaces(shaping), .. settings.TypefaceProviders ?? []];
-        (_offscreen, _model) = (offscreen, new SkiaModel(settings));
+        _offscreen = offscreen;
+        _model = new SkiaModel(new SKSvgSettings {
+            ColorType = target.ColorType, AlphaType = target.AlphaType, TypefaceProviders = [new EmbeddedFaces(shaping), .. new SKSvgSettings().TypefaceProviders ?? []],
+        });
         _loader = new SkiaSvgAssetLoader(_model);
     }
 
     // --- [KEYS]
 
     internal static (ImageSource.Encoded Source, SKSizeI Pixels) Requested(LayoutNode layout, View.Image image, ImageSource.Encoded encoded, float scale)
-        => (encoded, Capture.Pixels(image.Rules.Fit.Fitted(layout.ContentBox, encoded.Info.Size).Size, scale));
+        => (encoded, Capture.Pixels(image.Rules.Fit.Fitted(layout.ContentBox, new SKSize(encoded.Info.Width / (float)image.Rules.Density, encoded.Info.Height / (float)image.Rules.Density)).Size, scale));
 
     internal static Seq<(string Keyword, ColorValue Token)> Keywords { get; } = [
         ("Canvas", new ColorValue.Ground()), ("Window", new ColorValue.Ground()),
@@ -258,11 +248,9 @@ internal sealed class Decoding {
         };
 
     internal static Fin<TResult> Loaded<T, TResult>(Func<T?> open, object source, Func<T, Fin<TResult>> decode, Func<TResult, bool> retained) where T : class, IDisposable
-        => Optional(open()).ToFin(Fault.Of(UIReason.Unreadable, source)).Bind(resource => {
-            Fin<TResult> result = Try.lift(() => decode(resource)).Run();
-            Some(resource).Filter(_ => !result.Exists(retained)).Iter(static held => held.Dispose());
-            return result;
-        });
+        => Optional(open()).ToFin(Fault.Of(UIReason.Unreadable, source)).Bind(resource => Try.lift(() => decode(resource)).Run()
+            .Map(value => Some(value).Filter(retained).IfNone(() => resource.Using(_ => value)))
+            .MapFail(error => resource.Using(_ => error)));
 
     internal Fin<Decoded> Decode((ImageSource.Encoded Source, SKSizeI Pixels) key)
         => Loaded(() => SKCodec.Create(key.Source.Data), key.Source.Data.Size, codec => Decode(codec, key.Pixels), static held => held.Animated);
@@ -271,9 +259,15 @@ internal sealed class Decoding {
         SKSizeI wanted = ImageSource.Encoded.Oriented(codec.EncodedOrigin, pixels).Shown;
         SKImageInfo raw = codec.Info.WithSize(codec.GetScaledDimensions(float.Min(1f, float.Max((float)wanted.Width / codec.Info.Width, (float)wanted.Height / codec.Info.Height)))).WithAlphaType(SKAlphaType.Premul);
         (SKSizeI shown, SKMatrix orientation) = ImageSource.Encoded.Oriented(codec.EncodedOrigin, raw.Size);
-        return codec.FrameCount <= 1 && codec.EncodedOrigin is SKEncodedOrigin.TopLeft
-            ? Still(codec, raw)
-            : _offscreen(raw.WithSize(shown)).ToFin(Fault.Of(UIReason.Refused, shown)).Bind(surface => Played(new Reel(codec, raw, surface, orientation)));
+        return (codec.FrameCount, codec.EncodedOrigin) switch {
+            ( <= 1, SKEncodedOrigin.TopLeft) => Still(codec, raw),
+            _ => _offscreen(raw.WithSize(shown)).ToFin(Fault.Of(UIReason.Refused, shown)).Bind(surface => Loaded(() => new Reel(codec, raw, surface, orientation), shown,
+                static reel => reel.Ends.Bind(ends => reel.Frame(0).Map(Decoded (first) => ends.Count switch {
+                    > 1 => new Decoded.Played(reel, ends, first),
+                    _ => new Decoded.Still(first),
+                })),
+                static held => held.Animated)),
+        };
     }
 
     private static Fin<LoadedMedia> Motion(ArtKey.Lottie key) {
@@ -286,7 +280,7 @@ internal sealed class Decoding {
 
     private Fin<LoadedMedia> Vector(ArtKey.Vector key) {
         using Stream held = key.Source.Shown(key.Shaded).AsStream();
-        SvgDictionarySystemColorProvider colors = new(toSeq(key.Keywords.AsIterable()).Map(static pair => (pair.Key, Drawn(pair.Value))).ToDictionary(StringComparer.OrdinalIgnoreCase));
+        SvgDictionarySystemColorProvider colors = new(key.Keywords.AsIterable().ToDictionary(static pair => pair.Key, static pair => Drawn(pair.Value), StringComparer.OrdinalIgnoreCase));
         using IDisposable scope = SvgSystemColorResolver.PushProvider(colors);
         SvgParameters parameters = new(
             Entities: null,
@@ -308,14 +302,6 @@ internal sealed class Decoding {
             pixels.SetImmutable();
             return new Decoded.Still(SKImage.FromBitmap(pixels));
         });
-    }
-
-    private static Fin<Decoded> Played(Reel reel) {
-        Fin<Decoded> decoded = from ends in reel.Ends
-                               from first in reel.Frame(0)
-                               select ends.Count > 1 ? (Decoded)new Decoded.Played(reel, ends, first) : new Decoded.Still(first);
-        Some(reel).Filter(_ => !decoded.Exists(static held => held.Animated)).Iter(static unused => unused.Dispose());
-        return decoded;
     }
 
     internal static Fin<Unit> Read(SKCodec codec, SKImageInfo raw, SKBitmap into, SKCodecOptions options)
