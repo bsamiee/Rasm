@@ -114,7 +114,6 @@ extension ApplicationSession {
         let shown = { (container: Int, kind: Container.Kind) -> Bool in
             switch (kind, target.control) {
             case (.menu, let opener?): self.openedBy[container]?.control.ref == opener
-            case (.menu, nil): inside(container) && target.window != nil
             case (_, _): inside(container)
             }
         }

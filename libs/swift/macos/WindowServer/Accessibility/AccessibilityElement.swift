@@ -408,7 +408,7 @@ extension AXUIElement {
             }
         let values = read.values
         let performable = read.answer == .success ? actions() : (answer: read.answer, actions: [])
-        let described = actionDescriptions(for: performable.actions.filter { action in action.description == nil })
+        let described = actionDescriptions(for: performable.actions.filter { action in action.description == action.rawValue })
         let role = values[.role]?.text.map(NSAccessibility.Role.init(rawValue:))
         let writable: (answer: AXError, settable: Bool) =
             switch (role, values[.editableAncestor]) {

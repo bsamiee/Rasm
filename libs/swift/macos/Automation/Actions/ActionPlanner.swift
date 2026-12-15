@@ -99,7 +99,7 @@ extension ActionStep {
             case _ where presented: planned(.proven(.change))
             case (_, _, 1): try await delegated(to: pressable[0])
             case (_, _, 2...): throw .init(.unmatched(SearchError(subject: "item", query: nil, candidates: pressable.map(\.diagnosticName))))
-            case (.press, _, _) where drawn?.host != nil: planned(try click())
+            case (.press, _, _) where drawn?.host != nil && read.role != .menuBarItem: planned(try click())
             case (.showMenu, _, _): planned(.opening(action: action))
             case (.press, .accessibility, _) where read.actions.contains(.press) && read.opensPopup: planned(.opening(action: action))
             case (.press, .accessibility, _) where read.role == .row && !read.actions.contains(.press): try selectRow()
@@ -146,7 +146,7 @@ extension ActionStep {
         }
 
         func perform(_ action: NSAccessibility.Action) throws(AutomationError) -> Planned {
-            let answer = element.performAction(action)
+            let answer = read.actions.contains(action) ? element.performAction(action) : .actionUnsupported
             return switch (answer, action) {
             case (.success, _): planned(.proven(.accepted))
             case (.actionUnsupported, .press): planned(try click(), [.accessibility(.init(answer, process: element.process, call: .action))])
@@ -547,9 +547,7 @@ extension AXUIElement {
     func acceptsKeyboardFocus() throws(AutomationError) -> Bool {
         switch (isRemoteWebContent, process) {
         case (true, _): try value(.focused)?.bool == true
-        case (false, let process?):
-            try AXUIElementCreateApplication(process).elements(.focusedUIElement).map { holder throws(AutomationError) in try holder == self ? true : holder.elements(.parent).first == self }.contains(
-                true)
+        case (false, let process?): try AXUIElementCreateApplication(process).elements(.focusedUIElement).contains { holder in holder.ancestors.contains(self) }
         case (false, nil): false
         }
     }

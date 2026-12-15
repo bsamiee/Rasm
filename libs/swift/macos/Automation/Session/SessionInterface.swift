@@ -40,6 +40,12 @@ extension InterfaceTree {
                 return kept
             }, located: located, drawn: drawn, pointer: pointer)
     }
+
+    fileprivate func appending(_ trees: [Self]) -> Self {
+        InterfaceTree(
+            sequence: sequence, containers: containers + trees.flatMap(\.containers), located: trees.reduce(located) { held, tree in held.merging(tree.located) { _, read in read } },
+            drawn: trees.reduce(drawn) { held, tree in held.merging(tree.drawn) { _, read in read } }, pointer: pointer)
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -349,11 +355,18 @@ extension ApplicationSession {
                 containers: tree.containers.filter { container in root(of: container.locator).map(kept.contains) != true }
                     + open.values.filter { container in container.kind != .menu && root(of: container.locator).map(kept.contains) == true }, located: tree.located, drawn: tree.drawn, pointer: pointer)
         case .container(let ref):
-            return switch open[ref].flatMap({ container in root(of: container.locator).map { root in (within: container.locator, root: root) } }) {
-            case (let within, let root)?: try merged(snapshot(of: application(), full: [root])).filter { container in container.locator.steps.starts(with: within.steps) }
+            let read: InterfaceTree? = try (open[ref] ?? bars.first { bar in bar.ref == ref }).flatMap { within throws(AutomationError) -> InterfaceTree? in
+                switch (within.kind, root(of: within.locator)) {
+                case (.menu, _): try tracked(within)
+                case (_, let root?): try merged(snapshot(of: application(), full: [root])).filter { container in container.locator.steps.starts(with: within.locator.steps) }
+                case (_, nil): nil
+                }
+            }
+            return switch read {
+            case let read?: read
             case nil: throw stale(ref)
             }
-        case .menu(let ref): return try level(of: ref)
+        case .menu(let ref): return try await level(of: ref)
         case .rows(let ref, let from, let count):
             let end = from.addingReportingOverflow(count)
             let window: Range<Int> =
@@ -392,7 +405,7 @@ extension ApplicationSession {
             return tree.filter { shown in shown.ref == container }
         case .menus:
             let app: AccessibilityElement = try application()
-            return try merged(snapshot(of: app, full: Set(app.menuBars)))
+            return try merged(snapshot(of: app, full: Set(app.menuBars))).appending(drawnMenus())
         }
     }
 

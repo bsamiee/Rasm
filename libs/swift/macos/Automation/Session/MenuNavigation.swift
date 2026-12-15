@@ -31,11 +31,9 @@ extension ApplicationSession {
 
     // --- [MENUS]
 
-    func level(of ref: Int) throws(AutomationError) -> InterfaceTree {
+    func level(of ref: Int) async throws(AutomationError) -> InterfaceTree {
         let item: Control? = handleStore.controls[ref]?.control
-        let menu: AXUIElement? = try (item?.opens).flatMap { _ in handleStore.element(ref) }.flatMap { element throws(AutomationError) in
-            try element.elements(.children).first { child in child.role == .menu }
-        }
+        let menu: AXUIElement? = try await resolve(ref).elements(.children).first { child in child.role == .menu }
         return switch try menu.flatMap({ menu throws(AutomationError) in try track(menu, openedBy: item) }) {
         case let tree?: tree
         case nil: throw stale(ref)
@@ -80,6 +78,14 @@ extension ApplicationSession {
             }
             return tree
         }
+    }
+
+    func tracked(_ menu: Container) throws(AutomationError) -> InterfaceTree? {
+        try handleStore.element(menu.ref).flatMap { element throws(AutomationError) in try track(element, openedBy: openedBy[menu.ref]?.control) }
+    }
+
+    func drawnMenus() throws(AutomationError) -> [InterfaceTree] {
+        try open.values.filter { held in held.kind == .menu && held.parent == nil && usable(held) }.map { menu throws(AutomationError) in try tracked(menu) }.compactMap(\.self)
     }
 
     // --- [PRESENTATION]
@@ -171,15 +177,14 @@ extension ApplicationSession {
             }
         let action: NSAccessibility.Action = terminal ? requested : [requested, .showMenu, .press].first { candidate in shown.actions.contains(candidate) } ?? requested
         let process: pid_t = instance.process.pid
-        let activating: RunningApplication? = try (bars.contains { bar in control.locator.steps.starts(with: bar.locator.steps) } && !instance.isActive ? instance : nil).flatMap {
-            application throws(AutomationError) in try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess) == process ? nil : application
-        }
+        let activating: RunningApplication? = try (bars.contains { bar in bar.kind == .menuBar && control.locator.steps.starts(with: bar.locator.steps) } && !instance.isActive ? instance : nil)
+            .flatMap { application throws(AutomationError) in try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess) == process ? nil : application }
         switch activating {
         case let application?: _ = application.application.activate()
         case nil: ()
         }
         let events = live.stream()
-        let existing = Set(open.keys)
+        let existing = Set(open.filter { _, held in usable(held) }.keys)
         let collapsed: Bool = shown.flag(.expanded) == false
         let (replies, reply) = AsyncStream<Result<AXError, AutomationError>>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let excluding: @Sendable (NSRunningApplication) -> Bool = { application in application.processIdentifier == process }
@@ -213,8 +218,13 @@ extension ApplicationSession {
             case (nil, .success(let held)): held
             }
         let activation: ActivationState = instance.isActive ? .foreground : .background
-        let container: Container =
+        let reached: Container? =
             switch readback {
+            case let container?: container
+            case nil: try opened(by: control, after: existing, collapsed: collapsed)
+            }
+        let container: Container =
+            switch reached {
             case let container?: container
             case nil:
                 throw try pressed.map { answer in
@@ -238,7 +248,11 @@ extension ApplicationSession {
         let related = OrderedSet(children + (shown?.values[.linkedUIElements]?.elements ?? []))
         let menus = related.compactMap { id in handleStore.handles[id] }.filter { element in element.role == .menu || (collapsed && shown?.flag(.expanded) == true && element.role == .popover) }
         _ = try menus.map { menu throws(AutomationError) in try track(menu, openedBy: opener) }
-        let ready = open.values.filter { held in !existing.contains(held.ref) && usable(held) && (held.anchored(under: opener) || handleStore.located[held.ref].map(related.contains) == true) }
+        let presenting: Bool = bars.contains { bar in bar.kind == .statusItem && opener.locator.steps.starts(with: bar.locator.steps) }
+        let ready = open.values.filter { held in
+            !existing.contains(held.ref) && usable(held)
+                && (held.anchored(under: opener) || handleStore.located[held.ref].map(related.contains) == true || (presenting && held.kind != .menu && held.parent == nil))
+        }
         return switch ready.count {
         case 0: nil
         case 1: ready.first
@@ -286,18 +300,17 @@ extension ApplicationSession {
     }
 
     private func resolveLocator(_ ref: Int) async throws(AutomationError) -> AXUIElement {
-        let scope: InterfaceTree.ReadScope? =
+        let scope: InterfaceTree.ReadScope =
             switch handleStore.locator(ref) {
             case let locator?:
                 open.values.last { container in locator.steps.starts(with: container.locator.steps) }.map { container in .container(ref: container.ref) }
-                    ?? (open.isEmpty && bars.isEmpty ? .application : nil)
+                    ?? (bars.contains { bar in locator.steps.starts(with: bar.locator.steps) } ? .menus : .application)
             case nil: throw stale(ref)
             }
         let reread: AXUIElement? =
-            switch (handleStore.element(ref), scope) {
-            case (let element?, _): element
-            case (nil, let scope?): try await interface(scope).located[ref].flatMap { id in handleStore.handles[id] }
-            case (nil, nil): nil
+            switch handleStore.element(ref) {
+            case let element?: element
+            case nil: try await interface(scope).located[ref].flatMap { id in handleStore.handles[id] }
             }
         let reached: AXUIElement? =
             switch reread {
