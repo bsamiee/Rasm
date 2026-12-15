@@ -8,7 +8,7 @@ import type { ChildProcess, CommandLine } from 'effect/process';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const STRIPPED_VARIABLES = new Set(['LERNA_PACKAGE_NAME', 'CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS', 'CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT', 'CLAUDECODE', 'CODEX_CI', 'ANTIGRAVITY_AGENT']);
-const XCODE_JOB_ACTIONS = new Set(['build', 'build-for-testing', 'analyze', 'archive', 'test']);
+const XCODE_JOB_ACTIONS = new Set(['build', 'build-for-testing', 'analyze', 'archive', 'install', 'test']);
 const SWIFT_JOB_ACTIONS = new Set(['build', 'test']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

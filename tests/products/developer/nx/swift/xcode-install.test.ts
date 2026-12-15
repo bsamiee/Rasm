@@ -17,8 +17,8 @@ const test = it.extend('graph', { scope: 'file' }, ({ fileWorkspace }, { onClean
     return Fixture.modular(fileWorkspace, {}).graph(swiftPlugin, { outputPath: 'dist' });
 });
 
-describe('live Xcode application archive and install', () => {
-    test('installs the archived application and its symbols into the requested folders without changing user preferences', async ({ graph, fileWorkspace }) => {
+describe('live Xcode application install', () => {
+    test('installs the built application and its symbols into the requested folders without changing user preferences', async ({ graph, fileWorkspace }) => {
         const applications = join(fileWorkspace.root, 'installed');
         const symbols = join(fileWorkspace.root, 'symbols');
         vi.stubEnv('CFFIXED_USER_HOME', fileWorkspace.root);

@@ -227,6 +227,7 @@ const plugin = Plugin({
                   const analyzedData = join(xcodeCache, 'Analysis');
                   const sourcePackages = join(xcodeCache, 'SourcePackages');
                   const casPath = join(xcodeCache, 'CAS');
+                  const installation = join(xcodeCache, 'Installation');
                   const bundled = bundledGlob[0] ?? [];
                   const idleReport = { containers: Array.empty<AnalyzedContainer>(), failures: Record.empty<string, string>() };
                   const xcodeReport = yield* Array.isReadonlyArrayEmpty(containerFiles)
@@ -638,7 +639,15 @@ const plugin = Plugin({
                           const swiftSources = Array.dedupe(released ? checkScope.buildFiles.filter((at) => extname(at) === '.swift' && NxWorkspace.isContained(at)) : checkScope.packageMembers.flatMap((m) => ('moduleType' in m && m.moduleType === 'SwiftTarget' ? [m.at] : [])));
                           const linted = Option.filter(Option.fromUndefinedOr(options.swiftlint), () => Array.isReadonlyArrayNonEmpty(swiftSources));
                           const compilerLog = join(analyzedData, 'Logs', `${name}.log`);
-                          const archives = schemes.flatMap(({ name: scheme, archive, launch }) => Array.fromNullishOr(archive).map((held) => ({ scheme, launch, ...held, run: invoke('archive', scheme, ...generic, '-configuration', held.configuration) })));
+                          const archives = schemes.flatMap(({ name: scheme, archive, launch }) =>
+                              Array.fromNullishOr(archive).map((held) => ({
+                                  scheme,
+                                  launch,
+                                  ...held,
+                                  run: invoke('archive', scheme, ...generic, '-configuration', held.configuration),
+                                  installed: { run: invoke('install', scheme, ...generic, '-configuration', held.configuration), folder: join(installation, scheme, held.configuration) },
+                              })),
+                          );
                           const archived = Array.cartesianWith(Array.fromNullishOr(resolvedOutput), archives, (at, { scheme, configuration, feed, run }) => {
                               const archive = join(at, 'archives', scheme, `${scheme}.xcarchive`);
                               const packageDir = join(at, 'packages', scheme);
@@ -654,7 +663,7 @@ const plugin = Plugin({
                               };
                           });
                           const debugged = Array.groupBy(
-                              archives.flatMap(({ scheme, launch }) => Array.fromNullishOr(launch).map((c) => ({ configuration: c, run: invoke('build', scheme, ...destination, '-configuration', c) }))),
+                              archives.flatMap(({ scheme, launch }) => Array.fromNullishOr(launch).map((configuration) => ({ configuration, installed: { run: invoke('install', scheme, ...destination, '-configuration', configuration), folder: join(installation, scheme, configuration) } }))),
                               ({ configuration }) => configuration.toLowerCase(),
                           );
                           const testRowsFor = (action: 'test' | 'test-without-building') =>
@@ -819,9 +828,9 @@ const plugin = Plugin({
                                                 parallelism: false,
                                                 dependsOn: [`^${buildTarget}`, ...generating],
                                                 inputs: buildInputs,
-                                                options: { runs: archives.map(Struct.get('run')), ...(resolvedOutput !== undefined && { symbols: join(resolvedOutput, 'dSYMs') }) },
-                                                configurations: Record.map(debugged, (rows) => ({ runs: rows.map(Struct.get('run')) })),
-                                                metadata: { help: Plugin.help('xcodebuild archive -help', '-jobs', '4') },
+                                                options: { runs: archives.map(Struct.get('installed')), ...(resolvedOutput !== undefined && { symbols: join(resolvedOutput, 'dSYMs') }) },
+                                                configurations: Record.map(debugged, (rows) => ({ runs: rows.map(Struct.get('installed')) })),
+                                                metadata: { help: Plugin.help('xcodebuild install -help', '-jobs', '4') },
                                             },
                                         },
                                     ]
@@ -849,8 +858,8 @@ const plugin = Plugin({
                           const clean = lead.pipe(
                               Option.map(({ name: scheme }): CleanContribution => ({
                                   commands: [invoke('clean', scheme)],
-                                  cachePatterns: [Glob.escape(derivedData), Glob.escape(analyzedData), Glob.escape(sourcePackages), Glob.escape(casPath)],
-                                  metadata: { description: `Removes the build folders of every scheme of ${built}, and under configuration cache the Xcode DerivedData, Analysis, CAS, and SourcePackages folders`, help: Plugin.help('xcodebuild clean -help', '-quiet') },
+                                  cachePatterns: [Glob.escape(derivedData), Glob.escape(analyzedData), Glob.escape(sourcePackages), Glob.escape(casPath), Glob.escape(installation)],
+                                  metadata: { description: `Removes the build folders of every scheme of ${built}, and under configuration cache the Xcode DerivedData, Analysis, CAS, SourcePackages, and Installation folders`, help: Plugin.help('xcodebuild clean -help', '-quiet') },
                               })),
                               Option.getOrUndefined,
                           );

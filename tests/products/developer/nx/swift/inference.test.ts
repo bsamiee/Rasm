@@ -166,11 +166,11 @@ describe('Xcode projects and their shared schemes', () => {
         expect(['libs/Middle', 'libs/Core', 'libs/Loose', 'apps/Tool', 'libs/tests/CoreTests'].filter((folder) => hashed.includes(join('{workspaceRoot}', folder, '**/*')))).toStrictEqual(['libs/Middle', 'libs/Core']);
     });
 
-    test('archives the application its install command installs at /Applications/Viewer.app below its DSTROOT, as xcodebuild resolves that command', async ({ fixture: { graph, workspace } }) => {
+    test('builds the application its install command installs at /Applications/Viewer.app below its DSTROOT, as xcodebuild resolves that command', async ({ fixture: { graph, workspace } }) => {
         const { runs = [] } = await Workspace.targetOptions(install.options, { graph, project: 'Viewer', target: 'install' });
-        const [tool, ...archive] = runs[0] ?? [];
+        const [tool, ...words] = runs[0]?.run ?? [];
 
-        expect({ invocations: runs.length, tool, landed: settings(workspace, archive).map(({ buildSettings }) => join(sep, relative(buildSettings.DSTROOT, buildSettings.TARGET_BUILD_DIR), buildSettings.WRAPPER_NAME)) }).toStrictEqual({ invocations: 1, tool: 'xcodebuild', landed: ['/Applications/Viewer.app'] });
+        expect({ invocations: runs.length, tool, landed: settings(workspace, words).map(({ buildSettings }) => join(sep, relative(buildSettings.DSTROOT, buildSettings.TARGET_BUILD_DIR), buildSettings.WRAPPER_NAME)) }).toStrictEqual({ invocations: 1, tool: 'xcodebuild', landed: ['/Applications/Viewer.app'] });
     });
 
     test('releases application whose Info.plist states no SUFeedURL through attach only, with no Sparkle feed to publish', ({ fixture: { graph } }) => {

@@ -53,6 +53,7 @@ CURRENT_PROJECT_VERSION = $(MARKETING_VERSION)
 // --- [DEPLOYMENT]
 
 COPY_PHASE_STRIP = NO
+STRIP_INSTALLED_PRODUCT[config=Debug] = NO
 
 // --- [SIGNING] -------------------------------------------------------------------------
 

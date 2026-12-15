@@ -3,8 +3,21 @@
     "version": 2,
     "type": "object",
     "properties": {
-        "runs": { "type": "array", "description": "xcodebuild archive and build invocations without their -archivePath", "default": [], "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } },
-        "symbols": { "type": "string", "description": "Folder each archived dSYM of an installed application is copied into, replacing the one there" },
+        "runs": {
+            "type": "array",
+            "description": "xcodebuild invocations whose applications are installed at their paths below DSTROOT",
+            "default": [],
+            "items": {
+                "type": "object",
+                "properties": {
+                    "run": { "type": "array", "minItems": 1, "description": "xcodebuild invocation building into DSTROOT, without its DSTROOT and DWARF_DSYM_FOLDER_PATH", "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
+                    "folder": { "type": "string", "description": "Folder kept between runs for the Products and dSYMs of the invocation, relative to the workspace root" }
+                },
+                "required": ["run", "folder"],
+                "additionalProperties": true
+            }
+        },
+        "symbols": { "type": "string", "description": "Folder the dSYM of each installed application is copied into, replacing the one there" },
         "products": {
             "type": "array",
             "description": "SwiftPM executable products built, signed under Apple Development, and atomically installed into ~/.local/bin/<product>",

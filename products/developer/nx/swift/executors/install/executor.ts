@@ -3,29 +3,17 @@ import { basename, dirname, join, normalize, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Console, Effect, Equal, FileSystem, Option, Schema, Stream, String, UndefinedOr } from 'effect';
+import { Array, Cause, Console, Effect, Equal, FileSystem, Option, PathFilter, Schema, Stream, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const APPLICATIONS = PathFilter.select(['**/*.app', PathFilter.exclude('**/*.app/*')]);
+
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Archive = Schema.Struct({ ApplicationProperties: Schema.optionalKey(Schema.Struct({ ApplicationPath: Schema.NonEmptyString.check(Schema.makeFilter((application) => NxWorkspace.isContained(normalize(application)) && application.endsWith('.app'))) })) });
-const Settings = Schema.Struct({
-    action: Schema.String,
-    buildSettings: Schema.Struct({
-        PRODUCT_TYPE: Schema.optionalKey(Schema.String),
-        SKIP_INSTALL: Schema.optionalKey(Schema.String),
-        TARGET_BUILD_DIR: Schema.String,
-        FULL_PRODUCT_NAME: Schema.String,
-        INSTALL_PATH: Schema.String,
-        DEBUG_INFORMATION_FORMAT: Schema.optionalKey(Schema.String),
-        DWARF_DSYM_FOLDER_PATH: Schema.optionalKey(Schema.String),
-        DWARF_DSYM_FILE_NAME: Schema.optionalKey(Schema.String),
-    }),
-}).pipe(Schema.Array, Schema.fromJsonString);
 const Agent = Schema.Struct({ Label: Schema.NonEmptyString, BundleProgram: Schema.NonEmptyString });
-const decodeArchive = Schema.decodeUnknownEffect(Archive);
-const decodeSettings = Schema.decodeEffect(Settings);
 const decodeAgent = Schema.decodeUnknownEffect(Agent);
 const decodePid = Schema.decodeEffect(Schema.FiniteFromString.check(Schema.isInt()));
 
@@ -33,8 +21,17 @@ const decodePid = Schema.decodeEffect(Schema.FiniteFromString.check(Schema.isInt
 
 const install = executor(
     Schema.Struct({
-        runs: executor.defaulted(Schema.String.pipe(Schema.NonEmptyArray, Schema.Array), [], 'xcodebuild archive and build invocations without their -archivePath'),
-        symbols: Schema.optionalKey(Schema.String).annotate({ description: 'Folder each archived dSYM of an installed application is copied into, replacing the one there' }),
+        runs: executor.defaulted(
+            Schema.Array(
+                Schema.Struct({
+                    run: Schema.NonEmptyArray(Schema.String).annotate({ description: 'xcodebuild invocation building into DSTROOT, without its DSTROOT and DWARF_DSYM_FOLDER_PATH' }),
+                    folder: Schema.String.annotate({ description: 'Folder kept between runs for the Products and dSYMs of the invocation, relative to the workspace root' }),
+                }),
+            ),
+            [],
+            'xcodebuild invocations whose applications are installed at their paths below DSTROOT',
+        ),
+        symbols: Schema.optionalKey(Schema.String).annotate({ description: 'Folder the dSYM of each installed application is copied into, replacing the one there' }),
         products: executor.defaulted(
             Schema.Array(
                 Schema.Struct({
@@ -50,7 +47,7 @@ const install = executor(
         dryRun: executor.dryRun,
     }).annotate({ description: 'Installs signed SwiftPM executables and Xcode applications with their matching debug symbols, refreshes bundled LaunchAgents, and reports applications awaiting relaunch' }),
     function* ({ runs, symbols, products, dryRun, __unparsed__: words }, { root }) {
-        yield* dryRun ? Cause.done([...runs.map((argv) => `would run: ${CommandLine.display([...argv, ...words])}`), ...products.map(({ run: build, product }) => `would build and install ${product}: ${CommandLine.display([...build, ...words])}`)].join('\n')) : Effect.void;
+        yield* dryRun ? Cause.done([...runs.map(({ run: argv }) => `would run: ${CommandLine.display([...argv, ...words])}`), ...products.map(({ run: build, product }) => `would build and install ${product}: ${CommandLine.display([...build, ...words])}`)].join('\n')) : Effect.void;
         const delivery = yield* Effect.promise(() => import('@rasm/nx/delivery/install'));
         const shell = { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' } as const;
         const commands = yield* Effect.forEach(
@@ -70,43 +67,16 @@ const install = executor(
                   const coreFoundation = yield* CoreFoundation.make.pipe(Effect.provideService(Ffi, native));
                   const processes = yield* Processes.make.pipe(Effect.provideServiceEffect(Notifications, Notifications.make), Effect.provideService(CoreFoundation, coreFoundation), Effect.provideService(Ffi, native));
                   const fs = yield* FileSystem.FileSystem;
-                  const plist = (file: string) => fs.readFile(file).pipe(Effect.flatMap(coreFoundation.decodePropertyList));
-                  const stage = yield* fs.makeTempDirectoryScoped();
                   const builds = yield* Effect.forEach(
                       runs,
-                      Effect.fnUntraced(function* (argv, index) {
-                          const archive = join(stage, `${index}.xcarchive`);
-                          yield* runSanitized([...argv, '-archivePath', archive, ...words], shell);
-                          const manifest = yield* plist(join(archive, 'Info.plist')).pipe(
-                              Effect.flatMap(decodeArchive),
-                              Effect.catchReason('PlatformError', 'NotFound', () => Effect.undefined),
+                      Effect.fnUntraced(function* ({ run: argv, folder }) {
+                          const distribution = resolve(root, folder, 'Products');
+                          const debugSymbols = resolve(root, folder, 'dSYMs');
+                          yield* runSanitized([...argv, `DSTROOT=${distribution}`, `DWARF_DSYM_FOLDER_PATH=${debugSymbols}`, ...words], shell);
+                          return yield* fs.glob(APPLICATIONS, { root: distribution }).pipe(
+                              Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`No installable application from ${CommandLine.display(argv)}`)),
+                              Effect.map(Array.map((application) => ({ source: join(distribution, application), destination: join('/', application), debug: join(debugSymbols, `${basename(application)}.dSYM`) }))),
                           );
-                          return yield* UndefinedOr.match(manifest?.ApplicationProperties?.ApplicationPath, {
-                              onDefined: (application) => Effect.succeed([{ source: join(archive, 'Products', application), destination: join('/', application), debug: join(archive, 'dSYMs', `${basename(application)}.dSYM`) }]),
-                              onUndefined: () =>
-                                  runSanitized([...argv, ...words, '-showBuildSettings', '-json'], { cwd: root }).pipe(
-                                      Effect.flatMap(({ stdout }) => decodeSettings(stdout)),
-                                      Effect.map((rows) => rows.filter(({ buildSettings }) => buildSettings.PRODUCT_TYPE === 'com.apple.product-type.application' && buildSettings.SKIP_INSTALL !== 'YES')),
-                                      Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`No installable application from ${CommandLine.display(argv)}`)),
-                                      Effect.map((apps) =>
-                                          apps.map(({ action, buildSettings }) => ({
-                                              source: join(action === 'archive' ? join(archive, 'Products', buildSettings.INSTALL_PATH) : buildSettings.TARGET_BUILD_DIR, buildSettings.FULL_PRODUCT_NAME),
-                                              destination: join(buildSettings.INSTALL_PATH, buildSettings.FULL_PRODUCT_NAME),
-                                              debug:
-                                                  action === 'archive'
-                                                      ? join(archive, 'dSYMs', `${buildSettings.FULL_PRODUCT_NAME}.dSYM`)
-                                                      : Option.all({
-                                                            format: Option.liftPredicate(buildSettings.DEBUG_INFORMATION_FORMAT, (format) => format === 'dwarf-with-dsym'),
-                                                            folder: Option.liftPredicate(buildSettings.DWARF_DSYM_FOLDER_PATH ?? '', String.isNonEmpty),
-                                                            file: Option.liftPredicate(buildSettings.DWARF_DSYM_FILE_NAME ?? '', String.isNonEmpty),
-                                                        }).pipe(
-                                                            Option.map(({ folder, file }) => join(folder, file)),
-                                                            Option.getOrUndefined,
-                                                        ),
-                                          })),
-                                      ),
-                                  ),
-                          });
                       }),
                   );
                   const bundles = yield* Effect.forEach(
@@ -116,7 +86,8 @@ const install = executor(
                           const agents = yield* Effect.forEach(
                               (yield* NxWorkspace.list(directory)).filter((name) => name.endsWith('.plist')),
                               Effect.fnUntraced(function* (name) {
-                                  const { Label, BundleProgram } = yield* plist(join(directory, name)).pipe(
+                                  const { Label, BundleProgram } = yield* fs.readFile(join(directory, name)).pipe(
+                                      Effect.flatMap(coreFoundation.decodePropertyList),
                                       Effect.flatMap(decodeAgent),
                                       Effect.filterOrFail(
                                           (agent) => NxWorkspace.isContained(normalize(agent.BundleProgram)),
@@ -127,7 +98,7 @@ const install = executor(
                                   return { label: Label, program: join(destination, BundleProgram) };
                               }),
                           );
-                          const artifacts = symbols === undefined ? [] : [[debug !== undefined && (yield* fs.exists(debug)) ? debug : undefined, resolve(root, symbols, `${basename(destination)}.dSYM`)] as const];
+                          const artifacts = symbols === undefined ? [] : [[(yield* fs.exists(debug)) ? debug : undefined, resolve(root, symbols, `${basename(destination)}.dSYM`)] as const];
                           return { destination, agents, pairs: [[source, destination] as const, ...artifacts] };
                       }),
                   );
