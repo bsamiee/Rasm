@@ -20,7 +20,7 @@ internal static class EtoAppearance {
     [SupportedOSPlatformGuard("windows")]
     internal static bool Wpf(Widget widget) => widget.Platform.IsWpf;
 
-    internal static IO<HostAppearance> Read(Control control)
+    internal static IO<HostAppearance> Read(Control control, Shaping shaping)
         => IO.lift(() => {
             Font font = SystemFonts.Default();
             using TextBox probe = new();
@@ -30,12 +30,17 @@ internal static class EtoAppearance {
                 new TextFace { Family = font.FamilyName },
                 font.Size,
                 height,
-                height * UI.Styling.Rounding.Standard.Share,
-                new QuantityFormat(CultureInfo.CurrentUICulture)) {
+                UI.Styling.Rounding.Standard.Share,
+                OperatingSystem.IsWindows() ? Repeated() : OperatingSystem.IsMacOS() ? AppKitAppearance.Repeat : new UI.Styling.Timing().Repeat,
+                new QuantityFormat(CultureInfo.CurrentUICulture),
+                shaping) {
                 CodeFace = new TextFace { Family = FontFamilies.MonospaceFamilyName },
                 Choices = Wpf(control) ? Chosen() : [],
             };
         });
+
+    [SupportedOSPlatform("windows")]
+    private static NodaTime.Duration Repeated() => NodaTime.Duration.FromSeconds(1d / (2.5d + System.Windows.SystemParameters.KeyboardSpeed * 27.5d / 31d));
 
     private static Unicolour Tone(Color color) => new(ColourSpace.Rgb, color.R, color.G, color.B, color.A);
 

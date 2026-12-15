@@ -119,13 +119,16 @@ public sealed record SolvedTheme {
 }
 
 public sealed record SolvedType(TextFace Face, float Size, Ink Ink, float Tracking, TextCase Case, bool Tabular) {
-    internal Fin<float> Stem
+    internal Fin<float> Stem(Shaping shaping)
         => Face.Family.ToFin(Fault.Of(UIReason.Missing, Face)).Bind(family =>
             new SKFontStyle(Face.Weight.IfNone(SKFontStyleWeight.Normal), Face.Width.IfNone(SKFontStyleWidth.Normal), Face.Italic.Exists(identity) ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright)
-                .Using(style => Optional(SKFontManager.Default.MatchFamily(family, style)))
-                .Bind(typeface => typeface.Using(held => new SKFont(held, Size).Using(static font => Optional(font.GetGlyphPath(font.GetGlyph('l'))).Map(static path => path.Using(static outline => outline.TightBounds.Width)))))
+                .Using(style => shaping.Matching(family, (SKFontStyleWeight)style.Weight, (SKFontStyleWidth)style.Width, style.Slant).Bind(Measured)
+                    || Optional(SKFontManager.Default.MatchFamily(family, style)).Bind(typeface => typeface.Using(Measured)))
                 .Filter(static width => width > 0f)
                 .ToFin(Fault.Of(UIReason.Missing, family)));
+
+    private Option<float> Measured(SKTypeface typeface)
+        => new SKFont(typeface, Size).Using(static font => Optional(font.GetGlyphPath(font.GetGlyph('l'))).Map(static path => path.Using(static outline => outline.TightBounds.Width)));
 }
 
 public sealed record PaneColors {

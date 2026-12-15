@@ -6,7 +6,11 @@ using Rasm.UI.Controls;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Editing.Values;
+using Rasm.UI.Layout;
 using Rasm.UI.Media;
+using SkiaSharp;
+using Wacton.Unicolour;
 
 namespace Rasm.UI.Interfaces;
 
@@ -208,7 +212,6 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
     // --- [DERIVATION]
 
     private static readonly ParameterExpression s_state = Expression.Parameter(typeof(TState));
-    private static readonly MethodInfo s_opened = ((Func<Opening, Seq<Row<TState>>>)Opened<object>).Method.GetGenericMethodDefinition();
     private static readonly Lazy<Seq<Group<TState>>> s_derived = new(static () => Grouped(StateShape.Of<TState>()));
 
     public static Seq<Group<TState>> Derived => s_derived.Value;
@@ -250,17 +253,10 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
     private static Seq<Row<TState>> Whole(StateShape shape, Seq<Type> path)
         => shape switch {
             StateShape.Record => Expanded(shape, path),
-            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Optional => Rowed(Rooted(shape), shape, path),
+            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Optional => Rowed(Rooted, shape, path),
         };
 
-    private static Field<TState, TState> Rooted(StateShape shape)
-        => (shape switch {
-            StateShape.Choice { Items: var items } => Some(items.Map(static item => item.Item)),
-            StateShape.Cases { Instances: var instances } => Some(instances),
-            StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Optional => None,
-        })
-            .Map(static items => new Domain<TState>.Offered(items.Choose(static item => item is TState held ? Some(held) : None)))
-            .Fold(Of(static state => state), static (field, offered) => field with { Member = field.Member with { Domain = _ => offered } });
+    private static Field<TState, TState> Rooted => Of(static state => state);
 
     private static Seq<Row<TState>> Expanded(StateShape shape, Seq<Type> path)
         => path.Exists(static seen => seen == typeof(TState)) ? [] : Spread(shape, path.Add(typeof(TState)));
@@ -268,26 +264,26 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
     private static Seq<Row<TState>> Spread(StateShape shape, Seq<Type> path)
         => shape switch {
             StateShape.Record { Members: var members } => members.Bind(Membered(path)),
-            StateShape.Cases { Of: var cases } => cases.Bind(held => Open(held.Shape.Type, new Opening.Case(held.Name, held.Shape, path))),
-            StateShape.Optional { Of: var inner } => Open(inner.Type, new Opening.Inner(inner, path)),
+            StateShape.Cases { Of: var cases } => cases.Bind(held => held.Shape.Read(new Opening.Case(held.Name, held.Shape, path))),
+            StateShape.Optional { Of: var inner } => inner.Read(new Opening.Inner(inner, path)),
             StateShape.Sequence => typeof(TState) switch {
                 { IsConstructedGenericType: true, GenericTypeArguments: [var key, var value] } map
                     when map.GetGenericTypeDefinition() is var definition
                         && (definition == typeof(HashMap<,>) || definition == typeof(Map<,>))
-                        && StateShape.Of(key) is StateShape.Choice { Items: var keys }
-                    => Open(key, new Opening.Keyed(value, keys)),
+                        && StateShape.Of(key) is StateShape.Choice { Items: var keys } chosen
+                    => chosen.Read(new Opening.Keyed(StateShape.Of(value), keys)),
                 _ => [],
             },
             StateShape.Value or StateShape.Choice => [],
         };
 
     private static Func<StateShape.Member, Seq<Row<TState>>> Membered(Seq<Type> path)
-        => member => member.Info.ToSeq().Bind(info => Open(member.Shape.Type, new Opening.Member(info, member.Shape, path)));
+        => member => member.Info.ToSeq().Bind(info => member.Shape.Read(new Opening.Member(info, member.Shape, path)));
 
     private static Seq<Row<TState>> Rowed<T>(Field<TState, T> field, StateShape shape, Seq<Type> path) where T : notnull
         => shape switch {
             StateShape.Record => [Nested(field, shape, path) with { Name = field.Member.Name, Help = field.Member.Help }],
-            StateShape.Sequence { Element.Type: var element } => Open(element, new Opening.Listed(field.Member)) switch {
+            StateShape.Sequence { Element: var element } => element.Read(new Opening.Listed(field.Member)) switch {
                 { IsEmpty: true } => [field, .. Nested(field, shape, path).Rows],
                 var items => items,
             },
@@ -300,23 +296,15 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
 
     // --- [OPENINGS]
 
-    private static Seq<Row<TState>> Open(Type type, Opening opening)
-        => s_opened.MakeGenericMethod(type).Invoke(null, [opening]) switch {
-            Seq<Row<TState>> rows => rows,
-            _ => [],
-        };
-
-    private static Seq<Row<TState>> Opened<T>(Opening opening) where T : notnull => opening.Read<T>();
-
-    private abstract record Opening {
-        internal abstract Seq<Row<TState>> Read<T>() where T : notnull;
+    private abstract record Opening : IShapeReader<Seq<Row<TState>>> {
+        public abstract Seq<Row<TState>> Read<T>() where T : notnull;
 
         internal sealed record Member(MemberInfo Info, StateShape Shape, Seq<Type> Path) : Opening {
-            internal override Seq<Row<TState>> Read<T>() => Rowed(Of(Expression.Lambda<Func<TState, T>>(Expression.MakeMemberAccess(s_state, Info), s_state)), Shape, Path);
+            public override Seq<Row<TState>> Read<T>() => Rowed(Of(Expression.Lambda<Func<TState, T>>(Expression.MakeMemberAccess(s_state, Info), s_state)), Shape, Path);
         }
 
         internal sealed record Listed(Property<TState> Member) : Opening {
-            internal override Seq<Row<TState>> Read<T>()
+            public override Seq<Row<TState>> Read<T>()
                 => Member switch {
                     Property<TState, Seq<T>> held => [new Items<TState, T>(held)],
                     _ => [],
@@ -324,7 +312,7 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
         }
 
         internal sealed record Case(string Name, StateShape Shape, Seq<Type> Path) : Opening {
-            internal override Seq<Row<TState>> Read<T>()
+            public override Seq<Row<TState>> Read<T>()
                 => Group<T>.Expanded(Shape, Path) switch {
                     { IsEmpty: true } => [],
                     var rows => [new Group<T>(rows).Under<TState>(
@@ -340,7 +328,7 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
         }
 
         internal sealed record Inner(StateShape Shape, Seq<Type> Path) : Opening {
-            internal override Seq<Row<TState>> Read<T>()
+            public override Seq<Row<TState>> Read<T>()
                 => new Group<T>(Group<T>.Whole(Shape, Path)).Under<TState>(
                     static state => state switch {
                         Option<T> held => held,
@@ -354,12 +342,12 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
                     }).Rows;
         }
 
-        internal sealed record Keyed(Type Value, Seq<(string Name, object Item)> Items) : Opening {
-            internal override Seq<Row<TState>> Read<T>() => Open(Value, new Entries<T>(Items.Choose(static item => item.Item is T key ? Some((item.Name, Key: key)) : None)));
+        internal sealed record Keyed(StateShape Value, Seq<(string Name, object Item)> Items) : Opening {
+            public override Seq<Row<TState>> Read<T>() => Value.Read(new Entries<T>(Items.Choose(static item => item.Item is T key ? Some((item.Name, Key: key)) : None)));
         }
 
         internal sealed record Entries<TKey>(Seq<(string Name, TKey Key)> Keys) : Opening where TKey : notnull {
-            internal override Seq<Row<TState>> Read<T>()
+            public override Seq<Row<TState>> Read<T>()
                 => Keys.Map(static Row<TState> (entry) => new Field<TState, T>(new Property<TState, T>(new Key.Named(entry.Name), entry.Name, state => state switch {
                     HashMap<TKey, T> map => map.Find(entry.Key),
                     Map<TKey, T> map => map.Find(entry.Key),
@@ -373,4 +361,118 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
                 }));
         }
     }
+}
+
+[SmartEnum]
+public sealed partial class Emphasis {
+    public static readonly Emphasis Standard = new(), Primary = new(), Destructive = new();
+}
+
+public closed record Arrangement {
+    public sealed record Form : Arrangement;
+
+    public sealed record Line : Arrangement;
+
+    public sealed record Icons : Arrangement;
+
+    public sealed record List : Arrangement;
+
+    public sealed record Outline : Arrangement;
+
+    public sealed record Table : Arrangement;
+
+    public sealed record Frames : Arrangement {
+        public Sizing Height { get; init; } = Sizing.Content;
+    }
+
+    public sealed record Gallery : Arrangement {
+        public Sizing Tile { get; init; } = Sizing.Content;
+    }
+
+    public sealed record Tabs : Arrangement;
+}
+
+[SmartEnum]
+public sealed partial class ControlForm {
+    private static readonly Func<StateShape, bool> s_flag = static shape => shape is StateShape.Optional || (shape is StateShape.Value && Holds<bool>(shape));
+    private static readonly Func<StateShape, bool> s_series = static shape => Measured(shape) || (shape is StateShape.Sequence { Element: var element } && Measured(element));
+    private static readonly Func<StateShape, bool> s_point = static shape => Numbers(shape, 2, 3) || Holds<UnitPoint>(shape);
+    private static readonly Func<StateShape, bool> s_offered = static shape => shape is StateShape.Choice or StateShape.Cases or StateShape.Value or StateShape.Record
+        || shape is StateShape.Sequence { Element: StateShape.Choice };
+    private static readonly Func<StateShape, bool> s_color = Holds<Unicolour>;
+    private static readonly Func<StateShape, bool> s_text = Holds<string>;
+
+    public static readonly ControlForm Switch = new(s_flag);
+    public static readonly ControlForm Check = new(s_flag);
+    public static readonly ControlForm Button = new(s_flag);
+    public static readonly ControlForm Bar = new(static shape => s_series(shape) || Numbers(shape, 2, int.MaxValue));
+    public static readonly ControlForm Scrub = new(Measured);
+    public static readonly ControlForm Stepper = new(Measured);
+    public static readonly ControlForm Dial = new(Measured);
+    public static readonly ControlForm Meter = new(Measured);
+    public static readonly ControlForm Gauge = new(Measured);
+    public static readonly ControlForm Pad = new(static shape => s_point(shape) || Holds<UnitLine>(shape) || Holds<UnitRect>(shape) || Holds<ToneCurve>(shape));
+    public static readonly ControlForm Sphere = new(s_point);
+    public static readonly ControlForm Menu = new(s_offered);
+    public static readonly ControlForm Radio = new(s_offered);
+    public static readonly ControlForm Ring = new(s_offered);
+    public static readonly ControlForm Wheel = new(s_color);
+    public static readonly ControlForm Swatches = new(s_color);
+    public static readonly ControlForm Entry = new(s_text);
+    public static readonly ControlForm Paragraph = new(s_text);
+    public static readonly ControlForm Search = new(s_text);
+    public static readonly ControlForm Secret = new(s_text);
+    public static readonly ControlForm Code = new(s_text);
+    public static readonly ControlForm Tokens = new(static shape => shape is StateShape.Sequence { Element: var element } && (element is StateShape.Choice || s_text(element)));
+    public static readonly ControlForm Path = new(static shape => (shape is StateShape.Value { Quantity.IsNone: true } && !Holds<bool>(shape)) || shape.Type.IsAssignableTo(typeof(FileSystemInfo)));
+    public static readonly ControlForm Stat = new(Measured);
+    public static readonly ControlForm Spark = new(s_series);
+    public static readonly ControlForm Summary = new(static shape => shape is StateShape.Record);
+
+    public Func<StateShape, bool> Takes { get; }
+
+    private static bool Holds<T>(StateShape shape) => shape.Type == typeof(T);
+
+    private static bool Measured(StateShape shape) => shape is StateShape.Value { Quantity.IsSome: true };
+
+    private static bool Numbers(StateShape shape, int least, int most)
+        => shape is StateShape.Record { Members: var members } && members.Count >= least && members.Count <= most && members.ForAll(static member => Measured(member.Shape));
+}
+
+public sealed record Item<T>(string Name) where T : notnull {
+    public Option<string> Section { get; init; }
+    public Option<Icon> Icon { get; init; }
+    public Option<ItemPicture> Picture { get; init; }
+    public Option<string> Note { get; init; }
+    public Option<Progress> Progress { get; init; }
+    public Option<Field<T, bool>> On { get; init; }
+    public Option<Field<T>> Value { get; init; }
+    public Seq<Group<T>> Body { get; init; }
+    public Seq<Command<T>> Actions { get; init; }
+
+    public static Item<T> Named<TState>(TState _, T value) => new(StateShape.Of<T>().Named(value).IfNone(() => string.Create(CultureInfo.CurrentCulture, $"{value}")));
+}
+
+public closed record ItemPicture {
+    public sealed record Still(ImageSource Source) : ItemPicture;
+
+    public sealed record Drawn(View View) : ItemPicture;
+
+    public sealed record Live(object Identity, Func<SKSizeI, IO<SKImage>> Render) : ItemPicture;
+}
+
+public closed record Progress {
+    public sealed record Waiting : Progress;
+
+    public sealed record Running(Option<(long Done, long Total)> Work) : Progress {
+        public Option<Fraction> Share
+            => Work.Bind(static work => work.Total switch {
+                > 0L => Fraction.Validated((float)((double)work.Done / work.Total)).ToOption(),
+                _ => None,
+            });
+    }
+
+    public sealed record Done : Progress;
+
+    public sealed record Failed(Error Reason) : Progress;
 }

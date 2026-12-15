@@ -1,7 +1,9 @@
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Input;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
+using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 
 namespace Rasm.UI.Hosting;
@@ -11,7 +13,6 @@ namespace Rasm.UI.Hosting;
 public interface IPaneHost : IDisposable {
     IO<Stage> Stage { get; }
     IO<HostAppearance> Appearance { get; }
-    Shaping Shaping { get; }
 
     IO<Unit> Listen(Func<HostSignal, IO<bool>> answer);
     IO<Unit> Apply(Seq<PaneChange> changes);
@@ -34,4 +35,15 @@ public closed record HostSignal {
     public sealed record Closed(Key Pane) : HostSignal;
 
     public sealed record Animating(Key Pane, HashSet<Key> Nodes) : HostSignal;
+}
+
+[SmartEnum]
+public sealed partial class DisplayChoice {
+    public static readonly DisplayChoice MoreContrast = new(), LessTransparency = new(), LessMotion = new(), WithoutColor = new();
+}
+
+public sealed record HostAppearance(Palette Palette, TextFace Face, float TextSize, float ControlHeight, float CornerShare, NodaTime.Duration Repeat, QuantityFormat Format, Shaping Shaping) {
+    public HashSet<DisplayChoice> Choices { get; init; }
+    public float Headroom { get; init; } = 1f;
+    public TextFace CodeFace { get; init; } = TextFace.Tabular;
 }

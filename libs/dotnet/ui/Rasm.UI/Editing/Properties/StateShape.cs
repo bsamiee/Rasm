@@ -120,6 +120,13 @@ public closed partial record StateShape {
 
     internal static string Worded(string name) => Boundaries().Replace(name, " ");
 
+    internal Option<string> Named(object value)
+        => this switch {
+            Choice { Items: var items } => items.Find(item => Equals(item.Item, value)).Map(static item => item.Name),
+            Cases { Of: var cases } => cases.Find(held => held.Shape.Type == value.GetType()).Map(static held => held.Name),
+            Value or Record or Sequence or Optional => None,
+        };
+
     private static string Titled(Option<DisplayAttribute> display, string name) => display.Bind(static held => Prelude.Optional(held.GetName())).IfNone(() => Worded(name));
 
     private static Option<TAttribute> Stated<TAttribute>(IPropertyShape property, Option<IParameterShape> parameter) where TAttribute : Attribute
@@ -188,6 +195,16 @@ public closed partial record StateShape {
                 .Map<Expression>(held => Expression.Convert(Expression.MakeMemberAccess(Expression.Convert(s_owner, owner), held), parameter.ParameterType)));
 
     private static Fin<object> Boxed<T>(Fin<T> made) where T : notnull => made.Map(static object (held) => held);
+
+    internal static Option<Func<object, Option<object>>> Factored(Type owner, Type key)
+        => from factory in toSeq(owner.GetInterfaces())
+               .Find(held => held.IsConstructedGenericType && held.GetGenericTypeDefinition() == typeof(IObjectFactory<,,>) && held.GenericTypeArguments[1] == key)
+           let map = owner.GetInterfaceMap(factory)
+           from validate in toSeq(map.InterfaceMethods.Zip(map.TargetMethods))
+               .Find(static pair => pair.First.Name == nameof(IObjectFactory<,,>.Validate))
+               .Map(static pair => pair.Second)
+           select new Func<object, Option<object>>(held =>
+               new object?[] { held, CultureInfo.InvariantCulture, null } is var arguments && validate.Invoke(null, arguments) is null ? Prelude.Optional(arguments[2]) : None);
 
     // --- [RULES]
 

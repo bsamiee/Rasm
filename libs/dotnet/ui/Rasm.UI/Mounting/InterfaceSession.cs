@@ -8,7 +8,6 @@ using Rasm.UI.Hosting;
 using Rasm.UI.Input;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
-using Rasm.UI.Motion;
 using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using SkiaSharp;
@@ -31,6 +30,7 @@ public sealed record SessionLayout(Key Tool) {
     public HashMap<Key, Shortcut> Keys { get; init; }
     public HashSet<Key> Pinned { get; init; }
     public HashSet<Key> Linked { get; init; }
+    public HashMap<Key, string> Queries { get; init; }
 }
 
 public sealed record SessionState(SessionLayout Layout) {
@@ -105,7 +105,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
            from kept in layout.Read
            from context in IO.syncContext
            let session = new InterfaceSession<TState>(host, layout, checkd, clock, context, new Held(
-               Mount.Over(stage, theme, host.Shaping),
+               Mount.Over(stage, theme, appearance.Shaping),
                new SessionState(kept.Head.IfNone(() => new SessionLayout(checkd.Tools.Head.Map(static tool => (Key)new Key.Named(tool.Name)).IfNone(s_tools)))),
                snapshot))
            from shown in session.Stepped(held => session.Reshown(held, held.State))

@@ -26,11 +26,6 @@ public closed record Domain<T> where T : notnull {
         StateShape.Value { Quantity: var quantity } => quantity.IfNone(Scale.Free.Quantity),
         StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Optional => Scale.Free.Quantity,
     };
-    private static readonly Func<T, Option<string>> s_named = StateShape.Of<T>() switch {
-        StateShape.Choice { Items: var items } => value => items.Find(item => Equals(item.Item, value)).Map(static item => item.Name),
-        StateShape.Cases { Of: var cases } => value => cases.Find(held => held.Shape.Type == value.GetType()).Map(static held => held.Name),
-        StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Optional => static _ => None,
-    };
 
     private static Option<(Func<T, double> Read, Func<Option<T>, double, Fin<T>> Written)> Numbered()
         => (typeof(T), MetadataLookup.Find(typeof(T))) switch {
@@ -86,7 +81,7 @@ public closed record Domain<T> where T : notnull {
                     Any or Offered or Text or File => s_quantity,
                 },
                 number.Read(value)))
-            .IfNone(() => s_named(value).IfNone(() => string.Create(format.Culture, $"{value}")));
+            .IfNone(() => StateShape.Of<T>().Named(value).IfNone(() => string.Create(format.Culture, $"{value}")));
 
     internal Option<Fin<T>> Nudged(T value, int steps, Gear gear)
         => this switch {

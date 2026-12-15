@@ -96,7 +96,7 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     public IO<Stage> Stage => IO.lift(Measured);
 
-    public IO<HostAppearance> Appearance => IO.lift(() => Staging).Bind(static seat => AppKitAppearance.Read(seat));
+    public IO<HostAppearance> Appearance => IO.lift(() => Staging).Bind(seat => AppKitAppearance.Read(seat, Shaping));
 
     public IO<Unit> Cover(HashMap<Key, NSView> views)
         => IO.lift(() => {
@@ -128,7 +128,7 @@ public sealed class AppKitPaneHost : IPaneHost {
         return ignore(Sent(new HostSignal.Staged(Measured())));
     }
 
-    internal Unit Appeared() => ignore(AppKitAppearance.Read(Staging).Bind(read => IO.lift(() => Sent(new HostSignal.Appeared(read)))).RunSafe());
+    internal Unit Appeared() => ignore(AppKitAppearance.Read(Staging, Shaping).Bind(read => IO.lift(() => Sent(new HostSignal.Appeared(read)))).RunSafe());
 
     private Stage Measured() {
         AppKitHostView staging = Staging;

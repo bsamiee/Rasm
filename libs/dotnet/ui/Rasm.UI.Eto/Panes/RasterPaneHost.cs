@@ -142,7 +142,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
                     return staged;
                 },
                 static held => Application.Instance.IsActiveChanged -= held)
-            .Bind(_ => use(EtoAppearance.Watch(Docked, EtoAppearance.Read(Docked).Bind(read => IO.lift(() => ignore(Sent(new HostSignal.Appeared(read))))))))
+            .Bind(_ => use(EtoAppearance.Watch(Docked, EtoAppearance.Read(Docked, Shaping).Bind(read => IO.lift(() => ignore(Sent(new HostSignal.Appeared(read))))))))
             .Run(_scope));
     }
 
@@ -156,7 +156,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
 
     public IO<Stage> Stage => IO.lift(Measured);
 
-    public IO<HostAppearance> Appearance => EtoAppearance.Read(Docked);
+    public IO<HostAppearance> Appearance => EtoAppearance.Read(Docked, Shaping);
 
     public IO<Unit> Cover(Window owner, HashMap<Key, RectangleF> regions)
         => IO.lift(() => {

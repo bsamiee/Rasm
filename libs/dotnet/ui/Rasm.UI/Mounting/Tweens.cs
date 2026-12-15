@@ -2,7 +2,6 @@ using System.Numerics;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Layout;
-using Rasm.UI.Motion;
 using Rasm.UI.Plotting;
 using Rasm.UI.Rendering;
 using Rasm.UI.Styling;

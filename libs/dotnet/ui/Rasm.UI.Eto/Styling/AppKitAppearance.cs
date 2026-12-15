@@ -32,7 +32,9 @@ internal static class AppKitAppearance {
 
     // --- [READING]
 
-    internal static IO<HostAppearance> Read(NSView view)
+    internal static NodaTime.Duration Repeat => NodaTime.Duration.FromSeconds(NSEvent.KeyRepeatInterval);
+
+    internal static IO<HostAppearance> Read(NSView view, Shaping shaping)
         => IO.lift(() => {
             Option<Palette> palette = None;
             view.EffectiveAppearance.PerformAsCurrentDrawingAppearance(() => palette = new Palette(Tone(NSColor.WindowBackground), Tone(NSColor.Label), Tone(NSColor.ControlAccent)));
@@ -45,8 +47,10 @@ internal static class AppKitAppearance {
                     new TextFace { Family = Optional(NSFont.SystemFontOfSize(NSFont.SystemFontSize)).Map(static font => font.FamilyName) },
                     (float)NSFont.SystemFontSize,
                     height,
-                    height * Rounding.Standard.Share,
-                    new QuantityFormat(CultureInfo.CurrentUICulture)) {
+                    Rounding.Standard.Share,
+                    Repeat,
+                    new QuantityFormat(CultureInfo.CurrentUICulture),
+                    shaping) {
                     CodeFace = new TextFace { Family = Optional(NSFont.MonospacedSystemFont(NSFont.SystemFontSize, NSFontWeight.Regular)).Map(static font => font.FamilyName) },
                     Choices = toHashSet(Seq(
                             (Holds: workspace.AccessibilityDisplayShouldIncreaseContrast, Choice: DisplayChoice.MoreContrast),

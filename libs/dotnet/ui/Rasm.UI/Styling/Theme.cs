@@ -21,10 +21,7 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
             host.Palette,
             new Metrics(host.ControlHeight),
             scale with { Stated = [(TypeRole.Code, scale[TypeRole.Code] with { Face = host.CodeFace })] },
-            new Rounding(host.ControlHeight switch {
-                > 0f => host.ControlCorner / host.ControlHeight,
-                _ => 0f,
-            }));
+            new Rounding(host.CornerShare));
     }
 
     public static Theme Neutral(Theme host)
@@ -68,11 +65,11 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
             Seq((Level: Ink.Strong, Floor: floors.Strong), (Level: Ink.Soft, Floor: floors.Soft), (Level: Ink.Mark, Floor: floors.Mark))
                 .Traverse(held => Floored(held.Level, ink, ground, held.Floor).Map(shade => (held.Level, shade))).As(),
             Reaching(PaletteHue.Accent, Palette.Accent, ground, floors.Mark),
-            types[TypeRole.Label].Stem)
+            types[TypeRole.Label].Stem(host.Shaping))
             .Apply(static (_, inks, accent, stem) => (Inks: toHashMap(inks), Accent: accent, Stem: stem))
             .As()
             .Map(held => new SolvedTheme(
-                this,
+                this with { Timing = Timing with { Repeat = host.Repeat } },
                 host,
                 floors,
                 ground,
