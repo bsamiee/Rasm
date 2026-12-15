@@ -204,7 +204,9 @@ public closed record ProceduralField {
         HashSeed Seed) : ProceduralField;
 
     public sealed record Bolt(
-        Matrix3x2 Frame, float Length, float Thickness, float Displacement, float Reach, Angle BranchAngle, float Taper, float Clock, int Depth, int Branches, HashSeed Seed) : ProceduralField;
+        Matrix3x2 Frame, float Length, float Thickness, float Displacement, float Reach, Angle BranchAngle, float Taper, float Clock, int Depth, int Branches, HashSeed Seed) : ProceduralField {
+        public const int Levels = (int)Bolt_limit.levels;
+    }
 
     // --- [VIDEO]
 

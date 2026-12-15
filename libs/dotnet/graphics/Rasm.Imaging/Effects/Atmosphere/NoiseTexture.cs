@@ -6,7 +6,6 @@ using Rasm.Imaging.Procedural;
 using Rasm.UI.Editing.Values;
 using UnitsNet;
 using Wacton.Unicolour;
-using Blackbody = Rasm.Imaging.Effects.Parameters.Blackbody;
 
 namespace Rasm.Imaging.Effects.Atmosphere;
 
@@ -15,7 +14,6 @@ namespace Rasm.Imaging.Effects.Atmosphere;
 public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<NoiseTexture> {
     private static readonly Octaves s_voronoiOctaves = Octaves.Create(1f, 0.5f, 2f);
     private static readonly WaveNoise s_wave = NoiseBasis.Wave.Default.Noise;
-    private static readonly Polynomial s_smoother = new(0d, 0d, 0d, 10d, -15d, 6d);
 
     public static NoiseTexture Default { get; } = new();
 
@@ -72,7 +70,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
             static position => new Unicolour(
                 ColourSpace.RgbLinear,
                 new Unicolour(ColourSpace.RgbLinear, 0.305d, 0.129d, 1d)
-                    .Mix(new Unicolour(ColourSpace.RgbLinear, 1d, 0.059d, 0.298d), ColourSpace.RgbLinear, s_smoother.Evaluate(Ramps.Share(position, 0.62f, 1.1f))).RgbLinear.Tuple,
+                    .Mix(new Unicolour(ColourSpace.RgbLinear, 1d, 0.059d, 0.298d), ColourSpace.RgbLinear, Polynomial.Evaluate(Ramps.Share(position, 0.62f, 1.1f), [0d, 0d, 0d, 10d, -15d, 6d])).RgbLinear.Tuple,
                 Ramps.Share(position, 0.37f, 0.87f)),
             0.37f, 0.62f, 0.87f, 1f),
         Layer = GeneratedLayer.Added,
@@ -89,7 +87,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
         Colors = Ramps.Sampled(
             static position => new Unicolour(ColourSpace.RgbLinear, 0d).Mix(
                 new Unicolour(ColourSpace.RgbLinear, double.Pow(0.8d * 2d * 0.134d + 0.2d, 4d), double.Pow(0.8d * 2d * 0.431d + 0.2d, 4d), double.Pow(0.8d * 2d * 0.5d + 0.2d, 4d)),
-                ColourSpace.RgbLinear, double.Pow((float)position, 4d)),
+                ColourSpace.RgbLinear, double.Pow(position, 4d)),
             0f, 0.5f, 1f),
     };
 
@@ -103,7 +101,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
         Placement = FieldPlacement.Default with { Center = UnitPoint.Bottom },
         Colors = Ramps.Threshold(new Unicolour(ColourSpace.RgbLinear, 1d), Fraction.Clamped(0.17f), Fraction.MaxValue),
         Envelope = FieldEnvelope.Default,
-        Incandescence = Blackbody.Default,
+        Incandescence = Parameters.Blackbody.Default,
         Layer = GeneratedLayer.Added,
     };
 
@@ -140,7 +138,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
     public EffectClock Clock { get; init; } = EffectClock.Default;
     public Option<VortexField> VortexShape { get; init; }
     public Option<FieldEnvelope> Envelope { get; init; }
-    public Option<Blackbody> Incandescence { get; init; }
+    public Option<Parameters.Blackbody> Incandescence { get; init; }
     public Option<float> Extinction { get; init; }
 
     public EffectNeeds Needs => Clock.Needs;
