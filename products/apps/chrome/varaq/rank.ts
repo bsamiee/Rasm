@@ -34,6 +34,8 @@ class Tab extends Schema.Opaque<Tab>()(
 
 class Closed extends Schema.Opaque<Closed>()(Schema.Struct({ sessionId: Schema.String, title: Schema.String, url: Schema.String, host: Schema.String, path: Schema.String, lastModified: Schema.Finite })) {}
 
+class Replacement extends Schema.Opaque<Replacement>()(Schema.Struct({ removed: Schema.Int, added: Schema.Int })) {}
+
 const Entry = Schema.TaggedUnion({ Open: { tab: Tab, duplicateCount: Schema.Int, otherWindow: Schema.Boolean }, Closed: { closed: Closed } });
 
 const grammar = new Grammar({ scopes: SCOPES, fields: { title: { aliases: ['t'] }, host: { aliases: ['h', 'site', 'domain'] }, groupTitle: { aliases: ['g', 'group'] }, path: { aliases: ['u', 'url'] } } });
@@ -59,6 +61,8 @@ const FIELDS = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const tabKey = (tabId: number): string => `tab:${tabId}`;
+
 const decorate = (tabs: readonly Tab[], hostWindowId: number): readonly (typeof Entry.Type)[] => {
     const byUrl = Map.groupBy(
         tabs.filter(({ url }) => url.length > 0),
@@ -79,6 +83,7 @@ const query = (index: ReturnType<typeof buildIndex>, input: string) => (grammar.
 const Rank = {
     Tab,
     Closed,
+    Replacement,
     Entry,
     grammar,
     TAB_GROUP_ID_NONE,
@@ -89,7 +94,9 @@ const Rank = {
     index: buildIndex,
     query,
     search: (source: { readonly open: readonly Tab[]; readonly closed?: readonly Closed[] | undefined; readonly hostWindowId: number }, input: string) => query(buildIndex(source), input),
-    entryKey: Entry.match({ Open: ({ tab }) => `tab:${tab.id}`, Closed: ({ closed }) => `closed:${closed.sessionId}` }),
+    tabKey,
+    entryKey: Entry.match({ Open: ({ tab }) => tabKey(tab.id), Closed: ({ closed }) => `closed:${closed.sessionId}` }),
+    successor: (key: string, replaced: readonly Replacement[]): Option.Option<string> => Array.findFirst(replaced, ({ removed }) => tabKey(removed) === key).pipe(Option.map(({ added }) => tabKey(added))),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

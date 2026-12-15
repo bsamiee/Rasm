@@ -188,6 +188,7 @@ const main = Effect.gen(function* () {
         }).pipe(Effect.scoped, Effect.ensuring(dropSession((s) => s.key === key)), Effect.forkIn(scope));
     }, Effect.catchNoSuchElement);
 
+    yield* Tabs.trackReplacements;
     yield* Storage.changes('sync', SyncChanges).pipe(
         Stream.runForEach(() => syncMaterial),
         Effect.ignoreCause({ log: 'Warn' }),
@@ -219,8 +220,8 @@ const main = Effect.gen(function* () {
                 const close = Effect.all([FiberHandle.clear(thumbs), FiberHandle.clear(live)], UNBOUNDED).pipe(Effect.andThen(closePort));
                 const owns = (s: Session) => Option.exists(s.view, ({ port }) => port === rawPort);
                 const streamThumbs = (urls: readonly string[]) => capture.stream(urls, (url, blob) => send(Message.ViewIn.cases.Thumb.make({ url, blob }))).pipe(Effect.ignoreCause);
-                const sendSnapshot = (hostTabId: number) => Tabs.snapshot(hostTabId).pipe(Effect.flatMap((snapshot) => send(Message.ViewIn.cases.Updated.make(snapshot))));
-                const follow = (hostTabId: number) => FiberHandle.run(live, Tabs.changes.pipe(Stream.runForEach(() => Effect.ignoreCause(pushes.withPermit(sendSnapshot(hostTabId))))));
+                const sendSnapshot = (hostTabId: number) => pushes.withPermit(Tabs.snapshot(hostTabId).pipe(Effect.flatMap((snapshot) => send(Message.ViewIn.cases.Updated.make(snapshot)))));
+                const follow = (hostTabId: number) => FiberHandle.run(live, Tabs.changes.pipe(Stream.runForEach(() => Effect.ignoreCause(sendSnapshot(hostTabId)))));
                 const closeActive = <E = never>(after: Effect.Effect<void, E> = Effect.void) => (mode === 'popup' ? close.pipe(Effect.andThen(after)) : dropSession(owns, after));
                 const onView = Message.ViewOut.match({
                     Ready:
@@ -282,7 +283,7 @@ const main = Effect.gen(function* () {
                     Commit: ({ target }) => closeActive(Message.Target.match(target, { Tab: ({ tabId, windowId }) => Tabs.activate(tabId, windowId), Closed: ({ sessionId }) => Tabs.restoreClosed(sessionId) })),
                     Cancel: () => closeActive(),
                     Action: (action) => {
-                        const perform = (hostTabId: number) => pushes.withPermit(Tabs.perform(action, hostTabId).pipe(Effect.andThen(sendSnapshot(hostTabId))));
+                        const perform = (hostTabId: number) => Tabs.perform(action, hostTabId).pipe(Effect.andThen(sendSnapshot(hostTabId)));
                         return mode === 'popup'
                             ? SynchronizedRef.get(active).pipe(Effect.flatMap(Option.match({ onSome: ({ hostTabId }) => perform(hostTabId), onNone: () => Tabs.current.pipe(Effect.map(tabIdOrNone), Effect.flatMap(perform)) })))
                             : modifySession(owns, (session) => [perform(session.hostTabId), Option.some(session)]);

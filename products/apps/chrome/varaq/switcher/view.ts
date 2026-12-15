@@ -198,9 +198,9 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
         const commitWith = (key: Option.Option<string>, nextSession: typeof KeyboardSession.State.Type) =>
             findEntry(key).pipe(Option.match({ onNone: () => cancel('escape'), onSome: ({ entry }) => $.evolve({ session: nextSession }).run(send(Message.ViewOut.cases.Commit.make({ target: targetOf(entry) })), ...closeCmd) }));
         const commit = (key: Option.Option<string>, reason: 'enter' | 'click') => commitWith(key, stepSession($.model.session, KeyboardSession.Event.cases.Committed.make({ reason })));
-        const syncWith = (patch: Partial<(typeof Model)['Type']>, scroll: boolean) => {
+        const syncWith = (patch: Partial<(typeof Model)['Type']>, scroll: boolean, activeId = Option.none<string>()) => {
             const next = { ...$.model, ...patch };
-            const strip = reduceStrip(next, FocusStrip.Action.Synced({}));
+            const strip = reduceStrip(next, FocusStrip.Action.Synced({ activeId: Option.getOrUndefined(activeId) }));
             return $.set({ ...next, strip }).run(...(scroll ? scrollIfPopup($.model.mode, strip.activeId) : []));
         };
         const setQuery = (query: string, focus: boolean) => {
@@ -247,7 +247,7 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
                     Reveal: () => (KeyboardSession.State.guards.Arming($.model.session) ? $.evolve({ session: stepSession($.model.session, KeyboardSession.Event.cases.ArmElapsed.make({ at: Defaults.armDelayMs })) }).run(focusQuery) : $.model),
                     Released: () => applySession(KeyboardSession.Event.cases.ModifierReleased.make({})),
                     Theme: () => $.model,
-                    Updated: ({ tabs, closed }) => syncWith({ pool: { ...$.model.pool, open: tabs, closed } }, true),
+                    Updated: ({ tabs, closed, replaced }) => syncWith({ pool: { ...$.model.pool, open: tabs, closed } }, true, Option.flatMap($.model.strip.activeId, (key) => Rank.successor(key, replaced))),
                     Thumb: ({ url, blob }) => $.evolve({ thumbs: { ...$.model.thumbs, [url]: blob } }),
                     Close: () => ($.model.mode === 'popup' ? $.run(closeSelf.make({})) : $.model),
                 }),

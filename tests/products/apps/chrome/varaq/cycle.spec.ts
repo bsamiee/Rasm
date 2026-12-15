@@ -170,6 +170,23 @@ it('handles Backspace and Ctrl+W heir-on-remove, Ctrl+M/P/D/S tab actions, Cmd/C
     expect(total).toBeGreaterThanOrEqual(4);
 });
 
+it('keeps the selection on a tab Chrome replaces while the switcher is open', async ({ page, fixtures, extension, openSite, openOverlay }) => {
+    await openSite('https://kept.example/', 'Kept Tab');
+    await openSite('https://swapped.example/', 'Swapped Tab');
+    await page.goto(fixtures.url('/'));
+    await page.bringToFront();
+
+    const panel = await openOverlay(page, 'action');
+    const selected = panel.locator('.card[aria-selected="true"]');
+    await expect(selected.locator('.card-title')).toHaveText('Swapped Tab');
+    const worker = await extension.liveWorker();
+    const removed = await worker.evaluate(() => browser.tabs.query({ url: 'https://swapped.example/*' }).then(([tab]) => (tab?.id === undefined ? Promise.reject(new TypeError('swapped tab is missing')) : browser.tabs.discard(tab.id).then(() => tab.id))));
+
+    await expect(selected).toHaveAttribute('data-asleep', 'true');
+    await expect(selected.locator('.card-title')).toHaveText('Swapped Tab');
+    await expect(selected).not.toHaveAttribute('id', `card-tab:${removed}`);
+});
+
 it('toggles Split View with Alt+Enter and restores recently closed tabs via /c', async ({ page, fixtures, extension, openSite, openOverlay, waitClosed, activeTabUrl }) => {
     const closedTab = await openSite('https://closed-doc.example/notes', 'Closed Notes');
     await closedTab.close();
