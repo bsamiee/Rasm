@@ -3,6 +3,7 @@ using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
+using Rasm.UI.Motion;
 using Rasm.UI.Styling;
 
 namespace Rasm.UI.Interfaces;
@@ -26,49 +27,65 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
 
     // --- [CHECKS]
 
+    private static readonly Opened s_opened = new();
+
     public Fin<Interface<TState>> Checked
-        => (Scopes.Bind(static scope => Repeated(scope, static row => row.Keys))
-            + Scopes.Bind(static scope => scope.Bind(static row => row switch {
-                Group<TState> group => Repeated(group.Rows, static held => held switch {
+        => (Placed.Map(static rows => Within(rows).Choose(Chorded))
+                .Add(Within(Commands).Choose(Chorded)
+                    + Hide.Map(static keys => (keys.Spelled, nameof(Hide))).ToSeq()
+                    + Search.Map(static keys => (keys.Spelled, nameof(Search))).ToSeq())
+                .Bind(static scope => Repeated(scope))
+            + Placed.Add(Commands)
+                .Bind(static rows => Within(rows)
+                    .Choose(static Option<Seq<Row<TState>>> (row) => row switch {
+                        Group<TState> group => Members(group),
+                        Field<TState> or Command<TState> or Display<TState> => None,
+                    })
+                    .Add(rows))
+                .Bind(static siblings => Repeated(siblings.Choose(static row => (row switch {
                     Field<TState> field => Some(field.Property.Key),
-                    Command<TState> or Display<TState> or Group<TState> => held.Name.Map(static Key (name) => new Key.Named(name)),
-                }),
-                Field<TState> or Command<TState> or Display<TState> => Seq<Fin<Unit>>(),
-            }))
-            + Scopes.Bind(static scope => scope.Choose(static row => row switch {
-                Field<TState> field => field.Control
-                    .Filter(form => !form.Takes(StateShape.Of(field.Property.GetType().GetGenericArguments()[^1])))
-                    .Map(Fin<Unit> (_) => Fault.Of(UIReason.Unfit, Named(field))),
-                Command<TState> or Display<TState> or Group<TState> => None,
-            })))
-            .Traverse(static fault => fault).As()
+                    Command<TState> or Display<TState> or Group<TState> => row.Name.Map(static Key (name) => new Key.Named(name)),
+                }).Map(key => (key, Named(row))))))
+            + Placed.Add(Commands)
+                .Bind(Within)
+                .Choose(static row => row switch {
+                    Field<TState> field => field.Control.Map(form => Fault.Unless(form.Takes(field.Read(s_opened).Shape), UIReason.Unfit, Named(field))),
+                    Command<TState> or Display<TState> or Group<TState> => Option<Fin<Unit>>.None,
+                }))
+            .Traverse(static check => check).As()
             .Map(_ => this);
 
-    private Seq<Seq<Row<TState>>> Scopes
-        => (Tools.Map(static tool => tool.Groups.Map(static Row<TState> (group) => group) + tool.Actions.Map(static Row<TState> (action) => action))
-            + Panes.Map(static pane => pane.Groups.Map(static Row<TState> (group) => group) + pane.Open.Map(static Row<TState> (open) => open).ToSeq())
-            + Seq(Commands))
-            .Map(Within);
+    private Seq<Seq<Row<TState>>> Placed
+        => Tools.Map(static Seq<Row<TState>> (tool) => [.. tool.Groups, .. tool.Actions])
+            + Panes.Map(static Seq<Row<TState>> (pane) => [.. pane.Groups, .. pane.Open.ToSeq()]);
 
     private static Seq<Row<TState>> Within(Seq<Row<TState>> rows)
         => rows.Bind(static row => row switch {
-            Group<TState> group => Seq<Row<TState>>(group)
-                + group.On.Map(static Row<TState> (on) => on).ToSeq()
-                + group.Actions.Map(static Row<TState> (action) => action)
-                + Within(group.Rows),
-            Field<TState> or Command<TState> or Display<TState> => Seq(row),
+            Group<TState> group => Seq<Row<TState>>(group) + Within(Members(group)),
+            Field<TState> field => Seq<Row<TState>>(field) + Within(field.Read(s_opened).Inner),
+            Command<TState> or Display<TState> => Seq(row),
         });
 
-    private static Seq<Fin<Unit>> Repeated<TKey>(Seq<Row<TState>> rows, Func<Row<TState>, Option<TKey>> key) where TKey : notnull
-        => toSeq(rows.Choose(row => key(row).Map(held => (Key: held, Name: Named(row)))).GroupBy(static pair => pair.Key))
+    private static Seq<Row<TState>> Members(Group<TState> group) => [.. group.Rows, .. group.On.ToSeq(), .. group.Actions];
+
+    private static Option<(string Chord, string Name)> Chorded(Row<TState> row) => row.Keys.Map(keys => (keys.Spelled, Named(row)));
+
+    private static Seq<Fin<Unit>> Repeated<TKey>(Seq<(TKey Key, string Name)> held) where TKey : notnull
+        => toSeq(held.GroupBy(static pair => pair.Key))
             .Filter(static same => same.Skip(1).Any())
-            .Map(static Fin<Unit> (same) => Fault.Of(UIReason.Repeated, toSeq(same).Map(static pair => pair.Name).Strict()));
+            .Map(static Fin<Unit> (same) => Fault.Of(UIReason.Repeated, (same.Key, toSeq(same).Map(static pair => pair.Name).Strict())));
 
     private static string Named(Row<TState> row)
         => row switch {
             Field<TState> field => field.Name.IfNone(field.Property.Name),
-            Command<TState> or Display<TState> or Group<TState> => row.Name.IfNone(""),
+            Command<TState> or Display<TState> or Group<TState> => row.Name.IfNone(string.Empty),
         };
+
+    private sealed record Opened : FieldReader<TState, (StateShape Shape, Seq<Row<TState>> Inner)> {
+        public override (StateShape Shape, Seq<Row<TState>> Inner) Read<T>(Field<TState, T> field) => (StateShape.Of<T>(), Seq<Row<TState>>());
+
+        public override (StateShape Shape, Seq<Row<TState>> Inner) Read<T>(Items<TState, T> items) => (StateShape.Of<Seq<T>>(), [.. items.Selected.ToSeq(), .. items.Added.ToSeq()]);
+    }
 }
 
 public sealed record Switcher {
@@ -82,4 +99,34 @@ public sealed record Tool<TState>(string Name, params Seq<Group<TState>> Groups)
     public Option<string> Help { get; init; }
     public Seq<Command<TState>> Actions { get; init; }
     public Func<TState, bool> Shown { get; init; } = static _ => true;
+}
+
+public sealed record Pane<TState>(string Name, Place Place, params Seq<Group<TState>> Groups) where TState : notnull {
+    public Option<Field<TState, bool>> Open { get; init; }
+    public Func<TState, bool> Shown { get; init; } = static _ => true;
+    public Arrangement Arrangement { get; init; } = new Arrangement.Form();
+    public Option<Tier> Tier { get; init; }
+    public Option<Entrance> Entrance { get; init; }
+    public Sizing Width { get; init; } = Sizing.Content;
+    public bool Captured { get; init; }
+}
+
+public closed record Place {
+    public sealed record Panel : Place;
+
+    public sealed record Beside(Option<Key> Source = default) : Place;
+
+    public sealed record Floating(UnitPoint At) : Place {
+        public Region Region { get; init; } = Region.Stage;
+        public bool Movable { get; init; }
+    }
+
+    public sealed record Pointer : Place;
+
+    public sealed record Modal : Place;
+}
+
+[SmartEnum]
+public sealed partial class Region {
+    public static readonly Region Stage = new(), Active = new(), Each = new();
 }
