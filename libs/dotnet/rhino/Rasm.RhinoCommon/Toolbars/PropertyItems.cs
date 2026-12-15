@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Reflection;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Settings;
 using Rasm.UI.Editing.Properties;
@@ -42,7 +41,7 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
         => (Stops, StateShape.Of<T>()) switch {
             ( { IsEmpty: false }, _) => Stops,
             (_, StateShape.Choice { Items: var items }) => items.Choose(static item => item.Item is T value ? Some(value) : None),
-            (_, StateShape.Cases { Variants: var cases }) => cases.Choose(static held => Instance(held.Shape.Type)),
+            (_, StateShape.Cases { Instances: var instances }) => instances.Choose(static item => item is T value ? Some(value) : None),
             (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Maybe) => true is T on ? Seq(on) : Seq<T>(),
         };
 
@@ -70,14 +69,6 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
             (_, bool) => property.Name,
             (StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Maybe, _) => string.Create(CultureInfo.InvariantCulture, $"{value}"),
         };
-
-    private static Option<T> Instance(Type type)
-        => (Optional(type.GetProperty(nameof(StateShape.Member.Default), BindingFlags.Public | BindingFlags.Static))
-                    .Filter(held => held.PropertyType == type)
-                    .Bind(static held => Optional(held.GetValue(null)))
-                || toSeq(type.GetConstructors()).Find(static held => held.GetParameters().All(static parameter => parameter.HasDefaultValue))
-                    .Map(static held => held.Invoke([.. held.GetParameters().Select(static parameter => parameter.DefaultValue)])))
-            .Bind(static made => made is T value ? Some(value) : None);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

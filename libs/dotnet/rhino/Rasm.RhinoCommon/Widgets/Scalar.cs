@@ -227,11 +227,7 @@ public abstract record BoundComponents {
     public static Fin<T> With<T>(T value, Seq<double> components) where T : notnull
         => BoundComponents<T>.Typed.ToFin(Fault.Of(RhinoReason.Unsupported, typeof(T))).Bind(codec => codec.Joined(new Domain<T>.Any(), Some(value), components));
 
-    internal static Fin<BoundComponents> For(Bound bound)
-        => (bound.GetType() is { IsConstructedGenericType: true } type && type.GetGenericTypeDefinition() == typeof(Bound<>)
-                ? StateShape.Of(type.GenericTypeArguments[0]).Read(s_opened)
-                : None)
-            .ToFin(Fault.Of(RhinoReason.Unsupported, bound.GetType()));
+    internal static Fin<BoundComponents> For(Bound bound) => bound.Read(s_opened).ToFin(Fault.Of(RhinoReason.Unsupported, bound.GetType()));
 
     private sealed record Opened : IShapeReader<Option<BoundComponents>> {
         public Option<BoundComponents> Read<T>() where T : notnull => BoundComponents<T>.Typed.Map(static codec => (BoundComponents)codec);

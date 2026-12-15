@@ -1,6 +1,7 @@
 using System.Runtime.Versioning;
 using Metal;
 using Rasm.Imaging.Effects;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
@@ -28,21 +29,23 @@ public abstract class StackEffect<TSelf> : DefinedEffect<TSelf, EffectChain>, ID
 
     // --- [DEFINITION]
 
-    private static readonly EffectDefinition<EffectChain> s_derived = Derived(Defined<TSelf, StackDefinition>());
+    internal static Fin<EffectDefinition<EffectChain>> Declared { get; } = Derived(Defined<TSelf, StackDefinition>());
 
-    static EffectDefinition<EffectChain> IDefined<EffectDefinition<EffectChain>>.Definition => s_derived;
+    static EffectDefinition<EffectChain> IDefined<EffectDefinition<EffectChain>>.Definition => Declared.ThrowIfFail();
 
-    private static EffectDefinition<EffectChain> Derived(StackDefinition definition)
-        => new(definition.Catalog.Initial) {
-            Gpu = Some<Func<EffectChain, EffectFrame<IMTLTexture>, IO<IMTLCommandBuffer>>>((stack, frame) =>
-                definition.Run(frame.Document, stack).Bind(run => (run with { Time = frame.Time, Rendering = frame.Rendering }).Encoded(frame))),
-            Saved = definition.Saved,
-            Needs = static stack => stack.Channels,
-            Runs = static stack => stack.Effects.Exists(static effect => effect.Runs),
-            Sections = definition.Sections,
-            Help = definition.Help,
-            Codec = definition.Catalog.Info,
-        };
+    private static Fin<EffectDefinition<EffectChain>> Derived(StackDefinition definition)
+        => definition.Catalog.Initial
+            .MapFail(static error => Fault.Of(RhinoReason.Invalid, typeof(TSelf), inner: error))
+            .Map(initial => new EffectDefinition<EffectChain>(initial) {
+                Gpu = Some<Func<EffectChain, EffectFrame<IMTLTexture>, IO<IMTLCommandBuffer>>>((stack, frame) =>
+                    definition.Run(frame.Document, stack).Bind(run => (run with { Time = frame.Time, Rendering = frame.Rendering }).Encoded(frame))),
+                Saved = definition.Saved,
+                Needs = static stack => stack.Channels,
+                Runs = static stack => stack.Effects.Exists(static effect => effect.Runs),
+                Sections = definition.Sections,
+                Help = definition.Help,
+                Codec = definition.Catalog.Info,
+            });
 
     private static TDefinition Defined<T, TDefinition>() where T : IDefined<TDefinition> => T.Definition;
 
