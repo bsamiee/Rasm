@@ -31,13 +31,11 @@ Files of the Swift workspace and the change each owns:
 |  [21]   | `tests/benchmarks/swift/{headless,metal}/Package.swift`   | Benchmark packages, each resolving into its own `Package.resolved`          |
 |  [22]   | `products/developer/nx/swift/`                            | `@rasm/nx-swift` plugin, executors, version actions, sync generator         |
 |  [23]   | `nx.json` `@rasm/nx-swift` options                        | Output path, target inputs, SwiftLint config, export options                |
-|  [24]   | `.sourcekit-lsp/config.json`                              | Root package scratch path of editor language servers                        |
 
 Layout rules:
 - Use `docs/architecture/Swift.md` for module categories, target folders, and suite placement
 - Apps are a library target at their product folder and an `.xcodeproj` that links its library product and builds the bundle
 - SwiftPM scratch goes to `$CACHE_DIR/swiftpm/<package path>/.build`, or `<package>/.build` where `package.json` `files` publishes a product
-- `sourcekit-lsp` takes the root package scratch from `.sourcekit-lsp/config.json`, so editor indexing shares the `nx` scratch
 - Benchmark builds with traits write a sibling scratch, `.build-AllocationCounting` for counted runs
 - SwiftPM builds share the Xcode CAS, capped at the `COMPILATION_CACHE_LIMIT_SIZE` of the file `XCODE_XCCONFIG_FILE` names
 - Nx outputs go to `.artifacts/swift/<project>`, and Xcode builds write `$CACHE_DIR/xcode/{DerivedData,Analysis,SourcePackages,CAS}`
