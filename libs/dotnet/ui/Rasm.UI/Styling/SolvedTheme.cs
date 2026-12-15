@@ -15,18 +15,23 @@ public sealed record SolvedTheme {
 
     // --- [SERIES]
 
-    private static readonly Seq<Unicolour> s_categorical = Seq("#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442").Map(static hex => new Unicolour(hex)).Strict();
+    private static readonly Seq<Unicolour> s_categorical = Seq("#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442", "#999999").Map(static hex => new Unicolour(hex)).Strict();
 
     // --- [SOLVED]
 
     internal SolvedTheme(Theme theme, HostAppearance host, (double Strong, double Soft, double Mark) floors, Unicolour ground, HashMap<Ink, Unicolour> inks, Unicolour accent,
         (double Rest, double Hover, double Press) fills, HashMap<TypeRole, SolvedType> types, float stem) {
-        (Theme, Host, Floors, Ground, Inks, Accent, Fills, Types, Stem) = (theme, host, floors, ground, inks, accent, fills, types, stem);
+        (Theme, Host, Floors, Ground, Inks, Accent, Types, Stem) = (theme, host, floors, ground, inks, accent, types, stem);
+        Fills = [(StyleState.Rest, fills.Rest), (StyleState.Hovered, fills.Hover), (StyleState.Pressed, fills.Press), (StyleState.Dragged, fills.Press), (StyleState.Disabled, 0d)];
         Control = theme.Metrics.Control;
         Dark = theme.Palette.Ground.Oklch.L < theme.Palette.Ink.Oklch.L;
         Motion = host.Choices.Contains(DisplayChoice.LessMotion) && theme.Motion == MotionLevel.Full ? MotionLevel.Less : theme.Motion;
         Timing = theme.Timing.At(Motion);
-        Ordered = Arranged(s_categorical.Map(colour => new Unicolour(theme.Palette.Gamut, ColourSpace.Oklch, accent.Oklch.L, accent.Oklch.C, colour.Oklch.H).MapToRgbGamut()).Strict());
+        Seq<Unicolour> hues = s_categorical.Map(colour => new Unicolour(theme.Palette.Gamut, ColourSpace.Oklch, colour.Oklch switch {
+            { IsAchromatic: true } => (accent.Oklch.L, 0d, 0d),
+            var hued => (accent.Oklch.L, accent.Oklch.C, hued.H),
+        }).MapToRgbGamut()).Strict();
+        Ordered = Arranged(hues.Take(1), hues.Skip(1));
     }
 
     public Theme Theme { get; }
@@ -41,7 +46,7 @@ public sealed record SolvedTheme {
     private Unicolour Ground { get; }
     private HashMap<Ink, Unicolour> Inks { get; }
     private Unicolour Accent { get; }
-    private (double Rest, double Hover, double Press) Fills { get; }
+    private HashMap<StyleState, double> Fills { get; }
     private HashMap<TypeRole, SolvedType> Types { get; }
     private Seq<Unicolour> Ordered { get; }
 
@@ -72,9 +77,13 @@ public sealed record SolvedTheme {
     public PaneColors Over(Tier tier, Option<(Unicolour Darkest, Unicolour Lightest)> beneath) {
         TierStyle style = this[tier];
         Unicolour ground = tier == Tier.Panel ? Host.Palette.Ground.ConvertToConfiguration(Theme.Palette.Gamut).MapToRgbGamut() : Ground;
-        double opacity = (Panel: tier == Tier.Panel, style.Backdrop, beneath) switch {
-            (true, _, _) or (_, Backdrop.Solid, _) or (_, _, { IsSome: false }) => 1d,
-            (false, Backdrop.Blur or Backdrop.Glass, { IsSome: true }) => double.Max((float)style.Least, Least(ground, beneath)),
+        double opacity = (Panel: tier == Tier.Panel, style.Backdrop, beneath.IsSome, Clear: Kept(ground, 0d, beneath), Opaque: Kept(ground, 1d, beneath)) switch {
+            (true, _, _, _, _) or (_, Backdrop.Solid, _, _, _) or (_, _, false, _, _) => 1d,
+            (false, Backdrop.Blur or Backdrop.Glass, true, >= 0d, _) => (float)style.Least,
+            (false, Backdrop.Blur or Backdrop.Glass, true, _, < 0d) => 1d,
+            (false, Backdrop.Blur or Backdrop.Glass, true, _, _) => Brent.TryFindRoot(alpha => Kept(ground, alpha, beneath), 0d, 1d, PaneColors.Accuracy, PaneColors.Iterations, out double least)
+                ? double.Max((float)style.Least, least)
+                : 1d,
         };
         Seq<Unicolour> grounds = Composited(ground, opacity, beneath);
         return new PaneColors(
@@ -89,30 +98,20 @@ public sealed record SolvedTheme {
             Theme.Palette.Gamut);
     }
 
-    private double Least(Unicolour ground, Option<(Unicolour Darkest, Unicolour Lightest)> beneath)
-        => (Kept(ground, 0d, beneath), Kept(ground, 1d, beneath)) switch {
-            ( >= 0d, _) => 0d,
-            (_, < 0d) => 1d,
-            _ => Brent.TryFindRoot(alpha => Kept(ground, alpha, beneath), 0d, 1d, PaneColors.Accuracy, PaneColors.Iterations, out double opacity) ? opacity : 1d,
-        };
-
     private double Kept(Unicolour ground, double opacity, Option<(Unicolour Darkest, Unicolour Lightest)> beneath)
         => Enumerable.Min(Composited(ground, opacity, beneath), under => Inks[Ink.Strong].Contrast(under)) - Floors.Soft;
 
     private Seq<Unicolour> Composited(Unicolour ground, double opacity, Option<(Unicolour Darkest, Unicolour Lightest)> beneath)
         => beneath.Match(
-            Some: under => Seq(under.Darkest, under.Lightest).Map(region => new Unicolour(Theme.Palette.Gamut, ColourSpace.Rgb, ground.Rgb.Tuple, opacity).Over(region)),
+            Some: under => Seq(under.Darkest, under.Lightest).Map(region => new Unicolour(Theme.Palette.Gamut, ColourSpace.Rgb, ground.Rgb.Tuple, opacity).Blend(region, BlendMode.Normal)),
             None: () => Seq(ground));
 
-    private static Seq<Unicolour> Arranged(Seq<Unicolour> hues)
-        => SuperEnumerable.Generate((Chosen: hues.Take(1), Left: hues.Skip(1)), static step => (
-                from last in step.Chosen.Last
-                from next in toSeq(step.Left.OrderByDescending(candidate => Apart(last, candidate))).Head
-                select (Chosen: step.Chosen.Add(next), Left: step.Left.Filter(held => !ReferenceEquals(held, next)))).IfNone(step))
-            .First(static step => step.Left.IsEmpty).Chosen;
-
-    private static double Apart(Unicolour from, Unicolour to)
-        => from.Difference(to, DeltaE.Ok) + Enum.GetValues<Cvd>().Sum(cvd => from.Simulate(cvd, 1d).Difference(to.Simulate(cvd, 1d), DeltaE.Ok));
+    private static Seq<Unicolour> Arranged(Seq<Unicolour> chosen, Seq<Unicolour> left)
+        => (from last in chosen.Last
+            from next in toSeq(left.OrderByDescending(candidate => last.Difference(candidate, DeltaE.Ok)
+                + Enum.GetValues<Cvd>().Sum(cvd => last.Simulate(cvd, 1d).Difference(candidate.Simulate(cvd, 1d), DeltaE.Ok)))).Head
+            select Arranged(chosen.Add(next), left.Filter(held => !ReferenceEquals(held, next))))
+            .IfNone(chosen);
 }
 
 public sealed record SolvedType(TextFace Face, float Size, Ink Ink, float Tracking, TextCase Case, bool Tabular);
@@ -126,7 +125,7 @@ public sealed record PaneColors {
 
     // --- [SOLVED]
 
-    internal PaneColors(Unicolour ground, Fraction opacity, HashMap<Ink, Unicolour> inks, Unicolour accent, (double Rest, double Hover, double Press) fills, Configuration gamut)
+    internal PaneColors(Unicolour ground, Fraction opacity, HashMap<Ink, Unicolour> inks, Unicolour accent, HashMap<StyleState, double> fills, Configuration gamut)
         => (Ground, Opacity, Inks, Accent, Fills, Gamut) = (ground, opacity, inks, accent, fills, gamut);
 
     public Unicolour Ground { get; }
@@ -134,7 +133,7 @@ public sealed record PaneColors {
 
     private HashMap<Ink, Unicolour> Inks { get; }
     private Unicolour Accent { get; }
-    private (double Rest, double Hover, double Press) Fills { get; }
+    private HashMap<StyleState, double> Fills { get; }
     private Configuration Gamut { get; }
 
     // --- [COLORS]
@@ -143,9 +142,7 @@ public sealed record PaneColors {
 
     public Unicolour this[Hue hue] => new Unicolour(Gamut, ColourSpace.Oklch, Accent.Oklch.L, Accent.Oklch.C, hue.Degrees).MapToRgbGamut();
 
-    public Unicolour Fill(StyleState tone)
-        => new(Gamut, ColourSpace.Rgb, Inks[Ink.Strong].Rgb.Tuple, Seq((Tone: StyleState.Hovered, Opacity: Fills.Hover), (Tone: StyleState.Pressed, Opacity: Fills.Press), (Tone: StyleState.Dragged, Opacity: Fills.Press), (Tone: StyleState.Disabled, Opacity: 0d))
-            .Find(row => row.Tone == tone).Map(static row => row.Opacity).IfNone(Fills.Rest));
+    public Unicolour Fill(StyleState tone) => new(Gamut, ColourSpace.Rgb, Inks[Ink.Strong].Rgb.Tuple, Fills.Find(tone).IfNone(() => Fills[StyleState.Rest]));
 
     public Unicolour On(Unicolour fill)
         => (Inks[Ink.Strong].Contrast(fill) - Ground.Contrast(fill)) switch {
