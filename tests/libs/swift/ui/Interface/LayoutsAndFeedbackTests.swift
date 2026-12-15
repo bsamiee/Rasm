@@ -10,7 +10,7 @@ internal import TestingSupport
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct LayoutsAndFeedbackTests {
+struct LayoutsAndFeedbackTests {
     @MainActor @Test func layoutThatFitsSelectsHorizontalWhenWideAndFallsBackWhenNarrow() {
         let adaptive = LayoutThatFits(in: .horizontal, HStackLayout(spacing: 8), VStackLayout(alignment: .leading, spacing: 4)) {
             Color.clear.frame(width: 120, height: 24)

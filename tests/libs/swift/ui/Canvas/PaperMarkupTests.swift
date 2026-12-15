@@ -11,8 +11,7 @@ import TestingSupport
 
 // --- [SUITE] ---------------------------------------------------------------------------
 
-@Suite("PaperMarkup Round-Trip", .enabled(if: Bundle.main.bundleIdentifier != nil, "PencilKit PKReplicaManager requires a bundled test host with CFBundleIdentifier")) @MainActor
-struct PaperMarkupTests {
+@Suite(.enabled(if: Bundle.main.bundleIdentifier != nil, "PencilKit PKReplicaManager requires a bundled test host with CFBundleIdentifier")) @MainActor struct PaperMarkupTests {
     private func pixels(of drawing: PKDrawing, in bounds: CGRect) throws -> Data {
         let nsImage = drawing.image(from: bounds, scale: 1)
         let cgImage = try #require(unsafe nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil))
@@ -40,7 +39,7 @@ struct PaperMarkupTests {
         return try PKDrawing(data: PKDrawing(strokes: strokes).dataRepresentation())
     }
 
-    @Test("PaperMarkup preserves rendered ink pixels", .metal4) func paperMarkupPreservesPixels() async throws {
+    @Test(.metal4) func paperMarkupPreservesPixels() async throws {
         let source = try ink()
         let reference = try pixels(of: source, in: bounds)
         #expect(try pixels(of: PKDrawing(), in: bounds) != reference)
@@ -52,7 +51,7 @@ struct PaperMarkupTests {
         }
     }
 
-    @Test("PaperMarkup preserves ink identity, geometry and rendering state") func paperMarkupPreservesInkIdentityAndAppearance() async throws {
+    @Test func paperMarkupPreservesInkIdentityAndAppearance() async throws {
         let source = try ink()
         let expected = source.strokes
         let blank = PKDrawing()

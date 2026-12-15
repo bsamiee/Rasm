@@ -13,7 +13,7 @@ import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct KeychainAndQuarantineTests {
+struct KeychainAndQuarantineTests {
     @Test func keychainProtocolAndAccessibilityCasesProduceDistinctSecurityConstants() {
         let protocols = KeychainStore.InternetProtocol.allCases
         let protocolNames = Set(protocols.map { proto in proto.constant as String })

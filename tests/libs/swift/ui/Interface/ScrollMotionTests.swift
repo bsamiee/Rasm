@@ -7,7 +7,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct ScrollMotionTests {
+struct ScrollMotionTests {
     @Test func rubberBandSatisfiesSymmetryBoundsAndRoundTrip() {
         let band = RubberBand.standard
         expectNoDifference(band.offset(for: 0, dimension: 400), 0)

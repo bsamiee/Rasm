@@ -53,7 +53,7 @@ private func makeProofFile() throws -> URL {
     return URL(filePath: try #require(created.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath))
 }
 
-@Suite struct AppleEventValueTests {
+struct AppleEventValueTests {
     @Test func readsBackEveryScalarAndListItEncodesAsADescriptor() async throws {
         let dictionary = try dictionary.get()
         await propertyCheck(input: Gen.oneOf(scalar, scalar.array(of: 0...6).map(AppleEventValue.list))) { value in

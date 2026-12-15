@@ -14,7 +14,7 @@ private let availabilityCases: [(onConsole: Bool, locked: Bool, asleep: Bool, ex
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct LoginSessionTests {
+struct LoginSessionTests {
     @Test(arguments: availabilityCases) func availabilityFollowsConsoleLockAndSleepPrecedence(onConsole: Bool, locked: Bool, asleep: Bool, expected: LoginSession.Availability) {
         let session = LoginSession(onConsole: onConsole, locked: locked, asleep: asleep, secureInput: false)
         expectNoDifference(session.availability, expected)

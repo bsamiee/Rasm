@@ -10,7 +10,7 @@ internal import TestingSupport
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct HapticSoundTests {
+struct HapticSoundTests {
     @MainActor @Test func hapticGateEnforcesCooldownResetAndPolicyWithTestClock() async {
         let clock = TestClock()
         var recorded: [(NSHapticFeedbackManager.FeedbackPattern, NSHapticFeedbackManager.PerformanceTime)] = []

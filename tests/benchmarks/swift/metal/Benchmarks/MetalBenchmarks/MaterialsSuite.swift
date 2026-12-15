@@ -64,8 +64,8 @@ private let lighting = MaterialLighting(lights: [
 
 internal enum MaterialsSuite {
     internal static func register() {
-        backdrops.forEach { label, effect in registerEffect(label, evolves: true) { _ in effect } }
-        materials.forEach { label, pattern in registerEffect(label, evolves: true) { _ in MaterialEffect(pattern: pattern, lighting: lighting, seed: 1) } }
+        backdrops.forEach { label, effect in registerEffect(label) { _ in effect } }
+        materials.forEach { label, pattern in registerEffect(label) { _ in MaterialEffect(pattern: pattern, lighting: lighting, seed: 1) } }
 
         BenchScales.singleHD.forEach { width, height in
             let resolution = "\(width)x\(height)"

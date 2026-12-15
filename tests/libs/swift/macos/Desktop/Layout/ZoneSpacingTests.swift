@@ -5,7 +5,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct ZoneSpacingTests {
+struct ZoneSpacingTests {
     @Test func layoutSpacingOverridesEveryGeometryAndLegacyDefaultsRemainUsable() {
         let bounds = CGRect(x: 100, y: 200, width: 600, height: 400)
         let grid = GridZoneModel(rowsPercents: [1], columnsPercents: [0.5, 0.5], cellChildMap: [[0, 1]])

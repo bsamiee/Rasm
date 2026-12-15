@@ -10,8 +10,8 @@ import Testing
 
 // --- [SUITE] ---------------------------------------------------------------------------
 
-@Suite("Canvas Viewport & Navigation") struct CanvasViewportTests {
-    @Test("CanvasViewport enforces scale bounds, configurable thresholds, and anchor-preserving zoom/rotation") func viewportThresholdsAndTransforms() throws {
+struct CanvasViewportTests {
+    @Test func viewportThresholdsAndTransforms() throws {
         var viewport = try #require(CanvasViewport(nearestSamplingMinimumZoom: 3.0, pixelGridMinimumZoom: 10.0))
         expectNoDifference(viewport.scaleRange, 0.001...32)
         #expect(!viewport.usesNearestSampling)
@@ -55,7 +55,7 @@ import Testing
         #expect(normalizedOK)
     }
 
-    @Test("CanvasViewport fit, resize, and pixelAlignedOffset preserve followsFit and backing scale") func viewportFitAndResize() {
+    @Test func viewportFitAndResize() {
         var viewport = CanvasViewport()
         let content = CGRect(x: 0, y: 0, width: 200, height: 100)
         viewport.fit(content, in: CGRect(x: 0, y: 0, width: 400, height: 400), margin: 0, maximumScale: 2)
@@ -76,7 +76,7 @@ import Testing
         expectNoDifference((aligned.y * 2).rounded(), aligned.y * 2)
     }
 
-    @Test("CanvasCoast closed-form displacement matches terminal integral") func decelerationCurveClosedForm() {
+    @Test func decelerationCurveClosedForm() {
         let curve = CanvasCoast(initialVelocity: CGVector(dx: 1200, dy: -600))
         let hasPositiveDuration = curve.duration > 0
         #expect(hasPositiveDuration)
@@ -87,7 +87,7 @@ import Testing
         expectNoDifference(curve.velocity(at: curve.duration), .zero)
     }
 
-    @Test("LogZoomSpring interpolates monotonically in log space with precomputed settling") func logZoomSpringInterpolation() throws {
+    @Test func logZoomSpringInterpolation() throws {
         let spring = try #require(LogZoomSpring(startScale: 1.0, targetScale: 4.0, anchor: CGPoint(x: 50, y: 50), spring: .snappy(duration: 0.3, extraBounce: 0)))
         let positiveSettling = spring.settlingDuration > 0
         #expect(positiveSettling)
@@ -99,7 +99,7 @@ import Testing
         #expect(spring.isSettled(at: spring.settlingDuration))
     }
 
-    @Test("Canvas preserves the admitted wheel owner through modifier changes and momentum") func wheelSequenceRouting() throws {
+    @Test func wheelSequenceRouting() throws {
         let began = WheelTiming(direct: .began, timestamp: 1)
         let update = WheelTiming(direct: .changed, timestamp: 2)
         let release = WheelTiming(direct: .ended, timestamp: 3)
@@ -143,7 +143,7 @@ import Testing
         expectNoDifference(cancelled.ownership, .idle)
     }
 
-    @Test("CanvasPointSnapping enforces capture radius, hysteresis, and exclusion") func pointSnappingHysteresis() throws {
+    @Test func pointSnappingHysteresis() throws {
         let movingID = UUID()
         let firstID = UUID()
         let secondID = UUID()

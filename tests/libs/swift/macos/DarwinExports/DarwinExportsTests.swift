@@ -73,8 +73,8 @@ private func recognize<Response: Decodable>(_ image: CGImage, options: String, i
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-@Suite("DarwinExports") struct DarwinExportsTests {
-    @Test("CFNumber UInt64 export preserves full unsigned 64-bit bounds") func cfNumberUInt64PreservesBounds() throws {
+struct DarwinExportsTests {
+    @Test func cfNumberUInt64PreservesBounds() throws {
         let values: [UInt64] = [0, 42, UInt64(Int64.max) + 1, UInt64.max]
         try values.forEach { expected in
             var result: CFNumber?
@@ -91,7 +91,7 @@ private func recognize<Response: Decodable>(_ image: CGImage, options: String, i
         }
     }
 
-    @Test("Unified log exports open, check severity, write, and close cleanly") func unifiedLogLifecycle() throws {
+    @Test func unifiedLogLifecycle() throws {
         let invalidUTF8: [CChar] = [-1, -2, 0]
         let rejectedNil: Bool = invalidUTF8.withUnsafeBufferPointer { subsystem in
             "suite".withCString { category in unsafe subsystem.baseAddress.map { base in unsafe DarwinExportsABI.openUnifiedLog(base, category) == nil } ?? false }
@@ -143,7 +143,7 @@ private func recognize<Response: Decodable>(_ image: CGImage, options: String, i
         #expect(envelope.error.reason == "malformed")
     }
 
-    @Test("RecognizeDocumentsRequest language matcher separates supported and unsupported locales") func languageMatcherSeparatesLocales() {
+    @Test func languageMatcherSeparatesLocales() {
         let unsupported = Locale.Language(identifier: "tlh")
         let result = RecognizeDocumentsRequest.recognitionLanguages(for: [Locale.Language(identifier: "en-US"), unsupported])
         expectNoDifference(result.matched.count, 1)

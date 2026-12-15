@@ -7,7 +7,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct TilingRegressionTests {
+struct TilingRegressionTests {
     private func leaf(_ id: Int) -> TilingNode<Int> { .leaf(members: [id], mruOrder: [id], activeIndex: 0) }
 
     private final class WorkCount: Sendable { let operations = Mutex(0) }

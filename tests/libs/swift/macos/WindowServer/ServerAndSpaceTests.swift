@@ -144,7 +144,7 @@ private final class TestSpaceState: Sendable {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite struct ServerAndSpaceTests {
+struct ServerAndSpaceTests {
     @Test func opensTripleConnectionsCoalescesWindowNotificationsAndTracksMissionControl() throws {
         let double = TestServerTransport()
         let connection = try ServerConnection(transport: double.makeTransport())

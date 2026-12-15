@@ -10,7 +10,7 @@ internal import WindowServer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct InterfaceSnapshotTests {
+struct InterfaceSnapshotTests {
     @Test func applicationRootDoesNotBecomeAWindow() {
         let application = AccessibilityElement(id: 1, values: [.role: .text(value: NSAccessibility.Role.application.rawValue)], actions: [], window: nil, descriptions: [:], settable: nil, rows: nil)
         let window = AccessibilityElement(id: 2, values: [.role: .text(value: NSAccessibility.Role.window.rawValue)], actions: [], window: nil, descriptions: [:], settable: nil, rows: nil)

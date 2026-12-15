@@ -5,7 +5,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct ResizeAndDynamicsRegressionTests {
+struct ResizeAndDynamicsRegressionTests {
     @Test func sharedCornersFollowBothEdgesAndPreserveGaps() {
         let frames = [
             1: CGRect(x: 0, y: 0, width: 300, height: 250), 2: CGRect(x: 304, y: 0, width: 300, height: 250), 3: CGRect(x: 0, y: 253, width: 300, height: 300),

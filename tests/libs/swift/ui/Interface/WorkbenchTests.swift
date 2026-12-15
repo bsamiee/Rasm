@@ -9,7 +9,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite("Windowing Workbench") struct WorkbenchTests {
+struct WorkbenchTests {
     @Test func splitTreeMutationsEqualizeZoomAndPreserveNormalizedArea() throws {
         var tree = SplitTree<String>(pane: "A")
         tree = tree.inserting("B", relativeTo: "A", placement: .trailing, ratio: 0.7)

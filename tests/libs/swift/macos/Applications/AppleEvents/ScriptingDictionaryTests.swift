@@ -93,7 +93,7 @@ private func candidates(_ value: AppleEventValue, in dictionary: ScriptingDictio
     } catch { return error.errors.flatMap { failure in failure.reason[case: \.unmatched]?.candidates ?? [] } }
 }
 
-@Suite struct ScriptingDictionaryTests {
+struct ScriptingDictionaryTests {
     let dictionary: ScriptingDictionary
 
     init() throws { dictionary = try ScriptingDictionary(definition: definition) }

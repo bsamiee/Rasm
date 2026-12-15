@@ -5,7 +5,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct SearchTests {
+struct SearchTests {
     @Test func ordersResultsByMatchTierAndGap() {
         let entries: [SearchableCandidate] = [
             .init(title: "Zeta", subtitle: "Run open window"), .init(title: "Alpha", keywords: ["open"]), .init(title: "o__p__e__n"), .init(title: "o_p_e_n"), .init(title: "n"),

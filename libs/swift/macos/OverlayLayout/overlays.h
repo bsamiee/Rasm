@@ -19,7 +19,7 @@ typedef enum __attribute__((flag_enum)) overlay_radial_menu_flags : uint32_t {
     overlay_radial_menu_flags_reduce_transparency = 1U << 1U,
     overlay_radial_menu_flags_has_selection = 1U << 2U,
     overlay_radial_menu_flags_fill_ring = 1U << 3U,
-    overlay_radial_menu_flags_center_selected = 1U << 4U,
+    overlay_radial_menu_flags_center_selected = 1U << 4U
 } overlay_radial_menu_flags;
 
 typedef enum __attribute__((flag_enum)) overlay_zone_flags : uint32_t {
@@ -30,21 +30,17 @@ typedef enum __attribute__((flag_enum)) overlay_zone_flags : uint32_t {
     overlay_zone_flags_highlighted = 1U << 3U,
     overlay_zone_flags_reduce_motion = 1U << 4U,
     overlay_zone_flags_reduce_transparency = 1U << 5U,
-    overlay_zone_flags_continuous_corners = 1U << 6U,
+    overlay_zone_flags_continuous_corners = 1U << 6U
 } overlay_zone_flags;
 
-typedef enum overlay_zone_appearance : uint32_t {
-    overlay_zone_appearance_system = 0U,
-    overlay_zone_appearance_glass = 1U,
-    overlay_zone_appearance_custom = 2U,
-} overlay_zone_appearance;
+typedef enum overlay_zone_appearance : uint32_t { overlay_zone_appearance_system = 0U, overlay_zone_appearance_glass = 1U, overlay_zone_appearance_custom = 2U } overlay_zone_appearance;
 
 typedef enum overlay_guide_kind : uint32_t {
     overlay_guide_kind_drop_zone = 0U,
     overlay_guide_kind_dwindle_split = 1U,
     overlay_guide_kind_snap_strip = 2U,
     overlay_guide_kind_resize_seam = 3U,
-    overlay_guide_kind_zone_divider = 4U,
+    overlay_guide_kind_zone_divider = 4U
 } overlay_guide_kind;
 
 typedef enum __attribute__((flag_enum)) overlay_border_flags : uint32_t {
@@ -52,7 +48,7 @@ typedef enum __attribute__((flag_enum)) overlay_border_flags : uint32_t {
     overlay_border_flags_reduce_motion = 1U << 0U,
     overlay_border_flags_reduce_transparency = 1U << 1U,
     overlay_border_flags_tabbed_rail = 1U << 2U,
-    overlay_border_flags_stacked_rail = 1U << 3U,
+    overlay_border_flags_stacked_rail = 1U << 3U
 } overlay_border_flags;
 
 typedef enum overlay_border_style : uint32_t {
@@ -68,14 +64,10 @@ typedef enum overlay_border_style : uint32_t {
     overlay_border_style_neon_pulse = 9U,
     overlay_border_style_liquid_shimmer = 10U,
     overlay_border_style_chromatic_rim = 11U,
-    overlay_border_style_magnetic_snap = 12U,
+    overlay_border_style_magnetic_snap = 12U
 } overlay_border_style;
 
-typedef enum overlay_border_alignment : uint32_t {
-    overlay_border_alignment_inside = 0U,
-    overlay_border_alignment_center = 1U,
-    overlay_border_alignment_outside = 2U,
-} overlay_border_alignment;
+typedef enum overlay_border_alignment : uint32_t { overlay_border_alignment_inside = 0U, overlay_border_alignment_center = 1U, overlay_border_alignment_outside = 2U } overlay_border_alignment;
 
 typedef enum __attribute__((flag_enum)) overlay_window_proxy_flags : uint32_t {
     overlay_window_proxy_flags_none = 0U,
@@ -83,7 +75,7 @@ typedef enum __attribute__((flag_enum)) overlay_window_proxy_flags : uint32_t {
     overlay_window_proxy_flags_selected = 1U << 1U,
     overlay_window_proxy_flags_reduce_motion = 1U << 2U,
     overlay_window_proxy_flags_reduce_transparency = 1U << 3U,
-    overlay_window_proxy_flags_continuous_corners = 1U << 4U,
+    overlay_window_proxy_flags_continuous_corners = 1U << 4U
 } overlay_window_proxy_flags;
 
 typedef enum overlay_window_proxy_mode : uint32_t {
@@ -94,14 +86,14 @@ typedef enum overlay_window_proxy_mode : uint32_t {
     overlay_window_proxy_mode_wipe = 4U,
     overlay_window_proxy_mode_pixelate = 5U,
     overlay_window_proxy_mode_circle = 6U,
-    overlay_window_proxy_mode_edge_peek = 7U,
+    overlay_window_proxy_mode_edge_peek = 7U
 } overlay_window_proxy_mode;
 
 typedef enum overlay_edge_direction : uint32_t {
     overlay_edge_direction_bottom = 0U,
     overlay_edge_direction_top = 1U,
     overlay_edge_direction_left = 2U,
-    overlay_edge_direction_right = 3U,
+    overlay_edge_direction_right = 3U
 } overlay_edge_direction;
 
 // --- [MODELS] --------------------------------------------------------------------------

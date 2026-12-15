@@ -7,7 +7,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct ThrottledLogHandlerTests {
+struct ThrottledLogHandlerTests {
     @Test func countsEachCauseByErrorOrMessageAndLeavesACauseTheWrappedHandlerRefusedUncounted() {
         let store = InMemoryLogHandler()
         let logger = Logger(label: String(reflecting: Self.self)) { _ in ThrottledLogHandler(store) }

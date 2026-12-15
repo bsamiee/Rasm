@@ -20,7 +20,7 @@ private let dragCases: [(record: WindowRecord, draggingFrame: CGRect?)] = [
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct PointerTests {
+struct PointerTests {
     @Test(arguments: dragCases) func statesADragOnlyWhileShowingVisibleWindowAtDraggingLevel(record: WindowRecord, draggingFrame: CGRect?) async {
         let location = CGPoint(x: 120, y: 210)
         let controller = CursorController(cursorLocation: { location }, current: { frame in DesktopCursor(location: location, draggingFrame: frame) }, warp: { _ in })

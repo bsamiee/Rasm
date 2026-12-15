@@ -10,11 +10,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Threshold : uint {
-    bayer,
-    gradient,
-    white,
-};
+enum class Threshold : uint { bayer, gradient, white };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

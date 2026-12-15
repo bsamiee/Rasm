@@ -12,7 +12,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite("Windowing Panels") struct PanelsTests {
+struct PanelsTests {
     @Test func panelArchetypesEncodeDistinctInvariants() {
         let notch = PanelProfile.notch
         #expect(!notch.constrainToVisibleFrame)

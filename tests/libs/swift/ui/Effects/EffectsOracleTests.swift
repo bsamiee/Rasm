@@ -15,7 +15,7 @@ internal import simd
 
 // --- [SUITE] ---------------------------------------------------------------------------
 
-@Suite("Effects Unit & Hardware Oracle Tests") struct EffectsOracleTests {
+struct EffectsOracleTests {
     @EffectChain private static func composedFour() -> EffectChain {
         SurfaceFinishEffect.foil(variant: .etched)
         SurfaceFinishEffect.glitter(density: 64)
@@ -46,7 +46,7 @@ internal import simd
         ParticleEffect.fluidDust()
     }
 
-    @Test("EffectChain composes unbounded chains and flags without a 16-pass cap") func surfaceEffectBuilderComposition() {
+    @Test func surfaceEffectBuilderComposition() {
         let empty = EffectChain.buildBlock()
         let emptyOK = empty.passes(context: .idle, budget: .full).isEmpty
         #expect(emptyOK)
@@ -71,7 +71,7 @@ internal import simd
         #expect(twentyOK)
     }
 
-    @Test("EffectBudget resolves thermal, low-power, renderActivity, and motionPolicy matrix") func effectBudgetMatrix() {
+    @Test func effectBudgetMatrix() {
         let fullOK = EffectBudget.resolve(renderActivity: .active, motionPolicy: .system, thermalState: .nominal, lowPowerMode: false) == .full
         let fairOK = EffectBudget.resolve(renderActivity: .active, motionPolicy: .system, thermalState: .fair, lowPowerMode: false) == .balanced
         let lowPowerOK = EffectBudget.resolve(renderActivity: .active, motionPolicy: .system, thermalState: .nominal, lowPowerMode: true) == .balanced
@@ -95,7 +95,7 @@ internal import simd
         #expect(durationOK)
     }
 
-    @Test("GPUCircuitBreaker trips after 3 consecutive >8ms commits and resets on healthy commit") func circuitBreakerStateMachine() {
+    @Test func circuitBreakerStateMachine() {
         var breaker = GPUCircuitBreaker(frameBudgetSeconds: 0.008, tripConsecutiveOverruns: 3, cooldownFrames: 4)
         #expect(!breaker.isTripped)
         let initialAttempt = breaker.shouldAttemptFrame()
@@ -123,7 +123,7 @@ internal import simd
         #expect(recovered)
     }
 
-    @Test("LumaHysteresis enforces 0.4...0.6 deadband") func lumaHysteresisDeadband() {
+    @Test func lumaHysteresisDeadband() {
         var hysteresis = LumaHysteresis(initial: .dark)
         let step1 = hysteresis.update(luminance: 0.55) == .dark
         let step2 = hysteresis.update(luminance: 0.60) == .light
@@ -137,7 +137,7 @@ internal import simd
         #expect(step5)
     }
 
-    @Test("Metal 4 luma reduction preserves alpha-weighted EDR across partial groups and 6K frames", .metal4) func weightedEDRLuma() async throws {
+    @Test(.metal4) func weightedEDRLuma() async throws {
         let harness = try MetalOracleHarness()
         let sensor = try SurfaceLumaSensor(device: harness.device)
         let pixels: [SIMD4<Float16>] = [SIMD4(1, 0, 0, 1), SIMD4(0, 0.5, 0, 0.5), .zero]
@@ -198,7 +198,7 @@ internal import simd
         #expect(result.isExactWithinTolerance, "\(result)")
     }
 
-    @Test("The distance field of layer styles matches brute-force Euclidean distance for a concave mask with a hole", .metal4) func layerStylesDistance() async throws {
+    @Test(.metal4) func layerStylesDistance() async throws {
         let oracle = try MetalOracleHarness()
         let ring = try FrameRing(device: oracle.device, depth: .double)
         let (width, height) = (41, 27)

@@ -13,7 +13,7 @@ internal import WindowServer
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite("WindowControlReducer") struct WindowControlReducerTests {
+struct WindowControlReducerTests {
     // --- [PLACEMENT_AND_CYCLES]
 
     @Test func placesWindowInLeftHalfRecordsUndoUpdatesFocusBorderAndRestoresInitial() {

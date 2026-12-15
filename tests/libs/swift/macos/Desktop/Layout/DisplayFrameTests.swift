@@ -6,7 +6,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct DisplayFrameTests {
+struct DisplayFrameTests {
     @Test func clockwiseDisplayOrderCrossesAnExteriorGapBeforeEnteringTheCenter() {
         let size = CGSize(width: 1920, height: 1080)
         let displays = (0..<9).map { index in

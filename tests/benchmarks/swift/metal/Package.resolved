@@ -1,5 +1,5 @@
 {
-  "originHash" : "a4f8b0ea4168e361433ec209780fb7cd21ba7a496fb9c1e23cd641761d468c85",
+  "originHash" : "176bd538c76a0331b7d12392a83215591e950fce2323598437c17debe960f14b",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -26,15 +26,6 @@
       "state" : {
         "revision" : "c2e1210df04b4fff47e53f2f9dad9cc45ae15d63",
         "version" : "0.2.0"
-      }
-    },
-    {
-      "identity" : "malloc-interposer",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/ordo-one/malloc-interposer.git",
-      "state" : {
-        "revision" : "e68877b6863d5f43a8e231b8d4c7a2ea43ef466d",
-        "version" : "1.6.2"
       }
     },
     {

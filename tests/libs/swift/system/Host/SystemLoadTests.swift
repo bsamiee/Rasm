@@ -7,7 +7,7 @@ import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct SystemLoadTests {
+struct SystemLoadTests {
     @Test func encodesTheIdleShareOfProcessorTicksAndSwapGrowthBetweenTwoReadings() throws {
         let readings: [(processor: (UInt64, UInt64, UInt64), paging: (UInt64, UInt64, UInt64))] = [((100, 100, 100), (10, 10, 100)), ((130, 110, 160), (12, 13, 140))]
         let loads = readings.map { reading -> SystemLoad in

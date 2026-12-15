@@ -34,7 +34,7 @@ private func refusals<Value>(_ result: Result<Value, AggregateError<SampleError>
     }
 }
 
-@Suite struct AccumulationTests {
+struct AccumulationTests {
     @Test func combinesEveryFailureInArgumentOrderElseEverySuccess() async {
         await propertyCheck(input: zip(rows, rows, rows)) { first, second, third in
             let combined = AggregateError.combine(outcome(first), outcome(second), outcome(third)).map { first, second, third in [first, second, third] }

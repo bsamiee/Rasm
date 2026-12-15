@@ -21,7 +21,7 @@ extern "C" {
 typedef enum [[clang::enum_extensibility(open)]] tcc_access_preflight_result : int32_t {
     tcc_access_preflight_granted = 0,
     tcc_access_preflight_denied = 1,
-    tcc_access_preflight_unknown = 2,
+    tcc_access_preflight_unknown = 2
 } tcc_access_preflight_result;
 
 typedef struct tcc_service* tcc_service_ref;
@@ -46,9 +46,7 @@ typedef struct tcc_service* tcc_service_ref;
 #define TCC_SERVICE_CASE(identifier, symbol) tcc_service_identifier_##identifier
 #define TCC_SERVICE_COMMA ,
 
-typedef enum [[clang::enum_extensibility(open)]] tcc_service_identifier : int32_t {
-    TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_CASE, TCC_SERVICE_COMMA),
-} tcc_service_identifier;
+typedef enum [[clang::enum_extensibility(open)]] tcc_service_identifier : int32_t { TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_CASE, TCC_SERVICE_COMMA) } tcc_service_identifier;
 
 #undef TCC_SERVICE_COMMA
 #undef TCC_SERVICE_CASE

@@ -5,7 +5,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct ContrastSolverTests {
+struct ContrastSolverTests {
     @Test func defaultSolvedSchemePassesAllVerificationChecks() throws {
         let scheme = try SolvedColorScheme.derive()
         let findings = scheme.verify()

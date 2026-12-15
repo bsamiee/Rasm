@@ -10,14 +10,11 @@ import TestingSupport
 
 // --- [SUITE] ---------------------------------------------------------------------------
 
-@Suite("Glass Optical Oracle Tests", .metal4) struct RefractionOracleTests {
-    @Test(
-        "Glass keeps texels outside its corners, bends the interior, and stays premultiplied",
-        arguments: [
-            GlassEffect.clearGlass(cornerRadii: SIMD4(repeating: 24), tint: .white, tintOpacity: 0.1, rimColor: .white, rimOpacity: 0.4, bend: 0.18, dispersion: 4, frost: 0),
-            .liquidLens(cornerRadius: 24, thickness: 10, refractiveIndex: 1.52, dispersion: 1.8, fresnelStrength: 0.75)
-        ]) func opticalParity(_ effect: GlassEffect) async throws
-    {
+@Suite(.metal4) struct RefractionOracleTests {
+    @Test(arguments: [
+        GlassEffect.clearGlass(cornerRadii: SIMD4(repeating: 24), tint: .white, tintOpacity: 0.1, rimColor: .white, rimOpacity: 0.4, bend: 0.18, dispersion: 4, frost: 0),
+        .liquidLens(cornerRadius: 24, thickness: 10, refractiveIndex: 1.52, dispersion: 1.8, fresnelStrength: 0.75)
+    ]) func opticalParity(_ effect: GlassEffect) async throws {
         let harness = try MetalOracleHarness()
         let ring = try FrameRing(device: harness.device, depth: .double, label: "RefractionOracleTests")
         let side = 64

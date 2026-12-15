@@ -9,15 +9,9 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Gain_channels : uint {
-    rgb,
-    luminance,
-};
+enum class Gain_channels : uint { rgb, luminance };
 
-enum class Relief_map : uint {
-    height,
-    normal,
-};
+enum class Relief_map : uint { height, normal };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

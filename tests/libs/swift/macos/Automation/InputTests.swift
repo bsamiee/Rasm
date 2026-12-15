@@ -118,7 +118,7 @@ private func events(_ timed: [Input.TimedEvent], among types: Set<CGEventType>) 
 
 private let edgeSets: [Set<ActionStep.Edge>] = [[], [.down], [.up], [.down, .up]]
 
-@Suite struct InputTests {
+struct InputTests {
     @Test func releasesTheHeldPressWithItsClickState() throws {
         let row = base(points: [SIMD2(40, 25)], edges: [.up])
         let release = Input(contact: row.contact, path: row.path, hold: row.hold, modifiers: [], schedule: row.schedule, edges: row.edges)

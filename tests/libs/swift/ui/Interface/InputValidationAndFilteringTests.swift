@@ -35,7 +35,7 @@ private struct SampleRecord: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct InputValidationAndFilteringTests {
+struct InputValidationAndFilteringTests {
     @Test func fieldValidationMergingAndRuleCombinatorsFollowPrecedence() {
         let warn = FieldValidation.warning(Text(verbatim: "Weak"))
         let fail = FieldValidation.invalid(Text(verbatim: "Required"))

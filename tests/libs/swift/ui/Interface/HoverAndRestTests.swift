@@ -7,7 +7,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct HoverAndRestTests {
+struct HoverAndRestTests {
     @Test func restSuppressesJitterWithinThresholdAndReleasesBeyondIt() {
         var rest = RestFilter(threshold: 3)
         #expect(!rest.isSuppressed)

@@ -145,7 +145,7 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationEr
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-@Suite struct ProtocolTests {
+struct ProtocolTests {
     // --- [WIRE]
 
     @Test func writesEachAccessibilityValueWithItsTypeAsTag() throws {

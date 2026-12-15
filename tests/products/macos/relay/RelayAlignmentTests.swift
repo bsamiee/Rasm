@@ -88,7 +88,7 @@ private struct PixelBuffer: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct RelayAlignmentTests {
+struct RelayAlignmentTests {
     @Test func accountUsageCodableRoundTripPreservesArrayWireFormatOrderAndBlockingReset() throws {
         let epoch = Date.testEpoch
         let weekly = try RateLimitWindow(kind: .weekly, percent: 62, resetsAt: epoch.addingTimeInterval(3 * 86_400))

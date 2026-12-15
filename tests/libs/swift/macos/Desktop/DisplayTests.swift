@@ -14,7 +14,7 @@ private func makeDisplay(id: CGDirectDisplayID, bounds: CGRect, isMain: Bool = f
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct DisplayTests {
+struct DisplayTests {
     @Test func graphicsStatusAndDesktopErrorBridgeCoreGraphicsErrors() {
         let status = GraphicsStatus(.cannotComplete)
         expectNoDifference(GraphicsStatus.errorDomain, String(reflecting: CGError.self))

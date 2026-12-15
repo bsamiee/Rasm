@@ -7,7 +7,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct FocusTests {
+struct FocusTests {
     @Test func focusModalityStateTransitionsAndCasePaths() {
         var state = FocusModalityState(initial: .pointer)
         expectNoDifference(state.modality, .pointer)

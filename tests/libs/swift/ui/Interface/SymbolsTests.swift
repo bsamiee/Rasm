@@ -10,8 +10,8 @@ internal import UniformTypeIdentifiers
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite("Windowing Symbols") struct SymbolsTests {
-    @Test("FileIconCache resolves UTType hierarchy deterministically, caches file identities, and evicts LRU entries", .temporaryDirectory) func fileIconCacheHierarchyAndLRU() async throws {
+struct SymbolsTests {
+    @Test(.temporaryDirectory) func fileIconCacheHierarchyAndLRU() async throws {
         let resolvedRequests = Mutex<[FileIconRequest]>([])
         let cache = FileIconCache(capacity: 2) { request in
             resolvedRequests.withLock { list in list.append(request) }

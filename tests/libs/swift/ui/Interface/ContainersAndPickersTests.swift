@@ -11,7 +11,7 @@ internal import TestingSupport
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct ContainersAndPickersTests {
+struct ContainersAndPickersTests {
     @MainActor @Test func fittedScrollHeightIncludesAccessoriesAndCapsLongContent() {
         let content = ScrollView { Color.clear.frame(width: 120, height: 88) }
         let panel = content.safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: 16) }.safeAreaBar(edge: .bottom, spacing: 0) { Color.clear.frame(height: 20) }
@@ -193,7 +193,7 @@ internal import TestingSupport
         }
     }
 
-    @Test("ColorSwatch encodes linear RGB through ColorGamut.sRGB transfer curve") func colorSwatchSRGBEncoding() {
+    @Test func colorSwatchSRGBEncoding() {
         let midLinear = PerceptualColor(gamut: .sRGB, linear: SIMD3(0.5, 0.5, 0.5))
         let swatch = ColorSwatch(color: midLinear, weight: 0.5)
         let bytes = swatch.encodedSRGBBytes

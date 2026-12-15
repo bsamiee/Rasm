@@ -6,16 +6,16 @@ public import System
 
 public enum UnixSocket: Sendable {
     public static func withClient(
-        at path: FilePath, receiveTimeout: Duration = .seconds(5), serving serve: @escaping @Sendable (@escaping @Sendable () -> Void) async throws -> Void,
-        client body: (FileDescriptor) async throws -> Void
-    ) async throws {
+        at path: FilePath, receiveTimeout: Duration = .seconds(5), serving serve: @escaping @Sendable (@escaping @Sendable () -> Void) async throws(any Error) -> Void,
+        client body: (FileDescriptor) async throws(any Error) -> Void
+    ) async throws(any Error) {
         try await withThrowingTaskGroup(of: Void.self) { servers in
             let (readiness, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingOldest(1))
             servers.addTask {
                 defer { signal.finish() }
                 try await serve { signal.yield() }
             }
-            let outcome = await Result { () async throws in
+            let outcome = await Result { () async throws(any Error) in
                 var ready = readiness.makeAsyncIterator()
                 let client: FileDescriptor =
                     switch await ready.next(isolation: nil) {
@@ -79,7 +79,7 @@ public enum UnixSocket: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FileDescriptor {
-    public func readLine() throws -> Data {
+    public func readLine() throws(any Error) -> Data {
         let receive = { () -> Result<UInt8?, any Error> in
             Result {
                 var byte: UInt8 = 0

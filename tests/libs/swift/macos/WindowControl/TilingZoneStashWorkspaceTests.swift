@@ -14,7 +14,7 @@ internal import WindowServer
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite("TilingZoneStashWorkspace") struct TilingZoneStashWorkspaceTests {
+struct TilingZoneStashWorkspaceTests {
     // --- [TILING_AND_STRIP]
 
     @Test func bspTilingBalancesFocusesAndWarpsCursorWhenEnabled() throws {

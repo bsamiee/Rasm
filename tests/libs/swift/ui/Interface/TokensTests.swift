@@ -10,7 +10,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct TokensTests {
+struct TokensTests {
     @Test func typographyRolesAndJsonValidationEnforceKnownKeysAndFiniteScales() throws {
         let scale = try #require(Typography.Scale(rawValue: 1.15))
         let typography = Typography(faces: [.code: .custom(postScriptName: "Menlo-Regular")], scale: scale)

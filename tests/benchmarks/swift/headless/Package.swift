@@ -6,6 +6,8 @@ import PackageDescription
 
 let workspace = URL(filePath: "../../../..", directoryHint: .isDirectory, relativeTo: URL(filePath: Context.packageDirectory, directoryHint: .isDirectory)).standardizedFileURL
 let workspaceIdentity = (workspace.pathExtension == "git" ? workspace.deletingPathExtension() : workspace).lastPathComponent
+let swiftFlags = SwiftSetting.unsafeFlags(["-Xcc", "-std=\(CLanguageStandard.c2x.rawValue)", "-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"])
+let linkerFlags = LinkerSetting.unsafeFlags(["-Xlinker", "-fatal_warnings"])
 
 let suites: KeyValuePairs<String, KeyValuePairs<String, [String]>> = [
     "DataBenchmarks": [workspaceIdentity: ["Encoding", "Search"]], "AppearanceBenchmarks": [workspaceIdentity: ["Color", "Encoding"]],
@@ -21,9 +23,8 @@ let package = Package(
         .enableUpcomingFeature("ExistentialAny"), .enableUpcomingFeature("ImmutableWeakCaptures"), .enableUpcomingFeature("InferIsolatedConformances"),
         .enableUpcomingFeature("InternalImportsByDefault"), .enableUpcomingFeature("MemberImportVisibility"), .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
         .enableUpcomingFeature("ObjCAsyncBridgeImmediateTask"), .enableExperimentalFeature("Lifetimes"), .enableExperimentalFeature("LiteralExpressions"), .strictMemorySafety(),
-        .unsafeFlags(["-Xcc", "-std=\(CLanguageStandard.c2x.rawValue)", "-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"]),
         .treatAllWarnings(as: .error), .treatWarning("ExplicitSendable", as: .error), .treatWarning("NoUseUnstructuredThrowingTask", as: .error), .treatWarning("StrictLanguageFeatures", as: .error)
-    ], defaultLinkerSettings: [.unsafeFlags(["-Xlinker", "-fatal_warnings"])], traits: [.trait(name: "AllocationCounting")],
+    ], traits: [.trait(name: "AllocationCounting")],
     dependencies: [
         .package(path: workspace.path(percentEncoded: false)), .package(path: "../../../support/swift/BenchmarkSupport"),
         .package(url: "https://github.com/ordo-one/benchmark", from: "1.43.4", traits: [.trait(name: "MallocInterposer", condition: .when(traits: ["AllocationCounting"]))]),
@@ -34,5 +35,5 @@ let package = Package(
             name: suite,
             dependencies: [.product(name: "Benchmark", package: "benchmark"), .product(name: "BenchmarkSupport", package: "BenchmarkSupport")]
                 + packages.flatMap { package, names in names.map { name in Target.Dependency.product(name: name, package: package) } }, path: "Benchmarks/\(suite)",
-            plugins: [.plugin(name: "BenchmarkPlugin", package: "benchmark")])
+            swiftSettings: [.defaults, swiftFlags], linkerSettings: [linkerFlags], plugins: [.plugin(name: "BenchmarkPlugin", package: "benchmark")])
     })

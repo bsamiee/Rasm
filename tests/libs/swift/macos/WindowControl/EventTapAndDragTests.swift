@@ -38,7 +38,7 @@ private final class TestEventTapState: Sendable {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite struct EventTapAndDragTests {
+struct EventTapAndDragTests {
     @Test(.timeLimit(.minutes(1))) func tracksModifierHoldDoubleTapMiddleClickAndKeyChordSwallowing() async throws {
         let double = TestEventTapState()
         let events = Broadcast<InputEvent>()

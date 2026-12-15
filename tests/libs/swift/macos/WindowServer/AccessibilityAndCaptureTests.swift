@@ -110,7 +110,7 @@ private final class TestCaptureState: Sendable {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite struct AccessibilityAndCaptureTests {
+struct AccessibilityAndCaptureTests {
     @Test func circuitBreakerTripsOnUnresponsiveStallsAndRecoversAfterCooldown() async {
         let clock = TestClock()
         let stall = Mutex<Duration?>(.milliseconds(1500))

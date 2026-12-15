@@ -13,7 +13,7 @@ private let resolveCases: [(MotionPolicy, MotionFallback, Bool, Animation?)] = [
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-@Suite struct MotionPolicyTests {
+struct MotionPolicyTests {
     @Test(arguments: resolveCases) func resolvesTrackingAndFallback(policy: MotionPolicy, fallback: MotionFallback, tracking: Bool, expected: Animation?) {
         let resolved = policy.resolve(.bouncy, fallback: fallback, isTracking: tracking, reducedAnimation: .smooth)
         expectNoDifference(resolved, expected)

@@ -9,8 +9,8 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite("Charts & Diagrams") struct ChartAndDiagramTests {
-    @Test("HistogramBin bins finite values and filters non-finite entries") func histogramBinCounts() {
+struct ChartAndDiagramTests {
+    @Test func histogramBinCounts() {
         let bins = HistogramBin.counts([1, 2, 2, 4, .nan, .infinity, 5], binCount: 4)
         #expect(!bins.isEmpty)
         expectNoDifference(bins.reduce(0) { sum, bin in sum + bin.count }, 5)
@@ -22,7 +22,7 @@ internal import Testing
         #expect(HistogramBin.counts([.nan, .infinity]).isEmpty)
     }
 
-    @Test("ActivityCalendar computes deterministic week slices from testEpoch") func activityCalendarProjection() throws {
+    @Test func activityCalendarProjection() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .gmt
         calendar.locale = .testPOSIX
@@ -41,7 +41,7 @@ internal import Testing
         expectNoDifference(singleDay.weekCount, 1)
     }
 
-    @Test("SeriesChartModel disambiguates duplicate series names, tracks seriesCount, and bridges gaps") func seriesChartModelGroupingAndGaps() {
+    @Test func seriesChartModelGroupingAndGaps() {
         let first = ChartSeries("CPU", samples: [.init(0.0, 10), .init(1.0, nil), .init(2.0, 30)])
         let duplicate = ChartSeries("CPU", samples: [.init(0.0, 20)])
         let existingSuffixed = ChartSeries("CPU (2)", samples: [.init(0.0, 25)])
@@ -53,7 +53,7 @@ internal import Testing
         expectNoDifference(Set(model.observations.map(\.series)), ["CPU", "CPU (2)", "CPU (3)"])
     }
 
-    @Test("GraphEdgeGeometry computes Bezier and arc-length orthogonal midpoints") func graphEdgeRoutingGeometry() {
+    @Test func graphEdgeRoutingGeometry() {
         let bezier = GraphEdgeGeometry(start: .zero, end: CGPoint(x: 100, y: 0), startEdge: .trailing, endEdge: .leading, style: .bezier())
         let bezierOK = abs(bezier.midpoint.x - 50) < 1e-6 && abs(bezier.midpoint.y - 0) < 1e-6
         #expect(bezierOK)

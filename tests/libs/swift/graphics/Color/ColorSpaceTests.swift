@@ -10,7 +10,7 @@ private let roundTripSeeds: [SIMD3<Double>] = [SIMD3(0.0, 0.0, 0.0), SIMD3(1.0, 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct ColorSpaceTests {
+struct ColorSpaceTests {
     @Test(arguments: ColorGamut.d65Gamuts) func gamutRoundTripsPreserveLinearRGBAndXYZ(gamut: ColorGamut) {
         roundTripSeeds.forEach { sample in
             let color = PerceptualColor(gamut: gamut, linear: sample, alpha: 0.75)

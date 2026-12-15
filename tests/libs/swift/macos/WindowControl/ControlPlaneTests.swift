@@ -33,7 +33,7 @@ private struct ScheduledClock: Clock {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite("WindowControlPlane", .timeLimit(.minutes(1))) struct ControlPlaneTests {
+@Suite(.timeLimit(.minutes(1))) struct ControlPlaneTests {
     // --- [URL_ROUTER]
 
     @Test func urlRouterParsesInjectedSchemeCommandsTargetsAndQueries() throws {

@@ -8,7 +8,7 @@ import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct KeyAndHotKeyTests {
+struct KeyAndHotKeyTests {
     @Test func keyCodableRoundTripsSpecialCharacterAndRawKeyCode() throws {
         let encoder = JSONEncoder()
         let decoder = JSONDecoder()

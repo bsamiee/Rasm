@@ -7,7 +7,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct SecondOrderDynamicsTests {
+struct SecondOrderDynamicsTests {
     @Test func invalidParametersReturnNil() {
         expectNoDifference(SecondOrderDynamicsParameters(frequency: 0, damping: 1), nil)
         expectNoDifference(SecondOrderDynamicsParameters(frequency: -2, damping: 1), nil)

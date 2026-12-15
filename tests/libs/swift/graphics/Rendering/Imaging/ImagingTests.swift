@@ -12,7 +12,7 @@ internal import UniformTypeIdentifiers
 
 // --- [SUITES] --------------------------------------------------------------------------
 
-@Suite struct ImagingUnitTests {
+struct ImagingUnitTests {
     @Test func derivesDualModeFourRolePixelContractsAndNormalizesHDR() throws {
         let sdr = PixelContract.sdr
         expectNoDifference(sdr.pixelFormat(for: .working), .rgba16Float)

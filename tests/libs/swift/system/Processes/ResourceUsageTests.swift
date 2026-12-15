@@ -6,7 +6,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct ResourceUsageTests {
+struct ResourceUsageTests {
     private static func makeTimebaseTicks(for duration: Duration) -> UInt64 {
         var info = mach_timebase_info_data_t()
         _ = unsafe mach_timebase_info(&info)

@@ -20,7 +20,7 @@ private let mappedStatusCases: [(status: OSStatus, expected: ApplicationError.Re
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct SecurityStatusTests {
+struct SecurityStatusTests {
     @Test func securityStatusExposesDomainCodeAndHumanReadableName() {
         let status = SecurityStatus(errSecItemNotFound)
         expectNoDifference(SecurityStatus.errorDomain, NSOSStatusErrorDomain)

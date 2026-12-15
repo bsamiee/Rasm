@@ -7,7 +7,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct ProcessErrorTests {
+struct ProcessErrorTests {
     @Test func bridgesAMachStatusAsItsUnderlyingError() {
         let status = MachStatus(KERN_INVALID_ARGUMENT)
         let bridged = ProcessError(.mach(status)) as NSError

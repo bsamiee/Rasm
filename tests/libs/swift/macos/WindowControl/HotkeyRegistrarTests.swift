@@ -57,7 +57,7 @@ internal import TestingSupport
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite @MainActor struct HotkeyRegistrarTests {
+@MainActor struct HotkeyRegistrarTests {
     @Test func rejectsReservedAndDuplicateShortcutsAndReconcilesConfigChanges() throws {
         let double = TestHotKeyState()
         let reservedShortcut = SystemShortcut(keyCode: 48, modifiers: [.command])

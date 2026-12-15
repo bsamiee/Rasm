@@ -9,7 +9,7 @@ private enum Root {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct LogFilterTests {
+struct LogFilterTests {
     @Test func givesEachScopeTheLevelOfItsNearestNamedAncestor() {
         let module = String(String(reflecting: Root.self).prefix { $0 != "." })
         let filter = LogFilter(roots: [Root.self], rules: LogFilter.Rules(level: .debug, others: .error, scopes: ["\(module).Network": .trace, "Vendor.Client": .notice]))

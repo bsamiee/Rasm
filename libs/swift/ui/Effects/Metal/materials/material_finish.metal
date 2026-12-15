@@ -7,11 +7,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Placement : uint {
-    planar,
-    projected,
-    layered,
-};
+enum class Placement : uint { planar, projected, layered };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

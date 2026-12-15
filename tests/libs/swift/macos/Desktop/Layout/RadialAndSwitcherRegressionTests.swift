@@ -7,7 +7,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct RadialAndSwitcherRegressionTests {
+struct RadialAndSwitcherRegressionTests {
     @Test func clampedRadialOriginTracksDisplacementFromPhysicalTriggerAndContinuesAtEdge() {
         let origin = CGPoint(x: 110, y: 110)
         let initial = RadialState(origin: origin, slotCount: 8, pointer: CGPoint(x: 10, y: 10))

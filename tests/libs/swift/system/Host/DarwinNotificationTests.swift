@@ -6,7 +6,7 @@ internal import notify
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct DarwinNotificationTests {
+struct DarwinNotificationTests {
     @Test func derivesNotifyStatusDescriptionsFromCodes() {
         let invalid = NotifyStatus(UInt32(bitPattern: NOTIFY_STATUS_INVALID_NAME))
         expectNoDifference(invalid.errorCode, Int(NOTIFY_STATUS_INVALID_NAME))

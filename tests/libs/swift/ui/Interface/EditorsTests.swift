@@ -7,7 +7,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct EditorsTests {
+struct EditorsTests {
     @Test func codeLineIndexHandlesEmptyCRLFAndSurrogatePairs() {
         let empty = CodeLineIndex()
         expectNoDifference(empty.lineCount, 1)

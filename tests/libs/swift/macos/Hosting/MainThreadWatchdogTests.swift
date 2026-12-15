@@ -26,7 +26,7 @@ private final class ControlledHeartbeatProbe: Sendable {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite struct MainThreadWatchdogTests {
+struct MainThreadWatchdogTests {
     @Test func stripsPointerAuthenticationBitsToCanonical47BitUserAddress() {
         let tagged: UInt64 = 0x8003_8001_2345_6789
         let stripped = MainThreadWatchdog.stripPointerAuthentication(tagged)

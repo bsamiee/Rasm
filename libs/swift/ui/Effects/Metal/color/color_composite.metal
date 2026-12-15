@@ -14,18 +14,9 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Transfer : uint {
-    source,
-    linear,
-};
+enum class Transfer : uint { source, linear };
 
-enum class Tone_curve : uint {
-    aces,
-    pbr_neutral,
-    reinhard,
-    filmic,
-    bt2390,
-};
+enum class Tone_curve : uint { aces, pbr_neutral, reinhard, filmic, bt2390 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

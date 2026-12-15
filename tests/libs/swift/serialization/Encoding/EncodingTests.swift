@@ -243,7 +243,7 @@ private struct SampleError: ModuleError {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct HexTests {
+struct HexTests {
     @Test func roundTrip() async {
         await propertyCheck(input: Gen<UInt8>.value().array(of: 0...64), Gen.bool) { bytes, uppercase in
             let letterCase: Hex.Case = uppercase ? .upper : .lower
@@ -271,7 +271,7 @@ private struct SampleError: ModuleError {
     }
 }
 
-@Suite struct JSONValueTests {
+struct JSONValueTests {
     @Test func decodesEveryKindPreservingDictionaryKeys() throws {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -397,7 +397,7 @@ private struct SampleError: ModuleError {
     }
 }
 
-@Suite struct CaseEncodingTests {
+struct CaseEncodingTests {
     @Test func tagsEachValueWithItsCaseBesideItsFieldsOmitsAbsentOnesAndEscapesKeywords() async throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
@@ -534,7 +534,7 @@ private struct SampleError: ModuleError {
     }
 }
 
-@Suite struct JSONLinesTests {
+struct JSONLinesTests {
     @Test(
         arguments: [(["{}\n\n[1]\n\"tail\""], ["{}", "", "[1]", "\"tail\""]), (["{}\n"], ["{}"]), ([""], []), (["{\"a\":", "1}\n{\"b\"", ":2}\n\"end\""], ["{\"a\":1}", "{\"b\":2}", "\"end\""])]
             as [([String], [String?])]) func splitsAtNewlinesAcrossChunkBoundaries(chunks: [String], expected: [String?]) async throws

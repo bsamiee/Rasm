@@ -10,11 +10,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Tiling : uint {
-    square,
-    hexagonal,
-    triangular,
-};
+enum class Tiling : uint { square, hexagonal, triangular };
 
 // --- [MODELS] --------------------------------------------------------------------------
 

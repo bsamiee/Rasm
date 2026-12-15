@@ -6,7 +6,7 @@ import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct SystemPressureTests {
+struct SystemPressureTests {
     @Test func filtersEmptyMemoryPressureEventsAndDeduplicatesConsecutiveLevels() async {
         let rawEvents: [DispatchSource.MemoryPressureEvent] = [[], .normal, .normal, .warning, [.warning, .critical], [.warning, .critical], .critical]
         let (stream, continuation) = AsyncStream<SystemPressure.MemoryLevel>.makeStream()

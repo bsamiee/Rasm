@@ -8,7 +8,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct PointerSampleTests {
+struct PointerSampleTests {
     @Test func velocityFilterSmoothsResetsAcrossGapsAndRejectsNonFiniteInputs() {
         var filter = PointerVelocityFilter(maximumSampleGap: 0.25, smoothing: 0.5)
 

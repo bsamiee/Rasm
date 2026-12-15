@@ -7,7 +7,7 @@ internal import Testing
 
 // --- [SUITES] --------------------------------------------------------------------------
 
-@Suite struct CaptureImageOracleTests {
+struct CaptureImageOracleTests {
     private static let layoutSpecs: [OffscreenCanvas.Spec] = OffscreenCanvas.PixelLayout.allCases.map { layout in OffscreenCanvas.Spec(preset: .unaligned257x63, gamut: .displayP3, layout: layout) }
 
     @Test(arguments: layoutSpecs) func detectsDrawsAcrossAll32BitLayoutsAndUnalignedTailPixels(spec: OffscreenCanvas.Spec) throws {

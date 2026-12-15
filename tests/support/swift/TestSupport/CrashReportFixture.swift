@@ -23,7 +23,7 @@ public struct CrashReportFixture: Encodable, Sendable {
 
     // --- [WRITING]
 
-    public func write(to file: URL) throws { try Self.write(body: JSONEncoder().encode(self), to: file) }
+    public func write(to file: URL) throws(any Error) { try Self.write(body: JSONEncoder().encode(self), to: file) }
 
-    public static func write(body: Data, to file: URL) throws { try (Data("{\"bug_type\":\"309\"}\n".utf8) + body).write(to: file) }
+    public static func write(body: Data, to file: URL) throws(any Error) { try (Data("{\"bug_type\":\"309\"}\n".utf8) + body).write(to: file) }
 }

@@ -293,22 +293,18 @@ auto space_backend(const std::int32_t connection, const bool needs_recovery) -> 
         };
         const bool available = [bridge respondsToSelector:@selector(performSynchronousBridgedWindowManagementOperation:)] &&
                                [bridge respondsToSelector:@selector(performAsynchronousBridgedWindowManagementOperation:)]
-                               && supports({
-                                   {SLSBridgedSpaceCreateOperation.class, @selector(initWithOptions:values:)},
+                               && supports({{SLSBridgedSpaceCreateOperation.class, @selector(initWithOptions:values:)},
                                    {SLSBridgedSpaceDestroyOperation.class, @selector(initWithSpaceID:)},
                                    {SLSBridgedSpaceSetAbsoluteLevelOperation.class, @selector(initWithSpaceID:level:)},
                                    {SLSBridgedSpaceGetAbsoluteLevelOperation.class, @selector(initWithSpaceID:)},
                                    {SLSBridgedCopySpacesOperation.class, @selector(initWithOptions:)},
                                    {SLSBridgedSpaceAddWindowsAndRemoveFromSpacesOperation.class, @selector(initWithSpaceID:windows:options:)},
-                                   {SLSBridgedCopySpacesForWindowsOperation.class, @selector(initWithOptions:windows:)},
-                               })
+                                   {SLSBridgedCopySpacesForWindowsOperation.class, @selector(initWithOptions:windows:)}})
                                && (!needs_recovery
-                                   || supports({
-                                       {SLSBridgedRemoveWindowsFromSpacesOperation.class, @selector(initWithWindows:spaces:)},
+                                   || supports({{SLSBridgedRemoveWindowsFromSpacesOperation.class, @selector(initWithWindows:spaces:)},
                                        {SLSBridgedSpaceCopyNameOperation.class, @selector(initWithSpaceID:)},
                                        {SLSBridgedSpaceSetNameOperation.class, @selector(initWithSpaceID:name:)},
-                                       {SLSBridgedCopyWindowsWithOptionsAndTagsOperation.class, @selector(initWithOwner:spaces:options:setTags:clearedTags:)},
-                                   }));
+                                       {SLSBridgedCopyWindowsWithOptionsAndTagsOperation.class, @selector(initWithOwner:spaces:options:setTags:clearedTags:)}}));
         return available ? std::optional{skylight_space_backend_fallback} : std::nullopt;
     };
     return connection <= 0 ? std::nullopt : native ? std::optional{skylight_space_backend_native} : with_bridge<std::optional<skylight_space_backend>>(connection, std::nullopt, fallback);

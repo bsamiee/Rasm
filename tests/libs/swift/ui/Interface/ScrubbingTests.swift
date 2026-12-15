@@ -5,7 +5,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct ScrubbingTests {
+struct ScrubbingTests {
     @Test func numericScaleValidatesBoundsDetentsSnappingAndTicks() throws {
         expectNoDifference(NumericScale(in: 10...10), nil)
         expectNoDifference(NumericScale(bounds: .unbounded, step: 0), nil)

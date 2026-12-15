@@ -14,7 +14,7 @@ internal import struct os.OSLogType
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct JSONLogHandlerTests {
+struct JSONLogHandlerTests {
     @Test func leavesFilteredErrorsUnevaluatedWhenBothRecordAndUnifiedSinksRefuseThem() {
         let metadataReads = Mutex(0)
         let export = InMemoryLogHandler()

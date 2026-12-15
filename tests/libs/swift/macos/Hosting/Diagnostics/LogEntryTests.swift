@@ -18,7 +18,7 @@ private let logger = Logger(subsystem: String(reflecting: LogEntryTests.self), c
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct LogEntryTests {
+struct LogEntryTests {
     @Test func decodesLogRecordIntoOSLogFields() throws {
         let entry = try JSONDecoder().decode(LogEntry.self, from: Data(record.utf8))
         let written = try #require(

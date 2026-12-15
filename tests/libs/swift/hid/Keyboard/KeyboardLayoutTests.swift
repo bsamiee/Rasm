@@ -7,7 +7,7 @@ import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct KeyboardLayoutTests {
+struct KeyboardLayoutTests {
     private static func overwrite(_ value: some FixedWidthInteger, at offset: Int, in data: Data) -> Data {
         var bytes = data
         let replacement = value.littleEndianBytes

@@ -6,18 +6,9 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Bond : uint {
-    running,
-    flemish,
-    herringbone,
-    patterned,
-};
+enum class Bond : uint { running, flemish, herringbone, patterned };
 
-enum class Machining : uint {
-    linear,
-    circular,
-    crossed,
-};
+enum class Machining : uint { linear, circular, crossed };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -47,8 +38,7 @@ static inline auto finish_color(const Surface_material sample, const float3 norm
     const float3 projected = across - normal * metal::dot(across, normal);
     const float3 fallback = metal::cross(normal, float3(0.0F, 1.0F, 0.0F));
     const float3 tangent = safe_normalize(metal::length_squared(projected) > 1e-6F ? projected : fallback);
-    const Surface_lighting lighting{
-        normal,
+    const Surface_lighting lighting{normal,
         tangent,
         sample.color.rgb,
         float3(0.0F, 0.0F, 1.0F),
@@ -58,8 +48,7 @@ static inline auto finish_color(const Surface_material sample, const float3 norm
         finish.clear_coat,
         finish.coat_roughness,
         sample.sheen,
-        float4(finish.film.thickness, finish.film.refractive_index, finish.film.substrate_index, finish.film.strength),
-    };
+        float4(finish.film.thickness, finish.film.refractive_index, finish.film.substrate_index, finish.film.strength)};
     return shade_finish(lighting, finish.environment, field.lights(), finish.lights);
 }
 

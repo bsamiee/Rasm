@@ -12,15 +12,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Foil_pattern : uint {
-    rainbow,
-    etched,
-    liquid,
-    cracked,
-    cosmos,
-    galaxy,
-    sunburst,
-};
+enum class Foil_pattern : uint { rainbow, etched, liquid, cracked, cosmos, galaxy, sunburst };
 
 // --- [MODELS] --------------------------------------------------------------------------
 

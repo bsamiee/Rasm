@@ -12,7 +12,7 @@ private let variables: [(key: String, variable: String)] = [
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct EnvironmentCarrierTests {
+struct EnvironmentCarrierTests {
     @Test func carriesASpanContextToAChildProcessEnvironmentAndBack() {
         let tracer = InMemoryTracer()
         var sent = InstrumentationContext.topLevel

@@ -10,8 +10,8 @@ import TestingSupport
 
 // --- [SUITE] ---------------------------------------------------------------------------
 
-@Suite("Effects Shader Contracts", .metal4) struct ShaderContractTests {
-    @Test("The effect bundle includes and validates every SwiftUI stitchable shader") func validateAllSwiftUIShaders() async throws {
+@Suite(.metal4) struct ShaderContractTests {
+    @Test func validateAllSwiftUIShaders() async throws {
         let harness = try MetalOracleHarness()
         let library = try harness.device.makeDefaultLibrary(bundle: EffectLibrary.bundle)
         let exportedNames = Set(library.functionNames)

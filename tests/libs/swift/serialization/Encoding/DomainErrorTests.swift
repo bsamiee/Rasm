@@ -165,7 +165,7 @@ private let missDescriptionCases: [(SearchError.Reason, String?, [String], Strin
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct ErrorsTests {
+struct ErrorsTests {
     @Test func expandsErrorReasonWordsAcronymsConditionalsGenericsVisibilityAndIsolation() async throws {
         expectNoDifference(SampleError.Reason.notOnConsole.wireCase.label, "notOnConsole")
         expectNoDifference(SampleError.Reason.notOnConsole.wireCase.words, "not on console")
@@ -373,7 +373,7 @@ private let missDescriptionCases: [(SearchError.Reason, String?, [String], Strin
     }
 }
 
-@Suite struct SearchErrorTests {
+struct SearchErrorTests {
     @Test func encodesSearchReasonsWithPascalCaseTags() throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys

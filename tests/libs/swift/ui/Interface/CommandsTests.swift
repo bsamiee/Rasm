@@ -8,7 +8,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct CommandsTests {
+struct CommandsTests {
     @Test func physicalShortcutValidatesModifiersAndRoundTripsSystemShortcut() {
         expectNoDifference(PhysicalShortcut(keyCodes: [], modifiers: []), nil)
         expectNoDifference(PhysicalShortcut(keyCodes: [UInt16(Keyboard::Modifier.command.key.code)], modifiers: []), nil)

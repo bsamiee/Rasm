@@ -57,7 +57,7 @@ private struct RequiredTagPayload: Decodable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct ContainerForwardingTests {
+struct ContainerForwardingTests {
     @Test(arguments: [
         (WideScalars.signed, "-170141183460469231731687303715884105728"), (.unsigned, "340282366920938463463374607431768211455"),
         (.unkeyed, "[-170141183460469231731687303715884105728,340282366920938463463374607431768211455]")

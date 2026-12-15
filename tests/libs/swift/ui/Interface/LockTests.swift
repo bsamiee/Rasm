@@ -44,7 +44,7 @@ private func makeRightMouseDownEvent() -> NSEvent? {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite @MainActor struct LockTests {
+@MainActor struct LockTests {
     @Test func lockBalancesCursorHideAndAssociationAcrossUnlockAndDeinit() {
         let recorded = RecordedLockState()
         var reasons: [PointerLockReleaseReason] = []

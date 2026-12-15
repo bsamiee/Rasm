@@ -28,7 +28,7 @@ extension ZoneEditorMode {
 
 // --- [SUITES] --------------------------------------------------------------------------
 
-@Suite struct WindowHUDSurfacesTests {
+struct WindowHUDSurfacesTests {
     @Test func arrangementNormalizationAndSnapCoordinateTranslation() {
         let item = WindowArrangementItem(id: 7, title: "Editor", frame: CGRect(x: 200, y: 100, width: 400, height: 300))
         let norm = item.normalizedRect(within: CGRect(x: 0, y: 0, width: 800, height: 600))

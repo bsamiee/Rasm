@@ -13,7 +13,7 @@ public struct LineTransport<Message: Decodable & Sendable>: Sendable {
         (messages, output) = AsyncStream<Message>.makeStream()
     }
 
-    public func write(_ line: Data) throws { output.yield(try JSONDecoder().decode(Message.self, from: line)) }
+    public func write(_ line: Data) throws(any Error) { output.yield(try JSONDecoder().decode(Message.self, from: line)) }
 
     public func finishWriting() { output.finish() }
 }

@@ -25,7 +25,7 @@ private func makeMetricReportJSON(hitchSeconds: Double) -> String {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct MetricKitReportsTests {
+struct MetricKitReportsTests {
     @Test func logsEachReportAtItsOwnLevelWithItsBodyOrItsEncodingFailure() {
         let store = InMemoryLogHandler()
         let reports = MetricKitReports(to: Logger(label: String(reflecting: Self.self)) { _ in store })

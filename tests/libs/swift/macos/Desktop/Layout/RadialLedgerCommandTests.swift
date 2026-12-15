@@ -7,7 +7,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct RadialLedgerCommandTests {
+struct RadialLedgerCommandTests {
     @Test func tracksRadialRingsWithAntiSpinGuardAndClampsOriginInsideBounds() {
         let bounds = CGRect(x: 0, y: 0, width: 1000, height: 800)
         let clamped = RadialMetrics.standard.origin(for: CGPoint(x: 10, y: 10), in: bounds)

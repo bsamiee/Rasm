@@ -10,12 +10,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Particle_emitter : uint {
-    box,
-    ellipse,
-    ring,
-    point,
-};
+enum class Particle_emitter : uint { box, ellipse, ring, point };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

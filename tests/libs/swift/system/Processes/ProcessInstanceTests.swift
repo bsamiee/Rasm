@@ -9,7 +9,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct ProcessInstanceTests {
+struct ProcessInstanceTests {
     private static func makeSocket(kind: Int32, state: Int32, port: UInt16) -> socket_fdinfo {
         var info = socket_fdinfo()
         info.psi.soi_kind = kind

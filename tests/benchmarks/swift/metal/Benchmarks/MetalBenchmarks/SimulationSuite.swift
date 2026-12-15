@@ -19,13 +19,10 @@ internal enum SimulationSuite {
                 var lcgB = DeterministicLCG(seed: BenchScales.seedBase ^ 0x5101)
                 let ptsA = try makeBuffer((0..<count).map { _ in SIMD2<Float>(lcgA.nextUnit() * 512, lcgA.nextUnit() * 512) }, device: device)
                 let ptsB = try makeBuffer((0..<count).map { _ in SIMD2<Float>(lcgB.nextUnit() * 512, lcgB.nextUnit() * 512) }, device: device)
-                let output = try makeTexture(device: device, width: 64, height: 64, pixelFormat: .rgba16Float, usage: [.shaderRead, .shaderWrite])
-                let src = try naturalTexture(device: device, width: 64, height: 64, frame: 0)
                 let grid = SIMD2<UInt32>(UInt32(512 / Int(cellSize)), UInt32(512 / Int(cellSize)))
                 let session = ComputeEffectSession(device: device)
-                return WorkloadDescriptor(label: "Sim.cellSort", outputTexture: output, evolves: true, trackedAllocations: [ptsA, ptsB, output, src]) { frame, graph throws(RenderingError) in
-                    _ = try SpatialCellIndex.encode(points: frame == 0 ? ptsA : ptsB, count: count, cellSize: cellSize, size: grid, into: &graph)
-                    try BlurEffect.gaussian(radius: 0.1).encode(source: src, destination: output, context: .idle, budget: .full, session: session, into: &graph)
+                return WorkloadDescriptor(label: "Sim.cellSort", trackedAllocations: [ptsA, ptsB]) { frame, graph throws(RenderingError) in
+                    .buffer(try SpatialCellIndex.encode(points: frame == 0 ? ptsA : ptsB, count: count, cellSize: cellSize, size: grid, into: &graph, session: session).offsets)
                 }
             }
         }
@@ -54,7 +51,7 @@ internal enum SimulationSuite {
                     let t = Float(index + 1) / Float(strokeCount + 1)
                     return LiquifyStroke(center: SIMD2(t * 1_920, (1 - t) * 1_080), radius: 120, translation: SIMD2(18, -12), radialStrength: 0.25, rotation: 0.2)
                 }
-                return WorkloadDescriptor(label: "Sim.liquify", outputTexture: surfaces.output, evolves: true, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
+                return WorkloadDescriptor(label: "Sim.liquify", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
                     try FieldSimulation.liquify(strokes, source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, destination: surfaces.output, session: session, into: &graph)
                 }
             }
@@ -228,7 +225,7 @@ internal enum SimulationSuite {
                     GroundCover.Species(height: 0.25...0.65, halfWidth: 0.03, flexibility: 0.6, color: SIMD3(0.22, 0.52, 0.18)),
                     GroundCover.Species(height: 0.35...0.85, halfWidth: 0.025, flexibility: 0.8, color: SIMD3(0.32, 0.58, 0.22))
                 ]
-                return WorkloadDescriptor(label: "Sim.groundCover", outputTexture: surfaces.output, evolves: true, trackedAllocations: surfaces.allocations + [terrain, density, depth]) {
+                return WorkloadDescriptor(label: "Sim.groundCover", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [terrain, density, depth]) {
                     frame, graph throws(RenderingError) in
                     try cover.encode(
                         terrain: terrain, density: density, destination: surfaces.output, depth: depth, species: species, patches: SIMD2(UInt32(px), UInt32(py)), worldBoundsXZ: SIMD4(-4, -8, 8, 8),
@@ -244,10 +241,8 @@ internal enum SimulationSuite {
             registerMetalWorkload("PlatformImagePass.imagePyramid", tags: ["levels": "5", "resolution": resolution]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(width: width, height: height)
                 let session = ComputeEffectSession(device: surfaces.device)
-                return WorkloadDescriptor(label: "Sim.imagePyramid", outputTexture: surfaces.output, evolves: true, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
-                    _ = try PlatformImagePass.imagePyramid(source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, levels: 5, session: session, into: &graph)
-                    try BlurEffect.gaussian(radius: 0.1).encode(
-                        source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
+                return WorkloadDescriptor(label: "Sim.imagePyramid", trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
+                    .texture(try PlatformImagePass.imagePyramid(source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, levels: 5, session: session, into: &graph))
                 }
             }
 

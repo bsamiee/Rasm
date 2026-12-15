@@ -33,14 +33,12 @@ typedef const struct CF_BRIDGED_TYPE(id) sls_space_iterator* sls_space_iterator_
 typedef void (*sls_connection_notify_proc)(uint32_t notification, const void* __sized_by_or_null(length) _Nullable CF_NOESCAPE data, size_t length, void* _Nullable context, int32_t connection);
 typedef CGError (*sls_connection_notify_proc_registration)(int32_t connection, sls_connection_notify_proc proc, uint32_t notification, void* _Nullable context);
 
-typedef enum [[clang::flag_enum, clang::enum_extensibility(open)]] sls_application_responsiveness : uint32_t {
-    sls_application_responsiveness_unresponsive = 1U << 1U,
-} sls_application_responsiveness;
+typedef enum [[clang::flag_enum, clang::enum_extensibility(open)]] sls_application_responsiveness : uint32_t { sls_application_responsiveness_unresponsive = 1U << 1U } sls_application_responsiveness;
 
 typedef enum [[clang::enum_extensibility(closed)]] skylight_space_backend : uint8_t {
     skylight_space_backend_native,
     skylight_space_backend_fallback,
-    skylight_space_backend_preferred,
+    skylight_space_backend_preferred
 } skylight_space_backend;
 
 // --- [MODELS] --------------------------------------------------------------------------

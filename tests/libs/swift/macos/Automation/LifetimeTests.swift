@@ -15,7 +15,7 @@ internal import TestingSupport
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct LifetimeTests {
+struct LifetimeTests {
     @Test func emitsWithheldExitAndStopsWhenNoCrashReportArrives() async {
         let clock = ImmediateClock()
         let started = clock.now

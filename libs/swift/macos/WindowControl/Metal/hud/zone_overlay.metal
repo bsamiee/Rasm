@@ -112,23 +112,19 @@ static inline auto zone_surface(const Zone_sample sampled, const float2 pixel, c
         const float3 own = zone_sample(zone, in.pixel, uniforms).field;
         const auto [morphed, w] = sdf_smin_cubic_blend(held.field.x, own.x, k);
         const overlay_zone_flags flags = overlay_zone_flags(metal::select(0U, uint(held.look.state_flags), w < 1.0F) | metal::select(0U, uint(zone.state_flags), w > 0.0F));
-        return Zone_sample{
-            {
-                metal::mix(held.look.bounds, zone.bounds, w),
-                metal::mix(held.look.corner_radii, zone.corner_radii, w),
-                metal::mix(held.look.fill_color, zone.fill_color, w),
-                metal::mix(held.look.accent_color, zone.accent_color, w),
-                metal::mix(held.look.border_color, zone.border_color, w),
-                metal::mix(held.look.border_width, zone.border_width, w),
-                metal::mix(held.look.glow_radius, zone.glow_radius, w),
-                metal::mix(held.look.sensitivity_halo, zone.sensitivity_halo, w),
-                metal::mix(held.look.halo_width, zone.halo_width, w),
-                metal::mix(held.look.progress, zone.progress, w),
-                flags,
-                metal::mix(held.look.shadow_offset, zone.shadow_offset, w),
-            },
-            float3(morphed, sdf_smin_cubic_blend(held.field.y, own.y, k).x, metal::mix(held.field.z, own.z, w)),
-        };
+        return Zone_sample{{metal::mix(held.look.bounds, zone.bounds, w),
+                               metal::mix(held.look.corner_radii, zone.corner_radii, w),
+                               metal::mix(held.look.fill_color, zone.fill_color, w),
+                               metal::mix(held.look.accent_color, zone.accent_color, w),
+                               metal::mix(held.look.border_color, zone.border_color, w),
+                               metal::mix(held.look.border_width, zone.border_width, w),
+                               metal::mix(held.look.glow_radius, zone.glow_radius, w),
+                               metal::mix(held.look.sensitivity_halo, zone.sensitivity_halo, w),
+                               metal::mix(held.look.halo_width, zone.halo_width, w),
+                               metal::mix(held.look.progress, zone.progress, w),
+                               flags,
+                               metal::mix(held.look.shadow_offset, zone.shadow_offset, w)},
+            float3(morphed, sdf_smin_cubic_blend(held.field.y, own.y, k).x, metal::mix(held.field.z, own.z, w))};
     };
     const auto folded = [&](const auto& self, const uint index, const Zone_sample held) -> half4 {
         const device overlay_zone_instance& zone = instances[in.instance_index + index];

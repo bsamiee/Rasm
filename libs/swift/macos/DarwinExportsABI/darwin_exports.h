@@ -19,22 +19,15 @@ struct darwin_vision_request;
 struct darwin_power_observation;
 struct darwin_unified_log;
 
-typedef enum [[clang::enum_extensibility(closed)]] darwin_vision_status : uint8_t {
-    darwin_vision_status_pending,
-    darwin_vision_status_ready,
-    darwin_vision_status_failed,
-} darwin_vision_status;
+typedef enum [[clang::enum_extensibility(closed)]] darwin_vision_status : uint8_t { darwin_vision_status_pending, darwin_vision_status_ready, darwin_vision_status_failed } darwin_vision_status;
 
 typedef enum [[clang::enum_extensibility(closed)]] darwin_cf_integer_representation : uint8_t {
     darwin_cf_integer_representation_invalid,
     darwin_cf_integer_representation_signed,
-    darwin_cf_integer_representation_unsigned,
+    darwin_cf_integer_representation_unsigned
 } darwin_cf_integer_representation;
 
-typedef enum [[clang::enum_extensibility(open)]] darwin_unified_log_privacy : uint8_t {
-    darwin_unified_log_privacy_private,
-    darwin_unified_log_privacy_public,
-} darwin_unified_log_privacy;
+typedef enum [[clang::enum_extensibility(open)]] darwin_unified_log_privacy : uint8_t { darwin_unified_log_privacy_private, darwin_unified_log_privacy_public } darwin_unified_log_privacy;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

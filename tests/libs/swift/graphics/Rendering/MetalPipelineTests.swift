@@ -44,7 +44,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
 
 // --- [SUITES] --------------------------------------------------------------------------
 
-@Suite struct MetalPipelineUnitTests {
+struct MetalPipelineUnitTests {
     @Test func packsAndClampsPoint16QuantizedCoordinatesAndCurveFlag() {
         let exact = Point16(x: 12_345, y: 23_456, isCurve: true)
         expectNoDifference(exact.packed, 0x5BA0_B039)

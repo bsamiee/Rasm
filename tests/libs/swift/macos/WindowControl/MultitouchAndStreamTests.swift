@@ -48,7 +48,7 @@ private func makeTouches(positions: [(Double, Double)], state: TouchContactState
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite struct MultitouchAndStreamTests {
+struct MultitouchAndStreamTests {
     @Test func recognizesThreeFingerSwipeAndTwoFingerPinchWithHapticOnBegin() throws {
         let double = TestMultitouchState()
         let recognizer = MultitouchRecognizer(client: double.makeClient(), policy: MultitouchPolicy(swipeThreshold: 0.05, pinchThreshold: 0.1))

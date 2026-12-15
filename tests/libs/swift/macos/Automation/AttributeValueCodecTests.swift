@@ -10,7 +10,7 @@ internal import WindowServer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct AttributeValueCodecTests {
+struct AttributeValueCodecTests {
     @Test func encodesTaggedVariantsMatchingProtocolContract() throws {
         let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
         let values: [AttributeValue] = [.bool(value: false), .range(location: 2, length: 5), .list(values: [.element(id: 9), .text(value: "Untitled")]), .refused(error: Lenient(rawValue: -25_204))]

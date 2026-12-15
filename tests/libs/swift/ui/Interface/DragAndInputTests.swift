@@ -8,7 +8,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct DragAndInputTests {
+struct DragAndInputTests {
     @Test func dragStateMachineRespectsThresholdAxisLockVelocityAndCancellation() {
         var drag = Drag(configuration: .init(minimumDistance: 6, axisLock: .dominant(minimumDistance: 4)))
 

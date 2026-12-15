@@ -5,7 +5,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct StripAndDynamicsTests {
+struct StripAndDynamicsTests {
     @Test func waterFillsRemainingSpaceRespectingMinMaxCapsAndResolvesHiddenPeek() {
         let solved = [AxisSolveRequest(min: 100, max: 250, weight: 1), AxisSolveRequest(min: 100, max: 1000, weight: 1), AxisSolveRequest(min: 100, max: 1000, weight: 1)].spans(in: 1000, gap: 50)
         expectNoDifference(solved, [250, 325, 325])

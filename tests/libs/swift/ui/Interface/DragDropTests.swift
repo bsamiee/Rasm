@@ -16,7 +16,7 @@ private struct TestRow: Identifiable, Equatable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct DragDropTests {
+struct DragDropTests {
     @Test func fileDropPolicyFiltersFilesPackagesDirectoriesAndTypes() {
         let policy = FileDropPolicy(allowedContentTypes: [.swiftSource, .json], allowsDirectories: false, allowsMultiple: true)
 

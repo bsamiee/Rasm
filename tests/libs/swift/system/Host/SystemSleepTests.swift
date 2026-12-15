@@ -12,7 +12,7 @@ import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct SystemSleepTests {
+struct SystemSleepTests {
     @Test func parsesActiveAssertionsAndPerProcessAssertionsFromReply() throws {
         let statusReply: [String: Int] = [kIOPMAssertionTypePreventUserIdleSystemSleep: kIOPMAssertionLevelOn, kIOPMAssertionTypePreventUserIdleDisplaySleep: kIOPMAssertionLevelOff]
         expectNoDifference(try SystemSleep.parseAssertionsStatus(statusReply), [kIOPMAssertionTypePreventUserIdleSystemSleep])

@@ -5,7 +5,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite("Windowing Observation") struct ObservationTests {
+struct ObservationTests {
     @Test func detachedWindowStateAndChromeHeightMath() {
         let detached = WindowState.detached
         expectNoDifference(detached.windowNumber, 0)

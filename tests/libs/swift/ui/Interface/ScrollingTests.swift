@@ -7,7 +7,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct ScrollingTests {
+struct ScrollingTests {
     @Test func wheelSequenceTracksDirectHandoffMomentumAndCancellation() {
         let sequence = WheelSequence<Int>.idle
         let began = WheelSample(delta: -12, isPrecise: true, phase: .began, timestamp: 1.0)

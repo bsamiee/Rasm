@@ -7,7 +7,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct SelectionTests {
+struct SelectionTests {
     @Test func interactionStateVisualPhaseExhaustivePrecedenceAndCasePaths() {
         let disabled = InteractionState<String>(isEnabled: false, pointer: .pressed, focus: .keyboard, selection: .selected, execution: .running(progress: 0.5))
         expectNoDifference(disabled.visualPhase, .disabled)

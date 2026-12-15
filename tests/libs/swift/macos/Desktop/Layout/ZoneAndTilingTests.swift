@@ -6,7 +6,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct ZoneAndTilingTests {
+struct ZoneAndTilingTests {
     @Test func computesGridMultiZoneSpanAndOverlappingZoneSelectionAlgorithms() {
         let bounds = CGRect(x: 0, y: 0, width: 1200, height: 900)
         let grid = ZoneLayout(

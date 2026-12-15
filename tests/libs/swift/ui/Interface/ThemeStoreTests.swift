@@ -12,7 +12,7 @@ internal import TestingSupport
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct ThemeStoreTests {
+struct ThemeStoreTests {
     @Test func documentRoundTripsDagDiamondSelfAndMultiHopCyclesAndUnknownKeys() throws {
         let rootID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10))
         let leftID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11))

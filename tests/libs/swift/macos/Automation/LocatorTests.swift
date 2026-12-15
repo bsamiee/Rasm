@@ -8,7 +8,7 @@ internal import UniformTypeIdentifiers
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct LocatorTests {
+struct LocatorTests {
     @Test func distinguishesSiblingsByFirstUniqueKey() {
         let steps: [Locator.Step] = Locator.Step.distinguish([
             (role: .button, keys: [.identifier(value: "save"), .label(value: "save"), .sole]), (role: .button, keys: [.label(value: "save"), .sole]), (role: .button, keys: [.sole])

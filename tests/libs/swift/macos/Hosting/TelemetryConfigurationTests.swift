@@ -17,7 +17,7 @@ internal import struct os.OSSignposter
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct TelemetryConfigurationTests {
+struct TelemetryConfigurationTests {
     @Test func configuresOTelSignalsAndPreferencesFallbacks() {
         let disabled = Telemetry.makeOTelConfiguration(from: ["OTEL_SDK_DISABLED": "true", "OTEL_LOGS_EXPORTER": "otlp"], serviceName: "example.test", serviceVersion: "1.0")
         expectNoDifference([disabled.logs.enabled, disabled.metrics.enabled, disabled.traces.enabled], [false, false, false])

@@ -11,7 +11,7 @@ private let acceptedRightThirdCases: [(CGSize, CGPoint)] = [(CGSize(width: 800, 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct WindowPlacementAndSnapTests {
+struct WindowPlacementAndSnapTests {
     @Test(arguments: acceptedRightThirdCases) func acceptedSnapSizePreservesTheTargetOriginExceptOnGrowingAxes(size: CGSize, origin: CGPoint) throws {
         let screen = CGRect(x: 0, y: 0, width: 1920, height: 1080)
         let target = CGRect(x: 1280, y: 0, width: 640, height: 1080)

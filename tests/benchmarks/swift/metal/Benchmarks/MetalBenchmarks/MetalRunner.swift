@@ -27,17 +27,36 @@ internal enum WorkloadFailure: Error {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+internal enum WorkloadOutput: Sendable {
+    case texture(any MTLTexture)
+    case buffer(any MTLBuffer)
+}
+
+/// `encode` returns the resource its frame wrote, and `evolves` marks output carrying state across frames, which keeps the alternating-frames check and
+/// waives the match of the last frame with its warmup digest.
 internal struct WorkloadDescriptor: Sendable {
     internal let label: String
-    internal let outputTexture: any MTLTexture
     internal var evolves = false
     internal let trackedAllocations: [any MTLAllocation]
-    internal let encode: @Sendable (Int, inout PassGraph) throws(RenderingError) -> Void
+    internal let encode: @Sendable (Int, inout PassGraph) throws(RenderingError) -> WorkloadOutput
+}
+
+extension WorkloadDescriptor {
+    internal init(
+        label: String, outputTexture: any MTLTexture, evolves: Bool = false, trackedAllocations: [any MTLAllocation],
+        encode: @escaping @Sendable (Int, inout PassGraph) throws(RenderingError) -> Void
+    ) {
+        self.init(label: label, evolves: evolves, trackedAllocations: trackedAllocations) { frame, graph throws(RenderingError) in
+            try encode(frame, &graph)
+            return .texture(outputTexture)
+        }
+    }
 }
 
 private struct Submitted: Sendable {
     let submission: GPUSubmission
     let frame: Int
+    let output: WorkloadOutput
     let encodeNs: Int
 }
 
@@ -50,19 +69,44 @@ private struct Sample: Sendable {
 
 internal func elapsedNanoseconds(_ duration: Duration) -> Int { Int(duration / .nanoseconds(1)) }
 
-private func digest(of texture: any MTLTexture, for workload: WorkloadDescriptor, on renderer: Renderer) async throws(any Error) -> Int {
-    let copy = try makeTexture(device: renderer.device, width: texture.width, height: texture.height, pixelFormat: .rgba32Float)
-    _ = try await renderer.run([Pass("field_copy", bindings: [.texture(0): .texture(copy), .texture(1): .texture(texture)])], bundle: EffectLibrary.bundle)
-    let pixels = unsafe [SIMD4<Float>](unsafeUninitializedCapacity: copy.width * copy.height) { storage, count in
-        unsafe storage.baseAddress.map { start in
-            unsafe copy.getBytes(start, bytesPerRow: copy.width * MemoryLayout<SIMD4<Float>>.stride, from: MTLRegionMake2D(0, 0, copy.width, copy.height), mipmapLevel: 0)
+internal func digest(of output: WorkloadOutput, for label: String, on renderer: Renderer) async throws(any Error) -> Int {
+    switch output {
+    case .texture(let texture):
+        let levels = try (0..<texture.mipmapLevelCount).map { level throws(WorkloadFailure) in
+            switch texture.makeTextureView(pixelFormat: texture.pixelFormat, textureType: texture.textureType, levels: level..<(level + 1), slices: 0..<texture.arrayLength) {
+            case let view?: view
+            case nil: throw .pixelsInvalid(label)
+            }
         }
-        count = storage.count
-    }
-    let finite = pixels.allSatisfy { pixel in pixel.x.isFinite && pixel.y.isFinite && pixel.z.isFinite && pixel.w.isFinite }
-    return switch finite && pixels.contains(where: { pixel in pixel != pixels[0] }) {
-    case true: pixels.hashValue
-    case false: throw WorkloadFailure.pixelsInvalid(workload.label)
+        let copies = try levels.map { view throws(RenderingError) in try makeTexture(device: renderer.device, width: view.width, height: view.height, pixelFormat: .rgba32Float) }
+        _ = try await renderer.run(zip(copies, levels).map { copy, view in Pass("field_copy", bindings: [.texture(0): .texture(copy), .texture(1): .texture(view)]) }, bundle: EffectLibrary.bundle)
+        let pixels = copies.map { copy in
+            unsafe [SIMD4<Float>](unsafeUninitializedCapacity: copy.width * copy.height) { storage, count in
+                unsafe storage.baseAddress.map { start in
+                    unsafe copy.getBytes(start, bytesPerRow: copy.width * MemoryLayout<SIMD4<Float>>.stride, from: MTLRegionMake2D(0, 0, copy.width, copy.height), mipmapLevel: 0)
+                }
+                count = storage.count
+            }
+        }
+        let valid = pixels.allSatisfy { level in
+            level.allSatisfy { pixel in pixel.x.isFinite && pixel.y.isFinite && pixel.z.isFinite && pixel.w.isFinite } && level.contains { pixel in pixel != level[0] }
+        }
+        return switch valid {
+        case true: pixels.hashValue
+        case false: throw WorkloadFailure.pixelsInvalid(label)
+        }
+    case .buffer(let buffer):
+        let copy: any MTLBuffer =
+            switch renderer.device.makeBuffer(length: buffer.length, options: .storageModeShared) {
+            case let copy?: copy
+            case nil: throw RenderingError(.unavailable(.buffer(bytes: buffer.length)))
+            }
+        _ = try await renderer.run([.copy(from: buffer, to: copy, size: buffer.length)])
+        let bytes = unsafe [UInt8](UnsafeRawBufferPointer(start: copy.contents(), count: copy.length))
+        return switch bytes.contains(where: { byte in byte != bytes[0] }) {
+        case true: bytes.hashValue
+        case false: throw WorkloadFailure.pixelsInvalid(label)
+        }
     }
 }
 
@@ -78,10 +122,21 @@ private func requestedResidency(_ allocations: [any MTLAllocation], on queue: an
 }
 
 extension FrameRing {
-    fileprivate func submitted(_ workload: WorkloadDescriptor, frame: Int) async throws(RenderingError) -> Submitted {
+    fileprivate func submitted(_ workload: WorkloadDescriptor, frame: Int) async throws(any Error) -> Submitted {
         let start = ContinuousClock.now
-        let submission = try await submit(label: workload.label) { graph throws(RenderingError) in try workload.encode(frame, &graph) }
-        return Submitted(submission: submission, frame: frame, encodeNs: elapsedNanoseconds(ContinuousClock.now - start))
+        var output: WorkloadOutput?
+        let submission = try await submit(label: workload.label) { graph throws(RenderingError) in output = try workload.encode(frame, &graph) }
+        let encodeNs = elapsedNanoseconds(ContinuousClock.now - start)
+        return switch output {
+        case let output?: Submitted(submission: submission, frame: frame, output: output, encodeNs: encodeNs)
+        case nil: throw WorkloadFailure.pixelsInvalid(workload.label)
+        }
+    }
+
+    fileprivate func frameDigest(of workload: WorkloadDescriptor, frame: Int, on renderer: Renderer) async throws(any Error) -> Int {
+        let submitted = try await submitted(workload, frame: frame)
+        _ = try await awaitCompletion(submitted.submission)
+        return try await digest(of: submitted.output, for: workload.label, on: renderer)
     }
 }
 
@@ -111,13 +166,11 @@ internal actor PipelinedSession {
         let renderer = try Renderer.shared
         let ring = try FrameRing(device: renderer.device, depth: .triple, label: "MetalBench.\(workload.label)")
         let residency = try requestedResidency(workload.trackedAllocations, on: ring.commandQueue)
-        _ = try await ring.awaitCompletion(ring.submitted(workload, frame: 0).submission)
-        let first = try await digest(of: workload.outputTexture, for: workload, on: renderer)
-        _ = try await ring.awaitCompletion(ring.submitted(workload, frame: 1).submission)
-        let second = try await digest(of: workload.outputTexture, for: workload, on: renderer)
-        switch (workload.evolves, first == second) {
-        case (false, true): throw WorkloadFailure.framesAlike(workload.label)
-        case (true, _), (false, false): ()
+        let first = try await ring.frameDigest(of: workload, frame: 0, on: renderer)
+        let second = try await ring.frameDigest(of: workload, frame: 1, on: renderer)
+        switch first == second {
+        case true: throw WorkloadFailure.framesAlike(workload.label)
+        case false: ()
         }
         let session = PipelinedSession(workload: workload, renderer: renderer, ring: ring, residency: residency, digests: [first, second], inFlight: try await ring.submitted(workload, frame: 0))
         switch Measurement.current {
@@ -137,7 +190,7 @@ internal actor PipelinedSession {
 
     internal func finish() async throws(any Error) {
         _ = try await ring.awaitCompletion(inFlight.submission)
-        let last = try await digest(of: workload.outputTexture, for: workload, on: renderer)
+        let last = try await digest(of: inFlight.output, for: workload.label, on: renderer)
         ring.commandQueue.removeResidencySet(residency)
         residency.endResidency()
         switch workload.evolves || last == digests[inFlight.frame] {

@@ -6,7 +6,7 @@ import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct SoftwareUpdateTests {
+struct SoftwareUpdateTests {
     @MainActor @Test func logsTheRefusalOfAHostBundleStatingNoFeedAsAnErrorWithItsCause() async {
         let store = InMemoryLogHandler()
         let update = Task { try await SoftwareUpdate(logger: Logger(label: String(reflecting: Self.self)) { _ in store }).run() }

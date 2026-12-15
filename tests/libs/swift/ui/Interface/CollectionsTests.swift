@@ -25,7 +25,7 @@ private struct ListItem: Identifiable, Equatable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct CollectionsTests {
+struct CollectionsTests {
     @Test func boardSnapshotRejectsDuplicateColumnsAndCards() {
         let duplicateColumns = BoardSnapshot([
             BoardColumn(id: "todo", title: Text(verbatim: "To Do"), cards: [SampleCard(id: 1, title: "A")]),
