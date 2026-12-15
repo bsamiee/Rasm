@@ -90,7 +90,7 @@ Modules hold one concept whole: its primary type with every member, extension, a
 - Concepts are things a consumer names: a record with its operations, a union with its cases, a service with its composition
 - Members of a module share its subject, and a member whose subject is another concept belongs to that concept's module
 - Steps one module reads stay in it, and a module one reader reads folds into that reader
-- Types serving 2 or more concepts take a module of their own at any size
+- Types serving 2 or more concepts join the module of the concept they describe, and take a module of their own once they hold operations
 - Modules differing by one value (singular and plural, single and batch) merge into one concept taking that value
 - Narrow modules (one algorithm, one shape case) mark a missing higher concept, which replaces their cluster with one deeper module
 
