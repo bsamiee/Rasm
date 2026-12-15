@@ -19,6 +19,7 @@ using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Objects;
 using Rasm.Grasshopper.Types;
 using Rasm.RhinoCommon.Documents.Host;
+using Rhino;
 
 namespace Rasm.Grasshopper.Parameters;
 
@@ -88,7 +89,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, ICustom
 
     protected override Nomen? PickRelatedItemsNomen => s_definition.Picking.Bind(static picking => picking.Related).Map(static Nomen? (related) => related.Nomen).IfNone((Nomen?)null);
 
-    private static Option<TResult> Picked<TResult>(IO<TResult> pick) => Editor.BeginRhinoGetter() ? Session.Run(pick).ToOption() : None;
+    private static Option<TResult> Picked<TResult>(IO<TResult> pick) => Optional(RhinoDoc.ActiveDoc).Exists(Editor.BeginRhinoGetter) ? Session.Run(pick).ToOption() : None;
 
     private static IO<Seq<T>> Repeated(IO<Option<T>> one)
         => one.Bind(found => found.Match(Some: value => Repeated(one).Map(rest => (Seq<T>)[value, .. rest]), None: static () => IO.pure(Seq<T>())));
@@ -170,17 +171,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, ICustom
     public override bool BakeCapable => base.BakeCapable && Optional(State?.Data?.Tree()).Bind(tree => s_definition.Bakes(new Bake(Nomen.Name, InstanceId, tree))).IsSome;
 
     string[] IBakeAware.BakeShapes(BakeContext context, BakeUpdateMode mode)
-        => Optional(State?.Data?.Tree())
-            .Bind(tree => s_definition.Bakes(new Bake(context.ProcessName, context.ProcessGuid, tree) {
-                Mode = mode,
-                Pattern = context.UserPattern,
-                Meta = context.MetaPattern,
-                Fallback = Optional(context.FallbackAttributes),
-            }))
-            .Bind(bake => (Optional(context.TargetDocument).Map(static BakeTarget (document) => document) || Optional(context.TargetFile3dm).Map(static BakeTarget (file) => file))
-                .Bind(target => Session.Run(bake.Into(target)).ToOption()))
-            .Map(static ids => ids.Map(static id => id.ToString()).ToArray())
-            .IfNone([]);
+        => Optional(State?.Data?.Tree()).Map(tree => Bake.Shapes(s_definition.Bakes, context, mode, tree)).IfNone([]);
 }
 
 internal sealed class PinHost<TMarker, T> : Pin<T>, ICustomIoId, IValuePin<T> where TMarker : IDefined<ObjectDefinition> where T : notnull {
@@ -212,7 +203,7 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, ICustomIoId, IValuePin<T> wh
     }
 
     public override void Store(IWriter writer) {
-        s_storage.Write(writer, nameof(Value), Value);
+        ignore(s_storage.Write(writer, nameof(Value), Value).IfFail(static error => Session.Failed(error)));
         base.Store(writer);
     }
 }

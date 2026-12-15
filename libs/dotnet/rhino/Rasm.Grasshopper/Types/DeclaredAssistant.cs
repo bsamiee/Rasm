@@ -26,7 +26,7 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
 
     // --- [VALUES]
 
-    public override T Copy(T instance) => definition.Copy.IfNone(DerivedDefaults<T>.Copied)(instance);
+    public override T Copy(T instance) => definition.Copy.Map(copy => copy(instance)).IfNone(() => DerivedDefaults<T>.Copied(instance));
 
     public override int Sort(T a, T b) => a is null || b is null ? base.Sort(a, b) : definition.Sort.Map(sort => sort(a, b)).IfNone(() => base.Sort(a, b));
 
@@ -47,13 +47,13 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
     public override Result<T> Parse(string constructor, string text, Pear<T> existing)
         => definition.Text.Match(
             Some: form => form.Parse(constructor, text, Optional(existing).Map(static pear => pear.Item)).Match(
-                Succ: value => Result<T>.Succeed(value, text),
-                Fail: error => Result<T>.Fail(error.Message, text)),
+                Succ: value => Result<T>.Succeed(value, text, 0, text.Length),
+                Fail: error => TextForm<T>.Failed(error, text)),
             None: () => base.Parse(constructor, text, existing));
 
     // --- [PERSISTENCE]
 
-    public override bool Write(IWriter writer, Name location, T instance) => Try.lift(fun(() => definition.Storage.Write(writer, location, instance))).Run().IsSucc;
+    public override bool Write(IWriter writer, Name location, T instance) => definition.Storage.Write(writer, location, instance).IsSucc;
 
     public override bool Read(IReader reader, Name location, out T instance) {
         (bool read, T value) = definition.Storage.Read(reader, location).Match(
@@ -176,24 +176,13 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
             .Map(sites => pick(sites, site => site.DistanceToSquared(locus)));
 
     private Option<(double Size, Point3d Centroid)> Measured(Metric metric, T instance)
-        => definition.Geometry.Filter(role => role.Metrics.Contains(metric)).Bind(role => metric switch {
-            Metric.Length => Mass(LengthMassProperties.Compute(role.Parts(instance).Choose(static part => part is Curve curve ? Some(curve) : None)), static mass => (mass.Length, mass.Centroid)),
-            Metric.Area => Mass(AreaMassProperties.Compute(role.Parts(instance)), static mass => (mass.Area, mass.Centroid)),
-            Metric.Volume => Mass(VolumeMassProperties.Compute(role.Parts(instance)), static mass => (mass.Volume, mass.Centroid)),
-            _ => None,
-        });
+        => definition.Geometry.Filter(role => role.Metrics.Contains(metric)).Bind(role => metric.Measured(role.Parts(instance)));
 
     private bool Centroid(Metric metric, T instance, out double size, out Point3d centroid) {
         Option<(double Size, Point3d Centroid)> measured = Measured(metric, instance);
         (size, centroid) = measured.IfNone((0d, Point3d.Origin));
         return measured.IsSome;
     }
-
-    private static Option<(double Size, Point3d Centroid)> Mass<TMass>(TMass? mass, Func<TMass, (double Size, Point3d Centroid)> read) where TMass : class, IDisposable
-        => Optional(mass).Map(held => {
-            using TMass owned = held;
-            return read(owned);
-        });
 
     private static bool Answered<TValue>(Option<TValue> found, TValue absent, out TValue value) {
         value = found.IfNone(absent);

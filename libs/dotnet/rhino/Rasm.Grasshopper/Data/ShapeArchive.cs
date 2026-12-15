@@ -15,7 +15,7 @@ namespace Rasm.Grasshopper.Data;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record StoredForm<T>(Action<IWriter, Name, T> Write, Func<IReader, Name, Fin<T>> Read);
+public sealed record StoredForm<T>(Func<IWriter, Name, T, Fin<Unit>> Write, Func<IReader, Name, Fin<T>> Read);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -24,13 +24,14 @@ public static class ShapeArchive {
     private const string Count = "Count";
     private const string Item = "Item";
     private const string Present = "Present";
+    private static readonly Eraser s_eraser = new();
 
     // --- [FORMS]
 
     public static StoredForm<T> Stored<T>() where T : notnull {
         Option<ITypeAssistant> own = Live(typeof(T));
         return new(
-            (writer, name, value) => Written(writer, name, StateShape.Of<T>(), value, own).ThrowIfFail(),
+            (writer, name, value) => Written(writer, name, StateShape.Of<T>(), value, own),
             (reader, name) => Restored(reader, name, StateShape.Of<T>(), own).Bind(static made => Conversions.Cast<T>(made, typeof(T))));
     }
 
@@ -50,18 +51,16 @@ public static class ShapeArchive {
                 from factory in Factory(shape.Type).ToFin(Fault.Of(RhinoReason.Unsupported, shape.Type))
                 from arguments in Arguments(factory.GetParameters(), Parameters(factory), member)
                 from result in Try.lift(() => factory.Invoke(null, [.. arguments])).Run()
-                from made in Generic(((Func<Fin<object>, Fin<object>>)Opened).Method, shape.Type, result)
+                from made in shape.Read(s_eraser).Opened(result)
                 select made,
             StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => Fault.Of(RhinoReason.Unsupported, shape.Type),
         };
 
-    internal static Option<object> Member(object owner, StateMember member)
-        => member.Key switch {
-            Key.Named { Name: var name } => Optional(owner.GetType().GetProperty(name, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase))
-                .Bind(property => Optional(property.GetValue(owner)))
-                .Bind(Held),
-            Key.Ordinal or Key.Handle or Key.Path => None,
-        };
+    internal static Option<object> Held(StateMember member, object owner)
+        => member.Read(owner).Bind(value => member.Shape switch {
+            StateShape.Maybe { Inner: var inner } => inner.Read(s_eraser).Present(value),
+            StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence => Some(value),
+        });
 
     // --- [KEYS]
 
@@ -88,31 +87,29 @@ public static class ShapeArchive {
 
     private static Fin<Unit> Written(IWriter writer, Name name, StateShape shape, object value, Option<ITypeAssistant> assistant)
         => (value, shape) switch {
-            (IStorable storable, StateShape.Value) => Fin.Succ(fun(() => writer.Storable(name, storable))()),
+            (IStorable storable, StateShape.Value) => fun(() => writer.Storable(name, storable))(),
             (_, StateShape.Value) => assistant.Match(
                 Some: held => Fault.Unless(held.Write(writer, name, value), RhinoReason.Unwritable, shape.Type),
                 None: () => (Keyed(shape.Type).Map(keyed => Written(writer, name, StateShape.Of(keyed.KeyType), keyed.GetKey(value), Live(keyed.KeyType)))
                         || Factory(shape.Type).Map(factory => Members(writer.CreateWriter(name), Parameters(factory), value)))
                     .IfNone(() => Fault.Of(RhinoReason.Unsupported, shape.Type))),
-            (_, StateShape.Choice { Items: var items }) => items.Find(item => Equals(item.Item, value))
-                .ToFin(Fault.Of(RhinoReason.Mismatched, value))
-                .Map(item => fun(() => writer.String(name, item.Name))()),
+            (_, StateShape.Choice) => shape.Named(value).ToFin(Fault.Of(RhinoReason.Mismatched, value)).Map(text => fun(() => writer.String(name, text))()),
             (_, StateShape.Record { Members: var members }) => Members(writer.CreateWriter(name), members, value),
-            (_, StateShape.Cases { Variants: var variants }) =>
-                from variant in variants.Find(held => held.Shape.Type == value.GetType()).ToFin(Fault.Of(RhinoReason.Mismatched, value.GetType()))
+            (_, StateShape.Cases) =>
+                from text in shape.Named(value).ToFin(Fault.Of(RhinoReason.Mismatched, value.GetType()))
                 let node = writer.CreateWriter(name)
-                from named in Fin.Succ(fun(() => node.String(Case, variant.Name))())
-                from written in Written(node, Item, variant.Shape, value, Live(variant.Shape.Type))
+                from named in Fin.Succ(fun(() => node.String(Case, text))())
+                from written in Written(node, Item, StateShape.Of(value.GetType()), value, Live(value.GetType()))
                 select written,
             (IEnumerable items, StateShape.Sequence { Element: var element }) when !Dictionary(shape.Type) =>
-                from listed in Fin.Succ(toSeq(items.Cast<object>()))
+                from listed in Fin.Succ(toSeq(items.Cast<object>()).Strict())
                 let node = writer.CreateWriter(name)
                 from counted in Fin.Succ(fun(() => node.Integer32(Count, listed.Count))())
                 from written in listed.Map((item, index) => Written(node, new Name(Item, index), element, item, Live(element.Type))).Traverse(static held => held).As()
                 select unit,
             (_, StateShape.Sequence) => Fault.Of(RhinoReason.Unsupported, shape.Type),
             (_, StateShape.Maybe { Inner: var inner }) =>
-                from held in Fin.Succ(Held(value))
+                from held in Fin.Succ(inner.Read(s_eraser).Present(value))
                 let node = writer.CreateWriter(name)
                 from flagged in Fin.Succ(fun(() => node.Boolean(Present, held.IsSome))())
                 from written in held.Traverse(present => Written(node, Item, inner, present, Live(inner.Type))).As()
@@ -120,9 +117,7 @@ public static class ShapeArchive {
         };
 
     private static Fin<Unit> Members(IWriter node, Seq<StateMember> members, object owner)
-        => members.Traverse(member => Member(owner, member)
-                .Map(held => Written(node, member.Key.Identifier, member.Shape, held, Live(member.Shape.Type)))
-                .IfNone(Fin.Succ(unit)))
+        => members.Traverse(member => member.Read(owner).Traverse(held => Written(node, member.Key.Identifier, member.Shape, held, Live(member.Shape.Type))).As())
             .As()
             .Map(static _ => unit);
 
@@ -154,32 +149,27 @@ public static class ShapeArchive {
                 from items in toSeq(Enumerable.Range(0, node.TryRead(Count, 0)))
                     .Traverse(index => Restored(node, new Name(Item, index), element, Live(element.Type)))
                     .As()
-                from made in Generic(((Func<Type, Seq<object>, object?>)Collected<object>).Method, element.Type, shape.Type, items)
+                from made in element.Read(s_eraser).Collected(shape.Type, items)
                 select made,
             StateShape.Maybe { Inner: var inner } =>
                 from node in Node(reader, name)
                 from made in node.TryRead(Present, false)
-                    ? Restored(node, Item, inner, Live(inner.Type)).Bind(held => Optioned(shape.Type, held))
-                    : Optional(Activator.CreateInstance(shape.Type)).ToFin(Fault.Of(RhinoReason.Missing, shape.Type))
+                    ? Restored(node, Item, inner, Live(inner.Type)).Map(held => inner.Read(s_eraser).Wrapped(held))
+                    : Fin.Succ(inner.Read(s_eraser).Absent)
                 select made,
         };
-
-    private static Fin<object?> Argument(StateMember held, Option<object> given)
-        => given.Match(
-            Some: value => held.Shape.Type.IsInstanceOfType(value)
-                ? Fin.Succ<object?>(value)
-                : Optioned(held.Shape.Type, value).Bind(made => Fault.Unless(held.Shape.Type.IsInstanceOfType(made), RhinoReason.Mismatched, held.Name).Map(_ => (object?)made)),
-            None: () => held.Shape switch {
-                StateShape.Maybe => Fin.Succ(Activator.CreateInstance(held.Shape.Type)),
-                StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence
-                    => held.Default.Map(static value => (object?)value).ToFin(Fault.Of(RhinoReason.Missing, held.Name)),
-            });
 
     private static Fin<Seq<object?>> Arguments(ParameterInfo[] parameters, Seq<StateMember> members, Func<StateMember, Option<object>> member)
         => toSeq(parameters)
             .Traverse(parameter => members.Find(held => Same(held, parameter))
                 .ToFin(Fault.Of(RhinoReason.Missing, parameter.Name ?? parameter.ParameterType.Name))
-                .Bind(held => Argument(held, member(held))))
+                .Bind(held => (member(held), held.Shape) switch {
+                    ( { IsSome: true } given, StateShape.Maybe { Inner: var inner }) => given.Map(value => held.Shape.Type.IsInstanceOfType(value) ? value : inner.Read(s_eraser).Wrapped(value)).ToFin(),
+                    ( { IsSome: true } given, _) => given.Filter(held.Shape.Type.IsInstanceOfType).ToFin(Fault.Of(RhinoReason.Mismatched, held.Name)),
+                    (_, StateShape.Maybe { Inner: var inner }) => Fin.Succ(inner.Read(s_eraser).Absent),
+                    (_, StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence) => held.Default.ToFin(Fault.Of(RhinoReason.Missing, held.Name)),
+                })
+                .Map(static object? (value) => value))
             .As();
 
     // --- [SHAPES]
@@ -201,34 +191,30 @@ public static class ShapeArchive {
         => toSeq(type.GetInterfaces()).Exists(static held => held.IsConstructedGenericType
             && (held.GetGenericTypeDefinition() == typeof(IReadOnlyDictionary<,>) || held.GetGenericTypeDefinition() == typeof(IDictionary<,>)));
 
-    private static Option<object> Held(object value)
-        => value.GetType() switch {
-            { IsConstructedGenericType: true } optional when optional.GetGenericTypeDefinition() == typeof(Option<>)
-                => Optional(optional.GetProperty(nameof(Option<object>.Case))?.GetValue(value)),
-            _ => Some(value),
-        };
-
-    private static Fin<object> Optioned(Type optional, object held)
-        => optional.IsConstructedGenericType && optional.GetGenericTypeDefinition() == typeof(Option<>)
-            ? Generic(((Func<object, object>)Wrapped<object>).Method, optional.GetGenericArguments()[0], held)
-            : Fin.Succ(held);
-
     private static Fin<string> Text(IReader reader, Name name) => Optional(reader.HasItem(name) ? reader.String(name) : null).ToFin(Fault.Of(RhinoReason.Missing, name.Label));
 
     private static Fin<IReader> Node(IReader reader, Name name) => Optional(reader.FindReader(name)).ToFin(Fault.Of(RhinoReason.Missing, name.Label));
 
-    private static Fin<object> Generic(MethodInfo method, Type argument, params object?[] arguments)
-        => Try.lift(() => method.GetGenericMethodDefinition().MakeGenericMethod(argument).Invoke(null, arguments)).Run()
-            .Bind(made => made switch {
-                Fin<object> outcome => outcome,
-                { } held => Fin.Succ(held),
-                null => Fault.Of(RhinoReason.Unsupported, argument),
-            });
+    // --- [ERASURE]
 
-    private static Fin<object> Opened<TValue>(Fin<TValue> made) where TValue : notnull => made.Map(static object (held) => held);
+    private sealed record Erased(
+        Func<object, Option<object>> Present,
+        Func<object, object> Wrapped,
+        object Absent,
+        Func<Type, Seq<object>, Fin<object>> Collected,
+        Func<object?, Fin<object>> Opened);
 
-    private static object Wrapped<TInner>(object held) => Optional((TInner)held);
-
-    private static object? Collected<TElement>(Type target, Seq<object> items)
-        => target.IsArray ? items.Map(static item => (TElement)item).ToArray() : Activator.CreateInstance(target, [items.Map(static item => (TElement)item).ToArray()]);
+    private sealed record Eraser : IShapeReader<Erased> {
+        public Erased Read<T>() where T : notnull
+            => new(
+                static held => held is Option<T> optional ? optional.Map(static object (value) => value) : Some(held),
+                static held => Some((T)held),
+                Option<T>.None,
+                static (target, items) => Try.lift(() => target.IsArray
+                        ? items.Map(static item => (T)item).ToArray()
+                        : Activator.CreateInstance(target, [items.Map(static item => (T)item).ToArray()]))
+                    .Run()
+                    .Bind(made => Optional(made).ToFin(Fault.Of(RhinoReason.Unsupported, target))),
+                static made => made is Fin<T> outcome ? outcome.Map(static object (value) => value) : Fault.Of(RhinoReason.Mismatched, typeof(Fin<T>)));
+    }
 }
