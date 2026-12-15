@@ -58,15 +58,17 @@ public closed record RuiFileEvent {
 
 public sealed record OpenToolbarFile(Guid Id, string Name, FilePath Path) {
     public IO<Seq<OpenContainer>> Containers
-        => Host.Map(file => Conversions.Rows(toSeq(Range(0, file.GroupCount)).Map(file.GetGroup)).Map(group => new OpenContainer(
-            group.Id, group.Name, Conversions.Present(RuiFile.Identity.ToOption() == Some(Id), Uuid.NewNameBased(group.Id, ToolbarContainer.DockBar)))));
+        => from file in Host
+           let own = RuiFile.Identity.ToOption() == Some(Id)
+           select Conversions.Rows(toSeq(Range(0, file.GroupCount)).Map(file.GetGroup))
+               .Map(group => new OpenContainer(group.Id, group.Name, Conversions.Present(own, Uuid.NewNameBased(group.Id, ToolbarContainer.DockBar))));
 
     public IO<Seq<(Guid Id, string Name)>> Toolbars
         => Host.Map(static file => Conversions.Rows(toSeq(Range(0, file.ToolbarCount)).Map(file.GetToolbar)).Map(static toolbar => (toolbar.Id, toolbar.Name)));
 
     public IO<Option<string>> Icon(Guid macro, bool dark) => Host.Map(file => Conversions.Present(file.GetSvg(macro, dark)));
 
-    public IO<Unit> Save(Option<FilePath> copy = default) => Host.Bind(file => Products.Accepted(() => copy.Match(Some: path => file.SaveAs(path), None: () => file.Save())));
+    public IO<Unit> Save(Option<FilePath> copy = default) => Host.Bind(file => Products.Accepted(() => copy.Map(path => file.SaveAs(path.To())).IfNone(file.Save)));
 
     public IO<Unit> Close(bool prompt) => Host.Bind(file => Products.Accepted(() => file.Close(prompt)));
 
@@ -141,17 +143,13 @@ public static class OpenToolbars {
 
     public static IO<Seq<OpenToolbarFile>> All => IO.lift(static () => Conversions.Rows(RhinoApp.ToolbarFiles).Traverse(static file => OpenToolbarFile.Of(file)).As());
 
-    public static Preference<bool> Sidebar { get; } =
-        Preference.Of(IO.lift(static () => ToolbarFileCollection.SidebarIsVisible), static shown => IO.lift(() => ignore(ToolbarFileCollection.SidebarIsVisible = shown)));
+    public static Preference<bool> Sidebar { get; } = Hosted(static () => ToolbarFileCollection.SidebarIsVisible, static shown => ToolbarFileCollection.SidebarIsVisible = shown);
 
-    public static Preference<bool> RecentSidebar { get; } =
-        Preference.Of(IO.lift(static () => ToolbarFileCollection.MruSidebarIsVisible), static shown => IO.lift(() => ignore(ToolbarFileCollection.MruSidebarIsVisible = shown)));
+    public static Preference<bool> RecentSidebar { get; } = Hosted(static () => ToolbarFileCollection.MruSidebarIsVisible, static shown => ToolbarFileCollection.MruSidebarIsVisible = shown);
 
-    public static Preference<System.Drawing.Size> ButtonSize { get; } =
-        Preference.Of(IO.lift(static () => Rhino.UI.Toolbar.BitmapSize), static size => IO.lift(() => ignore(Rhino.UI.Toolbar.BitmapSize = size)));
+    public static Preference<System.Drawing.Size> ButtonSize { get; } = Hosted(static () => Rhino.UI.Toolbar.BitmapSize, static size => Rhino.UI.Toolbar.BitmapSize = size);
 
-    public static Preference<System.Drawing.Size> TabSize { get; } =
-        Preference.Of(IO.lift(static () => Rhino.UI.Toolbar.TabSize), static size => IO.lift(() => ignore(Rhino.UI.Toolbar.TabSize = size)));
+    public static Preference<System.Drawing.Size> TabSize { get; } = Hosted(static () => Rhino.UI.Toolbar.TabSize, static size => Rhino.UI.Toolbar.TabSize = size);
 
     public static Preference<MiddleMouseAction> MiddleMouse { get; } = Preference.Of(
         IO.lift(static () => GeneralSettings.MiddleMouseMode switch {
@@ -169,15 +167,15 @@ public static class OpenToolbars {
     public static HostEvent<RuiFileEvent> Changed { get; } = RuiFileEvent.Events.Of<RuiFileEvent>();
 
     public static IO<OpenToolbarFile> Find(ToolbarLocator file)
-        => file switch {
-            ToolbarLocator.Path { File: var path } => Located(() => Optional(RhinoApp.ToolbarFiles.FindByPath(path)), path),
-            ToolbarLocator.Name { Text: var text, IgnoringCase: var ignoring } => Products.Of(() => RhinoApp.ToolbarFiles.FindByName(text, ignoring)).Bind(static found => IO.lift(OpenToolbarFile.Of(found))),
+        => (file switch {
+            ToolbarLocator.Path { File: var path } => Opened(() => RhinoApp.ToolbarFiles.FindByPath(path.To()), path),
+            ToolbarLocator.Name { Text: var text, IgnoringCase: var ignoring } => Products.Of(() => RhinoApp.ToolbarFiles.FindByName(text, ignoring)),
             ToolbarLocator.Own =>
                 from id in IO.lift(static () => RuiFile.Identity)
                 from path in IO.lift(() => FilePath.From(System.IO.Path.ChangeExtension(PlugIn.PathFromId(id), ".rui")))
-                from found in Located(() => Conversions.Rows(RhinoApp.ToolbarFiles).Find(held => held.Id == id), path)
+                from found in Opened(() => RhinoApp.ToolbarFiles.FirstOrDefault(held => held.Id == id), path)
                 select found,
-        };
+        }).Bind(static found => IO.lift(OpenToolbarFile.Of(found)));
 
     public static IO<Unit> PopUp(RhinoDoc doc, PopUpTarget target, Option<System.Drawing.Point> at = default)
         => s_popUp.Call(
@@ -192,8 +190,7 @@ public static class OpenToolbars {
 
     internal static Action<NamedParametersEventArgs> Entered(params Seq<Action<NamedParametersEventArgs>> entries) => args => entries.Iter(entry => entry(args));
 
-    private static IO<OpenToolbarFile> Located(Func<Option<ToolbarFile>> find, FilePath path)
-        => IO.lift(find)
-            .Bind(found => found.Map(static held => IO.pure(held)).IfNone(() => Products.Of(() => RhinoApp.ToolbarFiles.Open(path))))
-            .Bind(static open => IO.lift(OpenToolbarFile.Of(open)));
+    private static IO<ToolbarFile> Opened(Func<ToolbarFile?> find, FilePath path) => (Products.Of(find) | Products.Of(() => RhinoApp.ToolbarFiles.Open(path.To()))).As();
+
+    private static Preference<T> Hosted<T>(Func<T> read, Action<T> write) where T : notnull => Preference.Of(IO.lift(read), value => IO.lift(() => write(value)));
 }

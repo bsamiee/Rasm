@@ -18,11 +18,7 @@ internal static class ToolbarElements {
 
     // --- [ITEMS]
 
-    private const string Shaded = "_darkmode";
-
-    private static readonly Guid s_sidebar = new("7491ffac-ebf2-4214-bf42-d3d1e4e0f0e1");
-
-    private static readonly Seq<HostPlatforms> s_hosts = toSeq(HostPlatforms.Items).Filter(static platform => platform != HostPlatforms.All).Strict();
+    internal static Seq<HostPlatforms> Hosts { get; } = toSeq(HostPlatforms.Items).Filter(static platform => platform != HostPlatforms.All).Strict();
 
     internal static Option<(Toolbar Toolbar, FlyoutStyle Style)> Flyout(CommandItem<Macro> item)
         => item switch {
@@ -44,6 +40,8 @@ internal static class ToolbarElements {
     internal static Option<XAttribute> Bitmap(RuiDocument document, Option<IconResource> icon) => icon.Map(held => new XAttribute("bitmap_id", document.IconId(held)));
 
     // --- [CONTAINERS]
+
+    private static readonly Guid s_sidebar = new("7491ffac-ebf2-4214-bf42-d3d1e4e0f0e1");
 
     public static XElement Container(RuiDocument document, ToolbarContainer container, Seq<RuiTab> tabs, HashMap<Guid, Guid> copied)
         => new("tool_bar_group",
@@ -79,9 +77,9 @@ internal static class ToolbarElements {
             .Intersperse(Seq(Option<(CommandItem<Macro> Item, HostPlatforms Platform)>.None))
             .Flatten()
             .Map((held, index) => (Held: held, Id: RuiFile.ItemId(id, "tool_bar_item", index)))
-            .Traverse(item => item.Held.Match(
-                Some: held => Button(document, item.Id, held.Item, held.Platform, Routed(held.Item, held.Platform)),
-                None: () => Seq(new XElement("tool_bar_item", new XAttribute("guid", item.Id), new XAttribute("button_style", "spacer")))))
+            .Traverse(item => item.Held
+                .Map(held => Button(document, item.Id, held.Item, held.Platform, Routed(held.Item, held.Platform)))
+                .IfNone(() => Seq(new XElement("tool_bar_item", new XAttribute("guid", item.Id), new XAttribute("button_style", "spacer")))))
             .As()
             .Map(items => new XElement("tool_bar",
                 new XAttribute("guid", id),
@@ -92,7 +90,7 @@ internal static class ToolbarElements {
                 items));
 
     private static Seq<(HostPlatforms Platform, Option<CommandItem<Macro>.Run> Left, Option<CommandItem<Macro>.Run> Right)> Routed(CommandItem<Macro> item, HostPlatforms scope)
-        => (from platform in scope == HostPlatforms.All ? s_hosts : Seq(scope)
+        => (from platform in scope == HostPlatforms.All ? Hosts : Seq(scope)
             let left = Press(item, platform)
             let right = left.Bind(static run => run.Alternate).Filter(run => run.Presentation.Platforms.Within(platform).IsSome)
             select (Platform: platform, Left: left, Right: right)).Strict() switch {
@@ -107,26 +105,29 @@ internal static class ToolbarElements {
                 Spared(item.Enabled) && routes.ForAll(static route => (route.Left.ToSeq() + route.Right.ToSeq()).ForAll(static run => Spared(run.Enabled) && Spared(run.Marked))),
                 RuiReason.Unsupported,
                 item.Presentation.Name)
-            .Map(_ => routes.Map(route => new XElement("tool_bar_item",
+            .Map(_ => Linked(document, item, scope))
+            .Map(linked => routes.Map(route => new XElement("tool_bar_item",
                 new XAttribute("guid", routes.Count is 1 ? id : Uuid.NewNameBased(id, route.Platform.Key)),
-                (item switch {
-                    CommandItem<Macro>.Link { Flyout: var style } => Some(style),
-                    CommandItem<Macro>.Run or CommandItem<Macro>.Choice or CommandItem<Macro>.Menu => Flyout(item).Map(static flyout => flyout.Style),
-                }).Bind(static style => style.ButtonStyle).Map(static style => new XAttribute("button_style", style)).ToSeq(),
+                linked.Bind(static held => held.Style.ButtonStyle).Map(static style => new XAttribute("button_style", style)).ToSeq(),
                 item.Presentation.Shown.ToSeq().Bind(static display => Seq(new XAttribute("button_display_mode", display.Key), new XAttribute("display_style_from_parent", bool.FalseString))),
                 Platforms(route.Platform),
                 document.Text.Of("text", item.Presentation.Caption),
                 new XElement("left_macro_id", document.MacroId(route.Left.Map(static run => run.Action), item.Presentation)),
                 route.Right.Map(run => new XElement("right_macro_id", document.MacroId(Some(run.Action), run.Presentation))).ToSeq(),
-                (item switch {
-                    CommandItem<Macro>.Link link => Some(new XElement("link", new XAttribute("style", link.Flyout.LinkStyle), new XAttribute("source_file_guid", link.File), link.Toolbar)),
-                    CommandItem<Macro>.Run or CommandItem<Macro>.Choice or CommandItem<Macro>.Menu
-                        => Flyout(item).Map(flyout => new XElement("link", new XAttribute("style", flyout.Style.LinkStyle), document.ToolbarId(flyout.Toolbar, scope))),
-                }).ToSeq())));
+                linked.Map(static held => held.Link).ToSeq())));
+
+    private static Option<(FlyoutStyle Style, XElement Link)> Linked(RuiDocument document, CommandItem<Macro> item, HostPlatforms scope)
+        => item switch {
+            CommandItem<Macro>.Link link => (link.Flyout, new XElement("link", new XAttribute("style", link.Flyout.LinkStyle), new XAttribute("source_file_guid", link.File), link.Toolbar)),
+            CommandItem<Macro>.Run or CommandItem<Macro>.Choice or CommandItem<Macro>.Menu
+                => Flyout(item).Map(flyout => (flyout.Style, new XElement("link", new XAttribute("style", flyout.Style.LinkStyle), document.ToolbarId(flyout.Toolbar, scope)))),
+        };
 
     private static bool Spared(Option<ItemRule> rule) => rule.ForAll(static held => held.Menus);
 
     // --- [ICONS]
+
+    private const string Shaded = "_darkmode";
 
     public static Fin<XElement> Icon(RuiDocument document, IconResource icon)
         => icon switch {

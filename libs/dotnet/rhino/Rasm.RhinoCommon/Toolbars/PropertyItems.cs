@@ -42,42 +42,39 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
         => (Stops, StateShape.Of<T>()) switch {
             ( { IsEmpty: false }, _) => Stops,
             (_, StateShape.Choice { Items: var items }) => items.Choose(static item => item.Item is T value ? Some(value) : None),
-            (_, StateShape.Cases { Of: var cases }) => cases.Choose(static held => Instance(held.Shape.Type)),
-            (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Optional) => true is T on ? Seq(on) : Seq<T>(),
+            (_, StateShape.Cases { Variants: var cases }) => cases.Choose(static held => Instance(held.Shape.Type)),
+            (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Maybe) => true is T on ? Seq(on) : Seq<T>(),
         };
 
-    private Seq<Assignment<TState>> Alternates
+    private Option<Seq<Assignment<TState>>> Alternates
         => (Alternate, false) switch {
-            ( { IsEmpty: true }, T off) => [Property.To(off)],
-            _ => Alternate,
+            ( { IsEmpty: false }, _) => Alternate,
+            (_, T off) => Seq(Property.To(off)),
+            _ => None,
         };
 
     private CommandItem<Macro>.Run Run(Presentation presented, Seq<Assignment<TState>> assigned)
-        => new(presented with { Help = Helped(presented) }, Scripted(assigned)) {
-            Alternate = Alternates switch {
-                { IsEmpty: true } => None,
-                var alternates => Some(new CommandItem<Macro>.Run(presented, Scripted(assigned + alternates))),
-            },
+        => new(presented with {
+            Help = Alternates.Map(alternates => string.Join(Environment.NewLine, alternates.Map(static assignment => assignment.Step.Text).Cons(presented.Help.IfNone(presented.Caption))))
+                || presented.Help,
+        }, Scripted(assigned)) {
+            Alternate = Alternates.Map(alternates => new CommandItem<Macro>.Run(presented, Scripted(assigned + alternates))),
             Marked = Marks.Map(marks => new ItemRule(_ => marks.Read.Map(state => assigned.ForAll(assignment => assignment.Holds(state)))) { Menus = true }),
-        };
-
-    private Option<string> Helped(Presentation presented)
-        => Alternates switch {
-            { IsEmpty: true } => presented.Help,
-            var alternates => string.Join(Environment.NewLine, alternates.Map(static assignment => assignment.Step.Text).Cons(presented.Help.IfNone(presented.Caption))),
         };
 
     private Macro Scripted(Seq<Assignment<TState>> assigned) => Shaped(Macro.Of(Command, assigned.Map<MacroStep>(static assignment => assignment.Step)));
 
     private static string Worded(Property<TState, T> property, T value)
         => (StateShape.Of<T>(), value) switch {
-            (StateShape.Choice or StateShape.Cases, _) => Item<T>.Named(unit, value).Name,
-            (StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Optional, bool) => property.Name,
-            (StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Optional, _) => string.Create(CultureInfo.InvariantCulture, $"{value}"),
+            (StateShape.Choice or StateShape.Cases, _) => Item.Named(unit, value).Name,
+            (_, bool) => property.Name,
+            (StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Maybe, _) => string.Create(CultureInfo.InvariantCulture, $"{value}"),
         };
 
     private static Option<T> Instance(Type type)
-        => (Optional(type.GetProperty(nameof(StateShape.Member.Default), BindingFlags.Public | BindingFlags.Static)).Bind(static held => Optional(held.GetValue(null)))
+        => (Optional(type.GetProperty(nameof(StateShape.Member.Default), BindingFlags.Public | BindingFlags.Static))
+                    .Filter(held => held.PropertyType == type)
+                    .Bind(static held => Optional(held.GetValue(null)))
                 || toSeq(type.GetConstructors()).Find(static held => held.GetParameters().All(static parameter => parameter.HasDefaultValue))
                     .Map(static held => held.Invoke([.. held.GetParameters().Select(static parameter => parameter.DefaultValue)])))
             .Bind(static made => made is T value ? Some(value) : None);

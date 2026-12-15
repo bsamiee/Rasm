@@ -62,20 +62,6 @@ internal sealed record Translations(Seq<(XName Locale, HashMap<EqStringOrdinal, 
 
 internal sealed record RuiDocument(Guid File, Translations Text, HostPlatforms Target, Option<IconResource> DefaultIcon) {
 
-    // --- [DEFINITIONS]
-
-    private static readonly Seq<string> s_ignored = ["mac", "win", "linux"];
-
-    private static readonly XmlWriterSettings s_settings = new() { Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), OmitXmlDeclaration = true, Indent = true };
-
-    private static readonly Seq<(Type Contract, Func<object?, Option<PlugInDefinition>> Read)> s_definitions = [
-        (typeof(IDefined<PlugInDefinition>), static held => held is PlugInDefinition direct ? Some(direct) : None),
-        (typeof(IDefined<RendererDefinition>), static held => held is RendererDefinition rendering ? Some(rendering.PlugIn) : None),
-        (typeof(IDefined<FileDefinition<FileReadOptions>>), static held => held is FileDefinition<FileReadOptions> reading ? Some(reading.PlugIn) : None),
-        (typeof(IDefined<FileDefinition<FileWriteOptions>>), static held => held is FileDefinition<FileWriteOptions> writing ? Some(writing.PlugIn) : None),
-        (typeof(IDefined<DigitizerDefinition>), static held => held is DigitizerDefinition digitizing ? Some(digitizing.PlugIn) : None),
-    ];
-
     // --- [IDENTIFIERS]
 
     public Guid ToolbarId(Toolbar toolbar, HostPlatforms scope)
@@ -92,22 +78,37 @@ internal sealed record RuiDocument(Guid File, Translations Text, HostPlatforms T
 
     // --- [FILES]
 
+    private static readonly Seq<string> s_ignored = ["mac", "win", "linux"];
+
+    private static readonly XmlWriterSettings s_settings = new() { Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), OmitXmlDeclaration = true, Indent = true };
+
+    private static readonly Seq<(Type Contract, Func<object?, Option<PlugInDefinition>> Read)> s_definitions = [
+        Defining<PlugInDefinition>(static definition => definition),
+        Defining<RendererDefinition>(static definition => definition.PlugIn),
+        Defining<FileDefinition<FileReadOptions>>(static definition => definition.PlugIn),
+        Defining<FileDefinition<FileWriteOptions>>(static definition => definition.PlugIn),
+        Defining<DigitizerDefinition>(static definition => definition.PlugIn),
+    ];
+
     public static IO<Unit> Write(FilePath plugIn, FilePath rui)
         => from named in IO.lift(() => Fault.Unless(
                !s_ignored.Exists(suffix => Path.GetFileNameWithoutExtension(plugIn.To()).EndsWith(suffix, StringComparison.OrdinalIgnoreCase)), RuiReason.Ignored, Path.GetFileName(plugIn.To())))
            from loaded in IO.lift(() => Loaded(plugIn))
            from document in IO.lift(loaded.Definition.Bind(static definition => definition.Toolbars.Map(declared => (Declared: declared, definition.Commands)))
                .Traverse(held => Of(loaded.PlugIn, held.Declared, held.Commands)).As())
-           from written in document.Match(
-               Some: held => FilePublication.Write(rui, stream => use(() => XmlWriter.Create(stream, s_settings)).Bind(writer => IO.lift(() => held.Save(writer))).Bracket()),
-               None: () => IO.lift(() => File.Delete(rui)).Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(unit)).As())
+           from written in document
+               .Map(held => FilePublication.Write(rui, stream => use(() => XmlWriter.Create(stream, s_settings)).Bind(writer => IO.lift(() => held.Save(writer))).Bracket()))
+               .IfNone(() => IO.lift(() => File.Delete(rui.To())).Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(unit)).As())
            select written;
 
     private static Fin<(Assembly PlugIn, Option<PlugInDefinition> Definition)> Loaded(FilePath plugIn)
-        => (from loaded in Try.lift(() => (AssemblyLoadContext.GetLoadContext(typeof(RuiDocument).Assembly) ?? AssemblyLoadContext.Default).LoadFromAssemblyPath(plugIn)).Run()
+        => (from loaded in Try.lift(() => (AssemblyLoadContext.GetLoadContext(typeof(RuiDocument).Assembly) ?? AssemblyLoadContext.Default).LoadFromAssemblyPath(plugIn.To())).Run()
             from definition in Try.lift(() => Declared(loaded)).Run()
             select (loaded, definition))
         .MapFail(error => error.IsType<Fault<RuiReason>>() ? error : Fault.Of(RuiReason.Unloadable, Path.GetFileName(plugIn.To()), inner: error));
+
+    private static (Type Contract, Func<object?, Option<PlugInDefinition>> Read) Defining<TDefinition>(Func<TDefinition, PlugInDefinition> plugIn)
+        => (typeof(IDefined<TDefinition>), held => held is TDefinition definition ? Some(plugIn(definition)) : None);
 
     private static Fin<Option<PlugInDefinition>> Declared(Assembly plugIn)
         => (from type in plugIn.GetTypes()
@@ -162,7 +163,7 @@ internal sealed record RuiDocument(Guid File, Translations Text, HostPlatforms T
         }).As();
 
     private static HostPlatforms Targeted(Assembly plugIn)
-        => toSeq(HostPlatforms.Items).Filter(platform => platform != HostPlatforms.All && plugIn.GetCustomAttributes<SupportedOSPlatformAttribute>()
+        => ToolbarElements.Hosts.Filter(platform => plugIn.GetCustomAttributes<SupportedOSPlatformAttribute>()
             .Any(supported => supported.PlatformName.StartsWith(platform.PlatformName, StringComparison.OrdinalIgnoreCase))) is [var only] ? only : HostPlatforms.All;
 
     // --- [REACH]

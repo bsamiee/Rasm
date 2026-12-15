@@ -67,14 +67,17 @@ public sealed record ToolbarContainer(Presentation Presentation, IterableNE<Tool
 }
 
 public sealed record RuiFile {
+
+    // --- [CONTENTS]
+
     public Seq<ToolbarContainer> Containers { get; init; }
     public Seq<Toolbar> Toolbars { get; init; }
     public Seq<MenuExtension> Extensions { get; init; }
     public Seq<CommandItem<Macro>.Menu> Menus { get; init; }
 
-    internal static Fin<Guid> Identity => Session.Assembly.Bind(static assembly => Conversions.Identified(assembly));
-
     // --- [IDENTIFIERS]
+
+    internal static Fin<Guid> Identity => Session.Assembly.Bind(static assembly => Conversions.Identified(assembly));
 
     public static Guid ExtensionsId(Guid file) => Uuid.NewNameBased(file, "extend_rhino_menus");
 
@@ -85,22 +88,26 @@ public sealed record RuiFile {
     // --- [REGISTRATION]
 
     public IO<Unit> Register
-        => from file in IO.lift(static () => Identity)
-           let items = (Extensions.Filter(static extension => extension.Platforms.IsCurrent).Bind(extension => MenuEntry.Of(file, extension))
-                   + Menus.Filter(static menu => menu.Presentation.Platforms.IsCurrent).Bind(menu => MenuEntry.Of(file, menu)))
-               .Bind(static entry => entry.Items)
-               .Filter(static item => item.Run.Presentation.Platforms.IsCurrent && (item.Run.Enabled.IsSome || item.Run.Marked.IsSome))
-               .Strict()
-           from live in use(() => toAtomHashMap(items.Map(static item => (item.Id, item))), static held => held.Clear())
-           let handler = Updated(live)
-           from registered in IO.lift(() => Products.Each(items, (item, index) =>
-               Fault.Unless(RuiUpdateUi.RegisterMenuItem(file, item.Menu, item.Id, handler), RhinoReason.Declined, item.Id, index)))
-           select unit;
+        => unless(IO.lift(static () => RhinoApp.IsRunningHeadless),
+                from file in IO.lift(static () => Identity)
+                let items = (Extensions.Filter(static extension => extension.Platforms.IsCurrent).Bind(extension => MenuEntry.Of(file, extension))
+                        + Menus.Filter(static menu => menu.Presentation.Platforms.IsCurrent).Bind(menu => MenuEntry.Of(file, menu)))
+                    .Bind(static entry => entry.Items)
+                    .Filter(static item => item.Run.Enabled.IsSome || item.Run.Marked.IsSome)
+                    .Strict()
+                from live in use(() => toAtomHashMap(items.Map(static item => (item.Id, item))), static held => held.Clear())
+                let handler = Updated(live)
+                from registered in IO.lift(() => Products.Each(items, (item, index) =>
+                    Fault.Unless(RuiUpdateUi.RegisterMenuItem(file, item.Menu, item.Id, handler), RhinoReason.Declined, item.Id, index)))
+                select unit)
+            .As()
+            .Scoped();
 
     private static RuiUpdateUi.UpdateMenuItemEventHandler Updated(AtomHashMap<Guid, MenuEntry.Item> live)
         => (_, ui) => ignore(Session.Run(live.Find(ui.MenuItemId).Traverse(item =>
-            from enabled in item.Run.Enabled.Map(static rule => rule.Holds(Optional(RhinoDoc.ActiveDoc))).IfNone(IO.pure(true))
-            from marked in item.Run.Marked.Traverse(static rule => rule.Holds(Optional(RhinoDoc.ActiveDoc))).As()
+            from doc in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
+            from enabled in item.Run.Enabled.Map(rule => rule.Holds(doc)).IfNone(IO.pure(true))
+            from marked in item.Run.Marked.Traverse(rule => rule.Holds(doc)).As()
             from shown in IO.lift(() => (ui.Enabled, ui.Text) = (enabled, item.Run.Presentation.Text))
             from mark in IO.lift(() => marked.Iter(held => item.Mark.Apply(ui, held)))
             select unit).As()));
@@ -113,23 +120,23 @@ public sealed record RuiFile {
                .Filter(static container => container.Presentation.Platforms.IsCurrent && toSeq(container.Tabs).Exists(static tab => tab.Toolbar.Presentation.Platforms.IsCurrent))
                .Map(container => (Id: container.Id(file), Visible: visible(container)))
                .Strict()
-           from queued in when(!rows.IsEmpty,
-               from done in IO.lift(static () => Atom(false))
-               from post in MainLoop.Mailbox<Guid, Unit>(_ => Placed(file, rows, done, placed))
-               from attached in when(OperatingSystem.IsMacOS(), RuiFileEvent.Events.Of<RuiFileEvent.Opened>()
-                   .Choose(raised => Conversions.Present(raised.File == file, unit))
-                   .Within(_ => post(file, unit))).As()
-               from requested in post(file, unit)
-               select unit).As()
+           from queued in iff(rows.IsEmpty, placed,
+               (from done in IO.lift(static () => Atom(false))
+                from post in MainLoop.Mailbox<Guid, Unit>(_ => Placed(file, rows, done, placed))
+                from attached in when(OperatingSystem.IsMacOS(), RuiFileEvent.Events.Of<RuiFileEvent.Opened>()
+                    .Choose(raised => Conversions.Present(raised.File == file, unit))
+                    .Within(_ => post(file, unit))).As()
+                from requested in post(file, unit)
+                select unit).Scoped()).As()
            select unit;
 
     private static IO<Unit> Placed(Guid file, Seq<(Guid Id, bool Visible)> rows, Atom<bool> done, IO<Unit> placed)
         => done.ValueIO.Bind(finished => unless(finished,
-            from files in OpenToolbars.All
-            from containers in files.Find(open => open.Id == file).Map(static open => open.Containers).IfNone(IO.pure(Seq<OpenContainer>()))
+            from found in IO.lift(() => Conversions.Rows(RhinoApp.ToolbarFiles).Find(open => open.Id == file).Traverse(static open => OpenToolbarFile.Of(open)).As())
+            from containers in found.Map(static open => open.Containers).IfNone(IO.pure(Seq<OpenContainer>()))
             let matched = rows.Traverse(row => containers.Find(container => container.Id == row.Id).Map(container => (Container: container, row.Visible))).As()
-            from shown in matched.Traverse(static found => found.MapM(static row => row.Container.Visible.Write(row.Visible))).As()
-            from took in matched.Traverse(static found => found.MapM(static row => row.Container.Visible.Read.Map(held => held == row.Visible))).As()
+            from took in matched.Traverse(static pairs => pairs.MapM(static row =>
+                row.Container.Visible.Write(row.Visible).Bind(_ => row.Container.Visible.Read).Map(held => held == row.Visible))).As()
             from recorded in when(took.Exists(static all => all.ForAll(static held => held)), placed.Bind(_ => done.SwapIO(static _ => true)).Map(static _ => unit)).As()
             select unit).As());
 }
