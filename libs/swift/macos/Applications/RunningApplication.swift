@@ -12,12 +12,16 @@ internal import System
     package let application: NSRunningApplication
     package let process: ProcessInstance
 
-    package var bundleURL: URL? { application.bundleURL.map(Installation.resolvedDirectory) }
+    package var bundleURL: URL? { application.bundleURL.flatMap { bundle in FilePath(bundle) == application.executableURL.flatMap(FilePath.init) ? nil : Installation.resolvedDirectory(bundle) } }
 
     package subscript<Value>(dynamicMember keyPath: KeyPath<NSRunningApplication, Value>) -> Value { application[keyPath: keyPath] }
 }
 
-extension NSRunningApplication { package var displayName: String { localizedName ?? bundleIdentifier ?? "process \(processIdentifier)" } }
+extension NSRunningApplication {
+    package var displayName: String { localizedName ?? bundleIdentifier ?? "process \(processIdentifier)" }
+
+    package func matches(_ predicate: NSPredicate) -> Bool { Installation.matches(predicate, bundleIdentifier: bundleIdentifier, displayName: localizedName, bundle: bundleURL) }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

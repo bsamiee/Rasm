@@ -292,7 +292,7 @@ extension RunningApplication {
             powerAssertions: Result<[String: [String]], HostError>? = nil, listeningPorts: Result<[in_port_t], Errno>? = nil
         ) throws(AutomationError) {
             (url, identifier) =
-                switch (instance.bundlePathURL, instance.bundleIdentifier) {
+                switch (instance.bundleURL, instance.bundleIdentifier) {
                 case (let url?, let identifier?): (url, identifier)
                 case (nil, _), (_, nil): throw .init(.absent)
                 }
@@ -306,8 +306,6 @@ extension RunningApplication {
             self.listeningPorts = EncodedResult(listeningPorts ?? state.running.map { _ in Result { () throws(Errno) -> [in_port_t] in try instance.process.listeningPorts() } } ?? .success([]))
         }
     }
-
-    var bundlePathURL: URL? { application.bundleURL.flatMap { bundle in bundle == application.executableURL ? nil : bundleURL } }
 
     // --- [LIFETIME]
 

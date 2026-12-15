@@ -159,10 +159,12 @@ extension Installation {
     package init(at url: URL, matching predicate: NSPredicate = NSPredicate(value: true)) throws(ApplicationError) { try self.init(resolvedDirectory: Self.resolvedBundle(url), matching: predicate) }
 
     init(resolvedDirectory bundle: URL, matching predicate: NSPredicate = NSPredicate(value: true)) throws(ApplicationError) {
-        let read: (plist: Data, info: Info)? = try ApplicationError.catching {
-            try bundle.ifPresent { try Data(contentsOf: Self.infoPlist(in: bundle)) }.map { plist in (plist, try PropertyListDecoder().decode(BundleInfo.self, from: plist).metadata) }
-        }
         let application = Bundle(url: bundle)
+        let read: (plist: Data, info: Info)? = try application.flatMap { _ throws(ApplicationError) in
+            try ApplicationError.catching {
+                try bundle.ifPresent { try Data(contentsOf: Self.infoPlist(in: bundle)) }.map { plist in (plist, try PropertyListDecoder().decode(BundleInfo.self, from: plist).metadata) }
+            }
+        }
         let values: Result<URLResourceValues, ApplicationError> = Result { () throws(ApplicationError) in
             try ApplicationError.catching { try bundle.resourceValues(forKeys: [.localizedNameKey, .applicationIsScriptableKey, .quarantinePropertiesKey]) }
         }
@@ -184,12 +186,8 @@ extension Installation {
     func matches(_ predicate: NSPredicate) -> Bool { Self.matches(predicate, bundleIdentifier: identifier, displayName: name, bundle: url) }
 
     package static func matches(_ predicate: NSPredicate, bundleIdentifier: String?, displayName: String? = nil, bundle: URL? = nil) -> Bool {
-        switch bundleIdentifier {
-        case let identifier?:
-            predicate.evaluate(
-                with: [NSMetadataItemCFBundleIdentifierKey: identifier, NSMetadataItemDisplayNameKey: displayName, NSMetadataItemFSNameKey: bundle?.lastPathComponent].compactMapValues(\.self))
-        case nil: false
-        }
+        predicate.evaluate(
+            with: [NSMetadataItemCFBundleIdentifierKey: bundleIdentifier, NSMetadataItemDisplayNameKey: displayName, NSMetadataItemFSNameKey: bundle?.lastPathComponent].compactMapValues(\.self))
     }
 
     package func infoPlistValue<Value: Decodable>(_: Value.Type, forKey key: String) throws(ApplicationError) -> Value? {

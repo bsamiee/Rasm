@@ -74,10 +74,9 @@ extension Installation {
             _ = await started ? gathering.next(isolation: #isolation) : nil
             let initialFailures: [ApplicationError] = started ? [] : [.init(.refused)]
             let refresh: @MainActor @Sendable ([URL: Held], [ApplicationError]) async -> [URL: Held] = { held, failures in
-                let indexed = await started ? indexedApplications(in: query) : applicationsOnDisk(in: roots)
+                let indexed: [Result<URL, ApplicationError>] = (started ? indexedApplications(in: query).map(Result.success) : []) + (await applicationsOnDisk(in: roots))
                 let running: [URL] = NSWorkspace.shared.runningApplications.filter { application in
-                    application.activationPolicy == .regular
-                        && matches(predicate, bundleIdentifier: application.bundleIdentifier, displayName: application.localizedName, bundle: application.bundleURL)
+                    application.activationPolicy == .regular && application.bundleIdentifier != nil && application.matches(predicate)
                 }.compactMap(\.bundleURL)
                 let (listing, reads) = await read(indexed.compactMap { $0[case: \.success] } + running, reusing: held)
                 continuation.yield(
@@ -108,14 +107,11 @@ extension Installation {
         return listings.removeDuplicates()
     }
 
-    @MainActor private static func indexedApplications(in query: NSMetadataQuery) -> [Result<URL, ApplicationError>] {
+    @MainActor private static func indexedApplications(in query: NSMetadataQuery) -> [URL] {
         query.disableUpdates()
         defer { query.enableUpdates() }
-        return (0..<query.resultCount).map { index in
-            switch query.value(ofAttribute: NSMetadataItemPathKey, forResultAt: index) as? String {
-            case let path?: .success(URL(filePath: path, directoryHint: .isDirectory))
-            case nil: .failure(.init(.absent))
-            }
+        return (0..<query.resultCount).compactMap { index in
+            (query.value(ofAttribute: NSMetadataItemPathKey, forResultAt: index) as? String).map { path in URL(filePath: path, directoryHint: .isDirectory) }
         }
     }
 

@@ -1,7 +1,6 @@
 package import AppKit
 internal import CoreServices.AE
 internal import Encoding
-internal import Files
 package import Foundation
 internal import Processes
 internal import System
@@ -47,20 +46,14 @@ extension Installation {
             try await documents.isEmpty
                 ? NSWorkspace.shared.openApplication(at: url, configuration: configuration) : NSWorkspace.shared.open(documents, withApplicationAt: url, configuration: configuration)
         }
-        return switch opened.processIdentifier {
-        case 1...: try RunningApplication(opened)
-        default:
-            try RunningApplication(
-                ApplicationError.catching(as: ApplicationError.Reason.system) { () throws(Errno) -> ProcessInstance in
-                    let newest: ProcessInstance? = try executable.flatMap { (executable: URL) throws(Errno) -> ProcessInstance? in
-                        let canonical = try executable.canonical().filePath
-                        return try ProcessInstance.all { path in path == canonical }.max { first, second in first.started < second.started }
-                    }
-                    return switch newest {
-                    case let process?: process
-                    case nil: throw .noSuchProcess
-                    }
-                })
+        return switch Result(catching: { () throws(ApplicationError) in try RunningApplication(opened) }) {
+        case .success(let launched): launched
+        case .failure(let failure) where [.notRunning, .system(.noSuchProcess)].contains(failure.reason):
+            switch try RunningApplication.all(matching: runs).max(by: { first, second in first.process.started < second.process.started }) {
+            case let successor?: successor
+            case nil: throw failure
+            }
+        case .failure(let failure): throw failure
         }
     }
 }

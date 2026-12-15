@@ -485,7 +485,7 @@ public actor SessionRegistry {
             case .failure(let error): throw AutomationError(error)
             }
         return switch found {
-        case let found? where matching().evaluate(with: found.application): found
+        case let found? where found.application.matches(matching()): found
         case .some: throw AutomationError(.outsideClaim)
         case nil: throw AutomationError(.absent)
         }
