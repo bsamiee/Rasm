@@ -22,6 +22,8 @@ Extension code shares `@rasm/web-extension`:
 - `Shortcut.held` detects modifier-key clicks, and `ExtensionError` wraps browser extension API failures as Effect tagged errors
 
 Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a suite write store images:
+- `Extension.test` of `@rasm/testing/playwright/extension` loads the build into one Chromium per Playwright worker and uninstalls it after each test
+- `extension.stop` and `extension.liveWorker` stop and start the service worker, and `evaluate` on `extension.worker` waits for a start
 - `StoreMedia.define(brand, scenes)` in `@rasm/testing/playwright/store-media` captures 1 to 5 scenes as 1280x800 `screenshot-<n>-<scene>.png`
 - Promo tiles `small-promo-tile.png` and `marquee-promo-tile.png` draw `icons/mark.svg` and the built manifest's name on `config.brand`
 - Scenes with `shows` wait for the extension's transitions to finish, then pause its animations before capture

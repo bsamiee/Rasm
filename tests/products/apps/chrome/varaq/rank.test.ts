@@ -81,12 +81,34 @@ it.each([
     assert.deepStrictEqual(Rank.parseUrl(url), expected);
 });
 
-it('orders Rank.recent by hostTabId pinning, visit timestamp descending, lastAccessed descending, and id ascending tie-break', () => {
+it('orders Rank.recent by hostTabId pinning, visit stamp descending, lastAccessed descending, and id ascending tie-break', () => {
     const tabs = [makeTab(30, { lastAccessed: 500 }), makeTab(10, { lastAccessed: 500 }), makeTab(20, { lastAccessed: 500 }), makeTab(40, { lastAccessed: 900 }), makeTab(50, { lastAccessed: 100 }), makeTab(60, { lastAccessed: 200 })];
     const visits = { '60': 2000, '50': 10 };
     const ordered = Rank.recent(tabs, visits, 50);
 
     assert.deepStrictEqual(ordered.map(Struct.get('id')), [50, 60, 40, 10, 20, 30]);
+});
+
+it('records a visit for each activation in the focused window and each window focus in arrival order, and none for an activation in an unfocused window', () => {
+    const ledger = Array.reduce(
+        [
+            Rank.Change.cases.Activated.make({ tabId: 1, windowId: 10 }),
+            Rank.Change.cases.Focused.make({ windowId: 10 }),
+            Rank.Change.cases.Activated.make({ tabId: 3, windowId: 20 }),
+            Rank.Change.cases.Activated.make({ tabId: 2, windowId: 10 }),
+            Rank.Change.cases.Focused.make({ windowId: 20 }),
+            Rank.Change.cases.Activated.make({ tabId: 4, windowId: 20 }),
+            Rank.Change.cases.Activated.make({ tabId: 6, windowId: 30 }),
+            Rank.Change.cases.Activated.make({ tabId: 1, windowId: 10 }),
+            Rank.Change.cases.Focused.make({ windowId: 10 }),
+            Rank.Change.cases.Replaced.make({ removed: 2, added: 7 }),
+        ],
+        Rank.Ledger.empty,
+        Rank.record,
+    );
+    const tabs = [makeTab(1), makeTab(4), makeTab(5, { lastAccessed: 900 }), makeTab(6, { lastAccessed: 100 }), makeTab(7)];
+
+    assert.deepStrictEqual(Rank.recent(tabs, ledger.visits, 4).map(Struct.get('id')), [4, 1, 7, 5, 6]);
 });
 
 it.prop(

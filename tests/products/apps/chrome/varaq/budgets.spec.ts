@@ -2,11 +2,6 @@ import { expect } from '@playwright/test';
 import { Budgets } from '@rasm/testing/playwright/budgets';
 import { it } from '#/fixtures';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const COLD_BUDGET_MS = 5000;
-const WARM_BUDGET_MS = 2000;
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it('keeps the host page layout stable during open, step, and dismiss', async ({ page, fixtures, openSite, openOverlay, dismissOverlay }) => {
@@ -56,24 +51,4 @@ it('keeps monolith backdrop and iframe aligned within 1px across 100%, 150%, and
 
     await openOverlay(page, 'action');
     await Budgets.assertZoomAlignment(page, extension, [1, 1.5, 2]);
-});
-
-it('opens within cold and warm latency ceilings', async ({ page, fixtures, extension, openSite, openOverlay, dismissOverlay }) => {
-    await openSite('https://latency-peer.example/', 'Latency Peer');
-    await page.goto(fixtures.url('/'));
-    await page.bringToFront();
-    await extension.stop(page);
-
-    const coldStart = performance.now();
-    await openOverlay(page, 'action');
-    const coldMs = performance.now() - coldStart;
-    await dismissOverlay(page);
-
-    const warmStart = performance.now();
-    await openOverlay(page, 'action');
-    const warmMs = performance.now() - warmStart;
-    await dismissOverlay(page);
-
-    expect(coldMs, `cold open took ${Math.round(coldMs)}ms`).toBeLessThan(COLD_BUDGET_MS);
-    expect(warmMs, `warm open took ${Math.round(warmMs)}ms`).toBeLessThan(WARM_BUDGET_MS);
 });

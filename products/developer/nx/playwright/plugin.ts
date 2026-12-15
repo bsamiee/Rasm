@@ -105,6 +105,7 @@ const plugin = Plugin({
                               options: { command: [...execWords(), 'playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags], cwd: home, ...(variables !== undefined && { env: variables }) },
                               dependsOn,
                               cache: true,
+                              ...(tasks.length === 0 && { parallelism: false }),
                               inputs: [
                                   'default',
                                   ...outsideTestDirs,

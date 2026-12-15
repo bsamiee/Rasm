@@ -33,7 +33,7 @@ it('copies the URL of the tab with its query, fragment, and non-ASCII characters
 
 it('copies on the first action after its service worker stopped', async ({ page, open, copied, extension }) => {
     await open('/after-idle', '<p>Idle</p>');
-    await extension.stop(page);
+    await extension.stop();
 
     await extension.act(page);
 

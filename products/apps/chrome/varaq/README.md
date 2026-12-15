@@ -10,7 +10,7 @@ Varaq's shortcuts open a frosted glass monolith over the page holding keyboard f
 - `chrome://extensions/shortcuts` refuses Tab as a typed key, and a cleared `Option+Tab` returns once Varaq is removed and added again
 - First presses select the previous tab, each further press steps through recent order, and releasing the modifier switches
 - Backward presses step the other way, starting at the oldest tab
-- Rapid taps within 15 ms coalesce without resetting the 80 ms arm delay or dropping a step
+- Presses before the panel draws each count as one step
 - Taps released before the panel draws switch straight to the target tab without flashing
 - Toolbar button presses open the panel latched with no modifier held
 - Shortcuts on pages that cannot host content scripts open the latched vertical popup (`popup.html`), or switch MRU directly when it cannot open:

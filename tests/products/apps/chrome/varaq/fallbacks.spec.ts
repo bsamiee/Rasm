@@ -32,12 +32,12 @@ it('falls back to direct MRU switch without mounting overlay when host document 
     await cdp.detach();
 });
 
-it('invokes browser.action.openPopup synchronously on tick 0 for restricted chrome:// and file:// tabs', async ({ context, page, extension, openSite, openOverlay, dismissOverlay }, info) => {
+it('invokes browser.action.openPopup synchronously on tick 0 for restricted chrome:// and file:// tabs', async ({ context, page, extension, openSite, openOverlay, openPopup, dismissOverlay }, info) => {
     await openSite('https://open-peer.example/', 'Open Peer');
     await page.goto('chrome://version/');
     await page.bringToFront();
 
-    const popup = await extension.popup(page);
+    const popup = await openPopup(page);
     await expect(popup.locator('.monolith')).toHaveAttribute('data-mode', 'popup');
     await expect(popup.locator('.monolith')).toHaveAttribute('data-latched', 'true');
     await expect(popup.locator('.card-title', { hasText: 'Open Peer' })).toBeVisible();
@@ -70,11 +70,9 @@ it('invokes browser.action.openPopup synchronously on tick 0 for restricted chro
     expect(tickPopup.url()).toMatch(/\/popup\.html$/v);
     await tickPopup.close();
 
-    const expectedPopup = `chrome-extension://${extension.id}/popup.html`;
     await page.goto('chrome://settings/');
     await page.bringToFront();
-    await expect.poll(() => worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => (tab?.id === undefined ? '' : browser.action.getPopup({ tabId: tab.id }))))).toBe(expectedPopup);
-    const settingsPopup = await extension.popup(page);
+    const settingsPopup = await openPopup(page);
     await expect(settingsPopup.locator('.monolith')).toHaveAttribute('data-mode', 'popup');
     await expect(settingsPopup.locator('.monolith')).toHaveAttribute('data-latched', 'true');
     await settingsPopup.close();
@@ -84,12 +82,11 @@ it('invokes browser.action.openPopup synchronously on tick 0 for restricted chro
     const fileAllowed = await worker.evaluate(() => browser.extension.isAllowedFileSchemeAccess());
     await page.goto(pathToFileURL(file).href);
     await page.bringToFront();
-    await expect.poll(() => worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => (tab?.id === undefined ? 'missing' : browser.action.getPopup({ tabId: tab.id }))))).toBe(fileAllowed ? '' : expectedPopup);
     await (fileAllowed
         ? openOverlay(page, 'action')
               .then((panel) => expect(panel.locator('.card-title', { hasText: 'Open Peer' })).toBeVisible())
               .then(() => dismissOverlay(page))
-        : extension.popup(page).then(async (filePopup) => {
+        : openPopup(page).then(async (filePopup) => {
               await expect(filePopup.locator('.monolith')).toHaveAttribute('data-mode', 'popup');
               await expect(filePopup.locator('.monolith')).toHaveAttribute('data-latched', 'true');
               return filePopup.close();

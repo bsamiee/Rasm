@@ -1,7 +1,7 @@
 import { ExtensionError } from '@rasm/web-extension/errors';
 import { ExtensionEvents } from '@rasm/web-extension/events';
 import { Storage } from '@rasm/web-extension/storage';
-import { Array, Clock, Effect, Function, HashMap, MutableRef, Option, Record, Result, Schema, Semaphore, Stream } from 'effect';
+import { Array, Effect, Function, HashMap, MutableRef, Option, Record, Result, Semaphore, Stream, Struct } from 'effect';
 import { Defaults } from '#/defaults';
 import type { Message } from '#/message';
 import { Rank } from '#/rank';
@@ -11,10 +11,6 @@ import { Rank } from '#/rank';
 const WEBSTORE_HOSTS = new Set(['chromewebstore.google.com']);
 const VISITS_KEY = Defaults.storage.visits;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const VisitsSchema = Schema.Record(Schema.String, Schema.Finite);
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const visitLock = Semaphore.makeUnsafe(1);
@@ -23,8 +19,8 @@ const lineage = MutableRef.make(HashMap.empty<number, number>());
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const read = <A>(op: string, fn: () => Promise<A>) => ExtensionError.call(op, fn, { _tag: 'Unreadable' });
-const readVisits = Storage.get('session', VISITS_KEY, VisitsSchema).pipe(Effect.map(Option.getOrElse(Record.empty<string, number>)));
 const readTab = (tabId: number) => read('read tab', () => browser.tabs.get(tabId));
+const focusedTabs = read('active tab', () => browser.tabs.query({ active: true, lastFocusedWindow: true, windowType: 'normal' }));
 const allowedWeb = (parsed: URL): boolean => !WEBSTORE_HOSTS.has(parsed.hostname) && (parsed.hostname !== 'chrome.google.com' || !parsed.pathname.startsWith('/webstore'));
 const INJECTABLE_PROTOCOLS: Record.ReadonlyRecord<string, (parsed: URL, fileAllowed: boolean) => boolean> = { 'http:': allowedWeb, 'https:': allowedWeb, 'file:': (_parsed, fileAllowed) => fileAllowed };
 const withSessions = <A>(fallback: A, run: (sessions: typeof browser.sessions) => Effect.Effect<A, ExtensionError>) => Option.fromNullishOr(browser.sessions).pipe(Option.match({ onNone: () => Effect.succeed(fallback), onSome: (sessions) => run(sessions).pipe(Effect.orElseSucceed(() => fallback)) }));
@@ -35,8 +31,31 @@ const updateTab = (tabId: number, label: string, patch: (tab: chrome.tabs.Tab) =
         Effect.asVoid,
     );
 
-const editVisits = (fn: (visits: Record.ReadonlyRecord<string, number>, now: number) => Record.ReadonlyRecord<string, number>) =>
-    visitLock.withPermits(1)(Effect.all([readVisits, Clock.currentTimeMillis], { concurrency: 'unbounded' }).pipe(Effect.flatMap(([visits, now]) => Storage.set('session', { [VISITS_KEY]: fn(visits, now) }))));
+const advance = (held: typeof Rank.Ledger.Type, change: typeof Rank.Change.Type) =>
+    Effect.map(
+        Effect.forEach(Rank.unseen(held, change), (windowId) => read('window tab', () => browser.tabs.query({ active: true, windowId }))),
+        (sampled) =>
+            Rank.record(
+                Array.reduce(
+                    Array.filterMap(sampled.flat(), ({ id, windowId }) => (id === undefined ? Result.failVoid : Result.succeed(Rank.Change.cases.Activated.make({ tabId: id, windowId })))),
+                    held,
+                    Rank.record,
+                ),
+                change,
+            ),
+    );
+
+const ledger = Storage.get('session', VISITS_KEY, Rank.Ledger).pipe(
+    Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => Effect.flatMap(focusedTabs, (tabs) => Effect.reduce(tabs, Function.constant(Rank.Ledger.empty), (held, { windowId }) => advance(held, Rank.Change.cases.Focused.make({ windowId })))) })),
+);
+
+const settle = (change: typeof Rank.Change.Type) =>
+    visitLock.withPermits(1)(
+        ledger.pipe(
+            Effect.flatMap((held) => advance(held, change)),
+            Effect.flatMap((next) => Storage.set('session', { [VISITS_KEY]: next })),
+        ),
+    );
 
 const ACTION_HANDLERS = {
     close: (tabId: number) => ExtensionError.call('close tab', () => browser.tabs.remove(tabId)),
@@ -63,10 +82,7 @@ const ACTION_HANDLERS = {
 
 const Tabs = {
     isInjectableUrl: (url: string | undefined, fileAllowed: boolean): boolean => Option.fromNullishOr(URL.parse(url ?? '')).pipe(Option.exists((parsed) => Record.get(INJECTABLE_PROTOCOLS, parsed.protocol).pipe(Option.exists((check) => check(parsed, fileAllowed))))),
-    recordVisit: (tabId: number) => editVisits((visits, now) => ({ ...visits, [`${tabId}`]: now })),
-    removeVisit: (tabId: number) => editVisits((visits) => Record.remove(visits, `${tabId}`)),
-    replaceVisit: (addedTabId: number, removedTabId: number) => editVisits((visits) => Record.get(visits, `${removedTabId}`).pipe(Option.match({ onNone: () => Record.remove(visits, `${removedTabId}`), onSome: (visitedAt) => ({ ...Record.remove(visits, `${removedTabId}`), [`${addedTabId}`]: visitedAt }) }))),
-    trackReplacements: Effect.all(
+    track: Effect.all(
         [
             ExtensionEvents.listen(browser.tabs.onReplaced, (addedTabId, removedTabId) => {
                 MutableRef.update(lineage, (links) =>
@@ -82,6 +98,10 @@ const Tabs = {
                     HashMap.filter((to) => to !== tabId),
                 );
             }),
+            ExtensionEvents.handle(browser.tabs.onActivated, (activated) => settle(Rank.Change.cases.Activated.make(activated))),
+            ExtensionEvents.handle(browser.windows.onFocusChanged, (windowId) => (windowId === browser.windows.WINDOW_ID_NONE ? Effect.void : settle(Rank.Change.cases.Focused.make({ windowId }))), { windowTypes: ['normal'] }),
+            ExtensionEvents.handle(browser.tabs.onRemoved, (tabId) => settle(Rank.Change.cases.Removed.make({ tabId }))),
+            ExtensionEvents.handle(browser.tabs.onReplaced, (added, removed) => settle(Rank.Change.cases.Replaced.make({ added, removed }))),
         ],
         { discard: true },
     ),
@@ -90,7 +110,9 @@ const Tabs = {
             [
                 read('open tabs', () => browser.tabs.query({ windowType: 'normal' })),
                 read('tab groups', () => browser.tabGroups.query({})).pipe(Effect.orElseSucceed(Array.empty<chrome.tabGroups.TabGroup>)),
-                readVisits.pipe(Effect.orElseSucceed(Record.empty<string, number>)),
+                visitLock
+                    .withPermits(1)(ledger)
+                    .pipe(Effect.map(Struct.get('visits')), Effect.orElseSucceed(Record.empty<string, number>)),
                 withSessions(Array.empty<chrome.sessions.Session>(), (sessions) => read('recently closed', () => sessions.getRecentlyClosed({ maxResults: 25 }))),
             ],
             { concurrency: 'unbounded' },
@@ -123,7 +145,7 @@ const Tabs = {
         ],
         { concurrency: 'unbounded' },
     ).pipe(Stream.map(Function.constVoid), Stream.buffer({ capacity: 1, strategy: 'sliding' })),
-    current: read('active tab', () => browser.tabs.query({ active: true, lastFocusedWindow: true, windowType: 'normal' })).pipe(Effect.map(Array.head)),
+    current: Effect.map(focusedTabs, Array.head),
     stepTarget: (tabs: readonly (typeof Rank.Tab.Type)[], hostTabId: number, by: number): Option.Option<typeof Rank.Tab.Type> =>
         Array.match(tabs, { onEmpty: Option.none, onNonEmpty: (present) => Array.get(present, (((by > 0 && Array.headNonEmpty(present).id !== hostTabId ? by - 1 : by) % present.length) + present.length) % present.length) }),
 } as const;

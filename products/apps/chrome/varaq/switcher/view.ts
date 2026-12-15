@@ -17,7 +17,9 @@ import { Rank } from '#/rank';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const STRIP = { heroWidth: 224, neighborScale: 0.825, heroGap: 14, outerGap: 10, coupledGap: 4, defaultWidth: 1040, padding: 32, popupSlots: 200, bounds: { minimum: 1, maximum: 5 } } as const;
-const SESSION_OPTIONS = KeyboardSession.Options.make({ armDelay: Duration.millis(Defaults.armDelayMs) });
+const SESSION_OPTIONS = KeyboardSession.Options.make({ armDelay: Duration.millis(1) });
+const INVOKED = KeyboardSession.Event.cases.Invoked.make({ at: 0 });
+const REVEALED = KeyboardSession.Event.cases.ArmElapsed.make({ at: Duration.toMillis(SESSION_OPTIONS.armDelay) });
 const DECORATIVE_ALT = Alt.cases.Decorative.make({});
 const PRINTABLE = /^[\p{L}\p{Nd}\-.\/:_]$/v;
 const BARE_MODIFIERS = new Set(['Alt', 'Control', 'Meta', 'Shift']);
@@ -107,11 +109,7 @@ const isHeldState = KeyboardSession.State.isAnyOf(['Holding', 'Arming']);
 const stepSession = (state: typeof KeyboardSession.State.Type, event: typeof KeyboardSession.Event.Type): typeof KeyboardSession.State.Type => KeyboardSession.transition(state, event, SESSION_OPTIONS).state;
 
 const initSession = Match.type<typeof Message.Phase.Type>().pipe(
-    Match.literalsExhaustive({
-        Arming: () => stepSession(KeyboardSession.initial, KeyboardSession.Event.cases.Invoked.make({ at: 0 })),
-        Holding: () => stepSession(stepSession(KeyboardSession.initial, KeyboardSession.Event.cases.Invoked.make({ at: 0 })), KeyboardSession.Event.cases.ArmElapsed.make({ at: Defaults.armDelayMs })),
-        Latched: () => stepSession(KeyboardSession.initial, KeyboardSession.Event.cases.LatchedExplicitly.make({})),
-    }),
+    Match.literalsExhaustive({ Arming: () => stepSession(KeyboardSession.initial, INVOKED), Holding: () => stepSession(stepSession(KeyboardSession.initial, INVOKED), REVEALED), Latched: () => stepSession(KeyboardSession.initial, KeyboardSession.Event.cases.LatchedExplicitly.make({})) }),
 );
 
 const reduceStrip = (m: (typeof Model)['Type'], action: typeof FocusStrip.Action.Type, wrap = true) => FocusStrip.reduce(m.strip, action, { ids: searchModel(m).map(({ entry }) => Rank.entryKey(entry)), slots: slotsFor(m.mode, m.stripWidth), mode: 'spatial-anchor', wrap });
@@ -225,7 +223,7 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
         const step = (by: number, kind: 'keep' | 'external' | 'unlatch') => {
             const strip = reduceStrip($.model, FocusStrip.Action.Stepped({ delta: by }));
             const unlatch = kind === 'unlatch' && $.model.mode === 'overlay' && KeyboardSession.State.guards.Latched($.model.session) ? [send(Message.ViewOut.cases.Unlatched.make({}))] : [];
-            const session = kind === 'keep' || $.model.mode === 'popup' ? $.model.session : stepSession($.model.session, KeyboardSession.Event.cases.Invoked.make({ at: 0 }));
+            const session = kind === 'keep' || $.model.mode === 'popup' ? $.model.session : stepSession($.model.session, INVOKED);
             return $.evolve({ strip, session }).run(...unlatch, ...scrollIfPopup($.model.mode, strip.activeId));
         };
         const applySession = (event: typeof KeyboardSession.Event.Type) => {
@@ -244,7 +242,7 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
                         return $.set({ ...base, strip }).run(painted, ...(phase === 'Arming' && $.model.mode === 'overlay' ? [] : [focusQuery]), ...scrollIfPopup($.model.mode, strip.activeId));
                     },
                     Step: ({ by }) => step(by, 'external'),
-                    Reveal: () => (KeyboardSession.State.guards.Arming($.model.session) ? $.evolve({ session: stepSession($.model.session, KeyboardSession.Event.cases.ArmElapsed.make({ at: Defaults.armDelayMs })) }).run(focusQuery) : $.model),
+                    Reveal: () => (KeyboardSession.State.guards.Arming($.model.session) ? $.evolve({ session: stepSession($.model.session, REVEALED) }).run(focusQuery) : $.model),
                     Released: () => applySession(KeyboardSession.Event.cases.ModifierReleased.make({})),
                     Theme: () => $.model,
                     Updated: ({ tabs, closed, replaced }) =>

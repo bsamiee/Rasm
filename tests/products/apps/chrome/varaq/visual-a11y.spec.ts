@@ -51,7 +51,7 @@ const auditOverlayAndFrame = async (page: Page, frame: Frame, translucent: reado
         { colorScheme: 'light', backdrop: '#000000' },
     ] as const
 ).forEach(({ colorScheme, backdrop }) =>
-    it(`has accessible ${colorScheme} glass over ${backdrop} and an accessible toolbar popup`, async ({ page, fixtures, extension, openSite, openOverlay, dismissOverlay, monolith }) => {
+    it(`has accessible ${colorScheme} glass over ${backdrop} and an accessible toolbar popup`, async ({ page, fixtures, openSite, openOverlay, openPopup, dismissOverlay, monolith }) => {
         await openSite('https://docs.example/a11y', 'Accessibility Guide');
         await page.emulateMedia({ colorScheme });
         await page.goto(fixtures.url('/'));
@@ -114,7 +114,7 @@ const auditOverlayAndFrame = async (page: Page, frame: Frame, translucent: reado
         await dismissOverlay(page);
 
         await page.goto('chrome://version/');
-        const popup = await extension.popup(page);
+        const popup = await openPopup(page);
         try {
             await popup.emulateMedia({ colorScheme });
             await expect(popup.locator('.monolith')).toHaveAttribute('data-ready', 'true');

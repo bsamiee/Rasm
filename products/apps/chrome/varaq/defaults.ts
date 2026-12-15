@@ -13,8 +13,6 @@ const Defaults = {
     storage: { material: 'material', visits: 'visits' } as const,
     ports: { host: 'varaq-host', switcher: 'varaq-switcher', popup: 'varaq-popup' } as const,
     panelBlock: 209,
-    armDelayMs: 80,
-    coalesceMs: 15,
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

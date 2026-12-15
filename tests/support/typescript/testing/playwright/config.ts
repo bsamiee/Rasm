@@ -9,6 +9,7 @@ const PlaywrightConfig = {
         reporter: [['html', { open: 'never' }], ...(process.env['GITHUB_ACTIONS'] === 'true' ? [['list'] as const, ['github'] as const] : [])],
         timeout: 60_000,
         forbidOnly: true,
+        failOnFlakyTests: true,
         updateSnapshots: 'none',
         use: { trace: 'retain-on-failure', screenshot: 'only-on-failure' },
         projects: [{ name: 'test', testMatch: '**/*.spec.ts' }],

@@ -1,5 +1,5 @@
 import { type CDPSession, expect, type Frame, type Page, type Worker } from '@playwright/test';
-import { Array, Cause, Effect, Number, Option, Record, Schedule, UndefinedOr } from 'effect';
+import { Array, Cause, Deferred, Effect, Exit, Number, Option, Record, UndefinedOr } from 'effect';
 import type { Extension } from '#/playwright/extension';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -39,27 +39,6 @@ const measurePage = Effect.fnUntraced(function* (page: Page, session: CDPSession
     const counters = yield* Effect.all(Record.map({ nodes: 'Nodes', listeners: 'JSEventListeners' }, (name) => Option.fromUndefinedOr(metrics.find((entry) => entry.name === name)?.value).pipe(Effect.fromOption(() => new Cause.NoSuchElementError(`Chromium reported no ${name} performance metric`)))));
     return { usedSize, ...counters, popovers: nodes.filter((node) => hasAttr(node, 'popover')).length, iframes: nodes.filter(({ nodeName }) => nodeName === 'IFRAME').length, shadowHosts: nodes.filter(({ shadowRoots }) => (shadowRoots?.length ?? 0) > 0).length, frames: page.frames().length };
 });
-
-const measureAlignment = (session: CDPSession) =>
-    piercedDom(session).pipe(
-        Effect.flatMap((nodes) => {
-            const popover = Array.findFirst(nodes, (node) => hasAttr(node, 'popover'));
-            const beforeNode = Option.flatMap(popover, ({ pseudoElements }) => Array.findFirst(pseudoElements ?? [], ({ pseudoType }) => pseudoType === 'before'));
-            const iframeNode = Option.flatMap(popover, (host) => Array.findFirst(walkDom(host), ({ nodeName }) => nodeName === 'IFRAME'));
-            return Option.match(Option.all({ beforeNode, iframeNode }), {
-                onNone: () => Effect.succeed(globalThis.Number.POSITIVE_INFINITY),
-                onSome: ({ beforeNode: monolith, iframeNode: frame }) =>
-                    Effect.all([Effect.tryPromise({ try: () => session.send('DOM.getBoxModel', { nodeId: monolith.nodeId }), catch: () => null }), Effect.tryPromise({ try: () => session.send('DOM.getBoxModel', { nodeId: frame.nodeId }), catch: () => null })]).pipe(
-                        Effect.map(([beforeBox, iframeBox]) => {
-                            const before = quadRect(beforeBox.model.border);
-                            const iframe = quadRect(iframeBox.model.border);
-                            return iframe.width > 0 && iframe.height > 0 ? Array.max([Math.abs(before.x - iframe.x), Math.abs(before.y - iframe.y), Math.abs(before.width - iframe.width), Math.abs(before.height - iframe.height)], Number.Order) : globalThis.Number.POSITIVE_INFINITY;
-                        }),
-                        Effect.orElseSucceed(() => globalThis.Number.POSITIVE_INFINITY),
-                    ),
-            });
-        }),
-    );
 
 const waitFrames = (page: Page) =>
     Effect.promise(() =>
@@ -102,6 +81,11 @@ const Budgets = {
     assertCompositorOnly: (target: Page | Frame, action: () => Promise<unknown>) =>
         Effect.gen(function* () {
             const session = yield* pageCdp(target);
+            const started = yield* Deferred.make<void>();
+            session.once('Animation.animationStarted', () => {
+                Deferred.doneUnsafe(started, Exit.void);
+            });
+            yield* Effect.promise(() => session.send('Animation.enable'));
             yield* Effect.acquireRelease(
                 Effect.promise(async () => {
                     const original = await session.send('Animation.getPlaybackRate');
@@ -111,6 +95,7 @@ const Budgets = {
                 (original) => Effect.ignoreCause(Effect.promise(() => session.send('Animation.setPlaybackRate', original))),
             );
             yield* Effect.promise(action);
+            yield* Deferred.await(started).pipe(Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => Effect.fail(new Cause.NoSuchElementError('No animation started within 5 seconds of the action')) }));
             const animated = yield* Effect.promise(() =>
                 target.evaluate(() => {
                     const meta = new Set(['offset', 'computedOffset', 'easing', 'composite']);
@@ -121,10 +106,7 @@ const Budgets = {
                             ...(animation.effect instanceof KeyframeEffect ? animation.effect.getKeyframes().flatMap((frame) => Reflect.ownKeys(frame).flatMap((property) => (typeof property === 'string' && !meta.has(property) ? [property] : []))) : []),
                         ]);
                 }),
-            ).pipe(
-                Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError('No animated properties were captured')),
-                Effect.retry({ schedule: Schedule.spaced('25 millis'), times: 200 }),
-            );
+            ).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError('No animated properties were captured')));
             const violations = Array.dedupe(animated).filter((property) => !COMPOSITOR_PROPERTIES.has(property));
             expect(violations, `non-compositor animated properties: ${violations.join(', ')}`).toStrictEqual([]);
         }).pipe(Effect.scoped, Effect.runPromise),
@@ -195,14 +177,33 @@ const Budgets = {
             const setZoom = (level: number) => Effect.promise(() => worker.evaluate(([id, at]) => browser.tabs.setZoomSettings(id, { scope: 'per-tab' }).then(() => browser.tabs.setZoom(id, at)), [tabId, level] as const));
             yield* Effect.acquireRelease(Effect.void, () => Effect.ignoreCause(setZoom(1)));
             const session = yield* pageCdp(page);
+            const run = Effect.runPromiseWith(yield* Effect.context<never>());
+            const alignment = piercedDom(session).pipe(
+                Effect.flatMap((nodes) => {
+                    const popover = Array.findFirst(nodes, (node) => hasAttr(node, 'popover'));
+                    const beforeNode = Option.flatMap(popover, ({ pseudoElements }) => Array.findFirst(pseudoElements ?? [], ({ pseudoType }) => pseudoType === 'before'));
+                    const iframeNode = Option.flatMap(popover, (host) => Array.findFirst(walkDom(host), ({ nodeName }) => nodeName === 'IFRAME'));
+                    return Option.match(Option.all({ beforeNode, iframeNode }), {
+                        onNone: () => Effect.succeed(globalThis.Number.POSITIVE_INFINITY),
+                        onSome: ({ beforeNode: monolith, iframeNode: frame }) =>
+                            Effect.all([Effect.tryPromise({ try: () => session.send('DOM.getBoxModel', { nodeId: monolith.nodeId }), catch: () => null }), Effect.tryPromise({ try: () => session.send('DOM.getBoxModel', { nodeId: frame.nodeId }), catch: () => null })]).pipe(
+                                Effect.map(([beforeBox, iframeBox]) => {
+                                    const before = quadRect(beforeBox.model.border);
+                                    const iframe = quadRect(iframeBox.model.border);
+                                    return iframe.width > 0 && iframe.height > 0 ? Array.max([Math.abs(before.x - iframe.x), Math.abs(before.y - iframe.y), Math.abs(before.width - iframe.width), Math.abs(before.height - iframe.height)], Number.Order) : globalThis.Number.POSITIVE_INFINITY;
+                                }),
+                                Effect.orElseSucceed(() => globalThis.Number.POSITIVE_INFINITY),
+                            ),
+                    });
+                }),
+            );
             yield* Effect.forEach(
                 zooms,
                 (level) =>
                     Effect.gen(function* () {
                         yield* setZoom(level);
                         yield* Effect.promise(() => expect.poll(() => worker.evaluate((id) => browser.tabs.getZoom(id), tabId)).toBeCloseTo(level, 2));
-                        const delta = yield* measureAlignment(session).pipe(Effect.repeat({ until: (value) => value <= 1, schedule: Schedule.spaced('25 millis') }), Effect.timeoutOption('5 seconds'), Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => measureAlignment(session) })));
-                        expect(delta, `monolith/iframe alignment delta at zoom ${level}`).toBeLessThanOrEqual(1);
+                        yield* Effect.promise(() => expect.poll(() => run(alignment), { message: `monolith/iframe alignment delta at zoom ${level}` }).toBeLessThanOrEqual(1));
                     }),
                 { discard: true },
             );

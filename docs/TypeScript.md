@@ -68,7 +68,8 @@ Published libraries expose their source modules directly in the workspace.
 - Add `imports` only for paths the package uses. Internal `#/` imports omit `.ts` and keep asset extensions (`.json`, `.css`, `.svg`)
 - `@rasm/vite/checks` resolves queries such as `#/style.css?inline`. Oxlint enforces internal import spelling and Knip flags unused mappings
 - Use `sideEffects: false` for pure modules. List registration files (`host.*`) and asset globs (`./styles/*.css`) when importing them has effects
-- `os` limits a package to the systems it runs on, and every workspace package depending on it, development dependencies included, inherits the limit into `metadata.platforms`
+- `os` limits a package to the systems it runs on
+- Workspace packages depending on an `os`-limited package, development dependencies included, inherit its limit into `metadata.platforms`
 - Keep `nx` for metadata and target options that Nx cannot infer
 
 ## [03]-[TSCONFIG]
@@ -132,8 +133,10 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 - `--reporter=json` writes `output.json` under `.artifacts/vitest/<config owner>/`, and the shared benchmark run writes `bench.json` there
 - Omitted inline `include` lets Vitest skip `*.test-d.ts` (type-checked by `tsc --noEmit`) while Knip still recognizes `*.test-d.ts` entries
 - Hybrid Vitest and Playwright projects emit `test--vitest` and `test--playwright` behind an aggregate `test` target
+- `PlaywrightConfig.base` of `@rasm/testing/playwright/config` retries no test and fails a run where a retried test passes
 - `@rasm/nx-vitest` infers `bench` where `*.bench.ts` files match and runs benchmarks serially without task caching
-- `@rasm/nx-typescript` infers `bench` on dependents of `benchHarness.package`, running `entry` with one configuration per mode its exported `modes` names, and `paired` with `--base-ref`
+- `@rasm/nx-typescript` infers `bench` on dependents of `benchHarness.package`, running `entry`
+- `bench` holds one configuration per mode `entry` exports in `modes`, and `paired` takes `--base-ref`
 
 ## [05]-[PUBLISHING]
 

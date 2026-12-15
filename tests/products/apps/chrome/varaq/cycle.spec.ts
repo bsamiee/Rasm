@@ -8,7 +8,7 @@ it('opens cold after service-worker stop and opens warm after cancel', async ({ 
     await page.goto(fixtures.url('/'));
     await page.bringToFront();
     await page.getByRole('textbox', { name: 'Input' }).focus();
-    await extension.stop(page);
+    await extension.stop();
 
     const cold = await openOverlay(page);
     await expect(cold.locator('.card[aria-selected="true"] .card-title')).toHaveText('Alpha One');
@@ -38,22 +38,57 @@ it('keeps the active overlay when a port without a session sends cancel', async 
     await dismissOverlay(page);
 });
 
-it('coalesces rapid double-taps within 15ms and commits fast release-before-draw without revealing the overlay', async ({ page, fixtures, extension, openSite, waitOverlay, dismissOverlay, activeTabUrl }) => {
+it('opens latched when the toolbar action wakes a stopped service worker and again while it runs', async ({ page, fixtures, extension, openSite, actionPopup, waitOverlay, openOverlay, dismissOverlay }) => {
+    await openSite('https://wake.example/', 'Wake Peer');
+    await page.goto(fixtures.url('/'));
+    await page.bringToFront();
+    await expect.poll(actionPopup).toBe('');
+    await extension.stop();
+
+    await extension.act(page);
+    const woken = await waitOverlay(page);
+    await expect(woken.locator('.monolith')).toHaveAttribute('data-latched', 'true');
+    await expect(woken.locator('.card[aria-selected="true"] .card-title')).toHaveText('Wake Peer');
+    await dismissOverlay(page);
+
+    const running = await openOverlay(page, 'action');
+    await expect(running.locator('.monolith')).toHaveAttribute('data-latched', 'true');
+    await expect(running.locator('.card[aria-selected="true"] .card-title')).toHaveText('Wake Peer');
+    await dismissOverlay(page);
+});
+
+it('steps once per press through tabs in visit order when tab switches and presses arrive back-to-back', async ({ page, fixtures, extension, openSite, waitOverlay, dismissOverlay }) => {
     await openSite('https://one.example/', 'Tab One');
     await openSite('https://two.example/', 'Tab Two');
     await openSite('https://three.example/', 'Tab Three');
     await page.goto(fixtures.url('/'));
-    await page.bringToFront();
 
     const worker = await extension.liveWorker();
-    await worker.evaluate(async () => {
-        const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
-        const dispatch: unknown = Reflect.get(browser.commands.onCommand, 'dispatch');
-        return typeof dispatch === 'function' ? Promise.all([Reflect.apply(dispatch, browser.commands.onCommand, ['cycle-forward', tab]), Reflect.apply(dispatch, browser.commands.onCommand, ['cycle-forward', tab])]) : Promise.reject(new TypeError('browser.commands.onCommand.dispatch is unavailable'));
-    });
-    const coalesced = await waitOverlay(page);
-    await expect(coalesced.locator('.card[aria-selected="true"] .card-title')).toHaveText('Tab Two');
+    await worker.evaluate(
+        async (visited) => {
+            const open = await browser.tabs.query({});
+            const switched = await Promise.all(visited.map((url) => browser.tabs.update(open.find((tab) => tab.url === url)?.id ?? browser.tabs.TAB_ID_NONE, { active: true })));
+            const dispatch: unknown = Reflect.get(browser.commands.onCommand, 'dispatch');
+            return typeof dispatch === 'function'
+                ? Promise.all([Reflect.apply(dispatch, browser.commands.onCommand, ['cycle-forward', switched.at(-1)]), Reflect.apply(dispatch, browser.commands.onCommand, ['cycle-forward', switched.at(-1)])])
+                : Promise.reject(new TypeError('browser.commands.onCommand.dispatch is unavailable'));
+        },
+        ['https://one.example/', 'https://two.example/', fixtures.url('/')],
+    );
+
+    const panel = await waitOverlay(page);
+    await expect(panel.locator('.card-title').filter({ hasNotText: 'about:blank' })).toHaveText(['Fixture', 'Tab Two', 'Tab One', 'Tab Three']);
+    await expect(panel.locator('.card[aria-selected="true"] .card-title')).toHaveText('Tab One');
+
+    await extension.command('cycle-forward', page);
+    await expect(panel.locator('.card[aria-selected="true"] .card-title')).toHaveText('Tab Three');
     await dismissOverlay(page);
+});
+
+it('switches straight to the previous tab without revealing the panel when the modifier is released before it draws', async ({ page, fixtures, extension, openSite, activeTabUrl }) => {
+    await openSite('https://previous.example/', 'Previous Tab');
+    await page.goto(fixtures.url('/'));
+    await page.bringToFront();
 
     await extension.messages.watch();
     await extension.messages.clear();
@@ -68,10 +103,9 @@ it('coalesces rapid double-taps within 15ms and commits fast release-before-draw
     });
     await extension.command('cycle-forward', page);
 
-    await expect.poll(activeTabUrl).toBe('https://three.example/');
-    const events = await extension.messages.list();
-    const revealed = events.some(({ kind, channel, payload }) => kind === 'port-out' && channel === 'varaq-host' && typeof payload === 'object' && payload !== null && '_tag' in payload && payload._tag === 'Reveal');
-    expect(revealed).toBe(false);
+    await expect.poll(activeTabUrl).toBe('https://previous.example/');
+    const told = await extension.messages.list();
+    expect(told.flatMap(({ kind, channel, payload }) => (kind === 'port-out' && channel === 'varaq-host' ? [payload] : []))).toEqual([expect.objectContaining({ _tag: 'Open', reveal: false }), expect.objectContaining({ _tag: 'Close' })]);
 });
 
 it('transitions Hold to Latched on typing, stays Latched with focus on delete-all, cancels on 1 Escape, and unlatches on Alt+Tab', async ({ page, fixtures, openSite, openOverlay, dismissOverlay, waitClosed, activeTabUrl }) => {

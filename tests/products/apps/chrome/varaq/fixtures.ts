@@ -11,7 +11,9 @@ const decodeMonolith = Schema.decodeUnknownSync(Schema.Struct({ backgroundColor:
 const it = FixtureServer.test.extend<{
     readonly openSite: (url: string, title: string) => Promise<Page>;
     readonly waitOverlay: (page: Page) => Promise<Frame>;
+    readonly actionPopup: () => Promise<string>;
     readonly openOverlay: (page: Page, trigger?: 'command' | 'action') => Promise<Frame>;
+    readonly openPopup: (page: Page) => Promise<Page>;
     readonly waitClosed: (page: Page) => Promise<void>;
     readonly dismissOverlay: (page: Page) => Promise<void>;
     readonly activeTabUrl: () => Promise<string | undefined>;
@@ -32,13 +34,30 @@ const it = FixtureServer.test.extend<{
             await expect(frame.locator('.monolith')).toHaveAttribute('data-ready', 'true');
             return frame;
         }),
-    openOverlay: ({ extension, waitOverlay }, use) =>
+    actionPopup: ({ extension }, use) =>
+        use(async () => {
+            const worker = await extension.liveWorker();
+            return worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => browser.action.getPopup({ tabId: tab?.id })));
+        }),
+    openOverlay: ({ extension, waitOverlay, actionPopup }, use) =>
         use(async (page, trigger = 'command') => {
-            await (trigger === 'action' ? extension.act(page) : extension.command('cycle-forward', page));
+            await (trigger === 'action'
+                ? expect
+                      .poll(actionPopup)
+                      .toBe('')
+                      .then(() => extension.act(page))
+                : extension.command('cycle-forward', page));
             const frame = await waitOverlay(page);
             await expect(frame.locator('.query-input')).toBeFocused();
             return frame;
         }),
+    openPopup: ({ extension, actionPopup }, use) =>
+        use((page) =>
+            expect
+                .poll(actionPopup)
+                .toBe(`chrome-extension://${extension.id}/popup.html`)
+                .then(() => extension.popup(page)),
+        ),
     waitClosed: ({}, use) => use((page) => expect(page.locator('varaq-switcher')).toHaveCount(0)),
     dismissOverlay: ({ waitOverlay, waitClosed }, use) =>
         use(async (page) => {
