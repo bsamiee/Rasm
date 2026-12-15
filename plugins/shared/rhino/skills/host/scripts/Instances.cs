@@ -4,10 +4,12 @@
 #:package ModelContextProtocol.Core@2.4.1
 #:package RhinoCommon@9.3.26342.14001-rc
 #:property ImportDirectoryBuildTargets=false
+#:property LangVersion=preview
 #:property ManagePackageVersionsCentrally=false
 #:property PublishAot=false
 #:property TargetFramework=net10.0
 
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -43,12 +45,12 @@ internal sealed partial class Wire : JsonSerializerContext;
 
 internal static class Listing {
     public static void Print(IReadOnlyDictionary<int, string> slots) => Console.Write(string.Join('\n', [
-        Line($"Rhino {RhinoApp.Version}", RhinoApp.IsPreRelease ? "pre-release" : null, $"Process ID {Environment.ProcessId}"),
+        Line($"Rhino {RhinoApp.Version}", RhinoApp.IsPreRelease ? "pre-release" : null, string.Create(CultureInfo.InvariantCulture, $"Process ID {Environment.ProcessId}")),
         .. Section("Documents", RhinoDoc.OpenDocuments().Select(document => Line(
             Entry(document.Name, document.Modified),
             TryGetPortFor(host: null, document, out int port) && slots.TryGetValue(port, out string? slot) ? $"slot={slot}" : null,
             document.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber ? "active" : null))),
-        .. Loaded(nameof(Grasshopper2)) ? Canvases() : [],
+        .. PlugIn.GetPlugInInfo(PlugIn.IdFromName(nameof(Grasshopper2))) is { IsLoaded: true } ? Canvases() : [],
     ]));
 
     private static string Line(params IEnumerable<string?> facts) => string.Join(", ", facts.OfType<string>());
@@ -56,8 +58,6 @@ internal static class Listing {
     private static string Entry(string? name, bool modified) => Line(string.IsNullOrEmpty(name) ? "untitled" : name, modified ? "modified" : "unmodified");
 
     private static IEnumerable<string> Section(string title, IEnumerable<string> entries) => [$"  {title}", .. entries.DefaultIfEmpty("none").Select(static entry => $"    {entry}")];
-
-    private static bool Loaded(string plugIn) => PlugIn.GetPlugInInfo(PlugIn.IdFromName(plugIn)) is { IsLoaded: true };
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static IEnumerable<string> Canvases() => Section(
@@ -72,18 +72,18 @@ internal static class Listing {
 
 internal static class Program {
     public static async Task Main()
-        => Console.WriteLine(await (Report | @catch(Unanswered, static error => IO.pure($"Rhino state unknown. {error.Message}"))).RunAsync().ConfigureAwait(false));
+        => Console.WriteLine(await (Report | @catch(Unanswered, static error => IO.pure($"Rhino state unknown. {error.Message}"))).RunAsync(CancellationToken.None).ConfigureAwait(false));
 
     private static IO<string> Report
         => from text in IO.liftAsync(static env => File.ReadAllTextAsync(Path.Combine($"{AppContext.GetData("EntryPointFileDirectoryPath")}", "..", "..", "..", ".mcp.json"), env.Token))
            from plugin in Read(text, Wire.Default.Plugin)
-           from slots in Call(plugin.McpServers["rhino-mcp-platform"].Url, "list_slots", [], Wire.Default.Slots)
+           from slots in Call(plugin.McpServers["rhino-mcp-platform"].Url, "list_slots", [with(StringComparer.Ordinal)], Wire.Default.Slots)
            from applications in toSeq(slots.Payload.GroupBy(static slot => slot.Pid)).Traverse(Ask).As()
            select applications.IsEmpty ? "No Rhino serves a document" : string.Join('\n', applications);
 
     private static IO<string> Ask(IGrouping<int, Slot> application)
-        => Call(application.First().Endpoint, "run_csharp", new() { ["script"] = Loader(application) }, Wire.Default.Output).Map(static output => output.Stdout)
-            | @catch(Unanswered, error => IO.pure($"Process ID {application.Key} listing failed. {error.Message}"));
+        => Call(application.First().Endpoint, "run_csharp", new(StringComparer.Ordinal) { ["script"] = Loader(application) }, Wire.Default.Output).Map(static output => output.Stdout)
+            | @catch(Unanswered, error => IO.pure(string.Create(CultureInfo.InvariantCulture, $"Process ID {application.Key} listing failed. {error.Message}")));
 
     private static IO<T> Call<T>(Uri endpoint, string tool, Dictionary<string, object?> arguments, JsonTypeInfo<T> answer)
         => from result in IO.liftAsync(env => McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = endpoint }), cancellationToken: env.Token)).Bracket(
@@ -99,14 +99,14 @@ internal static class Program {
     private static bool Unanswered(Error error) => error.IsExpected || error.HasException<HttpRequestException>() || error.HasException<McpException>();
 
     private static string Loader(IEnumerable<Slot> slots)
-        => $$"""
+        => string.Create(CultureInfo.InvariantCulture, $$"""
         var context = new System.Runtime.Loader.AssemblyLoadContext(null, isCollectible: true);
         try {
             context.LoadFromStream(new System.IO.MemoryStream(System.IO.File.ReadAllBytes({{JsonSerializer.Serialize(typeof(Listing).Assembly.Location)}})))
                 .ManifestModule.ResolveMethod({{((Action<IReadOnlyDictionary<int, string>>)Listing.Print).Method.MetadataToken}})
-                .Invoke(null, System.Reflection.{{nameof(BindingFlags)}}.{{nameof(BindingFlags.DoNotWrapExceptions)}}, null, new object[] { new Dictionary<int, string> { {{string.Join(", ", slots.Select(static slot => $"[{slot.Port}] = \"{slot.SlotId}\""))}} } }, null);
+                .Invoke(null, System.Reflection.{{nameof(BindingFlags)}}.{{nameof(BindingFlags.DoNotWrapExceptions)}}, null, new object[] { new Dictionary<int, string> { {{string.Join(", ", slots.Select(static slot => string.Create(CultureInfo.InvariantCulture, $"[{slot.Port}] = \"{slot.SlotId}\"")))}} } }, null);
         } finally {
             context.Unload();
         }
-        """;
+        """);
 }

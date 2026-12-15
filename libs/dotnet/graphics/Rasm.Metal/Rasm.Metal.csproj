@@ -80,7 +80,7 @@
     <ItemGroup Label="Metal">
         <MetalSource Include="$(MetalIncludeRoot)graphics/imaging/**/*.metal" />
         <MetalHeader Include="$(MetalIncludeRoot)graphics/imaging/**/*.h" />
-        <BindingHeader Include="$(MetalIncludeRoot)graphics/shading/aperture.h;$(MetalIncludeRoot)graphics/shading/distortion.h;$(MetalIncludeRoot)graphics/shading/fields.h;$(MetalIncludeRoot)graphics/shading/gradient_noise.h;$(MetalIncludeRoot)graphics/shading/hash.h;$(MetalIncludeRoot)graphics/shading/noise.h;$(MetalIncludeRoot)graphics/shading/primitives.h;$(MetalIncludeRoot)graphics/shading/projections.h;$(MetalIncludeRoot)graphics/shading/sampling.h" MethodClassName="MetalTypes" Namespace="$(RootNamespace).Interop" IncludeDirectory="$(MetalIncludeRoot)" Access="Public" />
+        <BindingHeader Include="$(MetalIncludeRoot)graphics/shading/*.h" MethodClassName="MetalTypes" Namespace="$(RootNamespace).Interop" IncludeDirectory="$(MetalIncludeRoot)" Access="Public" />
         <BindingHeader Include="@(MetalHeader)" MethodClassName="InternalMetalTypes" Namespace="$(RootNamespace).Shaders" IncludeDirectory="$(MetalIncludeRoot)" Using="Rasm.Metal.Interop" />
     </ItemGroup>
 

@@ -22,6 +22,10 @@
         <GlobalPackageReference Include="Roslynator.Analyzers"                            Version="5.1.0" />                             <!-- Reports redundant and simplifiable C#, with a code fix for most rules -->
     </ItemGroup>
 
+    <ItemGroup Label="Unmanaged Projects" Condition="'$(ManagePackageVersionsCentrally)' != 'true'"> <!-- NuGet reads global references under central management alone, and file-based apps turn it off to pin their own versions -->
+        <PackageReference Include="@(GlobalPackageReference)" PrivateAssets="all" />
+    </ItemGroup>
+
     <ItemGroup Label="Analyzer Authoring">
         <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers"                        Version="5.13.0" />                            <!-- Checks analyzers and generators for Roslyn API misuse and release tracking -->
         <PackageVersion Include="Microsoft.CodeAnalysis.AnalyzerUtilities"                Version="5.6.0" />                             <!-- Cached type lookups and dataflow analyses over the control flow graph -->

@@ -1,0 +1,20 @@
+<Project>
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Banned Members" Condition="'$(IsRoslynComponent)' != 'true' and '@(ProjectReference->AnyHaveMetadataValue('Filename', 'Taraz.Analyzers'))' != 'true'">
+        <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="all" Condition="'$(ManagePackageVersionsCentrally)' == 'true'" />
+        <PackageReference Include="@(PackageVersion->WithMetadataValue('Identity', 'Microsoft.CodeAnalysis.BannedApiAnalyzers'))" PrivateAssets="all" Condition="'$(ManagePackageVersionsCentrally)' != 'true'" /> <!-- Projects without central management take the catalog row with its version -->
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Analyzers" Condition="'$(RunAnalyzers)' != 'false' and '$(IsRoslynComponent)' != 'true' and '@(ProjectReference->AnyHaveMetadataValue('Filename', 'Taraz.Analyzers'))' != 'true'"> <!-- Taraz.Analyzers from source until its first NuGet release, which README Delivery switches to a GlobalPackageReference; its suite references it as a library -->
+        <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers/Taraz.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" />
+        <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers.CodeFixes/Taraz.Analyzers.CodeFixes.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" Condition="'$(DesignTimeBuild)' == 'true' or '$(BuildingInsideVisualStudio)' == 'true'" />
+        <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers.Rhino/Taraz.Analyzers.Rhino.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" Condition="'$(RhinoHost)' == 'true' or @(PackageReference->AnyHaveMetadataValue('Identity', 'RhinoCommon')) or @(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2')) or @(PackageReference->AnyHaveMetadataValue('Identity', 'Eto.Forms'))" />
+        <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers.Rhino.CodeFixes/Taraz.Analyzers.Rhino.CodeFixes.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" Condition="('$(DesignTimeBuild)' == 'true' or '$(BuildingInsideVisualStudio)' == 'true') and @(ProjectReference->AnyHaveMetadataValue('Filename', 'Taraz.Analyzers.Rhino'))" />
+    </ItemGroup>
+
+    <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Import Project="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers/buildTransitive/Taraz.Analyzers.targets" Condition="'$(IsRoslynComponent)' != 'true'" />
+    <Import Project="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers.Rhino/buildTransitive/Taraz.Analyzers.Rhino.targets" Condition="'$(IsRoslynComponent)' != 'true'" />
+</Project>

@@ -65,6 +65,7 @@
         <Features>$(Features);strict</Features>
         <GenerateDocumentationFile>true</GenerateDocumentationFile> <!-- Roslyn parses the comments IDE0005 reads only when it writes documentation -->
         <MeziantouAnalysisMode>all-errors</MeziantouAnalysisMode>
+        <CustomAfterDirectoryBuildTargets>$(RepositoryRoot).config/dotnet/Analyzers.targets</CustomAfterDirectoryBuildTargets> <!-- MSBuild imports it whether or not a project loads Directory.Build.targets, so file-based apps run the workspace analyzers too -->
         <NoWarn>$(NoWarn);NU5104</NoWarn> <!-- Packages below 1.0 pin prerelease dependencies -->
     </PropertyGroup>
 
