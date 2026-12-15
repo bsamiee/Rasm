@@ -1,0 +1,186 @@
+using System.Runtime.Versioning;
+using AppKit;
+using ObjCRuntime;
+using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.UI.Styling;
+using Rasm.UI.Editing;
+using Rasm.UI.Eto;
+using Rasm.UI.Eto.Panes;
+using Rasm.UI.Hosting;
+using Rasm.UI.Layout;
+using Rhino;
+using Rhino.ApplicationSettings;
+using Rhino.Display;
+using Rhino.UI;
+using SkiaSharp;
+using Wacton.Unicolour;
+
+namespace Rasm.RhinoCommon.UI.Panes;
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+internal sealed class ViewportArea : IDisposable {
+
+    // --- [STATE]
+
+    private sealed record Held(HashMap<Key, (RhinoView View, nint Content)> Views) {
+        internal HashMap<Key, (Unicolour Darkest, Unicolour Lightest)> Beneath { get; init; }
+        internal Seq<StageRegion> Regions { get; init; }
+        internal bool Moving { get; init; }
+    }
+
+    private static readonly (Unicolour Darkest, Unicolour Lightest) s_unread = (RhinoAppearance.Tone(System.Drawing.Color.Black), RhinoAppearance.Tone(System.Drawing.Color.White));
+
+    private readonly RhinoDoc _doc;
+    private readonly PaneHost _host;
+    private readonly Func<RhinoView, bool> _viewports;
+    private readonly IO<HashMap<Key, Point3d>> _targets;
+    private readonly Func<HostSignal, IO<bool>> _sent;
+    private readonly EnvIO _watched = EnvIO.New(token: CancellationToken.None);
+    private readonly Atom<Held> _held = Atom(new Held(HashMap<Key, (RhinoView View, nint Content)>()));
+
+    private ViewportArea(RhinoDoc doc, PaneHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets, Func<HostSignal, IO<bool>> sent) {
+        (_doc, _host, _viewports, _targets, _sent) = (doc, host, viewports, targets, sent);
+        Frames = new FramedPanes(doc, viewports, targets, sent);
+    }
+
+    internal FramedPanes Frames { get; }
+
+    // --- [LIFETIME]
+
+    internal static IO<ViewportArea> Open(RhinoDoc doc, PaneHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets, Func<HostSignal, IO<bool>> sent)
+        => from area in IO.lift(() => new ViewportArea(doc, host, viewports, targets, sent))
+           from covered in area.Covered
+           from watched in IO.lift(() => area.Watches.Run(area._watched))
+           select area;
+
+    public void Dispose() => Seq<IDisposable>(_watched, Frames).Iter(static held => held.Dispose());
+
+    // --- [STAGE]
+
+    internal IO<Stage> Staged(Stage measured)
+        => from held in _held.ValueIO
+           from active in IO.lift(() => Optional(_doc.Views.ActiveView).Bind(Of))
+           from targets in _targets
+           let regions = toSeq(measured.Regions.OrderByDescending(region => active == Some(region.Key))).Map(region => region with {
+               Occupied = region.Occupied + Occupied(held, region),
+               Beneath = Some(held.Beneath.Find(region.Key).IfNone(s_unread)),
+           }).Strict()
+           from kept in _held.SwapIO(prior => prior with { Regions = regions })
+           select measured with {
+               Regions = regions,
+               Moving = held.Moving,
+               Targets = active.Bind(key => held.Views.Find(key).Bind(view => regions.Find(region => region.Key == key).Map(region => (view.View, Region: region))))
+                   .Map(seat => targets.Map(target => At(seat.View, seat.Region, seat.View.ActiveViewport.WorldToClient(target))))
+                   .IfNone(HashMap<Key, SKPoint>()),
+           };
+
+    internal Option<(RhinoView View, StageRegion Region)> Region(Key key) {
+        Held held = _held.Value;
+        return held.Views.Find(key).Bind(view => held.Regions.Find(region => region.Key == key).Map(region => (view.View, region)));
+    }
+
+    internal Option<Key> Of(RhinoView view) => Some<Key>(new Key.Ordinal(view.RuntimeSerialNumber)).Filter(_held.Value.Views.ContainsKey);
+
+    internal static SKPoint At(RhinoView view, StageRegion region, Point2d client) {
+        float ratio = view.ClientRectangle.Width switch {
+            > 0 and var width => region.Frame.Width / width,
+            _ => 0f,
+        };
+        return new SKPoint(region.Frame.Left + (float)client.X * ratio, region.Frame.Top + (float)client.Y * ratio);
+    }
+
+    // --- [COVERS]
+
+    private IO<Unit> Covered
+        => from views in IO.lift(() => toSeq(_doc.Views.GetViewList(ViewTypeFilter.All)).Filter(view => !view.Floating && _viewports(view))
+               .Map(view => (Key: (Key)new Key.Ordinal(view.RuntimeSerialNumber), Seat: (View: view, Content: Content(view).IfNone(nint.Zero))))
+               .Strict())
+           let held = toHashMap(views)
+           from kept in _held.SwapIO(prior => prior with {
+               Views = held,
+               Beneath = held.Map(static seat => Shades(seat.View)),
+               Moving = views.Exists(static seat => seat.Seat.View.InDynamicViewChange),
+           })
+           from covered in _host switch {
+               PaneHost.AppKit appKit when OperatingSystem.IsMacOS() => Covering(appKit.Host, held),
+               PaneHost.Raster raster => raster.Host.Cover(RhinoEtoApp.MainWindowForDocument(_doc), held.Map(static seat => Logical(seat.View.ScreenRectangle))),
+               PaneHost.AppKit => unitIO,
+           }
+           select unit;
+
+    private IO<Unit> Watches
+        => from viewed in (Viewed(static handler => RhinoView.Create += handler, static handler => RhinoView.Create -= handler)
+                   + Viewed(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler))
+               .Within(_ => Covered, Delivery.Posted)
+           from moved in when(OperatingSystem.IsWindows(), Windowed).As()
+           from shaded in HostEvent.Of<DisplayModeChangedEventArgs>(static handler => DisplayPipeline.DisplayModeChanged += handler, static handler => DisplayPipeline.DisplayModeChanged -= handler)
+               .Choose(args => Optional(args.Viewport).Bind(viewport => Optional(viewport.ParentView)).Bind(view => Of(view).Map(key => (Key: key, View: view))))
+               .Within(seat => _held.SwapIO(prior => prior with { Beneath = prior.Beneath.AddOrUpdate(seat.Key, Shades(seat.View)) }).Bind(_ => Restaged))
+           from drawn in HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.DrawForeground += handler, static handler => DisplayPipeline.DrawForeground -= handler)
+               .Choose(args => Optional(args.Viewport.ParentView).Bind(Of))
+               .Choose(_ => Some(_held.Value.Views.Exists(static (_, seat) => seat.View.InDynamicViewChange)).Filter(moving => moving != _held.Value.Moving))
+               .Within(moving => _held.SwapIO(prior => prior with { Moving = moving }).Bind(_ => Restaged))
+           select unit;
+
+    private IO<Unit> Windowed
+        => from window in IO.lift(() => RhinoEtoApp.MainWindowForDocument(_doc))
+           from placed in (HostEvent.Of<EventArgs>(handler => window.LocationChanged += handler, handler => window.LocationChanged -= handler).Signal
+                   + HostEvent.Of<EventArgs>(handler => window.SizeChanged += handler, handler => window.SizeChanged -= handler).Signal
+                   + Viewed(static handler => RhinoView.Modified += handler, static handler => RhinoView.Modified -= handler).Signal)
+               .Within(_ => Covered, Delivery.Posted)
+           select unit;
+
+    private IO<Unit> Restaged => _host.Hosted.Stage.Bind(Staged).Bind(stage => _sent(new HostSignal.Staged(stage))).Map(static _ => unit);
+
+    private HostEvent<RhinoView> Viewed(Action<EventHandler<ViewEventArgs>> add, Action<EventHandler<ViewEventArgs>> remove)
+        => HostEvent.Of(add, remove).Choose(args => Optional(args.View).Filter(view => view.Document?.RuntimeSerialNumber == _doc.RuntimeSerialNumber));
+
+    // --- [READS]
+
+    private static unsafe Option<nint> Content(RhinoView view)
+        => Native.Value<nint>(view, content => HostNative.rasm_rhino_view_content_read(view.RuntimeSerialNumber, (void**)content)).ToOption();
+
+    [SupportedOSPlatform("macos")]
+    private static IO<Unit> Covering(AppKitPaneHost host, HashMap<Key, (RhinoView View, nint Content)> views)
+        => host.Cover(toHashMap(views.AsIterable().Choose(static seat => Optional(Runtime.GetNSObject<NSView>(seat.Value.Content, owns: false)).Map(content => (seat.Key, content)))));
+
+    private static Seq<SKRect> Occupied(Held held, StageRegion region)
+        => OperatingSystem.IsMacOS() switch {
+            true => held.Views.Find(region.Key).ToSeq().Bind(seat => Subviews(seat.Content, region.Frame)),
+            false => [],
+        };
+
+    [SupportedOSPlatform("macos")]
+    private static Seq<SKRect> Subviews(nint content, SKRect frame)
+        => Optional(Runtime.GetNSObject<NSView>(content, owns: false)).ToSeq().Bind(view => toSeq(view.Subviews)
+            .Map(subview => view.ConvertRectFromView(subview.Bounds, subview))
+            .Map(rect => SKRect.Create(
+                frame.Left + (float)rect.X,
+                frame.Top + (float)(view.IsFlipped switch {
+                    true => rect.Y,
+                    false => view.Bounds.Height - rect.Bottom,
+                }),
+                (float)rect.Width,
+                (float)rect.Height)));
+
+    private static (Unicolour Darkest, Unicolour Lightest) Shades(RhinoView view) {
+        DisplayPipelineAttributes mode = view.ActiveViewport.DisplayMode.DisplayAttributes;
+        mode.GetFill(out System.Drawing.Color topLeft, out System.Drawing.Color bottomLeft, out System.Drawing.Color topRight, out System.Drawing.Color bottomRight);
+        Seq<Unicolour> ranked = toSeq((mode.FillMode is DisplayPipelineAttributes.FrameBufferFillMode.SolidColor or DisplayPipelineAttributes.FrameBufferFillMode.Gradient2Color
+                    or DisplayPipelineAttributes.FrameBufferFillMode.Gradient4Color) switch {
+                        true => Seq(topLeft, bottomLeft, topRight, bottomRight),
+                        false => Seq(AppearanceSettings.ViewportBackgroundColor),
+                    })
+            .Add(mode.ObjectColor)
+            .Map(RhinoAppearance.Tone)
+            .OrderBy(static shade => shade.RelativeLuminance));
+        return (ranked[0], ranked[ranked.Count - 1]);
+    }
+
+    private static Eto.Drawing.RectangleF Logical(System.Drawing.Rectangle device) {
+        Eto.Drawing.RectangleF screened = new(device.X, device.Y, device.Width, device.Height);
+        return screened / Eto.Forms.Screen.FromRectangle(screened).LogicalPixelSize;
+    }
+}
