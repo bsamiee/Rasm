@@ -22,7 +22,7 @@ inline auto seeds_of(const std::filesystem::path& corpus) -> std::set<std::files
 }
 
 inline auto bytes_of(const std::filesystem::path& seed) -> std::vector<std::uint8_t> {
-    const std::unique_ptr<std::FILE, std::constant_wrapper<std::fclose>> file{std::fopen(seed.c_str(), "rb")};
+    const std::unique_ptr<std::FILE, decltype([](std::FILE* held) static { std::fclose(held); })> file{std::fopen(seed.c_str(), "rb")};
     std::error_code unsized;
     const auto size = std::filesystem::file_size(seed, unsized);
     std::vector<std::uint8_t> bytes(file && !unsized ? size : 0U);
