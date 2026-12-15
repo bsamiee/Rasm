@@ -25,12 +25,12 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
         Func<T, string> named = Named.IfNone(() => paths.Map<Func<T, string>>(static held => held.Read).IfNone(static () => static value => Item<T>.Named(unit, value).Name));
         FileRules rules = Value.Domain switch {
             Domain<T>.File { Rules: var held } => held,
-            Domain<T>.Any or Domain<T>.Measured or Domain<T>.Offered or Domain<T>.Text => new FileRules(FileChoice.Open),
+            Domain<T>.Any or Domain<T>.Measured or Domain<T>.Offered or Domain<T>.Text => new FileRules(typeof(T).IsAssignableTo(typeof(DirectoryInfo)) ? FileChoice.Folder : FileChoice.Open),
         };
         Option<Part> picker = Pick.Map<Part>(pick => new Part.Press(frame => pick(frame).Bind(picked => picked.Match(
                 Some: value => Value.Write(EditPhase.Commit, value),
                 None: static () => IO.pure(unit)))))
-            || paths.Map<Part>(held => new Part.Browse(rules, Value.Value.Map(named), chosen => IO.lift(() => held.Written(chosen)).Bind(value => Value.Write(EditPhase.Commit, value))));
+            || paths.Map<Part>(held => new Part.Browse(rules, Value.Value.Map(held.Read), chosen => IO.lift(held.Written(chosen)).Bind(value => Value.Write(EditPhase.Commit, value))));
         View shown = paths.Match(
             Some: held => new TextField(Controls.Form.Focused(Value, Value.Key, Value.Name,
                 value => Some(Form == ControlForm.Path ? held.Read(value) : Path.GetFileName(Path.TrimEndingDirectorySeparator(held.Read(value)))),
@@ -47,10 +47,12 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
             Style = new(StyleRole.Field) { States = Reading.Marks(Value) },
             Sizing = BoxSizing.Content with { Width = Sizing.Fill },
             Behavior = Behavior.None with {
-                Drop = paths.Filter(_ => Value.Settable).Map(held => Drop.Of<Transfer.Files>((dropped, _, _) => dropped.Entries.Head
-                    .ToFin(Fault.Of(UIReason.Missing, dropped))
-                    .Bind(entry => held.Written(entry.FullName))
-                    .Map(value => Value.Write(EditPhase.Commit, value)))),
+                Drop = paths.Filter(_ => Value.Settable).Map(held => new Drop((transfer, _, _) => (transfer switch {
+                    Transfer.Files { Entries: [var entry, ..] } => held.Written(entry.FullName),
+                    Transfer.Text { Value: var text } => held.Written(text.Trim()),
+                    Transfer.Files files => Fault.Of(UIReason.Missing, files),
+                    Transfer.Keys or Transfer.Color => Fault.Of(UIReason.Unfit, transfer),
+                }).Map(value => Value.Write(EditPhase.Commit, value)))),
             },
             Spoken = Accessible.Derived with { Label = Value.Name, Help = Value.Help, Value = Value.Value.Map(value => (AccessValue)new AccessValue.Text(named(value))) },
         };

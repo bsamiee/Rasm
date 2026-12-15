@@ -8,7 +8,6 @@ using Rasm.UI.Media;
 using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
-using Wacton.Unicolour;
 
 namespace Rasm.UI.Controls;
 
@@ -47,27 +46,14 @@ public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
 
     private View Stopped(Key key)
         => new View.Opening(
-            new View.Layers { Style = new(StyleRole.Stop) { States = Chosen.Exists(chosen => chosen.Value.Exists(held => held.Holds(key))) ? [StyleState.Chosen] : [] } },
+            new View.Layers { Style = new(StyleRole.Stop) { States = Chosen.Bind(static chosen => chosen.Value).Exists(held => held.Holds(key)) ? [StyleState.Chosen] : [] } },
             new Lazy<View>(() => new ColorBar(Form.Focused(Value, key.Under(Value.Key), Value.Name,
-                ramp => Indexed(key).Bind(ramp.Stops.At).Bind(static stop => Fixed(stop.Color)),
-                (ramp, color) => FinSucc(ramp.WithStops(ramp.Stops.Map((stop, index) => Indexed(key) == Some(index) ? stop with { Color = new ColorValue.Fixed(color) } : stop))))) {
+                ramp => ramp.Stops.At(key).Bind(static stop => stop.Color.Literal),
+                (ramp, color) => FinSucc(ramp.WithStops(ramp.Stops.Map((stop, index) => Grips.Keyed(index) == key ? stop with { Color = new ColorValue.Fixed(color) } : stop))))) {
                 Form = ControlForm.Wheel,
             })) {
             Trigger = new Trigger.Press(),
         };
 
     private static View Painted(ColorRamp ramp) => ColorBar.Patched([new Material.Gradient(ramp, new GradientShape.Linear(0f))]);
-
-    private static Option<int> Indexed(Key key)
-        => key switch {
-            Key.Ordinal { Index: var index } => Some((int)index),
-            Key.Named or Key.Handle or Key.Path => None,
-        };
-
-    private static Option<Unicolour> Fixed(ColorValue color)
-        => color switch {
-            ColorValue.Fixed { Color: var held } => Some(held),
-            ColorValue.Ground or ColorValue.Ink or ColorValue.Fill or ColorValue.Hue or ColorValue.Current or ColorValue.Data or ColorValue.Mixed or ColorValue.Contrasting
-                or ColorValue.Relative => None,
-        };
 }

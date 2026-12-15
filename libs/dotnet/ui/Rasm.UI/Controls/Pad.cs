@@ -22,12 +22,15 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
     // --- [DRAWING]
 
     public override View Drawn(Context context) {
+        Seq<View> ground = Behind.Add(new View.Mark(new Figure.Region()) { Style = new(StyleRole.Well) });
         View shown = Value switch {
-            Bound<UnitPoint> point => Planar(new Part.Drag<UnitPoint>(point, Grips.Point)),
-            Bound<UnitLine> line => Planar(new Part.Drag<UnitLine>(line, Grips.Line)),
-            Bound<UnitRect> rect => Planar(new Part.Drag<UnitRect>(rect, Grips.Rect(None))),
+            Bound<UnitPoint> point => new Part.Drag<UnitPoint>(point, Grips.Point).Drawn(PlotPlane.Cartesian.Unit, ground),
+            Bound<UnitLine> line => new Part.Drag<UnitLine>(line, Grips.Line).Drawn(PlotPlane.Cartesian.Unit, ground),
+            Bound<UnitRect> rect => new Part.Drag<UnitRect>(rect, Grips.Rect(None)).Drawn(PlotPlane.Cartesian.Unit, ground),
             _ => Numbers<T>.Derived.Match(
-                Some: numbers => Form == ControlForm.Sphere ? Sphere(numbers) : Paired(numbers, Numbers<T>.Scaled(Value.Domain)),
+                Some: numbers => Form == ControlForm.Sphere
+                    ? new Part.Drag<T>(Value, Directed(numbers)).Drawn(s_sphere, ground)
+                    : new Part.Drag<T>(Value, Paired(numbers, Numbers<T>.Scaled(Value.Domain))).Drawn(PlotPlane.Cartesian.Unit, ground),
                 None: () => new Reading<T>(Value).Drawn(context)),
         };
         return shown with {
@@ -37,20 +40,22 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
         };
     }
 
-    private View Planar<TValue>(Part.Drag<TValue> drag) where TValue : notnull
-        => drag.Drawn(PlotPlane.Cartesian.Unit, Behind.Add(new View.Mark(new Figure.Region()) { Style = new(StyleRole.Well) }));
+    // --- [GRIPS]
 
-    private View Paired(Numbers<T> numbers, Scale scale)
-        => new Part.Drag<T>(Value, Grips.Fixed(toSeq(Range(0, Value.Value.Map(value => numbers.Read(value).Count / 2).IfNone(1))).Map(pair => Lens<T, Vector2>.New(
-            value => Placed(numbers.Read(value), pair, scale),
+    private Grips<T> Paired(Numbers<T> numbers, Scale scale)
+        => Grips.Fixed(toSeq(Range(0, Value.Value.Map(value => numbers.Read(value).Count / 2).IfNone(1))).Map(pair => Lens<T, Vector2>.New(
+            value => numbers.Read(value).Skip(2 * pair).Map(number => (float)scale.Share(number)) switch {
+                [var x, var y, ..] => new Vector2(x, y),
+                _ => new Vector2((float)scale.Share(scale.Origin)),
+            },
             at => value => numbers.Written(value, numbers.Read(value).Map((held, index) => (index - 2 * pair) switch {
                 0 => scale.Moved(scale.Ends.Low, at.X, Gear.Normal),
                 1 => scale.Moved(scale.Ends.Low, at.Y, Gear.Normal),
                 _ => held,
-            })).IfFail(value))))).Drawn(PlotPlane.Cartesian.Unit, Behind.Add(new View.Mark(new Figure.Region()) { Style = new(StyleRole.Well) }));
+            })).IfFail(value))));
 
-    private View Sphere(Numbers<T> numbers)
-        => new Part.Drag<T>(Value, Grips.Fixed(Lens<T, Vector2>.New(
+    private static Grips<T> Directed(Numbers<T> numbers)
+        => Grips.Fixed(Lens<T, Vector2>.New(
             value => numbers.Read(value) switch {
                 [var x, var y, ..] => new Vector2((float)((double.Atan2(y, x) / double.Tau + 1d) % 1d), (float)double.Min(double.Hypot(x, y), 1d)),
                 _ => Vector2.Zero,
@@ -63,8 +68,5 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
                     _ => axis,
                 })).IfFail(value),
                 _ => value,
-            }))).Drawn(s_sphere, Behind.Add(new View.Mark(new Figure.Region()) { Style = new(StyleRole.Well) }));
-
-    private static Vector2 Placed(Seq<double> held, int pair, Scale scale)
-        => new((float)scale.Share(held.At(2 * pair).IfNone(scale.Origin)), (float)scale.Share(held.At((2 * pair) + 1).IfNone(scale.Origin)));
+            }));
 }
