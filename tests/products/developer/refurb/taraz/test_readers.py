@@ -199,6 +199,13 @@ CASES = frozendict(
             def leave_Name(self, node: object) -> object:
                 return node
 
+        class _Reader:
+            def measured(self, value: float) -> float:
+                return value * 2.0
+
+        READ = _Reader()
+        __all__ = ["READ", "boxed"]
+
         def boxed(host: Any) -> tuple[object, ...]:
             _Visitor().visit(ast.parse("x"))
             host(_Callbacks())
