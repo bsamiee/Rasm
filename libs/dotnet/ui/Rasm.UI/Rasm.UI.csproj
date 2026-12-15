@@ -8,11 +8,17 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Compiler">
+        <PackageReference Include="PolySharp" PrivateAssets="all" />
+    </ItemGroup>
+
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="LanguageExt.Streaming" />
     </ItemGroup>
 
     <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="PolyType" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
     </ItemGroup>
 
@@ -23,6 +29,10 @@
     <ItemGroup Label="Memory and Concurrency">
         <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="CommunityToolkit.HighPerformance" />
+    </ItemGroup>
+
+    <ItemGroup Label="Quantities">
+        <PackageReference Include="UnitsNet" />
     </ItemGroup>
 
     <ItemGroup Label="Mathematics">
@@ -61,8 +71,13 @@
         <PackageReference Include="Markdig" />
     </ItemGroup>
 
+    <ItemGroup Label="Parsing">
+        <PackageReference Include="NCalc" />
+    </ItemGroup>
+
     <ItemGroup Label="User Interface">
         <PackageReference Include="IconPacks.Lucide" />
+        <PackageReference Include="MessageFormat" />
         <PackageReference Include="SkiaSharp" />
         <PackageReference Include="SkiaSharp.NativeAssets.Linux" />
         <PackageReference Include="SkiaSharp.Resources" />
@@ -77,7 +92,7 @@
         <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
     </ItemGroup>
 
-    <ItemGroup Label="Benchmark Access">
-        <InternalsVisibleTo Include="$(AssemblyName).Benchmarks" />
+    <ItemGroup Label="Messages">
+        <EmbeddedResource Include="messages/*.json" LogicalName="messages/%(Filename)%(Extension)" />
     </ItemGroup>
 </Project>

@@ -69,6 +69,7 @@
 
     <ItemGroup Label="Test Access">
         <InternalsVisibleTo Include="$(TestAssemblyName)" Condition="!$(AssemblyName.EndsWith('.Tests'))" />
+        <InternalsVisibleTo Include="$(AssemblyName).Benchmarks" Condition="!$(AssemblyName.EndsWith('.Benchmarks'))" />
     </ItemGroup>
 
     <ItemGroup Label="Package Files" Condition="'$(IsPackable)' == 'true'">

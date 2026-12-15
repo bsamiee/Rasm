@@ -11,6 +11,7 @@ public sealed partial class UIReason : IFaultReason {
     public static readonly UIReason Repeated = new("appears more than once");
     public static readonly UIReason Unreadable = new("cannot be read");
     public static readonly UIReason Refused = new("refused by the renderer");
+    public static readonly UIReason Unfit = new("does not fit");
 
     public string Message { get; }
 }

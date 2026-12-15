@@ -81,6 +81,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Domain Modeling">
+        <PackageVersion Include="PolyType"                                                Version="2.0.0-rc.4" />                        <!-- Shapes of records, unions, enums, and collections read by reflection or generated at build -->
         <PackageVersion Include="Riok.Mapperly"                                           Version="5.0.0-next.14" />                     <!-- Source-generated mapping between domain types and host or wire types, unmapped members reported at compile time -->
         <PackageVersion Include="Thinktecture.Runtime.Extensions"                         Version="11.0.0-beta02" />                     <!-- Smart enums, value objects, and unions with generated factories, equality, and exhaustive switches -->
         <PackageVersion Include="Thinktecture.Runtime.Extensions.EntityFrameworkCore10"   Version="11.0.0-beta02" />                     <!-- EF Core value converters storing smart enums and value objects as their keys -->
