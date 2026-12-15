@@ -4,13 +4,13 @@ using CoreGraphics;
 using Foundation;
 using ObjCRuntime;
 using Rasm.UI.Input;
-using SkiaSharp;
 
 namespace Rasm.UI.Eto.Input;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-[SupportedOSPlatform("macos"), Register("RasmAppKitTextInput")]
+[SupportedOSPlatform("macos")]
+[Register("RasmAppKitTextInput")]
 internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 
     // --- [STATE]
@@ -54,7 +54,7 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
                 from held in _held
                 from window in Optional(held.Pane.Window)
                 let at = session.Bounds((int)characterRange.Location, (int)(characterRange.Location + characterRange.Length))
-                select window.ConvertRectToScreen(held.Pane.ConvertRectToView(new CGRect(at.Left, at.Top, at.Width, at.Height), null))).IfNone(CGRect.Empty);
+                select window.ConvertRectToScreen(held.Pane.ConvertRectToView(new CGRect(at.Left, at.Top, at.Width, at.Height), aView: null))).IfNone(CGRect.Empty);
     }
 
     public nuint GetCharacterIndex(CGPoint point) => (nuint)NSRange.NotFound;
@@ -65,12 +65,13 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 
     public void InsertText(NSObject text, NSRange replacementRange) {
         _settled = true;
-        ignore(Sent(new InputEvent.Inserted(Written(text)) {
+        ignore(Written(text).Map(written => Sent(new InputEvent.Inserted(written) {
             Replaced = replacementRange.Location == NSRange.NotFound ? None : Some(((int)replacementRange.Location, (int)(replacementRange.Location + replacementRange.Length))),
-        }));
+        })));
     }
 
-    public void SetMarkedText(NSObject text, NSRange selectedRange, NSRange replacementRange) => ignore(Sent(new InputEvent.Composed(Written(text), (int)selectedRange.Location)));
+    public void SetMarkedText(NSObject text, NSRange selectedRange, NSRange replacementRange)
+        => ignore(Written(text).Map(written => Sent(new InputEvent.Composed(written, (int)selectedRange.Location))));
 
     public void UnmarkText() {
         _settled = true;
@@ -81,11 +82,11 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
     public void Commanded(Selector _)
         => _held.Iter(static held => Optional(NSApplication.SharedApplication.CurrentEvent).Filter(static pressed => pressed.Type is NSEventType.KeyDown).Iter(pressed => ignore(held.Struck(pressed))));
 
-    private static string Written(NSObject text)
+    private static Option<string> Written(NSObject text)
         => Optional(text switch {
             NSAttributedString attributed => attributed.Value,
             _ => text.ToString(),
-        }).IfNone("");
+        });
 
     private bool Sent(InputEvent input) => _held.Exists(held => held.Sent(input));
 }

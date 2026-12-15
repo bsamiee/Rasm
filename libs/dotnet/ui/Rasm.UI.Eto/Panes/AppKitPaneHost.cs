@@ -36,7 +36,7 @@ public sealed class AppKitPaneHost : IPaneHost {
     private readonly IDisposable _appearing;
     private readonly NSObject _monitored;
     private readonly NSObject _resigned;
-    private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(false);
+    private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
     private HashMap<Key, (AppKitPaneView View, PanePlane Plane, int Order)> _panes;
     private HashMap<(PaintDevice Device, bool Extended), Painter> _painters;
     private HashMap<Key, (NSPanel Panel, AppKitHostView View)> _floated;
@@ -78,7 +78,7 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     private AppKitHostView Staging => _covered.Map(static held => held.View).IfNone(_docked);
 
-    private Option<Key> Keyboard => _entering || _focused || toSeq(_panes.OrderByDescending(static held => held.Value.Order)).Head.Map(static held => held.Key);
+    private Option<Key> Keyboard => _entering || _focused || toSeq(_panes.AsIterable().OrderByDescending(static held => held.Value.Order)).Head.Map(static held => held.Key);
 
     private Seq<AppKitHostView> Seats => toSeq(_floated.Values).Map(static held => held.View) + _covered.Map(static held => held.View).ToSeq() + Seq(_docked);
 
@@ -137,7 +137,7 @@ public sealed class AppKitPaneHost : IPaneHost {
             SKRect.Create((float)bounds.Width, (float)bounds.Height),
             Optional(staging.Window).Map(static window => (float)window.BackingScaleFactor).IfNone(static () => (float)NSScreen.MainScreen.BackingScaleFactor)) {
             Panel = _covered.Bind(_ => PaneHost.Edged(Flat(bounds), Flat(Across(_docked, _docked.Bounds, staging)))),
-            Regions = _covered.ToSeq().Bind(static held => toSeq(held.Views)
+            Regions = _covered.ToSeq().Bind(static held => toSeq(held.Views.AsIterable())
                 .Filter(static view => Optional(view.Value.Window).IsSome)
                 .Map(view => new StageRegion(view.Key, Flat(held.View.ConvertRectFromView(view.Value.Bounds, view.Value))))).Strict(),
             Window = Docked.Parent is Window,
@@ -147,12 +147,12 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     private static SKRect Flat(CGRect rect) => SKRect.Create((float)rect.X, (float)rect.Y, (float)rect.Width, (float)rect.Height);
 
-    private static CGRect Across(NSView from, CGRect rect, NSView to)
-        => (from source in Optional(from.Window)
-            from target in Optional(to.Window)
+    private static CGRect Across(NSView origin, CGRect rect, NSView destination)
+        => (from source in Optional(origin.Window)
+            from target in Optional(destination.Window)
             where !ReferenceEquals(source, target)
-            select to.ConvertRectFromView(target.ConvertRectFromScreen(source.ConvertRectToScreen(from.ConvertRectToView(rect, null))), null))
-           .IfNone(() => to.ConvertRectFromView(rect, from));
+            select destination.ConvertRectFromView(target.ConvertRectFromScreen(source.ConvertRectToScreen(origin.ConvertRectToView(rect, aView: null))), aView: null))
+           .IfNone(() => destination.ConvertRectFromView(rect, origin));
 
     private AppKitHostView Seated(Key key, PanePlane plane)
         => plane.Switch(
@@ -164,7 +164,7 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     private Unit Stacked()
         => Seats.Iter(seat => {
-            Seq<AppKitPaneView> seated = toSeq(_panes.OrderBy(static held => held.Value.Order)).Filter(held => ReferenceEquals(Seated(held.Key, held.Value.Plane), seat)).Map(static held => held.Value.View);
+            Seq<AppKitPaneView> seated = toSeq(_panes.AsIterable().OrderBy(static held => held.Value.Order)).Filter(held => ReferenceEquals(Seated(held.Key, held.Value.Plane), seat)).Map(static held => held.Value.View);
             seat.Content.Subviews = [.. seated.Bind(static pane => pane.Layers)];
             seat.Spaced(seated.Map(static pane => pane.Spacing).Max(0f));
         });
@@ -173,7 +173,7 @@ public sealed class AppKitPaneHost : IPaneHost {
         AppKitHostView staging = Staging;
         SKRect area = pane.Area;
         CGRect rect = new(area.Left, area.Top, area.Width, area.Height);
-        _floated.Find(key).Iter(held => Optional(staging.Window).Iter(window => held.Panel.SetFrame(window.ConvertRectToScreen(staging.ConvertRectToView(rect, null)), display: true)));
+        _floated.Find(key).Iter(held => Optional(staging.Window).Iter(window => held.Panel.SetFrame(window.ConvertRectToScreen(staging.ConvertRectToView(rect, aView: null)), display: true)));
         return (from seat in Optional(pane.Root.Superview)
                 from window in Optional(seat.Window)
                 select pane.Laid(Across(staging, rect, seat), (float)window.BackingScaleFactor)).IfNone(unit);
@@ -183,10 +183,9 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer) => IO.lift(() => ignore(_answer = answer));
 
-    public IO<Unit> Run(bool frames)
-        => IO.lift(() => Seats.Iter(seat => ignore(seat.Running(frames))));
+    public IO<Unit> Run(bool frames) => IO.lift(() => Seats.Iter(seat => ignore(seat.Running(frames))));
 
-    internal bool Sent(HostSignal signal) => _answer(signal).RunSafe().IfFail(false);
+    internal bool Sent(HostSignal signal) => _answer(signal).RunSafe().IfFail(alternative: false);
 
     internal Unit Ticked(double target) {
         bool fresh = target > _ticked;
@@ -229,12 +228,12 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     internal Option<NSResponder> Covered(AppKitPaneView pane, NSEvent theEvent) {
         CGPoint windowed = theEvent.Type switch {
-            NSEventType.KeyDown or NSEventType.KeyUp or NSEventType.FlagsChanged => pane.ConvertPointToView(new CGPoint(pane.Bounds.X + (pane.Bounds.Width / 2), pane.Bounds.Y + (pane.Bounds.Height / 2)), null),
+            NSEventType.KeyDown or NSEventType.KeyUp or NSEventType.FlagsChanged => pane.ConvertPointToView(new CGPoint(pane.Bounds.X + pane.Bounds.Width / 2, pane.Bounds.Y + pane.Bounds.Height / 2), aView: null),
             _ => theEvent.LocationInWindow,
         };
         return (_floated.Exists(held => pane.IsDescendantOf(held.Value.View)), _covered.Filter(held => pane.IsDescendantOf(held.View))) switch {
             (true, _) => None,
-            (false, { IsSome: true } covered) => covered.Bind(held => toSeq(held.Views.Values).Find(view => view.Bounds.Contains(view.ConvertPointFromView(windowed, null)))).Map(static NSResponder (view) => view),
+            (false, { IsSome: true } covered) => covered.Bind(held => toSeq(held.Views.Values).Find(view => view.Bounds.Contains(view.ConvertPointFromView(windowed, aView: null)))).Map(static NSResponder (view) => view),
             (false, _) => Optional(_docked.Superview).Map(static NSResponder (view) => view),
         };
     }
@@ -316,16 +315,17 @@ public sealed class AppKitPaneHost : IPaneHost {
             docked: static state => state.Host.Kept(state.Opened),
             above: static state => state.Host.Kept(state.Opened),
             window: static state => Optional(state.Host.Staging.Window).ToFin(Fault.Of(UIReason.Refused, state.Opened.Pane)).Bind(parent => {
-                NSPanel panel = new(CGRect.Empty, NSWindowStyle.Borderless | NSWindowStyle.NonactivatingPanel, NSBackingStore.Buffered, deferCreation: true) {
-                    IsOpaque = false, BackgroundColor = NSColor.Clear, HasShadow = false, ReleasedWhenClosed = false,
+                NSPanel panel = new(CGRect.Empty, NSWindowStyle.NonactivatingPanel, NSBackingStore.Buffered, deferCreation: true) {
+                    IsOpaque = false, BackgroundColor = NSColor.Clear, HasShadow = false,
                 };
+                panel.ReleaseWhenClosed(value: false);
                 AppKitHostView seat = new(state.Host);
                 panel.ContentView = seat;
                 parent.AddChildWindow(panel, NSWindowOrderingMode.Above);
                 state.Host._floated = state.Host._floated.AddOrUpdate(state.Opened.Pane, (panel, seat));
                 return state.Host.Kept(state.Opened);
             }),
-            framed: static state => FinFail<Unit>(Fault.Of(UIReason.Refused, state.Opened.Plane)));
+            framed: static Fin<Unit> (state) => Fault.Of(UIReason.Refused, state.Opened.Plane));
 
     private Fin<Unit> Kept(PaneChange.Opened opened) {
         AppKitPaneView pane = new(this, opened.Pane);
@@ -335,7 +335,7 @@ public sealed class AppKitPaneHost : IPaneHost {
     }
 
     private Unit Responding()
-        => (_entering || _focused).Bind(key => _panes.Find(key)).Match(
+        => (_entering || _focused).Bind(_panes.Find).Match(
             Some: held => Optional(held.View.Window).Iter(window => {
                 _rested = _rested || Optional(window.FirstResponder).Filter(static responder => responder is not AppKitPaneView);
                 ignore(window.MakeFirstResponder(held.View));
@@ -418,7 +418,7 @@ public sealed class AppKitPaneHost : IPaneHost {
     public void Dispose()
         => ignore(when(!_disposed, toSeq(_panes.Values).Traverse(static held => held.View.Released).As().Bind(_ => IO.lift(() => {
             _disposed = true;
-            _answer = static _ => IO.pure(false);
+            _answer = static _ => IO.pure(value: false);
             NSEvent.RemoveMonitor(_monitored);
             _resigned.Dispose();
             _appearing.Dispose();
@@ -433,9 +433,9 @@ public sealed class AppKitPaneHost : IPaneHost {
                 held.View.Dispose();
                 held.Panel.Dispose();
             });
-            (_panes, _floated, _covered) = (_panes.Clear(), _floated.Clear(), None);
+            (_panes, _floated, _covered) = ([], [], None);
             _painters.Iter(static (_, painter) => painter.Dispose());
-            _painters = _painters.Clear();
+            _painters = [];
             Transfer.Dispose();
             Shaping.Dispose();
             Docked.Dispose();

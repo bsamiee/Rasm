@@ -36,12 +36,12 @@ internal static class AppKitAppearance {
 
     internal static IO<HostAppearance> Read(NSView view, Shaping shaping)
         => IO.lift(() => {
-            Option<Palette> palette = None;
-            view.EffectiveAppearance.PerformAsCurrentDrawingAppearance(() => palette = new Palette(Tone(NSColor.WindowBackground), Tone(NSColor.Label), Tone(NSColor.ControlAccent)));
+            Lazy<Palette> palette = new(static () => new Palette(Tone(NSColor.WindowBackground), Tone(NSColor.Label), Tone(NSColor.ControlAccent)));
+            view.EffectiveAppearance.PerformAsCurrentDrawingAppearance(() => ignore(palette.Value));
             using NSTextField probe = new();
             float height = (float)probe.FittingSize.Height;
             NSWorkspace workspace = NSWorkspace.SharedWorkspace;
-            return palette.ToFin(Fault.Of(UIReason.Refused, view.EffectiveAppearance.Name)).Map(colors => Optional(view.Window).Bind(static window => Optional(window.Screen)).Fold(
+            return guard<Error>(palette.IsValueCreated, () => Fault.Of(UIReason.Refused, view.EffectiveAppearance.Name)).ToFin().Map(_ => palette.Value).Map(colors => Optional(view.Window).Bind(static window => Optional(window.Screen)).Fold(
                 new HostAppearance(
                     colors,
                     new TextFace { Family = Optional(NSFont.SystemFontOfSize(NSFont.SystemFontSize)).Map(static font => font.FamilyName) },

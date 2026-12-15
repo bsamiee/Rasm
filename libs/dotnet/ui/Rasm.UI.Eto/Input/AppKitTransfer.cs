@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.Versioning;
 using AppKit;
 using CoreGraphics;
@@ -11,15 +12,16 @@ namespace Rasm.UI.Eto.Input;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-[SupportedOSPlatform("macos"), Register("RasmAppKitTransfer")]
+[SupportedOSPlatform("macos")]
+[Register("RasmAppKitTransfer")]
 internal sealed class AppKitTransfer : NSObject, INSDraggingSource {
 
     // --- [STATE]
 
-    private static readonly string s_text = NSPasteboard.NSPasteboardTypeString.ToString();
-    private static readonly string s_file = NSPasteboard.NSPasteboardTypeFileUrl.ToString();
-    private static readonly string s_color = NSPasteboard.NSPasteboardTypeColor.ToString();
-    private static readonly string s_drag = NSPasteboard.NSPasteboardNameDrag.ToString();
+    private static readonly string s_text = Named(NSPasteboardType.String.GetConstant());
+    private static readonly string s_file = Named(NSPasteboardType.FileUrl.GetConstant());
+    private static readonly string s_color = Named(NSPasteboardType.Color.GetConstant());
+    private static readonly string s_drag = Named(NSPasteboardName.Drag.GetConstant());
 
     private readonly string _kind = new NSUuid().AsString();
     private HashMap<string, Transfer> _carried;
@@ -30,17 +32,21 @@ internal sealed class AppKitTransfer : NSObject, INSDraggingSource {
 
     internal string[] Kinds => [_kind, s_text, s_file, s_color];
 
+    private static string Named(NSString? constant) => constant?.ToString() ?? throw new UnreachableException();
+
     // --- [PASTEBOARD]
 
     internal Unit Written(NSPasteboard board, Transfer transfer) {
+        (Seq<(string Kind, string Value)> strings, Seq<INSPasteboardWriting> objects) = Contents(board.Name, transfer);
         ignore(board.ClearContents());
-        return ignore(board.WriteObjects([.. Writers(board.Name, transfer)]));
+        strings.Iter(row => ignore(board.SetStringForType(row.Value, row.Kind)));
+        return ignore(board.WriteObjects([.. objects]));
     }
 
     internal Option<Transfer> Read(NSPasteboard board)
         => Seq<(string Kind, Func<NSPasteboard, Option<Transfer>> Decoded)>(
                 (_kind, held => _carried.Find(held.Name)),
-                (s_file, static held => new Transfer.Files(toSeq(held.ReadObjectsForClasses([new Class(typeof(NSUrl))], null)).Choose(static read => Optional(read as NSUrl))
+                (s_file, static held => new Transfer.Files(toSeq(held.ReadObjectsForClasses([new Class(typeof(NSUrl))], options: null)).Choose(static read => Optional(read as NSUrl))
                     .Filter(static url => url.IsFileUrl).Choose(static url => Optional(url.Path))
                     .Map(static FileSystemInfo (path) => Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path)).Strict())),
                 (s_color, static held => Optional(NSColor.FromPasteboard(held)).Map(static Transfer (color) => new Transfer.Color(AppKitAppearance.Tone(color)))),
@@ -48,26 +54,27 @@ internal sealed class AppKitTransfer : NSObject, INSDraggingSource {
             .Find(row => board.Types.Contains(row.Kind, StringComparer.Ordinal))
             .Bind(row => row.Decoded(board));
 
-    private Seq<INSPasteboardWriting> Writers(string board, Transfer transfer) {
+    private (Seq<(string Kind, string Value)> Strings, Seq<INSPasteboardWriting> Objects) Contents(string board, Transfer transfer) {
         _carried = _carried.AddOrUpdate(board, transfer);
         return transfer switch {
-            Transfer.Keys => [Itemized(_kind, _kind)],
-            Transfer.Text text => [Itemized(s_text, text.Value)],
-            Transfer.Files files => files.Entries.Map(static INSPasteboardWriting (entry) => NSUrl.FromFilename(entry.FullName)),
-            Transfer.Color color => [AppKitAppearance.Tint(color.Value)],
+            Transfer.Keys => ([(_kind, _kind)], []),
+            Transfer.Text text => ([(s_text, text.Value)], []),
+            Transfer.Files files => ([], files.Entries.Map(static INSPasteboardWriting (entry) => NSUrl.FromFilename(entry.FullName))),
+            Transfer.Color color => ([], [AppKitAppearance.Tint(color.Value)]),
         };
     }
 
-    private static NSPasteboardItem Itemized(string kind, string value) {
+    private static NSPasteboardItem Itemized((string Kind, string Value) row) {
         NSPasteboardItem item = new();
-        ignore(item.SetStringForType(value, kind));
+        ignore(item.SetStringForType(row.Value, row.Kind));
         return item;
     }
 
     // --- [DRAGGING]
 
-    internal NSDraggingItem[] Items(PaneChange.Lifted lifted, Option<NSImage> preview)
-        => [.. Writers(s_drag, lifted.Transfer).Map(writer => {
+    internal NSDraggingItem[] Items(PaneChange.Lifted lifted, Option<NSImage> preview) {
+        (Seq<(string Kind, string Value)> strings, Seq<INSPasteboardWriting> objects) = Contents(s_drag, lifted.Transfer);
+        return [.. (strings.Map(static INSPasteboardWriting (row) => Itemized(row)) + objects).Map(writer => {
             NSDraggingItem item = new(writer);
             (from image in preview
              from pictured in lifted.Preview
@@ -76,12 +83,14 @@ internal sealed class AppKitTransfer : NSObject, INSDraggingSource {
                 None: () => item.DraggingFrame = new CGRect(lifted.At.X, lifted.At.Y, 1, 1));
             return item;
         })];
+    }
 
     [Export("draggingSession:sourceOperationMaskForDraggingContext:")]
-    public NSDragOperation Masked(NSDraggingSession _, NSDraggingContext context)
-        => context switch {
-            NSDraggingContext.WithinApplication => NSDragOperation.Copy | NSDragOperation.Move | NSDragOperation.Generic,
-            _ => NSDragOperation.Copy,
+    public NSDragOperation Masked(NSDraggingSession session, NSDraggingContext context)
+        => (context, _carried.Find(session.DraggingPasteboard.Name).Exists(static carried => carried is Transfer.Keys)) switch {
+            (NSDraggingContext.WithinApplication, _) => NSDragOperation.Copy | NSDragOperation.Move | NSDragOperation.Generic,
+            (NSDraggingContext.OutsideApplication, true) => NSDragOperation.None,
+            (NSDraggingContext.OutsideApplication, false) => NSDragOperation.Copy,
         };
 
     [Export("draggingSession:endedAtPoint:operation:")]

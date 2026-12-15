@@ -5,7 +5,6 @@ using CoreGraphics;
 using Foundation;
 using ObjCRuntime;
 using Rasm.UI.Hosting;
-using Rasm.UI.Media;
 using Rasm.UI.Styling;
 using SkiaSharp;
 
@@ -33,12 +32,15 @@ internal sealed class AppKitBackdrop : IDisposable {
     private Option<(NSGlassEffectView Glass, SKRect Frame)> Embedded
         => _views.Head.Filter(_ => _views.Count is 1).Bind(static held => Optional(held.View as NSGlassEffectView).Map(glass => (glass, held.Shape.Frame)));
 
-    internal static AppKitBackdrop Made(Seq<BackdropShape> shapes)
-        => new(shapes.Choose(static shape => (shape.Backdrop switch {
+    internal static Option<AppKitBackdrop> Made(Seq<BackdropShape> shapes)
+        => shapes.Choose(static shape => (shape.Backdrop switch {
             Backdrop.Solid => Option<NSView>.None,
             Backdrop.Blur blur => Some(Blurred(shape, blur).IfNone(() => Glassed(shape, GlassStyle.Regular))),
             Backdrop.Glass glass => Some<NSView>(Glassed(shape, glass.Style)),
-        }).Map(view => (view, shape))).Strict());
+        }).Map(view => (view, shape))).Strict() switch {
+            { IsEmpty: true } => None,
+            var views => new AppKitBackdrop(views),
+        };
 
     internal Unit Laid(NSView pane)
         => Below.Zip(_views.Map(static held => held.Shape.Frame)).Iter(held => Optional(held.First.Superview).Iter(seat =>
@@ -59,13 +61,16 @@ internal sealed class AppKitBackdrop : IDisposable {
     }
 
     private static NSObject Filtered(NSObject filters, string type, string input, double amount) {
-        NSObject filter = filters.PerformSelector(new Selector("filterWithType:"), new NSString(type));
-        filter.SetValueForKey(NSNumber.FromDouble(amount), new NSString(input));
+        using NSString kind = new(type);
+        using NSString key = new(input);
+        NSObject filter = filters.PerformSelector(new Selector("filterWithType:"), kind);
+        filter.SetValueForKey(NSNumber.FromDouble(amount), key);
         return filter;
     }
 
     private static NSView Hosted(CALayer layer, BackdropShape shape, Seq<NSObject> filters) {
-        layer.SetValueForKey(NSArray.FromNSObjects([.. filters]), new NSString("filters"));
+        using NSString key = new("filters");
+        layer.SetValueForKey(NSArray.FromNSObjects([.. filters]), key);
         (layer.CornerRadius, layer.CornerCurve, layer.MasksToBounds) = (shape.Corners.Largest, shape.Curve.Map(circular: CACornerCurve.Circular, continuous: CACornerCurve.Continuous), true);
         layer.MaskedCorners = Seq(
                 (Radius: shape.Corners.TopLeft, Corner: CACornerMask.MinXMaxYCorner),

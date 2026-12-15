@@ -17,20 +17,21 @@ public sealed class GraphiteDevice : IDisposable {
     // --- [STATE]
 
     private static readonly Lock s_gate = new();
-    private static Option<GraphiteDevice> s_shared;
+    private static readonly Atom<Option<GraphiteDevice>> s_shared = Atom(Option<GraphiteDevice>.None);
 
     private readonly SKGraphiteContext _context;
 
-    private GraphiteDevice(IMTLDevice device, IMTLCommandQueue queue, SKGraphiteContext context, SKGraphiteRecorder recorder) => (Device, Queue, _context, Recorder) = (device, queue, context, recorder);
+    private GraphiteDevice(IMTLDevice device, IMTLCommandQueue queue, SKGraphiteContext context, SKGraphiteRecorder recorder)
+        => (Device, Queue, _context, Recorder) = (device, queue, context, recorder);
 
     public static Fin<GraphiteDevice> Shared {
         get {
             lock (s_gate) {
-                return s_shared.Filter(static held => !held._context.IsDeviceLost).ToFin(Errors.None).BindFail(static _ => Made()).Map(static made => {
-                    s_shared.Filter(held => !ReferenceEquals(held, made)).Iter(static lost => lost.Dispose());
-                    s_shared = made;
+                return s_shared.Value.Filter(static held => !held._context.IsDeviceLost).ToFin(Errors.None).BindFail(static _ => Made().Map(static made => {
+                    s_shared.Value.Iter(static lost => lost.Dispose());
+                    ignore(s_shared.Swap(_ => made));
                     return made;
-                });
+                }));
             }
         }
     }
@@ -44,14 +45,14 @@ public sealed class GraphiteDevice : IDisposable {
     private static Fin<GraphiteDevice> Made()
         => from device in Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(UIReason.Missing, nameof(MTLDevice.SystemDefault)))
            from queue in Optional(device.CreateCommandQueue()).ToFin(Fault.Of(UIReason.Refused, device.Name))
-           from context in Context(device, queue)
+           from context in Optional(Metal(device, queue)).ToFin(Fault.Of(UIReason.Refused, device.Name))
            let images = new SKGraphiteImageCache()
            from recorder in Optional(context.CreateRecorder(-1, images.FindOrCreate, images.Dispose)).ToFin(Fault.Of(UIReason.Refused, nameof(SKGraphiteContext.CreateRecorder)))
            select new GraphiteDevice(device, queue, context, recorder);
 
-    private static Fin<SKGraphiteContext> Context(IMTLDevice device, IMTLCommandQueue queue) {
+    private static SKGraphiteContext? Metal(IMTLDevice device, IMTLCommandQueue queue) {
         using SKGraphiteMtlBackendContext backend = new() { MtlDevice = device.Handle, MtlQueue = queue.Handle };
-        return Optional(SKGraphiteContext.CreateMetal(backend)).ToFin(Fault.Of(UIReason.Refused, device.Name));
+        return SKGraphiteContext.CreateMetal(backend);
     }
 
     // --- [DRAWING]
@@ -78,7 +79,7 @@ public sealed class GraphiteDevice : IDisposable {
     // --- [RELEASE]
 
     public void Dispose() {
-        lock (s_gate) s_shared = s_shared.Filter(held => !ReferenceEquals(held, this));
+        lock (s_gate) ignore(s_shared.Swap(held => held.Filter(kept => !ReferenceEquals(kept, this))));
 
         Recorder.Dispose();
         _context.Dispose();

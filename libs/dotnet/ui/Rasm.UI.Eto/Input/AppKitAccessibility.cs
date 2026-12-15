@@ -14,7 +14,8 @@ namespace Rasm.UI.Eto.Input;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-[SupportedOSPlatform("macos"), Register("RasmAppKitAccessibility")]
+[SupportedOSPlatform("macos")]
+[Register("RasmAppKitAccessibility")]
 internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     // --- [STATE]
@@ -70,24 +71,29 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     private static Option<string> Custom(Act act)
         => act.Map<Option<string>>(
-            press: None, confirm: None, cancel: None, showMenu: None, increment: None, decrement: None, delete: None,
-            scrollToVisible: nameof(Act.ScrollToVisible), reset: nameof(Act.Reset), next: nameof(Act.Next), previous: nameof(Act.Previous), selectAll: nameof(Act.SelectAll),
-            left: nameof(Act.Left), right: nameof(Act.Right), up: nameof(Act.Up), down: nameof(Act.Down), pageUp: nameof(Act.PageUp), pageDown: nameof(Act.PageDown),
-            home: nameof(Act.Home), end: nameof(Act.End), top: nameof(Act.Top), bottom: nameof(Act.Bottom), copy: nameof(Act.Copy), cut: nameof(Act.Cut), paste: nameof(Act.Paste));
+            press: None, confirm: None, cancel: None, showMenu: None, scrollToVisible: nameof(Act.ScrollToVisible), increment: None, decrement: None,
+            reset: nameof(Act.Reset), delete: None, copy: nameof(Act.Copy), cut: nameof(Act.Cut), paste: nameof(Act.Paste), next: nameof(Act.Next), previous: nameof(Act.Previous),
+            selectAll: nameof(Act.SelectAll), left: nameof(Act.Left), right: nameof(Act.Right), up: nameof(Act.Up), down: nameof(Act.Down), pageUp: nameof(Act.PageUp),
+            pageDown: nameof(Act.PageDown), home: nameof(Act.Home), end: nameof(Act.End), top: nameof(Act.Top), bottom: nameof(Act.Bottom));
 
     internal static Unit Posted(AccessibilityNotice notice, NSView pane, Func<Key, Option<NSObject>> element)
         => notice switch {
-            AccessibilityNotice.Announced announced => Told(
-                Optional<NSObject>(pane.Window).IfNone(pane),
-                NSView.AnnouncementRequestedNotification,
-                NSDictionary.FromObjectsAndKeys(
-                    [new NSString(announced.Text), NSNumber.FromInt64((long)(announced.Interrupts ? NSAccessibilityPriorityLevel.High : NSAccessibilityPriorityLevel.Medium))],
-                    [NSAccessibilityNotificationUserInfoKeys.AnnouncementKey, NSAccessibilityNotificationUserInfoKeys.PriorityKey])),
-            AccessibilityNotice.Changed changed => element(changed.Element).Iter(held => ignore(Told(held, changed.Change.Map(value: NSView.ValueChangedNotification, selection: NSView.SelectedChildrenChangedNotification), null))),
-            AccessibilityNotice.FocusChanged focus => element(focus.Element).Iter(static held => ignore(Told(held, NSView.UIElementFocusedChangedNotification, null))),
-            AccessibilityNotice.LayoutChanged => Told(pane, NSView.LayoutChangedNotification, null),
+            AccessibilityNotice.Announced announced => Announced(announced, pane),
+            AccessibilityNotice.Changed changed => element(changed.Element).Iter(held => ignore(Told(held, changed.Change.Map(value: NSView.ValueChangedNotification, selection: NSView.SelectedChildrenChangedNotification), told: null))),
+            AccessibilityNotice.FocusChanged focus => element(focus.Element).Iter(static held => ignore(Told(held, NSView.UIElementFocusedChangedNotification, told: null))),
+            AccessibilityNotice.LayoutChanged => Told(pane, NSView.LayoutChangedNotification, told: null),
             AccessibilityNotice.Detent => Ticked(),
         };
+
+    private static Unit Announced(AccessibilityNotice.Announced announced, NSView pane) {
+        using NSString text = new(announced.Text);
+        return Told(
+            Optional<NSObject>(pane.Window).IfNone(pane),
+            NSView.AnnouncementRequestedNotification,
+            NSDictionary.FromObjectsAndKeys(
+                [text, NSNumber.FromInt64((long)(announced.Interrupts ? NSAccessibilityPriorityLevel.High : NSAccessibilityPriorityLevel.Medium))],
+                [NSAccessibilityNotificationUserInfoKeys.AnnouncementKey, NSAccessibilityNotificationUserInfoKeys.PriorityKey]));
+    }
 
     private static Unit Told(NSObject element, NSString name, NSDictionary? told) {
         NSAccessibility.PostNotification(element, name, told);

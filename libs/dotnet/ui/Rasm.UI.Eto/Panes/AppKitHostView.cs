@@ -11,7 +11,8 @@ namespace Rasm.UI.Eto.Panes;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-[SupportedOSPlatform("macos"), Register("RasmAppKitHostView")]
+[SupportedOSPlatform("macos")]
+[Register("RasmAppKitHostView")]
 internal sealed class AppKitHostView : NSView {
 
     // --- [STATE]
@@ -103,22 +104,21 @@ internal sealed class AppKitHostView : NSView {
 
     private NSView? Tested(CGPoint aPoint)
         => base.HitTest(aPoint) switch {
-            AppKitPaneView pane when pane.Takes(pane.ConvertPointFromView(aPoint, Superview), Needed) => pane,
+            AppKitPaneView pane when pane.Takes(
+                pane.ConvertPointFromView(aPoint, Superview),
+                Optional(NSApplication.SharedApplication.CurrentEvent).Map(static held => held.Type switch {
+                    NSEventType.LeftMouseDown or NSEventType.OtherMouseDown => Touches.Press,
+                    NSEventType.RightMouseDown => Touches.Menu,
+                    NSEventType.ScrollWheel => Touches.Scroll,
+                    NSEventType.Magnify or NSEventType.SmartMagnify or NSEventType.Rotate or NSEventType.BeginGesture or NSEventType.EndGesture => Touches.Magnify,
+                    _ => Touches.None,
+                }).IfNone(Touches.None)) => pane,
             AppKitPaneView => null,
             NSView found when Paned(found) => found,
             _ => null,
         };
 
     public override bool PerformKeyEquivalent(NSEvent theEvent) => _host.Exists(host => host.Chorded(this, theEvent)) || base.PerformKeyEquivalent(theEvent);
-
-    private static Touches Needed
-        => Optional(NSApplication.SharedApplication.CurrentEvent).Map(static held => held.Type switch {
-            NSEventType.LeftMouseDown or NSEventType.OtherMouseDown => Touches.Press,
-            NSEventType.RightMouseDown => Touches.Menu,
-            NSEventType.ScrollWheel => Touches.Scroll,
-            NSEventType.Magnify or NSEventType.SmartMagnify or NSEventType.Rotate or NSEventType.BeginGesture or NSEventType.EndGesture => Touches.Magnify,
-            _ => Touches.None,
-        }).IfNone(Touches.None);
 
     private static bool Paned(NSView found) => Optional(found.Superview).Exists(static parent => parent is AppKitPaneView || Paned(parent));
 

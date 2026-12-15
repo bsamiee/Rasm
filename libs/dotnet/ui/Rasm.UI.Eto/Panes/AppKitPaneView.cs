@@ -21,7 +21,8 @@ namespace Rasm.UI.Eto.Panes;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-[SupportedOSPlatform("macos"), Register("RasmAppKitPaneView")]
+[SupportedOSPlatform("macos")]
+[Register("RasmAppKitPaneView")]
 internal sealed class AppKitPaneView : NSView {
 
     // --- [STATE]
@@ -47,7 +48,6 @@ internal sealed class AppKitPaneView : NSView {
     private HashMap<Key, AppKitAccessibility> _elements;
     private Seq<NSObject> _spoken;
     private Option<(AppKitTextInput Client, NSTextInputContext Context)> _entering;
-    private Option<NSTrackingArea> _tracked;
     private Option<NSEvent> _dragged;
     private Option<SKPoint> _hovered;
     private SKRect _frame;
@@ -237,7 +237,8 @@ internal sealed class AppKitPaneView : NSView {
             _ => s_named.Find(written).Match(Some: static KeyName (named) => named, None: () => written),
         }).Map(key => (key, Modifiers(theEvent.ModifierFlags)));
 
-    internal bool Struck(NSEvent theEvent) => Keyed(theEvent).Exists(keyed => Sent(new InputEvent.Pressed(keyed.Key) { Modifiers = keyed.Modifiers, Repeated = theEvent.IsARepeat }));
+    internal bool Struck(NSEvent theEvent)
+        => Keyed(theEvent).Exists(keyed => Sent(new InputEvent.Pressed(keyed.Key) { Modifiers = keyed.Modifiers, Repeated = theEvent.IsARepeat }));
 
     public override bool AcceptsFirstResponder() => Focused || _entering.IsSome;
 
@@ -258,10 +259,16 @@ internal sealed class AppKitPaneView : NSView {
 
     public override void UpdateTrackingAreas() {
         base.UpdateTrackingAreas();
-        _tracked.Iter(RemoveTrackingArea);
-        NSTrackingArea tracked = new(Bounds, NSTrackingAreaOptions.MouseEnteredAndExited | NSTrackingAreaOptions.MouseMoved | NSTrackingAreaOptions.CursorUpdate | NSTrackingAreaOptions.ActiveAlways | NSTrackingAreaOptions.InVisibleRect, this, null);
+        toSeq(TrackingAreas()).Filter(area => ReferenceEquals(area.Owner, this)).Iter(area => {
+            RemoveTrackingArea(area);
+            area.Dispose();
+        });
+        using NSTrackingArea tracked = new(
+            Bounds,
+            NSTrackingAreaOptions.MouseEnteredAndExited | NSTrackingAreaOptions.MouseMoved | NSTrackingAreaOptions.CursorUpdate | NSTrackingAreaOptions.ActiveAlways | NSTrackingAreaOptions.InVisibleRect,
+            this,
+            userInfo: null);
         AddTrackingArea(tracked);
-        _tracked = tracked;
     }
 
     public override void CursorUpdate(NSEvent theEvent) => _held.Iter(static held => held.Host.Pointer.Set());
@@ -319,8 +326,8 @@ internal sealed class AppKitPaneView : NSView {
             theEvent,
             static (below, held) => below.RotateWithEvent(held));
 
-    public override void PressureChange(NSEvent theEvent)
-        => Routed(Stroked(theEvent, new Stylus(Fraction.Clamped(theEvent.Pressure), Vector2.Zero, _eraser)), theEvent, static (below, held) => below.PressureChange(held));
+    public override void PressureChange(NSEvent pressureChangeEvent)
+        => Routed(Stroked(pressureChangeEvent, new Stylus(Fraction.Clamped(pressureChangeEvent.Pressure), Vector2.Zero, _eraser)), pressureChangeEvent, static (below, held) => below.PressureChange(held));
 
     public override void TabletPoint(NSEvent theEvent)
         => Routed(
@@ -337,7 +344,7 @@ internal sealed class AppKitPaneView : NSView {
         };
 
     private SKPoint At(CGPoint windowed) {
-        CGPoint local = ConvertPointFromView(windowed, null);
+        CGPoint local = ConvertPointFromView(windowed, aView: null);
         return new((float)local.X, (float)local.Y);
     }
 
@@ -374,14 +381,14 @@ internal sealed class AppKitPaneView : NSView {
 
     public override NSDragOperation DraggingUpdated(INSDraggingInfo sender) => Dropped(sender, EditPhase.Step);
 
-    public override void DraggingExited(INSDraggingInfo sender) => ignore(Dropped(sender, EditPhase.Cancel));
+    public override void DraggingExited(INSDraggingInfo? sender) => ignore(Optional(sender).Map(info => Dropped(info, EditPhase.Cancel)));
 
     public override bool PerformDragOperation(INSDraggingInfo sender) => Dropped(sender, EditPhase.Commit) is not NSDragOperation.None;
 
     private NSDragOperation Dropped(INSDraggingInfo sender, EditPhase phase)
         => (from held in _held
             from transfer in held.Host.Transfer.Read(sender.DraggingPasteboard)
-            let local = ConvertPointFromView(sender.DraggingLocation, null)
+            let local = ConvertPointFromView(sender.DraggingLocation, aView: null)
             where Takes(local, Touches.Press) && Sent(new InputEvent.Drop(phase, new SKPoint((float)local.X, (float)local.Y), transfer))
             select sender.DraggingSourceOperationMask & (NSDragOperation.Copy | NSDragOperation.Move | NSDragOperation.Generic)).IfNone(NSDragOperation.None);
 
@@ -401,7 +408,8 @@ internal sealed class AppKitPaneView : NSView {
         });
         _elements.Iter(static (_, held) => held.Dispose());
         _backdrop.Iter(static held => held.Dispose());
-        (_entering, _elements, _backdrop) = (None, _elements.Clear(), None);
+        (_entering, _backdrop) = (None, None);
+        _elements = [];
         base.Dispose(disposing);
     }
 }
