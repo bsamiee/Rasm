@@ -97,6 +97,8 @@ private struct Library: Codable, Equatable, Sendable {
     let sources: [String]
     let headers: [String]
 
+    private static let developerDirectory = ProcessInfo.processInfo.environment["DEVELOPER_DIR"].flatMap { directory in URL(filePath: directory).pathExtension == "xctoolchain" ? nil : directory }
+
     private var cache: URL { output.deletingLastPathComponent().appending(component: "Objects", directoryHint: .isDirectory) }
 
     private func file(_ id: UUID, in directory: URL) -> URL { directory.appending(component: id.uuidString).appendingPathExtension("air") }
@@ -152,7 +154,7 @@ private struct Library: Codable, Equatable, Sendable {
         manager: FileManager, manifest: URL, previous: Library?, declared: Set<String>, paths: Set<String>, inputs: [String: Data], driver: Data, version: String, build: String, root: String
     ) async throws(CompilerError) -> Bool {
         let environment = ProcessInfo.processInfo.environment
-        let search = ["CPATH", "CPLUS_INCLUDE_PATH", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET"].map { environment[$0] ?? "" }
+        let search = ["CPATH", "CPLUS_INCLUDE_PATH", "MACOSX_DEPLOYMENT_TARGET"].map { environment[$0] ?? "" } + [Self.developerDirectory ?? ""]
         let settings: [any MetalSetting.Type] = [MathMode.self, FunctionPrecision.self, DebugInformation.self]
         let compile = options + settings.flatMap { $0.arguments(in: environment) }
         let invocation = [version, build, directory.path(percentEncoded: false)] + search + compile + configuration
@@ -273,7 +275,7 @@ private struct Library: Codable, Equatable, Sendable {
     private func invoke(_ arguments: [String]) async throws(CompilerError) -> (output: String?, diagnostics: String) {
         let result = try await Result { () async throws(any Error) in
             try await Subprocess.run(
-                .name("xcrun"), arguments: Arguments(["--sdk", "macosx"] + arguments), environment: .inherit.updating(["SDKROOT": nil, "TOOLCHAINS": nil]),
+                .name("xcrun"), arguments: Arguments(["--sdk", "macosx"] + arguments), environment: .inherit.updating(["SDKROOT": nil, "TOOLCHAINS": nil, "DEVELOPER_DIR": Self.developerDirectory]),
                 workingDirectory: .init(directory.path(percentEncoded: false)), output: .string(limit: .max), error: .string(limit: .max))
         }.mapError(CompilerError.classifying).get()
         return (result.terminationStatus.isSuccess ? result.standardOutput : nil, result.standardError)

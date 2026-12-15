@@ -27,9 +27,10 @@ internal import PackagePlugin
                     let root = URL(filePath: String(match.output.1), directoryHint: .isDirectory, relativeTo: file.deletingLastPathComponent()).absoluteURL
                     let output = context.pluginWorkDirectoryURL.appending(component: "\(library.name)Interface.swift")
                     return .buildCommand(
-                        displayName: "Generate \(library.name) interface digest", executable: try context.tool(named: "cmake").url,
+                        displayName: "Generate \(library.name) interface digest", executable: URL(filePath: "/usr/bin/env"),
                         arguments: [
-                            "-Dinterface_root:PATH=\(root.filePath)", "-Dinterface_headers:STRING=\(headers.map(\.filePath).joined(separator: ";"))", "-Dinterface_output:FILEPATH=\(output.filePath)",
+                            "cmake", "-Dinterface_root:PATH=\(root.filePath)", "-Dinterface_headers:STRING=\(headers.map(\.filePath).joined(separator: ";"))",
+                            "-Dinterface_output:FILEPATH=\(output.filePath)",
                             "-Dinterface_content:STRING=let \(library.name.prefix(1).lowercased())\(library.name.dropFirst())InterfaceDigest: UInt64 = 0x@digest@", "-P", script.filePath
                         ], inputFiles: headers + [script, file], outputFiles: [output])
                 case (nil, _), (_, nil): return nil
