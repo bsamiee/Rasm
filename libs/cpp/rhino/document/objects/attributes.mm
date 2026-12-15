@@ -16,11 +16,9 @@
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.hpp"
-#include "rhino/values/objects.h"
-#include "rhino/values/objects.hpp"
+#include "rhino/values/interop.hpp"
 #include "rhino/values/outcomes.hpp"
-#include "rhino/values/rows.h"
+#include "rhino/values/records.h"
 
 namespace rhino::document {
 
@@ -82,16 +80,16 @@ auto with_attributes(void* const staged) -> std::expected<std::reference_wrapper
 }
 
 auto overrides_of(const CRhinoDoc& found, std::span<const rasm_rhino_uuid> objects) -> std::vector<rasm_rhino_override> {
-    const auto serial = found.RuntimeSerialNumber();
-    std::vector<rasm_rhino_override> rows;
-    rows.reserve(objects.size());
-    std::ranges::for_each(objects | std::views::transform([serial](rasm_rhino_uuid id) { return values::borrowed(CRhinoObject::FromId(serial, std::bit_cast<ON_UUID>(id))); }) | std::views::join,
-        [&rows](const CRhinoObject& object) {
-            rows.append_range(object.Attributes().m_dmref | std::views::transform([id = std::bit_cast<rasm_rhino_uuid>(object.ModelObjectId())](const ON_DisplayMaterialRef& ref) {
-                return rasm_rhino_override{.object_id = id, .viewport = std::bit_cast<rasm_rhino_uuid>(ref.m_viewport_id), .material = std::bit_cast<rasm_rhino_uuid>(ref.m_display_material_id)};
-            }));
-        });
-    return rows;
+    return objects
+           | std::views::transform([serial = found.RuntimeSerialNumber()](rasm_rhino_uuid id) { return values::borrowed(CRhinoObject::FromId(serial, std::bit_cast<ON_UUID>(id))); })
+           | std::views::join
+           | std::views::transform([](const CRhinoObject& object) static {
+                 return object.Attributes().m_dmref | std::views::transform([id = std::bit_cast<rasm_rhino_uuid>(object.ModelObjectId())](const ON_DisplayMaterialRef& ref) {
+                     return rasm_rhino_override{.object_id = id, .viewport = std::bit_cast<rasm_rhino_uuid>(ref.m_viewport_id), .material = std::bit_cast<rasm_rhino_uuid>(ref.m_display_material_id)};
+                 });
+             })
+           | std::views::join
+           | std::ranges::to<std::vector>();
 }
 
 }

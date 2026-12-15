@@ -14,7 +14,7 @@
 #include "cases.hpp"
 #include "rhino/document/annotation/text_meshes.h"
 #include "rhino/values/errors.h"
-#include "rhino/values/text.h"
+#include "rhino/values/records.h"
 
 namespace rasm::bench::document {
 

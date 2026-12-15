@@ -14,8 +14,7 @@
 #include "rhino/document/objects/attributes.h"
 #include "rhino/runtime.hpp"
 #include "rhino/values/errors.h"
-#include "rhino/values/objects.h"
-#include "rhino/values/rows.h"
+#include "rhino/values/records.h"
 
 namespace rasm::bench::document {
 

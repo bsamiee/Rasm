@@ -4,9 +4,7 @@
 #include <stdint.h>
 
 #include "rhino/values/errors.h"
-#include "rhino/values/geometry.h"
-#include "rhino/values/objects.h"
-#include "rhino/values/rows.h"
+#include "rhino/values/records.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -31,7 +29,7 @@ typedef struct rasm_rhino_grip_drag {
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_grips_drag(const rasm_rhino_grip_drag* drag);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_cage_grip_read(rasm_rhino_object object, int32_t cv_i, int32_t cv_j, int32_t cv_k, int32_t* grip);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_cage_grip_read(rasm_rhino_object object, int32_t along_r, int32_t along_s, int32_t along_t, int32_t* grip);
 
 #pragma clang assume_nonnull end
 
