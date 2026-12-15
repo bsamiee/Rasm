@@ -13,6 +13,8 @@ namespace Rasm.UI.Controls;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record Toggle(Bound<bool> Value) : View.Component {
+    private static readonly View s_spacer = new View.Layers { Style = new(StyleRole.Handle) { Opacity = Fraction.MinValue } };
+
     public ControlForm Form { get; init; } = ControlForm.Switch;
     public Option<Icon> Icon { get; init; }
     public Seq<View> Content { get; init; }
@@ -24,13 +26,20 @@ public sealed record Toggle(Bound<bool> Value) : View.Component {
         HashSet<StyleState> states = toHashSet(check.State.ToSeq()).Union(Reading.Marks(Value)).Union(Value.Settable ? [] : [StyleState.Disabled]);
         (Seq<View> Face, StyleRole Role, AccessRole Spoken) shown = Form switch {
             var form when form == ControlForm.Check
-                => (Seq<View>(new View.Layers { Style = new(StyleRole.Checkmark) { States = states } }) + Content, StyleRole.Toggle, AccessRole.CheckBox),
+                => (Content.Cons(new View.Stack(PhysicalAxis.Horizontal, new View.Layers { Style = new(StyleRole.Checkmark) { States = states } }) {
+                    Align = UnitPoint.Center,
+                    Style = new(StyleRole.Toggle) { States = states },
+                }), StyleRole.Label, AccessRole.CheckBox),
             var form when form == ControlForm.Button
                 => (Icon.Map(static icon => (View)new View.Glyph(icon)).ToSeq() + Content, StyleRole.Button, AccessRole.CheckBox),
-            _ => (Content.Add(new View.Stack(PhysicalAxis.Horizontal, new View.Layers { Style = new(StyleRole.Handle) { States = states } }) {
-                Align = new UnitPoint(check.Map(off: Fraction.MinValue, on: Fraction.MaxValue, mixed: Fraction.Half), Fraction.Half),
+            _ => (Content.Add(new View.Layers(
+                new View.Stack(PhysicalAxis.Horizontal, s_spacer, s_spacer),
+                new View.Stack(PhysicalAxis.Horizontal, new View.Layers { Style = new(StyleRole.Handle) { States = states } }) {
+                    Align = new UnitPoint(check.Map(off: Fraction.MinValue, on: Fraction.MaxValue, mixed: Fraction.Half), Fraction.Half),
+                    Sizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
+                }) {
                 Style = new(StyleRole.Switch) { States = states },
-            }), StyleRole.Toggle, AccessRole.Switch),
+            }), StyleRole.Label, AccessRole.Switch),
         };
         return new View.Stack(PhysicalAxis.Horizontal, shown.Face) {
             Align = UnitPoint.Center,

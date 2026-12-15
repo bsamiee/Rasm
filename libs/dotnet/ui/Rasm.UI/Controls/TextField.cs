@@ -13,7 +13,7 @@ namespace Rasm.UI.Controls;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record TextField(Bound<string> Value) : View.Component {
-    private const char Mask = '•';
+    private static readonly StyleSheet s_masked = new(HashMap((StyleRole.Field, new ViewStyle { Face = new() { Replacement = '•' } })));
 
     public ControlForm Form { get; init; } = ControlForm.Entry;
     public Option<Icon> Glyph { get; init; }
@@ -22,20 +22,22 @@ public sealed record TextField(Bound<string> Value) : View.Component {
     // --- [DRAWING]
 
     public override View Drawn(Context context) {
-        TextRules rules = Value.Domain switch {
+        TextRules stated = Value.Domain switch {
             Domain<string>.Text { Rules: var held } => held,
             Domain<string>.Any or Domain<string>.Measured or Domain<string>.Offered or Domain<string>.File => new TextRules(),
         };
         ControlForm form = Form == ControlForm.Entry
-            ? Seq((Holds: rules.Secret, Form: ControlForm.Secret), (Holds: rules.Language.IsSome, Form: ControlForm.Code), (Holds: rules.Lines > 1, Form: ControlForm.Paragraph))
+            ? Seq((Holds: stated.Secret, Form: ControlForm.Secret), (Holds: stated.Language.IsSome, Form: ControlForm.Code), (Holds: stated.Lines > 1, Form: ControlForm.Paragraph))
                 .Find(static row => row.Holds).Map(static row => row.Form).IfNone(ControlForm.Entry)
             : Form;
-        bool secret = form == ControlForm.Secret;
+        bool secret = stated.Secret || form == ControlForm.Secret;
         bool search = form == ControlForm.Search;
+        TextRules rules = stated with { Secret = secret };
         string text = Value.Value.IfNone("");
+        IO<Unit> cleared = Value.Write(EditPhase.Commit, "");
         return new View.Stack(PhysicalAxis.Horizontal,
             (Glyph.Map(static icon => (View)new View.Glyph(icon)) || (search ? Some<View>(new View.Layers { Style = new(StyleRole.Magnifier) }) : None)).ToSeq()
-            + Seq<View>(new View.Text(secret ? new string(Mask, text.Length) : text) {
+            + Seq<View>(new View.Text(text) {
                 Role = form == ControlForm.Code ? TypeRole.Code : TypeRole.Body,
                 Layout = new() { MaxLines = form == ControlForm.Paragraph || form == ControlForm.Code ? Some(rules.Lines) : Some(1), Placeholder = rules.Placeholder },
                 Sizing = BoxSizing.Content with { Width = Sizing.Fill },
@@ -44,12 +46,12 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             + ((Clears || search) && text.Length > 0 && Value.Settable
                 ? Seq<View>(new View.Layers {
                     Style = new(StyleRole.Dismiss),
-                    Behavior = Behavior.None with { Part = new Part.Press(_ => Value.Write(EditPhase.Commit, "")) { Delete = Some(Value.Write(EditPhase.Commit, "")) } },
+                    Behavior = Behavior.None with { Part = new Part.Press(_ => cleared) { Delete = Some(cleared) } },
                     Spoken = Accessible.Derived with { Role = AccessRole.Button },
                 })
                 : [])) {
             Align = UnitPoint.Center,
-            Style = new(StyleRole.Field) { States = Reading.Marks(Value).Union(Value.Settable ? [] : [StyleState.Disabled]) },
+            Style = new(StyleRole.Field) { States = Reading.Marks(Value).Union(Value.Settable ? [] : [StyleState.Disabled]), Rules = secret ? s_masked : StyleSheet.Empty },
             Sizing = BoxSizing.Content with { Width = Sizing.Fill },
             Behavior = Behavior.None with {
                 Lift = secret ? None : Some(Lift.Text(_ => Value.Value)),
@@ -57,8 +59,8 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             },
             Spoken = Accessible.Derived with {
                 Role = AccessRole.TextBox,
-                Label = rules.Placeholder || Some(Value.Name),
-                Help = Value.Help,
+                Label = Value.Name,
+                Help = Value.Help || rules.Placeholder,
                 Value = secret ? None : Value.Value.Map(static held => (AccessValue)new AccessValue.Text(held)),
             },
         };
@@ -80,7 +82,7 @@ public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : n
             StateShape.Cases { Instances: var held } => held.Choose(static item => item is T value ? Some(value) : None),
             StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Optional => [],
         });
-        Part.Choose choose = new(keys, new Bound<Selection>(Value.Key, Value.Name, Some(Selection.Unselected), _ => IO.fail<Unit>(Fault.Of(UIReason.Derived, Value.Key)))) {
+        Part.Choose choose = new(keys, new Bound<Selection>(Value.Key, Value.Name, Some(Selection.Unselected), static _ => unitIO)) {
             Order = Value.Settable ? Some(Form.Focused(Value, Value.Key, Value.Name, _ => Some(keys), (_, order) => FinSucc(order.Choose(valued.Find)))) : None,
             Ordered = Value.Settable,
             Removable = Value.Settable,

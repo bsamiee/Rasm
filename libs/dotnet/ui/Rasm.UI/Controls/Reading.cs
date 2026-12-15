@@ -28,7 +28,9 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
         Scale scale = Numbers<T>.Scaled(Value.Domain);
         Option<double> number = Numbered(Value.Value);
         Option<ColorValue> tint = from ramp in Thresholds from held in number from color in ramp.At(scale.Share(held)) select color;
-        Option<Seq<double>> series = Value.Value.Bind(static value => value is Seq<double> held ? Some(held) : None);
+        Option<Seq<double>> series = StateShape.Of<T>() is StateShape.Sequence { Element: StateShape.Value }
+            ? from numbers in Numbers<T>.Derived from held in Value.Value select numbers.Read(held)
+            : None;
         View text = Value.Value.Map(_ => (View)new View.Text(Value.Text) { Role = TypeRole.Value, Layout = new() { MaxLines = 1 }, Style = new(StyleRole.Readout) { States = Reading.Marks(Value) } })
             .IfNone(Reading.Dash);
         View shown = (Form || series.Map(static _ => ControlForm.Spark)).Match(

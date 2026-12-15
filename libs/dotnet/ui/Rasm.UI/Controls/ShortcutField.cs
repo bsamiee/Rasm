@@ -11,19 +11,22 @@ namespace Rasm.UI.Controls;
 
 public sealed record ShortcutField(Bound<Shortcut> Value) : View.Component {
     public override View Drawn(Context context)
-        => new View.Stack(PhysicalAxis.Horizontal,
-            Seq(Value.Value.Map(static chord => (View)new View.Text(chord.Spelled) { Role = TypeRole.Code, Style = new(StyleRole.Keycap) }).IfNone(Reading.Dash))
-            + (Value.Settable && Value.Changed
-                ? Seq<View>(new View.Layers {
-                    Style = new(StyleRole.Revert),
-                    Behavior = Behavior.None with { Part = new Part.Press(_ => Value.Reset) { Reset = Some(Value.Reset) } },
-                    Spoken = Accessible.Derived with { Role = AccessRole.Button },
-                })
-                : [])) {
+        => new View.Stack(PhysicalAxis.Horizontal, Value.Value.Map(static chord => (View)new View.Text(chord.Spelled) { Role = TypeRole.Code, Style = new(StyleRole.Keycap) }).IfNone(Reading.Dash)) {
             Align = UnitPoint.Center,
             Style = new(StyleRole.Field) { States = Reading.Marks(Value).Union(Value.Settable ? [] : [StyleState.Disabled]) },
             Sizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Behavior = Behavior.None with { Part = Value.Settable ? Some<Part>(new Part.Chord(Value)) : None },
+            Behavior = Behavior.None with {
+                Part = Value.Settable
+                    ? Some<Part>(new Part.Chord(Value with {
+                        Edited = edit => Value.Edited(edit with {
+                            Change = held => edit.Change(held).Map(chord => (held, chord) switch {
+                                (Shortcut.Held, Shortcut.Pressed { Key: var key, Modifiers: var modifiers }) => new Shortcut.Held(key) { Modifiers = modifiers },
+                                (Shortcut.Held or Shortcut.Pressed, Shortcut.Held or Shortcut.Pressed) => chord,
+                            }),
+                        }),
+                    }))
+                    : None,
+            },
             Spoken = Accessible.Derived with {
                 Role = AccessRole.TextBox,
                 Label = Value.Name,
