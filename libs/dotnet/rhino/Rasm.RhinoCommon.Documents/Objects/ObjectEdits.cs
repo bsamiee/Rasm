@@ -134,7 +134,11 @@ public static class ObjectEdits {
 
         public Option<GumballFrame> AlignedGumballFrame => Conversions.Present(o.TryGetGumballFrameForCurrentAlignment(out GumballFrame frame), frame);
 
-        public Option<Transform> DynamicTransform => o.HasDynamicTransform && o.GetDynamicTransform(out Transform dragged) ? Some(dragged) : None;
+        public Option<Transform> DynamicTransform
+            => (o.HasDynamicTransform, o.GetDynamicTransform(out Transform dragged)) switch {
+                (true, _) => Some(dragged),
+                (false, _) => None,
+            };
 
         public Option<bool> Closed
             => (o.ShortDescriptionWithClosedStatus(prepend: false, plural: false, out int status), status) switch {

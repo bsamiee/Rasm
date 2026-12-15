@@ -72,7 +72,7 @@ public sealed class ControlsTests(Fixtures fixtures) {
              from target in use(static () => new Line(new Point3d(-2, 0, 1), new Point3d(2, 0, 1)).ToNurbsCurve())
              from control in use(() => new MorphControl(origin, target))
              from id in Controls.Set(doc, control, new ControlPlace.Control())
-             from changed in Controls.Edit(doc, new CaptiveEdit.Capture(id, captives))
+             from changed in Controls.Edit(doc, new CaptiveEdit(CaptiveChange.Capture, id, captives))
              from shown in Grips.Show(doc, new ObjectTarget.Ids([id]), GripSet.ControlPoints)
              select new CaptiveSet(id, changed)).Bracket(),
             Some<Redraw>(new Redraw.Silent()));

@@ -20,6 +20,15 @@ public sealed partial class GripCommit {
 }
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+public sealed partial class CaptiveChange {
+    public static readonly CaptiveChange Capture = new(rasm_rhino_captive_change_kind.capture);
+    public static readonly CaptiveChange Release = new(rasm_rhino_captive_change_kind.release);
+    public static readonly CaptiveChange ShowGrips = new(rasm_rhino_captive_change_kind.show_grips);
+
+    internal rasm_rhino_captive_change_kind Kind { get; }
+}
+
+[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class GripSet {
     public static readonly GripSet Off = new(static found => found.GripsOn = false);
     public static readonly GripSet ControlPoints = new(static found => found.GripsOn = true);
@@ -41,13 +50,7 @@ public closed record ControlPlace {
 
 public sealed record CaptiveSet(Guid Control, Seq<Guid> Captives);
 
-public closed record CaptiveEdit {
-    public sealed record Capture(Guid Control, Seq<Guid> Objects) : CaptiveEdit;
-
-    public sealed record Release(Guid Control, Seq<Guid> Objects) : CaptiveEdit;
-
-    public sealed record ShowGrips(Guid Control, Seq<Guid> Objects) : CaptiveEdit;
-}
+public sealed record CaptiveEdit(CaptiveChange Change, Guid Control, Seq<Guid> Objects);
 
 public sealed record GripMotion(Vector3d By, Line Pointer, Guid Viewport);
 
@@ -85,24 +88,17 @@ public static unsafe class Controls {
     }
 
     public static IO<Seq<Guid>> Edit(RhinoDoc doc, CaptiveEdit edit)
-        => IO.lift(() => edit switch {
-            CaptiveEdit.Capture capture => Changed(doc, edit, capture.Control, capture.Objects, rasm_rhino_captive_change_kind.capture),
-            CaptiveEdit.Release release => Changed(doc, edit, release.Control, release.Objects, rasm_rhino_captive_change_kind.release),
-            CaptiveEdit.ShowGrips show => Changed(doc, edit, show.Control, show.Objects, rasm_rhino_captive_change_kind.show_grips),
-        }).OnMainThread;
-
-    private static Fin<Seq<Guid>> Changed(RhinoDoc doc, CaptiveEdit edit, Guid control, Seq<Guid> objects, rasm_rhino_captive_change_kind kind)
-        => Native.Rows<Guid, Guid>(edit, static changed => changed, rows => {
-            fixed (Guid* captives = objects.ToArray()) {
+        => IO.lift(() => Native.Rows<Guid, Guid>(edit, static changed => changed, rows => {
+            fixed (Guid* captives = edit.Objects.ToArray()) {
                 rasm_rhino_captive_change change = new() {
-                    control = new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = control },
+                    control = new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = edit.Control },
                     captives = captives,
-                    count = (nuint)objects.Count,
-                    kind = kind,
+                    count = (nuint)edit.Objects.Count,
+                    kind = edit.Change.Kind,
                 };
                 return DocumentNative.rasm_rhino_captive_change_apply(&change, *rows);
             }
-        });
+        })).OnMainThread;
 }
 
 public static unsafe class Grips {

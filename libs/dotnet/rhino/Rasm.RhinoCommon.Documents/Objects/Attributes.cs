@@ -92,11 +92,9 @@ public static class AttributeSteps {
         => UserText.Staged<ObjectAttributes>(edits, static attributes => attributes);
 
     public static Step<ObjectAttributes> Material(MaterialRefCreateParams material)
-        => Step.Of<ObjectAttributes>(staged => {
-            using MaterialRef? created = staged.MaterialRefs.Create(material);
-            Optional(created).Iter(held => staged.MaterialRefs.Add(material.PlugInId, held));
-            return created is not null;
-        });
+        => Step.Write<ObjectAttributes>(staged => use(Products.Of(() => staged.MaterialRefs.Create(material)))
+            .Bind(created => IO.lift(() => staged.MaterialRefs.Add(material.PlugInId, created)))
+            .Bracket());
 
     public static unsafe Step<ObjectAttributes> Decal(DecalEdit edit)
         => Step.Then<ObjectAttributes>(staged => (edit switch {

@@ -7,6 +7,7 @@ using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Commands;
 using Rhino.DocObjects;
+using Rhino.DocObjects.Custom;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.History;
@@ -70,7 +71,7 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
     private static Fin<Func<ReplayHistoryResult, Fin<Unit>>> Prepared(ReplayHistoryResult? result, GeometryBase geometry, int index)
         => from valid in Fault.Unless(geometry.IsValid, RhinoReason.Invalid, geometry.ObjectType, index)
            from kept in Fault.Unless(
-               result?.ExistingObject is not { } existing || existing.GetType().Assembly == typeof(RhinoObject).Assembly || existing.ObjectType == geometry.ObjectType,
+               result is not { ExistingObject: CustomCurveObject or CustomMeshObject or CustomBrepObject or CustomPointObject } || result.ExistingObject.ObjectType == geometry.ObjectType,
                RhinoReason.Unsupported, geometry.ObjectType, index)
            from replace in Replacement(geometry, index)
            select replace;
@@ -159,13 +160,10 @@ public static unsafe class Histories {
     public static IO<T> Paused<T>(RhinoDoc doc, HistoryPause pause, IO<T> body)
         => pause.Switch(
             (Document: doc.RuntimeSerialNumber, Body: body),
-            recording: static held => iff(
-                Native.Available,
-                Native.Acquire(held.Document, (session, handle) => {
-                    rasm_rhino_hold hold = new() { kind = rasm_rhino_hold_kind.history_recording, data = new() { document = held.Document } };
-                    return DocumentNative.rasm_rhino_hold_add(session, &hold, handle);
-                }).Bind(_ => held.Body).Bracket(),
-                held.Body).As(),
+            recording: static held => Native.Acquire(held.Document, (session, handle) => {
+                rasm_rhino_hold hold = new() { kind = rasm_rhino_hold_kind.history_recording, data = new() { document = held.Document } };
+                return DocumentNative.rasm_rhino_hold_add(session, &hold, handle);
+            }).Bind(_ => held.Body).Bracket(),
             replay: static held => Products.Changed(static () => HistorySettings.UpdateEnabled, static enabled => HistorySettings.UpdateEnabled = enabled, false)
                 .Bind(_ => held.Body)
                 .Bracket());
