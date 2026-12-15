@@ -24,15 +24,19 @@ if (import.meta.main) {
             ecosystem: 'nx',
             suites: Struct.keys(suites),
             modes,
-            measure: Effect.fnUntraced(function* ({ workspace, suite, mode, paired }) {
-                const loadGraph = Effect.gen(function* () {
-                    setWorkspaceRoot(workspace);
-                    resetWorkspaceContext();
-                    const graph = yield* Effect.tryPromise({ try: () => createProjectGraphAsync({ exitOnError: false }), catch: NxError.from({ _tag: 'Refused', detail: 'could not construct the project graph' }, workspace) });
-                    return { graph, probes: yield* ProbeFixture.select(graph) };
-                });
-                return yield* suites[suite]({ workspace, mode, paired, nxJson: readNxJsonFromDisk(workspace), profiles: join(workspace, '.artifacts/bench/nx/profiles'), loadGraph });
-            }),
+            measure: ({ workspace, suite, mode, paired }) =>
+                suites[suite]({
+                    workspace,
+                    mode,
+                    paired,
+                    nxJson: readNxJsonFromDisk(workspace),
+                    profiles: join(workspace, '.artifacts/bench/nx/profiles'),
+                    loadGraph: Effect.sync(() => setWorkspaceRoot(workspace)).pipe(
+                        Effect.andThen(Effect.sync(resetWorkspaceContext)),
+                        Effect.andThen(Effect.tryPromise({ try: () => createProjectGraphAsync({ exitOnError: false }), catch: NxError.from({ _tag: 'Refused', detail: 'could not construct the project graph' }, workspace) })),
+                        Effect.flatMap((graph) => Effect.map(ProbeFixture.select(graph), (probes) => ({ graph, probes }))),
+                    ),
+                }),
         }).pipe(Effect.provide(layer)),
     );
 }

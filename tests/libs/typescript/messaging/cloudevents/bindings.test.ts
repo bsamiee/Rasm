@@ -16,6 +16,7 @@ const binaryHeaders = { 'ce-id': attributes.id, 'ce-source': attributes.source, 
 const data = { quantity: 12, sku: 'SKU-3' };
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+const Json = Schema.fromJsonString(Schema.Json);
 const event = CloudEvent.make({ ...attributes, datacontenttype: 'application/json', data: Option.some(data) });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -42,7 +43,7 @@ it('round-trips an HTTP binary mode 3.1 message with a time attribute', () => {
     assert.strictEqual(incoming.id, attributes.id);
     const outgoing = Result.getOrThrow(ProtocolBinding.http.encode(incoming));
     assert.deepInclude(outgoing.headers, binaryHeaders);
-    assert.deepStrictEqual(Schema.decodeSync(Schema.fromJsonString(Schema.Json))(decoder.decode(Option.getOrThrow(outgoing.body))), data);
+    assert.deepStrictEqual(Schema.decodeSync(Json)(decoder.decode(Option.getOrThrow(outgoing.body))), data);
 });
 
 it('uses native AMQP attribute values and accepts the alternate colon prefix', () => {
@@ -86,7 +87,7 @@ it.each([
 it.effect(
     'decodes both HTTP structured and batched envelopes with media-type parameters',
     Effect.fnUntraced(function* () {
-        const wire = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Json))({ ...attributes, specversion: '1.0', time: '2018-04-05T17:31:00Z', datacontenttype: 'application/json', data });
+        const wire = yield* Schema.encodeEffect(Json)({ ...attributes, specversion: '1.0', time: '2018-04-05T17:31:00Z', datacontenttype: 'application/json', data });
         const structured = HttpServerRequest.fromClientRequest(HttpClientRequest.post('https://example.org/events').pipe(HttpClientRequest.bodyText(wire, 'application/cloudevents+json; charset=utf-8')));
         const first = yield* HttpBinding.decode(structured);
         assert.deepStrictEqual(first.data, Option.some(data));
@@ -129,7 +130,7 @@ it.effect(
 it.effect(
     'decodes fragmented SSE events and emits event id and type as SSE fields',
     Effect.fnUntraced(function* () {
-        const wire = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Json))({ ...attributes, specversion: '1.0', datacontenttype: 'application/json', data });
+        const wire = yield* Schema.encodeEffect(Json)({ ...attributes, specversion: '1.0', datacontenttype: 'application/json', data });
         const decoded = yield* HttpBinding.sse.decode(Stream.make('id: evt-17\nevent: com.example.order\nda', `ta: ${wire}\n`, '\n')).pipe(Stream.runCollect);
         assert.deepStrictEqual(
             decoded.map(({ id, data: payload }) => ({ id, payload })),
@@ -179,7 +180,7 @@ it.effect(
         );
         yield* WebSocketBinding.send(JsonFormat.event, socket, [event, CloudEvent.make({ ...attributes, id: 'evt-18' })]);
         const frames = yield* Ref.get(written);
-        assert.deepStrictEqual(yield* Effect.forEach(frames, (frame) => Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))(frame)), [
+        assert.deepStrictEqual(yield* Effect.forEach(frames, (frame) => Schema.decodeUnknownEffect(Json)(frame)), [
             { specversion: '1.0', ...attributes, datacontenttype: 'application/json', data },
             { specversion: '1.0', ...attributes, id: 'evt-18' },
         ]);

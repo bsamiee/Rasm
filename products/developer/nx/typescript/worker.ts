@@ -1,5 +1,5 @@
 import { pathToFileURL } from 'node:url';
-import { Array, Cause, Effect, Match, Predicate, Schema } from 'effect';
+import { Array, Cause, Effect, Predicate, type Record, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,17 +38,18 @@ const serializeOxlint = (raw: unknown): Effect.Effect<SerializedOxlint, Schema.S
         ),
     );
 
+const readers = {
+    oxlint: (module) => serializeOxlint(module['default']).pipe(Effect.map((oxlint) => ({ oxlint }))),
+    stylelint: (module) => decodeStylelint(module['default']).pipe(Effect.map((cfg) => ({ specifiers: [...Array.ensure(cfg.extends ?? []), ...(cfg.plugins ?? [])].filter(Predicate.isString) }))),
+    bench: (module, entry) => Effect.fromOption(decodeBenchHarness(module), () => new Cause.UnknownError(undefined, `${entry} exports no benchmark harness modes`)),
+} satisfies Record.ReadonlyRecord<string, (module: Record.ReadonlyRecord<string, unknown>, entry: string) => unknown>;
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const handle = Effect.fnUntraced(function* ({ entry, kind }: { readonly entry: string; readonly kind: 'oxlint' | 'stylelint' | 'bench' }) {
-    const loaded = yield* Effect.tryPromise({ try: (): Promise<Readonly<Record<string, unknown>>> => import(pathToFileURL(entry).href), catch: (cause) => new Cause.UnknownError(cause, `${entry} does not load as a ${kind} module`) });
-    return yield* Match.value(kind).pipe(
-        Match.when('oxlint', () => serializeOxlint(loaded['default']).pipe(Effect.map((oxlint) => ({ oxlint })))),
-        Match.when('stylelint', () => decodeStylelint(loaded['default']).pipe(Effect.map((cfg) => ({ specifiers: [...Array.ensure(cfg.extends ?? []), ...(cfg.plugins ?? [])].filter(Predicate.isString) })))),
-        Match.when('bench', () => Effect.fromOption(decodeBenchHarness(loaded), () => new Cause.UnknownError(undefined, `${entry} exports no benchmark harness modes`))),
-        Match.exhaustive,
+const handle = ({ entry, kind }: { readonly entry: string; readonly kind: keyof typeof readers }) =>
+    Effect.tryPromise({ try: (): Promise<Record.ReadonlyRecord<string, unknown>> => import(pathToFileURL(entry).href), catch: (cause) => new Cause.UnknownError(cause, `${entry} does not load as a ${kind} module`) }).pipe(
+        Effect.flatMap((module): Effect.Effect<object, Schema.SchemaError | Cause.UnknownError> => readers[kind](module, entry)),
     );
-});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

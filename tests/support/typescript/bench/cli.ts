@@ -39,10 +39,8 @@ const BenchCli = {
         readonly install?: readonly [string, ...string[]] | null;
         readonly thresholds?: ConstructorParameters<typeof Policy>[0];
         readonly host?: Partial<NonNullable<Suite['host']>>;
-    }) => {
-        const workspace = searchForWorkspaceRoot(project);
-        const root = relative(workspace, project).split(sep).join(posix.sep);
-        return Command.make(
+    }) =>
+        Command.make(
             name,
             {
                 suite: Flag.Literals('suite', ['all', ...suites]).pipe(Flag.withDefault('all'), Flag.withDescription('Suite to measure')),
@@ -53,6 +51,7 @@ const BenchCli = {
                 pairs: Flag.Int('pairs').pipe(Flag.withSchema(Schema.Int.check(Schema.isGreaterThanOrEqualTo(6))), Flag.optional, Flag.withDescription('Minimum ABBA round pairs in --base-ref mode')),
             },
             Effect.fnUntraced(function* ({ suite, mode, baseRef, forceBaselineReset, rounds, pairs }) {
+                const workspace = searchForWorkspaceRoot(project);
                 const role = ROLES[modes[mode]];
                 const paired = Option.isSome(baseRef);
                 yield* paired && (role.diagnostic || role.updateBaseline) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'paired --base-ref runs require a non-diagnostic mode without baseline updates' }, name)) : Effect.void;
@@ -65,7 +64,7 @@ const BenchCli = {
                     Effect.fnUntraced(function* (selected) {
                         const gate = yield* BenchGate.open({
                             root: workspace,
-                            project: root,
+                            project: relative(workspace, project).replaceAll(sep, posix.sep),
                             ecosystem,
                             suite: selected,
                             artifact: join(workspace, '.artifacts/bench', ecosystem, `${selected}.json`),
@@ -83,8 +82,7 @@ const BenchCli = {
                     { discard: true },
                 );
             }),
-        ).pipe(Command.withDescription(description), Command.run({ version: '0.1.0' }));
-    },
+        ).pipe(Command.withDescription(description), Command.run({ version: '0.1.0' })),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

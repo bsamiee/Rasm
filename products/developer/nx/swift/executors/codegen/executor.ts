@@ -16,8 +16,7 @@ const codegen = executor(
         background: IconComposer.Options.fields.background.annotate({ description: 'Document fill color, or light and dark fill colors' }),
     }).annotate({ description: 'Replaces each Icon Composer document with the one IconComposer builds from the master in the masters folder' }),
     function* ({ documents, masters, stem, ...options }, { root }) {
-        const { AppleIcons } = yield* Effect.promise(() => import('@rasm/iconography/platforms/apple.node'));
-        yield* AppleIcons.write({ iconsDir: resolve(root, masters), stem, documents: documents.map((document) => resolve(root, document)), ...options });
+        return yield* Effect.promise(() => import('@rasm/iconography/platforms/apple.node')).pipe(Effect.flatMap(({ AppleIcons }) => AppleIcons.write({ iconsDir: resolve(root, masters), stem, documents: documents.map((document) => resolve(root, document)), ...options })));
     },
 );
 

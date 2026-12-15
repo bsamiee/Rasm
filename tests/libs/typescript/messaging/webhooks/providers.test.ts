@@ -25,7 +25,9 @@ const { url, transport } = DeliveryFixture;
 const providerSecret = Redacted.make('provider-secret');
 const now = 1_700_000_000_000;
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
-const decodeStructured = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ specversion: Schema.Literal('1.0'), id: Schema.String, source: Schema.String, type: Schema.String, time: Schema.optionalKey(Schema.String), data: Schema.optionalKey(Schema.Json), data_base64: Schema.optionalKey(Schema.String) })));
+const decodeStructured = Schema.decodeUnknownEffect(
+    Schema.fromJsonString(Schema.Struct({ specversion: Schema.Literal('1.0'), id: Schema.String, source: Schema.String, type: Schema.String, time: Schema.optionalKey(Schema.String), data: Schema.optionalKey(Schema.Json), data_base64: Schema.optionalKey(Schema.String) })),
+);
 const node = { nodeID: 'nFJw3SRKTM59', deviceName: 'alice-workstation1.yak-bebop.ts.net', managedBy: 'alice@example.com', actor: 'alice@example.com', url: 'https://console.tailscale.com/admin/machines/100.12.345.67' };
 const envelope = { timestamp: '2022-09-21T13:59:02.949217-04:00', version: 1, tailnet: 'example.com', message: 'Documented event' };
 const samples = {
@@ -303,7 +305,7 @@ it.effect(
         const event = yield* Schema.decodeEffect(CloudEvents.payload)(wire);
         const request = yield* sender.buildRequest(url, { event });
         const body = yield* HttpClientRequest.toWeb(request).pipe(Effect.flatMap((web) => Effect.promise(() => web.text())));
-        assert.match(request.headers['content-type'] ?? '', /^application\/cloudevents\+json(?:;|$)/v);
+        assert.match(Option.getOrThrow(Headers.get(request.headers, 'content-type')), /^application\/cloudevents\+json(?:;|$)/v);
         const parsed = yield* decodeStructured(body);
         assert.deepStrictEqual(Struct.pick(parsed, ['id', 'source', 'type', 'time', 'data']), Struct.pick(wire, ['id', 'source', 'type', 'time', 'data']));
     }, Effect.provide(layer)),

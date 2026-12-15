@@ -667,10 +667,14 @@ const plugin = Plugin({
                             description: `Measures the suites of benchmark harness ${entry} against the committed baseline`,
                             help: `node ${entry} --help`,
                             options: { command: ['node', entry], cwd: root },
-                            configurations: Record.fromEntries([
-                                ...Record.toEntries(Record.remove(modes, 'default')).flatMap(([mode, role]) => [[mode, { args: [`--mode=${mode}`] }] as const, ...(role === 'update' ? [[`${mode}-force`, { args: [`--mode=${mode}`, '--forceBaselineReset'] }] as const] : [])]),
-                                ...(modes['default'] === 'gated' ? [['paired', { args: [`--base-ref=${getBaseRef(context.nxJsonConfiguration)}`] }] as const] : []),
-                            ]),
+                            configurations: {
+                                ...Record.mapEntries(Record.remove(modes, 'default'), (_, mode) => [mode, { args: [`--mode=${mode}`] }]),
+                                ...Record.mapEntries(
+                                    Record.filter(modes, (role, mode) => role === 'update' && mode !== 'default'),
+                                    (_, mode) => [`${mode}-force`, { args: [`--mode=${mode}`, '--forceBaselineReset'] }],
+                                ),
+                                ...(modes['default'] === 'gated' && { paired: { args: [`--base-ref=${getBaseRef(context.nxJsonConfiguration)}`] } }),
+                            },
                         }),
                     ),
                 ];

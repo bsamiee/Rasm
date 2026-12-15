@@ -34,9 +34,13 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
     } = inventory;
     const { DOPPLER_IAC_TOKEN, GITHUB_TOKEN, NIX_CACHE_SIGNING_KEY } = yield* deployCredentials;
     const doppler = yield* connectDoppler({ token: DOPPLER_IAC_TOKEN, owner });
-    const feedHostname = yield* requireValue(
-        Option.flatMap(yield* Xcconfig.setting(workspaceRoot, '.config/xcode/app.xcconfig', 'SPARKLE_FEED_URL'), (feed) => Option.map(Option.fromNullishOr(URL.parse(feed)), Struct.get('hostname'))),
-        'SPARKLE_FEED_URL of app.xcconfig',
+    const feedHostname = yield* Xcconfig.setting(workspaceRoot, '.config/xcode/app.xcconfig', 'SPARKLE_FEED_URL').pipe(
+        Effect.flatMap((feed) =>
+            requireValue(
+                Option.flatMapNullishOr(feed, (url) => URL.parse(url)?.hostname),
+                'SPARKLE_FEED_URL of app.xcconfig',
+            ),
+        ),
     );
     const { zoneId, dnsToken } = configureZone(inventory);
     const { webhook } = yield* configureTailnet({ serverTags: inventory.serverTags, tangPort: inventory.tangPort, repository: `${owner}/${name}`, webhookUrl: yield* Hosting.findWebhookUrl(secretReferences.TAILSCALE_WEBHOOK_SECRET.item, inventory.domain) });
