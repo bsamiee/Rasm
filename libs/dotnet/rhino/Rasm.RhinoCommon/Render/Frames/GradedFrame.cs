@@ -1,7 +1,8 @@
 using System.Numerics;
 using System.Runtime.Versioning;
-using System.Text.Json;
+using System.Text;
 using Metal;
+using Rasm.Data;
 using Rasm.Data.Files;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -88,11 +89,15 @@ public sealed class GradedFrame : IDisposable {
            select graded;
 
     public static IO<GradedFrame> Read(StackRun run, FilePath layers)
-        => from camera in IO.lift(run.Camera.ToFin(Fault.Of(RhinoReason.Missing, (layers, nameof(StackRun.Camera)))))
+        => from metadata in ImageFile.Metadata(layers)
+           from kept in IO.lift((run.Camera.Map(static camera => Fin.Succ(camera)).IfNone(() => Field<CameraView>(metadata, nameof(CameraView), layers)),
+                   Field<Seq<GuideRole>>(metadata, nameof(GuideRole), layers))
+               .Apply(static (camera, held) => (Camera: camera, Held: held))
+               .As())
            from light in ImageFile.Read(layers, Some(Named(s_rgba)))
-           from guides in toSeq(GuideRole.Items).Filter(role => run.Stack.Channels.Exists(channel => channel == role.Channel)).MapM(role =>
-               ImageFile.Read(layers, Some(Named(role.Channel))).Map(frame => (Role: role, Frame: frame, Range: Ends(frame))))
-           from graded in Made(run, camera, light, guides)
+           from working in IO.lift(light.Content.Encoding.Map(static encoding => encoding.Gamut).ToFin(Fault.Of(RhinoReason.Missing, (layers, nameof(StackRun.Working)))))
+           from guides in kept.Held.MapM(role => ImageFile.Read(layers, Some(Named(role.Channel))).Map(frame => (Role: role, Frame: frame, Range: Ends(frame))))
+           from graded in Made(run with { Working = working }, kept.Camera, light, guides)
            select graded;
 
     private static IO<GradedFrame> Made(StackRun run, CameraView camera, PixelFrame light, Seq<(GuideRole Role, PixelFrame Frame, (float Least, float Most) Range)> guides)
@@ -134,7 +139,8 @@ public sealed class GradedFrame : IDisposable {
            from software in IO.lift(static () => Session.PlugIn.Map(static plugIn => plugIn.Name))
            from density in _run.Document.Map(static doc => RenderSettingsSource.Read(doc, static scope => IO.lift(() => scope.Settings.ImageDpi)))
                .IfNone(static () => use(static () => new RenderSettings()).Map(static settings => settings.ImageDpi).Bracket())
-           let metadata = new FileMetadata(software, created, density, Map((nameof(CameraView), JsonSerializer.Serialize(Camera, DictionaryCodec.Info<CameraView>()))))
+           from fields in IO.lift((Field(Camera), Field(Held)).Apply(static (camera, held) => Map((nameof(CameraView), camera), (nameof(GuideRole), held))).As())
+           let metadata = new FileMetadata(software, created, density, fields)
            let file = new ImageFile.Exr(new ExrLayer<PixelFrame>(Named(s_rgba), light, ExrChannels.Rgba).Cons(planes), OutputDepth.Float32, ExrCompression.Zip, Multipart: false)
            from written in FilePublication.Write(layers, stream => file.Write(metadata, stream))
            select unit;
@@ -220,6 +226,12 @@ public sealed class GradedFrame : IDisposable {
         => Guided(role, point).Bind(texel => _owners.Find((channel, ushort.CreateSaturating(texel.X))));
 
     private static string Named(RenderChannel.Standard channel) => channel.Channel.ToString();
+
+    private static Fin<string> Field<T>(T value) => new StoreCodec<T>.Json(DictionaryCodec.Info<T>()).Encode(value).Map(static encoded => Encoding.UTF8.GetString(encoded.Bytes.Span));
+
+    private static Fin<T> Field<T>(FileMetadata metadata, string key, FilePath layers)
+        => metadata.Fields.Find(key).ToFin(Fault.Of(RhinoReason.Missing, (layers, key)))
+            .Bind(static text => new StoreCodec<T>.Json(DictionaryCodec.Info<T>()).Decode(new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text))));
 
     private static Vector4 Texel(PixelFrame frame, UnitPoint point)
         => frame.View.Span[
