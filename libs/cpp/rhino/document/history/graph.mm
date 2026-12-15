@@ -1,5 +1,6 @@
 #include "rhino/document/history/graph.h"
 
+#include <algorithm>
 #include <bit>
 #include <concepts>
 #include <cstdint>
@@ -82,8 +83,7 @@ extern "C" rasm_rhino_status rasm_rhino_history_breaks_count(bool resets, int32_
     return values::boundary(values::borrowed(count), [resets] {
         return values::present(RhinoHistoryManager(), values::Rhino_error::missing).transform([resets](CRhinoHistoryManager& manager) {
             const std::int32_t broken{manager.BrokenRecordCount()};
-            const auto settle = resets ? +[](CRhinoHistoryManager& counted) static { counted.ZeroBrokenRecordCounter(); } : +[](CRhinoHistoryManager&) static {};
-            settle(manager);
+            std::ranges::for_each(resets ? std::optional<CRhinoHistoryManager&>{manager} : std::nullopt, &CRhinoHistoryManager::ZeroBrokenRecordCounter);
             return broken;
         });
     });

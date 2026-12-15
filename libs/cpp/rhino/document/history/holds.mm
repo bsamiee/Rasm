@@ -38,23 +38,18 @@ auto History_pause::acquire(CRhinoHistoryManager& manager, std::uint32_t documen
     [[clang::no_destroy]] static ankerl::unordered_dense::map<std::uint32_t, std::weak_ptr<History_pause>> active;
     std::erase_if(active, [](const auto& entry) static { return entry.second.expired(); });
     const auto held = active.find(document);
-    return held != active.end() ? std::expected<std::shared_ptr<History_pause>, values::Rhino_error>{held->second.lock()}
-                                : push(manager, document).transform([document](std::shared_ptr<History_pause> pushed) {
-                                      active.insert_or_assign(document, pushed);
-                                      return pushed;
-                                  });
-}
-
-auto History_pause::push(CRhinoHistoryManager& manager, std::uint32_t document) -> std::expected<std::shared_ptr<History_pause>, values::Rhino_error> {
-    auto next = std::make_shared<History_pause>(document, manager.RecordNextCommand());
-    const auto count = manager.RecordSettingStackCount();
-    manager.PushRecordSetting();
-    next->pushed_ = manager.RecordSettingStackCount() > count;
-    return values::require(next->pushed_, values::Rhino_error::out_of_memory).transform([&] {
-        manager.EnableHistoryRecording(false);
-        manager.SetRecordNextCommand(false);
-        return std::move(next);
-    });
+    return held != active.end() ? std::expected<std::shared_ptr<History_pause>, values::Rhino_error>{held->second.lock()} : [&] {
+        auto next = std::make_shared<History_pause>(document, manager.RecordNextCommand());
+        const auto count = manager.RecordSettingStackCount();
+        manager.PushRecordSetting();
+        next->pushed_ = manager.RecordSettingStackCount() > count;
+        return values::require(next->pushed_, values::Rhino_error::out_of_memory).transform([&] {
+            manager.EnableHistoryRecording(false);
+            manager.SetRecordNextCommand(false);
+            active.insert_or_assign(document, next);
+            return std::move(next);
+        });
+    }();
 }
 
 auto State::pause_history(std::uint32_t document) -> std::expected<rasm_rhino_handle, values::Rhino_error> {

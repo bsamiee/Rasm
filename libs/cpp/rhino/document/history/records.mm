@@ -11,7 +11,6 @@
 #include <memory>
 #include <ranges>
 #include <span>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -34,13 +33,6 @@ struct Input_request {
     rasm_rhino_rows receiver;
 };
 
-struct Write_request {
-    std::reference_wrapper<CRhinoHistory> history;
-    int slot;
-    const void* _Nullable rows;
-    std::size_t count;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [COPIES]
@@ -58,6 +50,11 @@ auto commit_copies(std::span<const ON_Geometry* const> sources, Commit commit) -
 
 // --- [READS]
 
+auto deliver_nested(const rasm_rhino_rows& receiver, const std::ranges::forward_range auto& found, auto own, auto row) -> void {
+    const auto owned = found | std::views::transform(own) | std::ranges::to<std::vector>();
+    values::deliver(receiver, std::views::zip_transform(row, found, owned) | std::ranges::to<std::vector>());
+}
+
 template <typename Encoded, typename Native, int (ON_HistoryRecord::*Get)(int, ON_SimpleArray<Native>&) const>
     requires values::Same_layout<Encoded, Native>
 auto read_values(const Input_request& request) -> std::expected<void, values::Rhino_error> {
@@ -68,8 +65,8 @@ auto read_values(const Input_request& request) -> std::expected<void, values::Rh
 auto read_colors(const Input_request& request) -> std::expected<void, values::Rhino_error> {
     ON_SimpleArray<ON_Color> found;
     return values::require(request.record.get().m_hr.GetColorValues(request.slot, found) > 0, values::Rhino_error::missing).transform([&] {
-        const auto rows = found | std::views::transform([](const ON_Color& color) static { return rasm_rhino_color{.argb = values::argb_of(color)}; }) | std::ranges::to<std::vector>();
-        values::deliver(request.receiver, rows);
+        values::deliver(
+            request.receiver, found | std::views::transform([](const ON_Color& color) static { return rasm_rhino_color{.argb = values::argb_of(color)}; }) | std::ranges::to<std::vector>());
     });
 }
 
@@ -77,9 +74,7 @@ auto read_strings(const Input_request& request) -> std::expected<void, values::R
     ON_ClassArray<ON_wString> found;
     return values::require(request.record.get().m_hr.GetStringValues(request.slot, found) > 0, values::Rhino_error::missing).transform([&] {
         values::Text_rows texts;
-        const auto rows =
-            found | std::views::transform([&texts](const ON_wString& text) { return texts.view(std::wstring_view{text.Array(), text.UnsignedLength()}); }) | std::ranges::to<std::vector>();
-        values::deliver(request.receiver, rows);
+        values::deliver(request.receiver, found | std::views::transform([&texts](const ON_wString& text) { return texts.view(text); }) | std::ranges::to<std::vector>());
     });
 }
 
@@ -96,60 +91,53 @@ auto read_geometries(const Input_request& request) -> std::expected<void, values
 auto read_poly_edges(const Input_request& request) -> std::expected<void, values::Rhino_error> {
     ON_SimpleArray<const ON_PolyEdgeHistory*> found;
     return values::require(request.record.get().m_hr.GetPolyEdgeValues(request.slot, found) > 0, values::Rhino_error::missing).transform([&] {
-        const auto proxies = found | std::views::transform([](const ON_PolyEdgeHistory* edge) static {
-            return edge->m_segment | std::views::transform([](const ON_CurveProxyHistory& segment) static {
-                return rasm_rhino_curve_proxy{
-                    .curve =
-                        {.object = {.document = segment.m_curve_ref.m_rhino_doc_sn, .id = std::bit_cast<rasm_rhino_uuid>(segment.m_curve_ref.m_uuid)},
-                            .component = std::bit_cast<rasm_rhino_component_index>(segment.m_curve_ref.m_component_index)},
-                    .real_curve = std::bit_cast<rasm_rhino_interval>(segment.m_full_real_curve_domain),
-                    .sub_curve = std::bit_cast<rasm_rhino_interval>(segment.m_sub_real_curve_domain),
-                    .proxy = std::bit_cast<rasm_rhino_interval>(segment.m_proxy_curve_domain),
-                    .segment_edge = std::bit_cast<rasm_rhino_interval>(segment.m_segment_edge_domain),
-                    .segment_trim = std::bit_cast<rasm_rhino_interval>(segment.m_segment_trim_domain),
-                    .reversed = segment.m_bReversed,
-                    .reserved = {}
+        deliver_nested(
+            request.receiver,
+            found,
+            [document = request.record.get().Document().RuntimeSerialNumber()](const ON_PolyEdgeHistory* edge) {
+                return edge->m_segment | std::views::transform([document](const ON_CurveProxyHistory& segment) {
+                    return rasm_rhino_curve_proxy{
+                        .curve =
+                            {.object = {.document = document, .id = std::bit_cast<rasm_rhino_uuid>(segment.m_curve_ref.m_uuid)},
+                                .component = std::bit_cast<rasm_rhino_component_index>(segment.m_curve_ref.m_component_index)},
+                        .real_curve = std::bit_cast<rasm_rhino_interval>(segment.m_full_real_curve_domain),
+                        .sub_curve = std::bit_cast<rasm_rhino_interval>(segment.m_sub_real_curve_domain),
+                        .proxy = std::bit_cast<rasm_rhino_interval>(segment.m_proxy_curve_domain),
+                        .segment_edge = std::bit_cast<rasm_rhino_interval>(segment.m_segment_edge_domain),
+                        .segment_trim = std::bit_cast<rasm_rhino_interval>(segment.m_segment_trim_domain),
+                        .reversed = segment.m_bReversed,
+                        .reserved = {}
+                    };
+                }) | std::ranges::to<std::vector>();
+            },
+            [](const ON_PolyEdgeHistory* edge, const std::vector<rasm_rhino_curve_proxy>& segments) static {
+                return rasm_rhino_poly_edge{
+                    .segments = segments.data(),
+                    .parameters = std::ranges::data(edge->m_t),
+                    .segment_count = segments.size(),
+                    .parameter_count = std::ranges::size(edge->m_t),
+                    .evaluation_mode = edge->m_evaluation_mode,
+                    .reserved = 0U
                 };
-            }) | std::ranges::to<std::vector>();
-        }) | std::ranges::to<std::vector>();
-        const auto rows = std::views::zip_transform(
-                              [](const ON_PolyEdgeHistory* edge, const std::vector<rasm_rhino_curve_proxy>& segments) static {
-                                  return rasm_rhino_poly_edge{
-                                      .segments = segments.data(),
-                                      .parameters = std::ranges::data(edge->m_t),
-                                      .segment_count = segments.size(),
-                                      .parameter_count = std::ranges::size(edge->m_t),
-                                      .evaluation_mode = edge->m_evaluation_mode,
-                                      .reserved = 0U
-                                  };
-                              },
-                              found,
-                              proxies)
-                          | std::ranges::to<std::vector>();
-        values::deliver(request.receiver, rows);
+            });
     });
 }
 
 auto read_subd_edge_chains(const Input_request& request) -> std::expected<void, values::Rhino_error> {
     ON_ClassArray<ON_SubDEdgeChain> found;
     return values::require(request.record.get().GetSubDEdgeChainValues(request.slot, found) > 0, values::Rhino_error::missing).transform([&] {
-        const auto ids = found | std::views::transform([](const ON_SubDEdgeChain& chain) static {
-            return chain.EdgeChain() | std::views::transform([](const ON_SubDEdgePtr& edge) static {
-                const auto id = static_cast<std::int32_t>(edge.EdgeId());
-                return edge.EdgeDirection() == 0U ? id : -id;
-            }) | std::ranges::to<std::vector>();
-        }) | std::ranges::to<std::vector>();
-        const auto rows =
-            std::views::zip_transform(
-                [](const ON_SubDEdgeChain& chain, const std::vector<std::int32_t>& edges) static {
-                    return rasm_rhino_subd_edge_chain{
-                        .subd = {.document = CRhinoDoc::NullRuntimeSerialNumber, .id = std::bit_cast<rasm_rhino_uuid>(chain.PersistentSubDId())}, .edges = edges.data(), .count = edges.size()
-                    };
-                },
-                found,
-                ids)
-            | std::ranges::to<std::vector>();
-        values::deliver(request.receiver, rows);
+        deliver_nested(
+            request.receiver,
+            found,
+            [](const ON_SubDEdgeChain& chain) static {
+                return chain.EdgeChain() | std::views::transform([](const ON_SubDEdgePtr& edge) static {
+                    const auto id = static_cast<std::int32_t>(edge.EdgeId());
+                    return edge.EdgeDirection() == 0U ? id : -id;
+                }) | std::ranges::to<std::vector>();
+            },
+            [document = request.record.get().Document().RuntimeSerialNumber()](const ON_SubDEdgeChain& chain, const std::vector<std::int32_t>& edges) {
+                return rasm_rhino_subd_edge_chain{.subd = {.document = document, .id = std::bit_cast<rasm_rhino_uuid>(chain.PersistentSubDId())}, .edges = edges.data(), .count = edges.size()};
+            });
     });
 }
 
@@ -190,7 +178,7 @@ auto poly_edge_of(const rasm_rhino_poly_edge& row) -> std::expected<ON_PolyEdgeH
         values::elements_of(row.parameters, row.parameter_count));
 }
 
-auto edge_chain_of(const rasm_rhino_subd_edge_chain& row) -> std::expected<std::unique_ptr<const ON_SubDEdgeChain>, values::Rhino_error> {
+auto edge_chain_of(const rasm_rhino_subd_edge_chain& row) -> std::expected<ON_SubDEdgeChain, values::Rhino_error> {
     return values::build_from(
         [](const CRhinoSubDObject& object, std::span<const std::int32_t> ids) static {
             const ON_SubDRef subd{object.SubDRef()};
@@ -199,9 +187,9 @@ auto edge_chain_of(const rasm_rhino_subd_edge_chain& row) -> std::expected<std::
                     return ON_SubDEdgePtr::Create(&edge, id < 0 ? 1U : 0U);
                 });
             }).and_then([&](const std::vector<ON_SubDEdgePtr>& edges) {
-                auto chain = std::make_unique<ON_SubDEdgeChain>();
-                return values::require(chain->BeginEdgeChain(object.ModelObjectId(), subd, edges.data(), edges.size()) == edges.size(), values::Rhino_error::invalid).transform([&chain] {
-                    return std::unique_ptr<const ON_SubDEdgeChain>{std::move(chain)};
+                ON_SubDEdgeChain chain;
+                return values::require(chain.BeginEdgeChain(object.ModelObjectId(), subd, edges.data(), edges.size()) == edges.size(), values::Rhino_error::invalid).transform([&chain] {
+                    return std::move(chain);
                 });
             });
         },
@@ -209,56 +197,52 @@ auto edge_chain_of(const rasm_rhino_subd_edge_chain& row) -> std::expected<std::
         values::elements_of(row.edges, row.count));
 }
 
-auto write_transforms(const Write_request& request) -> std::expected<void, values::Rhino_error> {
-    return values::elements_of(static_cast<const ON_Xform*>(request.rows), request.count).and_then([&](std::span<const ON_Xform> transforms) {
-        return values::require(request.history.get().SetXformValues(request.slot, static_cast<int>(transforms.size()), transforms.data()), values::Rhino_error::declined);
-    });
+auto write_transforms(CRhinoHistory& history, int slot, std::span<const ON_Xform> transforms) -> std::expected<void, values::Rhino_error> {
+    return values::require(history.SetXformValues(slot, static_cast<int>(transforms.size()), transforms.data()), values::Rhino_error::declined);
 }
 
-auto write_geometries(const Write_request& request) -> std::expected<void, values::Rhino_error> {
-    return values::elements_of(static_cast<const ON_Geometry* const*>(request.rows), request.count).and_then([&](std::span<const ON_Geometry* const> sources) {
-        return commit_copies(
-            sources, [&](const ON_SimpleArray<ON_Geometry*>& copies) { return values::require(request.history.get().SetGeometryValues(request.slot, copies), values::Rhino_error::declined); });
-    });
+auto write_geometries(CRhinoHistory& history, int slot, std::span<const ON_Geometry* const> sources) -> std::expected<void, values::Rhino_error> {
+    return commit_copies(sources, [&](const ON_SimpleArray<ON_Geometry*>& copies) { return values::require(history.SetGeometryValues(slot, copies), values::Rhino_error::declined); });
 }
 
-auto write_poly_edges(const Write_request& request) -> std::expected<void, values::Rhino_error> {
-    return values::elements_of(static_cast<const rasm_rhino_poly_edge*>(request.rows), request.count)
-        .and_then([](std::span<const rasm_rhino_poly_edge> rows) static { return values::traverse(rows, poly_edge_of); })
-        .and_then([&](const std::vector<ON_PolyEdgeHistory>& stated) {
-            const auto documents = stated | std::views::transform(&ON_PolyEdgeHistory::m_segment) | std::views::join | std::views::transform([](const ON_CurveProxyHistory& segment) static {
-                return segment.m_curve_ref.m_rhino_doc_sn;
-            }) | std::ranges::to<std::vector>();
-            return values::require(!documents.empty() && std::ranges::adjacent_find(documents, std::ranges::not_equal_to{}) == documents.end(), values::Rhino_error::invalid)
-                .and_then([&] { return values::document_of(documents.front()); })
-                .and_then([&](CRhinoDoc& doc) {
-                    return values::traverse(stated, [&doc](const ON_PolyEdgeHistory& history) {
-                        auto edge = std::make_unique<CRhinoPolyEdge>();
-                        return values::require(edge->Create(doc, history), values::Rhino_error::invalid).transform([&edge] { return std::move(edge); });
-                    }).and_then([&](const std::vector<std::unique_ptr<CRhinoPolyEdge>>& edges) {
-                        return values::simple_array_of(edges, &std::unique_ptr<CRhinoPolyEdge>::get).and_then([&](const ON_SimpleArray<CRhinoPolyEdge*>& pointers) {
-                            return values::require(request.history.get().SetPolyEdgeValues(doc, request.slot, pointers.Count(), pointers.Array()), values::Rhino_error::declined);
-                        });
+auto write_poly_edges(CRhinoHistory& history, int slot, std::span<const rasm_rhino_poly_edge> rows) -> std::expected<void, values::Rhino_error> {
+    return values::traverse(rows, poly_edge_of).and_then([&](const std::vector<ON_PolyEdgeHistory>& stated) {
+        const auto documents = stated | std::views::transform(&ON_PolyEdgeHistory::m_segment) | std::views::join | std::views::transform([](const ON_CurveProxyHistory& segment) static {
+            return segment.m_curve_ref.m_rhino_doc_sn;
+        });
+        return values::require(!std::ranges::empty(documents) && std::ranges::adjacent_find(documents, std::ranges::not_equal_to{}) == std::ranges::end(documents), values::Rhino_error::invalid)
+            .and_then([&] { return values::document_of(*std::ranges::begin(documents)); })
+            .and_then([&](CRhinoDoc& doc) {
+                return values::traverse(stated, [&doc](const ON_PolyEdgeHistory& edge) {
+                    auto created = std::make_unique<CRhinoPolyEdge>();
+                    return values::require(created->Create(doc, edge), values::Rhino_error::invalid).transform([&created] { return std::move(created); });
+                }).and_then([&](const std::vector<std::unique_ptr<CRhinoPolyEdge>>& edges) {
+                    return values::simple_array_of(edges, &std::unique_ptr<CRhinoPolyEdge>::get).and_then([&](const ON_SimpleArray<CRhinoPolyEdge*>& pointers) {
+                        return values::require(history.SetPolyEdgeValues(doc, slot, pointers.Count(), pointers.Array()), values::Rhino_error::declined);
                     });
                 });
-        });
+            });
+    });
 }
 
-auto write_subd_edge_chains(const Write_request& request) -> std::expected<void, values::Rhino_error> {
-    return values::elements_of(static_cast<const rasm_rhino_subd_edge_chain*>(request.rows), request.count)
-        .and_then([](std::span<const rasm_rhino_subd_edge_chain> rows) static { return values::traverse(rows, edge_chain_of); })
-        .and_then([&](const std::vector<std::unique_ptr<const ON_SubDEdgeChain>>& chains) {
-            return values::simple_array_of(chains, &std::unique_ptr<const ON_SubDEdgeChain>::get).and_then([&](const ON_SimpleArray<const ON_SubDEdgeChain*>& pointers) {
-                return values::require(request.history.get().SetSubDEdgeChainValues(request.slot, pointers), values::Rhino_error::declined);
-            });
+auto write_subd_edge_chains(CRhinoHistory& history, int slot, std::span<const rasm_rhino_subd_edge_chain> rows) -> std::expected<void, values::Rhino_error> {
+    return values::traverse(rows, edge_chain_of).and_then([&](const std::vector<ON_SubDEdgeChain>& chains) {
+        return values::simple_array_of(chains, [](const ON_SubDEdgeChain& chain) static { return &chain; }).and_then([&](const ON_SimpleArray<const ON_SubDEdgeChain*>& pointers) {
+            return values::require(history.SetSubDEdgeChainValues(slot, pointers), values::Rhino_error::declined);
         });
+    });
+}
+
+template <typename Element, auto Write>
+auto write_rows(CRhinoHistory& history, int slot, const void* _Nullable rows, std::size_t count) -> std::expected<void, values::Rhino_error> {
+    return values::elements_of(static_cast<const Element*>(rows), count).and_then([&](std::span<const Element> stated) { return std::invoke(Write, history, slot, stated); });
 }
 
 constexpr values::Correspondence writers{
-    values::Row{.encoded = rasm_rhino_history_value_kind_geometries, .decoded = &write_geometries},
-    values::Row{.encoded = rasm_rhino_history_value_kind_transforms, .decoded = &write_transforms},
-    values::Row{.encoded = rasm_rhino_history_value_kind_poly_edges, .decoded = &write_poly_edges},
-    values::Row{.encoded = rasm_rhino_history_value_kind_subd_edge_chains, .decoded = &write_subd_edge_chains}
+    values::Row{.encoded = rasm_rhino_history_value_kind_geometries, .decoded = &write_rows<const ON_Geometry*, &write_geometries>},
+    values::Row{.encoded = rasm_rhino_history_value_kind_transforms, .decoded = &write_rows<ON_Xform, &write_transforms>},
+    values::Row{.encoded = rasm_rhino_history_value_kind_poly_edges, .decoded = &write_rows<rasm_rhino_poly_edge, &write_poly_edges>},
+    values::Row{.encoded = rasm_rhino_history_value_kind_subd_edge_chains, .decoded = &write_rows<rasm_rhino_subd_edge_chain, &write_subd_edge_chains>}
 };
 
 }
@@ -281,7 +265,7 @@ extern "C" rasm_rhino_status rasm_rhino_history_values_write(void* record, rasm_
                 .and_then([kind] { return values::enumerator_of(kind); })
                 .and_then(
                     [](rasm_rhino_history_value_kind stated) static { return writers.decode(stated).transform_error([](values::Rhino_error) static { return values::Rhino_error::unsupported; }); })
-                .and_then([&](auto write) { return write(Write_request{.history = history, .slot = slot, .rows = values, .count = count}); });
+                .and_then([&](auto write) { return write(history, slot, values, count); });
         },
         values::borrowed(static_cast<CRhinoHistory*>(record)));
 }
