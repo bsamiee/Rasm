@@ -2,6 +2,7 @@
     // --- [RECOMMENDATIONS] -------------------------------------------------------------
 
     "recommendations": [
+        "ast-grep.ast-grep-vscode",
         "astral-sh.ty",
         "charliermarsh.ruff",
         "ctcuff.font-preview",

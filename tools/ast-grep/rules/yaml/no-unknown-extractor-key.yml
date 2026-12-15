@@ -1,31 +1,18 @@
 language: yaml
 severity: error
 rule:
-    kind: document
+    kind: block_mapping_pair, flow_pair
+    has: { field: key, pattern: $KEY }
     inside:
-        kind: stream
-        has:
-            kind: document
-            has:
-                kind: block_node, flow_node
-                has:
-                    kind: block_mapping, flow_mapping
-                    has: { matches: { yaml-resolved-pair: { key: { regex: '^["'']?role["'']?$' }, value: { has: { regex: '^["'']?(?:item|member)["'']?$' } } } } }
-    has:
-        kind: block_node, flow_node
-        has:
-            kind: block_mapping, flow_mapping
-            has:
-                kind: block_mapping_pair, flow_pair
-                has: { field: key, pattern: $KEY }
-                any:
-                    - not: { has: { field: key, regex: '^["'']?(?:id|language|role|symbolType|rule|name|signature|constraints|utils|transform|rewriters|parentRuleIds|isImport|isExported|isPublic)["'']?$' } }
-                    - all:
-                          - has: { field: key, regex: '^["'']?(?:isImport|isExported)["'']?$' }
-                          - inside: { has: { matches: { yaml-resolved-pair: { key: { regex: '^["'']?role["'']?$' }, value: { has: { regex: '^["'']?member["'']?$' } } } } } }
-                    - all:
-                          - has: { field: key, regex: '^["'']?(?:isPublic|parentRuleIds)["'']?$' }
-                          - inside: { has: { matches: { yaml-resolved-pair: { key: { regex: '^["'']?role["'']?$' }, value: { has: { regex: '^["'']?item["'']?$' } } } } } }
-labels:
-    KEY: { style: primary }
+        kind: block_mapping, flow_mapping
+        has: { matches: { yaml-resolved-pair: { key: { regex: '^["'']?role["'']?$' }, value: { has: { regex: '^["'']?(?:item|member)["'']?$' } } } } }
+        inside: { kind: 'block_node, flow_node', inside: { kind: document } }
+    any:
+        - not: { has: { field: key, regex: '^["'']?(?:id|language|role|symbolType|rule|name|signature|constraints|utils|transform|rewriters|parentRuleIds|isImport|isExported|isPublic)["'']?$' } }
+        - all:
+              - has: { field: key, regex: '^["'']?(?:isImport|isExported)["'']?$' }
+              - inside: { has: { matches: { yaml-resolved-pair: { key: { regex: '^["'']?role["'']?$' }, value: { has: { regex: '^["'']?member["'']?$' } } } } } }
+        - all:
+              - has: { field: key, regex: '^["'']?(?:isPublic|parentRuleIds)["'']?$' }
+              - inside: { has: { matches: { yaml-resolved-pair: { key: { regex: '^["'']?role["'']?$' }, value: { has: { regex: '^["'']?item["'']?$' } } } } } }
 message: 'Outline loads extractor key `$KEY` silently and ignores it, items take `isImport` and `isExported`, members `isPublic` and `parentRuleIds`, every extractor `id`, `language`, `role`, `symbolType`, `rule`, `name`, `signature`, `constraints`, `utils`, `transform`, and `rewriters`'

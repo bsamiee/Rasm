@@ -11,3 +11,6 @@ rule:
           not:
               has: { field: operator, regex: '^#$', precedes: { kind: 'variable_name, subscript, special_variable_name' } }
         - kind: command_substitution
+        - kind: word
+          regex: '(?:^|[^\\])(?:\\\\)*\$[@*_]'
+          inside: { kind: 'expansion, concatenation' }
