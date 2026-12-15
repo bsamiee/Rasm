@@ -83,14 +83,16 @@ internal sealed partial class ArchType {
     public static readonly ArchType FourCenteredOgee = new(nameof(FourCenteredOgee), ArchFamily.Ogee,
         "Four-centered ogee arch: haunch arcs of a third of the span reversing into concave arcs meeting in a point", ArchCrown.Pointed,
         Rising(0.5, s_ogeeRise, static rise => Strokes.Ogee(rise, 1d / 3d)));
-    public static readonly ArchType BasketHandle = new(nameof(BasketHandle), ArchFamily.ThreeCentered, "Basket-handle arch: three 60° arcs rising about a third of the span", ArchCrown.Rounded,
+    public static readonly ArchType BasketHandle = new(nameof(BasketHandle), ArchFamily.ThreeCentered, "Basket-handle arch: three 60° arcs rising about a third of the span",
+        ArchCrown.Rounded,
         Fixed(Strokes.Haunched(new(-0.25, 0d), new(0d, -s_equilateralRise / 2d))));
     public static readonly ArchType Depressed = new(nameof(Depressed), ArchFamily.ThreeCentered, "Depressed three-centered arch: three arcs at a chosen rise below half the span",
         ArchCrown.Rounded, Rising(0d, 0.5, Strokes.ThreeCentered));
     public static readonly ArchType Tudor = new(nameof(Tudor), ArchFamily.FourCentered,
         "Tudor arch: four arcs, quarter-span haunches turning into a flat pointed crown at a chosen rise up to the Persian rise", ArchCrown.Pointed,
         Rising(0.25, s_persian.RiseRatios.T1, Strokes.FourCentered));
-    public static readonly ArchType Persian = new(nameof(Persian), ArchFamily.FourCentered, "Persian arch: four arcs, haunches turning 45° into a pointed crown rising just under half the span",
+    public static readonly ArchType Persian = new(nameof(Persian), ArchFamily.FourCentered,
+        "Persian arch: four arcs, haunches turning 45° into a pointed crown rising just under half the span",
         ArchCrown.Pointed, s_persian);
     public static readonly ArchType Keel = new(nameof(Keel), ArchFamily.FourCentered, "Keel arch: flared springing and convex arcs meeting in a point", ArchCrown.Pointed, Fixed([
         new ArcTurn.To(new(-0.5, 0.25), new(-0.25, 0.25)),

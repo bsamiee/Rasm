@@ -103,7 +103,9 @@ public sealed class ArchTests {
 
     [Fact]
     public void SingularTransformCollapsingBaselineFailsAsDegenerate()
-        => Assert.Equal(ArchReason.Degenerate, Arch.Definition.Transformed(Segmental(3d), Transform.Scale(Plane.WorldXY, 0d, 1d, 1d)).RequireFailure().Single<Fault<ArchReason>>().Reason);
+        => Assert.Equal(
+            ArchReason.Degenerate,
+            Arch.Definition.Transformed(Segmental(3d), Transform.Scale(Plane.WorldXY, 0d, 1d, 1d)).RequireFailure().Single<Fault<ArchReason>>().Reason);
 
     // --- [FIXTURES]
 

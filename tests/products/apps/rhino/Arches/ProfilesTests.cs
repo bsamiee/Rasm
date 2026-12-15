@@ -43,7 +43,8 @@ public sealed class ProfilesTests {
                 Assert.InRange(Complex.Abs(line.Line.Start - Strokes.Springing), 0d, RhinoMath.ZeroTolerance);
                 Assert.InRange(Complex.Abs(line.Line.End - new Complex(0d, row.Rise)), 0d, RhinoMath.ZeroTolerance);
                 Assert.All(line.Line.Arcs.Zip(line.Line.Arcs.Tail), static pair => Assert.InRange(Complex.Abs(pair.First.End - pair.Second.Start), 0d, RhinoMath.ZeroTolerance));
-                Assert.All(line.Line.Arcs, arc => Assert.True(double.IsFinite(arc.Circle.Radius) && arc.Circle.Radius > 0d && double.Abs(arc.Sweep) > RhinoMath.ZeroTolerance, $"{row.Type.Key}: {arc}"));
+                Assert.All(line.Line.Arcs, arc =>
+                    Assert.True(double.IsFinite(arc.Circle.Radius) && arc.Circle.Radius > 0d && double.Abs(arc.Sweep) > RhinoMath.ZeroTolerance, $"{row.Type.Key}: {arc}"));
             });
 
     [Fact]
@@ -79,6 +80,8 @@ public sealed class ProfilesTests {
     [InlineData(0.501)]
     public void ConcaveEnclosureAtOrBeyondItsRadiusFailsAsRingThick(double ring) {
         ArcChain concave = ArcChain.Validated([new CircularArc(new(-0.5, 0.5), new(-0.5, 0d), double.Pi / 2d)], RhinoMath.ZeroTolerance).ThrowIfFail();
-        Assert.Equal(ArchReason.RingThick, new ArchLine.Struck(concave, concave).Fits(1d, ArchBody.Validated(ring, 1d, 1, None).ThrowIfFail()).RequireFailure().Single<Fault<ArchReason>>().Reason);
+        Assert.Equal(
+            ArchReason.RingThick,
+            new ArchLine.Struck(concave, concave).Fits(1d, ArchBody.Validated(ring, 1d, 1, None).ThrowIfFail()).RequireFailure().Single<Fault<ArchReason>>().Reason);
     }
 }

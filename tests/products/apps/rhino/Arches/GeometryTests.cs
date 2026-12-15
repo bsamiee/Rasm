@@ -58,8 +58,10 @@ public sealed class GeometryTests {
         ArchSpan span = ArchSpan.Validated(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis).ThrowIfFail();
         Arch parabola = new(ArchShape.First(ArchType.Parabolic), span, 4d, ArchForm.Profile, ArchBody.Proportioned(10d, new ArchProportions()));
         Arch ellipse = parabola with { Shape = ArchShape.First(ArchType.Elliptical) };
-        using Curve parabolicCurve = Assert.IsType<Curve>(await RhinoHost.RunAsync(new ArchGeometry().Run(s_tolerance, parabola).Bind(static made => made.Only)), exactMatch: false);
-        using Curve ellipticalCurve = Assert.IsType<Curve>(await RhinoHost.RunAsync(new ArchGeometry().Run(s_tolerance, ellipse).Bind(static made => made.Only)), exactMatch: false);
+        using Curve parabolicCurve =
+            Assert.IsType<Curve>(await RhinoHost.RunAsync(new ArchGeometry().Run(s_tolerance, parabola).Bind(static made => made.Only)), exactMatch: false);
+        using Curve ellipticalCurve =
+            Assert.IsType<Curve>(await RhinoHost.RunAsync(new ArchGeometry().Run(s_tolerance, ellipse).Bind(static made => made.Only)), exactMatch: false);
         Point3d quarterParabola = new(2.5, 3d, 0d);
         Point3d quarterEllipse = new(2.5, 2d * Math.Sqrt(3d), 0d);
         Assert.True(parabolicCurve.ClosestPoint(quarterParabola, out double p));

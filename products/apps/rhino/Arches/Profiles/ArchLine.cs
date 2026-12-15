@@ -36,12 +36,13 @@ internal closed record ArchLine {
                 (from line in Products.Acquired(drawn(conditions, frame, span))
                  from only in line.Only
                  from offset in new CurveOffset.InPlane(frame, new OffsetReach.Distance(height)) { Corners = CurveOffsetCornerStyle.None }.Run(conditions, only)
-                 select offset).Bracket().Map(static Shapes<Curve> (offset) => offset),
+                 select (Shapes<Curve>)offset).Bracket(),
         };
 
     public Fin<Unit> Fits(double span, ArchBody body)
         => this switch {
-            Struck { Enclosure: var enclosure } => body.Ring.Cons(body.CrownRing.ToSeq()).Traverse(height => Thickened(enclosure, height, span)).As().Map(static _ => unit),
+            Struck { Enclosure: var enclosure } =>
+                Whole(enclosure).Bind(whole => body.Ring.Cons(body.CrownRing.ToSeq()).Traverse(height => Thickened(whole, height, span)).As()).Map(static _ => unit),
             Conic => unit,
         };
 

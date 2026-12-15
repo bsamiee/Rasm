@@ -15,7 +15,8 @@ internal static class ArchInterface {
 
     // --- [PANEL]
 
-    public static Property<Arch, ArchType> Type { get; } = Property.Of(static (Arch arch) => arch.Shape.Type, static (arch, type) => arch with { Shape = arch.Shape.Following(type) });
+    public static Property<Arch, ArchType> Type { get; } =
+        Property.Of(static (Arch arch) => arch.Shape.Type, static (arch, type) => arch with { Shape = arch.Shape.Following(type) });
 
     public static Interface<Arch> Definition { get; } = new(new Tool<Arch>(nameof(Arch),
         new Group<Arch>(
@@ -42,24 +43,30 @@ internal static class ArchInterface {
 
     // --- [MODEL]
 
-    public static Widget Model(WidgetState<Arch> arch) {
-        Arch held = arch.Value;
-        Handle rise = Handles.Along(arch.Of(static state => state.Rise), Left<Ray3d, Curve>(held.Upright));
-        Handle ring = Handles.Along(arch.Of(static state => state.Body.Ring), Left<Ray3d, Curve>(held.Crown));
-        Widget body = ring with { Grip = ring.Grip with { Step = Some<Bound>(arch.Of(static state => state.Body.Voussoirs)) } }
-            + Handles.Along(arch.Of(static state => state.Body.Depth), Left<Ray3d, Curve>(held.Outward))
-            + held.Body.Keystone.Map(_ => (Widget)Handles.Along(arch.Of(static state => state.Body.Keystone, static stone => stone.Projection), Left<Ray3d, Curve>(held.Extrados)))
-                .IfNone(Widget.Empty);
-        return new WidgetPart(new Primitive.Path(arch.Of(static state => state.Span.Start), arch.Of(static state => state.Span.End))) { Role = WidgetRole.Guide }
-            + Handles.Point(arch.Of(static state => state.Span.Start), held.Span.Frame)
-            + Handles.Point(arch.Of(static state => state.Span.End), held.Span.Frame)
-            + (rise with { Grip = rise.Grip with { Step = Some<Bound>(arch.Of(Type)) } })
-            + held.Form.Map(profile: Widget.Empty, body: body)
-            + (arch.Held ? Preview(held) : Widget.Empty);
-    }
+    public static Widget Model(WidgetState<Arch> arch)
+        => new WidgetPart(new Primitive.Path(arch.Of(static state => state.Span.Start), arch.Of(static state => state.Span.End))) { Role = WidgetRole.Guide }
+            + Handles.Point(arch.Of(static state => state.Span.Start), arch.Value.Span.Frame)
+            + Handles.Point(arch.Of(static state => state.Span.End), arch.Value.Span.Frame)
+            + Handles.Along(arch.Of(static state => state.Rise), Left<Ray3d, Curve>(arch.Value.Upright)).Stepped(arch.Of(Type))
+            + arch.Value.Form.Switch(
+                arch,
+                profile: static _ => Widget.Empty,
+                body: static held => Handles.Along(held.Of(static state => state.Body.Ring), Left<Ray3d, Curve>(held.Value.Crown))
+                        .Stepped(held.Of(static state => state.Body.Voussoirs))
+                    + Handles.Along(held.Of(static state => state.Body.Depth), Left<Ray3d, Curve>(held.Value.Outward))
+                    + held.Value.Body.Keystone
+                        .Map(_ => (Widget)Handles.Along(held.Of(static state => state.Body.Keystone, static stone => stone.Projection), Left<Ray3d, Curve>(held.Value.Extrados)))
+                        .IfNone(Widget.Empty))
+            + (arch.Held ? Preview(arch.Value) : Widget.Empty);
 
     public static Widget Preview(Arch arch)
         => new WidgetPart(new Primitive.Built(arch, conditions => new ArchGeometry().Run(conditions, arch).Map(static made => made.Geometry))) { Role = WidgetRole.Preview };
+
+    // --- [HANDLES]
+
+    extension(Handle handle) {
+        private Handle Stepped(Bound step) => handle with { Grip = handle.Grip with { Step = Some(step) } };
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

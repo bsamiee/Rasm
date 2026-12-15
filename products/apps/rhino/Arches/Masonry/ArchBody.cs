@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Text.Json.Serialization;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
@@ -49,7 +48,6 @@ internal sealed partial class ArchBody : IDomains<ArchBody> {
     public int Voussoirs { get; }
     public Option<Keystone> Keystone { get; }
 
-    [JsonIgnore]
     public Option<double> CrownRing => Keystone.Map(stone => Ring + stone.Projection).Filter(raised => raised > Ring);
 
     public static ArchBody Proportioned(double span, ArchProportions proportions) => new(span * proportions.Ring, span * proportions.Depth, proportions.Voussoirs, None);
@@ -74,9 +72,11 @@ internal sealed record ArchProportions(double Ring = 1d / 12d, double Depth = 1d
         DomainRule.Of(static (ArchProportions proportions) => proportions.Voussoirs, static _ => Scale.Count.Above(1d)),
     ];
 
-    public static Preference<ArchProportions> Stored { get; } = Preference.Of(
-        IO.lift(static () => SettingsNode.Current).Bind(static node => Preference.Of(node, new Key.Named(nameof(ArchProportions)), new ArchProportions()).Read),
-        static proportions => IO.lift(static () => SettingsNode.Current).Bind(node => Preference.Of(node, new Key.Named(nameof(ArchProportions)), new ArchProportions()).Write(proportions)));
+    private static IO<Preference<ArchProportions>> Setting { get; } =
+        IO.lift(static () => SettingsNode.Current).Map(static node => Preference.Of(node, new Key.Named(nameof(ArchProportions)), new ArchProportions()));
+
+    public static Preference<ArchProportions> Stored { get; } =
+        Preference.Of(Setting.Bind(static held => held.Read), static proportions => Setting.Bind(held => held.Write(proportions)));
 
     public static HostView.Page Page { get; } = new() {
         Identity = typeof(ArchProportions),
