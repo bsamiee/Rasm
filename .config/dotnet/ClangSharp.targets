@@ -69,11 +69,11 @@
             <_BindingDeclaration Include="@(BindingHeader);@(_BindingDeps)" />
         </ItemGroup>
         <ItemGroup>
-            <_BindingName Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('%(_BindingDeclaration.FullPath)')), '\W+', ';'))))" KeepDuplicates="false" />
-            <_BindingStale Include="@(BindingRemap->'%(Declaration)')" />
-            <_BindingStale Remove="@(_BindingName)" />
+            <_BindingName Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('%(_BindingDeclaration.FullPath)')), '\W*(\w+)\W*', '%(_BindingDeclaration.MethodClassName)/$1;'))))" />
+            <_BindingStale Include="@(BindingRemap->'%(MethodClassName)/%(Declaration)')" />
+            <_BindingStale Remove="@(_BindingName)" MatchOnMetadata="Identity" MatchOnMetadataOptions="CaseSensitive" />
         </ItemGroup>
-        <Error Condition="'@(_BindingStale)' != ''" Text="$(MSBuildProjectName) states BindingRemap rows of declarations no header states: @(_BindingStale, ', ')" />
+        <Error Condition="'@(_BindingStale)' != ''" Text="$(MSBuildProjectName) states BindingRemap rows of declarations no header of their set states: @(_BindingStale->'%(Declaration) in %(MethodClassName)', ', ')" />
     </Target>
 
     <Target Name="GenerateBindings" BeforeTargets="CoreCompile" DependsOnTargets="ListBindingInputs" Condition="'@(BindingHeader)' != ''" Inputs="@(BindingHeader);@(_BindingDeps);@(_BindingStamp);$(MSBuildThisFileFullPath)" Outputs="$(_BindingOutputDir)%(MethodClassName).g.cs">

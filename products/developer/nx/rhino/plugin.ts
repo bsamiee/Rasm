@@ -57,10 +57,7 @@ const plugin = Plugin({
                             Option.getOrElse(() => 'any' as const),
                         );
                         const resolvedSource = UndefinedOr.map(options.source, (template) => context.resolveOutput(template, root, name));
-                        const pushCommand =
-                            options.yakCredential === 'YAK_TOKEN'
-                                ? (['yak', 'push', '{args.file}', ...(options.yakSource === undefined ? [] : ['--source', options.yakSource])] as const)
-                                : `YAK_TOKEN="$${options.yakCredential}" yak push {args.file}${options.yakSource === undefined ? '' : ` --source ${quoteShellArg(options.yakSource)}`}`;
+                        const pushCommand = `YAK_TOKEN="$${options.yakCredential}" yak push {args.file}${options.yakSource === undefined ? '' : ` --source ${quoteShellArg(options.yakSource)}`}`;
                         return [
                             file,
                             isYak

@@ -71,7 +71,12 @@ Sources of each tool and variable:
 |  [09]   | Forge system environment           | `DOTNET_ROOT` and `install_location` naming one SDK to editors and apps outside a shell     |
 |  [10]   | `legacyPackages.windows-toolchain` | Node, pnpm, .NET, LLVM, ClangSharp, and icon tool releases the Windows actions install      |
 
-Shell `default` composes every slice above, `ci-dotnet` composes `dotnet`, `dotnet-crash`, `cpp-llvm`, and `cpp` on macOS, and `ci-derang` and `ci-release` compose `dotnet`. On macOS, `dev-setup workloads` installs the macOS workload pinned in `.config/dotnet/workloads.json`, then `dotnet workload clean` removes packs earlier installs left. `upgrade` of the solution above that file moves each pinned manifest to the newest release of its feature band, which the plugin option `workloads` names. Hosted Metal projects derive their target platform version from that workload and their minimum runtime version from `xcode.xcconfig`. The first build restores each project from its lock.
+Shells and workloads:
+- Shell `default` composes every slice above, and shells `ci-derang` and `ci-release` compose `dotnet`
+- Shell `ci-dotnet` composes `dotnet`, `dotnet-crash`, `cpp-llvm`, and `cpp` on macOS
+- `dev-setup workloads` installs the macOS workload `.config/dotnet/workloads.json` pins, then `dotnet workload clean` removes older packs
+- `upgrade` of the solution above the file plugin option `workloads` names moves each pinned manifest to the newest release of its feature band
+- Hosted Metal projects derive their target platform version from that workload and their minimum runtime version from `xcode.xcconfig`
 
 Nix and NuGet ownership:
 - Nix owns the SDK and every CLI a build runs (`yak`, ClangSharp, `clang++`, `resvg`, `usvg`, `svg_to_ico`, dump and trace tools)
@@ -157,7 +162,7 @@ Catalog rules (`Directory.Packages.props`):
 - `GlobalPackageReference` adds the Roslyn compiler and every analyzer package to every project
 - `Version="$(<Line>)"` reads a range property from root props (`RhinoSdkLine`, `DotNetRuntimeLine`), and `nx upgrade` rewrites that property
 - `Rhino SDK` rows hold compile references, and `Rhino Host` rows hold Rhino.Inside and the macOS reference pack Rhino for Mac loads
-- In `assets/sdks/rhino/`, `rhino/managed/` and `gh2/` hold the daily’s API XML. Host DLLs stay local. Use `PackageReference` for [RhinoCommon](https://www.nuget.org/packages/RhinoCommon) and [Grasshopper2](https://www.nuget.org/packages/Grasshopper2). Restore places them in `.cache/nuget/packages/`. See [C++](Cpp.md) for native headers
+- `assets/sdks/rhino/` holds the daily's API XML (`rhino/managed/`, `gh2/`) and no host DLL, as `RhinoCommon` and `Grasshopper2` restore as packages
 - `Runtime Line` rows cap packages released with each .NET major below the next major for target frameworks before it
 - `Transitive Pinning` rows hold packages no project names, pinned where `CentralPackageTransitivePinningEnabled` reaches them
 - Feeds other than nuget.org need a `packageSourceMapping` pattern in `NuGet.config`, as nuget.org's `*` pattern otherwise wins
@@ -204,7 +209,8 @@ Settings in force that depart from SDK defaults, root props meaning `Directory.B
 |  [23]   | `CopyToPublishDirectory` `IfDifferent`                           | Root targets    | Publish copies Nx-restored files by content  |
 |  [24]   | `build_check.BC0303` `error`                                     | `.editorconfig` | `WriteLinesToFile` without `Overwrite` fails |
 |  [25]   | `Microsoft.Testing.Platform` runner                              | `global.json`   | `dotnet test` in MTP mode                    |
-|  [26]   | `-check` and `-mt` on batched builds                             | Build executor  | BuildCheck rules, multithreaded MSBuild      |
+|  [26]   | `-check` on batched builds                                       | Build executor  | BuildCheck rules                             |
+|  [27]   | `UseRoslynCompilerCache`                                         | Root props      | Compiler outputs reused across builds        |
 
 Facts the files cannot show:
 - `.globalconfig` keeps that exact name, which gives it global level 100 over package configs (`Rasm.RhinoCommon.globalconfig`)
@@ -244,7 +250,7 @@ Inference rules:
 - `bench` adds diagnostic and paired configurations beside each optimized MSBuild configuration. Use `docs/benchmarks/csharp.md` for profile support
 - Projects foreign to this OS keep `build` and lose `test` and `bench`
 - `clean` of a project removes `<ArtifactsPath>/*/<ArtifactsProjectName>`, every output type of that project, and its `test-host` results
-- `nx clean rasm -c cache` stops the build servers, purges the Roslyn compiler cache through `VBCSCompiler -purgecache`, and empties the NuGet package folder
+- `nx clean rasm -c cache` stops build servers, purges the Roslyn compiler cache (`VBCSCompiler -purgecache`), and empties the NuGet package folder
 - `upgrade` empties the NuGet package folder before its restore and purges the Roslyn compiler cache once every command succeeds
 
 `upgrade` candidates per catalog row:
@@ -260,7 +266,7 @@ Commands:
 - `nx run <project>:fix -- --verify-no-changes --include <file.cs>` -> checks one saved file without editing it, stopping at the first failing step
 - `nx fix <project>` prepares referenced projects, then applies the available fixes even when the project itself fails analysis
 - `nx bench <project>` / `nx bench <project> -c proxy` -> runs gated benchmarks, or a short diagnostic run
-- `nx check rasm` -> verifies every lock file restores unchanged
+- `nx check rasm` -> restores every project, rewriting stale locks outside CI and failing on them in CI
 - `nx upgrade rasm` -> moves catalog versions forward and rewrites every lock file
 - `nx pack <project>` / `nx install <plug-in>` -> writes a `.nupkg` or `.yak`, or installs a plug-in into Rhino
 
@@ -357,7 +363,9 @@ Change a setting:
 Upgrade:
 1. Run `nx upgrade rasm`, which moves every catalog version and range property, then rewrites every lock file
 2. Move the SDK through a Forge input update in `flake.lock`, then restore `Workspace.slnx` for SDK-implicit packages
-3. Set `RhinoWindowsBuild` to the published Windows installer. Move `RhinoSdkLine` and [Instances.cs](../plugins/shared/rhino/skills/host/scripts/Instances.cs) together when RhinoCommon and Grasshopper 2 publish a matching pair. Refresh the solution and script locks
+3. Set `RhinoWindowsBuild` to the published Windows installer
+4. Move `RhinoSdkLine` and [Instances.cs](../plugins/shared/rhino/skills/host/scripts/Instances.cs) pins to one RhinoCommon and Grasshopper 2 pair
+5. Restore `Workspace.slnx` and build `Instances.cs` to rewrite their locks
 
 Add a suite:
 1. Create `tests/<source path>/<Name>.Tests.csproj` referencing its subject and `Rasm.Testing`

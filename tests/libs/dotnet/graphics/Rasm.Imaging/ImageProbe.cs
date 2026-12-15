@@ -61,7 +61,7 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly ProcessStartInfo _start = new("uv") {
         WorkingDirectory = AppContext.BaseDirectory,
-        ArgumentList = { "run", "--locked", "--script", "image_probe.py", "--serve" },
+        ArgumentList = { "run", "--locked", "--script", "image_probe.py" },
         UseShellExecute = false,
         RedirectStandardInput = true,
         RedirectStandardOutput = true,
