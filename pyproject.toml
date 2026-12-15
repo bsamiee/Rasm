@@ -434,8 +434,8 @@ warn_unreachable         = true
 
 # --- [ERROR_CODES]
 
-disable_error_code = ["abstract", "arg-type", "assert-type", "assignment", "attr-defined", "call-arg", "call-overload", "import-not-found", "index", "name-defined", "no-redef", "operator", "override", "redundant-cast", "return", "return-value", "type-arg", "union-attr", "unused-coroutine", "valid-type", "var-annotated"] # ty owns each defect these codes report except `var-annotated`, which mypy raises on comprehension variables of each lambda a generic call infers, ruff PGH003 owns suppressions without a code
-enable_error_code  = ["exhaustive-match", "redundant-self", "truthy-bool", "unused-awaitable"]                                                                                                                                                                                                                                    # ty owns `deprecated`, `missing-override-decorator`, `truthiness-test-of-iterable`, and `unused-coroutine`, which reads coroutines alone
+disable_error_code = ["abstract", "arg-type", "assert-type", "assignment", "attr-defined", "await-not-async", "call-arg", "call-overload", "dict-item", "empty-body", "import-not-found", "index", "list-item", "metaclass", "name-defined", "name-match", "narrowed-type-not-subtype", "no-overload-impl", "no-redef", "no-untyped-def", "operator", "override", "redundant-cast", "return", "return-value", "str-format", "truthy-function", "type-arg", "typeddict-item", "typeddict-unknown-key", "union-attr", "untyped-decorator", "unused-coroutine", "used-before-def", "valid-type", "var-annotated"] # ty owns each defect these codes report, `metaclass` also refuses dynamic metaclasses, and ty `disjoint-type-is-narrowing` and `suspicious-type-is-narrowing` split `narrowed-type-not-subtype`; mypy raises `var-annotated` on comprehension variables of each lambda a generic call infers; Ruff `ANN` owns missing annotations, and `UP031` and `UP032` refuse the `%` and `format` calls `str-format` types
+enable_error_code  = ["exhaustive-match", "redundant-self", "truthy-bool", "unused-awaitable"]                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 # ty owns `deprecated`, `missing-override-decorator`, `truthiness-test-of-iterable`, and `unused-coroutine`, which reads coroutines alone, and Ruff PGH003 owns `ignore-without-code`
 
 # --- [MODULES]
 
@@ -454,7 +454,7 @@ disable    = [
     "#pathlib",      # Ruff PTH rules report the forms, FURB100, FURB151, and FURB172 rewrites change suffix, truncation, and dotfile results
     "FURB105",       # Ruff runs FURB105
     "FURB106",       # `expandtabs` differs from its replacement unless tabs lead the string
-    "FURB107",       # Rewrites to `contextlib.suppress` `banned-api` rejects, Ruff SIM105 and S110 report swallowed exceptions
+    "FURB107",       # Rewrites to `contextlib.suppress` `banned-api` rejects, Ruff S110 reports swallowed exceptions
     "FURB108",       # Ruff PLR1714 reports the form
     "FURB109",       # Rewrites to a tuple membership Ruff PLR6201 rejects
     "FURB110",       # Ruff runs FURB110
@@ -532,11 +532,11 @@ ignore                    = [
 
     # --- [COUNTS]
 
-    "complex-structure",                                                                                                                                                                 # Complexity scores push one-caller helper extraction, an ast-grep rule bounds nesting
+    "complex-structure",                                                                                                                                                                 # Complexity scores push one-caller helper extraction, ast-grep `no-fourth-nesting-level` bounds nesting
     "too-many-boolean-expressions",                                                                                                                                                      # Boolean counts push one-caller predicate helpers
-    "too-many-branches",                                                                                                                                                                 # Branch counts push one-caller helper extraction, an ast-grep rule bounds nesting
+    "too-many-branches",                                                                                                                                                                 # Branch counts push one-caller helper extraction, ast-grep `no-fourth-nesting-level` bounds nesting
     "too-many-locals",                                                                                                                                                                   # Local counts push one-caller helper extraction
-    "too-many-nested-blocks",                                                                                                                                                            # Nesting has an ast-grep rule with a rebuild message
+    "too-many-nested-blocks",                                                                                                                                                            # Counts blocks alone, ast-grep `no-fourth-nesting-level` counts logic levels and TRZ106 refuses the one-reader function extraction leaves
     "too-many-parameters",                                                                                                                                                               # Parameter counts push one-caller parameter records and wrappers
     "too-many-positional-parameters",                                                                                                                                                    # Positional counts do not establish a domain record or keyword contract
     "too-many-public-methods",                                                                                                                                                           # Member counts push one-caller helper extraction
@@ -568,11 +568,13 @@ ignore                    = [
     # --- [BANNED_API]
 
     "blocking-http-call-httpx-in-async-function",                                                                                                                                        # `banned-api` rejects `httpx`
+    "collections-named-tuple",                                                                                                                                                           # Steers to `typing.NamedTuple`, which `banned-api` rejects beside `collections.namedtuple`
     "blocking-http-call-in-async-function",                                                                                                                                              # `banned-api` rejects every client it names
     "blocking-sleep-in-async-function",                                                                                                                                                  # `banned-api` rejects `time.sleep`
     "no-explicit-stacklevel",                                                                                                                                                            # `banned-api` rejects `warnings.warn`
     "reimplemented-operator",                                                                                                                                                            # Rewrites to `operator` functions typeshed types as returning `Any`, `banned-api` rejects the getters
     "request-without-timeout",                                                                                                                                                           # `banned-api` rejects every client it names
+    "suppressible-exception",                                                                                                                                                            # Steers to `contextlib.suppress`, which `banned-api` rejects, S110 reports the swallowed exception
 
     # --- [REFURB]
 
@@ -580,6 +582,10 @@ ignore                    = [
     "for-loop-writes",                                                                                                                                                                   # refurb FURB122 owns the form
     "hashlib-digest-hex",                                                                                                                                                                # refurb FURB181 covers attribute receivers
     "len-test",                                                                                                                                                                          # refurb FURB115 owns the form
+    "logging-f-string",                                                                                                                                                                  # Steers to positional `%` arguments, refurb-taraz TRZ103 reports structlog values outside keyword fields
+    "logging-percent-format",                                                                                                                                                            # Steers to positional `%` arguments, refurb-taraz TRZ103 reports structlog values outside keyword fields
+    "logging-str-format",                                                                                                                                                                # Steers to positional `%` arguments, refurb-taraz TRZ103 reports structlog values outside keyword fields
+    "logging-string-concat",                                                                                                                                                             # Steers to positional `%` arguments, refurb-taraz TRZ103 reports structlog values outside keyword fields
     "multiple-starts-ends-with",                                                                                                                                                         # refurb FURB102 owns the form
     "readlines-in-for",                                                                                                                                                                  # refurb FURB129 owns the form
     "slice-copy",                                                                                                                                                                        # refurb FURB145 owns the form
@@ -595,7 +601,33 @@ ignore                    = [
     # --- [TYPE_CHECKERS]
 
     "any-type",                                                                                                                                                                          # mypy `disallow_any_explicit` owns explicit `Any` in every position
+    "assert-string-literal",                                                                                                                                                             # ty `redundant-condition` owns always-true tests
+    "assert-tuple",                                                                                                                                                                      # ty `redundant-condition` owns always-true tests
+    "await-outside-async",                                                                                                                                                               # ty reports it as `invalid-syntax`
+    "break-outside-loop",                                                                                                                                                                # ty reports it as `invalid-syntax`
+    "continue-outside-loop",                                                                                                                                                             # ty reports it as `invalid-syntax`
+    "duplicate-bases",                                                                                                                                                                   # ty `duplicate-base` owns the form
+    "except-with-non-exception-classes",                                                                                                                                                 # ty `invalid-exception-caught` owns the form
+    "forward-annotation-syntax-error",                                                                                                                                                   # ty `invalid-syntax-in-forward-annotation` owns the form
+    "implicit-optional",                                                                                                                                                                 # ty `invalid-parameter-default` owns the form
+    "invalid-getenv-key",                                                                                                                                                                # ty `invalid-argument-type` owns the form
+    "invalid-hash-return-type",                                                                                                                                                          # ty `invalid-explicit-return` and `incompatible-method-override` own the form
+    "invalid-index-type",                                                                                                                                                                # ty `invalid-argument-type` owns the form
+    "invalid-str-return-type",                                                                                                                                                           # ty `invalid-explicit-return` and `incompatible-method-override` own the form
+    "load-before-global-declaration",                                                                                                                                                    # ty reports it as `invalid-syntax`
+    "multiple-starred-expressions",                                                                                                                                                      # ty reports it as `invalid-syntax`
+    "non-slot-assignment",                                                                                                                                                               # ty `missing-attribute` owns the form
+    "nonlocal-and-global",                                                                                                                                                               # ty reports it as `invalid-syntax`
+    "nonlocal-without-binding",                                                                                                                                                          # ty reports it as `invalid-syntax`
+    "raise-literal",                                                                                                                                                                     # ty `invalid-raise` owns the form
+    "raise-not-implemented",                                                                                                                                                             # ty `invalid-raise` owns the form
+    "return-in-init",                                                                                                                                                                    # ty `invalid-explicit-return` owns the form
+    "return-outside-function",                                                                                                                                                           # ty reports it as `invalid-syntax`
+    "type-param-name-mismatch",                                                                                                                                                          # ty `mismatched-typevar-name` and its `NewType`, `ParamSpec`, and `TypeVarTuple` siblings own the form
+    "undefined-local",                                                                                                                                                                   # ty `unresolved-reference` owns the form
     "undefined-name",                                                                                                                                                                    # ty `unresolved-reference` owns undefined names
+    "yield-from-in-async-function",                                                                                                                                                      # ty reports it as `invalid-syntax`
+    "yield-outside-function",                                                                                                                                                            # ty reports it as `invalid-syntax`
 
     # --- [FORMS]
 

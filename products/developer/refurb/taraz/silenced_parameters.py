@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from itertools import chain
 from typing import override, Self
 
-from mypy.nodes import AssignmentStmt, DelStmt, Expression, FuncDef, ListExpr, NameExpr, TupleExpr
+from mypy.nodes import AssignmentStmt, DelStmt, Expression, FuncDef, ListExpr, NameExpr, Statement, TupleExpr
 
 from .rules import File, Rule
 from .traversal import descended, evaluated, walked
@@ -44,7 +44,7 @@ class ErrorSilencedParameter(Rule):
         def parts(value: Expression) -> tuple[Expression, ...]:
             return tuple(part for part in descended((value,), lambda held: held.items if isinstance(held, TupleExpr | ListExpr) else ()) if not isinstance(part, TupleExpr | ListExpr))
 
-        def silenced(function: FuncDef) -> Iterable[tuple[AssignmentStmt | DelStmt, tuple[NameExpr, ...]]]:
+        def silenced(function: FuncDef) -> Iterable[tuple[Statement, tuple[NameExpr, ...]]]:
             parameters = frozenset(argument.variable for argument in function.arguments)
             reads = tuple(found for found in walked(function.body, NameExpr) if found not in written)
             discards = tuple(
