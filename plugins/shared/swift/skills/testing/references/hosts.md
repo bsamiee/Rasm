@@ -83,7 +83,7 @@ import AppIntentsTesting
 import Testing
 import XCUIAutomation
 
-@MainActor @Suite struct OrderIntentTests {
+@MainActor struct OrderIntentTests {
     let definitions = IntentDefinitions(bundleIdentifier: "com.example.shop")
 
     init() { XCUIApplication().launch() }

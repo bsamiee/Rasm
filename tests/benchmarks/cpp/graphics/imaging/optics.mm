@@ -54,6 +54,7 @@ using test::metal::Commit_mode;
 using test::metal::Compute_error;
 using test::metal::Compute_harness;
 using test::metal::Dispatch;
+using test::metal::Step;
 using test::metal::Stitched_graph;
 using test::metal::Texture_binding;
 

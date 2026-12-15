@@ -14,6 +14,7 @@ Tags:
 - {Name: shader_line_convolution, SwiftName: LineConvolutionRecord}
 - {Name: shader_glyph_style, SwiftName: GlyphStyleRecord}
 - {Name: shader_dry_media, SwiftName: DryMediaRecord}
+- {Name: shader_image_pairing, SwiftName: ImagePairing, EnumKind: CFClosedEnum}
 - {Name: shader_image_placement, SwiftName: ImagePlacementRecord}
 - {Name: shader_ribbon_domain, SwiftName: RibbonDomainRecord}
 - {Name: shader_ribbon_style, SwiftName: RibbonStyleRecord}
@@ -480,6 +481,9 @@ Enumerators:
 - {Name: shader_texture_channel_green, SwiftName: green}
 - {Name: shader_texture_channel_blue, SwiftName: blue}
 - {Name: shader_texture_channel_alpha, SwiftName: alpha}
+- {Name: shader_image_pairing_aligned, SwiftName: aligned}
+- {Name: shader_image_pairing_covered, SwiftName: covered}
+- {Name: shader_image_pairing_authored, SwiftName: authored}
 - {Name: shader_material_channels_lit, SwiftName: lit}
 - {Name: shader_material_channels_properties, SwiftName: properties}
 - {Name: shader_material_channels_normal, SwiftName: normal}

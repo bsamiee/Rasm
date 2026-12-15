@@ -215,6 +215,8 @@ auto sort_group_of(std::uint32_t width) -> MTLSize;
 
 auto sort_network_of(std::uint32_t width) -> std::vector<Row_sort_stage>;
 
+auto row_sort_passes(Extent sorted, id<MTLBuffer> _Nonnull network, std::size_t stages, id<MTLTexture> _Nonnull keys, std::array<id<MTLTexture>, 2> pair) -> std::vector<test::metal::Dispatch>;
+
 auto field_program_of(std::uint32_t shapes) -> Field_program;
 
 }

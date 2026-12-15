@@ -33,15 +33,16 @@ auto bitmap_of(const rasm_rhino_bitmap& bitmap) -> std::expected<Image, Refusal>
             const std::size_t stride = rows == 0U ? 0U : pixels.size() / rows;
             const bool laid =
                 bitmap.width > 0 && rows != 0U && pixels.size() == stride * rows && stride % bpp == 0U && stride >= static_cast<std::size_t>(bitmap.width) * bpp && std::in_range<int>(stride);
-            return laid ? std::expected<Image, Refusal>{Bitmap{
-                              .pixels = std::as_bytes(pixels) | std::ranges::to<std::vector>(),
-                              .format = format,
-                              .width = bitmap.width,
-                              .height = bitmap.height,
-                              .row_stride = static_cast<int>(stride),
-                              .bottom_up = magic_enum::enum_flags_test(flags, rasm_rhino_bitmap_flags_bottom_up)
-                          }}
-                        : std::unexpected{Refusal::invalid};
+            return require(laid, Refusal::invalid).transform([&] {
+                return Image{Bitmap{
+                    .pixels = std::as_bytes(pixels) | std::ranges::to<std::vector>(),
+                    .format = format,
+                    .width = bitmap.width,
+                    .height = bitmap.height,
+                    .row_stride = static_cast<int>(stride),
+                    .bottom_up = magic_enum::enum_flags_test(flags, rasm_rhino_bitmap_flags_bottom_up)
+                }};
+            });
         },
         elements_of(bitmap.pixels, bitmap.length),
         enumerator_of(static_cast<CRhinoDisplayEngine::PixelFormat>(bitmap.format)),

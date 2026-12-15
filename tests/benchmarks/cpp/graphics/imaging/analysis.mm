@@ -28,6 +28,7 @@ namespace {
 using test::metal::Compute_harness;
 using test::metal::Dispatch;
 using test::metal::Fill;
+using test::metal::Step;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -89,17 +90,10 @@ constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
                 const auto& [settings, stages, keys, even, odd, first, second] = held;
                 const std::array pair{even, odd};
                 const auto frame = [&](id<MTLTexture> source) {
-                    return std::views::indices(network.size() + 1U) | std::views::transform([&](std::size_t pass) -> std::ranges::range_value_t<std::ranges::range_value_t<decltype(Gpu_workload::frames)>> {
-                        return pass == 0U
-                                   ? Dispatch{.entry = "spans", .grid = extent.size(), .buffers = {{.index = 0, .buffer = settings}}, .textures = {{.index = 0, .texture = keys}, {.index = 1, .texture = source}}}
-                                   : Dispatch{
-                                         .entry = "image_row_sort",
-                                         .grid = padded.size(),
-                                         .buffers = {{.index = 0, .buffer = stages, .offset = (pass - 1U) * sizeof(Row_sort_stage)}},
-                                         .textures = {{.index = 0, .texture = pair[(pass - 1U) % 2U]}, {.index = 1, .texture = pass == 1U ? keys : pair[pass % 2U]}},
-                                         .threadgroup = sort_group_of(extent.width)
-                                     };
-                    }) | std::ranges::to<std::vector>();
+                    const Dispatch spans{
+                        .entry = "spans", .grid = extent.size(), .buffers = {{.index = 0, .buffer = settings}}, .textures = {{.index = 0, .texture = keys}, {.index = 1, .texture = source}}
+                    };
+                    return std::views::concat(std::views::single(spans), row_sort_passes(padded, stages, network.size(), keys, pair)) | std::ranges::to<std::vector<Step>>();
                 };
                 return Gpu_workload{
                     .frames = {frame(first), frame(second)},

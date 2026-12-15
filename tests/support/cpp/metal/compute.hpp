@@ -83,20 +83,11 @@ struct Dispatch {
     std::optional<MTLSize> threadgroups{};
     std::string pass_label{};
 
-    auto over(MTLSize extent, std::span<const Texture_binding> leading_textures, std::span<const Buffer_binding> leading_buffers = {}) const -> Dispatch {
-        return Dispatch{
-            .entry = entry,
-            .grid = extent,
-            .buffers = std::views::concat(leading_buffers, buffers) | std::ranges::to<std::vector>(),
-            .textures = std::views::concat(leading_textures, textures) | std::ranges::to<std::vector>(),
-            .threadgroup = threadgroup,
-            .threadgroup_memory = threadgroup_memory,
-            .indirect_resources = indirect_resources,
-            .constants = constants,
-            .stitched = stitched,
-            .threadgroups = threadgroups,
-            .pass_label = pass_label
-        };
+    auto over(this Dispatch self, MTLSize extent, std::span<const Texture_binding> leading_textures, std::span<const Buffer_binding> leading_buffers = {}) -> Dispatch {
+        self.grid = extent;
+        self.buffers.insert_range(self.buffers.begin(), leading_buffers);
+        self.textures.insert_range(self.textures.begin(), leading_textures);
+        return self;
     }
 };
 
@@ -168,6 +159,10 @@ struct Fill {
 struct Copy {
     id<MTLBuffer> _Nonnull source;
     id<MTLBuffer> _Nonnull destination;
+};
+
+struct Step : std::variant<Dispatch, Fill, Copy, Render_pass> {
+    using variant::variant;
 };
 
 struct Gpu_interval {
@@ -347,14 +342,13 @@ public:
 
     // --- [SUBMISSION]
 
-    auto compile(std::span<const std::variant<Dispatch, Fill, Copy, Render_pass>> steps) const -> std::expected<std::vector<std::variant<Kernel, Fill, Copy, Compiled_render>>, Compute_error>;
+    auto compile(std::span<const Step> steps) const -> std::expected<std::vector<std::variant<Kernel, Fill, Copy, Compiled_render>>, Compute_error>;
     auto commit(std::span<const std::variant<Kernel, Fill, Copy, Compiled_render>> commands,
         const Residency_scope& residency,
         Commit_mode mode = Commit_mode::unmeasured,
         const std::function<std::chrono::steady_clock::time_point()>& clock = std::chrono::steady_clock::now) const -> std::expected<Gpu_commit, Compute_error>;
-    auto run(std::span<const std::variant<Dispatch, Fill, Copy, Render_pass>> steps,
-        Commit_mode mode = Commit_mode::unmeasured,
-        const std::function<std::chrono::steady_clock::time_point()>& clock = std::chrono::steady_clock::now) const -> std::expected<Commit_timing, Compute_error>;
+    auto run(std::span<const Step> steps, Commit_mode mode = Commit_mode::unmeasured, const std::function<std::chrono::steady_clock::time_point()>& clock = std::chrono::steady_clock::now) const
+        -> std::expected<Commit_timing, Compute_error>;
     auto dispatch(std::string_view entry, MTLSize grid, std::span<const Buffer_binding> bindings, std::optional<MTLSize> threadgroup = {}, std::span<const Texture_binding> textures = {}) const
         -> std::expected<void, Compute_error>;
 

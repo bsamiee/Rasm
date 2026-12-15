@@ -12,6 +12,7 @@
 
 constant bool ribbon_planar [[function_constant(0)]];
 constant bool ribbon_volume [[function_constant(1)]];
+constant uint image_pairing [[function_constant(2)]];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -140,11 +141,12 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     constant uint4& lattices [[buffer(1)]],
     constant shader_image_placement& bounds [[buffer(2)]],
     constant float4& motion [[buffer(3)]],
-    constant uint4& parameters [[buffer(4)]],
+    constant uint2& parameters [[buffer(4)]],
     const device uint2* const correspondence [[buffer(5)]],
     const uint index [[thread_position_in_grid]]) {
-    const uint slots = parameters.y;
-    const uint2 counts = parameters.x == 1U ? correspondence[2U * slots + sizeof(uint4) / sizeof(uint2)] : uint2(0U);
+    const bool covering = shader_image_pairing(image_pairing) == shader_image_pairing_covered;
+    const uint slots = parameters.x;
+    const uint2 counts = covering ? correspondence[2U * slots + sizeof(uint4) / sizeof(uint2)] : uint2(0U);
     const uint total = metal::max(counts.x, counts.y);
     const auto covered = [&]() {
         const auto point = [&](const uint offset, const uint count, const uint2 lattice) -> Image_endpoint {
@@ -161,8 +163,18 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         const Image_endpoint endpoint{image_particle_uv(index, lattices.xy), true};
         return metal::array<Image_endpoint, 2>{endpoint, endpoint};
     };
+    const auto endpoints_of = [&]() -> metal::array<Image_endpoint, 2> {
+        switch (shader_image_pairing(image_pairing)) {
+        case shader_image_pairing_aligned:
+            return aligned();
+        case shader_image_pairing_covered:
+            return covered();
+        case shader_image_pairing_authored:
+            return authored();
+        }
+    };
     const auto evaluate = [&]() -> Image_particle {
-        const auto endpoints = parameters.x == 0U ? aligned() : parameters.x == 1U ? covered() : authored();
+        const auto endpoints = endpoints_of();
         const float2 from = endpoints[0].uv;
         const float2 to = endpoints[1].uv;
         const float2 first = from.x >= 0.0F ? bounds.source.xy + from * bounds.source.zw : bounds.target.xy + to * bounds.target.zw;
@@ -172,14 +184,14 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         const float along = metal::smoothstep(0.0F, 1.0F, progress);
         const float2 path_uv = from.x >= 0.0F && to.x >= 0.0F ? metal::mix(from, to, along) : metal::max(from, to);
         const float excursion = motion.y * movement;
-        const float2 displacement = excursion != 0.0F ? particle_curl(path_uv, 0.12F, parameters.z) * excursion : float2(0.0F);
+        const float2 displacement = excursion != 0.0F ? particle_curl(path_uv, 0.12F, parameters.y) * excursion : float2(0.0F);
         const auto from_ink = [&]() { return endpoints[0].visible ? particle_image_sample(source, from, 0.25F / float2(lattices.xy)) : float4(0.0F); };
         const auto to_ink = [&]() { return endpoints[1].visible ? particle_image_sample(target, to, 0.25F / float2(lattices.zw)) : float4(0.0F); };
         const float4 ink = progress == 0.0F ? from_ink() : progress == 1.0F ? to_ink() : metal::mix(from_ink(), to_ink(), progress);
         const float radius = motion.z * metal::mix(0.7F, 1.0F, movement);
         return {float4(metal::mix(first, second, along) + displacement, radius, 0.0F), ink};
     };
-    particles[index] = parameters.x != 1U || index < total ? evaluate() : Image_particle{float4(0.0F), float4(0.0F)};
+    particles[index] = !covering || index < total ? evaluate() : Image_particle{float4(0.0F), float4(0.0F)};
 }
 
 [[vertex]] auto image_particles_vertex(

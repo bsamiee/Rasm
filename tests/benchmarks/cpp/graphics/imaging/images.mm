@@ -195,6 +195,18 @@ auto sort_network_of(std::uint32_t width) -> std::vector<Row_sort_stage> {
            | std::ranges::to<std::vector>();
 }
 
+auto row_sort_passes(Extent sorted, id<MTLBuffer> _Nonnull network, std::size_t stages, id<MTLTexture> _Nonnull keys, std::array<id<MTLTexture>, 2> pair) -> std::vector<test::metal::Dispatch> {
+    return std::views::indices(stages) | std::views::transform([&](std::size_t stage) {
+        return test::metal::Dispatch{
+            .entry = "image_row_sort",
+            .grid = sorted.size(),
+            .buffers = {{.index = 0, .buffer = network, .offset = stage * sizeof(Row_sort_stage)}},
+            .textures = {{.index = 0, .texture = pair[stage % 2U]}, {.index = 1, .texture = stage == 0U ? keys : pair[(stage + 1U) % 2U]}},
+            .threadgroup = sort_group_of(sorted.width)
+        };
+    }) | std::ranges::to<std::vector>();
+}
+
 auto field_program_of(std::uint32_t shapes) -> Field_program {
     const auto instructions = std::views::indices(std::max(1U, shapes)) | std::views::transform([](std::uint32_t idx) {
         const float shift = -0.3F + (0.12F * static_cast<float>(idx));

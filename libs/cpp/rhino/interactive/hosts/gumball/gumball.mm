@@ -578,20 +578,18 @@ auto end_of(Dragger& dragger, const input::Drag_result& answer) -> std::optional
         const auto moved = dragger.relocate();
         return moved ? std::nullopt : std::optional{End{moved.error()}};
     };
+    const auto dragged = [](const CRhinoGumball& gumball, const ON_Xform& xform, GUMBALL_MODE ended, int direction) static {
+        return std::optional{End{rasm_rhino_gumball_drag{.frame = encode(gumball.m_frame), .xform = std::bit_cast<rasm_rhino_xform>(xform), .mode = ended, .direction = direction}}};
+    };
     const bool typed = answer.number.has_value();
     const auto placed = typed ? answer.number.and_then([&](double number) { return dragger.place(number) ? std::optional{dragger.TotalTransform()} : std::nullopt; }) : answer.transform;
     const bool resting = answer.result == CRhinoGet::nothing || (answer.result == CRhinoGet::point && mode != gb_mode_nothing && mode != gb_mode_menu && !placed);
-    return resting ? std::optional{End{rasm_rhino_gumball_drag{
-                         .frame = encode(dragger.BaseGumball().m_frame), .xform = std::bit_cast<rasm_rhino_xform>(ON_Xform::IdentityTransformation), .mode = gb_mode_nothing, .direction = -1
-                     }}}
+    return resting                                         ? dragged(dragger.BaseGumball(), ON_Xform::IdentityTransformation, gb_mode_nothing, -1)
            : !typed && answer.result != CRhinoGet::point   ? std::optional{End{answer.command == CRhinoCommand::failure ? Refusal::failed : Refusal::declined}}
            : mode == gb_mode_nothing || (typed && !placed) ? again()
            : mode == gb_mode_menu                          ? choose()
-           : dragger.m_drag_settings.m_bRelocateGumball
-               ? relocate()
-               : std::optional{End{rasm_rhino_gumball_drag{
-                     .frame = encode(dragger.Gumball().m_frame), .xform = std::bit_cast<rasm_rhino_xform>(*placed), .mode = mode, .direction = direction_at(dragger.m_pick_result)
-                 }}};
+           : dragger.m_drag_settings.m_bRelocateGumball    ? relocate()
+                                                           : dragged(dragger.Gumball(), *placed, mode, direction_at(dragger.m_pick_result));
 }
 
 auto drag_gumball(CRhinoDoc& document, Drag_options options, CRhinoGumballFrame frame, const std::vector<std::reference_wrapper<const CRhinoObject>>& objects)

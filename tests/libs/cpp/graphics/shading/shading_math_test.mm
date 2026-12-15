@@ -51,6 +51,9 @@ using rasm::test::metal::Buffer_binding;
 using rasm::test::metal::checked;
 using rasm::test::metal::Compute_error;
 using rasm::test::metal::Compute_harness;
+using rasm::test::metal::Dispatch;
+using rasm::test::metal::Function_constant;
+using rasm::test::metal::Step;
 using rasm::test::metal::Texture_binding;
 using rasm::test::metal::upload_buffer;
 
@@ -61,6 +64,13 @@ constexpr float inf = std::numeric_limits<float>::infinity();
 constexpr int samples = 10000;
 constexpr std::array<float, 4> noise_point{3.625F, -7.3125F, 12.1875F, -0.6875F};
 constexpr rasm_metal_octaves_parameters single_octave{.detail = 0, .roughness = 0.5F, .lacunarity = 2};
+constexpr std::array csg_cases{shading_csg_case_inverted, shading_csg_case_union, shading_csg_case_difference, shading_csg_case_intersection, shading_csg_case_morph};
+constexpr std::array distortion_cases{shading_distortion_case_distorted, shading_distortion_case_undistorted, shading_distortion_case_round_trip, shading_distortion_case_inverse_round_trip};
+constexpr std::array projection_cases{shading_projection_case_traced, shading_projection_case_placed, shading_projection_case_lit};
+constexpr std::array sample_cases{shading_sample_case_straight, shading_sample_case_associated};
+constexpr std::array pcg_cases{shading_pcg_case_three, shading_pcg_case_four};
+constexpr std::array association_cases{shading_association_case_unpremultiplied, shading_association_case_repremultiplied, shading_association_case_translucent};
+constexpr std::array spectral_cases{shading_spectral_case_indices, shading_spectral_case_colored, shading_spectral_case_neutral, shading_spectral_case_monochromatic, shading_spectral_case_frost};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -76,34 +86,47 @@ static_assert(sizeof(Field_record) == 80 && offsetof(Field_record, instruction) 
 
 // --- [GPU]
 
-template <typename Output>
-auto run_probe(const Compute_harness& harness, std::string_view entry, std::size_t count, std::size_t elements, std::span<const Texture_binding> textures, const auto&... inputs)
-    -> std::vector<Output> {
-    const auto output = upload_buffer(harness, std::vector<std::byte>(count * elements * sizeof(Output), std::byte{0xFF}));
+template <typename Output, auto Cases>
+auto run_probe(const Compute_harness& harness, std::string_view entry, std::size_t count, std::span<const Texture_binding> textures, const auto&... inputs) -> std::vector<Output> {
+    constexpr std::size_t passes = std::max(Cases.size(), 1UZ);
+    const auto output = upload_buffer(harness, std::vector<std::byte>(count * passes * sizeof(Output), std::byte{0xFF}));
     const std::array buffers{output, upload_buffer(harness, inputs)...};
-    const auto bindings =
-        std::views::zip_transform([](NSUInteger index, id<MTLBuffer> buffer) { return Buffer_binding{.index = index, .buffer = buffer}; }, std::views::indices(buffers.size()), buffers)
-        | std::ranges::to<std::vector>();
-    const auto dispatched = harness.dispatch(entry, MTLSizeMake(count, elements, 1), bindings, std::nullopt, textures);
-    INFO(dispatched.error_or(Compute_error{}).detail);
-    REQUIRE_THAT(dispatched, expected_value());
-    return checked(harness.read<Output>(output));
+    const auto pass_of = [&](std::size_t pass) {
+        return Step{Dispatch{
+            .entry = std::string{entry},
+            .grid = MTLSizeMake(count, 1, 1),
+            .buffers = std::views::zip_transform(
+                           [&](NSUInteger index, id<MTLBuffer> buffer) { return Buffer_binding{.index = index, .buffer = buffer, .offset = index == 0U ? pass * count * sizeof(Output) : 0U}; },
+                           std::views::indices(buffers.size()),
+                           buffers)
+                       | std::ranges::to<std::vector>(),
+            .textures = textures | std::ranges::to<std::vector>(),
+            .constants = Cases | std::views::drop(pass) | std::views::take(1) | std::views::transform([](auto held) static {
+                return Function_constant{.index = 0, .value = static_cast<std::uint32_t>(held)};
+            }) | std::ranges::to<std::vector>()
+        }};
+    };
+    const auto ran = harness.run(std::views::indices(passes) | std::views::transform(pass_of) | std::ranges::to<std::vector>()).transform([](const auto&) static {});
+    INFO(ran.error_or(Compute_error{}).detail);
+    REQUIRE_THAT(ran, expected_value());
+    const auto laid = checked(harness.read<Output>(output));
+    return std::views::indices(laid.size()) | std::views::transform([&](std::size_t at) { return laid[((at % passes) * count) + (at / passes)]; }) | std::ranges::to<std::vector>();
 }
 
-template <typename Output>
-auto probe(std::string_view entry, std::size_t count, std::size_t elements, const auto&... inputs) -> std::vector<Output> {
+template <typename Output, auto Cases = std::array<std::uint32_t, 0>{}>
+auto probe(std::string_view entry, std::size_t count, const auto&... inputs) -> std::vector<Output> {
     @autoreleasepool {
-        return run_probe<Output>(checked(Compute_harness::open(RASM_TEST_METALLIB)), entry, count, elements, {}, inputs...);
+        return run_probe<Output, Cases>(checked(Compute_harness::open(RASM_TEST_METALLIB)), entry, count, {}, inputs...);
     }
 }
 
-template <typename Output>
-auto texture_probe(std::string_view entry, std::size_t count, std::size_t elements, MTLSize extent, std::span<const std::array<float, 4>> texels, const auto&... inputs) -> std::vector<Output> {
+template <typename Output, auto Cases = std::array<std::uint32_t, 0>{}>
+auto texture_probe(std::string_view entry, std::size_t count, MTLSize extent, std::span<const std::array<float, 4>> texels, const auto&... inputs) -> std::vector<Output> {
     REQUIRE(texels.size() == extent.width * extent.height);
     @autoreleasepool {
         const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
         const std::array textures{Texture_binding{.index = 0, .texture = checked(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(texels)))}};
-        return run_probe<Output>(harness, entry, count, elements, textures, inputs...);
+        return run_probe<Output, Cases>(harness, entry, count, textures, inputs...);
     }
 }
 
@@ -469,7 +492,7 @@ TEST_CASE("Quadratic winding agrees with independent polyline crossings includin
         std::array{std::array<float, 2>{2, 1}, std::array<float, 2>{-1e6F, -1e6F}, std::array<float, 2>{-2e6F, -1999999}, std::array<float, 2>{0, 0}}
     };
     const auto curves = std::views::concat(signs, limits) | std::ranges::to<std::vector<std::array<std::array<float, 2>, 4>>>();
-    const auto actual = probe<std::array<float, 2>>("bezier_probe", curves.size(), 1, curves);
+    const auto actual = probe<std::array<float, 2>>("bezier_probe", curves.size(), curves);
     std::ranges::for_each(std::views::zip(curves, actual), [](const auto& entry) static {
         const auto [curve, got] = entry;
         CAPTURE(curve);
@@ -489,7 +512,7 @@ TEST_CASE("Quadratic closest distance matches golden-section double-precision mi
         std::array{std::array<float, 2>{-1, 0}, std::array<float, 2>{0, 2}, std::array<float, 2>{1, 0}, std::array<float, 2>{3, -1}},
         std::array{std::array<float, 2>{-1, 0}, std::array<float, 2>{0, 2}, std::array<float, 2>{1, 0}, std::array<float, 2>{0, 1}}
     };
-    const auto actual = probe<std::array<float, 2>>("bezier_probe", curves.size(), 1, curves);
+    const auto actual = probe<std::array<float, 2>>("bezier_probe", curves.size(), curves);
     std::ranges::for_each(std::views::zip(curves, actual), [](const auto& entry) static {
         const auto [curve, got] = entry;
         CAPTURE(curve);
@@ -544,7 +567,7 @@ TEST_CASE("Signed-distance primitives agree with hand-constructed boundaries and
     };
     const auto instructions = std::ranges::to<std::vector<rasm_metal_field_instruction_parameters>>(cases | std::views::elements<0>);
     const auto points = std::ranges::to<std::vector<std::array<float, 2>>>(cases | std::views::elements<1>);
-    const auto actual = probe<std::array<float, 2>>("primitive_probe", cases.size(), 1, instructions, points);
+    const auto actual = probe<std::array<float, 2>>("primitive_probe", cases.size(), instructions, points);
     std::ranges::for_each(std::views::zip(cases, actual), [](const auto& entry) static {
         const auto [test, got] = entry;
         const auto [instruction, point, expected] = test;
@@ -589,9 +612,9 @@ TEST_CASE("Field Boolean operations preserve ordered signed-distance semantics a
         std::array<float, 2>{inf, 0},
         std::array<float, 2>{inf, 1}
     };
-    const auto actual = probe<std::array<float, 2>>("csg_probe", fields.size(), 5, fields, amount);
+    const auto actual = probe<std::array<float, 2>, csg_cases>("csg_probe", fields.size(), fields, amount);
     std::ranges::for_each(std::views::indices(expected.size()), [&](const auto index) {
-        CAPTURE(fields[index / 5], amount[index / 5], index % 5);
+        CAPTURE(fields[index / csg_cases.size()], amount[index / csg_cases.size()], csg_cases[index % csg_cases.size()]);
         CHECK_THAT(double(actual[index][0]), WithinAbs(double(expected[index][0]), 1e-6));
         CHECK_THAT(double(actual[index][1]), WithinAbs(double(expected[index][1]), 1e-6));
     });
@@ -604,7 +627,7 @@ TEST_CASE("Field VM traverses strided affine records at the full eight-sample st
     const std::array program{rasm_metal_field_program_parameters{.count = static_cast<std::uint32_t>(records.size()), .depth = 8}};
     const std::array points{std::array<float, 2>{0, 0}, std::array<float, 2>{5.25F, 0}, std::array<float, 2>{10.5F, 0}, std::array<float, 2>{0, 2}};
     const std::array want{-1.0F, 0.5F, -1.0F, 1.0F};
-    const auto actual = probe<std::array<float, 2>>("field_vm_probe", points.size(), 1, records, program, points);
+    const auto actual = probe<std::array<float, 2>>("field_vm_probe", points.size(), records, program, points);
     std::ranges::for_each(std::views::zip(points, want, actual), [](const auto& entry) static {
         const auto [point, distance, got] = entry;
         CAPTURE(point);
@@ -617,7 +640,7 @@ TEST_CASE("Halftone screens distribute thresholds uniformly over their unit cell
     constexpr std::size_t area = std::size_t{side} * std::size_t{side};
     constexpr std::size_t spots = std::size_t{rasm_metal_spot_function_code_cross} + 1U;
     constexpr double coverage = (0.55 - 0.1) / (1.0 - 0.1);
-    const auto actual = probe<std::array<float, 2>>("spot_probe", spots * area, 1, std::array{side});
+    const auto actual = probe<std::array<float, 2>>("spot_probe", spots * area, std::array{side});
     std::ranges::for_each(std::views::indices(spots), [&](std::size_t spot) {
         const auto cell = std::span{actual}.subspan(spot * area, area);
         CAPTURE(static_cast<rasm_metal_spot_function_code>(spot));
@@ -632,7 +655,7 @@ TEST_CASE("Halftone screens distribute thresholds uniformly over their unit cell
 
 TEST_CASE("Optical coverage preserves small nonzero optical depths and the branch seam", "[gpu][shading][fields]") {
     const std::array depths{0.0F, 1e-7F, 1e-5F, 0.49F, 0.5F, 0.51F, 10.0F};
-    const auto actual = probe<float>("optical_probe", depths.size(), 1, depths);
+    const auto actual = probe<float>("optical_probe", depths.size(), depths);
     std::ranges::for_each(std::views::zip(depths, actual), [](const auto& entry) static {
         const auto [depth, got] = entry;
         CAPTURE(depth);
@@ -651,7 +674,7 @@ TEST_CASE("Brown-Conrady distortion matches the polynomial and both inverse comp
     const auto rows = std::views::indices(lenses.size() * points.size());
     const auto cases = rows | std::views::transform([&](std::size_t row) { return lenses[row / points.size()]; }) | std::ranges::to<std::vector>();
     const auto pixels = rows | std::views::transform([&](std::size_t row) { return points[row % points.size()]; }) | std::ranges::to<std::vector>();
-    const auto actual = probe<std::array<float, 4>>("distortion_probe", cases.size(), 4, cases, pixels);
+    const auto actual = probe<std::array<float, 4>, distortion_cases>("distortion_probe", cases.size(), cases, pixels);
     std::ranges::for_each(rows, [&](std::size_t row) {
         const auto lens = cases[row];
         const auto point = pixels[row];
@@ -670,7 +693,7 @@ TEST_CASE("Distortion refuses points beyond a radial fold and a singular tangent
         rasm_metal_lens_distortion_parameters{.k1 = 0, .k2 = 0, .p1 = 0, .p2 = -1.0F / 6.0F, .k3 = 0, .fold = inf}
     };
     const std::array points{std::array<float, 2>{0.9F, 0}, std::array<float, 2>{1, 0}};
-    const auto result = probe<std::array<float, 4>>("distortion_probe", lenses.size(), 4, lenses, points);
+    const auto result = probe<std::array<float, 4>, distortion_cases>("distortion_probe", lenses.size(), lenses, points);
     CHECK_THAT(result[0][2], WithinAbs(0, 0));
     CHECK_THAT(result[1][2], WithinAbs(0, 0));
     CHECK_THAT(result[4][2], WithinAbs(1, 0));
@@ -695,7 +718,7 @@ TEST_CASE("All nine camera projections match independent double-precision ray di
     const auto rows = std::views::indices(lenses.size() * pixels.size());
     const auto cases = rows | std::views::transform([&](std::size_t row) { return lenses[row / pixels.size()]; }) | std::ranges::to<std::vector>();
     const auto points = rows | std::views::transform([&](std::size_t row) { return pixels[row % pixels.size()]; }) | std::ranges::to<std::vector>();
-    const auto actual = probe<std::array<float, 4>>("projection_probe", cases.size(), 3, cases, points);
+    const auto actual = probe<std::array<float, 4>, projection_cases>("projection_probe", cases.size(), cases, points);
     std::ranges::for_each(rows, [&](std::size_t row) {
         const auto lens = cases[row];
         const auto pixel = points[row];
@@ -719,7 +742,7 @@ TEST_CASE("Projections refuse zero, behind-camera, out-of-sweep, and nonfinite i
     const std::array views{
         std::array<float, 4>{1, 2, -3, 0}, std::array<float, 4>{1, 2, 3, 0}, std::array<float, 4>{0, 0, 0, 0}, std::array<float, 4>{nan, 0, -1, 0}, std::array<float, 4>{1, inf, -1, 0}
     };
-    const auto result = probe<std::array<float, 4>>("projected_probe", views.size(), 1, lens, views);
+    const auto result = probe<std::array<float, 4>>("projected_probe", views.size(), lens, views);
     REQUIRE_THAT(result[0][3], WithinAbs(1, 0));
     CHECK_THAT(result[0], approx_vec(std::array<float, 4>{400 + (400 / 3.0F), 300 - (800 / 3.0F), 3, 1}, 2e-4, 0));
     std::ranges::for_each(std::views::iota(1UZ, views.size()), [&](const auto index) {
@@ -730,7 +753,7 @@ TEST_CASE("Projections refuse zero, behind-camera, out-of-sweep, and nonfinite i
         lens_of(rasm_metal_projection_code_rectilinear), lens_of(rasm_metal_projection_code_rectilinear), lens_of(rasm_metal_projection_code_equidistant), lens_of(rasm_metal_projection_code_equisolid)
     };
     const std::array points{std::array<float, 2>{nan, 300}, std::array<float, 2>{400, inf}, std::array<float, 2>{799, 300}, std::array<float, 2>{1000, 300}};
-    const auto rays = probe<std::array<float, 4>>("projection_probe", points.size(), 3, invalid_lenses, points);
+    const auto rays = probe<std::array<float, 4>, projection_cases>("projection_probe", points.size(), invalid_lenses, points);
     std::ranges::for_each(std::views::indices(points.size()), [&](const auto index) {
         CAPTURE(invalid_lenses[index].kind, points[index]);
         CHECK_THAT(rays[3 * index][3], WithinAbs(0, 0));
@@ -743,7 +766,7 @@ TEST_CASE("A unit quaternion rotates the basis cyclically", "[gpu][shading][proj
     const std::array turn{std::array<float, 4>{0.5F, 0.5F, 0.5F, 0.5F}};
     const std::array points{std::array<float, 4>{1, 0, 0, 0}, std::array<float, 4>{0, 1, 0, 0}, std::array<float, 4>{0, 0, 1, 0}};
     const std::array expected{std::array<float, 4>{0, 1, 0, 0}, std::array<float, 4>{0, 0, 1, 0}, std::array<float, 4>{1, 0, 0, 0}};
-    const auto output = probe<std::array<float, 4>>("rotate_probe", points.size(), 1, turn, points);
+    const auto output = probe<std::array<float, 4>>("rotate_probe", points.size(), turn, points);
     std::ranges::for_each(std::views::zip(points, output, expected), [](const auto& entry) static {
         const auto [point, actual, want] = entry;
         CAPTURE(point);
@@ -766,7 +789,7 @@ TEST_CASE("Separable linear, cubic, and Lanczos filters match double-precision c
         sample_at({0.25F, 3.8F}, rasm_metal_wrap_mode_code_mirror, rasm_metal_sampling_code_lanczos, 3),
         sample_at({0.25F, 0.4F}, rasm_metal_wrap_mode_code_black, rasm_metal_sampling_code_cubic, 2)
     };
-    const auto result = texture_probe<std::array<float, 4>>("sample_probe", inputs.size(), 2, MTLSizeMake(width, height, 1), image, inputs);
+    const auto result = texture_probe<std::array<float, 4>, sample_cases>("sample_probe", inputs.size(), MTLSizeMake(width, height, 1), image, inputs);
     std::ranges::for_each(std::views::indices(inputs.size()), [&](std::size_t index) {
         const auto item = inputs[index];
         CAPTURE(item.point.x, item.point.y, item.wrap, item.sampling, item.reach);
@@ -804,7 +827,7 @@ TEST_CASE("Negative coordinates distinguish black, clamp, periodic and mirror an
         std::array<float, 4>{},
         std::array<float, 4>{}
     };
-    const auto result = texture_probe<std::array<float, 4>>("sample_probe", inputs.size(), 2, MTLSizeMake(image.size(), 1, 1), image, inputs);
+    const auto result = texture_probe<std::array<float, 4>, sample_cases>("sample_probe", inputs.size(), MTLSizeMake(image.size(), 1, 1), image, inputs);
     std::ranges::for_each(std::views::indices(inputs.size()), [&](const auto index) {
         CAPTURE(inputs[index].point.x, inputs[index].point.y, inputs[index].wrap, inputs[index].sampling);
         CHECK_THAT(result[2 * index], approx_vec(want[index], 1e-6, 0));
@@ -821,7 +844,7 @@ TEST_CASE("Signed-lobe reconstruction clamps negative alpha and renormalizes pos
         sample_at({2, 0.5F}, rasm_metal_wrap_mode_code_clamp, rasm_metal_sampling_code_lanczos, 3),
         sample_at({4, 0.5F}, rasm_metal_wrap_mode_code_clamp, rasm_metal_sampling_code_lanczos, 3)
     };
-    const auto result = texture_probe<std::array<float, 4>>("sample_probe", inputs.size(), 2, MTLSizeMake(image.size(), 1, 1), image, inputs);
+    const auto result = texture_probe<std::array<float, 4>, sample_cases>("sample_probe", inputs.size(), MTLSizeMake(image.size(), 1, 1), image, inputs);
     std::ranges::for_each(std::array{0UZ, 4UZ}, [&](const auto offset) {
         CAPTURE(inputs[offset / 2].sampling);
         REQUIRE(result[offset][3] < 0);
@@ -850,7 +873,7 @@ TEST_CASE("Gradient noise of every rank stays within its declared peak and slope
     const auto inputs = std::views::indices(steps) | std::views::transform([rank, along](int at) {
         return noise_input(rank, rasm_metal_noise_basis_code_perlin, single_octave, {.fractal = rasm_metal_fractal_code_fbm, .offset = 0, .gain = 0}, {}, along(at));
     }) | std::ranges::to<std::vector>();
-    const auto levels = probe<float>("noise_probe", inputs.size(), 1, inputs) | std::views::transform([](float value) static { return (2.0 * double(value)) - 1.0; }) | std::ranges::to<std::vector>();
+    const auto levels = probe<float>("noise_probe", inputs.size(), inputs) | std::views::transform([](float value) static { return (2.0 * double(value)) - 1.0; }) | std::ranges::to<std::vector>();
     const auto peak = double(peaks[std::size_t(rank) - 1U]);
     const double travel = double(step) * std::ranges::fold_left(direction | std::views::take(rank), 0.0, std::plus{});
     const auto [lowest, highest] = std::ranges::minmax(levels);
@@ -883,7 +906,7 @@ TEST_CASE("Fractal noise folds its single octaves into Musgrave sums and product
         fractal(rasm_metal_fractal_code_ridged_multifractal, 0.75F)
     };
     const auto inputs = std::views::concat(std::views::indices(octaves) | std::views::transform(octave), fractals) | std::ranges::to<std::vector<shading_noise_input>>();
-    const auto result = probe<float>("noise_probe", inputs.size(), 1, inputs);
+    const auto result = probe<float>("noise_probe", inputs.size(), inputs);
     const auto levels = std::span{result}.first(octaves) | std::views::transform([](float value) static { return (2.0 * double(value)) - 1.0; }) | std::ranges::to<std::vector>();
     std::ranges::for_each(std::views::zip(fractals, std::span{result}.subspan(octaves)), [&levels](const auto& entry) {
         const auto [input, actual] = entry;
@@ -910,7 +933,7 @@ TEST_CASE("Unjittered Voronoi features measure power-mean distances to the neare
         cell(3, rasm_metal_voronoi_feature_code_f2, 2),
         cell(3, rasm_metal_voronoi_feature_code_distance_to_edge, 2)
     };
-    const auto result = probe<float>("noise_probe", inputs.size(), 1, inputs);
+    const auto result = probe<float>("noise_probe", inputs.size(), inputs);
     std::ranges::for_each(std::views::zip(inputs, result), [](const auto& entry) static {
         const auto [input, actual] = entry;
         CAPTURE(input.source.dimensions, input.source.voronoi.feature, input.source.voronoi.exponent);
@@ -926,7 +949,7 @@ TEST_CASE("Perceptual mixing turns the hue by its chroma share from gray and nea
     const auto inputs = std::views::indices(9UZ) | std::views::transform([&color](std::size_t row) {
         return shading_mix_input{.from = color(0.5, std::array{0.0, 5e-4, 0.06}[row / 3U], 30), .to = color(0.7, 0.09, 200), .amount = std::array{0.0F, 0.5F, 1.0F}[row % 3U]};
     }) | std::ranges::to<std::vector>();
-    const auto result = probe<std::array<float, 4>>("perceptual_probe", inputs.size(), 1, inputs);
+    const auto result = probe<std::array<float, 4>>("perceptual_probe", inputs.size(), inputs);
     std::ranges::for_each(std::views::zip(inputs, result), [](const auto& entry) static {
         const auto [input, actual] = entry;
         CAPTURE(input.from.x, input.from.y, input.from.z, input.amount);
@@ -944,7 +967,7 @@ TEST_CASE("A convex lens leans its normal by the slope of its own height", "[gpu
         shading_lens_input{.point = {52, 5}, .corner_radius = 24, .continuous = 1},
         shading_lens_input{.point = {47, -28}, .corner_radius = 24, .continuous = 1}
     };
-    const auto result = probe<std::array<float, 4>>("lens_probe", inputs.size(), 1, inputs, std::array{reach});
+    const auto result = probe<std::array<float, 4>>("lens_probe", inputs.size(), inputs, std::array{reach});
     std::ranges::for_each(std::views::zip(inputs, result), [](const auto& entry) static {
         const auto [input, actual] = entry;
         CAPTURE(input.point.x, input.point.y, input.continuous);
@@ -964,13 +987,13 @@ TEST_CASE("PCG vector hashes and unit draws reproduce reference words and strict
         std::array<std::uint32_t, 4>{2203154423U, 2161768596U, 4275445353U, 0},
         std::array<std::uint32_t, 4>{1903435025U, 3759552107U, 82729310U, 967546761U}
     };
-    const auto result = probe<std::array<std::uint32_t, 4>>("pcg_probe", inputs.size(), 2, inputs);
+    const auto result = probe<std::array<std::uint32_t, 4>, pcg_cases>("pcg_probe", inputs.size(), inputs);
     std::ranges::for_each(std::views::indices(expected.size()), [&](const auto index) {
         CAPTURE(inputs[index / 2], index % 2);
         CHECK(result[index] == expected[index]);
     });
     const std::array boundary_words{0U, 0x1FFU, 0x200U, 0x80000000U, 0xFFFFFFFFU};
-    const auto draws = probe<float>("unit_draws_probe", boundary_words.size(), 1, boundary_words);
+    const auto draws = probe<float>("unit_draws_probe", boundary_words.size(), boundary_words);
     CHECK(std::ranges::all_of(draws, [](float draw) { return draw > 0.0F && draw < 1.0F; }));
     CHECK_THAT(draws[0], WithinAbs(double(0x1p-24F), 0));
     CHECK_THAT(draws[1], WithinAbs(double(0x1p-24F), 0));
@@ -981,7 +1004,7 @@ TEST_CASE("PCG vector hashes and unit draws reproduce reference words and strict
 
 TEST_CASE("Normal inverse CDF and signed-tail inversion return to their probability down to tails below the ulp of one", "[gpu][shading][hash]") {
     const std::array probabilities{0x1p-28F, 0x1p-26F, 1e-6F, 1e-4F, 0.01F, 0.1F, 0.5F, 0.9F, 0.99F, 0.9999F, 1.0F - 1e-6F};
-    const auto result = probe<std::array<float, 2>>("quantile_probe", probabilities.size(), 1, probabilities);
+    const auto result = probe<std::array<float, 2>>("quantile_probe", probabilities.size(), probabilities);
     std::ranges::for_each(std::views::zip(probabilities, result), [](const auto& entry) static {
         const auto [prob, actual] = entry;
         CAPTURE(prob);
@@ -1014,7 +1037,7 @@ TEST_CASE("Summed iris mass recovers the polygon or circle area under squeeze an
         std::array<float, 4>{0.796666477F, 0.222381034F, 0, 0},
         std::array<float, 4>{0.960289856F, 0.101228536F, 0, 0}
     };
-    const auto result = texture_probe<float>("iris_probe", boxes.size(), 1, MTLSizeMake(rule.size(), 1, 1), rule, iris, std::array{radius}, boxes);
+    const auto result = texture_probe<float>("iris_probe", boxes.size(), MTLSizeMake(rule.size(), 1, 1), rule, iris, std::array{radius}, boxes);
     const double area = std::ranges::fold_left(result, 0.0, std::plus{});
     const double polygon = 0.5 * blades * std::sin(2 * std::numbers::pi / blades);
     const auto curvature = double(roundness);
@@ -1028,7 +1051,7 @@ TEST_CASE("Summed iris mass recovers the polygon or circle area under squeeze an
 
 TEST_CASE("Inverse error function evaluates its own argument including exact endpoint infinities", "[gpu][shading][quantile]") {
     constexpr std::array inputs{-1.0F, -0.98F, -0.75F, -0.125F, 0.0F, 0.125F, 0.75F, 0.98F, 1.0F};
-    const auto result = probe<float>("erfinv_probe", inputs.size(), 1, inputs);
+    const auto result = probe<float>("erfinv_probe", inputs.size(), inputs);
     std::ranges::for_each(std::views::zip(inputs, result), [](const auto& observation) static {
         const auto [value, actual] = observation;
         CAPTURE(value);
@@ -1041,7 +1064,7 @@ TEST_CASE("Inverse error function evaluates its own argument including exact end
 TEST_CASE("Coverage association keeps finite tiny positive alpha and stored association retains hidden color", "[gpu][shading][alpha]") {
     constexpr float tiny = 0x1p-14F;
     constexpr std::array colors{std::array<float, 4>{tiny, 0.0F, tiny, tiny}, std::array<float, 4>{0.25F, 0.5F, 0.75F, 0.0F}};
-    const auto result = probe<std::array<float, 4>>("association_probe", colors.size(), 3, colors);
+    const auto result = probe<std::array<float, 4>, association_cases>("association_probe", colors.size(), colors);
     CHECK_THAT(result[0], approx_vec(std::array<float, 4>{1.0F, 0.0F, 1.0F, tiny}, 1e-7, 1e-7));
     CHECK_THAT(result[1], approx_vec(colors[0], 1e-7, 1e-7));
     CHECK_THAT(result[2], approx_vec(std::array<float, 4>{1.0F, 0.0F, 1.0F, tiny}, 1e-7, 1e-7));
@@ -1053,7 +1076,7 @@ TEST_CASE("Coverage association keeps finite tiny positive alpha and stored asso
 TEST_CASE("Half-precision shared blends integrate source-only, overlap and backdrop-only premultiplied regions", "[gpu][shading][blend]") {
     constexpr std::array colors{std::array<float, 4>{0.125F, 0.25F, 0.375F, 0.5F}, std::array<float, 4>{0.1875F, 0.0625F, 0.125F, 0.25F}};
     constexpr std::array<std::uint32_t, 3> modes{blending_mode_code_normal, blending_mode_code_screen, blending_mode_code_multiply};
-    const auto result = probe<std::array<float, 4>>("blend_alpha_probe", modes.size(), 1, colors, modes);
+    const auto result = probe<std::array<float, 4>>("blend_alpha_probe", modes.size(), colors, modes);
     CHECK_THAT(result[0], approx_vec(std::array<float, 4>{0.28125F, 0.25F, 0.40625F, 0.625F}, 1e-5, 1e-5));
     CHECK_THAT(result[1], approx_vec(std::array<float, 4>{0.2890625F, 0.296875F, 0.453125F, 0.625F}, 1e-5, 1e-5));
     CHECK_THAT(result[2], approx_vec(std::array<float, 4>{0.2109375F, 0.234375F, 0.390625F, 0.625F}, 1e-5, 1e-5));
@@ -1061,7 +1084,7 @@ TEST_CASE("Half-precision shared blends integrate source-only, overlap and backd
 
 TEST_CASE("Five optical materials reproduce published indices and disperse blue before red while conserving straight color through translucent samples", "[gpu][shading][optics]") {
     constexpr std::array<std::uint32_t, 5> materials{0U, 1U, 2U, 3U, 4U};
-    const auto result = probe<std::array<float, 4>>("spectral_probe", materials.size(), 5, materials);
+    const auto result = probe<std::array<float, 4>, spectral_cases>("spectral_probe", materials.size(), materials);
     constexpr std::array published{
         std::array{1.52238, 1.51680, 1.51432}, std::array{1.52860, 1.52249, 1.51982}, std::array{1.80645, 1.78472, 1.77596}, std::array{2.4354, 2.4175, 2.4099}, std::array{1.33712, 1.33300, 1.33115}
     };
@@ -1070,16 +1093,17 @@ TEST_CASE("Five optical materials reproduce published indices and disperse blue 
     const double alpha = 0.75 - (0.05 * 12.0 * std::sin(theta - refracted));
     std::ranges::for_each(std::views::indices(materials.size()), [&](std::size_t material) {
         CAPTURE(material);
-        CHECK_THAT(std::span{result[material * 5U]}.first(3), approx_vec(published[material], 5e-4, 0));
-        const auto& colored = result[(material * 5U) + 1U];
+        const auto reading = [&](shading_spectral_case read) -> const std::array<float, 4>& { return result[(material * spectral_cases.size()) + std::to_underlying(read)]; };
+        CHECK_THAT(std::span{reading(shading_spectral_case_indices)}.first(3), approx_vec(published[material], 5e-4, 0));
+        const auto& colored = reading(shading_spectral_case_colored);
         CHECK(colored[3] > 0.0F);
         CHECK_THAT(colored, approx_vec(std::array<float, 4>{0.25F * colored[3], 0.5F * colored[3], 0.75F * colored[3], colored[3]}, 2e-6, 2e-6));
-        const auto& neutral = result[(material * 5U) + 2U];
+        const auto& neutral = reading(shading_spectral_case_neutral);
         CHECK(neutral[0] > neutral[1]);
         CHECK(neutral[1] > neutral[2]);
         CHECK_THAT(neutral[3], WithinAbs(1.0, 1e-6));
-        CHECK_THAT(result[(material * 5U) + 3U], approx_vec(std::array{0.25 * alpha, 0.5 * alpha, 0.75 * alpha, alpha}, 2e-6, 2e-6));
-        CHECK_THAT(result[(material * 5U) + 4U], approx_vec(std::array<float, 4>{0.1875F, 0.375F, 0.5625F, 0.75F}, 2e-6, 2e-6));
+        CHECK_THAT(reading(shading_spectral_case_monochromatic), approx_vec(std::array{0.25 * alpha, 0.5 * alpha, 0.75 * alpha, alpha}, 2e-6, 2e-6));
+        CHECK_THAT(reading(shading_spectral_case_frost), approx_vec(std::array<float, 4>{0.1875F, 0.375F, 0.5625F, 0.75F}, 2e-6, 2e-6));
     });
 }
 

@@ -24,10 +24,9 @@ using rasm::test::metal::checked;
 using rasm::test::metal::Commit_timing;
 using rasm::test::metal::Compute_failure;
 using rasm::test::metal::Compute_harness;
-using rasm::test::metal::Copy;
 using rasm::test::metal::Dispatch;
 using rasm::test::metal::Fill;
-using rasm::test::metal::Render_pass;
+using rasm::test::metal::Step;
 using rasm::test::metal::Texture_binding;
 using rasm::test::metal::upload_buffer;
 
@@ -85,7 +84,7 @@ TEST_CASE("Compute harness orders Metal 4 commits in flight and reports each GPU
         const auto input = upload_buffer(harness, source);
         const auto output = upload_buffer(harness, initialized);
         const auto frame = [&](std::int32_t bias) {
-            const std::array<std::variant<Dispatch, Fill, Copy, Render_pass>, 2> steps{
+            const std::array<Step, 2> steps{
                 Fill{.buffer = output, .value = 0U},
                 Dispatch{
                     .entry = "compute_probe",
@@ -116,7 +115,7 @@ TEST_CASE("Compute harness releases the buffers of completed work", "[gpu]") {
         @autoreleasepool {
             const auto filled = upload_buffer(harness, std::array<std::uint32_t, 4>{1U, 2U, 3U, 4U});
             observed = filled;
-            const std::array<std::variant<Dispatch, Fill, Copy, Render_pass>, 1> steps{Fill{.buffer = filled, .value = 0xFFU}};
+            const std::array<Step, 1> steps{Fill{.buffer = filled, .value = 0xFFU}};
             const auto words = checked(harness.run(steps).and_then([&](const Commit_timing&) { return harness.read<std::uint32_t>(filled); }));
             REQUIRE_THAT(words, Catch::Matchers::RangeEquals(std::array{~0U, ~0U, ~0U, ~0U}));
         }

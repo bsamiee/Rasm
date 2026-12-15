@@ -67,7 +67,7 @@ auto settle(Submit& submit) -> std::expected<double, std::string> {
 class Gpu_case {
 public:
     static auto open(const test::metal::Compute_harness& harness,
-        std::span<const std::vector<std::variant<test::metal::Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>>> frames,
+        std::span<const std::vector<test::metal::Step>> frames,
         std::variant<id<MTLBuffer>, id<MTLTexture>> output,
         std::function<std::chrono::steady_clock::time_point()> clock,
         Gpu_case_options options = {}) -> std::expected<Gpu_case, std::string>;

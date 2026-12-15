@@ -207,21 +207,21 @@ public enum ParticleLayers: Sendable {
             case .preparedCoverage: throw RenderingError(.unmet(.parameters))
             }
         let limit = particleLimit(on: device)
-        let pairing: (count: Int, mode: UInt32, halfSlots: UInt32, argument: Pass.Argument, dynamic: (keys: ImageKeys, order: ImageOrder, minimumAlpha: Float)?) =
+        let pairing: (count: Int, mode: ImagePairing, halfSlots: UInt32, argument: Pass.Argument, dynamic: (keys: ImageKeys, order: ImageOrder, minimumAlpha: Float)?) =
             switch correspondence {
             case .aligned:
                 try { () throws(RenderingError) in
                     try RenderingError.require(layout.count <= UInt64(limit), .capacity(Int(clamping: layout.count), limit: limit))
-                    return (Int(layout.count), 0, 0, .value(layout.grids), nil)
+                    return (Int(layout.count), .aligned, 0, .value(layout.grids), nil)
                 }()
             case .covered(let order, let minimumAlpha):
                 try { () throws(RenderingError) in
                     try RenderingError.require(layout.count <= UInt64(limit), .capacity(Int(clamping: layout.count), limit: limit))
                     try RenderingError.require(0...1 ~= minimumAlpha, .parameters)
                     let keys = try ImageKeys(count: layout.count, device: device, options: .storageModePrivate)
-                    return (Int(layout.count), 1, UInt32(keys.halfSlots), .buffer(keys.buffer), (keys, order, minimumAlpha))
+                    return (Int(layout.count), .covered, UInt32(keys.halfSlots), .buffer(keys.buffer), (keys, order, minimumAlpha))
                 }()
-            case .preparedCoverage(let prepared, _, _): (max(prepared.sourcePointCount, prepared.targetPointCount), 1, UInt32(prepared.keys.halfSlots), .buffer(prepared.keys.buffer), nil)
+            case .preparedCoverage(let prepared, _, _): (max(prepared.sourcePointCount, prepared.targetPointCount), .covered, UInt32(prepared.keys.halfSlots), .buffer(prepared.keys.buffer), nil)
             case .authored(let pairs):
                 try { () throws(RenderingError) in
                     try RenderingError.require(pairs.count <= limit, .capacity(pairs.count, limit: limit))
@@ -236,7 +236,7 @@ public enum ParticleLayers: Sendable {
                         let b = pair.targetUV ?? outside
                         return SIMD4(a.x, a.y, b.x, b.y)
                     }
-                    return (pairs.count, 2, 0, .array(authored), nil)
+                    return (pairs.count, .authored, 0, .array(authored), nil)
                 }()
             }
         let functions = (vertex: "image_particles_vertex", fragment: "image_particles_ink")
@@ -244,11 +244,11 @@ public enum ParticleLayers: Sendable {
         case 0: try draw(functions, destination: destination, vertices: imageParticleVertices, instances: 0, buffers: [], into: &graph)
         default:
             let particles = try ComputeEffectSession(device: device).makeBuffer(length: pairing.count * particleStride, options: .storageModePrivate, label: "ImageParticles.Points")
-            let parameters = SIMD4(pairing.mode, pairing.halfSlots, seed, 0)
+            let parameters = SIMD2(pairing.halfSlots, seed)
             let motion = SIMD4(min(max(0, progress), 1), turbulence, pointRadius, 0)
             let viewport = try graph.scratch.allocate(layout.pixels).binding
             let function = "image_particles"
-            let pipeline = try EffectLibrary.computePipeline(function, device: device)
+            let pipeline = try EffectLibrary.computePipeline(function, device: device, constants: [2: .uint32(pairing.mode.rawValue)])
             let grid = MTLSize(width: pairing.count, height: 1, depth: 1)
             let group = try Renderer.threadgroupSize(for: .threads(grid), pipeline: pipeline)
             let sortPasses = pairing.dynamic.map { sortImagePoints(images, keys: $0.keys, order: $0.order, minimumAlpha: $0.minimumAlpha, layout: layout, groupWidth: UInt32(group.width)) } ?? []

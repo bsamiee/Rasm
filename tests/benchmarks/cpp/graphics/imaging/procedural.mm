@@ -40,6 +40,7 @@ namespace {
 using test::metal::Compute_error;
 using test::metal::Compute_harness;
 using test::metal::Dispatch;
+using test::metal::Step;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -417,62 +418,56 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
             .glow_count = 8U
         };
     };
-    run_workload(
-        state, context, [&](const Compute_harness& harness) {
-            return joined(uploaded_value(harness, Dust_field{.particles = layer(0U), .width = extent.width, .height = extent.height}),
-                uploaded_value(harness, Dust_field{.particles = layer(1U), .width = extent.width, .height = extent.height}),
-                uploaded_value(harness, layer(0U)),
-                uploaded_value(harness, layer(1U)),
-                uploaded_value(harness, rasm_metal_grid_origin{}),
-                uploaded(harness, stages),
-                texels_of(harness, MTLSizeMake(lattice_entries.size(), 1U, 1U), lattice_entries),
-                ramp_of(harness, 24U, 0U),
-                shutter_of(harness, samples),
-                quadrature_rule_of(harness),
-                plane_of(harness, candidates, MTLPixelFormatRGBA32Float),
-                plane_of(harness, sorted, MTLPixelFormatRGBA32Float),
-                plane_of(harness, sorted, MTLPixelFormatRGBA32Float),
-                plane_of(harness, extent, MTLPixelFormatRGBA32Float))
-                .transform(
-                    [&](const auto& held) {
-                        const auto& [dust_a, dust_b, layer_a, layer_b, origin, network, lattice, colors, shutter, quadrature, motes, even, odd, output] = held;
-                        const std::array pair{even, odd};
-                        const auto frame =
-                            [&](id<MTLBuffer> dust, id<MTLBuffer> record) {
-                                return std::views::indices(stages.size() + 2U)
-                                       | std::views::transform(
-                                           [&](std::
-                                                   size_t pass) -> std::ranges::
-                                                                    range_value_t<std::ranges::range_value_t<decltype(Gpu_workload::frames)>> {
-                                                                        return pass == 0U
-                                                                                   ? Dispatch{.entry = "dust_field", .grid = candidates.size(), .buffers = {{.index = 0, .buffer = dust}, {.index = 1, .buffer = origin}}, .textures = {{.index = 0, .texture = motes}, {.index = 1, .texture = lattice}}}
-                                                                               : pass <= stages.size()
-                                                                                   ? Dispatch{.entry = "image_row_sort", .grid = sorted.size(), .buffers = {{.index = 0, .buffer = network, .offset = (pass - 1U) * sizeof(Row_sort_stage)}}, .textures = {{.index = 0, .texture = pair[(pass - 1U) % 2U]}, {.index = 1, .texture = pass == 1U ? motes : pair[pass % 2U]}}, .threadgroup = sort_group_of(lattice_candidates)}
-                                                                                   : Dispatch{
-                                                                                         .entry = "particle_layer",
-                                                                                         .grid = extent.size(),
-                                                                                         .buffers = {{.index = 0, .buffer = record}, {.index = 1, .buffer = origin}},
-                                                                                         .textures = {
-                                                                                             {.index = 0, .texture = output},
-                                                                                             {.index = 1, .texture = pair[(stages.size() - 1U) % 2U]},
-                                                                                             {.index = 2, .texture = colors},
-                                                                                             {.index = 3, .texture = lattice},
-                                                                                             {.index = 4, .texture = shutter},
-                                                                                             {.index = 5, .texture = quadrature}
-                                                                                         }
-                                                                                     };
-                                                                    })
-                                       | std::ranges::to<std::vector>();
-                            };
-                        return Gpu_workload{
-                            .frames = {frame(dust_a, layer_a), frame(dust_b, layer_b)},
-                            .output = output,
-                            .pixels = extent.pixels(),
-                            .bytes = extent.pixels() * texel_bytes,
-                            .complexity = extent.pixels() * samples
-                        };
-                    });
-        });
+    run_workload(state, context, [&](const Compute_harness& harness) {
+        return joined(uploaded_value(harness, Dust_field{.particles = layer(0U), .width = extent.width, .height = extent.height}),
+            uploaded_value(harness, Dust_field{.particles = layer(1U), .width = extent.width, .height = extent.height}),
+            uploaded_value(harness, layer(0U)),
+            uploaded_value(harness, layer(1U)),
+            uploaded_value(harness, rasm_metal_grid_origin{}),
+            uploaded(harness, stages),
+            texels_of(harness, MTLSizeMake(lattice_entries.size(), 1U, 1U), lattice_entries),
+            ramp_of(harness, 24U, 0U),
+            shutter_of(harness, samples),
+            quadrature_rule_of(harness),
+            plane_of(harness, candidates, MTLPixelFormatRGBA32Float),
+            plane_of(harness, sorted, MTLPixelFormatRGBA32Float),
+            plane_of(harness, sorted, MTLPixelFormatRGBA32Float),
+            plane_of(harness, extent, MTLPixelFormatRGBA32Float))
+            .transform([&](const auto& held) {
+                const auto& [dust_a, dust_b, layer_a, layer_b, origin, network, lattice, colors, shutter, quadrature, motes, even, odd, output] = held;
+                const std::array pair{even, odd};
+                const auto frame = [&](id<MTLBuffer> dust, id<MTLBuffer> record) {
+                    const Dispatch field{
+                        .entry = "dust_field",
+                        .grid = candidates.size(),
+                        .buffers = {{.index = 0, .buffer = dust}, {.index = 1, .buffer = origin}},
+                        .textures = {{.index = 0, .texture = motes}, {.index = 1, .texture = lattice}}
+                    };
+                    const Dispatch drawn{
+                        .entry = "particle_layer",
+                        .grid = extent.size(),
+                        .buffers = {{.index = 0, .buffer = record}, {.index = 1, .buffer = origin}},
+                        .textures = {
+                            {.index = 0, .texture = output},
+                            {.index = 1, .texture = pair[(stages.size() - 1U) % 2U]},
+                            {.index = 2, .texture = colors},
+                            {.index = 3, .texture = lattice},
+                            {.index = 4, .texture = shutter},
+                            {.index = 5, .texture = quadrature}
+                        }
+                    };
+                    return std::views::concat(std::views::single(field), row_sort_passes(sorted, network, stages.size(), motes, pair), std::views::single(drawn))
+                           | std::ranges::to<std::vector<Step>>();
+                };
+                return Gpu_workload{
+                    .frames = {frame(dust_a, layer_a), frame(dust_b, layer_b)},
+                    .output = output,
+                    .pixels = extent.pixels(),
+                    .bytes = extent.pixels() * texel_bytes,
+                    .complexity = extent.pixels() * samples
+                };
+            });
+    });
 }
 
 [[gnu::aligned(128)]] auto ramp_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, const Ramp_row& row) -> void {

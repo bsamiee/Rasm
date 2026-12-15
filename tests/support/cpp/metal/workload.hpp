@@ -54,10 +54,8 @@ struct Bench_context {
     std::function<std::chrono::steady_clock::time_point()> clock;
 };
 
-using Step = std::variant<test::metal::Dispatch, test::metal::Fill, test::metal::Copy, test::metal::Render_pass>;
-
 struct Gpu_workload {
-    std::vector<std::vector<Step>> frames;
+    std::vector<std::vector<test::metal::Step>> frames;
     std::variant<id<MTLBuffer>, id<MTLTexture>> output;
     std::size_t pixels{};
     std::size_t bytes{};

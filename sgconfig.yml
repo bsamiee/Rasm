@@ -49,7 +49,7 @@ customLanguages:
         outlineRules: tools/ast-grep/outline/typescript.yml
 
 languageGlobs:
-    cpp: ['*.m', '*.mm', '*.metal', '*.h', '*.cppm']
+    cpp: ['*.c', '*.m', '*.mm', '*.metal', '*.h', '*.cppm']
 
 # --- [INJECTIONS] -----------------------------------------------------------------------
 

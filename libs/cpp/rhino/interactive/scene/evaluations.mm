@@ -492,19 +492,21 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
         const auto rows = std::bit_cast<std::array<std::array<double, 4>, 4>>(device.m_xform);
         return Projection{.camera = camera, .device = {rows[0], rows[1], rows[3]}, .clip = viewport.ClipModXform()};
     };
-    return known ? std::optional{View{
-                       .viewport = viewport,
-                       .document = borrowed<const CRhinoDoc>(pipeline.GeometrySource()),
-                       .projection = projected(),
-                       .device = device,
-                       .local = local,
-                       .port = port,
-                       .dpi = dpi_of(pipeline),
-                       .point_size = static_cast<double>(attributes->m_nPointSize),
-                       .serial = rhino->RuntimeSerialNumber(),
-                       .dark = dark_of(ground_of(*attributes, borrowed<const CRhinoView>(pipeline.GetRhinoView())))
-                   }}
-                 : std::nullopt;
+    const auto seen = [&] {
+        return View{
+            .viewport = viewport,
+            .document = borrowed<const CRhinoDoc>(pipeline.GeometrySource()),
+            .projection = projected(),
+            .device = device,
+            .local = local,
+            .port = port,
+            .dpi = dpi_of(pipeline),
+            .point_size = static_cast<double>(attributes->m_nPointSize),
+            .serial = rhino->RuntimeSerialNumber(),
+            .dark = dark_of(ground_of(*attributes, borrowed<const CRhinoView>(pipeline.GetRhinoView())))
+        };
+    };
+    return known ? std::optional{seen()} : std::nullopt;
 }
 
 auto part_frame_of(const Reader& reader, const View& view) -> Part_frame {

@@ -7,7 +7,7 @@
 One property accepts many wrong functions, so a suite holds a fact for each way an output can be wrong:
 
 ```swift
-@Suite struct MergedTests {
+struct MergedTests {
     let spans = zip(Gen.int(in: 0...30), Gen.int(in: 0...9)).map { $0...($0 + $1) }.array(of: 0...12)
 
     @Test func mergedSpansNeverTouch() async {

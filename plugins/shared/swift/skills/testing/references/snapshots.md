@@ -7,7 +7,7 @@
 macOS has no strategy for a SwiftUI view, and `ImageRenderer` draws one at a stated scale and scheme with no window:
 
 ```swift
-@MainActor @Suite struct BadgeTests {
+@MainActor struct BadgeTests {
     @Test(arguments: [ColorScheme.light, .dark]) func renders(scheme: ColorScheme) throws {
         let renderer = ImageRenderer(content: Text("Ready").padding().background(.background).environment(\.colorScheme, scheme))
         renderer.scale = 2

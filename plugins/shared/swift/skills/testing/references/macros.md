@@ -14,7 +14,7 @@ import Testing
 
 @testable import WebMacros
 
-@Suite struct URLMacroTests {
+struct URLMacroTests {
     let macros = ["url": MacroSpec(type: URLMacro.self)]
 
     @Test func expandsALiteral() {

@@ -28,13 +28,11 @@ using test::metal::Commit_timing;
 using test::metal::Compute_harness;
 using test::metal::Copy;
 using test::metal::Counter_capabilities;
-using test::metal::Dispatch;
-using test::metal::Fill;
 using test::metal::Overloaded;
 using test::metal::Pass_timing;
 using test::metal::Pipeline_inspector;
 using test::metal::Pipeline_metrics;
-using test::metal::Render_pass;
+using test::metal::Step;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -94,7 +92,7 @@ auto sampling_points_summary(Counter_capabilities caps) -> std::string {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 auto Gpu_case::open(const Compute_harness& harness,
-    std::span<const std::vector<std::variant<Dispatch, Fill, Copy, Render_pass>>> frames,
+    std::span<const std::vector<Step>> frames,
     std::variant<id<MTLBuffer>, id<MTLTexture>> output,
     std::function<std::chrono::steady_clock::time_point()> clock,
     Gpu_case_options options) -> std::expected<Gpu_case, std::string> {

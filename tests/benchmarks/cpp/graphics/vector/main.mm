@@ -43,6 +43,7 @@ using test::metal::Dispatch;
 using test::metal::Render_attachment;
 using test::metal::Render_draw;
 using test::metal::Render_pass;
+using test::metal::Step;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

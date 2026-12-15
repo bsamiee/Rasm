@@ -13,6 +13,33 @@
 #include "graphics/vector/bezier.h"
 #endif
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum shading_csg_case : uint32_t { shading_csg_case_inverted, shading_csg_case_union, shading_csg_case_difference, shading_csg_case_intersection, shading_csg_case_morph } shading_csg_case;
+
+typedef enum shading_distortion_case : uint32_t {
+    shading_distortion_case_distorted,
+    shading_distortion_case_undistorted,
+    shading_distortion_case_round_trip,
+    shading_distortion_case_inverse_round_trip
+} shading_distortion_case;
+
+typedef enum shading_projection_case : uint32_t { shading_projection_case_traced, shading_projection_case_placed, shading_projection_case_lit } shading_projection_case;
+
+typedef enum shading_sample_case : uint32_t { shading_sample_case_straight, shading_sample_case_associated } shading_sample_case;
+
+typedef enum shading_pcg_case : uint32_t { shading_pcg_case_three, shading_pcg_case_four } shading_pcg_case;
+
+typedef enum shading_association_case : uint32_t { shading_association_case_unpremultiplied, shading_association_case_repremultiplied, shading_association_case_translucent } shading_association_case;
+
+typedef enum shading_spectral_case : uint32_t {
+    shading_spectral_case_indices,
+    shading_spectral_case_colored,
+    shading_spectral_case_neutral,
+    shading_spectral_case_monochromatic,
+    shading_spectral_case_frost
+} shading_spectral_case;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct shading_sample_input {
@@ -47,6 +74,10 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
 
 #ifdef __METAL_VERSION__
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constant uint probe_case [[function_constant(0)]];
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void bezier_probe(device packed_float2* output [[buffer(0)]], const device packed_float2* curves [[buffer(1)]], uint index [[thread_position_in_grid]]) {
@@ -63,21 +94,27 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
     output[index] = packed_float2(field.distance, field.width);
 }
 
-[[kernel]] void csg_probe(device packed_float2* output [[buffer(0)]],
-    const device packed_float4* fields [[buffer(1)]],
-    const device float* amount [[buffer(2)]],
-    uint2 at [[thread_position_in_grid]],
-    uint2 grid [[threads_per_grid]]) {
-    const float4 value = float4(fields[at.x]);
+[[kernel]] void csg_probe(
+    device packed_float2* output [[buffer(0)]], const device packed_float4* fields [[buffer(1)]], const device float* amount [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    const float4 value = float4(fields[index]);
     const Field_sample a = {value.x, value.y};
     const Field_sample b = {value.z, value.w};
-    const float k = amount[at.x];
-    const Field_sample combined = at.y == 0U   ? field_inverted(a)
-                                  : at.y == 1U ? field_union(a, b, k)
-                                  : at.y == 2U ? field_difference(a, b, k)
-                                  : at.y == 3U ? field_intersection(a, b, k)
-                                               : field_morph(a, b, k);
-    output[at.x * grid.y + at.y] = packed_float2(combined.distance, combined.width);
+    const float k = amount[index];
+    const Field_sample combined = [&]() -> Field_sample {
+        switch (shading_csg_case(probe_case)) {
+        case shading_csg_case_inverted:
+            return field_inverted(a);
+        case shading_csg_case_union:
+            return field_union(a, b, k);
+        case shading_csg_case_difference:
+            return field_difference(a, b, k);
+        case shading_csg_case_intersection:
+            return field_intersection(a, b, k);
+        case shading_csg_case_morph:
+            return field_morph(a, b, k);
+        }
+    }();
+    output[index] = packed_float2(combined.distance, combined.width);
 }
 
 [[kernel]] void field_vm_probe(device packed_float2* output [[buffer(0)]],
@@ -104,24 +141,30 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
 [[kernel]] void distortion_probe(device packed_float4* output [[buffer(0)]],
     const device rasm_metal_lens_distortion_parameters* lenses [[buffer(1)]],
     const device packed_float2* points [[buffer(2)]],
-    uint2 at [[thread_position_in_grid]],
-    uint2 grid [[threads_per_grid]]) {
-    const auto lens = lenses[at.x];
-    const float2 point = float2(points[at.x]);
-    const float2 mapped = at.y == 0U   ? distorted(lens, point)
-                          : at.y == 1U ? undistorted(lens, point)
-                          : at.y == 2U ? undistorted(lens, distorted(lens, point))
-                                       : distorted(lens, undistorted(lens, point));
-    output[at.x * grid.y + at.y] = packed_float4(mapped, float(present(mapped)), 0.0F);
+    uint index [[thread_position_in_grid]]) {
+    const auto lens = lenses[index];
+    const float2 point = float2(points[index]);
+    const float2 mapped = [&]() -> float2 {
+        switch (shading_distortion_case(probe_case)) {
+        case shading_distortion_case_distorted:
+            return distorted(lens, point);
+        case shading_distortion_case_undistorted:
+            return undistorted(lens, point);
+        case shading_distortion_case_round_trip:
+            return undistorted(lens, distorted(lens, point));
+        case shading_distortion_case_inverse_round_trip:
+            return distorted(lens, undistorted(lens, point));
+        }
+    }();
+    output[index] = packed_float4(mapped, float(present(mapped)), 0.0F);
 }
 
 [[kernel]] void projection_probe(device packed_float4* output [[buffer(0)]],
     const device rasm_metal_projection_parameters* lenses [[buffer(1)]],
     const device packed_float2* points [[buffer(2)]],
-    uint2 at [[thread_position_in_grid]],
-    uint2 grid [[threads_per_grid]]) {
-    const auto lens = lenses[at.x];
-    const float2 pixel = float2(points[at.x]);
+    uint index [[thread_position_in_grid]]) {
+    const auto lens = lenses[index];
+    const float2 pixel = float2(points[index]);
     const auto traced = [&] {
         const float3 direction = ray(lens, window_of(lens), pixel).direction;
         return float4(direction, float(present(direction)));
@@ -134,7 +177,17 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
         const float light = illumination(lens, pixel);
         return float4(light, float(present(light)), 0.0F, 0.0F);
     };
-    output[at.x * grid.y + at.y] = packed_float4(at.y == 0U ? traced() : at.y == 1U ? placed() : lit());
+    const float4 read = [&]() -> float4 {
+        switch (shading_projection_case(probe_case)) {
+        case shading_projection_case_traced:
+            return traced();
+        case shading_projection_case_placed:
+            return placed();
+        case shading_projection_case_lit:
+            return lit();
+        }
+    }();
+    output[index] = packed_float4(read);
 }
 
 [[kernel]] void projected_probe(device packed_float4* output [[buffer(0)]],
@@ -153,16 +206,15 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
 [[kernel]] void sample_probe(device packed_float4* output [[buffer(0)]],
     const device shading_sample_input* descriptors [[buffer(1)]],
     metal::texture2d<float, metal::access::read> image [[texture(0)]],
-    uint2 at [[thread_position_in_grid]],
-    uint2 grid [[threads_per_grid]]) {
-    const auto item = descriptors[at.x];
-    output[at.x * grid.y + at.y] = packed_float4(at.y == 0U ? sampled(image, float2(item.point), item.sampling, item.reach, item.wrap, item.wrap)
-                                                            : sampled_associated(image, float2(item.point), item.sampling, item.reach, item.wrap, item.wrap));
+    uint index [[thread_position_in_grid]]) {
+    const auto item = descriptors[index];
+    output[index] = packed_float4(shading_sample_case(probe_case) == shading_sample_case_straight ? sampled(image, float2(item.point), item.sampling, item.reach, item.wrap, item.wrap)
+                                                                                                  : sampled_associated(image, float2(item.point), item.sampling, item.reach, item.wrap, item.wrap));
 }
 
-[[kernel]] void pcg_probe(device packed_uint4* output [[buffer(0)]], const device packed_uint4* inputs [[buffer(1)]], uint2 at [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]) {
-    const uint4 words = uint4(inputs[at.x]);
-    output[at.x * grid.y + at.y] = packed_uint4(at.y == 0U ? uint4(pcg(words.xyz), 0U) : pcg(words));
+[[kernel]] void pcg_probe(device packed_uint4* output [[buffer(0)]], const device packed_uint4* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const uint4 words = uint4(inputs[index]);
+    output[index] = packed_uint4(shading_pcg_case(probe_case) == shading_pcg_case_three ? uint4(pcg(words.xyz), 0U) : pcg(words));
 }
 
 [[kernel]] void quantile_probe(device packed_float2* output [[buffer(0)]], const device float* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
@@ -172,10 +224,20 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
 
 [[kernel]] void erfinv_probe(device float* output [[buffer(0)]], const device float* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) { output[index] = erfinv(inputs[index]); }
 
-[[kernel]] void association_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* inputs [[buffer(1)]], uint2 at [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]) {
-    const float4 stored = float4(inputs[at.x]);
+[[kernel]] void association_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const float4 stored = float4(inputs[index]);
     const half4 color = half4(stored);
-    output[at.x * grid.y + at.y] = packed_float4(at.y == 0U ? float4(unpremultiply(color)) : at.y == 1U ? float4(premultiply(unpremultiply(color))) : unpremultiply_translucent(stored));
+    const float4 associated = [&]() -> float4 {
+        switch (shading_association_case(probe_case)) {
+        case shading_association_case_unpremultiplied:
+            return float4(unpremultiply(color));
+        case shading_association_case_repremultiplied:
+            return float4(premultiply(unpremultiply(color)));
+        case shading_association_case_translucent:
+            return unpremultiply_translucent(stored);
+        }
+    }();
+    output[index] = packed_float4(associated);
 }
 
 [[kernel]] void blend_alpha_probe(
@@ -185,8 +247,8 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
     output[index] = packed_float4(float4(blend_premultiplied(back, front, static_cast<Blending_mode_code>(modes[index]))));
 }
 
-[[kernel]] void spectral_probe(device packed_float4* output [[buffer(0)]], const device uint* materials [[buffer(1)]], uint2 at [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]) {
-    const Optical_material material = static_cast<Optical_material>(materials[at.x]);
+[[kernel]] void spectral_probe(device packed_float4* output [[buffer(0)]], const device uint* materials [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const Optical_material material = static_cast<Optical_material>(materials[index]);
     const auto ramp = [](const float2 position) { return metal::saturate(0.75F + position.x * 0.05F); };
     const auto colored = [&](const float2 position) {
         const float alpha = ramp(position);
@@ -195,11 +257,21 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
     const auto neutral = [&](const float2 position) { return float4(float3(ramp(position)), 1.0F); };
     const Optical_refraction dispersive{packed_float3(0.6F, 0.0F, 0.8F), 12.0F, 1.5F, 5.0F, material};
     const Optical_refraction monochromatic{dispersive.normal, dispersive.depth, dispersive.base_ior, 0.0F, material};
-    output[at.x * grid.y + at.y] = packed_float4(at.y == 0U   ? float4(sellmeier_ior(material, 0.4861F), sellmeier_ior(material, 0.5876F), sellmeier_ior(material, 0.6563F), 0.0F)
-                                                 : at.y == 1U ? spectral_refraction(colored, float2(0.0F), dispersive)
-                                                 : at.y == 2U ? spectral_refraction(neutral, float2(0.0F), dispersive)
-                                                 : at.y == 3U ? spectral_refraction(colored, float2(0.0F), monochromatic)
-                                                              : optical_frost(colored, float2(0.0F), 1.0F));
+    const float4 measured = [&]() -> float4 {
+        switch (shading_spectral_case(probe_case)) {
+        case shading_spectral_case_indices:
+            return float4(sellmeier_ior(material, 0.4861F), sellmeier_ior(material, 0.5876F), sellmeier_ior(material, 0.6563F), 0.0F);
+        case shading_spectral_case_colored:
+            return spectral_refraction(colored, float2(0.0F), dispersive);
+        case shading_spectral_case_neutral:
+            return spectral_refraction(neutral, float2(0.0F), dispersive);
+        case shading_spectral_case_monochromatic:
+            return spectral_refraction(colored, float2(0.0F), monochromatic);
+        case shading_spectral_case_frost:
+            return optical_frost(colored, float2(0.0F), 1.0F);
+        }
+    }();
+    output[index] = packed_float4(measured);
 }
 
 [[kernel]] void noise_probe(device float* output [[buffer(0)]], const device shading_noise_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {

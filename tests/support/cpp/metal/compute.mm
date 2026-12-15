@@ -667,8 +667,7 @@ auto Compute_harness::residency_scope(std::span<const id<MTLAllocation>> allocat
     }
 }
 
-auto Compute_harness::compile(std::span<const std::variant<Dispatch, Fill, Copy, Render_pass>> steps) const
-    -> std::expected<std::vector<std::variant<Kernel, Fill, Copy, Compiled_render>>, Compute_error> {
+auto Compute_harness::compile(std::span<const Step> steps) const -> std::expected<std::vector<std::variant<Kernel, Fill, Copy, Compiled_render>>, Compute_error> {
     @autoreleasepool {
         State& held = *state_;
         const auto kernel_pipeline = [&held](const Dispatch& dispatch) {
@@ -791,8 +790,7 @@ auto Compute_harness::commit(std::span<const std::variant<Kernel, Fill, Copy, Co
     }
 }
 
-auto Compute_harness::run(std::span<const std::variant<Dispatch, Fill, Copy, Render_pass>> steps, Commit_mode mode, const std::function<std::chrono::steady_clock::time_point()>& clock) const
-    -> std::expected<Commit_timing, Compute_error> {
+auto Compute_harness::run(std::span<const Step> steps, Commit_mode mode, const std::function<std::chrono::steady_clock::time_point()>& clock) const -> std::expected<Commit_timing, Compute_error> {
     return compile(steps).and_then([&](const auto& commands) {
         return residency_scope(allocations(commands), clock).and_then([&](const Residency_scope& residency) {
             return commit(commands, residency, mode, clock).and_then([](const Gpu_commit& made) { return made.wait(); });
@@ -802,7 +800,7 @@ auto Compute_harness::run(std::span<const std::variant<Dispatch, Fill, Copy, Ren
 
 auto Compute_harness::dispatch(std::string_view entry, MTLSize grid, std::span<const Buffer_binding> bindings, std::optional<MTLSize> threadgroup, std::span<const Texture_binding> textures) const
     -> std::expected<void, Compute_error> {
-    const std::array<std::variant<Dispatch, Fill, Copy, Render_pass>, 1> steps{
+    const std::array<Step, 1> steps{
         Dispatch{.entry = std::string{entry}, .grid = grid, .buffers = bindings | std::ranges::to<std::vector>(), .textures = textures | std::ranges::to<std::vector>(), .threadgroup = threadgroup}
     };
     return run(steps).transform([](const Commit_timing&) {});
