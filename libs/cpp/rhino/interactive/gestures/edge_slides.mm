@@ -1,7 +1,6 @@
 #include "rhino/interactive/gestures/edge_slides.h"
 
 #include <dispatch/dispatch.h>
-#include <pthread.h>
 
 #include <algorithm>
 #include <bit>
@@ -133,7 +132,7 @@ extern "C" void rasm_rhino_edge_slider_destroy(rasm_rhino_edge_slider* _Nullable
     constexpr auto destroy = [](void* _Nullable address) static noexcept {
         values::contain([address] { const std::unique_ptr<rasm_rhino_edge_slider> adopted{static_cast<rasm_rhino_edge_slider*>(address)}; });
     };
-    slider == nullptr || pthread_main_np() != 0 ? destroy(slider) : dispatch_async_f(dispatch_get_main_queue(), slider, destroy);
+    slider == nullptr || values::on_main_thread() ? destroy(slider) : dispatch_async_f(dispatch_get_main_queue(), slider, destroy);
 }
 
 extern "C" rasm_rhino_status rasm_rhino_edge_slider_track(rasm_rhino_edge_slider* slider, rasm_rhino_point point, rasm_rhino_edge_slide slide, rasm_rhino_edge_slide_track* track) noexcept {

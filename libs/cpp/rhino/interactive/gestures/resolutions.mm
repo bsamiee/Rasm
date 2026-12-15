@@ -29,6 +29,7 @@
 #include "rhino/interactive/lists/motions.h"
 #include "rhino/interactive/lists/parts.h"
 #include "rhino/interactive/lists/pools.h"
+#include "rhino/interactive/lists/primitives.h"
 #include "rhino/interactive/lists/rulers.h"
 #include "rhino/interactive/lists/scalars.h"
 #include "rhino/interactive/scene/cache.hpp"
@@ -416,6 +417,14 @@ auto writes_of(const scene::Rows& rows, std::uint32_t part) -> std::expected<std
     });
 }
 
+auto frame_of(const scene::Reader& reader, const rasm_rhino_motion& motion) -> Frame {
+    const auto held = [&] { return scene::plane_at([&](std::size_t index) { return reader.list().values[motion.components.first + index].current; }); };
+    const ON_Plane plane = scene::moves_plane(motion) ? held() : frame_at(reader, motion.plane, motion.origin);
+    Frame frame{.plane = plane, .directions = {plane.xaxis, plane.yaxis, plane.zaxis}, .slots = {}, .count = static_cast<std::size_t>(std::popcount(motion.axes))};
+    std::ranges::copy(std::views::indices(frame.slots.size()) | std::views::filter([axes = motion.axes](std::size_t axis) { return (axes & (1U << axis)) != 0U; }), frame.slots.begin());
+    return frame;
+}
+
 auto start_of(const scene::Reader& reader, const rasm_rhino_motion& motion, std::span<const double> initials) -> Motion_start {
     const bool slides = motion.kind == rasm_rhino_motion_kind_along;
     auto rail = slides ? rail_of(reader, reader.rows().rails[motion.rail]) : nullptr;
@@ -482,6 +491,16 @@ auto press_at(const std::shared_ptr<scene::List>& list, std::uint32_t part, cons
     });
 }
 
+}
+
+// --- [MOTION]
+
+auto rail_of(const scene::Reader& reader, const rasm_rhino_rail& rail) -> std::shared_ptr<const ON_Curve> {
+    return rail.places.count != 0U ? std::shared_ptr<const ON_Curve>{curve_of(reader, rail.places, rail.degree, rasm_rhino_path_flags{})}
+                                   : reader.rows().geometries[rail.geometry].visit(values::Overloaded{
+                                         [](const std::shared_ptr<const ON_Curve>& curve) { return curve; },
+                                         [](const auto&) -> std::shared_ptr<const ON_Curve> { __builtin_verbose_trap("rasm-rhino", "rail geometry decoded as a curve holds another class"); }
+                                     });
 }
 
 // --- [VALUES]

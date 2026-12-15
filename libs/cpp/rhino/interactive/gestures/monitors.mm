@@ -85,16 +85,6 @@ auto change_of(const rasm_rhino_motion& motion, std::optional<const CRhinoView&>
                                            : Change{.factor = 1.0 + event.magnification, .offset = 0.0};
 }
 
-auto pointer_over(const CRhinoView& view, NSEvent* event, scene::Clock::time_point now) -> std::expected<Pointer, values::Rhino_error> {
-    NSView* const shown = view.OSXView();
-    const NSPoint local = [shown convertPoint:event.locationInWindow fromView:nil];
-    const CRhinoViewport& viewport = view.ActiveViewport();
-    return dpi_of(viewport).and_then([&](double dpi) {
-        const ON_2iPoint window{static_cast<int>(std::lround(local.x * dpi)), static_cast<int>(std::lround((shown.flipped ? local.y : NSHeight(shown.bounds) - local.y) * dpi))};
-        return pointer_through(viewport, port_of(viewport, window), std::nullopt, std::nullopt, event, now);
-    });
-}
-
 auto track_gesture(Gesture& gesture, const std::shared_ptr<scene::List>& list, std::uint32_t part, NSEvent* event, scene::Clock::time_point now) -> bool {
     const bool ended = (event.phase & NSEventPhaseEnded) != 0U;
     const bool over = ended || (event.phase & NSEventPhaseCancelled) != 0U;

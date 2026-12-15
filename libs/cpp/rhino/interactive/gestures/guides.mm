@@ -94,12 +94,7 @@ auto guide_point(CRhinoGetPoint& getter, const rasm_rhino_getter_guide& guide) -
     return fits(guide, point_flags, true, false).and_then([&] {
         return values::build_from(
             [&](const Settings& settings, const ON_wString& preview) {
-                return apply_constraint(settings, getter).transform([&] {
-                    std::ranges::for_each(settings.base_object, [&getter](const CRhinoObjRef& object) { getter.SetBaseObjRef(object); });
-                    std::ranges::for_each(settings.excluded.and_then([](const CRhinoObjRef& object) { return values::borrowed(object.Object()); }),
-                        [&getter](const CRhinoObject& object) { getter.ProhibitObjectSnap(&object); });
-                    std::ranges::for_each(settings.draw_bounds, [&getter](const ON_BoundingBox& bounds) { getter.SetDynamicDrawBounds(bounds); });
-                    getter.SetDrawsShadedMeshes(settings.sets(rasm_rhino_drag_flags_shaded_meshes));
+                return aid(settings, getter).transform([&] {
                     getter.SetStringPreview(preview);
                     time_out(getter, guide);
                 });

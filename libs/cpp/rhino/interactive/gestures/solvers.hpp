@@ -74,6 +74,23 @@ struct Sample {
     bool snapped{};
 };
 
+// --- [CAPTURES]
+
+struct Magnet {
+    std::shared_ptr<const scene::Rows> rows;
+    std::optional<std::uint32_t> ruler;
+    std::uint32_t component;
+    double value;
+
+    auto operator==(const Magnet& other) const -> bool { return rows == other.rows && ruler == other.ruler && component == other.component && scene::identical(value, other.value); }
+};
+
+struct Capture {
+    ON_3dPoint at;
+    ON_wString name;
+    std::optional<Magnet> magnet{};
+};
+
 // --- [EVENTS]
 
 struct Event {
@@ -190,6 +207,8 @@ inline auto stepped(double value, double increment) noexcept -> double {
     const double snapped = increment > 0.0 ? std::round(value / increment) * increment : value;
     return std::isfinite(snapped) ? snapped : value;
 }
+
+auto rail_of(const scene::Reader& reader, const rasm_rhino_rail& rail) -> std::shared_ptr<const ON_Curve>;
 
 auto placement_of(const scene::Reader& reader, std::span<const rasm_rhino_motion> motions, std::span<const double> values) -> ON_Xform;
 

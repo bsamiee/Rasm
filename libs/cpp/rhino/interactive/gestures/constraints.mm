@@ -22,7 +22,6 @@
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
 #include "rhino/interactive/lists/motions.h"
-#include "rhino/interactive/lists/primitives.h"
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/decoding.hpp"
@@ -87,28 +86,6 @@ auto transform_constraint(Constraint constraint, const ON_Xform& outer) -> std::
                                         }
                                     });
 }
-
-}
-
-// --- [SHAPES]
-
-auto frame_of(const scene::Reader& reader, const rasm_rhino_motion& motion) -> Frame {
-    const auto held = [&] { return scene::plane_at([&](std::size_t index) { return reader.list().values[motion.components.first + index].current; }); };
-    const ON_Plane plane = scene::moves_plane(motion) ? held() : frame_at(reader, motion.plane, motion.origin);
-    Frame frame{.plane = plane, .directions = {plane.xaxis, plane.yaxis, plane.zaxis}, .slots = {}, .count = static_cast<std::size_t>(std::popcount(motion.axes))};
-    std::ranges::copy(std::views::indices(frame.slots.size()) | std::views::filter([axes = motion.axes](std::size_t axis) { return (axes & (1U << axis)) != 0U; }), frame.slots.begin());
-    return frame;
-}
-
-auto rail_of(const scene::Reader& reader, const rasm_rhino_rail& rail) -> std::shared_ptr<const ON_Curve> {
-    return rail.places.count != 0U ? std::shared_ptr<const ON_Curve>{curve_of(reader, rail.places, rail.degree, rasm_rhino_path_flags{})}
-                                   : reader.rows().geometries[rail.geometry].visit(values::Overloaded{
-                                         [](const std::shared_ptr<const ON_Curve>& curve) { return curve; },
-                                         [](const auto&) -> std::shared_ptr<const ON_Curve> { __builtin_verbose_trap("rasm-rhino", "rail geometry decoded as a curve holds another class"); }
-                                     });
-}
-
-namespace {
 
 auto spanned(const Frame& frame, const ON_3dPoint& point) -> Constraint {
     const std::span<const std::size_t> axes = frame.axes();
@@ -263,6 +240,8 @@ auto Snap_exclusions::allows(const CRhinoGetPoint& getter) const -> bool {
     return objects_.empty() || (snap.m_snap_mode == CRhinoAppSettings::os_none && !snap.m_bInferred) || !(excludes(snap.m_objref) || excludes(snap.m_second_objref));
 }
 
+namespace {
+
 auto apply_constraint(const Settings& settings, CRhinoGetPoint& getter) -> std::expected<void, values::Rhino_error> {
     const bool off = settings.sets(rasm_rhino_drag_flags_off_object);
     return settings.constraint.visit<std::expected<void, values::Rhino_error>>(values::Overloaded{
@@ -312,14 +291,11 @@ auto apply_constraint(const Settings& settings, CRhinoGetPoint& getter) -> std::
     });
 }
 
-namespace {
-
 auto previewed(const Settings& settings [[clang::lifetimebound]]) {
     return settings.previews | std::views::transform([](const CRhinoObjRef& preview) { return values::borrowed(preview.Object()); }) | std::views::join;
 }
 
-auto configure_point_aids(const Settings& settings, CRhinoGetPoint& getter) -> void {
-    const auto permit = [&settings](rasm_rhino_drag_flags bit) { return static_cast<BOOL32>(settings.sets(bit)); };
+auto point_aids(const Settings& settings, CRhinoGetPoint& getter) -> void {
     std::ranges::for_each(settings.base_object, [&](const CRhinoObjRef& object) { getter.SetBaseObjRef(object); });
     const auto prohibited = settings.excluded.and_then([](const CRhinoObjRef& object) { return values::borrowed(object.Object()); }).or_else([&settings] {
         auto previews = previewed(settings);
@@ -327,9 +303,13 @@ auto configure_point_aids(const Settings& settings, CRhinoGetPoint& getter) -> v
         return first == previews.end() ? std::nullopt : std::optional<const CRhinoObject&>{*first};
     });
     getter.ProhibitObjectSnap(prohibited ? &*prohibited : nullptr);
-    std::ranges::for_each(settings.distance, [&](double distance) { getter.ConstrainDistanceFromBasePoint(distance); });
     std::ranges::for_each(settings.draw_bounds, [&](const ON_BoundingBox& bounds) { getter.SetDynamicDrawBounds(bounds); });
     getter.SetDrawsShadedMeshes(settings.sets(rasm_rhino_drag_flags_shaded_meshes));
+}
+
+auto permits(const Settings& settings, CRhinoGetPoint& getter) -> void {
+    const auto permit = [&settings](rasm_rhino_drag_flags bit) { return static_cast<BOOL32>(settings.sets(bit)); };
+    std::ranges::for_each(settings.distance, [&](double distance) { getter.ConstrainDistanceFromBasePoint(distance); });
     getter.AddSnapPoints(static_cast<int>(settings.snap_points.size()), settings.snap_points.data());
     std::ranges::for_each(settings.construction_points, [&](const ON_3dPoint& point) { getter.AddConstructionPoint(point); });
     getter.PermitObjectSnap(permit(rasm_rhino_drag_flags_object_snap));
@@ -347,17 +327,22 @@ auto configure_point_aids(const Settings& settings, CRhinoGetPoint& getter) -> v
 
 }
 
+auto aid(const Settings& settings, CRhinoGetPoint& getter) -> std::expected<void, values::Rhino_error> {
+    return apply_constraint(settings, getter).transform([&] { point_aids(settings, getter); });
+}
+
 Defined_drag::Defined_drag(Subject& subject)
     : subject_{subject} {
     AcceptNumber(true);
     ConstrainDistanceFromBasePoint(0.0);
-    configure_point_aids(Settings{}, *this);
+    point_aids(Settings{}, *this);
+    permits(Settings{}, *this);
     SetCommandPrompt(subject.prompt());
 }
 
 auto apply(const Settings& settings, CRhinoGetPoint& getter) -> std::expected<void, values::Rhino_error> {
     std::ranges::for_each(settings.base, [&](const ON_3dPoint& base) { getter.SetBasePoint(base, true); });
-    return apply_constraint(settings, getter).transform([&] { configure_point_aids(settings, getter); });
+    return aid(settings, getter).transform([&] { permits(settings, getter); });
 }
 
 auto Defined_drag::configure(const Settings& settings) -> std::expected<void, values::Rhino_error> {

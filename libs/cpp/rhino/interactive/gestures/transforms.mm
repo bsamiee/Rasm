@@ -1,6 +1,5 @@
 #include "rhino/interactive/gestures/transforms.hpp"
 
-#import <AppKit/NSApplication.h>
 #import <AppKit/NSEvent.h>
 #include <boost/scope/scope_exit.hpp>
 #include <dispatch/dispatch.h>
@@ -137,11 +136,10 @@ auto Resolver::at(const CRhinoMouseEventArgs& mouse, scene::Clock::time_point no
                 const ON_2dPoint screen{mouse.MousePositionDP()};
                 const ON_3dPoint device{screen.x, screen.y, 0.0};
                 const ON_Line ray = mouse.MouseFrustumLine();
-                NSEvent* const event = NSApp.currentEvent;
                 ON_3dPoint world;
-                return values::require(screen.IsValid() && ray.IsValid() && getter_.GetView3dPoint(1U, view, modifiers_of(event), device, ray, world) && world.IsValid() && exclusions_.allows(getter_),
+                return values::require(screen.IsValid() && ray.IsValid() && getter_.GetView3dPoint(1U, view, modifiers(), device, ray, world) && world.IsValid() && exclusions_.allows(getter_),
                     values::Rhino_error::declined)
-                    .transform([&] { return pointer_from(screen, world, ray, getter_, event, now); });
+                    .transform([&] { return pointer_of(mouse, world, now, getter_); });
             });
     });
 }
@@ -189,9 +187,9 @@ auto Defined_drag::get(decltype(scene::Clock::now)& clock) -> std::expected<Drag
     };
     const auto finish = [&] {
         CRhinoViewport* const viewport = ended.view ? &ended.view->ActiveViewport() : sampled_ ? CRhinoViewport::FromRuntimeSerialNumber(sampled_->viewport) : nullptr;
-        return values::present(viewport, values::Rhino_error::missing).and_then(complete).transform([&ended](const std::optional<ON_Xform>& motion) {
+        return values::present(viewport, values::Rhino_error::missing).and_then(complete).transform([&ended](const std::optional<Movement>& motion) {
             Drag_result placed = ended;
-            placed.transform = motion;
+            placed.transform = motion.transform([](const Movement& moved) { return moved.xform; });
             return placed;
         });
     };
@@ -200,9 +198,9 @@ auto Defined_drag::get(decltype(scene::Clock::now)& clock) -> std::expected<Drag
 
 auto Defined_drag::sample(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, scene::Clock::time_point now) const
     -> std::expected<Sampled, values::Rhino_error> {
-    return values::require(exclusions_.allows(*this), values::Rhino_error::declined)
-        .and_then([&] { return window ? pointer_through(viewport, port_of(viewport, *window), point, *this, NSApp.currentEvent, now) : pointer_at(viewport, point, *this, now); })
-        .transform([&](Pointer taken) { return Sampled{.pointer = std::move(taken), .viewport = viewport.RuntimeSerialNumber()}; });
+    return values::require(exclusions_.allows(*this), values::Rhino_error::declined).and_then([&] { return pointer_at(viewport, point, *this, now, window); }).transform([&](Pointer taken) {
+        return Sampled{.pointer = std::move(taken), .viewport = viewport.RuntimeSerialNumber()};
+    });
 }
 
 auto Defined_drag::CalculateTransform(CRhinoViewport& viewport, const ON_3dPoint&, ON_Xform& xform) -> BOOL32 {
@@ -210,9 +208,10 @@ auto Defined_drag::CalculateTransform(CRhinoViewport& viewport, const ON_3dPoint
         sampled_->motion =
             sampled_->motion.or_else([&] { return std::optional{values::contain(std::unexpected{values::Rhino_error::failed}, [&] { return subject_.on_move(viewport, sampled_->pointer); })}; });
         const auto moved = sampled_->motion->value_or(std::nullopt);
-        const auto scales = moved.and_then([this](const ON_Xform&) { return values::contain(std::optional<std::array<double, scene::coordinates>>{}, [this] { return subject_.grip_scales(); }); });
-        xform = moved.value_or(xform);
-        std::ranges::for_each(scales, [this](const std::array<double, scene::coordinates>& along) { SetGripFrameTransform(along[0], along[1], along[2]); });
+        std::ranges::for_each(moved, [&](const Movement& movement) {
+            xform = movement.xform;
+            std::ranges::for_each(movement.grip_scales, [this](const std::array<double, scene::coordinates>& along) { SetGripFrameTransform(along[0], along[1], along[2]); });
+        });
         return moved ? TRUE : FALSE;
     };
     return sampled_ && sampled_->viewport == viewport.RuntimeSerialNumber() ? calculate() : FALSE;
@@ -283,7 +282,10 @@ auto guide(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& from, const ON_3dP
 
 auto moved_past_threshold(const ON_2dPoint& origin, const CRhinoViewport& viewport, const Pointer& pointer) -> bool {
     const double tolerance = RhinoApp().AppSettings().MouseSettings().m_mouse_move_grip_tol;
-    return pointer.typed.has_value() || dpi_of(viewport).transform([&](double dpi) { return origin.DistanceTo(pointer.screen) > tolerance * dpi; }).value_or(false);
+    return pointer.typed.has_value()
+           || values::borrowed(viewport.DisplayPipeline())
+                  .transform([&](const CRhinoDisplayPipeline& pipeline) { return origin.DistanceTo(pointer.screen) > tolerance * scene::dpi_of(pipeline); })
+                  .value_or(false);
 }
 
 class Drag_subject final : public Subject {
@@ -332,7 +334,7 @@ public:
 
     // --- [MOVING]
 
-    auto on_move(CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<std::optional<ON_Xform>, values::Rhino_error> override {
+    auto on_move(CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<std::optional<Movement>, values::Rhino_error> override {
         last_at_ = pointer.at;
         const auto update = [&](Active_drag& active) {
             active.origin.reset();
@@ -343,19 +345,18 @@ public:
                     return ON_IsValid(normalized) ? std::optional{normalized} : std::nullopt;
                 });
             });
-            return apply_move(*active.held, viewport, typed).transform([](ON_Xform xform) { return std::optional{xform}; });
+            return apply_move(*active.held, viewport, typed).transform([&](ON_Xform xform) { return std::optional{Movement{.xform = xform, .grip_scales = grip_scales(active)}}; });
         };
         return state_
-            .transform([&](Active_drag& active) -> std::expected<std::optional<ON_Xform>, values::Rhino_error> {
+            .transform([&](Active_drag& active) -> std::expected<std::optional<Movement>, values::Rhino_error> {
                 const bool waiting = active.origin && !moved_past_threshold(*active.origin, viewport, pointer);
-                return waiting ? std::optional{ON_Xform::IdentityTransformation} : update(active);
+                return waiting ? std::optional{Movement{.xform = ON_Xform::IdentityTransformation, .grip_scales = grip_scales(active)}} : update(active);
             })
-            .value_or(std::optional<ON_Xform>{});
+            .value_or(std::optional<Movement>{});
     }
 
-    auto grip_scales() const -> std::optional<std::array<double, scene::coordinates>> override {
-        const auto held = state_.and_then([](const Active_drag& active) { return std::optional<Drag&>{active.held->drag}; });
-        return held.and_then([this](Drag& active) -> std::optional<std::array<double, scene::coordinates>> {
+    auto grip_scales(const Active_drag& dragging) const -> std::optional<std::array<double, scene::coordinates>> {
+        return std::optional<Drag&>{dragging.held->drag}.and_then([this](Drag& active) -> std::optional<std::array<double, scene::coordinates>> {
             const scene::Rows& rows = *list_->rows;
             const std::span<const rasm_rhino_motion> motions = scene::drag_slice(rows, active.part, rows.motions, &rasm_rhino_drag::motions);
             const auto scaled = std::ranges::find_if(motions,
@@ -515,8 +516,7 @@ private:
     auto input() const [[clang::lifetimebound]] -> std::optional<const rasm_rhino_input&> { return input_at(*list_, part_, rasm_rhino_input_kind_carry); }
 
     auto receiver(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, scene::Clock::time_point now) -> std::optional<CRhinoObjRef> {
-        const auto screen = window ? std::expected<ON_2dPoint, values::Rhino_error>{port_of(viewport, *window)}
-                                   : pointer_at(viewport, point, *this, now).transform([](const Pointer& pointer) { return pointer.screen; });
+        const auto screen = pointer_at(viewport, point, *this, now, window).transform([](const Pointer& pointer) { return pointer.screen; });
         const CRhinoObjRefArray picked = screen.transform([&](ON_2dPoint at) { return picks_of(document_, viewport, at); }).value_or(CRhinoObjRefArray{});
         auto receiver = input().and_then([&](const rasm_rhino_input& held) { return receiver_of(picked, held.onto); });
         mark_fault(*list_, picked.Count() > 0 && !receiver, now);

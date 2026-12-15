@@ -2,7 +2,10 @@
 
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSEvent.h>
+#import <AppKit/NSView.h>
+#import <Foundation/NSGeometry.h>
 
+#include <cmath>
 #include <cstdint>
 #include <expected>
 #include <optional>
@@ -14,15 +17,9 @@
 
 namespace rhino::interactive::gestures {
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 namespace {
 
-auto pressure_of(NSEvent* event) -> std::optional<double> { return event.type == NSEventTypeLeftMouseDragged ? std::optional{static_cast<double>(event.pressure)} : std::nullopt; }
-
-}
-
-auto dpi_of(const CRhinoViewport& viewport) -> std::expected<double, values::Rhino_error> { return values::present(viewport.DisplayPipeline(), values::Rhino_error::missing).transform(scene::dpi_of); }
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto port_of(const CRhinoViewport& viewport, ON_2iPoint window) -> ON_2dPoint {
     viewport.ClientToScreenPort(window);
@@ -30,8 +27,6 @@ auto port_of(const CRhinoViewport& viewport, ON_2iPoint window) -> ON_2dPoint {
 }
 
 auto modifiers_of(NSEvent* event) -> std::uint32_t { return static_cast<std::uint32_t>(event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask); }
-
-auto modifiers() -> std::uint32_t { return modifiers_of(NSApp.currentEvent); }
 
 auto pointer_from(ON_2dPoint screen, const ON_3dPoint& point, const ON_Line& ray, std::optional<const CRhinoGetPoint&> getter, NSEvent* event, scene::Clock::time_point now) -> Pointer {
     double number = ON_UNSET_VALUE;
@@ -44,7 +39,7 @@ auto pointer_from(ON_2dPoint screen, const ON_3dPoint& point, const ON_Line& ray
             return snap.m_snap_mode == CRhinoAppSettings::os_none || !snap.m_snap___point.IsValid() ? std::nullopt : std::optional{Snap_mark{.point = snap.m_snap___point, .mode = snap.m_snap_mode}};
         }),
         .typed = getter && getter->NumberPreview(&number) ? std::optional{number} : std::nullopt,
-        .pressure = pressure_of(event),
+        .pressure = event.type == NSEventTypeLeftMouseDragged ? std::optional{static_cast<double>(event.pressure)} : std::nullopt,
         .at = now,
         .modifiers = modifiers_of(event)
     };
@@ -59,14 +54,32 @@ auto pointer_through(const CRhinoViewport& viewport, ON_2dPoint screen, std::opt
     });
 }
 
-auto pointer_of(const CRhinoMouseEventArgs& mouse, const ON_3dPoint& point, scene::Clock::time_point now) -> Pointer {
-    return pointer_from(ON_2dPoint{mouse.MousePositionDP()}, point, mouse.MouseFrustumLine(), std::nullopt, NSApp.currentEvent, now);
 }
 
-auto pointer_at(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const CRhinoGetPoint&> getter, scene::Clock::time_point now) -> std::expected<Pointer, values::Rhino_error> {
+auto modifiers() -> std::uint32_t { return modifiers_of(NSApp.currentEvent); }
+
+auto pointer_of(const CRhinoMouseEventArgs& mouse, const ON_3dPoint& point, scene::Clock::time_point now, std::optional<const CRhinoGetPoint&> getter) -> Pointer {
+    return pointer_from(ON_2dPoint{mouse.MousePositionDP()}, point, mouse.MouseFrustumLine(), getter, NSApp.currentEvent, now);
+}
+
+auto pointer_at(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const CRhinoGetPoint&> getter, scene::Clock::time_point now, std::optional<const ON_2iPoint&> window)
+    -> std::expected<Pointer, values::Rhino_error> {
     ON_Xform screen;
-    return values::require(viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen), values::Rhino_error::missing).and_then([&] {
-        return pointer_through(viewport, ON_2dPoint{screen * point}, point, getter, NSApp.currentEvent, now);
+    const auto projected = [&] {
+        return values::require(viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen), values::Rhino_error::missing).transform([&] { return ON_2dPoint{screen * point}; });
+    };
+    return (window ? std::expected<ON_2dPoint, values::Rhino_error>{port_of(viewport, *window)} : projected()).and_then([&](ON_2dPoint at) {
+        return pointer_through(viewport, at, point, getter, NSApp.currentEvent, now);
+    });
+}
+
+auto pointer_over(const CRhinoView& view, NSEvent* event, scene::Clock::time_point now) -> std::expected<Pointer, values::Rhino_error> {
+    NSView* const shown = view.OSXView();
+    const NSPoint local = [shown convertPoint:event.locationInWindow fromView:nil];
+    const CRhinoViewport& viewport = view.ActiveViewport();
+    return values::present(viewport.DisplayPipeline(), values::Rhino_error::missing).transform(scene::dpi_of).and_then([&](double dpi) {
+        const ON_2iPoint window{static_cast<int>(std::lround(local.x * dpi)), static_cast<int>(std::lround((shown.flipped ? local.y : NSHeight(shown.bounds) - local.y) * dpi))};
+        return pointer_through(viewport, port_of(viewport, window), std::nullopt, std::nullopt, event, now);
     });
 }
 

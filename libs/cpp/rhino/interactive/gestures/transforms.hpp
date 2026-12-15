@@ -23,6 +23,27 @@
 
 namespace rhino::interactive::gestures {
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Pane {
+    double value;
+    bool distance;
+    bool drawn;
+};
+
+struct Movement {
+    ON_Xform xform;
+    std::optional<std::array<double, scene::coordinates>> grip_scales{};
+};
+
+struct Drag_result {
+    CRhinoGet::result result;
+    CRhinoCommand::result command;
+    std::optional<ON_Xform> transform{};
+    std::optional<double> number{};
+    std::optional<CRhinoView&> view{};
+};
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 // --- [LOWERING]
@@ -61,11 +82,9 @@ public:
 
     virtual auto on_press(Defined_drag& getter, CRhinoViewport& viewport, const Pointer& pointer) -> void = 0;
 
-    virtual auto on_move(CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<std::optional<ON_Xform>, values::Rhino_error> = 0;
+    virtual auto on_move(CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<std::optional<Movement>, values::Rhino_error> = 0;
 
     virtual auto on_draw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point, scene::Clock::time_point now) -> void = 0;
-
-    virtual auto grip_scales() const -> std::optional<std::array<double, scene::coordinates>> { return std::nullopt; }
 
     virtual auto pane() const -> std::optional<Pane> = 0;
 
@@ -90,7 +109,7 @@ private:
     struct Sampled {
         Pointer pointer;
         unsigned int viewport;
-        std::optional<std::expected<std::optional<ON_Xform>, values::Rhino_error>> motion{};
+        std::optional<std::expected<std::optional<Movement>, values::Rhino_error>> motion{};
     };
 
     explicit Defined_drag(Subject& subject);
