@@ -4,7 +4,7 @@ from collections.abc import Callable
 from itertools import chain
 from typing import Annotated, Final, Self
 
-from expression import Error, NOTHING, Nothing, Ok, Option, option, Some, try_downcast
+from expression import Error, fst, NOTHING, Nothing, Ok, Option, option, snd, Some, try_downcast
 from expression.collections import Block, Seq
 import msgspec
 import numpy
@@ -60,7 +60,8 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True):
         return cls.for_encoding(config, display).bind(
             lambda choice: (
                 choice
-                .bind(lambda pair: pair[0].colorspace(config))
+                .map(fst)
+                .bind(lambda view: view.colorspace(config))
                 .map(PyOpenColorIO.ColorSpace.getName)
                 .to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName() or config, member=f"display encoding {display}"))
             )
@@ -109,9 +110,10 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True):
 
     def image(self, config: PyOpenColorIO.Config, values: NDArray[numpy.float32], source: str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[ImageFile]:
         """Returns associated `values` in `source` formed into an image tagged with the view colorspace."""
-        return paired(self.form(config, values, source), self.colorspace(config).to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName() or config, member=f"{self.display}/{self.view}"))).map(
-            lambda found: ImageFile(pixels=found[0], colorspace=found[1].getName())
-        )
+        return paired(
+            self.form(config, values, source),
+            self.colorspace(config).map(PyOpenColorIO.ColorSpace.getName).to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName() or config, member=f"{self.display}/{self.view}")),
+        ).map(lambda found: ImageFile(pixels=fst(found), colorspace=snd(found)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
