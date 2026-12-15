@@ -28,7 +28,7 @@
 #include <vector>
 
 #include "catch2/matchers.hpp"
-#include "rhino/interactive/gestures/edge_slides.h"
+#include "rhino/interactive/gestures/inputs.h"
 #include "rhino/modeling/breps.h"
 #include "rhino/modeling/curves.h"
 #include "rhino/modeling/deformation/cages.h"

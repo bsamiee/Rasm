@@ -27,11 +27,7 @@
 
 #include "catch2/corpus.hpp"
 #include "catch2/matchers.hpp"
-#include "rhino/interactive/lists/motions.h"
-#include "rhino/interactive/lists/pools.h"
-#include "rhino/interactive/lists/primitives.h"
-#include "rhino/interactive/lists/scalars.h"
-#include "rhino/interactive/lists/styles.h"
+#include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/session/library.h"
 #include "rhino/values/errors.h"

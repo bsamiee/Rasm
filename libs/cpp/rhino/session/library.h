@@ -5,9 +5,8 @@
 
 #include "rhino/events/events.h"
 #include "rhino/interactive/hosts/hosts.h"
-#include "rhino/interactive/lists/pools.h"
-#include "rhino/interactive/lists/styles.h"
-#include "rhino/interactive/picks/filters.h"
+#include "rhino/interactive/lists.h"
+#include "rhino/interactive/picks.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/records.h"
 #include "rhino/viewport/drawings.h"

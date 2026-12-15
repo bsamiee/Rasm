@@ -1,5 +1,3 @@
-#include "rhino/interactive/gestures/edge_slides.h"
-
 #include <benchmark/state.h>
 
 #include <algorithm>
@@ -15,6 +13,7 @@
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
 #include "cases.hpp"
+#include "rhino/interactive/gestures/inputs.h"
 #include "rhino/runtime.hpp"
 
 namespace rasm::bench::interactive {

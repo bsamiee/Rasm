@@ -1,4 +1,4 @@
-#include "rhino/interactive/gumball/drags.h"
+#include "rhino/interactive/gumball.h"
 
 #include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum.hpp>
@@ -22,11 +22,9 @@
 #include <vector>
 
 #include "rhino/interactive/gestures/constraints.hpp"
-#include "rhino/interactive/gestures/pointers.hpp"
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
-#include "rhino/interactive/gumball/frames.h"
-#include "rhino/interactive/lists/motions.h"
+#include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
@@ -199,14 +197,13 @@ constexpr auto step_for(const Action& action, Steps steps) -> double {
 
 auto quantize(const CRhinoGumballFrame& base, const CRhinoGumballFrame& moved, const Action& action, double step) -> std::optional<CRhinoGumballFrame> {
     return action.visit(values::Overloaded{
-        [&](Turn turn) -> std::optional<CRhinoGumballFrame> {
-            const auto axis = ON_3dVector{base.Axis(turn.axis)};
-            const auto prior = ON_3dVector{base.Axis((turn.axis + 1) % axes)};
-            const auto next = ON_3dVector{moved.Axis((turn.axis + 1) % axes)};
-            const double angle = gestures::signed_turn(prior, next, axis);
-            CRhinoGumballFrame frame = moved;
-            frame.m_plane = base.m_plane;
-            return frame.m_plane.Rotate(gestures::stepped(angle, step), axis, base.Center()) && frame.IsValid() ? std::optional{std::move(frame)} : std::nullopt;
+        [&](Turn turn) {
+            const int next = (turn.axis + 1) % axes;
+            return gestures::stepped_turn(base.m_plane, base.Axis(turn.axis), base.Axis(next), moved.Axis(next), step).and_then([&moved](const ON_Plane& plane) {
+                CRhinoGumballFrame frame = moved;
+                frame.m_plane = plane;
+                return frame.IsValid() ? std::optional{std::move(frame)} : std::nullopt;
+            });
         },
         [](Scale) -> std::optional<CRhinoGumballFrame> { return std::nullopt; },
         [&](const Slide& slide) {

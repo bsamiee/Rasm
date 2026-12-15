@@ -21,8 +21,7 @@
 
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
-#include "rhino/interactive/lists/motions.h"
-#include "rhino/interactive/lists/primitives.h"
+#include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/decoding.hpp"
@@ -165,13 +164,12 @@ auto shape_of(std::span<const rasm_rhino_motion> motions, std::span<const Motion
     }).transform([&handle](const std::vector<Constraint>& constraints) { return constraints.size() == 1U ? constraints.front() : shared_by(constraints, handle); });
 }
 
-// --- [DECODING]
-
-auto bounds_of(bool stated, const rasm_rhino_bounding_box& bounds) -> std::expected<std::optional<ON_BoundingBox>, values::Rhino_error> {
-    return values::decode_optional(
-        stated ? std::optional<const rasm_rhino_bounding_box&>{bounds} : std::nullopt, [](const rasm_rhino_bounding_box& box) { return values::check(std::bit_cast<ON_BoundingBox>(box)); });
 }
 
+// --- [DECODING]
+
+auto bounds_of(std::optional<const rasm_rhino_bounding_box&> stated) -> std::expected<std::optional<ON_BoundingBox>, values::Rhino_error> {
+    return values::decode_optional(stated, [](const rasm_rhino_bounding_box& box) static { return values::check(std::bit_cast<ON_BoundingBox>(box)); });
 }
 
 // --- [SHAPES]
@@ -224,9 +222,10 @@ auto settings_of(const scene::Reader& reader, std::span<const Motion_start> star
                           })
                           .and_then(moved),
                 values::reference_of(drag.base_object),
-                bounds_of(magic_enum::enum_flags_test(drag.flags, rasm_rhino_drag_flags_draw_bounds), drag.draw_bounds).and_then([&outer](std::optional<ON_BoundingBox> bounds) {
-                    return values::require(!bounds || bounds->Transform(outer), values::Rhino_error::invalid).transform([&bounds] { return bounds; });
-                }));
+                bounds_of(magic_enum::enum_flags_test(drag.flags, rasm_rhino_drag_flags_draw_bounds) ? std::optional<const rasm_rhino_bounding_box&>{drag.draw_bounds} : std::nullopt)
+                    .and_then([&outer](std::optional<ON_BoundingBox> bounds) {
+                        return values::require(!bounds || bounds->Transform(outer), values::Rhino_error::invalid).transform([&bounds] { return bounds; });
+                    }));
         })
         .value_or(Settings{});
 }

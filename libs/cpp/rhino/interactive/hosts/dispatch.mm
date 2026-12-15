@@ -11,7 +11,7 @@
 #include "rhino/interactive/hosts/hosts.h"
 #include "rhino/interactive/hosts/overlay.hpp"
 #include "rhino/interactive/hosts/widgets.hpp"
-#include "rhino/interactive/picks/filters.hpp"
+#include "rhino/interactive/picks.hpp"
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/decoding.hpp"

@@ -1,3 +1,5 @@
+#include "rhino/interactive/lists.h"
+
 #include <benchmark/state.h>
 
 #include <algorithm>
@@ -12,10 +14,6 @@
 #include "bench/runner.hpp"
 #include "cases.hpp"
 #include "display_lists.hpp"
-#include "rhino/interactive/lists/pools.h"
-#include "rhino/interactive/lists/primitives.h"
-#include "rhino/interactive/lists/scalars.h"
-#include "rhino/interactive/lists/styles.h"
 #include "rhino/session/library.h"
 #include "rhino/values/errors.h"
 

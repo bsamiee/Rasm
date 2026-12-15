@@ -15,7 +15,7 @@
 #include <variant>
 #include <vector>
 
-#include "rhino/interactive/lists/motions.h"
+#include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"
@@ -101,6 +101,8 @@ auto constraint_of(const rasm_rhino_constraint& stated, std::invocable auto geom
             }
         });
 }
+
+auto bounds_of(std::optional<const rasm_rhino_bounding_box&> stated) -> std::expected<std::optional<ON_BoundingBox>, values::Rhino_error>;
 
 // --- [SHAPES]
 

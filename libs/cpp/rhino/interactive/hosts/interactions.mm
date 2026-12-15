@@ -22,13 +22,11 @@
 #include <variant>
 #include <vector>
 
-#include "rhino/interactive/gestures/pointers.hpp"
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
 #include "rhino/interactive/hosts/dispatch.hpp"
 #include "rhino/interactive/hosts/overlay.hpp"
-#include "rhino/interactive/lists/motions.h"
-#include "rhino/interactive/lists/pools.h"
+#include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/interactive/scene/formats.hpp"
 #include "rhino/interactive/scene/model.hpp"

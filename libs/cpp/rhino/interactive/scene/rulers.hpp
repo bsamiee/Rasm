@@ -5,7 +5,7 @@
 #include <optional>
 #include <span>
 
-#include "rhino/interactive/lists/primitives.h"
+#include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
 
 namespace rhino::interactive::scene {

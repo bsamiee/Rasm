@@ -1,3 +1,5 @@
+#include "rhino/interactive/lists.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -11,10 +13,6 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/interactive/lists/motions.h"
-#include "rhino/interactive/lists/pools.h"
-#include "rhino/interactive/lists/scalars.h"
-#include "rhino/interactive/lists/styles.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"

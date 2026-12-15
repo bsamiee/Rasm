@@ -18,13 +18,8 @@
 #include <vector>
 
 #include "rhino/interactive/gestures/constraints.hpp"
-#include "rhino/interactive/gestures/pointers.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
-#include "rhino/interactive/lists/motions.h"
-#include "rhino/interactive/lists/pools.h"
-#include "rhino/interactive/lists/primitives.h"
-#include "rhino/interactive/lists/scalars.h"
-#include "rhino/interactive/lists/styles.h"
+#include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/errors.hpp"
@@ -206,6 +201,11 @@ inline auto signed_turn(const ON_3dVector& from, const ON_3dVector& to, const ON
 inline auto stepped(double value, double increment) noexcept -> double {
     const double snapped = increment > 0.0 ? std::round(value / increment) * increment : value;
     return std::isfinite(snapped) ? snapped : value;
+}
+
+inline auto stepped_turn(const ON_Plane& base, const ON_3dVector& axis, const ON_3dVector& from, const ON_3dVector& to, double step) -> std::optional<ON_Plane> {
+    ON_Plane plane = base;
+    return plane.Rotate(stepped(signed_turn(from, to, axis), step), axis, base.origin) ? std::optional{plane} : std::nullopt;
 }
 
 auto placement_of(const scene::Reader& reader, std::span<const rasm_rhino_motion> motions, std::span<const double> values) -> ON_Xform;

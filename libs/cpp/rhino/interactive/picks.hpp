@@ -6,7 +6,7 @@
 #include <memory>
 
 #include "data/handles/pool.hpp"
-#include "rhino/interactive/picks/filters.h"
+#include "rhino/interactive/picks.h"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/records.h"
 

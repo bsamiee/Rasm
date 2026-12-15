@@ -12,8 +12,7 @@
 #include <span>
 #include <utility>
 
-#include "rhino/interactive/lists/primitives.h"
-#include "rhino/interactive/lists/scalars.h"
+#include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/rulers.hpp"
 #include "rhino/interactive/scene/screens.hpp"

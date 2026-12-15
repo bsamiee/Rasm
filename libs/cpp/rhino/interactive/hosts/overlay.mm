@@ -20,8 +20,8 @@
 #include <vector>
 
 #include "rhino/interactive/gestures/monitors.hpp"
-#include "rhino/interactive/gestures/pointers.hpp"
 #include "rhino/interactive/gestures/solvers.hpp"
+#include "rhino/interactive/gestures/transforms.hpp"
 #include "rhino/interactive/hosts/dispatch.hpp"
 #include "rhino/interactive/hosts/hosts.h"
 #include "rhino/interactive/hosts/interactions.hpp"

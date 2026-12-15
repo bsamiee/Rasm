@@ -21,9 +21,7 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/interactive/lists/motions.h"
-#include "rhino/interactive/lists/primitives.h"
-#include "rhino/interactive/lists/scalars.h"
+#include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/records.h"
 

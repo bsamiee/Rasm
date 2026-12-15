@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "rhino/interactive/lists/scalars.h"
+#include "rhino/interactive/lists.h"
 #include "rhino/values/records.h"
 
 #ifdef __cplusplus

@@ -1,4 +1,4 @@
-#include "rhino/interactive/picks/filters.hpp"
+#include "rhino/interactive/picks.hpp"
 
 #include <ankerl/unordered_dense.h>
 #include <dispatch/dispatch.h>
@@ -22,9 +22,11 @@
 #include <vector>
 
 #include "data/handles/pool.hpp"
-#include "rhino/interactive/picks/filters.h"
+#include "rhino/interactive/picks.h"
 #include "rhino/values/decoding.hpp"
+#include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
+#include "rhino/values/interop.hpp"
 #include "rhino/values/outcomes.hpp"
 #include "rhino/values/records.h"
 #include "rhino/values/registrations.hpp"
@@ -33,6 +35,15 @@
 namespace rhino::interactive::picks {
 
 namespace {
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr values::Correspondence answers{
+    values::Row{.encoded = rasm_rhino_choice_kind_one, .decoded = 1},
+    values::Row{.encoded = rasm_rhino_choice_kind_only, .decoded = 3},
+    values::Row{.encoded = rasm_rhino_choice_kind_all, .decoded = 4},
+    values::Row{.encoded = rasm_rhino_choice_kind_other_selection, .decoded = 5}
+};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -44,6 +55,8 @@ struct Pick_rule {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [FILTERS]
 
 constexpr auto style_bit(std::uint32_t style) noexcept -> std::uint32_t { return 1U << style; }
 
@@ -80,6 +93,35 @@ auto decode_rule(const rasm_rhino_pick_filter& description) -> std::expected<Pic
         values::require((attributes & ~parent_attributes) == 0U, values::Rhino_error::invalid).transform([attributes] { return attributes; }),
         values::elements_of(description.ids, description.id_count),
         values::elements_of(description.styles, description.style_count).and_then(decode_styles));
+}
+
+// --- [CHOICES]
+
+auto candidate_of(const rasm_rhino_object_component& stated) -> std::expected<CRhinoObjRef, values::Rhino_error> {
+    return values::reference_of(stated).and_then(
+        [](std::optional<CRhinoObjRef> named) { return values::require(named.has_value(), values::Rhino_error::invalid).transform([&named] { return *std::move(named); }); });
+}
+
+auto choose(const rasm_rhino_choice_request& request) -> std::expected<rasm_rhino_choice, values::Rhino_error> {
+    const auto ask = [&request](CRhinoView& view, const std::vector<CRhinoObjRef>& candidates) -> std::expected<rasm_rhino_choice, values::Rhino_error> {
+        const int preferred = request.preferred >= 0 && std::cmp_less(request.preferred, candidates.size()) ? request.preferred : -1;
+        int selected{-1};
+        const int answer =
+            RhinoChooseOneObject(&view, POINT{.x = request.at.x, .y = request.at.y}, static_cast<int>(candidates.size()), candidates.data(), &selected, preferred, nullptr, request.offers_all);
+        return answers.encode(answer)
+            .transform([selected](rasm_rhino_choice_kind kind) {
+                return std::expected<rasm_rhino_choice, values::Rhino_error>{rasm_rhino_choice{.kind = kind, .index = kind == rasm_rhino_choice_kind_all ? -1 : selected}};
+            })
+            .value_or(std::unexpected{values::Rhino_error::declined});
+    };
+    return values::require(values::on_main_thread(), values::Rhino_error::declined)
+        .and_then([&request] { return values::elements_of(request.candidates, request.count); })
+        .and_then([](std::span<const rasm_rhino_object_component> candidates) {
+            return values::require(!candidates.empty() && std::in_range<int>(candidates.size()), values::Rhino_error::invalid).and_then([candidates] {
+                return values::traverse(candidates, candidate_of);
+            });
+        })
+        .and_then([&](const std::vector<CRhinoObjRef>& candidates) { return values::view_of(request.view).and_then([&](CRhinoView& view) { return ask(view, candidates); }); });
 }
 
 }
@@ -244,5 +286,11 @@ auto Pick_filters::release(rasm_rhino_handle handle) noexcept -> std::expected<v
 }
 
 auto Pick_filters::close() noexcept -> void { open_->store(false, std::memory_order_release); }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+extern "C" rasm_rhino_status rasm_rhino_object_choose(const rasm_rhino_choice_request* request, rasm_rhino_choice* choice) noexcept {
+    return values::boundary(values::borrowed(choice), choose, values::borrowed(request));
+}
 
 }

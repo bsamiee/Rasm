@@ -28,11 +28,7 @@
 #include <vector>
 
 #include "data/handles/pool.hpp"
-#include "rhino/interactive/lists/motions.h"
-#include "rhino/interactive/lists/pools.h"
-#include "rhino/interactive/lists/primitives.h"
-#include "rhino/interactive/lists/scalars.h"
-#include "rhino/interactive/lists/styles.h"
+#include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"

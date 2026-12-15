@@ -15,9 +15,7 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/interactive/lists/pools.h"
-#include "rhino/interactive/lists/primitives.h"
-#include "rhino/interactive/lists/scalars.h"
+#include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/screens.hpp"
 #include "rhino/values/decoding.hpp"

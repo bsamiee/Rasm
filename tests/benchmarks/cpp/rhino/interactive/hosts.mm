@@ -18,7 +18,7 @@
 #include "cases.hpp"
 #include "display_lists.hpp"
 #include "rhino/interactive/gestures/solvers.hpp"
-#include "rhino/interactive/gumball/frames.h"
+#include "rhino/interactive/gumball.h"
 #include "rhino/interactive/hosts/overlay.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/runtime.hpp"
