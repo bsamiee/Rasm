@@ -32,20 +32,22 @@ auto grips_of(const rasm_rhino_object& object) -> std::expected<std::reference_w
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" rasm_rhino_status rasm_rhino_grips_commit(uint32_t document, const rasm_rhino_uuid* objects, size_t count, bool copies, bool regroups, rasm_rhino_rows ids) noexcept {
-    return values::boundary([=] {
-        ON_2dexMap groups;
-        return values::require(values::on_main_thread(), values::Rhino_error::declined)
-            .and_then([&] { return values::elements_of(objects, count); })
-            .and_then([&, remap = copies && regroups ? &groups : nullptr](std::span<const rasm_rhino_uuid> owners) {
-                return values::traverse(owners, [&](const rasm_rhino_uuid& owner) {
-                    return grips_of({.document = document, .id = owner})
-                        .and_then([](const CRhinoObjectGrips& grips) static { return values::present(grips.m_owner_object, values::Rhino_error::declined); })
-                        .and_then([&](CRhinoObject& held) { return values::present(RhinoUpdateGripOwner(&held, copies, remap), values::Rhino_error::declined); })
-                        .transform([](const CRhinoObject& made) static { return std::bit_cast<rasm_rhino_uuid>(made.ModelObjectId()); });
-                });
-            })
-            .transform([&ids](const std::vector<rasm_rhino_uuid>& made) { values::deliver(ids, made); });
-    });
+    return values::boundary(
+        [=](const auto&) {
+            ON_2dexMap groups;
+            return values::require(values::on_main_thread(), values::Rhino_error::declined)
+                .and_then([&] { return values::elements_of(objects, count); })
+                .and_then([&, remap = copies && regroups ? &groups : nullptr](std::span<const rasm_rhino_uuid> owners) {
+                    return values::traverse(owners, [&](const rasm_rhino_uuid& owner) {
+                        return grips_of({.document = document, .id = owner})
+                            .and_then([](const CRhinoObjectGrips& grips) static { return values::present(grips.m_owner_object, values::Rhino_error::declined); })
+                            .and_then([&](CRhinoObject& held) { return values::present(RhinoUpdateGripOwner(&held, copies, remap), values::Rhino_error::declined); })
+                            .transform([](const CRhinoObject& made) static { return std::bit_cast<rasm_rhino_uuid>(made.ModelObjectId()); });
+                    });
+                })
+                .transform([&ids](const std::vector<rasm_rhino_uuid>& made) { values::deliver(ids, made); });
+        },
+        values::borrowed(ids.receive));
 }
 
 extern "C" rasm_rhino_status rasm_rhino_grips_drag(const rasm_rhino_grip_drag* drag) noexcept {

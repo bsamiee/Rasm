@@ -68,50 +68,56 @@ auto write_facts(const CRhinoFileWriteOptions& options, values::Text_rows& texts
     });
 }
 
+auto write_file(const CRhinoFileWriteOptions& options, const ON_wString& target, rasm_rhino_write_flags stated, rasm_rhino_write_flags chosen, CRhinoDoc& found, values::Text_rows& texts)
+    -> std::expected<rasm_rhino_document_write, values::Rhino_error> {
+    CRhinoFileWriteOptions staged{options};
+    CRhinoFileWriteOptions actual;
+    ON_UUID format = ON_nil_uuid;
+    unsigned int index = 0U;
+    const bool has_exporter = CRhinoFileWriteOptions::GetFileTypeIdAndIndexFromFileName(target, format, index) && !ON_UuidIsNil(format);
+    return values::each(write_setters, [&](const auto& setter) {
+        return values::require(
+            !magic_enum::enum_flags_test(stated, setter.encoded) || std::invoke(setter.decoded, staged, magic_enum::enum_flags_test(chosen, setter.encoded)), values::Rhino_error::invalid);
+    }).and_then([&] {
+          return values::require((!has_exporter || staged.SetFileTypeIdAndIndex(format, index)) && staged.SetFileName(target), values::Rhino_error::invalid);
+      }).and_then([&] {
+        const bool accepted = found.WriteFile(std::move(staged), actual);
+        return write_facts(actual, texts).transform([accepted](rasm_rhino_document_write facts) {
+            facts.accepted = accepted;
+            return facts;
+        });
+    });
+}
+
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" rasm_rhino_status rasm_rhino_document_write_read(uint32_t document, rasm_rhino_rows write) noexcept {
-    return values::boundary([document, write] {
-        values::Text_rows texts;
-        return values::document_of(document)
-            .and_then([](const CRhinoDoc& found) static { return values::present(found.WriteFileInProgress(), values::Rhino_error::missing); })
-            .and_then([&texts](const CRhinoFileWriteOptions& options) { return write_facts(options, texts); })
-            .transform([&write](const rasm_rhino_document_write& facts) { values::deliver(write, std::views::single(facts)); });
-    });
+    return values::boundary(
+        [document, write](const auto&) {
+            values::Text_rows texts;
+            return values::document_of(document)
+                .and_then([](const CRhinoDoc& found) static { return values::present(found.WriteFileInProgress(), values::Rhino_error::missing); })
+                .and_then([&texts](const CRhinoFileWriteOptions& options) { return write_facts(options, texts); })
+                .transform([&write](const rasm_rhino_document_write& facts) { values::deliver(write, std::views::single(facts)); });
+        },
+        values::borrowed(write.receive));
 }
 
 extern "C" rasm_rhino_status rasm_rhino_document_file_write(const rasm_rhino_write_request* request, rasm_rhino_rows write) noexcept {
     return values::boundary(
-        [write](const rasm_rhino_write_request& asked) {
-            return values::build_from(
-                [&write](const CRhinoFileWriteOptions& options, const ON_wString& target, rasm_rhino_write_flags stated, rasm_rhino_write_flags chosen, CRhinoDoc& found) {
-                    CRhinoFileWriteOptions staged{options};
-                    ON_UUID format = ON_nil_uuid;
-                    unsigned int index = 0U;
-                    const bool has_exporter = CRhinoFileWriteOptions::GetFileTypeIdAndIndexFromFileName(target, format, index) && !ON_UuidIsNil(format);
-                    return values::each(write_setters, [&](const auto& setter) {
-                        return values::require(!magic_enum::enum_flags_test(stated, setter.encoded) || std::invoke(setter.decoded, staged, magic_enum::enum_flags_test(chosen, setter.encoded)),
-                            values::Rhino_error::invalid);
-                    }).and_then([&] {
-                          return values::require((!has_exporter || staged.SetFileTypeIdAndIndex(format, index)) && staged.SetFileName(target), values::Rhino_error::invalid);
-                      }).and_then([&] {
-                        CRhinoFileWriteOptions actual;
-                        const bool accepted = found.WriteFile(std::move(staged), actual);
-                        values::Text_rows texts;
-                        return write_facts(actual, texts).transform([&write, accepted](rasm_rhino_document_write facts) {
-                            facts.accepted = accepted;
-                            values::deliver(write, std::views::single(facts));
-                        });
-                    });
-                },
+        [write](const auto&, const rasm_rhino_write_request& asked) {
+            values::Text_rows texts;
+            return values::build_from(std::bind_back(write_file, std::ref(texts)),
                 values::present(static_cast<const CRhinoFileWriteOptions*>(asked.options), values::Rhino_error::invalid),
                 values::wide_text(asked.target),
                 values::flag_set_of(asked.stated),
                 values::flag_set_of(asked.values),
-                values::document_of(asked.document));
+                values::document_of(asked.document))
+                .transform([&write](const rasm_rhino_document_write& facts) { values::deliver(write, std::views::single(facts)); });
         },
+        values::borrowed(write.receive),
         values::borrowed(request));
 }
 

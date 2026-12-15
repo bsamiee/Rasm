@@ -57,9 +57,7 @@ auto client_rows(const CRhinoDocProperties& properties, const ON_wString& name, 
 auto client_bytes(const CRhinoDocProperties& properties, const ON_wString& name, const ON_UUID& client) -> std::expected<std::vector<std::uint8_t>, values::Rhino_error> {
     ON_Buffer buffer;
     return clients_in(properties, name)
-        .and_then([&client](const ON_SimpleArray<ON_UUID>& clients) {
-            return values::require(std::ranges::any_of(clients, [&client](const ON_UUID& held) { return ON_UuidCompare(held, client) == 0; }), values::Rhino_error::missing);
-        })
+        .and_then([&client](const ON_SimpleArray<ON_UUID>& clients) { return values::require(std::ranges::contains(clients, client), values::Rhino_error::missing); })
         .and_then([&] { return values::require(properties.SnapshotsClientData(name, client, buffer), values::Rhino_error::declined); })
         .and_then([&buffer] {
             std::vector<std::uint8_t> bytes(buffer.Size());
@@ -75,7 +73,7 @@ constexpr auto valid_size(long width, long height) noexcept -> bool { return wid
 
 extern "C" rasm_rhino_status rasm_rhino_snapshot_read(uint32_t document, const rasm_rhino_snapshot_request* request, rasm_rhino_rows rows) noexcept {
     return values::boundary(
-        [document, rows](const rasm_rhino_snapshot_request& asked) {
+        [document, rows](const auto&, const rasm_rhino_snapshot_request& asked) {
             return values::wide_text(asked.name).and_then([&](const ON_wString& name) {
                 values::Text_rows texts;
                 const auto snapshot = snapshot_at(document, name);
@@ -113,6 +111,7 @@ extern "C" rasm_rhino_status rasm_rhino_snapshot_read(uint32_t document, const r
                     });
             });
         },
+        values::borrowed(rows.receive),
         values::borrowed(request));
 }
 

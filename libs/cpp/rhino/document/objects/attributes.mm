@@ -97,11 +97,13 @@ auto overrides_of(const CRhinoDoc& found, std::span<const rasm_rhino_uuid> objec
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" rasm_rhino_status rasm_rhino_overrides_read(uint32_t document, const rasm_rhino_uuid* _Nullable ids, size_t count, rasm_rhino_rows overrides) noexcept {
-    return values::boundary([=] {
-        return values::build_from(overrides_of, values::document_of(document), values::elements_of(ids, count)).transform([&overrides](const std::vector<rasm_rhino_override>& rows) {
-            values::deliver(overrides, rows);
-        });
-    });
+    return values::boundary(
+        [=](const auto&) {
+            return values::build_from(overrides_of, values::document_of(document), values::elements_of(ids, count)).transform([&overrides](const std::vector<rasm_rhino_override>& rows) {
+                values::deliver(overrides, rows);
+            });
+        },
+        values::borrowed(overrides.receive));
 }
 
 extern "C" rasm_rhino_status rasm_rhino_default_override_remove(void* staged) noexcept {

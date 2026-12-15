@@ -69,11 +69,13 @@ auto linked_layers(const CRhinoDoc& doc, std::span<const rasm_rhino_uuid> path, 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" rasm_rhino_status rasm_rhino_linked_layers_read(uint32_t document, rasm_rhino_uuid definition, const rasm_rhino_uuid* _Nullable nested, size_t count, rasm_rhino_rows layers) noexcept {
-    return values::boundary([=] {
-        return values::build_from(std::bind_back(linked_layers, definition), values::document_of(document), values::elements_of(nested, count)).transform([&layers](const auto& rows) {
-            values::deliver(layers, rows);
-        });
-    });
+    return values::boundary(
+        [=](const auto&) {
+            return values::build_from(std::bind_back(linked_layers, definition), values::document_of(document), values::elements_of(nested, count)).transform([&layers](const auto& rows) {
+                values::deliver(layers, rows);
+            });
+        },
+        values::borrowed(layers.receive));
 }
 
 extern "C" rasm_rhino_status rasm_rhino_block_keep(uint32_t document, rasm_rhino_uuid definition, const rasm_rhino_text* _Nullable name) noexcept {

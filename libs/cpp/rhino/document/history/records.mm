@@ -50,6 +50,12 @@ auto commit_copies(std::span<const ON_Geometry* const> sources, Commit commit) -
 
 // --- [READS]
 
+template <typename Source, typename Found>
+auto values_at(const Source& source, int slot, int (Source::*get)(int, Found&) const) -> std::expected<Found, values::Rhino_error> {
+    Found found;
+    return values::require(std::invoke(get, source, slot, found) > 0, values::Rhino_error::missing).transform([&found] { return std::move(found); });
+}
+
 auto deliver_nested(const rasm_rhino_rows& receiver, const std::ranges::forward_range auto& found, auto own, auto row) -> void {
     const auto owned = found | std::views::transform(own) | std::ranges::to<std::vector>();
     values::deliver(receiver, std::views::zip_transform(row, found, owned) | std::ranges::to<std::vector>());
@@ -58,30 +64,26 @@ auto deliver_nested(const rasm_rhino_rows& receiver, const std::ranges::forward_
 template <typename Encoded, typename Native, int (ON_HistoryRecord::*Get)(int, ON_SimpleArray<Native>&) const>
     requires values::Same_layout<Encoded, Native>
 auto read_values(const Input_request& request) -> std::expected<void, values::Rhino_error> {
-    ON_SimpleArray<Native> found;
-    return values::require(std::invoke(Get, request.record.get().m_hr, request.slot, found) > 0, values::Rhino_error::missing).transform([&] { values::deliver(request.receiver, found); });
+    return values_at(request.record.get().m_hr, request.slot, Get).transform([&request](const ON_SimpleArray<Native>& found) { values::deliver(request.receiver, found); });
 }
 
 auto read_colors(const Input_request& request) -> std::expected<void, values::Rhino_error> {
-    ON_SimpleArray<ON_Color> found;
-    return values::require(request.record.get().m_hr.GetColorValues(request.slot, found) > 0, values::Rhino_error::missing).transform([&] {
+    return values_at(request.record.get().m_hr, request.slot, &ON_HistoryRecord::GetColorValues).transform([&request](const ON_SimpleArray<ON_Color>& found) {
         values::deliver(
             request.receiver, found | std::views::transform([](const ON_Color& color) static { return rasm_rhino_color{.argb = values::argb_of(color)}; }) | std::ranges::to<std::vector>());
     });
 }
 
 auto read_strings(const Input_request& request) -> std::expected<void, values::Rhino_error> {
-    ON_ClassArray<ON_wString> found;
-    return values::require(request.record.get().m_hr.GetStringValues(request.slot, found) > 0, values::Rhino_error::missing).transform([&] {
+    return values_at(request.record.get().m_hr, request.slot, &ON_HistoryRecord::GetStringValues).transform([&request](const ON_ClassArray<ON_wString>& found) {
         values::Text_rows texts;
         values::deliver(request.receiver, found | std::views::transform([&texts](const ON_wString& text) { return texts.view(text); }) | std::ranges::to<std::vector>());
     });
 }
 
 auto read_geometries(const Input_request& request) -> std::expected<void, values::Rhino_error> {
-    ON_SimpleArray<const ON_Geometry*> found;
-    return values::require(request.record.get().m_hr.GetGeometryValues(request.slot, found) > 0, values::Rhino_error::missing).and_then([&] {
-        return commit_copies(std::span{found}, [&](const ON_SimpleArray<ON_Geometry*>& copies) {
+    return values_at(request.record.get().m_hr, request.slot, &ON_HistoryRecord::GetGeometryValues).and_then([&request](const ON_SimpleArray<const ON_Geometry*>& found) {
+        return commit_copies(std::span{found}, [&request](const ON_SimpleArray<ON_Geometry*>& copies) {
             values::deliver(request.receiver, copies);
             return std::expected<void, values::Rhino_error>{};
         });
@@ -89,8 +91,7 @@ auto read_geometries(const Input_request& request) -> std::expected<void, values
 }
 
 auto read_poly_edges(const Input_request& request) -> std::expected<void, values::Rhino_error> {
-    ON_SimpleArray<const ON_PolyEdgeHistory*> found;
-    return values::require(request.record.get().m_hr.GetPolyEdgeValues(request.slot, found) > 0, values::Rhino_error::missing).transform([&] {
+    return values_at(request.record.get().m_hr, request.slot, &ON_HistoryRecord::GetPolyEdgeValues).transform([&request](const ON_SimpleArray<const ON_PolyEdgeHistory*>& found) {
         deliver_nested(
             request.receiver,
             found,
@@ -124,8 +125,7 @@ auto read_poly_edges(const Input_request& request) -> std::expected<void, values
 }
 
 auto read_subd_edge_chains(const Input_request& request) -> std::expected<void, values::Rhino_error> {
-    ON_ClassArray<ON_SubDEdgeChain> found;
-    return values::require(request.record.get().GetSubDEdgeChainValues(request.slot, found) > 0, values::Rhino_error::missing).transform([&] {
+    return values_at(request.record.get(), request.slot, &CRhinoHistoryRecord::GetSubDEdgeChainValues).transform([&request](const ON_ClassArray<ON_SubDEdgeChain>& found) {
         deliver_nested(
             request.receiver,
             found,

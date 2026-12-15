@@ -92,16 +92,18 @@ auto missing_fonts(const CRhinoDoc& doc) -> std::flat_set<std::wstring> {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" rasm_rhino_status rasm_rhino_missing_fonts_read(uint32_t document, uint32_t* missing, rasm_rhino_rows names) noexcept {
-    return values::boundary(values::borrowed(missing), [document, names] {
-        return values::document_of(document).transform([&names](CRhinoDoc& found) {
-            const auto count = found.DocumentMissingFontTest(false, 0U, 0U);
-            const auto faces = missing_fonts(found);
-            values::Text_rows texts;
-            const auto rows = faces | std::views::transform([&texts](const std::wstring& face) { return texts.view(face); }) | std::ranges::to<std::vector>();
-            values::deliver(names, rows);
-            return count;
-        });
-    });
+    return values::boundary(
+        values::borrowed(missing),
+        [document, names](const auto&) {
+            return values::document_of(document).transform([&names](CRhinoDoc& found) {
+                const auto count = found.DocumentMissingFontTest(false, 0U, 0U);
+                const auto faces = missing_fonts(found);
+                values::Text_rows texts;
+                values::deliver(names, faces | std::views::transform([&texts](const std::wstring& face) { return texts.view(face); }) | std::ranges::to<std::vector>());
+                return count;
+            });
+        },
+        values::borrowed(names.receive));
 }
 
 }
