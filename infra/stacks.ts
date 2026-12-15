@@ -159,8 +159,9 @@ const stacks = Command.make(
                         Exit.getSuccess,
                         Option.getOrElse(() => withoutUpdate),
                     );
-                    const listed = yield* Effect.tryPromise({ try: () => workspace.listStacks(), catch: StackError.from({ _tag: 'Failed', operation: 'list', step: 'run' }, stackName) });
-                    const url = Array.findFirst(listed, (listedStack) => listedStack.name === stackName).pipe(
+                    const listed = yield* Effect.option(Effect.tryPromise({ try: () => workspace.listStacks(), catch: StackError.from({ _tag: 'Failed', operation: 'list', step: 'run' }, stackName) }));
+                    const url = listed.pipe(
+                        Option.flatMap((summaries) => Array.findFirst(summaries, (entry) => entry.name === stackName)),
                         Option.flatMapNullishOr(Struct.get('url')),
                         Option.map((page) => Option.match(update, { onNone: () => page, onSome: (version) => `${page}/updates/${version}` })),
                     );
