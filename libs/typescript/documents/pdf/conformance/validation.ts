@@ -1,4 +1,4 @@
-import { Array, Effect, Option, Record, Result, Schema, Struct, Tuple } from 'effect';
+import { Array, Effect, Number, Option, Order, Record, Result, Schema, Struct, Tuple } from 'effect';
 import type { ValidationErrorKind, ValidationOptions } from 'page-validation-wasm';
 import { Finding } from '#/conformance/finding';
 import { Kura } from '#/conformance/kura';
@@ -39,7 +39,17 @@ const Validation = {
         const verdicts = [
             ...Option.toArray(validation).map((report) => ({
                 compliant: report.isCompliant,
-                findings: report.failures.map((failure) => Finding.make({ code: failure.ruleId, detail: failure.message, severity: 'Error', pages: [], fixed: false, clause: Option.map(decodeRule(failure.ruleId), Tuple.get(2)), guidance: Option.fromNullOr(failure.guidance), source: 'page-validation' })),
+                findings: report.failures.map((failure) =>
+                    Finding.make({
+                        code: failure.ruleId,
+                        detail: failure.message,
+                        severity: 'Error',
+                        pages: Array.sort(Array.dedupe(failure.locations.flatMap(Struct.get('pageNumbers'))), Order.Number).map(Number.decrement),
+                        fixed: false,
+                        clause: Option.map(decodeRule(failure.ruleId), Tuple.get(2)),
+                        source: 'page-validation',
+                    }),
+                ),
             })),
             ...Option.toArray(conformance),
         ];
