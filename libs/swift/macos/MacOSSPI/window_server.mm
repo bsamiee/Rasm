@@ -34,7 +34,7 @@ __attribute__((objc_runtime_visible))
 
 __attribute__((objc_runtime_visible))
 @interface SLSWindowManagementFallbackBridge : NSObject
-- (nullable id)performSynchronousBridgedWindowManagementOperation:(NSObject*)operation;
+- (nullable NSObject*)performSynchronousBridgedWindowManagementOperation:(NSObject*)operation;
 - (void)performAsynchronousBridgedWindowManagementOperation:(NSObject*)operation;
 @end
 
@@ -179,12 +179,16 @@ auto contain(const std::invoke_result_t<Operation> fallback, Operation&& operati
     }
 }
 
+#pragma clang unsafe_buffer_usage begin
+
 template <typename Number>
-auto boxed(const std::span<const Number> items) -> NSArray<NSNumber*>* {
-    std::vector<NSNumber*> numbers(items.size());
-    std::ranges::transform(items, numbers.begin(), [](const Number value) { return @(value); });
+auto boxed(const Number* const items, const std::size_t count) -> NSArray<NSNumber*>* {
+    std::vector<NSNumber*> numbers(count);
+    std::ranges::transform(std::span{items, count}, numbers.begin(), [](const Number value) { return @(value); });
     return [NSArray arrayWithObjects:numbers.data() count:numbers.size()];
 }
+
+#pragma clang unsafe_buffer_usage end
 
 auto main_bridge() -> SLSWindowManagementFallbackBridge* {
     [[clang::no_destroy]] static SLSWindowManagementFallbackBridge* const target = [SLSWindowManagementFallbackBridge new];
@@ -205,12 +209,15 @@ auto with_bridge(const std::int32_t connection, const Result fallback, auto oper
 auto submitted(const std::int32_t connection, std::invocable auto make_operation) -> bool {
     return with_bridge(connection, false, [&](SLSWindowManagementFallbackBridge* bridge) {
         NSObject* const operation = make_operation();
-        return operation != nil && ([bridge performAsynchronousBridgedWindowManagementOperation:operation], true);
+        return operation != nil && [&] {
+            [bridge performAsynchronousBridgedWindowManagementOperation:operation];
+            return true;
+        }();
     });
 }
 
-auto requested(const std::int32_t connection, std::invocable auto make_operation) -> id _Nullable {
-    return with_bridge<id>(connection, nil, [&](SLSWindowManagementFallbackBridge* bridge) {
+auto requested(const std::int32_t connection, std::invocable auto make_operation) -> NSObject* _Nullable {
+    return with_bridge<NSObject*>(connection, nil, [&](SLSWindowManagementFallbackBridge* bridge) {
         NSObject* const operation = make_operation();
         return operation == nil ? nil : [bridge performSynchronousBridgedWindowManagementOperation:operation];
     });
@@ -226,7 +233,7 @@ auto routed(const skylight_space_backend backend, std::invocable auto bridged, c
     return is_bridged<Direct>(backend) ? submitted(connection, bridged) : Direct != nullptr && (Direct(connection, arguments...), true);
 }
 
-auto numbers(id result) -> NSArray<NSNumber*>* _Nullable {
+auto numbers(NSObject* const _Nullable result) -> NSArray<NSNumber*>* _Nullable {
     return [result respondsToSelector:@selector(numbers)] ? [static_cast<SLSBridgedWindowManagementOperationNumbersResult*>(result) numbers] : nil;
 }
 
@@ -239,7 +246,7 @@ auto space_exists(const std::int32_t connection, const std::uint64_t space, cons
 
 auto space_level(const skylight_unmanaged_space& space) -> std::optional<std::int32_t> {
     const auto bridged = [&] -> std::optional<std::int32_t> {
-        const id result = requested(space.connection, [&] { return [[SLSBridgedSpaceGetAbsoluteLevelOperation alloc] initWithSpaceID:space.space_id]; });
+        NSObject* const result = requested(space.connection, [&] { return [[SLSBridgedSpaceGetAbsoluteLevelOperation alloc] initWithSpaceID:space.space_id]; });
         return [result respondsToSelector:@selector(int32Value)] ? std::optional{[static_cast<SLSBridgedWindowManagementOperationInt32Result*>(result) int32Value]} : std::nullopt;
     };
     return space.bridged ? bridged() : (&SLSSpaceGetAbsoluteLevel != nullptr ? std::optional{SLSSpaceGetAbsoluteLevel(space.connection, space.space_id)} : std::nullopt);
@@ -247,7 +254,7 @@ auto space_level(const skylight_unmanaged_space& space) -> std::optional<std::in
 
 auto space_name(const std::int32_t connection, const std::uint64_t space_id, const skylight_space_backend backend) -> NSString* _Nullable {
     const auto bridged = [&] {
-        const id result = requested(connection, [&] { return [[SLSBridgedSpaceCopyNameOperation alloc] initWithSpaceID:space_id]; });
+        NSObject* const result = requested(connection, [&] { return [[SLSBridgedSpaceCopyNameOperation alloc] initWithSpaceID:space_id]; });
         return [result respondsToSelector:@selector(string)] ? [static_cast<SLSBridgedWindowManagementOperationStringResult*>(result) string] : nil;
     };
     return is_bridged<&SLSSpaceCopyName>(backend) ? bridged() : (&SLSSpaceCopyName != nullptr ? SLSSpaceCopyName(connection, space_id) : nil);
@@ -320,7 +327,7 @@ auto create_space(const std::int32_t connection,
     skylight_unmanaged_space& out_space) -> CGError {
     const bool native = backend == skylight_space_backend_native;
     const auto bridged = [&] {
-        const id result = requested(connection, [&] { return [[SLSBridgedSpaceCreateOperation alloc] initWithOptions:options values:nil]; });
+        NSObject* const result = requested(connection, [&] { return [[SLSBridgedSpaceCreateOperation alloc] initWithOptions:options values:nil]; });
         return [result respondsToSelector:@selector(spaceID)] ? [static_cast<SLSBridgedWindowManagementOperationSpaceIDResult*>(result) spaceID] : std::uint64_t{0};
     };
     const auto space_id = native ? SLSSpaceCreate(connection, options, nil) : bridged();
@@ -332,10 +339,14 @@ auto create_space(const std::int32_t connection,
         return recovery_name == nil
                || (routed<&SLSSpaceSetName>(
                        backend, [&] { return [[SLSBridgedSpaceSetNameOperation alloc] initWithSpaceID:space_id name:recovery_name]; }, connection, space_id, recovery_name)
-                   && [space_name(connection, space_id, backend) isEqualToString:recovery_name]);
+                   && [space_name(connection, space_id, backend) isEqual:recovery_name]);
     };
     const bool verified = space_id != 0 && raise() && space_exists(connection, space_id, !native) == true && space_level(pending.space) == level && name();
-    return verified ? (out_space = std::exchange(pending.space, {}), kCGErrorSuccess) : kCGErrorCannotComplete;
+    return verified ? [&] {
+        out_space = std::exchange(pending.space, {});
+        return kCGErrorSuccess;
+    }()
+                    : kCGErrorCannotComplete;
 }
 
 }
@@ -413,7 +424,12 @@ extern "C" CFStringRef _Nullable skylight_space_name_copy(const std::int32_t con
 extern "C" CGError skylight_space_exists(const std::int32_t connection, const std::uint64_t space_id, const skylight_space_backend backend, bool* const out_exists) noexcept {
     return contain(kCGErrorFailure, [&] {
         const auto exists = space_exists(connection, space_id, is_bridged<&SLSCopySpaces>(backend));
-        return exists.has_value() ? (*out_exists = *exists, kCGErrorSuccess) : kCGErrorCannotComplete;
+        return exists
+            .transform([out_exists](const bool value) {
+                *out_exists = value;
+                return kCGErrorSuccess;
+            })
+            .value_or(kCGErrorCannotComplete);
     });
 }
 
@@ -424,7 +440,7 @@ extern "C" bool skylight_space_add_windows(const std::int32_t connection,
     const std::uint32_t options,
     const skylight_space_backend backend) noexcept {
     return contain(false, [&] {
-        NSArray<NSNumber*>* const windows = boxed(std::span{window_ids, count});
+        NSArray<NSNumber*>* const windows = boxed(window_ids, count);
         return routed<&SLSSpaceAddWindowsAndRemoveFromSpaces>(
             backend, [&] { return [[SLSBridgedSpaceAddWindowsAndRemoveFromSpacesOperation alloc] initWithSpaceID:space_id windows:windows options:options]; }, connection, space_id, windows, options);
     });
@@ -437,8 +453,8 @@ extern "C" bool skylight_spaces_remove_windows(const std::int32_t connection,
     const std::size_t space_count,
     const skylight_space_backend backend) noexcept {
     return contain(false, [&] {
-        NSArray<NSNumber*>* const windows = boxed(std::span{window_ids, window_count});
-        NSArray<NSNumber*>* const spaces = boxed(std::span{space_ids, space_count});
+        NSArray<NSNumber*>* const windows = boxed(window_ids, window_count);
+        NSArray<NSNumber*>* const spaces = boxed(space_ids, space_count);
         return routed<&SLSRemoveWindowsFromSpaces>(backend, [&] { return [[SLSBridgedRemoveWindowsFromSpacesOperation alloc] initWithWindows:windows spaces:spaces]; }, connection, windows, spaces);
     });
 }
@@ -457,7 +473,7 @@ extern "C" bool skylight_display_space_set(const std::int32_t connection, const 
 
 extern "C" bool skylight_spaces_visibility_set(const std::int32_t connection, const std::uint64_t* const CF_NOESCAPE space_ids, const std::size_t count, const bool visible) noexcept {
     return contain(false, [&] {
-        NSArray<NSNumber*>* const spaces = boxed(std::span{space_ids, count});
+        NSArray<NSNumber*>* const spaces = boxed(space_ids, count);
         return visible ? routed<&SLSShowSpaces>(
                              skylight_space_backend_preferred, [&] { return [[SLSBridgedShowSpacesOperation alloc] initWithSpaces:spaces]; }, connection, spaces)
                        : routed<&SLSHideSpaces>(skylight_space_backend_preferred, [&] { return [[SLSBridgedHideSpacesOperation alloc] initWithSpaces:spaces]; }, connection, spaces);
@@ -467,7 +483,7 @@ extern "C" bool skylight_spaces_visibility_set(const std::int32_t connection, co
 extern "C" CFArrayRef _Nullable skylight_window_spaces_copy(
     const std::int32_t connection, const std::uint32_t* const CF_NOESCAPE window_ids, const std::size_t count, const std::uint32_t options, const skylight_space_backend backend) noexcept {
     return contain(nullptr, [&] {
-        NSArray<NSNumber*>* const windows = boxed(std::span{window_ids, count});
+        NSArray<NSNumber*>* const windows = boxed(window_ids, count);
         const auto bridged = [&] {
             const auto bridge_connection = backend == skylight_space_backend_preferred && &SLSMainConnectionID != nullptr ? SLSMainConnectionID() : connection;
             return numbers(requested(bridge_connection, [&] { return [[SLSBridgedCopySpacesForWindowsOperation alloc] initWithOptions:options windows:windows]; }));

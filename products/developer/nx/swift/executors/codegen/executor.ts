@@ -13,7 +13,7 @@ const codegen = executor(
         documents: Schema.String.pipe(Schema.NonEmptyArray).annotate({ description: 'Icon Composer documents, each written from the master in the icons folder of the project' }),
         stem: executor.defaulted(Schema.NonEmptyString, 'mark', 'File stem of the master and its optical sizes in the icons folder'),
         extent: executor.defaulted(Weight, 528, 'Points of the 1024-point document the mark spans'),
-        stroke: executor.defaulted(Weight, 0.09375, 'Stroke width as a fraction of the document'),
+        stroke: executor.defaulted(Weight, 3 / 32, 'Stroke width as a fraction of the master canvas width'),
     }).annotate({ description: 'Replaces each Icon Composer document with the one IconComposer builds from the master in the icons folder of the project' }),
     function* ({ documents, stem, extent, stroke }, { root, project }) {
         const { AppleIcons } = yield* Effect.promise(() => import('@rasm/iconography/platforms/apple.node'));

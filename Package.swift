@@ -14,7 +14,9 @@ let resourceSwiftSettings: [SwiftSetting] = [
 ]
 let swiftSettings = resourceSwiftSettings + [.unsafeFlags(["-warn-soft-deprecated"])]
 let linkerSettings: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-fatal_warnings"])]
-let cSettings: [CSetting] = [.treatAllWarnings(as: .error), .enableWarning("all"), .enableWarning("extra")]
+let silencedWarnings = ["c++98-compat-pedantic", "padded", "pre-c11-compat", "pre-c23-compat", "selector-type-mismatch"]
+let cSettings: [CSetting] = [.treatAllWarnings(as: .error), .enableWarning("everything")] + silencedWarnings.map { warning in .disableWarning(warning) }
+let cxxSettings: [CXXSetting] = [.treatAllWarnings(as: .error), .enableWarning("everything")] + silencedWarnings.map { warning in .disableWarning(warning) }
 let suiteDependencies = ["TestSupport", "TestingSupport", "CustomDump", "IssueReportingTestSupport"]
 let catalog: [(dependency: Package.Dependency, products: [String])] = [
 
@@ -25,7 +27,7 @@ let catalog: [(dependency: Package.Dependency, products: [String])] = [
     // --- [LANGUAGE]
 
     (.package(url: "https://github.com/apple/swift-algorithms", from: "1.2.1"), ["Algorithms"]), (.package(url: "https://github.com/apple/swift-async-algorithms", from: "1.1.7"), ["AsyncAlgorithms"]),
-    (.package(url: "https://github.com/pointfreeco/swift-case-paths", from: "1.11.0"), ["CasePaths", "CasePathsCore"]),
+    (.package(url: "https://github.com/pointfreeco/swift-case-paths", revision: "62b28ae0c444549f8a9ea398fbe3d809937737e8"), ["CasePaths", "CasePathsCore"]),
     (.package(url: "https://github.com/apple/swift-collections", from: "1.7.7"), ["DequeModule", "HashTreeCollections", "HeapModule", "OrderedCollections", "_RopeModule"]),
     (.package(url: "https://github.com/pointfreeco/swift-concurrency-extras", from: "1.4.3"), ["ConcurrencyExtras"]),
     (.package(url: "https://github.com/pointfreeco/swift-identified-collections", from: "1.1.1"), ["IdentifiedCollections"]),
@@ -224,7 +226,7 @@ let unexported: [(target: Target, suite: [String]?)] = [
     ),
     (
         .target(
-            name: "MacOSSPI", path: "libs/swift/macos/MacOSSPI", cxxSettings: [.treatAllWarnings(as: .error), .enableWarning("all"), .enableWarning("extra"), .unsafeFlags(["-std=c++26"])],
+            name: "MacOSSPI", path: "libs/swift/macos/MacOSSPI", cSettings: cSettings, cxxSettings: cxxSettings + [.unsafeFlags(["-std=c++26"])],
             linkerSettings: [
                 .linkedFramework("AppKit"), .linkedFramework("ApplicationServices"), .linkedFramework("CoreServices"), .linkedFramework("IOKit"), .linkedFramework("QuartzCore"),
                 .linkedFramework("CoreGraphics"),

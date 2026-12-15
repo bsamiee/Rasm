@@ -1,7 +1,7 @@
 import { basename, dirname, join, resolve } from 'node:path';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { Array, Console, Effect, FileSystem, Option, Schema, UndefinedOr } from 'effect';
+import { Array, Console, Effect, FileSystem, Option, Schema, Sink, Stdio, Stream, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
@@ -47,12 +47,15 @@ const run = executor(
         results: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Result bundle path of each invocation by index, replaced by each run' }),
         sdk: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Apple SDK name used to resolve the compiler sysroot and resource directory via xcrun for clang-tidy invocations' }),
         testStamp: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Workspace-relative stamp path pairing cached build-for-testing outputs with local DerivedData' }),
+        log: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Workspace-relative file receiving the standard output of every xcodebuild invocation beside the terminal, emptied before the first run' }),
         outputs: executor.outputs,
         dryRun: executor.dryRun,
     }).annotate({ description: 'Runs invocations in order without NX_ variables and with git status.branch off, stopping at the first failure' }),
-    function* ({ runs, results = [], sdk, testStamp, dryRun, __unparsed__: unparsed }, { root }) {
+    function* ({ runs, results = [], sdk, testStamp, log, dryRun, __unparsed__: unparsed }, { root }) {
         const fs = yield* FileSystem.FileSystem;
+        const terminal = (yield* Stdio.Stdio).stdout({ endOnDone: false });
         const stage = yield* fs.makeTempDirectoryScoped();
+        const logged = Array.fromNullishOr(log).map((at) => resolve(root, at));
         const bundles = results.map((at, index) => ({ written: join(stage, `${index}.xcresult`), kept: resolve(root, at) }));
         const sdkFlags =
             sdk !== undefined && runs.some(([program]) => basename(program) === 'clang-tidy')
@@ -103,7 +106,15 @@ const run = executor(
                 const workspaceTest = testing && productsDir !== undefined && scheme !== undefined && selected.some(({ name }) => name === '-workspace') && !selected.some(({ phase }) => phase === 'native');
                 const localStamp = productsDir !== undefined && scheme !== undefined ? join(productsDir, `.nx-${scheme}.stamp`) : undefined;
                 const cachedStamp = testStamp === undefined ? undefined : resolve(root, testStamp);
-                const invoke = (step: readonly string[]) => (dryRun ? Console.log(`would run: ${CommandLine.display([program, ...step, ...resultFlags])}`) : runSanitized([program, ...step, ...resultFlags], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }).pipe(Effect.asVoid));
+                const output = Array.match(isXcode ? logged : [], {
+                    onEmpty: () => 'inherit' as const,
+                    onNonEmpty: ([at]) =>
+                        fs.sink(at, { flag: 'a' }).pipe(
+                            Sink.mapInputEffect((chunk: Uint8Array) => Stream.run(Stream.succeed(chunk), terminal).pipe(Effect.as(chunk))),
+                            Sink.as(new Uint8Array()),
+                        ),
+                });
+                const invoke = (step: readonly string[]) => (dryRun ? Console.log(`would run: ${CommandLine.display([program, ...step, ...resultFlags])}`) : runSanitized([program, ...step, ...resultFlags], { cwd: root, stdin: 'inherit', stdout: output, stderr: 'inherit' }).pipe(Effect.asVoid));
                 yield* workspaceTest
                     ? Effect.gen(function* () {
                           const prefix = [scheme, ...Array.fromNullishOr(selected.find(({ name }) => name === '-testPlan')?.args[1])].join('_');
@@ -131,7 +142,10 @@ const run = executor(
         );
         yield* dryRun
             ? execute
-            : Effect.forEach(bundles, ({ kept }) => fs.remove(kept, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true }).pipe(
+            : Effect.all([Effect.forEach(bundles, ({ kept }) => fs.remove(kept, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true }), Effect.forEach(logged, (at) => fs.makeDirectory(dirname(at), { recursive: true }).pipe(Effect.andThen(fs.writeFileString(at, ''))), { discard: true })], {
+                  concurrency: 'unbounded',
+                  discard: true,
+              }).pipe(
                   Effect.andThen(execute),
                   Effect.ensuring(
                       Effect.forEach(

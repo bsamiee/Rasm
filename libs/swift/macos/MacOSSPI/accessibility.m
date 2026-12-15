@@ -10,7 +10,7 @@ bool ax_is_process_trusted(CFStringRef bundle_identifier, bool prompt) {
     NSString* const key = (__bridge NSString*)kAXTrustedCheckOptionPrompt;
 #ifdef __MAC_27_3
     if (@available(macOS 27.3, *)) {
-        NSString* const target = (__bridge NSString*)(bundle_identifier ?: kAXTrustedCheckTargetAllApplications);
+        NSString* const target = (__bridge NSString*)(bundle_identifier != nil ? bundle_identifier : kAXTrustedCheckTargetAllApplications);
         return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef) @{key : @(prompt), (__bridge NSString*)kAXTrustedCheckOptionTargetBundleIdentifier : target}) != 0U;
     }
 #else

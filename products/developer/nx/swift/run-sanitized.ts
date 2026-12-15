@@ -2,7 +2,7 @@ import { availableParallelism } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import process, { cwd } from 'node:process';
 import { run } from '@rasm/process/child/run';
-import { Config, Effect, FileSystem, Function, Match, Option, Predicate, Record } from 'effect';
+import { Array, Config, Effect, FileSystem, Function, Match, Option, Predicate, Record } from 'effect';
 import type { ChildProcess, CommandLine } from 'effect/process';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -29,17 +29,14 @@ const jobLimit = Config.option(Config.NonEmptyString('NX_TASK_TARGET_PROJECT')).
     }),
 );
 
-const flagTarget = (argv: readonly CommandLine.Word[], base: string, ...flags: readonly string[]) =>
-    flags.reduce<Option.Option<string>>(
-        (found, flag) =>
-            Option.orElse(found, () =>
-                Option.liftPredicate(argv.indexOf(flag), (index) => index !== -1).pipe(
-                    Option.flatMap((index) => Option.fromUndefinedOr(argv[index + 1])),
-                    Option.filter((target): target is string => Predicate.isString(target) && target.length > 0),
-                    Option.map((target) => `${resolve(base, target, flag === '-xctestrun' ? '../../..' : '.')}.lock`),
-                ),
-            ),
-        Option.none(),
+const flagTargets = (argv: readonly CommandLine.Word[], base: string, ...flags: readonly string[]) =>
+    flags.flatMap((flag) =>
+        Option.liftPredicate(argv.indexOf(flag), (index) => index !== -1).pipe(
+            Option.flatMap((index) => Option.fromUndefinedOr(argv[index + 1])),
+            Option.filter((target): target is string => Predicate.isString(target) && target.length > 0),
+            Option.map((target) => `${resolve(base, target, flag === '-xctestrun' ? '../../..' : '.')}.lock`),
+            Option.toArray,
+        ),
     );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -59,12 +56,13 @@ const runSanitized = Object.assign(
                       Match.orElse(() => argv),
                   )
                 : argv;
-        const lockFile = Match.value(basename(resolved[0])).pipe(
-            Match.when('swift', () => flagTarget(resolved, base, '--scratch-path')),
-            Match.when('xcodebuild', () => flagTarget(resolved, base, '-derivedDataPath', '-clonedSourcePackagesDirPath', '-xctestrun')),
-            Match.orElse(Option.none<string>),
+        const lockFiles = Match.value(basename(resolved[0])).pipe(
+            Match.when('swift', () => flagTargets(resolved, base, '--scratch-path')),
+            Match.when('xcodebuild', () => flagTargets(resolved, base, '-clonedSourcePackagesDirPath', '-derivedDataPath', '-xctestrun')),
+            Match.orElse(() => []),
         );
-        const command = yield* Option.match(lockFile, { onNone: () => Effect.succeed(resolved), onSome: (file) => fs.makeDirectory(dirname(file), { recursive: true }).pipe(Effect.as(['/usr/bin/lockf', '-k', file, ...resolved] as const)) });
+        yield* Effect.forEach(lockFiles, (file) => fs.makeDirectory(dirname(file), { recursive: true }), { discard: true });
+        const command = Array.matchLeft(lockFiles, { onEmpty: () => resolved, onNonEmpty: (outer, inner) => ['/usr/bin/lockf', '-k', outer, ...inner.flatMap((file) => ['/usr/bin/lockf', '-k', file]), ...resolved] as const });
         return yield* run(command, { ...options, env: yield* sanitizedEnv(options?.env) });
     }),
     { env: sanitizedEnv },

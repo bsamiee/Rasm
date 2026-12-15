@@ -20,7 +20,7 @@ Files of the Swift workspace and the change each owns:
 |  [10]   | `.config/xcode/sparkle-info.plist`                        | `Info.plist` of Rasad and Relay                                             |
 |  [11]   | `.config/xcode/sign-server.sh`                            | Embedded server signature and its LaunchAgent plist                         |
 |  [12]   | `.config/metal.cfg`                                       | Metal compiler and analyzer flags of every MSL build                        |
-|  [13]   | `.config/swiftlint.yml`, `.config/swift-format.json`      | SwiftLint rules and swift-format layout                                     |
+|  [13]   | `.config/swiftlint.yml`, `.config/swift-format.json`      | SwiftLint lint and analyzer rules, swift-format layout                      |
 |  [14]   | `<App>.xcodeproj/project.xcproj`                          | App target, embedded files, build phases, per-app rows, `MARKETING_VERSION` |
 |  [15]   | `<App>.xcodeproj/xcshareddata/xcschemes/<App>.xcscheme`   | Launch and archive configurations of one app                                |
 |  [16]   | `<app folder>/icons/mark.svg`                             | Mark master `codegen` builds the app icon from                              |
@@ -32,7 +32,7 @@ Files of the Swift workspace and the change each owns:
 |  [22]   | `tests/support/swift/TestingSupport/`                     | Swift Testing traits and offscreen view rendering                           |
 |  [23]   | `tests/benchmarks/swift/{headless,metal}/Package.swift`   | Benchmark packages, each resolving into its own `Package.resolved`          |
 |  [24]   | `products/developer/nx/swift/`                            | `@rasm/nx-swift` plugin, executors, version actions, sync generator         |
-|  [25]   | `nx.json` `@rasm/nx-swift` options                        | Output path, extra target inputs, export options, Sparkle feed bucket       |
+|  [25]   | `nx.json` `@rasm/nx-swift` options                        | Output path, target inputs, SwiftLint config, export options, Sparkle feed  |
 
 Layout rules:
 - Use `docs/architecture/Swift.md` for module categories, target folders, and suite placement
@@ -40,7 +40,7 @@ Layout rules:
 - SwiftPM scratch goes to `$CACHE_DIR/swiftpm/<package path>/.build`, or `<package>/.build` where `package.json` `files` publishes a product
 - Benchmark builds with traits write a sibling scratch, `.build-AllocationCounting` for counted runs
 - SwiftPM builds share the Xcode CAS, capped at the `COMPILATION_CACHE_LIMIT_SIZE` of the file `XCODE_XCCONFIG_FILE` names
-- Nx outputs go to `.artifacts/swift/<project>`, and Xcode builds write `$CACHE_DIR/xcode/{DerivedData,SourcePackages,CAS}`
+- Nx outputs go to `.artifacts/swift/<project>`, and Xcode builds write `$CACHE_DIR/xcode/{DerivedData,Analysis,SourcePackages,CAS}`
 
 ## [02]-[TOOLCHAIN]
 
@@ -78,13 +78,15 @@ Root `Package.swift` declares targets as data under these constants:
 |  [02]   | `resourceSwiftSettings` | Swift language and diagnostic settings of targets with Swift Build resource accessors       |
 |  [03]   | `swiftSettings`         | `resourceSwiftSettings` and `-warn-soft-deprecated`, for every other Swift target           |
 |  [04]   | `linkerSettings`        | Linker settings of every linking target (suite, executable, macro, dynamic library)         |
-|  [05]   | `cSettings`             | Warning settings of C targets                                                               |
-|  [06]   | `suiteDependencies`     | Fixtures, traits, and assertion packages every suite links                                  |
-|  [07]   | `catalog`               | One `(.package(...), [products])` row per remote package, grouped by field dividers         |
-|  [08]   | `exported`              | `(target, suite)` rows under `[NATIVE]`, `[LIBRARIES]`, `[APPLICATIONS]`, `[SUPPORT]`       |
-|  [09]   | `darwinExportsSuite`    | `DarwinExportsTests` exercising standalone packages `DarwinExports` and `VisionRecognition` |
-|  [10]   | `plugins`               | `MetalShaderPlugin`, depending on executable `MetalCompiler`, and `InterfaceDigestPlugin`   |
-|  [11]   | `unexported`            | Private system modules, tool targets, macros, and testing support                           |
+|  [05]   | `silencedWarnings`      | Clang groups `-Weverything` drops: older-standard compat, padding, untyped selector clashes |
+|  [06]   | `cSettings`             | `-Weverything` as errors without `silencedWarnings`, for C and Objective-C sources          |
+|  [07]   | `cxxSettings`           | `cSettings` warnings for C++ and Objective-C++ sources                                      |
+|  [08]   | `suiteDependencies`     | Fixtures, traits, and assertion packages every suite links                                  |
+|  [09]   | `catalog`               | One `(.package(...), [products])` row per remote package, grouped by field dividers         |
+|  [10]   | `exported`              | `(target, suite)` rows under `[LIBRARIES]` and `[APPLICATIONS]`                             |
+|  [11]   | `darwinExportsSuite`    | `DarwinExportsTests` exercising standalone packages `DarwinExports` and `VisionRecognition` |
+|  [12]   | `plugins`               | `MetalShaderPlugin`, depending on executable `MetalCompiler`, and `InterfaceDigestPlugin`   |
+|  [13]   | `unexported`            | Rows under `[NATIVE]`, `[PLUGINS_AND_MACROS]`, and `[SUPPORT]`, which publish no product    |
 
 Declaration rules:
 - Targets name dependencies as strings, and `dependency(_:)` maps a `catalog` product to `.product(name:package:)` and any other name to a target
@@ -95,7 +97,8 @@ Declaration rules:
 - Shader targets hold a `Metal/` folder, exclude `Metal`, and take `plugins: ["MetalShaderPlugin"]`
 - Targets loading a CMake shared library through a system module take `InterfaceDigestPlugin`, which writes its digest (`denoisingInterfaceDigest`)
 - App library targets exclude what the app project or another tool builds (`icons`, `server`, `Info.plist`, entry files, helpers)
-- Remote requirements take `from:` or `.upToNextMinor(from:)`, the forms `upgrade` moves, and an `exact:` pin stays where it is
+- Remote requirements take `from:` or `.upToNextMinor(from:)`, the forms `upgrade` moves, and `exact:` and `revision:` pins stay where they are
+- Pins at `revision:` hold an upstream fix no tag carries, and return to `from:` at the first tag holding it
 - `traits:` names `.defaults` and each trait no other trait enables through its own `enabledTraits`
 - Manifests state no SwiftPM default: `.xcodeproj` folders, `.xcstrings` and `.xcassets` resources, and empty dependency lists take no row
 
@@ -160,17 +163,18 @@ Package, build, and test settings in force:
 |  [02]   | `.c2x`, `-Xcc -std=c2x`, `-std=c++26`             | `Package.swift`           | Newest C in C and the importer, C++26 in ObjC++        |
 |  [03]   | Prerelease lower bounds, `Experimental` traits    | `Package.swift`           | Beta packages (`Sparkle`), experimental APIs           |
 |  [04]   | `COMPILATION_CACHE_*`, `*_ENABLE_*PREFIX_MAPPING` | `xcode.xcconfig`          | Capped, relocatable compilation cache                  |
-|  [05]   | `ARCHS = arm64`                                   | `xcode.xcconfig`          | Apple silicon alone, where `ARCHS_STANDARD` adds Intel |
-|  [06]   | `SWIFT_OPTIMIZATION_LEVEL[config=Release]`        | `xcode.xcconfig`          | Size-optimized Release builds of every target          |
-|  [07]   | `SWIFT_COMPILATION_MODE`, `SWIFT_CROSS_MODULE_*`  | `app.xcconfig`            | Whole-module and cross-module Release app builds       |
-|  [08]   | `MTL_ENABLE_DEBUG_INFO[config=Debug]`             | `xcode.xcconfig`          | Line tables and sources in Debug metallibs alone       |
-|  [09]   | `ENABLE_ENHANCED_SECURITY`, `app.entitlements`    | `app.xcconfig`            | Hardened heap, read-only dyld, platform restrictions   |
-|  [10]   | `ENABLE_POINTER_AUTHENTICATION = NO`              | `app.xcconfig`            | Plain `arm64`, as arm64e stays closed to outside apps  |
-|  [11]   | `project.xcproj` in place of `project.pbxproj`    | App projects              | Project files `xcprojformatter` formats and Nx reads   |
-|  [12]   | `testInteropMode`                                 | `Rasm-Package.xctestplan` | Strict Swift Testing and XCTest interoperability       |
-|  [13]   | `testTimeoutsEnabled`                             | `Rasm-Package.xctestplan` | Time limits on every test                              |
-|  [14]   | `MTL_DEBUG_LAYER`, `MTL_SHADER_VALIDATION_*`      | `Rasm-Package.xctestplan` | Metal API and Rasm shader checks abort on faults       |
-|  [15]   | Alpha analyzer checkers, `-analyzer-werror`       | `.config/metal.cfg`       | Every MSL analyzer finding fails the check             |
+|  [05]   | `CLANG_DISABLE_CXX_MODULES = NO`                  | `xcode.xcconfig`          | Clang modules in Objective-C++ as in C and Objective-C |
+|  [06]   | `ARCHS = arm64`                                   | `xcode.xcconfig`          | Apple silicon alone, where `ARCHS_STANDARD` adds Intel |
+|  [07]   | `SWIFT_OPTIMIZATION_LEVEL[config=Release]`        | `xcode.xcconfig`          | Size-optimized Release builds of every target          |
+|  [08]   | `SWIFT_COMPILATION_MODE`, `SWIFT_CROSS_MODULE_*`  | `app.xcconfig`            | Whole-module and cross-module Release app builds       |
+|  [09]   | `MTL_ENABLE_DEBUG_INFO[config=Debug]`             | `xcode.xcconfig`          | Line tables and sources in Debug metallibs alone       |
+|  [10]   | `ENABLE_ENHANCED_SECURITY`, `app.entitlements`    | `app.xcconfig`            | Hardened heap, read-only dyld, platform restrictions   |
+|  [11]   | `ENABLE_POINTER_AUTHENTICATION = NO`              | `app.xcconfig`            | Plain `arm64`, as arm64e stays closed to outside apps  |
+|  [12]   | `project.xcproj` in place of `project.pbxproj`    | App projects              | Project files `xcprojformatter` formats and Nx reads   |
+|  [13]   | `testInteropMode`                                 | `Rasm-Package.xctestplan` | Strict Swift Testing and XCTest interoperability       |
+|  [14]   | `testTimeoutsEnabled`                             | `Rasm-Package.xctestplan` | Time limits on every test                              |
+|  [15]   | `MTL_DEBUG_LAYER`, `MTL_SHADER_VALIDATION_*`      | `Rasm-Package.xctestplan` | Metal API and Rasm shader checks abort on faults       |
+|  [16]   | Alpha analyzer checkers, `-analyzer-werror`       | `.config/metal.cfg`       | Every MSL analyzer finding fails the check             |
 
 Layering rules:
 - Swift and linker settings repeat in each manifest and `app.xcconfig`, and a change edits every copy in one commit
@@ -194,7 +198,7 @@ Metal compilation:
 | [INDEX] | [PROJECT]                   | [ROOT]                           | [TARGETS]                                                       |
 | :-----: | :-------------------------- | :------------------------------- | :-------------------------------------------------------------- |
 |  [01]   | `Rasm-Package`              | `.config/xcode/Rasm.xcworkspace` | `build`, `check`, `test`, `upgrade`, `clean`                    |
-|  [02]   | `Relay`, `Rasad`, `Atelier` | App folder                       | `codegen`, `build`, `install`, `pack`, `clean`                  |
+|  [02]   | `Relay`, `Rasad`, `Atelier` | App folder                       | `codegen`, `build`, `check`, `install`, `pack`, `clean`         |
 |  [03]   | Suites on a shader target   | Suite folder                     | `test-host`, with `metadata.host` `metal`                       |
 |  [04]   | Benchmark packages          | Package folder                   | `upgrade`, `clean`                                              |
 |  [05]   | Benchmark executables       | Target folder                    | `build`, `bench`, with `metadata.host` `metal` when Metal-bound |
@@ -223,14 +227,14 @@ Commands:
 - `nx test Rasm-Package` -> runs the root test plan, with optional `-c asan` or `-c tsan`
 - `nx test Rasm-Package -- '-only-testing:<Target>/<Suite>/<test>()'` -> runs one test
 - `nx test-host <Target>Tests` -> runs one suite on a shader target through the default test plan, uncached
-- `nx check Rasm-Package` -> runs `xcodebuild analyze` over schemes building C-family sources, as `@rasm/nx-metal` `check` analyzes shaders
+- `nx check <container>` -> cleans and analyzes each scheme in `$CACHE_DIR/xcode/Analysis`, then runs `swiftlint analyze` over that compiler log
 - `nx build <App>` / `nx build <App> -c release` -> builds the launch configuration, or archives into `.artifacts/swift/<App>/archives/<scheme>/`
 - `nx install <App>` -> archives and installs the app, `-c debug` installing a Debug build
 - `nx bench <benchmark target>` -> runs one gated suite, `-c stacks` recording allocation stacks
 - `nx upgrade Rasm-Package` -> moves catalog lower bounds to the newest tags, prereleases included, and runs `swift package update`
 - Its upgrade then relinks the workspace lock to the root lock, resolves through `xcodebuild`, and runs both clean commands
 - `nx clean Rasm-Package` -> runs `swift package clean` and one `xcodebuild clean` for the workspace, which removes the build folders of every scheme
-- `nx clean <project> -c cache` -> also resets each SwiftPM scratch, and on `Rasm-Package` deletes Xcode DerivedData, CAS, and SourcePackages
+- `nx clean <project> -c cache` -> also resets each SwiftPM scratch, and on `Rasm-Package` deletes the Xcode cache folders
 
 ## [06]-[TESTING]
 
@@ -282,7 +286,7 @@ Add shaders to a target:
 
 Add a C module:
 1. Place the module map and API notes in the module's folder
-2. Add a `.systemLibrary` row for headers alone, or a `.target` with `cSettings: cSettings` for compiled sources, under `[NATIVE]`
+2. Add a `.systemLibrary` row for headers alone, or a `.target` taking `cSettings` and `cxxSettings` for compiled sources, under `[NATIVE]`
 3. Run `nx sync`
 
 Add an app:
@@ -324,12 +328,14 @@ Cases that cost sessions time:
 - `swift build` or `swift test` at the root -> run Nx targets of `Rasm-Package`, as SwiftPM compiles every module again without `xcode.xcconfig`
 - App `.xcodeproj` opened alone -> open `.config/xcode/Rasm.xcworkspace`, as a lone project clones and compiles every package again
 - `xcodebuild` outside the Nix shell -> run inside `flakenv exec`, as package targets lose cache, arch, and Metal rows
-- Concurrent `xcodebuild` runs on one workspace -> Nx serializes access to shared DerivedData
+- Concurrent `xcodebuild` runs on one workspace -> Nx targets take `lockf` locks beside SourcePackages and each DerivedData folder
 - Scheme entries, plan `testTargets`, or workspace `FileRef` edited by hand -> edit `Package.swift` and run `nx sync`
 - Compilation cache missing across DerivedData paths -> keep `{SWIFT,CLANG}_ENABLE_*PREFIX_MAPPING = YES` in `xcode.xcconfig` so CAS stays relocatable
 - C headers parsed as `gnu11` in Swift -> keep `-Xcc -std=c2x` in each manifest reaching C modules and in `app.xcconfig`
 - `unsupported operator in a literal expression` on a raw value -> write the folded literal, as `InferSendableFromCaptures` blocks operators there
 - C++ standard set through `cxxLanguageStandard` -> keep `-std=c++26` in `MacOSSPI` `unsafeFlags`
+- Clang warning in a C-family target -> fix the source, as `silencedWarnings` holds groups that flag correct code alone
+- `argument unused during compilation: '-fmodules-cache-path'` on Objective-C++ -> keep `CLANG_DISABLE_CXX_MODULES = NO`
 - Metal flags in a response file or an input list -> set an `MTL_*` row or a `metal.cfg` line
 - `[target=<Name>]` row with no effect -> name the SwiftPM target (`Effects`), never a product or path
 - Shaders built by `swift build` -> compile under `metal.cfg` alone, so check `MTL_*` effects through Xcode targets

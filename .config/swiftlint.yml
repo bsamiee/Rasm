@@ -7,6 +7,7 @@ strict: true
 # --- [RULES] ----------------------------------------------------------------------------
 
 opt_in_rules: [all]
+analyzer_rules: [all]
 disabled_rules:
     # Layout, spacing, and line breaks belong to `swift-format`
     - attribute_name_spacing
@@ -104,6 +105,7 @@ disabled_rules:
     - raw_value_for_camel_cased_codable_enum
     - required_deinit
     # Ask for a form another owner refuses
+    - explicit_self # redundant_self
     - object_literal # NoPlaygroundLiterals
     - pattern_matching_keywords # UseLetInEveryBoundCaseVariable
     - prefer_nimble # Swift Testing `#expect`
