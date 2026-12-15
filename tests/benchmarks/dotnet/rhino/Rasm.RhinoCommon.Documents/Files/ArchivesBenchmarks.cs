@@ -3,10 +3,9 @@ using System.Globalization;
 using System.Text.Json;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Files;
 
-namespace Rasm.RhinoCommon.Documents.Benchmarks.Persistence;
+namespace Rasm.RhinoCommon.Documents.Benchmarks.Files;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -16,7 +15,7 @@ public sealed record ArchivesCase(string Name, int Objects, ArchivesRegime Regim
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Persistence")]
+[BenchmarkCategory("Files")]
 public class ArchivesBenchmarks {
     private Building? _building;
     private ulong _expected;
@@ -31,23 +30,23 @@ public class ArchivesBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        _building = PersistenceFixtures.Built(Case.Objects, seed: 341u);
-        LanguageExt.HashSet<Guid> broken = PersistenceFixtures.Broken(_building, Case.Regime);
+        _building = ArchiveFixtures.Built(Case.Objects, seed: 341u);
+        LanguageExt.HashSet<Guid> broken = ArchiveFixtures.Broken(_building, Case.Regime);
         ArchiveGraph graph = Graph();
         DigestValidator.Require(Case.Name, graph.Components.VertexCount >= Case.Objects
             && graph.Coverage.Find(RelationKind.OnLayer).IfNone(0) >= Case.Objects
             && graph.Dangling.Count == broken.Count && graph.Dangling.ForAll(static link => link.Kind == RelationKind.UsesMaterial)
             && toHashSet(graph.Dangling.Select(static link => link.Source)) == broken);
-        _expected = DigestValidator.RequireNonZeroDigest(Case.Name, PersistenceFixtures.Digest(graph));
+        _expected = DigestValidator.RequireNonZeroDigest(Case.Name, ArchiveFixtures.Digest(graph));
     }
 
     [Benchmark]
-    public ArchiveGraph Graph() => RhinoBenchHost.Run(Archives.Graph(ProceduralFixtures.Required(_building).Archive));
+    public ArchiveGraph Graph() => RhinoBenchHost.Run(ArchiveGraph.Of(ProceduralFixtures.Required(_building).Archive));
 
     [GlobalCleanup]
     public void Verify() {
         try {
-            DigestValidator.RequireEqual(Case.Name, _expected, PersistenceFixtures.Digest(Graph()));
+            DigestValidator.RequireEqual(Case.Name, _expected, ArchiveFixtures.Digest(Graph()));
         } finally {
             _building?.Archive.Dispose();
         }

@@ -1,34 +1,14 @@
 using QuikGraph;
-using Rasm.RhinoCommon.Document.Files;
-using Rasm.RhinoCommon.Document.Tables;
-using Rhino;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Tables;
 using Rhino.DocObjects;
 using Rhino.FileIO;
 
-namespace Rasm.RhinoCommon.Persistence;
+namespace Rasm.RhinoCommon.Documents.Files;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[RegularUnion(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public abstract partial record ArchiveSource {
-    public sealed record Located(InputPath Path, File3dm.TableTypeFilter Tables, File3dm.ObjectTypeFilter Objects) : ArchiveSource {
-        internal override IO<ArchiveRead> Open()
-            => IO.lift(Fin<ArchiveRead> () => File3dm.ReadWithLog(Path, Tables, Objects, out string log) is { } model
-                ? new ArchiveRead(model, Conversions.Present(log))
-                : Fault.Of(RhinoReason.Unreadable, Path, inner: Error.New(log)));
-    }
-
-    public sealed record Buffered(Arr<byte> Bytes) : ArchiveSource {
-        internal override IO<ArchiveRead> Open()
-            => IO.lift(() => Conversions.Required(File3dm.FromByteArray([.. Bytes])).Map(static model => new ArchiveRead(model, None)));
-    }
-
-    internal abstract IO<ArchiveRead> Open();
-}
-
-public sealed record ArchiveRead(File3dm Model, Option<string> Log);
-
-[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[SmartEnum]
 public sealed partial class RelationKind {
     public static readonly RelationKind OnLayer = new(ModelComponentType.Layer);
     public static readonly RelationKind UsesMaterial = new(ModelComponentType.Material);
@@ -49,47 +29,32 @@ public sealed record ComponentRelation(ComponentIdentity Source, ComponentIdenti
 
 public sealed record DanglingLink(Guid Source, RelationKind Kind, Either<int, Guid> Reference);
 
+public sealed record ArchiveDiff(HashSet<ComponentIdentity> Added, HashSet<ComponentIdentity> Removed, HashSet<ComponentRelation> Linked, HashSet<ComponentRelation> Unlinked);
+
 public sealed record ArchiveGraph(IBidirectionalGraph<ComponentIdentity, ComponentRelation> Components, Seq<DanglingLink> Dangling, HashMap<Guid, string> Sources) {
     private static readonly FrozenSet<ModelComponentType> s_targets = RelationKind.Items.Select(static kind => kind.Target).ToFrozenSet();
 
-    public Seq<ComponentIdentity> Unreferenced
-        => toSeq(Components.Vertices.Where(vertex => s_targets.Contains(vertex.Type) && Components.IsInEdgesEmpty(vertex))).Strict();
+    // --- [MEASURES]
 
-    public HashMap<RelationKind, int> Coverage
-        => LanguageExt.HashMap.createRange(Components.Edges.CountBy(static edge => edge.Kind));
-}
+    public Seq<ComponentIdentity> Unreferenced => toSeq(Components.Vertices.Where(vertex => s_targets.Contains(vertex.Type) && Components.IsInEdgesEmpty(vertex))).Strict();
 
-public sealed record ObjectFinding(Guid Id, Option<string> Log);
+    public HashMap<RelationKind, int> Coverage => LanguageExt.HashMap.createRange(Components.Edges.CountBy(static edge => edge.Kind));
 
-public sealed record ArchiveDiff(
-    HashSet<ComponentIdentity> Added,
-    HashSet<ComponentIdentity> Removed,
-    HashSet<ComponentRelation> Linked,
-    HashSet<ComponentRelation> Unlinked) {
-    public static ArchiveDiff Of(ArchiveGraph before, ArchiveGraph after)
+    public ArchiveDiff Since(ArchiveGraph earlier)
         => new(
-            toHashSet(after.Components.Vertices.Where(vertex => !before.Components.ContainsVertex(vertex))),
-            toHashSet(before.Components.Vertices.Where(vertex => !after.Components.ContainsVertex(vertex))),
-            toHashSet(after.Components.Edges.Where(edge => !before.Components.ContainsEdge(edge))),
-            toHashSet(before.Components.Edges.Where(edge => !after.Components.ContainsEdge(edge))));
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Archives {
-
-    // --- [SCOPES]
-
-    public static IO<T> Read<T>(ArchiveSource source, Func<ArchiveRead, IO<T>> body)
-        => use(source.Open(), static read => IO.lift(read.Model.Dispose)).Bind(body).Bracket();
+            toHashSet(Components.Vertices.Where(vertex => !earlier.Components.ContainsVertex(vertex))),
+            toHashSet(earlier.Components.Vertices.Where(vertex => !Components.ContainsVertex(vertex))),
+            toHashSet(Components.Edges.Where(edge => !earlier.Components.ContainsEdge(edge))),
+            toHashSet(earlier.Components.Edges.Where(edge => !Components.ContainsEdge(edge))));
 
     // --- [READS]
 
-    public static IO<ArchiveGraph> Graph(File3dm archive)
+    public static IO<ArchiveGraph> Of(File3dm model)
         => from rows in IO.lift(() => Seq<System.Collections.Generic.IEnumerable<ModelComponent>>(
-                   archive.AllLayers, archive.AllMaterials, archive.AllLinetypes, archive.AllHatchPatterns, archive.AllDimStyles, archive.AllGroups, archive.AllInstanceDefinitions, archive.Objects)
+                   model.AllLayers, model.AllMaterials, model.AllLinetypes, model.AllHatchPatterns, model.AllDimStyles, model.AllGroups, model.AllInstanceDefinitions, model.Objects)
                .SelectMany(static table => Conversions.Rows(table))
-               .Select(static row => (Identity: ComponentIdentity.Of(row), row.Index, row.IsSystemComponent, Links: Links(row), Source: Source(row))).ToArray())
+               .Select(static row => (Identity: ComponentIdentity.Of(row), row.Index, row.IsSystemComponent, Links: Links(row), Source: Source(row)))
+               .ToArray())
            let vertices = rows.Where(static row => !row.IsSystemComponent).ToArray()
            let byId = vertices.ToLookup(static row => row.Identity.Id, static row => row.Identity)
            let byIndex = vertices.ToLookup(static row => (row.Identity.Type, row.Index), static row => row.Identity)
@@ -100,36 +65,10 @@ public static class Archives {
                        Right: id => byId[id].FirstOrDefault(found => found.Type == link.Kind.Target)))
                    select new ComponentRelation(source, target, link.Kind)).ToEither(link)).ToArray()).PartitionSequence()
            let edges = links.Rights.ToLookup(static edge => edge.Source)
-           select new ArchiveGraph(vertices.Select(static row => row.Identity).ToBidirectionalGraph(vertex => edges[vertex], allowParallelEdges: true), links.Lefts, toHashMap(toSeq(rows).Choose(static row => row.Source)));
-
-    public static IO<Transform> Scaling(File3dm archive, RhinoDoc doc)
-        => IO.lift(() => Conversions.Required(Conversions.Present(LengthUnit.Scale(archive.Settings.ModelUnits, doc.ModelUnits)).Filter(static scale => scale > 0d))
-            .Map(static scale => Transform.Scale(Point3d.Origin, scale)));
-
-    public static IO<Seq<ObjectFinding>> Verify(File3dm archive)
-        => IO.lift(() => Conversions.Rows(archive.Objects).Choose(static item => item.Geometry switch {
-            null => Some(new ObjectFinding(item.Id, None)),
-            var geometry => geometry.IsValidWithLog(out string log) ? None : Some(new ObjectFinding(item.Id, Some(log))),
-        }).Strict());
-
-    // --- [WRITES]
-
-    public static IO<Unit> Embed(File3dm archive, InputPath path)
-        => Products.Accepted(() => archive.EmbeddedFiles.Add(path));
-
-    public static IO<Seq<OutputPath>> Extract(File3dm archive, string folder)
-        => from candidates in IO.lift(() => Conversions.Rows(archive.EmbeddedFiles)
-            .Traverse(file => OutputPath.Of(Path.Join(folder, Path.GetFileName(file.Filename.Replace('\\', Path.AltDirectorySeparatorChar)))).Map(path => (File: file, Path: path)))
-            .As())
-           from rows in IO.lift(Conversions.Unique(candidates, static row => (string)row.Path, StringComparer.OrdinalIgnoreCase))
-           from saved in IO.lift(Products.Each(rows, static (row, index) => Fault.Unless(row.File.SaveToFile(row.Path), RhinoReason.Unwritable, (string)row.Path, index)))
-           select rows.Map(static row => row.Path);
-
-    public static IO<StepOutcome> Persist(File3dm archive, OutputPath path, File3dmWriteOptions options)
-        => StepOutcome.Write(path, target => IO.lift(() =>
-            archive.WriteWithLog(target, options, out string log) ? Fin.Succ(unit) : Fault.Of(RhinoReason.Unwritable, target, inner: Error.New(log))));
-
-    // --- [REFERENCES]
+           select new ArchiveGraph(
+               vertices.Select(static row => row.Identity).ToBidirectionalGraph(vertex => edges[vertex], allowParallelEdges: true),
+               links.Lefts,
+               toHashMap(toSeq(rows).Choose(static row => row.Source)));
 
     private static Seq<DanglingLink> Links(ModelComponent component)
         => component switch {

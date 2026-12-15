@@ -1,14 +1,13 @@
 using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Files;
 
-namespace Rasm.RhinoCommon.Documents.Benchmarks.Persistence;
+namespace Rasm.RhinoCommon.Documents.Benchmarks.Files;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Persistence")]
+[BenchmarkCategory("Files")]
 public class ArchiveDiffBenchmarks {
     private const int Objects = 10_000;
     private ArchiveGraph? _before;
@@ -20,25 +19,25 @@ public class ArchiveDiffBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        Building building = PersistenceFixtures.Built(Objects, seed: 342u);
+        Building building = ArchiveFixtures.Built(Objects, seed: 342u);
         using (building.Archive) {
-            _before = RhinoBenchHost.Run(Archives.Graph(building.Archive));
+            _before = RhinoBenchHost.Run(ArchiveGraph.Of(building.Archive));
             Seq<Guid> removed = toSeq(building.Archive.Objects.Where(static held => !held.Attributes.IsInstanceDefinitionObject)
                 .Take(Changed).Select(static held => held.Id)).Strict();
             DigestValidator.RequireEqual(Label, Changed, building.Archive.Objects.Delete(removed));
-            _changes = (toHashSet(PersistenceFixtures.Placed(building, Changed, start: Objects, seed: 343u)), toHashSet(removed));
-            _after = RhinoBenchHost.Run(Archives.Graph(building.Archive));
+            _changes = (toHashSet(ArchiveFixtures.Placed(building, Changed, start: Objects, seed: 343u)), toHashSet(removed));
+            _after = RhinoBenchHost.Run(ArchiveGraph.Of(building.Archive));
         }
 
         Verify();
     }
 
     [Benchmark]
-    public ArchiveDiff Of() => ArchiveDiff.Of(ProceduralFixtures.Required(_before), ProceduralFixtures.Required(_after));
+    public ArchiveDiff Since() => ProceduralFixtures.Required(_after).Since(ProceduralFixtures.Required(_before));
 
     [GlobalCleanup]
     public void Verify() {
-        ArchiveDiff diff = Of();
+        ArchiveDiff diff = Since();
         DigestValidator.Require(Label, toHashSet(diff.Added.Select(static entry => entry.Id)) == _changes.Added
             && toHashSet(diff.Removed.Select(static entry => entry.Id)) == _changes.Removed
             && toHashSet(diff.Linked.Select(static edge => edge.Source.Id)) == _changes.Added

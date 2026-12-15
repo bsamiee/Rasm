@@ -1,12 +1,11 @@
 using System.Drawing;
 using System.Globalization;
 using Rasm.Benchmarking;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Files;
 using Rhino.DocObjects;
 using Rhino.FileIO;
 
-namespace Rasm.RhinoCommon.Documents.Benchmarks.Persistence;
+namespace Rasm.RhinoCommon.Documents.Benchmarks.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,7 +20,7 @@ internal sealed record Building(File3dm Archive, Seq<int> Layers, Seq<int> Mater
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class PersistenceFixtures {
+internal static class ArchiveFixtures {
     private const int Storeys = 8;
     private static readonly Seq<string> s_systems = ["Walls", "Slabs", "Doors", "Windows", "Furniture"];
 

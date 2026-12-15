@@ -4,11 +4,11 @@ using Rasm.RhinoCommon.Documents.Contents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 
-namespace Rasm.RhinoCommon.Documents.Benchmarks.Objects;
+namespace Rasm.RhinoCommon.Documents.Benchmarks.Contents;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Objects")]
+[BenchmarkCategory("Contents")]
 public class DocumentStatisticsBenchmarks {
     private RhinoDoc? _document;
     private SceneSummary? _summary;
