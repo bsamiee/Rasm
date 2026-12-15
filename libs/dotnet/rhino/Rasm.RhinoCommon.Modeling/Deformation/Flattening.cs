@@ -57,7 +57,7 @@ public sealed record Squishing {
     public Option<SquishSprings> Springs { get; init; }
 
     internal IO<SquishParameters> Parameters
-        => from parameters in Products.Acquired(IO.lift(static () => new SquishParameters()))
+        => from parameters in Products.Acquired(IO.lift(static () => SquishParameters.Default))
            from applied in IO.lift(() => Seq(
                    Algorithm.Map<Action<SquishParameters>>(static value => held => held.Algorithm = value),
                    PreserveTopology.Map<Action<SquishParameters>>(static value => held => held.PreserveTopology = value),
@@ -81,14 +81,14 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
     // --- [OPERATIONS]
 
     public IO<FlatShapes> Run(Conditions conditions, FlatteningSubject subject)
-        => this switch {
+        => Products.OnGeometry([subject.Source, .. subject.Marks], this switch {
             Unrolled { Explode: var explode } => explode.Match(
                 Some: gap => IO.lift(Fault.Unless(gap is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, gap)).Bind(_ => Unrolls(conditions.Tolerances, subject, explode)),
                 None: () => IO.lift(static () => Fault.Unless(RhinoDoc.ActiveDoc is not null, RhinoReason.Missing, nameof(RhinoDoc.ActiveDoc)))
                     .Bind(_ => Unrolls(conditions.Tolerances, subject, explode)).OnMainThread),
             Squished { Settings: var settings } => Squishes(settings, subject),
             Restored => Restores(subject),
-        };
+        });
 
     private static IO<FlatShapes> Unrolls(Tolerances tolerances, FlatteningSubject subject, Option<double> explode)
         => (from unroller in IO.lift(() => subject.Source switch {

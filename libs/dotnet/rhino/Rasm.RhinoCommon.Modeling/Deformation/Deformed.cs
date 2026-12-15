@@ -50,24 +50,28 @@ public sealed record Transformed<T>(Transform By) : GeometryEdit<T> where T : Ge
 }
 
 public sealed record Smoothing(double Factor) {
-    public (bool X, bool Y, bool Z) Axes { get; init; } = (true, true, true);
+    public bool X { get; init; } = true;
+
+    public bool Y { get; init; } = true;
+
+    public bool Z { get; init; } = true;
 
     public bool FixBoundaries { get; init; } = true;
 
-    public SmoothingCoordinateSystem Coordinates { get; init; } = SmoothingCoordinateSystem.World;
+    public SmoothingCoordinateSystem CoordinateSystem { get; init; }
 
     public Plane Plane { get; init; } = Plane.WorldXY;
 
     public Step<Curve> Curves
-        => Step.Then<Curve>(curve => Products.Retained(curve, Products.Of(() => curve.Smooth(Factor, Axes.X, Axes.Y, Axes.Z, FixBoundaries, Coordinates, Plane))));
+        => Step.Then<Curve>(curve => Products.Retained(curve, Products.Of(() => curve.Smooth(Factor, X, Y, Z, FixBoundaries, CoordinateSystem, Plane))));
 
     public Step<Surface> Surfaces
-        => Step.Then<Surface>(surface => Products.Retained(surface, Products.Of(() => surface.Smooth(Factor, Axes.X, Axes.Y, Axes.Z, FixBoundaries, Coordinates, Plane))));
+        => Step.Then<Surface>(surface => Products.Retained(surface, Products.Of(() => surface.Smooth(Factor, X, Y, Z, FixBoundaries, CoordinateSystem, Plane))));
 
     public Step<Mesh> Meshes(int iterations, Seq<int> vertices)
         => vertices.IsEmpty
-            ? Step.Of<Mesh>(mesh => mesh.Smooth(Factor, iterations, Axes.X, Axes.Y, Axes.Z, FixBoundaries, Coordinates, Plane))
-            : Step.At<Mesh>(ComponentIndexType.MeshVertex, vertices, (mesh, held) => mesh.Smooth(held, Factor, iterations, Axes.X, Axes.Y, Axes.Z, FixBoundaries, Coordinates, Plane));
+            ? Step.Of<Mesh>(mesh => mesh.Smooth(Factor, iterations, X, Y, Z, FixBoundaries, CoordinateSystem, Plane))
+            : Step.At<Mesh>(ComponentIndexType.MeshVertex, vertices, (mesh, held) => mesh.Smooth(held, Factor, iterations, X, Y, Z, FixBoundaries, CoordinateSystem, Plane));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

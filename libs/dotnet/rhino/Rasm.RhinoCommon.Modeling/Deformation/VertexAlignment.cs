@@ -27,14 +27,14 @@ public sealed record VertexAlignment : IOperation<Seq<GeometryBase>, AlignedShap
 
     public IO<AlignedShapes> Run(Conditions conditions, Seq<GeometryBase> subjects)
         => Products.OnGeometry(subjects,
-            (from supported in IO.lift(() => Products.Each(subjects, static (subject, index) =>
-                 Fault.Unless(VertexAligner.SupportsGeometry(subject), RhinoReason.Mismatched, subject.ObjectType, index)))
-             from listed in IO.lift(() => Fault.Unless(Vertices.IsEmpty || Vertices.Count == subjects.Count, RhinoReason.Mismatched, (Vertices.Count, subjects.Count)))
+            (from accepted in IO.lift(() => (
+                     Products.Each(subjects, static (subject, index) => Fault.Unless(VertexAligner.SupportsGeometry(subject), RhinoReason.Mismatched, subject.ObjectType, index)),
+                     Fault.Unless(Vertices.IsEmpty || Vertices.Count == subjects.Count, RhinoReason.Mismatched, (Vertices.Count, subjects.Count)))
+                 .Apply(static (_, _) => unit).As())
              from copies in Products.Transfer(subjects.Map(static subject => Products.Copied(subject)))
              from moved in (Distance || Suggested(copies)).Match(
-                 Some: distance => IO.lift(() => Vertices.IsEmpty
-                     ? VertexAligner.Align(copies, distance, OnlyNaked, Average)
-                     : VertexAligner.Align(copies, distance, OnlyNaked, Average, Vertices.Map(static row => row.ToArray()))).Bind(static count => count switch {
+                 Some: distance => IO.lift(() => VertexAligner.Align(copies, distance, OnlyNaked, Average, Vertices.IsEmpty ? null : Vertices.Map(static row => row.ToArray())))
+                     .Bind(static count => count switch {
                          >= 0 => IO.pure(count),
                          _ => IO.fail<int>(Fault.Of(RhinoReason.Declined, count)),
                      }),

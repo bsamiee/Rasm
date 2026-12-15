@@ -149,32 +149,31 @@ public closed record Morph {
     // --- [APPLICATION]
 
     public unsafe IO<Seq<Point3d>> Points(Conditions conditions, Seq<Point3d> points)
-        => Products.OnGeometry(Guides, Made(conditions).Bind(built => built switch {
-            Built.Space { Value: var space } when Native.Available && NativeMorph.Pointer(space) is not 0 => IO.lift(() => Moved(space, Settings(conditions), points,
-                static first => new() { kind = rasm_rhino_morph_subject_kind.points, data = new() { points = (Point3d*)first } }, index => points[index])),
-            Built.Space { Value: var space } => IO.lift(() => points.Map(PointMorph.Mapping(space)).Strict()),
-            Built.Controlled => IO.fail<Seq<Point3d>>(Fault.Of(RhinoReason.Unavailable, this)),
-        }).Bracket());
+        => Mapped(conditions, points, static first => new() { kind = rasm_rhino_morph_subject_kind.points, data = new() { points = (Point3d*)first } },
+            (space, _) => points.Map(PointMorph.Mapping(space)).Strict());
 
     public unsafe IO<Seq<Plane>> Planes(Conditions conditions, Seq<Plane> planes)
-        => Products.OnGeometry(Guides, Made(conditions).Bind(built => built switch {
-            Built.Space { Value: var space } when Native.Available && NativeMorph.Pointer(space) is not 0 => IO.lift(() => Moved(space, Settings(conditions), planes,
-                static first => new() { kind = rasm_rhino_morph_subject_kind.planes, data = new() { planes = (Plane*)first } }, index => planes[index])),
-            Built.Space { Value: var space } => IO.lift(() => Products.Each(planes, (plane, index) =>
-                PointMorph.Apply(space, Settings(conditions), configured => configured.Morph(ref plane), plane, index).Map(_ => plane))),
-            Built.Controlled => IO.fail<Seq<Plane>>(Fault.Of(RhinoReason.Unavailable, this)),
-        }).Bracket());
+        => Mapped(conditions, planes, static first => new() { kind = rasm_rhino_morph_subject_kind.planes, data = new() { planes = (Plane*)first } },
+            (space, settings) => Products.Each(planes, (plane, index) => PointMorph.Apply(space, settings, configured => configured.Morph(ref plane), plane, index).Map(_ => plane)));
 
     internal unsafe IO<Unit> Applied(Conditions conditions, Seq<GeometryBase> staged)
         => Made(conditions).Bind(built => built switch {
             Built.Controlled { Value: var control } => Controlled(control, Settings(conditions), staged),
-            Built.Space { Value: var space } when Native.Available && NativeMorph.Pointer(space) is not 0 => IO.lift(() => Moved(space, Settings(conditions),
+            Built.Space { Value: var space } when NativeMorph.Pointer(space) is not 0 => IO.lift(() => Moved(space, Settings(conditions),
                 staged.Map(static geometry => Interop.NativeGeometryNonConstPointer(geometry)),
                 static first => new() { kind = rasm_rhino_morph_subject_kind.geometries, data = new() { geometries = (void**)first } }, index => staged[index].ObjectType)
                 .Map(static _ => unit)),
             Built.Space { Value: var space } => IO.lift(() => Products.Each(staged, (geometry, index) =>
                 PointMorph.Apply(space, Settings(conditions), configured => configured.Morph(geometry), geometry.ObjectType, index)).Map(static _ => unit)),
         }).Bracket();
+
+    private IO<Seq<T>> Mapped<T>(
+        Conditions conditions, Seq<T> values, Func<nint, rasm_rhino_morph_subjects> subjects, Func<SpaceMorph, rasm_rhino_morph_settings, Fin<Seq<T>>> managed) where T : unmanaged
+        => Products.OnGeometry(Guides, Made(conditions).Bind(built => built switch {
+            Built.Space { Value: var space } when NativeMorph.Pointer(space) is not 0 => IO.lift(() => Moved(space, Settings(conditions), values, subjects, index => values[index])),
+            Built.Space { Value: var space } => IO.lift(() => managed(space, Settings(conditions))),
+            Built.Controlled => IO.fail<Seq<T>>(Fault.Of(RhinoReason.Unavailable, this)),
+        }).Bracket());
 
     private static unsafe Fin<Seq<T>> Moved<T>(
         SpaceMorph morph, rasm_rhino_morph_settings settings, Seq<T> values, Func<nint, rasm_rhino_morph_subjects> subjects, Func<int, object> subject) where T : unmanaged {
@@ -272,13 +271,13 @@ public closed record Morph {
                 Built.Controlled => IO.fail<SpaceMorph>(Fault.Of(RhinoReason.Unavailable, part)),
             })))
                 .Bind(parts => iff(
-                    IO.lift(() => Native.Available && parts.ForAll(static part => NativeMorph.Pointer(part) is not 0)),
+                    IO.lift(() => parts is not [] && parts.ForAll(static part => NativeMorph.Pointer(part) is not 0)),
                     IO.lift(() => Pinned(parts.Map(NativeMorph.Pointer))).Bind(handles => Natively(sequence, new() {
                         kind = rasm_rhino_morph_kind.sequence,
                         source = new() { sequence = new() { morphs = (void**)handles.Address, count = (nuint)handles.Held.Length } },
                     }, parts, handles.Held)),
-                    IO.pure<Built>(new Built.Space(new PointMorph(parts.Map(PointMorph.Mapping)
-                        .Fold<Func<Point3d, Point3d>>(static point => point, static (composed, next) => point => next(composed(point))))))).As()),
+                    IO.lift(() => parts.Map(PointMorph.Mapping).Strict())
+                        .Map(static Built (maps) => new Built.Space(new PointMorph(point => maps.Fold(point, static (at, map) => map(at)))))).As()),
         };
 
 private static IO<Built> Hosted<TMorph>(Func<TMorph> create, Func<TMorph, bool> valid, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
@@ -286,10 +285,7 @@ private static IO<Built> Hosted<TMorph>(Func<TMorph> create, Func<TMorph, bool> 
     => Products.Acquired(IO.lift(create)).Bind(morph => Products.Accepted(() => valid(morph), member, line).Map(Built (_) => new Built.Space(morph)));
 
 private static IO<Built> Natively(object subject, rasm_rhino_morph_definition definition, Seq<SpaceMorph> parts, params ReadOnlySpan<object?> held)
-    => iff(
-        IO.lift(static () => Native.Available),
-        NativeMorph.Create(subject, definition, parts, held).Map(static Built (morph) => new Built.Space(morph)),
-        IO.fail<Built>(Fault.Of(RhinoReason.Unavailable, subject))).As();
+    => NativeMorph.Create(subject, definition, parts, held).Map(static Built (morph) => new Built.Space(morph));
 
 private static unsafe (T[] Held, nint Address) Pinned<T>(Seq<T> values) where T : unmanaged {
     T[] held = GC.AllocateUninitializedArray<T>(values.Count, pinned: true);
@@ -331,19 +327,17 @@ internal sealed unsafe class NativeMorph : SpaceMorph, IDisposable {
     // --- [POINTERS]
 
     internal static nint Pointer(SpaceMorph morph)
-        => morph switch {
-            NativeMorph { _owned.IsClosed: false } native => native._owned.DangerousGetHandle(),
-            NativeMorph => 0,
-            _ when morph.GetType().Assembly != typeof(SpaceMorph).Assembly => 0,
-            BendSpaceMorph bend => m_space_morph(bend),
-            FlowSpaceMorph flow => m_space_morph(flow),
-            MaelstromSpaceMorph maelstrom => m_space_morph(maelstrom),
-            MeshCageMorph cage => m_space_morph(cage),
-            SplopSpaceMorph splop => m_space_morph(splop),
-            SporphSpaceMorph sporph => m_space_morph(sporph),
-            StretchSpaceMorph stretch => m_space_morph(stretch),
-            TaperSpaceMorph taper => m_space_morph(taper),
-            TwistSpaceMorph twist => m_space_morph(twist),
+        => (Native.Available, morph, Hosted: morph.GetType().Assembly == typeof(SpaceMorph).Assembly) switch {
+            (true, NativeMorph { _owned.IsClosed: false } native, _) => native._owned.DangerousGetHandle(),
+            (true, BendSpaceMorph bend, Hosted: true) => m_space_morph(bend),
+            (true, FlowSpaceMorph flow, Hosted: true) => m_space_morph(flow),
+            (true, MaelstromSpaceMorph maelstrom, Hosted: true) => m_space_morph(maelstrom),
+            (true, MeshCageMorph cage, Hosted: true) => m_space_morph(cage),
+            (true, SplopSpaceMorph splop, Hosted: true) => m_space_morph(splop),
+            (true, SporphSpaceMorph sporph, Hosted: true) => m_space_morph(sporph),
+            (true, StretchSpaceMorph stretch, Hosted: true) => m_space_morph(stretch),
+            (true, TaperSpaceMorph taper, Hosted: true) => m_space_morph(taper),
+            (true, TwistSpaceMorph twist, Hosted: true) => m_space_morph(twist),
             _ => 0,
         };
 
