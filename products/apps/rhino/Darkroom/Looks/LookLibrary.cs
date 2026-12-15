@@ -11,6 +11,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Settings;
+using Rasm.Telemetry;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rhino;
@@ -35,7 +36,7 @@ internal closed record Look(Guid Id, string Name, LookPlace Place) {
             Stack { Effects: var effects } => EffectChain.Validated(effects.Effects.Map(effect => Matching(stack, effect).Map(held => Kept(effect, held)).IfNone(effect)), effects.Unread),
             Single { Effect: var effect } => Matching(stack, effect).Match(
                 Some: held => stack.Applied(new EffectEdit.Replace(Kept(effect, held) with { Id = held.Id, On = held.On, Mix = held.Mix })),
-                None: () => stack.Applied(new EffectEdit.Insert(effect))),
+                None: () => stack.Applied(new EffectEdit.Insert(effect, stack.Effects.TakeWhile(held => held.Kind.Stage <= effect.Kind.Stage).Count))),
         };
 
     private static Option<Effect> Matching(EffectChain stack, Effect effect) => stack.Effects.Find(held => held.Kind.StateType == effect.Kind.StateType);
@@ -122,10 +123,8 @@ internal sealed record LookLibrary(Seq<Look> Looks) {
             .Bind(Validated);
 
     private static Fin<Seq<Look>> Edited(Seq<Look> looks, Guid id, Func<Look, Option<Look>> change)
-        => looks.Exists(look => look.Id == id) switch {
-            true => looks.Choose(look => (look.Id == id) switch { true => change(look), false => Some(look) }),
-            false => Fault.Of(DarkroomReason.Missing, id),
-        };
+        => guard<Error>(looks.Exists(look => look.Id == id), () => Fault.Of(DarkroomReason.Missing, id)).ToFin()
+            .Map(_ => looks.Choose(look => Some(look).Filter(held => held.Id != id) || change(look)));
 
     // --- [READS]
 

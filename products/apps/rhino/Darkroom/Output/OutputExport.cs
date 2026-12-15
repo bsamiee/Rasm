@@ -18,6 +18,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.UI.Editing.Properties;
@@ -57,7 +58,7 @@ internal sealed record LegendChoice([property: Range(-24f, 0f)] float Low = -16f
 
 internal closed record OutputExport {
     internal sealed record Lut(EffectLut Table) : OutputExport;
-    internal sealed record StMap(PixelExtent Extent) : OutputExport;
+    internal sealed record StMap : OutputExport;
     internal sealed record Reference(ReferenceChoice Choice) : OutputExport;
     internal sealed record Legend(LegendChoice Choice) : OutputExport;
 
@@ -82,7 +83,8 @@ internal closed record OutputExport {
                 from metadata in OutputTarget.Metadata(doc)
                 from encode in IO.lift(table.Format.Encode(baked, metadata.Software, metadata))
                 select encode),
-            StMap { Extent: var extent } => Filed(doc,
+            StMap => Filed(doc,
+                from extent in Framed(doc)
                 from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
                 let lens = stack.Effects.Choose(static effect => Optional(effect as Effect<LensProfile>).Map(static held => held.State)).Head.IfNone(LensProfile.Default)
                 from view in new CameraSource.Rendered().Read(doc)
@@ -125,22 +127,23 @@ internal closed record OutputExport {
     // --- [COMMANDS]
 
     public static Seq<CommandDefinition> Commands { get; } = [
-        Asked("DarkroomExportLut", "LUT to export", static _ => IO.pure(new EffectLut()), static table => new Lut(table)),
-        Asked("DarkroomExportStMap", "ST map to export", static doc => Framed(doc).Map(static extent => new StMap(extent)), static map => map),
-        Asked("DarkroomExportReference", "Reference image to export", static _ => IO.pure(new ReferenceChoice(ReferencePreset.Softbox)), static choice => new Reference(choice)),
-        Asked("DarkroomFalseColorLegend", "False color legend", static _ => IO.pure(new LegendChoice()), static choice => new Legend(choice)),
+        Asked("DarkroomExportLut", "LUT to export", new EffectLut(), static table => new Lut(table)),
+        Asked("DarkroomExportStMap", "ST map to export", new StMap(), static map => map),
+        Asked("DarkroomExportReference", "Reference image to export", new ReferenceChoice(ReferencePreset.Softbox), static choice => new Reference(choice)),
+        Asked("DarkroomFalseColorLegend", "False color legend", new LegendChoice(), static choice => new Legend(choice)),
     ];
 
-    private static CommandDefinition Asked<TChoice>(string name, string prompt, Func<RhinoDoc, IO<TChoice>> fallback, Func<TChoice, OutputExport> export) where TChoice : notnull
-        => new(name, new CommandInput.Document(run =>
-            from start in fallback(run.Document)
-            let stored = run.Stored(Property.Derived<TChoice>(), start)
-            from held in stored.Read
-            from chosen in new Stages<TChoice, TChoice>(held, choice => Prompt.Of(
-                    prompt, new ValueRequest<Unit>(new Domain<Unit>.Any()), (Entered<Unit> _) => IO.pure<StageStep<TChoice, TChoice>>(new StageStep<TChoice, TChoice>.Done(choice))) with {
-                Accepts = new() { Nothing = new NothingEntry<StageStep<TChoice, TChoice>>(None, IO.pure<StageStep<TChoice, TChoice>>(new StageStep<TChoice, TChoice>.Done(choice))) },
-            }) { Properties = Property.Derived<TChoice>() }.Ask(run.Document)
-            from kept in stored.Write(chosen)
-            from ran in export(chosen).Run(run.Document)
-            select ran));
+    private static CommandDefinition Asked<TChoice>(string name, string prompt, TChoice fallback, Func<TChoice, OutputExport> export) where TChoice : notnull
+        => new(name, new CommandInput.Document(run => {
+            Seq<Property<TChoice>> properties = Property.Derived<TChoice>();
+            Preference<TChoice> stored = run.Stored(properties, fallback);
+            return from held in stored.Read
+                   from chosen in new Stages<TChoice, TChoice>(held, choice => Prompt.Of(
+                           prompt, new ValueRequest<Unit>(new Domain<Unit>.Any()), (Entered<Unit> _) => IO.pure<StageStep<TChoice, TChoice>>(new StageStep<TChoice, TChoice>.Done(choice))) with {
+                       Accepts = new() { Nothing = new NothingEntry<StageStep<TChoice, TChoice>>(None, IO.pure<StageStep<TChoice, TChoice>>(new StageStep<TChoice, TChoice>.Done(choice))) },
+                   }) { Properties = properties }.Ask(run.Document)
+                   from kept in stored.Write(chosen)
+                   from ran in export(chosen).Run(run.Document)
+                   select ran;
+        }));
 }

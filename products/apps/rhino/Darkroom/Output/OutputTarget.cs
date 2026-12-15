@@ -111,20 +111,24 @@ internal closed record OutputTarget {
     // --- [FILES]
 
     public IO<StagedFile> Staged(TakeFrame frame, EffectChain stack, Seq<NamePart> parts = default)
-        => IO.pure(frame.Session.Frame.Staged((this switch {
-        Png { Alpha: var alpha } => Encoded(frame, Rendered(frame, stack, OutputDepth.UInt8).Map(ImageFile (rendered) =>
-            new ImageFile.Raster(rendered.Frame, alpha, new RasterCodec.Png(Wide: false)))),
-        Tiff { Depth: var depth, Alpha: var alpha } => Encoded(frame, Fitted(Tiff.Depths, depth).Bind(_ => Rendered(frame, stack, depth)).Map(ImageFile (rendered) =>
-            new ImageFile.Tiff(rendered.Frame, depth, alpha))),
+        => IO.pure(frame.Session.Frame.Staged(Saved(frame, stack) with { Parts = parts }).Head);
+
+    private FrameSave Saved(TakeFrame frame, EffectChain stack)
+        => this switch {
+        Png { Alpha: var alpha } => Encoded(frame,
+            Rendered(frame, stack, OutputDepth.UInt8).Map(ImageFile (rendered) => new ImageFile.Raster(rendered.Frame, alpha, new RasterCodec.Png(Wide: false)))),
+        Tiff { Depth: var depth, Alpha: var alpha } => Encoded(frame,
+            from fitted in Fitted(Tiff.Depths, depth)
+            from rendered in Rendered(frame, stack, depth)
+            select (ImageFile)new ImageFile.Tiff(rendered.Frame, depth, alpha)),
         Exr exr => Encoded(frame,
             from fitted in Fitted(Exr.Depths, exr.Depth)
             from rendered in Rendered(frame, stack, exr.Depth)
             from layers in exr.Reader.Match(
                 Some: reader => new FrameLayers(frame.Document, frame.Camera) {
-                    Naming = reader.Naming, ViewSpace = reader.View, Position = exr.Position, Mattes = exr.Mattes, Region = frame.Session.DataWindow, Working = rendered.Run.Working,
-                }
-                    .Read(frame.Session.Frame)
-                    .Map(planes => reader.Naming.Beauty(rendered.Frame, exr.Alpha).Cons(planes)),
+                    Naming = reader.Naming, ViewSpace = reader.View, Position = exr.Position, Mattes = exr.Mattes,
+                    Region = frame.Session.DataWindow, Working = rendered.Run.Working,
+                }.Read(frame.Session.Frame).Map(planes => reader.Naming.Beauty(rendered.Frame, exr.Alpha).Cons(planes)),
                 None: () => IO.pure(Seq(new ExrLayer<PixelFrame>(None, rendered.Frame, exr.Alpha switch { true => ExrChannels.Rgba, false => ExrChannels.Rgb }))))
             select (ImageFile)new ImageFile.Exr(layers, exr.Depth, exr.Codec, Multipart: exr.Reader.IsSome)),
         Dng => Encoded(frame,
@@ -137,7 +141,7 @@ internal closed record OutputTarget {
             from fitted in Fitted(Layered.Depths, depth)
             from rendered in Rendered(frame, stack, depth)
             from layers in new FrameLayers(frame.Document, frame.Camera) {
-                Naming = LayerReader.Blender.Naming, Position = position, Region = frame.Session.DataWindow, Working = rendered.Run.Working,
+                Naming = LayerReader.Blender.Naming, Position = position, Mattes = true, Region = frame.Session.DataWindow, Working = rendered.Run.Working,
             }.Read(frame.Session.Frame)
             from folders in toSeq(layers
                     .Choose(static layer => layer.Name.Bind(name => name.Split('.', 2) switch {
@@ -154,16 +158,17 @@ internal closed record OutputTarget {
                     .Map(static DocumentLayer (layer) => new DocumentLayer.Raster(layer.Name.IfNone(string.Empty), layer.Pixels, BlendingMode.Normal, 1f, Visible: false)))
                 from document in ImageFile.Document.From(
                     depth,
-                    [new DocumentLayer.Raster(nameof(RenderWindow.StandardChannels.RGBA), rendered.Frame, BlendingMode.Normal, 1f, Visible: true), .. planes, .. folders],
+                    [new DocumentLayer.Raster(nameof(RenderWindow.StandardChannels.RGBA), rendered.Frame, BlendingMode.Normal, 1f, Visible: true), ..planes, ..folders],
                     static (pass, extent) => PassEncoder.Rendered(pass, extent))
-                select (ImageFile)document),
-            Jpeg { Quality: var quality } => Encoded(frame,
+                select(ImageFile)document),
+            Jpeg { Quality: var quality }
+    => Encoded(frame,
                 from rendered in Rendered(frame, stack, OutputDepth.UInt8)
                 from codec in IO.lift(RasterCodec.Jpeg.Validated(quality, JpegColor.Ratio420))
-                select(ImageFile)new ImageFile.Raster(rendered.Frame, Alpha: false, codec)),
+                select (ImageFile)new ImageFile.Raster(rendered.Frame, Alpha: false, codec)),
             Bmp { Alpha: var alpha } => new FrameSave.Image(Extension, alpha),
             Targa { Alpha: var alpha } => new FrameSave.Image(Extension, alpha),
-        }) with { Parts = parts }).Head);
+        };
 
 private FrameSave Encoded(TakeFrame frame, IO<ImageFile> image)
     => new FrameSave.Encoded(Extension, (_, stream) =>
