@@ -29,6 +29,6 @@ trap 'rm -rf -- "${work}" ${mirror_stage:+"${mirror_stage}"}' EXIT
 cp -a --reflink=auto "${mirror}/." "${work}/"
 git -C "${work}" apply "${NX_WORKSPACE_ROOT:?}/.config/patches/git/harfbuzzjs.patch"
 ln -s "${PWD}/node_modules" "${work}/node_modules"
-EM_CACHE="${CACHE_DIR}/emscripten" make --jobs --directory "${work}" --old-file node_modules
+make --jobs --directory "${work}" --old-file node_modules
 mkdir -p dist
 mv --exchange --no-copy -T -- "${work}/dist" dist

@@ -7,7 +7,7 @@ import type { Inventory } from '#/inventory';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const configureTailnet = Effect.fnUntraced(function* ({ serverTags, repository, webhookUrl }: Pick<Inventory, 'serverTags'> & Readonly<Record<'repository' | 'webhookUrl', string>>) {
+const configureTailnet = Effect.fnUntraced(function* ({ serverTags, tangPort, repository, webhookUrl }: Pick<Inventory, 'serverTags' | 'tangPort'> & Readonly<Record<'repository' | 'webhookUrl', string>>) {
     const serverTagSet = new Set(serverTags);
     const { devices = [] } = yield* Effect.tryPromise({ try: () => getDevices({ filters: [{ name: 'tags', values: [...serverTags] }] }), catch: (cause) => new Cause.UnknownError(cause, 'Tailnet devices are unreadable') });
     const ownerLogins = getUsersOutput({ role: 'owner' }).apply(({ users = [] }) => users.map(Struct.get('loginName')));
@@ -20,12 +20,12 @@ const configureTailnet = Effect.fnUntraced(function* ({ serverTags, repository, 
                     autoApprovers: { exitNode: serverTags },
                     grants: [
                         { src: ['autogroup:member'], dst: ['*'], ip: ['*'] },
-                        { src: serverTags, dst: serverTags, ip: ['tcp:443', 'udp:443'] },
+                        { src: serverTags, dst: serverTags, ip: ['tcp:443', 'udp:443', `tcp:${tangPort}`] },
                         { src: serverTags, dst: serverTags, app: { 'tailscale.com/cap/relay': [] } },
                     ],
                     ssh: [{ action: 'accept', src: ['autogroup:member'], dst: serverTags, users: ['autogroup:nonroot', 'root'] }],
                     nodeAttrs: [{ target: ['autogroup:member'], attr: ['funnel'] }],
-                    tests: ownerLogins.apply((logins) => [...logins.map((src) => ({ src, accept: serverTags.flatMap((tag) => [`${tag}:22`, `${tag}:443`]) })), ...serverTags.map((tag) => ({ src: tag, accept: [`${tag}:443`], deny: [`${tag}:22`] }))]),
+                    tests: ownerLogins.apply((logins) => [...logins.map((src) => ({ src, accept: serverTags.flatMap((tag) => [`${tag}:22`, `${tag}:443`]) })), ...serverTags.map((tag) => ({ src: tag, accept: [`${tag}:443`, `${tag}:${tangPort}`], deny: [`${tag}:22`] }))]),
                     sshTests: ownerLogins.apply((logins) => logins.map((src) => ({ src, dst: serverTags, accept: ['root'] }))),
                 },
                 undefined,

@@ -52,24 +52,6 @@
         "type": "github"
       }
     },
-    "flake-utils": {
-      "inputs": {
-        "systems": "systems"
-      },
-      "locked": {
-        "lastModified": 1731533236,
-        "narHash": "sha256-l0KFg5HjrsfsO/JpG+r7fRrqm12kzFHyUHqHCVpMMbI=",
-        "owner": "numtide",
-        "repo": "flake-utils",
-        "rev": "11707dc2f618dd54ca8739b309ec4fc024de578b",
-        "type": "github"
-      },
-      "original": {
-        "owner": "numtide",
-        "repo": "flake-utils",
-        "type": "github"
-      }
-    },
     "import-tree": {
       "locked": {
         "lastModified": 1788467110,
@@ -119,28 +101,6 @@
         "url": "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst"
       }
     },
-    "opnix": {
-      "inputs": {
-        "flake-utils": "flake-utils",
-        "nixpkgs": [
-          "platform",
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1795279275,
-        "narHash": "sha256-Mple3GOJKmxb1UbxmIp1kDYFeLGBoIO1ijhm/ovhh2k=",
-        "owner": "brizzbuzz",
-        "repo": "opnix",
-        "rev": "fd281a0731ff1bc97a1e6b3abf381509c9b2a4f0",
-        "type": "github"
-      },
-      "original": {
-        "owner": "brizzbuzz",
-        "repo": "opnix",
-        "type": "github"
-      }
-    },
     "platform": {
       "inputs": {
         "crane": "crane",
@@ -155,39 +115,24 @@
         "nixos-apple-silicon": [],
         "nixos-wsl": [],
         "nixpkgs": "nixpkgs",
-        "opnix": "opnix",
-        "preservation": "preservation",
+        "opnix": [],
+        "preservation": [],
         "pyproject-nix": "pyproject-nix",
         "rust-overlay": "rust-overlay",
         "treefmt-nix": "treefmt-nix",
         "uv2nix": "uv2nix"
       },
       "locked": {
-        "lastModified": 1797295163,
-        "narHash": "sha256-XVgukQgUeFRGsX7xftsdWakVvqRl00Y0fseJudi3Gt0=",
+        "lastModified": 1797302831,
+        "narHash": "sha256-Yq2yH+GhVp2uKcS2bziEcCIoH0XbS1XrRVE9zrRyErE=",
         "owner": "bsamiee",
         "repo": "Parametric_Forge",
-        "rev": "1a300b22ab192bf03b907f9401b09d6ac13894f1",
+        "rev": "31dbc1175546a749f1da070e329b68a81f3d43db",
         "type": "github"
       },
       "original": {
         "owner": "bsamiee",
         "repo": "Parametric_Forge",
-        "type": "github"
-      }
-    },
-    "preservation": {
-      "locked": {
-        "lastModified": 1792953443,
-        "narHash": "sha256-s/A2rSO2Ndf8Y5yiouesnI/3Zkn9pmVGF2NxFxOUvx8=",
-        "owner": "nix-community",
-        "repo": "preservation",
-        "rev": "00be7f7dd1a11ae0605386f2272288de7cf33abe",
-        "type": "github"
-      },
-      "original": {
-        "owner": "nix-community",
-        "repo": "preservation",
         "type": "github"
       }
     },
@@ -244,21 +189,6 @@
       "original": {
         "owner": "oxalica",
         "repo": "rust-overlay",
-        "type": "github"
-      }
-    },
-    "systems": {
-      "locked": {
-        "lastModified": 1681028828,
-        "narHash": "sha256-Vy1rq5AaRuLzOxct8nz4T6wlgyUR7zLU309k9mBC768=",
-        "owner": "nix-systems",
-        "repo": "default",
-        "rev": "da67096a3b9bf56a91d16901293e51ba5b49a27e",
-        "type": "github"
-      },
-      "original": {
-        "owner": "nix-systems",
-        "repo": "default",
         "type": "github"
       }
     },

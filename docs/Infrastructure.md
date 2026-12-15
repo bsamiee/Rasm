@@ -32,7 +32,7 @@ On macOS, Forge relays Docker’s socket over SSH to the Linux builder. Testcont
 Forge owns installation, activation, services, ports, Traefik routes, Tailscale enrollment, and secret references of each NixOS host. Pulumi applies Cloudflare DNS records from Forge's inventory, HTTPS records announcing HTTP/3 among them, and manages tailnet ACLs, MagicDNS, HTTPS, and member Funnel.
 
 - Use [Parametric Forge](https://github.com/bsamiee/Parametric_Forge) host modules for services each host runs
-- Hosts keep one generation and one boot entry, and `redeploy deploy <host>` retires older generations once health checks pass
+- `redeploy deploy <host>` starts `nh-clean` once health checks pass, which retires older generations in the background, and the boot loader's generation limit caps boot entries
 - `redeploy install <host>` installs a new host or replaced disk through nixos-anywhere
 - Unreal jobs mount `UNREAL_RUNNER_TEMP`, Derby runner's temporary directory, at the same path so the host Nix daemon follows job profiles
 

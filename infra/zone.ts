@@ -1,4 +1,4 @@
-import { AccountToken, DnsRecord, getAccountApiTokenPermissionGroupsListOutput, getZoneOutput, ZoneDnssec } from '@pulumi/cloudflare';
+import { AccountToken, DnsRecord, getAccountApiTokenPermissionGroupsListOutput, getZoneOutput, ZoneDnssec, ZoneSetting } from '@pulumi/cloudflare';
 import { jsonStringify } from '@pulumi/pulumi';
 import { Record, Schema } from 'effect';
 import type { Inventory } from '#/inventory';
@@ -19,6 +19,7 @@ const configureZone = ({ domain, hosts, cloudflare: { accountId } }: Pick<Invent
     return {
         zoneId,
         dnssec: new ZoneDnssec(domain, { zoneId, status: 'active' }),
+        http3: new ZoneSetting(`${domain}-http3`, { zoneId, settingId: 'http3', value: 'on' }),
         records: Record.collect(hosts, (label, { records, cnames }) => {
             const host = `${label}.${domain}`;
             return [

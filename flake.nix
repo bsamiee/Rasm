@@ -14,6 +14,8 @@
         llm-agents.follows = "";
         nixos-apple-silicon.follows = "";
         nixos-wsl.follows = "";
+        opnix.follows = "";
+        preservation.follows = "";
       };
     };
     flake-parts.follows = "platform/flake-parts";
