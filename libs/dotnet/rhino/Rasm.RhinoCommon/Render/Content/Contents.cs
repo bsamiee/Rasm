@@ -20,6 +20,12 @@ public enum UngroupReach { Content, Descendants, Unused }
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record ContentSource {
+    public sealed record Existing(Guid Id) : ContentSource;
+
+    public sealed record Named(string Name) : ContentSource;
+
+    public sealed record Indexed(int Index) : ContentSource;
+
     public sealed record Type(Guid TypeId) : ContentSource;
 
     public sealed record Library(FilePath File) : ContentSource;
@@ -86,36 +92,31 @@ public static class Contents {
     // --- [TABLES]
 
     private sealed record ContentTable(
-        RenderContentKind Kind, PurgeFilter Purged, Func<RenderContent, bool> Holds, Func<RhinoDoc, IEnumerable<RenderContent>> Rows,
-        Func<RhinoDoc, RenderContent, bool> Add, Action<RhinoDoc> Begin, Action<RhinoDoc> End) {
-        public static ContentTable Of<T>(
-            RenderContentKind kind, PurgeFilter purged, Func<RhinoDoc, IEnumerable<T>> rows, Func<RhinoDoc, T, bool> add, Action<RhinoDoc> begin, Action<RhinoDoc> end)
-            where T : RenderContent
-            => new(kind, purged, static content => content is T, rows, (doc, content) => content is T typed && add(doc, typed), begin, end);
+        RenderContentKind Kind, PurgeFilter Purged, Func<RenderContent, bool> Holds, Func<RhinoDoc, IEnumerable<RenderContent>> Rows, Func<RhinoDoc, RenderContent, bool> Add) {
+        public static ContentTable Of<T>(RenderContentKind kind, PurgeFilter purged, Func<RhinoDoc, IEnumerable<T>> rows, Func<RhinoDoc, T, bool> add) where T : RenderContent
+            => new(kind, purged, static content => content is T, rows, (doc, content) => content is T typed && add(doc, typed));
     }
 
     private static readonly Seq<ContentTable> s_tables = [
-        ContentTable.Of<RenderMaterial>(RenderContentKind.Material, PurgeFilter.Materials, static doc => doc.RenderMaterials, static (doc, content) => doc.RenderMaterials.Add(content),
-            static doc => doc.RenderMaterials.BeginChange(RenderContent.ChangeContexts.Program), static doc => doc.RenderMaterials.EndChange()),
-        ContentTable.Of<RenderEnvironment>(RenderContentKind.Environment, PurgeFilter.Environments, static doc => doc.RenderEnvironments, static (doc, content) => doc.RenderEnvironments.Add(content),
-            static doc => doc.RenderEnvironments.BeginChange(RenderContent.ChangeContexts.Program), static doc => doc.RenderEnvironments.EndChange()),
-        ContentTable.Of<RenderTexture>(RenderContentKind.Texture, PurgeFilter.Textures, static doc => doc.RenderTextures, static (doc, content) => doc.RenderTextures.Add(content),
-            static doc => doc.RenderTextures.BeginChange(RenderContent.ChangeContexts.Program), static doc => doc.RenderTextures.EndChange()),
+        ContentTable.Of<RenderMaterial>(RenderContentKind.Material, PurgeFilter.Materials, static doc => doc.RenderMaterials, static (doc, content) => doc.RenderMaterials.Add(content)),
+        ContentTable.Of<RenderEnvironment>(
+            RenderContentKind.Environment, PurgeFilter.Environments, static doc => doc.RenderEnvironments, static (doc, content) => doc.RenderEnvironments.Add(content)),
+        ContentTable.Of<RenderTexture>(RenderContentKind.Texture, PurgeFilter.Textures, static doc => doc.RenderTextures, static (doc, content) => doc.RenderTextures.Add(content)),
     ];
+
+    private static readonly RenderContentKind s_kinds = s_tables.Fold(RenderContentKind.None, static (kinds, table) => kinds | table.Kind);
 
     private static readonly Seq<string> s_gains = ["intensity", "multiplier", "rdk-texture-adjust-multiplier"];
 
-    private const string DocumentSun = "use-document-sun";
-
-    internal static RenderContentKind KindOf(RenderContent content) => Table(content).Map(static table => table.Kind).IfFail(RenderContentKind.None);
+    internal static bool Covers(RenderContentKind kinds, RenderContent content) => s_tables.Exists(table => kinds.HasFlag(table.Kind) && table.Holds(content));
 
     private static Fin<ContentTable> Table(RenderContent content)
         => s_tables.Find(table => table.Holds(content)).ToFin(Fault.Of(RhinoReason.Mismatched, (content.Id, content.GetType())));
 
-    private static IEnumerable<RenderContent> Listed(RhinoDoc doc, RenderContentKind kinds) => s_tables.AsEnumerable().Where(table => kinds.HasFlag(table.Kind)).SelectMany(table => table.Rows(doc));
+    private static Seq<RenderContent> Listed(RhinoDoc doc, RenderContentKind kinds) => s_tables.Filter(table => kinds.HasFlag(table.Kind)).Bind(table => toSeq(table.Rows(doc)));
 
-    private static IO<T> Changing<T>(RhinoDoc doc, ContentTable table, IO<T> body)
-        => (Products.Acquired(IO.lift(() => table.Begin(doc)), _ => IO.lift(() => table.End(doc))) >> body).Bracket();
+    private static IO<T> Changing<T>(RhinoDoc doc, IO<T> body)
+        => (Products.Acquired(IO.lift(() => doc.RenderMaterials.BeginChange(RenderContent.ChangeContexts.Program)), _ => IO.lift(doc.RenderMaterials.EndChange)) >> body).Bracket();
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_AutoDelete")]
     private static extern void AutoDelete(RenderContent content, bool autoDelete);
@@ -127,8 +128,26 @@ public static class Contents {
 
     // --- [SOURCES]
 
+    public static IO<RenderContent> Resolve(RhinoDoc doc, RenderContentKind kinds, ContentSource source, Seq<string> slots = default)
+        => (from top in source switch {
+            ContentSource.Existing { Id: var id } => IO.lift(() => Conversions.Required(RenderContent.FromId(doc, id), subject: source)),
+            ContentSource.Indexed { Index: var index } => IO.lift(() => Conversions.Required(Listed(doc, kinds).At(index), subject: (kinds, source))),
+            ContentSource.Named { Name: var name } => IO.lift(Fin<RenderContent> () => Listed(doc, kinds).Filter(content => string.Equals(content.Name, name, StringComparison.Ordinal)).Take(2) switch {
+                [var only] => only,
+                [] => Fault.Of(RhinoReason.Missing, (kinds, source)),
+                _ => Fault.Of(RhinoReason.Repeated, (kinds, source)),
+            }),
+            ContentSource.Type or ContentSource.Library or ContentSource.Xml or ContentSource.Copy or ContentSource.Instance or ContentSource.Basic or ContentSource.Physical
+                or ContentSource.Image or ContentSource.Bitmap or ContentSource.Environment or ContentSource.Sky => Products.Acquired(Create(doc, source)),
+        }
+            from covered in IO.lift(() => Fault.Unless(Covers(kinds, top), RhinoReason.Mismatched, (kinds, top.Id)))
+            from attached in when(top.DocumentOwner is null, Attach(doc, top)).As()
+            from found in IO.lift(() => slots.FoldM(top, static (content, slot) => Conversions.Required(content.FindChild(slot), subject: (content.Id, slot))).As())
+            select found).BracketFail();
+
     public static IO<RenderContent> Create(RhinoDoc doc, ContentSource source, Option<string> name = default)
         => source switch {
+            ContentSource.Existing or ContentSource.Named or ContentSource.Indexed => Resolve(doc, s_kinds, source).Bind(found => Made(source, name, found.MakeCopy, IO.pure)),
             ContentSource.Type { TypeId: var id } => Made(source, name, () => RenderContentType.NewContentFromTypeId(id, doc), IO.pure),
             ContentSource.Library { File: var file } => Made(source, name, () => RenderContent.LoadFromFile(file.To()), Kept),
             ContentSource.Xml { Text: var text } => Made(source, name, () => RenderContent.FromXml(text, doc), Kept),
@@ -147,12 +166,10 @@ public static class Contents {
                 let slot = environment.TextureChildSlotName
                 from childed in Edit(created, RenderContent.ChangeContexts.Program, Child(new ContentSource.Type(ContentUuids.PhysicalSkyTextureType), slot))
                 from sky in IO.lift(() => Conversions.Required(created.FindChild(slot), subject: (created.Id, slot)))
-                from gain in s_gains.FoldM(Option<string>.None, (found, parameter) => found.IsSome
-                        ? IO.pure(found)
-                        : new ParameterOwner.Content(sky).Read<double>(parameter).Map(held => held.Map(_ => parameter)))
-                    .Bind(found => IO.lift(() => Conversions.Required(found, subject: (sky.Id, s_gains))))
+                from gains in s_gains.MapM(parameter => new ParameterOwner.Content(sky).Read<double>(parameter).Map(held => held.Map(_ => parameter)))
+                from gain in IO.lift(() => Conversions.Required(gains.Somes().Head, subject: (sky.Id, s_gains)))
                 from lit in Edit(sky, RenderContent.ChangeContexts.Program,
-                    Step.Write<RenderContent>(texture => new ParameterOwner.Content(texture).Write(DocumentSun, sun)),
+                    Step.Write<RenderContent>(texture => new ParameterOwner.Content(texture).Write("use-document-sun", sun)),
                     Step.Write<RenderContent>(texture => new ParameterOwner.Content(texture).Write(gain, intensity)))
                 select created),
         };
@@ -163,27 +180,13 @@ public static class Contents {
             from finished in then(made)
             select finished).BracketFail();
 
-    // --- [ROWS]
-
-    public static IO<Seq<RenderContent>> Rows(RhinoDoc doc, RenderContentKind kinds) => IO.lift(() => toSeq(Listed(doc, kinds)).Strict());
-
-    public static IO<RenderContent> Resolve(RhinoDoc doc, RenderContentKind kinds, ComponentRef<RenderContent> row, Seq<string> slots = default)
-        => IO.lift(() => (row switch {
-            ComponentRef<RenderContent>.ById { Id: var id } => Fin.Succ(Optional(RenderContent.FromId(doc, id)).Filter(found => kinds.HasFlag(KindOf(found)))),
-            ComponentRef<RenderContent>.ByIndex { Index: var index } => Fin.Succ(Optional(Listed(doc, kinds).ElementAtOrDefault(index))),
-            ComponentRef<RenderContent>.ByName { Name: var name } => toSeq(Listed(doc, kinds).Where(content => string.Equals(content.Name, name, StringComparison.Ordinal)).Take(2)) switch {
-                [_, _] => Fault.Of(RhinoReason.Repeated, (kinds, name)),
-                var named => Fin.Succ(named.Head),
-            },
-        })
-            .Bind(found => Conversions.Required(found, subject: (kinds, row)))
-            .Bind(top => slots.FoldM(top, static (content, slot) => Conversions.Required(content.FindChild(slot), subject: (content.Id, slot))).As()));
-
     // --- [DOCUMENT]
+
+    public static IO<Seq<RenderContent>> Rows(RhinoDoc doc, RenderContentKind kinds) => IO.lift(() => Listed(doc, kinds).Strict());
 
     public static IO<Unit> Attach(RhinoDoc doc, params Seq<RenderContent> contents)
         => IO.lift(() => contents.Traverse(content => Table(content).Map(table => (Content: content, Table: table))).As())
-            .Bind(rows => rows.Head.Traverse(first => Changing(doc, first.Table, Products.Each(rows.Map(row => Products.Accepted(() => row.Table.Add(doc, row.Content)))))).As())
+            .Bind(rows => Changing(doc, rows.MapM(row => Products.Accepted(() => row.Table.Add(doc, row.Content)))))
             .Map(static _ => unit);
 
     public static IO<Unit> Assign(RhinoDoc doc, RenderContent content, ContentTarget target)
@@ -193,11 +196,12 @@ public static class Contents {
                    Products.Accepted(() => material.AssignTo(rows, faces, blocks, interactive)),
                (RenderMaterial material, ContentTarget.Layers { Rows: var rows }) => rows.MapM(row => Layers.Table.Put(doc, Some(row), [
                    Step.Set<Layer, RenderMaterial>(static layer => layer.RenderMaterial, static (layer, value) => layer.RenderMaterial = value, material)])).Map(static _ => unit),
-               (RenderMaterial material, ContentTarget.Ground) => Surrounded(doc, settings => use(() => settings.GroundPlane).Bind(ground => IO.lift(() => ground.MaterialInstanceId = material.Id)).Map(static _ => unit)),
-               (RenderEnvironment environment, ContentTarget.Surroundings { Usage: var usage, Overrides: var overrides }) => Surrounded(doc, settings =>
-                   (IO.lift(() => settings.SetRenderEnvironment(usage, environment)) >> IO.lift(() => settings.SetRenderEnvironmentOverride(usage, overrides))).As()),
+               (RenderMaterial material, ContentTarget.Ground) =>
+                   Surrounded(doc, settings => use(() => settings.GroundPlane).Bind(ground => IO.lift(() => ground.MaterialInstanceId = material.Id)).Map(static _ => unit)),
+               (RenderEnvironment environment, ContentTarget.Surroundings { Usage: var usage, Overrides: var overrides }) =>
+                   Surrounded(doc, settings => (IO.lift(() => settings.SetRenderEnvironment(usage, environment)) >> IO.lift(() => settings.SetRenderEnvironmentOverride(usage, overrides))).As()),
                (_, ContentTarget.Objects or ContentTarget.Layers or ContentTarget.Ground or ContentTarget.Surroundings) =>
-                   IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, (KindOf(content), target))),
+                   IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, (content.GetType(), target))),
            }
            select unit;
 
@@ -209,8 +213,7 @@ public static class Contents {
 
     public static IO<Seq<Guid>> Purge(RhinoDoc doc, RenderContentKind kinds)
         => from before in Rows(doc, kinds)
-           let tables = s_tables.Filter(table => kinds.HasFlag(table.Kind))
-           from purged in tables.Head.Traverse(first => Changing(doc, first, IO.lift(() => doc.Purge(tables.Fold(PurgeFilter.None, static (filter, table) => filter | table.Purged), quiet: true)))).As()
+           from purged in Changing(doc, IO.lift(() => doc.Purge(s_tables.Filter(table => kinds.HasFlag(table.Kind)).Fold(PurgeFilter.None, static (filter, table) => filter | table.Purged), quiet: true)))
            from after in Rows(doc, kinds)
            let remaining = toHashSet(after.Map(static content => content.Id))
            select before.Map(static content => content.Id).Filter(id => !remaining.Contains(id)).Strict();
@@ -221,9 +224,8 @@ public static class Contents {
         => (from owner in IO.lift(() => Optional(content.DocumentOwner))
             from undo in owner.Traverse(static doc => use(() => new ContentUndoHelper(doc))).As()
             from recorded in IO.lift(() => undo.Iter(held => held.ModifyContent(content)))
-            from table in IO.lift(Table(content))
-            let edit = Products.Acquired(IO.lift(() => content.BeginChange(context)), _ => IO.lift(content.EndChange)) >> EditStage.InPlace<RenderContent>().Apply(content, steps)
-            from edited in owner.Match(Some: doc => Changing(doc, table, edit.As()), None: () => edit.As())
+            let edit = (Products.Acquired(IO.lift(() => content.BeginChange(context)), _ => IO.lift(content.EndChange)) >> EditStage.InPlace<RenderContent>().Apply(content, steps)).As()
+            from edited in owner.Match(Some: doc => Changing(doc, edit), None: () => edit)
             select edited).Bracket();
 
     public static IO<RenderContent> Replace(RenderContent content, ContentReplacement by)
@@ -256,7 +258,7 @@ public static class Contents {
     // --- [EDITOR]
 
     public static unsafe IO<Seq<Guid>> Selection(RhinoDoc doc, RenderContentKind kind)
-        => IO.lift(() => Native.Rows<Guid, Guid>(kind, static id => id, rows => HostNative.rasm_rhino_content_selection_read(doc.RuntimeSerialNumber, (rasm_rhino_content_kind)kind, *rows)))
+        => IO.lift(() => Native.Rows<Guid, Guid>(kind, identity, rows => HostNative.rasm_rhino_content_selection_read(doc.RuntimeSerialNumber, (rasm_rhino_content_kind)kind, *rows)))
             .OnMainThread;
 
     public static unsafe IO<Unit> Select(RhinoDoc doc, RenderContentKind kind, Seq<Guid> contents)

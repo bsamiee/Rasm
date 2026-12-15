@@ -14,7 +14,7 @@ namespace Rasm.RhinoCommon.Render.Content;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum FieldTexture { None = 0, Encoded = 1, Linear = 2 }
+public enum FieldTexture { None, Encoded, Linear }
 
 // --- [MODELS] --------------------------------------------------------------------------
 

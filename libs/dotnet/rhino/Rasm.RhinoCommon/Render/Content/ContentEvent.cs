@@ -70,24 +70,24 @@ public closed record ContentEvent {
     // --- [FAMILY]
 
     public static EventFamily<ContentEvent> Family { get; } = new(nameof(ContentEvent),
-        static change => change switch {
-            TextChanged { Document: var document } => Serial(document),
-            AutoDeletion { Document: var document } => Some(document.RuntimeSerialNumber),
-            AddedByUser { Document: var document } => Some(document.RuntimeSerialNumber),
-            FilterChanged { Document: var document } => Some(document.RuntimeSerialNumber),
-            BlossomBegan { Document: var document } => Serial(document),
-            BlossomEnded { Document: var document } => Serial(document),
-            GroupChanged { Document: var document } => Serial(document),
-            Added { Document: var document } => Serial(document),
-            Removing { Document: var document } => Serial(document),
-            Removed { Document: var document } => Serial(document),
-            Renamed { Document: var document } => Serial(document),
-            Replacing { Document: var document } => Serial(document),
-            Replaced { Document: var document } => Serial(document),
-            Changed { Document: var document } => Serial(document),
-            EnvironmentChosen { Document: var document } => Some(document.RuntimeSerialNumber),
-            Selected or FactoryAdded or FactoriesAdded or FactoryDeleting or FactoryDeleted or DisplayUpdateBegan or DisplayUpdateEnded => Option<uint>.None,
-        },
+        static change => (change switch {
+            TextChanged { Document: var document } => document,
+            AutoDeletion { Document: var document } => Some(document),
+            AddedByUser { Document: var document } => Some(document),
+            FilterChanged { Document: var document } => Some(document),
+            BlossomBegan { Document: var document } => document,
+            BlossomEnded { Document: var document } => document,
+            GroupChanged { Document: var document } => document,
+            Added { Document: var document } => document,
+            Removing { Document: var document } => document,
+            Removed { Document: var document } => document,
+            Renamed { Document: var document } => document,
+            Replacing { Document: var document } => document,
+            Replaced { Document: var document } => document,
+            Changed { Document: var document } => document,
+            EnvironmentChosen { Document: var document } => Some(document),
+            Selected or FactoryAdded or FactoriesAdded or FactoryDeleting or FactoryDeleted or DisplayUpdateBegan or DisplayUpdateEnded => Option<RhinoDoc>.None,
+        }).Map(static document => document.RuntimeSerialNumber),
         EventRow<ContentEvent>.Of<TextChanged>(rasm_rhino_event_kind.content_text_changed,
             static raised => Some(new TextChanged(raised.Id, raised.Document, (ContentText)raised.Value, raised.Texts.First, raised.Texts.Second))),
         EventRow<ContentEvent>.Of<Selected>(rasm_rhino_event_kind.content_selection,
@@ -101,7 +101,10 @@ public closed record ContentEvent {
         EventRow<ContentEvent>.Of<BlossomBegan>(rasm_rhino_event_kind.content_blossom_begin, static raised => Some(new BlossomBegan(raised.Id, raised.Document))),
         EventRow<ContentEvent>.Of<BlossomEnded>(rasm_rhino_event_kind.content_blossom_end, static raised => Some(new BlossomEnded(Conversions.Present(raised.Id), raised.Document))),
         EventRow<ContentEvent>.Of<GroupChanged>(rasm_rhino_event_kind.content_group_id_changed,
-            static raised => raised.Ids is [var grouped, var previous] ? Some(new GroupChanged(raised.Id, raised.Document, grouped, previous)) : None),
+            static raised => raised.Ids switch {
+                [var grouped, var previous] => Some(new GroupChanged(raised.Id, raised.Document, grouped, previous)),
+                _ => Option<GroupChanged>.None,
+            }),
         EventRow<ContentEvent>.Of<FactoryAdded>(rasm_rhino_event_kind.factory_added, static raised => Some(new FactoryAdded(raised.Id, (RenderContentKind)raised.Value))),
         EventRow<ContentEvent>.Of<FactoriesAdded>(rasm_rhino_event_kind.all_factories_added, static _ => Some(new FactoriesAdded())),
         EventRow<ContentEvent>.Of<FactoryDeleting>(rasm_rhino_event_kind.factory_deleting, static raised => Some(new FactoryDeleting(raised.Id, (RenderContentKind)raised.Value))),
@@ -126,6 +129,4 @@ public closed record ContentEvent {
                 .Choose(static args => Optional(args.Content).Map(content => new Changed(content, Optional(args.Document), args.ChangeContext, Optional(args.OldContent), Some(args.FieldName))))),
         EventRow<ContentEvent>.Of(HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.CurrentEnvironmentChanged += h, static h => RenderContent.CurrentEnvironmentChanged -= h)
             .Choose(static args => Optional(args.Document).Map(document => new EnvironmentChosen(args.EnvironmentUsageEx, Optional(args.Content).Map(static content => content.Id), document)))));
-
-    private static Option<uint> Serial(Option<RhinoDoc> document) => document.Map(static held => held.RuntimeSerialNumber);
 }

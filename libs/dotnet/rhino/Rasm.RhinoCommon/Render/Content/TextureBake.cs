@@ -10,11 +10,11 @@ namespace Rasm.RhinoCommon.Render.Content;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum BakeSide { Back = 0, Front = 1 }
+public enum BakeSide { Back, Front }
+
+public enum BakeNeed { None, OneSided, DoubleSided }
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-public sealed record BakeNeed(bool Needed, bool DoubleSided);
 
 public sealed record BakeSurface(RhinoObject Owner) {
     public Seq<InstanceObject> Ancestry { get; init; }
@@ -22,7 +22,11 @@ public sealed record BakeSurface(RhinoObject Owner) {
 
     public unsafe IO<BakeNeed> Need(ChangeQueue.BakingFunctions functions, Guid renderer)
         => IO.lift(() => Native.Value<rasm_rhino_bake_need>(this, need => Pinned(surface => HostNative.rasm_rhino_texture_bake_need_read(&surface, (uint)functions, renderer, need))))
-            .Map(static need => new BakeNeed(need.needed, need.double_sided))
+            .Map(static need => (need.needed, need.double_sided) switch {
+                (false, _) => BakeNeed.None,
+                (true, false) => BakeNeed.OneSided,
+                (true, true) => BakeNeed.DoubleSided,
+            })
             .OnMainThread;
 
     internal unsafe T Pinned<T>(Func<rasm_rhino_bake_surface, T> work) {
@@ -45,31 +49,28 @@ public sealed record TextureBake(BakeSurface Surface, Size Size, BakeSide Side) 
     public bool Asynchronous { get; init; }
     public bool AllowCancel { get; init; }
 
-    public unsafe IO<BakedTexture> Run(TextureType channel)
-        => from outcome in atomIO(rasm_rhino_bake_state.canceled)
-           from names in IO.lift(() => Native.Rows<rasm_rhino_text, string>(this, Native.Text, rows => Surface.Pinned(surface => Baked(surface, channel, *rows, outcome)))).OnMainThread
-           from baked in IO.lift(() => (outcome.Value, names) switch {
-               (rasm_rhino_bake_state.written, [var name]) => FilePath.From(name).Map(static BakedTexture (path) => new BakedTexture.Written(path)),
-               (rasm_rhino_bake_state.written, _) => Fault.Of(RhinoReason.Missing, (Surface.Owner.Id, channel)),
-               (rasm_rhino_bake_state.submitted, _) => Fin.Succ<BakedTexture>(new BakedTexture.Submitted()),
-               (rasm_rhino_bake_state.canceled, _) => Fin.Succ<BakedTexture>(new BakedTexture.Canceled()),
-           })
-           select baked;
+    public IO<BakedTexture> Run(TextureType channel) => IO.lift(() => Baked(channel)).OnMainThread;
 
-    private unsafe rasm_rhino_status Baked(rasm_rhino_bake_surface surface, TextureType channel, rasm_rhino_rows rows, Atom<rasm_rhino_bake_state> outcome) {
-        rasm_rhino_bake_request request = new() {
-            surface = surface,
-            channel = (uint)channel,
-            width = Size.Width,
-            height = Size.Height,
-            front = Side is BakeSide.Front,
-            asynchronous = Asynchronous,
-            allow_cancel = AllowCancel,
-        };
-        rasm_rhino_bake_state state = rasm_rhino_bake_state.canceled;
-        rasm_rhino_status status = HostNative.rasm_rhino_texture_bake(&request, rows, &state);
-        rasm_rhino_bake_state reached = state;
-        return ignore(outcome.Swap(_ => reached)).Return(status);
+    private unsafe Fin<BakedTexture> Baked(TextureType channel) {
+        rasm_rhino_bake_state* state = stackalloc rasm_rhino_bake_state[1];
+        return Native.Rows<rasm_rhino_text, string>(this, Native.Text, rows => Surface.Pinned(surface => {
+            rasm_rhino_bake_request request = new() {
+                surface = surface,
+                channel = (uint)channel,
+                width = Size.Width,
+                height = Size.Height,
+                front = Side is BakeSide.Front,
+                asynchronous = Asynchronous,
+                allow_cancel = AllowCancel,
+            };
+            return HostNative.rasm_rhino_texture_bake(&request, *rows, state);
+        }))
+            .Bind(names => (*state, names) switch {
+                (rasm_rhino_bake_state.written, [var name]) => FilePath.From(name).Map(static BakedTexture (path) => new BakedTexture.Written(path)),
+                (rasm_rhino_bake_state.written, _) => Fault.Of(RhinoReason.Missing, (Surface.Owner.Id, channel)),
+                (rasm_rhino_bake_state.submitted, _) => Fin.Succ<BakedTexture>(new BakedTexture.Submitted()),
+                (rasm_rhino_bake_state.canceled, _) => Fin.Succ<BakedTexture>(new BakedTexture.Canceled()),
+            });
     }
 }
 

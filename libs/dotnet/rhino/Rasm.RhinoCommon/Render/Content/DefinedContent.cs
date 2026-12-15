@@ -53,9 +53,8 @@ public sealed record ContentDefinition<TState>(string Caption, string Help, stri
         };
 
     private static HostEvent<ContentEvent.Changed> Edited(RowScope scope)
-        => scope.Document.Match(
-            Some: HostEvent<ContentEvent.Changed> (doc) => ContentEvent.Family.Of<ContentEvent.Changed>().In(doc),
-            None: static () => ContentEvent.Family.Of<ContentEvent.Changed>())
+        => scope.Document
+            .Fold<DocumentEvent<ContentEvent.Changed>>(ContentEvent.Family.Of<ContentEvent.Changed>(), static (changes, doc) => changes.In(doc))
             .Choose(static changed => Conversions.Present(changed.Content is IDefinedContent<TState>, changed));
 }
 

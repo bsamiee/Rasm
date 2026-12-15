@@ -115,7 +115,7 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
     private readonly HostedSection _hosted;
 
     internal DefinedContentSection(HostView.ContentSection view)
-        => (_view, _hosted) = (view, new HostedSection(this, view.Actions, Some(ProviderIds.ContentSelection), () => Excluded(view), visible: true, Realized(view)));
+        => (_view, _hosted) = (view, new HostedSection(this, view.Actions, Some(ProviderIds.ContentSelection), () => Excluded, visible: true, Realized(view)));
 
     // --- [IDENTITY]
 
@@ -129,7 +129,7 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
 
     public override int SectionHeight => _hosted.Height;
 
-    public override bool Hidden => Excluded(_view) || _hosted.Hidden;
+    public override bool Hidden => Excluded || _hosted.Hidden;
 
     public override IHeaderButtonHandler NewHeaderButtonHandler() => _hosted.Header.IfNone(base.NewHeaderButtonHandler);
 
@@ -137,14 +137,13 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
 
     public override void UpdateView(uint flags) => _hosted.Reread();
 
-    private Seq<RenderContent> Selected => Conversions.Rows(GetSelection());
+    private IO<Seq<RenderContent>> Selected => use(GetSelection).Map(static selection => Conversions.Rows(selection)).Bracket();
 
-    private bool Excluded(HostView.ContentSection view) => base.Hidden || !Selected.Head.ForAll(view.Scope.Covers);
+    private bool Excluded => base.Hidden || !Session.Run(Selected).Exists(selected => selected.ForAll(_view.Scope.Covers));
 
     private IO<Mounted> Realized(HostView.ContentSection view)
-        => from selected in IO.lift(() => Selected)
-           from mounted in HostedView.Opened(view, new RowScope(
-               view.Identity, selected.Head.Bind(static content => Optional(content.DocumentOwner)), new CommitMode.Contents(IO.lift(() => Selected))))
+        => from selected in Selected
+           from mounted in HostedView.Opened(view, new RowScope(view.Identity, selected.Head.Bind(static content => Optional(content.DocumentOwner)), new CommitMode.Contents(Selected)))
            select mounted;
 
     // --- [RELEASE]

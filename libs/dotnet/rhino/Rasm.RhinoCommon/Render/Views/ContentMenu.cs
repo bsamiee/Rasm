@@ -25,7 +25,7 @@ public sealed partial class EngineScope {
 public sealed record ContentScope(RenderContentKind Kinds) {
     public HashSet<Guid> Types { get; init; }
 
-    public bool Covers(RenderContent content) => Kinds.HasFlag(Contents.KindOf(content)) && (Types.IsEmpty || Types.Contains(content.TypeId));
+    public bool Covers(RenderContent content) => Contents.Covers(Kinds, content) && (Types.IsEmpty || Types.Contains(content.TypeId));
 }
 
 public sealed record ContentMenuRow(string Caption, IconResource Icon, ContentScope Scope, Func<Seq<RenderContent>, IO<Unit>> Run) {

@@ -32,11 +32,8 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
 
     public unsafe IO<Option<T>> Read(RenderContent content)
         => from key in Keyed
-           from bytes in IO.lift(() => Native.Rows<byte, byte>(Key, static unit => unit, rows => HostNative.rasm_rhino_content_data_read((void*)content.CppPointer, key, *rows), content)
-               .Map(static bytes => Some(bytes))
-               .BindFail(static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> { Reason: var reason } && reason == Some(RhinoReason.Missing)
-                   ? Fin.Succ(Option<Seq<byte>>.None)
-                   : Fin.Fail<Option<Seq<byte>>>(error))).OnMainThread
+           from bytes in IO.lift(() => Native.Rows<byte, byte>(Key, identity, rows => HostNative.rasm_rhino_content_data_read((void*)content.CppPointer, key, *rows), content).Found)
+               .OnMainThread
            from value in IO.lift(() => bytes.Traverse(held => DictionaryCodec.Decoded(Format.Type.Name, () => JsonSerializer.Deserialize(held.AsSpan(), Format))).As())
            select value;
 

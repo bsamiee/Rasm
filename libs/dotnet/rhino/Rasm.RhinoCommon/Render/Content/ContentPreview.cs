@@ -27,16 +27,17 @@ public sealed record ContentPreview(Size Size, PreviewQuality Quality) {
     public IO<Option<Bitmap>> Of(RenderContent content)
         => (from workflow in Workflow.Match(
                 Some: IO.pure,
-                None: () => use(() => Optional(content.DocumentAssoc).Map(static doc => doc.RenderSettings.LinearWorkflow).IfNone(static () => new LinearWorkflow())))
+                None: () => Optional(content.DocumentAssoc).Match(
+                    Some: static doc => use(() => doc.RenderSettings).Bind(static settings => use(() => settings.LinearWorkflow)),
+                    None: static () => use(static () => new LinearWorkflow())))
+            from appearance in use(() => new PreviewAppearance(content.CppPointer))
             from image in Quality switch {
                 PreviewQuality.Quick { Reason: var reason } =>
-                    from appearance in use(() => new PreviewAppearance(content.CppPointer))
                     from scene in use(() => new SceneServerData(appearance, SceneServerDataUsage.Synchronous))
                     from server in Products.Acquired(Products.Of(() => content.NewPreviewSceneServer(scene)))
                     from drawn in IO.lift(() => Quick(workflow, content, server, reason))
                     select drawn,
                 PreviewQuality.Rendered { Look: var look } =>
-                    from appearance in use(() => new PreviewAppearance(content.CppPointer))
                     from looked in EditStage.InPlace<PreviewAppearance>().Apply(appearance, look)
                     from signature in use(() => new PreviewJobSignature(
                         Size.Width, Size.Height, look.Fold(content.RenderHash, static (sig, step) => unchecked((uint)HashCode.Combine(sig, step.Subject))), content.Id))
