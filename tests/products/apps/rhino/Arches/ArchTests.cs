@@ -1,5 +1,7 @@
-using Rasm.RhinoCommon.Document.Units;
-using Rasm.RhinoCommon.Persistence;
+using Arches.Masonry;
+using Arches.Profiles;
+using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents.Units;
 using Rhino;
 using Rhino.Collections;
 using Xunit;
@@ -8,7 +10,7 @@ namespace Arches.Tests;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class StateAndTransformTests {
+public sealed class ArchTests {
 
     // --- [VALIDATION]
 
@@ -31,9 +33,9 @@ public sealed class StateAndTransformTests {
     [InlineData(-3d, -3d)]
     [InlineData(2d, 2d)]
     public void SegmentalRiseClampsMagnitudeButNotSign(double input, double expected) {
-        ArchState state = Segmental(input);
-        Assert.Equal(expected, state.Rise, RhinoMath.ZeroTolerance);
-        Assert.Equal(new Vector3d(0d, double.CopySign(1d, expected), 0d), state.Frame.Plane.YAxis);
+        Arch arch = Segmental(input);
+        Assert.Equal(expected, arch.Rise, RhinoMath.ZeroTolerance);
+        Assert.Equal(new Vector3d(0d, double.CopySign(1d, expected), 0d), arch.Facing.YAxis);
     }
 
     [Theory]
@@ -56,34 +58,34 @@ public sealed class StateAndTransformTests {
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void CodecRoundTripRetainsChoicePlacementSignedDimensionsAndOptionalKeystone(bool keyed) {
-        ArchState state = new(
-            ArchChoice.Validated(Arch.Multifoil, ArchCrown.Pointed, 11).ThrowIfFail(),
+    public void CodecRoundTripRetainsShapePlacementSignedDimensionsAndOptionalKeystone(bool keyed) {
+        Arch arch = new(
+            ArchShape.Validated(ArchType.Multifoil, ArchCrown.Pointed, 11).ThrowIfFail(),
             ArchSpan.Validated(new(2d, 4d, 6d), new(2d, 14d, 6d), Vector3d.ZAxis).ThrowIfFail(),
             -8d,
             ArchForm.Body,
             ArchBody.Validated(0.8, -3d, 5, keyed ? Some(Keystone.Validated(1.4, 0.2).ThrowIfFail()) : None).ThrowIfFail());
-        ArchivableDictionary encoded = ArchState.Definition.Codec.ToDictionary(state).ThrowIfFail();
-        StoredRecord<ArchState>.Decoded read = Assert.IsType<StoredRecord<ArchState>.Decoded>(ArchState.Definition.Codec.FromDictionary(encoded).ThrowIfFail());
-        Assert.Equal(state.Choice, read.Value.Choice);
-        Assert.Equal(state.Span, read.Value.Span);
-        Assert.Equal(state.Rise, read.Value.Rise);
-        Assert.Equal(state.Form, read.Value.Form);
-        Assert.Equal(state.Body, read.Value.Body);
+        ArchivableDictionary encoded = Arch.Definition.Codec.ToDictionary(arch).ThrowIfFail();
+        StoredRecord<Arch>.Decoded read = Assert.IsType<StoredRecord<Arch>.Decoded>(Arch.Definition.Codec.FromDictionary(encoded).ThrowIfFail());
+        Assert.Equal(arch.Shape, read.Value.Shape);
+        Assert.Equal(arch.Span, read.Value.Span);
+        Assert.Equal(arch.Rise, read.Value.Rise);
+        Assert.Equal(arch.Form, read.Value.Form);
+        Assert.Equal(arch.Body, read.Value.Body);
     }
 
     // --- [TRANSFORMS]
 
     [Fact]
     public void NonuniformOrthogonalScaleChangesLengthRiseRingDepthAndProjectionButNotStoneWidth() {
-        ArchState state = Segmental(3d);
-        ArchState scaled = ArchState.Definition.Transformed(state, Transform.Scale(Plane.WorldXY, 2d, 3d, 4d)).ThrowIfFail();
+        Arch arch = Segmental(3d);
+        Arch scaled = Arch.Definition.Transformed(arch, Transform.Scale(Plane.WorldXY, 2d, 3d, 4d)).ThrowIfFail();
         Assert.Equal(new Point3d(-10d, 0d, 0d), scaled.Span.Start);
         Assert.Equal(new Point3d(10d, 0d, 0d), scaled.Span.End);
         Assert.Equal(9d, scaled.Rise, RhinoMath.ZeroTolerance);
         Assert.Equal(3d, scaled.Body.Ring, RhinoMath.ZeroTolerance);
         Assert.Equal(-8d, scaled.Body.Depth, RhinoMath.ZeroTolerance);
-        Assert.Equal(state.Body.Voussoirs, scaled.Body.Voussoirs);
+        Assert.Equal(arch.Body.Voussoirs, scaled.Body.Voussoirs);
         Keystone key = scaled.Body.Keystone.IfNone(static () => throw new InvalidOperationException("Transformed body lost its keystone"));
         Assert.Equal(1.4, key.Width, RhinoMath.ZeroTolerance);
         Assert.Equal(0.6, key.Projection, RhinoMath.ZeroTolerance);
@@ -91,23 +93,23 @@ public sealed class StateAndTransformTests {
 
     [Fact]
     public void MirrorAcrossTheSpanPlaneReversesExtrusionWithoutReversingRise() {
-        ArchState state = Segmental(-3d);
-        ArchState mirrored = ArchState.Definition.Transformed(state, Transform.Mirror(Point3d.Origin, Vector3d.ZAxis)).ThrowIfFail();
-        Assert.Equal(state.Span, mirrored.Span);
+        Arch arch = Segmental(-3d);
+        Arch mirrored = Arch.Definition.Transformed(arch, Transform.Mirror(Point3d.Origin, Vector3d.ZAxis)).ThrowIfFail();
+        Assert.Equal(arch.Span, mirrored.Span);
         Assert.Equal(-3d, mirrored.Rise, RhinoMath.ZeroTolerance);
         Assert.Equal(2d, mirrored.Body.Depth, RhinoMath.ZeroTolerance);
-        Assert.Equal((state.Body.Ring, state.Body.CrownRing), (mirrored.Body.Ring, mirrored.Body.CrownRing));
+        Assert.Equal((arch.Body.Ring, arch.Body.CrownRing), (mirrored.Body.Ring, mirrored.Body.CrownRing));
     }
 
     [Fact]
     public void SingularTransformCollapsingBaselineFailsAsDegenerate()
-        => Assert.Equal(ArchReason.Degenerate, ArchState.Definition.Transformed(Segmental(3d), Transform.Scale(Plane.WorldXY, 0d, 1d, 1d)).RequireFailure().Single<Fault<ArchReason>>().Reason);
+        => Assert.Equal(ArchReason.Degenerate, Arch.Definition.Transformed(Segmental(3d), Transform.Scale(Plane.WorldXY, 0d, 1d, 1d)).RequireFailure().Single<Fault<ArchReason>>().Reason);
 
     // --- [FIXTURES]
 
     private static readonly Tolerances s_tolerance = Tolerances.Validated(0.001, 0.01, double.DegreesToRadians(1d)).ThrowIfFail();
 
-    private static ArchState Segmental(double rise)
-        => new(ArchChoice.First(Arch.Segmental), ArchSpan.Validated(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis).ThrowIfFail(), rise,
+    private static Arch Segmental(double rise)
+        => new(ArchShape.First(ArchType.Segmental), ArchSpan.Validated(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis).ThrowIfFail(), rise,
             ArchForm.Body, ArchBody.Validated(1d, -2d, 5, Some(Keystone.Validated(1.4, 0.2).ThrowIfFail())).ThrowIfFail());
 }

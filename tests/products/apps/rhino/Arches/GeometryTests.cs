@@ -1,5 +1,7 @@
 using System.Collections.Generic;
-using Rasm.RhinoCommon.Document.Units;
+using Arches.Masonry;
+using Arches.Profiles;
+using Rasm.RhinoCommon.Documents.Units;
 using Rhino;
 using Xunit;
 
@@ -31,33 +33,33 @@ public sealed class GeometryTests {
     // --- [PROFILES]
 
     public static IEnumerable<TheoryDataRow<string>> ProfileCases
-        => Arch.Items.Select(static type => new TheoryDataRow<string>(type.Key));
+        => ArchType.Items.Select(static type => new TheoryDataRow<string>(type.Key));
 
     [Theory]
     [MemberData(nameof(ProfileCases))]
     public async Task ProfilesTraverseTheSpringingsAndCrownOnATiltedPlane(string name) {
-        ArchChoice choice = ArchChoice.First(Arch.Get(name));
+        ArchShape shape = ArchShape.First(ArchType.Get(name));
         ArchSpan span = ArchSpan.Validated(new(2d, 3d, 4d), new(2d, 11d, 10d), Vector3d.XAxis).ThrowIfFail();
-        Interval rises = choice.Construction.RiseRatios;
+        Interval rises = shape.Profile.RiseRatios;
         double ratio = rises.IsSingleton ? rises.T0 : double.IsFinite(rises.T1) ? rises.Mid : rises.T0 + 0.7;
-        ArchState state = new(choice, span, -10d * ratio, ArchForm.Profile, ArchBody.Proportioned(10d));
-        using GeometryBase geometry = await RhinoHost.RunAsync(state.Form.Geometry(s_tolerance, state));
+        Arch arch = new(shape, span, -10d * ratio, ArchForm.Profile, ArchBody.Proportioned(10d, new ArchProportions()));
+        using GeometryBase geometry = await RhinoHost.RunAsync(new ArchGeometry().Run(s_tolerance, arch).Bind(static made => made.Only));
         Curve profile = Assert.IsType<Curve>(geometry, exactMatch: false);
         Assert.True(profile.IsValidWithLog(out string log), log);
         Assert.False(profile.IsClosed);
         Assert.InRange(profile.PointAtStart.DistanceTo(span.Start), 0d, s_tolerance.Absolute);
         Assert.InRange(profile.PointAtEnd.DistanceTo(span.End), 0d, s_tolerance.Absolute);
-        Assert.InRange(profile.PointAtNormalizedLength(0.5).DistanceTo(span.Frame.Origin + span.Frame.YAxis * state.Rise), 0d, s_tolerance.Absolute);
+        Assert.InRange(profile.PointAtNormalizedLength(0.5).DistanceTo(span.Frame.Origin + span.Frame.YAxis * arch.Rise), 0d, s_tolerance.Absolute);
         Assert.All(Range(0, 21), at => Assert.InRange(double.Abs(span.Frame.DistanceTo(profile.PointAtNormalizedLength(at / 20d))), 0d, s_tolerance.Absolute));
     }
 
     [Fact]
     public async Task ParabolaAndEllipsePassThroughTheirAnalyticInteriorPoints() {
         ArchSpan span = ArchSpan.Validated(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis).ThrowIfFail();
-        ArchState parabola = new(ArchChoice.First(Arch.Parabolic), span, 4d, ArchForm.Profile, ArchBody.Proportioned(10d));
-        ArchState ellipse = parabola with { Choice = ArchChoice.First(Arch.Elliptical) };
-        using Curve parabolicCurve = Assert.IsType<Curve>(await RhinoHost.RunAsync(parabola.Form.Geometry(s_tolerance, parabola)), exactMatch: false);
-        using Curve ellipticalCurve = Assert.IsType<Curve>(await RhinoHost.RunAsync(ellipse.Form.Geometry(s_tolerance, ellipse)), exactMatch: false);
+        Arch parabola = new(ArchShape.First(ArchType.Parabolic), span, 4d, ArchForm.Profile, ArchBody.Proportioned(10d, new ArchProportions()));
+        Arch ellipse = parabola with { Shape = ArchShape.First(ArchType.Elliptical) };
+        using Curve parabolicCurve = Assert.IsType<Curve>(await RhinoHost.RunAsync(new ArchGeometry().Run(s_tolerance, parabola).Bind(static made => made.Only)), exactMatch: false);
+        using Curve ellipticalCurve = Assert.IsType<Curve>(await RhinoHost.RunAsync(new ArchGeometry().Run(s_tolerance, ellipse).Bind(static made => made.Only)), exactMatch: false);
         Point3d quarterParabola = new(2.5, 3d, 0d);
         Point3d quarterEllipse = new(2.5, 2d * Math.Sqrt(3d), 0d);
         Assert.True(parabolicCurve.ClosestPoint(quarterParabola, out double p));
@@ -73,8 +75,8 @@ public sealed class GeometryTests {
     [InlineData(4, 2d)]
     [InlineData(5, -1d)]
     public async Task SemicircularBodyContainsExactlyTheRequestedClosedStonesAndAnnularVolume(int count, double depth) {
-        ArchState state = Circular(ArchBody.Validated(1d, depth, count, None).ThrowIfFail());
-        using Brep body = Assert.IsType<Brep>(await RhinoHost.RunAsync(state.Form.Geometry(s_tolerance, state)));
+        Arch arch = Circular(ArchBody.Validated(1d, depth, count, None).ThrowIfFail());
+        using Brep body = Assert.IsType<Brep>(await RhinoHost.RunAsync(new ArchGeometry().Run(s_tolerance, arch).Bind(static made => made.Only)));
         Assert.True(body.IsValidTopology(out string topology), topology);
         Assert.True(body.IsValidGeometry(out string geometry), geometry);
         Brep[] stones = body.GetConnectedComponents();
@@ -96,8 +98,8 @@ public sealed class GeometryTests {
     [InlineData(0d)]
     [InlineData(1d)]
     public async Task DoubleWidthKeystoneReachesTheCrownAtItsRequestedProjection(double projection) {
-        ArchState state = Circular(ArchBody.Validated(1d, 2d, 4, Some(Keystone.Validated(2d, projection).ThrowIfFail())).ThrowIfFail());
-        using Brep body = await RhinoHost.RunAsync(ArchGeometry.Body(s_tolerance, state));
+        Arch arch = Circular(ArchBody.Validated(1d, 2d, 4, Some(Keystone.Validated(2d, projection).ThrowIfFail())).ThrowIfFail());
+        using Brep body = Assert.IsType<Brep>(await RhinoHost.RunAsync(new ArchGeometry().Run(s_tolerance, arch).Bind(static made => made.Only)));
         Brep[] stones = body.GetConnectedComponents();
         Assert.Equal(5, stones.Length);
         BoundingBox[] bounds = [.. stones.Select(static stone => {
@@ -117,14 +119,14 @@ public sealed class GeometryTests {
     [InlineData(1d, 4d)]
     public async Task BodyWithConcaveRingAtItsRadiusFailsBeforeProducingStones(double ring, double? projection) {
         Option<Keystone> stone = projection is double raised ? Some(Keystone.Validated(1d, raised).ThrowIfFail()) : None;
-        ArchState state = Circular(ArchBody.Validated(ring, 2d, 5, stone).ThrowIfFail()) with { Choice = ArchChoice.First(Arch.Tented) };
-        Assert.Equal(ArchReason.RingThick, (await ArchGeometry.Body(s_tolerance, state).RequireFailureAsync()).Single<Fault<ArchReason>>().Reason);
+        Arch arch = Circular(ArchBody.Validated(ring, 2d, 5, stone).ThrowIfFail()) with { Shape = ArchShape.First(ArchType.Tented) };
+        Assert.Equal(ArchReason.RingThick, (await new ArchGeometry().Run(s_tolerance, arch).RequireFailureAsync()).Single<Fault<ArchReason>>().Reason);
     }
 
     // --- [FIXTURES]
 
     private static readonly Tolerances s_tolerance = Tolerances.Validated(0.001, 0.01, double.DegreesToRadians(1d)).ThrowIfFail();
 
-    private static ArchState Circular(ArchBody body)
-        => new(ArchChoice.First(Arch.Semicircular), ArchSpan.Validated(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis).ThrowIfFail(), 5d, ArchForm.Body, body);
+    private static Arch Circular(ArchBody body)
+        => new(ArchShape.First(ArchType.Semicircular), ArchSpan.Validated(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis).ThrowIfFail(), 5d, ArchForm.Body, body);
 }

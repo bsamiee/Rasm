@@ -28,6 +28,5 @@
 
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Import Project="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Grasshopper/buildTransitive/Rasm.Grasshopper.targets" />
     <Import Project="$(RepositoryRoot)products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/Rasm.Rhino.Rui.targets" />
 </Project>

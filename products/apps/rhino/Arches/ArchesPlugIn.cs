@@ -1,10 +1,11 @@
-using Rasm.RhinoCommon;
+using Arches.Interaction;
+using Arches.Masonry;
 using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
-using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.UI.Rows;
+using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.RhinoCommon.Widgets;
+using Rasm.UI.Interfaces;
 using Rhino.PlugIns;
 
 namespace Arches;
@@ -12,24 +13,22 @@ namespace Arches;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
-    private static readonly CommandAppearance s_appearance = new(nameof(Arches), nameof(Arches));
-
     public static PlugInDefinition Definition { get; } = new() {
         LoadTime = PlugInLoadTime.AtStartup,
-        Load = [Hosts.Follow(ArchState.Definition, ArchHandles.Of)],
+        Views = [ArchesPanel.Interface.Panel, ArchProportions.Page],
         Commands = [ArchCommand.Definition],
+        Load = [ArchesPanel.Interface.Follow],
         Toolbars = new RuiFile {
-            Groups = [new ToolbarGroupRow(s_appearance, IterableNE.create(new ToolbarTab(new ToolbarRow(
-                s_appearance,
-                from family in toSeq(ArchFamily.Items)
-                select (from type in family.Types
-                        let button = new CommandAppearance(type.Key, type.Caption) { Help = type.Help, Icon = new IconResource(typeof(ArchesPlugIn).Assembly, $"{type.Key}.svg") }
-                        let macro = new Macro(ArchCommand.Definition, [new ScriptStep.Assign(nameof(ArchChoice.Type), new ScriptValue.Named(type.Key))])
-                        select (Command<Macro>)new Command<Macro>.Run(button, macro) {
-                            Alternate = new Command<Macro>.Run(
-                                button with { Help = $"{type.Help}, from midpoint" },
-                                macro with { Steps = macro.Steps.Add(new ScriptStep.Assign(nameof(ArchStage.Starting.BothSides), new ScriptValue.Named(LabelPair.NoYes.On))) }),
-                        })))))],
+            Containers = [new ToolbarContainer(new Presentation(nameof(Arches)), IterableNE.create(new ToolbarTab(new Toolbar(new Presentation(nameof(Arches)),
+                (PropertyItems.Of(ArchCommand.Definition, ArchCommand.Type) with {
+                    Alternate = [ArchCommand.BothSides.To(true)],
+                    Grouped = static type => new Presentation(type.Family.Key) { Caption = Item.Named(unit, type.Family).Name },
+                    Presented = static type => new Presentation(type.Key) {
+                        Caption = Item.Named(unit, type).Name,
+                        Help = type.Help,
+                        Icon = new IconResource.Embedded(typeof(ArchesPlugIn).Assembly, $"{type.Key}.svg"),
+                    },
+                }).Groups))))],
         },
     };
 }
