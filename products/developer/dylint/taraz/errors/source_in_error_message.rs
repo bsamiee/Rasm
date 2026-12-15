@@ -56,7 +56,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 .collect::<Vec<_>>();
             let marked = |field: &FieldDef| {
                 field.did.as_local().into_iter().flat_map(|local| tcx.hir_attrs(tcx.local_def_id_to_hir_id(local))).any(|marker| match marker {
-                    Attribute::DeriveHelper(helper) => [[source], [sym::from]].iter().any(|name| *helper.path.segments == *name),
+                    Attribute::DeriveHelper(helper) => [[source], [sym::from]].iter().any(|&name| *helper.path.segments == name),
                     Attribute::Tool { .. } | Attribute::Parsed(_) => false,
                 })
             };

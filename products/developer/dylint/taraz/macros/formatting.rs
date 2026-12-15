@@ -36,10 +36,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 && cx.tcx.type_of(implementation).instantiate_identity().skip_normalization().ty_adt_def().is_some_and(AdtDef::is_enum)
                 && let body = cx.tcx.hir_body_owned_by(owner)
                 && let [receiver, ..] = body.params
-                && let PatKind::Binding(_, binding, _, _) = receiver.pat.kind
+                && let PatKind::Binding(_, binding, ..) = receiver.pat.kind
             {
                 cx.tcx.hir_parent_iter(source).any(|(_, node)| match node {
-                    Node::Expr(Expr { kind: ExprKind::Match(value, _, _), .. }) =>
+                    Node::Expr(Expr { kind: ExprKind::Match(value, ..), .. }) =>
                         (match value.kind {
                             ExprKind::Unary(UnOp::Deref, inner) => inner,
                             _ => value,
@@ -64,7 +64,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 let mut applicability = Applicability::MachineApplicable;
                 let shadowed = held
                     .opt_def_id()
-                    .is_some_and(|owner| cx.tcx.inherent_impls(owner).iter().any(|implementation| cx.tcx.associated_items(*implementation).filter_by_name_unhygienic(sym::to_string).next().is_some()));
+                    .is_some_and(|owner| cx.tcx.inherent_impls(owner).iter().any(|&implementation| cx.tcx.associated_items(implementation).filter_by_name_unhygienic(sym::to_string).next().is_some()));
                 let written = Sugg::hir_with_context(cx, value, call.span.ctxt(), "..", &mut applicability).maybe_paren();
                 (call.span, (!shadowed && std_or_core(cx) == Some("std")).then(|| (format!("{written}.to_string()"), applicability)))
             })

@@ -139,19 +139,16 @@ impl Templates {
                     let (&head, _) = shape.try_as_node_ref()?;
                     let gate = called.map_or(Gate::Open, |called| Gate::item(tcx, shared.msrv, Some(called)));
                     gate.open().then_some(())?;
-                    (
-                        head,
-                        Form {
-                            rewrite,
-                            types: compiler.types,
-                            repeated: holes(&shape).into_iter().duplicates().collect(),
-                            unit: matches!(written, Shape::Node(Kind::Call(item), _) if tcx.fn_sig(item).skip_binder().skip_binder().output().is_unit()),
-                            shape,
-                            after,
-                            called,
-                            gate,
-                        },
-                    )
+                    (head, Form {
+                        rewrite,
+                        types: compiler.types,
+                        repeated: holes(&shape).into_iter().duplicates().collect(),
+                        unit: matches!(written, Shape::Node(Kind::Call(item), _) if tcx.fn_sig(item).skip_binder().skip_binder().output().is_unit()),
+                        shape,
+                        after,
+                        called,
+                        gate,
+                    })
                 };
                 entry.into_iter().for_each(|(head, form)| templates.forms.entry(head).or_default().push(form));
                 templates

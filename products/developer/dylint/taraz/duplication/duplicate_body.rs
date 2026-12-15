@@ -216,7 +216,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             let [method, name] = [declaration, implemented].map(|item| tcx.item_name(item));
             let defaultable = declaration.as_local().filter(|_| !tcx.defaultness(declaration).has_value() && group.iter().all(|&function| bound_to_trait(tcx, function).is_some()));
             let adt = |function: LocalDefId| owner(tcx, function).and_then(Ty::ty_adt_def);
-            let generic = adt(first).filter(|common| !common.is_fundamental() && rest.iter().all(|&function| adt(function) == Some(*common)));
+            let generic = adt(first).filter(|&common| !common.is_fundamental() && rest.iter().all(|&function| adt(function) == Some(common)));
             let shared = |help: String| {
                 let owners = listify(&group.iter().filter_map(|&function| owner(tcx, function)).collect::<Vec<_>>(), |held| with_forced_trimmed_paths!(format!("`{held}`")))?;
                 Some((first, format!("`{name}` impls for {owners} have the same `{method}` body"), rest, help))
@@ -303,7 +303,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 let implemented = shared?;
                 let every = names(&family)?;
                 let (&root, members) = family.split_first()?;
-                let sites = members.iter().filter_map(|member| compared.get(&(root, *member))).flatten().map(|&(site, _)| site).collect::<FxIndexSet<_>>();
+                let sites = members.iter().filter_map(|&member| compared.get(&(root, member))).flatten().map(|&(site, _)| site).collect::<FxIndexSet<_>>();
                 let written = sites.iter().map(|&site| snippet(cx, tcx.hir_span(site), "..")).unique().collect::<Vec<_>>();
                 let other = match &written {
                     [_] => "another value",
@@ -326,13 +326,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                         tcx.item_name(implemented)
                     ),
                     (None, Some(called)) => format!("call `{}` directly at each call site of {every}", item_path(cx, called)),
-                    (None, None) => format!(
-                        "replace {every} with one function that takes {}",
-                        match sites.len() {
-                            1 => "the value as a parameter",
-                            _ => "the values as parameters",
-                        }
-                    ),
+                    (None, None) => format!("replace {every} with one function that takes {}", match sites.len() {
+                        1 => "the value as a parameter",
+                        _ => "the values as parameters",
+                    }),
                 });
                 Some((family, varied, help))
             });

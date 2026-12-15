@@ -103,13 +103,10 @@ fn failure_cause<'tcx>(cx: &LateContext<'tcx>, conversion: &'tcx Expr<'tcx>) -> 
                         Some(None)
                     }
                     (sym::and_then, ExprKind::MethodCall(_, receiver, [handler], _) | ExprKind::Call(_, [receiver, handler])) => {
-                        pending.extend([
-                            receiver,
-                            match handler.kind {
-                                ExprKind::Closure(closure) => without_abrupt_exits(cx.tcx.hir_body(closure.body).value)?,
-                                _ => handler,
-                            },
-                        ]);
+                        pending.extend([receiver, match handler.kind {
+                            ExprKind::Closure(closure) => without_abrupt_exits(cx.tcx.hir_body(closure.body).value)?,
+                            _ => handler,
+                        }]);
                         Some(None)
                     }
                     _ => None,

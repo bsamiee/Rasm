@@ -80,8 +80,6 @@ disallowed-methods          = [
     { path = "std::env::home_dir", reason = "Pass paths as arguments" },
     { path = "std::env::temp_dir", reason = "Pass paths as arguments" },
     { path = "std::env::set_current_dir", reason = "Changes working directory of every thread, pass paths as arguments" },
-    { path = "std::env::args", reason = "Read OS arguments through a native parser" },
-    { path = "std::env::args_os", reason = "Read OS arguments through a native parser" },
     { path = "std::process::abort", reason = "Skips unwinding, telemetry flush, and `main` exit code" },
 
     # --- [TEMPORARY_FILES]

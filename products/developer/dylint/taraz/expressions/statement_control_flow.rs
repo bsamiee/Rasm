@@ -1,12 +1,11 @@
 use core::iter;
 
-use clippy_utils::paths::PathNS;
-use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
+use clippy_utils::res::{MaybeDef as _, MaybeQPath as _, MaybeResPath as _};
 use clippy_utils::visitors::{is_local_used, local_used_once};
-use clippy_utils::{fn_def_id, get_parent_expr, is_from_proc_macro};
+use clippy_utils::{get_parent_expr, is_from_proc_macro};
 use itertools::Itertools as _;
 use rustc_attr_ir::LangItem;
-use rustc_data_structures::fx::{FxHashMap, FxHashSet};
+use rustc_hir::def::DefKind;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{BindingMode, Block, BorrowKind, CaptureBy, ClosureKind, Expr, ExprKind, HirId, LoopSource, MatchSource, Mutability, Node, Pat, PatKind, Stmt, StmtKind};
 use rustc_lint::{LateContext, LateLintPass};
@@ -14,7 +13,7 @@ use rustc_middle::ty::{self, Binder, CallerBoundsIterator as _, Clause};
 use rustc_span::Symbol;
 use rustc_span::hygiene::DesugaringKind;
 
-use crate::{bounds_of, emit, expanded_externally, parameter_of, paths, resolve};
+use crate::{bounds_of, emit, expanded_externally, parameter_of};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -23,6 +22,7 @@ enum Statement {
     Loop(LoopSource),
     Conditional,
     Exit,
+    Refusal,
     Assignment(Symbol),
 }
 
@@ -31,6 +31,7 @@ impl Statement {
         let authored = match expr.span.desugaring_kind() {
             None => Some(expr.span),
             Some(DesugaringKind::ForLoop) if matches!(self, Self::Loop(LoopSource::ForLoop)) => expr.span.parent_callsite(),
+            Some(DesugaringKind::QuestionMark) if matches!(self, Self::Refusal) => expr.span.parent_callsite(),
             Some(_) => None,
         };
         authored.filter(|&span| !expanded_externally(cx, span) && (expr.span.from_expansion() || !is_from_proc_macro(cx, expr))).into_iter().for_each(|span| {
@@ -39,6 +40,7 @@ impl Statement {
                     (format!("`{}` loop runs statements", source.name()), "restate the loop as an iterator or stream chain over `map`, `filter`, `fold`, `try_fold`, or `for_each`".to_owned()),
                 Self::Conditional => ("`if` without `else` runs a statement".to_owned(), "restate the branch with `bool::then` or `Option::filter`".to_owned()),
                 Self::Exit => ("`return` exits before the tail".to_owned(), "restate the exit with `?` or a tail `match`".to_owned()),
+                Self::Refusal => ("`Err(..)?` exits before the tail".to_owned(), "yield `Err` from the arm and apply `?` to the enclosing `match`, or end the body in `Err`".to_owned()),
                 Self::Assignment(name) => (format!("`{name}` is reassigned"), format!("bind each value of `{name}` once with `let`")),
             };
             emit(cx, STATEMENT_CONTROL_FLOW, expr.hir_id, span, message, |diag| {
@@ -50,42 +52,45 @@ impl Statement {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-lint!(|tcx, _| Pass {
-    neighbors: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["static_aabb2d_index::StaticAABB2DIndex::visit_neighbors", "static_aabb2d_index::StaticAABB2DIndex::visit_neighbors_with_queue"]),
-    controls: FxHashMap<DefId, bool> = resolve(tcx, PathNS::Value, &[("static_aabb2d_index::Control::Break", true), ("static_aabb2d_index::Control::Continue", false)]),
-}; STATEMENT_CONTROL_FLOW: "loops, `if` statements without `else`, `return` before the tail, and reassignment of local variables");
+lint!(STATEMENT_CONTROL_FLOW: "loops, `if` statements without `else`, `return` or `Err(..)?` before the tail, and reassignment of local variables");
 
-impl Pass {
-    fn prunes<'tcx>(&self, cx: &LateContext<'tcx>, closure: &'tcx Expr<'tcx>, body: &'tcx Expr<'tcx>, updated: HirId, local: HirId) -> bool {
-        fn outcome<'tcx>(expr: &'tcx Expr<'tcx>) -> &'tcx Expr<'tcx> {
-            match expr.kind {
-                ExprKind::Block(&Block { expr: Some(value), .. }, _) | ExprKind::DropTemps(value) => outcome(value),
-                _ => expr,
-            }
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn prunes<'tcx>(cx: &LateContext<'tcx>, closure: &'tcx Expr<'tcx>, body: &'tcx Expr<'tcx>, updated: HirId, local: HirId) -> bool {
+    fn outcome<'tcx>(expr: &'tcx Expr<'tcx>) -> &'tcx Expr<'tcx> {
+        match expr.kind {
+            ExprKind::Block(&Block { expr: Some(value), .. }, _) | ExprKind::DropTemps(value) => outcome(value),
+            _ => expr,
         }
-        let visitor = !self.neighbors.is_empty()
-            && get_parent_expr(cx, closure)
-                .filter(|borrow| matches!(borrow.kind, ExprKind::AddrOf(BorrowKind::Ref, Mutability::Mut, argument) if argument.hir_id == closure.hir_id))
-                .and_then(|borrow| get_parent_expr(cx, borrow).and_then(|call| parameter_of(cx, call, borrow)))
-                .is_some_and(|(callee, _)| self.neighbors.contains(&callee));
-        let control = |branch: &'tcx Expr<'tcx>| {
-            let result = outcome(branch);
-            match result.kind {
-                ExprKind::Path(path) => cx.qpath_res(&path, result.hir_id).opt_def_id(),
-                _ => fn_def_id(cx, result),
-            }
-            .and_then(|declared| self.controls.get(&declared).copied())
-        };
-        let advances = |branch: &'tcx Expr<'tcx>| control(branch) == Some(false) && cx.tcx.hir_parent_id_iter(updated).any(|held| held == branch.hir_id);
-        visitor
-            && match outcome(body).kind {
-                ExprKind::Match(subject, branches, MatchSource::Normal | MatchSource::Postfix) =>
-                    branches.iter().any(|branch| advances(branch.body))
-                        && branches.iter().any(|branch| control(branch.body) == Some(true) && (is_local_used(cx, subject, local) || branch.guard.is_some_and(|guard| is_local_used(cx, guard, local)))),
-                ExprKind::If(test, yes, Some(no)) => is_local_used(cx, test, local) && (control(yes) == Some(true) && advances(no) || control(no) == Some(true) && advances(yes)),
-                _ => false,
-            }
     }
+    let tcx = cx.tcx;
+    let visitor = get_parent_expr(cx, closure)
+        .filter(|borrow| matches!(borrow.kind, ExprKind::AddrOf(BorrowKind::Ref, Mutability::Mut, argument) if argument.hir_id == closure.hir_id))
+        .and_then(|borrow| get_parent_expr(cx, borrow).and_then(|call| parameter_of(cx, call, borrow)))
+        .is_some();
+    let verdict = |branch: &'tcx Expr<'tcx>| {
+        let result = outcome(branch);
+        match result.kind {
+            ExprKind::Call(constructor, _) => constructor,
+            _ => result,
+        }
+        .res(cx)
+        .ctor_parent(cx)
+        .filter(|&variant| tcx.def_kind(variant) == DefKind::Variant)
+    };
+    let advances = |branch: &'tcx Expr<'tcx>| verdict(branch).filter(|_| tcx.hir_parent_id_iter(updated).any(|held| held == branch.hir_id));
+    let stops = |branch: &'tcx Expr<'tcx>, advanced: DefId| verdict(branch).is_some_and(|variant| variant != advanced && tcx.parent(variant) == tcx.parent(advanced));
+    let guarded = |guard: Option<&'tcx Expr<'tcx>>| guard.is_some_and(|guard| is_local_used(cx, guard, local));
+    visitor
+        && match outcome(body).kind {
+            ExprKind::Match(subject, branches, MatchSource::Normal | MatchSource::Postfix) => branches
+                .iter()
+                .filter_map(|branch| advances(branch.body))
+                .any(|advanced| branches.iter().any(|branch| stops(branch.body, advanced) && (is_local_used(cx, subject, local) || guarded(branch.guard)))),
+            ExprKind::If(test, yes, Some(no)) =>
+                is_local_used(cx, test, local) && (advances(no).is_some_and(|advanced| stops(yes, advanced)) || advances(yes).is_some_and(|advanced| stops(no, advanced))),
+            _ => false,
+        }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -125,7 +130,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                         let direct = body.hir_id == expr.hir_id
                             || matches!(body.kind, ExprKind::Block(block, _)
                                 if tcx.hir_parent_iter(expr.hir_id).find(|(_, parent)| !matches!(parent, Node::Stmt(_))).is_some_and(|(parent, _)| parent == block.hir_id));
-                        self.prunes(cx, closure, body, expr.hir_id, local)
+                        prunes(cx, closure, body, expr.hir_id, local)
                             || (direct
                                 && get_parent_expr(cx, closure).and_then(|call| parameter_of(cx, call, closure)).is_some_and(|(callee, parameter)| {
                                     bounds_of(tcx, callee, parameter).filter_map(|bound| tcx.fn_trait_kind_from_def_id(bound.def_id())).eq([ty::ClosureKind::FnOnce])
@@ -141,6 +146,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 };
                 (!transferred).then(|| Statement::Assignment(tcx.hir_name(local)))
             }
+            ExprKind::Match(scrutinee, arms, MatchSource::TryDesugar(_))
+                if let ExprKind::Call(branch, [tried]) = scrutinee.kind
+                    && let ExprKind::Path(branch) = branch.kind
+                    && cx.tcx.qpath_is_lang_item(branch, LangItem::TryTraitBranch)
+                    && let ExprKind::Call(constructor, [_]) = tried.kind
+                    && constructor.res(cx).ctor_parent(cx).is_lang_item(cx, LangItem::ResultErr)
+                    && arms.iter().any(|arm| matches!(arm.body.kind, ExprKind::Ret(_))) =>
+                Some(Statement::Refusal),
             ExprKind::AssignOp(_, target, _) => target.res_local_id().map(|local| Statement::Assignment(cx.tcx.hir_name(local))),
             _ => None,
         };

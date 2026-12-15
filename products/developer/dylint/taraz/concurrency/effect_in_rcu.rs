@@ -88,7 +88,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 _ => None,
             }?;
             let update = update.hir_id;
-            let scope = |binding| iter::once(binding).chain(cx.tcx.hir_parent_id_iter(binding)).find(|parent| *parent == snapshot || *parent == update);
+            let scope = |binding| iter::once(binding).chain(cx.tcx.hir_parent_id_iter(binding)).find(|&parent| parent == snapshot || parent == update);
             let published = |value: &'tcx Expr<'tcx>| {
                 let observer = cx.typeck_results().expr_ty_adjusted(value).peel_refs().opt_def_id();
                 let input = |source: &Expr<'_>| {

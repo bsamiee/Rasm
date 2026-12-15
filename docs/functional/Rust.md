@@ -236,7 +236,7 @@ Each smell rebuilds into the form its section states, and a rewrite that swaps a
 |  [18]   | `fold` pushing into a `Vec` or a record, `for_each` filling slots   | Collect family, `State { .., ..state }`, `imbl::Vector` by value  |
 |  [19]   | `let P = x else { return .. }`, `return` before the tail            | `match` to `Err` then `?`, `err().ok_or(..)?`, `as_array::<N>()`  |
 |  [20]   | Fn whose body is one `gen move` block, `Iterator` struct built once | `gen fn`, `gen` block at the site                                 |
-|  [21]   | `try_collect` in any form, `process_results` that only collects     | `collect()` into `Result<C, _>` or `Option<C>`                    |
+|  [21]   | Iterator `try_collect`, `process_results` that only collects        | `collect()` into `Result<C, _>` or `Option<C>`                    |
 |  [22]   | `join_all(..)` results collected into `Result` or `process_results` | `collect::<Validated<Vec<_>, _>>().ok()`                          |
 |  [23]   | `x as usize` between integers, `nalgebra::convert` on primitives    | `From`, `*_cast` the value's range meets, `as f64` past 32 bits   |
 |  [24]   | Angle as `f64` degrees or radians                                   | `uom` `Angle`, a `nutype` over it for a range                     |
@@ -248,3 +248,4 @@ Each smell rebuilds into the form its section states, and a rewrite that swaps a
 |  [30]   | `match boxed.as_ref()`, one `match` per `Box` level                 | One pattern under `deref_patterns`                                |
 |  [31]   | `AtomicBool` or `get_or_init` flag marking a one-shot event         | `OnceLock<()>` set by `set(())`, threads blocking on `wait()`     |
 |  [32]   | `NonZero::new(10).ok_or(..)?`, helper refusing a literal            | Const literal, `as_const!`, `const_new::<N>()`                    |
+|  [33]   | `Arc::clone(&x)`, `Rc::clone(&x)`                                   | `x.clone()`                                                       |

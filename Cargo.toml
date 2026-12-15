@@ -533,7 +533,6 @@ redundant_test_prefix           = "warn"
 # --- [RESULTS]
 
 assertions_on_result_states = "warn" # `assert!(r.is_ok())`, whose failure prints no `Result` contents
-try_err                     = "warn" # `Err(x)?` in place of `return Err(x)` outside `try` blocks
 unused_result_ok            = "warn" # `.ok()` discarding a `Result`
 
 # --- [EXPRESSIONS]

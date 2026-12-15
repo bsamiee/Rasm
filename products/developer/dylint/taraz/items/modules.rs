@@ -4,7 +4,6 @@ use core::{iter, mem};
 use std::ffi::OsStr;
 use std::io::{self, ErrorKind};
 use std::path::{self, Path, PathBuf};
-use std::sync::Arc;
 
 use cargo_metadata::MetadataCommand;
 use clippy_utils::res::{MaybeDef, MaybeResPath as _};
@@ -318,7 +317,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             .filter_map(|file| {
                 let path = local(&file.name)?;
                 let siblings = walk.modules.get(&file.start_pos).map(|&overridden| overridden || mod_file(&path));
-                Some((Arc::clone(file), path, siblings))
+                Some((file.clone(), path, siblings))
             })
             .collect::<Vec<_>>();
         let mut parser = ParseSess::with_dcx(DiagCtxt::new(Box::new(SilentEmitter)), tcx.sess.psess.clone_source_map());
@@ -329,9 +328,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let folders = iter::zip(&own, &ids)
                 .filter(|((_, _, siblings), _)| siblings.is_some())
                 .unique_by(|&(_, (_, directory, stem))| (directory, stem))
-                .filter_map(|((file, path, siblings), _)| Some((Arc::clone(file), if (*siblings)? { path.parent()?.to_path_buf() } else { path.with_extension("") })))
+                .filter_map(|((file, path, siblings), _)| Some((file.clone(), if (*siblings)? { path.parent()?.to_path_buf() } else { path.with_extension("") })))
                 .collect::<Vec<_>>();
-            let starts = iter::zip(&own, &ids).map(|((file, _, _), (resolved, _, _))| (resolved.clone(), file.start_pos)).collect::<FxHashMap<_, _>>();
+            let starts = iter::zip(&own, &ids).map(|((file, ..), (resolved, ..))| (resolved.clone(), file.start_pos)).collect::<FxHashMap<_, _>>();
             let mut known = ids.into_iter().collect::<FxHashSet<_>>();
             let rooted = local(&root.name).map(path::absolute).transpose().inspect_err(|error| failed(error)).ok()?;
             let metadata = MetadataCommand::new().no_deps().exec().inspect_err(|error| failed(error)).ok()?;
@@ -342,7 +341,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let targets = package.targets.iter().map(|target| identity(target.src_path.as_std_path(), true)).collect::<io::Result<Vec<_>>>().inspect_err(|error| failed(error)).ok()?;
             let siblings = targets
                 .iter()
-                .filter(|id| !known.contains(*id))
+                .filter(|&id| !known.contains(id))
                 .map(|(sibling, ..)| map.load_file(sibling).map(|file| (file, sibling.clone(), Some(true), false)))
                 .collect::<io::Result<Vec<_>>>()
                 .inspect_err(|error| failed(error))
@@ -396,7 +395,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         };
         scanned.into_iter().for_each(|(folders, known, unseen, foreign, shared)| {
             const EXTENSION: &str = "rs";
-            let declared = known.into_iter().map(|(path, _, _)| path).collect::<FxHashSet<_>>();
+            let declared = known.into_iter().map(|(path, ..)| path).collect::<FxHashSet<_>>();
             folders.into_iter().for_each(|(file, folder)| {
                 let first = file.src.as_ref().and_then(|source| source.chars().next()).map_or_default(char::len_utf8);
                 let span = Span::with_root_ctxt(file.start_pos, file.absolute_position(RelativeBytePos::from_usize(first)));

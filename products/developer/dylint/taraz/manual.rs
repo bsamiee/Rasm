@@ -2,6 +2,7 @@
 
 rules! {
     mod manual_anonymous_impl;
+    mod manual_argument_parsing;
     mod manual_default_field_values;
     mod manual_drop_guard;
     mod manual_partition;

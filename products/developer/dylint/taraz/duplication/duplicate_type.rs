@@ -470,7 +470,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 Duplicate::Kind(_, other, _) => {
                     format!("`{name}` repeats the variants of `{other}` without their fields")
                 }
-                Duplicate::Parallel(other, _, _) => format!("`{name}` repeats `{}` member by member", tcx.item_name(*other)),
+                Duplicate::Parallel(other, ..) => format!("`{name}` repeats `{}` member by member", tcx.item_name(*other)),
             };
             emit(cx, DUPLICATE_TYPE, tcx.local_def_id_to_hir_id(item), tcx.def_span(item), message, |diag| match duplicate {
                 Duplicate::Same(other, text) =>
@@ -720,8 +720,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                         .find_map(|(source, conversion, pairs)| match (fields(tcx, source, tcx.adt_def(source).non_enum_variant()), unifier(tcx, (item, source), false)) {
                             (Some(held), mut unifier) if copied.len() < held.len() => copied
                                 .iter()
-                                .all(|field| held.iter().find(|other| pairs.get(&field.0.did) == Some(&other.0.did)).is_some_and(|other| unified_fields(&mut unifier, &[**field], &[*other])))
-                                .then(|| Some(Duplicate::Subset(source, path(tcx, source)?, listify(&copied, |field| format!("`{}`", field.0.name))?, conversion.spans.clone())))
+                                .all(|&&field| {
+                                    held.iter().find(|&&(candidate, _)| pairs.get(&field.0.did) == Some(&candidate.did)).is_some_and(|&other| unified_fields(&mut unifier, &[field], &[other]))
+                                })
+                                .then(|| Some(Duplicate::Subset(source, path(tcx, source)?, listify(&copied, |&&(field, _)| format!("`{}`", field.name))?, conversion.spans.clone())))
                                 .flatten(),
                             (Some(_) | None, _) => None,
                         })
@@ -744,14 +746,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 let copies = self.copies.iter().map(|(&(target, source), conversion)| (target, source, conversion));
                 copies
                     .chain(self.matches.iter().map(|(&(source, target), conversion)| (target, source, conversion)))
-                    .filter(|&(target, _, _)| target == item.to_def_id())
+                    .filter(|&(target, ..)| target == item.to_def_id())
                     .filter_map(|(target, source, conversion)| Some((target, source, conversion, conversion.pairs.as_ref()?)))
-                    .filter(|&(_, source, _, _)| source.as_local().is_some_and(|local| !distinct(item, local)))
+                    .filter(|&(_, source, ..)| source.as_local().is_some_and(|local| !distinct(item, local)))
                     .map(|(target, source, conversion, pairs)| (target, source, conversion, pairs, members(target), pairs.values().copied().collect::<FxHashSet<_>>()))
                     .filter(|(_, source, _, pairs, built, read)| {
                         pairs.len() == built.len() && pairs.keys().all(|field| built.contains(field)) && *read == members(*source) && read.len() == pairs.len()
                     })
-                    .find_map(|(target, source, conversion, pairs, _, _)| {
+                    .find_map(|(target, source, conversion, pairs, ..)| {
                         let (target_adt, source_adt) = (tcx.adt_def(target), tcx.adt_def(source));
                         let mut unifier = unifier(tcx, (item, source), false);
                         let mut variants = match target_adt.adt_kind() {

@@ -39,7 +39,7 @@ lint!(|tcx, _| {
         .flat_map(|(&document, &kind)| {
             tcx.inherent_impls(document)
                 .iter()
-                .flat_map(|implementation| tcx.associated_items(*implementation).in_definition_order())
+                .flat_map(|&implementation| tcx.associated_items(implementation).in_definition_order())
                 .filter(|item| item.is_method() && !built.contains(&item.def_id))
                 .map(move |method| (method.def_id, kind))
         })

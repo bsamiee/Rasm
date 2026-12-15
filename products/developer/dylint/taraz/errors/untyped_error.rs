@@ -149,7 +149,7 @@ impl<'tcx> Pass<'tcx> {
                 };
                 let mut source = |value: &'tcx Expr<'tcx>| {
                     let mut visited = Vec::new();
-                    let proof = iter::successors(Some(ControlFlow::Continue(value)), |resolved| match *resolved {
+                    let proof = iter::successors(Some(ControlFlow::Continue(value)), |&resolved| match resolved {
                         ControlFlow::Continue(candidate) => known.get(&candidate.hir_id).copied().map_or_else(
                             || {
                                 visited.push(candidate.hir_id);
@@ -309,8 +309,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             let typeck = cx.typeck_results();
             let call = get_parent_expr(cx, function)?;
             match call.kind {
-                ExprKind::MethodCall(_, receiver, ..) => result_parts(cx, typeck.expr_ty(call)).map(|(_, error)| error).filter(|error| {
-                    same_type_modulo_regions(*error, returned) && !result_parts(cx, typeck.expr_ty(receiver).peel_refs()).is_some_and(|(_, held)| same_type_modulo_regions(held, *error))
+                ExprKind::MethodCall(_, receiver, ..) => result_parts(cx, typeck.expr_ty(call)).map(|(_, error)| error).filter(|&error| {
+                    same_type_modulo_regions(error, returned) && !result_parts(cx, typeck.expr_ty(receiver).peel_refs()).is_some_and(|(_, held)| same_type_modulo_regions(held, error))
                 }),
                 _ => None,
             }

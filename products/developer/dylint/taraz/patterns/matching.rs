@@ -99,7 +99,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                             }
                         }
 
-                        let shadows = |id: &ItemId| match cx.tcx.hir_item(*id).kind {
+                        let shadows = |&id: &ItemId| match cx.tcx.hir_item(id).kind {
                             ItemKind::Use(tree) => imports(&tree, variant),
                             item => item.ident().is_some_and(|ident| ident.name == variant),
                         };
@@ -115,7 +115,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 let help = format!("assert `{pattern}` through `core::{name}!`{gate}, retaining custom messages");
                 let mut applicability = gate.applicability();
                 let (value, _) = snippet_with_context(cx, value.span, call.span.ctxt(), "..", &mut applicability);
-                let tested = walk_span_to_context(condition.span, call.span.ctxt()).filter(|tested| call.span.contains(*tested));
+                let tested = walk_span_to_context(condition.span, call.span.ctxt()).filter(|&tested| call.span.contains(tested));
                 match tested.and_then(|tested| Some((tested, snippet_opt(cx, call.span.with_hi(tested.lo()))?.split_once('!')?.1.to_owned(), snippet_opt(cx, call.span.with_lo(tested.hi()))?))) {
                     Some((_, opening, closing)) => suggest(cx, expr.hir_id, diag, call.span, help, format!("::core::{name}!{opening}{value}, {pattern}{closing}"), applicability),
                     None => _ = diag.help(help),
