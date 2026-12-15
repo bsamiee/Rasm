@@ -143,7 +143,7 @@ class Property(Iconed, frozen=True, kw_only=True):
         iconed = icon.map(lambda value: _iconed(value, layout, context, self.widget(function, member.prop, getattr(*at)))).default_value({})
         options = self.target.labelled(member, context).map(lambda label: {**{key: value for key, value in label.items() if key in names}, **self.keywords, **index, **iconed})
         arguments = tuple(part for _, located in held for part in located) if "property" in names else (getattr(*at),)
-        identity.reports.settled(options).map(lambda chosen: getattr(layout, function.identifier)(*arguments, **chosen))
+        seq.iter(lambda chosen: getattr(layout, function.identifier)(*arguments, **chosen))(identity.reports.settled(options).to_list())
 
     def widget(self, function: bpy.types.Function, prop: bpy.types.Property, value: object) -> tuple[Option[Widget], bool]:
         """Returns the widget Blender draws the button as and whether it draws selected, Nothing for a button drawing as a label."""
@@ -284,7 +284,7 @@ def split(layout: bpy.types.UILayout) -> tuple[bpy.types.UILayout, bpy.types.UIL
     names, values = halves.column(align=True), halves.row(align=True)
     values.use_property_split = False
     values.use_property_decorate = False
-    option.of_optional(line if layout.use_property_decorate else None).map(lambda row: row.label(text="", icon="BLANK1"))
+    seq.iter(lambda row: row.label(text="", icon="BLANK1"))(option.of_optional(line if layout.use_property_decorate else None).to_list())
     return names, values
 
 
@@ -368,7 +368,7 @@ def layout_method(draw: RowDraw) -> Callable[[LayoutOwner, bpy.types.Context], N
     """Returns a host draw method drawing over the context as holder in the owner's layout, a function as the host's class check requires."""
 
     def method(owner: LayoutOwner, context: bpy.types.Context) -> None:
-        option.of_optional(owner.layout).map(lambda layout: draw(layout, context, context))
+        seq.iter(lambda layout: draw(layout, context, context))(option.of_optional(owner.layout).to_list())
 
     return method
 

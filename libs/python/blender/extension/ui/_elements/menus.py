@@ -272,7 +272,7 @@ def _headed(heading: Option[RowDraw], draw: RowDraw, layout: bpy.types.UILayout,
         entry(layout, holder, context)
         layout.separator()
 
-    heading.filter(lambda _: layout.operator_context == "EXEC_REGION_WIN").map(lead)
+    seq.iter(lead)(heading.filter(lambda _: layout.operator_context == "EXEC_REGION_WIN").to_list())
     draw(layout, holder, context)
 
 

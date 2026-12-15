@@ -112,7 +112,7 @@ class Shape(msgspec.Struct, frozen=True, kw_only=True):
             @override
             def modal(self, context: bpy.types.Context, event: bpy.types.Event, tweak: set[Literal["PRECISE", "SNAP"]] | None) -> set["rna_enums.OperatorReturnItems"]:
                 tweaks = tweak or frozenset[str]()
-                drags.map(lambda drag: reports.faulted(drag(self, context, self.initial, self.press.travel(event, snapped="SNAP" in tweaks, precise="PRECISE" in tweaks))))
+                seq.iter(lambda drag: reports.faulted(drag(self, context, self.initial, self.press.travel(event, snapped="SNAP" in tweaks, precise="PRECISE" in tweaks))))(drags.to_list())
                 return {"RUNNING_MODAL"}
 
             @override
@@ -265,8 +265,8 @@ def _grouped[S](group: GizmoGroup[S], identity: Identity, bound: tuple[_Bound[S]
                         binding[1](binding[0], snapshot, gizmo)
                     case _:
                         pass
-                placed.map(lambda matrix: setattr(gizmo, "matrix_basis", matrix))
-                icon.map(lambda value: value((name, at), theme.text_hi if gizmo.is_highlight else theme.text))
+                seq.iter(lambda matrix: setattr(gizmo, "matrix_basis", matrix))(placed.to_list())
+                seq.iter(lambda value: value((name, at), theme.text_hi if gizmo.is_highlight else theme.text))(icon.to_list())
 
             match reports.settled(group.read(context)).default_value(NOTHING):
                 case Some(snapshot):

@@ -11,6 +11,7 @@ from typing import Literal, TYPE_CHECKING
 import bpy
 from bpy_extras.io_utils import path_reference, poll_file_object_drop
 from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
@@ -141,7 +142,7 @@ def reconciled(collection: bpy.types.Collection, exporters: Mapping[str, Exporte
                 ).map(lambda _: None)
 
             def replaced() -> Outcome[bpy.types.CollectionExport]:
-                option.of_optional(existing.get(name)).map(held.remove)
+                seq.iter(held.remove)(option.of_optional(existing.get(name)).to_list())
                 return made(name, exporter.handler)
 
             def current(item: bpy.types.CollectionExport) -> bool:

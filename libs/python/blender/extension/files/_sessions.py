@@ -15,6 +15,7 @@ from blender_asset_tracer.pack import BATPacker, BATPackReporter
 from blender_asset_tracer.path_rewriting_process import BackgroundProcessNotRunningError
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Result, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -230,7 +231,7 @@ def relinked(relink: Rebased | Mapping[tuple[Handle[bpy.types.ID], str], str]) -
 
     def visited(owner: bpy.types.ID, path: str, meta: bpy.types.BlendDataPathMeta) -> str | None:
         after = NOTHING if meta.is_readonly else rewritten(owner, path)
-        after.filter(lambda text: text != path).map(lambda text: changes.update({(Handle.of(owner), text): path}))
+        seq.iter(lambda text: changes.update({(Handle.of(owner), text): path}))(after.filter(lambda text: text != path).to_list())
         return after.to_optional()
 
     bpy.data.file_path_foreach(visited, flags={"SKIP_PACKED", "SKIP_WEAK_REFERENCES", "SKIP_LINKED"})
@@ -294,7 +295,7 @@ def project_reconciled(project: Project) -> Outcome[None]:
                         values = {("value",): number}
 
                 def replaced() -> Outcome[bpy.types.ProjectVariable]:
-                    option.of_optional(variables.get(name)).map(current.variables.remove)
+                    seq.iter(current.variables.remove)(option.of_optional(variables.get(name)).to_list())
                     return created(repr(current.variables), name, lambda: current.variables.new(name, type=kind), current.variables.remove)
 
                 return (

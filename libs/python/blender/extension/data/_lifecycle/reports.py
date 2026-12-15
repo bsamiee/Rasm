@@ -6,7 +6,6 @@ from contextlib import AbstractContextManager, closing, contextmanager, ExitStac
 from dataclasses import dataclass, field
 from enum import StrEnum
 import functools
-from itertools import starmap
 import logging
 import os
 from pathlib import Path
@@ -149,7 +148,7 @@ class Reports(AbstractContextManager["Reports"]):
 
         def flushed(*_: object) -> None:
             """Sends ended spans while the user's export preference holds a provider, its processor keeping them while the host refuses online access."""
-            self._export.map(lambda held: held.force_flush())
+            seq.iter(lambda held: held.force_flush())(self._export.to_list())
 
         bpy.app.handlers.persistent(loaded)
         bpy.app.handlers.persistent(flushed)
@@ -266,14 +265,14 @@ class Reports(AbstractContextManager["Reports"]):
             fresh = {fault.message: fault for fault in faults if fault.message not in self._logged}
             self._logged.update(fresh)
 
-        def log(text: str, fault: Fault, /) -> None:
+        def log(fault: Fault, /) -> None:
             cause = fault.cause
             detail = (
                 {PROCESS_EXIT_CODE: cause.returncode, "output": cause.output} if isinstance(cause, subprocess.CalledProcessError) else {"exc_info": cause} if isinstance(cause, BaseException) else {}
             )
-            self.logger.error("Callback failed", report=_level(fault), message=text, **detail)
+            self.logger.error("Callback failed", report=_level(fault), message=fault.message, **detail)
 
-        deque(starmap(log, fresh.items()), maxlen=0)
+        seq.iter(log)(fresh.values())
 
     def settled[T](self, result: Outcome[T], /) -> Option[T]:
         """Returns Some(value) on success, or Nothing after logging the faults."""
@@ -281,7 +280,7 @@ class Reports(AbstractContextManager["Reports"]):
 
     def faulted[T](self, result: Outcome[T], /) -> None:
         """Logs the faults of a failed result whose value no later read takes."""
-        result.map_error(self.logged)
+        self.logged(result.swap().default_value(()))
 
     def reported[**P, T](self, callback: Callable[P, Outcome[T]], /) -> Callable[P, Option[T]]:
         """Wraps callback to return Some(value) on success, or Nothing after logging its faults."""
@@ -311,7 +310,7 @@ class Reports(AbstractContextManager["Reports"]):
                             self._pending.append(request)
                         case True:
                             pass
-                    Some(self.ticked).filter(lambda tick: not bpy.app.timers.is_registered(tick)).map(bpy.app.timers.register)
+                    seq.iter(bpy.app.timers.register)(Some(self.ticked).filter(lambda tick: not bpy.app.timers.is_registered(tick)).to_list())
 
     @contextmanager
     def deferred[**P](self, write: Callable[P, Outcome[Option[str]]], /) -> Generator[Callable[P, None]]:

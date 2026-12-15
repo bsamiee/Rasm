@@ -171,20 +171,20 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
 
         def view_update(engine: bpy.types.RenderEngine, context: bpy.types.Context, depsgraph: bpy.types.Depsgraph) -> None:
             """Runs viewport update, logging faults."""
-            self.view_update.map(lambda body: identity.reports.reported(body)(engine, context, depsgraph))
+            seq.iter(lambda body: identity.reports.faulted(body(engine, context, depsgraph)))(self.view_update.to_list())
 
         def view_draw(engine: bpy.types.RenderEngine, context: bpy.types.Context, depsgraph: bpy.types.Depsgraph) -> None:
             """Draws under scene display space shader, unbinding it after, logging faults."""
             with ExitStack() as scope:
                 engine.bind_display_space_shader(depsgraph.scene)
                 scope.callback(engine.unbind_display_space_shader)
-                self.view_draw.map(lambda body: identity.reports.reported(body)(engine, context, depsgraph))
+                seq.iter(lambda body: identity.reports.faulted(body(engine, context, depsgraph)))(self.view_draw.to_list())
 
         def bake(engine: bpy.types.RenderEngine, depsgraph: bpy.types.Depsgraph, target: bpy.types.Object, pass_type: "rna_enums.BakePassTypeItems", pass_filter: int, width: int, height: int) -> None:
             """Runs native bake body and reports its faults."""
-            self.bake.map(
+            seq.iter(
                 lambda body: seq.iter(lambda item: engine.report({"ERROR"}, item[1]))(body(engine, depsgraph, target, pass_type, pass_filter, width, height).swap().map(rendered).default_value(()))
-            )
+            )(self.bake.to_list())
 
         name = identity.name(bpy.types.RenderEngine, self.key)
         namespace: dict[str, object] = {

@@ -408,9 +408,9 @@ def _typeset(metrics: Metrics, style: FontStyle) -> Generator[None]:
             blf.enable(font, flag)
             stack.callback(blf.disable, font, flag)
 
-        shadow.map(shaded)
-        wrap.map(lambda width: blf.word_wrap(font, round(width)))
-        clip.map(lambda bounds: blf.clipping(font, bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height))
+        seq.iter(shaded)(shadow.to_list())
+        seq.iter(lambda width: blf.word_wrap(font, round(width)))(wrap.to_list())
+        seq.iter(lambda bounds: blf.clipping(font, bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height))(clip.to_list())
         blf.rotation(font, rotation)
         flags = ((blf.SHADOW, shadow.is_some()), (blf.WORD_WRAP, wrap.is_some()), (blf.CLIPPING, clip.is_some()), (blf.ROTATION, rotation != 0.0))
         seq.iter(enabled)(flag for flag, active in flags if active)

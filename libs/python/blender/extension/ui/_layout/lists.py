@@ -255,9 +255,9 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
                             lambda: getattr(active_data, active_property) == index
                         )
                     )
-                    selected.map(handle)
+                    seq.iter(handle)(selected.to_list())
 
-                identity.reports.settled(editable).map(lambda enabled: drawn_item(enabled=enabled))
+                seq.iter(lambda enabled: drawn_item(enabled=enabled))(identity.reports.settled(editable).to_list())
 
             def filter_items(ui: bpy.types.UIList, context: bpy.types.Context, data: Struct, propname: str) -> tuple[list[int], list[int]]:
                 items: bpy.types.bpy_prop_collection[_O_contra] = getattr(data, propname)
@@ -292,8 +292,8 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
                     sorts.prop(ui, "use_filter_sort_alpha", toggle=True, icon_only=True)
                     sorts.prop(ui, "use_filter_sort_reverse", toggle=True, icon_only=True, icon="SORT_DESC" if ui.use_filter_sort_reverse else "SORT_ASC")
 
-                option.of_optional(None if ui.use_filter_sort_lock else line.row(align=True)).map(sorted_by)
-                self.filters.map(lambda form: seq.iter(lambda member: layout.prop(ui, member))(annotated(form)))
+                seq.iter(sorted_by)(option.of_optional(None if ui.use_filter_sort_lock else line.row(align=True)).to_list())
+                seq.iter(lambda form: seq.iter(lambda member: layout.prop(ui, member))(annotated(form)))(self.filters.to_list())
 
             filtering = {"filter_items": filter_items} if self.where.is_some() or order.is_some() else {}
             declared = self.filters.map(lambda form: {"__annotations__": annotated(form), "draw_filter": draw_filter}).default_value({})
@@ -353,7 +353,11 @@ def _selected(collection: ResolvedMember[bpy.types.CollectionProperty], active: 
 
 def _written(collection: ResolvedMember[bpy.types.CollectionProperty], active: ResolvedMember, owner: Struct, index: int) -> None:
     """Points the active pointer at the item at index, clearing it for a negative index."""
-    collection.at(owner, bpy.context).starmap(getattr).map(lambda members: active.at(owner, bpy.context).starmap(lambda holder, key: setattr(holder, key, members[index] if index >= 0 else None)))
+    seq.iter(lambda assign: assign())(
+        partial(setattr, holder, key, members[index] if index >= 0 else None)
+        for members in collection.at(owner, bpy.context).starmap(getattr).to_list()
+        for holder, key in active.at(owner, bpy.context).to_list()
+    )
 
 
 # --- [CLASS]
@@ -378,7 +382,9 @@ def _ranked(bound: ResolvedMember, item: Struct) -> tuple[bool, object]:
 
 def _menued(name: str, draw: RowDraw, menu: bpy.types.Menu, context: bpy.types.Context) -> None:
     """Draws the menu rows while the clicked list is the named list."""
-    option.of_optional(menu.layout).filter(lambda _: option.of_optional(context.ui_list).filter(lambda ui: ui.bl_idname == name).is_some()).map(lambda layout: draw(layout, context, context))
+    seq.iter(lambda layout: draw(layout, context, context))(
+        option.of_optional(menu.layout).filter(lambda _: option.of_optional(context.ui_list).filter(lambda ui: ui.bl_idname == name).is_some()).to_list()
+    )
 
 
 def _grouped[T: bpy.types.PropertyGroup](attached: Attached[T], draw: RowDraw, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:

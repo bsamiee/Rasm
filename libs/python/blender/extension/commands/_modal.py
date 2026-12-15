@@ -174,8 +174,8 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
                     pass
                 case layout:
                     seq.iter(lambda item: layout.template_event_from_keymap_item(item, text=bpy.types.UILayout.enum_item_name(item, "propvalue", item.propvalue)))(items)
-                    run.text.map(lambda text: layout.label(text=text))
-                    self.status.map(lambda draw: draw(layout, run.state))
+                    seq.iter(lambda text: layout.label(text=text))(run.text.to_list())
+                    seq.iter(lambda draw: draw(layout, run.state))(self.status.to_list())
 
         def began(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             """Returns RUNNING_MODAL once the host holds the modal handler, restoring what `begin` wrote when the host refuses the handler."""
@@ -207,7 +207,7 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
                         ticking=self.tick.map(lambda tick: (tick, manager.event_timer_add(tick.interval, window=window))),
                         draw_status=lambda header, context: hinted(operator, header, context),
                     )
-                    self.gesture.cursor.map(window.cursor_modal_set)
+                    seq.iter(window.cursor_modal_set)(self.gesture.cursor.to_list())
                     match self.tick.bind(lambda tick: tick.progress):
                         case Some(progress):
                             manager.progress_begin(0.0, 1.0)
@@ -260,7 +260,7 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
             def ticked(tick: _Tick[S], elapsed: float) -> Outcome["rna_enums.OperatorReturnItems"]:
                 match tick.body(context, run.state, elapsed):
                     case Ok(Some(state)):
-                        tick.progress.map(lambda progress: run.manager.progress_update(progress(state)))
+                        seq.iter(lambda progress: run.manager.progress_update(progress(state)))(tick.progress.to_list())
                         return previewed(msgspec.structs.replace(run, state=state, elapsed=elapsed), "RUNNING_MODAL")
                     case Ok():
                         return Ok("FINISHED")

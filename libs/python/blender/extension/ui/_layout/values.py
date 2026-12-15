@@ -461,7 +461,7 @@ class Store(ConditionalRow, Generic[_T_co], frozen=True, kw_only=True, dict=True
     ) -> None:
         """Draws the catalog and member locks, the clipboard and history step lines, then one restore and forget line per history entry, times untranslated."""
         commands, found = self.commands, _hosted(attached, context)
-        listing.map(lambda draw: draw(layout, holder, context))
+        seq.iter(lambda draw: draw(layout, holder, context))(listing.to_list())
 
         def drawn_locks(host: Host, lock: Command) -> None:
             kept, group, declared = attached.locks(host), attached.struct(host), annotated(attached.form)
@@ -473,7 +473,7 @@ class Store(ConditionalRow, Generic[_T_co], frozen=True, kw_only=True, dict=True
 
             seq.iter(drawn_lock)(prop for prop in rna_definition(group).properties if prop.identifier in declared)
 
-        found.to_option().map(lambda host: option.of_optional(commands.get(StoreCommand.LOCK)).map(partial(drawn_locks, host)))
+        seq.iter(lambda draw: draw())(partial(drawn_locks, host, lock) for host in found.to_option().to_list() if (lock := commands.get(StoreCommand.LOCK)) is not None)
         layout.separator()
         seq.iter(lambda draw: draw(layout.row(align=True), holder, context))(lines)
         entries = (

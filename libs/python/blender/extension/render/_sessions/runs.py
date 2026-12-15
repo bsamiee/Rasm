@@ -231,8 +231,8 @@ def commanded(dispatcher: Dispatcher, arguments: Run | RenderFrames, trailing: t
             def finished(progress: Progress, mark: FrameTime) -> Outcome[FrameTime]:
                 before = frozenset(held.job for held in progress.marks[:-1])
                 first = holding <= before | {mark.job} and not holding <= before
-                progress.forecast(queue, datetime.datetime.now(datetime.UTC)).filter(lambda _: first).map(
-                    lambda forecast: identity.reports.reported(dispatcher.posted)(preferences.listener, Estimated(forecast=forecast))
+                seq.iter(lambda forecast: identity.reports.faulted(dispatcher.posted(preferences.listener, Estimated(forecast=forecast))))(
+                    progress.forecast(queue, datetime.datetime.now(datetime.UTC)).filter(lambda _: first).to_list()
                 )
                 job = queue.jobs[mark.job]
 

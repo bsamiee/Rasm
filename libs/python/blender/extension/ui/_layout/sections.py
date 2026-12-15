@@ -231,14 +231,14 @@ class SectionDraws(msgspec.Struct, frozen=True, kw_only=True):
 
             def drawn_header(header: bpy.types.UILayout) -> None:
                 self.dimmed(header, holder, context)
-                self.enable.starmap(lambda _, enable: enable(header, holder, context))
+                seq.iter(lambda enable: enable(header, holder, context))(enable for _, enable in self.enable.to_list())
                 header.label(text=title, text_ctxt=self.section.translation_context, translate=translate)
                 right = header.row(align=True)
                 right.alignment = "RIGHT"
                 self.header_preset(right, holder, context)
 
-            option.of_optional(drawn).map(drawn_header)
-            option.of_optional(body).map(lambda opened: self.body(self.dimmed(opened, holder, context), holder, context))
+            seq.iter(drawn_header)(option.of_optional(drawn).to_list())
+            seq.iter(lambda opened: self.body(self.dimmed(opened, holder, context), holder, context))(option.of_optional(body).to_list())
 
         seq.iter(drawn_panel)(self.holders(layout, outer, context))
 
@@ -281,16 +281,16 @@ class SectionDraws(msgspec.Struct, frozen=True, kw_only=True):
                 case _:
                     return
 
-        option.of_optional(layout.row(align=True) if self.section.header or self.store.is_some() else None).map(drawn_header)
+        seq.iter(drawn_header)(option.of_optional(layout.row(align=True) if self.section.header or self.store.is_some() else None).to_list())
 
     def body(self, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
         """Draws the body dimmed while the header boolean is off: the store host as context pointer, the rows, then the store fields over the hosted group."""
         layout.use_property_split = layout.use_property_decorate = self.section.split
         layout.active = layout.active and all(bound.descriptor.read(owner) for bound, _ in self.enable.to_list() for owner, _ in bound.at(holder, context).to_list())
         hosted = self.store.starmap(lambda attached, hosting, _, fielded: hosting(holder, context).map(lambda host: (attached, host, fielded))).bind(lambda found: found)
-        hosted.starmap(lambda attached, host, _: layout.context_pointer_set(attached.name, host))
+        seq.iter(lambda point: point())(partial(layout.context_pointer_set, attached.name, host) for attached, host, _ in hosted.to_list())
         self.rows(layout, holder, context)
-        hosted.starmap(lambda attached, host, fielded: fielded(layout, attached.struct(host), context))
+        seq.iter(lambda field: field())(partial(fielded, layout, attached.struct(host), context) for attached, host, fielded in hosted.to_list())
 
     def dimmed(self, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> bpy.types.UILayout:
         """Dims a layout while the section condition fails over the holder and returns it for drawing."""
@@ -348,7 +348,7 @@ def field_rows(struct: type[Struct], key: Key, replacements: Mapping[str, Replac
 
 def _customized(struct: type[Struct], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
     """Draws the holder's custom properties through the host's property block, over the context path that reaches it."""
-    context_path(holder).map(lambda member: rna_prop_ui.draw(layout, context, member, struct))
+    seq.iter(lambda member: rna_prop_ui.draw(layout, context, member, struct))(context_path(holder).to_list())
 
 
 # --- [HOLDERS]

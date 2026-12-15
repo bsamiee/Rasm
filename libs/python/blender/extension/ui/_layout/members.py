@@ -7,6 +7,7 @@ from typing import Generic, overload, TypeVar
 
 import bpy
 from expression import NOTHING, Ok, Option, Some
+from expression.collections import seq
 import msgspec
 
 from rasm.records import accumulated, Outcome
@@ -168,7 +169,7 @@ def bound(
         """Draws over present owners, logging every refusal."""
         current = identity.reports.settled(accumulated(resolved_at(each, holder, context) for each in held))
         located = current.map(lambda found: tuple(member for each in found for member in each.to_list()))
-        located.filter(lambda found: len(found) == len(held)).map(lambda found: place(found, layout, holder, context))
+        seq.iter(lambda found: place(found, layout, holder, context))(located.filter(lambda found: len(found) == len(held)).to_list())
 
     return accumulated(member.bound() for member in members).map(lambda held: partial(drawn, held))
 

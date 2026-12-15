@@ -291,7 +291,7 @@ def _updated(definition: bpy.props._PropertyDeferred, change: Changed) -> bpy.pr
     prior = definition.keywords.get("update")
 
     def changed(owner: Struct, context: bpy.types.Context) -> None:
-        option.of_optional(prior).map(lambda update: update(owner, context))
+        seq.iter(lambda update: update(owner, context))(option.of_optional(prior).to_list())
         change(owner, context)
 
     return replaced_keywords(definition, Callbacks(update=changed)) if valued else definition

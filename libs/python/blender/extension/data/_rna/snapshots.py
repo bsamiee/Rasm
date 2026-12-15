@@ -115,11 +115,12 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
         """
         rows: defaultdict[RnaPath, list[tuple[RnaPath, Value]]] = defaultdict(list)
 
-        def held(path: RnaPath, value: Value, /) -> None:
+        def held(entry: tuple[RnaPath, Value], /) -> None:
+            path, value = entry
             last = max((index for index, step in enumerate(path) if isinstance(step, str)), default=0)
             rows[path[:last]].append((path[last:], value))
 
-        deque(starmap(held, values.items()), maxlen=0)
+        seq.iter(held)(values.items())
         owners = tuple(sorted(rows, key=len))
         return cls(struct=rna_definition(struct).identifier, tree=Tree(roots=owners, rows=tuple((owner, Owner[Value, RnaPath, RnaPath](rows=tuple(rows[owner]))) for owner in owners)))
 

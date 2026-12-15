@@ -152,7 +152,7 @@ class Textures[M]:
     def shown(self, key: Hashable) -> Option[Texture[M]]:
         """Reads texture and metadata by key, marking them most recent."""
         entry = option.of_optional(self.held.get(key))
-        entry.map(lambda _: self.held.move_to_end(key))
+        seq.iter(lambda _: self.held.move_to_end(key))(entry.to_list())
         return entry
 
     def stored(self, key: Hashable, plane: NDArray[numpy.float32], limit: int, kept: frozenset[Hashable], *, metadata: M) -> Outcome[Texture[M]]:

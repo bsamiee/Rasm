@@ -178,25 +178,29 @@ class MenuItems(ItemContent, frozen=True, kw_only=True):
                 if selection is None and all(differing(inputs["Menu"], {("default_value",): item.name}) for item in switch.enum_items)
                 else selection
             )
-            option.of_optional(selection).map(lambda name: answers.append(written(inputs["Menu"], ("default_value",), name)))
+            answers.extend(written(inputs["Menu"], ("default_value",), name) for name in option.of_optional(selection).to_list())
             return kept
 
         @catch(exception=Exception)
         def stored(kept: dict[str, dict[str, str]], /) -> None:
             switch[identity.identifier(self._key)] = kept
 
-        def rejected(error: Exception, expected: tuple[type[Exception], ...], /) -> None:
+        def rejected(failure: tuple[Exception, tuple[type[Exception], ...]], /) -> None:
+            error, expected = failure
             match isinstance(error, expected):
                 case True:
                     answers.append(Error(refused(error)))
                 case False:
                     raise error
 
-        match reordered():
-            case Ok(kept):
-                stored(kept).map_error(lambda error: rejected(error, (KeyError, TypeError, ValueError)))
-            case Error(error):
-                rejected(error, (RuntimeError, TypeError, ValueError))
+        seq.iter(rejected)(
+            reordered()
+            .map_error(lambda error: (error, (RuntimeError, TypeError, ValueError)))
+            .bind(lambda kept: stored(kept).map_error(lambda error: (error, (KeyError, TypeError, ValueError))))
+            .swap()
+            .to_option()
+            .to_list()
+        )
         return accumulated(answers).map(lambda _: None)
 
     @override

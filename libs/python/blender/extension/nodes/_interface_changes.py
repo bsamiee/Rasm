@@ -6,6 +6,7 @@ from types import MappingProxyType
 
 import bpy
 from expression import NOTHING, Ok, Option
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
@@ -34,7 +35,7 @@ class Withdrawn(msgspec.Struct, frozen=True, kw_only=True):
 
         def withdrawn(held: bpy.types.NodeTreeInterfaceItem) -> None:
             interface = interface_of(live.tree)
-            live.toggle(held).map(interface.remove)
+            seq.iter(interface.remove)(live.toggle(held).to_list())
             interface.remove(held)
             live.store({name: identifier for name, identifier in live.stored.items() if name != self.key})
 

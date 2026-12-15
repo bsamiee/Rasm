@@ -209,7 +209,7 @@ def retained[T](result: Outcome[T], rollback: ExitStack, scope: Option[ExitStack
 
     def committed(value: T) -> T:
         held = rollback.pop_all()
-        scope.map(lambda outer: outer.enter_context(held))
+        seq.iter(lambda outer: outer.enter_context(held))(scope.to_list())
         return value
 
     return result.map(committed)

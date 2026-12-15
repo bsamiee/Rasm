@@ -128,8 +128,8 @@ _LAYER_SOURCES: Final = (
 
 def _presets_drawn(stacking: LayerStackService, creating: Command, listings: tuple[tuple[_Listed, RowDraw], ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
     """Draws the preset listing of each held stack, layer, or effect, the New Stack button while no stack exists."""
-    rooted(bpy.types.Scene, context).bind(stacking.head).map_error(
-        lambda _: stacking.identity.reports.faulted(operator_button(layout, stacking.identity, Placement(creating), {"text": creating.title}))
+    stacking.identity.reports.faulted(
+        rooted(bpy.types.Scene, context).bind(stacking.head).map(lambda _: None).or_else_with(lambda _: operator_button(layout, stacking.identity, Placement(creating), {"text": creating.title}))
     )
     seq.iter(lambda draw: draw(layout, holder, context))(draw for listing, draw in listings if listing.current(context).is_ok())
 

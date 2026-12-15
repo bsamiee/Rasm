@@ -150,8 +150,7 @@ def render_scope(scene: bpy.types.Scene, layer: Option[bpy.types.ViewLayer]) -> 
     with ExitStack() as rollback:
         rollback.callback(restored)
         settings.use_lock_interface = True
-        settings.use_single_layer = layer.is_some() or single
-        layer.map(soloed)
+        settings.use_single_layer = layer.map(soloed).is_some() or single
         with bpy.context.temp_override(scene=scene):
             active = bpy.context.view_layer
             chosen = layer.default_with(lambda: active if active is not None and active.use else next(iter(used(scene)), scene.view_layers[0]))

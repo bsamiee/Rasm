@@ -11,6 +11,7 @@ from typing import Annotated, ClassVar, Final
 from bl_ui.space_node import NODE_MT_context_menu
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import OpenImageIO
@@ -181,7 +182,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             def written_file(digest: ContentHash) -> Outcome[None]:
                 header = OpenImageIO.ImageSpec()
-                number.map(lambda held: header.attribute(name, held))
+                seq.iter(lambda held: header.attribute(name, held))(number.to_list())
                 return (
                     ImageFile(pixels=readback.plane, colorspace=readback.colorspace, header=header)
                     .written(_thumbnail(identity, digest), Storage(depth=Depth.HALF), {}, config)
@@ -212,7 +213,9 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree) as space:
 
                     def kept(editors: Option[Editor]) -> None:
-                        found.within().to_option().map2(lambda at, editor: views.setdefault(editor, (found.window.scene, space, tree, []))[3].append(at), editors)
+                        seq.iter(lambda at: seq.iter(lambda editor: views.setdefault(editor, (found.window.scene, space, tree, []))[3].append(at))(editors.to_list()))(
+                            found.within().to_option().to_list()
+                        )
 
                     return Editor.of(space, found.window.scene).map(kept)
                 case _:

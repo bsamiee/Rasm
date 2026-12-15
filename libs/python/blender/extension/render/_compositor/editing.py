@@ -119,7 +119,7 @@ class Arranger(msgspec.Struct, frozen=True, kw_only=True):
                         case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree(is_editable=True) as tree), bpy.types.Window() as window if not window.modal_operators and (
                             places := self.moves(tree, identity)
                         ):
-                            holder(tree).map(lambda found: later(Handle.of(found), places))
+                            seq.iter(lambda found: later(Handle.of(found), places))(holder(tree).to_list())
 
                 with draw_handler(bpy.types.SpaceNodeEditor, drew, "WINDOW", "POST_VIEW") as added:
                     yield added

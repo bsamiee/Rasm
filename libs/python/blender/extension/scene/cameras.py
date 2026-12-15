@@ -9,6 +9,7 @@ from bl_ui.space_view3d import VIEW3D_MT_object_context_menu
 import bpy
 from bpy_extras.view3d_utils import location_3d_to_region_2d
 from expression import NOTHING, Ok, Option, option, Some, try_downcast
+from expression.collections import seq
 from expression.extra.result import catch
 from mathutils import Matrix, Vector
 import numpy
@@ -230,7 +231,7 @@ def _camera_row(member: str, switch: Option[str] = NOTHING, *, under: RnaPath = 
 
 def _guides(layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
     """Draws the scene camera's composition guides through the stock panel's drawing."""
-    _camera(context).map(lambda camera: DATA_PT_camera_display_composition_guides.draw_panel(layout.column(), camera))
+    seq.iter(lambda camera: DATA_PT_camera_display_composition_guides.draw_panel(layout.column(), camera))(_camera(context).to_list())
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

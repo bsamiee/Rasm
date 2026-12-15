@@ -132,7 +132,6 @@ class Handler(msgspec.Struct, frozen=True, kw_only=True, eq=False):  # type: ign
     @contextmanager
     def held(self, identity: Identity, /) -> Generator[Outcome[None]]:
         """Joins the persistent dispatcher until scope exit, applying the scene policy and passing the host arguments body takes."""
-        body = identity.reports.reported(self.body)
         parameters = tuple(inspect.signature(self.body).parameters.values())
         count = (
             None
@@ -146,7 +145,7 @@ class Handler(msgspec.Struct, frozen=True, kw_only=True, eq=False):  # type: ign
                 case (bpy.types.Scene() as scene, *_) if not self.scenes(identity, scene):
                     return
                 case _:
-                    _ = body(*arguments[:count])
+                    identity.reports.faulted(self.body(*arguments[:count]))
 
         lists, key = DISPATCHERS[identity], id(self.handlers)
 
@@ -191,11 +190,11 @@ class Subscription(msgspec.Struct, frozen=True, kw_only=True):
     @contextmanager
     def held(self, identity: Identity, /) -> Generator[Outcome[None]]:
         """Holds the subscription under its own msgbus owner until scope exit, notification faults logged by the extension's reports."""
-        owner, body = object(), identity.reports.reported(self.body)
+        owner = object()
 
         def notified() -> None:
             """Runs body through reports, the host printing a `ValueError` for any notify return other than None."""
-            _ = body()
+            identity.reports.faulted(self.body())
 
         def subscribed() -> Outcome[None]:
             """Subscribes the key under owner."""
@@ -204,7 +203,7 @@ class Subscription(msgspec.Struct, frozen=True, kw_only=True):
 
         with ExitStack() as stack:
             stack.callback(bpy.msgbus.clear_by_owner, owner)
-            _ = subscribed()
+            identity.reports.faulted(subscribed())
             yield stack.enter_context(Handler(handlers=bpy.app.handlers.load_post, body=subscribed).held(identity))
 
 
@@ -226,7 +225,7 @@ class Timer(msgspec.Struct, frozen=True, kw_only=True):
 
         def stopped() -> None:
             """Unregisters the timer while the host holds it, one that returned `None` being gone."""
-            Some(ticked).filter(bpy.app.timers.is_registered).map(bpy.app.timers.unregister)
+            seq.iter(bpy.app.timers.unregister)(Some(ticked).filter(bpy.app.timers.is_registered).to_list())
 
         with ExitStack() as stack:
             bpy.app.timers.register(ticked, first_interval=self.first_interval, persistent=True)
@@ -368,7 +367,7 @@ class Registration:
         """Yields the acquired identity or registration faults, releasing acquisitions at scope exit."""
 
         def merged() -> None:
-            root_in(bpy.types.WindowManager, bpy.context).map(lambda manager: manager.keyconfigs.update(keep_properties=True))
+            seq.iter(lambda manager: manager.keyconfigs.update(keep_properties=True))(root_in(bpy.types.WindowManager, bpy.context).to_list())
 
         def registered(stack: ExitStack, identity: Identity) -> Outcome[None]:
             """Enters keymap merge and band stacks with the manual map hook of a manifest website, builds rows, and enters every band."""

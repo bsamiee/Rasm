@@ -188,11 +188,11 @@ def _settings(
     properties = tool.operator_properties(operator)
     match extra:
         case True:
-            extras.map(lambda draw: draw(layout, properties, context))
+            seq.iter(lambda draw: draw(layout, properties, context))(extras.to_list())
         case False:
             settings.default_value(every)(layout, properties, context)
-            widgeted.filter(lambda _: bool(tool.widget)).map(lambda draw: draw(layout, tool.gizmo_group_properties(tool.widget), context))
-            extras.map(lambda _: layout.popover(TOPBAR_PT_tool_settings_extra.bl_idname, text="..."))
+            seq.iter(lambda draw: draw(layout, tool.gizmo_group_properties(tool.widget), context))(widgeted.filter(lambda _: bool(tool.widget)).to_list())
+            seq.iter(lambda _: layout.popover(TOPBAR_PT_tool_settings_extra.bl_idname, text="..."))(extras.to_list())
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

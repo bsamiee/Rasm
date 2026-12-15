@@ -9,6 +9,7 @@ from typing import Annotated, ClassVar, Final
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 from mathutils import Color
 import msgspec
@@ -220,7 +221,7 @@ def swapped(row: Ownership[bpy.types.World], values: Mapping[RnaPath, Value], sc
         Shown world, or the faults of binding, writing, and reconciling it.
     """
     predecessor = option.of_optional(scene.world)
-    scope.map(lambda outer: outer.callback(written, scene, ("world",), predecessor.to_optional()))
+    seq.iter(lambda outer: outer.callback(written, scene, ("world",), predecessor.to_optional()))(scope.to_list())
 
     def displayed(attached: Attached[Environment], world: bpy.types.World) -> Outcome[bpy.types.World]:
         return (

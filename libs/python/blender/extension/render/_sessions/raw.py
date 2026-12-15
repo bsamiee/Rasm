@@ -1,11 +1,10 @@
 """Private EXR receipts from one queue producer, shared across delivery processes."""
 
-from collections import deque
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import partial
 from hashlib import file_digest
-from itertools import product, starmap
+from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -162,11 +161,12 @@ def raw_flags(scene: bpy.types.Scene, *, vectors: bool) -> Generator[None]:
     with ExitStack() as scope:
         flags = ("use_pass_combined", "use_pass_vector") if vectors else ("use_pass_combined",)
 
-        def enabled(layer: bpy.types.ViewLayer, flag: str) -> None:
+        def enabled(pair: tuple[bpy.types.ViewLayer, str], /) -> None:
+            layer, flag = pair
             scope.callback(setattr, layer, flag, getattr(layer, flag))
             setattr(layer, flag, True)
 
-        deque(starmap(enabled, product(used(scene), flags)), maxlen=0)
+        seq.iter(enabled)(product(used(scene), flags))
         yield
 
 

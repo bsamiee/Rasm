@@ -9,6 +9,7 @@ from typing import Self
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -353,7 +354,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             return completed.source().map(Some).or_else_with(unrendered).bind(lambda found: found.map(downscaled).default_value(Ok(NOTHING)))
 
         def invalidated(scene: bpy.types.Scene, *_: object) -> Outcome[None]:
-            option.of_optional(self.states[identity].get(Handle.of(scene))).filter(lambda _: scene.session_uid not in INTERMEDIATES[identity]).map(lambda state: state.forgotten())
+            seq.iter(lambda state: state.forgotten())(option.of_optional(self.states[identity].get(Handle.of(scene))).filter(lambda _: scene.session_uid not in INTERMEDIATES[identity]).to_list())
             return Ok(None)
 
         return (
@@ -386,7 +387,7 @@ class EntryTile(ConditionalRow, frozen=True, kw_only=True):
                 case bpy.types.SceneCompositorEffect(id_data=bpy.types.Scene() as scene, name=name), bpy.types.Region(width=width):
                     metrics = Metrics.read()
                     side = min(width - 2.0 * metrics.margin, metrics.preview)
-                    self.tiles.icon(identity, scene, f"entry {name}", name, Some(round(side))).map(lambda icon: layout.template_icon(icon_value=icon, scale=side / metrics.unit))
+                    seq.iter(lambda icon: layout.template_icon(icon_value=icon, scale=side / metrics.unit))(self.tiles.icon(identity, scene, f"entry {name}", name, Some(round(side))).to_list())
                 case _:
                     pass
 

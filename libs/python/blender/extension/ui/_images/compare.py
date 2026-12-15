@@ -155,7 +155,7 @@ class _CompareOverlay(msgspec.Struct, frozen=True, kw_only=True):
                         texture.filter_mode(min(across, up) < 1.0)
                         with canvas.clipped(laid.clip):
                             pictured(laid.plate, channels)
-                        laid.rule.map(ruled)
+                        seq.iter(ruled)(laid.rule.to_list())
                         seq.iter(lambda row: canvas.label(row[0], (row[1], row[2]), tint, FontStyle(size=style, align=row[3])))(laid.captions)
                     case _:
                         return

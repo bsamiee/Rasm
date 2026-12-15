@@ -102,13 +102,9 @@ class NodeThumbnails(msgspec.Struct, frozen=True, kw_only=True):
                     canvas.checkered(inner, checker)
                 case False:
                     pass
-            cache.shown(item.key).map(lambda held: canvas.picture(held[0], inner, blend="ALPHA_PREMULT"))
-            (
-                item.value
-                .filter(lambda _: settings.show_values)
-                .map(lambda value: f"{value:.4g}")
-                .filter(lambda text: canvas.measured(text, FontStyle(size=points))[0] <= inner.width)
-                .map(lambda text: canvas.label(text, at=center, color=canvas.theme.text_hi, style=FontStyle(size=style, align=Align.CENTER)))
+            seq.iter(lambda held: canvas.picture(held[0], inner, blend="ALPHA_PREMULT"))(cache.shown(item.key).to_list())
+            seq.iter(lambda text: canvas.label(text, at=center, color=canvas.theme.text_hi, style=FontStyle(size=style, align=Align.CENTER)))(
+                item.value.filter(lambda _: settings.show_values).map(lambda value: f"{value:.4g}").filter(lambda text: canvas.measured(text, FontStyle(size=points))[0] <= inner.width).to_list()
             )
             match labeled:
                 case True:

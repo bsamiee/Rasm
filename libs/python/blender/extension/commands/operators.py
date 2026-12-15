@@ -381,7 +381,9 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
         """Class `draw` laying out the command's draw over the operator properties."""
 
         def draw(operator: bpy.types.Operator, context: bpy.types.Context) -> None:
-            option.of_optional(operator.layout).map(lambda layout: self.command.draw.map(lambda drawn: drawn(layout, context, self.properties(operator), self.identity)))
+            seq.iter(lambda layout: seq.iter(lambda drawn: drawn(layout, context, self.properties(operator), self.identity))(self.command.draw.to_list()))(
+                option.of_optional(operator.layout).to_list()
+            )
 
         return draw
 

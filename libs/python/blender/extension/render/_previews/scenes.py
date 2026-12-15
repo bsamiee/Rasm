@@ -12,6 +12,7 @@ from typing import ClassVar, Final, Self
 import bmesh
 import bpy
 from expression import Error, NOTHING, Nothing, Ok, Option, option, Some, try_downcast
+from expression.collections import seq
 from expression.extra.result import catch
 from mathutils import Vector
 import msgspec
@@ -375,7 +376,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 undone(mesh, mesh.materials.clear)
                 mesh.materials.clear()
                 item.hide_render = is_hidden = staging.surface != Some(shape)
-                staging.material.filter(lambda _: not is_hidden).map(mesh.materials.append)
+                seq.iter(mesh.materials.append)(staging.material.filter(lambda _: not is_hidden).to_list())
 
             def linked(subject: bpy.types.Object) -> None:
                 scene.collection.objects.link(subject)

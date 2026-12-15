@@ -73,7 +73,7 @@ class Popup[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True):
         names = _parameters(self.call.func)
 
         def painted(popup: bpy.types.UIPopupMenu | bpy.types.UIPieMenu | bpy.types.UIPopover, context: bpy.types.Context) -> None:
-            option.of_optional(popup.layout).map(lambda layout: self.draw.map(lambda draw: draw(layout, context, body.identity)))
+            seq.iter(lambda layout: seq.iter(lambda draw: draw(layout, context, body.identity))(self.draw.to_list()))(option.of_optional(popup.layout).to_list())
 
         def opened(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             return (
@@ -123,9 +123,9 @@ class Suppressible[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_o
                     pass
                 case layout:
                     layout.use_property_split = True
-                    body.identity.reports.settled(self.message(context, body.properties(operator))).map(lambda text: layout.label_multiline(text=text, icon=self.icon))
+                    seq.iter(lambda text: layout.label_multiline(text=text, icon=self.icon))(body.identity.reports.settled(self.message(context, body.properties(operator))).to_list())
                     body.command.draw.default_value(listed)(layout, context, body.properties(operator), body.identity)
-                    declared().map(lambda _: layout.prop(operator.properties, "suppress"))
+                    seq.iter(lambda _: layout.prop(operator.properties, "suppress"))(declared().to_list())
 
         def asked(operator: _Suppressing, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             asking = declared().map(lambda held: bool(getattr(held, flag))).default_value(value=True)
