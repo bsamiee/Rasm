@@ -417,16 +417,12 @@ auto cache_of(const Reader& reader, std::uint32_t primitive) -> Primitive_cache 
 }
 
 auto extent_of(const Reader& reader, std::uint32_t primitive, const Primitive_cache& built) -> ON_BoundingBox {
-    const auto joined = [](ON_BoundingBox box, const ON_BoundingBox& next) static {
-        box.Union(next);
-        return box;
-    };
     const auto stated = as<rasm_rhino_geometry_primitive>(reader.rows().primitives[primitive]).transform([&reader](const rasm_rhino_geometry_primitive& geometry) {
         return reader.rows().geometries[geometry.geometry].visit([](const auto& held) static { return held->BoundingBox(); });
     });
     const auto filled = values::borrowed(built.fill.get()).transform([](const ON_Hatch& hatch) static { return hatch.BoundingBox(); });
     return std::ranges::fold_left(
-        built.strokes | std::views::transform(&Stroke::bounds), joined(stated.value_or(ON_BoundingBox::EmptyBoundingBox), filled.value_or(ON_BoundingBox::EmptyBoundingBox)), joined);
+        built.strokes | std::views::transform(&Stroke::bounds), united(stated.value_or(ON_BoundingBox::EmptyBoundingBox), filled.value_or(ON_BoundingBox::EmptyBoundingBox)), united);
 }
 
 }
@@ -434,8 +430,9 @@ auto extent_of(const Reader& reader, std::uint32_t primitive, const Primitive_ca
 // --- [PRIMITIVES]
 
 auto document_of(const Evaluation& evaluation) -> std::optional<const CRhinoDoc&> {
-    const CRhinoViewport* const viewport = CRhinoViewport::FromRuntimeSerialNumber(evaluation.viewport);
-    return values::borrowed<const CRhinoDoc>(viewport == nullptr ? nullptr : CRhinoDoc::FromRuntimeSerialNumber(viewport->DocumentRuntimeSerialNumber()));
+    return values::borrowed<const CRhinoViewport>(CRhinoViewport::FromRuntimeSerialNumber(evaluation.viewport)).and_then([](const CRhinoViewport& viewport) {
+        return values::borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(viewport.DocumentRuntimeSerialNumber()));
+    });
 }
 
 auto object_of(std::optional<const CRhinoDoc&> document, const rasm_rhino_uuid& id) -> std::optional<const CRhinoObject&> {

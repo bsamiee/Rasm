@@ -340,6 +340,7 @@ auto scale_of(const rasm_rhino_format& format) -> double {
     case rasm_rhino_format_kind_item:
         return 1.0;
     }
+    __builtin_verbose_trap("scene", "format kind outside rasm_rhino_format_kind");
 }
 
 auto format(const Rows& rows, const rasm_rhino_format& format, double value, std::optional<const CRhinoDoc&> document) -> ON_wString {
@@ -400,6 +401,7 @@ auto readout_text_of(const Reader& reader, rasm_rhino_range readout, std::option
         case rasm_rhino_readout_kind_displacement:
             return displacement_of(reader, document);
         }
+        __builtin_verbose_trap("scene", "readout kind outside rasm_rhino_readout_kind");
     };
     return std::ranges::fold_left(slice(rows.readout_runs, readout) | std::views::transform(written), ON_wString{}, [](ON_wString text, const ON_wString& part) {
         text += part;

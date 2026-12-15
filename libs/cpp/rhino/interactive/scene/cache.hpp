@@ -463,6 +463,11 @@ auto nearest_of(std::ranges::input_range auto&& elements, auto sample) {
 
 inline constexpr auto claim_of = [](const Candidate& held) static noexcept { return std::tuple{held.claim, held.part, held.primitive}; };
 
+inline constexpr auto united = [](ON_BoundingBox box, const ON_BoundingBox& next) static {
+    box.Union(next);
+    return box;
+};
+
 inline auto accepted_labels(const Reader& reader [[clang::lifetimebound]], std::uint32_t primitive) {
     return std::ranges::equal_range(reader.evaluation().candidates, std::tuple{Claim::label, reader.part(), primitive}, {}, claim_of)
            | std::views::filter([drawn = reader.source() == Source::current](const Candidate& held) { return drawn && held.verdict == Verdict::accepted; });

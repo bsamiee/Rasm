@@ -181,6 +181,12 @@ auto beziers_of(const ON_Curve& curve, const ON_Xform& placed) -> std::vector<ON
 
 auto snap_curve(const Reader& reader, const rasm_rhino_snap_curve& row, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event) -> bool {
     const int inference = static_cast<int>(std::to_underlying(row.inference));
+    const bool inferring = row.inference != rasm_rhino_inference_flags_none;
+    const auto updates = [&](CRhinoSnapEvent hit) {
+        hit.m_bInferred = inferring;
+        hit.m_type = inference;
+        return event.CompareAndUpdate(hit);
+    };
     const auto located = [&](const ON_BezierCurve& bezier, const Curve_snap& member) -> std::optional<CRhinoSnapEvent> {
         double parameter = ON_Interval::ZeroToOne.Mid();
         const auto hit = [&] {
@@ -198,19 +204,15 @@ auto snap_curve(const Reader& reader, const rasm_rhino_snap_curve& row, const CR
         guide.m_type = inference;
         guide.m_bActive = magic_enum::enum_flags_test(row.flags, rasm_rhino_snap_curve_flags_drawn);
         CRhinoSnapEvent found;
-        found.m_objref = CRhinoObjRef{&object};
         found.m_snap_mode = guide.SnapTo(context, found);
-        found.m_bInferred = true;
-        found.m_type = inference;
+        found.m_objref = CRhinoObjRef{&object};
         return found.m_snap_mode == CRhinoAppSettings::os_none ? std::nullopt : std::optional{found};
     };
     const auto snapped = [&](const ON_BezierCurve& bezier) {
         auto members = curve_snaps | std::views::transform([&](const Curve_snap& member) { return located(bezier, member); }) | std::views::join;
-        const auto guided = row.inference == rasm_rhino_inference_flags_none ? std::nullopt : inferred(bezier);
-        const auto updates = [&event](const CRhinoSnapEvent& hit) { return event.CompareAndUpdate(hit); };
         const bool direct = std::ranges::count_if(members, updates) != 0;
-        const bool guide = std::ranges::count_if(guided, updates) != 0;
-        return direct || guide;
+        const bool indirect = std::ranges::count_if(inferring ? inferred(bezier) : std::nullopt, updates) != 0;
+        return direct || indirect;
     };
     const std::vector<ON_BezierCurve> beziers =
         track_of(reader, row.rail).transform([&reader](const Track& track) { return beziers_of(*track.curve, reader.placement().frame.sized); }).value_or(std::vector<ON_BezierCurve>{});

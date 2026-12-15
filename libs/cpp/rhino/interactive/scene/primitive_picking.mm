@@ -225,10 +225,7 @@ auto Copy_pick::local() -> std::optional<const CRhinoPickContext&> {
 }
 
 auto bounds_of(const Reader& reader, std::uint32_t primitive) -> ON_BoundingBox {
-    const auto with = [&bounds = reader.cache(primitive).bounds](ON_BoundingBox box) {
-        box.Union(bounds);
-        return box;
-    };
+    const auto with = [&bounds = reader.cache(primitive).bounds](const ON_BoundingBox& box) { return united(box, bounds); };
     const auto at = [&](const rasm_rhino_place& place) {
         const ON_3dPoint point = place_of(reader, place);
         return with(ON_BoundingBox{point, point});
@@ -392,8 +389,9 @@ auto pick_point(List& list, Evaluation& evaluation, const CRhinoViewport& viewpo
 }
 
 auto pick_point(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection, const CRhinoPickContext& original) -> std::optional<Hit> {
-    const auto evaluation = pointer.IsValid() ? shown_in(list, viewport) : std::nullopt;
-    return evaluation && ON_IsValidPositiveNumber(evaluation->dpi) ? pick_point(list, *evaluation, viewport, pointer, selection, original) : std::nullopt;
+    return (pointer.IsValid() ? shown_in(list, viewport) : std::nullopt).and_then([&](Evaluation& evaluation) {
+        return ON_IsValidPositiveNumber(evaluation.dpi) ? pick_point(list, evaluation, viewport, pointer, selection, original) : std::nullopt;
+    });
 }
 
 // --- [BOUNDS]
@@ -417,13 +415,12 @@ auto part_bounds(const Reader& reader, std::optional<const CRhinoViewport&> view
         return std::ranges::fold_left(copies, joined, [&](ON_BoundingBox box, const ON_Xform& transform) {
             ON_BoundingBox placed = local;
             double pixels = 0.0;
-            const auto joined_box = [&] {
+            const auto reached = [&] {
                 const double across = height && viewport->VP().GetWorldToScreenScale(placed.Center(), &pixels) && pixels > 0.0 ? *height / pixels : 0.0;
                 const ON_3dVector reach{across, across, across};
-                box.Union(ON_BoundingBox{placed.m_min - reach, placed.m_max + reach});
-                return box;
+                return united(box, ON_BoundingBox{placed.m_min - reach, placed.m_max + reach});
             };
-            return placed.IsValid() && placed.Transform(transform) ? joined_box() : box;
+            return placed.IsValid() && placed.Transform(transform) ? reached() : box;
         });
     });
 }
@@ -431,11 +428,10 @@ auto part_bounds(const Reader& reader, std::optional<const CRhinoViewport&> view
 auto list_bounds(List& list, Evaluation& evaluation, std::optional<const CRhinoViewport&> viewport, Clock::time_point now) -> ON_BoundingBox {
     const bool hidden = magic_enum::enum_flags_test(list.rows->presence, rasm_rhino_presence_flags_hidden);
     const auto measured = [&] {
-        auto visible = indices_of(list.rows->parts) | std::views::filter([&](std::uint32_t index) { return evaluation.placements[index].shown > 0.0 && !list.marked[index].hidden; });
-        return std::ranges::fold_left(visible, ON_BoundingBox::EmptyBoundingBox, [&](ON_BoundingBox box, std::uint32_t part) {
-            box.Union(part_bounds(Reader{list, evaluation, part}, viewport, now));
-            return box;
-        });
+        auto boxes = indices_of(list.rows->parts)
+                     | std::views::filter([&](std::uint32_t index) { return evaluation.placements[index].shown > 0.0 && !list.marked[index].hidden; })
+                     | std::views::transform([&](std::uint32_t part) { return part_bounds(Reader{list, evaluation, part}, viewport, now); });
+        return std::ranges::fold_left(boxes, ON_BoundingBox::EmptyBoundingBox, united);
     };
     const bool held = !list.rows->referencing && evaluation.viewport == (viewport ? viewport->RuntimeSerialNumber() : 0U);
     return hidden ? ON_BoundingBox::EmptyBoundingBox : held && evaluation.bounds ? *evaluation.bounds : held ? evaluation.bounds.emplace(measured()) : measured();

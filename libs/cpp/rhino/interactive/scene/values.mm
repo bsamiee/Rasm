@@ -48,7 +48,7 @@ auto redraw(const Host& host) -> void {
                  | std::views::transform([](unsigned int serial) { return values::borrowed(CRhinoView::FromRuntimeSerialNumber(serial)); })
                  | std::views::join
                  | std::views::filter([&](const CRhinoView& view) { return host.shows(view.ActiveViewport()); });
-    std::ranges::for_each(views, [overlaid = host.overlaid()](CRhinoView& view) { overlaid ? view.Redraw(CRhinoView::refresh_display_hint) : view.Redraw(); });
+    std::ranges::for_each(views, [hint = host.overlaid() ? CRhinoView::refresh_display_hint : CRhinoView::regenerate_display_hint](CRhinoView& view) { view.Redraw(hint); });
 }
 
 // --- [EASINGS]
@@ -56,18 +56,17 @@ auto redraw(const Host& host) -> void {
 namespace {
 
 constexpr auto controls_of(const rasm_rhino_transition& transition) noexcept -> std::array<double, 4> {
-    const auto named = [](bool in, bool out) static { return std::array{in ? ease_control : 0.0, 0.0, out ? 1.0 - ease_control : 1.0, 1.0}; };
     switch (transition.easing) {
     case rasm_rhino_easing_bezier:
         return {transition.x1, transition.y1, transition.x2, transition.y2};
     case rasm_rhino_easing_linear:
-        return named(false, false);
+        return {0.0, 0.0, 1.0, 1.0};
     case rasm_rhino_easing_ease_in:
-        return named(true, false);
+        return {ease_control, 0.0, 1.0, 1.0};
     case rasm_rhino_easing_ease_out:
-        return named(false, true);
+        return {0.0, 0.0, 1.0 - ease_control, 1.0};
     case rasm_rhino_easing_ease_in_out:
-        return named(true, true);
+        return {ease_control, 0.0, 1.0 - ease_control, 1.0};
     }
     __builtin_verbose_trap("scene", "transition easing outside rasm_rhino_easing");
 }
