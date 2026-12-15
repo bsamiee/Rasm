@@ -37,15 +37,8 @@ internal sealed record LegendChoice([property: Range(-24f, 0f)] float Low = -16f
     [property: Range(2, 65536)] int Samples = 4096) {
     public IO<Seq<(Vector4 Color, float Low, float High)>> Bands(EffectChain stack)
         => from run in DarkroomEffect.Definition.Run(None, stack)
-           let formation = stack.Effects.Choose(static effect => Optional(effect as Effect<ImageFormation>).Map(static held => held.State)).Head
-           let look = formation.Bind(static state => state.View switch {
-               ToneMapping.AgXView { Look: var held } => held,
-               ToneMapping.AgXFalseColor { Look: var held } => held,
-               ToneMapping.AcesOutput or ToneMapping.FilmicView or ToneMapping.FilmPrint or ToneMapping.TonyMcMapface or ToneMapping.Sigmoid or ToneMapping.HablePiecewise
-                   or ToneMapping.Logarithmic or ToneMapping.Photoreceptor or ToneMapping.Reinhard or ToneMapping.ReinhardExtended or ToneMapping.Hable
-                   or ToneMapping.PbrNeutral => Option<AgXLook>.None,
-           })
-           from view in IO.lift(new ToneMapping.AgXFalseColor(look).Transform(run.Working, formation.Bind(static state => state.Device).IfNone(run.Display)))
+           let formation = stack.Effects.Choose(static effect => Optional(effect as Effect<ImageFormation>).Map(static held => held.State)).Head.IfNone(ImageFormation.Default)
+           from view in IO.lift(formation.View.FalseColored.Transform(run.Working, formation.Shown(run.Display)))
            from samples in IO.lift(PixelExtent.Validated(Samples, 1))
            from rendered in PassEncoder.Rendered(view.Legend(new ColorEncoding(run.Working, new Transfer.Linear()), Low, High, samples), samples)
            select ViewTransform.Bands(MemoryMarshal.Cast<float, Vector4>(rendered.Block), Low, High);

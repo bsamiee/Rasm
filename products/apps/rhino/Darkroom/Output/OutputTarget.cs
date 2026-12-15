@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
@@ -48,8 +47,7 @@ internal closed record OutputTarget {
     }
 
     internal sealed record Exr(OutputDepth Depth, bool Alpha = false) : OutputTarget, IDomains<Exr> {
-        public static Seq<OutputDepth> Depths { get; } = [OutputDepth.Float16, OutputDepth.Float32];
-        public static Seq<DomainRule<Exr>> Domains { get; } = [DomainRule.Of(static (Exr target) => target.Depth, static _ => Depths)];
+        public static Seq<DomainRule<Exr>> Domains { get; } = [DomainRule.Of(static (Exr target) => target.Depth, static _ => ImageFile.Exr.Depths)];
 
         public ExrCompression Codec { get; init; } = ExrCompression.Zip;
         public Option<LayerReader> Reader { get; init; }
@@ -60,11 +58,12 @@ internal closed record OutputTarget {
     internal sealed record Dng : OutputTarget;
 
     internal sealed record Layered(OutputDepth Depth, bool Position = false) : OutputTarget, IDomains<Layered> {
-        public static Seq<OutputDepth> Depths { get; } = [OutputDepth.UInt8, OutputDepth.Float32];
-        public static Seq<DomainRule<Layered>> Domains { get; } = [DomainRule.Of(static (Layered target) => target.Depth, static _ => Depths)];
+        public static Seq<DomainRule<Layered>> Domains { get; } = [DomainRule.Of(static (Layered target) => target.Depth, static _ => ImageFile.Document.Depths)];
     }
 
-    internal sealed record Jpeg([property: Range(1, 100)] int Quality = 95) : OutputTarget;
+    internal sealed record Jpeg(int Quality = 95) : OutputTarget, IDomains<Jpeg> {
+        public static Seq<DomainRule<Jpeg>> Domains { get; } = [DomainRule.Of(static (Jpeg target) => target.Quality, static _ => RasterCodec.Jpeg.Qualities)];
+    }
     internal sealed record Bmp(bool Alpha = false) : OutputTarget;
     internal sealed record Targa(bool Alpha = false) : OutputTarget;
 
@@ -99,8 +98,8 @@ internal closed record OutputTarget {
         => (kind, Settings) switch {
             (Png png, var (_, alpha)) => png with { Alpha = alpha.IfNone(png.Alpha) },
             (Tiff tiff, var (depth, alpha)) => tiff with { Depth = Kept(Tiff.Depths, depth), Alpha = alpha.IfNone(tiff.Alpha) },
-            (Exr exr, var (depth, alpha)) => exr with { Depth = Kept(Exr.Depths, depth), Alpha = alpha.IfNone(exr.Alpha) },
-            (Layered layered, var (depth, _)) => layered with { Depth = Kept(Layered.Depths, depth) },
+            (Exr exr, var (depth, alpha)) => exr with { Depth = Kept(ImageFile.Exr.Depths, depth), Alpha = alpha.IfNone(exr.Alpha) },
+            (Layered layered, var (depth, _)) => layered with { Depth = Kept(ImageFile.Document.Depths, depth) },
             (Bmp bmp, var (_, alpha)) => bmp with { Alpha = alpha.IfNone(bmp.Alpha) },
             (Targa targa, var (_, alpha)) => targa with { Alpha = alpha.IfNone(targa.Alpha) },
             (Dng or Jpeg, _) => kind,
@@ -122,7 +121,7 @@ internal closed record OutputTarget {
             from rendered in Rendered(frame, stack, depth)
             select (ImageFile)new ImageFile.Tiff(rendered.Frame, depth, alpha)),
         Exr exr => Encoded(frame,
-            from fitted in Fitted(Exr.Depths, exr.Depth)
+            from fitted in Fitted(ImageFile.Exr.Depths, exr.Depth)
             from rendered in Rendered(frame, stack, exr.Depth)
             from layers in exr.Reader.Match(
                 Some: reader => new FrameLayers(frame.Document, frame.Camera) {
@@ -138,7 +137,7 @@ internal closed record OutputTarget {
             select (ImageFile)new ImageFile.Dng(
                 rendered.Frame, plugIn.Name, None, camera.Focus.Map(static focus => focus.FocalLength), camera.Focus.Map(static focus => (float)focus.FNumber))),
         Layered { Depth: var depth, Position: var position } => Encoded(frame,
-            from fitted in Fitted(Layered.Depths, depth)
+            from fitted in Fitted(ImageFile.Document.Depths, depth)
             from rendered in Rendered(frame, stack, depth)
             from layers in new FrameLayers(frame.Document, frame.Camera) {
                 Naming = LayerReader.Blender.Naming, Position = position, Mattes = true, Region = frame.Session.DataWindow, Working = rendered.Run.Working,
