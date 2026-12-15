@@ -1,8 +1,0 @@
-{
-    "tapi_tbd_version": 5,
-    "main_library": {
-        "target_info": [{ "target": "arm64-macos", "min_deployment": "15" }],
-        "install_names": [{ "name": "@rpath/../Frameworks/RhCommon.framework/Versions/A/RhCommon" }],
-        "exported_symbols": [{ "text": { "global": ["_CRhinoDisplayPen_Delete", "_CRhinoDisplayPen_New"] } }]
-    }
-}

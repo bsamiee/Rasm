@@ -33,7 +33,7 @@ Files of the .NET workspace and the change each owns:
 |  [23]   | Hosted suite or benchmark folder `Directory.Build.props`       | Parent import, then harness import                                    |
 |  [24]   | Debugger fixture folder `Directory.Build.props`                | `Debug` configuration of debugger fixtures                            |
 |  [25]   | `libs/dotnet/rhino/Rasm.RhinoCommon/buildTransitive/`          | Plug-in layout, icons, Yak manifest, `Rasm.RhinoCommon.globalconfig`  |
-|  [26]   | `libs/dotnet/rhino/Rasm.Grasshopper/buildTransitive/`          | Grasshopper shell of plug-ins referencing it                          |
+|  [26]   | `libs/dotnet/rhino/Rasm.Grasshopper/buildTransitive/`          | Grasshopper 2 shell of plug-ins referencing it                        |
 |  [27]   | `libs/dotnet/graphics/Rasm.Metal/buildTransitive/`             | Metal library compile, embed, and `AnalyzeMetal`                      |
 |  [28]   | `products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/`     | `.rui` of plug-ins declaring toolbars or menus, `RUI` diagnostics     |
 |  [29]   | `libs/dotnet/rhino/Rasm.RhinoCommon.Shells/`                   | Plug-in shell generator `Rasm.RhinoCommon` packs under `analyzers/`   |
@@ -157,6 +157,7 @@ Catalog rules (`Directory.Packages.props`):
 - `GlobalPackageReference` adds the Roslyn compiler and every analyzer package to every project
 - `Version="$(<Line>)"` reads a range property from root props (`RhinoSdkLine`, `DotNetRuntimeLine`), and `nx upgrade` rewrites that property
 - `Rhino SDK` rows hold compile references, and `Rhino Host` rows hold Rhino.Inside and the macOS reference pack Rhino for Mac loads
+- In `assets/sdks/rhino/`, `rhino/managed/` and `gh2/` hold the daily’s API XML. Host DLLs stay local. MSBuild restores the published RhinoCommon and Grasshopper 2 references under `.cache/nuget/packages/`. See [C++](Cpp.md) for native headers
 - `Runtime Line` rows cap packages released with each .NET major below the next major for target frameworks before it
 - `Transitive Pinning` rows hold packages no project names, pinned where `CentralPackageTransitivePinningEnabled` reaches them
 - Feeds other than nuget.org need a `packageSourceMapping` pattern in `NuGet.config`, as nuget.org's `*` pattern otherwise wins
@@ -354,7 +355,7 @@ Change a setting:
 Upgrade:
 1. Run `nx upgrade rasm`, which moves every catalog version and range property, then rewrites every lock file
 2. Move the SDK through a Forge input update in `flake.lock`, then restore `Workspace.slnx` for SDK-implicit packages
-3. Set `RhinoWindowsBuild` to a published Windows installer at least as recent as the SDK floor. Update the `RhinoSdkLine` range when needed and run `nx upgrade rasm`. Keep RhinoCommon and both Grasshopper packages on one release in the catalog and host script
+3. Set `RhinoWindowsBuild` to the published Windows installer. Move `RhinoSdkLine` and the host script together when McNeel publishes matching RhinoCommon and Grasshopper 2 packages. Refresh the solution and script locks
 
 Add a suite:
 1. Create `tests/<source path>/<Name>.Tests.csproj` referencing its subject and `Rasm.Testing`

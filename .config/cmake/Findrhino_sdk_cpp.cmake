@@ -5,7 +5,7 @@ cmake_diagnostic(SET CMD_UNINITIALIZED SEND_ERROR)
 find_path(rhino_sdk_cpp_INCLUDE_DIR NAMES rhinoSdk.h PATHS ENV RHINO_SDK_CPP_ROOT PATH_SUFFIXES inc NO_DEFAULT_PATH NO_CACHE)
 find_path(rhino_sdk_cpp_OpenNURBS_INCLUDE_DIR NAMES opennurbs.h PATHS ENV RHINO_SDK_CPP_ROOT PATH_SUFFIXES openNURBS NO_DEFAULT_PATH NO_CACHE)
 find_file(rhino_sdk_cpp_VERSION_HEADER NAMES Version.h PATHS ENV RHINO_SDK_CPP_ROOT NO_DEFAULT_PATH NO_CACHE)
-foreach(library IN ITEMS RhCore OpenNURBS RhMaterialEditor)
+foreach(library IN ITEMS RhCore OpenNURBS RhMaterialEditor RhCommon)
     find_file(rhino_sdk_cpp_${library}_IMPLIB NAMES ${library}.tbd PATHS ENV RHINO_SDK_CPP_ROOT PATH_SUFFIXES lib NO_DEFAULT_PATH NO_CACHE)
 endforeach()
 foreach(settings IN ITEMS Base Debug Release)
@@ -66,6 +66,7 @@ find_package_handle_standard_args(
         rhino_sdk_cpp_RhCore_IMPLIB
         rhino_sdk_cpp_OpenNURBS_IMPLIB
         rhino_sdk_cpp_RhMaterialEditor_IMPLIB
+        rhino_sdk_cpp_RhCommon_IMPLIB
         rhino_sdk_cpp_Base_XCCONFIG
         rhino_sdk_cpp_Debug_XCCONFIG
         rhino_sdk_cpp_Release_XCCONFIG
@@ -112,9 +113,8 @@ block(SCOPE_FOR VARIABLES)
         target_link_libraries(rhino_sdk_cpp::${library} INTERFACE "${rhino_sdk_cpp_${library}_IMPLIB}")
     endforeach()
     add_library(rhino_sdk_cpp::RhCommon INTERFACE IMPORTED)
-    set(rhcommon "${CMAKE_CURRENT_LIST_DIR}/RhCommon.tbd")
-    target_link_options(rhino_sdk_cpp::RhCommon INTERFACE "LINKER:-weak_library,${rhcommon}")
-    set_property(TARGET rhino_sdk_cpp::RhCommon APPEND PROPERTY INTERFACE_LINK_DEPENDS "${rhcommon}")
+    target_link_options(rhino_sdk_cpp::RhCommon INTERFACE "LINKER:-weak_library,${rhino_sdk_cpp_RhCommon_IMPLIB}")
+    set_property(TARGET rhino_sdk_cpp::RhCommon APPEND PROPERTY INTERFACE_LINK_DEPENDS "${rhino_sdk_cpp_RhCommon_IMPLIB}")
     target_include_directories(rhino_sdk_cpp::RhCore INTERFACE "${rhino_sdk_cpp_INCLUDE_DIR}")
     target_include_directories(rhino_sdk_cpp::OpenNURBS INTERFACE "${rhino_sdk_cpp_OpenNURBS_INCLUDE_DIR}")
     target_compile_definitions(

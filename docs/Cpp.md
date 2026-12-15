@@ -18,7 +18,7 @@ Files of the C++ workspace, each the one place to edit what it owns:
 |  [08]   | `.config/cmake/package.cmake`                  | Warnings, ARC, dSYMs, lint header units, install, exports, SBOM, CPack       |
 |  [09]   | `.config/cmake/digest.cmake`                   | Interface digest of a header set                                             |
 |  [10]   | `.config/cmake/Findrhino_sdk_cpp.cmake`        | Rhino C++ SDK imported targets and component `Runtime`                       |
-|  [11]   | `.config/cmake/RhCommon.tbd`                   | Link stub of Rhino's `RhCommon` framework                                    |
+|  [11]   | `assets/sdks/rhino/rhino/cpp/`                 | Native reference copy with Windows libraries, Mac link stubs and Xcode settings |
 |  [12]   | `libs/cpp/<category>/<package>/CMakeLists.txt` | Gate, targets, file sets, and links of one member                            |
 |  [13]   | `tests/libs/cpp/<category>/<package>/`         | Suites of one member, `package/` installing and consuming it                 |
 |  [14]   | `tests/benchmarks/cpp/<category>/<suite>/`     | Benchmark executables                                                        |
@@ -94,7 +94,7 @@ Environment variables the flake sets:
 - `CMAKE_SYSTEM_ENVIRONMENT_ACTION=REFRESH` configures a tree from scratch once that identity changes, discarding cached compilers and `_INIT` flags
 - `VCPKG_ABI_ENVIRONMENT_ID` hashes compiler and sysroot store paths alone, so CMake, Ninja, and vcpkg releases keep port archives
 - `CLANG_NO_DEFAULT_CONFIG` keeps clang configuration files from adding search paths to every call
-- `RHINO_SDK_CPP_ROOT` is the one path `Findrhino_sdk_cpp.cmake` searches, and Rhino members configure on macOS inside the shell alone
+- On macOS, `nix develop .#rhino` sets `RHINO_SDK_CPP_ROOT` to Forge’s `rhino-sdk-cpp`. Run `echo "$RHINO_SDK_CPP_ROOT"` to locate the headers, Xcode settings and four framework stubs. After a platform update, run `flakenv reload` and `cmake --preset xcode`
 
 Each configure preset belongs to one family, a vcpkg triplet chainloading `.config/cmake/toolchains/<family>.cmake`, which includes `clang.cmake` last:
 

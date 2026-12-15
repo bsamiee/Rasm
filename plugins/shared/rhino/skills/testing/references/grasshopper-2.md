@@ -16,6 +16,7 @@ The `Grasshopper2` NuGet package supplies references for `Grasshopper2.dll` and 
 
 - `DocumentIO` defaults `trackFiles`, `reportErrors`, and `resolvePlugins` to `true`, and `resolvePlugins` opens a modal dialog for a missing plug-in
 - Use `.ghz` fixtures with explicit plug-in requirements so a missing component fails before the solve
+- Write `.ghz` archives with `DocumentIO.Save` and reopen with `DocumentIO.Open`. Reserve `GrasshopperIO.IO.WriteNodeToByteArray` for binary nodes read by `ReadNodeFromByteArray`
 - `Differences` of a document and its reopened save holds no `Object`, `Data`, or `Wire` entry when components store their state
 
 ### [01.2]-[COMPONENTS]

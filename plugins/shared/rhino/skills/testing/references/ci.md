@@ -9,7 +9,7 @@ Rhino tests need a runner that allows both a Rhino install and a license.
 |  [01]   | GitHub-hosted Windows       | Silent installer            | `RHINO_TOKEN`   | Core-hour billing while Rhino runs             |
 |  [02]   | Self-hosted macOS           | Machine owner               | Signed-in Rhino | Template host, runner in the signed-in session |
 |  [03]   | Self-hosted Windows desktop | Machine owner               | Signed-in Rhino | Rhino processes and plug-in files persist      |
-|  [04]   | Linux container             | `rhino3d` apt package       | `RHINO_TOKEN`   | Headless Rhino with Grasshopper 2              |
+|  [04]   | Linux container             | `rhino3d` apt package       | `RHINO_TOKEN`   | Headless Rhino geometry only                   |
 |  [05]   | GitHub-hosted macOS         | `setup-rhino3d@v4` dmg copy | None            | No license route for an ephemeral Mac          |
 |  [06]   | GitHub-hosted Linux         | None                        | None            | Rhino-free projects                            |
 
@@ -41,7 +41,7 @@ curl -fsS -o /dev/null -w '%{redirect_url}' --get --data-urlencode 'slug=rhino-f
 
 - Slugs end in `latest`, `latest/rc`, or `wip` after the major
 - Pinned Windows builds install with no slug from `https://files.mcneel.com/dujour/exe/<yyyymmdd>/rhino_<build>.exe`
-- `<yyyymmdd>` follows the Windows build’s third field in `yyddd` form. The installer for `9.4.26348.14001` lives at `20261214/rhino_9.4.26348.14001.exe`. Mac installers can have a different fourth field for the same daily build
+- Read `RhinoWindowsBuild` from `Directory.Build.props`. Convert its third field from `yyddd` to `yyyymmdd` for the directory. Mac and Windows builds of the same daily can have different fourth fields
 
 Linux installs from McNeel's apt repository:
 
