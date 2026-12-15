@@ -23,7 +23,7 @@ public closed record Mosaic : IEffect<Mosaic> {
     }
 
     [Description("Side of each square cell, or spacing of cellular sites")]
-    public ShortSideLength Size { get; init; } = ShortSideLength.Of(9.6d, PixelExtent.Reference).ThrowIfFail();
+    public ShortSideLength Size { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(9.6d));
 
     public static Mosaic Default { get; } = new Square();
 
@@ -92,7 +92,7 @@ public sealed record Halftone(
     [property: Description("Color under the inks, and none prints over the picture")] Option<Unicolour> Paper,
     BlendingMode Mode) : IEffect<Halftone> {
     public static Halftone Default { get; } = new(
-        SpotFunction.Round, ShortSideLength.Of(120d, PixelExtent.Reference).ThrowIfFail(), Separation.Mono, HalftoneScreen.Cyan, HalftoneScreen.Magenta, HalftoneScreen.Yellow, HalftoneScreen.Key, 1f,
+        SpotFunction.Round, ShortSideLength.Create(PixelExtent.Reference.Share(120d)), Separation.Mono, HalftoneScreen.Cyan, HalftoneScreen.Magenta, HalftoneScreen.Yellow, HalftoneScreen.Key, 1f,
         Css.Black, Css.White, BlendingMode.Normal);
 
     public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)

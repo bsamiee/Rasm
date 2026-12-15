@@ -91,18 +91,18 @@ public sealed record Glitch(
         ShortSideLength.Create(2f), ShortSideLength.Create(0.2f), 0f, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f, VideoStandard.Rec601, 0f, 0f, WrapMode.Periodic, 0);
 
     public static Glitch Corruption { get; } = Default with {
-        BlockWidth = ShortSideLength.Of(57.6d, PixelExtent.Reference).ThrowIfFail(),
-        BlockHeight = ShortSideLength.Of(57.6d, PixelExtent.Reference).ThrowIfFail(),
+        BlockWidth = ShortSideLength.Create(PixelExtent.Reference.Share(57.6d)),
+        BlockHeight = ShortSideLength.Create(PixelExtent.Reference.Share(57.6d)),
         BlockDensity = 0.2f,
-        BlockShift = ShortSideLength.Of(7.68d, PixelExtent.Reference).ThrowIfFail(),
+        BlockShift = ShortSideLength.Create(PixelExtent.Reference.Share(7.68d)),
         ChromaCorruption = 0.6f,
         Hold = Hold.Create(NodaTime.Duration.FromSeconds(0.5d)),
     };
 
     public static Glitch BlockGlitch { get; } = Default with {
         BlockDensity = 0.2f,
-        BlockShift = ShortSideLength.Of(96d, PixelExtent.Reference).ThrowIfFail(),
-        Split = ShortSideLength.Of(57.6d, PixelExtent.Reference).ThrowIfFail(),
+        BlockShift = ShortSideLength.Create(PixelExtent.Reference.Share(96d)),
+        Split = ShortSideLength.Create(PixelExtent.Reference.Share(57.6d)),
         Hold = Hold.Create(NodaTime.Duration.FromSeconds(1d / 12d)),
     };
 
@@ -226,7 +226,7 @@ public sealed record AnalogNoise(
     [property: Description("Level of noise added to luma")] float Luma,
     [property: Description("Level of noise added to chroma")] float Chroma,
     [property: Description("Length noise smooths over along each line")] ShortSideLength Length) {
-    public static AnalogNoise Default { get; } = new(0f, 0f, ShortSideLength.Of(48d, PixelExtent.Reference).ThrowIfFail());
+    public static AnalogNoise Default { get; } = new(0f, 0f, ShortSideLength.Create(PixelExtent.Reference.Share(48d)));
 
     public bool Adds => Luma is not 0f || Chroma is not 0f;
 }
@@ -237,7 +237,7 @@ public sealed record AnalogSnow(
     [property: Description("Length of one streak of snow")] ShortSideLength Length,
     [property: Description("Dimming at the middle of a hum bar")] float Hum,
     [property: Description("Hum bars passing per second")] float HumRate) {
-    public static AnalogSnow Default { get; } = new(0f, 0f, ShortSideLength.Of(76.8d, PixelExtent.Reference).ThrowIfFail(), 0f, 60f / 1001f);
+    public static AnalogSnow Default { get; } = new(0f, 0f, ShortSideLength.Create(PixelExtent.Reference.Share(76.8d)), 0f, 60f / 1001f);
 
     public bool Falls => (Amount is not 0f && Density is not 0f) || Hum is not 0f;
 }
@@ -260,7 +260,7 @@ public sealed record AnalogVideo(
         new(VideoStandard.Rec601, ScanLines.Create(480), AnalogSync.Default, AnalogLuma.Default, AnalogChroma.Default, AnalogNoise.Default, AnalogSnow.Default);
 
     public static AnalogVideo ChromaBlur { get; } = Default with {
-        Chroma = AnalogChroma.Default with { Bandwidth = ShortSideLength.Of(128d / 3d, PixelExtent.Reference).ThrowIfFail(), Vertical = ShortSideLength.Of(12.8d / 3d, PixelExtent.Reference).ThrowIfFail() },
+        Chroma = AnalogChroma.Default with { Bandwidth = ShortSideLength.Create(PixelExtent.Reference.Share(128d / 3d)), Vertical = ShortSideLength.Create(PixelExtent.Reference.Share(12.8d / 3d)) },
     };
 
     public TelevisionSystem Television { get; init; } = TelevisionSystem.Ntsc;
@@ -369,15 +369,15 @@ public sealed record CrtDisplay(
     // --- [STATE]
 
     public static CrtDisplay Default { get; } =
-        new(PhosphorMask.SlotMask, ShortSideLength.Of(8d, PixelExtent.Reference).ThrowIfFail(), 0.8f, ScanLines.Create(480), Interlaced: false, 1f, 0f, 0f, 0f);
+        new(PhosphorMask.SlotMask, ShortSideLength.Create(PixelExtent.Reference.Share(8d)), 0.8f, ScanLines.Create(480), Interlaced: false, 1f, 0f, 0f, 0f);
 
     public static CrtDisplay CathodeRayTube { get; } = Default with {
         Mask = PhosphorMask.ApertureGrille,
-        Pitch = ShortSideLength.Of(3d, PixelExtent.Reference).ThrowIfFail(),
+        Pitch = ShortSideLength.Create(PixelExtent.Reference.Share(3d)),
         MaskStrength = 0.705394f,
         Lines = ScanLines.Create(240),
         ScanlineDepth = 0.5f,
-        Glow = ShortSideLength.Of(6.4d, PixelExtent.Reference).ThrowIfFail(),
+        Glow = ShortSideLength.Create(PixelExtent.Reference.Share(6.4d)),
         Curvature = 0.0497677f,
     };
 

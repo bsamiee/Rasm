@@ -107,8 +107,8 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
 
     // --- [CONTENT]
 
-    internal Fin<Seq<Node>> Identified(PixelPass root)
-        => Digest(root).Map(_ => toSeq(_lowered.Values).Filter(static node => node.Retained).Bind(static node => node.Bound.ToSeq().Flatten()).Distinct().Map(digest => _lowered[digest]).Strict());
+    internal Fin<Seq<Node>> Identified(PixelPass root, Seq<PixelPass.Measured> readings = default)
+        => Tops(root, readings).Map(_ => toSeq(_lowered.Values).Filter(static node => node.Retained).Bind(static node => node.Bound.ToSeq().Flatten()).Distinct().Map(digest => _lowered[digest]).Strict());
 
     private static Option<TextureKey> Key(Node node, HashMap<UInt128, UInt128> contents)
         => node.Bound.Filter(bound => bound.IsEmpty || node.Retained)
@@ -117,19 +117,22 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
 
     // --- [SCHEDULE]
 
-    internal Fin<Seq<Node>> Compiled(PixelPass root, HashMap<UInt128, UInt128> contents, Func<TextureKey, Option<IMTLTexture>> cached)
-        => Digest(root).Map(top => {
+    internal Fin<Seq<Node>> Compiled(PixelPass root, HashMap<UInt128, UInt128> contents, Func<TextureKey, Option<IMTLTexture>> cached, Seq<PixelPass.Measured> readings = default)
+        => Tops(root, readings).Map(tops => {
             Seq<Node> lowered = toSeq(_lowered.Values);
-            HashMap<UInt128, Node> kept = lowered.FoldBack((Readers: HashMap((top, Seq<UInt128>())), Kept: HashMap<UInt128, Node>()), (held, node) =>
+            HashMap<UInt128, Node> kept = lowered.FoldBack((Readers: toHashMap(tops.Map(static top => (top, Seq<UInt128>()))), Kept: HashMap<UInt128, Node>()), (held, node) =>
                 (from readers in held.Readers.Find(node.Digest)
                  let read = node with { Readers = readers.Count, Key = Key(node, contents) }
                  let placed = (read.Key.Bind(cached).Map(texture => read with { Work = new Work.Cached(texture), Inputs = [] }) || Fuse(read, readers, held.Kept)).IfNone(read)
                  select (
-                     placed.Inputs.Fold(held.Readers, (reading, input) =>
+                     placed.Inputs.Filter(input => !tops.Exists(top => top == input)).Fold(held.Readers, (reading, input) =>
                          reading.AddOrUpdate(input, found => found.Exists(reader => reader == placed.Digest) ? found : found.Add(placed.Digest), Seq(placed.Digest))),
                      held.Kept.AddOrUpdate(placed.Digest, placed))).IfNone(held)).Kept;
             return lowered.Choose(node => kept.Find(node.Digest)).Strict();
         });
+
+    private Fin<Seq<UInt128>> Tops(PixelPass root, Seq<PixelPass.Measured> readings)
+        => root.Cons(readings.Map<PixelPass>(static reading => reading)).Traverse(Digest).As().Map(static tops => tops.Distinct().Strict());
 
     // --- [FUSION]
 

@@ -92,9 +92,8 @@ internal sealed class CommandScope {
 
     // --- [NODES]
 
-    internal IO<MPSImage> Encoded(Seq<Node> nodes)
-        => toSeq(nodes.Index()).MapM(entry => Encoded(entry.Item, entry.Index, entry.Item.Inputs.Map(input => _encoded[input])))
-            .Bind(static images => IO.lift(images.Last.ToFin(Fault.Of(MetalReason.Missing, nameof(Node)))));
+    internal IO<MPSImage> Encoded(Seq<Node> nodes, PixelPass root)
+        => toSeq(nodes.Index()).MapM(entry => Encoded(entry.Item, entry.Index, entry.Item.Inputs.Map(input => _encoded[input]))).Bind(_ => Image(root));
 
     internal Error Abandon(Error error) {
         Volatile.Write(ref _abandoned, 1);

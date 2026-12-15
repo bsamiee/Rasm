@@ -49,8 +49,8 @@ public sealed partial class GuidePrefilter {
 }
 
 public sealed record Clarity(float Highlights = 1f, float Shadows = 1f, float Detail = 1f) : IEffect<Clarity> {
-    public ShortSideLength Cell { get; init; } = ShortSideLength.Of(64d, PixelExtent.Reference).ThrowIfFail();
-    public ShortSideLength Surround { get; init; } = ShortSideLength.Of(160d, PixelExtent.Reference).ThrowIfFail();
+    public ShortSideLength Cell { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(64d));
+    public ShortSideLength Surround { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(160d));
 
     public static Clarity Default { get; } = new();
 
@@ -76,10 +76,10 @@ public closed record Painterly : IEffect<Painterly> {
     public sealed record Classic : Painterly;
 
     public sealed record Anisotropic(float Sharpness = 1f, float Eccentricity = 1f) : Painterly {
-        public ShortSideLength Uniformity { get; init; } = ShortSideLength.Of(4d, PixelExtent.Reference).ThrowIfFail();
+        public ShortSideLength Uniformity { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(4d));
     }
 
-    public ShortSideLength Size { get; init; } = ShortSideLength.Of(6d, PixelExtent.Reference).ThrowIfFail();
+    public ShortSideLength Size { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(6d));
 
     public static Painterly Default { get; } = new Anisotropic();
 
@@ -113,7 +113,7 @@ public closed record EdgeRendering {
     public sealed record Lines(float Threshold = 0.1f) : EdgeRendering {
         public Unicolour Line { get; init; } = new(ColourSpace.Rgb, 1d, 1d, 1d);
         public Option<Unicolour> Fill { get; init; }
-        public Option<ShortSideLength> Width { get; init; } = Some(ShortSideLength.Of(1d, PixelExtent.Reference).ThrowIfFail());
+        public Option<ShortSideLength> Width { get; init; } = Some(ShortSideLength.Create(PixelExtent.Reference.Share(1d)));
         public BlendingMode Mode { get; init; } = BlendingMode.Normal;
     }
 
@@ -143,7 +143,7 @@ public sealed partial class EdgeChannel {
 public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) : IEffect<GeometryOutline> {
     public Angle CreaseAngle { get; init; } = Angle.FromDegrees(45.6m);
     public ContourStroke Outer { get; init; } = ContourStroke.Default;
-    public ContourStroke Inner { get; init; } = ContourStroke.Default with { Width = ShortSideLength.Of(1.5d, PixelExtent.Reference).ThrowIfFail() };
+    public ContourStroke Inner { get; init; } = ContourStroke.Default with { Width = ShortSideLength.Create(PixelExtent.Reference.Share(1.5d)) };
     public Option<LineClass> Silhouette { get; init; } = LineClass.Outer;
     public Option<LineClass> Crease { get; init; } = LineClass.Inner;
     public Option<LineClass> Object { get; init; } = LineClass.Outer;
@@ -192,7 +192,7 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
 }
 
 public sealed record ContourStroke {
-    public ShortSideLength Width { get; init; } = ShortSideLength.Of(3d, PixelExtent.Reference).ThrowIfFail();
+    public ShortSideLength Width { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(3d));
     public Unicolour Color { get; init; } = new(ColourSpace.Rgb, 0d, 0d, 0d);
     public Option<UnitsNet.Length> World { get; init; }
 

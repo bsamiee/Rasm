@@ -135,8 +135,8 @@ public sealed record WaveWarp([property: Range(1, int.MaxValue)] int Count = 5, 
     : IEffect<WaveWarp> {
     public WaveFront Front { get; init; } = WaveFront.Linear;
     public WaveProfile Profile { get; init; } = WaveProfile.Sine;
-    public ShortSideLength MinWavelength { get; init; } = ShortSideLength.Of(10d, PixelExtent.Reference).ThrowIfFail();
-    public ShortSideLength MaxWavelength { get; init; } = ShortSideLength.Of(120d, PixelExtent.Reference).ThrowIfFail();
+    public ShortSideLength MinWavelength { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(10d));
+    public ShortSideLength MaxWavelength { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(120d));
     public Vector2 Amount { get; init; } = Vector2.Zero;
     public Angle Direction { get; init; } = Angle.Zero;
     public Angle Spread { get; init; } = Angle.Zero;
@@ -186,8 +186,8 @@ public sealed partial class WaveFront {
 
 public sealed record Turbulence(float Rate = 0f, int Seed = 0) : IEffect<Turbulence> {
     public NoiseBasis Basis { get; init; } = NoiseBasis.Perlin.Default;
-    public ShortSideLength ScaleX { get; init; } = ShortSideLength.Of(960d, PixelExtent.Reference).ThrowIfFail();
-    public ShortSideLength ScaleY { get; init; } = ShortSideLength.Of(960d, PixelExtent.Reference).ThrowIfFail();
+    public ShortSideLength ScaleX { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(960d));
+    public ShortSideLength ScaleY { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(960d));
     public Vector2 Amount { get; init; } = Vector2.Zero;
     public EffectClock Clock { get; init; } = EffectClock.Default;
     public Hold Hold { get; init; } = Hold.MinValue;
@@ -221,7 +221,7 @@ public closed record MapDisplacement : IEffect<MapDisplacement> {
         public Option<string> Source { get; init; }
         public Vector2 Amount { get; init; } = Vector2.Zero;
         public Angle Rotation { get; init; } = Angle.Zero;
-        public ShortSideLength Softness { get; init; } = ShortSideLength.Of(28.8d, PixelExtent.Reference).ThrowIfFail();
+        public ShortSideLength Softness { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(28.8d));
         public Option<ShortSideLength> TileSize { get; init; }
     }
 
@@ -250,9 +250,9 @@ public closed record MapDisplacement : IEffect<MapDisplacement> {
 
 public sealed record Glass(float Strength = 0f, int Seed = 0) : IEffect<Glass> {
     public GlassSurface Texture { get; init; } = new GlassSurface.Raindrops(0.5f, 0.5f, 0.5f, 0.05f, 2f, 0.3f, Angle.FromDegrees(-90), 0f);
-    public ShortSideLength Scale { get; init; } = ShortSideLength.Of(960d / 3.8d, PixelExtent.Reference).ThrowIfFail();
-    public ShortSideLength Smoothness { get; init; } = ShortSideLength.Of(3d, PixelExtent.Reference).ThrowIfFail();
-    public Option<ShortSideLength> Blur { get; init; } = Some(ShortSideLength.Of(14.6d, PixelExtent.Reference).ThrowIfFail());
+    public ShortSideLength Scale { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(960d / 3.8d));
+    public ShortSideLength Smoothness { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(3d));
+    public Option<ShortSideLength> Blur { get; init; } = Some(ShortSideLength.Create(PixelExtent.Reference.Share(14.6d)));
     public EffectClock Clock { get; init; } = EffectClock.Default;
     public Hold Hold { get; init; } = Hold.MinValue;
     public Resampling Resampling { get; init; } = Resampling.Default;

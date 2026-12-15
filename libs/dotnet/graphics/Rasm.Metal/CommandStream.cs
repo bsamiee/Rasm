@@ -1,8 +1,11 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
 using Foundation;
 using Metal;
 using MetalPerformanceShaders;
 using ObjCRuntime;
 using Rasm.Imaging;
+using Rasm.Imaging.Pixels;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
 
@@ -15,6 +18,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     private readonly Atom<Seq<Memo<Fin<Unit>>>> _completions = Atom(Seq<Memo<Fin<Unit>>>());
     private readonly Atom<Seq<IMTLCommandBuffer>> _committed = Atom(Seq<IMTLCommandBuffer>());
+    private readonly Atom<Seq<(Measurement Measurement, IMTLBuffer Shared, PixelExtent Extent)>> _readings = Atom(Seq<(Measurement Measurement, IMTLBuffer Shared, PixelExtent Extent)>());
     private IMTLComputeCommandEncoder? _dispatching;
     private Action? _onDrop;
     private Action? _onCommit;
@@ -60,6 +64,41 @@ internal sealed class CommandStream : MPSCommandBuffer {
                 return unit;
             });
     }
+
+    // --- [READINGS]
+
+    internal Fin<Unit> Reading(Measurement measurement, IMTLTexture source)
+        => from extent in PixelExtent.Validated((int)source.Width, (int)source.Height)
+           from shared in Optional(source.Device.CreateBuffer((nuint)extent.Width * (nuint)extent.Height * (nuint)Unsafe.SizeOf<Vector4>(), MTLResourceOptions.StorageModeShared))
+               .ToFin(Fault.Of(MetalReason.Refused, extent))
+           from copied in Copied(source, shared, extent).MapFail(error => {
+               shared.Dispose();
+               return error;
+           })
+           select ignore(_readings.Swap(readings => readings.Add((measurement, shared, extent))));
+
+    internal Fin<Unit> Copied(IMTLTexture source, IMTLBuffer shared, PixelExtent extent) {
+        using NSAutoreleasePool pool = new();
+        using IMTLCommandBuffer root = Settled().RootCommandBuffer;
+        return Optional(root.BlitCommandEncoder).ToFin(Fault.Of(MetalReason.Refused, nameof(Copied))).Map(blit => {
+            using (blit) {
+                nuint row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>();
+                blit.CopyFromTexture(source, 0, 0, new MTLOrigin(0, 0, 0), new MTLSize(extent.Width, extent.Height, 1), shared, 0, row, row * (nuint)extent.Height);
+                blit.EndEncoding();
+            }
+
+            return unit;
+        });
+    }
+
+    internal Fin<HashMap<Measurement, MeasuredValue>> Measured()
+        => Status is MTLCommandBufferStatus.Completed
+            ? _readings.Value.Traverse(static reading => Statistics.Read(reading.Measurement, Framed(reading.Shared, reading.Extent, new PixelContent.Values()).View)
+                .Map(value => (reading.Measurement, value))).As().Map(static values => toHashMap(values))
+            : Refused(this);
+
+    internal static unsafe PixelFrame Framed(IMTLBuffer shared, PixelExtent extent, PixelContent content)
+        => new(default, extent, extent, content, block => new ReadOnlySpan<float>((void*)shared.Contents, block.Length).CopyTo(block));
 
     // --- [ENCODERS]
 
@@ -154,6 +193,8 @@ internal sealed class CommandStream : MPSCommandBuffer {
         ignore(Settled().Joined());
         _committed.Value.Iter(static segment => segment.Dispose());
         ignore(_committed.Swap(static _ => []));
+        _readings.Value.Iter(static reading => reading.Shared.Dispose());
+        ignore(_readings.Swap(static _ => []));
         _ = Interlocked.Exchange(ref _onCommit, value: null);
         ignore(Handle == NativeHandle.Zero ? unit : Submitted());
         return Lease.Dropped(joined: true).Map(_ => Optional(Interlocked.Exchange(ref _onDrop, value: null)).Iter(static drop => drop()));

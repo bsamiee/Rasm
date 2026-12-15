@@ -216,11 +216,11 @@ public sealed record Letterbox(ShapeStyle Style, GeneratedLayer Layer, int Seed 
 
     public static Letterbox FilmGate { get; } = Default with {
         Aspect = None,
-        Inset = ShortSideLength.Of(40d, PixelExtent.Reference).ThrowIfFail(),
-        Radius = ShortSideLength.Of(40d, PixelExtent.Reference).ThrowIfFail(),
+        Inset = ShortSideLength.Create(PixelExtent.Reference.Share(40d)),
+        Radius = ShortSideLength.Create(PixelExtent.Reference.Share(40d)),
         Style = Default.Style with {
-            Feather = ShortSideLength.Of(10d / 3d * double.Sqrt(double.Tau), PixelExtent.Reference).ThrowIfFail(),
-            Roughness = ShortSideLength.Of(6d, PixelExtent.Reference).ThrowIfFail(),
+            Feather = ShortSideLength.Create(PixelExtent.Reference.Share(10d / 3d * double.Sqrt(double.Tau))),
+            Roughness = ShortSideLength.Create(PixelExtent.Reference.Share(6d)),
         },
     };
 

@@ -22,6 +22,10 @@ public sealed partial class PixelExtent {
 
     public Vector2 Point(Vector2 position) => position * new Vector2(Width, Height);
 
+    public float Share(double pixels) => (float)pixels / ShortSide;
+
+    public float Across(float share) => share * ((float)int.Max(Width, Height) / ShortSide);
+
     public PixelExtent Fitted(PixelExtent bound)
         => (long)bound.Width * Height <= (long)bound.Height * Width
             ? bound.Width < Width ? new(bound.Width, (int)(((long)Height * bound.Width + Width - 1) / Width)) : this
@@ -34,9 +38,9 @@ public sealed partial class PixelExtent {
 [ValueObject<float>(ConversionToKeyMemberType = ConversionOperatorsGeneration.None, UnsafeConversionToKeyMemberType = ConversionOperatorsGeneration.Implicit, SkipIParsable = true, AdditionOperators = OperatorsGeneration.None, SubtractionOperators = OperatorsGeneration.None, MultiplyOperators = OperatorsGeneration.None, DivisionOperators = OperatorsGeneration.None)]
 [ValidationError<Fault<ImagingReason>>]
 public sealed partial class ShortSideLength {
-    public static Fin<ShortSideLength> Of(double pixels, PixelExtent at) => Validated((float)pixels / at.ShortSide);
+    public static Fin<ShortSideLength> Of(double pixels, PixelExtent at) => Validated(at.Share(pixels));
 
-    public static Fin<ShortSideLength> Across(float share, PixelExtent at) => Validated(share * ((float)int.Max(at.Width, at.Height) / at.ShortSide));
+    public static Fin<ShortSideLength> Across(float share, PixelExtent at) => Validated(at.Across(share));
 
     private static Fin<ShortSideLength> Validated(float share) => TryCreate(share, out ShortSideLength? length, out Fault<ImagingReason>? fault) ? length : fault;
 

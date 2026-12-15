@@ -60,7 +60,7 @@ public closed record Fog : IEffect<Fog> {
     public static Fog Haze { get; } = new Veil {
         Color = new(ColourSpace.RgbLinear, Metering.MiddleGray),
         Amount = 0.35f,
-        Diffusion = ShortSideLength.Across(0.75f, PixelExtent.Reference).ThrowIfFail(),
+        Diffusion = ShortSideLength.Create(PixelExtent.Reference.Across(0.75f)),
     };
 
     [Range(0d, 1d)] public float Amount { get; init; } = 1f;
@@ -185,9 +185,9 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
     public static NoiseTexture Smoke { get; } = Default with {
         Noise = NoiseSource.Default with {
             Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(5f, 0.55f, 2f), 0.5f, Fractal.Fbm, 0f, 1f)),
-            ScaleX = ShortSideLength.Across(0.2f, PixelExtent.Reference).ThrowIfFail(),
-            ScaleY = ShortSideLength.Across(1.5f * 0.2f, PixelExtent.Reference).ThrowIfFail(),
-            DriftY = ShortSideLength.Across(0.05f, PixelExtent.Reference).ThrowIfFail(),
+            ScaleX = ShortSideLength.Create(PixelExtent.Reference.Across(0.2f)),
+            ScaleY = ShortSideLength.Create(PixelExtent.Reference.Across(1.5f * 0.2f)),
+            DriftY = ShortSideLength.Create(PixelExtent.Reference.Across(0.05f)),
             Evolution = 0.3f,
         },
         Colors = Ramps.Threshold(new Unicolour(ColourSpace.RgbLinear, 0.04d), Fraction.Clamped(0.4f), Fraction.Clamped(0.8f), eased: true),
@@ -197,9 +197,9 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
     public static NoiseTexture Mist { get; } = Default with {
         Noise = NoiseSource.Default with {
             Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(3f, 0.45f, 2f), 0f, Fractal.Fbm, 0f, 1f)),
-            ScaleX = ShortSideLength.Across(0.5f, PixelExtent.Reference).ThrowIfFail(),
-            ScaleY = ShortSideLength.Across(0.5f * 0.5f, PixelExtent.Reference).ThrowIfFail(),
-            DriftX = ShortSideLength.Across(0.02f, PixelExtent.Reference).ThrowIfFail(),
+            ScaleX = ShortSideLength.Create(PixelExtent.Reference.Across(0.5f)),
+            ScaleY = ShortSideLength.Create(PixelExtent.Reference.Across(0.5f * 0.5f)),
+            DriftX = ShortSideLength.Create(PixelExtent.Reference.Across(0.02f)),
             Evolution = 0.1f,
         },
         Colors = Ramps.Threshold(new Unicolour(ColourSpace.RgbLinear, 0.7d), Fraction.Clamped(0.3f), Fraction.Clamped(0.9f), eased: true),
@@ -235,9 +235,9 @@ public sealed record ParticleField(
     public static ParticleField Default { get; } = new();
 
     public static ParticleField Rain { get; } = Default with {
-        Cells = new(ShortSideLength.Across(0.01f, PixelExtent.Reference).ThrowIfFail(), 0.5f, 2f * 0.2f, 0.5f, 1f, 0.5f),
+        Cells = new(ShortSideLength.Create(PixelExtent.Reference.Across(0.01f)), 0.5f, 2f * 0.2f, 0.5f, 1f, 0.5f),
         Heading = Angle.FromDegrees(-90),
-        Speed = ShortSideLength.Across(2.5f, PixelExtent.Reference).ThrowIfFail(),
+        Speed = ShortSideLength.Create(PixelExtent.Reference.Across(2.5f)),
         Turbulence = None,
         Aperture = Iris.Create(6, double.Pi / 3d, 1d, 0d, 1d),
         Layer = GeneratedLayer.Default,
@@ -246,9 +246,9 @@ public sealed record ParticleField(
     };
 
     public static ParticleField Snow { get; } = Rain with {
-        Cells = new(ShortSideLength.Across(0.03f, PixelExtent.Reference).ThrowIfFail(), 0.5f, 2f * 0.3f, 0.6f, 1.3f, 0.6f),
-        Speed = ShortSideLength.Across(0.3f, PixelExtent.Reference).ThrowIfFail(),
-        Turbulence = ShortSideLength.Across(0.02f / 2f, PixelExtent.Reference).ThrowIfFail(),
+        Cells = new(ShortSideLength.Create(PixelExtent.Reference.Across(0.03f)), 0.5f, 2f * 0.3f, 0.6f, 1.3f, 0.6f),
+        Speed = ShortSideLength.Create(PixelExtent.Reference.Across(0.3f)),
+        Turbulence = ShortSideLength.Create(PixelExtent.Reference.Across(0.02f / 2f)),
         Colors = s_snow,
         Coating = s_snow,
     };
@@ -256,8 +256,8 @@ public sealed record ParticleField(
     public static ParticleField Sparks { get; } = Default with {
         Cells = Default.Cells with { Density = 0.3f, Size = 2f * 0.1f, Variation = 0.8f, Spread = 2.3f, Softness = 0.3f },
         Heading = Angle.FromDegrees(90),
-        Speed = ShortSideLength.Across(0.4f, PixelExtent.Reference).ThrowIfFail(),
-        Turbulence = ShortSideLength.Across(0.03f / 2f, PixelExtent.Reference).ThrowIfFail(),
+        Speed = ShortSideLength.Create(PixelExtent.Reference.Across(0.4f)),
+        Turbulence = ShortSideLength.Create(PixelExtent.Reference.Across(0.03f / 2f)),
         Emission = Blackbody.Default with { Cool = UnitsNet.Temperature.FromKelvins(1000d) },
         Incandescence = 1f,
     };
@@ -272,7 +272,7 @@ public sealed record ParticleField(
     };
 
     public static ParticleField Starfield { get; } = Rain with {
-        Cells = new(ShortSideLength.Across(0.005f, PixelExtent.Reference).ThrowIfFail(), 0.12f, 2f * 0.1f, 0.5f, 4f, 1f),
+        Cells = new(ShortSideLength.Create(PixelExtent.Reference.Across(0.005f)), 0.12f, 2f * 0.1f, 0.5f, 4f, 1f),
         Layers = 1,
         Depth = 1f,
         Speed = 0f,
@@ -284,11 +284,11 @@ public sealed record ParticleField(
         Radiance = 0f,
     };
 
-    public PointCells Cells { get; init; } = new(ShortSideLength.Across(1f / 2f / 10f, PixelExtent.Reference).ThrowIfFail(), 1f, 2f * 0.2f, 0.5f, 1f, 1f / 1.8f);
+    public PointCells Cells { get; init; } = new(ShortSideLength.Create(PixelExtent.Reference.Across(1f / 2f / 10f)), 1f, 2f * 0.2f, 0.5f, 1f, 1f / 1.8f);
     public Angle Heading { get; init; } = Angle.FromRadians(double.Atan2(0.5d, 0.4d));
-    public float Speed { get; init; } = 24f * 0.05f * 0.5f * float.Hypot(0.4f, 0.5f) * ShortSideLength.Across(1f / 2f, PixelExtent.Reference).ThrowIfFail();
+    public float Speed { get; init; } = 24f * 0.05f * 0.5f * float.Hypot(0.4f, 0.5f) * PixelExtent.Reference.Across(1f / 2f);
     public NoiseBasis Basis { get; init; } = NoiseBasis.Perlin.Default;
-    public ShortSideLength Eddy { get; init; } = ShortSideLength.Across(1f / 2f / 1.6f, PixelExtent.Reference).ThrowIfFail();
+    public ShortSideLength Eddy { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(1f / 2f / 1.6f));
     public Iris Aperture { get; init; } = Iris.Create(6, double.Pi / 3d, 0d, 0d, 1d);
     public NodaTime.Duration Shutter { get; init; } = NodaTime.Duration.FromSeconds(0.5d / 24d);
     public ColorRamp Colors { get; init; } = Ramps.White;
@@ -296,8 +296,8 @@ public sealed record ParticleField(
     public Blackbody Emission { get; init; } = Blackbody.Default;
     public GeneratedLayer Layer { get; init; } = GeneratedLayer.Added with { Exposure = 2f };
     public EffectClock Clock { get; init; } = EffectClock.Default;
-    public Option<ShortSideLength> Turbulence { get; init; } = ShortSideLength.Across(0.12f / 2f / 2f, PixelExtent.Reference).ThrowIfFail();
-    public Option<ShortSideLength> Defocus { get; init; } = ShortSideLength.Across(0.01f, PixelExtent.Reference).ThrowIfFail();
+    public Option<ShortSideLength> Turbulence { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.12f / 2f / 2f));
+    public Option<ShortSideLength> Defocus { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.01f));
     public Option<float> Radiance { get; init; } = 0f;
 
     public EffectNeeds Needs => Clock.Needs;
@@ -322,7 +322,7 @@ public sealed record Lightning(
 
     public FieldPlacement Placement { get; init; } = FieldPlacement.Default;
     public ShortSideLength Length { get; init; } = ShortSideLength.Create(1f / 2f);
-    public ShortSideLength Thickness { get; init; } = ShortSideLength.Across(0.01f / (5f - 4.5f * 0.5f), PixelExtent.Reference).ThrowIfFail();
+    public ShortSideLength Thickness { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.01f / (5f - 4.5f * 0.5f)));
     public Angle Spread { get; init; } = Angle.FromRadians(0.5m);
     public ShapeStyle Style { get; init; } = ShapeStyle.Default;
     public GeneratedLayer Layer { get; init; } = GeneratedLayer.Added with { Exposure = 3f };

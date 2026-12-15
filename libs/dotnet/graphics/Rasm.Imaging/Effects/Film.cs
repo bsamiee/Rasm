@@ -25,7 +25,7 @@ public sealed record FilmGrain(
     [property: Description("Grain scan whose normal scores replace drawn grain")] Option<string> Scan,
     [property: Description("Width a grain scan spans across a picture")] ShortSideLength ScanSpan) : IEffect<FilmGrain> {
     public static FilmGrain Default { get; } = new(
-        0f, ShortSideLength.Of(1d, PixelExtent.Reference).ThrowIfFail(), 0f, 0, 1f, 1f, 1f, 0.09f, 0.41f, 0.5f, None, ShortSideLength.Of(PixelExtent.Reference.Width, PixelExtent.Reference).ThrowIfFail());
+        0f, ShortSideLength.Create(PixelExtent.Reference.Share(1d)), 0f, 0, 1f, 1f, 1f, 0.09f, 0.41f, 0.5f, None, ShortSideLength.Create(PixelExtent.Reference.Share(PixelExtent.Reference.Width)));
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
     public Hold Hold { get; init; } = Hold.MinValue;
@@ -94,7 +94,7 @@ public sealed record DamageMark(
 }
 
 public sealed record FilmSpots(DamageMark Mark, PointCells Cells) {
-    public static FilmSpots Default { get; } = new(DamageMark.Default, new PointCells(ShortSideLength.Of(38.4d, PixelExtent.Reference).ThrowIfFail(), 0.02f, 0.4f, 1f, 0f, 0.3f));
+    public static FilmSpots Default { get; } = new(DamageMark.Default, new PointCells(ShortSideLength.Create(PixelExtent.Reference.Share(38.4d)), 0.02f, 0.4f, 1f, 0f, 0.3f));
 
     public SpotMarks Marked(NodaTime.Duration time, int seed) => new(Mark.Marked(time, seed), Cells);
 }
@@ -104,7 +104,7 @@ public sealed record FilmScratches(
     [property: Description("Scratches across the width of a picture")] float Count,
     ShortSideLength Width,
     [property: Description("Scratch changes per second")] float Rate) {
-    public static FilmScratches Default { get; } = new(DamageMark.Default with { White = 0.7f }, 3f, ShortSideLength.Of(1.536d, PixelExtent.Reference).ThrowIfFail(), 1.2f);
+    public static FilmScratches Default { get; } = new(DamageMark.Default with { White = 0.7f }, 3f, ShortSideLength.Create(PixelExtent.Reference.Share(1.536d)), 1.2f);
 }
 
 public sealed record FilmHairs(
@@ -115,7 +115,7 @@ public sealed record FilmHairs(
     [property: Description("Bend of a hair in hair lengths")] float Curl,
     [property: Description("Hair changes per second")] float Rate) {
     public static FilmHairs Default { get; } =
-        new(DamageMark.Default, 1f, ShortSideLength.Of(2.304d, PixelExtent.Reference).ThrowIfFail(), ShortSideLength.Of(153.6d, PixelExtent.Reference).ThrowIfFail(), 1f, 2.4f);
+        new(DamageMark.Default, 1f, ShortSideLength.Create(PixelExtent.Reference.Share(2.304d)), ShortSideLength.Create(PixelExtent.Reference.Share(153.6d)), 1f, 2.4f);
 }
 
 public sealed record FilmWeave([property: Description("Weave changes per second")] float Rate = 3f) {
