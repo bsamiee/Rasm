@@ -4,7 +4,6 @@
 name              = "taraz-tests-stable"
 edition.workspace = true
 rust-version      = "1.85"
-publish           = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

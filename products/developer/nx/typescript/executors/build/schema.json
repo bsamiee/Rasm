@@ -36,7 +36,7 @@
         },
         "stale": {
             "type": "array",
-            "description": "Relative output globs removed inside cwd before compiling so deleted sources leave no stale artifacts",
+            "description": "Output and build information globs inside cwd removed before compiling, so deleted sources leave no earlier emit",
             "default": [],
             "items": {
                 "type": "string"
@@ -61,5 +61,5 @@
     },
     "required": ["commands"],
     "additionalProperties": true,
-    "description": "Removes declared stale TypeScript emit globs, then compiles one or more TypeScript programs"
+    "description": "Removes declared outputs of earlier runs, then runs TypeScript compiler commands"
 }

@@ -3,7 +3,6 @@
 [package]
 name              = "taraz-auxiliary"
 edition.workspace = true
-publish           = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

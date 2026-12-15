@@ -55,9 +55,9 @@ tests/support/typescript/bench/  @rasm/bench, the harness every benchmark projec
   case.ts                     BenchmarkCase: registration with output capture and validation
   oracle.ts                   Oracle.scale: size-scaling assertion over registration rows
   sink.ts                     Sink: captures the last output's fingerprint
-  sampler.ts                  Sampler: tinybench measurement, batch calibration, and suite records
+  sampler.ts                  Sampler: tinybench profiles, measurement, batch calibration, and suite records
   heap.ts                     HeapProfiler: allocation and retention per operation
-  environment.ts              BenchEnvironment: sampling profile, smoke switch, host record
+  environment.ts              BenchEnvironment: smoke switch, batch file, garbage collection, host record
   provider.ts                 Builds a BenchmarkProvider with an optional counter probe
   provider.config.ts          Portable Node provider
   browser-provider.ts         Chromium provider reading layout, style, and script durations over CDP
@@ -69,7 +69,7 @@ Layout rules:
 - One project per category limits `nx affected -t bench` and each paired run to the categories a change reaches
 - Shared configuration retains each package's root and benchmark IDs, so changes select each affected package independently
 - `*.browser.bench.ts` files select a separate headless Chromium project with the browser provider, and Node excludes those files
-- `libraries/macos/provider.ts` records instruction counts and performance-core ratio. Benchmark targets own its code generation dependencies
+- `libraries/macos/provider.config.ts` records instruction counts and performance-core ratio. Benchmark targets own its code generation dependencies
 - Hosts keep a top-level folder named for the host, with no `hosts/` level, and headless packages of a host stay in their category
 - Products keep one project each, as products differ in dependencies, fixtures, and harness kind
 - Harnesses outside Vitest declare `bench` in their manifest and call `BenchGate` from `cli.ts`
@@ -148,10 +148,10 @@ Provider measures each registration in separate passes, so no profiler runs whil
 | :-----: | :-------------------- | :----------------------------------------------------- | :------ |
 |  [01]   | `wall_ns`             | Tinybench latency samples divided by `k`               | Timing  |
 |  [02]   | `instructions`        | `ri_instructions` delta per operation, one per batch   | Sampled |
-|  [03]   | `alloc_bytes`         | Sum of heap-profile sample sizes per operation         | Exact   |
-|  [04]   | `alloc_count`         | Heap-profile sample count per operation                | Exact   |
-|  [05]   | `live_bytes`          | Live samples after forced GC, net of the empty batch   | Exact   |
-|  [06]   | `external_live_bytes` | `external_memory` growth after forced GC per operation | Exact   |
+|  [03]   | `alloc_bytes`         | Sum of heap-profile sample sizes per operation         | Sampled |
+|  [04]   | `alloc_count`         | Heap-profile sample count per operation                | Sampled |
+|  [05]   | `live_bytes`          | Live samples after forced GC, net of the empty batch   | Sampled |
+|  [06]   | `external_live_bytes` | `external_memory` growth after forced GC per operation | Sampled |
 |  [07]   | `wall_ns`             | `hyperfine` `time_wall_clock` per process              | Timing  |
 |  [08]   | `resident_peak_bytes` | `hyperfine` `memory_peak_resident` per process         | Sampled |
 |  [09]   | `type_instantiations` | `tsc --extendedDiagnostics` `Instantiations`           | Exact   |
@@ -159,7 +159,8 @@ Provider measures each registration in separate passes, so no profiler runs whil
 |  [11]   | `symbol_count`        | `tsc --extendedDiagnostics` `Symbols`                  | Exact   |
 
 Measurement rules:
-- `sampleInterval: 1` samples every allocation, so per-operation bytes and counts repeat exactly after the first batch
+- `sampleInterval: 1` samples every allocation, and heap counts compare as sampled series, as V8 tiering moves per-operation allocation
+- `live_bytes` compares its worst observation with no tolerance, as a median can hide one leak
 - Heap batches call `fn` in a plain loop, as an Effect loop around each call allocates and those bytes join the operation's
 - `sampleInterval` default of 512 KiB samples nothing below a megabyte
 - Each heap batch subtracts an empty registration measured the same way, the profiler's own floor
@@ -192,14 +193,14 @@ Use `docs/benchmarks/gate.md` for metric classes, statistics, thresholds, baseli
 |  [06]   | `-c paired`                          | Merge-base and head rounds alternating in fresh processes       | Ledger rows |
 
 Default runs compare the [04] counts by class and leave `wall_ns` to `-c paired`:
-- Heap-profile counts and type-check counts are exact, one round deciding them
-- `instructions` and `resident_peak_bytes` are sampled, with r rounds per side where `2 / C(2r, r) < alpha / m` for m sampled series
+- Type-check counts are exact, one round deciding them
+- Heap-profile counts, `instructions`, and `resident_peak_bytes` are sampled, with r rounds per side where `2 / C(2r, r) < alpha / m`
 - Executor computes r from the case list before measuring, as 3 rounds give a smallest p of 0.1 and decide nothing
 
 Raw samples reach the gate through one path:
 - Provider writes `{ host, benchmarks: { <name>: { digest, metrics } } }` into `test.meta`, and Vitest returns tinybench results with samples
-- `decodeBenchmarks` reads each `TestCase`, converts tinybench latency from milliseconds to `wall_ns`, and merges provider metrics by name
-- `decodeBenchmarks` declares heap and type-check counts exact and `instructions` sampled, and moves throughput to run context
+- `@rasm/nx-vitest:run` reads each `TestCase`, converts tinybench latency from milliseconds to nanoseconds, and merges provider metrics by name
+- `Suite.forGate` keeps throughput, rate, and ratio metrics out of the comparison
 - `Suite.merge` keeps each round's series per metric, refusing rounds with different coverage, digest, or unit
 - `BenchGate` writes the `Suite` (`ecosystem: typescript`, `suite: <project>`) to `outputDir` and calls the gate
 - Vitest's `writeResult` and `bench.from()` baselines stay unused, as stored baselines hold counts alone

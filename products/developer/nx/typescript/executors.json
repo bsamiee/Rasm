@@ -3,7 +3,7 @@
         "build": {
             "implementation": "./dist/executors/build/executor#build",
             "schema": "./executors/build/schema.json",
-            "description": "Removes declared stale TypeScript emit globs, then compiles one or more TypeScript programs"
+            "description": "Removes declared outputs of earlier runs, then runs TypeScript compiler commands"
         },
         "pack": {
             "implementation": "./dist/executors/pack/executor#pack",

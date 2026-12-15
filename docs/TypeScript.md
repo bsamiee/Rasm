@@ -33,7 +33,9 @@ Shared tools and package selection belong to the workspace root.
 - Default catalog entries pin versions. The `peers` catalog holds ranges. `catalogMode: strict` enforces catalog use on `pnpm add`
 - Aliases replaced by a workspace package use `workspace:<package>@*` while keeping original import names
 - `pnpm pack` and `pnpm publish` resolve catalog and workspace specifiers for consumers
-- Runtime imports go in `dependencies`, peers repeat in `devDependencies`, and `peerDependenciesMeta.<name>.optional` marks subpath peers
+- Runtime imports go in `dependencies`, and peers the package imports repeat in `devDependencies`
+- Packages declare as peers the consumer packages their declarations or Nx targets need
+- `peerDependenciesMeta.<name>.optional` marks subpath peers and tools a target probes for
 - `npm:` installs the native and classic TypeScript compilers together. `infra` links generated Pulumi SDKs with `link:`
 
 ## [02]-[MANIFESTS]

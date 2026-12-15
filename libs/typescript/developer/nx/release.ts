@@ -40,9 +40,9 @@ const Release = {
     }),
     gitTag: (options: ConstructorParameters<typeof ReleaseVersion>[0]): string => new ReleaseVersion(options).gitTag,
     githubRepo: (releaseGroup: Pick<VersionActions['releaseGroup'], 'changelog'>, subject: string) =>
-        Effect.fromNullishOr(
-            GithubRemoteReleaseClient.resolveRepoData(releaseGroup.changelog !== false && Predicate.isObject(releaseGroup.changelog.createRelease) ? releaseGroup.changelog.createRelease : false),
-        ).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'GitHub repository of the origin remote' }, subject))),
+        Effect.fromNullishOr(GithubRemoteReleaseClient.resolveRepoData(releaseGroup.changelog !== false && Predicate.isObject(releaseGroup.changelog.createRelease) ? releaseGroup.changelog.createRelease : false)).pipe(
+            Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'GitHub repository of the origin remote' }, subject)),
+        ),
     latestSemver: (versions: readonly string[], logText: string): { readonly currentVersion: string; readonly logText: string } | null => Array.match(Array.filterMap(versions, SemVer.parse), { onEmpty: () => null, onNonEmpty: (found) => ({ currentVersion: SemVer.format(Array.max(found, SemVer.Order)), logText }) }),
     selectNewest: <A extends { readonly version: SemVer.SemVer; readonly published?: DateTime.Utc | undefined }>(current: SemVer.SemVer, releases: readonly A[]): Option.Option<A> => {
         const since = Option.flatMapNullishOr(

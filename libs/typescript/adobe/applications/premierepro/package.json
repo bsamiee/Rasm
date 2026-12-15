@@ -24,5 +24,8 @@
         "@adobe/premierepro": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "@adobe/premierepro": "catalog:peers"
     }
 }

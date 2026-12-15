@@ -49,16 +49,29 @@
                 },
                 "cache": true,
                 "inputs": [
+                    "{projectRoot}/errors.ts",
+                    "{projectRoot}/plugin/mod.ts",
                     "{projectRoot}/plugin/typegen.node.ts",
+                    {
+                        "input": "production",
+                        "projects": [
+                            "@rasm/errors",
+                            "@rasm/process"
+                        ]
+                    },
                     {
                         "runtime": "claude --version"
                     },
                     {
-                        "externalDependencies": []
+                        "externalDependencies": [
+                            "@effect/platform-node",
+                            "effect"
+                        ]
                     }
                 ],
                 "outputs": [
-                    "{workspaceRoot}/.artifacts/claude-code"
+                    "{workspaceRoot}/.artifacts/claude-code/index.d.ts",
+                    "{workspaceRoot}/.artifacts/claude-code/tools.d.ts"
                 ],
                 "metadata": {
                     "technologies": [

@@ -1,8 +1,8 @@
 import { globSync } from 'node:fs';
-import { env } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { vitestConfig } from '@rasm/testing/vitest';
 import { defaultExclude, type ViteUserConfig } from 'vitest/config';
+import { BenchEnvironment } from '#/environment';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -37,7 +37,7 @@ const benchConfig = (folder: string, { benchmark, provider = fileURLToPath(impor
                               name: `${name} browser`,
                               fsModuleCachePath: vitestCacheDir,
                               include: [],
-                              provide: { benchSmoke: env['BENCH_SMOKE'] === '1' },
+                              provide: { benchSmoke: BenchEnvironment.isSmoke() },
                               benchmark: { include: [BROWSER_BENCHMARKS], provider: fileURLToPath(import.meta.resolve('#/browser-provider')) },
                               browser: vitestConfig.chromium(artifacts),
                           },

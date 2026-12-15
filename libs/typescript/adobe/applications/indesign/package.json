@@ -42,5 +42,8 @@
         "@types/node": "catalog:",
         "effect": "catalog:",
         "indesign-uxp-types": "catalog:"
+    },
+    "peerDependencies": {
+        "indesign-uxp-types": "catalog:peers"
     }
 }

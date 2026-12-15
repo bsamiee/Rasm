@@ -696,9 +696,6 @@ catalogs:
     eslint-plugin-playwright:
       specifier: 2.12.2
       version: 2.12.2
-    eslint-plugin-regexp:
-      specifier: 3.3.3
-      version: 3.3.3
     fast-png:
       specifier: 8.0.0
       version: 8.0.0
@@ -982,9 +979,33 @@ catalogs:
       specifier: 3.0.0-2
       version: 3.0.0-2
   peers:
+    '@nx/js':
+      specifier: ~24.2.0-0
+      version: 24.2.0-canary.20261208-a946edc
+    '@nx/oxlint':
+      specifier: ~24.2.0-0
+      version: 24.2.0-canary.20261208-a946edc
     '@playwright/test':
       specifier: ^1.66.0-0
       version: 1.66.0-alpha-2026-12-10
+    knip:
+      specifier: ^6.55.0
+      version: 6.55.0
+    oxlint:
+      specifier: ^1.97.0
+      version: 1.97.0
+    publint:
+      specifier: ^0.3.25
+      version: 0.3.25
+    stylelint:
+      specifier: ^18.0.0
+      version: 18.2.0
+    tsrs:
+      specifier: ^7.1.0-0
+      version: 7.1.0-rc.3
+    typescript:
+      specifier: ^6.0.0 || ^7.0.0-0
+      version: 6.0.3
   workers:
     vitest:
       specifier: ~5.1.2
@@ -1067,9 +1088,6 @@ importers:
       '@effect/tsgo':
         specifier: 'catalog:'
         version: 0.78.0
-      '@effect/ui-devtools':
-        specifier: 'catalog:'
-        version: 4.2.1(@effect/platform-node@4.2.1(effect@4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430))(redis@6.3.1(@opentelemetry/api@1.10.0)))(effect@4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430))
       '@modelcontextprotocol/conformance':
         specifier: 'catalog:'
         version: 0.2.0-alpha.12(@types/express@4.17.25)(supports-color@10.2.2)
@@ -1097,9 +1115,6 @@ importers:
       '@rasm/bench':
         specifier: workspace:*
         version: link:tests/support/typescript/bench
-      '@rasm/benchmark':
-        specifier: workspace:*
-        version: link:libs/typescript/developer/benchmark
       '@rasm/claude-harness':
         specifier: workspace:*
         version: link:libs/typescript/ai/claude-harness
@@ -1208,9 +1223,6 @@ importers:
       eslint-plugin-playwright:
         specifier: 'catalog:'
         version: 2.12.2(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
-      eslint-plugin-regexp:
-        specifier: 'catalog:'
-        version: 3.3.3(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
       html-validate:
         specifier: 'catalog:'
         version: 11.28.0(vitest@5.2.0-beta.2)
@@ -3587,6 +3599,12 @@ importers:
       '@cloudflare/runtime-types':
         specifier: 'catalog:'
         version: 1.0.3(@types/node@26.6.11(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))
+      '@nx/js':
+        specifier: catalog:peers
+        version: 24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(supports-color@10.2.2)(typescript@6.0.3)
+      '@nx/oxlint':
+        specifier: catalog:peers
+        version: 24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(oxlint@1.97.0)(supports-color@10.2.2)(typescript@6.0.3)(typescript@7.2.0-dev.20261210.1)
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
@@ -3596,19 +3614,37 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430)
+      knip:
+        specifier: catalog:peers
+        version: 6.55.0(@clack/prompts@1.7.0)
       npm-package-arg:
         specifier: 'catalog:'
         version: 14.0.0
       npm-run-path:
         specifier: 'catalog:'
         version: 6.0.0
+      oxlint:
+        specifier: catalog:peers
+        version: 1.97.0
+      publint:
+        specifier: catalog:peers
+        version: 0.3.25
+      stylelint:
+        specifier: catalog:peers
+        version: 18.2.0(@types/css-tree@3.2.0)
+      tsrs:
+        specifier: catalog:peers
+        version: 7.1.0-rc.3
+      typescript:
+        specifier: catalog:peers
+        version: 6.0.3
       yaml:
         specifier: 'catalog:'
         version: 3.0.0-2
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(@typescript/typescript6@6.0.2))
+        version: 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -3617,7 +3653,7 @@ importers:
         version: 6.1.4
       nx:
         specifier: 'catalog:'
-        version: 24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(@typescript/typescript6@6.0.2)
+        version: 24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3)
 
   products/developer/nx/unreal:
     dependencies:
@@ -5237,6 +5273,33 @@ importers:
         specifier: 'catalog:'
         version: 5.2.0-beta.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.2)(@vitest/ui@5.2.0-beta.2)(vite@8.4.2)
 
+  tests/libs/typescript/developer/benchmark:
+    devDependencies:
+      '@nx/devkit':
+        specifier: 'catalog:'
+        version: 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(@typescript/typescript6@6.0.2))
+      '@rasm/benchmark':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/developer/benchmark
+      '@rasm/nx':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/developer/nx
+      '@rasm/testing-nx':
+        specifier: workspace:*
+        version: link:../../../../support/typescript/nx
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430)
+      nx:
+        specifier: 'catalog:'
+        version: 24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(@typescript/typescript6@6.0.2)
+      vitest:
+        specifier: 'catalog:'
+        version: 5.2.0-beta.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.2)(@vitest/ui@5.2.0-beta.2)(vite@8.4.2)
+
   tests/libs/typescript/developer/nx:
     devDependencies:
       '@nx/devkit':
@@ -5245,9 +5308,6 @@ importers:
       '@nx/js':
         specifier: 'catalog:'
         version: 24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
-      '@rasm/benchmark':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/developer/benchmark
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/nx
@@ -13843,10 +13903,6 @@ packages:
   commander@2.20.3:
     resolution: {integrity: sha512-GpVkmM8vF2vQUkj2LvZmD35JxeJOLCwJ9cUkugyk2nuhbv3+mJvpLYYt+0+USMxE+oj+ey/lJEnhZw75x/OMcQ==}
 
-  comment-parser@1.4.11:
-    resolution: {integrity: sha512-bZMt5Mw4GgsMmnOZ5mHsHzyexC5JgzDbyMk5P0/RMqVPbK9sL+qOQyTGO95xCWQ8VhUzCbTdKkgcgGuofaVjuw==}
-    engines: {node: '>= 12.0.0'}
-
   compress-commons@6.0.2:
     resolution: {integrity: sha512-6FqVXeETqWPoGcfzrXb37E50NP0LXT8kAMu5ooZayhWWdgEY4lBEEcbQNXtkuKQsGduxiIcI4gOTsxTmuq/bSg==}
     engines: {node: '>= 14'}
@@ -14254,12 +14310,6 @@ packages:
     engines: {node: '>=16.9.0'}
     peerDependencies:
       eslint: '>=8.40.0'
-
-  eslint-plugin-regexp@3.3.3:
-    resolution: {integrity: sha512-bIpFf1uL9AB6MY5cDUXL2lrfuBA+/WLc1AwC+56OsHWo93zoKQ4EcAQ+wsOxq5ozLC9xfTYAb4Si+0w0Ll1hYA==}
-    engines: {node: ^20.19.0 || ^22.13.0 || >=24}
-    peerDependencies:
-      eslint: '>=9.38.0'
 
   eslint-scope@9.1.2:
     resolution: {integrity: sha512-xS90H51cKw0jltxmvmHy2Iai1LIqrfbw57b79w/J7MfvDfkIkFZ+kj6zC3BjtUwh150HsSSdxXZcsuv72miDFQ==}
@@ -14983,10 +15033,6 @@ packages:
 
   jscolorengine@1.7.3:
     resolution: {integrity: sha512-4goSeVdYUmmPgvFq6eqcODBW3lWT+ULeJ93jfjxzooelvWWtLZlGqNe4jdkqje3F9Kq+mdx1Ly0UcLclEBIH7Q==}
-
-  jsdoc-type-pratt-parser@9.5.1:
-    resolution: {integrity: sha512-kdYJpnvQhLMYvnVVvRjn8SC/o/7bBF3sh6L+ByjLcmc+14XTAZSjJYrIUP8QFcbbhQmwPWzIWTOEHcUoXaiO3A==}
-    engines: {node: ^22.22.2 || >=24.15.0}
 
   jsesc@3.1.0:
     resolution: {integrity: sha512-/sM3dO2FOzXjKQhJuo0Q173wf2KOo8t4I8vHy6lF9poUp7bKT0/NHE8fPX23PwfhnykfqnC2xRxOnVw5XuGIaA==}
@@ -16027,20 +16073,12 @@ packages:
     resolution: {integrity: sha512-mV96ZKxQ4CGn3SyEGaY0Lb9YA443mdVey3c+mdr0NAUaBxiOZGoYCWX8PoM55kictSOmxlJRtZJxIsmZm3jL+w==}
     engines: {node: '>= 20.0.0'}
 
-  refa@0.12.1:
-    resolution: {integrity: sha512-J8rn6v4DBb2nnFqkqwy6/NnTYMcgLA+sLr0iIO41qpv0n+ngb7ksag2tMRl0inb1bbO/esUwzW1vbJi7K0sI0g==}
-    engines: {node: ^12.0.0 || ^14.0.0 || >=16.0.0}
-
   regenerate-unicode-properties@10.3.0:
     resolution: {integrity: sha512-9ns8odR8e9q3otKeHj3DE80jZYKg6zVeZKE+zQmRKXFoVUcuiTGeO6iusDhPRoIQQPVPRvH+SfBhrTud4eczuw==}
     engines: {node: '>=4'}
 
   regenerate@1.5.0:
     resolution: {integrity: sha512-1s+CxXjJ71i7LNVy8nYwg47XV4y6lAnOEhsMtSKq3WpmPfhl9LuKlTqKIn/3yUpE8lBz+W+TT88Bxyhnr0U4yw==}
-
-  regexp-ast-analysis@0.7.1:
-    resolution: {integrity: sha512-sZuz1dYW/ZsfG17WSAG7eS85r5a0dDsvg+7BiiYR5o6lKCAtUrEwdmRmaGF6rwVj3LcmAeYkOWKEPlbPzN3Y3A==}
-    engines: {node: ^12.0.0 || ^14.0.0 || >=16.0.0}
 
   regexpu-core@6.5.4:
     resolution: {integrity: sha512-VpdamrZ9bw4YmvMZfTA3Yg8IHU9Guvg21bonvgjC4l3KfBkOqCPJesHakz7cQeE4Vh4zz4r4Gy6igAcnJxZv9g==}
@@ -16279,10 +16317,6 @@ packages:
   sax@1.6.1:
     resolution: {integrity: sha512-42tBVwLWnaQvW5zc4HbZrTuWccECCZfBi92FDuwtqxasH+JbPB3/FOKb1m222K42R4WxuxzzMsTswfzgtSu64Q==}
     engines: {node: '>=11.0.0'}
-
-  scslre@0.3.0:
-    resolution: {integrity: sha512-3A6sD0WYP7+QrjbfNA2FN3FsOaGGFoekCVgTyypy53gPxhbkCIjtO6YWgdrfM+n/8sI8JeXZOIxsHjMTNxQ4nQ==}
-    engines: {node: ^14.0.0 || >=16.0.0}
 
   semver@6.3.2:
     resolution: {integrity: sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==}
@@ -19948,6 +19982,16 @@ snapshots:
       tslib: 2.9.1
       yargs-parser: 21.1.1
 
+  '@nx/devkit@24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))':
+    dependencies:
+      ejs: 5.0.1
+      esquery: 1.7.0
+      minimatch: 11.0.8
+      nx: 24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3)
+      semver: 7.8.6
+      tslib: 2.9.1
+      yargs-parser: 21.1.1
+
   '@nx/eslint-plugin@24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)(typescript@7.2.0-dev.20261210.1)':
     dependencies:
       '@nx/devkit': 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(@typescript/typescript6@6.0.2))
@@ -19962,6 +20006,43 @@ snapshots:
       tslib: 2.9.1
     optionalDependencies:
       typescript: '@typescript/typescript6@6.0.2'
+    transitivePeerDependencies:
+      - '@babel/traverse'
+      - '@swc-node/register'
+      - '@swc/cli'
+      - '@swc/core'
+      - '@types/acorn'
+      - '@types/babel__core'
+      - '@types/babel__traverse'
+      - '@types/browserslist'
+      - '@types/emnapi__core'
+      - '@types/emnapi__runtime'
+      - '@types/nx'
+      - '@types/picomatch'
+      - '@types/swc-node__register'
+      - '@types/swc__cli'
+      - '@types/swc__core'
+      - '@types/typescript__native'
+      - '@types/verdaccio'
+      - '@typescript/native'
+      - nx
+      - supports-color
+      - verdaccio
+
+  '@nx/eslint-plugin@24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(supports-color@10.2.2)(typescript@6.0.3)(typescript@7.2.0-dev.20261210.1)':
+    dependencies:
+      '@nx/devkit': 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))
+      '@nx/js': 24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(supports-color@10.2.2)(typescript@6.0.3)
+      '@typescript-eslint/utils': 8.73.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)(typescript@7.2.0-dev.20261210.1)
+      confusing-browser-globals: 1.0.11
+      eslint: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
+      globals: 17.15.0
+      jsonc-eslint-parser: 2.4.2
+      picocolors: 1.1.1
+      semver: 7.8.6
+      tslib: 2.9.1
+    optionalDependencies:
+      typescript: 6.0.3
     transitivePeerDependencies:
       - '@babel/traverse'
       - '@swc-node/register'
@@ -20019,6 +20100,54 @@ snapshots:
     optionalDependencies:
       nx: 24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(@typescript/typescript6@6.0.2)
       typescript: '@typescript/typescript6@6.0.2'
+    transitivePeerDependencies:
+      - '@babel/traverse'
+      - '@swc-node/register'
+      - '@swc/core'
+      - '@types/babel__core'
+      - '@types/babel__traverse'
+      - '@types/browserslist'
+      - '@types/emnapi__core'
+      - '@types/emnapi__runtime'
+      - '@types/picomatch'
+      - '@types/swc-node__register'
+      - '@types/swc__core'
+      - supports-color
+
+  '@nx/js@24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(supports-color@10.2.2)(typescript@6.0.3)':
+    dependencies:
+      '@babel/core': 7.29.13(supports-color@10.2.2)
+      '@babel/plugin-proposal-decorators': 7.29.7(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2)
+      '@babel/plugin-transform-class-properties': 7.29.7(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2)
+      '@babel/plugin-transform-class-static-block': 7.29.14(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2)
+      '@babel/plugin-transform-private-methods': 7.29.7(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2)
+      '@babel/plugin-transform-private-property-in-object': 7.29.7(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2)
+      '@babel/plugin-transform-runtime': 7.29.7(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2)
+      '@babel/preset-env': 7.29.14(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2)
+      '@babel/preset-typescript': 7.29.7(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2)
+      '@babel/runtime': 7.29.14
+      '@nx/devkit': 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))
+      '@nx/workspace': 24.2.0-canary.20261208-a946edc(typescript@6.0.3)
+      '@zkochan/js-yaml': 0.0.7
+      babel-plugin-const-enum: 1.2.0(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2)
+      babel-plugin-macros: 3.1.0
+      babel-plugin-transform-typescript-metadata: 0.3.2(@babel/core@7.29.13(supports-color@10.2.2))(@babel/traverse@7.29.14(supports-color@10.2.2))
+      chalk: 4.1.2
+      columnify: 1.6.0
+      detect-port: 2.1.0
+      ignore: 7.0.16
+      js-tokens: 4.0.0
+      jsonc-parser: 3.3.1
+      npm-run-path: 4.0.1
+      picocolors: 1.1.1
+      picomatch: 4.0.7
+      semver: 7.8.6
+      source-map-support: 0.5.21
+      tinyglobby: 0.2.17
+      tslib: 2.9.1
+    optionalDependencies:
+      nx: 24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3)
+      typescript: 6.0.3
     transitivePeerDependencies:
       - '@babel/traverse'
       - '@swc-node/register'
@@ -20107,12 +20236,77 @@ snapshots:
       - typescript-eslint
       - verdaccio
 
+  '@nx/oxlint@24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(oxlint@1.97.0)(supports-color@10.2.2)(typescript@6.0.3)(typescript@7.2.0-dev.20261210.1)':
+    dependencies:
+      '@nx/devkit': 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))
+      '@nx/eslint-plugin': 24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(supports-color@10.2.2)(typescript@6.0.3)(typescript@7.2.0-dev.20261210.1)
+      '@nx/js': 24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))(supports-color@10.2.2)(typescript@6.0.3)
+      picocolors: 1.1.1
+      tslib: 2.9.1
+    optionalDependencies:
+      oxlint: 1.97.0
+    transitivePeerDependencies:
+      - '@babel/traverse'
+      - '@eslint/js'
+      - '@swc-node/register'
+      - '@swc/cli'
+      - '@swc/core'
+      - '@types/acorn'
+      - '@types/babel__core'
+      - '@types/babel__traverse'
+      - '@types/browserslist'
+      - '@types/emnapi__core'
+      - '@types/emnapi__runtime'
+      - '@types/eslint'
+      - '@types/eslint-config-prettier'
+      - '@types/eslint__js'
+      - '@types/nx'
+      - '@types/picomatch'
+      - '@types/swc-node__register'
+      - '@types/swc__cli'
+      - '@types/swc__core'
+      - '@types/typescript'
+      - '@types/typescript-eslint'
+      - '@types/typescript-eslint__parser'
+      - '@types/typescript__native'
+      - '@types/verdaccio'
+      - '@typescript-eslint/parser'
+      - '@typescript/native'
+      - eslint
+      - eslint-config-prettier
+      - nx
+      - supports-color
+      - typescript
+      - typescript-eslint
+      - verdaccio
+
   '@nx/workspace@24.2.0-canary.20261208-a946edc(@typescript/typescript6@6.0.2)':
     dependencies:
       '@nx/devkit': 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(@typescript/typescript6@6.0.2))
       '@zkochan/js-yaml': 0.0.7
       chalk: 4.1.2
       nx: 24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(@typescript/typescript6@6.0.2)
+      picomatch: 4.0.7
+      semver: 7.8.6
+      tslib: 2.9.1
+      yargs-parser: 21.1.1
+    transitivePeerDependencies:
+      - '@swc-node/register'
+      - '@swc/core'
+      - '@types/emnapi__core'
+      - '@types/emnapi__runtime'
+      - '@types/nx'
+      - '@types/swc-node__register'
+      - '@types/swc__core'
+      - '@types/typescript'
+      - typescript
+
+  '@nx/workspace@24.2.0-canary.20261208-a946edc(typescript@6.0.3)':
+    dependencies:
+      '@nx/devkit': 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3))
+      '@zkochan/js-yaml': 0.0.7
+      chalk: 4.1.2
+      nx: 24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3)
       picomatch: 4.0.7
       semver: 7.8.6
       tslib: 2.9.1
@@ -22572,6 +22766,15 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
+  '@typescript-eslint/project-service@8.73.0(supports-color@10.2.2)(typescript@6.0.3)':
+    dependencies:
+      '@typescript-eslint/tsconfig-utils': 8.73.0(typescript@6.0.3)
+      '@typescript-eslint/types': 8.73.0
+      debug: 4.4.3(supports-color@10.2.2)
+      typescript: 6.0.3
+    transitivePeerDependencies:
+      - supports-color
+
   '@typescript-eslint/scope-manager@8.73.0':
     dependencies:
       '@typescript-eslint/types': 8.73.0
@@ -22580,6 +22783,10 @@ snapshots:
   '@typescript-eslint/tsconfig-utils@8.73.0(@typescript/typescript6@6.0.2)':
     dependencies:
       typescript: '@typescript/typescript6@6.0.2'
+
+  '@typescript-eslint/tsconfig-utils@8.73.0(typescript@6.0.3)':
+    dependencies:
+      typescript: 6.0.3
 
   '@typescript-eslint/types@8.73.0': {}
 
@@ -22601,6 +22808,24 @@ snapshots:
       - '@types/picomatch'
       - supports-color
 
+  '@typescript-eslint/typescript-estree@8.73.0(supports-color@10.2.2)(typescript@6.0.3)(typescript@7.2.0-dev.20261210.1)':
+    dependencies:
+      '@typescript-eslint/project-service': 8.73.0(supports-color@10.2.2)(typescript@6.0.3)
+      '@typescript-eslint/tsconfig-utils': 8.73.0(typescript@6.0.3)
+      '@typescript-eslint/types': 8.73.0
+      '@typescript-eslint/visitor-keys': 8.73.0
+      debug: 4.4.3(supports-color@10.2.2)
+      minimatch: 11.0.9
+      semver: 7.8.6
+      tinyglobby: 0.2.17
+      ts-api-utils: 2.5.0(typescript@6.0.3)
+      typescript: 6.0.3
+    optionalDependencies:
+      '@typescript/native': typescript@7.2.0-dev.20261210.1
+    transitivePeerDependencies:
+      - '@types/picomatch'
+      - supports-color
+
   '@typescript-eslint/utils@8.73.0(@typescript/typescript6@6.0.2)(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@7.2.0-dev.20261210.1)':
     dependencies:
       '@eslint-community/eslint-utils': 4.10.1(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
@@ -22609,6 +22834,20 @@ snapshots:
       '@typescript-eslint/typescript-estree': 8.73.0(@typescript/typescript6@6.0.2)(supports-color@10.2.2)(typescript@7.2.0-dev.20261210.1)
       eslint: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
       typescript: '@typescript/typescript6@6.0.2'
+    transitivePeerDependencies:
+      - '@types/picomatch'
+      - '@types/typescript__native'
+      - '@typescript/native'
+      - supports-color
+
+  '@typescript-eslint/utils@8.73.0(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)(typescript@7.2.0-dev.20261210.1)':
+    dependencies:
+      '@eslint-community/eslint-utils': 4.10.1(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
+      '@typescript-eslint/scope-manager': 8.73.0
+      '@typescript-eslint/types': 8.73.0
+      '@typescript-eslint/typescript-estree': 8.73.0(supports-color@10.2.2)(typescript@6.0.3)(typescript@7.2.0-dev.20261210.1)
+      eslint: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
+      typescript: 6.0.3
     transitivePeerDependencies:
       - '@types/picomatch'
       - '@types/typescript__native'
@@ -23446,8 +23685,6 @@ snapshots:
 
   commander@2.20.3: {}
 
-  comment-parser@1.4.11: {}
-
   compress-commons@6.0.2:
     dependencies:
       crc-32: 1.2.2
@@ -23822,17 +24059,6 @@ snapshots:
     dependencies:
       eslint: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
       globals: 17.15.0
-
-  eslint-plugin-regexp@3.3.3(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2)):
-    dependencies:
-      '@eslint-community/eslint-utils': 4.10.1(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
-      '@eslint-community/regexpp': 4.12.3
-      comment-parser: 1.4.11
-      eslint: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
-      jsdoc-type-pratt-parser: 9.5.1
-      refa: 0.12.1
-      regexp-ast-analysis: 0.7.1
-      scslre: 0.3.0
 
   eslint-scope@9.1.2:
     dependencies:
@@ -24611,10 +24837,6 @@ snapshots:
 
   jscolorengine@1.7.3(patch_hash=9894926e5e954657a46d9947eae45d7b96915c579e2ea257a82d190d55cec643): {}
 
-  jsdoc-type-pratt-parser@9.5.1:
-    dependencies:
-      '@types/estree': 1.0.10
-
   jsesc@3.1.0: {}
 
   json-bigint@1.0.0:
@@ -25204,6 +25426,113 @@ snapshots:
       - '@types/emnapi__core'
       - '@types/emnapi__runtime'
 
+  nx@24.2.0-canary.20261208-a946edc(patch_hash=4c282cf25cb35a2d78ec46b7737ec4a2dff0c4d86c489cae82702cd034da2fbb)(typescript@6.0.3):
+    dependencies:
+      '@clack/core': 1.4.3
+      '@clack/prompts': 1.7.0
+      '@emnapi/core': 1.11.3
+      '@emnapi/runtime': 1.11.3
+      '@emnapi/wasi-threads': 1.2.3
+      '@isaacs/nonrecursive-glob-match': 1.1.0
+      '@jest/diff-sequences': 30.3.0
+      '@napi-rs/wasm-runtime': 1.2.7(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)
+      '@tybys/wasm-util': 0.10.3
+      '@yarnpkg/lockfile': 1.1.0
+      '@zkochan/js-yaml': 0.0.7
+      ansi-regex: 5.0.1
+      ansi-styles: 4.3.0
+      argparse: 2.0.1
+      balanced-match: 4.0.3
+      base64-js: 1.5.1
+      bl: 4.1.0
+      brace-expansion: 5.0.12
+      buffer: 5.7.1
+      chalk: 4.1.2
+      cli-cursor: 3.1.0
+      cli-spinners: 2.6.1
+      cliui: 8.0.1
+      clone: 1.0.4
+      color-convert: 2.0.1
+      color-name: 1.1.4
+      defaults: 1.0.4
+      dotenv: 16.4.7
+      dotenv-expand: 12.0.3
+      ejs: 5.0.1
+      emoji-regex: 8.0.0
+      end-of-stream: 1.4.5
+      escalade: 3.2.0
+      escape-string-regexp: 1.0.5
+      fast-string-truncated-width: 3.0.3
+      fast-string-width: 3.0.2
+      fast-wrap-ansi: 0.2.0
+      figures: 3.2.0
+      fs-constants: 1.0.0
+      get-caller-file: 2.0.5
+      has-flag: 4.0.0
+      ieee754: 1.2.1
+      ignore: 7.0.12
+      inherits: 2.0.4
+      is-fullwidth-code-point: 3.0.0
+      is-interactive: 1.0.0
+      is-unicode-supported: 0.1.0
+      isexe: 2.0.0
+      json5: 2.2.3
+      jsonc-parser: 3.3.1
+      lines-and-columns: 2.0.3
+      log-symbols: 4.1.0
+      mimic-fn: 2.1.0
+      minimatch: 11.0.8
+      minimist: 1.2.8
+      npm-run-path: 4.0.1
+      once: 1.4.0
+      onetime: 5.1.2
+      ora: 5.4.1
+      path-key: 3.1.1
+      picocolors: 1.1.1
+      readable-stream: 3.6.2
+      require-directory: 2.1.1
+      resolve.exports: 2.0.3
+      restore-cursor: 3.1.0
+      safe-buffer: 5.2.1
+      semver: 7.8.6
+      signal-exit: 3.0.7
+      sisteransi: 1.0.5
+      smol-toml: 1.9.0
+      string-width: 4.2.3
+      string_decoder: 1.3.0
+      strip-ansi: 6.0.1
+      strip-bom: 3.0.0
+      supports-color: 7.2.0
+      tar-stream: 2.2.0
+      tmp: 0.2.7
+      tsconfig-paths: 4.2.0
+      tslib: 2.9.1
+      undici: 7.30.1
+      util-deprecate: 1.0.2
+      wcwidth: 1.0.1
+      which: 3.0.1
+      wrap-ansi: 7.0.0
+      wrappy: 1.0.2
+      y18n: 5.0.8
+      yaml: 2.9.0
+      yargs: 17.7.2
+      yargs-parser: 21.1.1
+    optionalDependencies:
+      '@nx/nx-darwin-arm64': 24.2.0-canary.20261208-a946edc
+      '@nx/nx-darwin-x64': 24.2.0-canary.20261208-a946edc
+      '@nx/nx-freebsd-x64': 24.2.0-canary.20261208-a946edc
+      '@nx/nx-linux-arm-gnueabihf': 24.2.0-canary.20261208-a946edc
+      '@nx/nx-linux-arm64-gnu': 24.2.0-canary.20261208-a946edc
+      '@nx/nx-linux-arm64-musl': 24.2.0-canary.20261208-a946edc
+      '@nx/nx-linux-x64-gnu': 24.2.0-canary.20261208-a946edc
+      '@nx/nx-linux-x64-musl': 24.2.0-canary.20261208-a946edc
+      '@nx/nx-win32-arm64-msvc': 24.2.0-canary.20261208-a946edc
+      '@nx/nx-win32-x64-msvc': 24.2.0-canary.20261208-a946edc
+      typescript: 6.0.3
+    transitivePeerDependencies:
+      - '@types/emnapi__core'
+      - '@types/emnapi__runtime'
+
   object-assign@4.1.1: {}
 
   object-hash@3.0.0: {}
@@ -25706,20 +26035,11 @@ snapshots:
       - '@node-rs/xxhash'
       - '@opentelemetry/api'
 
-  refa@0.12.1:
-    dependencies:
-      '@eslint-community/regexpp': 4.12.3
-
   regenerate-unicode-properties@10.3.0:
     dependencies:
       regenerate: 1.5.0
 
   regenerate@1.5.0: {}
-
-  regexp-ast-analysis@0.7.1:
-    dependencies:
-      '@eslint-community/regexpp': 4.12.3
-      refa: 0.12.1
 
   regexpu-core@6.5.4:
     dependencies:
@@ -25926,12 +26246,6 @@ snapshots:
   safer-buffer@2.1.2: {}
 
   sax@1.6.1: {}
-
-  scslre@0.3.0:
-    dependencies:
-      '@eslint-community/regexpp': 4.12.3
-      refa: 0.12.1
-      regexp-ast-analysis: 0.7.1
 
   semver@6.3.2: {}
 
@@ -26461,6 +26775,10 @@ snapshots:
   ts-api-utils@2.5.0(@typescript/typescript6@6.0.2):
     dependencies:
       typescript: '@typescript/typescript6@6.0.2'
+
+  ts-api-utils@2.5.0(typescript@6.0.3):
+    dependencies:
+      typescript: 6.0.3
 
   tsconfig-paths@4.2.0:
     dependencies:

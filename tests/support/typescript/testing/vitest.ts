@@ -1,37 +1,23 @@
-import { existsSync, globSync, readFileSync } from 'node:fs';
+import { existsSync, globSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { env, pid } from 'node:process';
+import { pid } from 'node:process';
 import { playwright } from '@vitest/browser-playwright';
-import { Record, Schema } from 'effect';
+import { Record } from 'effect';
 import { searchForWorkspaceRoot } from 'vite';
 import { defaultExclude, mergeConfig, type Plugin, type TestProjectInlineConfiguration, type TestUserConfig, type ViteUserConfig } from 'vitest/config';
+import { Suite } from '#/suite';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ISOLATED = ['nx', '@nx/devkit'];
 const LONG = ['testcontainers', '@testcontainers/postgresql', '@testcontainers/clickhouse', '@modelcontextprotocol/conformance', 'selenium-webdriver'];
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Dependencies = Schema.Record(Schema.String, Schema.String);
-const decodeManifest = Schema.decodeSync(
-    Schema.fromJsonString(
-        Schema.Struct({
-            name: Schema.NonEmptyString,
-            dependencies: Schema.optionalKey(Dependencies),
-            devDependencies: Schema.optionalKey(Dependencies),
-            peerDependencies: Schema.optionalKey(Dependencies),
-            nx: Schema.optionalKey(Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ vitestIsolate: Schema.optionalKey(Schema.Boolean), vitestLong: Schema.optionalKey(Schema.Boolean) })) })),
-        }),
-    ),
-);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const locate = (root: string, workspace = searchForWorkspaceRoot(root)) => {
-    const manifest = decodeManifest(readFileSync(join(root, 'package.json'), 'utf-8'));
-    const artifacts = join(workspace, '.artifacts/vitest', manifest.name);
-    return { ...manifest, root, workspace, artifacts, attachmentsDir: join(artifacts, 'attachments'), cacheDir: join(workspace, '.cache/vite', manifest.name), vitestCacheDir: join(workspace, '.cache/vitest', manifest.name) };
+const locate = (root: string, workspace?: string) => {
+    const suite = Suite.locate(root, workspace);
+    const artifacts = suite.output('vitest');
+    return { ...suite, artifacts, attachmentsDir: join(artifacts, 'attachments'), cacheDir: suite.cache('vite'), vitestCacheDir: suite.cache('vitest') };
 };
 
 const base = (suite: ReturnType<typeof locate>, test: TestUserConfig, members: readonly ReturnType<typeof locate>[] = []): ViteUserConfig => {
@@ -73,7 +59,7 @@ const base = (suite: ReturnType<typeof locate>, test: TestUserConfig, members: r
             silent: 'passed-only',
             env: { CI: 'false' },
             injectCjsGlobals: false,
-            ...((env['VITEST_TRACE_TIMELINE'] === 'true' || env['VITEST_TRACE_TIMELINE'] === '1') && { experimental: { traceTimeline: true } }),
+            experimental: { traceTimeline: true },
             ...test,
         },
     };

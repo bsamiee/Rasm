@@ -544,6 +544,9 @@
         },
         {
             "path": "./tests/tools/clang-tidy"
+        },
+        {
+            "path": "./tests/libs/typescript/developer/benchmark"
         }
     ]
 }

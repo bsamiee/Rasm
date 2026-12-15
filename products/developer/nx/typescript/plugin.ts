@@ -371,24 +371,21 @@ const plugin = Plugin({
         });
         const synced = NxWorkspace.findManifest('@nx/js', base) === undefined ? {} : { syncGenerators: ['@nx/js:typescript-sync'] };
         const dependsOnFor = (generated: string | TargetDependencyConfig = `^${targetName('codegen')}`): (string | TargetDependencyConfig)[] => ['...', targetName('codegen'), targetName('typegen'), generated, `^${targetName('typegen')}`, `^${targetName('build')}`];
-        const tscCheckRow = (program: { readonly commands: readonly Array.NonEmptyReadonlyArray<string>[]; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly informed: readonly string[] }, cwd: string, dependsOn: NonNullable<TargetConfiguration['dependsOn']>): Plugin['TargetRow'] => {
-            const [only, ...rest] = program.commands;
-            return {
-                verb: 'check',
-                tool: 'tsc',
-                technology: 'typescript',
-                target: {
-                    executor: 'nx:run-commands',
-                    options: only !== undefined && rest.length === 0 ? { command: only, cwd } : { commands: program.commands, cwd, parallel: false },
-                    dependsOn,
-                    cache: true,
-                    inputs: Plugin.joinInputs([...program.inputs, { externalDependencies: [...compilerDeps] }]),
-                    ...(program.informed.length > 0 && { outputs: program.informed.map((at) => NxWorkspace.fileset(at)) }),
-                    ...synced,
-                    metadata: { description: 'Checks TypeScript types', help: help('tsc', '--extendedDiagnostics') },
-                },
-            };
-        };
+        const tscCheckRow = (program: { readonly commands: readonly Array.NonEmptyReadonlyArray<string>[]; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly informed: readonly string[] }, cwd: string, dependsOn: NonNullable<TargetConfiguration['dependsOn']>): Plugin['TargetRow'] => ({
+            verb: 'check',
+            tool: 'tsc',
+            technology: 'typescript',
+            target: {
+                executor: executor('build'),
+                options: { commands: program.commands, cwd },
+                dependsOn,
+                cache: true,
+                inputs: Plugin.joinInputs([...program.inputs, { externalDependencies: [...compilerDeps] }]),
+                ...(program.informed.length > 0 && { outputs: program.informed.map((at) => NxWorkspace.fileset(at)) }),
+                ...synced,
+                metadata: { description: 'Checks TypeScript types', help: help('tsc', '--extendedDiagnostics') },
+            },
+        });
 
         const handleNode = {
             unregistered: (file: string, root: string) => Effect.succeed(context.unregistered(root, [escapeGlob(file)])),
@@ -413,13 +410,13 @@ const plugin = Plugin({
                                   technology: 'typescript',
                                   target: {
                                       executor: executor('build'),
-                                      options: { commands: program.commands, ...(program.cleared.length > 0 && { stale: program.cleared.map((at) => posix.relative(root, at)) }), cwd: root },
+                                      options: { commands: program.commands, ...(Array.isReadonlyArrayNonEmpty(program.cleared) && { stale: [...program.cleared, ...program.informed].map((at) => posix.relative(root, at)) }), cwd: root },
                                       dependsOn,
                                       cache: true,
                                       inputs: Plugin.joinInputs([...program.inputs, { externalDependencies: [...compilerDeps] }]),
                                       outputs: Array.dedupe([...program.outputs, ...program.informed]).map((at) => posix.join('{workspaceRoot}', at)),
                                       ...synced,
-                                      metadata: { description: `${Array.isReadonlyArrayEmpty(program.cleared) ? 'Emits' : 'Removes earlier outputs, then emits'} JavaScript and declarations, type-checking every program it builds`, help: help('tsc', '--listEmittedFiles') },
+                                      metadata: { description: `${Array.isReadonlyArrayEmpty(program.cleared) ? 'Emits' : 'Removes earlier outputs and build information, then emits'} JavaScript and declarations, type-checking every program it builds`, help: help('tsc', '--listEmittedFiles') },
                                   } satisfies TargetConfiguration,
                               },
                           ]

@@ -48,8 +48,9 @@ Native Go compiler flags control parallel checking, project reference builds, an
 
 Flag behavior in workspace builds:
 - `--checkers 1` or `--singleThreaded` isolates nondeterministic cache contention during profiling
-- `--builders` parallelizes independent subtrees of `tsconfig.json` project references during `tsc --build`
-- `--build` accepts `--noEmit` and `--noCheck`
+- Nx targets run `tsc -p` per program in reference order, as `--build` also builds referenced projects inside the task
+- `--build` skips a program whose sources predate its build information, though a dependency changed
+- Build targets with a separate `outDir` remove earlier outputs and build information first, so deleted sources leave no emit
 - `--pprofDir` writes profiles inspectable with `go tool pprof` without recompiling `tsc`
 - `rewriteRelativeImportExtensions` stays unset, as it rejects `#/` specifiers (TS2877), so `--disableDynamicImportExtensionRewriting` acts on nothing
 

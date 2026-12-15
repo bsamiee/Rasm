@@ -81,6 +81,4 @@ const main = Effect.gen(function* () {
     yield* Effect.logInfo(`declarations: ${into}`);
 }).pipe(Effect.scoped);
 
-if (import.meta.main) {
-    runMain(main.pipe(Effect.provide(layer)));
-}
+runMain(main.pipe(Effect.provide(layer)));

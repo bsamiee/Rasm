@@ -1,5 +1,5 @@
-import { config } from '@rasm/testing/playwright/config';
+import { PlaywrightConfig } from '@rasm/testing/playwright/config';
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export default config;
+export default PlaywrightConfig.base;

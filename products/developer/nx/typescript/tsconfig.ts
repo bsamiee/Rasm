@@ -214,10 +214,13 @@ const Tsconfig = {
                             );
                             const specifiers = Array.dedupe(local.flatMap(Struct.get('extendsSpecifiers')));
                             const installedFromExtends = specifiers.length > 0 ? Plugin.imports({ workspaceRoot, file: config, specifiers }).installed : [];
-                            const commands = (checked.length > 0 ? checked : holding).map(({ file, references }): Array.NonEmptyReadonlyArray<string> => {
+                            const ordered = Reach(
+                                holding,
+                                holding.flatMap((cfg) => cfg.references.flatMap((ref) => Array.fromNullishOr(byPath.get(ref)).map((upstream) => [upstream, cfg] as const))),
+                            ).topo();
+                            const commands = (checked.length > 0 ? checked : ordered).map(({ file }): Array.NonEmptyReadonlyArray<string> => {
                                 const named = normalizePath(relative(home, file));
-                                const built = references.length > 0;
-                                return ['tsc', ...(built ? ['--build'] : []), ...(named === TSCONFIG ? [] : [...(built ? [] : ['-p']), named])];
+                                return named === TSCONFIG ? ['tsc'] : ['tsc', '-p', named];
                             });
                             return {
                                 sources: Array.dedupe([...workspaceConfigs, ...missing.values().map(relativize).filter(NxWorkspace.isWorkspacePath), ...trackedFiles.flatMap(Struct.get('tracedSources')), posix.join(owner, 'package.json')]).map(escapeGlob),

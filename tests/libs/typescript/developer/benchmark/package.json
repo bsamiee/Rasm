@@ -1,0 +1,19 @@
+{
+    "name": "@rasm/test-benchmark",
+    "private": true,
+    "description": "@rasm/benchmark suites over rank statistics, gate policy, suite merges, baseline ratchets, merge-base trees, and the decision ledger",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@nx/devkit": "catalog:",
+        "@rasm/benchmark": "workspace:*",
+        "@rasm/nx": "workspace:*",
+        "@rasm/testing-nx": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "nx": "catalog:",
+        "vitest": "catalog:"
+    }
+}

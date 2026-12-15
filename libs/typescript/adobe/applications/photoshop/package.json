@@ -32,5 +32,8 @@
         "@types/node": "catalog:",
         "@types/photoshop": "catalog:",
         "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "@types/photoshop": "catalog:peers"
     }
 }

@@ -6,7 +6,6 @@
     "devDependencies": {
         "@nx/devkit": "catalog:",
         "@nx/js": "catalog:",
-        "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/testing-nx": "workspace:*",
         "@rasm/vite": "workspace:*",

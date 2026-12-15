@@ -48,7 +48,7 @@ One benchmark project holds every process-level suite, as the suites share one t
 
 ```text
 tests/benchmarks/shell/commands/   @rasm/bench-commands: published commands and hooks, headless
-├── package.json                   bench target, tags, dependsOn of measured builds
+├── package.json                   bench target and tags
 ├── cli.ts                         entry: shared bench CLI call with suites
 ├── suites.ts                      suite rows: argv, parameters, setup, prepare, oracle
 └── inputs/                        recorded protocol and hook messages

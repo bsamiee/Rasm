@@ -37,7 +37,41 @@
     },
     "peerDependencies": {
         "@nx/devkit": "catalog:peers",
-        "nx": "catalog:peers"
+        "@nx/js": "catalog:peers",
+        "@nx/oxlint": "catalog:peers",
+        "knip": "catalog:peers",
+        "nx": "catalog:peers",
+        "oxlint": "catalog:peers",
+        "publint": "catalog:peers",
+        "stylelint": "catalog:peers",
+        "tsrs": "catalog:peers",
+        "typescript": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@nx/js": {
+            "optional": true
+        },
+        "@nx/oxlint": {
+            "optional": true
+        },
+        "knip": {
+            "optional": true
+        },
+        "oxlint": {
+            "optional": true
+        },
+        "publint": {
+            "optional": true
+        },
+        "stylelint": {
+            "optional": true
+        },
+        "tsrs": {
+            "optional": true
+        },
+        "typescript": {
+            "optional": true
+        }
     },
     "executors": "./executors.json"
 }

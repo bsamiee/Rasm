@@ -13,6 +13,7 @@ import type { KnipConfiguration } from 'knip';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BUILTIN_IGNORED = new Set(['@types/node', 'knip', 'typescript']);
+const COLLECTION = /^(?<collection>[^:]+):/u;
 const PRUNED_DIRS = new Set(['node_modules', '.git', '.cache', '.artifacts', '.nx', '.venv', 'assets', 'dist', 'target', '.build', '.tmp', 'DerivedData', 'TestResults']);
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -27,12 +28,20 @@ const NxConfig = Schema.fromJsonString(
                     plugin: Schema.String,
                     options: Schema.optionalKey(
                         Schema.Struct({
+                            compiler: Schema.optionalKey(Schema.String),
                             oxlintConfig: Schema.optionalKey(Schema.String),
                             stylelintConfig: Schema.optionalKey(Schema.String),
                         }),
                     ),
                 }),
             ]),
+        ),
+        sync: Schema.optionalKey(Schema.Struct({ globalGenerators: Schema.String.pipe(Schema.Array, Schema.optionalKey) })),
+        targetDefaults: Schema.optionalKey(
+            Schema.Record(
+                Schema.String,
+                Schema.Struct({ executor: Schema.optionalKey(Schema.String) }).pipe((row) => Schema.Union([row, Schema.Array(row)])),
+            ),
         ),
     }),
 );
@@ -89,6 +98,10 @@ const knip = () =>
             { cwd: top, exclude: (path) => PRUNED_DIRS.has(path.slice(path.lastIndexOf('/') + 1)) },
         );
         const { manifests, packages, hostings, tsconfigs, vitestConfigs, corpora } = Record.map(suffixes, (suffix) => tracked.filter((file) => file === suffix || file.endsWith(`/${suffix}`)));
+        const nxPlugins = new Set(nxConfig.plugins.map((entry) => (Predicate.isString(entry) ? entry : entry.plugin)));
+        const collections = Array.dedupe([...Record.values(nxConfig.targetDefaults ?? {}).flatMap((rows) => Array.ensure(rows).flatMap(({ executor }) => Array.fromNullishOr(executor))), ...(nxConfig.sync?.globalGenerators ?? [])].flatMap((id) => Array.fromNullishOr(COLLECTION.exec(id)?.groups?.['collection']))).filter(
+            (name) => !nxPlugins.has(name),
+        );
         const typescript = Array.findFirst(nxConfig.plugins, (entry) => (Predicate.isObject(entry) && entry.plugin === '@rasm/nx-typescript' ? Option.fromUndefinedOr(entry.options) : Option.none()));
         const roots = new Set(packages.map(dirname));
         const tsconfigRoots = new Set(tsconfigs.map(dirname));
@@ -139,7 +152,7 @@ const knip = () =>
                 ),
             { concurrency: 'unbounded' },
         );
-        const optionOf = (key: 'oxlintConfig' | 'stylelintConfig') =>
+        const optionOf = (key: 'compiler' | 'oxlintConfig' | 'stylelintConfig') =>
             typescript.pipe(
                 Option.flatMap((options) => Option.fromUndefinedOr(options[key])),
                 Option.toArray,
@@ -148,7 +161,7 @@ const knip = () =>
             include: ['files', 'subpaths', 'dependencies', 'unlisted', 'binaries', 'unresolved', 'exports', 'types', 'enumMembers', 'namespaceMembers', 'duplicates', 'catalogReferences', 'cycles'],
             treatConfigHintsAsErrors: true,
             treatTagHintsAsErrors: true,
-            ignoreBinaries: ['uv'],
+            ignoreBinaries: ['ast-grep', 'clang-tidy', 'uv'],
             ignoreDependencies: ['@effect/language-service', 'adobe', Mod.module],
             cycles: { dynamicImports: true },
             rules: { cycles: 'error' },
@@ -163,14 +176,13 @@ const knip = () =>
                         .join('\n'),
             },
             ignoreIssues: {
-                'package.json': ['devDependencies'],
                 'products/apps/chrome/{mezrab,varaq}/package.json': ['subpaths'],
             },
             wrangler: { entry: ['cloudflare.config.ts', '**/*.worker.ts', '**/*.entry.ts'] },
             workspaces: Record.union(
                 {
-                    '.': { entry: vitestConfigs.filter((file) => !roots.has(dirname(file))), project: [] },
-                    'products/apps/adobe/atelier/server': { ignoreDependencies: ['@adobe/premierepro', 'es5-shim'] },
+                    '.': { entry: vitestConfigs.filter((file) => !roots.has(dirname(file))), project: [], ignoreDependencies: ['@rasm/extendscript', 'oxfmt', ...optionOf('compiler'), ...collections, ...(nxConfig.conformance === undefined ? [] : ['@nx/conformance'])] },
+                    'products/apps/adobe/atelier/server': { ignoreDependencies: ['@adobe/cc-ext-uxp-types', 'es5-shim'] },
                     'tests/support/typescript/bench': { entry: ['provider.config.ts', 'browser-provider.ts'] },
                 },
                 Record.union(Record.fromEntries([...entries, ...extensions, ...webApps, ...conformance, ...targetIgnores]), benchmarkInputs, (discovered, project) => ({ ...discovered, ...project })),
