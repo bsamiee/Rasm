@@ -26,7 +26,7 @@ public sealed record LightRays(
         => Source.Located(context).Bind(located => located
             .Map(source => (source.Anchor, Rays: new PixelPass.Generated(context.Extent, new ProceduralField.Rays(
                 source.Anchor, new PixelPass.Positional(input, new PositionalOperation.BrightPass(Threshold, Softness)), source.Depth, Tint, context.Encoding,
-                float.Truncate(Size * context.Extent.ShortSide), Jitter, float.Exp2(Layer.Exposure),
+                float.Truncate((float)Size.Pixels(context.Extent)), Jitter, float.Exp2(Layer.Exposure),
                 HashSeed.Of(NoiseStream.LightRays, Seed, BitConverter.SingleToUInt32Bits((float)Clock.At(context).TotalSeconds))))))
             .Traverse(shaft => Glare.Spread(input, Threshold, Softness, _ => shaft.Rays, Layer.Mode, 1f, shaft.Anchor switch {
                 LightAnchor.Screen => Seq<Mask>(),
