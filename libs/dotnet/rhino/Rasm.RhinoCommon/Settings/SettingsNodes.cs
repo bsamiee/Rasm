@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 using System.Drawing;
-using System.Reflection;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.Extensions.Configuration;
@@ -28,13 +28,12 @@ internal sealed record SettingAccess<T>(
     Func<PersistentSettings, string, Option<T>> Get,
     Option<Func<PersistentSettings, string, Option<T>>> GetDefault,
     Action<PersistentSettings, string, T> Set,
-    Option<Action<PersistentSettings, string, T>> SetDefault) where T : notnull {
-    public Option<T> Read(PersistentSettings settings, string key) => Get(settings, key);
-
+    Option<Action<PersistentSettings, string, T>> SetDefault,
+    Action<PersistentSettings, string, Func<T, bool>> Guard) where T : notnull {
     public Option<T> Default(PersistentSettings settings, string key) => GetDefault.Bind(read => read(settings, key));
 
     public IO<Unit> Registered(PersistentSettings settings, string key, T fallback, Option<Func<T, bool>> rule, bool hidden)
-        => from validated in IO.lift(() => rule.Iter(check => settings.RegisterSettingsValidator<T>(key, (_, args) => args.Cancel = !check(args.NewValue))))
+        => from validated in IO.lift(() => rule.Iter(check => Guard(settings, key, check)))
            from defaulted in IO.lift(() => SetDefault.Iter(set => set(settings, key, fallback)))
            from concealed in when(hidden && settings.TryGetSettingType(key, out Type _), IO.lift(() => settings.HideSettingFromUserInterface(key))).As()
            select unit;
@@ -98,7 +97,7 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
     // --- [READS]
 
     public IO<Option<T>> Default<T>(Key key) where T : notnull
-        => Existing.Map(found => found.Bind(settings => SettingAccess.Of<T>(text => Preference.Decoded<T>(key, text)).Default(settings, key.Identifier)));
+        => Existing.Map(found => found.Bind(settings => SettingAccess.Of<T>(text => Preference.Decoded<T>(key, None, text)).Default(settings, key.Identifier)));
 
     public IO<Seq<(string Key, Option<Type> Type)>> Keys
         => Existing.Map(static found => found.ToSeq()
@@ -116,7 +115,7 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
                    >> when(hidden, IO.lift(() => settings.HideSettingFromUserInterface(key.Identifier))).As(),
                None: () => IO.lift(() => settings.DeleteItem(key.Identifier)))
            from landed in IO.lift(() => Fault.Unless(
-               value.ForAll(held => access.Read(settings, key.Identifier).Exists(read => Conversions.Same(read, held))), RhinoReason.Invalid, key))
+               value.ForAll(held => access.Get(settings, key.Identifier).Exists(read => Conversions.Same(read, held))), RhinoReason.Invalid, key))
            from flushed in when(OwnedByRhino, IO.lift(static () => PlugIn.FlushSettingsSavedQueue()).OnMainThread).As()
            from bumped in when(Root is SettingsRoot.SkinNode, s_skinWrites.SwapIO(static count => unchecked(count + 1)).Map(static _ => unit)).As()
            select unit;
@@ -182,13 +181,13 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
     protected override Fin<IO<IO<Unit>>> SetValue(string scope, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
         => (when, expiry, value) switch {
             ( { IsSome: true }, _, _) or (_, { IsSome: true }, _) or (_, _, EncodedBytes.MsgPack or EncodedBytes.Cbor)
-                => Unsupported<Unit>((address, Scope: scope, Key: key, When: when, Expiry: expiry, Content: value.GetType())),
+                => Fault.Of(DataReason.Unsupported, (address, Scope: scope, Key: key, When: when, Expiry: expiry, Content: value.GetType())),
             (_, _, EncodedBytes.Json { Bytes: var bytes }) => Written(scope, key, Encoding.UTF8.GetString(bytes.Span)),
         };
 
     protected override Fin<IO<IO<bool>>> RemoveValue(string scope, string key, Option<Precondition> when)
         => when.Match<Fin<IO<IO<bool>>>>(
-            Some: held => Unsupported<bool>((address, Scope: scope, Key: key, Precondition: held)),
+            Some: held => Fault.Of(DataReason.Unsupported, (address, Scope: scope, Key: key, Precondition: held)),
             None: () => IO.lift(() => Found(scope).Filter(node => node.Keys.Contains(key)))
                 .Bind(found => found.Traverse(node => IO.lift(() => node.DeleteItem(key))).As())
                 .OnMainThread
@@ -215,11 +214,11 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
     // --- [NOTICES]
 
     protected override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix)
-        => address.Owner.Match(
-            Some: plugIn => Fin.Succ(IO.pure(IO.pure(
+        => address.Owner.Match<Fin<IO<IO<Source<ChangeNotice>>>>>(
+            Some: plugIn => IO.pure(IO.pure(
                 HostEvent.Of<PersistentSettingsSavedEventArgs>(handler => plugIn.SettingsSaved += handler, handler => plugIn.SettingsSaved -= handler).Source
-                    .Bind(_ => MonadIO.liftIO<Source, Instant>(Now).Map(at => new ChangeNotice(channel, string.Empty, ChangeKind.Invalidated, None, at)))))),
-            None: () => Unsupported<Source<ChangeNotice>>((address, Channel: channel)));
+                    .Bind(_ => MonadIO.liftIO<Source, Instant>(Now).Map(at => new ChangeNotice(channel, string.Empty, ChangeKind.Invalidated, None, at))))),
+            None: () => Fault.Of(DataReason.Unsupported, (address, Channel: channel)));
 
     // --- [NODES]
 
@@ -320,25 +319,30 @@ internal static class SettingAccess {
     public static SettingAccess<T> Of<T>(Func<string, Fin<T>> decode) where T : notnull
         => (s_types.GetValueOrDefault(typeof(T)), typeof(T).IsEnum) switch {
             (SettingAccess<T> typed, _) => typed,
-            (_, true) when typeof(SettingAccess).GetMethod(nameof(Choice), BindingFlags.NonPublic | BindingFlags.Static) is { } open
-                && open.MakeGenericMethod(typeof(T)).Invoke(null, null) is SettingAccess<T> choice => choice,
+            (_, true) => new(
+                static (settings, key) => Conversions.Present(settings.TryGetInteger(key, out int stored), stored).Map(Chosen<T>),
+                Some<Func<PersistentSettings, string, Option<T>>>(static (settings, key) => Conversions.Present(settings.TryGetDefault(key, out int stored), stored).Map(Chosen<T>)),
+                static (settings, key, value) => settings.SetInteger(key, Convert.ToInt32(value, CultureInfo.InvariantCulture)),
+                Some<Action<PersistentSettings, string, T>>(static (settings, key, value) => settings.SetDefault(key, Convert.ToInt32(value, CultureInfo.InvariantCulture))),
+                static (settings, key, check) => settings.RegisterSettingsValidator<int>(key, (_, args) => args.Cancel = !check(Chosen<T>(args.NewValue)))),
             _ => new(
                 Text(static (settings, key, out value) => settings.TryGetString(key, out value), decode),
                 Some(Text(static (settings, key, out value) => settings.TryGetDefault(key, out value), decode)),
                 static (settings, key, value) => settings.SetString(key, Preference.Serialized(value)),
-                Some<Action<PersistentSettings, string, T>>(static (settings, key, value) => settings.SetDefault(key, Preference.Serialized(value)))),
+                Some<Action<PersistentSettings, string, T>>(static (settings, key, value) => settings.SetDefault(key, Preference.Serialized(value))),
+                (settings, key, check) => settings.RegisterSettingsValidator<string>(key, (_, args) => args.Cancel = !decode(args.NewValue).Exists(check))),
         };
 
-    private static SettingAccess<T> Choice<T>() where T : struct, Enum
-        => new(
-            Held<T>(static (settings, key, out value) => settings.TryGetEnumValue(key, out value)),
-            Some<Func<PersistentSettings, string, Option<T>>>(static (settings, key) => Conversions.Present(settings.TryGetDefault(key, out int stored), (T)Enum.ToObject(typeof(T), stored))),
-            static (settings, key, value) => settings.SetEnumValue(key, value),
-            Some<Action<PersistentSettings, string, T>>(static (settings, key, value) => settings.GetEnumValue(key, value)));
+    private static T Chosen<T>(int stored) where T : notnull => (T)Enum.ToObject(typeof(T), stored);
 
     private static KeyValuePair<Type, object> Typed<T>(
         SettingRead<T> get, Option<SettingRead<T>> getDefault, Action<PersistentSettings, string, T> set, Option<Action<PersistentSettings, string, T>> setDefault) where T : notnull
-        => KeyValuePair.Create<Type, object>(typeof(T), new SettingAccess<T>(Held(get), getDefault.Map(static read => Held(read)), set, setDefault));
+        => KeyValuePair.Create<Type, object>(typeof(T), new SettingAccess<T>(
+            Held(get),
+            getDefault.Map(static read => Held(read)),
+            set,
+            setDefault,
+            static (settings, key, check) => settings.RegisterSettingsValidator<T>(key, (_, args) => args.Cancel = !check(args.NewValue))));
 
     private static Func<PersistentSettings, string, Option<T>> Held<T>(SettingRead<T> read)
         => (settings, key) => read(settings, key, out T? value) && value is not (null or string { Length: 0 }) ? Some(value) : None;

@@ -417,11 +417,6 @@ public sealed record RhinoTheme(string Name) {
 
     internal static ThemeKey ViewportBackground { get; } = new ThemeKey.Setting(ColorSetting.Of(static () => AppearanceSettings.ViewportBackgroundColor));
 
-    internal static IO<Color> InViewport(ColorBinding binding)
-        => IO.lift(() => from ground in Live(ViewportBackground)
-                         from color in Resolved(binding, Live, ground, 0d)
-                         select ToColor(color));
-
     internal static Unicolour ToUnicolour(Color color) => new(ColourSpace.Rgb255, color.R, color.G, color.B, color.A / (double)byte.MaxValue);
 
     internal static Color ToColor(Unicolour color) {

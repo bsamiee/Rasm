@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
-using CommunityToolkit.HighPerformance;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
@@ -15,13 +14,6 @@ namespace Rasm.RhinoCommon.Settings;
 
 public sealed record EntryKey(string Owner, Seq<string> Path) {
     private const char Separator = '.';
-
-    public Seq<string> Path { get; init => field = value.Strict(); } = Path.Strict();
-
-    public bool Equals([NotNullWhen(true)] EntryKey? other)
-        => other is not null && string.Equals(Owner, other.Owner, StringComparison.Ordinal) && Path.AsSpan().SequenceEqual(other.Path.AsSpan());
-
-    public override int GetHashCode() => HashCode.Combine(Owner, Path.AsSpan().GetDjb2HashCode());
 
     public static string TypeOwner(Guid type) => type.ToString("D", CultureInfo.InvariantCulture);
 
@@ -143,8 +135,6 @@ public sealed record ValueDiff(HashMap<EntryKey, Change<string>> Changes) {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed record ValueBinding(ValueSet Defaults, IO<ValueSet> Capture, Func<ValueSet, IO<IO<ValueDiff>>> Prepare) {
-    internal Seq<string> Owners => toSeq(Defaults.Entries.Keys).Map(static key => key.Owner).Distinct().Strict();
-
     public static ValueBinding Of<TValue>(string owner, TValue @default, StateSource<TValue> state) where TValue : notnull
         => new(
             ValueSet.Fields(owner, @default),
@@ -159,23 +149,20 @@ public sealed record ValueBinding(ValueSet Defaults, IO<ValueSet> Capture, Func<
 }
 
 public sealed record BindingGroup(Seq<ValueBinding> Bindings) {
-    public Seq<EntryKey> Keys() => Bindings.Bind(static binding => toSeq(binding.Defaults.Entries.Keys));
+    public Seq<EntryKey> Keys => Bindings.Bind(static binding => toSeq(binding.Defaults.Entries.Keys));
 
     public ValueSet Defaults => ValueSet.Of(Bindings.Map(static binding => binding.Defaults));
 
     public IO<ValueSet> Capture => Products.Each(Bindings.Map(static binding => binding.Capture)).Map(ValueSet.Of);
 
     public IO<ValueDiff> Apply(ValueSet incoming, HashSet<EntryKey> locks)
-        => from prepared in Prepared(incoming, locks)
+        => from prepared in Products.Each(Bindings
+               .Map(static binding => (binding.Prepare, Owners: toHashSet(toSeq(binding.Defaults.Entries.Keys).Map(static key => key.Owner))))
+               .Map(row => (row.Prepare, Values: new ValueSet(incoming.Entries.Filter((key, _) => row.Owners.Contains(key.Owner) && !locks.Contains(key)))))
+               .Filter(static row => !row.Values.Entries.IsEmpty)
+               .Map(static row => row.Prepare(row.Values)))
            from written in Products.Each(prepared)
            select ValueDiff.Together(written);
-
-    internal IO<Seq<IO<ValueDiff>>> Prepared(ValueSet incoming, HashSet<EntryKey> locks)
-        => IO.lift(() => incoming.Entries.AsIterable().Filter(entry => !locks.Contains(entry.Key)).ToLookup(static entry => entry.Key.Owner, StringComparer.Ordinal))
-            .Bind(unlocked => Products.Each(Bindings
-                .Map(binding => (binding.Prepare, Values: new ValueSet(toHashMap(binding.Owners.Bind(owner => toSeq(unlocked[owner]))))))
-                .Filter(static row => !row.Values.Entries.IsEmpty)
-                .Map(static row => row.Prepare(row.Values))));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

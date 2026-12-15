@@ -7,7 +7,9 @@ using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.Traversals;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Properties;
 using Rhino;
 using Rhino.DocObjects;
 
@@ -27,35 +29,6 @@ public closed record PreferenceSource {
     public sealed record Dictionary(DictionaryOwner Owner, Option<HostEvent<Unit>> Changed = default) : PreferenceSource;
 
     public static implicit operator PreferenceSource(SettingsNode settings) => new Node(settings);
-
-    internal Preference<Option<string>> Text(Key key)
-        => this switch {
-            Node => Preference.Stored<string>(this, key),
-            Document { Doc: var doc, Section: var section } => new(
-                UserText.Read(doc, Some(section)).Map(held => held.Find(key.Identifier)),
-                text => UserText.Write(doc, Edits(key, text), Some(section)),
-                Some(DocumentEvents.UserTextChanged.In(doc).Signal)),
-            Viewport { Doc: var doc, Target: var target } => Viewports.Member(
-                doc,
-                target,
-                port => UserText.Read(port).Map(held => held.Find(key.Identifier)),
-                (port, text) => UserText.Write(port, Edits(key, text)) >> IO.lift(() => doc.Modified = true).Map(static _ => unit)),
-            Object { Doc: var doc, Id: var id } => new(
-                Found(doc, id).Bind(static found => UserText.Read(found)).Map(held => held.Find(key.Identifier)),
-                text => Found(doc, id).Bind(found => UserText.Write(found, Edits(key, text))),
-                Some(DocumentEvents.AttributesChanged.In(doc).Choose(args => Conversions.Present(args.RhinoObject.Id == id, unit)))),
-            Dictionary { Owner: var owner, Changed: var changed } => new(
-                owner.Read.Bind(dictionary => IO.lift(dictionary.Find<string>(key.Identifier))),
-                text => owner.Edit(dictionary => text.Match(
-                    Some: held => dictionary.Put(key.Identifier, held),
-                    None: () => Fin.Succ(ignore(dictionary.Remove(key.Identifier))))),
-                changed),
-        };
-
-    private static IO<RhinoObject> Found(RhinoDoc doc, Guid id) => IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id));
-
-    private static HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> Edits(Key key, Option<string> text)
-        => HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((key.Identifier, text));
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -121,27 +94,22 @@ public static class Preference {
     // --- [SOURCES]
 
     public static Preference<T> Of<T>(PreferenceSource source, Key key, T fallback, Option<Func<T, bool>> rule = default) where T : notnull
-        => source switch {
-            PreferenceSource.Node { Settings: var node, Hidden: var hidden } => Registered(
-                node, key, hidden, fallback, rule, SettingAccess.Of<T>(text => Recalled(key, fallback, text)), new ConditionalWeakTable<PersistentSettings, PersistentSettings>()),
-            PreferenceSource.Dictionary { Owner: var owner, Changed: var changed } => new(
-                owner.Read.Bind(dictionary => IO.lift(dictionary.Find<T>(key.Identifier))).Map(held => held.Filter(Holds(rule)).IfNone(fallback)),
-                value => Refused(rule, key, value) >> owner.Edit(dictionary => dictionary.Put(key.Identifier, value)),
-                changed),
-            PreferenceSource.Document or PreferenceSource.Viewport or PreferenceSource.Object => Encoded(source.Text(key), key, fallback, rule),
-        };
+        => Keyed(source, key, Some(fallback), rule).Map(held => held.IfNone(fallback), static value => Some(value));
 
-    public static Preference<Option<T>> Stored<T>(PreferenceSource source, Key key) where T : notnull
-        => source switch {
-            PreferenceSource.Node { Settings: var node, Hidden: var hidden } => Kept(node, key, hidden, SettingAccess.Of<T>(text => Decoded<T>(key, text))),
-            PreferenceSource.Dictionary { Owner: var owner, Changed: var changed } => new(
-                owner.Read.Bind(dictionary => IO.lift(dictionary.Find<T>(key.Identifier))),
-                value => owner.Edit(dictionary => value.Match(
-                    Some: held => dictionary.Put(key.Identifier, held),
-                    None: () => Fin.Succ(ignore(dictionary.Remove(key.Identifier))))),
-                changed),
-            PreferenceSource.Document or PreferenceSource.Viewport or PreferenceSource.Object => Texted<T>(source.Text(key), key),
-        };
+    public static Preference<Option<T>> Stored<T>(PreferenceSource source, Key key) where T : notnull => Keyed<T>(source, key, None, None);
+
+    public static Preference<TState> Of<TState>(PreferenceSource source, Seq<Property<TState>> properties, TState fallback) where TState : notnull {
+        Seq<Member<TState>> members = properties
+            .Choose(property => property.GetType().GenericTypeArguments switch {
+                [_, var value] => StateShape.Of(value).Read(new Opener<TState>(source, property, fallback)),
+                _ => None,
+            })
+            .Strict();
+        return new(
+            members.FoldM(fallback, static (state, member) => member.Recall(state)),
+            state => members.MapM(member => member.Keep(state)).Map(static _ => unit),
+            Some(Monoid.combine(members.Map(static member => member.Changed))));
+    }
 
     public static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write, Option<HostEvent<Unit>> changed = default) where T : notnull => new(read, write, changed);
 
@@ -161,52 +129,81 @@ public static class Preference {
 
     // --- [CODING]
 
-    internal static Fin<T> Decoded<T>(Key key, string text) => DictionaryCodec.Decoded(key.Identifier, () => JsonSerializer.Deserialize<T>(text, DictionaryCodec.Options));
+    internal static Fin<T> Decoded<T>(Key key, Option<T> fallback, string text) where T : notnull
+        => fallback.Match(
+            Some: rest => DictionaryCodec.Decoded(key.Identifier, () => JsonNode.Parse(text)).Bind(node => ValueSet.Keyed([key.Identifier], node).Recalled(key.Identifier, rest)),
+            None: () => DictionaryCodec.Decoded(key.Identifier, () => JsonSerializer.Deserialize<T>(text, DictionaryCodec.Options)));
 
     internal static string Serialized<T>(T value) => JsonSerializer.Serialize(value, DictionaryCodec.Options);
 
-    private static Fin<T> Recalled<T>(Key key, T fallback, string text) where T : notnull
-        => DictionaryCodec.Decoded(key.Identifier, () => JsonNode.Parse(text)).Bind(node => ValueSet.Keyed([key.Identifier], node).Recalled(key.Identifier, fallback));
-
     // --- [STORES]
 
-    private static Preference<T> Registered<T>(
-        SettingsNode node, Key key, bool hidden, T fallback, Option<Func<T, bool>> rule, SettingAccess<T> access, ConditionalWeakTable<PersistentSettings, PersistentSettings> registered)
-        where T : notnull
-        => new(
-            Opened(node, key, hidden, fallback, rule, access, registered).Map(settings => access.Read(settings, key.Identifier).Filter(Holds(rule)).IfNone(fallback)),
-            value => Refused(rule, key, value)
-                >> Opened(node, key, hidden, fallback, rule, access, registered).Bind(settings => node.Written(settings, key, access, Some(value), hidden)),
+    private static Preference<Option<T>> Keyed<T>(PreferenceSource source, Key key, Option<T> fallback, Option<Func<T, bool>> rule) where T : notnull
+        => source switch {
+            PreferenceSource.Node { Settings: var node, Hidden: var hidden } => Settled(node, key, hidden, fallback, rule),
+            PreferenceSource.Dictionary { Owner: var owner, Changed: var changed } => new(
+                owner.Read.Bind(dictionary => IO.lift(dictionary.Find<T>(key.Identifier))).Map(held => held.Filter(Holds(rule))),
+                value => Refused(rule, key, value) >> owner.Edit(dictionary => value.Match(
+                    Some: held => dictionary.Put(key.Identifier, held),
+                    None: () => Fin.Succ(ignore(dictionary.Remove(key.Identifier))))),
+                changed),
+            PreferenceSource.Document { Doc: var doc, Section: var section } => Texted(key, fallback, rule, new(
+                UserText.Read(doc, Some(section)).Map(held => held.Find(key.Identifier)),
+                text => UserText.Write(doc, Edits(key, text), Some(section)),
+                Some(DocumentEvents.UserTextChanged.In(doc).Signal))),
+            PreferenceSource.Viewport { Doc: var doc, Target: var target } => Texted(key, fallback, rule, Viewports.Member(
+                doc,
+                target,
+                port => UserText.Read(port).Map(held => held.Find(key.Identifier)),
+                (port, text) => UserText.Write(port, Edits(key, text)) >> IO.lift(() => ignore(doc.Modified = true)))),
+            PreferenceSource.Object { Doc: var doc, Id: var id } => Texted(key, fallback, rule, new(
+                Found(doc, id).Bind(static found => UserText.Read(found)).Map(held => held.Find(key.Identifier)),
+                text => Found(doc, id).Bind(found => UserText.Write(found, Edits(key, text))),
+                Some(DocumentEvents.AttributesChanged.In(doc).Choose(args => Conversions.Present(args.RhinoObject.Id == id, unit))))),
+        };
+
+    private static Preference<Option<T>> Settled<T>(SettingsNode node, Key key, bool hidden, Option<T> fallback, Option<Func<T, bool>> rule) where T : notnull {
+        SettingAccess<T> access = SettingAccess.Of<T>(text => Decoded(key, fallback, text));
+        ConditionalWeakTable<PersistentSettings, PersistentSettings> registered = new();
+        IO<PersistentSettings> opened =
+            from settings in node.Created
+            from fresh in IO.lift(() => registered.TryAdd(settings, settings))
+            from known in when(fresh, fallback.Traverse(rest => access.Registered(settings, key.Identifier, rest, rule, hidden)).As().Map(static _ => unit)).As()
+            select settings;
+        return new(
+            fallback.Match(Some: _ => opened.Map(static settings => Some(settings)), None: () => node.Existing)
+                .Map(found => found.Bind(settings => access.Get(settings, key.Identifier) || access.Default(settings, key.Identifier)).Filter(Holds(rule))),
+            value => Refused(rule, key, value) >> opened.Bind(settings => node.Written(settings, key, access, value, hidden)),
             Some(node.Saved));
+    }
 
-    private static IO<PersistentSettings> Opened<T>(
-        SettingsNode node, Key key, bool hidden, T fallback, Option<Func<T, bool>> rule, SettingAccess<T> access, ConditionalWeakTable<PersistentSettings, PersistentSettings> registered)
-        where T : notnull
-        => from settings in node.Created
-           from fresh in IO.lift(() => registered.TryAdd(settings, settings))
-           from known in when(fresh, access.Registered(settings, key.Identifier, fallback, rule, hidden)).As()
-           select settings;
-
-    private static Preference<Option<T>> Kept<T>(SettingsNode node, Key key, bool hidden, SettingAccess<T> access) where T : notnull
+    private static Preference<Option<T>> Texted<T>(Key key, Option<T> fallback, Option<Func<T, bool>> rule, Preference<Option<string>> text) where T : notnull
         => new(
-            node.Existing.Map(found => found.Bind(settings => access.Read(settings, key.Identifier) || access.Default(settings, key.Identifier))),
-            value => node.Created.Bind(settings => node.Written(settings, key, access, value, hidden)),
-            Some(node.Saved));
-
-    private static Preference<T> Encoded<T>(Preference<Option<string>> text, Key key, T fallback, Option<Func<T, bool>> rule) where T : notnull
-        => new(
-            text.Read.Bind(held => IO.lift(held.Traverse(stored => Recalled(key, fallback, stored)).As())).Map(held => held.Filter(Holds(rule)).IfNone(fallback)),
-            value => Refused(rule, key, value) >> text.Write(Conversions.Present(!Conversions.Same(value, fallback), value).Map(static held => Serialized(held))),
+            text.Read.Bind(held => IO.lift(held.Traverse(stored => Decoded(key, fallback, stored)).As())).Map(held => held.Filter(Holds(rule))),
+            value => Refused(rule, key, value) >> text.Write(value.Filter(held => !fallback.Exists(rest => Conversions.Same(rest, held))).Map(static held => Serialized(held))),
             Some(text.Signal));
 
-    private static Preference<Option<T>> Texted<T>(Preference<Option<string>> text, Key key) where T : notnull
-        => new(
-            text.Read.Bind(held => IO.lift(held.Traverse(stored => Decoded<T>(key, stored)).As())),
-            value => text.Write(value.Map(static held => Serialized(held))),
-            Some(text.Signal));
+    private static IO<RhinoObject> Found(RhinoDoc doc, Guid id) => IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id));
+
+    private static HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> Edits(Key key, Option<string> text)
+        => HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((key.Identifier, text));
 
     private static Func<T, bool> Holds<T>(Option<Func<T, bool>> rule) => value => rule.ForAll(check => check(value));
 
-    private static IO<Unit> Refused<T>(Option<Func<T, bool>> rule, Key key, T value)
-        => IO.lift(() => Fault.Unless(rule.ForAll(check => check(value)), RhinoReason.Invalid, (key, value)));
+    private static IO<Unit> Refused<T>(Option<Func<T, bool>> rule, Key key, Option<T> value)
+        => IO.lift(() => Fault.Unless(value.ForAll(Holds(rule)), RhinoReason.Invalid, (key, value)));
+}
+
+file sealed record Member<TState>(Func<TState, IO<TState>> Recall, Func<TState, IO<Unit>> Keep, HostEvent<Unit> Changed) where TState : notnull;
+
+file sealed record Opener<TState>(PreferenceSource Source, Property<TState> Property, TState Fallback) : IShapeReader<Option<Member<TState>>> where TState : notnull {
+    public Option<Member<TState>> Read<T>() where T : notnull
+        => from typed in Conversions.Cast<Property<TState, T>>(Property).ToOption()
+           from write in typed.Write
+           from rest in typed.Read(Fallback)
+           let stored = Preference.Of(Source, typed.Key, rest)
+           select new Member<TState>(
+               state => stored.Read.Bind(value => IO.lift(write(state, value))),
+               state => typed.Read(state).Traverse(value => stored.Write(value)).As().Map(static _ => unit),
+               stored.Signal);
 }

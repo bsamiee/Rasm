@@ -67,16 +67,9 @@ public closed record HistoryScope {
         => IO.lift(() => doc.RuntimeData.GetValue(typeof(ValueHistory), static _ => Atom(HashMap<Guid, ValueHistory>())));
 }
 
-public sealed record HistoryFrame(HistoryLimits Limits, IO<Instant> Now)
+public sealed record HistoryFrame()
     : ArchiveFrame<HashMap<Guid, ValueHistory>>(
         0x4849_5354u, DictionaryCodec<HashMap<Guid, ValueHistory>>.Json(nameof(ValueHistory), 2), HashMap<Guid, ValueHistory>(), Histories, Restored) {
-
-    // --- [STATE]
-
-    public Atom<HashMap<Guid, ValueHistory>> Registry { get; } = Atom(HashMap<Guid, ValueHistory>());
-
-    // --- [ARCHIVES]
-
     private static IO<HashMap<Guid, ValueHistory>> Histories(RhinoDoc doc, FileWriteOptions options)
         => options.WriteAsTemplate switch {
             true => IO.pure(HashMap<Guid, ValueHistory>()),

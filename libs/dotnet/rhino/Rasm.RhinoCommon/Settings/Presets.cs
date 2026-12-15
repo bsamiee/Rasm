@@ -5,6 +5,7 @@ using Rasm.Data.Documents;
 using Rasm.Data.Files;
 using Rasm.Data.Notices;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.Traversals;
 using Rhino.UI;
@@ -33,7 +34,7 @@ public closed record PresetTier {
     public sealed record Stored(StoreAddress Address, string Collection) : PresetTier;
 
     public static Fin<Stored> Folder(SettingsLocation location, string owner)
-        => FolderPath.From(Path.Join(Scheme.Current.Folder(location).To(), nameof(Stock.Presets))).Map(folder => new Stored(new FolderAddress(folder), owner));
+        => Scheme.Current.Folder(location).Bind(root => FolderPath.From(Path.Join(root.To(), nameof(Stock.Presets)))).Map(folder => new Stored(new FolderAddress(folder), owner));
 }
 
 public sealed record Preset(PresetName Name, Fin<ValueSet> Values) {
@@ -78,13 +79,14 @@ public sealed record PresetBinding(
 
     public IO<PresetShelf> Shelf => Tiers.MapM(tier => Listing(tier).Map(presets => (Tier: tier, Presets: presets))).Map(static rows => new PresetShelf(rows));
 
-    public IO<Source<Unit>> Changed
-        => Tiers.Choose(static tier => tier switch {
-            PresetTier.Stored stored => Some(stored),
-            PresetTier.Stock => None,
-        })
+    public HostEvent<Unit> Changed
+        => new(nameof(PresetBinding), deliver => Tiers
+            .Choose(static tier => tier switch {
+                PresetTier.Stored stored => Some(stored),
+                PresetTier.Stock => None,
+            })
             .MapM(stored => useAsync(stored.Address.Open(Now)).Bind(store => store.Run(ChangeNotice.Watch(stored.Collection))))
-            .Map(static sources => Source.merge(sources.Map(static source => source.Map(static _ => unit))));
+            .Bind(sources => HostEvent.Of(Source.merge(sources)).Signal.Subscribe(deliver)));
 
     public IO<Option<Preset>> Current(PresetShelf shelf)
         => from captured in Shown
@@ -100,7 +102,7 @@ public sealed record PresetBinding(
            from current in Current(shelf)
            let listed = shelf.Listed
            let at = current.Map(held => listed.TakeWhile(preset => preset.Name != held.Name).Count).IfNone(steps > 0 ? -1 : 0)
-           from diff in listed.At(Euclid.Modulus(at + steps, Math.Max(listed.Count, 1))).Match(Some: Apply, None: static () => IO.pure(ValueDiff.Unchanged))
+           from diff in listed.At(Euclid.Modulus(at + steps, int.Max(listed.Count, 1))).Match(Some: Apply, None: static () => IO.pure(ValueDiff.Unchanged))
            select diff;
 
     public IO<Preset> Save(PresetName name, PresetTier.Stored into) => Shown.Bind(values => Added(name, into, values));
