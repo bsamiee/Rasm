@@ -106,7 +106,7 @@ public closed record CurveEdit : GeometryEdit<Curve> {
     public sealed record CloseGaps : CurveEdit;
 
     public sealed record Periodic : CurveEdit {
-        public bool Smooth { get; init; } = true;
+        public bool Smoothed { get; init; } = true;
     }
 
     public sealed record Rebuild(int Points) : CurveEdit {
@@ -218,7 +218,7 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                 PolyCurve polycurve => IO.lift(polycurve.CloseGaps).Map(_ => curve),
                 _ => IO.fail<Curve>(Fault.Of(RhinoReason.Mismatched, curve.ObjectType)),
             },
-            Periodic { Smooth: var smooth } => Products.Of(() => Curve.CreatePeriodicCurve(curve, smooth)),
+            Periodic { Smoothed: var smoothed } => Products.Of(() => Curve.CreatePeriodicCurve(curve, smoothed)),
             Rebuild { Points: var points, Degree: var degree, PreserveTangents: var tangents } => Products.Of<Curve>(() => curve.Rebuild(points, degree, tangents)),
             RebuildLike { Template: var template, Flip: var flip, PreserveEndTangents: var tangents, SubDFriendly: var friendly } =>
                 Products.Of<Curve>(() => curve.RebuildToMatchTemplateCurve(template, flip, tangents, friendly, out _)),

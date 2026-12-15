@@ -46,11 +46,11 @@ public static class GeometryFields {
            select moved;
 
     public static IO<ScalarField> Distance(GeometryBase source)
-        => from measured in source is Extrusion { CapCount: > 0 } extrusion ? Products.Acquired(Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))) : IO.pure(source)
-           let box = measured.GetBoundingBox(accurate: true)
-           from bounds in IO.lift(() => box.ToBounds())
-           from reachable in IO.lift(() => Closest.Distance(measured, box.Center))
-           select (ScalarField)new ScalarField.Measured(point => Closest.Distance(measured, point.ToPoint3d()).IfFail(double.NaN), bounds);
+        => (from measured in source is Extrusion { CapCount: > 0 } extrusion ? Products.Acquired(Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))) : IO.pure(source)
+            let box = measured.GetBoundingBox(accurate: true)
+            from bounds in IO.lift(() => box.ToBounds())
+            from reachable in IO.lift(() => Closest.Distance(measured, box.Center))
+            select (ScalarField)new ScalarField.Measured(point => Closest.Distance(measured, point.ToPoint3d()).IfFail(double.NaN), bounds)).BracketFail();
 
     public static Fin<ScalarField> Signed(Conditions conditions, Interior region)
         => (region switch {

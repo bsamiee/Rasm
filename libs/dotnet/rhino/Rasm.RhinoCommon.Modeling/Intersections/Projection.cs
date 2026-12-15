@@ -131,9 +131,7 @@ public closed record Projection : IOperation<Seq<Curve>, ProjectedCurves> {
         });
 
     private static IO<ProjectedCurves> Each(Seq<Curve> curves, Func<Curve, IO<Seq<Curve>>> made)
-        => Products.Transfer(curves.Map(made)).Map(static rows => new ProjectedCurves(rows.Flatten().Strict()) {
-            Sources = rows.Map(static (row, source) => row.Map(_ => Seq(source))).Flatten().Strict(),
-        });
+        => Products.Transfer(curves.Map(made)).Map(static rows => Shapes<Curve>.Sourced(rows, static values => new ProjectedCurves(values)));
 
     // --- [POINTS]
 

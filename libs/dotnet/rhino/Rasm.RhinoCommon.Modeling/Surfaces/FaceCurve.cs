@@ -64,9 +64,7 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
                     (BrepFace face, true) => Products.Many(() => face.TrimAwareIsoCurve(constant.Across.Index, at), required: false),
                     _ => Products.Of(() => surface.IsoCurve(constant.Across.Index, at)).Map(static curve => Seq(curve)),
                 })))
-                    .Map(static pieces => new Shapes<Curve>(pieces.Bind(static made => made)) {
-                        Sources = pieces.Map(static (made, index) => made.Map(_ => Seq(index))).Bind(static rows => rows),
-                    }),
+                    .Map(static pieces => Shapes<Curve>.Sourced(pieces, static made => new Shapes<Curve>(made))),
             Lifted { Parameters: var parameters } => Products.Of(() => surface.Pushup(parameters, conditions.Tolerances.Absolute)).Map(static curve => new Shapes<Curve>(curve)),
             Pulled { Space: var space, InParameters: true } => Products.Of(() => surface.Pullback(space, conditions.Tolerances.Absolute)).Map(static curve => new Shapes<Curve>(curve)),
             Pulled { Space: var space } => surface switch {

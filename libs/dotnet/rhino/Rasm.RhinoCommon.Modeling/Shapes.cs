@@ -21,6 +21,9 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
     public IO<T> Only
         => IO.lift(() => Geometry.Filter(piece => Values is not [var only] || !ReferenceEquals(piece, only)).Iter(static piece => piece.Dispose()))
             .Bind(_ => Values is [var only] ? IO.pure(only) : IO.fail<T>(Fault.Of(RhinoReason.Mismatched, Values.Count)));
+
+    internal static TShapes Sourced<TShapes>(Seq<Seq<T>> pieces, Func<Seq<T>, TShapes> shaped) where TShapes : Shapes<T>
+        => shaped(pieces.Flatten().Strict()) with { Sources = pieces.Map(static (made, subject) => made.Map(_ => Seq(subject))).Flatten().Strict() };
 }
 
 public sealed record Batch<TShapes>(Seq<(int Source, TShapes Made)> Made, Seq<(int Source, Error Error)> Refused) : Shapes where TShapes : Shapes {

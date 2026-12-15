@@ -219,9 +219,7 @@ public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
 
     private static IO<Shapes<Brep>> Profiled(Conditions conditions, Seq<Curve> profiles, bool cap, Func<Curve, IO<Seq<Brep>>> swept)
         => Products.Transfer(profiles.Map(profile => swept(profile).Bind(open => cap ? Capped(conditions, open) : IO.pure(open))))
-            .Map(static pieces => new Shapes<Brep>(pieces.Bind(static made => made)) {
-                Sources = pieces.Map(static (made, index) => made.Map(_ => Seq(index))).Bind(static rows => rows),
-            });
+            .Map(static pieces => Shapes<Brep>.Sourced(pieces, static made => new Shapes<Brep>(made)));
 
     private static IO<Seq<Brep>> Faced(IO<Surface> made)
         => Products.Acquired(made).Bind(static surface => Products.Of(() => Brep.CreateFromSurface(surface))).Map(static brep => Seq(brep)).Bracket();

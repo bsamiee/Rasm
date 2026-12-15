@@ -51,15 +51,12 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
             }).BracketFail();
 
     private IO<MeshBooleanShapes> Split(Conditions conditions, Operands<Mesh> meshes)
-        => (from rows in Products.Each(meshes.First.Map((first, index) =>
+        => (from rows in Products.Each(meshes.First.Map(first =>
                     from options in Cutting.Options(conditions, static () => new MeshSplitOptions())
                     from pieces in Products.Acquired(Products.Many(() => first.Split(meshes.Second, options), required: false))
-                    select (Pieces: pieces, Ends: toSeq(options.OpenCutEnds ?? []), Index: index))
+                    select (Pieces: pieces, Ends: toSeq(options.OpenCutEnds ?? [])))
                 .Strict())
-            select new MeshBooleanShapes(rows.Bind(static row => row.Pieces).Strict()) {
-                Sources = rows.Bind(static row => row.Pieces.Map(_ => Seq(row.Index))).Strict(),
-                OpenCutEnds = rows.Bind(static row => row.Ends).Strict(),
-            }).BracketFail();
+            select Shapes<Mesh>.Sourced(rows.Map(static row => row.Pieces), made => new MeshBooleanShapes(made) { OpenCutEnds = rows.Bind(static row => row.Ends).Strict() })).BracketFail();
 
     private unsafe IO<MeshBooleanShapes> Completed(Conditions conditions, Operands<Mesh> meshes)
         => (from first in Pointed(meshes.First)
