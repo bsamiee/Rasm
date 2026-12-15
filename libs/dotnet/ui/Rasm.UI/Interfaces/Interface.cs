@@ -42,10 +42,12 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
                         Field<TState> or Command<TState> or Display<TState> => None,
                     })
                     .Add(rows))
-                .Bind(static siblings => Repeated(siblings.Choose(static row => (row switch {
-                    Field<TState> field => Some(field.Property.Key),
-                    Command<TState> or Display<TState> or Group<TState> => row.Name.Map(static Key (name) => new Key.Named(name)),
-                }).Map(key => (key, Named(row))))))
+                .Bind(static siblings => Repeated(siblings
+                    .Filter(static row => row switch {
+                        Field<TState> => true,
+                        Command<TState> or Display<TState> or Group<TState> => row.Name.IsSome,
+                    })
+                    .Map(static row => (row.Key, Named(row)))))
             + Placed.Add(Commands)
                 .Bind(Within)
                 .Choose(static row => row switch {

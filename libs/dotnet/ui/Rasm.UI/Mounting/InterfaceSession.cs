@@ -210,7 +210,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         => _declared.Hide.Filter(struck).Map(keys => new Binding(keys, next => Reshown(next, next.State with { Hidden = !next.State.Hidden }))).ToSeq()
             + _declared.Search.Filter(struck).Map(keys => new Binding(keys, next => Searched(next, _declared.Commands))).ToSeq()
             + toSeq(Within(_declared.Commands)
-                    .Choose(row => (held.State.Layout.Keys.Find(Strip<TState>.Keyed(row)).Map(static keys => (Keys: keys, Kept: true)) | row.Keys.Map(static keys => (Keys: keys, Kept: false)))
+                    .Choose(row => (held.State.Layout.Keys.Find(row.Key).Map(static keys => (Keys: keys, Kept: true)) | row.Keys.Map(static keys => (Keys: keys, Kept: false)))
                         .Filter(bound => struck(bound.Keys))
                         .Map(bound => (Row: row, bound.Keys, bound.Kept)))
                     .OrderByDescending(static bound => bound.Kept))
@@ -328,7 +328,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         };
 
     private Option<View> Recording(SessionLayout layout, Seq<Row<TState>> rows, Key key)
-        => from row in Within(rows).Find(row => row is Command<TState> && Strip<TState>.Keyed(row) == key)
+        => from row in Within(rows).Find(row => row is Command<TState> && row.Key == key)
            let chord = layout.Keys.Find(key) | row.Keys
            select (View)new ShortcutField(Bounded(key, chord.IfNone(s_unbound), (next, recorded) => next with { Keys = next.Keys.AddOrUpdate(key, recorded) }) with {
                Name = row.Name.IfNone(key.Identifier),

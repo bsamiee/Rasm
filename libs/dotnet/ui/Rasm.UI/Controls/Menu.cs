@@ -51,7 +51,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
     private Seq<Entry> Listed(Seq<Row<TState>> rows, Option<string> section)
         => Strip<TState>.Shown(rows, State).Bind(row => row switch {
             Group<TState> { Folded: false } group => Listed(group.Rows, group.Name || section),
-            Group<TState> or Field<TState> or Command<TState> or Display<TState> => Seq(new Entry(Strip<TState>.Keyed(row), section, row)),
+            Group<TState> or Field<TState> or Command<TState> or Display<TState> => Seq(new Entry(row.Key, section, row)),
         });
 
     private Seq<Entry> Found(Search found, CultureInfo culture, Seq<Entry> entries)
@@ -107,7 +107,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
 
     private static View Labeled(Row<TState> row, Search found, CultureInfo culture)
         => new View.Stack(PhysicalAxis.Horizontal,
-            Strip<TState>.Icon(row).Map(static icon => (View)new View.Glyph(icon)).ToSeq()
+            row.Icon.Map(static icon => (View)new View.Glyph(icon)).ToSeq()
             + row.Name.Map(name => (View)new View.Text(found.Marked(name, culture)) { Role = TypeRole.Body, Layout = new TextLayout { MaxLines = 1 } }).ToSeq());
 
     private static View Keyed(Row<TState> row) => row.Keys.Map(static keys => (View)new View.Text(keys.Spelled) { Style = new(StyleRole.Keycap) }).IfNone(() => new View.Layers());
@@ -139,8 +139,19 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
 
     private IO<Unit> Hovering(HashMap<Key, Entry> keyed, Option<Key> hovered)
         => hovered.Bind(keyed.Find)
-            .Bind(entry => entry.Row is Change<TState> change && Strip<TState>.Refusal(change, State).IsNone ? Some(State.Edited(s_previewed, new Edit<TState>(EditPhase.Preview, change.Apply))) : None)
+            .Bind(Option<IO<Unit>> (entry) => entry.Row switch {
+                Command<TState> command => command.Read(new Previewing(State)).Filter(_ => Strip<TState>.Refusal(command, State).IsNone),
+                Field<TState> or Display<TState> or Group<TState> => None,
+            })
             .IfNone(() => State.Edited(s_previewed, new Edit<TState>(EditPhase.Cancel, static state => state)));
+
+    private sealed record Previewing(Snapshot<TState> State) : CommandReader<TState, Option<IO<Unit>>> {
+        public override Option<IO<Unit>> Read(Change<TState> change) => Some(State.Edited(s_previewed, new Edit<TState>(EditPhase.Preview, change.Apply)));
+
+        public override Option<IO<Unit>> Read(Effect<TState> effect) => None;
+
+        public override Option<IO<Unit>> Read<T>(Offer<TState, T> offer) => None;
+    }
 
     private sealed record Entry(Key Key, Option<string> Section, Row<TState> Row) {
         public bool Heads { get; init; }

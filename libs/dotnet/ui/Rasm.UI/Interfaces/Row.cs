@@ -18,10 +18,16 @@ public closed record Row<TState> where TState : notnull {
 
     public Option<string> Name { get; init; }
     public Option<string> Help { get; init; }
-    public Option<Icon> Icon { get; init; }
+    public Option<Icon> Icon { get => field || Name.Bind(name => Media.Icon.Embedded(typeof(TState).Assembly, name).ToOption()); init; }
     public Option<Shortcut> Keys { get; init; }
     public Option<Arrangement> Arrangement { get; init; }
     public Func<TState, bool> Shown { get; init; } = static _ => true;
+
+    public Key Key
+        => this switch {
+            Field<TState> field => field.Property.Key,
+            Command<TState> or Display<TState> or Group<TState> => new Key.Named(Name.IfNone(string.Empty)),
+        };
 
     // --- [FACTORIES]
 
@@ -139,14 +145,26 @@ public abstract record Command<TState> : Row<TState> where TState : notnull {
 
     public abstract Func<TState, Fin<Unit>> Ready { get; }
 
+    public abstract R Read<R>(CommandReader<TState, R> reader);
+
     internal Command<TOuter> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull
         => Lifted(this, Within(read, write) with { Emphasis = Emphasis }, read);
 
     private protected abstract Command<TOuter> Within<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull;
 }
 
+public abstract record CommandReader<TState, R> where TState : notnull {
+    public abstract R Read(Change<TState> change);
+
+    public abstract R Read(Effect<TState> effect);
+
+    public abstract R Read<T>(Offer<TState, T> offer) where T : notnull;
+}
+
 public sealed record Change<TState>(Func<TState, Fin<TState>> Apply) : Command<TState> where TState : notnull {
     public override Func<TState, Fin<Unit>> Ready => state => Apply(state).Map(static _ => unit);
+
+    public override R Read<R>(CommandReader<TState, R> reader) => reader.Read(this);
 
     private protected override Command<TOuter> Within<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
         => new Change<TOuter>(new Edit<TState>(EditPhase.Commit, Apply).In(read, write).Change);
@@ -156,6 +174,8 @@ public sealed record Effect<TState>(Func<TState, Fin<IO<Unit>>> Run) : Command<T
     public new Func<TState, Fin<IO<Unit>>> Run { get; init; } = Run;
 
     public override Func<TState, Fin<Unit>> Ready => state => Run(state).Map(static _ => unit);
+
+    public override R Read<R>(CommandReader<TState, R> reader) => reader.Read(this);
 
     private protected override Command<TOuter> Within<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
         => new Effect<TOuter>(outer => read(outer).ToFin(Fault.Of(UIReason.Missing, typeof(TState))).Bind(Run));
@@ -168,6 +188,8 @@ public sealed record Offer<TState, T>(Func<TState, Seq<T>> Offered, Func<TState,
         => state => Offered(state)
             .Map(item => Apply(state, item).Map(static _ => unit))
             .Fold(FinFail<Unit>(Fault.Of(UIReason.Missing, typeof(T))), static (held, next) => held | next);
+
+    public override R Read<R>(CommandReader<TState, R> reader) => reader.Read(this);
 
     private protected override Command<TOuter> Within<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
         => new Offer<TOuter, T>(
