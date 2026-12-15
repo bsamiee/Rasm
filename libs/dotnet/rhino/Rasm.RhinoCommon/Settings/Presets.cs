@@ -3,7 +3,6 @@ using NodaTime;
 using Rasm.Data;
 using Rasm.Data.Documents;
 using Rasm.Data.Files;
-using Rasm.Data.Notices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.PlugIns;
