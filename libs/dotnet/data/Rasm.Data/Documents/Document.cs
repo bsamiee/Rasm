@@ -12,14 +12,7 @@ namespace Rasm.Data.Documents;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [MessagePackObject(true)]
-[UnionTag(typeof(Stored<>.Current), 0), UnionTag(typeof(Stored<>.Newer), 1)]
-public closed record Stored<T>(string Key, Revision Revision, Instant UpdatedAt, long ByteCount, Option<int> SchemaVersion) {
-    public sealed record Current(string Key, T Value, Revision Revision, Instant UpdatedAt, long ByteCount, Option<int> SchemaVersion)
-        : Stored<T>(Key, Revision, UpdatedAt, ByteCount, SchemaVersion);
-
-    public sealed record Newer(string Key, int Version, EncodedBytes Content, Revision Revision, Instant UpdatedAt, long ByteCount)
-        : Stored<T>(Key, Revision, UpdatedAt, ByteCount, Version);
-}
+public sealed record Stored<T>(string Key, T Value, Revision Revision, Instant UpdatedAt, long ByteCount, Option<int> SchemaVersion);
 
 public closed record MergeOutcome<T> {
     public sealed record Merged(T Value) : MergeOutcome<T>;
@@ -67,13 +60,12 @@ public static class Document {
 
     // --- [OPERATIONS]
 
-    public static Op<Option<Stored<T>>> Get<T>(string collection, string key, StoreCodec<T> codec, Option<int> maxSchemaVersion = default)
-        => new Planned<Option<Stored<T>>>(true, (target, _) => target.GetDocument(collection, key, maxSchemaVersion).Then(found => IO.lift(found
-            .Traverse(Fin<Stored<T>> (stored) => stored switch {
-                Stored<EncodedBytes>.Current current => codec.Decode(current.Value)
-                    .Map(Stored<T> (value) => new Stored<T>.Current(current.Key, value, current.Revision, current.UpdatedAt, current.ByteCount, current.SchemaVersion)),
-                Stored<EncodedBytes>.Newer newer => new Stored<T>.Newer(newer.Key, newer.Version, newer.Content, newer.Revision, newer.UpdatedAt, newer.ByteCount),
-            })
+    public static Op<Option<Stored<Either<EncodedBytes, T>>>> Get<T>(string collection, string key, StoreCodec<T> codec, Option<int> maxSchemaVersion = default)
+        => new Planned<Option<Stored<Either<EncodedBytes, T>>>>(true, (target, _) => target.GetDocument(collection, key).Then(found => IO.lift(found
+            .Traverse(stored => (stored.SchemaVersion.Exists(version => maxSchemaVersion.Exists(max => version > max))
+                    ? Fin.Succ(Left<EncodedBytes, T>(stored.Value))
+                    : codec.Decode(stored.Value).Map(Right<EncodedBytes, T>))
+                .Map(value => new Stored<Either<EncodedBytes, T>>(stored.Key, value, stored.Revision, stored.UpdatedAt, stored.ByteCount, stored.SchemaVersion)))
             .As())));
 
     public static Op<Revision> Put<T>(string collection, string key, T value, StoreCodec<T> codec, Option<Precondition> when = default, Option<int> schemaVersion = default)
@@ -201,14 +193,15 @@ public static class Document {
 }
 
 public static class KeyValue {
-    public static Op<Option<T>> Get<T>(string scope, string key, StoreCodec<T> codec)
-        => new Planned<Option<T>>(true, (target, _) => target.GetValue(scope, key).Then(found => IO.lift(found.Traverse(codec.Decode).As())));
+    public static Op<Option<T>> Get<T>(string keyspace, string key, StoreCodec<T> codec)
+        => new Planned<Option<T>>(true, (target, _) => target.GetValue(keyspace, key).Then(found => IO.lift(found.Traverse(codec.Decode).As())));
 
-    public static Op<Unit> Set<T>(string scope, string key, T value, StoreCodec<T> codec, Option<Precondition> when = default, Option<NodaTime.Duration> expiry = default)
-        => codec.Encode(value).Hooked<Unit>(when.IsNone, (target, bytes) => target.SetValue(scope, key, bytes, when, expiry));
+    public static Op<Unit> Set<T>(string keyspace, string key, T value, StoreCodec<T> codec, Option<Precondition> when = default, Option<NodaTime.Duration> expiry = default)
+        => codec.Encode(value).Hooked<Unit>(when.IsNone, (target, bytes) => target.SetValue(keyspace, key, bytes, when, expiry));
 
-    public static Op<bool> Remove(string scope, string key, Option<Precondition> when = default) => new Planned<bool>(when.IsNone, (target, _) => target.RemoveValue(scope, key, when));
+    public static Op<bool> Remove(string keyspace, string key, Option<Precondition> when = default)
+        => new Planned<bool>(when.IsNone, (target, _) => target.RemoveValue(keyspace, key, when));
 
-    public static Op<Seq<string>> Scan(string scope, Option<string> prefix = default, Option<int> limit = default)
-        => new Planned<Seq<string>>(true, (target, _) => target.ScanValues(scope, prefix, limit));
+    public static Op<Seq<string>> Scan(string keyspace, Option<string> prefix = default, Option<int> limit = default)
+        => new Planned<Seq<string>>(true, (target, _) => target.ScanValues(keyspace, prefix, limit));
 }

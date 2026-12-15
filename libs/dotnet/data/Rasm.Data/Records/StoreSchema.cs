@@ -101,9 +101,9 @@ public abstract class EntityReader<TResult> {
 }
 
 public sealed class StoreSchema {
-    private static readonly MethodInfo s_keyed = Family(Keyed<DataReason, string, ValidationError>);
-    private static readonly MethodInfo s_valued = Family(Valued<int>);
-    private static readonly MethodInfo s_referenced = Family(Referenced<string>);
+    private static readonly MethodInfo s_keyed = StoreCodec.Family(Keyed<DataReason, string, ValidationError>);
+    private static readonly MethodInfo s_valued = StoreCodec.Family(Valued<int>);
+    private static readonly MethodInfo s_referenced = StoreCodec.Family(Referenced<string>);
 
     private readonly Seq<Entry> _entries;
     private readonly Lazy<MappingSchema> _mapping;
@@ -135,15 +135,13 @@ public sealed class StoreSchema {
                     .Distinct()
                     .Choose(static column => Optioned(column).Map(static inner => (Family: inner.IsValueType ? s_valued : s_referenced, Arguments: new[] { inner }))
                         || StoreCodec.KeyedBy(column).Map(static arguments => (Family: s_keyed, Arguments: arguments)))
-                    .Map(static closing => closing.Family.MakeGenericMethod(closing.Arguments).CreateDelegate<Func<MappingSchema, MappingSchema>>())
+                    .Map(static closing => StoreCodec.Closed<Func<MappingSchema, MappingSchema>>(closing.Family, closing.Arguments))
                     .Fold(new MappingSchema(), static (mapping, register) => register(mapping))),
                 static (fluent, entry) => entry.Mapped(fluent))
             .Build()
             .MappingSchema;
 
     private static Option<Type> Optioned(Type column) => column.IsGenericType && column.GetGenericTypeDefinition() == typeof(Option<>) ? Some(column.GenericTypeArguments[0]) : None;
-
-    private static MethodInfo Family(Func<MappingSchema, MappingSchema> family) => family.Method.GetGenericMethodDefinition();
 
     private static MappingSchema Keyed<TValue, TKey, TError>(MappingSchema mapping)
         where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey> where TKey : notnull where TError : class, IValidationError<TError>

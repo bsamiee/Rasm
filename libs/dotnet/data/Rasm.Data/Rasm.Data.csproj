@@ -56,6 +56,15 @@
     <ItemGroup Label="Serialization">
         <PackageReference Include="MessagePack" PrivateAssets="analyzers" />
         <PackageReference Include="System.Formats.Cbor" />
+        <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute" _Parameter1="typeof(LanguageExt.Option&lt;&gt;)" _Parameter1_IsLiteral="true" /> <!-- Types the factory of StoreCodec.MessagePackOptions serves, which the MessagePack analyzer cannot see (MsgPack101) -->
+        <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute" _Parameter1="typeof(NodaTime.Instant)" _Parameter1_IsLiteral="true" />
+        <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute" _Parameter1="typeof(Rasm.Data.CodecKind)" _Parameter1_IsLiteral="true" />
+        <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute" _Parameter1="typeof(Rasm.Data.ContentDigest)" _Parameter1_IsLiteral="true" />
+        <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute" _Parameter1="typeof(Rasm.Data.DataReason)" _Parameter1_IsLiteral="true" />
+        <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute" _Parameter1="typeof(Rasm.Data.Revision)" _Parameter1_IsLiteral="true" />
+        <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute" _Parameter1="typeof(Rasm.Data.Records.ColumnRef&lt;&gt;)" _Parameter1_IsLiteral="true" />
+        <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute" _Parameter1="typeof(Rasm.Data.Records.StreamKey)" _Parameter1_IsLiteral="true" />
+        <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute" _Parameter1="typeof(Rasm.Data.Records.WorkId)" _Parameter1_IsLiteral="true" />
     </ItemGroup>
 
     <ItemGroup Label="Data Storage">

@@ -105,9 +105,6 @@ public sealed record ColumnRef<T> where T : class {
             .MapFail(error => Fault.Of(DataReason.Invalid, (Column: MemberName, Value: value), inner: error));
 }
 
-[MessagePackObject(true)]
-[UnionTag(typeof(Filter<>.All), 0), UnionTag(typeof(Filter<>.Any), 1), UnionTag(typeof(Filter<>.Not), 2)]
-[UnionTag(typeof(Filter<>.Compare), 3), UnionTag(typeof(Filter<>.In), 4), UnionTag(typeof(Filter<>.IsNull), 5)]
 public closed record Filter<T> where T : class {
     private static readonly HashMap<CompareOp, ExpressionType> s_orders = HashMap(
         (CompareOp.Lt, ExpressionType.LessThan),
@@ -138,6 +135,29 @@ public closed record Filter<T> where T : class {
     public static Filter<T> operator |(Filter<T> left, Filter<T> right) => left is Any { Terms: var terms } ? new Any(terms.Add(right)) : new Any([left, right]);
 
     public static Filter<T> operator !(Filter<T> term) => new Not(term);
+
+    internal (string Case, Seq<Filter<T>> Terms, Option<ColumnRef<T>> Column, CompareOp Op, Seq<FilterValue> Values) Wire
+        => this switch {
+            All { Terms: var terms } => (nameof(All), terms, None, default, []),
+            Any { Terms: var terms } => (nameof(Any), terms, None, default, []),
+            Not { Term: var term } => (nameof(Not), [term], None, default, []),
+            Compare { Column: var column, Op: var op, Value: var value } => (nameof(Compare), [], column, op, [value]),
+            In { Column: var column, Values: var values } => (nameof(In), [], column, default, values),
+            IsNull { Column: var column } => (nameof(IsNull), [], column, default, []),
+        };
+
+    internal static Filter<T> Read((string Case, Seq<Filter<T>> Terms, Option<ColumnRef<T>> Column, CompareOp Op, Seq<FilterValue> Values) wire)
+        => (wire.Case switch {
+            nameof(All) => Some<Filter<T>>(new All(wire.Terms)),
+            nameof(Any) => Some<Filter<T>>(new Any(wire.Terms)),
+            nameof(Not) => wire.Terms.Head.Map(Filter<T> (term) => new Not(term)),
+            nameof(Compare) => from column in wire.Column
+                               from value in wire.Values.Head
+                               select (Filter<T>)new Compare(column, wire.Op, value),
+            nameof(In) => wire.Column.Map(Filter<T> (column) => new In(column, wire.Values)),
+            nameof(IsNull) => wire.Column.Map(Filter<T> (column) => new IsNull(column)),
+            _ => None,
+        }).IfNone(() => throw new MessagePackSerializationException($"{wire.Case} names no case of {typeof(Filter<T>)}"));
 
     public Fin<Expression<Func<T, bool>>> Predicate(MappingSchema mapping) => Lowered(mapping).Map(static body => Expression.Lambda<Func<T, bool>>(body, ColumnRef<T>.Row));
 

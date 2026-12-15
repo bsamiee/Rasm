@@ -37,11 +37,9 @@ public sealed record RemoteAddress(Uri Endpoint, RemoteCatalog Catalog, Option<H
             })
                 .Bind(_ => IO.liftAsync(env => response.Content.ReadAsStreamAsync(env.Token)))
                 .Map(static stream => PipeReader.Create(stream))
-                .Bind(body => IO.liftVAsync(env => MessagePackSerializer.DeserializeMessagesAsync<RemoteFrame>(body, RemoteFrame.Options, env.Token).FirstAsync(env.Token))
+                .Bind(body => IO.liftVAsync(env => MessagePackSerializer.DeserializeAsync<RemoteFrame>(body, RemoteFrame.Options, env.Token))
                     .Map(first => (First: first, Response: response, Body: body)))
-                .MapFail(error => error.HasException<MessagePackSerializationException>() || error.HasException<InvalidOperationException>()
-                    ? Fault.Of(DataReason.Unreadable, (Endpoint, response.StatusCode), inner: error)
-                    : error)
+                .MapFail(error => error.HasException<MessagePackSerializationException>() ? Fault.Of(DataReason.Unreadable, (Endpoint, response.StatusCode), inner: error) : error)
                 .IfFail(error => IO.lift(fun(response.Dispose)).Bind(_ => IO.fail<(RemoteFrame First, HttpResponseMessage Response, PipeReader Body)>(error)))
             select received)
             .MapFail(error => error.HasException<HttpRequestException>() || error.HasException<TimeoutException>() || error.Is(Errors.TimedOut)
@@ -94,8 +92,7 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
 
     // --- [DOCUMENTS]
 
-    protected internal override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key, Option<int> maxVersion)
-        => Remote(RemoteHooks.GetDocument, (collection, key, maxVersion));
+    protected internal override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key) => Remote(RemoteHooks.GetDocument, (collection, key));
 
     protected internal override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
         => Remote(RemoteHooks.PutDocument, (collection, key, content, version, when));
@@ -107,14 +104,15 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
 
     // --- [VALUES]
 
-    protected internal override Fin<IO<IO<Option<EncodedBytes>>>> GetValue(string scope, string key) => Remote(RemoteHooks.GetValue, (scope, key));
+    protected internal override Fin<IO<IO<Option<EncodedBytes>>>> GetValue(string keyspace, string key) => Remote(RemoteHooks.GetValue, (keyspace, key));
 
-    protected internal override Fin<IO<IO<Unit>>> SetValue(string scope, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
-        => Remote(RemoteHooks.SetValue, (scope, key, value, when, expiry));
+    protected internal override Fin<IO<IO<Unit>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
+        => Remote(RemoteHooks.SetValue, (keyspace, key, value, when, expiry));
 
-    protected internal override Fin<IO<IO<bool>>> RemoveValue(string scope, string key, Option<Precondition> when) => Remote(RemoteHooks.RemoveValue, (scope, key, when));
+    protected internal override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when) => Remote(RemoteHooks.RemoveValue, (keyspace, key, when));
 
-    protected internal override Fin<IO<IO<Seq<string>>>> ScanValues(string scope, Option<string> prefix, Option<int> limit) => Remote(RemoteHooks.ScanValues, (scope, prefix, limit));
+    protected internal override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Option<string> prefix, Option<int> limit)
+        => Remote(RemoteHooks.ScanValues, (keyspace, prefix, limit));
 
     // --- [ROWS]
 

@@ -32,12 +32,7 @@ public closed record Precondition {
 }
 
 [MessagePackObject(true)]
-[UnionTag(typeof(WriteOutcome<>.Created), 0), UnionTag(typeof(WriteOutcome<>.Deduplicated), 1)]
-public closed record WriteOutcome<T>(T Value) {
-    public sealed record Created(T Value) : WriteOutcome<T>(Value);
-
-    public sealed record Deduplicated(T Value) : WriteOutcome<T>(Value);
-}
+public sealed record WriteOutcome<T>(T Value, bool Deduplicated);
 
 [MessagePackObject(true)]
 [UnionTag<Scope.ReadTransaction>(0), UnionTag<Scope.WriteTransaction>(1), UnionTag<Scope.Batch>(2)]

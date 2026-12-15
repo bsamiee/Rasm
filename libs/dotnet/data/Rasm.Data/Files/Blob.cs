@@ -17,7 +17,7 @@ public enum PresignMethod {
 public sealed record BlobHeaders(Option<string> ContentType = default, Option<string> ContentEncoding = default, Map<string, string> Metadata = default);
 
 [MessagePackObject(true)]
-public sealed record BlobMeta(string Key, long Bytes, Option<ContentDigest> Digest, Revision Etag, Instant UpdatedAt, BlobHeaders Headers);
+public sealed record BlobMeta(string Key, long ByteCount, Option<ContentDigest> Digest, Revision Revision, Instant UpdatedAt, BlobHeaders Headers);
 
 [MessagePackObject(true)]
 [UnionTag<BlobRead.Full>(0), UnionTag<BlobRead.Verified>(1), UnionTag<BlobRead.Range>(2)]
@@ -26,18 +26,7 @@ public closed record BlobRead {
 
     public sealed record Verified : BlobRead;
 
-    public sealed record Range : BlobRead {
-        internal Range(long offset, Option<long> length) => (Offset, Length) = (offset, length);
-
-        public long Offset { get; }
-
-        public Option<long> Length { get; }
-    }
-
-    public static Fin<BlobRead> Of(long offset, Option<long> length = default)
-        => offset >= 0 && length.ForAll(static held => held > 0)
-            ? new Range(offset, length)
-            : Fault.Of(DataReason.RangeNotSatisfiable, (Offset: offset, Length: length));
+    public sealed record Range(long Offset, Option<long> Length = default) : BlobRead;
 }
 
 [MessagePackObject(true)]
@@ -59,15 +48,16 @@ public closed record BlobSource {
 }
 
 [MessagePackObject(true)]
-public sealed record FileReceipt(string Key, long Bytes, ContentDigest Digest, Option<(ulong VolumeId, ulong FileId)> FileId = default, Option<Revision> Etag = default) {
-    internal static IO<(ContentDigest Digest, long Bytes)> Hashed(FilePath path, DigestKind digest)
+public sealed record FileReceipt(string Key, long ByteCount, ContentDigest Digest, Option<(ulong VolumeId, ulong FileId)> FileId = default,
+    Option<Revision> Revision = default) {
+    internal static IO<(ContentDigest Digest, long ByteCount)> Hashed(FilePath path, DigestKind digest)
         => (from file in use(() => new FileStream(path, new FileStreamOptions { Options = FileOptions.Asynchronous | FileOptions.SequentialScan }))
             from hashing in use(() => new DigestStream(file, digest))
             from copied in IO.liftAsync(env => hashing.CopyToAsync(Stream.Null, env.Token).ToUnit())
-            select (hashing.Digest, Bytes: hashing.Position))
+            select (hashing.Digest, ByteCount: hashing.Position))
             .Bracket()
             .Catch(static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(),
-                error => IO.fail<(ContentDigest Digest, long Bytes)>(Fault.Of(DataReason.NotFound, path, inner: error)));
+                error => IO.fail<(ContentDigest Digest, long ByteCount)>(Fault.Of(DataReason.NotFound, path, inner: error)));
 
     internal IO<bool> Owns(FilePath path)
         => from identity in FilePublication.Identity(path)
@@ -76,7 +66,7 @@ public sealed record FileReceipt(string Key, long Bytes, ContentDigest Digest, O
                _ => Option<long>.None,
            })
            from owned in iff(
-                   length == Some(Bytes) && (identity.IsNone || FileId.IsNone || identity == FileId),
+                   length == Some(ByteCount) && (identity.IsNone || FileId.IsNone || identity == FileId),
                    Hashed(path, Digest.Kind).Map(hashed => hashed.Digest == Digest),
                    IO.pure(false))
                .As()
@@ -112,9 +102,13 @@ public static class Blob {
     public static Op<Option<BlobMeta>> Head(string key) => new Planned<Option<BlobMeta>>(true, (target, _) => target.HeadBlob(key));
 
     public static Op<Option<T>> Read<T>(string key, Func<BlobMeta, Stream, IO<T>> consume, Option<BlobRead> read = default)
-        => new Planned<Option<T>>(true, (target, _) => target.ReadBlob(key, read.IfNone(static () => new BlobRead.Full())).Then(found => found
-            .Traverse(held => useAsync(IO.pure(held.Content)).Bind(content => consume(held.Meta, content)).Bracket())
-            .As()));
+        => Fault.Unless(read.ForAll(static held => held switch {
+            BlobRead.Range { Offset: var offset, Length: var length } => offset >= 0 && length.ForAll(static count => count > 0),
+            BlobRead.Full or BlobRead.Verified => true,
+        }), DataReason.RangeNotSatisfiable, (Key: key, Read: read))
+            .Hooked<Option<T>>(true, (target, _) => target.ReadBlob(key, read.IfNone(static () => new BlobRead.Full())).Then(found => found
+                .Traverse(held => useAsync(IO.pure(held.Content)).Bind(content => consume(held.Meta, content)).Bracket())
+                .As()));
 
     public static Op<WriteOutcome<FileReceipt>> Write(BlobTarget target, BlobSource source, Option<BlobHeaders> headers = default, Option<Precondition> when = default)
         => new Planned<WriteOutcome<FileReceipt>>(target is BlobTarget.ContentAddressed || when.IsNone, (store, _) => store.WriteBlob(

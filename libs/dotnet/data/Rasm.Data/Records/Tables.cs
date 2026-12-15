@@ -27,8 +27,8 @@ public enum WriteMode {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[MessagePackObject(true, AllowPrivate = true)]
-public sealed record FieldUpdate<T> where T : class {
+[MessagePackObject(true)]
+public sealed record FieldUpdate<T>(ColumnRef<T> Column, Option<FilterValue> Value) where T : class {
     private static readonly MethodInfo s_assign = ((Func<ColumnRef<T>, Func<IUpdatable<T>, Expression, IUpdatable<T>>>)Assign<object>).Method.GetGenericMethodDefinition();
     private static readonly FrozenDictionary<string, Func<IUpdatable<T>, Expression, IUpdatable<T>>> s_setters = typeof(T)
         .GetProperties(BindingFlags.Instance | BindingFlags.Public)
@@ -38,13 +38,6 @@ public sealed record FieldUpdate<T> where T : class {
             static property => property.Name,
             static property => s_assign.MakeGenericMethod(property.PropertyType).CreateDelegate<Func<ColumnRef<T>, Func<IUpdatable<T>, Expression, IUpdatable<T>>>>()(new(property)),
             StringComparer.Ordinal);
-
-    [SerializationConstructor]
-    internal FieldUpdate(ColumnRef<T> column, Option<FilterValue> value) => (Column, Value) = (column, value);
-
-    internal ColumnRef<T> Column { get; }
-
-    internal Option<FilterValue> Value { get; }
 
     internal Fin<Func<IUpdatable<T>, IUpdatable<T>>> Assignment(MappingSchema mapping)
         => (Column.Constant(Value, mapping), Optional(s_setters.GetValueOrDefault(Column.MemberName)).ToFin(Fault.Of(DataReason.Invalid, (Row: typeof(T), Column: Column.MemberName))))

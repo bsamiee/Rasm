@@ -66,7 +66,7 @@ internal sealed record RemoteRefusal(DataReason Reason, string Subject, Option<i
     internal static Seq<RemoteRefusal> Of(Error error)
         => toSeq(error.AsIterable()).Map(static leaf => leaf switch {
             Fault<DataReason> fault => new RemoteRefusal(fault.Reason.IfNone(DataReason.Unavailable), string.Create(CultureInfo.InvariantCulture, $"{fault.Subject}"), fault.Index),
-            _ => new RemoteRefusal(DataReason.Unavailable, leaf.Message, None),
+            _ => new RemoteRefusal(leaf.HasException<MessagePackSerializationException>() ? DataReason.Unreadable : DataReason.Unavailable, leaf.Message, None),
         });
 
     internal static Error Raised(Seq<RemoteRefusal> refusals) => Error.Many(refusals.Map<Error>(static refusal => Fault.Of(refusal.Reason, refusal.Subject, refusal.Index)));
@@ -128,10 +128,8 @@ public sealed class RemoteCatalog {
     internal Option<StoreCodec<T>> Codec<T>() where T : class => _entries.Find(Named<T>()).Bind(static entry => entry is Entry<T> typed ? Some(typed.Codec) : None);
 
     public IO<Unit> Handle(Store target, PipeReader input, PipeWriter output)
-        => IO.liftVAsync(env => MessagePackSerializer.DeserializeMessagesAsync<RemoteFrame>(input, RemoteFrame.Options, env.Token).FirstOrDefaultAsync(env.Token))
-            .Bind(first => Optional(first).Match(
-                Some: frame => Answered(target, frame, input, output),
-                None: static () => IO.fail<Unit>(Fault.Of(DataReason.Unreadable, typeof(RemoteFrame)))))
+        => IO.liftVAsync(env => MessagePackSerializer.DeserializeAsync<RemoteFrame>(input, RemoteFrame.Options, env.Token))
+            .Bind(frame => Answered(target, frame, input, output))
             .IfFail(error => new RemoteFrame.Closed(RemoteRefusal.Of(error)).Written(output));
 
     private IO<Unit> Answered(Store target, RemoteFrame frame, PipeReader input, PipeWriter output)
@@ -197,16 +195,16 @@ public sealed class RemoteCatalog {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class RemoteHooks {
-    internal static readonly RemoteHook<(string Collection, string Key, Option<int> MaxVersion), Option<Stored<EncodedBytes>>> GetDocument = new(nameof(StoreInterpreter.GetDocument));
+    internal static readonly RemoteHook<(string Collection, string Key), Option<Stored<EncodedBytes>>> GetDocument = new(nameof(StoreInterpreter.GetDocument));
     internal static readonly RemoteHook<(string Collection, string Key, EncodedBytes Content, Option<int> Version, Option<Precondition> When), Revision> PutDocument =
         new(nameof(StoreInterpreter.PutDocument));
     internal static readonly RemoteHook<(string Collection, string Key, Option<Precondition> When), bool> DeleteDocument = new(nameof(StoreInterpreter.DeleteDocument));
     internal static readonly RemoteHook<(string Collection, Option<string> Prefix, Option<int> Limit), Seq<Stored<Unit>>> ListDocuments = new(nameof(StoreInterpreter.ListDocuments));
-    internal static readonly RemoteHook<(string Scope, string Key), Option<EncodedBytes>> GetValue = new(nameof(StoreInterpreter.GetValue));
-    internal static readonly RemoteHook<(string Scope, string Key, EncodedBytes Value, Option<Precondition> When, Option<NodaTime.Duration> Expiry), Unit> SetValue =
+    internal static readonly RemoteHook<(string Keyspace, string Key), Option<EncodedBytes>> GetValue = new(nameof(StoreInterpreter.GetValue));
+    internal static readonly RemoteHook<(string Keyspace, string Key, EncodedBytes Value, Option<Precondition> When, Option<NodaTime.Duration> Expiry), Unit> SetValue =
         new(nameof(StoreInterpreter.SetValue));
-    internal static readonly RemoteHook<(string Scope, string Key, Option<Precondition> When), bool> RemoveValue = new(nameof(StoreInterpreter.RemoveValue));
-    internal static readonly RemoteHook<(string Scope, Option<string> Prefix, Option<int> Limit), Seq<string>> ScanValues = new(nameof(StoreInterpreter.ScanValues));
+    internal static readonly RemoteHook<(string Keyspace, string Key, Option<Precondition> When), bool> RemoveValue = new(nameof(StoreInterpreter.RemoveValue));
+    internal static readonly RemoteHook<(string Keyspace, Option<string> Prefix, Option<int> Limit), Seq<string>> ScanValues = new(nameof(StoreInterpreter.ScanValues));
     internal static readonly RemoteHook<(WriteMode Mode, Seq<EncodedBytes> Rows), long> WriteRows = new(nameof(StoreInterpreter.WriteRows));
     internal static readonly RemoteHook<SchemaMode, Seq<SchemaStep>> Reconcile = new(nameof(StoreInterpreter.Reconcile));
     internal static readonly RemoteHook<(StreamKey Stream, Seq<EncodedBytes> Events, Option<Precondition> When, Seq<(string Kind, string Value)> Tags), StreamReceipt> AppendEvents =
@@ -241,14 +239,14 @@ internal static class RemoteHooks {
     internal static readonly RemoteHook<(string Channel, string Message), Option<long>> Publish = new(nameof(StoreInterpreter.Publish));
 
     internal static readonly HashMap<string, Func<ReadOnlyMemory<byte>, Op<ReadOnlyMemory<byte>>>> Served = toHashMap(Seq(
-        GetDocument.Served(static (target, arguments, _) => target.GetDocument(arguments.Collection, arguments.Key, arguments.MaxVersion)),
+        GetDocument.Served(static (target, arguments, _) => target.GetDocument(arguments.Collection, arguments.Key)),
         PutDocument.Served(static (target, arguments, _) => target.PutDocument(arguments.Collection, arguments.Key, arguments.Content, arguments.Version, arguments.When)),
         DeleteDocument.Served(static (target, arguments, _) => target.DeleteDocument(arguments.Collection, arguments.Key, arguments.When)),
         ListDocuments.Served(static (target, arguments, _) => target.ListDocuments(arguments.Collection, arguments.Prefix, arguments.Limit)),
-        GetValue.Served(static (target, arguments, _) => target.GetValue(arguments.Scope, arguments.Key)),
-        SetValue.Served(static (target, arguments, _) => target.SetValue(arguments.Scope, arguments.Key, arguments.Value, arguments.When, arguments.Expiry)),
-        RemoveValue.Served(static (target, arguments, _) => target.RemoveValue(arguments.Scope, arguments.Key, arguments.When)),
-        ScanValues.Served(static (target, arguments, _) => target.ScanValues(arguments.Scope, arguments.Prefix, arguments.Limit)),
+        GetValue.Served(static (target, arguments, _) => target.GetValue(arguments.Keyspace, arguments.Key)),
+        SetValue.Served(static (target, arguments, _) => target.SetValue(arguments.Keyspace, arguments.Key, arguments.Value, arguments.When, arguments.Expiry)),
+        RemoveValue.Served(static (target, arguments, _) => target.RemoveValue(arguments.Keyspace, arguments.Key, arguments.When)),
+        ScanValues.Served(static (target, arguments, _) => target.ScanValues(arguments.Keyspace, arguments.Prefix, arguments.Limit)),
         Reconcile.Served(static (target, mode, _) => target.Reconcile(mode)),
         Enqueue.Served(static (target, arguments, _) => target.Enqueue(
             arguments.Queue, arguments.Partition, arguments.Data, arguments.Priority, arguments.MaxAttempts, arguments.Delay, arguments.DedupeKey)),

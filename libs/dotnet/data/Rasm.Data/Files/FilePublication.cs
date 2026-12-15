@@ -37,17 +37,17 @@ public static class FilePublication {
 
     public static IO<Unit> Write<T>(FilePath path, T value, StoreCodec<T> codec, FileWriteMode mode = FileWriteMode.Overwrite,
         Durability durability = Durability.ContentAndDirectory)
-        => IO.lift(codec.Encode(value))
-            .Bind(encoded => Write(path, stream => IO.liftAsync(env => stream.WriteAsync(encoded.Bytes, env.Token).AsTask().ToUnit()), mode, durability));
+        => IO.lift(codec.Encode(value)).Bind(encoded => Write(path, Writing(encoded.Bytes), mode, durability));
 
     public static IO<Unit> Publish(FilePath staged, FilePath target, FileWriteMode mode = FileWriteMode.Overwrite, Durability durability = Durability.ContentAndDirectory)
-        => Together([(staged, target)], mode, durability);
+        => Answered(target, Claimed(staged, target, mode, None).Bind(static claim => claim.Clear).Bind(_ => Flushed(target.Folder, durability)));
 
     public static IO<Unit> Together(Seq<(FilePath Staged, FilePath Target)> files, FileWriteMode mode = FileWriteMode.CreateNew,
         Durability durability = Durability.ContentAndDirectory)
         => Answered(files.Map(static file => file.Target),
             from claims in files
-                .FoldM(Seq<(IO<Unit> Undo, IO<Unit> Clear)>(), (held, file) => Claimed(file.Staged, file.Target, mode)
+                .FoldM(Seq<(IO<Unit> Undo, IO<Unit> Clear)>(), (held, file) => IO.lift(() => Scratch(file.Target.Folder))
+                    .Bind(backup => Claimed(file.Staged, file.Target, mode, Some(backup)))
                     .Map(claim => held.Add(claim))
                     .IfFail(error => held.Rev().MapM(static claim => claim.Undo).Bind(_ => IO.fail<Seq<(IO<Unit> Undo, IO<Unit> Clear)>>(error))))
                 .Uninterruptible()
@@ -61,15 +61,13 @@ public static class FilePublication {
         => Answered(path, IO.liftAsync(env => File.ReadAllBytesAsync(path, env.Token))
             .Map(static bytes => Some(bytes))
             .Catch(static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(Option<byte[]>.None))
-            .Bind(found => IO.lift(found.Traverse(bytes => codec.Decode(codec switch {
-                StoreCodec<T>.Json => new EncodedBytes.Json(bytes),
-                StoreCodec<T>.MsgPack => new EncodedBytes.MsgPack(bytes),
-                StoreCodec<T>.Cbor => new EncodedBytes.Cbor(bytes),
-            })).As())));
+            .Bind(found => IO.lift(found.Traverse(bytes => codec.Decode(new EncodedBytes(codec.Kind, bytes))).As())));
 
     // --- [STAGING]
 
     internal static FileExtension Temporary { get; } = FileExtension.Create(".tmp");
+
+    internal static Func<Stream, IO<Unit>> Writing(ReadOnlyMemory<byte> data) => stream => IO.liftAsync(env => stream.WriteAsync(data, env.Token).AsTask().ToUnit());
 
     internal static IO<TResult> Staged<T, TResult>(FolderPath folder, Durability durability, Func<Stream, IO<T>> encode, Func<FilePath, T, IO<TResult>> publish)
         => Answered(folder, IO.lift(() => Directory.CreateDirectory(folder))
@@ -121,7 +119,7 @@ public static class FilePublication {
             .Map<Error>(reason => Fault.Of(reason, subject, inner: error))
             .IfNone(error));
 
-    private static IO<(IO<Unit> Undo, IO<Unit> Clear)> Claimed(FilePath staged, FilePath target, FileWriteMode mode)
+    private static IO<(IO<Unit> Undo, IO<Unit> Clear)> Claimed(FilePath staged, FilePath target, FileWriteMode mode, Option<FilePath> backup)
         => IO.lift(() => OperatingSystem.IsWindows()
                 ? Fault.Unless(string.Equals(Path.GetPathRoot(staged.To()), Path.GetPathRoot(target.To()), StringComparison.OrdinalIgnoreCase), DataReason.Invalid,
                     (Staged: staged, Target: target))
@@ -134,11 +132,13 @@ public static class FilePublication {
                     .Map(_ => (Undo: IO.lift(() => File.Delete(target)), Clear: IO.lift(() => File.Delete(staged)))),
                 (FileWriteMode.CreateNew, true) => IO.lift(() => File.Move(staged, target, overwrite: false))
                     .Map(_ => (Undo: IO.lift(() => File.Move(target, staged)), Clear: IO.pure(unit))),
-                (FileWriteMode.Overwrite, _) => iff(
-                    IO.lift(() => File.Exists(target)),
-                    IO.lift(() => Scratch(target.Folder)).Bind(backup => IO.lift(() => File.Replace(staged, target, backup))
-                        .Map(_ => (Undo: IO.lift(() => File.Move(backup, target, overwrite: true)), Clear: IO.lift(() => File.Delete(backup))))),
-                    IO.lift(() => File.Move(staged, target, overwrite: true)).Map(_ => (Undo: IO.lift(() => File.Delete(target)), Clear: IO.pure(unit)))).As(),
+                (FileWriteMode.Overwrite, _) => backup.Match(
+                    Some: kept => iff(
+                        IO.lift(() => File.Exists(target)),
+                        IO.lift(() => File.Replace(staged, target, kept))
+                            .Map(_ => (Undo: IO.lift(() => File.Move(kept, target, overwrite: true)), Clear: IO.lift(() => File.Delete(kept)))),
+                        IO.lift(() => File.Move(staged, target, overwrite: true)).Map(_ => (Undo: IO.lift(() => File.Delete(target)), Clear: IO.pure(unit)))).As(),
+                    None: () => IO.lift(() => File.Move(staged, target, overwrite: true)).Map(static _ => (Undo: IO.pure(unit), Clear: IO.pure(unit)))),
             });
 
     private static Fin<ulong> Device(string path) => Native(Syscall.stat(path, out Stat attributes), path).Map(_ => attributes.st_dev);

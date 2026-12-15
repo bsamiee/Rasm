@@ -17,15 +17,15 @@ namespace Rasm.Data;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[MessagePackObject(true)]
-[UnionTag<EncodedBytes.Json>(0), UnionTag<EncodedBytes.MsgPack>(1), UnionTag<EncodedBytes.Cbor>(2)]
-public closed record EncodedBytes(ReadOnlyMemory<byte> Bytes) {
-    public sealed record Json(ReadOnlyMemory<byte> Bytes) : EncodedBytes(Bytes);
-
-    public sealed record MsgPack(ReadOnlyMemory<byte> Bytes) : EncodedBytes(Bytes);
-
-    public sealed record Cbor(ReadOnlyMemory<byte> Bytes) : EncodedBytes(Bytes);
+[SmartEnum<string>]
+public sealed partial class CodecKind {
+    public static readonly CodecKind Json = new("json");
+    public static readonly CodecKind MsgPack = new("msgpack");
+    public static readonly CodecKind Cbor = new("cbor");
 }
+
+[MessagePackObject(true)]
+public sealed record EncodedBytes(CodecKind Kind, ReadOnlyMemory<byte> Bytes);
 
 public closed record StoreCodec<T> {
     public sealed record Json(JsonTypeInfo<T> Info) : StoreCodec<T>;
@@ -41,33 +41,36 @@ public closed record StoreCodec<T> {
 
         internal Fin<T> Decoded(ReadOnlyMemory<byte> data) {
             CborReader reader = new(data, new CborReaderOptions { ConformanceMode = CborConformanceMode.Canonical });
-            return Read(reader).Bind(value => Fault.Unless(reader.BytesRemaining is 0, DataReason.Unreadable, (Codec: GetType(), Trailing: reader.BytesRemaining)).Map(_ => value));
+            return Read(reader).Bind(value => Fault.Unless(reader.BytesRemaining is 0, DataReason.Unreadable, (Codec: CodecKind.Cbor, Trailing: reader.BytesRemaining)).Map(_ => value));
         }
     }
 
     public static implicit operator StoreCodec<T>(JsonTypeInfo<T> info) => new Json(info);
 
+    public CodecKind Kind
+        => this switch {
+            Json => CodecKind.Json,
+            MsgPack => CodecKind.MsgPack,
+            Cbor => CodecKind.Cbor,
+        };
+
     public Fin<EncodedBytes> Encode(T value)
-        => Try.lift(EncodedBytes () => this switch {
-            Json { Info: var info } => new EncodedBytes.Json(JsonSerializer.SerializeToUtf8Bytes(value, info)),
-            MsgPack { Options: var options } => new EncodedBytes.MsgPack(MessagePackSerializer.Serialize(value, options.IfNone(() => StoreCodec.MessagePackOptions()))),
-            Cbor cbor => new EncodedBytes.Cbor(cbor.Encoded(value)),
-        })
+        => Try.lift(EncodedBytes () => new(Kind, this switch {
+            Json { Info: var info } => JsonSerializer.SerializeToUtf8Bytes(value, info),
+            MsgPack { Options: var options } => MessagePackSerializer.Serialize(value, options.IfNone(static () => StoreCodec.MessagePackOptions())),
+            Cbor cbor => cbor.Encoded(value),
+        }))
             .Run()
-            .MapFail(error => Fault.Of(DataReason.Invalid, (Codec: GetType(), Value: typeof(T)), inner: error));
+            .MapFail(error => Fault.Of(DataReason.Invalid, (Codec: Kind, Value: typeof(T)), inner: error));
 
     public Fin<T> Decode(EncodedBytes bytes)
-        => Try.lift(Fin<T> () => (this, bytes) switch {
-            (Json { Info: var info }, EncodedBytes.Json { Bytes: var data }) => Optional(JsonSerializer.Deserialize(data.Span, info))
-                .ToFin(Fault.Of(DataReason.Unreadable, (Codec: GetType(), Value: typeof(T)))),
-            (MsgPack { Options: var options }, EncodedBytes.MsgPack { Bytes: var data })
-                => MessagePackSerializer.Deserialize<T>(data.Span, options.IfNone(() => StoreCodec.MessagePackOptions())),
-            (Cbor cbor, EncodedBytes.Cbor { Bytes: var data }) => cbor.Decoded(data),
-            (Json, EncodedBytes.MsgPack or EncodedBytes.Cbor) or (MsgPack, EncodedBytes.Json or EncodedBytes.Cbor) or (Cbor, EncodedBytes.Json or EncodedBytes.MsgPack)
-                => Fault.Of(DataReason.Unreadable, (Codec: GetType(), Bytes: bytes.GetType())),
-        })
-            .Run()
-            .MapFail(error => error.IsExceptional ? Fault.Of(DataReason.Unreadable, (Codec: GetType(), Value: typeof(T)), inner: error) : error);
+        => Fault.Unless(bytes.Kind == Kind, DataReason.Unreadable, (Codec: Kind, Bytes: bytes.Kind))
+            .Bind(_ => Try.lift(Fin<T> () => this switch {
+                Json { Info: var info } => Optional(JsonSerializer.Deserialize(bytes.Bytes.Span, info)).ToFin(Fault.Of(DataReason.Unreadable, (Codec: Kind, Value: typeof(T)))),
+                MsgPack { Options: var options } => MessagePackSerializer.Deserialize<T>(bytes.Bytes.Span, options.IfNone(static () => StoreCodec.MessagePackOptions())),
+                Cbor cbor => cbor.Decoded(bytes.Bytes),
+            }).Run())
+            .MapFail(error => error.IsExceptional ? Fault.Of(DataReason.Unreadable, (Codec: Kind, Value: typeof(T)), inner: error) : error);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -175,22 +178,23 @@ file sealed class StoreFormatters : MessagePackFormatterFactory {
     private static readonly MethodInfo s_keyed = StoreCodec.Family(Keyed<DataReason, string, ValidationError>);
     private static readonly MethodInfo s_valued = StoreCodec.Family(Valued<int>);
     private static readonly MethodInfo s_referenced = StoreCodec.Family(Referenced<string>);
-    private static readonly MethodInfo s_column = StoreCodec.Family(Column<object>);
-    private static readonly HashMap<Type, Func<Type[], MethodInfo>> s_families = HashMap<Type, Func<Type[], MethodInfo>>(
-        (typeof(Option<>), static arguments => arguments[0].IsValueType ? s_valued : s_referenced),
-        (typeof(ColumnRef<>), static _ => s_column));
+    private static readonly HashMap<Type, MethodInfo> s_rows = HashMap((typeof(ColumnRef<>), StoreCodec.Family(Column<object>)), (typeof(Filter<>), StoreCodec.Family(Filtered<object>)));
 
     internal static StoreFormatters Instance { get; } = new();
 
     public override object? CreateFormatter<TWriteBuffer, TReadBuffer>(Type type)
         => ((type.IsGenericType
-                    ? s_families.Find(type.GetGenericTypeDefinition())
-                        .Map(family => StoreCodec.Closed<Func<MessagePackFormatterFactory>>(family(type.GenericTypeArguments), type.GenericTypeArguments)())
+                    ? Family(type).Map(family => StoreCodec.Closed<Func<MessagePackFormatterFactory>>(family, type.GenericTypeArguments)())
                     : s_scalars.Find(type))
                 || StoreCodec.KeyedBy(type).Map(static arguments => StoreCodec.Closed<Func<MessagePackFormatterFactory>>(s_keyed, arguments)()))
             .Match(Some: factory => factory.CreateFormatter<TWriteBuffer, TReadBuffer>(type), None: static () => null);
 
     public override object? CreateFormatter(Type writeBufferType, Type readBufferType, Type valueType) => null;
+
+    private static Option<MethodInfo> Family(Type type)
+        => type.GetGenericTypeDefinition() == typeof(Option<>)
+            ? type.GenericTypeArguments[0].IsValueType ? s_valued : s_referenced
+            : s_rows.Find(type.GetGenericTypeDefinition());
 
     private static MessagePackFormatterFactory Converted<TValue, TWire>(Func<TValue, TWire> to, Func<TWire, TValue> from) => new ConvertedFormatterFactory<TValue, TWire>(to, from);
 
@@ -202,6 +206,8 @@ file sealed class StoreFormatters : MessagePackFormatterFactory {
 
     private static MessagePackFormatterFactory Column<TRow>() where TRow : class
         => Converted<ColumnRef<TRow>, string>(static column => column.MemberName, ColumnRef<TRow>.Named);
+
+    private static MessagePackFormatterFactory Filtered<TRow>() where TRow : class => Converted(static (Filter<TRow> filter) => filter.Wire, Filter<TRow>.Read);
 
     private static MessagePackFormatterFactory Keyed<TValue, TKey, TError>()
         where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey> where TKey : notnull where TError : class, IValidationError<TError>

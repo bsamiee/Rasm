@@ -61,7 +61,6 @@ public sealed record WorkItem<TData, TCheckpoint>(WorkId Id, string Partition, W
 [MessagePackObject(true)]
 public sealed record Lease<TData, TCheckpoint>(string Queue, WorkId Id, string Partition, DeliveryToken Token, TData Data, Option<TCheckpoint> Resume, int Attempt,
     Instant ExpiresAt) {
-    [IgnoreMember]
     internal Option<StoreCodec<TCheckpoint>> Codec { get; init; }
 
     public Op<LeaseOutcome> Renew(NodaTime.Duration extension) => Updated(new LeaseAction.Renew(extension));

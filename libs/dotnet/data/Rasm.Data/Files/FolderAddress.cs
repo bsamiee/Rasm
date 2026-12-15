@@ -16,7 +16,7 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
             .Map(StoreInterpreter (_) => new FolderInterpreter(now, this, AtomHashMap<Guid, FileStream>(), None));
 }
 
-internal sealed record SidecarEntry(Revision Revision, Option<int> SchemaVersion, Instant UpdatedAt, long Bytes, long Written, ContentDigest Digest, BlobHeaders Headers);
+internal sealed record SidecarEntry(Revision Revision, Option<int> SchemaVersion, Instant UpdatedAt, long ByteCount, long Written, ContentDigest Digest, BlobHeaders Headers);
 
 internal sealed record Sidecar(SidecarEntry Current, Option<SidecarEntry> Prior);
 
@@ -35,7 +35,6 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
     internal const string Lock = ".lock";
 
     private static readonly Seq<string> s_hidden = [Meta, Manifest, Lock, FilePublication.Temporary.To()];
-    private static readonly Seq<EncodedBytes> s_codecs = [new EncodedBytes.Json(default), new EncodedBytes.MsgPack(default), new EncodedBytes.Cbor(default)];
     private static readonly JsonSerializerOptions s_json = StoreCodec.JsonOptions(FolderJson.Default);
     private static readonly StoreCodec<Sidecar> s_sidecar = (JsonTypeInfo<Sidecar>)s_json.GetTypeInfo(typeof(Sidecar));
     private static readonly StoreCodec<StageManifest> s_manifest = (JsonTypeInfo<StageManifest>)s_json.GetTypeInfo(typeof(StageManifest));
@@ -71,23 +70,24 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
 
     // --- [DOCUMENTS]
 
-    protected internal override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key, Option<int> maxVersion)
+    protected internal override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key)
         => Documents(collection, key).Map(document => FilePublication.Answered(key, Probed(document.Rows, static row => row.Path).Bind(found => found
-                .Traverse(held => IO.liftAsync(env => File.ReadAllBytesAsync(held.Row.Path, env.Token))
-                    .Map(bytes => held.Row.Codec with { Bytes = bytes })
-                    .Map(content => held.Entry.SchemaVersion
-                        .Filter(version => maxVersion.Exists(max => version > max))
-                        .Map<Stored<EncodedBytes>>(version => new Stored<EncodedBytes>.Newer(key, version, content, held.Entry.Revision, held.Entry.UpdatedAt, held.Entry.Bytes))
-                        .IfNone(() => new Stored<EncodedBytes>.Current(key, content, held.Entry.Revision, held.Entry.UpdatedAt, held.Entry.Bytes, held.Entry.SchemaVersion))))
+                .Traverse(held => IO.liftAsync(env => File.ReadAllBytesAsync(held.Row.Path, env.Token)).Map(bytes => new Stored<EncodedBytes>(
+                    key,
+                    new EncodedBytes(held.Row.Kind, bytes),
+                    held.Entry.Revision,
+                    held.Entry.UpdatedAt,
+                    held.Entry.ByteCount,
+                    held.Entry.SchemaVersion)))
                 .As()))
             .Staged());
 
     protected internal override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
-        => (Versionless(when), Documents(collection, key), Resolved<FilePath>($"{collection}/{key}", Extension(content)))
+        => (Versionless(when), Documents(collection, key), Resolved<FilePath>($"{collection}/{key}", Extension(content.Kind)))
             .Apply((_, document, target) => FilePublication.Answered(target, Digested(
                     document.Folder,
                     DigestKind.XxHash128,
-                    Writing(content.Bytes),
+                    FilePublication.Writing(content.Bytes),
                     staged => Placed(staged, target, Probed(document.Rows.Map(static row => row.Path), identity), when, version, new BlobHeaders())))
                 .Map(static entry => entry.Revision)
                 .Staged())
@@ -105,7 +105,7 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
                 Unsuffixed,
                 prefix,
                 limit,
-                Stored<Unit> (stored, held) => new Stored<Unit>.Current(stored, unit, held.Revision, held.UpdatedAt, held.Bytes, held.SchemaVersion)))
+                static (stored, held) => new Stored<Unit>(stored, unit, held.Revision, held.UpdatedAt, held.ByteCount, held.SchemaVersion)))
             .Staged());
 
     // --- [BLOBS]
@@ -118,7 +118,7 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
                 .Traverse(held => IO.lift(Fin<Stream> () => read switch {
                     BlobRead.Full => new FileStream(path, s_sequential),
                     BlobRead.Verified => new DigestStream(new FileStream(path, s_sequential), held.Digest.Kind, expected: Some(held.Digest)),
-                    BlobRead.Range { Offset: var offset } when offset >= held.Bytes => Fault.Of(DataReason.RangeNotSatisfiable, (Key: key, Offset: offset, held.Bytes)),
+                    BlobRead.Range { Offset: var offset } when offset < 0 || offset >= held.ByteCount => Fault.Of(DataReason.RangeNotSatisfiable, (Key: key, Offset: offset, held.ByteCount)),
                     BlobRead.Range { Offset: var offset, Length: var length }
                         => new DigestStream(new FileStream(path, s_sequential) { Position = offset }, DigestKind.XxHash128, limit: length),
                 }).Map(content => (Meta: Described(key, held), Content: content)))
@@ -128,7 +128,7 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
     protected internal override Fin<IO<IO<WriteOutcome<FileReceipt>>>> WriteBlob(BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when)
         => (Versionless(when),
                 source switch {
-                    BlobSource.Bytes { Data: var data } => Fin.Succ((Encode: Writing(data), Headers: IO.pure(headers))),
+                    BlobSource.Bytes { Data: var data } => Fin.Succ((Encode: FilePublication.Writing(data), Headers: IO.pure(headers))),
                     BlobSource.Writer { Encode: var encode } => (encode, IO.pure(headers)),
                     BlobSource.File { Path: var path } => (Copied(path), IO.pure(headers)),
                     BlobSource.Stored { Key: var key } => Resolved<FilePath>(key).Map(path => (
@@ -148,13 +148,11 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
             .Apply((_, sourced, placed) => FilePublication.Answered(placed.Folder, sourced.Headers.Bind(kept => Digested(placed.Folder, placed.Kind, sourced.Encode, staged => map(
                     (Key: placed.Key(staged.Digest), Staged: staged),
                     (key, held) => from path in IO.lift(Resolved<FilePath>(key))
-                                   from outcome in Placed(held, path, Probed(Seq(path), identity), placed.When, None, kept)
-                                       .Map(static entry => WriteOutcome<FileReceipt> (FileReceipt receipt) => new WriteOutcome<FileReceipt>.Created(receipt with { Etag = Some(entry.Revision) }))
-                                       .Catch(
-                                           error => target is BlobTarget.ContentAddressed && Reasoned(error, DataReason.Taken),
-                                           static _ => IO.pure(static WriteOutcome<FileReceipt> (FileReceipt receipt) => new WriteOutcome<FileReceipt>.Deduplicated(receipt)))
+                                   from revision in Placed(held, path, Probed(Seq(path), identity), placed.When, None, kept)
+                                       .Map(static entry => Some(entry.Revision))
+                                       .Catch(error => target is BlobTarget.ContentAddressed && Reasoned(error, DataReason.Taken), static _ => IO.pure(Option<Revision>.None))
                                    from fileId in FilePublication.Identity(path)
-                                   select outcome(new FileReceipt(key, held.Bytes, held.Digest, fileId))))))
+                                   select new WriteOutcome<FileReceipt>(new FileReceipt(key, held.ByteCount, held.Digest, fileId, revision), revision.IsNone)))))
                 .Staged())
             .As();
 
@@ -197,7 +195,7 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
                 })
                     .Bind(_ => from identity in FilePublication.Identity(row.Path)
                                from hashed in FileReceipt.Hashed(row.Path, digest)
-                               select new FileReceipt(row.Entry.DestinationKey, hashed.Bytes, hashed.Digest, identity)))
+                               select new FileReceipt(row.Entry.DestinationKey, hashed.ByteCount, hashed.Digest, identity)))
                 from settled in staged.Map(static row => row.Path.Folder).Distinct().MapM(Settled)
                 from stated in Stated(stage, manifest with { State = new StageState.Sealed(receipts) }, FileWriteMode.Overwrite)
                 select stated))
@@ -251,16 +249,11 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
                 .Exists(stage => exists(stage + Manifest) || exists(stage + Lock));
 
     internal static Option<string> Unsuffixed(string name)
-        => s_codecs.Exists(codec => Path.GetExtension(name.AsSpan()).Equals(Extension(codec), StringComparison.OrdinalIgnoreCase)) ? Some(Path.ChangeExtension(name, null)) : None;
+        => toSeq(CodecKind.Items).Exists(kind => Path.GetExtension(name.AsSpan()).Equals(Extension(kind), StringComparison.OrdinalIgnoreCase)) ? Some(Path.ChangeExtension(name, null)) : None;
 
     private static bool Hidden(string name) => s_hidden.Exists(hidden => Path.GetExtension(name.AsSpan()).Equals(hidden, StringComparison.OrdinalIgnoreCase));
 
-    private static string Extension(EncodedBytes content)
-        => content switch {
-            EncodedBytes.Json => ".json",
-            EncodedBytes.MsgPack => ".msgpack",
-            EncodedBytes.Cbor => ".cbor",
-        };
+    private static string Extension(CodecKind kind) => $"{FileExtension.Mark}{kind.Key}";
 
     private static FilePath Beside(FilePath path, string suffix) => FilePath.Create(path.To() + suffix);
 
@@ -280,7 +273,7 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
             .As()
             .Map(static _ => unit);
 
-    private static BlobMeta Described(string key, SidecarEntry entry) => new(key, entry.Bytes, Some(entry.Digest), entry.Revision, entry.UpdatedAt, entry.Headers);
+    private static BlobMeta Described(string key, SidecarEntry entry) => new(key, entry.ByteCount, Some(entry.Digest), entry.Revision, entry.UpdatedAt, entry.Headers);
 
     private Fin<T> Resolved<T>(string key, string suffix = "") where T : DomainType<T, string>
         => toSeq(key.Split('/'))
@@ -291,8 +284,9 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
             .As()
             .Bind(segments => T.From(Path.Join([address.Root.To(), .. segments]) + suffix));
 
-    private Fin<(FolderPath Folder, Seq<(EncodedBytes Codec, FilePath Path)> Rows)> Documents(string collection, string key)
-        => (Resolved<FilePath>($"{collection}/{key}"), s_codecs.Traverse(codec => Resolved<FilePath>($"{collection}/{key}", Extension(codec)).Map(path => (Codec: codec, Path: path))).As())
+    private Fin<(FolderPath Folder, Seq<(CodecKind Kind, FilePath Path)> Rows)> Documents(string collection, string key)
+        => (Resolved<FilePath>($"{collection}/{key}"),
+                toSeq(CodecKind.Items).Traverse(kind => Resolved<FilePath>($"{collection}/{key}", Extension(kind)).Map(path => (Kind: kind, Path: path))).As())
             .Apply(static (stem, rows) => (stem.Folder, Rows: rows))
             .As();
 
@@ -303,11 +297,11 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
 
     private static IO<Option<SidecarEntry>> Matched(FilePath path, long bytes, long written)
         => FilePublication.Read(Beside(path, Meta), s_sidecar)
-            .Map(found => found.Bind(sidecar => sidecar.Current.Cons(sidecar.Prior.ToSeq()).Find(entry => entry.Bytes == bytes && entry.Written == written)));
+            .Map(found => found.Bind(sidecar => sidecar.Current.Cons(sidecar.Prior.ToSeq()).Find(entry => entry.ByteCount == bytes && entry.Written == written)));
 
     private IO<Option<SidecarEntry>> Entry(FilePath path)
-        => IO.lift(Fin<Option<(long Bytes, DateTime At)>> () => new FileInfo(path) switch {
-                { Exists: false } => Option<(long Bytes, DateTime At)>.None,
+        => IO.lift(Fin<Option<(long ByteCount, DateTime At)>> () => new FileInfo(path) switch {
+                { Exists: false } => Option<(long ByteCount, DateTime At)>.None,
             var info => Fault.Unless(
                     Optional(info.ResolveLinkTarget(returnFinalTarget: true)).ForAll(target => Path.GetRelativePath(address.Root, target.FullName) is var relative
                         && !Path.IsPathRooted(relative)
@@ -315,18 +309,18 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
                         && !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal)),
                     DataReason.AccessDenied,
                     path)
-                .Map(_ => Some((Bytes: info.Length, At: info.LastWriteTimeUtc))),
+                .Map(_ => Some((ByteCount: info.Length, At: info.LastWriteTimeUtc))),
         })
             .Bind(stat => stat
-                .Traverse(held => Matched(path, held.Bytes, held.At.Ticks)
-                    .Bind(first => iff(first.IsSome, IO.pure(first), Matched(path, held.Bytes, held.At.Ticks)).As())
+                .Traverse(held => Matched(path, held.ByteCount, held.At.Ticks)
+                    .Bind(first => iff(first.IsSome, IO.pure(first), Matched(path, held.ByteCount, held.At.Ticks)).As())
                     .Bind(matched => matched
                         .Map(static entry => IO.pure(entry))
                         .IfNone(() => FileReceipt.Hashed(path, DigestKind.XxHash128).Map(hashed => new SidecarEntry(
                             Revision.Create(hashed.Digest.Hex),
                             None,
                             held.At.ToInstant(),
-                            held.Bytes,
+                            held.ByteCount,
                             held.At.Ticks,
                             hashed.Digest,
                             new BlobHeaders())))))
@@ -358,8 +352,6 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
 
     // --- [WRITES]
 
-    private static Func<Stream, IO<Unit>> Writing(ReadOnlyMemory<byte> data) => stream => IO.liftAsync(env => stream.WriteAsync(data, env.Token).AsTask().ToUnit());
-
     private static Func<Stream, IO<Unit>> Copied(FilePath path)
         => stream => use(() => new FileStream(path, s_sequential))
             .Bind(source => IO.liftAsync(env => source.CopyToAsync(stream, env.Token).ToUnit()))
@@ -379,14 +371,14 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
 
     private static IO<Unit> Deleted(FilePath path) => IO.lift(() => File.Delete(path)).Bind(_ => IO.lift(() => File.Delete(Beside(path, Meta))));
 
-    private IO<T> Digested<T>(FolderPath folder, DigestKind digest, Func<Stream, IO<Unit>> encode, Func<(FilePath Path, ContentDigest Digest, long Bytes), IO<T>> publish)
+    private IO<T> Digested<T>(FolderPath folder, DigestKind digest, Func<Stream, IO<Unit>> encode, Func<(FilePath Path, ContentDigest Digest, long ByteCount), IO<T>> publish)
         => FilePublication.Staged(
             folder,
             address.Durability,
-            stream => use(() => new DigestStream(stream, digest)).Bind(hashing => encode(hashing).Map(_ => (hashing.Digest, Bytes: hashing.Position))),
-            (path, hashed) => publish((path, hashed.Digest, hashed.Bytes)));
+            stream => use(() => new DigestStream(stream, digest)).Bind(hashing => encode(hashing).Map(_ => (hashing.Digest, ByteCount: hashing.Position))),
+            (path, hashed) => publish((path, hashed.Digest, hashed.ByteCount)));
 
-    private IO<SidecarEntry> Placed((FilePath Path, ContentDigest Digest, long Bytes) staged, FilePath target, IO<Option<(FilePath Path, SidecarEntry Entry)>> current,
+    private IO<SidecarEntry> Placed((FilePath Path, ContentDigest Digest, long ByteCount) staged, FilePath target, IO<Option<(FilePath Path, SidecarEntry Entry)>> current,
         Option<Precondition> when, Option<int> schemaVersion, BlobHeaders headers)
         => from written in IO.lift(() => File.GetLastWriteTimeUtc(staged.Path).Ticks)
            from stamp in Now
@@ -395,7 +387,7 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
                from found in current
                let prior = found.Map(static held => held.Entry)
                from tested in IO.lift(Tested(when, prior, target))
-               let entry = new SidecarEntry(Revision.Create(staged.Digest.Hex), schemaVersion, stamp, staged.Bytes, written, staged.Digest, headers)
+               let entry = new SidecarEntry(Revision.Create(staged.Digest.Hex), schemaVersion, stamp, staged.ByteCount, written, staged.Digest, headers)
                from sidecar in FilePublication.Write(Beside(target, Meta), new Sidecar(entry, prior), s_sidecar, FileWriteMode.Overwrite, Contained)
                from content in FilePublication.Publish(
                    staged.Path,
@@ -470,7 +462,7 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
            from moves in IO.lift(checks.Traverse(static check => check).As())
            from placed in moves
                .Somes()
-               .MapM(move => Placed((move.Staged, move.Receipt.Digest, move.Receipt.Bytes), move.Destination, Probed(Seq(move.Destination), identity), when, None, new BlobHeaders()))
+               .MapM(move => Placed((move.Staged, move.Receipt.Digest, move.Receipt.ByteCount), move.Destination, Probed(Seq(move.Destination), identity), when, None, new BlobHeaders()))
            from stated in Stated(stage, manifest with { State = new StageState.Committed(receipts) }, FileWriteMode.Overwrite)
            from cleaned in Cleaned(stage)
            select stated;

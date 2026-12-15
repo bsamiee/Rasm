@@ -10,13 +10,13 @@ namespace Rasm.Data.Documents;
 public sealed record CacheEntryPolicy(Option<NodaTime.Duration> Duration = default, Option<NodaTime.Duration> FailSafeMax = default,
     Option<NodaTime.Duration> SoftTimeout = default, Seq<string> Tags = default);
 
-public sealed record MemoryAddress(int Capacity, Option<NodaTime.Duration> DefaultTtl = default, Map<string, int> RegionCapacities = default) : StoreAddress {
+public sealed record MemoryAddress(int Capacity, Option<NodaTime.Duration> DefaultDuration = default, Map<string, int> RegionCapacities = default) : StoreAddress {
     protected internal override IO<StoreInterpreter> Connect(IO<Instant> now)
         => IO.lift(() => Fault.Unless(Capacity > 0 && RegionCapacities.ForAll(static capacity => capacity > 0), DataReason.Invalid, (Capacity, RegionCapacities))
             .Map(StoreInterpreter (_) => new MemoryInterpreter(now, this)));
 }
 
-internal sealed record CacheEntry<TValue>(Lazy<Task<TValue>> Value, BitFaster.Caching.Duration Ttl, Seq<string> Tags);
+internal sealed record CacheEntry<TValue>(Lazy<Task<TValue>> Value, BitFaster.Caching.Duration Duration, Seq<string> Tags);
 
 internal abstract record Region(string Name) {
     internal abstract Fin<Unit> Evict<TKey>(TKey key);
@@ -26,7 +26,7 @@ internal abstract record Region(string Name) {
     internal abstract Fin<Unit> EvictTag(string tag);
 }
 
-internal sealed record Region<TKey, TValue>(string Name, ICacheExt<TKey, CacheEntry<TValue>> Held) : Region(Name) where TKey : notnull {
+internal sealed record Region<TKey, TValue>(string Name, ICache<TKey, CacheEntry<TValue>> Held) : Region(Name) where TKey : notnull {
     internal override Fin<Unit> Evict<TOther>(TOther key)
         => key is TKey held ? ignore(Held.TryRemove(held)) : Fault.Of(DataReason.Invalid, (Region: Name, Key: typeof(TOther), Held: typeof(TKey)));
 
@@ -38,11 +38,11 @@ internal sealed record Region<TKey, TValue>(string Name, ICacheExt<TKey, CacheEn
     internal override Fin<Unit> EvictTag(string tag)
         => toSeq(Held).Filter(entry => entry.Value.Tags.Exists(held => string.Equals(held, tag, StringComparison.Ordinal))).Strict().Iter(entry => ignore(Held.TryRemove(entry)));
 
-    internal IO<TValue> GetOrAdd(TKey key, Func<IO<TValue>> factory, BitFaster.Caching.Duration ttl, Seq<string> tags)
+    internal IO<TValue> GetOrAdd(TKey key, Func<IO<TValue>> factory, BitFaster.Caching.Duration duration, Seq<string> tags)
         => from entry in IO.lift(env => Held.GetOrAdd(
                key,
-               static (_, load) => new CacheEntry<TValue>(new Lazy<Task<TValue>>(() => load.Factory().RunAsync(load.Env).AsTask()), load.Ttl, load.Tags),
-               (Factory: factory, Env: env, Ttl: ttl, Tags: tags)))
+               static (_, load) => new CacheEntry<TValue>(new Lazy<Task<TValue>>(() => load.Factory().RunAsync(load.Env).AsTask()), load.Duration, load.Tags),
+               (Factory: factory, Env: env, Duration: duration, Tags: tags)))
            from value in IO.liftAsync(env => entry.Value.Value.WaitAsync(env.Token))
                .Catch(
                    _ => entry.Value.Value is { IsCompleted: true, IsCompletedSuccessfully: false },
@@ -53,11 +53,11 @@ internal sealed record Region<TKey, TValue>(string Name, ICacheExt<TKey, CacheEn
 file sealed class EntryExpiry<TKey, TValue> : IExpiryCalculator<TKey, CacheEntry<TValue>> {
     internal static EntryExpiry<TKey, TValue> Instance { get; } = new();
 
-    public BitFaster.Caching.Duration GetExpireAfterCreate(TKey key, CacheEntry<TValue> value) => value.Ttl;
+    public BitFaster.Caching.Duration GetExpireAfterCreate(TKey key, CacheEntry<TValue> value) => value.Duration;
 
     public BitFaster.Caching.Duration GetExpireAfterRead(TKey key, CacheEntry<TValue> value, BitFaster.Caching.Duration current) => current;
 
-    public BitFaster.Caching.Duration GetExpireAfterUpdate(TKey key, CacheEntry<TValue> value, BitFaster.Caching.Duration current) => value.Ttl;
+    public BitFaster.Caching.Duration GetExpireAfterUpdate(TKey key, CacheEntry<TValue> value, BitFaster.Caching.Duration current) => value.Duration;
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -69,7 +69,7 @@ internal sealed class MemoryInterpreter(IO<Instant> now, MemoryAddress address) 
 
     internal Fin<IO<IO<TValue>>> GetOrAdd<TKey, TValue>(string region, TKey key, Func<IO<TValue>> factory, Option<CacheEntryPolicy> policy) where TKey : notnull
         => Fault.Unless(policy.ForAll(static held => held is { FailSafeMax.IsNone: true, SoftTimeout.IsNone: true }), DataReason.Unsupported, (Engine: GetType(), Region: region, Policy: policy))
-            .Map(_ => IO.lift(() => _regions.FindOrAdd(region, () => new Region<TKey, TValue>(region, (ICacheExt<TKey, CacheEntry<TValue>>)new ConcurrentLruBuilder<TKey, CacheEntry<TValue>>()
+            .Map(_ => IO.lift(() => _regions.FindOrAdd(region, () => new Region<TKey, TValue>(region, new ConcurrentLruBuilder<TKey, CacheEntry<TValue>>()
                     .WithCapacity(address.RegionCapacities.Find(region).IfNone(address.Capacity))
                     .WithExpireAfter(EntryExpiry<TKey, TValue>.Instance)
                     .Build())))
@@ -77,7 +77,7 @@ internal sealed class MemoryInterpreter(IO<Instant> now, MemoryAddress address) 
                     ? typed.GetOrAdd(
                         key,
                         factory,
-                        (policy.Bind(static stated => stated.Duration) || address.DefaultTtl).Map(static span => BitFaster.Caching.Duration.FromTimeSpan(span.ToTimeSpan())).IfNone(s_century),
+                        (policy.Bind(static stated => stated.Duration) || address.DefaultDuration).Map(static span => BitFaster.Caching.Duration.FromTimeSpan(span.ToTimeSpan())).IfNone(s_century),
                         policy.ToSeq().Bind(static stated => stated.Tags))
                     : IO.fail<TValue>(Fault.Of(DataReason.Invalid, (Region: region, Key: typeof(TKey), Value: typeof(TValue)))))
                 .Staged());

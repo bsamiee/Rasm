@@ -73,7 +73,7 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     // --- [DOCUMENTS]
 
-    protected internal virtual Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key, Option<int> maxVersion) => Refused();
+    protected internal virtual Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key) => Refused();
 
     protected internal virtual Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
         => Refused();
@@ -84,37 +84,39 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     // --- [VALUES]
 
-    protected internal virtual Fin<IO<IO<Option<EncodedBytes>>>> GetValue(string scope, string key) => Refused();
+    protected internal virtual Fin<IO<IO<Option<EncodedBytes>>>> GetValue(string keyspace, string key) => Refused();
 
-    protected internal virtual Fin<IO<IO<Unit>>> SetValue(string scope, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
+    protected internal virtual Fin<IO<IO<Unit>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
         => Refused();
 
-    protected internal virtual Fin<IO<IO<bool>>> RemoveValue(string scope, string key, Option<Precondition> when) => Refused();
+    protected internal virtual Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when) => Refused();
 
-    protected internal virtual Fin<IO<IO<Seq<string>>>> ScanValues(string scope, Option<string> prefix, Option<int> limit) => Refused();
+    protected internal virtual Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Option<string> prefix, Option<int> limit) => Refused();
 
     // --- [ROWS]
+
+    protected internal virtual MappingSchema Mapping => MappingSchema.Default;
 
     protected internal virtual Fin<IO<DataConnection>> Connection(Option<Scope> scope) => Refused();
 
     protected internal virtual Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order, Option<int> limit,
         Option<Scope> scope) where TRow : class
-        => SelectOn(where, order, limit).Bind(body => Connected(scope, body));
+        => SelectOn(Mapping, where, order, limit).Bind(body => Connected(scope, body));
 
     protected internal virtual Fin<IO<IO<long>>> WriteRows<TRow>(WriteMode mode, Seq<TRow> rows, Option<Scope> scope) where TRow : class
         => WriteOn(mode, rows).Bind(body => Connected(scope, body));
 
     protected internal virtual Fin<IO<IO<long>>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope) where TRow : class
-        => UpdateOn(where, updates).Bind(body => Connected(scope, body));
+        => UpdateOn(Mapping, where, updates).Bind(body => Connected(scope, body));
 
     protected internal virtual Fin<IO<IO<long>>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope) where TRow : class
-        => DeleteOn(where).Bind(body => Connected(scope, body));
+        => DeleteOn(Mapping, where).Bind(body => Connected(scope, body));
 
     protected internal virtual Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode) => Refused();
 
-    protected static Fin<Func<DataConnection, IO<Seq<TRow>>>> SelectOn<TRow>(Option<Filter<TRow>> where, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order,
-        Option<int> limit) where TRow : class
-        => (where.Traverse(static filter => filter.Predicate(MappingSchema.Default)).As(),
+    protected static Fin<Func<DataConnection, IO<Seq<TRow>>>> SelectOn<TRow>(MappingSchema mapping, Option<Filter<TRow>> where,
+        Seq<(ColumnRef<TRow> Column, SortOrder Order)> order, Option<int> limit) where TRow : class
+        => (where.Traverse(filter => filter.Predicate(mapping)).As(),
                 limit.Traverse(static count => Fault.Unless(count > 0, DataReason.Invalid, (Row: typeof(TRow), Limit: count)).Map(_ => count)).As())
             .Apply(Func<DataConnection, IO<Seq<TRow>>> (predicate, taken) => db => Statement(typeof(TRow), token => taken
                     .Fold(
@@ -149,8 +151,8 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
                 .Map(static counts => counts.Sum(static count => (long)count)),
         });
 
-    protected static Fin<Func<DataConnection, IO<long>>> UpdateOn<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates) where TRow : class
-        => (where.Predicate(MappingSchema.Default), updates.Traverse(static update => update.Assignment(MappingSchema.Default)).As())
+    protected static Fin<Func<DataConnection, IO<long>>> UpdateOn<TRow>(MappingSchema mapping, Filter<TRow> where, Seq<FieldUpdate<TRow>> updates) where TRow : class
+        => (where.Predicate(mapping), updates.Traverse(update => update.Assignment(mapping)).As())
             .Apply(Func<DataConnection, IO<long>> (predicate, assignments) => db => assignments.IsEmpty
                 ? IO.pure(0L)
                 : Statement(
@@ -159,8 +161,8 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
                     .Map(static count => (long)count))
             .As();
 
-    protected static Fin<Func<DataConnection, IO<long>>> DeleteOn<TRow>(Filter<TRow> where) where TRow : class
-        => where.Predicate(MappingSchema.Default).Map(Func<DataConnection, IO<long>> (predicate) => db => Statement(
+    protected static Fin<Func<DataConnection, IO<long>>> DeleteOn<TRow>(MappingSchema mapping, Filter<TRow> where) where TRow : class
+        => where.Predicate(mapping).Map(Func<DataConnection, IO<long>> (predicate) => db => Statement(
                 typeof(TRow),
                 token => db.GetTable<TRow>().Where(predicate).DeleteAsync(token))
             .Map(static count => (long)count));
