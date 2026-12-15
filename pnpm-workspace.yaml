@@ -338,13 +338,11 @@ catalog:
     '@vitejs/devtools-oxc': 0.9.2
     '@vitejs/devtools-rolldown': 0.9.2
     '@vitejs/devtools-vite': 0.9.2
-    import-without-cache: 0.4.1 # Fresh evaluation of build-time macro modules and the files they load, per transform
     lightningcss: 1.33.0 # Custom media lowering in stylesheets processed by ThemePlugin
-    magic-string: 1.5.0 # Source-mapped macro expansion in builds and the dev server alike
     miniflare: 5.20261208.1 # Local Workers runtime the Vite plugin runs, its `CorePaths` naming each local service route
-    oxc-walker: 1.1.1 # Scope-aware walks over Rolldown's ESTree, resolving macro references past shadowing
     postcss: 8.5.35
     tsdown: 0.23.10
+    unplugin-macros: 0.23.4
     vite: 8.4.3
 
     # --- [LINTING]

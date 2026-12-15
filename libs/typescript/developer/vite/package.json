@@ -20,9 +20,7 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "import-without-cache": "catalog:",
-        "magic-string": "catalog:",
-        "oxc-walker": "catalog:"
+        "unplugin-macros": "catalog:"
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",

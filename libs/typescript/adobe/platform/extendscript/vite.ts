@@ -1,7 +1,7 @@
 import { dirname } from 'node:path';
 import { checks } from '@rasm/vite/checks';
-import type { MacroContext } from '@rasm/vite/macros';
 import { Cause, Effect, Schema, Struct, UndefinedOr } from 'effect';
+import type { MacroContext } from 'unplugin-macros';
 import { build, type Plugin } from 'vite';
 import { ExtendScript } from '#/script';
 

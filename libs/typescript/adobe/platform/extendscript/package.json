@@ -32,6 +32,7 @@
         "@types/node": "catalog:",
         "@vscode/debugprotocol": "catalog:",
         "effect": "catalog:",
+        "unplugin-macros": "catalog:",
         "vite": "catalog:"
     }
 }
