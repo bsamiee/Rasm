@@ -41,8 +41,8 @@ public sealed partial class Scheme {
 
     public string FolderName => Prefix + string.Create(_value.Length, _value, static (target, source) => source.AsSpan().ReplaceAny(target, s_refused, '_'));
 
-    public Fin<FolderPath> Folder(SettingsLocation location)
-        => FolderPath.From(Path.Join(
+    public FolderPath Folder(SettingsLocation location)
+        => FolderPath.Create(Path.Join(
             location switch {
                 SettingsLocation.User { PlugIn: var plugIn } => plugIn.SettingsDirectory,
                 SettingsLocation.AllUsers { PlugIn: var plugIn } => plugIn.SettingsDirectoryAllUsers,

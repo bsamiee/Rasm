@@ -213,14 +213,14 @@ public sealed class SkinBody {
 
     private IO<InterfaceControl> Shown(Func<SkinLoad, View> view)
         => from control in use(static () => new InterfaceControl(TimeProvider.System))
-           from store in use(Store<SkinLoad>.Open(new StateSource<SkinLoad>(
+           from store in use(Store.Open(new StateSource<SkinLoad>(
                _load.ValueIO.Map(static load => Seq(load)),
                HostEvent.Of(_load).Signal.Source,
                commit => _load.ValueIO.Bind(load => IO.lift(commit.Change(load))).Bind(next => _load.SwapIO(_ => next)).Map(static _ => unit))))
            from session in control.Show(
                store,
                StateSource.Held(new SessionLayout(new Key.Named(nameof(SkinBody)))),
-               new Interface<SkinLoad>(new Tool<SkinLoad>(nameof(SkinBody), new Group<SkinLoad>(Row<SkinLoad>.Show(nameof(SkinBody), view)))))
+               new Interface<SkinLoad>(new Tool<SkinLoad>(nameof(SkinBody), new Group<SkinLoad>(Row.Show(nameof(SkinBody), view)))))
            select control;
 
     private static IO<Unit> Placed(Window window, Control content)

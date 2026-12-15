@@ -1,4 +1,3 @@
-using Rasm.Data.Files;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents.Host;
@@ -26,7 +25,7 @@ public sealed record PlugInDefinition {
     public Option<PlugInLoadTime> LoadTime { get; init; }
     public Option<LicenseDefinition> License { get; init; }
     public Seq<PlugInReference> Dependencies { get; init; }
-    public Seq<FolderPath> AssemblyFolders { get; init; }
+    public Seq<string> AssemblyFolders { get; init; }
     public Seq<CommandDefinition> Commands { get; init; }
     public Seq<HostView> Views { get; init; }
     public Option<RuiFile> Toolbars { get; init; }

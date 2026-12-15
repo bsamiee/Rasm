@@ -55,7 +55,7 @@ public sealed class RenderBody {
     // --- [RENDERING]
 
     public OptionsDialogPage? RenderOptionsDialogPage(RhinoDoc doc)
-        => Session.Run(_definition.RenderPage.Traverse(page => ViewCatalog.Page(page, new RowScope(page.Identity, Some(doc), new CommitMode.Immediate()))).As().Map(static page => page.Bind(static inner => inner)))
+        => Session.Run(_definition.RenderPage.Map(page => ViewCatalog.Page(page, new RowScope(page.Identity, Some(doc), new CommitMode.Immediate()))).IfNone(IO.pure(Option<OptionsDialogPage>.None)))
             .IfFail(Option<OptionsDialogPage>.None)
             .ValueUnsafe();
 
@@ -69,7 +69,7 @@ public sealed class RenderBody {
         }), fastPreview);
 
     private Result Rendered(RhinoDoc doc, RunMode mode, RenderStart start, bool preview)
-        => Session.Run(EnginePipeline.Render(doc, _definition.Engine, start, mode, preview).Map(static rendered => rendered.Command), $"{nameof(RenderPlugIn)}.{nameof(Render)}")
+        => Session.Run(EnginePipeline.Start(doc, _definition.Engine, start, mode, preview).Map(static _ => unit).ToResult(), $"{nameof(RenderPlugIn)}.{nameof(Render)}")
             .IfFail(Result.Failure);
 
     public bool SupportsFeature(RenderPlugIn.RenderFeature feature) => feature is RenderPlugIn.RenderFeature.RenderBlowup || _definition.Features.Contains(feature);

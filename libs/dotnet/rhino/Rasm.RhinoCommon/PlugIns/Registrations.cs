@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Engines;
 using Rhino.Display;
@@ -47,8 +48,10 @@ public static class Registrations {
         new(typeof(RenderContent), static (plugIn, scanned) => IO.lift(() => RenderContent.RegisterContent(scanned, plugIn.Id)).Map(static _ => unit)),
         new(typeof(PostEffect), static (plugIn, scanned) => IO.lift(() => PostEffect.RegisterPostEffect(scanned, plugIn.Id)).Map(static _ => unit)),
         new(typeof(RenderMeshProvider), static (plugIn, scanned) => IO.lift(() => RenderMeshProvider.RegisterProviders(scanned, plugIn))),
-        new(typeof(RealtimeEngine<>), static (_, scanned) => Each(scanned, typeof(RealtimeEngine<>), static type => IO.lift(() => Conversions.Cast<IO<Unit>>(
-            typeof(Registrations).GetMethod(nameof(Engine), BindingFlags.NonPublic | BindingFlags.Static)!.MakeGenericMethod(type).Invoke(obj: null, parameters: null), type))
+        new(typeof(RealtimeEngine<>), static (_, scanned) => Each(scanned, typeof(RealtimeEngine<>), static type => IO.lift(() =>
+            Optional(typeof(RealtimeEngine<>).MakeGenericType(type).GetMethod(nameof(RealtimeEngine<>.Register), Type.EmptyTypes))
+                .ToFin(Fault.Of(RhinoReason.Missing, type))
+                .Bind(register => Conversions.Cast<IO<Unit>>(register.Invoke(obj: null, parameters: null), type)))
             .Bind(static register => register))),
         new(typeof(LightManagerSupport), static (plugIn, scanned) => IO.lift(() => LightManagerSupport.RegisterProviders(scanned, plugIn.Id))),
         new(typeof(UICommand), static (plugIn, scanned) => IO.lift(() => UICommand.RegisterRdkUICommand(scanned, plugIn.Id)).Map(static _ => unit)),
@@ -80,8 +83,6 @@ public static class Registrations {
             _ when type == root => true,
             _ => Derives(type.BaseType, root),
         };
-
-    private static IO<Unit> Engine<TSelf>() where TSelf : RealtimeEngine<TSelf>, IDefined<RealtimeDefinition> => RealtimeEngine<TSelf>.Register();
 
     // --- [HOST_MEMBERS]
 

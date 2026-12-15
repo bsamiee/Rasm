@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Reflection;
+using Rasm.Data.Files;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -150,7 +151,9 @@ public sealed class PlugInBody {
         => from realized in Telemetry.Realized
            from licensed in _definition.License.Traverse(Licensing.Request).As()
            from dependencies in _definition.Dependencies.MapM(static plugIn => InstalledPlugIns.Load(plugIn, new LoadOptions()))
-           from folders in IO.lift(() => _definition.AssemblyFolders.Iter(static folder => AssemblyResolver.AddSearchFolder(folder.To())))
+           from body in IO.lift(() => Conversions.Required(Path.GetDirectoryName(_assembly.Location)))
+           from folders in IO.lift(_definition.AssemblyFolders.Traverse(folder => FolderPath.From(Path.GetFullPath(folder, body))).As())
+           from searched in IO.lift(() => folders.Iter(static folder => AssemblyResolver.AddSearchFolder(folder.To())))
            from registered in Registrations.Register(_host, _assembly)
            from endpoints in ComputeEndpoint.Registered(_definition.Endpoints)
            from views in ViewCatalog.Load(_catalog)
@@ -158,7 +161,8 @@ public sealed class PlugInBody {
            from effects in EffectList.Following
            from modes in _definition.Modes.Traverse(DisplayModes.Declared).As()
            from themes in when(!_definition.Themes.IsEmpty, RhinoTheme.Following(_definition.Themes)).As()
-           from schemes in _definition.Schemes(Scheme.Current).Applied(Scheme.Current, _definition.Toolbars, _assembly)
+           from scheme in IO.lift(static () => Scheme.Current)
+           from schemes in _definition.Schemes(scheme).Applied(scheme, _definition.Toolbars, _assembly)
            from loaded in _definition.Load.MapM(identity)
            select unit;
 
@@ -166,9 +170,10 @@ public sealed class PlugInBody {
 
     public void CreateCommands()
         => ignore(Session.Run(Products.Each(_definition.Commands.Map((definition, index) =>
-            from command in IO.lift(definition.Realized())
-            from registered in IO.lift(Fault.Unless(_members.RegisterCommand(command), RhinoReason.Declined, definition.EnglishName, index))
-            select definition.Configured(command)))));
+            from command in IO.lift(definition.Realized)
+            from registered in IO.lift(() => Fault.Unless(_members.RegisterCommand(command), RhinoReason.Declined, definition.EnglishName, index))
+            from configured in IO.lift(() => definition.Configured(command))
+            select unit))));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
