@@ -13,21 +13,15 @@ Plugin rules, globs, metadata, `targetDefaults`, and what Nx does with each:
 - `nx affected -t build check test` includes consumers. TypeScript `build` emits declarations and `check` runs no-emit programs and package checkers
 - Editor suggestions require the TypeScript language service
 - Nx resolves workspace-plugin executors from source outside `node_modules`, so `executors.json` keeps published `./dist` paths with no setup build
-- `@rasm/nx-typescript` `nx-release-publish` runs `<manager> publish --tag {args.distTag} {args.file}` over a publishable manifest's `pack` tarball
 - Nx's `package-json` plugin adds `@nx/js:release-publish` to non-private manifests, and a row naming another executor replaces the inferred target
 - `targetDefaults["@nx/js:release-publish"]` restamps executor `@rasm/nx:release-publish` with `dependsOn: ["..."]` as a merge guard
 - Projects carry only `release` (versioned projects) and `docker` (container consumers) as unqualified tags
 - OS, technology, host, and engine facts live in project `metadata` (`platforms`, `technologies`, `host`, `engines`)
 - Plugin globs match only project marker files, and plugins read side files inside `createNodes` and hash them into their cache key
+- Graph plugins parse manifests and project files in TypeScript, and start a toolchain only for facts its evaluation alone decides
+- `@rasm/nx/plugin` and `@rasm/nx/evaluate` hold graph-time code, and `@rasm/nx/workspace` holds paths, files, and data executors read
 - Inferred targets hold one configuration on every machine of a platform, as Nx hashes every target of a project into each of its tasks
 - Changed files matching a `createNodes` glob reconfigure their owner (`rasm` if unowned); deleted or renamed matches select every task
-- `Plugin.readTsconfigEmit` of `@rasm/nx/plugin` walks `extends` and local `references` for every plugin reading TypeScript emit
-- `@rasm/nx/plugin` and `@rasm/nx/evaluate` hold graph-time code (import tracing, tsconfig walks, input joins, config evaluation), and `@rasm/nx/workspace` holds the paths, files, and data executors read
-- Graph plugins parse project metadata in pure TypeScript where possible (`@rasm/nx-typescript` `Tsconfig`, `@rasm/nx-rust` `CargoConfig`, `@rasm/nx-swift` `XcodeProject`, `@rasm/nx-rhino` MSBuild XML) to avoid spawning language toolchains during graph construction
-- `@rasm/nx-metal` infers macOS Metal static analysis (`check--metal`) and shader benchmarks from `metal.cfg` and `Package.swift` manifests
-- `@rasm/nx-rhino` infers Rhino `.rhp`/`.gha` packaging and Yak publishing directly from `.csproj` XML and `Directory.Build.props` without spawning MSBuild
-- `@rasm/benchmark` (`libs/typescript/developer/benchmark`) provides shared benchmark suites, paired `--base-ref` ABBA gating, baselines, and ledger records consumed by ecosystem plugins and `tests/benchmarks/`
-- `@rasm/nx-typescript` infers Worker binding types from `cloudflare.config.*` through the Cloudflare SDK
 - `@rasm/nx-dotnet` reads paths, configurations, and project kinds from MSBuild evaluation, and settings every build needs stay in MSBuild files
 - .NET builds pass only switches with no property form (`-check`, `-mt`, `-bl`), a failed task keeps `<ArtifactsPath>/logs/<task>.binlog`
 - C++ projects join graph creation after `configure`; `check--cpp` fails when a project joins late so the next run selects its tasks
@@ -36,8 +30,9 @@ Plugin rules, globs, metadata, `targetDefaults`, and what Nx does with each:
 - `targetDefaults` rows accept `filter.projects` (`tag:release`, `tag:docker`) and merge into inferred targets without creating missing ones
 - Configuration options merge over target defaults, and outputs vary per configuration only through `{options.<name>}`
 - Add custom runners to `dependsOn` for `test` or `bench` while preserving inferred dependencies with `"..."`
-- `dependsOn` entries naming projects that lack the target, or self/`^<target>` entries naming nonexistent workspace targets, fail conformance; Nx skips a self or `^<target>` entry only when its project or dependency omits a target that exists elsewhere
-- Conformance rules under `tools/conformance/<rule>/rule.ts` load directly via Node's native TypeScript type stripping once `nx.json` `conformance.rules` lists them, refuse invalid task/cache combinations (`continuous: true` with `cache: true` or `parallelism: false`, cached `build`/`pack` without outputs, unaligned `catalog:` groups, broken plugin executor/generator schemas), and apply safe deterministic fixes (`exports` ordering, redundant `tsconfig` fields, leaf clean/noop `inputs: []`) via `nx conformance` fix generators
+- Nx skips a self or `^<target>` `dependsOn` entry whose project omits the target, and conformance refuses one no project declares
+- Conformance refuses a `dependsOn` entry whose named projects all lack its target
+- Conformance rules sit in `tools/conformance/<rule>/rule.ts`, which Node loads by type stripping once `nx.json` `conformance.rules` lists them
 
 ## [02]-[HASHING]
 
@@ -90,7 +85,7 @@ Task scheduling:
 
 Remote cache clients and machine-sharing inputs:
 - Nx reads `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`, which Forge sets on workstations
-- CI reads the server from an Actions variable Pulumi sets from Forge's inventory, with a read-write token on `main` pushes and `NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY=true` elsewhere
+- CI reads the server from an Actions variable Pulumi sets, writing on `main` pushes and setting `NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY` elsewhere
 - .NET, Vitest, and Playwright targets omit `CI` from inputs because builds normalize paths, forbid `.only`, and disable snapshot writes everywhere
 - Vitest, Playwright `pack`, Cargo (`rustc -vV`), and Python targets hash platform, keeping Linux, macOS, and Windows caches isolated
 - Swift targets hash compiler version, SDK build, and platform rather than `swift --version` macOS build strings

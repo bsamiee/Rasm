@@ -44,6 +44,7 @@ Rasm/
 ├── pnpm-workspace.yaml       # TypeScript workspace and central package catalog
 ├── tsconfig.*                # TypeScript
 ├── vitest.config.ts          # TypeScript
+├── oxlint.config.ts          # TypeScript
 ├── .oxfmtrc.json             # TypeScript, JavaScript, and data files
 ├── pyproject.toml            # Python workspace and central package catalog
 ├── Workspace.slnx            # .NET workspace
@@ -122,16 +123,7 @@ Projects inherit versions and settings from their ecosystem root:
 Ecosystem details where a host or tool decides:
 - Host SDKs come from packages so every OS builds, checks, and packs host projects without installing the host (Unreal and native code aside)
 - Projects compiling Metal sources build only on macOS; platform-limited projects record supported OSes in `metadata.platforms`
-- `pack` places each `NativeLibrary` row's file under `runtimes/<rid>/native/` and refuses foreign runtime identifiers
-- `Directory.Build.props` sets the Rhino target framework and builds Release with embedded PDBs unless `-c debug` is requested
-- ImageSharp projects route through `Rasm.Imaging`, signed by `.config/licenses/sixlabors.lic`
-- Swift modules live in root `Package.swift` and build through scheme `Rasm-Package` of `.config/xcode/Rasm.xcworkspace`
-- `XCODE_XCCONFIG_FILE` lays `.config/xcode/xcode.xcconfig` over every Xcode target for caching, architecture, deployment target, and Metal math
-- App projects take `.config/xcode/app.xcconfig` as their configuration file
-- C++ packages use preset families `llvm`, `xcode`, and `unreal` via `.config/cmake/toolchains/`; `xcode` detects `RHINO_SDK_CPP_ROOT`
-- `Rasm.RhinoCommon` and `Rasm.Metal` bind C headers via `.config/dotnet/ClangSharp.targets`, and `.config/cmake/ports/oidn` patches OIDN Metal code
 - Forge's ClangSharp, whose patches the Windows SDK action also applies, binds `flag_enum` as `[Flags]` and escapes keyword enum members
-- Unreal plug-ins sit beside their host `.uproject` and list C++ packages built with the engine compiler in `.uplugin` `nx.packages`
 - Use `docs/DotNet.md` for any .NET project, MSBuild, NuGet, or solution file
 - Use `docs/Swift.md` for Swift and Xcode workspace files
 - Use `docs/Cpp.md` for C++ workspace files

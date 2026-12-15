@@ -71,8 +71,8 @@ jobs:
             deployment: false
         permissions: &read-contents
             contents: read
-            actions: read
-            checks: read
+            actions: read # compare-base reads the workflow of each earlier check suite
+            checks: read # compare-base reads this job's check run and earlier passes
         env:
             BLENDER_TEST_ARTIFACTS: .artifacts/blender
             JOB_PLATFORM: linux
@@ -120,7 +120,7 @@ jobs:
               uses: runs-on/cache/restore@v5.0.7
               env: *bucket
               with:
-                  key: uv-v5-${{ matrix.system }}-${{ hashFiles('uv.lock', 'libs/python/blender/uv.lock', 'pyproject.toml', '.python-version') }}
+                  key: uv-v5-${{ matrix.system }}-${{ hashFiles('uv.lock', 'libs/python/blender/uv.lock', 'pyproject.toml') }}
                   path: &uv-cache .cache/uv/cache
                   restore-keys: uv-v5-${{ matrix.system }}-
             - id: playwright
@@ -271,7 +271,7 @@ jobs:
                   persist-credentials: false
             - name: Set up Nix
               uses: $/.github/actions/nix-env
-            # The hash of the merged releases keys the build tools cache
+            # Hash of the merged releases keys the build tools cache
             - id: versions
               name: Read pinned releases
               run: |-
@@ -335,7 +335,7 @@ jobs:
               uses: runs-on/cache/restore@v5.0.7
               env: *bucket
               with:
-                  key: roslyn-v1-${{ matrix.system }}-${{ hashFiles('global.json', 'Directory.Build.props', 'Directory.Packages.props', 'products/developer/nx/dotnet/analyzer/**') }}
+                  key: roslyn-v1-${{ matrix.system }}-${{ hashFiles('global.json', 'Directory.Build.props') }}-${{ hashFiles('Directory.Packages.props', 'products/developer/nx/dotnet/analyzer/**') }}
                   path: &roslyn-state |-
                       .cache/roslyn
                       .nx/workspace-data/dotnet-analyzer.stamp
@@ -488,7 +488,9 @@ jobs:
             - id: engines
               name: Read declared engines
               run: |-
-                  NX_DISABLE_PLUGINS="$(jq -nr -L .github 'include "ci"; disable_for($ENV.NX_PLUGINS | fromjson)')" nx show projects > /dev/null
+                  NX_DISABLE_PLUGINS="$(jq -nr -L .github 'include "ci"; disable_for($ENV.NX_PLUGINS | fromjson)')"
+                  export NX_DISABLE_PLUGINS
+                  nx show projects > /dev/null
                   jq -r -L .github 'include "ci"; engines' .nx/workspace-data/project-graph.json >> "${GITHUB_OUTPUT}"
 
     unreal:

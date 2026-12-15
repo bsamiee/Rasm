@@ -23,7 +23,7 @@ runs:
                       -f head="${GITHUB_SHA}" -f job="${job}" ${1:+-f "cursor=$1"} --jq '
                           .data.repository.object.history
                           | first(
-                              (.nodes[] | select(.oid != $ENV.GITHUB_SHA and any(.checkSuites.nodes[]; .checkRuns.totalCount > 0 and .workflowRun.event != "pull_request" and .workflowRun.workflow.name == $ENV.GITHUB_WORKFLOW)) | .oid),
+                              (.nodes[] | select(.oid != env.GITHUB_SHA and any(.checkSuites.nodes[]; .checkRuns.totalCount > 0 and .workflowRun.event != "pull_request" and .workflowRun.workflow.name == env.GITHUB_WORKFLOW)) | .oid),
                               (.pageInfo | select(.hasNextPage) | "after=\(.endCursor)"))')
                   case ${page} in
                       after=*) pass "${page#after=}" ;;
@@ -37,4 +37,5 @@ runs:
                       base=$(pass)
                       ;;
               esac
-              printf 'NX_BASE=%s\nNX_HEAD=%s\n' "${base:-$(git rev-list --max-parents=0 HEAD | tail -n 1)}" "${GITHUB_SHA}" >> "${GITHUB_ENV}"
+              [[ -n ${base} ]] || base=$(git rev-list --max-parents=0 HEAD | tail -n 1)
+              printf 'NX_BASE=%s\nNX_HEAD=%s\n' "${base}" "${GITHUB_SHA}" >> "${GITHUB_ENV}"

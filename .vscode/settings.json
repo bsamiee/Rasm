@@ -27,17 +27,17 @@
 
     "explorer.fileNesting.patterns": {
         "*.csproj": "AnalyzerReleases.*.md, packages*.lock.json",
+        "*.nix": "${capture}.lock",
         "*.props": "${capture}.targets",
         "*.py": "${capture}.py.lock",
-        "*.toml": "${capture}.lock",
         ".gitignore": ".git*",
-        "Cargo.toml": "rust-toolchain.toml",
+        "Cargo.toml": "Cargo.lock, rust-toolchain.toml",
         "ClangSharp.targets": "ClangSharp.*",
         "CLAUDE.md": "AGENTS.md",
         "clippy.toml": "nextest.toml, rustfmt.toml",
         "CMakeLists.txt": "*.cmake, .clang*, CMake*.json, vcpkg*.json",
         "Directory.Build.props": "*.csproj, *.slnx, Directory.*, global.json, NuGet.config",
-        "hk.pkl": "*.config.ts, .globalconfig, jscpd.json, pmd.xml, ryl.toml, swift*",
+        "hk.pkl": "*.config.ts, jscpd.json, metal.cfg, pmd.xml, pnpmfile.mjs, PSScriptAnalyzerSettings.psd1, ryl.toml, swift*",
         "nx.json": ".editorconfig, sgconfig.yml",
         "package.json": "*-lock.json, *-lock.yaml, *.config.ts, .oxfmtrc.json, executors.json, generators.json, manifest.json, pnpm-workspace.yaml, tsconfig*.json",
         "Package.swift": "Package.resolved",
@@ -176,7 +176,7 @@
 
     "yaml.schemas": {
         "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/bash_rule.json": ["tools/ast-grep/{rules,utils}/bash/**"],
-        "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/cpp_rule.json": ["tools/ast-grep/rules/cpp/**"],
+        "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/cpp_rule.json": ["tools/ast-grep/rules/{cpp,metal}/**"],
         "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/java_rule.json": ["tools/ast-grep/rules/java/**"],
         "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/json_rule.json": ["tools/ast-grep/rules/json/**"],
         "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/project.json": ["sgconfig.yml"],

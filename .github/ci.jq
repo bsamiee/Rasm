@@ -75,7 +75,7 @@ def ansi_counts: map(select(.count > 0) | . as {$state} | "\(.count) \(.state)" 
 
 # --- [TASKS]
 
-def disable_for($nx_plugins): [$nx::nx[0].plugins[] | (strings // .plugin) | scan("^@rasm/nx-(.+)")[]] | unique - ["workspace"] - $nx_plugins | join(",");
+def disable_for($nx_plugins): [$nx::nx[0].plugins[] | (strings // .plugin) | scan("^(?:@[^/]+/)?nx-(.+)$")[]] | unique - ["workspace"] - $nx_plugins | join(",");
 
 def qualified($selection):
     ($ENV.JOB_PLATFORM // error("Missing job platform")) as $platform

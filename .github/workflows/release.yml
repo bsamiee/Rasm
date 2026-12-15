@@ -55,7 +55,7 @@ jobs:
             name: release
             deployment: false
         permissions:
-            contents: write
+            contents: write # Release commit, tags, and draft releases
         outputs:
             browser: ${{ steps.release.outputs.browser }}
             commit: ${{ steps.release.outputs.commit }}
@@ -149,8 +149,8 @@ jobs:
         timeout-minutes: 60
         environment: *release
         permissions:
-            contents: write
-            id-token: write
+            contents: write # Release asset uploads
+            id-token: write # Chrome Web Store workload identity federation
         env:
             ATTACH: ${{ fromJSON(needs.version.outputs.browser).attach }}
             PUBLISH: ${{ fromJSON(needs.version.outputs.browser).publish }}
@@ -257,9 +257,9 @@ jobs:
         timeout-minutes: 120
         environment: *release
         permissions:
-            contents: write
-            actions: read
-            id-token: write
+            contents: write # Release asset uploads
+            actions: read # Retained package artifacts of earlier attempts
+            id-token: write # NuGet and crates.io trusted publishing
         env:
             ATTACH: ${{ fromJSON(needs.version.outputs.packages).attach }}
             PUBLISH: ${{ fromJSON(needs.version.outputs.packages).publish }}
@@ -429,7 +429,7 @@ jobs:
         timeout-minutes: 120
         environment: *release
         permissions:
-            contents: write
+            contents: write # Release asset uploads
         container:
             image: ghcr.io/epicgames/unreal-engine:dev-slim-${{ matrix.engine }}
             credentials:
@@ -479,9 +479,9 @@ jobs:
         timeout-minutes: 10
         environment: *release
         permissions:
-            contents: write
-            id-token: write
-            attestations: write
+            contents: write # Draft releases published
+            id-token: write # Sigstore signing identity
+            attestations: write # Asset attestations
         env:
             GH_REPO: ${{ github.repository }}
             GH_TOKEN: ${{ github.token }}

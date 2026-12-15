@@ -264,7 +264,8 @@ Remaining file kinds hold one checker each:
 |  [04]   | Markdown        | `prose` script, `ryl` over front matter | `.config/ryl.toml` `[files].markdown`        |
 |  [05]   | Pkl             | `pkl-format`, `hk validate`             | None                                         |
 |  [06]   | Workflows       | `jactionlint`                           | `.github/jactionlint.yaml`                   |
-|  [07]   | Paths and modes | `hk` builtins, path name steps          | `.config/hk.pkl` `lint` profile              |
+|  [07]   | Nix             | `nixfmt`                                | None                                         |
+|  [08]   | Paths and modes | `hk` builtins, path name steps          | `.config/hk.pkl` `lint` profile              |
 
 ## [05]-[RUNNERS]
 
@@ -283,7 +284,7 @@ Placement:
 - Formatters and checkers reading one file are `hk` steps alone
 - Checkers reading a built dependency, a package archive, or the project graph are Nx targets alone
 - Linters reading types run in both: `hk` over changed files outside CI, Nx over every file of an affected project
-- Step `tsc` asks `nx affected` for `build--tsc` and `check--tsc` on changed projects and their consumers. Nx includes their required dependencies.
+- Step `tsc` asks `nx affected` for `build--tsc` and `check--tsc` on changed projects and their consumers. Nx includes their required dependencies
 
 `hk` steps share one form:
 - Each step sits under one CI profile, and steps under `local` (`oxlint`, `tsc`, `metal`) run outside profile `ci`, as Nx `check` owns them in CI
