@@ -84,9 +84,8 @@ internal sealed class Sweep {
     private readonly Vector2[] _at;
 
     internal Sweep(Seq<Vector2> points) {
-        _order = [.. Enumerable.Range(0, points.Count).Where(index => float.IsFinite(points[index].X))];
+        _order = [.. Enumerable.Range(0, points.Count).Where(index => float.IsFinite(points[index].X)).OrderBy(index => points[index].X)];
         _across = System.Array.ConvertAll(_order, index => points[index].X);
-        System.Array.Sort(_across, _order);
         _at = System.Array.ConvertAll(_order, index => points[index]);
     }
 

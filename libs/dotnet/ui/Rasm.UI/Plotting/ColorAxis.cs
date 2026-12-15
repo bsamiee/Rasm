@@ -10,8 +10,6 @@ namespace Rasm.UI.Plotting;
 public sealed record ColorAxis(Axis Axis, ColorRamp Ramp) {
     public Option<Bound<AxisRange>> Filter { get; init; }
 
-    internal Option<ColorValue> Threshold(float value) => Ramp.Valued(Axis.Fraction(value));
-
     internal static DataSeries Series(Option<ColorAxis> color, uint ordinal, Option<ColorValue> fixedColor, Option<double> value)
         => new(ordinal) { Color = fixedColor, Value = value.Map(held => color.Map(axis => (double)axis.Axis.Fraction((float)held)).IfNone(held)) };
 
