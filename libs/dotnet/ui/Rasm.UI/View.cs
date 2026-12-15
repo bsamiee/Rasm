@@ -126,11 +126,14 @@ public closed record View {
         public Option<Baseline> Baseline { get; init; }
     }
 
-    public sealed record Grid(Tracks Columns, params Seq<Seq<View>> Rows) : View;
+    public sealed record Grid(Tracks Columns, params Seq<Seq<View>> Rows) : View {
+        public UnitPoint Align { get; init; } = UnitPoint.Start;
+    }
 
     public sealed record List(PhysicalAxis Axis, Seq<Key> Keys, Func<Key, View> Element) : View {
         public Option<Length> Extent { get; init; }
         public Option<Tracks> Across { get; init; }
+        public UnitPoint Align { get; init; } = UnitPoint.Start;
         public StyleRole Rows { get; init; } = StyleRole.ListRow;
     }
 
@@ -138,7 +141,9 @@ public closed record View {
         public ScrollRules Rules { get; init; } = new();
     }
 
-    public sealed record Layers(params Seq<View> Views) : View;
+    public sealed record Layers(params Seq<View> Views) : View {
+        public UnitPoint Align { get; init; } = UnitPoint.Start;
+    }
 
     public sealed record Fitted(View First, params Seq<View> Others) : View {
         public Option<PhysicalAxis> Along { get; init; }
@@ -146,6 +151,7 @@ public closed record View {
 
     public sealed record Overflowing(PhysicalAxis Axis, Seq<View> Views, Func<Seq<Key>, View> Rest) : View {
         public CollapseEnd From { get; init; } = CollapseEnd.End;
+        public UnitPoint Align { get; init; } = UnitPoint.Start;
         public HashSet<Key> Kept { get; init; }
     }
 
@@ -189,6 +195,7 @@ public closed record View {
 
 public readonly record struct Pinned(Vector2 At, View View) {
     public Option<Vector2> Span { get; init; }
+    public UnitPoint Align { get; init; } = UnitPoint.Start;
 }
 
 public sealed record ScrollRules {
@@ -202,6 +209,7 @@ public sealed record TextLayout {
     public Option<float> MaxHeight { get; init; }
     public Fraction Truncation { get; init; } = Fraction.MaxValue;
     public TextAlignment Alignment { get; init; } = TextAlignment.Auto;
+    public Fraction VerticalAlignment { get; init; }
     public Option<string> Placeholder { get; init; }
 }
 

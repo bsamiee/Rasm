@@ -419,7 +419,7 @@ internal static partial class Layouts {
                 (Room: available, Layout: Arranged(available)),
                 horizontal: static held => Settled(Wrapped(held.Room, held.Layout)),
                 vertical: static held => held.Layout switch {
-                    LayoutNode.Text text => text with { Origin = text.ContentBox.Location },
+                    LayoutNode.Text { ContentBox: var box } text => text with { Origin = new SKPoint(box.Left, box.Top + float.Max(0f, box.Height - text.Typeset.Size.Height) * (float)text.Written.Layout.VerticalAlignment) },
                     LayoutNode.Box box => box,
                 });
         });
@@ -458,9 +458,7 @@ internal static partial class Layouts {
             View.Grid grid => Shown(available.Layout, Lattice.Of(available.Layout, grid).Guttered(available)),
             View.List list => Shown(available.Layout, Listed(available.Layout, list).Arranged(available)),
             View.Scroll scroll => Scroller.Arranged(available, scroll),
-            View.Layers layers => Shown(available.Layout, available.Layout.Members.Match(
-                Empty: static () => Seq<LayoutNode>(),
-                Tail: (first, rest) => Filled(available, first).Cons(rest.Map(member => Aligned(available, member, available.Start, available.Space, available.Along.Of(layers.Align)))).Strict())),
+            View.Layers layers => Layered(available, layers),
             View.Fitted fitted => Chosen(available, fitted),
             View.Overflowing overflowing => Collapsed(available, overflowing),
             View.Plotted plotted => Gutter.Plot(available with { Pass = available.Pass with { Mirrors = false } }, plotted),

@@ -14,7 +14,7 @@ internal static partial class Layouts {
         return new(layout, list.Axis, (list.Keys.Count + perLine - 1) / perLine,
             Some(list.Extent.Map(extent => layout.Cascade.Theme[extent]).IfNone(() => layout.Within(list.Rows)[StyleLength.Extent])),
             Lattice.Sizes(across, perLine),
-            layout.Members.Zip(layout.Ordinals.Map(ordinal => int.DivRem(ordinal, perLine)), static (member, at) => (Line: at.Quotient, Track: at.Remainder, Down: 1, Across: 1, Layout: member)));
+            layout.Members.Zip(layout.Ordinals.Map(ordinal => int.DivRem(ordinal, perLine)), static (member, at) => new Lattice.Cell(at.Quotient, at.Remainder, member))) { Align = list.Align };
     }
 
     internal static Seq<(Key Key, int Index)> Visible(LayoutPass pass, LayoutNode layout, View.List list) {

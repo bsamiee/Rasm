@@ -89,8 +89,8 @@ internal static partial class Layouts {
 
     // --- [LAYERS]
 
-    private static LayoutNode Layered(AvailableSpace available, UnitPoint align)
-        => Shown(available.Layout, (available.Layout.Members.Take(1).Map(first => Filled(available, first)) + Across(available, available.Layout.Members.Tail, None, available.Along.Of(align))).Strict());
+    private static LayoutNode Layered(AvailableSpace available, View.Layers layers)
+        => Shown(available.Layout, (available.Layout.Members.Take(1).Map(first => Filled(available, first)) + Across(available, available.Layout.Members.Tail, None, available.Along.Of(layers.Align))).Strict());
 
     // --- [PINS]
 
