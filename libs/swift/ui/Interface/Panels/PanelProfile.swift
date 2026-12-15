@@ -17,6 +17,11 @@ public enum NotchPresentation: Equatable, Sendable {
     case onHover
 }
 
+public enum PanelSizing: Equatable, Sendable {
+    case fitted
+    case tallest
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct SurfaceCornerRadii: Equatable, Sendable {
@@ -112,6 +117,7 @@ public struct PanelDismissalPolicy: Equatable, Sendable {
 
 public struct PanelProfile: Equatable, Sendable {
     public static let popover = Self(archetype: .popover)
+    public static let menuBar = Self(archetype: .popover, allowsPinning: true)
     public static let launcher = Self(
         archetype: .launcher, level: .floating, collectionPolicy: [.moveToActiveSpace, .fullScreenAuxiliary, .transient], activatesApplication: true, allowsMainWindow: true, usesFirstMouse: false,
         allowsInactiveToolTips: false, prefersMouseMovedEvents: false)
@@ -153,6 +159,20 @@ public struct PanelProfile: Equatable, Sendable {
     public var chrome = PanelChromeConfiguration()
     public var motionPolicy = MotionPolicy.system
     public var dismissal = PanelDismissalPolicy()
+    public var allowsPinning = false
+    public var sizing: PanelSizing = .fitted
     public var notchPresentation: NotchPresentation = .expanded
     public var sharingType: NSWindow.SharingType = .readOnly
+
+    public var pinned: Self {
+        var profile = self
+        profile.level = NSWindow.Level(min(level.rawValue, NSWindow.Level.floating.rawValue))
+        profile.collectionPolicy = collectionPolicy.subtracting([.transient, .stationary]).union(.managed)
+        profile.hidesOnDeactivate = false
+        profile.dismissal.dismissOnResignKey = false
+        profile.dismissal.dismissOnOutsideClick = false
+        return profile
+    }
+
+    var styleMask: NSWindow.StyleMask { isNonactivating ? [.borderless, .nonactivatingPanel] : [.borderless] }
 }

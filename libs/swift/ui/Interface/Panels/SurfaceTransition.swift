@@ -84,6 +84,13 @@ package struct SurfaceTransitionSample: Equatable, Sendable {
         }
     }
 
+    func stage(_ window: NSWindow, for configuration: SurfaceTransitionConfiguration) {
+        switch active?.window {
+        case let current? where current === window: break
+        default: window.alphaValue = configuration.openDuration > 0 ? 0 : 1
+        }
+    }
+
     func animate(window: NSWindow, phase: SurfaceTransitionPhase, configuration: SurfaceTransitionConfiguration, anchorAtTop: Bool = false, onComplete: (@MainActor () -> Void)? = nil) {
         let interruption = active.flatMap { transition in transition.window === window ? SurfaceTransitionSample(opacity: window.alphaValue, scale: transition.scale) : nil }
         cancel()

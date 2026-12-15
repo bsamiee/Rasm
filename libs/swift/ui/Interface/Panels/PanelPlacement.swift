@@ -313,6 +313,16 @@ public enum PanelPlacement: Equatable, Sendable {
         return fitting(in: fittingBounds, scale: scale) { alignedFrame(size: $0, anchorPoint: point, alignment: alignment) }
     }
 
+    static func detached(_ frame: CGRect, availableSize: CGSize?) -> Fitting {
+        let screen = targetScreen(for: frame, in: NSScreen.screens, fallback: nil)
+        let (visible, scale) = screenMetrics(for: screen)
+        let bounds = screen?.frame.intersects(frame) == true ? visible.union(frame) : visible
+        let limit = availableSize.map { size in CGSize(width: min(size.width, visible.width), height: min(size.height, visible.height)) } ?? visible.size
+        return Fitting(availableSize: limit) { size in
+            DisplayFrame.clampedRect(CGRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height), to: bounds).pixelAligned(scale: scale)
+        }
+    }
+
     static func resolveAnchored(anchorRect: CGRect, size: CGSize, edge: Edge, margin: CGFloat, flipIfOverflow: Bool, visibleBounds: CGRect, constrained: Bool = true) -> CGRect {
         let primary = edge.candidateFrame(anchorRect: anchorRect, size: size, margin: margin)
         let alternate = edge.opposite.candidateFrame(anchorRect: anchorRect, size: size, margin: margin)
