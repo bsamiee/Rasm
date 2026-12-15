@@ -41,7 +41,7 @@ curl -fsS -o /dev/null -w '%{redirect_url}' --get --data-urlencode 'slug=rhino-f
 
 - Slugs end in `latest`, `latest/rc`, or `wip` after the major
 - Pinned Windows builds install with no slug from `https://files.mcneel.com/dujour/exe/<yyyymmdd>/rhino_<build>.exe`
-- `<yyyymmdd>` follows the third field of `RhinoSdkBuild` in `yyddd` form. The package `9.3.26342.14001-rc` selects `20261208/rhino_9.3.26342.14001.exe`
+- `<yyyymmdd>` follows the Windows build’s third field in `yyddd` form. The installer for `9.4.26348.14001` lives at `20261214/rhino_9.4.26348.14001.exe`. Mac installers can have a different fourth field for the same daily build
 
 Linux installs from McNeel's apt repository:
 

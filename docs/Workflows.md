@@ -30,7 +30,7 @@ Runner setup follows the toolchain each job uses.
 - Windows toolchain setup installs Node, pnpm, and .NET, the frozen pnpm workspace, and `node_modules/.bin` on PATH before task selection
 - Windows build tools (LLVM, ClangSharp, icon tools) and Rhino install after selection when tasks run, as Nx hashes tool versions on cache hits
 - One cache keyed by the pinned releases holds the Windows build tools
-- Rhino installs the exact build `RhinoSdkBuild` names, and crash dump analysis installs `dotnet-dump` only when a dump exists
+- Windows installs `RhinoWindowsBuild` from `Directory.Build.props`. McNeel ships daily installers ahead of the SDK packages. Crash dump analysis installs `dotnet-dump` only when a dump exists
 - Top-level `permissions: {}` leaves grants to jobs. Cache authentication and cloud identity use job-scoped OIDC where configured
 
 ## [03]-[CACHES]

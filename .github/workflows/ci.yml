@@ -371,8 +371,8 @@ jobs:
               name: Find Rhino installer
               if: &tasks-run ${{ steps.affected.outputs.runs != '' && env.RHINO_LICENSED == 'true' }}
               run: |-
-                  build="$(dotnet msbuild Directory.Build.props -getProperty:RhinoSdkBuild -nologo | tr -d '\r\n')"
-                  IFS=. read -r _ _ stamp _ <<< "${build:?Missing RhinoSdkBuild}"
+                  build="$(dotnet msbuild Directory.Build.props -getProperty:RhinoWindowsBuild -nologo | tr -d '\r\n')"
+                  IFS=. read -r _ _ stamp _ <<< "${build:?Missing RhinoWindowsBuild}"
                   # McNeel files each build under the day its third field encodes as yyddd
                   day="$(date -u -d "20${stamp:0:2}-01-01 +$((10#${stamp:2} - 1)) days" +%Y%m%d)"
                   printf 'url=https://files.mcneel.com/dujour/exe/%s/rhino_%s.exe\n' "${day}" "${build}" >> "${GITHUB_OUTPUT}"

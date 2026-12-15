@@ -354,7 +354,7 @@ Change a setting:
 Upgrade:
 1. Run `nx upgrade rasm`, which moves every catalog version and range property, then rewrites every lock file
 2. Move the SDK through a Forge input update in `flake.lock`, then run the forced restore of `Workspace.slnx` for SDK-implicit packages
-3. Advance `RhinoSdkLine` once RhinoCommon, Grasshopper and Grasshopper2 share a published build. Match the host script references and run `nx upgrade rasm`. A newer desktop build can run against those references
+3. Set `RhinoWindowsBuild` to a published Windows installer at least as recent as the SDK floor. Update the `RhinoSdkLine` range when needed and run `nx upgrade rasm`. Keep RhinoCommon and both Grasshopper packages on one release in the catalog and host script
 
 Add a suite:
 1. Create `tests/<source path>/<Name>.Tests.csproj` referencing its subject and `Rasm.Testing`
