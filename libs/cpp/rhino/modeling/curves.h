@@ -35,6 +35,7 @@ typedef struct rasm_rhino_curve_offset {
     const void* surface;
     const rasm_rhino_height* _Nullable heights;
     size_t height_count;
+    double tolerance;
 } rasm_rhino_curve_offset;
 
 typedef struct rasm_rhino_curve_symmetrize {

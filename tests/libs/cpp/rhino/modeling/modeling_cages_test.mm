@@ -35,6 +35,9 @@
 #include "rhino/values/errors.h"
 #include "rhino/values/records.h"
 
+extern "C" auto TL_Begin() -> int;
+extern "C" auto TL_End() -> int;
+
 namespace {
 
 using Catch::Matchers::WithinAbs;
@@ -84,7 +87,9 @@ auto made(std::invocable<void**> auto call) -> Made {
 }
 
 auto normal_offset(const ON_Surface& surface, std::span<const rasm_rhino_height> heights) -> rasm_rhino_curve_edit {
-    return {.kind = rasm_rhino_curve_edit_kind_offset_normal, .reserved = 0U, .data = {.offset = {.surface = &surface, .heights = heights.data(), .height_count = heights.size()}}};
+    return {
+        .kind = rasm_rhino_curve_edit_kind_offset_normal, .reserved = 0U, .data = {.offset = {.surface = &surface, .heights = heights.data(), .height_count = heights.size(), .tolerance = tolerance}}
+    };
 }
 
 auto combination(std::span<const std::int32_t> vertex_marks, std::span<const std::int32_t> edge_marks) -> rasm_rhino_brep_edit {
@@ -495,15 +500,15 @@ TEST_CASE("each morph localizer restricts deformation to the region its own shap
 
 namespace {
 
-class Open_nurbs_run final : public Catch::EventListenerBase {
+class Geometry_kernel_run final : public Catch::EventListenerBase {
 public:
     using Catch::EventListenerBase::EventListenerBase;
 
-    auto testRunStarting(const Catch::TestRunInfo&) -> void override { ON::Begin(); }
+    auto testRunStarting(const Catch::TestRunInfo&) -> void override { static_cast<void>(TL_Begin()); }
 
-    auto testRunEnded(const Catch::TestRunStats&) -> void override { ON::End(); }
+    auto testRunEnded(const Catch::TestRunStats&) -> void override { static_cast<void>(TL_End()); }
 };
 
 }
 
-CATCH_REGISTER_LISTENER(Open_nurbs_run)
+CATCH_REGISTER_LISTENER(Geometry_kernel_run)

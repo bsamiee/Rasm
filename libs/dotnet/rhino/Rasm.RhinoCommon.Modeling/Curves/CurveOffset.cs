@@ -113,7 +113,7 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
                      fixed (rasm_rhino_height* first = rows) {
                          rasm_rhino_curve_edit edit = new() {
                              kind = rasm_rhino_curve_edit_kind.offset_normal,
-                             data = new() { offset = new() { surface = (void*)Interop.NativeGeometryConstPointer(surface), heights = first, height_count = (nuint)rows.Length } },
+                             data = new() { offset = new() { surface = (void*)Interop.NativeGeometryConstPointer(surface), heights = first, height_count = (nuint)rows.Length, tolerance = conditions.Tolerances.Absolute } },
                          };
                          return ModelingNative.rasm_rhino_curve_edit_apply((void*)Interop.NativeGeometryConstPointer(path), &edit, (void**)made);
                      }

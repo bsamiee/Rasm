@@ -11,6 +11,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -46,7 +47,53 @@ struct Fate_rows {
 
 // --- [EDITS]
 
-auto offset_normal(const ON_Surface& surface, const ON_NurbsCurve& curve, std::span<const rasm_rhino_height> heights) -> std::expected<std::unique_ptr<ON_Geometry>, values::Rhino_error> {
+auto lifted(const ON_Surface& surface, const ON_NurbsCurve& path, const ON_NurbsCurve& heights, double parameter) -> std::expected<ON_3dPoint, values::Rhino_error> {
+    ON_2dPoint foot{ON_2dPoint::NanPoint};
+    ON_3dPoint base;
+    ON_3dVector normal;
+    return values::require(surface.GetClosestPoint(path.PointAt(parameter), &foot.x, &foot.y) && surface.EvNormal(foot.x, foot.y, base, normal), values::Rhino_error::declined).transform([&] {
+        return base + normal * heights.PointAt(parameter).x;
+    });
+}
+
+auto offset_within(const ON_Surface& surface, ON_NurbsCurve path, const ON_NurbsCurve& heights, std::span<const rasm_rhino_height> stations, double tolerance)
+    -> std::expected<std::unique_ptr<ON_Geometry>, values::Rhino_error> {
+    return values::simple_array_of(std::views::indices(path.CVCount()), [&path](int index) { return path.GrevilleAbcissa(index); }).and_then([&](const ON_SimpleArray<double>& abscissae) {
+        std::unique_ptr<ON_NurbsCurve> offset{RhinoOffsetCurveNormal(&surface, &path, abscissae, &heights)};
+        const auto deviates = [&](auto probes) {
+            return std::ranges::fold_left(probes, std::expected<bool, values::Rhino_error>{false}, [&](std::expected<bool, values::Rhino_error> held, double parameter) {
+                return std::move(held).and_then([&](bool off) {
+                    return off ? std::expected<bool, values::Rhino_error>{true}
+                               : lifted(surface, path, heights, parameter).transform([&](const ON_3dPoint& exact) { return exact.DistanceTo(offset->PointAt(parameter)) > tolerance; });
+                });
+            });
+        };
+        return values::require(offset != nullptr, values::Rhino_error::declined)
+            .and_then([&] {
+                return values::filled(std::vector<double>(static_cast<std::size_t>(path.SpanCount()) + 1U), values::Rhino_error::failed, [&path](std::vector<double>& knots) {
+                    return path.GetSpanVector(knots.data());
+                });
+            })
+            .and_then([&](const std::vector<double>& knots) {
+                return values::traverse(knots | std::views::adjacent_transform<2>([](double start, double end) static { return ON_Interval{start, end}; }), [&](const ON_Interval& span) {
+                    return deviates(std::views::iota(1, path.Order()) | std::views::transform([&](int share) { return span.ParameterAt(static_cast<double>(share) / path.Order()); }))
+                        .and_then([&](bool off) {
+                            return off ? std::expected<bool, values::Rhino_error>{true}
+                                       : deviates(stations | std::views::transform(&rasm_rhino_height::parameter) | std::views::filter([&span](double parameter) { return span.Includes(parameter); }));
+                        })
+                        .transform([&span](bool off) { return off ? std::optional{span.Mid()} : std::nullopt; });
+                });
+            })
+            .and_then([&](const std::vector<std::optional<double>>& splits) {
+                return std::ranges::none_of(splits, &std::optional<double>::has_value) ? values::adopt(std::move(offset)) : values::each(splits | std::views::join, [&path](double middle) {
+                    return values::require(path.InsertKnot(middle, 1), values::Rhino_error::declined);
+                }).and_then([&] { return offset_within(surface, std::move(path), heights, stations, tolerance); });
+            });
+    });
+}
+
+auto offset_normal(const ON_Surface& surface, const ON_NurbsCurve& curve, std::span<const rasm_rhino_height> heights, double tolerance)
+    -> std::expected<std::unique_ptr<ON_Geometry>, values::Rhino_error> {
     const auto domain = curve.Domain();
     return values::require(!heights.empty() && std::in_range<int>(heights.size()), values::Rhino_error::out_of_range)
         .and_then([&] {
@@ -56,19 +103,13 @@ auto offset_normal(const ON_Surface& surface, const ON_NurbsCurve& curve, std::s
         })
         .and_then([&] { return values::require(curve.Dimension() == 3 && domain.Includes(heights.front().parameter) && domain.Includes(heights.back().parameter), values::Rhino_error::mismatched); })
         .and_then([&] { return values::simple_array_of(heights, [](const rasm_rhino_height& height) { return MakeRadiusSplineData{.m_t = height.parameter, .m_distance = height.distance}; }); })
-        .and_then([&](const ON_SimpleArray<MakeRadiusSplineData>& data) -> std::expected<std::unique_ptr<ON_Geometry>, values::Rhino_error> {
+        .and_then([&](const ON_SimpleArray<MakeRadiusSplineData>& data) {
             const std::unique_ptr<const ON_NurbsCurve> spline{RhinoMakeRadiusSpline(domain, data, curve.IsClosed())};
+            ON_NurbsCurve path{curve};
             return values::require(spline != nullptr, values::Rhino_error::declined)
                 .and_then([&] { return values::require(spline->Domain() == domain, values::Rhino_error::mismatched); })
-                .and_then([&] { return values::simple_array_of(heights, &rasm_rhino_height::parameter); })
-                .and_then([&](ON_SimpleArray<double> stations) {
-                    std::ranges::for_each(std::views::indices(curve.CVCount()), [&](int index) {
-                        const auto parameter = curve.GrevilleAbcissa(index);
-                        stations.Append(domain.Includes(parameter) ? 1 : 0, &parameter);
-                    });
-                    return values::require(stations.QuickSortAndRemoveDuplicates(ON_CompareIncreasing<double>), values::Rhino_error::failed).transform([&] { return std::move(stations); });
-                })
-                .and_then([&](const ON_SimpleArray<double>& stations) { return values::adopt(std::unique_ptr<ON_Geometry>{RhinoOffsetCurveNormal(&surface, &curve, stations, spline.get())}); });
+                .and_then([&] { return values::require(path.Degree() >= spline->Degree() || path.IncreaseDegree(spline->Degree()), values::Rhino_error::failed); })
+                .and_then([&] { return offset_within(surface, std::move(path), *spline, heights, tolerance); });
         });
 }
 
@@ -84,10 +125,11 @@ auto perform_edit(const ON_NurbsCurve& curve, const rasm_rhino_curve_edit& edit)
     return values::visit_enumerator(edit.kind,
         values::Overloaded{
             [&](magic_enum::enum_constant<rasm_rhino_curve_edit_kind_offset_normal>) {
-                const auto& [surface, heights, height_count] = edit.data.offset;
-                return values::build_from([&](const ON_Surface& base, std::span<const rasm_rhino_height> stations) { return offset_normal(base, curve, stations); },
+                const auto& [surface, heights, height_count, tolerance] = edit.data.offset;
+                return values::build_from([&](const ON_Surface& base, std::span<const rasm_rhino_height> stations, double accuracy) { return offset_normal(base, curve, stations, accuracy); },
                     values::as<ON_Surface>(surface),
-                    values::elements_of(heights, height_count));
+                    values::elements_of(heights, height_count),
+                    values::positive(tolerance));
             },
             [&](magic_enum::enum_constant<rasm_rhino_curve_edit_kind_symmetrize>) {
                 const auto& [plane, radius, tolerance, rotate, _] = edit.data.symmetrize;
