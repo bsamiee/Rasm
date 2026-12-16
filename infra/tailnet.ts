@@ -34,9 +34,6 @@ const configureTailnet = Effect.fnUntraced(function* ({ serverTags, tangPort, re
                         ...logins.map((src) => ({ src, accept: serverTags.flatMap((tag) => [`${tag}:22`, `${tag}:443`]) })),
                         ...serverTags.map((tag) => ({ src: tag, accept: [`${tag}:22`, `${tag}:443`, `${tag}:${tangPort}`, ...logins.map((login) => `${login}:22`)] })),
                     ],
-                    // Retire both entries together once every server reports sshEnabled false.
-                    ssh: [{ action: 'accept', src: reachers, dst: serverTags, users: ['autogroup:nonroot', 'root'] }],
-                    sshTests: [...logins, ...serverTags].map((src) => ({ src, dst: serverTags, accept: ['root'] })),
                 },
                 undefined,
                 '\t',
