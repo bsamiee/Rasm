@@ -113,7 +113,7 @@ internal sealed partial class ArchType {
                 frame.PointAt(-Strokes.Springing.Real * span, 0d)]))));
     public static readonly ArchType Elliptical = new(nameof(Elliptical), ArchFamily.Conic, "Elliptical arch: half ellipse at a chosen rise", ArchCrown.Rounded,
         new ArchProfile(new Interval(0d, double.PositiveInfinity), static rise => new ArchLine.Conic((conditions, frame, span) =>
-            new CurveForm.Elliptic(span / 2d, rise * span) { Angles = new Interval(0d, double.Pi) }.Run(conditions, new Plane(frame.Origin, -frame.XAxis, frame.YAxis)))));
+            new CurveForm.Elliptic(span / 2d, rise * span) { Angles = new Interval(0d, double.Pi) }.Run(conditions, new(frame.Origin, -frame.XAxis, frame.YAxis)))));
 
     private ArchType(string key, ArchFamily family, string help, ArchCrown crown, ArchProfile profile)
         : this(key, family, IterableNE.create(crown), IterableNE.create(1), help, _ => profile) { }

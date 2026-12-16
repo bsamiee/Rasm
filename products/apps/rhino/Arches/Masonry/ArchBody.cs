@@ -16,7 +16,7 @@ namespace Arches.Masonry;
 [ValidationError<Fault<ArchReason>>]
 internal sealed partial class Keystone : IDomains<Keystone> {
     public static Seq<DomainRule<Keystone>> Domains { get; } = [
-        DomainRule.Of(static (Keystone stone) => stone.Width, static _ => new Scale(new Dimension.Number { Suffix = "×" }).Within(0.5, 2d) with { Curve = new ScaleCurve.Log() }),
+        DomainRule.Of(static (Keystone stone) => stone.Width, static _ => new Scale(new Rasm.UI.Editing.Quantities.Dimension.Number { Suffix = "×" }).Within(0.5, 2d) with { Curve = new ScaleCurve.Log() }),
         DomainRule.Of(static (Keystone stone) => stone.Projection, static _ => Scale.Length.Above(0d)),
     ];
 
@@ -25,8 +25,7 @@ internal sealed partial class Keystone : IDomains<Keystone> {
 
     public static Keystone Default { get; } = new(1d, 0d);
 
-    public static Fin<Keystone> Validated(double width, double projection)
-        => TryCreate(width, projection, out Keystone? keystone, out Fault<ArchReason>? fault) ? keystone : fault;
+    public static Fin<Keystone> Validated(double width, double projection) => TryCreate(width, projection, out Keystone? keystone, out Fault<ArchReason>? fault) ? keystone : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref double width, ref double projection)
         => validationError = (width, projection) is ( > 0d and < double.PositiveInfinity, >= 0d and < double.PositiveInfinity)
@@ -82,6 +81,6 @@ internal sealed record ArchProportions(double Ring = 1d / 12d, double Depth = 1d
         Identity = typeof(ArchProportions),
         Presentation = new Presentation(nameof(Arches)),
         Kind = PageDialog.Options,
-        Children = [Group.Derived<ArchProportions>().In(static _ => Stored.State)],
+        Children = [Group.Derived<ArchProportions>().In(ArchesPlugIn.Clock, static _ => Stored.State)],
     };
 }

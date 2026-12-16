@@ -13,15 +13,17 @@ namespace Arches;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
+    internal static TimeProvider Clock { get; } = TimeProvider.System;
+
     public static PlugInDefinition Definition { get; } = new() {
         LoadTime = PlugInLoadTime.AtStartup,
         Views = [ArchesPanel.Interface.Panel, ArchProportions.Page],
         Commands = [ArchCommand.Definition],
         Load = [ArchesPanel.Interface.Follow],
         Toolbars = new RuiFile {
-            Containers = [new ToolbarContainer(new Presentation(nameof(Arches)), IterableNE.create(new ToolbarTab(new Toolbar(new Presentation(nameof(Arches)),
+            Containers = [new ToolbarContainer(new Presentation(nameof(Arches)), IterableNE.create(new ToolbarTab(new ToolbarDefinition(new Presentation(nameof(Arches)),
                 (PropertyItems.Of(ArchCommand.Definition, ArchCommand.Type) with {
-                    Alternate = [ArchCommand.BothSides.To(true)],
+                    Alternate = [ArchCommand.BothSides.To(value: true)],
                     Grouped = static type => new Presentation(type.Family.Key) { Caption = Item.Named(unit, type.Family).Name },
                     Presented = static type => new Presentation(type.Key) {
                         Caption = Item.Named(unit, type).Name,

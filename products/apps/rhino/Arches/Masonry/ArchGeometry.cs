@@ -13,10 +13,10 @@ namespace Arches.Masonry;
 
 internal sealed record ArchGeometry : IOperation<Arch, Shapes<GeometryBase>> {
     public IO<Shapes<GeometryBase>> Run(Conditions conditions, Arch arch)
-        => IO.lift(arch.Line).Bind(line => arch.Form.Switch(
+        => IO.lift(arch.Line).Bind(IO<Seq<GeometryBase>> (ArchLine line) => arch.Form.Switch(
                 (Conditions: conditions, Arch: arch, Line: line),
-                profile: static held => held.Line.Soffit(held.Conditions, held.Arch.Facing, held.Arch.Length).Map(static made => made.Geometry),
-                body: static held =>
+                profile: static IO<Seq<GeometryBase>> (held) => held.Line.Soffit(held.Conditions, held.Arch.Facing, held.Arch.Length).Map(static made => made.Geometry),
+                body: static IO<Seq<GeometryBase>> (held) =>
                     (from fitted in IO.lift(held.Line.Fits(held.Arch.Length, held.Arch.Body))
                      from bedding in Products.Acquired(held.Line.Bedding(held.Conditions, held.Arch.Facing, held.Arch.Length))
                      from bed in bedding.Only
@@ -31,14 +31,13 @@ internal sealed record ArchGeometry : IOperation<Arch, Shapes<GeometryBase>> {
                      from extradoses in Products.Acquired(held.Line.Extrados(held.Conditions, held.Arch.Facing, held.Arch.Length, held.Arch.Body.Ring))
                      from extrados in extradoses.Only
                      from outlines in Products.Acquired(new RailOutlines(cuts).Run(held.Conditions, (soffit, extrados)).MapFail(Bedded))
-                     from raised in held.Arch.Body.CrownRing.Traverse(height =>
-                         from lifted in Products.Acquired(held.Line.Extrados(held.Conditions, held.Arch.Facing, held.Arch.Length, height))
-                         from outer in lifted.Only
-                         from keyed in Products.Acquired(new RailOutlines(Seq(cuts[middle], cuts[middle + 1]).Map(cut => new Line(cut.From, cut.Direction, height)))
-                             .Run(held.Conditions, (soffit, outer))
-                             .MapFail(Bedded))
-                         from stone in keyed.Only
-                         select stone).As()
+                     from raised in held.Arch.Body.CrownRing.Traverse(K<IO, Curve> (double height) =>
+                         Products.Acquired(held.Line.Extrados(held.Conditions, held.Arch.Facing, held.Arch.Length, height))
+                             .Bind(static IO<Curve> (Shapes<Curve> lifted) => lifted.Only)
+                             .Bind(IO<Shapes<Curve>> (Curve outer) => Products.Acquired(new RailOutlines(Seq(cuts[middle], cuts[middle + 1]).Map(Line (Line cut) => new(cut.From, cut.Direction, height)))
+                                 .Run(held.Conditions, (soffit, outer))
+                                 .MapFail(Bedded)))
+                             .Bind(static IO<Curve> (Shapes<Curve> keyed) => keyed.Only)).As()
                      from extrusions in Products.Acquired(new ProfileExtrusion.Each(held.Arch.Span.Frame, held.Arch.Body.Depth)
                          .Run(held.Conditions, outlines.Values.Map((outline, index) => raised.Filter(_ => index == middle).IfNone(outline)).Strict()))
                      from breps in Products.Acquired(Products.Transfer(extrusions.Values.Map(extrusion =>

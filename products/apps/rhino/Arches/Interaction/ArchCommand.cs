@@ -70,7 +70,7 @@ internal static class ArchCommand {
             Preview = Some<Func<PointMove, Widget>>(move => ArchInterface.Preview(arch with { Rise = arch.Span.Rise(move.At) })),
         }, pick => IO.pure<StageStep<Placing, Arch>>(new StageStep<Placing, Arch>.Done(arch with { Rise = arch.Span.Rise(pick.Point) }))) with {
             Accepts = new() {
-                Values = [AcceptedValue<StageStep<Placing, Arch>>.Of(Property.Of(static (Arch held) => held.Rise).Domain(arch), rise =>
+                Values = [AcceptedValue.Of(Property.Of(static (Arch held) => held.Rise).Domain(arch), rise =>
                             IO.lift(arch.Risen(tolerances, rise)).Map(static StageStep<Placing, Arch> (risen) => new StageStep<Placing, Arch>.Done(risen)))],
             },
         })

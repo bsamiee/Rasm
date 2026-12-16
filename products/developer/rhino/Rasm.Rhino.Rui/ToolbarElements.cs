@@ -10,7 +10,7 @@ namespace Rasm.Rhino.Rui;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record RuiTab(Toolbar Toolbar, HostPlatforms Scope, int Index, Option<(ToolbarContainer Container, HostPlatforms Scope)> Sidebar);
+internal sealed record RuiTab(ToolbarDefinition Toolbar, HostPlatforms Scope, int Index, Option<(ToolbarContainer Container, HostPlatforms Scope)> Sidebar);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -20,10 +20,10 @@ internal static class ToolbarElements {
 
     internal static Seq<HostPlatforms> Hosts { get; } = toSeq(HostPlatforms.Items).Filter(static platform => platform != HostPlatforms.All).Strict();
 
-    internal static Option<(Toolbar Toolbar, FlyoutStyle Style)> Flyout(CommandItem<Macro> item)
+    internal static Option<(ToolbarDefinition Toolbar, FlyoutStyle Style)> Flyout(CommandItem<Macro> item)
         => item switch {
-            CommandItem<Macro>.Choice choice => (new Toolbar(choice.Presentation with { Display = None }, [choice.Members.Map<CommandItem<Macro>>(static member => member)]), FlyoutStyle.Floating),
-            CommandItem<Macro>.Menu menu => (new Toolbar(menu.Presentation with { Display = None }, menu.Groups), menu.Flyout),
+            CommandItem<Macro>.Choice choice => (new ToolbarDefinition(choice.Presentation with { Display = None }, [choice.Members.Map<CommandItem<Macro>>(static member => member)]), FlyoutStyle.Floating),
+            CommandItem<Macro>.Menu menu => (new ToolbarDefinition(menu.Presentation with { Display = None }, menu.Groups), menu.Flyout),
             CommandItem<Macro>.Run or CommandItem<Macro>.Link => None,
         };
 
@@ -41,15 +41,15 @@ internal static class ToolbarElements {
 
     // --- [CONTAINERS]
 
-    private static readonly Guid s_sidebar = new("7491ffac-ebf2-4214-bf42-d3d1e4e0f0e1");
+    private static readonly Guid s_sidebar = new(0x7491ffac, 0xebf2, 0x4214, 0xbf, 0x42, 0xd3, 0xd1, 0xe4, 0xe0, 0xf0, 0xe1);
 
     public static XElement Container(RuiDocument document, ToolbarContainer container, Seq<RuiTab> tabs, HashMap<Guid, Guid> copied)
         => new("tool_bar_group",
-            new XAttribute("guid", container.Id(document.File)),
-            new XAttribute("dock_bar_guid64", container.DockBarId(document.File)),
+            new XAttribute("guid", container.Id(document.Id)),
+            new XAttribute("dock_bar_guid64", container.DockBarId(document.Id)),
             new XAttribute("hide_single_tab", container.HidesSingleTab),
             container.Selected.Bind(selected => tabs.Find(held => string.Equals(held.Toolbar.Presentation.Name, selected.Presentation.Name, StringComparison.Ordinal)))
-                .Map(held => new XAttribute("active_tool_bar_group", container.TabId(document.File, held.Index))).ToSeq(),
+                .Map(held => new XAttribute("active_tool_bar_group", container.TabId(document.Id, held.Index))).ToSeq(),
             document.Text.Of("text", container.Presentation.Caption),
             new XElement("dock_bar_info",
                 new XAttribute("visible", container.Visible),
@@ -61,16 +61,16 @@ internal static class ToolbarElements {
                             new XAttribute("float_size", string.Create(CultureInfo.InvariantCulture, $"{held.Width},{held.Height}")))),
                 }),
             from held in tabs
-            let tab = container.TabId(document.File, held.Index)
+            let tab = container.TabId(document.Id, held.Index)
             select new XElement("tool_bar_group_item",
                 new XAttribute("guid", tab),
                 document.Text.Of("text", held.Toolbar.Presentation.Caption),
-                held.Sidebar.Map(sidebar => new XElement("sidebar", new XAttribute("guid", s_sidebar), sidebar.Container.Id(document.File))).ToSeq(),
+                held.Sidebar.Map(sidebar => new XElement("sidebar", new XAttribute("guid", s_sidebar), sidebar.Container.Id(document.Id))).ToSeq(),
                 new XElement("tool_bar_id", copied.Find(tab).IfNone(() => document.ToolbarId(held.Toolbar, held.Scope)))));
 
     // --- [TOOLBARS]
 
-    public static Fin<XElement> Toolbar(RuiDocument document, Guid id, Toolbar toolbar, HostPlatforms scope)
+    public static Fin<XElement> Toolbar(RuiDocument document, Guid id, ToolbarDefinition toolbar, HostPlatforms scope)
         => toolbar.Groups
             .Map(cluster => cluster.Choose(item => item.Presentation.Platforms.Within(scope).Map(platform => Some((Item: item, Platform: platform)))))
             .Filter(static cluster => !cluster.IsEmpty)
@@ -106,15 +106,18 @@ internal static class ToolbarElements {
                 RuiReason.Unsupported,
                 item.Presentation.Name)
             .Map(_ => Linked(document, item, scope))
-            .Map(linked => routes.Map(route => new XElement("tool_bar_item",
-                new XAttribute("guid", routes.Count is 1 ? id : Uuid.NewNameBased(id, route.Platform.Key)),
-                linked.Bind(static held => held.Style.ButtonStyle).Map(static style => new XAttribute("button_style", style)).ToSeq(),
-                item.Presentation.Shown.ToSeq().Bind(static display => Seq(new XAttribute("button_display_mode", display.Key), new XAttribute("display_style_from_parent", bool.FalseString))),
-                Platforms(route.Platform),
-                document.Text.Of("text", item.Presentation.Caption),
-                new XElement("left_macro_id", document.MacroId(route.Left.Map(static run => run.Action), item.Presentation)),
-                route.Right.Map(run => new XElement("right_macro_id", document.MacroId(Some(run.Action), run.Presentation))).ToSeq(),
-                linked.Map(static held => held.Link).ToSeq())));
+            .Bind(linked => routes.Traverse(route => (
+                    document.MacroId(route.Left.Map(static run => run.Action), item.Presentation),
+                    route.Right.Traverse(run => document.MacroId(Some(run.Action), run.Presentation)).As())
+                .Apply((left, right) => new XElement("tool_bar_item",
+                    new XAttribute("guid", routes.Count is 1 ? id : Uuid.NewNameBased(id, route.Platform.Key)),
+                    linked.Bind(static held => held.Style.ButtonStyle).Map(static style => new XAttribute("button_style", style)).ToSeq(),
+                    item.Presentation.Shown.ToSeq().Bind(static display => Seq(new XAttribute("button_display_mode", display.Key), new XAttribute("display_style_from_parent", bool.FalseString))),
+                    Platforms(route.Platform),
+                    document.Text.Of("text", item.Presentation.Caption),
+                    new XElement("left_macro_id", left),
+                    right.Map(static held => new XElement("right_macro_id", held)).ToSeq(),
+                    linked.Map(static held => held.Link).ToSeq())).As()).As());
 
     private static Option<(FlyoutStyle Style, XElement Link)> Linked(RuiDocument document, CommandItem<Macro> item, HostPlatforms scope)
         => item switch {
@@ -127,8 +130,6 @@ internal static class ToolbarElements {
 
     // --- [ICONS]
 
-    private const string Shaded = "_darkmode";
-
     public static Fin<XElement> Icon(RuiDocument document, IconResource icon)
         => icon switch {
             IconResource.Embedded { Assembly: var assembly, Id: var id } => Svg(assembly, Seq(Variant(id, document.Target.ResourceSuffix), id)).ToFin(Fault.Of(RuiReason.Missing, id)).Map(light =>
@@ -136,13 +137,14 @@ internal static class ToolbarElements {
                     new XAttribute("guid", document.IconId(icon)),
                     new XAttribute("name", id),
                     new XElement("light", light.Drawing),
-                    Svg(assembly, Seq(light.Key, id).Map(static key => Variant(key, Shaded))).Map(static dark => new XElement("dark", dark.Drawing)).ToSeq())),
+                    Svg(assembly, Seq(light.Key, id).Map(static key => Variant(key, "_darkmode"))).Map(static dark => new XElement("dark", dark.Drawing)).ToSeq())),
             IconResource.Host { Id: var id } => new XElement("icon", new XAttribute("guid", document.IconId(icon)), new XAttribute("resource", id)),
         };
 
     private static string Variant(string id, string suffix) => Path.GetFileNameWithoutExtension(id) + suffix + Path.GetExtension(id);
 
-    private static Option<(string Key, XElement Drawing)> Svg(Assembly assembly, Seq<string> keys) => keys.Choose(key => Read(assembly, key).Map(drawing => (Key: key, Drawing: drawing))).Head;
+    private static Option<(string Key, XElement Drawing)> Svg(Assembly assembly, Seq<string> keys)
+        => keys.Choose(key => Read(assembly, key).Map(drawing => (Key: key, Drawing: drawing))).Head;
 
     private static Option<XElement> Read(Assembly assembly, string key) {
         using Stream? stream = assembly.GetManifestResourceStream(key);

@@ -73,5 +73,5 @@ internal static class ArchInterface {
 
 [Guid("4792777f-0104-449d-a0f7-e1f0da9a6937")]
 internal sealed class ArchesPanel {
-    public static RhinoInterface<Arch> Interface { get; } = new(typeof(ArchesPanel), ArchInterface.Definition, Arch.Definition.Selected) { Model = ArchInterface.Model };
+    public static RhinoInterface<Arch> Interface { get; } = new(typeof(ArchesPanel), ArchInterface.Definition, Arch.Definition.Selected) { Clock = ArchesPlugIn.Clock, Model = ArchInterface.Model };
 }

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.Loader;
@@ -46,8 +47,7 @@ internal sealed record Translations(Seq<(XName Locale, HashMap<EqStringOrdinal, 
             .Select(static locale => (Locale(locale.Key), HashMap<EqStringOrdinal, string, string>().TryAddRange(locale.SelectMany(static entry => entry.Rows)
                 .OrderBy(static row => row.Contextual).Select(static row => (row.Key, row.Local)))))]);
 
-    private static Option<int> Culture(string segment)
-        => parseInt(segment) || Try.lift(() => CultureInfo.GetCultureInfo(segment).LCID).Run().ToOption();
+    private static Option<int> Culture(string segment) => parseInt(segment) || Try.lift(() => CultureInfo.GetCultureInfo(segment).LCID).Run().ToOption();
 
     private static Option<Seq<(string Key, bool Contextual, string Local)>> Rows(Assembly plugIn, string resource)
         => Optional(plugIn.GetManifestResourceStream(resource)).Map(static stream => {
@@ -60,20 +60,20 @@ internal sealed record Translations(Seq<(XName Locale, HashMap<EqStringOrdinal, 
         });
 }
 
-internal sealed record RuiDocument(Guid File, Translations Text, HostPlatforms Target, Option<IconResource> DefaultIcon) {
+internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Target, Option<IconResource> DefaultIcon) {
 
     // --- [IDENTIFIERS]
 
-    public Guid ToolbarId(Toolbar toolbar, HostPlatforms scope)
-        => scope == toolbar.Presentation.Platforms ? toolbar.Id(File) : Uuid.NewNameBased(toolbar.Id(File), scope.Key);
+    public Guid ToolbarId(ToolbarDefinition toolbar, HostPlatforms scope)
+        => scope == toolbar.Presentation.Platforms ? toolbar.Id(Id) : Uuid.NewNameBased(toolbar.Id(Id), scope.Key);
 
-    public Guid MacroId(Option<Macro> macro, Presentation presentation)
-        => Uuid.NewNameBased(File, $"macro_item/{presentation.Name}/{macro.Map(static held => held.Text).IfNone("")}");
+    public Fin<Guid> MacroId(Option<Macro> macro, Presentation presentation)
+        => macro.Traverse(static held => held.Text).As().Map(script => Uuid.NewNameBased(Id, $"macro_item/{presentation.Name}/{script.IfNone("")}"));
 
     public Guid IconId(IconResource icon)
         => icon switch {
-            IconResource.Embedded { Assembly: var assembly, Id: var id } => Uuid.NewNameBased(File, $"icon/{assembly.GetName().Name}/{id}"),
-            IconResource.Host { Id: var id } => Uuid.NewNameBased(File, $"icon/{id:D}"),
+            IconResource.Embedded { Assembly: var assembly, Id: var id } => Uuid.NewNameBased(Id, $"icon/{assembly.GetName().Name}/{id}"),
+            IconResource.Host { Id: var id } => Uuid.NewNameBased(Id, $"icon/{id:D}"),
         };
 
     // --- [FILES]
@@ -98,7 +98,7 @@ internal sealed record RuiDocument(Guid File, Translations Text, HostPlatforms T
                .Traverse(held => Of(loaded.PlugIn, held.Declared, held.Commands)).As())
            from written in document
                .Map(held => FilePublication.Write(rui, stream => use(() => XmlWriter.Create(stream, s_settings)).Bind(writer => IO.lift(() => held.Save(writer))).Bracket()))
-               .IfNone(() => IO.lift(() => File.Delete(rui.To())).Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(unit)).As())
+               .IfNone(() => IO.lift(() => File.Delete(rui.To())).Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(unit)))
            select written;
 
     private static Fin<(Assembly PlugIn, Option<PlugInDefinition> Definition)> Loaded(FilePath plugIn)
@@ -126,7 +126,9 @@ internal sealed record RuiDocument(Guid File, Translations Text, HostPlatforms T
 
     public static Fin<XDocument> Of(Assembly plugIn, RuiFile declared, Seq<CommandDefinition> registered)
         => from file in Conversions.Identified(plugIn).MapFail(error => Fault.Of(RuiReason.Unidentified, plugIn.GetName().Name, inner: error))
-           let document = new RuiDocument(file, Translations.Read(plugIn), Targeted(plugIn), IconResource.PlugIn(plugIn))
+           let target = ToolbarElements.Hosts.Filter(platform => plugIn.GetCustomAttributes<SupportedOSPlatformAttribute>()
+               .Any(supported => supported.PlatformName.StartsWith(platform.PlatformName, StringComparison.OrdinalIgnoreCase))) is [var only] ? only : HostPlatforms.All
+           let document = new RuiDocument(file, Translations.Read(plugIn), target, IconResource.PlugIn(plugIn))
            let containers = Containers(declared.Containers)
            let tabs = containers.Bind(held => held.Tabs.Map(tab => (Id: held.Container.TabId(file, tab.Index), tab.Toolbar, tab.Scope)))
            let copies = toSeq(tabs.GroupBy(tab => document.ToolbarId(tab.Toolbar, tab.Scope)).SelectMany(static held =>
@@ -140,7 +142,7 @@ internal sealed record RuiDocument(Guid File, Translations Text, HostPlatforms T
                    (toolbars.Map(held => (Id: document.ToolbarId(held.Toolbar, held.Scope), held.Toolbar, held.Scope)) + copies.Map(static held => (Id: held.Copy, held.Toolbar, held.Scope)))
                        .Traverse(held => ToolbarElements.Toolbar(document, held.Id, held.Toolbar, held.Scope)).As().Bind(Unique),
                    Unique(containers.Map(held => ToolbarElements.Container(document, held.Container, held.Tabs, copied))),
-                   Unique(macros.Map(held => MenuElements.MacroItem(document, held.Macro, held.Presentation))),
+                   macros.Traverse(held => MenuElements.MacroItem(document, held.Macro, held.Presentation)).As().Bind(Unique),
                    (Optional(declared.Extensions).Filter(static extensions => !extensions.IsEmpty).Traverse(extensions => MenuElements.Extended(document, extensions)).As(),
                        declared.Menus.Traverse(menu => MenuElements.Menu(document, menu)).As(),
                        MenuElements.Checked(registered, macros))
@@ -162,10 +164,6 @@ internal sealed record RuiDocument(Guid File, Translations Text, HostPlatforms T
             var repeated => Fault.Of(RuiReason.Repeated, repeated[0].Elements("text").First().Value),
         }).As();
 
-    private static HostPlatforms Targeted(Assembly plugIn)
-        => ToolbarElements.Hosts.Filter(platform => plugIn.GetCustomAttributes<SupportedOSPlatformAttribute>()
-            .Any(supported => supported.PlatformName.StartsWith(platform.PlatformName, StringComparison.OrdinalIgnoreCase))) is [var only] ? only : HostPlatforms.All;
-
     // --- [REACH]
 
     private static Seq<(ToolbarContainer Container, HostPlatforms Scope, Seq<RuiTab> Tabs)> Containers(Seq<ToolbarContainer> declared)
@@ -185,7 +183,7 @@ internal sealed record RuiDocument(Guid File, Translations Text, HostPlatforms T
                           select (Container: row, Scope: platform)
             select new RuiTab(held.Tab.Toolbar, scope, held.Index, sidebar)).Strict());
 
-    private static Seq<(Toolbar Toolbar, HostPlatforms Scope)> Reached(Seq<(Toolbar Toolbar, HostPlatforms Scope)> toolbars)
+    private static Seq<(ToolbarDefinition Toolbar, HostPlatforms Scope)> Reached(Seq<(ToolbarDefinition Toolbar, HostPlatforms Scope)> toolbars)
         => toolbars.Bind(static root => toSeq(SuperEnumerable.TraverseDepthFirst(root, static held => held.Toolbar.Groups.Flatten().Choose(item =>
             from flyout in ToolbarElements.Flyout(item)
             from scope in flyout.Toolbar.Presentation.Platforms.Within(held.Scope)
