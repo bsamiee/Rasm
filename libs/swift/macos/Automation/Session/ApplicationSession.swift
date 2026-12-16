@@ -233,7 +233,7 @@ public actor ApplicationSession {
             .state(state), .event(stamped(.started(identifier: instance.bundleIdentifier, name: instance.localizedName, url: instance.bundleURL))), observer?[case: \.failure].map(Message.failure)
         ]
         let prompting: [Message] = open.values.filter(\.prompting).map { container in
-            .event(stamped(InstanceEvent.Change(opened: container, secure: secured[container.ref], activation: secured[container.ref].map { _ in instance.isActive ? .foreground : .background })))
+            .event(stamped(InstanceEvent.Change(opened: container, secure: secured[container.ref], active: instance.isActive)))
         }
         return live.stream(initial: replayed.compactMap(\.self) + prompting)
     }

@@ -129,18 +129,14 @@ public final class RotatingFile: Sendable {
                     try aged.reduce(Result<Void, FileError>.success(())) { result, index in
                         result.flatMap { Result { () throws(FileError) in try ageBackup(index, shifting: outcome == .replaced, before: expiry) } }
                     }.get()
-                    return switch outcome {
-                    case .written: try writeChunk(data, to: descriptor)
-                    case .replaced: .replaced
+                    switch outcome {
+                    case .written: _ = try FileError.catching { try descriptor.writeAll(data) }
+                    case .replaced: ()
                     }
+                    return outcome
                 default: return .replaced
                 }
             }, cleanup: { () throws(FileError) in try FileError.catching(as: located) { () throws(Errno) in try descriptor.unlock() } }, combine: FileError.combined)
-    }
-
-    private func writeChunk(_ data: Data, to descriptor: FileDescriptor) throws(FileError) -> AppendOutcome {
-        _ = try FileError.catching { try descriptor.writeAll(data) }
-        return .written
     }
 
     private func file(_ index: UInt) -> URL { index == 0 ? url : url.appendingPathExtension(String(index)) }

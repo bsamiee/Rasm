@@ -51,16 +51,6 @@ package final class DedicatedRunLoopThread: Sendable {
 }
 
 package enum RunLoopPool {
-    // --- [CONFIGURATION]
-
-    package struct Configuration: Equatable, Sendable {
-        package static let standard = Self()
-
-        package let accessibilityWorkerLanes: Int
-
-        package init(accessibilityWorkerLanes: Int = min(max(4, ProcessInfo.processInfo.activeProcessorCount), 8)) { self.accessibilityWorkerLanes = max(1, accessibilityWorkerLanes) }
-    }
-
     // --- [SHARED_LANES]
 
     package static let eventTap = DedicatedRunLoopThread(name: "WindowServer.eventtap", qualityOfService: .userInteractive)
@@ -69,19 +59,12 @@ package enum RunLoopPool {
 
     private static let workerLanes = Mutex<[Int: DedicatedRunLoopThread]>([:])
 
-    package static func accessibilityWorker(for pid: pid_t, configuration: Configuration = .standard) -> DedicatedRunLoopThread {
-        let count = configuration.accessibilityWorkerLanes
-        let slot = Int(UInt64(bitPattern: Int64(pid)) % UInt64(count))
+    package static func accessibilityWorker(for pid: pid_t, lanes count: Int) -> DedicatedRunLoopThread {
+        let slot = Int(UInt64(bitPattern: Int64(pid)) % UInt64(max(1, count)))
         return workerLanes.withLock { lanes in
-            switch lanes[slot] {
-            case let existing?: existing
-            case nil:
-                {
-                    let created = DedicatedRunLoopThread(name: "WindowServer.ax.worker.\(slot)", qualityOfService: .userInitiated)
-                    lanes[slot] = created
-                    return created
-                }()
-            }
+            let lane = lanes[slot] ?? DedicatedRunLoopThread(name: "WindowServer.ax.worker.\(slot)", qualityOfService: .userInitiated)
+            lanes[slot] = lane
+            return lane
         }
     }
 }

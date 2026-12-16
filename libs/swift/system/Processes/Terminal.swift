@@ -30,31 +30,30 @@ public struct Terminal: ~Copyable, Sendable {
     public let name: FilePath
 
     public init(size: Size? = nil, attributes: termios? = nil) throws(Errno) {
-        let descriptor = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC)
-        let first =
-            switch descriptor {
-            case 0...: OwnedFileDescriptor(FileDescriptor(rawValue: descriptor))
-            default: throw Errno(rawValue: errno)
-            }
-        try Self.check(grantpt(descriptor))
-        try Self.check(unlockpt(descriptor))
+        let descriptor = try fileCall { posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC) }
+        let first = OwnedFileDescriptor(FileDescriptor(rawValue: descriptor))
+        _ = try fileCall { grantpt(descriptor) }
+        _ = try fileCall { unlockpt(descriptor) }
         let path: FilePath = try withUnsafeTemporaryAllocation(of: CChar.self, capacity: Int(MAXPATHLEN)) { buffer throws(Errno) in
             switch buffer.baseAddress {
             case nil: throw .ioError
             case let base?:
-                try Self.checkPOSIX(unsafe ptsname_r(descriptor, base, buffer.count))
-                return unsafe FilePath(platformString: base)
+                switch unsafe ptsname_r(descriptor, base, buffer.count) {
+                case 0: return unsafe FilePath(platformString: base)
+                case let code where code > 0: throw Errno(rawValue: code)
+                default: throw Errno(rawValue: errno)
+                }
             }
         }
         let second = OwnedFileDescriptor(try FileDescriptor.open(path, relativeTo: FileDescriptor(rawValue: AT_FDCWD), .readWrite, options: [.init(rawValue: O_NOCTTY), .closeOnExec]))
         switch attributes {
-        case var value?: try Self.check(unsafe tcsetattr(second.descriptor.rawValue, TCSANOW, &value))
+        case var value?: _ = try fileCall { unsafe tcsetattr(second.descriptor.rawValue, TCSANOW, &value) }
         case nil: ()
         }
         switch size {
         case let value?:
             var window = value.winsize
-            try Self.check(unsafe ioctl(second.descriptor.rawValue, TIOCSWINSZ, &window))
+            _ = try fileCall { unsafe ioctl(second.descriptor.rawValue, TIOCSWINSZ, &window) }
         case nil: ()
         }
         primary = first.intoRaw()
@@ -73,14 +72,14 @@ public struct Terminal: ~Copyable, Sendable {
     public var size: Size {
         get throws(Errno) {
             var value = Darwin.winsize()
-            try Self.check(unsafe ioctl(primary.rawValue, TIOCGWINSZ, &value))
+            _ = try fileCall { unsafe ioctl(primary.rawValue, TIOCGWINSZ, &value) }
             return Size(rows: value.ws_row, columns: value.ws_col, pixelWidth: value.ws_xpixel, pixelHeight: value.ws_ypixel)
         }
     }
 
     public func setSize(_ size: Size) throws(Errno) {
         var windowSize = size.winsize
-        try Self.check(unsafe ioctl(primary.rawValue, TIOCSWINSZ, &windowSize))
+        _ = try fileCall { unsafe ioctl(primary.rawValue, TIOCSWINSZ, &windowSize) }
     }
 
     public mutating func closeSecondary() throws(Errno) {
@@ -88,20 +87,5 @@ public struct Terminal: ~Copyable, Sendable {
         case let descriptor?: try descriptor.closeTyped()
         case nil: ()
         }
-    }
-
-    private static func check(_ status: Int32) throws(Errno) {
-        let outcome: Result<Void, Errno> = status == 0 ? .success(()) : .failure(Errno(rawValue: errno))
-        try outcome.get()
-    }
-
-    private static func checkPOSIX(_ status: Int32) throws(Errno) {
-        let outcome: Result<Void, Errno> =
-            switch status {
-            case 0: .success(())
-            case 1...: .failure(Errno(rawValue: status))
-            default: .failure(Errno(rawValue: errno))
-            }
-        try outcome.get()
     }
 }

@@ -105,35 +105,23 @@ extension ProcessExit {
     }
 
     private static func openWatch(of pid: pid_t) throws(Errno) -> OwnedFileDescriptor {
-        let descriptor = kqueue()
-        switch descriptor {
-        case ..<0: throw Errno(rawValue: errno)
-        default:
-            let owner = OwnedFileDescriptor(FileDescriptor(rawValue: descriptor))
-            try owner.descriptor.preventInheritance()
-            let notes: UInt32 = NOTE_EXIT | UInt32(NOTE_EXIT_DETAIL)
-            do throws(Errno) { try register(pid, notes: notes | UInt32(NOTE_EXITSTATUS), on: descriptor) } catch where error == .permissionDenied { try register(pid, notes: notes, on: descriptor) }
-            return owner
-        }
+        let descriptor = try fileCall { kqueue() }
+        let owner = OwnedFileDescriptor(FileDescriptor(rawValue: descriptor))
+        try owner.descriptor.preventInheritance()
+        let notes: UInt32 = NOTE_EXIT | UInt32(NOTE_EXIT_DETAIL)
+        do throws(Errno) { try register(pid, notes: notes | UInt32(NOTE_EXITSTATUS), on: descriptor) } catch where error == .permissionDenied { try register(pid, notes: notes, on: descriptor) }
+        return owner
     }
 
     private static func register(_ pid: pid_t, notes: UInt32, on queue: Int32) throws(Errno) {
         var change = unsafe kevent(ident: UInt(pid), filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | EV_ONESHOT), fflags: notes, data: 0, udata: nil)
-        switch unsafe kevent(queue, &change, 1, nil, 0, nil) {
-        case 0: ()
-        default:
-            let error = Errno(rawValue: errno)
-            switch error {
-            case .interrupted: try register(pid, notes: notes, on: queue)
-            default: throw error
-            }
-        }
+        _ = try fileCall(retryingInterrupts: true) { unsafe kevent(queue, &change, 1, nil, 0, nil) }
     }
 
     private static func readEvent(from queue: FileDescriptor) throws(Errno) -> Self? {
         var event = unsafe kevent()
         var now = timespec()
-        return switch unsafe kevent(queue.rawValue, nil, 0, &event, 1, &now) {
+        return switch try fileCall(retryingInterrupts: true, { unsafe kevent(queue.rawValue, nil, 0, &event, 1, &now) }) {
         case 1:
             switch (unsafe event.flags, unsafe event.fflags, unsafe Int32(truncatingIfNeeded: event.data)) {
             case (let flags, _, let error) where flags & UInt16(EV_ERROR) != 0: throw Errno(rawValue: error)
@@ -141,12 +129,7 @@ extension ProcessExit {
                 .exited(data & _WSTOPPED == 0 ? .exited(data >> 8 & 0xff) : .signaled(data & _WSTOPPED), detail: Detail.all(in: data))
             case (_, _, let data): .statusWithheld(detail: Detail.all(in: data))
             }
-        case 0: nil
-        default:
-            switch Errno(rawValue: errno) {
-            case .interrupted: try readEvent(from: queue)
-            case let error: throw error
-            }
+        default: nil
         }
     }
 }

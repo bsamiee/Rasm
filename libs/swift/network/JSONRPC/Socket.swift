@@ -38,13 +38,6 @@ enum Socket {
         }
     }
 
-    private struct Entry: Equatable {
-        let device: dev_t
-        let inode: ino_t
-
-        init(_ status: stat) { (device, inode) = (status.st_dev, status.st_ino) }
-    }
-
     // --- [CONNECTION]
 
     static func connect(to url: URL, allowedUser: UserID) async throws(JSONRPCError) -> Descriptor {
@@ -83,7 +76,7 @@ enum Socket {
             var pending: Int32 = 0
             var length = socklen_t(MemoryLayout.size(ofValue: pending))
             try JSONRPCError.catching(as: failed) { () throws(Errno) in
-                try unsafe require(getsockopt(fd, SOL_SOCKET, SO_ERROR, &pending, &length))
+                _ = try fileCall { unsafe getsockopt(fd, SOL_SOCKET, SO_ERROR, &pending, &length) }
                 let check: Result<Void, Errno> = pending == 0 ? .success(()) : .failure(Errno(rawValue: pending))
                 try check.get()
             }
@@ -99,33 +92,33 @@ enum Socket {
             let address = try Address(url)
             let parent = address.path.removingLastComponent()
             let folder = parent.isEmpty ? FilePath(".") : parent
-            let directory = Descriptor(owning: try Descriptor.owned(unsafe folder.withPlatformString { path in unsafe Darwin.open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC) }))
-            let name: String =
+            let directory = Descriptor(owning: OwnedFileDescriptor(try FileDescriptor.open(folder, relativeTo: FileDescriptor(rawValue: AT_FDCWD), .readOnly, options: [.directory, .closeOnExec])))
+            let name =
                 switch address.path.lastComponent {
-                case let component?: component.string
+                case let component?: FilePath(root: nil, components: component)
                 case nil: throw .invalidArgument
                 }
             return (address, directory, name, try open())
         }
         defer { withExtendedLifetime(directory) {} }
         let fd = listener.descriptor.rawValue
-        let directoryFD = directory.descriptor.rawValue
+        let directoryFD = directory.descriptor
         try await JSONRPCError.catching(as: { code in Task.isCancelled ? .cancelled : failed(code) }, { () async throws(Errno) in try await directory.descriptor.lock(.exclusive) })
         let bound = try AggregateError<JSONRPCError>.withCleanup(
-            { () throws(JSONRPCError) -> Entry in
+            { () throws(JSONRPCError) -> Stat in
                 try JSONRPCError.catching { try Task.checkCancellation() }
-                let entry = try JSONRPCError.catching(as: failed) { () throws(Errno) -> Entry in
+                let entry = try JSONRPCError.catching(as: failed) { () throws(Errno) -> Stat in
                     try removeStale(name, in: directoryFD, address: address)
-                    try unsafe require(address.call { pointer, length in unsafe Darwin.bind(fd, pointer, length) })
+                    _ = try fileCall { unsafe address.call { pointer, length in unsafe Darwin.bind(fd, pointer, length) } }
                     return switch try status(name, in: directoryFD) {
-                    case let socket? where (socket.st_mode & S_IFMT) == S_IFSOCK: Entry(socket)
+                    case let socket? where socket.type == .socket: socket
                     case .some: throw .notSocket
                     case nil: throw .noSuchFileOrDirectory
                     }
                 }
                 let prepared = Result { () throws(Errno) in
-                    try require(name.withCString { path in unsafe Darwin.fchmodat(directoryFD, path, 0o600, AT_SYMLINK_NOFOLLOW) })
-                    try require(Darwin.listen(fd, backlog))
+                    _ = try fileCall { unsafe name.withPlatformString { path in unsafe Darwin.fchmodat(directoryFD.rawValue, path, 0o600, AT_SYMLINK_NOFOLLOW) } }
+                    _ = try fileCall { Darwin.listen(fd, backlog) }
                 }
                 return switch prepared {
                 case .success: entry
@@ -169,62 +162,50 @@ enum Socket {
     }
 
     private static func open() throws(Errno) -> Descriptor {
-        let owned = try Descriptor.owned(Darwin.socket(AF_UNIX, SOCK_STREAM, 0))
+        let owned = OwnedFileDescriptor(FileDescriptor(rawValue: try fileCall { Darwin.socket(AF_UNIX, SOCK_STREAM, 0) }))
         try configure(owned.descriptor)
         return Descriptor(owning: owned)
     }
 
     private static func configure(_ descriptor: FileDescriptor) throws(Errno) {
-        let fd = descriptor.rawValue
-        try require(Darwin.fcntl(fd, F_SETFD, FD_CLOEXEC))
-        let flags = Darwin.fcntl(fd, F_GETFL, 0)
-        try require(flags)
-        try require(Darwin.fcntl(fd, F_SETFL, flags | O_NONBLOCK))
-    }
-
-    private static func require(_ result: Int32) throws(Errno) {
-        let outcome: Result<Void, Errno> = result >= 0 ? .success(()) : .failure(Errno(rawValue: errno))
-        try outcome.get()
+        try descriptor.preventInheritance()
+        let flags = try fileCall { Darwin.fcntl(descriptor.rawValue, F_GETFL) }
+        _ = try fileCall { Darwin.fcntl(descriptor.rawValue, F_SETFL, flags | O_NONBLOCK) }
     }
 
     private static func authorize(_ fd: FileDescriptor, allowedUser: UserID) throws(JSONRPCError) {
-        var uid: uid_t = 0
-        var gid: gid_t = 0
-        try JSONRPCError.catching(as: JSONRPCError.Reason.system) { () throws(Errno) in try unsafe require(Darwin.getpeereid(fd.rawValue, &uid, &gid)) }
-        let peer = UserID(rawValue: uid)
-        let outcome: Result<Void, JSONRPCError> = peer == allowedUser ? .success(()) : .failure(JSONRPCError(.peer(peer)))
-        try outcome.get()
+        var (uid, gid): (uid_t, gid_t) = (0, 0)
+        _ = try JSONRPCError.catching(as: JSONRPCError.Reason.system) { () throws(Errno) in try fileCall { unsafe Darwin.getpeereid(fd.rawValue, &uid, &gid) } }
+        switch UserID(rawValue: uid) {
+        case allowedUser: ()
+        case let peer: throw JSONRPCError(.peer(peer))
+        }
     }
 
     // --- [PATH]
 
-    private static func status(_ name: String, in directory: Int32) throws(Errno) -> stat? {
-        var existing = stat()
-        let result = name.withCString { path in unsafe Darwin.fstatat(directory, path, &existing, AT_SYMLINK_NOFOLLOW) }
-        return switch (result, errno) {
-        case (0, _): existing
-        case (_, ENOENT): nil
-        case (_, let code): throw Errno(rawValue: code)
+    private static func status(_ name: FilePath, in directory: FileDescriptor) throws(Errno) -> Stat? {
+        do throws(Errno) { return try Stat(name, relativeTo: directory, flags: .symlinkNoFollow) } catch where error == .noSuchFileOrDirectory { return nil }
+    }
+
+    private static func unlink(_ name: FilePath, in directory: FileDescriptor, matching expected: Stat) throws(Errno) {
+        switch try status(name, in: directory) {
+        case let file? where file.deviceID == expected.deviceID && file.inode == expected.inode:
+            _ = try fileCall { unsafe name.withPlatformString { path in unsafe Darwin.unlinkat(directory.rawValue, path, 0) } }
+        case .some, nil: ()
         }
     }
 
-    private static func unlink(_ name: String, in directory: Int32, matching expected: Entry) throws(Errno) {
-        switch try status(name, in: directory).map(Entry.init) {
-        case expected: try require(name.withCString { path in unsafe Darwin.unlinkat(directory, path, 0) })
-        default: ()
-        }
-    }
-
-    private static func removeStale(_ name: String, in directory: Int32, address: Address) throws(Errno) {
+    private static func removeStale(_ name: FilePath, in directory: FileDescriptor, address: Address) throws(Errno) {
         switch try status(name, in: directory) {
         case nil: ()
-        case let file? where (file.st_mode & S_IFMT) != S_IFSOCK: throw .notSocket
+        case let file? where file.type != .socket: throw .notSocket
         case let file?:
             let probe = try open()
             let connected = unsafe address.call { pointer, length in unsafe Darwin.connect(probe.descriptor.rawValue, pointer, length) }
             switch (connected, errno) {
             case (0, _), (_, EINPROGRESS), (_, EALREADY), (_, EAGAIN), (_, EINTR): throw .addressInUse
-            case (_, ECONNREFUSED): try unlink(name, in: directory, matching: Entry(file))
+            case (_, ECONNREFUSED): try unlink(name, in: directory, matching: file)
             case (_, let code): throw Errno(rawValue: code)
             }
         }

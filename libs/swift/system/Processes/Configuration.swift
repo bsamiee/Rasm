@@ -8,27 +8,12 @@ public import Subprocess
 extension Configuration {
     // --- [CONFIGURATION]
 
-    public struct OutputLimits: Equatable, Sendable {
-        public var outputBytes: Int
-        public var errorBytes: Int
-
-        public init(outputBytes: Int = 1 << 20, errorBytes: Int = 1 << 20) {
-            self.outputBytes = max(0, outputBytes)
-            self.errorBytes = max(0, errorBytes)
-        }
-    }
-
-    public static let defaultOutputLimits = OutputLimits()
-    public static let outputByteLimit = defaultOutputLimits.outputBytes
+    public static let outputByteLimit = 1 << 20
 
     // --- [OUTPUT]
 
-    public func text(limits: OutputLimits, within timeout: Duration? = nil) async throws(ProcessError) -> String {
-        try await run(input: .none, output: .string(limit: limits.outputBytes), error: .string(limit: limits.errorBytes), within: timeout) { _ in }.standardOutput
-    }
-
     public func text(within timeout: Duration? = nil, limit: Int = Configuration.outputByteLimit, errorLimit: Int = Configuration.outputByteLimit) async throws(ProcessError) -> String {
-        try await text(limits: OutputLimits(outputBytes: limit, errorBytes: errorLimit), within: timeout)
+        try await run(input: .none, output: .string(limit: max(0, limit)), error: .string(limit: max(0, errorLimit)), within: timeout) { _ in }.standardOutput
     }
 
     public func lines<Value: Sendable>(

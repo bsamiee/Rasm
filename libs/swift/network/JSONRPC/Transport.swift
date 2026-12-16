@@ -54,19 +54,13 @@ final class Descriptor: Sendable {
 
     init(owning descriptor: consuming OwnedFileDescriptor) { owned = descriptor }
 
-    convenience init(duplicating source: FileDescriptor) throws(Errno) { self.init(owning: try Self.owned(Darwin.fcntl(source.rawValue, F_DUPFD_CLOEXEC, 0))) }
-
-    static func owned(_ descriptor: Int32) throws(Errno) -> OwnedFileDescriptor {
-        switch descriptor {
-        case 0...: OwnedFileDescriptor(FileDescriptor(rawValue: descriptor))
-        default: throw Errno(rawValue: errno)
-        }
+    convenience init(duplicating source: FileDescriptor) throws(Errno) {
+        self.init(owning: OwnedFileDescriptor(FileDescriptor(rawValue: try fileCall { Darwin.fcntl(source.rawValue, F_DUPFD_CLOEXEC, 0) })))
     }
 
     func withPeer<Value: Sendable>(reading input: FileDescriptor, maxLineBytes: Int, _ body: @Sendable (Peer) async throws(JSONRPCError) -> Value) async throws(JSONRPCError) -> Value {
         let queue = DispatchQueue(label: String(reflecting: Self.self))
-        let configured: Result<Void, JSONRPCError> = Darwin.fcntl(descriptor.rawValue, F_SETNOSIGPIPE, 1) == -1 ? .failure(JSONRPCError(.system(Errno(rawValue: errno)))) : .success(())
-        try configured.get()
+        _ = try JSONRPCError.catching(as: JSONRPCError.Reason.system) { () throws(Errno) in try fileCall { Darwin.fcntl(descriptor.rawValue, F_SETNOSIGPIPE, 1) } }
         let released = Deferred<Int32>()
         let output = DispatchIO(type: .stream, fileDescriptor: descriptor.rawValue, queue: queue) { [self] error in withExtendedLifetime(self) { _ = released.resolve(error) } }
         let chunks = input.chunks(queue: queue).map { try $0.get() }

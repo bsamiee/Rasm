@@ -209,16 +209,15 @@ private struct Lock: Sendable {
 
     func update() throws(FileError) -> Self {
         try coordinating { () throws(FileError) in
-            switch futimens(descriptor.rawValue, nil) {
-            case 0:
+            switch Result(catching: { () throws(Errno) in try fileCall { futimens(descriptor.rawValue, nil) } }) {
+            case .success:
                 switch try Self.read(url) {
                 case let current? where current.inode == inode && current.deviceID == device:
                     return Self(url: url, descriptor: descriptor, inode: inode, device: device, modified: Duration(current.st_mtim))
                 default: throw .init(.lockLost(url))
                 }
-            default:
-                let error = Errno(rawValue: errno)
-                throw .init(error == .noSuchFileOrDirectory ? .lockLost(url) : .system(error, at: url.filePath))
+            case .failure(.noSuchFileOrDirectory): throw .init(.lockLost(url))
+            case .failure(let error): throw .init(.system(error, at: url.filePath))
             }
         }
     }

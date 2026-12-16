@@ -64,9 +64,9 @@ extension URL {
                             try staging.rename(to: FilePath(root: nil, components: name), relativeTo: directory)
                         }
                     } catch {
-                        switch unsafe staging.withPlatformString({ name -> Errno? in unsafe unlinkat(directory.rawValue, name, 0) == 0 ? nil : Errno(rawValue: errno) }) {
-                        case nil, .some(.noSuchFileOrDirectory): throw error
-                        case let cleanup?: throw .combined(error, FileError(.system(cleanup, at: staged)))
+                        switch Result(catching: { () throws(Errno) in try fileCall { unsafe staging.withPlatformString { name in unsafe unlinkat(directory.rawValue, name, 0) } } }) {
+                        case .success, .failure(.noSuchFileOrDirectory): throw error
+                        case .failure(let cleanup): throw .combined(error, FileError(.system(cleanup, at: staged)))
                         }
                     }
                     do throws(Errno) {

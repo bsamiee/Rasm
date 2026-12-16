@@ -1,6 +1,7 @@
 public import Darwin
 internal import Dispatch
 internal import Encoding
+internal import Files
 internal import Foundation
 internal import MachO.dyld.utils
 public import Subprocess
@@ -14,20 +15,6 @@ private let pendingReapers = Mutex<[ObjectIdentifier: any DispatchSourceProcess]
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct ProcessInstance: Codable, Hashable, Sendable {
-    public struct SpawnOptions: Equatable, Sendable {
-        public var environment: [String: String]?
-        public var workingDirectory: FilePath?
-        public var createSession: Bool
-        public var discardStandardIO: Bool
-
-        public init(environment: [String: String]? = nil, workingDirectory: FilePath? = nil, createSession: Bool = false, discardStandardIO: Bool = true) {
-            self.environment = environment
-            self.workingDirectory = workingDirectory
-            self.createSession = createSession
-            self.discardStandardIO = discardStandardIO
-        }
-    }
-
     public struct Invocation: Equatable, Sendable {
         public let arguments: [String]
         public let environment: [Environment.Key: String]?
@@ -136,53 +123,47 @@ extension ProcessInstance {
 
     // --- [SPAWNING]
 
-    @discardableResult public static func spawn(executable: FilePath, options: SpawnOptions, arguments: [String] = []) throws(ProcessError) -> Self {
-        try ProcessError.catching(as: ProcessError.Reason.system) { () throws(Errno) in try spawnPOSIX(executable: executable, arguments: arguments, options: options) }
-    }
-
     @discardableResult public static func spawn(
-        executable: FilePath, arguments: [String] = [], environment: [String: String]? = nil, workingDirectory: FilePath? = nil, createSession: Bool = false
+        executable: FilePath, arguments: [String] = [], environment: [String: String]? = nil, workingDirectory: FilePath? = nil, createSession: Bool = false, discardStandardIO: Bool = true
     ) throws(ProcessError) -> Self {
-        try spawn(executable: executable, options: SpawnOptions(environment: environment, workingDirectory: workingDirectory, createSession: createSession), arguments: arguments)
-    }
+        try ProcessError.catching(as: ProcessError.Reason.system) { () throws(Errno) -> Self in
+            var attributes: posix_spawnattr_t?
+            try checkPOSIX(unsafe posix_spawnattr_init(&attributes))
+            defer { _ = unsafe posix_spawnattr_destroy(&attributes) }
+            let flags = Int16(POSIX_SPAWN_CLOEXEC_DEFAULT) | (createSession ? Int16(POSIX_SPAWN_SETSID) : 0)
+            try checkPOSIX(unsafe posix_spawnattr_setflags(&attributes, flags))
 
-    private static func spawnPOSIX(executable: FilePath, arguments: [String], options: SpawnOptions) throws(Errno) -> Self {
-        var attributes: posix_spawnattr_t?
-        try checkPOSIX(unsafe posix_spawnattr_init(&attributes))
-        defer { _ = unsafe posix_spawnattr_destroy(&attributes) }
-        let flags = Int16(POSIX_SPAWN_CLOEXEC_DEFAULT) | (options.createSession ? Int16(POSIX_SPAWN_SETSID) : 0)
-        try checkPOSIX(unsafe posix_spawnattr_setflags(&attributes, flags))
+            var actions: posix_spawn_file_actions_t?
+            try checkPOSIX(unsafe posix_spawn_file_actions_init(&actions))
+            defer { _ = unsafe posix_spawn_file_actions_destroy(&actions) }
 
-        var actions: posix_spawn_file_actions_t?
-        try checkPOSIX(unsafe posix_spawn_file_actions_init(&actions))
-        defer { _ = unsafe posix_spawn_file_actions_destroy(&actions) }
-
-        switch options.discardStandardIO ? "/dev/null" : nil {
-        case let nullPath?:
-            try checkPOSIX(unsafe posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, nullPath, O_RDONLY, 0))
-            try checkPOSIX(unsafe posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, nullPath, O_WRONLY, 0))
-            try checkPOSIX(unsafe posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, nullPath, O_WRONLY, 0))
-        case nil: ()
-        }
-        switch options.workingDirectory {
-        case let directory?: try checkPOSIX(unsafe directory.withPlatformString { path in unsafe posix_spawn_file_actions_addchdir(&actions, path) })
-        case nil: ()
-        }
-
-        var childPID: pid_t = 0
-        try unsafe withCStringArray([executable.string] + arguments) { argv throws(Errno) in
-            switch options.environment {
-            case let custom?:
-                let pairs = custom.map { key, value in "\(key)=\(value)" }
-                try unsafe withCStringArray(pairs) { envp throws(Errno) in
-                    try checkPOSIX(unsafe executable.withPlatformString { path in unsafe posix_spawn(&childPID, path, &actions, &attributes, argv, envp) })
-                }
-            case nil: try checkPOSIX(unsafe executable.withPlatformString { path in unsafe posix_spawn(&childPID, path, &actions, &attributes, argv, environ) })
+            switch discardStandardIO ? "/dev/null" : nil {
+            case let nullPath?:
+                try checkPOSIX(unsafe posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, nullPath, O_RDONLY, 0))
+                try checkPOSIX(unsafe posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, nullPath, O_WRONLY, 0))
+                try checkPOSIX(unsafe posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, nullPath, O_WRONLY, 0))
+            case nil: ()
             }
+            switch workingDirectory {
+            case let directory?: try checkPOSIX(unsafe directory.withPlatformString { path in unsafe posix_spawn_file_actions_addchdir(&actions, path) })
+            case nil: ()
+            }
+
+            var childPID: pid_t = 0
+            try unsafe withCStringArray([executable.string] + arguments) { argv throws(Errno) in
+                switch environment {
+                case let custom?:
+                    let pairs = custom.map { key, value in "\(key)=\(value)" }
+                    try unsafe withCStringArray(pairs) { envp throws(Errno) in
+                        try checkPOSIX(unsafe executable.withPlatformString { path in unsafe posix_spawn(&childPID, path, &actions, &attributes, argv, envp) })
+                    }
+                case nil: try checkPOSIX(unsafe executable.withPlatformString { path in unsafe posix_spawn(&childPID, path, &actions, &attributes, argv, environ) })
+                }
+            }
+            let instance = try unsafe Self(entry(of: childPID, includingZombie: true))
+            reapOnExit(pid: childPID)
+            return instance
         }
-        let instance = try unsafe Self(entry(of: childPID, includingZombie: true))
-        reapOnExit(pid: childPID)
-        return instance
     }
 
     private static func reapOnExit(pid: pid_t) {
@@ -205,11 +186,6 @@ extension ProcessInstance {
         source.setCancelHandler { _ = pendingReapers.withLock { held in held.removeValue(forKey: key) } }
         pendingReapers.withLock { held in held[key] = source }
         source.activate()
-    }
-
-    private static func checkPOSIX(_ status: Int32) throws(Errno) {
-        let outcome: Result<Void, Errno> = status == 0 ? .success(()) : .failure(Errno(rawValue: status))
-        try outcome.get()
     }
 
     private static func withCStringArray<Value>(_ strings: [String], _ body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) throws(Errno) -> Value) throws(Errno) -> Value {
@@ -397,8 +373,7 @@ extension ProcessInstance {
             case .background: PRIO_DARWIN_BG
             }
         try requireLive()
-        let outcome: Result<Void, Errno> = setpriority(PRIO_DARWIN_PROCESS, id_t(pid), value) == 0 ? .success(()) : .failure(Errno(rawValue: errno))
-        try outcome.get()
+        _ = try fileCall { setpriority(PRIO_DARWIN_PROCESS, id_t(pid), value) }
     }
 
     public func securityConfiguration() throws(Errno) -> os_security_config_t {
@@ -407,26 +382,21 @@ extension ProcessInstance {
             case getpid(): return os_security_config_get()
             default:
                 var configuration = os_security_config_t()
-                switch unsafe os_security_config_get_for_proc(pid, &configuration) {
-                case 0: return configuration
-                default: throw Errno(rawValue: errno)
-                }
+                _ = try fileCall { unsafe os_security_config_get_for_proc(pid, &configuration) }
+                return configuration
             }
         }
     }
 
     public static func openFileLimit() throws(Errno) -> rlimit {
         var limit = rlimit()
-        return switch unsafe getrlimit(RLIMIT_NOFILE, &limit) {
-        case 0: limit
-        default: throw Errno(rawValue: errno)
-        }
+        _ = try fileCall { unsafe getrlimit(RLIMIT_NOFILE, &limit) }
+        return limit
     }
 
     public static func setOpenFileLimit(_ limit: rlimit) throws(Errno) {
         var limit = limit
-        let outcome: Result<Void, Errno> = unsafe setrlimit(RLIMIT_NOFILE, &limit) == 0 ? .success(()) : .failure(Errno(rawValue: errno))
-        try outcome.get()
+        _ = try fileCall { unsafe setrlimit(RLIMIT_NOFILE, &limit) }
     }
 
     // --- [KERNEL_TOKEN]
@@ -461,9 +431,7 @@ extension ProcessInstance {
 
     public func signal(_ signal: Int32) throws(ProcessError) {
         var token = try auditToken()
-        let status = unsafe proc_signal_with_audittoken(&token, signal)
-        let outcome: Result<Void, ProcessError> = status == 0 ? .success(()) : .failure(.init(.system(Errno(rawValue: status))))
-        try outcome.get()
+        try ProcessError.catching(as: ProcessError.Reason.system) { () throws(Errno) in try checkPOSIX(unsafe proc_signal_with_audittoken(&token, signal)) }
     }
 
     private func requireMachSuccess(_ status: kern_return_t) throws(ProcessError) {
@@ -501,6 +469,13 @@ extension ProcessInstance {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+func checkPOSIX(_ status: Int32) throws(Errno) {
+    switch status {
+    case 0: ()
+    case let code: throw Errno(rawValue: code)
+    }
+}
 
 package func readKernel<Value: BitwiseCopyable, Failure: Error>(_ query: (UnsafeMutableRawBufferPointer) throws(Failure) -> Void) throws(Failure) -> Value {
     try withUnsafeTemporaryAllocation(byteCount: MemoryLayout<Value>.size, alignment: MemoryLayout<Value>.alignment) { buffer throws(Failure) -> Value in

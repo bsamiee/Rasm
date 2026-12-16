@@ -14,18 +14,6 @@ public struct FileEvent: Equatable, Sendable {
         case ignore
     }
 
-    public struct WatchOptions: Equatable, Sendable {
-        public var selfEvents: SelfEvents
-        public var latency: Duration
-        public var pendingBatches: Int
-
-        public init(selfEvents: SelfEvents = .include, latency: Duration = .zero, pendingBatches: Int = 32) {
-            self.selfEvents = selfEvents
-            self.latency = latency
-            self.pendingBatches = max(1, pendingBatches)
-        }
-    }
-
     @OptionSet<FSEventStreamEventFlags> public struct Flags {
         public static let mustScanSubDirs = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs))
         public static let userDropped = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagUserDropped))
@@ -122,28 +110,20 @@ public struct FileEvent: Equatable, Sendable {
 
     public var mustScanSubDirs: Bool { !flags.isDisjoint(with: [.mustScanSubDirs, .rootChanged, .userDropped, .kernelDropped, .eventIdsWrapped, .mount, .unmount]) }
 
-    public static func events(of files: [URL], options: WatchOptions, since history: History? = nil, excluding exclusions: [URL] = []) -> Watcher {
-        events(.host(files, excluding: exclusions), since: history, options: options)
-    }
-
     public static func events(
         of files: [URL], since history: History? = nil, excluding exclusions: [URL] = [], selfEvents: SelfEvents = .include, latency: Duration = .zero, pendingBatches: Int = 32
-    ) -> Watcher { events(.host(files, excluding: exclusions), since: history, options: WatchOptions(selfEvents: selfEvents, latency: latency, pendingBatches: pendingBatches)) }
-
-    public static func events(onVolumeMountedAt volume: URL, options: WatchOptions, at path: FilePath = FilePath(), since history: History? = nil, excluding exclusions: [FilePath] = []) -> Watcher {
-        events(.volume(path, mountedAt: volume, excluding: exclusions), since: history, options: options)
-    }
+    ) -> Watcher { events(.host(files, excluding: exclusions), since: history, selfEvents: selfEvents, latency: latency, pendingBatches: pendingBatches) }
 
     public static func events(
         onVolumeMountedAt volume: URL, at path: FilePath = FilePath(), since history: History? = nil, excluding exclusions: [FilePath] = [], selfEvents: SelfEvents = .include,
         latency: Duration = .zero, pendingBatches: Int = 32
-    ) -> Watcher { events(.volume(path, mountedAt: volume, excluding: exclusions), since: history, options: WatchOptions(selfEvents: selfEvents, latency: latency, pendingBatches: pendingBatches)) }
+    ) -> Watcher { events(.volume(path, mountedAt: volume, excluding: exclusions), since: history, selfEvents: selfEvents, latency: latency, pendingBatches: pendingBatches) }
 
-    private static func events(_ target: Stream.Target, since history: History?, options: WatchOptions) -> Watcher {
-        let (deliveries, continuation) = AsyncStream<Stream.Batch>.makeStream(bufferingPolicy: .bufferingNewest(options.pendingBatches))
+    private static func events(_ target: Stream.Target, since history: History?, selfEvents: SelfEvents, latency: Duration, pendingBatches: Int) -> Watcher {
+        let (deliveries, continuation) = AsyncStream<Stream.Batch>.makeStream(bufferingPolicy: .bufferingNewest(max(1, pendingBatches)))
         let stream = Stream(continuation: continuation)
         continuation.onTermination = { _ in stream.enqueue { stream in stream.stop() } }
-        stream.enqueue { stream in stream.start(target, since: history, selfEvents: options.selfEvents, latency: options.latency) }
+        stream.enqueue { stream in stream.start(target, since: history, selfEvents: selfEvents, latency: latency) }
         return Watcher(deliveries: deliveries, stream: stream)
     }
 

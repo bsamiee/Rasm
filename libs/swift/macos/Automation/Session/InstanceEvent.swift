@@ -138,7 +138,7 @@ struct InstanceEvent: Encodable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension InstanceEvent.Change {
-    init(opened container: Container, secure: InstanceEvent.Answer?, activation: ApplicationSession.ActivationState?) {
+    init(opened container: Container, secure: InstanceEvent.Answer? = nil, active: Bool) {
         let controls: [Int: Control] = container.controls.keyed(by: \.ref)
         let chrome = Set(container.windowButtons ?? [])
         let pressed: [Int] = container.controls.filter { control in control.role == .button && !chrome.contains(control.ref) }.map(\.ref)
@@ -150,6 +150,7 @@ extension InstanceEvent.Change {
             container.prompting
             ? .prompting(
                 container: container.ref, kind: container.kind, title: container.title, text: text, answers: answers, default: container.default, cancel: container.cancel, close: container.close,
-                secure: secure, activation: activation) : .opened(container: container.ref, kind: container.kind, title: container.title, text: text, buttons: answers)
+                secure: secure, activation: secure.map { _ in active ? ApplicationSession.ActivationState.foreground : .background })
+            : .opened(container: container.ref, kind: container.kind, title: container.title, text: text, buttons: answers)
     }
 }

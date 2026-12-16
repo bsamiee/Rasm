@@ -24,40 +24,22 @@ package enum FrameMotionPolicy: Hashable, Sendable {
         return progress < 1 ? cadence.map { $0.curve.value(at: progress) } ?? 1 : 1
     }
 
-    package func schedule() -> some Sequence<(stepDelay: Duration, timing: FrameTiming)> {
-        sequence(state: Duration?.some(.zero)) { elapsed in
-            switch (elapsed, cadence) {
-            case (nil, _): return nil
-            case (.some, nil):
-                elapsed = nil
-                return (.zero, FrameTiming(elapsed: .zero, duration: .zero, easedProgress: 1))
-            case (let last?, let cadence?):
-                let delay = min(cadence.step, cadence.duration - last)
-                let reached = last + delay
-                elapsed = reached < cadence.duration ? reached : nil
-                return (delay, FrameTiming(elapsed: reached, duration: cadence.duration, easedProgress: value(at: reached / cadence.duration)))
-            }
-        }
-    }
-
     package func timings(clock: some Clock<Duration> = ContinuousClock()) -> AsyncStream<FrameTiming> {
         let started = clock.now
         let elapsed = Mutex<Duration?>(.zero)
         return AsyncStream(unfolding: { () async -> FrameTiming? in
             switch (cadence, Task.isCancelled ? nil : elapsed.withLock { state in state.take() }) {
-            case (_, nil): nil
+            case (_, nil): return nil
+            case (nil, _?): return FrameTiming(elapsed: .zero, duration: .zero, easedProgress: 1)
             case (let cadence?, let last?):
                 switch await Result(catching: { () async throws(any Error) in try await clock.sleep(until: started.advanced(by: min(last + cadence.step, cadence.duration)), tolerance: nil) }) {
                 case .success:
-                    {
-                        let reached = min(started.duration(to: clock.now), cadence.duration)
-                        let timing = FrameTiming(elapsed: reached, duration: cadence.duration, easedProgress: value(at: reached / cadence.duration))
-                        elapsed.withLock { state in state = timing.isFinal ? nil : reached }
-                        return Task.isCancelled ? nil : timing
-                    }()
-                case .failure: nil
+                    let reached = min(started.duration(to: clock.now), cadence.duration)
+                    let timing = FrameTiming(elapsed: reached, duration: cadence.duration, easedProgress: value(at: reached / cadence.duration))
+                    elapsed.withLock { state in state = timing.isFinal ? nil : reached }
+                    return Task.isCancelled ? nil : timing
+                case .failure: return nil
                 }
-            case (nil, _?): FrameTiming(elapsed: .zero, duration: .zero, easedProgress: 1)
             }
         })
     }

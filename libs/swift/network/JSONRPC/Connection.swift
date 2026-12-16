@@ -12,22 +12,6 @@ public import System
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public final class Connection<Method: RawRepresentable<String> & Hashable & Sendable, Failure: Error>: Sendable {
-    // --- [CONFIGURATION]
-
-    public struct Configuration: Equatable, Sendable {
-        public var timeout: Duration
-        public var allowedUser: UserID?
-        public var maxLineBytes: Int
-
-        public init(timeout: Duration, allowedUser: UserID? = nil, maxLineBytes: Int = .max) {
-            self.timeout = timeout
-            self.allowedUser = allowedUser
-            self.maxLineBytes = max(0, maxLineBytes)
-        }
-
-        var effectiveUser: UserID { allowedUser ?? UserID(rawValue: Darwin.geteuid()) }
-    }
-
     // --- [STATE]
 
     private struct State {
@@ -110,26 +94,17 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
     }
 
     public static func open<Value: Sendable>(
-        to transport: Transport, configuration: Configuration, clock: some Clock<Duration> & Sendable = ContinuousClock(),
-        handler: @escaping @Sendable (_ method: String, _ params: JSONValue?) async throws(JSONRPCError) -> JSONValue = { method, _ throws(JSONRPCError) in
-            throw JSONRPCError(.refused(JSONRPCError.ErrorObject(code: JSONRPCError.ErrorObject.Code.methodNotFound, message: "Unsupported RPC method: \(method)")))
-        }, failure: @escaping @Sendable (JSONRPCError) -> Failure, _ body: @escaping @Sendable (Connection) async -> Value
-    ) async throws(Failure) -> (status: TerminationStatus?, value: Value) {
-        let opened = await Result { () async throws(JSONRPCError) in
-            try await transport.withPeer(allowedUser: configuration.effectiveUser, maxLineBytes: configuration.maxLineBytes) { peer in
-                await run(reading: peer.lines, writing: peer.write, timeout: configuration.timeout, clock: clock, handler: handler, failure: failure, body)
-            }
-        }
-        return try opened.mapError(failure).get()
-    }
-
-    public static func open<Value: Sendable>(
         to transport: Transport, timeout: Duration, clock: some Clock<Duration> & Sendable = ContinuousClock(), allowedUser: UserID? = nil, maxLineBytes: Int = .max,
         handler: @escaping @Sendable (_ method: String, _ params: JSONValue?) async throws(JSONRPCError) -> JSONValue = { method, _ throws(JSONRPCError) in
             throw JSONRPCError(.refused(JSONRPCError.ErrorObject(code: JSONRPCError.ErrorObject.Code.methodNotFound, message: "Unsupported RPC method: \(method)")))
         }, failure: @escaping @Sendable (JSONRPCError) -> Failure, _ body: @escaping @Sendable (Connection) async -> Value
     ) async throws(Failure) -> (status: TerminationStatus?, value: Value) {
-        try await open(to: transport, configuration: Configuration(timeout: timeout, allowedUser: allowedUser, maxLineBytes: maxLineBytes), clock: clock, handler: handler, failure: failure, body)
+        let opened = await Result { () async throws(JSONRPCError) in
+            try await transport.withPeer(allowedUser: allowedUser ?? UserID(rawValue: Darwin.geteuid()), maxLineBytes: max(0, maxLineBytes)) { peer in
+                await run(reading: peer.lines, writing: peer.write, timeout: timeout, clock: clock, handler: handler, failure: failure, body)
+            }
+        }
+        return try opened.mapError(failure).get()
     }
 
     public var isClosed: Bool { state.withLock { state in state.closed != nil } }

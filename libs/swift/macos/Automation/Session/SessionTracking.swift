@@ -237,7 +237,7 @@ extension ApplicationSession {
             open[entry.held.container]?.controls[entry.index].numberOfCharacters = entry.characters
         }
         updates.compactMap { entry in entry.value.map { value in InstanceEvent.Change.value(control: entry.held.control.ref, kind: entry.held.control.kind, value: value) } }.forEach(emit)
-        _ = try updates.map(\.held.container).uniqued().compactMap { container in open[container] }.map { container throws(AutomationError) in try observe(container, opener: nil) }
+        _ = try updates.map(\.held.container).uniqued().compactMap { container in open[container] }.map { container throws(AutomationError) in try observe(container) }
         let settled: Set<AXUIElement> = Set(bars.map(\.element) + restated.map(\.element))
         let rewalked: [AXUIElement] = marked.filter { element, names in !names.isDisjoint(with: invalidatingNotifications) || (names.contains(.valueChanged) && !settled.contains(element)) }.map(\.key)
         let touched: Set<AccessibilityElement.ID> = Set(

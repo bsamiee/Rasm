@@ -74,9 +74,13 @@ extension ApplicationSession {
     }
 
     private struct BatchRun {
-        var entries: [(outcome: Result<ActionStep.StepOutcome, AutomationError>, opened: [CGWindowID])]
-        var current: [CGWindowID]
-        var blockedBy: Int?
+        let entries: [(outcome: Result<ActionStep.StepOutcome, AutomationError>, opened: [CGWindowID])]
+        let shown: [CGWindowID]
+        let blockedBy: Int?
+
+        func next(_ outcome: Result<ActionStep.StepOutcome, AutomationError>, showing now: [CGWindowID], blocking: Bool, at offset: Int) -> Self {
+            Self(entries: entries + [(outcome, now.filter { number in !shown.contains(number) })], shown: now, blockedBy: blockedBy ?? (blocking ? offset : nil))
+        }
     }
 
     private enum StepRun: Sendable {
@@ -103,34 +107,24 @@ extension ApplicationSession {
                 ? (at: Date.now, usage: Result { () throws(Errno) in try ResourceUsage(of: process) }, load: Result { () throws(HostError) in try SystemLoad() }) : nil
             let environment = ActionStep.InputEnvironment(connection: connection, policy: policy, clock: clock)
             let clipboard = await pasteboardReference
-            let batch = await steps.enumerated().async.reduce(BatchRun(entries: [], current: popUps())) { batch, indexed in
-                let outcome: Result<ActionStep.StepOutcome, AutomationError>
-                switch batch.blockedBy {
-                case let blocked?: outcome = .success(ActionStep.StepOutcome(proof: .skipped, blockedBy: blocked))
-                case nil:
-                    stepping(indexed.offset)
-                    outcome = await run(indexed.element, clipboard: clipboard, environment: environment)
-                }
-                let shown = batch.blockedBy == nil ? popUps() : batch.current
+            let batch = await steps.enumerated().async.reduce(BatchRun(entries: [], shown: popUps(), blockedBy: nil)) { batch, indexed in
+                let outcome: Result<ActionStep.StepOutcome, AutomationError> =
+                    switch batch.blockedBy {
+                    case let blocked?: .success(ActionStep.StepOutcome(proof: .skipped, blockedBy: blocked))
+                    case nil: await run(indexed, clipboard: clipboard, environment: environment, stepping: stepping)
+                    }
                 let stopping = await closed
-                var recorded = batch
-                let before = Set(batch.current)
-                recorded.entries.append((outcome, shown.filter { number in !before.contains(number) }))
-                recorded.current = shown
-                recorded.blockedBy =
-                    batch.blockedBy
-                    ?? {
-                        switch (outcome, policy.batch, Task.isCancelled || stopping) {
-                        case (_, _, true): indexed.offset
-                        case (.failure(let failure), _, false) where failure.reason == .system(.noSuchProcess) || failure.reason == .cancelled: indexed.offset
-                        case (.success(let evidence), _, false) where evidence.proof == .exit: indexed.offset
-                        case (.failure, .sequential, false): indexed.offset
-                        case (.success(let evidence), .sequential, false) where evidence.proof == .unanswered: indexed.offset
-                        case (.success(let evidence), .sequential, false) where evidence.proof == .posted && evidence.tried.last?.failure.reason == .unansweredMayHaveRun: indexed.offset
-                        case (.failure, .independent, false), (.success, _, false): nil
-                        }
-                    }()
-                return recorded
+                let blocking: Bool =
+                    switch (outcome, policy.batch, Task.isCancelled || stopping) {
+                    case (_, _, true): true
+                    case (.failure(let failure), _, false) where failure.reason == .system(.noSuchProcess) || failure.reason == .cancelled: true
+                    case (.success(let evidence), _, false) where evidence.proof == .exit: true
+                    case (.failure, .sequential, false): true
+                    case (.success(let evidence), .sequential, false) where evidence.proof == .unanswered: true
+                    case (.success(let evidence), .sequential, false) where evidence.proof == .posted && evidence.tried.last?.failure.reason == .unansweredMayHaveRun: true
+                    case (.failure, .independent, false), (.success, _, false): false
+                    }
+                return batch.next(outcome, showing: batch.blockedBy == nil ? popUps() : batch.shown, blocking: blocking, at: indexed.offset)
             }
             let contacts = environment.held.withLock { held in exchange(&held, with: [:]) }
             let released = withTaskCancellationShield { contacts.values.reversed().flatMap { holding in holding.release.post().errors } }
@@ -155,7 +149,11 @@ extension ApplicationSession {
         }
     }
 
-    private nonisolated func run(_ step: ActionStep, clipboard: Int?, environment: ActionStep.InputEnvironment<some Clock<Duration>>) async -> Result<ActionStep.StepOutcome, AutomationError> {
+    private nonisolated func run(
+        _ indexed: (offset: Int, element: ActionStep), clipboard: Int?, environment: ActionStep.InputEnvironment<some Clock<Duration>>, stepping: (Int) -> Void
+    ) async -> Result<ActionStep.StepOutcome, AutomationError> {
+        stepping(indexed.offset)
+        let step = indexed.element
         let exits = live.stream()
         let stops = stopping.stream()
         return await withTaskGroup(of: StepRun?.self) { group in
@@ -221,18 +219,13 @@ extension ApplicationSession {
         _ steps: [ActionStep], record options: Recording.Options? = nil, policy: ActionPolicy = ActionPolicy(), clock: some Clock<Duration> = ContinuousClock()
     ) async throws(AutomationError) -> PerformedAction {
         try await requireOpen()
-        let limits: [(name: String, value: Double)] = [
-            ("step limit", Double(policy.stepLimit)), ("row search budget", Double(policy.rowSearchBudget)), ("menu depth", Double(policy.menuDepth)), ("host depth", Double(policy.hostDepth)),
-            ("landing tolerance", Double(policy.landingTolerance)), ("frame tolerance", Double(policy.frameTolerance))
+        let limits: [Double] = [
+            Double(policy.stepLimit), Double(policy.rowSearchBudget), Double(policy.menuDepth), Double(policy.hostDepth), Double(policy.landingTolerance), Double(policy.frameTolerance)
         ]
-        let invalid = limits.first { field in !field.value.isFinite || field.value < 0 }
-        switch invalid {
-        case let field?: throw .init(.invalidValue(.number(field.value)))
-        case nil: ()
-        }
-        switch policy.through {
-        case .source: throw .init(.invalidValue(.text(InputRoute.Kind.source.rawValue)))
-        case .accessibility, .process, .window, .focused, .system, nil: ()
+        switch (limits.first(where: { value in !value.isFinite || value < 0 }), policy.through) {
+        case (let value?, _): throw .init(.invalidValue(.number(value)))
+        case (nil, .source): throw .init(.invalidValue(.text(InputRoute.Kind.source.rawValue)))
+        case (nil, _): ()
         }
         let cancelled = AutomationError(.cancelled)
         return try await actionTurns.perform(for: 0, cancelled: cancelled) { [self] () async throws(AutomationError) -> PerformedAction in

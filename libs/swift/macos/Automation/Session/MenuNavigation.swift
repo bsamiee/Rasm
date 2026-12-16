@@ -70,10 +70,10 @@ extension ApplicationSession {
                 let held: Container? = open.updateValue(container, forKey: container.ref)
                 openedBy[container.ref] = opener
                 switch !container.closed && (held?.closed ?? true) ? container : nil {
-                case let container?: emit(InstanceEvent.Change(opened: container, secure: nil, activation: nil))
+                case let container?: emit(InstanceEvent.Change(opened: container, active: instance.isActive))
                 case nil: ()
                 }
-                try observe(container, opener: opener)
+                try observe(container)
             }
             return tree
         }

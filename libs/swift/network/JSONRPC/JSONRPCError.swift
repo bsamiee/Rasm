@@ -25,22 +25,10 @@ public import System
         public var description: String { "\(code) \(message)" }
     }
 
-    public enum Frame: CustomStringConvertible, Sendable {
-        case call
-        case notification
-        case result
-        case chunk
-        case failure
+    public enum Frame: String, CustomStringConvertible, Sendable {
+        case call, notification, result, chunk, failure
 
-        public var description: String {
-            switch self {
-            case .call: "call"
-            case .notification: "notification"
-            case .result: "result"
-            case .chunk: "chunk"
-            case .failure: "failure"
-            }
-        }
+        public var description: String { rawValue }
     }
 
     @CasePathable public enum Reason {

@@ -161,12 +161,6 @@ private final class ChunkReader: Sendable {
 extension FileDescriptor {
     // --- [OPTIONS]
 
-    public struct ChunkConfiguration: Equatable, Sendable {
-        public var chunkSize: Int
-
-        public init(chunkSize: Int = 64 << 10) { self.chunkSize = max(1, chunkSize) }
-    }
-
     @OptionSet<UInt32> public struct CloneOptions {
         public static let noOwnerCopy = Self(rawValue: UInt32(CLONE_NOOWNERCOPY))
         public static let acl = Self(rawValue: UInt32(CLONE_ACL))
@@ -245,10 +239,10 @@ extension FileDescriptor {
         }
     }
 
-    public func chunks(configuration: ChunkConfiguration, queue: DispatchQueue = .global()) -> AsyncStream<Result<Data, Errno>> {
+    public func chunks(ofSize chunkSize: Int = 64 << 10, queue: DispatchQueue = .global()) -> AsyncStream<Result<Data, Errno>> {
         do throws(Errno) {
             let descriptor = try fileCall(retryingInterrupts: true) { fcntl(rawValue, F_DUPFD_CLOEXEC, 0) }
-            let reader = ChunkReader(descriptor: descriptor, chunkSize: configuration.chunkSize, queue: queue)
+            let reader = ChunkReader(descriptor: descriptor, chunkSize: max(1, chunkSize), queue: queue)
             return AsyncStream(unfolding: reader.next, onCancel: reader.stop)
         } catch {
             let (stream, continuation) = AsyncStream<Result<Data, Errno>>.makeStream(bufferingPolicy: .bufferingOldest(1))
@@ -256,10 +250,6 @@ extension FileDescriptor {
             continuation.finish()
             return stream
         }
-    }
-
-    public func chunks(ofSize chunkSize: Int = 64 << 10, queue: DispatchQueue = .global()) -> AsyncStream<Result<Data, Errno>> {
-        chunks(configuration: ChunkConfiguration(chunkSize: chunkSize), queue: queue)
     }
 
     // --- [TRANSFER]
@@ -367,7 +357,7 @@ extension FileDescriptor {
     }
 }
 
-func fileCall<Value: BinaryInteger>(retryingInterrupts retry: Bool = false, _ operation: () -> Value) throws(Errno) -> Value {
+package func fileCall<Value: BinaryInteger>(retryingInterrupts retry: Bool = false, _ operation: () -> Value) throws(Errno) -> Value {
     try withoutActuallyEscaping(operation) { operation throws(Errno) in
         let terminal = sequence(state: ()) { _ -> Result<Value, Errno>? in
             let status = operation()

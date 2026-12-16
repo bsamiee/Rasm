@@ -204,14 +204,8 @@ extension InstanceState.Window {
         let (others, owned) = listed(in: connection, where: included).partitioned { row in row.owner == owner }
         let hosts = Dictionary(grouping: owned, by: \.frame)
         let candidates = others.filter { row in hosts[row.frame] != nil }
-        let servers: [pid_t] = try candidates.map(\.owner).uniqued().filter { server throws(AutomationError) -> Bool in
-            switch Result(catching: { () throws(Errno) in try ProcessResponsibility.responsible(for: server) }) {
-            case .success(let responsible): responsible == owner
-            case .failure(.noSuchProcess): false
-            case .failure(let error): throw AutomationError(.system(error))
-            }
-        }
-        let served = Dictionary(grouping: candidates.filter { row in servers.contains(row.owner) }, by: \.frame)
+        let serving = try servers(among: candidates, for: owner)
+        let served = Dictionary(grouping: candidates.filter { row in serving.contains(row.owner) }, by: \.frame)
         return owned.map { row in
             var matched = row
             let compatible = served[row.frame]?.filter { candidate in row.title != nil && candidate.title == row.title } ?? []
@@ -219,6 +213,17 @@ extension InstanceState.Window {
             matched.remote = compatible.count == 1 && sameTitle == 1 ? compatible.first?.number : nil
             return matched
         }
+    }
+
+    static func servers(among rows: [Self], for owner: pid_t) throws(AutomationError) -> Set<pid_t> {
+        try Set(
+            rows.map(\.owner).uniqued().filter { server throws(AutomationError) -> Bool in
+                switch server == owner ? Result<pid_t, Errno>.success(owner) : Result(catching: { () throws(Errno) in try ProcessResponsibility.responsible(for: server) }) {
+                case .success(let responsible): responsible == owner
+                case .failure(.noSuchProcess): false
+                case .failure(let error): throw AutomationError(.system(error))
+                }
+            })
     }
 
     private static func projected(_ records: [WindowRecord], in connection: ServerConnection) -> [Self] {

@@ -99,10 +99,7 @@ extension ActionStep {
                 }
             }
             let candidates = lifted.map { lifted in [lifted.route] } ?? entry.escalation(window: target)
-            let routes = candidates.filter { route in
-                let focused = route.kind == InputRoute.Kind.focused
-                return allowed.contains(route.kind) && !(foreign && focused)
-            }
+            let routes = candidates.filter { route in allowed.contains(route.kind) && !(foreign && route.kind == .focused) }
             let retryable: [PartialCaseKeyPath<AutomationError.Reason>] = [\.refused, \.absent, \.systemShortcut, \.frontElsewhere, \.keyFocusElsewhere, \.covered, \.windowServer]
             let start: (failed: [StepOutcome.Attempt], reached: Result<StepOutcome, AutomationError>?) = ([], nil)
             let choices = routes.prefix(inputs.allSatisfy { input in input.edges == ActionStep.everyEdge } ? routes.count : 1)
@@ -137,12 +134,11 @@ extension ActionStep {
             }
             let corners = { (frame: CGRect?) -> [Double] in frame.map { frame in [frame.minX, frame.minY, frame.maxX, frame.maxY] } ?? [] }
             let resolved = inputs.map { input in
-                switch lifted {
-                case let lifted?:
-                    let actual = input.contact.key.flatMap { _ in lifted.release.keyCode }.map { code in Input.Contact.key(.code(code)) } ?? input.contact
-                    return Input(contact: actual, path: input.path, hold: input.hold, modifiers: lifted.release.modifiers, schedule: input.schedule, edges: input.edges)
-                case nil: return input
-                }
+                lifted.map { lifted in
+                    Input(
+                        contact: input.contact.key.flatMap { _ in lifted.release.keyCode }.map { code in Input.Contact.key(.code(code)) } ?? input.contact, path: input.path, hold: input.hold,
+                        modifiers: lifted.release.modifiers, schedule: input.schedule, edges: input.edges)
+                } ?? input
             }
             switch (pointed, prepared.landing) {
             case (_?, let landing?)
@@ -152,10 +148,7 @@ extension ActionStep {
             }
             let hosted = { () throws(AutomationError) -> Set<CGWindowID> in
                 let rows = InstanceState.Window.listed(in: session.connection, where: \.onScreen)
-                let served = try Set(
-                    rows.map(\.owner).uniqued().filter { owner throws(AutomationError) in
-                        try owner == process ? true : AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try ProcessResponsibility.responsible(for: owner) == process }
-                    })
+                let served = try InstanceState.Window.servers(among: rows, for: process)
                 return Set(rows.lazy.filter { row in served.contains(row.owner) }.map(\.number))
             }
             let observing = environment.policy.observations
@@ -207,12 +200,8 @@ extension ActionStep {
                     })
                 let released: [AutomationError] =
                     switch (lifted, posted.proof) {
-                    case (let kept?, .success):
-                        { () -> [AutomationError] in
-                            _ = environment.held.withLock { contacts in inputs.first.flatMap { input in contacts.removeValue(forKey: input.contact) } }
-                            return kept.release.post().errors
-                        }()
-                    default: []
+                    case (.some, .success): environment.held.withLock { contacts in inputs.first.flatMap { input in contacts.removeValue(forKey: input.contact) } }?.release.post().errors ?? []
+                    case (nil, _), (_, .failure): []
                     }
                 let failures = [posted.restored] + released.map { Optional.some($0) }
                 let restored = AutomationError.joined(failures)
@@ -229,21 +218,22 @@ extension ActionStep {
                 let fronted = try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess)
                 let fronts: AsyncStream<ApplicationSession.Message>? = await fronted == process ? session.messages() : nil
                 let posted = try await posting()
-                switch await Result(catching: { () async throws(AutomationError) -> ApplicationSession.ActivationState? in
-                    let shown = try hosted()
-                    switch shown.isStrictSubset(of: listed) ? fronts : nil {
-                    case let fronts?:
-                        switch try await session.next({ change in change[case: \.frontmost] == false ? true : nil }, in: fronts, clock: environment.clock) {
-                        case .some: return .restored(back: true)
-                        case nil: ()
+                return
+                    switch await Result(catching: { () async throws(AutomationError) -> ApplicationSession.ActivationState? in
+                        let shown = try hosted()
+                        let receded: Bool? =
+                            switch shown.isStrictSubset(of: listed) ? fronts : nil {
+                            case let fronts?: try await session.next({ change in change[case: \.frontmost] == false ? true : nil }, in: fronts, clock: environment.clock)
+                            case nil: nil
+                            }
+                        return switch receded {
+                        case .some: .restored(back: true)
+                        case nil: try (shown != listed ? AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess) : nil) == process ? .foreground : nil
                         }
-                    case nil: ()
-                    }
-                    let front = try shown != listed ? AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess) : nil
-                    return front == process ? .foreground : nil
-                }) {
-                case .success(let activation): return posted.with { outcome in outcome.activation = activation }
-                case .failure(let failure): return posted.with { outcome in outcome.tried.append(StepOutcome.Attempt(route: route.kind, failure: failure)) }
+                    })
+                {
+                case .success(let activation): posted.with { outcome in outcome.activation = activation }
+                case .failure(let failure): posted.with { outcome in outcome.tried.append(StepOutcome.Attempt(route: route.kind, failure: failure)) }
                 }
             }
             return switch summoning {

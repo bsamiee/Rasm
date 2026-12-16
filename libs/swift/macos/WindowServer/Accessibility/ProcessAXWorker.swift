@@ -74,7 +74,7 @@ package struct AXWorkerPolicy: Equatable, Sendable {
     package let observerDetachTimeout: Duration
     package let windowCacheCapacity: Int
     package let menuSearchMaxDepth: Int
-    package let runLoopPool: RunLoopPool.Configuration
+    package let workerLanes: Int
 
     package static let `default` = Self()
 
@@ -83,7 +83,7 @@ package struct AXWorkerPolicy: Equatable, Sendable {
     package init(
         messagingTimeout: Duration = .seconds(1), unresponsiveStallThreshold: Duration = .seconds(1), circuitBreakerFailureThreshold: Int = 3, circuitBreakerCooldown: Duration = .seconds(5),
         droppedAttributeRetryCap: Int = 3, observerDetachTimeout: Duration = .seconds(1), windowCacheCapacity: Int = 256, menuSearchMaxDepth: Int = 4,
-        runLoopPool: RunLoopPool.Configuration = .standard
+        workerLanes: Int = min(max(4, ProcessInfo.processInfo.activeProcessorCount), 8)
     ) {
         (self.messagingTimeout, self.unresponsiveStallThreshold, self.circuitBreakerCooldown, self.observerDetachTimeout) = (
             messagingTimeout, unresponsiveStallThreshold, circuitBreakerCooldown, observerDetachTimeout
@@ -91,7 +91,7 @@ package struct AXWorkerPolicy: Equatable, Sendable {
         (self.circuitBreakerFailureThreshold, self.droppedAttributeRetryCap, self.windowCacheCapacity, self.menuSearchMaxDepth) = (
             max(1, circuitBreakerFailureThreshold), max(0, droppedAttributeRetryCap), max(1, windowCacheCapacity), max(1, menuSearchMaxDepth)
         )
-        self.runLoopPool = runLoopPool
+        self.workerLanes = max(1, workerLanes)
     }
 }
 
@@ -341,7 +341,7 @@ package final class ProcessAXWorker: Sendable {
     private func startLane() {
         switch state.withLock({ $0.live?.lane }) {
         case .starting:
-            let thread = RunLoopPool.accessibilityWorker(for: pid, configuration: policy.runLoopPool)
+            let thread = RunLoopPool.accessibilityWorker(for: pid, lanes: policy.workerLanes)
             let ready = state.withLock { held -> Int? in
                 held.live?.lane = .running(thread, owned: false)
                 return held.live?.jobs.count

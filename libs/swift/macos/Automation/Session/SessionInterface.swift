@@ -251,21 +251,18 @@ extension ApplicationSession {
             }
         }
         let entered: [Int: InstanceEvent.Answer] = Dictionary(uniqueKeysWithValues: answers.compactMap(\.self))
-        let activation: ActivationState = instance.isActive ? .foreground : .background
         fresh.values.filter { container in opened.contains(container.ref) || entered[container.ref] != nil }.forEach { container in
-            emit(InstanceEvent.Change(opened: container, secure: entered[container.ref], activation: entered[container.ref].map { _ in activation }))
+            emit(InstanceEvent.Change(opened: container, secure: entered[container.ref], active: instance.isActive))
         }
         secured.merge(entered) { _, read in read }
         open.merge(fresh) { _, read in read }
         bars = menuBars.isEmpty ? bars : menuBars
-        _ = try (fresh.values.filter { container in container.kind != .menu || opened.contains(container.ref) } + menuBars).map { container throws(AutomationError) in
-            try observe(container, opener: openedBy[container.ref])
-        }
+        _ = try (fresh.values.filter { container in container.kind != .menu || opened.contains(container.ref) } + menuBars).map { container throws(AutomationError) in try observe(container) }
         return read
     }
 
-    func observe(_ container: Container, opener: (control: Control, container: Int)?) throws(AutomationError) {
-        let observation = try InterfaceSnapshot(container, in: open, build: build, opener: opener, after: sent[container.ref], at: .now, locator: { ref in handleStore.locators[ref] })
+    func observe(_ container: Container) throws(AutomationError) {
+        let observation = try InterfaceSnapshot(container, in: open, build: build, opener: openedBy[container.ref], after: sent[container.ref], at: .now, locator: { ref in handleStore.locators[ref] })
         sent[container.ref] = observation
         send(.observation(SessionSnapshot(instance: instance.process, identifier: instance.bundleIdentifier, language: language.minimalIdentifier, observation: observation)))
     }

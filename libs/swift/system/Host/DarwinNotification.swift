@@ -29,18 +29,6 @@ internal import notify
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public struct DarwinNotification: ~Copyable, Sendable {
-    // --- [CONFIGURATION]
-
-    public struct ObservationOptions: Sendable {
-        public var queue: DispatchQueue
-        public var bufferingPolicy: AsyncStream<Void>.Continuation.BufferingPolicy
-
-        public init(queue: DispatchQueue = .global(), bufferingPolicy: AsyncStream<Void>.Continuation.BufferingPolicy = .bufferingNewest(1)) {
-            self.queue = queue
-            self.bufferingPolicy = bufferingPolicy
-        }
-    }
-
     // --- [REGISTRATION]
 
     public let name: String
@@ -130,29 +118,25 @@ public struct DarwinNotification: ~Copyable, Sendable {
         try outcome.get()
     }
 
-    public func notifications(options: ObservationOptions) throws(HostError) -> AsyncStream<Void> { try Self.observe([name], options: options) }
-
     public func notifications(queue: DispatchQueue = .global(), bufferingPolicy: AsyncStream<Void>.Continuation.BufferingPolicy = .bufferingNewest(1)) throws(HostError) -> AsyncStream<Void> {
-        try Self.observe([name], options: ObservationOptions(queue: queue, bufferingPolicy: bufferingPolicy))
+        try Self.observe([name], queue: queue, bufferingPolicy: bufferingPolicy)
     }
 
-    public static func observe(_ names: some Sequence<String>, options: ObservationOptions) throws(HostError) -> AsyncStream<Void> {
-        let (wakes, delivery) = AsyncStream<Void>.makeStream(bufferingPolicy: options.bufferingPolicy)
+    public static func observe(
+        _ names: some Sequence<String>, queue: DispatchQueue = .global(), bufferingPolicy: AsyncStream<Void>.Continuation.BufferingPolicy = .bufferingNewest(1)
+    ) throws(HostError) -> AsyncStream<Void> {
+        let (wakes, delivery) = AsyncStream<Void>.makeStream(bufferingPolicy: bufferingPolicy)
         let uniqueNames = OrderedSet(names)
         switch uniqueNames.count {
         case 0: delivery.finish()
         default:
             let registrations = try uniqueNames.map { name throws(HostError) in
-                try HostError.catching(as: Self.mapNotify(name)) { () throws(NotifyStatus) in try Subscription(name: name, queue: options.queue, delivery: delivery) }
+                try HostError.catching(as: Self.mapNotify(name)) { () throws(NotifyStatus) in try Subscription(name: name, queue: queue, delivery: delivery) }
             }
             delivery.onTermination = { _ in withExtendedLifetime(registrations) {} }
         }
         return wakes
     }
-
-    public static func observe(
-        _ names: some Sequence<String>, queue: DispatchQueue = .global(), bufferingPolicy: AsyncStream<Void>.Continuation.BufferingPolicy = .bufferingNewest(1)
-    ) throws(HostError) -> AsyncStream<Void> { try observe(names, options: ObservationOptions(queue: queue, bufferingPolicy: bufferingPolicy)) }
 
     private final class Subscription: Sendable {
         private let token: Int32

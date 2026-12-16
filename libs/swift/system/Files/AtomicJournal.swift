@@ -17,8 +17,7 @@ public struct AtomicJournal<Entry: Codable & Sendable>: Sendable {
     package var path: FilePath { url.filePath }
 
     public init(path: FilePath, encoder: JSONEncoder, decoder: JSONDecoder, permissions: FilePermissions = .ownerReadWrite, durability: URL.ReplacementDurability = .content) {
-        let url = unsafe path.withPlatformString { path in unsafe URL(fileURLWithFileSystemRepresentation: path, isDirectory: false, relativeTo: nil) }
-        self.init(url: url, encoder: encoder, decoder: decoder, permissions: permissions, durability: durability)
+        self.init(url: path.url, encoder: encoder, decoder: decoder, permissions: permissions, durability: durability)
     }
 
     public init(url: URL, encoder: JSONEncoder, decoder: JSONDecoder, permissions: FilePermissions = .ownerReadWrite, durability: URL.ReplacementDurability = .content) {
