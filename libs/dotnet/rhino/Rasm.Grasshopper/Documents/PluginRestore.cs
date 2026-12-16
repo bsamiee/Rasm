@@ -2,6 +2,7 @@ using Grasshopper2.Doc;
 using Grasshopper2.Framework;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.PlugIns;
 using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Documents;
@@ -22,6 +23,10 @@ public static class Readiness {
     public static IO<Unit> Reached(LoadState stage)
         => (from signal in IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
             from watched in Changed.Subscribe(state => ignore(state >= stage && signal.TrySetResult()))
+            from started in iff(
+                IO.lift(() => stage <= LoadState.Plugins && PluginServer.LoadState is LoadState.None),
+                InstalledPlugIns.Load(Grasshopper2.Folders.GrasshopperPluginId, new LoadOptions()).Bind(static _ => IO.lift(static () => ignore(PluginServer.LoadAllScopedPlugins()))).OnMainThread,
+                unitIO).As()
             from current in IO.lift(() => ignore(PluginServer.LoadState >= stage && signal.TrySetResult()))
             from reached in IO.liftAsync(environment => signal.Task.WaitAsync(environment.Token).ToUnit())
             select unit).Bracket();

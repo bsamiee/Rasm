@@ -59,8 +59,16 @@ public closed record SideEdit {
 
 public sealed record Applied(Seq<IDocumentObject> Placed, Option<Grasshopper2.Undo.Node> Node) {
     internal Option<History> History { get; init; }
+    internal bool Owned { get; init; }
 
-    public IO<Unit> Withdraw => History.Bind(history => Node.Map(node => DocumentHistory.Withdraw(history, node))).IfNone(unitIO);
+    public IO<bool> Withdraw
+        => (from history in History
+            from node in Node
+            where Owned
+            select from newest in IO.lift(() => history.FirstUndo == node)
+                   from withdrawn in when(newest, IO.lift(history.Undo) >> DocumentHistory.Withdraw(history, node)).As()
+                   select newest)
+            .IfNone(IO.pure(value: false));
 }
 
 public closed record DocumentEdit {
@@ -154,7 +162,8 @@ public closed record DocumentEdit {
             select unit).Bracket();
 
     private static IO<Applied> Recorded(Document document, ActionList actions, Record held)
-        => from done in IO.lift(() => document.Undo.Do(held))
+        => from prior in IO.lift(() => Optional(document.Undo.FirstUndo))
+           from done in IO.lift(() => document.Undo.Do(held))
            from node in IO.lift(() => Optional(document.Undo.FirstUndo))
            from touched in IO.lift(() => toSeq(actions.Actions.OfType<ObjectAction>().AggregateBy(static action => action.Id, Effects.None, static (effects, action) => effects | action.Response))
                .Choose(entry => Optional(document.Objects.Find(entry.Key)).Map(target => (Target: target, Effects: entry.Value)))
@@ -178,6 +187,7 @@ public closed record DocumentEdit {
            })))
            select new Applied(toSeq(actions.Actions.OfType<CreateObjectAction>()).Choose(action => Optional(document.Objects.Find(action.InstanceId))).Strict(), node) {
                History = Some(document.Undo),
+               Owned = node != prior,
            };
 
     // --- [WIRING]

@@ -396,7 +396,7 @@ internal sealed class ComponentHost {
     // --- [BAKES]
 
     internal string[] Baked(BakeContext context, BakeUpdateMode mode)
-        => Bake.Shapes(_definition.Bakes, context, mode, toSeq(_owner.Parameters.Outputs).Choose(static parameter => Optional(parameter.State?.Data?.Tree())).Strict());
+        => Bake.Shapes(_definition.Bakes, context, mode, toSeq(_owner.Parameters.Outputs).Choose(static parameter => Optional(parameter.State?.Data?.Tree()).Map(tree => (parameter.InstanceId, tree))).Strict());
 
     // --- [PANELS]
 

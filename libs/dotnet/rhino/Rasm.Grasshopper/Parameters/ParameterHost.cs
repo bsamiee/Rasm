@@ -171,7 +171,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
     public override bool BakeCapable => base.BakeCapable && Optional(State?.Data?.Tree()).Bind(tree => s_definition.Bakes(new Bake(Nomen.Name, InstanceId, tree))).IsSome;
 
     string[] IBakeAware.BakeShapes(BakeContext context, BakeUpdateMode mode)
-        => Optional(State?.Data?.Tree()).Map(tree => Bake.Shapes(s_definition.Bakes, context, mode, tree)).IfNone([]);
+        => Optional(State?.Data?.Tree()).Map(tree => Bake.Shapes(s_definition.Bakes, context, mode, (context.ProcessGuid, tree))).IfNone([]);
 }
 
 internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, IValuePin<T> where TMarker : IDefined<ObjectDefinition> where T : notnull {

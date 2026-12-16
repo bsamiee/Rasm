@@ -54,12 +54,13 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
     internal Fin<Guid> Write(BakeKey key, GeometryBase shape, ObjectAttributes styled, Option<Guid> prior)
         => this switch {
             RhinoDoc document => prior
+                .Filter(held => document.Objects.Replace(held, shape, ignoreModes: true))
                 .Match(
-                    Some: held =>
-                        from replaced in Fault.Unless(document.Objects.Replace(held, shape, ignoreModes: true), RhinoReason.Declined, key)
-                        from modified in Fault.Unless(document.Objects.ModifyAttributes(held, styled, quiet: true), RhinoReason.Declined, key)
-                        select held,
-                    None: () => Conversions.Present(document.Objects.Add(shape, styled)).ToFin(Fault.Of(RhinoReason.Declined, key)))
+                    Some: held => Fault.Unless(document.Objects.ModifyAttributes(held, styled, quiet: true), RhinoReason.Declined, key).Map(_ => held),
+                    None: () =>
+                        from written in Conversions.Present(document.Objects.Add(shape, styled)).ToFin(Fault.Of(RhinoReason.Declined, key))
+                        from replaced in prior.Traverse(Deleted).As()
+                        select written)
                 .Bind(written => Conversions.Required(document.Objects.FindId(written), subject: key).Map(found => {
                     key.AssignToObject(found);
                     return written;
@@ -109,27 +110,29 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
 
     // --- [RECONCILIATION]
 
-    public IO<Seq<Guid>> Into(BakeTarget target)
-        => target switch {
-            RhinoDoc document => Commits.Commit(document, $"{nameof(Bake)} {Process}", Reconciled(target), Some<Redraw>(new Redraw.AllViews(Deferred: true)))
-                .Map(static committed => committed.Value),
-            File3dm => Reconciled(target),
-        };
+    public IO<Seq<Guid>> Into(BakeTarget target) => Committed(target, Process, Reconciled(target));
 
-    public static string[] Shapes(Func<Bake, Option<Bake>> rule, BakeContext context, BakeUpdateMode mode, params Seq<ITree> values)
-        => rule(new Bake(context.ProcessName, Conversions.Present(context.ProcessGuid), Garden.MergeITrees([.. values])) {
+    public static string[] Shapes(Func<Bake, Option<Bake>> rule, BakeContext context, BakeUpdateMode mode, params Seq<(Guid Source, ITree Values)> outputs)
+        => outputs.Choose(output => rule(new Bake(context.ProcessName, Conversions.Present(output.Source), output.Values) {
             Mode = mode,
             Pattern = context.UserPattern,
             Meta = context.MetaPattern,
             Fallback = Optional(context.FallbackAttributes),
-        })
-            .Map(bake => Session.Run(IO.lift(() => Conversions.Required(
+        })).Strict() switch {
+            { IsEmpty: true } => [],
+            var bakes => Session.Run(IO.lift(() => Conversions.Required(
                         Optional(context.TargetDocument).Map(static document => (BakeTarget)document) | Optional(context.TargetFile3dm).Map(static file => (BakeTarget)file),
                         subject: context.ProcessName))
-                    .Bind(bake.Into))
+                    .Bind(target => Committed(target, context.ProcessName, bakes.MapM(bake => bake.Reconciled(target)).Map(static written => written.Flatten()))))
                 .Map(static ids => ids.Map(static id => id.ToString()).ToArray())
-                .IfFail(static _ => []))
-            .IfNone(static () => []);
+                .IfFail(static _ => []),
+        };
+
+    private static IO<T> Committed<T>(BakeTarget target, string process, IO<T> work)
+        => target switch {
+            RhinoDoc document => Commits.Commit(document, $"{nameof(Bake)} {process}", work, Some<Redraw>(new Redraw.AllViews(Deferred: true))).Map(static committed => committed.Value),
+            File3dm => work,
+        };
 
     private IO<Seq<Guid>> Reconciled(BakeTarget target)
         => (from layers in IO.lift(target.Layers(this))

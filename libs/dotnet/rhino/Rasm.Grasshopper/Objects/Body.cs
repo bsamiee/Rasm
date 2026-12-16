@@ -169,7 +169,7 @@ internal sealed class BodyAttributes : IAttributes, IResponsive, IResizableAttri
 
     public bool Intersects(RectangleF box) => box.Intersects(Box) || _inner.Intersects(box);
 
-    public bool IsContained(RectangleF box) => box.Contains(Box) && _inner.IsContained(box);
+    public bool IsContained(RectangleF box) => box.Contains(Box) && (_inner.Bounds.IsEmpty || _inner.IsContained(box));
 
     public bool ShowTooltipAt(PointF point) => !Box.Contains(point) && _inner.ShowTooltipAt(point);
 

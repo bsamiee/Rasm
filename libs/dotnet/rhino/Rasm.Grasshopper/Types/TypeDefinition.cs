@@ -109,7 +109,8 @@ public sealed record TextForm<T>(Func<T, string> Format, Func<string, string, Op
 
     internal static Result<T> Failed(Error refusal, string text)
         => refusal.Filter<Fault<RhinoReason>>().Head switch {
-            Fault<RhinoReason> { Subject: ValueTuple<string, int, int>(_, var start, var after) } => Result<T>.Fail(refusal.Message, text, start, after),
+            Fault<RhinoReason> { Subject: ValueTuple<string, int, int>(_, var start, var after) } spanned
+                => Result<T>.Fail(spanned.Inner.Map(static cause => cause.Message).IfNone(() => spanned.Reason.Map(static reason => reason.Message).IfNone(refusal.Message)), text, start, after),
             _ => Result<T>.Fail(refusal.Message, text, 0, text.Length),
         };
 }
