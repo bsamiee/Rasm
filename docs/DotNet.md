@@ -18,7 +18,7 @@ Files of the .NET workspace and the change each owns:
 |  [08]   | `.editorconfig` `[*.{cs,csx}]` and path sections            | C# style options, line width, naming, severities of one path          |
 |  [09]   | `.editorconfig` `[*.{csproj,props,targets}]`                | BuildCheck severities (`build_check.*`)                               |
 |  [10]   | `.config/dotnet/ClangSharp.targets`                         | C header bindings generated at build                                  |
-|  [11]   | `.config/dotnet/ClangSharp.NativeLibrary.cs`                | Native library resolver of projects setting `NativeMember`            |
+|  [11]   | `.config/dotnet/ClangSharp.NativeLibrary.cs`                | Native library resolver of projects binding a `LibraryPath` header    |
 |  [12]   | `.config/dotnet/RoslynComponent.props`                      | Roslyn components: `netstandard2.0`, Roslyn references, no pinning    |
 |  [13]   | `.config/dotnet/Analyzers.targets`                          | Taraz and banned-symbol analyzers, file-based apps included           |
 |  [14]   | `PolySharp` in `Rasm.Metal` and `Arches`                    | Types `closed` and `union` need on `net10.0`                          |
@@ -144,7 +144,7 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 |  [03]   | `EmbedMetalLibrary` with `MetalSource`, `MetalHeader` | Metal library compiled, embedded, checked by `AnalyzeMetal`              |
 |  [04]   | `NeedsMacOSDeploymentTarget`                          | `SupportedOSPlatform` from xcconfig deployment target                    |
 |  [05]   | `NativeLibrary` (`Member`, `Port`)                    | Native library loaded at run time from `xcode` CMake tree, Nx edge       |
-|  [06]   | `NativeMember`                                        | CMake member folder of `NativeLibrary` rows, and resolver compile        |
+|  [06]   | `NativeMember`                                        | CMake member folder of `NativeLibrary` rows                              |
 |  [07]   | `BindingHeader`, `BindingRemap`                       | ClangSharp binding sets keyed by `MethodClassName`                       |
 |  [08]   | `FetchedResource` (`Sha256`)                          | URL downloaded once into fetched store, verified, and embedded           |
 |  [09]   | `NxImplicitDependency`                                | Implicit edge to a project (root targets derive it from `NativeLibrary`) |
