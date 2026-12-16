@@ -70,10 +70,10 @@ Slash commands opening a `-p` prompt start a turn without `--disable-slash-comma
 
 ## [03]-[LARGE_WORK]
 
-Plan and Rebuild are two swarms, the second one fresh, so builders start from finished files and not from hours of debate:
+Rebuild runs as a fresh swarm, so its builders start from finished plan files and not from hours of debate:
 1. Foundation: this session writes one file in an ignored folder: goal, settled decisions, open questions, known faults, reading list, quality
 2. Plan: `/plan /swarm` maps from that file and writes `plan.md` with one sub-plan a concept beside it
-3. Review: this session reads every plan file against the foundation and corrects it in place, or sends a large change to the plan's conversation under `/plan`
+3. Review: this session reads every plan file against the foundation and corrects it in place
 4. Rebuild: `/swarm` in a new conversation builds the approved plan
 
 ```bash
