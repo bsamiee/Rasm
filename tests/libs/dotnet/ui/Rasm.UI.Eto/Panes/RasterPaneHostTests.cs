@@ -7,46 +7,44 @@ using Rasm.UI.Eto.Panes;
 using Rasm.UI.Hosting;
 using Rasm.UI.Interfaces;
 using SkiaSharp;
-using Xunit;
 
 namespace Rasm.UI.Eto.Tests.Panes;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+[TestClass]
+[OSCondition(OperatingSystems.OSX)]
 public sealed class RasterPaneHostTests {
 
     // --- [COORDINATES]
 
-    [Fact]
-    public void AtOffsetsLocalPointerIntoSceneCoordinates() => Assert.Equal(new SKPoint(12f, 3f), RasterPaneHost.At(new PointF(17f, -4f), new SKPoint(-5f, 7f)));
+    [TestMethod]
+    public void AtOffsetsLocalPointerIntoSceneCoordinates() => Assert.AreEqual(new SKPoint(12f, 3f), RasterPaneHost.At(new PointF(17f, -4f), new SKPoint(-5f, 7f)));
 
     // --- [KEYS]
 
-    [Theory]
-    [Trait("Platform", "macOS")]
-    [InlineData(Keys.Keypad0)]
-    [InlineData(Keys.Keypad9)]
-    public Task KeypadDigitsNameNoKey(Keys key) => Application.Instance.InvokeAsync(() => Assert.True(RasterPaneHost.Keyed(new KeyEventArgs(key, KeyEventType.KeyDown)).IsNone));
+    [TestMethod]
+    [DataRow(Keys.Keypad0)]
+    [DataRow(Keys.Keypad9)]
+    public Task KeypadDigitsNameNoKey(Keys key) => Application.Instance.InvokeAsync(() => Assert.IsTrue(RasterPaneHost.Keyed(new KeyEventArgs(key, KeyEventType.KeyDown)).IsNone));
 
-    [Theory]
-    [Trait("Platform", "macOS")]
-    [InlineData(Keys.None, KeyModifiers.None)]
-    [InlineData(Keys.Application, KeyModifiers.Primary)]
-    [InlineData(Keys.Alt, KeyModifiers.Option)]
-    [InlineData(Keys.Shift, KeyModifiers.Shift)]
-    [InlineData(Keys.Control, KeyModifiers.Control)]
-    [InlineData(Keys.Application | Keys.Alt | Keys.Shift, KeyModifiers.Primary | KeyModifiers.Option | KeyModifiers.Shift)]
+    [TestMethod]
+    [DataRow(Keys.None, KeyModifiers.None)]
+    [DataRow(Keys.Application, KeyModifiers.Primary)]
+    [DataRow(Keys.Alt, KeyModifiers.Option)]
+    [DataRow(Keys.Shift, KeyModifiers.Shift)]
+    [DataRow(Keys.Control, KeyModifiers.Control)]
+    [DataRow(Keys.Application | Keys.Alt | Keys.Shift, KeyModifiers.Primary | KeyModifiers.Option | KeyModifiers.Shift)]
     public Task ModifiersUseMacCommandAndOptionRatherThanControl(Keys keys, KeyModifiers expected)
-        => Application.Instance.InvokeAsync(() => Assert.Equal(expected, RasterPaneHost.Modifiers(keys)));
+        => Application.Instance.InvokeAsync(() => Assert.AreEqual(expected, RasterPaneHost.Modifiers(keys)));
 
     // --- [DRAWING]
 
-    [Theory]
-    [Trait("Platform", "macOS")]
-    [InlineData(0, 4)]
-    [InlineData(5, 0)]
-    [InlineData(-1, 4)]
-    [InlineData(5, -1)]
+    [TestMethod]
+    [DataRow(0, 4)]
+    [DataRow(5, 0)]
+    [DataRow(-1, 4)]
+    [DataRow(5, -1)]
     public Task EmptyLogicalExtentLeavesDestinationUntouched(int width, int height)
         => Application.Instance.InvokeAsync(() => {
             SKImageInfo format = new(6, 4, SKColorType.Rgba8888, SKAlphaType.Premul);
@@ -58,11 +56,10 @@ public sealed class RasterPaneHostTests {
             backing.Drawn(graphics, static canvas => canvas.Clear(SKColors.Red), new RectangleF(0f, 0f, width, height), new Size(width, height), 1f).ThrowIfFail();
             graphics.Flush();
 
-            Assert.Equal(Colors.Blue.ToArgb(), destination.GetPixel(2, 2).ToArgb());
+            Assert.AreEqual(Colors.Blue.ToArgb(), destination.GetPixel(2, 2).ToArgb());
         });
 
-    [Fact]
-    [Trait("Platform", "macOS")]
+    [TestMethod]
     public Task DrawnPreservesRowsChannelsAndLogicalExtentAtDoubleScale()
         => Application.Instance.InvokeAsync(static () => {
             using Bitmap destination = new(5, 4, PixelFormat.Format32bppRgba);
@@ -87,15 +84,14 @@ public sealed class RasterPaneHostTests {
                     2f).ThrowIfFail();
             }
 
-            Assert.Equal(Colors.Red.ToArgb(), destination.GetPixel(1, 0).ToArgb());
-            Assert.Equal(Colors.Blue.ToArgb(), destination.GetPixel(1, 1).ToArgb());
-            Assert.Equal(Colors.Green.ToArgb(), destination.GetPixel(3, 1).ToArgb());
+            Assert.AreEqual(Colors.Red.ToArgb(), destination.GetPixel(1, 0).ToArgb());
+            Assert.AreEqual(Colors.Blue.ToArgb(), destination.GetPixel(1, 1).ToArgb());
+            Assert.AreEqual(Colors.Green.ToArgb(), destination.GetPixel(3, 1).ToArgb());
         });
 
     // --- [LIFECYCLE]
 
-    [Fact]
-    [Trait("Platform", "macOS")]
+    [TestMethod]
     public Task RightButtonReleasePreservesAnActivePrimaryCapture()
         => Application.Instance.InvokeAsync(static () => {
             using RasterPaneHost host = new(new FakeTimeProvider());
@@ -103,14 +99,14 @@ public sealed class RasterPaneHostTests {
             using Form owner = new() { Content = view, ClientSize = new Size(100, 80), ShowActivated = false, ShowInTaskbar = false };
             owner.Show();
             try {
-                Assert.True(view.CaptureMouse());
-                Assert.True(view.IsMouseCaptured);
+                Assert.IsTrue(view.CaptureMouse());
+                Assert.IsTrue(view.IsMouseCaptured);
                 Control.ICallback callbacks = (Control.ICallback)((ICallbackSource)view).Callback;
                 callbacks.OnMouseUp(view, new MouseEventArgs(MouseButtons.Alternate, Keys.None, new PointF(12f, 15f)));
 
-                Assert.True(view.IsMouseCaptured);
+                Assert.IsTrue(view.IsMouseCaptured);
                 callbacks.OnMouseUp(view, new MouseEventArgs(MouseButtons.Primary, Keys.None, new PointF(12f, 15f)));
-                Assert.False(view.IsMouseCaptured);
+                Assert.IsFalse(view.IsMouseCaptured);
             } finally {
                 view.ReleaseMouseCapture();
                 owner.Content = null;
@@ -118,8 +114,7 @@ public sealed class RasterPaneHostTests {
             }
         });
 
-    [Fact]
-    [Trait("Platform", "macOS")]
+    [TestMethod]
     public Task DisposingAHostWithAnAbovePaneTwiceClosesItsWindowOnce()
         => Application.Instance.InvokeAsync(static () => {
             RasterPaneHost host = new(new FakeTimeProvider());
@@ -131,16 +126,16 @@ public sealed class RasterPaneHostTests {
                     new PaneChange.Opened(pane, PanePlane.Above, None),
                     new PaneChange.Moved(pane, SKRect.Create(55f, 35f), SKRect.Create(55f, 35f), 1f),
                 ]).Run();
-                FloatingForm popup = Assert.Single(Application.Instance.Windows.OfType<FloatingForm>());
-                Assert.Same(owner, popup.Owner);
-                Assert.Equal(new Size(55, 35), popup.ClientSize);
+                FloatingForm popup = Assert.ContainsSingle(Application.Instance.Windows.OfType<FloatingForm>());
+                Assert.AreSame(owner, popup.Owner);
+                Assert.AreEqual(new Size(55, 35), popup.ClientSize);
                 owner.Content = null;
 
                 host.Dispose();
-                Assert.True(popup.IsDisposed);
+                Assert.IsTrue(popup.IsDisposed);
                 Assert.DoesNotContain(popup, Application.Instance.Windows);
                 host.Dispose();
-                Assert.True(host.Docked.IsDisposed);
+                Assert.IsTrue(host.Docked.IsDisposed);
             } finally {
                 owner.Content = null;
                 host.Dispose();

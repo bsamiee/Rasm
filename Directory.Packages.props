@@ -774,7 +774,7 @@
         <PackageVersion Include="Dock.Serializer.SystemTextJson"                          Version="12.2.0" />                            <!-- Saves and restores docking layouts as JSON -->
         <PackageVersion Include="DynamicData"                                             Version="9.5.0" />                             <!-- Reactive filtering, sorting, and grouping of changing collections -->
         <PackageVersion Include="Eto.Forms"                                               Version="2.13.0" />                            <!-- Native controls and drawables, the UI toolkit Rhino plug-ins share -->
-        <PackageVersion Include="Eto.Platform.Mac64"                                      Version="2.13.0" />                            <!-- AppKit backend for running Eto outside Rhino -->
+        <PackageVersion Include="Eto.Platform.macOS"                                      Version="2.13.0" />                            <!-- AppKit backend over Microsoft.macOS for running Eto outside Rhino -->
         <PackageVersion Include="FluentAvaloniaUI"                                        Version="3.1.0" />                             <!-- WinUI controls such as NavigationView and InfoBar for Avalonia -->
         <PackageVersion Include="FluentIcons.Avalonia"                                    Version="2.1.348-ci" />                        <!-- Fluent icons as Avalonia controls -->
         <PackageVersion Include="FluentIcons.Common"                                      Version="2.1.348-ci" />                        <!-- Fluent icon names and glyphs -->

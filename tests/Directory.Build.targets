@@ -21,7 +21,7 @@
         <PackageReference Include="xunit.v3.mtp-v2" Condition="'$(EnableMSTestRunner)' != 'true'" />
     </ItemGroup>
 
-    <ItemGroup Label="Metal Hosts" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64' and ('$(TestHost)' == 'metal' or '$(BenchHost)' == 'metal')">
+    <ItemGroup Label="macOS Apps" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
         <FrameworkReference Update="Microsoft.NETCore.App" TargetingPackVersion="$(DotNetRuntimeVersion)" RuntimeFrameworkVersion="%(TargetingPackVersion)" />
         <PackageVersion Update="Microsoft.Extensions.Logging.Abstractions" Version="$(DotNetRuntimeLine)" />
     </ItemGroup>

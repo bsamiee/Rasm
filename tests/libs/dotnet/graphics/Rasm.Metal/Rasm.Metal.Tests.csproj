@@ -5,6 +5,10 @@
         <Description>Metal device tests of Rasm.Metal</Description>
     </PropertyGroup>
 
+    <PropertyGroup Label="Compiler">
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    </PropertyGroup>
+
     <PropertyGroup Label="Host">
         <TestHost>metal</TestHost>
     </PropertyGroup>
@@ -22,7 +26,7 @@
         <_StockOidnSha256>98e0aca8e7ab69e9f4f0191582a500fd8b0d9085d68662f18ab6469e934a6efd</_StockOidnSha256>
     </PropertyGroup>
 
-    <Import Project="$(RepositoryRoot)tests/support/dotnet/MetalHost/MetalHost.props" />
+    <Import Project="$(RepositoryRoot)tests/support/dotnet/MacOSHost/MacOSHost.props" />
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 

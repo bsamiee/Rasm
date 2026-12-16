@@ -5,6 +5,10 @@
         <Description>Apple Silicon Metal GPU BenchmarkDotNet suites for Rasm.Metal</Description>
     </PropertyGroup>
 
+    <PropertyGroup Label="Compiler">
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    </PropertyGroup>
+
     <PropertyGroup Label="Host">
         <BenchHost>metal</BenchHost>
     </PropertyGroup>
@@ -13,7 +17,7 @@
         <MetricsSupport>true</MetricsSupport>
     </PropertyGroup>
 
-    <Import Project="$(RepositoryRoot)tests/support/dotnet/MetalHost/MetalHost.props" />
+    <Import Project="$(RepositoryRoot)tests/support/dotnet/MacOSHost/MacOSHost.props" />
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 

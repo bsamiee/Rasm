@@ -30,7 +30,7 @@ Files of the .NET workspace and the change each owns:
 |  [20]   | `tests/Directory.Build.{props,targets}`                     | Kind from name, runner packages and arguments, Verify, plug-in bodies |
 |  [21]   | `tests/benchmarks/dotnet/Directory.Build.props`             | BenchmarkDotNet references, portable PDBs, generated-project settings |
 |  [22]   | `tests/support/dotnet/RhinoHost/RhinoHost.{props,targets}`  | Rhino host harness                                                    |
-|  [23]   | `tests/support/dotnet/MetalHost/MetalHost.props`            | Metal macOS app on `osx-arm64` SDK hosts, unhosted library elsewhere  |
+|  [23]   | `tests/support/dotnet/MacOSHost/MacOSHost.props`            | App on `osx-arm64` SDK hosts, unhosted library elsewhere              |
 |  [24]   | Hosted suite or benchmark folder `Directory.Build.props`    | Parent import, then harness import                                    |
 |  [25]   | Debugger fixture folder `Directory.Build.props`             | `Debug` configuration of debugger fixtures                            |
 |  [26]   | `libs/dotnet/rhino/Rasm.RhinoCommon/buildTransitive/`       | Plug-in layout, icons, Yak manifest, `Rasm.RhinoCommon.globalconfig`  |
@@ -119,13 +119,13 @@ Library project file:
 
 Projects inherit `TargetFramework` and state one only where it departs from `RepoTargetFramework`:
 
-| [INDEX] | [PROJECT]                             | [TARGET_FRAMEWORK]                                                      |
-| :-----: | :------------------------------------ | :---------------------------------------------------------------------- |
-|  [01]   | Library or plug-in Rhino loads        | `$(RepoTargetFramework)` from root props                                |
-|  [02]   | Tool running on SDK's own runtime     | `$(BundledNETCoreAppTargetFramework)`                                   |
-|  [03]   | Roslyn component                      | `netstandard2.0` from `products/developer/roslyn`                       |
-|  [04]   | Metal suite or benchmark, a macOS app | `net11.0-macos` on `osx-arm64` SDK hosts from `MetalHost.props`         |
-|  [05]   | In-process Rhino suite or benchmark   | `$(RepoTargetFramework)` and its `-windows` form from `RhinoHost.props` |
+| [INDEX] | [PROJECT]                           | [TARGET_FRAMEWORK]                                                      |
+| :-----: | :---------------------------------- | :---------------------------------------------------------------------- |
+|  [01]   | Library or plug-in Rhino loads      | `$(RepoTargetFramework)` from root props                                |
+|  [02]   | Tool running on SDK's own runtime   | `$(BundledNETCoreAppTargetFramework)`                                   |
+|  [03]   | Roslyn component                    | `netstandard2.0` from `products/developer/roslyn`                       |
+|  [04]   | Metal or AppKit host, a macOS app   | `net11.0-macos` on `osx-arm64` SDK hosts from `MacOSHost.props`         |
+|  [05]   | In-process Rhino suite or benchmark | `$(RepoTargetFramework)` and its `-windows` form from `RhinoHost.props` |
 
 Project file rules:
 - `PackageReference` rows carry no `Version` or `VersionOverride`, and group under the label their package holds in the catalog
@@ -162,7 +162,7 @@ Catalog rules (`Directory.Packages.props`):
 - `nx upgrade` moves each row on its own and realigns comments
 - `GlobalPackageReference` adds the Roslyn compiler and every analyzer package to every project, as direct references where central management is off
 - `Version="$(<Line>)"` reads a range property from root props (`RhinoSdkLine`, `DotNetRuntimeLine`), and `nx upgrade` rewrites that property
-- `Version="$(DotNetRuntimeVersion)"` reads the .NET runtime patch on rows that release includes, as does the Metal hosts' targeting pack
+- `Version="$(DotNetRuntimeVersion)"` reads the .NET runtime patch on rows that release includes, as does the targeting pack of macOS apps
 - `Rhino SDK` rows hold compile references, and `Rhino Host` rows hold Rhino.Inside and the macOS reference pack Rhino for Mac loads
 - `assets/sdks/rhino/` holds the daily's API XML (`rhino/managed/`, `gh2/`) and no host DLL, as `RhinoCommon` and `Grasshopper2` restore as packages
 - `Runtime Line` rows cap packages released with each .NET major below the next major for target frameworks before it
@@ -279,7 +279,7 @@ Project kinds under `tests/` derive from names in `tests/Directory.Build.props`:
 - `*.Tests` projects are test applications (`Exe`, `IsTestApplication`, `IsTestProject`), `*.Benchmarks` projects are `Exe`, others are libraries
 - `tests/Directory.Build.targets` gives test applications the xunit runner and the TRX, hang dump, and crash dump extensions
 - Xunit suites fail on a skipped test or a warning, and configurations other than `Debug` write TRX reports and dumps
-- `EnableMSTestRunner` selects MSTest in place of xunit, which the Metal suite sets
+- `EnableMSTestRunner` selects MSTest in place of xunit, which suites built as macOS apps set, as xunit v3 needs an app host
 - `DOTNET_TEST_RUNNER` overrides the `global.json` runner for one run
 - `test` passes `--minimum-expected-tests 1`, and results go to `.artifacts/dotnet/test/<project path>/<configuration>`
 - `tests/support/dotnet/Rasm.Testing` holds suite fixtures, and `Rasm.Benchmarking` the benchmark harness and its profiles
@@ -303,7 +303,8 @@ Rhino host harness:
 - Headless and Interface test runs collect a hang dump when a native call stops responding
 
 Other hosts and benchmarks:
-- Metal suite sets `TestHost` `metal`, and `MetalHost.props` builds it as an app on `osx-arm64` SDK hosts and a lock-free library elsewhere
+- Metal suite sets `TestHost` `metal` and Eto suite `appkit`, each importing `MacOSHost.props`
+- `MacOSHost.props` builds an app on `osx-arm64` SDK hosts and a lock-free library elsewhere
 - Benchmarks sit at `tests/benchmarks/dotnet/<category>/<Assembly>/<Assembly>.Benchmarks.csproj`
 - Benchmark folder props add BenchmarkDotNet and `Rasm.Benchmarking`
 - BenchmarkDotNet writes `<benchmark>/.bdn/<id>/gen.csproj`, which the folder props release from lock files and documentation
@@ -392,7 +393,7 @@ Cases that cost sessions time:
 - `RhinoApplication` read outside `RhinoHost.props` -> read it through the harness, which alone couples a build to the installed app
 - `NUGET_PACKAGES` in the shell -> activate a Forge generation without it, as it overrides `globalPackagesFolder` and splits the package folder
 - `dev-setup workloads` fails writing into `/nix/store` -> update `flake.lock` to a Forge SDK holding a `userlocal` marker
-- `NETSDK1147` or `XCODE_27_0_PREVIEW` on the Metal projects -> run `dev-setup workloads`, which installs the pinned macOS workload
+- `NETSDK1147` or `XCODE_27_0_PREVIEW` on a macOS app project -> run `dev-setup workloads`, which installs the pinned macOS workload
 - `yak` differs between shells -> read `which -a yak`, as `dotnet` puts the `Rhino <major>.app` copy ahead of Forge's on macOS
 - Package needing assemblies of the next .NET major on `RepoTargetFramework` -> add a `Runtime Line` row with a range below that major
 - `AnalysisLevel` `preview-all` -> keep `latest`, as the SDK holds no `all` configuration for the preview level

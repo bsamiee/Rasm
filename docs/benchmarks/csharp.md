@@ -48,7 +48,7 @@ tests/benchmarks/dotnet/
   rhino/Directory.Build.props                            imports RhinoHost.props for every hosted Rhino project
 tests/support/dotnet/Rasm.Benchmarking/                  profiles, diagnosers, seeded fixtures, digest validators
 tests/support/dotnet/RhinoHost/                          Rhino boot, display harness, Grasshopper 2 plug-in
-tests/support/dotnet/MetalHost/                          macOS app settings on Apple silicon, unhosted library elsewhere
+tests/support/dotnet/MacOSHost/                          macOS app settings on Apple silicon, unhosted library elsewhere
 ```
 
 Layout rules:
@@ -58,11 +58,11 @@ Layout rules:
 - Benchmark assemblies receive the library's internals through the same friend grant as `$(AssemblyName).Tests`, for internal stages
 - `Rasm.Benchmarking` stays free of host SDKs, so Metal and Rhino helpers sit with their host
 
-Metal projects import `MetalHost.props` for the shared app and unhosted settings, and keep only their own:
+Metal projects import `MacOSHost.props` for the shared app and unhosted settings, and keep only their own:
 - On Apple silicon the project builds a `net11.0-macos` app: the workload sets the platform and `MacOSDeploymentTarget` the minimum runtime
 - `EnableDiagnostics` is true, as an optimized macOS app otherwise turns `EventSourceSupport` off and loses `JitListener` and iteration events
 - Elsewhere the project builds an unhosted library with no sources, so graph and restore still evaluate it
-- Each project keeps its own settings, such as `MetricsSupport` for the library's meter
+- Each project keeps its own settings, such as `AllowUnsafeBlocks` for its fixtures and `MetricsSupport` for the library's meter
 
 Benchmark ids are BenchmarkDotNet full names, `<Namespace>.<Class>.<Method>(<Param>: <value>)`, and ledger rows and baselines key each series by one:
 - Benchmark ids stay fixed across implementation changes. A different measured operation or input regime takes a new id
