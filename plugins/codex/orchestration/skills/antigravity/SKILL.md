@@ -109,7 +109,7 @@ reads `plan.md`, its sub-plan, and every file it touches whole. No commit. End w
 
 - Approval: a plan run exits `0` with no source changed, and a rebuild without `--conversation` starts with nothing the plan mapped
 - Files: a plan lands beside the conversation's logs unless its brief names a folder
-- Models: workers run on the conversation's model, so each worker of an orchestrator run plans on its planner and edits on its executor
+- Models: workers run on the conversation's model, an orchestrator's planner included, until a brief names another for a worker
 - Workspace: workers share the checkout, and one owner a file keeps the coordinator from giving them copies of it
 - Quota: every worker draws on one account, and a member out of quota pauses until a new post reaches it, so `/usage` runs before each swarm
 - Account: a run keeps the login it opened with, and a login changed later reaches the next run

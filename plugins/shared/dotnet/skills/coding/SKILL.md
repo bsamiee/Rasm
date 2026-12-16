@@ -149,6 +149,8 @@ Graphs build once into a read-only graph a record holds, and cyclic graphs order
 Transitions take the old state and return its replacement, and immutability extends through every referenced value:
 - Types are sealed records, classes, and unions, and a `struct` serves a native call, a package API, or a JIT-specialized generic kernel
 - Constructors and factories enforce each invariant, and no invalid snapshot exists
+- Record members returning their own record type are methods, as a generated `ToString` prints such a property inside itself without end
+- Query keywords (`from`, `into`, `on`, `by`) name no parameter or local a query expression reads
 - `required` marks each member a caller states, and optional parts are `init` members or defaulted parameters in place of a positional `None`
 - Mutable input collections copy at the boundary through `toSeq(...).Strict()`, and element types stay immutable
 - `Lens<A, B>` with `lens(outer, inner)` updates a nested field in place of a chain of `with` expressions

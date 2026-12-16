@@ -1,6 +1,6 @@
 # [GRASSHOPPER_2]
 
-The `Grasshopper2` NuGet package supplies references for `Grasshopper2.dll` and `GrasshopperIO.dll`. The running Rhino host supplies both implementations.
+NuGet package `Grasshopper2` supplies references for `Grasshopper2.dll` and `GrasshopperIO.dll`, and the running Rhino host supplies both implementations.
 
 ## [01]-[DOCUMENT_TESTS]
 
@@ -16,7 +16,8 @@ The `Grasshopper2` NuGet package supplies references for `Grasshopper2.dll` and 
 
 - `DocumentIO` defaults `trackFiles`, `reportErrors`, and `resolvePlugins` to `true`, and `resolvePlugins` opens a modal dialog for a missing plug-in
 - Use `.ghz` fixtures with explicit plug-in requirements so a missing component fails before the solve
-- Write `.ghz` archives with `DocumentIO.Save` and reopen with `DocumentIO.Open`. Reserve `GrasshopperIO.IO.WriteNodeToByteArray` for binary nodes read by `ReadNodeFromByteArray`
+- Write `.ghz` archives with `DocumentIO.Save` and reopen with `DocumentIO.Open`
+- Keep `GrasshopperIO.IO.WriteNodeToByteArray` for binary nodes read by `ReadNodeFromByteArray`
 - `Differences` of a document and its reopened save holds no `Object`, `Data`, or `Wire` entry when components store their state
 
 ### [01.2]-[COMPONENTS]
@@ -65,10 +66,12 @@ Every document object exposes `State` (`ObjectSolutionState`) after a solution:
 
 Evaluate a saved graph with a duplicate inside a `Cluster` on a fresh inert document. Set `RelayMessages` and call `EnsureMaps` before binding inputs.
 
-- Pair each inner `Listen` and `Shout` with its outer parameter by index. Preserve gaps in both maps. Use exact `UserName` values as keys and reject duplicates
+- Pair each inner `Listen` and `Shout` with its outer parameter by index, gaps in both maps preserved
+- Use exact `UserName` values as keys and reject duplicates
 - Supply `ITree` values through the outer parameter's `PersistentDataWeak`. Check unknown inputs before mutating the document
 - Read the output parameter state only after the solution ends. Distinguish no mapped output, no tree, an empty branch and a null item
-- Exercise cancellation during a solve and release both documents on failure. Keep a fixture with two reordered branches to catch output code that mistakes a branch index for part identity
+- Exercise cancellation during a solve and release both documents on failure
+- Keep a fixture with reordered branches, which fails output code reading a branch index as part identity
 
 ## [03]-[FIXTURES]
 

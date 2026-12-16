@@ -31,7 +31,7 @@ Pick host by platform and by what the code under test touches:
 | [INDEX] | [HOST]             | [PLATFORMS]    | [FRAMEWORK] | [USE]                                                     |
 | :-----: | :----------------- | :------------- | :---------- | :-------------------------------------------------------- |
 |  [01]   | Template host      | Windows, macOS | `xunit.v3`  | Documents, plug-ins, Grasshopper 2, per-test Rhino checks |
-|  [02]   | Rhino.Testing      | Windows, Linux | `NUnit`     | McNeel's in-process NUnit fixture and host settings     |
+|  [02]   | Rhino.Testing      | Windows, Linux | `NUnit`     | McNeel's in-process NUnit fixture and host settings       |
 |  [03]   | Rhino-free project | Any            | Any         | Logic with no RhinoCommon type in its signatures or body  |
 |  [04]   | Running Rhino      | Windows, macOS | None        | Commands, views, dialogs, and anything needing user input |
 

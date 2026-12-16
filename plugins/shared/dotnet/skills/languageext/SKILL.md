@@ -138,8 +138,10 @@ internal static class Construction {
 `use(Func<A>)` acquires an `IDisposable` inside the effect, and the end of its scope disposes it on either path:
 - `use(Func<A>, Func<A, IO<Unit>>)` names the release step
 - `Bracket()` releases every `use` inside its receiver and sits on the expression that starts at the first `use`
-- `Bracket(Use:, Fin:)` attaches `Finally` to the effect `Use` returns
-- `Finally` runs after a deferred receiver on both paths, and an `IO.fail` receiver returns itself without it
+- Releases run under a fresh token on success, failure, and cancellation, on the thread ending the scope
+- `BracketFail()` releases on failure alone and leaves each resource to whoever receives the value
+- `Finally` and `Bracket(Use:, Fin:)` run cleanup under their receiver's token, so cancelled and `IO.fail` receivers skip it
+- Cleanup that must run takes `use(<acquire>, <release>)` under `Bracket()`
 
 ```csharp
 internal static class Leases {
@@ -153,7 +155,9 @@ internal static class Leases {
 
 `Fork` starts the effect on one `TaskCreationOptions.LongRunning` thread and returns a `ForkIO` with `Await` and `Cancel`:
 - `awaitAll` collects every value of a `Seq<IO<A>>`, and `awaitAny` returns the first
-- `timeout(duration, effect)` fails the effect after the duration, and `Uninterruptible` masks cancellation
+- `timeout(duration, effect)` fails the effect after the duration
+- `Uninterruptible` runs its body without a token while its caller tests one before each step, so cancelled callers answer before bodies end
+- Bodies that must end run through `RunAsync` on an `EnvIO` holding `CancellationToken.None`, inside one `IO.liftVAsync`
 - `Traverse` under `IO` starts every element effect before awaiting any, and fails whole with one error
 - `IO.liftAsync` effects overlap without a bound, and `IO.lift` effects run in order on the calling thread until the first failure
 - `TraverseM` over a `Seq` under `IO` wraps every earlier step again for each element (8.6 MB for 256), and one awaited loop replaces it (`TRZ1027`)
