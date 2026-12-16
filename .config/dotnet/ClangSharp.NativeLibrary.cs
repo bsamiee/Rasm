@@ -1,11 +1,13 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
+using Microsoft.CodeAnalysis;
 
 namespace Rasm.ClangSharp;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+[Embedded]
 internal static class BundledNativeLibrary {
     public static void Register(Assembly assembly, string library) {
         AssemblyLoadContext context = AssemblyLoadContext.GetLoadContext(assembly)

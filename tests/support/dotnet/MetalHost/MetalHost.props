@@ -22,4 +22,12 @@
         <NuGetLockFilePath>$(BaseIntermediateOutputPath)packages.lock.json</NuGetLockFilePath>
         <RestoreLockedMode>false</RestoreLockedMode>
     </PropertyGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="KeepPackageNativeAssetsUnlinked" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
+        <ItemGroup>
+            <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" PublishFolderType="Assembly" Condition="'%(Extension)' == '.dylib' and '%(ResolvedFileToPublish.PathInPackage)' != '' and '%(ResolvedFileToPublish.PublishFolderType)' == ''" /> <!-- The SDK links the executable against each guessed DynamicLibrary and rewrites its install name, which vendor libraries lacking header room refuse, while P/Invoke loads package libraries from MonoBundle unlinked -->
+        </ItemGroup>
+    </Target>
 </Project>
