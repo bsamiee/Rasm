@@ -72,7 +72,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
                 .Map(row => Seq(Header(row), Track(row.Item)))) {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Spoken = Accessible.Derived with { Role = AccessRole.Tree },
-        }).Grown;
+        }).Grown();
 
     private View Ruled
         => new Flex(PhysicalAxis.Vertical,

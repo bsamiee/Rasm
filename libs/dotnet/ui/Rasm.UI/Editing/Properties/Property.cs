@@ -197,12 +197,13 @@ public static class Property {
     }
 
     private static Option<(StateShape Shape, Seq<StateMember> Members)> Facts(Type root, Seq<MemberExpression> chain)
-        => chain.FoldM((Shape: StateShape.Of(root), Members: Seq<StateMember>()), static (held, link) => held.Shape switch {
-            StateShape.Record { Members: var members } => members
-                .Find(member => member.Key == new Key.Named(link.Member.Name))
-                .Map(member => (member.Shape, Members: held.Members.Add(member))),
-            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => None,
-        }).As();
+        => chain.FoldM((Shape: StateShape.Of(root), Members: Seq<StateMember>()), static (held, link) => (held.Shape switch {
+            StateShape.Record { Members: var members } => members,
+            StateShape.Value { Members: var members } => members,
+            StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => [],
+        })
+            .Find(member => member.Key == new Key.Named(link.Member.Name))
+            .Map(member => (member.Shape, Members: held.Members.Add(member)))).As();
 
     private static Option<Func<TState, Option<Domain<T>>>> Ruled<TState, T>(Seq<MemberExpression> chain, Seq<(Type Type, Func<TState, Option<object>> Read)> owners)
         where TState : notnull where T : notnull

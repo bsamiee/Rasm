@@ -136,15 +136,15 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
                 Style = new(StyleRole.Well),
                 Behavior = Behavior.None with { Part = navigation },
                 Spoken = Accessible.Derived with { Role = AccessRole.Group },
-            }.Grown,
+            }.Grown(),
             new Flex(PhysicalAxis.Vertical,
-                Seq(new Flex(PhysicalAxis.Horizontal, navigation.Zooms) { Align = new UnitPoint(Fraction.MaxValue, Fraction.MinValue) }.Stretched(PhysicalAxis.Horizontal), new Layers().Grown)
+                Seq(new Flex(PhysicalAxis.Horizontal, navigation.Zooms) { Align = new UnitPoint(Fraction.MaxValue, Fraction.MinValue) }.Stretched(PhysicalAxis.Horizontal), new Layers().Grown())
                 + (Minimap ? Seq(new Flex(PhysicalAxis.Horizontal, navigation.Overview(placed.Choose(held => Figure.Region.Spanning(held.Box.Left, held.Box.Right, held.Box.Top, held.Box.Bottom)
                     .Map(region => (View)new Mark(region) { Style = new(StyleRole.Card) { States = Selected.Holds(held.Node.Key) ? [StyleState.Chosen] : [] } })))) {
                     Style = new(StyleRole.Hud),
                     Align = new UnitPoint(Fraction.MaxValue, Fraction.MaxValue),
                     Spoken = Accessible.Derived with { Role = AccessRole.Group },
-                }.Stretched(PhysicalAxis.Horizontal)) : [])).Grown).Grown;
+                }.Stretched(PhysicalAxis.Horizontal)) : [])).Grown()).Grown();
     }
 
     private View Dragged(HashMap<Key, Vector2> positions, HashMap<Key, View> faces, HashMap<Key, SKRect> boxes, HashMap<Socket, Slot> slots, Seq<(NodeFrame Frame, SKRect Box)> frames)
@@ -214,7 +214,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
                 Drop = Wires.Filter(static wires => wires.Settable).Map(wires => new Drop((transfer, _, _) => Connected(transfer, slot.Socket, slots, wires))),
             },
             Spoken = Accessible.Derived with { Label = slot.Port.Name },
-        }) { Align = UnitPoint.Center })).Grown;
+        }) { Align = UnitPoint.Center })).Grown();
 
     private Bound<Selection> Pressing(Socket socket)
         => new(socket.Port, socket.Port.Identifier, Some<Selection>(new Selection.One(None)),

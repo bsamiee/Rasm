@@ -53,7 +53,7 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
                 },
             }) {
                 Rules = new ScrollRules { KeepsEnd = Follows },
-            }.Grown)).Grown;
+            }.Grown())).Grown();
     }
 
     private Seq<(LogEntry Entry, int Count)> Runs(Search found, CultureInfo culture)

@@ -47,7 +47,7 @@ internal closed record ArchLine {
 
     // --- [CHAINS]
 
-    private static Fin<ArcChain> Whole(ArcChain half) => half.Joined(half.Mirrored(System.Numerics.Complex.Zero, System.Numerics.Complex.ImaginaryOne).Reversed);
+    private static Fin<ArcChain> Whole(ArcChain half) => half.Joined(half.Mirrored(System.Numerics.Complex.Zero, System.Numerics.Complex.ImaginaryOne).Reversed());
 
     private static Fin<ArcChain> Thickened(ArcChain chain, double height, double span)
         => chain.Offset(height / span, ArcCorner.Round).MapFail(inner => Fault.Of(ArchReason.RingThick, (height, span), inner: inner));

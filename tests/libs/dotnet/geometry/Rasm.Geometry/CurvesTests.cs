@@ -172,7 +172,7 @@ public sealed class CurvesTests {
     [Fact]
     public void ConcaveArcOffsetShrinksTheCircleAndRoundsTheCuspJoint() {
         ArcChain half = ArcChain.Validated([new CircularArc(new(-0.5, 0.5), new(-0.5, 0d), double.Pi / 2d)], 1e-12).ThrowIfFail();
-        ArcChain offset = half.Joined(half.Mirrored(Complex.Zero, Complex.ImaginaryOne).Reversed).Bind(static whole => whole.Offset(0.1, ArcCorner.Round)).ThrowIfFail();
+        ArcChain offset = half.Joined(half.Mirrored(Complex.Zero, Complex.ImaginaryOne).Reversed()).Bind(static whole => whole.Offset(0.1, ArcCorner.Round)).ThrowIfFail();
         Assert.Equal(3, offset.Arcs.Count);
         Assert.Equal(0.4, offset.Arcs[0].Circle.Radius, 1e-12);
         Assert.Equal(0.1, offset.Arcs[1].Circle.Radius, 1e-12);

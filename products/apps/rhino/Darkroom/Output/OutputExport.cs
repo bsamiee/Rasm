@@ -39,7 +39,7 @@ internal sealed record LegendChoice([property: Range(-24f, 0f)] float Low = -16f
         => stack.Effects.Choose(static effect => Optional(effect as Effect<ImageFormation>).Map(static held => held.State)).Head.IfNone(ImageFormation.Default);
 
     public IO<Seq<(Vector4 Color, float Low, float High)>> Bands(ImageFormation formation, StackRun run)
-        => Rendered(formation.View.FalseColored, formation, run).Map(rendered => ViewTransform.Bands(MemoryMarshal.Cast<float, Vector4>(rendered.Block), Low, High));
+        => Rendered(formation.View.FalseColored(), formation, run).Map(rendered => ViewTransform.Bands(MemoryMarshal.Cast<float, Vector4>(rendered.Block), Low, High));
 
     public IO<Seq<double>> Response(ImageFormation formation, StackRun run)
         => Rendered(formation.View, formation, run)

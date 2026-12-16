@@ -48,7 +48,7 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
 
     private View Badged(Row<TState> row, View control)
         => State.Targets.Head.Bind(state => row.Key.Bind(key => Badges(state, key))).Match(
-            Some: badge => new Layers(control, new Flex(PhysicalAxis.Horizontal, new Text(badge) { Style = new(StyleRole.Badge) }) { Align = new UnitPoint(Fraction.MaxValue, Fraction.MinValue) }.Grown) {
+            Some: badge => new Layers(control, new Flex(PhysicalAxis.Horizontal, new Text(badge) { Style = new(StyleRole.Badge) }) { Align = new UnitPoint(Fraction.MaxValue, Fraction.MinValue) }.Grown()) {
                 Spoken = control.Spoken.Combine(Accessible.Derived with { Label = string.Join(' ', row.Name.ToSeq().Add(badge)) }),
             },
             None: () => control);
@@ -166,7 +166,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
                 .IfNone(() => new Flex(PhysicalAxis.Horizontal)),
             new Scroll(PhysicalAxis.Vertical, new Part.Choose(headed.Map(static entry => entry.Key), None) {
                 Hovered = Some<Func<Option<Key>, IO<Unit>>>(hovered => Hovering(keyed, hovered)),
-            }.Listed(PhysicalAxis.Vertical, key => Entered(keyed[key], found, culture))).Grown);
+            }.Listed(PhysicalAxis.Vertical, key => Entered(keyed[key], found, culture))).Grown());
         return new Flex(PhysicalAxis.Vertical,
             Query.Map(static query => (View)new TextField(query) { Form = ControlForm.Search }).ToSeq()
             + Seq(headed.Head.Bind(entry => Preview(entry.Key)).Map(pane => (View)new Fitted(new Flex(PhysicalAxis.Horizontal, list, pane), list)).IfNone(list))) {

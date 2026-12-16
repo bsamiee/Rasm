@@ -32,7 +32,9 @@ public static class Telemetry {
     private static IO<ILogger> Composed(Either<Skin, PlugIn> host, Assembly assembly, Seq<string> instrumentation)
         => from name in IO.lift(() => Conversions.Required(assembly.GetName().Name))
            let version = Optional(assembly.GetName().Version).Map(static held => held.ToString())
-           let node = host.Match(Left: static skin => new SettingsNode(new SettingsRoot.SkinNode(skin)), Right: static plugIn => new SettingsNode(new SettingsRoot.PlugInNode(plugIn.Id)))
+           from node in IO.lift(() => host.Match(
+               Left: static Fin<SettingsNode> (skin) => new SettingsNode(new SettingsRoot.SkinNode(skin)),
+               Right: static plugIn => Conversions.Identified(plugIn.GetType().Assembly).Map(static id => new SettingsNode(new SettingsRoot.PlugInNode(id)))))
            from settings in use(() => new ConfigurationRoot([
                new SettingsConfigurationProvider(node),
                new EnvironmentVariablesConfigurationProvider(ProcessEnvironment.Key(Some(name), "")),

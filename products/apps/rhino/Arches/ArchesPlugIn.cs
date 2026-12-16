@@ -17,7 +17,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
 
     public static PlugInDefinition Definition { get; } = new() {
         LoadTime = PlugInLoadTime.AtStartup,
-        Views = [ArchesPanel.Interface.Panel, ArchProportions.Page],
+        Views = [ArchesPanel.Definition, ArchProportions.Page],
         Commands = [ArchCommand.Definition],
         Load = [ArchesPanel.Interface.Follow],
         Toolbars = new RuiFile {

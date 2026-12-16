@@ -300,10 +300,10 @@ public closed record Part {
 
         public View Drawn(PlotPlane plane, params Seq<View> ground)
             => new View.Layers(
-                new View.Plotted(plane, ground.Map(node => new Pinned(plane.Center, Changed(node)))) { Key = s_ground }.Grown,
+                new View.Plotted(plane, ground.Map(node => new Pinned(plane.Center, Changed(node)))) { Key = s_ground }.Grown(),
                 new View.Plotted(plane, Value.Value.Map(Grips.Read).IfNone([]).Map(grip => new Pinned(grip.At, Spoken(Changed(Face(grip.Key, grip.At)), grip, Selected.Holds(grip.Key), plane, plane.Dimensions is [var only] ? Some(only) : None)) {
                     Span = Span(grip.Key),
-                })) { Key = s_layer }.Grown) {
+                })) { Key = s_layer }.Grown()) {
                 Behavior = Behavior.None with { Part = this },
             };
 

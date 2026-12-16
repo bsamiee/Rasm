@@ -2,7 +2,9 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.Views;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Media;
 using Rasm.UI.Styling;
@@ -55,12 +57,14 @@ internal static class DarkroomInterface {
 }
 
 [Guid("4ec27339-5b71-4c7e-91f0-86a34cf050d3")]
-internal sealed class DarkroomPanel {
-    public static RhinoInterface<DarkroomState> Interface { get; } =
+public sealed class DarkroomPanel(RhinoDoc document) : DefinedPanel<DarkroomPanel>(document), IDefined<HostView.Panel> {
+    internal static RhinoInterface<DarkroomState> Interface { get; } =
         new(typeof(DarkroomPanel), DarkroomInterface.Definition, DarkroomState.Of) { Clock = DarkroomPlugIn.Clock, Model = DarkroomModel.Of, PointerDepth = true };
 
-    public static CommandDefinition Open { get; } = new(nameof(Darkroom), new CommandInput.Document(static run => Interface.Switch(run.Document)));
+    public static HostView.Panel Definition { get; } = Interface.Panel;
 
-    public static IO<Option<TAnswer>> Asked<TAnswer>(RhinoDoc doc, Question<TAnswer> question) where TAnswer : notnull
+    internal static CommandDefinition Open { get; } = new(nameof(Darkroom), new CommandInput.Document(static run => Interface.Switch(run.Document)));
+
+    internal static IO<Option<TAnswer>> Asked<TAnswer>(RhinoDoc doc, Question<TAnswer> question) where TAnswer : notnull
         => Interface.Show(doc).Bind(shown => shown.Session.Ask(question));
 }

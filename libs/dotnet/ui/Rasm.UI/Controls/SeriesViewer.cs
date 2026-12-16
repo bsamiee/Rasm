@@ -84,15 +84,15 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
                 Pointed = Pointed,
                 Crosshair = Tip.Map(tip => SeriesViewer<T>.Tipped(view, tip, layers)),
                 Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = context.Format.Culture.TextInfo.Listed(layers.Map(static layer => layer.Series.Name)) },
-            }.Grown,
+            }.Grown(),
             new Flex(PhysicalAxis.Vertical,
                 Corners(Cluster(Controls + Views(context).ToSeq() + Series.Choose(static series => series.Entities switch {
                     Content<Seq<T>>.Pending pending => Some<View>(new ProgressIndicator(pending.Work.IfNone(new Progress.Waiting())) { Form = ProgressStyle.Ring }),
                     Content<Seq<T>>.Ready or Content<Seq<T>>.Empty or Content<Seq<T>>.Failed => None,
                 })), Some(Navigation.Zooms)),
-                new Layers().Grown,
+                new Layers().Grown(),
                 Corners(Cluster(Pointer.Map(at => (View)new Text(view.Spoken(at, context.Format)) { Style = new(StyleRole.Readout) }).ToSeq()), Cluster(Legended.ToSeq() + Overview(context, view, layers).ToSeq())),
-                Ruled(view).Filter(_ => Ruler).Map(Scale).IfNone(() => new Layers())).Grown).Grown;
+                Ruled(view).Filter(_ => Ruler).Map(Scale).IfNone(() => new Layers())).Grown()).Grown();
 
     private View Entities(PlotPlane plane, Seq<(Series<T> Series, Seq<(Key Key, T Entity, View View)> Members)> layers)
         => Tool switch {
@@ -105,7 +105,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
         => new Plotted(plane, layers.Map(layer => new Pinned(plane.Center, new Plotted(plane, layer.Members.Map(member => new Pinned(plane.Center, drawn(member.View, member.Key)))) {
             Style = Look.None with { Opacity = layer.Series.Opacity, States = layer.Series.Entities.States },
             Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = layer.Series.Name },
-        }.Grown))).Grown;
+        }.Grown()))).Grown();
 
     private Option<View> Overlay(Context context, PlotPlane view)
         => Tool switch {
@@ -125,7 +125,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
 
     private static Func<Nearest, View> Tipped(PlotPlane view, Func<T, View> tip, Seq<(Series<T> Series, Seq<(Key Key, T Entity, View View)> Members)> layers)
         => nearest => new Plotted(view, toSeq(nearest.Data.Map((key, datum) => layers.Bind(static layer => layer.Members).Find(member => member.Key == key)
-            .Map(member => new Pinned(datum.Value, new Flex(PhysicalAxis.Vertical, tip(member.Entity)) { Style = new(StyleRole.Tooltip) }))).Values).Somes()).Grown;
+            .Map(member => new Pinned(datum.Value, new Flex(PhysicalAxis.Vertical, tip(member.Entity)) { Style = new(StyleRole.Tooltip) }))).Values).Somes()).Grown();
 
     // --- [HUD]
 

@@ -182,7 +182,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
         View plot = new Plotted(plane,
             Selected.Map(selected => Seq(new Pinned(plane.Center, new Plotted(plane, marks) {
                 Behavior = Behavior.None with { Part = new Part.Choose(keys, new Bound<Selection>(new Key.Path(keys), title, Selection, selected)) },
-            }.Grown))).IfNone(marks)
+            }.Grown()))).IfNone(marks)
             + arranged.Choose(static held => held.LabelAt.Map(at => new Pinned(at, new Text(held.Label) { Role = TypeRole.Label }) { Align = UnitPoint.Center }))
             + Brush.Map(brush => new Pinned(plane.Center, brush.Drawn(plane))).ToSeq()) {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
@@ -194,7 +194,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
             Crosshair = Some<Func<Nearest, View>>(nearest => Crossed(plane, arranged, nearest, context.Format)),
         };
         return Legend.Of(Color, Some(swatches).Filter(_ => Series.Count > 1 || Toggled.IsSome))
-            .Map(legend => (View)new Layers(plot, new Flex(PhysicalAxis.Vertical, legend) { Align = LegendAlign }.Grown))
+            .Map(legend => (View)new Layers(plot, new Flex(PhysicalAxis.Vertical, legend) { Align = LegendAlign }.Grown()))
             .IfNone(plot);
     }
 
@@ -215,7 +215,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
                 new Pinned(plane.Center, new Mark(new Figure.Path([new Vector2(at, across.From), new Vector2(at, across.To)])) { Style = new(StyleRole.Crosshair) }))
             + read.Head.Map(first => new Pinned(first.Datum.Value, new Flex(PhysicalAxis.Vertical, read.Map(held => (View)new Flex(PhysicalAxis.Horizontal,
                 new Text(held.Series.Label) { Role = TypeRole.Label },
-                new Text(plane.Spoken(held.Datum.Value, format))))) { Style = new(StyleRole.Readout) })).ToSeq()).Grown;
+                new Text(plane.Spoken(held.Datum.Value, format))))) { Style = new(StyleRole.Readout) })).ToSeq()).Grown();
     }
 
     private ChartDescription Described(PlotPlane plane, Seq<Series> arranged, string title)

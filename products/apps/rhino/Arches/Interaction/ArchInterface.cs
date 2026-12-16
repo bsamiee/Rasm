@@ -1,11 +1,14 @@
 using System.Runtime.InteropServices;
 using Arches.Masonry;
 using Arches.Profiles;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Media;
+using Rhino;
 
 namespace Arches.Interaction;
 
@@ -72,6 +75,8 @@ internal static class ArchInterface {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [Guid("4792777f-0104-449d-a0f7-e1f0da9a6937")]
-internal sealed class ArchesPanel {
-    public static RhinoInterface<Arch> Interface { get; } = new(typeof(ArchesPanel), ArchInterface.Definition, Arch.Definition.Selected) { Clock = ArchesPlugIn.Clock, Model = ArchInterface.Model };
+public sealed class ArchesPanel(RhinoDoc document) : DefinedPanel<ArchesPanel>(document), IDefined<HostView.Panel> {
+    internal static RhinoInterface<Arch> Interface { get; } = new(typeof(ArchesPanel), ArchInterface.Definition, Arch.Definition.Selected) { Clock = ArchesPlugIn.Clock, Model = ArchInterface.Model };
+
+    public static HostView.Panel Definition { get; } = Interface.Panel;
 }

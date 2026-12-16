@@ -1382,7 +1382,7 @@ public sealed record Mount {
     private static View Selected(HitMap map, Seq<Key> owner, Figure figure) {
         View.Mark mark = new(figure) { Style = new Look(StyleRole.Selection) };
         return map.Tree(owner).Bind(tree => tree.At(owner)).Bind(static held => held.Place.Plotted(held.Layout)).Map<View>(_ => mark)
-            .IfNone(() => new View.Plotted(PlotPlane.Cartesian.Unit, new Pinned(Vector2.Zero, mark) { Span = Vector2.One }).Grown);
+            .IfNone(() => new View.Plotted(PlotPlane.Cartesian.Unit, new Pinned(Vector2.Zero, mark) { Span = Vector2.One }).Grown());
     }
 
     private static Option<View> Previewed(HitMap map, PointerCapture.Part part)

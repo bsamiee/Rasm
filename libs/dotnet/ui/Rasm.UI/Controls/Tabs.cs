@@ -28,7 +28,7 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
 
     public override View Drawn(Context context)
         => (from content in Content from key in Chosen.Value select content(key)).Match(
-            Some: page => new Flex(Axis.Cross, Tablist, page.Grown) { Gap = Gap.Row }.Grown,
+            Some: page => new Flex(Axis.Cross, Tablist, page.Grown()) { Gap = Gap.Row }.Grown(),
             None: () => Tablist);
 
     private View Tablist
@@ -186,7 +186,7 @@ public sealed record Split(PhysicalAxis Along, Seq<View> Panes, Bound<Seq<Factor
     private View Shared(float total)
         => new Flex(Along, Panes.Zip(Weighed, (pane, weight) => Sized(pane, Fraction.Clamped((float)weight / total))).Intersperse(Divider(Along)).Strict()) {
             Gap = Gap.Row,
-        }.Grown;
+        }.Grown();
 
     private View Sized(View pane, Fraction share)
         => pane with { BoxSizing = Along.Map(horizontal: pane.BoxSizing with { Width = new Sizing.Share(share) }, vertical: pane.BoxSizing with { Height = new Sizing.Share(share) }) };

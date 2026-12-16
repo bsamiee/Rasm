@@ -16,7 +16,7 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
 
     public static PlugInDefinition Definition { get; } = new() {
         LoadTime = PlugInLoadTime.AtStartup,
-        Views = [DarkroomPanel.Interface.Panel, DarkroomSettings.Page],
+        Views = [DarkroomPanel.Definition, DarkroomSettings.Page],
         Commands = [DarkroomPanel.Open, OutputCapture.Command, .. OutputExport.Commands, .. QueueCommands.All],
         Instrumentation = [PassEncoder.InstrumentationName],
         Load = [DarkroomEffect.Snapshots, DarkroomEffect.Requested, QueueRun.Offered],

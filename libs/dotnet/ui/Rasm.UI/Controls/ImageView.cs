@@ -49,7 +49,7 @@ public sealed record ImageView(Content<ImageSource> Source) : View.Component {
                 Hovered = Hovered.Map<Func<Option<Vector2>, IO<Unit>>>(report => at => report(at.Bind(point =>
                     (Fraction.Validated(point.X / extent.X), Fraction.Validated(point.Y / extent.Y)).Apply(static (across, down) => new UnitPoint(across, down)).As().ToOption()))),
             },
-            new Flex(PhysicalAxis.Vertical, Caption.Map(static caption => (View)new Text(caption) { Style = new(StyleRole.OverlayCaption) }).ToSeq()) { Align = UnitPoint.Bottom }.Grown);
+            new Flex(PhysicalAxis.Vertical, Caption.Map(static caption => (View)new Text(caption) { Style = new(StyleRole.OverlayCaption) }).ToSeq()) { Align = UnitPoint.Bottom }.Grown());
     }
 
     private static Option<PlotPlane> Framed(SKRect pixels)
@@ -83,9 +83,9 @@ public closed record ImageMark {
                                           from at in compare.At.Value
                                           from across in AxisRange.Validated(0f, at).ToOption()
                                           select new Pinned(Vector2.Zero, new View.Plotted(new PlotPlane.Cartesian(new Axis.Linear(across), s_unit.Y),
-                                              new Pinned(Vector2.Zero, new View.Image(source) { Rules = new ImageRules { Rendering = ImageRendering.Pixelated } }) { Span = Vector2.One }).Grown) {
+                                              new Pinned(Vector2.Zero, new View.Image(source) { Rules = new ImageRules { Rendering = ImageRendering.Pixelated } }) { Span = Vector2.One }).Grown()) {
                                               Span = new Vector2(at, 1f),
-                                          }).ToSeq()).Grown,
+                                          }).ToSeq()).Grown(),
                 new Part.Drag<Fraction>(compare.At, s_split).Drawn(s_unit,
                     compare.At.Value.Map(static at => (View)new View.Mark(new Figure.Path([new Vector2(at, 0f), new Vector2(at, 1f)])) { Style = new(StyleRole.Needle) }).ToSeq())),
         };
@@ -97,5 +97,5 @@ public sealed record Loupe(UnitRect Lens, Filter.Magnify Magnify) {
             from down in AxisRange.Validated(Lens.High.Y, Lens.Low.Y).ToOption()
             select new View.Plotted(new PlotPlane.Cartesian(new Axis.Linear(across), new Axis.Linear(down)), new Pinned(Vector2.Zero, image) { Span = Vector2.One }) {
                 Style = new(StyleRole.Ring) { Rules = new StyleSheet(HashMap((StyleRole.Ring, ViewStyle.Empty with { Filters = Seq<Filter>(Magnify) }))) },
-            }.Grown).IfNone(() => new View.Layers());
+            }.Grown()).IfNone(() => new View.Layers());
 }

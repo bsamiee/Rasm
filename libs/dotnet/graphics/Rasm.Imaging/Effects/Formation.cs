@@ -50,7 +50,7 @@ public closed record ToneMapping {
             PbrNeutral => ViewTransform.PbrNeutral,
         };
 
-    public AgXFalseColor FalseColored
+    public AgXFalseColor FalseColored()
         => new(this switch {
             AgXView { Look: var look } => look,
             AgXFalseColor { Look: var look } => look,

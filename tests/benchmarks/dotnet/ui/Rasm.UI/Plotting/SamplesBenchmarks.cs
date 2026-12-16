@@ -44,7 +44,7 @@ public class SamplesBenchmarks {
         AxisRange domain = AxisRange.Validated(0f, Values - 1).ThrowIfFail();
         PlotPlane plane = new PlotPlane.Cartesian(new Axis.Linear(domain), new Axis.Linear(samples.Extent.IfNone(AxisRange.Unit)));
         _mount = MountFixtures.Mounted(new Stage(SKRect.Create(1_920f, 480f), 1f), MountFixtures.Solved(MountFixtures.Appearance(MountFixtures.English)),
-            new View.Plotted(plane, new Pinned(plane.Center, new View.Mark(new Figure.Curve(domain, samples)) { Style = new Look(StyleRole.Series) })).Grown).Next;
+            new View.Plotted(plane, new Pinned(plane.Center, new View.Mark(new Figure.Curve(domain, samples)) { Style = new Look(StyleRole.Series) })).Grown()).Next;
         _expected = Digest();
     }
 

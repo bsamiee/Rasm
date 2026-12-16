@@ -8,7 +8,8 @@ namespace Rasm.UI.Editing.Values;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[ValueObject<float>(SkipFactoryMethods = true, ConstructorAccessModifier = AccessModifier.Internal, AllowDefaultStructs = true, DefaultInstancePropertyName = nameof(MinValue))]
+[ValueObject<float>(ConstructorAccessModifier = AccessModifier.Internal, AllowDefaultStructs = true, DefaultInstancePropertyName = nameof(MinValue))]
+[ValidationError<Fault<UIReason>>]
 public readonly partial struct Fraction : IInterpolated<Fraction> {
     public static Fraction Half { get; } = new(0.5f);
     public static Fraction MaxValue { get; } = new(1f);
@@ -27,7 +28,7 @@ public readonly partial struct Fraction : IInterpolated<Fraction> {
 
     public static Seq<Fraction> Partition(int count) => toSeq(Range(0, int.Max(count, 0))).Map(index => new Fraction(index / float.Max(count - 1, 1)));
 
-    public static Fin<Fraction> Validated(float value) => Fault.Unless(value is >= 0f and <= 1f, UIReason.Range, value).Map(_ => new Fraction(value));
+    public static Fin<Fraction> Validated(float value) => TryCreate(value, out Fraction fraction, out Fault<UIReason>? fault) ? fraction : fault;
 
     public static Fraction Clamped(float value)
         => value switch {
@@ -35,13 +36,17 @@ public readonly partial struct Fraction : IInterpolated<Fraction> {
             > 1f => MaxValue,
             _ => MinValue,
         };
+
+    static partial void ValidateFactoryArguments(ref Fault<UIReason>? validationError, ref float value)
+        => validationError = value is >= 0f and <= 1f ? null : Fault.Of(UIReason.Range, value);
 }
 
-[ValueObject<float>(SkipFactoryMethods = true, ConstructorAccessModifier = AccessModifier.Internal)]
+[ValueObject<float>(ConstructorAccessModifier = AccessModifier.Internal)]
+[ValidationError<Fault<UIReason>>]
 public sealed partial class Factor {
     public static Factor Unit { get; } = new(1f);
 
-    public static Fin<Factor> Validated(float value) => Fault.Unless(value is > 0f and < float.PositiveInfinity, UIReason.Range, value).Map(_ => new Factor(value));
+    public static Fin<Factor> Validated(float value) => TryCreate(value, out Factor? factor, out Fault<UIReason>? fault) ? factor : fault;
 
     public static Factor Clamped(float value)
         => value switch {
@@ -49,6 +54,9 @@ public sealed partial class Factor {
             > 0f => new(float.MaxValue),
             _ => new(float.Epsilon),
         };
+
+    static partial void ValidateFactoryArguments(ref Fault<UIReason>? validationError, ref float value)
+        => validationError = value is > 0f and < float.PositiveInfinity ? null : Fault.Of(UIReason.Range, value);
 }
 
 public readonly record struct UnitPoint(Fraction X, Fraction Y) {

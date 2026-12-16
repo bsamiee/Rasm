@@ -31,7 +31,7 @@ public closed record View {
 
     public View WithState(StyleState state) => this with { Style = Style with { States = Style.States.TryAdd(state) } };
 
-    public View Grown => this with { BoxSizing = BoxSizing with { Width = Sizing.Fill, Height = Sizing.Fill } };
+    public View Grown() => this with { BoxSizing = BoxSizing with { Width = Sizing.Fill, Height = Sizing.Fill } };
 
     public View Stretched(PhysicalAxis along)
         => along.Switch(

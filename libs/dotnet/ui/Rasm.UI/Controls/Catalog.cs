@@ -86,7 +86,7 @@ public sealed record Catalog(Snapshot<Specimen> Specimen) : View.Component {
             Spoken = Accessible.Derived with { Role = AccessRole.Group },
         })) {
             Gap = Gap.Group,
-        }).Grown;
+        }).Grown();
     }
 
     private Seq<View> Controls(Seq<string> items) {

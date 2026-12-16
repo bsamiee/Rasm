@@ -45,7 +45,7 @@ public readonly record struct CircularArc(Complex Center, Complex Start, double 
 
     public Complex End => At(1d);
 
-    public CircularArc Reversed => new(Center, End, -Sweep);
+    public CircularArc Reversed() => new(Center, End, -Sweep);
 
     public Complex At(double t) => Center + (Start - Center) * Complex.FromPolarCoordinates(1d, t * Sweep);
 
@@ -115,7 +115,7 @@ public sealed partial class ArcChain {
 
     public bool IsClosed => Complex.Abs(End - Start) <= Tolerance && Length > Tolerance;
 
-    public ArcChain Reversed => new(Arcs.Rev().Map(static arc => arc.Reversed).Strict(), Tolerance);
+    public ArcChain Reversed() => new(Arcs.Rev().Map(static arc => arc.Reversed()).Strict(), Tolerance);
 
     public Complex At(double along) {
         double reach = along * Length;

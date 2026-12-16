@@ -30,11 +30,11 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
             new Flex(Declared.Switcher.Side.Map(near: PhysicalAxis.Horizontal, far: PhysicalAxis.Horizontal, top: PhysicalAxis.Vertical, bottom: PhysicalAxis.Vertical),
                 Declared.Switcher.Side.Map(near: true, far: false, top: true, bottom: false)
                     ? switcher.ToSeq().Add(Body(tool))
-                    : Seq(Body(tool)) + switcher.ToSeq()).Grown,
-            new Flex(PhysicalAxis.Vertical, new Layers().Grown, new Layers { Style = new(StyleRole.Wash) }.Stretched(PhysicalAxis.Horizontal)).Grown) {
+                    : Seq(Body(tool)) + switcher.ToSeq()).Grown(),
+            new Flex(PhysicalAxis.Vertical, new Layers().Grown(), new Layers { Style = new(StyleRole.Wash) }.Stretched(PhysicalAxis.Horizontal)).Grown()) {
             Style = new(StyleRole.Panel) { Tint = State.Targets.Head.Bind(tool.Hue) },
             Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = tool.Name, Help = tool.Help },
-        }.Grown;
+        }.Grown();
 
     private View Body(Tool<TState> tool)
         => new Flex(PhysicalAxis.Vertical, [
@@ -45,8 +45,8 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
                 Relaid = change => Layout.Map(layout => layout.Edited(new Edit<SessionLayout>(EditPhase.Commit, held => change(held)))).IfNone(unitIO),
                 Filter = Query.Bind(static query => query.Value).Map(Search.Of).IfNone(Search.Everything),
                 Pictures = Pictures,
-            }).Grown,
-        ]).Grown;
+            }).Grown(),
+        ]).Grown();
 
     private Flex Title(Tool<TState> tool)
         => new(PhysicalAxis.Horizontal,

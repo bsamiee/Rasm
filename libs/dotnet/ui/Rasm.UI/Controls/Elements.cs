@@ -58,7 +58,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             },
             Arrangement.Gallery gallery => new Scroll(PhysicalAxis.Vertical, Sectioned(Rows(context, static _ => []), list => list with { Across = new Tracks(gallery.Tile) { AutoFill = true } },
-                (rows, row) => Carded(rows, row, BoxSizing.Content with { Width = Sizing.Fill, Aspect = Aspect }, StyleSheet.Empty))).Grown,
+                (rows, row) => Carded(rows, row, BoxSizing.Content with { Width = Sizing.Fill, Aspect = Aspect }, StyleSheet.Empty))).Grown(),
             Arrangement.Icons => Segmented(Rows(context, static _ => []), static (row, _) => row.Item.Face.Icon.Map(static icon => (View)new Glyph(icon)).IfNone(() => new Text(row.Item.Face.Name))),
             Arrangement.Line => Segmented(Rows(context, static _ => []), (row, held) => Faced(context, row.Item.Face, held) with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } }),
             Arrangement.Table => new Table<T>(new Content<Seq<T>>.Ready(Current), Identity, Group.Derived<T>().Bind(static group => group.Rows).Bind(Fields)
@@ -94,7 +94,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
         => Resized(new Scroll(PhysicalAxis.Vertical, Sectioned(rows, static list => list, (_, row) => Element(context, row, Held([row.Item.Item])))) {
             Rules = new ScrollRules { KeepsEnd = Follows },
             Spoken = Accessible.Derived with { Role = Children.IsSome ? AccessRole.Tree : AccessRole.List },
-        }.Grown, rows.Count * context.Theme.Control);
+        }.Grown(), rows.Count * context.Theme.Control);
 
     private View Resized(View list, float full)
         => (from layout in Layout
@@ -194,7 +194,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
 
     internal static View Card(Item<T> face, Snapshot<T> held, Seq<View> body, Option<Shortcut> shortcut, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures)
         => new Layers(
-            face.Picture.Map(picture => LivePicture.Pictured(picture, pictures)).IfNone(() => new Layers { Style = new(StyleRole.Well) }).Grown,
+            face.Picture.Map(picture => LivePicture.Pictured(picture, pictures)).IfNone(() => new Layers { Style = new(StyleRole.Well) }).Grown(),
             new Flex(PhysicalAxis.Vertical,
                 Seq<View>(new Flex(PhysicalAxis.Horizontal,
                     shortcut.Map(static key => (View)new Text(key.Spelled) { Style = new(StyleRole.Badge) }).ToSeq()
@@ -208,7 +208,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
                 + Actioned(face, held)) {
                 Style = new(StyleRole.OverlayCaption),
                 Align = UnitPoint.Bottom,
-            }.Grown) {
+            }.Grown()) {
             Style = new(StyleRole.Card),
             Spoken = Accessible.Derived with { Label = face.Name, Help = face.Note, Shortcut = shortcut },
         };
@@ -345,7 +345,7 @@ internal sealed record LivePicture(ItemPicture.Live Picture, Option<Fin<ImageSou
     public override View Drawn(Context context)
         => Shown.Match(
             Some: static shown => shown.Match(
-                Succ: static source => new Layers(Well([]), Covered(source).Grown),
+                Succ: static source => new Layers(Well([]), Covered(source).Grown()),
                 Fail: static reason => Well([StyleState.Refused]) with { Behavior = Behavior.None with { Help = Some<View>(new Text(reason.Message) { Role = TypeRole.Note }) } }),
             None: static () => Well([StyleState.Busy]));
 
@@ -358,7 +358,7 @@ internal sealed record LivePicture(ItemPicture.Live Picture, Option<Fin<ImageSou
 
     private static Image Covered(ImageSource source) => new(source) { Rules = new ImageRules { Fit = ImageFit.Cover } };
 
-    private static View Well(HashSet<StyleState> states) => new Layers { Style = new(StyleRole.Well) { States = states } }.Grown;
+    private static View Well(HashSet<StyleState> states) => new Layers { Style = new(StyleRole.Well) { States = states } }.Grown();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

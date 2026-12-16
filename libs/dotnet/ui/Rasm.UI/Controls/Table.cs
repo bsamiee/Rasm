@@ -82,9 +82,9 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
             Seq(Header(context, shown, gutter), Divider(PhysicalAxis.Vertical), Rows.Drawn(_ => Body(context, rows, shown, gutter)))
             + (shown.Exists(static held => held.Column.Footer.IsSome)
                 ? Seq(Divider(PhysicalAxis.Vertical), Ruled(gutter, shown.Map(held => (View)Framed(held, held.Column.Footer.Map(footer => footer(Current.Filter(row => Kept(context, shown, row)))).IfNone(static () => new Layers()), None, []))))
-                : [])).Grown) {
+                : [])).Grown()) {
             Style = Look.None with { States = [StyleState.Borderless] },
-        }.Grown;
+        }.Grown();
     }
 
     private Func<Option<int>, Seq<View>> Gutter(Context context, int count)
@@ -137,7 +137,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
     private View Listed(Seq<Key> keys, Func<Key, View> element)
         => new Scroll(PhysicalAxis.Vertical, Lifting(Chosen.Map(chosen => new Part.Choose(keys, chosen).Listed(PhysicalAxis.Vertical, element)).IfNone(() => new List(PhysicalAxis.Vertical, keys, element)))) {
             Rules = new ScrollRules { KeepsEnd = Follows },
-        }.Grown;
+        }.Grown();
 
     private List Lifting(List list)
         => list with {
@@ -185,8 +185,8 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
             })).IfNone(static () => new Layers());
 
     private Layers Framed((Column<T> Column, ColumnLayout Layout) held, View content, Option<AccessRole> role, Seq<View> grips)
-        => new(Seq(new Layers(), new Flex(PhysicalAxis.Horizontal, content) { Align = new UnitPoint(held.Column.Align, Fraction.Half) }.Grown)
-            + grips.Map(static grip => new Flex(PhysicalAxis.Horizontal, grip) { Align = new UnitPoint(Fraction.MaxValue, Fraction.Half) }.Grown)) {
+        => new(Seq(new Layers(), new Flex(PhysicalAxis.Horizontal, content) { Align = new UnitPoint(held.Column.Align, Fraction.Half) }.Grown())
+            + grips.Map(static grip => new Flex(PhysicalAxis.Horizontal, grip) { Align = new UnitPoint(Fraction.MaxValue, Fraction.Half) }.Grown())) {
             Key = held.Column.Key,
             Style = new(StyleRole.Cell),
             BoxSizing = new BoxSizing(Widths.Find(held.Column.Key).Map(width => (Sizing)new Sizing.Fixed(new Metric.Points(width)) { Limits = held.Column.Width.Limits }).IfNone(held.Column.Width), Sizing.Fill) {

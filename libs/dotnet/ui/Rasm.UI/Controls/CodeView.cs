@@ -67,8 +67,8 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
             Behavior = list.Behavior with { Lift = Lift.Text(key => keyed.Find(key).Bind(static row => row.Line).Map(at => Lines[at])) },
         }) {
             Rules = new ScrollRules { Follows = follows },
-        }.Grown;
-        return Wrap ? vertical : new Scroll(PhysicalAxis.Horizontal, vertical).Grown;
+        }.Grown();
+        return Wrap ? vertical : new Scroll(PhysicalAxis.Horizontal, vertical).Grown();
     }
 
     private Flex Lined(Context context, (Key Key, Option<int> Line, Seq<LineMark> Marks) row)
@@ -110,7 +110,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
     internal static Func<Option<int>, View> Numbers(int count, CultureInfo culture)
         => number => new Layers(
             new Text(count.ToString(culture)) { Style = Look.None with { Opacity = Fraction.MinValue } },
-            new Flex(PhysicalAxis.Horizontal, number.Map(at => (View)new Text(at.ToString(culture))).ToSeq()) { Align = new UnitPoint(Fraction.MaxValue, Fraction.Half) }.Grown);
+            new Flex(PhysicalAxis.Horizontal, number.Map(at => (View)new Text(at.ToString(culture))).ToSeq()) { Align = new UnitPoint(Fraction.MaxValue, Fraction.Half) }.Grown());
 }
 
 public sealed record Diff(CodeView Original, CodeView Modified, Seq<(System.Range Original, System.Range Modified)> Hunks) : View.Component {
@@ -122,7 +122,7 @@ public sealed record Diff(CodeView Original, CodeView Modified, Seq<(System.Rang
             Divider(PhysicalAxis.Horizontal),
             Changed(Modified, static hunk => hunk.Modified, StyleState.Good).Listed(context, rows.Map(static row => row.Right), Key.Map(static key => Seq(key)))) {
             Gap = Gap.Row,
-        }.Grown;
+        }.Grown();
 
     private Seq<(System.Range Original, System.Range Modified)> Edges(int originals, int modifieds)
         => toSeq(Hunks
