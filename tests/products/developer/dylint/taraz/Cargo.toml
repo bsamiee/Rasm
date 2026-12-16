@@ -107,6 +107,7 @@ derive_more                        = { workspace = true }
 serde                              = { workspace = true }
 serde_json                         = { workspace = true }
 serde_path_to_error                = { workspace = true }
+schemars                           = { workspace = true }
 uuid                               = { workspace = true }
 xot                                = { workspace = true }
 fs-err                             = { workspace = true, features = ["tokio"] }

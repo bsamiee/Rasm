@@ -156,7 +156,7 @@ fn skipped(cx: &LateContext<'_>, pattern: &Pat<'_>, discard: Discard) -> bool {
             cx.qpath_res(&qpath, pattern.hir_id).ctor_parent(cx).is_lang_item(cx, LangItem::ResultErr)
                 && match fields {
                     [] | [Pat { kind: PatKind::Wild | PatKind::Binding(_, _, _, None), .. }] => true,
-                    [Pat { kind: PatKind::Struct(named, [], Some(_)), hir_id, .. }] => !matches!(discard, Discard::Unnamed) && !matches!(cx.qpath_res(named, *hir_id), Res::Def(DefKind::Variant, _)),
+                    [Pat { kind: PatKind::Struct(named, [], Some(_)), hir_id, .. }] => matches!(discard, Discard::Statement) && !matches!(cx.qpath_res(named, *hir_id), Res::Def(DefKind::Variant, _)),
                     _ => false,
                 },
         _ => false,
@@ -342,13 +342,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     ControlFlow::Break((tested.span, Discard::Statement, Symbol::intern("if let"), error, expr)),
                 _ => ControlFlow::Continue(()),
             }),
-            ExprKind::Match(scrutinee, arms, MatchSource::Normal) if let Some(error) = self.failure(cx, scrutinee, expr) =>
-                arms.iter().filter(|arm| arm.guard.is_none() && skipped(cx, arm.pat, Discard::Statement)).find_map(|arm| {
-                    idle(arm.body)
-                        .then_some(Discard::Statement)
-                        .or_else(|| fallback(arm.body).then_some(Discard::Fallback))
-                        .map(|discard| (arm.span, discard, Symbol::intern("Err(_) =>"), error, expr))
-                }),
+            ExprKind::Match(scrutinee, arms, MatchSource::Normal) if let Some(error) = self.failure(cx, scrutinee, expr) => arms.iter().filter(|arm| arm.guard.is_none()).find_map(|arm| {
+                let discard = if idle(arm.body) { Discard::Statement } else { Discard::Fallback };
+                (skipped(cx, arm.pat, discard) && (matches!(discard, Discard::Statement) || fallback(arm.body))).then(|| (arm.span, discard, Symbol::intern("Err(_) =>"), error, expr))
+            }),
             _ => None,
         };
         if let Some((span, discard, label, error, site)) = found

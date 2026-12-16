@@ -1,16 +1,18 @@
 use core::cell::LazyCell;
 
-use clippy_utils::macros::{FormatArgsStorage, first_node_macro_backtrace, is_panic, macro_backtrace};
+use clippy_utils::macros::{FormatArgsStorage, find_assert_args, first_node_macro_backtrace, is_panic, macro_backtrace};
 use clippy_utils::paths::PathNS;
-use clippy_utils::{fn_def_id, is_inside_always_const_context, sym};
+use clippy_utils::res::{MaybeDef as _, MaybeQPath as _};
+use clippy_utils::{eq_expr_value, fn_def_id, is_inside_always_const_context, peel_blocks, peel_blocks_with_stmt, sym};
 use rustc_ast::{FormatArgsPiece, FormatPlaceholder, FormatTrait};
+use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::{FxHashMap, FxHashSet};
 use rustc_hir::def_id::{DefId, LocalDefId};
-use rustc_hir::{Body, Expr, ExprKind, LetStmt};
+use rustc_hir::{Body, Expr, ExprKind, LetStmt, Node, StmtKind};
 use rustc_lint::{LateContext, LateLintPass, Lint};
 use rustc_span::{ExpnId, MacroKind, Span};
 
-use crate::{Gate, emit, expanded_externally, item_path, path, paths, resolve};
+use crate::{Gate, emit, expanded_externally, item_path, literal_or_const, parameter, path, paths, pattern_variant, receiver_and_arguments, resolve};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -63,10 +65,67 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     }
 
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
+        fn validates(cx: &LateContext<'_>, constructor: DefId, predicate: DefId, seen: &mut FxHashSet<DefId>) -> Option<bool> {
+            let owner = constructor.as_local().filter(|_| seen.insert(constructor))?;
+            let body = cx.tcx.hir_maybe_body_owned_by(owner)?;
+            let typeck = cx.tcx.typeck(owner);
+            let result = peel_blocks(body.value);
+            let succeeds = |value: &Expr<'_>| {
+                matches!(peel_blocks(value).kind, ExprKind::Call(head, [_])
+                if matches!(head.res(typeck).ctor_parent(cx).and_then(|variant| cx.tcx.lang_items().from_def_id(variant)), Some(LangItem::OptionSome | LangItem::ResultOk)))
+            };
+            let validation = match result.kind {
+                ExprKind::MethodCall(method, test, ..) if typeck.expr_ty(test).is_bool() && matches!(method.ident.name, sym::then | sym::then_some | sym::ok_or | sym::ok_or_else) => test,
+                ExprKind::If(test, accepted, _) if succeeds(accepted) => test.peel_drop_temps(),
+                ExprKind::Block(block, _)
+                    if block.expr.is_some_and(succeeds)
+                        && let StmtKind::Expr(branch) | StmtKind::Semi(branch) = block.stmts.last()?.kind
+                        && let ExprKind::If(condition, _, None) = branch.kind
+                        && let ExprKind::Let(binding) = condition.peel_drop_temps().kind
+                        && pattern_variant(cx.tcx, typeck, binding.pat).is_lang_item(cx, LangItem::ResultErr) =>
+                    binding.init,
+                _ => result,
+            };
+            let (called, argument) = match validation.kind {
+                ExprKind::Call(head, [argument]) => Some((head.res(typeck).opt_def_id()?, argument)),
+                _ => None,
+            }?;
+            match (called == predicate, parameter(body, argument.peel_borrows())) {
+                (true, Some(0)) => Some(true),
+                (false, Some(0)) => validates(cx, called, predicate, seen),
+                (false, None) if matches!(result.kind, ExprKind::Block(..)) && result.span.from_expansion() => validates(cx, called, predicate, seen),
+                _ => None,
+            }
+        }
+        let asserted = || {
+            if let Some((_, built, _)) = receiver_and_arguments(expr)
+                && let ExprKind::Call(_, [argument]) = built.kind
+                && literal_or_const(cx.typeck_results(), argument)
+                && let Node::Block(block) = cx.tcx.parent_hir_node(expr.hir_id)
+                && let StmtKind::Semi(first) | StmtKind::Expr(first) = block.stmts.first()?.kind
+                && let ExprKind::ConstBlock(constant) = first.kind
+                && first.span.ctxt() == expr.span.ctxt()
+                && let assertion = peel_blocks_with_stmt(cx.tcx.hir_body(constant.body).value)
+                && let Some(call) = macro_backtrace(assertion.span).next()
+                && call.def_id.is_diag_item(cx, sym::assert_macro)
+                && let Some((condition, _)) = find_assert_args(cx, assertion, call.expn)
+                && let ExprKind::Call(_, [checked]) = condition.kind
+                && eq_expr_value(cx, argument.span.ctxt(), checked, argument)
+            {
+                validates(cx, fn_def_id(cx, built)?, fn_def_id(cx, condition)?, &mut FxHashSet::default())
+            } else {
+                None
+            }
+        };
         let local = |span: Span| macro_backtrace(span).next().is_some_and(|call| call.kind == MacroKind::Bang && call.def_id.is_local());
         let compile_time = LazyCell::new(|| is_inside_always_const_context(cx.tcx, expr.hir_id));
-        (expr.span.from_expansion() && !*compile_time && local(expr.span)).then(|| fn_def_id(cx, expr)).flatten().and_then(|method| Some((method, *self.methods.get(&method)?))).into_iter().for_each(
-            |(method, (lint, (failure, help)))| {
+        (expr.span.from_expansion() && !*compile_time && local(expr.span))
+            .then(|| fn_def_id(cx, expr))
+            .flatten()
+            .and_then(|method| Some((method, *self.methods.get(&method)?)))
+            .filter(|&(method, _)| cx.tcx.item_name(method) != sym::expect || asserted() != Some(true))
+            .into_iter()
+            .for_each(|(method, (lint, (failure, help)))| {
                 let span = match expr.kind {
                     ExprKind::MethodCall(segment, ..) => segment.ident.span.to(expr.span.shrink_to_hi()),
                     _ => expr.span,
@@ -74,8 +133,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 emit(cx, lint, expr.hir_id, span, format!("`{}` in a local macro expansion panics on {failure}", item_path(cx, method)), |diag| {
                     diag.help(help);
                 });
-            },
-        );
+            });
         first_node_macro_backtrace(cx, expr).filter(|call| local(call.span)).for_each(|call| {
             let name = cx.tcx.item_name(call.def_id);
             let kind = cx.tcx.get_diagnostic_name(call.def_id);

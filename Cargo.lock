@@ -15003,6 +15003,7 @@ dependencies = [
  "opentelemetry-semantic-conventions",
  "rayon",
  "rmcp",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
  "serde_path_to_error",

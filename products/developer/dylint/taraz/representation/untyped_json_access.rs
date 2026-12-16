@@ -15,7 +15,7 @@ use rustc_middle::ty::print::with_forced_trimmed_paths;
 
 use super::text_view;
 use crate::macros::cargo_test_target;
-use crate::{emit, expanded_externally, fn_item_value, item_path, paths, resolve, signature};
+use crate::{emit, expanded_externally, fn_item_value, impl_owner, item_path, path, paths, resolve, signature};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -47,10 +47,25 @@ lint!(|tcx, _| {
 } Pass {
     documents: FxHashMap<DefId, Document> = documents,
     methods: FxHashMap<DefId, Document> = methods,
+    schema: Option<DefId> = path(tcx, PathNS::Type, "schemars::Schema"),
 }; UNTYPED_JSON_ACCESS: "JSON documents accessed by variant or fixed key as an untyped `serde_json::Value` or `Map` outside test targets");
 
 impl Pass {
     fn document(&self, ty: Ty<'_>) -> Option<Document> { ty.peel_refs().opt_def_id().and_then(|document| self.documents.get(&document)).copied() }
+
+    fn generated<'tcx>(&self, cx: &LateContext<'tcx>, value: &'tcx Expr<'tcx>) -> bool {
+        self.schema.is_some()
+            && iter::successors(Some(value), |&part| match part.kind {
+                ExprKind::Index(base, ..) | ExprKind::AddrOf(_, _, base) => Some(base),
+                ExprKind::MethodCall(_, base, ..) | ExprKind::Call(_, [base, ..])
+                    if let Some(owner) = fn_def_id(cx, part).and_then(|method| impl_owner(cx.tcx, method))
+                        && (owner.opt_def_id() == self.schema || self.document(owner).is_some() || owner.is_diag_item(cx, sym::Option)) =>
+                    Some(base),
+                ExprKind::Path(_) => Some(expr_or_init(cx, part)).filter(|init| init.hir_id != part.hir_id),
+                _ => None,
+            })
+            .any(|part| cx.typeck_results().expr_ty(part).peel_refs().opt_def_id() == self.schema)
+    }
 
     fn keyed(&self, cx: &LateContext<'_>, source: &Expr<'_>) -> bool {
         let keys = match source.kind {
@@ -86,9 +101,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             })
         }
 
-        let accessed = |method: Option<DefId>, arguments: &'tcx [Expr<'tcx>], operand: Option<&Expr<'tcx>>| {
+        let accessed = |method: Option<DefId>, arguments: &'tcx [Expr<'tcx>], operand: Option<&'tcx Expr<'tcx>>| {
             let method = method?;
             let kind = *self.methods.get(&method)?;
+            (!operand.is_some_and(|value| self.generated(cx, value))).then_some(())?;
             let access = match (kind, arguments.iter().find_map(|key| fixed(cx, key))) {
                 (_, Some(key)) => Some(format!("reads `{key}` from an untyped JSON document")),
                 (Document::Value, None)
@@ -119,7 +135,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                                 _ => None,
                             })
                             .collect::<Vec<_>>()
-                        && !keys.is_empty() =>
+                        && !keys.is_empty()
+                        && !self.generated(cx, expr) =>
                     Some((expr.span, format!("indexing reads `{}` from an untyped JSON document", keys.iter().rev().format_with("", |key, write| write(&format_args!("[{key}]")))))),
                 _ => None,
             }
@@ -142,7 +159,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     Node::Expr(&Expr { kind: ExprKind::Let(binding), .. }) => Some(binding.init),
                     _ => None,
                 })
-                .is_some_and(|scrutinee| self.keyed(cx, scrutinee))
+                .is_some_and(|scrutinee| self.generated(cx, scrutinee) || self.keyed(cx, scrutinee))
         {
             emit(cx, UNTYPED_JSON_ACCESS, pat.hir_id, pat.span, format!("`Value::{}` pattern reads an untyped JSON document by variant", last_path_segment(&qpath).ident), |diag| _ = diag.help(HELP));
         }

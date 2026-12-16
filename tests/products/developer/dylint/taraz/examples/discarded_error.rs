@@ -195,6 +195,20 @@ fn single_pattern(values: &[u32]) { let (Ok(_) | Err(_)) = values.iter().exactly
 
 fn rejected(record: Record) -> Record { record.step().unwrap_or_default() } //~ discarded_error
 
+fn bounded(text: &str) -> u32 {
+    match parse(text) {
+        Ok(value @ 1..) => value,
+        Ok(_) | Err(ParseIntError { .. }) => u32::default(),
+    }
+}
+
+fn unqualified(text: &str) -> u32 {
+    match parse(text) {
+        Ok(value @ 1..) => value,
+        Ok(_) | Err(_) => u32::default(), //~ discarded_error
+    }
+}
+
 fn rejected_absence(record: Record) -> Option<Record> { record.step().ok() } //~ discarded_error
 
 fn locked(shared: &Mutex<u32>) -> [u32; 1] { [shared.lock().map_or(0, |guard| *guard)] } //~ discarded_error
@@ -432,6 +446,7 @@ impl Drop for Closing {
 
 fn main() {
     statements("1");
+    black_box((bounded("0"), unqualified("0")));
     alternatives("20");
     nested(Ok(effect("24")));
     single_pattern(&[16]);

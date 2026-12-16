@@ -1,6 +1,6 @@
 # [MANUAL_ARGUMENT_PARSING]
 
-Reports `std::env::args` and `std::env::args_os` named outside external macro output, which a derived argument parser decodes.
+Reports manual reads of arguments from `std::env::args` and `std::env::args_os`.
 
 ## [01]-[REASON]
 
@@ -24,6 +24,7 @@ struct Arguments {
 fn main() { run(&Arguments::parse().path) }
 ```
 
-- Calls and paths taken as function values are reported alike
+- Passing arguments unread to a parser or another process is accepted, including `Command::args(std::env::args_os().skip(1))`
+- Reading individual arguments through an iterator or indexing a collected vector still reports
 - Paths inside a macro another crate defines stay silent, as the call site cannot change them (a benchmark runner's `main!`)
 - Diagnostics state the rewrite in their help, with no automatic fix

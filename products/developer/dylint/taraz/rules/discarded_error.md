@@ -16,5 +16,6 @@ fn port(text: &str) -> u16 { text.parse().unwrap_or(0) }
 fn port(text: &str) -> Result<u16, ParseIntError> { text.parse() }
 ```
 
-- Match `Result` and handle actionable errors. Propagate other errors with `?` or name a deliberately discarded type as `Err(<Type> { .. })`
+- Match `Result` and handle actionable errors. Propagate other errors with `?`
+- Name the error type for a deliberate fallback, as in `Ok(_) | Err(ParseIntError { .. }) => u32::default()`. An empty arm still drops the error
 - Diagnostics state the rewrite in their help, with no automatic fix

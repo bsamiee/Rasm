@@ -3,6 +3,7 @@
 use core::hint::black_box;
 use core::ops::Index;
 
+use schemars::Schema;
 use serde::Deserialize;
 use serde_json::{Deserializer, Map, Value, json};
 use serde_path_to_error::{Error, deserialize};
@@ -132,6 +133,21 @@ fn bound_key(document: &Value) -> Option<&Value> {
     document.get(key)
 }
 
+fn variants(schema: &mut Schema) -> Option<&mut Vec<Value>> {
+    match schema.get_mut("oneOf") {
+        Some(Value::Array(forms)) => Some(forms),
+        _ => None,
+    }
+}
+
+fn schema_title(schema: &Schema) -> Option<&str> { schema.as_value()["title"].as_str() }
+
+fn document_title(document: &Value) -> Option<&str> {
+    //~vv untyped_json_access
+    //~v untyped_json_access
+    document["title"].as_str()
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 fn main() {
@@ -143,6 +159,7 @@ fn main() {
         object_keys(built(&tool.name))?;
         let mut object = empty_object();
         let mut document = built(&tool.name);
+        black_box((variants, schema_title, document_title));
         object_name(&object);
         constant_name(&object);
         renamed(&mut object);

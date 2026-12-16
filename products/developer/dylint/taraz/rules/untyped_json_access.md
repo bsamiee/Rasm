@@ -25,5 +25,6 @@ struct Tool {
 ```
 
 - Shape predicates such as `Value::is_array` may inspect arbitrary JSON without extracting an untyped field
+- Reads rooted in `schemars::Schema` can inspect a generated schema by key or variant, including `Some(Value::Array(forms))` from `schema.get_mut("oneOf")`
 - Test targets stay unreported
 - Diagnostics state the rewrite in their help, with no automatic fix

@@ -26,4 +26,5 @@ macro_rules! port {
 
 - `None` converts into an error through `ok_or_else` before `?`
 - Put compile-time construction inside `const { .. }` so rustc evaluates the expectation
+- A block can open with `const { assert!(T::holds(value)) };` before `T::try_new(value).expect(..)` when the constructor checks the same predicate
 - Diagnostics state the rewrite in their help, with no automatic fix

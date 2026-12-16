@@ -12,6 +12,18 @@ use tokio::pin as pinned; //~ needless_import_rename
 
 const WORD: &str = "word";
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Label(String);
+
+impl Label {
+    const fn empty(text: &str) -> bool { text.is_empty() }
+
+    const fn holds(text: &str) -> bool { !Self::empty(text) }
+
+    fn try_new(text: &str) -> Option<Self> { Self::holds(text).then(|| Self(text.to_owned())) }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 macro_rules! taken {
@@ -70,6 +82,28 @@ macro_rules! literal {
         const { NonZero::new($text.len()).expect("a nonempty literal") }
     };
 }
+
+macro_rules! checked_label {
+    ($text:expr) => {{
+        const { assert!(Label::holds($text), "a valid label") };
+        Label::try_new($text).expect("a valid label")
+    }};
+}
+
+macro_rules! unchecked_label {
+    ($predicate:ident, $checked:expr, $text:expr) => {{
+        const { assert!(Label::$predicate($checked), "a valid label") };
+        //~vv expect_used_in_macro
+        //~v expect_used_in_macro
+        Label::try_new($text).expect("a valid label")
+    }};
+}
+
+fn label() -> (String, String) { (checked_label!(WORD).0, checked_label!("web").0) }
+
+fn different_input() -> String { unchecked_label!(holds, WORD, "").0 }
+
+fn different_rule() -> String { unchecked_label!(empty, "", "").0 }
 
 macro_rules! unasserted {
     ($text:expr) => {{
@@ -188,6 +222,7 @@ fn local_pinning() {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 fn main() {
+    black_box((label, different_input, different_rule));
     checked(2);
     printed(3);
     black_box(&(unwrapped(Some(1)), expected("2".parse()), debugged(4), total(&[5]), direct(Some(6)), unfinished as fn() -> u32, (showing(7), writing(&mut String::new(), 8))));
