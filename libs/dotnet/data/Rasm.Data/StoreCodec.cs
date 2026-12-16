@@ -5,10 +5,10 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using MessagePack;
+using MessagePack.Formatters;
 using NodaTime;
 using NodaTime.Serialization.SystemTextJson;
 using Rasm.Data.Records;
-using SerializerFoundation;
 using Thinktecture.Text.Json.Serialization;
 using UnitsNet.Serialization.SystemTextJson;
 using UnitsNet.Serialization.SystemTextJson.Value;
@@ -140,9 +140,9 @@ file sealed class LanguageExtJson : IJsonTypeInfoResolver {
             : null;
 
     private static JsonTypeInfo<Option<TItem>> Optional<TItem>(JsonSerializerOptions options)
-        => typeof(TItem).IsGenericType && typeof(TItem).GetGenericTypeDefinition() == typeof(Option<>)
-            ? throw new NotSupportedException($"{typeof(Option<TItem>)} nests an option, which one JSON null cannot tell apart")
-            : JsonMetadataServices.CreateValueInfo<Option<TItem>>(options, new OptionJson<TItem>());
+        => JsonMetadataServices.CreateValueInfo<Option<TItem>>(
+            options,
+            typeof(TItem).IsGenericType && typeof(TItem).GetGenericTypeDefinition() == typeof(Option<>) ? new NestedOptionJson<TItem>() : new OptionJson<TItem>());
 
     private static JsonTypeInfo<Seq<TItem>> Sequence<TItem>(JsonSerializerOptions options)
         => JsonMetadataServices.CreateImmutableEnumerableInfo<Seq<TItem>, TItem>(options, new(), toSeq);
@@ -180,78 +180,66 @@ file sealed class OptionJson<T> : JsonConverter<Option<T>> {
         => value.Match(Some: held => JsonSerializer.Serialize(writer, held, options), None: writer.WriteNullValue);
 }
 
+file sealed class NestedOptionJson<T> : JsonConverter<Option<T>> {
+    public override Option<T> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => reader.TokenType is JsonTokenType.Null ? None : toSeq(JsonSerializer.Deserialize<T[]>(ref reader, options)).Head;
+
+    public override void Write(Utf8JsonWriter writer, Option<T> value, JsonSerializerOptions options)
+        => value.Match(Some: held => JsonSerializer.Serialize<T[]>(writer, [held], options), None: writer.WriteNullValue);
+}
+
+[MessagePackObject]
+internal readonly record struct InstantSurrogate([property: Key(0)] long Ticks) : IMessagePackSurrogate<Instant, InstantSurrogate> {
+    public InstantSurrogate ToSurrogate(Instant value) => new(value.ToUnixTimeTicks());
+
+    public Instant ToTarget() => Instant.FromUnixTimeTicks(Ticks);
+}
+
+[MessagePackObject]
+internal readonly record struct DurationSurrogate([property: Key(0)] long Ticks) : IMessagePackSurrogate<NodaTime.Duration, DurationSurrogate> {
+    public DurationSurrogate ToSurrogate(NodaTime.Duration value) => new(value.BclCompatibleTicks);
+
+    public NodaTime.Duration ToTarget() => NodaTime.Duration.FromTicks(Ticks);
+}
+
+[MessagePackObject]
+internal readonly record struct LocalDateSurrogate([property: Key(0)] DateOnly Date) : IMessagePackSurrogate<LocalDate, LocalDateSurrogate> {
+    public LocalDateSurrogate ToSurrogate(LocalDate value) => new(value.ToDateOnly());
+
+    public LocalDate ToTarget() => LocalDate.FromDateOnly(Date);
+}
+
+[MessagePackObject]
+internal readonly record struct OptionSurrogate<TItem>([property: Key(0)] TItem[] Items) : IMessagePackSurrogate<Option<TItem>, OptionSurrogate<TItem>> {
+    public OptionSurrogate<TItem> ToSurrogate(Option<TItem> value) => new(value.Match<TItem[]>(Some: static item => [item], None: static () => []));
+
+    public Option<TItem> ToTarget() => toSeq(Items).Head;
+}
+
+[MessagePackObject]
+internal readonly record struct KeyedSurrogate<TValue, TKey, TError>([property: Key(0)] TKey Value) : IMessagePackSurrogate<TValue, KeyedSurrogate<TValue, TKey, TError>>
+    where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey> where TKey : notnull where TError : class, IValidationError<TError> {
+    public KeyedSurrogate<TValue, TKey, TError> ToSurrogate(TValue value) => new(value.ToValue());
+
+    public TValue ToTarget() => StoreCodec.FromKey<TValue, TKey, TError>(Value);
+}
+
 file sealed class StoreFormatters : MessagePackFormatterFactory {
-    private static readonly HashMap<Type, MessagePackFormatterFactory> s_scalars = HashMap<Type, MessagePackFormatterFactory>(
-        (typeof(Instant), Converted<Instant, long>(static instant => instant.ToUnixTimeTicks(), Instant.FromUnixTimeTicks)),
-        (typeof(NodaTime.Duration), Converted<NodaTime.Duration, long>(static duration => duration.BclCompatibleTicks, NodaTime.Duration.FromTicks)),
-        (typeof(LocalDate), Converted<LocalDate, DateOnly>(static date => date.ToDateOnly(), LocalDate.FromDateOnly)));
-    private static readonly MethodInfo s_keyed = StoreCodec.Family(Keyed<DataReason, string, ValidationError>);
-    private static readonly MethodInfo s_valued = StoreCodec.Family(Valued<int>);
-    private static readonly MethodInfo s_referenced = StoreCodec.Family(Referenced<string>);
-    private static readonly HashMap<Type, MethodInfo> s_rows = HashMap((typeof(ColumnRef<>), StoreCodec.Family(Column<object>)), (typeof(Filter<>), StoreCodec.Family(Filtered<object>)));
+    private static readonly HashMap<Type, Type> s_surrogates = HashMap(
+        (typeof(Option<>), typeof(OptionSurrogate<>)),
+        (typeof(ColumnRef<>), typeof(ColumnSurrogate<>)),
+        (typeof(Filter<>), typeof(FilterSurrogate<>)));
 
     internal static StoreFormatters Instance { get; } = new();
 
     public override object? CreateFormatter<TWriteBuffer, TReadBuffer>(Type type)
-        => ((type.IsGenericType
-                    ? Family(type).Map(family => StoreCodec.Closed<Func<MessagePackFormatterFactory>>(family, type.GenericTypeArguments)())
-                    : s_scalars.Find(type))
-                || StoreCodec.KeyedBy(type).Map(static arguments => StoreCodec.Closed<Func<MessagePackFormatterFactory>>(s_keyed, arguments)()))
-            .Match(Some: factory => factory.CreateFormatter<TWriteBuffer, TReadBuffer>(type), None: static () => null);
+        => (Some(type)
+                    .Filter(static held => held.IsGenericType)
+                    .Bind(static held => s_surrogates.Find(held.GetGenericTypeDefinition()).Map(surrogate => surrogate.MakeGenericType(held.GenericTypeArguments)))
+                || StoreCodec.KeyedBy(type).Map(static arguments => typeof(KeyedSurrogate<,,>).MakeGenericType(arguments)))
+            .Match(
+                Some: surrogate => Activator.CreateInstance(typeof(SurrogateFormatter<,,,>).MakeGenericType(typeof(TWriteBuffer), typeof(TReadBuffer), type, surrogate)),
+                None: static () => null);
 
     public override object? CreateFormatter(Type writeBufferType, Type readBufferType, Type valueType) => null;
-
-    private static Option<MethodInfo> Family(Type type)
-        => type.GetGenericTypeDefinition() == typeof(Option<>)
-            ? type.GenericTypeArguments[0].IsValueType ? s_valued : s_referenced
-            : s_rows.Find(type.GetGenericTypeDefinition());
-
-    private static ConvertedFormatterFactory<TValue, TWire> Converted<TValue, TWire>(Func<TValue, TWire> to, Func<TWire, TValue> from) => new(to, from);
-
-    private static ConvertedFormatterFactory<Option<TItem>, TItem?> Valued<TItem>() where TItem : struct
-        => Converted<Option<TItem>, TItem?>(static option => option.ToNullable(), static value => Optional(value));
-
-    private static ConvertedFormatterFactory<Option<TItem>, TItem?> Referenced<TItem>() where TItem : class
-        => Converted<Option<TItem>, TItem?>(static option => option.ValueUnsafe(), static value => Optional(value));
-
-    private static ConvertedFormatterFactory<ColumnRef<TRow>, string> Column<TRow>() where TRow : class
-        => Converted<ColumnRef<TRow>, string>(static column => column.MemberName, ColumnRef<TRow>.Named);
-
-    private static ConvertedFormatterFactory<Filter<TRow>, (string Case, Seq<Filter<TRow>> Terms, Option<ColumnRef<TRow>> Column, CompareOp Op, Seq<FilterValue> Values)> Filtered<TRow>()
-        where TRow : class => Converted(static (Filter<TRow> filter) => filter.Wire, Filter<TRow>.Read);
-
-    private static ConvertedFormatterFactory<TValue, TKey> Keyed<TValue, TKey, TError>()
-        where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey> where TKey : notnull where TError : class, IValidationError<TError>
-        => Converted<TValue, TKey>(static item => item.ToValue(), StoreCodec.FromKey<TValue, TKey, TError>);
-}
-
-file sealed class ConvertedFormatterFactory<T, TWire>(Func<T, TWire> to, Func<TWire, T> from) : MessagePackFormatterFactory {
-    public override object? CreateFormatter<TWriteBuffer, TReadBuffer>(Type type)
-        => type == typeof(T) ? new ConvertedFormatter<TWriteBuffer, TReadBuffer, T, TWire>(to, from) : null;
-
-    public override object? CreateFormatter(Type writeBufferType, Type readBufferType, Type valueType) => null;
-}
-
-file sealed class ConvertedFormatter<TWriteBuffer, TReadBuffer, T, TWire>(Func<T, TWire> to, Func<TWire, T> from) : IMessagePackFormatter<TWriteBuffer, TReadBuffer, T?>
-    where TWriteBuffer : struct, IWriteBuffer, allows ref struct
-    where TReadBuffer : struct, IReadBuffer, allows ref struct {
-    private IMessagePackFormatter<TWriteBuffer, TReadBuffer, TWire?>? _wire;
-
-    public void Initialize(MessagePackFormatterResolver resolver) => _wire = resolver.GetFormatter<TWriteBuffer, TReadBuffer, TWire?>();
-
-    public void Serialize(ref TWriteBuffer buffer, ref SerializeState state, T? value) {
-        if (value is null)
-            buffer.WriteNil();
-        else
-            _wire!.Serialize(ref buffer, ref state, to(value));
-    }
-
-    public void Deserialize(ref TReadBuffer buffer, ref DeserializeState state, ref T? value)
-        => value = default(T) is null && buffer.TryReadNil() ? default : Read(ref buffer, ref state) is TWire wire ? from(wire) : default;
-
-    private TWire? Read(ref TReadBuffer buffer, ref DeserializeState state) {
-        TWire? wire = default;
-        _wire!.Deserialize(ref buffer, ref state, ref wire);
-        return wire;
-    }
 }

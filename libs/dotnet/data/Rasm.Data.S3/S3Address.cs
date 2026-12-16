@@ -14,10 +14,16 @@ public enum S3Addressing {
     VirtualHosted,
 }
 
+public enum S3Conditions {
+    Enforced,
+    Checked,
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record S3Address(Uri Endpoint, string Bucket, string Region, Option<AWSCredentials> Credentials = default, Option<long> PartSizeBytes = default,
-    S3Addressing Addressing = S3Addressing.PathStyle, RequestChecksumCalculation Checksum = RequestChecksumCalculation.WHEN_REQUIRED) : StoreAddress {
+    S3Addressing Addressing = S3Addressing.PathStyle, RequestChecksumCalculation Checksum = RequestChecksumCalculation.WHEN_REQUIRED,
+    S3Conditions Conditions = S3Conditions.Enforced) : StoreAddress {
     internal (ResponseChecksumValidation Validation, ChecksumAlgorithm? Algorithm, ChecksumType? Type) Integrity
         => Checksum switch {
             RequestChecksumCalculation.WHEN_REQUIRED => (ResponseChecksumValidation.WHEN_REQUIRED, null, null),

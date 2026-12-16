@@ -26,7 +26,7 @@ internal sealed record Sidecar(SidecarEntry Current, Option<SidecarEntry> Prior)
 
 file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, AtomHashMap<Guid, FileStream> stages, Option<Atom<LanguageExt.HashSet<FolderPath>>> batch)
     : StoreInterpreter(now) {
-    private sealed record StageFiles(FolderPath Folder, FilePath Manifest, FilePath Lock);
+    private sealed record StageFiles(string Key, FolderPath Folder, FilePath Manifest, FilePath Lock);
 
     internal const string Meta = ".meta";
     internal const string Manifest = ".manifest";
@@ -95,13 +95,12 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
             .Apply((_, document) => FilePublication.Answered(key, Removed(document.Folder, Probed(document.Rows.Map(static row => row.Path), identity), when)).Staged())
             .As();
 
-    protected internal override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Option<string> prefix, Option<int> limit)
+    protected internal override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page)
         => Resolved<FolderPath>(collection).Map(folder => FilePublication.Answered(collection, Listed(
                 folder,
                 SearchOption.TopDirectoryOnly,
                 Unsuffixed,
-                prefix,
-                limit,
+                page,
                 static (stored, held) => new Stored<Unit>(stored, unit, held.Revision, held.UpdatedAt, held.ByteCount, held.SchemaVersion)))
             .Staged());
 
@@ -157,39 +156,40 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
     protected internal override Fin<IO<IO<bool>>> DeleteBlob(string key, Option<Precondition> when)
         => (Versionless(when), Resolved<FilePath>(key)).Apply((_, path) => FilePublication.Answered(key, Removed(path.Folder, Probed(Seq(path), identity), when)).Staged()).As();
 
-    protected internal override Fin<IO<IO<Seq<BlobMeta>>>> ListBlobs(Option<string> prefix, Option<int> limit)
-        => FilePublication.Answered(address.Root, Listed(address.Root, SearchOption.AllDirectories, static name => Some(name), prefix, limit, Described)).Staged();
+    protected internal override Fin<IO<IO<Seq<BlobMeta>>>> ListBlobs(Page page)
+        => FilePublication.Answered(address.Root, Listed(address.Root, SearchOption.AllDirectories, static name => Some(name), page, Described)).Staged();
 
     // --- [STAGES]
 
     protected internal override Fin<IO<IO<StageManifest>>> PrepareStage(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries)
-        => (Stage(stageId, prefix),
+        => Stage(stageId, prefix).Bind(stage => (
                 entries
-                    .Map(entry => new StageEntry(entry.RelativeName, $"{prefix}/{stageId:N}/{entry.RelativeName}", entry.DestinationKey))
-                    .Traverse(entry => (Resolved<FilePath>(entry.StagedKey), Resolved<FilePath>(entry.DestinationKey)).Apply((_, _) => entry).As())
+                    .Traverse(entry => (Segments(entry.RelativeName), Resolved<FilePath>(entry.DestinationKey))
+                        .Apply((_, _) => new StageEntry(entry.RelativeName, $"{stage.Key}/{entry.RelativeName}", entry.DestinationKey))
+                        .As())
                     .As(),
                 toSeq(entries
                         .CountBy(static entry => entry.RelativeName, StringComparer.OrdinalIgnoreCase)
                         .Concat(entries.CountBy(static entry => entry.DestinationKey, StringComparer.OrdinalIgnoreCase)))
                     .Traverse(static count => Fault.Unless(count.Value is 1, DataReason.Invalid, (Entry: count.Key, Uses: count.Value)))
                     .As())
-            .Apply((stage, staged, _) => FilePublication.Answered(stage.Folder,
+            .Apply((staged, _) => FilePublication.Answered(stage.Folder,
                     from created in IO.lift(() => Directory.CreateDirectory(stage.Folder))
                     from gate in IO.lift(() => new FileStream(stage.Lock, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
                     from held in IO.lift(() => stages.AddOrUpdate(stageId, gate))
                     from manifest in Stated(stage, new StageManifest(stageId, prefix, staged, new StageState.Prepared()), FileWriteMode.CreateNew)
-                        .IfFail(error => Unlocked(stageId, stage).Bind(_ => IO.fail<StageManifest>(DataReason.Taken.IsCauseOf(error)
+                        .IfFail(error => +(Unlocked(stageId, stage) >> IO.fail<StageManifest>(DataReason.Taken.IsCauseOf(error)
                             ? Fault.Of(DataReason.PreconditionFailed, (Stage: stageId, Prefix: prefix), inner: error)
                             : error)))
                     select manifest)
                 .Staged())
-            .As();
+            .As());
 
     protected internal override Fin<IO<IO<StageManifest>>> SealStage(Guid stageId, string prefix, DigestKind digest)
         => Stage(stageId, prefix).Map(stage => FilePublication.Answered(stage.Folder, Gated(stageId, stage,
                 from manifest in Manifested(stage)
                 from prepared in IO.lift(Fault.Unless(manifest.State is StageState.Prepared, DataReason.PreconditionFailed, (Stage: stageId, manifest.State)))
-                from staged in IO.lift(manifest.Entries.Traverse(entry => Resolved<FilePath>(entry.StagedKey).Map(path => (Entry: entry, Path: path))).As())
+                from staged in IO.lift(manifest.Entries.Traverse(entry => FilePath.From(Path.Join(stage.Folder.To(), entry.RelativeName)).Map(path => (Entry: entry, Path: path))).As())
                 from receipts in staged.MapM(IO<FileReceipt> (row) =>
                     from hashed in FileReceipt.Hashed(row.Path, digest)
                     from flushed in FilePublication.Flushed(row.Path, address.Durability)
@@ -213,14 +213,20 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
                 select unit))
             .Staged());
 
-    protected internal override Fin<IO<IO<Seq<StageManifest>>>> RecoverStages(string prefix, Option<Precondition> when)
-        => (Versionless(when), Resolved<FolderPath>(prefix))
-            .Apply((_, folder) => FilePublication.Answered(folder, IO.lift(() => toSeq(Directory.EnumerateFileSystemEntries(folder))
-                        .Choose(static entry => Guid.TryParseExact(Path.GetFileNameWithoutExtension(entry), "N", out Guid stageId) ? Some(stageId) : None)
-                        .Distinct()
-                        .Filter(stageId => !stages.ContainsKey(stageId))
-                        .Strict())
-                    .Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(Seq<Guid>()))
+    protected internal override Fin<IO<IO<Seq<StageManifest>>>> RecoverStages(string prefix, Option<Precondition> when, Option<NodaTime.Duration> staleAfter)
+        => (Versionless(when), Staged<FolderPath>(prefix))
+            .Apply((_, folder) => FilePublication.Answered(folder, (
+                        from at in Now
+                        from entries in IO.lift(() => toSeq(Directory.EnumerateFileSystemEntries(folder))
+                                .Choose(static entry => Guid.TryParseExact(Path.GetFileNameWithoutExtension(entry), "N", out Guid stageId)
+                                    ? Some((StageId: stageId, Written: File.GetLastWriteTimeUtc(entry).ToInstant()))
+                                    : None)
+                                .Strict())
+                            .Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(Seq<(Guid StageId, Instant Written)>()))
+                        let live = toHashSet(entries
+                            .Filter(row => stages.ContainsKey(row.StageId) || staleAfter.Exists(span => row.Written > at - span))
+                            .Map(static row => row.StageId))
+                        select entries.Map(static row => row.StageId).Distinct().Filter(stageId => !live.Contains(stageId)).Strict())
                     .Bind(found => found.MapM(IO<Fin<Option<StageManifest>>> (stageId) => IO.lift(Stage(stageId, prefix)).Bind(IO<Option<StageManifest>> (StageFiles stage) => Closed(stageId, stage, FilePublication.Read(stage.Manifest, s_manifest)
                             .Bind(IO<Option<StageManifest>> (Option<StageManifest> manifest) => manifest
                                 .Filter(static held => held.State is StageState.Sealed)
@@ -249,12 +255,7 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
 
     // --- [KEYS]
 
-    internal static bool Concealed(FolderPath folder, string relative)
-        => Hidden(relative)
-            || toSeq(relative.Split('/'))
-                .Scan(folder.To(), static (parent, segment) => Path.Join(parent, segment))
-                .Tail
-                .Exists(static stage => File.Exists(stage + Manifest) || File.Exists(stage + Lock));
+    internal static bool Concealed(string relative) => toSeq(relative.Split('/')).Exists(static segment => Hidden(segment));
 
     internal static Option<string> Unsuffixed(string name)
         => toSeq(CodecKind.Items).Exists(kind => Path.GetExtension(name.AsSpan()).Equals(Extension(kind), StringComparison.OrdinalIgnoreCase)) ? Some(Path.ChangeExtension(name, extension: null)) : None;
@@ -269,26 +270,23 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
         => Fault.Unless(when.ForAll(static held => held is not Precondition.AtVersion), DataReason.Unsupported, (Engine: typeof(FolderAddress), When: when));
 
     private static Fin<Unit> Tested(Option<Precondition> when, Option<SidecarEntry> current, object subject)
-        => when
-            .Traverse(held => held switch {
-                Precondition.Absent => Fault.Unless(current.IsNone, DataReason.Taken, subject),
-                Precondition.Exists => Fault.Unless(current.IsSome, DataReason.NotFound, subject),
-                Precondition.Matching { Revision: var revision } => Fault.Unless(current.Exists(entry => entry.Revision == revision), DataReason.Conflict, (Subject: subject, Revision: revision)),
-                Precondition.AtVersion => Versionless(when),
-            })
-            .As()
-            .Map(static _ => unit);
+        => when.Traverse(stated => stated.Met(current.Map(static entry => entry.Revision), subject)).As().Map(static _ => unit);
 
     private static BlobMeta Described(string key, SidecarEntry entry) => new(key, entry.ByteCount, Some(entry.Digest), entry.Revision, entry.UpdatedAt, entry.Headers);
 
-    private Fin<T> Resolved<T>(string key, string suffix = "") where T : DomainType<T, string>
+    private static Fin<Seq<string>> Segments(string key)
         => toSeq(key.Split('/'))
             .Traverse(segment => NamePart.From(segment).Bind(part => Fault.Unless(
                 string.Equals(part.To(), segment, StringComparison.Ordinal) && !Hidden(segment),
                 DataReason.Invalid,
                 (Key: key, Segment: segment)).Map(_ => segment)))
-            .As()
-            .Bind(segments => T.From(Path.Join([address.Root.To(), .. segments]) + suffix));
+            .As();
+
+    private Fin<T> Resolved<T>(string key, string suffix = "") where T : DomainType<T, string>
+        => Segments(key).Bind(segments => T.From(Path.Join([address.Root.To(), .. segments]) + suffix));
+
+    private Fin<T> Staged<T>(string key) where T : DomainType<T, string>
+        => Segments(key).Bind(segments => T.From(Path.Join([address.Root.To(), FilePublication.Temporary.To(), .. segments])));
 
     private Fin<(FolderPath Folder, Seq<(CodecKind Kind, FilePath Path)> Rows)> Documents(string collection, string key)
         => (Resolved<FilePath>($"{collection}/{key}"),
@@ -297,7 +295,9 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
             .As();
 
     private Fin<StageFiles> Stage(Guid stageId, string prefix)
-        => Resolved<FilePath>($"{prefix}/{stageId:N}").Bind(static path => (FolderPath.From(path.To()), Beside(path, Manifest), Beside(path, Lock)).Apply(static (folder, manifest, gate) => new StageFiles(folder, manifest, gate)).As());
+        => Staged<FilePath>($"{prefix}/{stageId:N}").Bind(path => (FolderPath.From(path.To()), Beside(path, Manifest), Beside(path, Lock))
+            .Apply((folder, manifest, gate) => new StageFiles(Path.GetRelativePath(address.Root, path).Replace(Path.DirectorySeparatorChar, '/'), folder, manifest, gate))
+            .As());
 
     // --- [ENTRIES]
 
@@ -338,28 +338,22 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
             Option<(T Row, SidecarEntry Entry)>.None,
             (found, row) => iff(found.IsSome, IO.pure(found), Entry(path(row)).Map(entry => entry.Map(held => (Row: row, Entry: held)))).As());
 
-    private IO<Seq<TItem>> Listed<TItem>(FolderPath folder, SearchOption depth, Func<string, Option<string>> keyed, Option<string> prefix, Option<int> limit,
-        Func<string, SidecarEntry, TItem> item)
+    private IO<Seq<TItem>> Listed<TItem>(FolderPath folder, SearchOption depth, Func<string, Option<string>> keyed, Page page, Func<string, SidecarEntry, TItem> item)
         => IO.lift(() => toSeq(new FileSystemEnumerable<string>(
                 folder,
                 static (ref entry) => entry.ToFullPath(),
                 new EnumerationOptions { RecurseSubdirectories = depth is SearchOption.AllDirectories, IgnoreInaccessible = false, AttributesToSkip = FileAttributes.None }) {
             ShouldIncludePredicate = static (ref entry) => !entry.IsDirectory && !Hidden(entry.FileName),
-            ShouldRecursePredicate = (ref entry) => entry.ToFullPath() is var stage
-                && !File.Exists(stage + Manifest)
-                && !File.Exists(stage + Lock)
-                && Path.GetRelativePath(folder, stage).Replace(Path.DirectorySeparatorChar, '/') + '/' is var reach
-                && prefix.ForAll(stated => stated.StartsWith(reach, StringComparison.Ordinal) || reach.StartsWith(stated, StringComparison.Ordinal)),
+            ShouldRecursePredicate = (ref entry) => !Hidden(entry.FileName)
+                && Path.GetRelativePath(folder, entry.ToFullPath()).Replace(Path.DirectorySeparatorChar, '/') + '/' is var reach
+                && page.Prefix.ForAll(stated => stated.StartsWith(reach, StringComparison.Ordinal) || reach.StartsWith(stated, StringComparison.Ordinal))
+                && page.After.ForAll(after => after.StartsWith(reach, StringComparison.Ordinal) || string.CompareOrdinal(reach, after) > 0),
         }).Strict())
             .Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(Seq<string>()))
-            .Bind(files => IO.lift(() => toSeq(limit.Fold(
-                    files
-                        .Map(file => (File: file, Relative: Path.GetRelativePath(folder, file).Replace(Path.DirectorySeparatorChar, '/')))
-                        .Choose(row => keyed(row.Relative).Map(key => (Key: key, row.File)))
-                        .Filter(row => prefix.ForAll(stated => row.Key.StartsWith(stated, StringComparison.Ordinal)))
-                        .OrderBy(static row => row.Key, StringComparer.Ordinal)
-                        .AsEnumerable(),
-                    static (rows, count) => rows.Take(count)))
+            .Bind(files => IO.lift(() => page
+                .Over(
+                    files.Choose(file => keyed(Path.GetRelativePath(folder, file).Replace(Path.DirectorySeparatorChar, '/')).Map(key => (Key: key, File: file))),
+                    static row => row.Key)
                 .Traverse(static row => FilePath.From(row.File).Map(path => (row.Key, Path: path)))
                 .As()))
             .Bind(rows => rows.MapM(row => Entry(row.Path).Map(found => found.Map(held => item(row.Key, held)))))
@@ -464,7 +458,7 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
            })
            from rows in IO.lift(manifest.Entries
                .Zip(receipts)
-               .Traverse(row => (Resolved<FilePath>(row.First.StagedKey), Resolved<FilePath>(row.First.DestinationKey))
+               .Traverse(row => (FilePath.From(Path.Join(stage.Folder.To(), row.First.RelativeName)), Resolved<FilePath>(row.First.DestinationKey))
                    .Apply((staged, destination) => (Staged: staged, Destination: destination, Receipt: row.Second))
                    .As())
                .As())
@@ -525,7 +519,7 @@ file sealed class FileWatcher(FolderPath folder, string channel, Option<string> 
 
     private Option<string> Key(string path)
         => Some(Path.GetRelativePath(folder, path).Replace(Path.DirectorySeparatorChar, '/'))
-            .Filter(relative => !FolderInterpreter.Concealed(folder, relative))
+            .Filter(static relative => !FolderInterpreter.Concealed(relative))
             .Map(static relative => FolderInterpreter.Unsuffixed(relative).IfNone(relative))
             .Filter(key => prefix.ForAll(stated => key.StartsWith(stated, StringComparison.Ordinal)));
 

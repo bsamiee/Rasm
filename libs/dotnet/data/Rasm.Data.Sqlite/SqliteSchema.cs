@@ -381,7 +381,7 @@ file sealed class TableReader(MappingSchema mapping, Option<string> vec0) : Enti
 
     public override Fin<SqliteTable> Read<T>(Seq<SchemaSpec<T>> specs, Seq<Retirement<T>> retirements) {
         EntityDescriptor table = mapping.GetEntityDescriptor(typeof(T));
-        Seq<ColumnDescriptor> keys = toSeq(table.Columns.Where(static column => column.IsPrimaryKey).OrderBy(static column => column.PrimaryKeyOrder));
+        Seq<ColumnDescriptor> keys = table.PrimaryKey;
         bool searched = specs.Exists(static spec => spec is SchemaSpec<T>.Bm25 or SchemaSpec<T>.Vector);
         return from typed in toSeq(table.Columns).Traverse(column => SqliteStorage.Declared(column).Map(type => (Column: column, Type: type))).As()
                from unreserved in Fault.Unless(
@@ -396,11 +396,11 @@ file sealed class TableReader(MappingSchema mapping, Option<string> vec0) : Enti
                let rowId = alias.Map(static column => column.ColumnName).IfNone(searched ? SqliteTable.Synthetic : "rowid")
                from renamed in retirements
                    .Choose(static retirement => retirement is Retirement<T>.RenamedColumn { From: var former, To: var next } ? Some((Former: former, next.MemberName)) : None)
-                   .Traverse(row => Named(table, row.MemberName).Map(column => (Column: column, row.Former)))
+                   .Traverse(row => table.Described(row.MemberName).Map(column => (Column: column, row.Former)))
                    .As()
                from retyped in retirements
                    .Choose(static retirement => retirement is Retirement<T>.RetypedColumn { Column: var member } ? Some(member.MemberName) : None)
-                   .Traverse(member => Named(table, member))
+                   .Traverse(member => table.Described(member))
                    .As()
                from lowered in specs.Traverse(spec => Parts(spec, table, rowId)).As()
                let clauses = lowered.Bind(static part => part.Clauses)
@@ -471,7 +471,7 @@ file sealed class TableReader(MappingSchema mapping, Option<string> vec0) : Enti
                         (IndexKind.Unique, false) or (IndexKind.UniqueNullsNotDistinct or IndexKind.Gin or IndexKind.Gist or IndexKind.Brin or IndexKind.Hash, _)
                             => Fault.Of(DataReason.Unsupported, (table.ObjectType, spec)),
                     },
-                    (members + included).Traverse(member => Named(table, member.MemberName).Map(column => descending.Exists(held => held == member) ? $"{column.ColumnName.Quoted()} DESC" : column.ColumnName.Quoted())).As(),
+                    (members + included).Traverse(member => table.Described(member.MemberName).Map(column => descending.Exists(held => held == member) ? $"{column.ColumnName.Quoted()} DESC" : column.ColumnName.Quoted())).As(),
                     where.Traverse(filter => Condition(filter, table)).As())
                 .Apply((create, columns, condition) => new Lowered<T>([new SqliteObject(
                     SqliteObjectKind.Index,
@@ -485,7 +485,7 @@ file sealed class TableReader(MappingSchema mapping, Option<string> vec0) : Enti
                 => Fault.Of(DataReason.Unsupported, (table.ObjectType, spec)),
             SchemaSpec<T>.Bm25 { Name: var index, Columns: var weighted, Config: var config } => (
                     weighted
-                        .Traverse(entry => Named(table, entry.Column.MemberName).Bind(column => SqliteStorage.Declared(column)
+                        .Traverse(entry => table.Described(entry.Column.MemberName).Bind(column => SqliteStorage.Declared(column)
                             .Bind(type => Fault.Unless(type == StrictType.Text, DataReason.Invalid, (table.ObjectType, column.MemberName, type)))
                             .Map(_ => (Column: column, entry.Weight))))
                         .As(),
@@ -494,7 +494,7 @@ file sealed class TableReader(MappingSchema mapping, Option<string> vec0) : Enti
                 .Apply((columns, tokenizer) => Lexical<T>(table.Name.Name, rowId, index, columns, tokenizer))
                 .As(),
             SchemaSpec<T>.Vector { Name: var index, Column: var member, Dimensions: var dimensions, Metric: var metric, Kind: var kind, Quantization: var quantization } => (
-                    Named(table, member.MemberName).Bind(column => SqliteStorage.Declared(column)
+                    table.Described(member.MemberName).Bind(column => SqliteStorage.Declared(column)
                         .Bind(type => Fault.Unless(type == StrictType.Blob && dimensions > 0, DataReason.Invalid, (table.ObjectType, column.MemberName, type, dimensions)))
                         .Map(_ => column)),
                     s_distances.Find(metric).ToFin(Fault.Of(DataReason.Unsupported, (table.ObjectType, metric))),
@@ -519,7 +519,7 @@ file sealed class TableReader(MappingSchema mapping, Option<string> vec0) : Enti
             SchemaSpec<T>.Computed { Column: var member, Expression: var expression } => Clause(spec, table, member, $" GENERATED ALWAYS AS ({expression}) VIRTUAL"),
             SchemaSpec<T>.Stored { Column: var member, Expression: var expression } => Clause(spec, table, member, $" GENERATED ALWAYS AS ({expression}) STORED"),
             SchemaSpec<T>.ForeignKey { Name: var constraint, Target: var target, Columns: var pairs, OnDelete: var action } => pairs
-                .Traverse(pair => (Named(table, pair.From.MemberName), Named(mapping.GetEntityDescriptor(target), pair.To))
+                .Traverse(pair => (table.Described(pair.From.MemberName), mapping.GetEntityDescriptor(target).Described(pair.To))
                     .Apply(static (local, remote) => (Local: local.ColumnName.Quoted(), Remote: remote.ColumnName.Quoted()))
                     .As())
                 .As()
@@ -531,7 +531,7 @@ file sealed class TableReader(MappingSchema mapping, Option<string> vec0) : Enti
         };
 
     private static Fin<Lowered<T>> Clause<T>(SchemaSpec<T> spec, EntityDescriptor table, ColumnRef<T> member, string text) where T : class
-        => Named(table, member.MemberName).Map(column => new Lowered<T>([], [(column, spec, text)]));
+        => table.Described(member.MemberName).Map(column => new Lowered<T>([], [(column, spec, text)]));
 
     private static Lowered<T> Lexical<T>(string table, string rowId, string index, Seq<(ColumnDescriptor Column, double Weight)> columns, string tokenizer) where T : class {
         string listed = string.Join(", ", columns.Map(static entry => entry.Column.ColumnName.Quoted()));
@@ -569,8 +569,6 @@ file sealed class TableReader(MappingSchema mapping, Option<string> vec0) : Enti
             (VectorIndexKind.IvfFlat, VectorQuantization.Float32 or VectorQuantization.HalfVec) => Option<string>.None,
         };
 
-    private static Fin<ColumnDescriptor> Named(EntityDescriptor table, string member) => Optional(table[member]).ToFin(Fault.Of(DataReason.Invalid, (table.ObjectType, member)));
-
     // --- [CONDITIONS]
 
     private static Fin<string> Condition<T>(Filter<T> filter, EntityDescriptor table) where T : class
@@ -578,11 +576,11 @@ file sealed class TableReader(MappingSchema mapping, Option<string> vec0) : Enti
             Filter<T>.All { Terms: var terms } => Joined(terms, table, " AND ", "1"),
             Filter<T>.Any { Terms: var terms } => Joined(terms, table, " OR ", "0"),
             Filter<T>.Not { Term: var term } => Condition(term, table).Map(static text => $"NOT ({text})"),
-            Filter<T>.Compare { Column: var member, Op: var op, Value: var value } => Named(table, member.MemberName)
+            Filter<T>.Compare { Column: var member, Op: var op, Value: var value } => table.Described(member.MemberName)
                 .Bind(column => SqliteStorage.Literal(value, column).Bind(literal => Compared(column.ColumnName.Quoted(), op, literal, value))),
-            Filter<T>.In { Column: var member, Values: var values } => Named(table, member.MemberName)
+            Filter<T>.In { Column: var member, Values: var values } => table.Described(member.MemberName)
                 .Bind(column => values.Traverse(value => SqliteStorage.Literal(value, column)).As().Map(literals => literals.IsEmpty ? "0" : $"{column.ColumnName.Quoted()} IN ({string.Join(", ", literals)})")),
-            Filter<T>.IsNull { Column: var member } => Named(table, member.MemberName).Map(static column => $"{column.ColumnName.Quoted()} IS NULL"),
+            Filter<T>.IsNull { Column: var member } => table.Described(member.MemberName).Map(static column => $"{column.ColumnName.Quoted()} IS NULL"),
         };
 
     private static Fin<string> Joined<T>(Seq<Filter<T>> terms, EntityDescriptor table, string separator, string empty) where T : class

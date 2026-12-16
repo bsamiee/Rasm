@@ -14,10 +14,12 @@ internal static class SqliteSearch {
 
     // --- [LEXICAL]
 
-    internal static Fin<Func<DataConnection, IO<Seq<(long Row, double Score)>>>> Worded<TRow>(SqliteTable table, SearchQuery query, Option<Expression<Func<TRow, bool>>> predicate, int depth)
-        where TRow : class
+    internal static Fin<Func<DataConnection, IO<Seq<(long Row, double Score)>>>> Worded<TRow>(SqliteTable table, Seq<(string Text, bool IsPhrase, bool IsExcluded)> lexemes,
+        Option<Expression<Func<TRow, bool>>> predicate, int depth) where TRow : class
         => from index in table.Lexical.ToFin(Fault.Of(DataReason.Unsupported, (Row: table.Descriptor.ObjectType, Index: nameof(SqliteTable.Lexical))))
-           let match = string.Join(' ', query.Terms.Choose(Operand).OrderBy(static term => term.Excluded).Select(static term => term.Excluded ? $"NOT {term.Text}" : term.Text))
+           let match = string.Join(' ', lexemes
+               .OrderBy(static lexeme => lexeme.IsExcluded)
+               .Select(static lexeme => lexeme.IsExcluded ? $"NOT {lexeme.Text.Quoted()}" : lexeme.Text.Quoted()))
            let weighted = $"-bm25({{0}}, {string.Join(", ", index.Columns.Map(static entry => entry.Weight.ToString("R", CultureInfo.InvariantCulture)))})"
            select new Func<DataConnection, IO<Seq<(long Row, double Score)>>>(db => IO
                .liftAsync(env => Within(db, predicate, table.RowId)
@@ -29,14 +31,6 @@ internal static class SqliteSearch {
                    .Take(depth)
                    .ToArrayAsync(env.Token))
                .Map(static found => toSeq(found).Map(static hit => (hit.RowId, hit.Score))));
-
-    private static Option<(bool Excluded, string Text)> Operand(SearchTerm term)
-        => term switch {
-            SearchTerm.Word { Text: var text } => Some((Excluded: false, Text: text.Quoted())),
-            SearchTerm.Phrase { Text: var text } => Some((Excluded: false, Text: text.Quoted())),
-            SearchTerm.Negated { Inner: var inner } => Operand(inner).Map(static held => (!held.Excluded, held.Text)),
-            SearchTerm.Field or SearchTerm.Flag => None,
-        };
 
     // --- [VECTOR]
 

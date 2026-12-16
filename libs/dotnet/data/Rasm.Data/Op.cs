@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Data;
 using System.Globalization;
 using LanguageExt.Traits.Domain;
@@ -39,10 +40,41 @@ public closed record Precondition {
     public sealed record Matching(Revision Revision) : Precondition;
 
     public sealed record AtVersion(long Version) : Precondition;
+
+    public Fin<Unit> Met<TSubject>(Option<Revision> held, TSubject subject)
+        => this switch {
+            Absent => Fault.Unless(held.IsNone, DataReason.Taken, subject),
+            Exists => Fault.Unless(held.IsSome, DataReason.NotFound, subject),
+            Matching { Revision: var revision } => Fault.Unless(
+                held == Some(revision),
+                held.IsSome ? DataReason.Conflict : DataReason.NotFound,
+                (Subject: subject, Revision: revision)),
+            AtVersion => Fault.Of(DataReason.Unsupported, (Subject: subject, When: this)),
+        };
+
+    internal static Op<bool> Deleting(Option<Precondition> when, Func<StoreInterpreter, Fin<IO<IO<bool>>>> hook)
+        => Fault.Unless(when.ForAll(static stated => stated is not Absent), DataReason.Invalid, when).Hooked(when.IsNone, (target, _) => hook(target));
 }
 
 [MessagePackObject(true)]
 public sealed record WriteOutcome<T>(T Value, bool Deduplicated);
+
+[MessagePackObject(true)]
+public sealed record Page(Option<string> Prefix = default, Option<string> After = default, Option<int> Limit = default) {
+    public Seq<TRow> Over<TRow>(IEnumerable<TRow> rows, Func<TRow, string> key, StringComparison comparison = StringComparison.Ordinal)
+        => toSeq(Limit.Fold(
+                rows
+                    .Where(row => Prefix.ForAll(stated => key(row).StartsWith(stated, comparison)) && After.ForAll(after => string.CompareOrdinal(key(row), after) > 0))
+                    .OrderBy(key, StringComparer.Ordinal)
+                    .AsEnumerable(),
+                static (found, count) => found.Take(count)))
+            .Strict();
+
+    internal static Op<Seq<TRow>> Listed<TRow>(Option<Page> page, Func<StoreInterpreter, Page, Fin<IO<IO<Seq<TRow>>>>> hook)
+        => Fault
+            .Unless(page.Bind(static held => held.Limit).ForAll(static limit => limit >= 1), DataReason.Invalid, page)
+            .Hooked(idempotent: true, (target, _) => hook(target, page.IfNone(static () => new Page())));
+}
 
 [MessagePackObject(true)]
 [UnionTag<ReadTransaction>(0)]

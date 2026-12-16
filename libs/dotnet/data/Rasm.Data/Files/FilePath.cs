@@ -34,7 +34,11 @@ public sealed partial class NamePart : DomainType<NamePart, string> {
 public sealed partial class FileExtension : DomainType<FileExtension, string> {
     internal const char Mark = '.';
 
+    public string Name => _value[1..];
+
     public static Fin<FileExtension> From(string value) => TryCreate(value, out FileExtension? extension, out Fault<DataReason>? fault) ? extension : fault;
+
+    public static Fin<FileExtension> Named(string name) => From(Mark + name);
 
     public string To() => _value;
 

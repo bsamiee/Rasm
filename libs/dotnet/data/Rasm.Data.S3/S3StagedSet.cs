@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Amazon.S3.Model;
 using CommunityToolkit.HighPerformance.Buffers;
+using NodaTime;
 using Rasm.Data.Files;
 using Rasm.Traversals;
 
@@ -21,13 +22,19 @@ internal sealed record S3StagedSet(S3Interpreter Store, Guid StageId, string Pre
 
     private Fin<Unit> Rooted => (S3Interpreter.Key(Prefix), S3Interpreter.Key(Marker(typeof(StageState.Committed)))).Apply(static (_, _) => unit).As();
 
-    private IO<Option<StageManifest>> Current => Store.Keys($"{Folder}.", None).Bind(keys => Latest(toHashSet(keys)));
+    private IO<Option<StageManifest>> Current => Store.Listed(new Page($"{Folder}.")).Bind(Latest);
 
     private IO<StageManifest> Held => Current.Bind(found => IO.lift(found.ToFin(Fault.Of(DataReason.NotFound, StageId))));
 
     private string Marker(Type state) => $"{Folder}.{JsonNamingPolicy.KebabCaseLower.ConvertName(state.Name)}.json";
 
-    private IO<Option<StageManifest>> Latest(HashSet<string> listed) => s_states.Rev().Map(Marker).Find(listed.Contains).Traverse(Marked).As().Map(static found => found.Flatten());
+    private IO<Option<StageManifest>> Latest(Seq<BlobMeta> listed)
+        => s_states.Rev()
+            .Map(Marker)
+            .Find(marker => listed.Exists(held => string.Equals(held.Key, marker, StringComparison.Ordinal)))
+            .Traverse(Marked)
+            .As()
+            .Map(static found => found.Flatten());
 
     private IO<Option<StageManifest>> Marked(string marker)
         => Store.Read(marker, new BlobRead.Full()).Bind(found => found
@@ -47,7 +54,7 @@ internal sealed record S3StagedSet(S3Interpreter Store, Guid StageId, string Pre
                 UploadBody.Of(encoded.Bytes),
                 new BlobHeaders(MediaTypeNames.Application.Json),
                 HashMap<DigestKind, ContentDigest>(),
-                WriteCondition.Absent).Sent())
+                WriteConditions.Absent).Sent())
             .Map(_ => manifest)
             | @catch(
                 static error => DataReason.Taken.IsCauseOf(error),
@@ -98,40 +105,42 @@ internal sealed record S3StagedSet(S3Interpreter Store, Guid StageId, string Pre
 
     internal Fin<IO<Unit>> Discard() => Rooted.Map(_ => Held.Bind(Discarded));
 
-    internal static Fin<IO<Seq<StageManifest>>> Recover(S3Interpreter store, string prefix, Option<Precondition> when)
-        => (S3Interpreter.Key(prefix), Condition(when))
-            .Apply((root, condition) =>
+    internal static Fin<IO<Seq<StageManifest>>> Recover(S3Interpreter store, string prefix, Option<Precondition> when, Option<NodaTime.Duration> staleAfter, IO<Instant> now)
+        => (S3Interpreter.Key(prefix), Condition(when), staleAfter.ToFin(Fault.Of(DataReason.Invalid, (Prefix: prefix, StaleAfter: staleAfter))))
+            .Apply((root, condition, span) =>
+                from at in now
                 from responses in store.Pages(root, pages => pages.ListObjectsV2(new ListObjectsV2Request {
                     BucketName = store.Bucket,
                     Prefix = $"{root.TrimEnd('/')}/",
                     Delimiter = "/",
                 }).Responses)
-                let listed = toHashSet(responses.Bind(static response => toSeq(response.CommonPrefixes ?? []) + toSeq(response.S3Objects ?? []).Map(static held => held.Key)))
-                from ended in toSeq(toSeq(listed)
-                        .Choose(name => Guid.TryParseExact(name[(root.TrimEnd('/').Length + 1)..].Split('/', '.')[0], "N", out Guid stageId) ? Some(stageId) : None)
-                        .Distinct()
-                        .Order())
-                    .Map<K<IO, Option<StageManifest>>>(stageId => new S3StagedSet(store, stageId, prefix).Recovered(listed, condition))
+                from ended in responses
+                    .Bind(static response => toSeq(response.CommonPrefixes ?? []) + toSeq(response.S3Objects ?? []).Map(static held => held.Key))
+                    .Choose(name => Guid.TryParseExact(name[(root.TrimEnd('/').Length + 1)..].Split('/', '.')[0], "N", out Guid stageId) ? Some(stageId) : None)
+                    .Distinct()
+                    .Map<K<IO, Option<StageManifest>>>(stageId => new S3StagedSet(store, stageId, prefix).Recovered(at - span, condition))
                     .PartitionFallible()
                     .As()
                 from finished in IO.lift(Fin<Unit> () => ended.Fails.IsEmpty ? unit : Error.Many(ended.Fails))
                 select ended.Succs.Somes())
             .As();
 
-    private static Fin<WriteCondition> Condition(Option<Precondition> when)
-        => WriteCondition.From(when).Bind(condition => Fault.Unless(condition.IfMatch is null, DataReason.Invalid, when).Map(_ => condition));
+    private static Fin<Option<Precondition>> Condition(Option<Precondition> when)
+        => when.Stated.Bind(stated => Fault.Unless(stated.IfMatch is null, DataReason.Invalid, when).Map(_ => stated));
 
-    private IO<Option<StageManifest>> Recovered(HashSet<string> listed, WriteCondition condition)
-        => Latest(listed).Bind(found => found.Match(
-            Some: manifest => manifest.State switch {
-                StageState.Prepared => Discarded(manifest).Map(static _ => Option<StageManifest>.None),
-                StageState.Sealed or StageState.Committed => Published(manifest, condition).Map(static published => Some(published)),
-            },
-            None: () => Cleared().Map(static _ => Option<StageManifest>.None)));
+    private IO<Option<StageManifest>> Recovered(Instant stale, Option<Precondition> condition)
+        => Store.Listed(new Page(Folder)).Bind(held => held.Exists(row => row.UpdatedAt > stale)
+            ? IO.pure(Option<StageManifest>.None)
+            : Latest(held).Bind(found => found.Match(
+                Some: manifest => manifest.State switch {
+                    StageState.Prepared => Discarded(manifest).Map(static _ => Option<StageManifest>.None),
+                    StageState.Sealed or StageState.Committed => Published(manifest, condition).Map(static published => Some(published)),
+                },
+                None: () => Cleared().Map(static _ => Option<StageManifest>.None))));
 
     // --- [PUBLICATION]
 
-    private IO<StageManifest> Published(StageManifest manifest, WriteCondition condition)
+    private IO<StageManifest> Published(StageManifest manifest, Option<Precondition> condition)
         => from pending in IO.lift(manifest.State switch {
             StageState.Sealed { Receipts: var held } => Fin.Succ(manifest.Entries.Zip(held, static (entry, receipt) => receipt with { Key = entry.DestinationKey })),
             StageState.Committed { Receipts: var held } => held,
@@ -139,7 +148,7 @@ internal sealed record S3StagedSet(S3Interpreter Store, Guid StageId, string Pre
         })
            from marked in manifest.State switch {
                StageState.Sealed =>
-                   from found in condition.IfNoneMatch is null ? IO.pure(Seq<Option<ObjectMetadata>>()) : Store.Bounded(pending, receipt => Store.Head(receipt.Key))
+                   from found in condition.IsNone ? IO.pure(Seq<Option<ObjectMetadata>>()) : Store.Bounded(pending, receipt => Store.Head(receipt.Key))
                    from vacant in IO.lift(pending.Zip(found).Traverse(row => Placed(row.First, row.Second, condition)).As())
                    from stated in Stated(manifest with { State = new StageState.Committed(pending) })
                    select stated,
@@ -147,10 +156,10 @@ internal sealed record S3StagedSet(S3Interpreter Store, Guid StageId, string Pre
            }
            from receipts in Store.Bounded(manifest.Entries.Zip(pending), row => Copied(row.First, row.Second, condition))
            from cleared in Cleared()
-           from unmarked in s_states.Map(Marker).MapM(marker => Store.Remove(marker, WriteCondition.Unconditional))
+           from unmarked in s_states.Map(Marker).MapM(marker => Store.Remove(marker, None))
            select manifest with { State = new StageState.Committed(receipts) };
 
-    private IO<FileReceipt> Copied(StageEntry entry, FileReceipt receipt, WriteCondition condition)
+    private IO<FileReceipt> Copied(StageEntry entry, FileReceipt receipt, Option<Precondition> condition)
         => from heads in (Store.Head(receipt.Key), Store.Head(entry.StagedKey)).Apply(static (destination, staged) => (Destination: destination, Staged: staged)).As()
            from placed in IO.lift(Placed(receipt, heads.Destination, condition))
            from revision in placed.Match(
@@ -171,22 +180,22 @@ internal sealed record S3StagedSet(S3Interpreter Store, Guid StageId, string Pre
                            .Bind(raced => IO.lift(raced.ToFin(error)))))
            select receipt with { Revision = revision };
 
-    private static Fin<Option<Revision>> Placed(FileReceipt receipt, Option<ObjectMetadata> destination, WriteCondition condition)
+    private static Fin<Option<Revision>> Placed(FileReceipt receipt, Option<ObjectMetadata> destination, Option<Precondition> condition)
         => destination.Filter(held => held.Holds(receipt.Digest)).Map(static held => held.Blob.Revision) switch {
             { IsSome: true } placed => placed,
-            _ => Fault.Unless(destination.IsNone || condition.IfNoneMatch is null, DataReason.Taken, receipt.Key).Map(static _ => Option<Revision>.None),
+            _ => Fault.Unless(destination.IsNone || condition.IsNone, DataReason.Taken, receipt.Key).Map(static _ => Option<Revision>.None),
         };
 
     // --- [CLEANING]
 
-    private IO<Unit> Cleared() => Store.Keys($"{Folder}/", None).Bind(keys => Store.Bounded(keys, key => Store.Remove(key, WriteCondition.Unconditional))).Map(static _ => unit);
+    private IO<Unit> Cleared() => Store.Listed(new Page($"{Folder}/")).Bind(held => Store.Bounded(held, row => Store.Remove(row.Key, None))).Map(static _ => unit);
 
     private IO<Unit> Discarded(StageManifest manifest)
         => manifest.State switch {
             StageState.Prepared or StageState.Sealed =>
-                from unsealed in Store.Remove(Marker(typeof(StageState.Sealed)), WriteCondition.Unconditional)
+                from unsealed in Store.Remove(Marker(typeof(StageState.Sealed)), None)
                 from cleared in Cleared()
-                from unmarked in Store.Remove(Marker(typeof(StageState.Prepared)), WriteCondition.Unconditional)
+                from unmarked in Store.Remove(Marker(typeof(StageState.Prepared)), None)
                 select unit,
             StageState.Committed => IO.fail<Unit>(Fault.Of(DataReason.PreconditionFailed, StageId)),
         };

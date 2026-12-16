@@ -93,10 +93,9 @@ public static class Document {
         => new Planned<Revision>(when.IsNone, (target, _) => target.PutDocument(collection, key, content, schemaVersion, when));
 
     public static Op<bool> Delete(string collection, string key, Option<Precondition> when = default)
-        => new Planned<bool>(when.IsNone, (target, _) => target.DeleteDocument(collection, key, when));
+        => Precondition.Deleting(when, target => target.DeleteDocument(collection, key, when));
 
-    public static Op<Seq<Stored<Unit>>> List(string collection, Option<string> prefix = default, Option<int> limit = default)
-        => new Planned<Seq<Stored<Unit>>>(Idempotent: true, (target, _) => target.ListDocuments(collection, prefix, limit));
+    public static Op<Seq<Stored<Unit>>> List(string collection, Option<Page> page = default) => Page.Listed(page, (target, stated) => target.ListDocuments(collection, stated));
 
     // --- [MERGES]
 
@@ -244,15 +243,16 @@ public static class Document {
 }
 
 public static class KeyValue {
-    public static Op<Option<T>> Get<T>(string keyspace, string key, StoreCodec<T> codec)
-        => new Planned<Option<T>>(Idempotent: true, (target, _) => target.GetValue(keyspace, key).Then(found => IO.lift(found.Traverse(codec.Decode).As())));
+    public static Op<Option<(T Value, Revision Revision)>> Get<T>(string keyspace, string key, StoreCodec<T> codec)
+        => new Planned<Option<(T Value, Revision Revision)>>(Idempotent: true, (target, _) => target.GetValue(keyspace, key).Then(found => IO.lift(found
+            .Traverse(held => codec.Decode(held.Value).Map(value => (Value: value, held.Revision)))
+            .As())));
 
-    public static Op<Unit> Set<T>(string keyspace, string key, T value, StoreCodec<T> codec, Option<Precondition> when = default, Option<NodaTime.Duration> expiry = default)
+    public static Op<Revision> Set<T>(string keyspace, string key, T value, StoreCodec<T> codec, Option<Precondition> when = default, Option<NodaTime.Duration> expiry = default)
         => codec.Encode(value).Hooked(when.IsNone, (target, bytes) => target.SetValue(keyspace, key, bytes, when, expiry));
 
     public static Op<bool> Remove(string keyspace, string key, Option<Precondition> when = default)
-        => new Planned<bool>(when.IsNone, (target, _) => target.RemoveValue(keyspace, key, when));
+        => Precondition.Deleting(when, target => target.RemoveValue(keyspace, key, when));
 
-    public static Op<Seq<string>> Scan(string keyspace, Option<string> prefix = default, Option<int> limit = default)
-        => new Planned<Seq<string>>(Idempotent: true, (target, _) => target.ScanValues(keyspace, prefix, limit));
+    public static Op<Seq<string>> Scan(string keyspace, Option<Page> page = default) => Page.Listed(page, (target, stated) => target.ScanValues(keyspace, stated));
 }

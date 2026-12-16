@@ -16,24 +16,21 @@ namespace Rasm.Data.S3;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record WriteCondition(string? IfMatch, string? IfNoneMatch, DataReason Refusal) {
-    internal static WriteCondition Unconditional { get; } = new(IfMatch: null, IfNoneMatch: null, DataReason.PreconditionFailed);
+internal static class WriteConditions {
+    internal static Option<Precondition> Absent { get; } = Some<Precondition>(new Precondition.Absent());
 
-    internal static WriteCondition Absent { get; } = new(IfMatch: null, IfNoneMatch: "*", DataReason.Taken);
+    extension(Option<Precondition> when) {
+        internal string? IfMatch => when.Bind(static held => held is Precondition.Matching { Revision: var revision } ? Some(revision.To()) : None).ValueUnsafe();
 
-    internal static WriteCondition Matching(Revision revision) => new(revision.To(), IfNoneMatch: null, DataReason.Conflict);
+        internal string? IfNoneMatch => when.Exists(static held => held is Precondition.Absent) ? "*" : null;
 
-    internal Fin<Unit> Admits(string key, Option<Revision> held)
-        => Fault.Unless(held.Match(Some: found => IfNoneMatch is null && (IfMatch is null || string.Equals(IfMatch, found.To(), StringComparison.Ordinal)), None: () => IfMatch is null), Refusal, key);
+        internal DataReason Refusal => when.Map(static held => held is Precondition.Absent ? DataReason.Taken : DataReason.Conflict).IfNone(DataReason.PreconditionFailed);
 
-    internal static Fin<WriteCondition> From(Option<Precondition> when)
-        => when
-            .Map(static Fin<WriteCondition> (held) => held switch {
-                Precondition.Absent => Absent,
-                Precondition.Matching { Revision: var revision } => Matching(revision),
-                Precondition.Exists or Precondition.AtVersion => Fault.Of(DataReason.Unsupported, held),
-            })
-            .IfNone(Unconditional);
+        internal Fin<Option<Precondition>> Stated
+            => Fault
+                .Unless(when.ForAll(static held => held is Precondition.Absent or Precondition.Matching), DataReason.Unsupported, (Engine: typeof(S3Address), When: when))
+                .Map(_ => when);
+    }
 }
 
 internal sealed record ObjectMetadata(BlobMeta Blob, HashMap<DigestKind, ContentDigest> Digests) {
@@ -56,29 +53,31 @@ internal sealed record ObjectMetadata(BlobMeta Blob, HashMap<DigestKind, Content
 
     internal static Fin<Revision> Tag(string key, string? etag) => Optional(etag).ToFin(Fault.Of(DataReason.Unreadable, (Key: key, Missing: nameof(Revision)))).Bind(Revision.From);
 
-    internal static Fin<ObjectMetadata> From(string key, string? etag, DateTime? modified, long byteCount, HeadersCollection headers, MetadataCollection metadata)
+    internal static Fin<BlobMeta> Listed(string key, string? etag, DateTime? modified, long? byteCount)
         => (Tag(key, etag),
                 Optional(modified).ToFin(Fault.Of(DataReason.Unreadable, (Key: key, Missing: nameof(BlobMeta.UpdatedAt)))),
-                Fault.Unless(byteCount >= 0, DataReason.Unreadable, (Key: key, Missing: nameof(BlobMeta.ByteCount))),
+                Optional(byteCount).Filter(static count => count >= 0).ToFin(Fault.Of(DataReason.Unreadable, (Key: key, Missing: nameof(BlobMeta.ByteCount)))))
+            .Apply((revision, at, count) => new BlobMeta(key, count, None, revision, at.ToUniversalTime().ToInstant(), new BlobHeaders()))
+            .As();
+
+    internal static Fin<ObjectMetadata> From(string key, string? etag, DateTime? modified, long byteCount, HeadersCollection headers, MetadataCollection metadata)
+        => (Listed(key, etag, modified, byteCount),
                 toSeq(DigestKind.Items)
                     .Choose(kind => Optional(metadata[Name(kind)]).Map(text => (Kind: kind, Text: text)))
                     .Traverse(entry => (ContentDigest.TryParse(entry.Text, CultureInfo.InvariantCulture, out ContentDigest? digest) ? Some(digest) : None)
                         .Filter(held => held.Kind == entry.Kind)
                         .ToFin(Fault.Of(DataReason.Corrupt, (Key: key, entry.Kind, entry.Text))))
                     .As())
-            .Apply((revision, at, _, digests) => new ObjectMetadata(
-                new BlobMeta(
-                    key,
-                    byteCount,
-                    digests.Find(digest => key.EndsWith(digest.Hex, StringComparison.Ordinal)) || digests.Head,
-                    revision,
-                    at.ToUniversalTime().ToInstant(),
-                    new BlobHeaders(
+            .Apply((listed, digests) => new ObjectMetadata(
+                listed with {
+                    Digest = digests.Find(digest => key.EndsWith(digest.Hex, StringComparison.Ordinal)) || digests.Head,
+                    Headers = new BlobHeaders(
                         Optional(headers.ContentType),
                         Optional(headers.ContentEncoding),
                         toMap(toSeq(metadata.Keys)
                             .Map(name => (Name: name["x-amz-meta-".Length..], Value: metadata[name]))
-                            .Filter(static entry => !entry.Name.StartsWith(DigestPrefix, StringComparison.OrdinalIgnoreCase))))),
+                            .Filter(static entry => !entry.Name.StartsWith(DigestPrefix, StringComparison.OrdinalIgnoreCase)))),
+                },
                 toHashMap(digests.Map(static digest => (digest.Kind, digest)))))
             .As();
 }
@@ -92,6 +91,7 @@ internal sealed class S3Interpreter(IO<Instant> now, S3Address address, Protocol
     private readonly AmazonS3Client _client = client;
     private readonly TransferUtility _transfers = new(client, config);
     private readonly int _width = config.ConcurrentServiceRequests;
+    private readonly Atom<bool> _enforced = Atom(address.Conditions is S3Conditions.Checked);
 
     internal string Bucket { get; } = address.Bucket;
 
@@ -179,13 +179,9 @@ internal sealed class S3Interpreter(IO<Instant> now, S3Address address, Protocol
         => Plan(S3Upload.Write(this, target, source, headers, when));
 
     protected override Fin<IO<IO<bool>>> DeleteBlob(string key, Option<Precondition> when)
-        => Plan((Key(key), WriteCondition.From(when).Bind(condition => Fault.Unless(condition.IfNoneMatch is null, DataReason.Invalid, (Key: key, When: when)).Map(_ => condition)))
-            .Apply(Delete)
-            .As());
+        => Plan((Key(key), when.Stated).Apply(Delete).As());
 
-    protected override Fin<IO<IO<Seq<BlobMeta>>>> ListBlobs(Option<string> prefix, Option<int> limit)
-        => Plan(Fault.Unless(limit.ForAll(static count => count > 0), DataReason.Invalid, (Prefix: prefix, Limit: limit))
-            .Map(_ => Keys(prefix, limit).Bind(keys => Bounded(keys, Head)).Map(static found => found.Somes().Map(static held => held.Blob))));
+    protected override Fin<IO<IO<Seq<BlobMeta>>>> ListBlobs(Page page) => Plan(Fin.Succ(Listed(page)));
 
     protected override Fin<IO<IO<Uri>>> PresignBlob(string key, PresignMethod method, NodaTime.Duration expiry)
         => Plan((Key(key), Fault.Unless(expiry > NodaTime.Duration.Zero && expiry <= NodaTime.Duration.FromDays(7), DataReason.Invalid, (Key: key, Expiry: expiry)))
@@ -214,7 +210,8 @@ internal sealed class S3Interpreter(IO<Instant> now, S3Address address, Protocol
 
     protected override Fin<IO<IO<Unit>>> DiscardStage(Guid stageId, string prefix) => Plan(new S3StagedSet(this, stageId, prefix).Discard());
 
-    protected override Fin<IO<IO<Seq<StageManifest>>>> RecoverStages(string prefix, Option<Precondition> when) => Plan(S3StagedSet.Recover(this, prefix, when));
+    protected override Fin<IO<IO<Seq<StageManifest>>>> RecoverStages(string prefix, Option<Precondition> when, Option<NodaTime.Duration> staleAfter)
+        => Plan(S3StagedSet.Recover(this, prefix, when, staleAfter, Now));
 
     // --- [OBJECTS]
 
@@ -255,26 +252,46 @@ internal sealed class S3Interpreter(IO<Instant> now, S3Address address, Protocol
             }))
             .BracketFail());
 
-    internal IO<Seq<string>> Keys(Option<string> prefix, Option<int> limit)
-        => Pages(prefix.IfNone(Bucket), pages => limit.Fold(
-            pages
-                .ListObjectsV2(new ListObjectsV2Request {
-                    BucketName = Bucket,
-                    Prefix = prefix.ValueUnsafe(),
-                    MaxKeys = limit.Map(static count => int.Min(count, 1_000)).ToNullable(),
-                })
-                .S3Objects
-                .Select(static held => held.Key),
-            static (keys, count) => keys.Take(count)));
+    internal IO<Seq<BlobMeta>> Listed(Page page)
+        => Pages(page.Prefix.IfNone(Bucket), pages => page.Limit.Fold<IAsyncEnumerable<S3Object>>(
+                pages
+                    .ListObjectsV2(new ListObjectsV2Request {
+                        BucketName = Bucket,
+                        Prefix = page.Prefix.ValueUnsafe(),
+                        StartAfter = page.After.ValueUnsafe(),
+                        MaxKeys = page.Limit.Map(static count => int.Min(count, 1_000)).ToNullable(),
+                    })
+                    .S3Objects,
+                static (objects, count) => objects.Take(count)))
+            .Bind(static found => IO.lift(found.Traverse(static held => ObjectMetadata.Listed(held.Key, held.ETag, held.LastModified, held.Size)).As()));
 
-    internal IO<Option<Revision>> Tested(string key, WriteCondition when)
+    internal IO<Option<Revision>> Tested(string key, Option<Precondition> when)
         => Found(Send(key, (s3, token) => s3.GetObjectMetadataAsync(new GetObjectMetadataRequest { BucketName = Bucket, Key = key }, token)))
-            .Bind(found => IO.lift(found.Traverse(response => ObjectMetadata.Tag(key, response.ETag)).As().Bind(held => when.Admits(key, held).Map(_ => held))));
+            .Bind(found => IO.lift(found.Traverse(response => ObjectMetadata.Tag(key, response.ETag)).As()
+                .Bind(held => when.Traverse(stated => stated.Met(held, key)).As().Map(_ => held))));
 
-    internal IO<bool> Delete(string key, WriteCondition when)
+    internal IO<Unit> Enforced(string key)
+        => IO.lift(() => _enforced.Value).Bind(proved => proved
+            ? IO.pure(unit)
+            : (from probe in use(
+                   IO.lift(() => new S3Upload(
+                       this,
+                       $"{key[..(key.LastIndexOf('/') + 1)]}probe-{Guid.CreateVersion7():N}",
+                       UploadBody.Of(ReadOnlyMemory<byte>.Empty),
+                       new BlobHeaders(),
+                       HashMap<DigestKind, ContentDigest>(),
+                       WriteConditions.Absent)),
+                   held => Remove(held.Key, None).Map(static _ => unit))
+               from created in probe.Whole()
+               from refused in probe.Whole().Map(static _ => false) | @catch(DataReason.Taken.IsCauseOf, static _ => IO.pure(true))
+               from enforced in IO.lift(Fault.Unless(refused, DataReason.Unsupported, (Bucket, address.Endpoint, address.Conditions)))
+               from kept in _enforced.SwapIO(static _ => true)
+               select unit).Bracket());
+
+    internal IO<bool> Delete(string key, Option<Precondition> when)
         => Tested(key, when).Bind(found => found.Traverse(_ => Remove(key, when)).As()).Map(static deleted => deleted.IfNone(noneValue: false));
 
-    internal IO<bool> Remove(string key, WriteCondition when)
+    internal IO<bool> Remove(string key, Option<Precondition> when)
         => Found(Send(key, (s3, token) => s3.DeleteObjectAsync(new DeleteObjectRequest { BucketName = Bucket, Key = key, IfMatch = when.IfMatch }, token), when.Refusal))
             .Map(static found => found.IsSome);
 

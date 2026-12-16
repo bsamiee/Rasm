@@ -16,9 +16,9 @@
       },
       "LanguageExt.Core": {
         "type": "Direct",
-        "requested": "[5.0.0-beta-78, )",
-        "resolved": "5.0.0-beta-78",
-        "contentHash": "amBmQqt8sHehM1IVPZQuM1W/uFhQh3cTHkHCAk3pZzZ1nBZ48fs8nyh1URHRj5d3eIwNr8htKg3BcFD26KA9xw=="
+        "requested": "[5.0.0-beta-78.1, )",
+        "resolved": "5.0.0-beta-78.1",
+        "contentHash": "fP3pMfrmoTRv4+hjgHLvQO1ScLDcq2DyL7WBEyE9Lnwjp/n5OvLCq+OB3vqAnJwGWhp2lJahFaNmZoebxMdFZQ=="
       },
       "linq2db": {
         "type": "Direct",
@@ -145,7 +145,7 @@
         "dependencies": {
           "BitFaster.Caching": "[2.6.1, )",
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
-          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.1, )",
           "LanguageExt.Parsec": "[5.0.0-beta-78, )",
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
           "MessagePack": "[4.1.1, )",
@@ -166,7 +166,7 @@
       "rasm.telemetry.api": {
         "type": "Project",
         "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.1, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, 11.0.0)",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
@@ -174,7 +174,7 @@
       "rasm.traversals": {
         "type": "Project",
         "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.1, )",
           "QuikGraph": "[2.5.0, )"
         }
       },

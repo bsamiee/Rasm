@@ -56,7 +56,7 @@ public sealed record WorkerId(string Host, int ProcessId, Instant ProcessStart) 
 
 [MessagePackObject(true)]
 public sealed record WorkItem<TData, TCheckpoint>(WorkId Id, string Partition, WorkStatus Status, TData Data, Option<TCheckpoint> Checkpoint, Option<WorkerId> Owner,
-    Option<Instant> HeartbeatAt, int Attempts, int MaxAttempts);
+    Option<Instant> HeartbeatAt, int Attempts, int MaxAttempts, int Priority, Instant VisibleAt, Instant UpdatedAt, Option<string> Detail);
 
 [MessagePackObject(true)]
 public sealed record WorkFilter(Option<WorkId> Id = default, Option<WorkStatus> Status = default, Option<NodaTime.Duration> StaleAfter = default, Option<WorkId> After = default,
@@ -156,7 +156,7 @@ public static class Work {
             .Hooked(idempotent: true, (target, _) => target.Inspect(queue, where.IfNone(static () => new WorkFilter())).Then(items => IO.lift(items
                 .Traverse(item => (dataCodec.Decode(item.Data), item.Checkpoint.Traverse(checkpointCodec.Decode).As())
                     .Apply((data, checkpoint) => new WorkItem<TData, TCheckpoint>(item.Id, item.Partition, item.Status, data, checkpoint, item.Owner, item.HeartbeatAt,
-                        item.Attempts, item.MaxAttempts))
+                        item.Attempts, item.MaxAttempts, item.Priority, item.VisibleAt, item.UpdatedAt, item.Detail))
                     .As())
                 .As())));
 }

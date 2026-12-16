@@ -39,9 +39,7 @@ public closed record MergeEngine<T> where T : class {
 public sealed record TableStorage<T>(MergeEngine<T> Engine, Seq<ColumnRef<T>> OrderBy, Option<ColumnRef<T>> PartitionBy = default,
     Option<(ColumnRef<T> Timestamp, NodaTime.Duration After)> Ttl = default, Seq<(ColumnRef<T> Column, ColumnCodec Codec)> Codecs = default) where T : class {
     internal Fin<TableLayout> Layout(MappingSchema mapping) {
-        Func<ColumnRef<T>, Fin<string>> named = column => Optional(mapping.GetEntityDescriptor(typeof(T))[column.MemberName])
-            .Map(static held => held.ColumnName)
-            .ToFin(Fault.Of(DataReason.Invalid, (Row: typeof(T), Column: column.MemberName)));
+        Func<ColumnRef<T>, Fin<string>> named = column => mapping.GetEntityDescriptor(typeof(T)).Described(column.MemberName).Map(static held => held.ColumnName);
         Func<Seq<ColumnRef<T>>, Fin<Seq<string>>> quoted = columns => columns.Traverse(column => named(column).Map(ClickHouseTypes.Quoted)).As();
         return (Engine switch {
             MergeEngine<T>.MergeTree => "MergeTree",
@@ -100,6 +98,7 @@ public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Sc
                .lift(() => new ClickHouseClientSettings(Connection) { LoggerFactory = Loggers.ValueUnsafe() })
                .MapFail(static error => Fault.Of(DataReason.Invalid, typeof(ClickHouseAddress), inner: error))
            let reading = new ClickHouseClientSettings(stated) { JsonWriteMode = JsonWriteMode.None }
+           let writing = new ClickHouseClientSettings(stated) { CustomSettings = { ["mutations_sync"] = 2 } }
            from readOnly in (
                    from probe in useAsync(IO.lift(() => new ClickHouseDataSource(reading)))
                    from command in useAsync(IO.lift(() => probe.CreateCommand("SELECT getSetting('readonly')")))
@@ -109,6 +108,6 @@ public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Sc
                .MapFail(static error => ClickHouseInterpreter.Faulted(typeof(ClickHouseAddress), error))
            select (StoreInterpreter)new ClickHouseInterpreter(
                now,
-               new ClickHouseDatabase(new ClickHouseDataSource(readOnly ? reading : stated), mapping, Schema, toHashMap(layouts)),
+               new ClickHouseDatabase(new ClickHouseDataSource(readOnly ? reading : writing), mapping, Schema, toHashMap(layouts)),
                None);
 }

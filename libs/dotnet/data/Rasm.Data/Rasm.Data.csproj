@@ -11,6 +11,10 @@
         <TargetFrameworks>$(RepoTargetFramework);$(ToolTargetFramework)</TargetFrameworks>
     </PropertyGroup>
 
+    <PropertyGroup Label="Diagnostics">
+        <NoWarn>$(NoWarn);MsgPack019</NoWarn> <!-- StoreCodec.MessagePackOptions composes the generic surrogates the generator leaves unregistered -->
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Compiler">
@@ -62,10 +66,6 @@
             <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
         </AssemblyAttribute>
         <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute">
-            <_Parameter1>typeof(NodaTime.Instant)</_Parameter1>
-            <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
-        </AssemblyAttribute>
-        <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute">
             <_Parameter1>typeof(Rasm.Data.CodecKind)</_Parameter1>
             <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
         </AssemblyAttribute>
@@ -83,6 +83,10 @@
         </AssemblyAttribute>
         <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute">
             <_Parameter1>typeof(Rasm.Data.Records.ColumnRef&lt;&gt;)</_Parameter1>
+            <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
+        </AssemblyAttribute>
+        <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute">
+            <_Parameter1>typeof(Rasm.Data.Records.Filter&lt;&gt;)</_Parameter1>
             <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
         </AssemblyAttribute>
         <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute">

@@ -126,20 +126,18 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
     protected internal override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when)
         => Remote(RemoteHooks.DeleteDocument, (collection, key, when));
 
-    protected internal override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Option<string> prefix, Option<int> limit)
-        => Remote(RemoteHooks.ListDocuments, (collection, prefix, limit));
+    protected internal override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page) => Remote(RemoteHooks.ListDocuments, (collection, page));
 
     // --- [VALUES]
 
-    protected internal override Fin<IO<IO<Option<EncodedBytes>>>> GetValue(string keyspace, string key) => Remote(RemoteHooks.GetValue, (keyspace, key));
+    protected internal override Fin<IO<IO<Option<(EncodedBytes Value, Revision Revision)>>>> GetValue(string keyspace, string key) => Remote(RemoteHooks.GetValue, (keyspace, key));
 
-    protected internal override Fin<IO<IO<Unit>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
+    protected internal override Fin<IO<IO<Revision>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
         => Remote(RemoteHooks.SetValue, (keyspace, key, value, when, expiry));
 
     protected internal override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when) => Remote(RemoteHooks.RemoveValue, (keyspace, key, when));
 
-    protected internal override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Option<string> prefix, Option<int> limit)
-        => Remote(RemoteHooks.ScanValues, (keyspace, prefix, limit));
+    protected internal override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Page page) => Remote(RemoteHooks.ScanValues, (keyspace, page));
 
     // --- [ROWS]
 
@@ -219,7 +217,7 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
 
     protected internal override Fin<IO<IO<bool>>> DeleteBlob(string key, Option<Precondition> when) => Remote(RemoteHooks.DeleteBlob, (key, when));
 
-    protected internal override Fin<IO<IO<Seq<BlobMeta>>>> ListBlobs(Option<string> prefix, Option<int> limit) => Remote(RemoteHooks.ListBlobs, (prefix, limit));
+    protected internal override Fin<IO<IO<Seq<BlobMeta>>>> ListBlobs(Page page) => Remote(RemoteHooks.ListBlobs, page);
 
     protected internal override Fin<IO<IO<Uri>>> PresignBlob(string key, PresignMethod method, NodaTime.Duration expiry) => Remote(RemoteHooks.PresignBlob, (key, method, expiry));
 
@@ -235,7 +233,8 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
 
     protected internal override Fin<IO<IO<Unit>>> DiscardStage(Guid stageId, string prefix) => Remote(RemoteHooks.DiscardStage, (stageId, prefix));
 
-    protected internal override Fin<IO<IO<Seq<StageManifest>>>> RecoverStages(string prefix, Option<Precondition> when) => Remote(RemoteHooks.RecoverStages, (prefix, when));
+    protected internal override Fin<IO<IO<Seq<StageManifest>>>> RecoverStages(string prefix, Option<Precondition> when, Option<NodaTime.Duration> staleAfter)
+        => Remote(RemoteHooks.RecoverStages, (prefix, when, staleAfter));
 
     // --- [SEARCH]
 

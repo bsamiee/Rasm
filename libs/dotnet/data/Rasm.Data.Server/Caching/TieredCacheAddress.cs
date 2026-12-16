@@ -16,8 +16,8 @@ namespace Rasm.Data.Server.Caching;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record TieredCacheAddress(string Name, Option<(string Configuration, string KeyPrefix)> Distributed = default, Option<CacheEntryPolicy> DefaultPolicy = default,
-    Option<JsonSerializerOptions> JsonOptions = default) : StoreAddress {
+public sealed record TieredCacheAddress(string Name, Option<(string Configuration, string KeyPrefix)> Distributed = default, Option<string> Backplane = default,
+    Option<CacheEntryPolicy> DefaultPolicy = default, Option<JsonSerializerOptions> JsonOptions = default) : StoreAddress {
     internal Option<TieredCache> Shared { get; init; }
 
     internal Option<(StackExchangeRedisInstrumentation Tracing, ILoggerFactory Loggers)> Telemetry { get; init; }
@@ -34,7 +34,7 @@ public sealed record TieredCacheAddress(string Name, Option<(string Configuratio
 
 internal sealed class TieredCache : IAsyncDisposable {
     private readonly FusionCache _cache;
-    private readonly Option<Microsoft.VisualStudio.Threading.AsyncLazy<ValkeyConnection>> _connection;
+    private readonly HashMap<string, Microsoft.VisualStudio.Threading.AsyncLazy<ValkeyConnection>> _connections;
 
     internal TieredCache(TieredCacheAddress address) {
         ILoggerFactory loggers = address.Telemetry.Map(static held => held.Loggers).IfNone(NullLoggerFactory.Instance);
@@ -42,38 +42,44 @@ internal sealed class TieredCache : IAsyncDisposable {
             new FusionCacheOptions {
                 CacheName = address.Name,
                 CacheKeyPrefix = address.Distributed.Map(static held => held.KeyPrefix).ValueUnsafe(),
-                BackplaneChannelPrefix = address.Distributed.Map(held => held.KeyPrefix + address.Name).ValueUnsafe(),
+                BackplaneChannelPrefix = address.Distributed.Map(static held => held.KeyPrefix).IfNone("") + address.Name,
                 DistributedCacheKeyModifierMode = CacheKeyModifierMode.Suffix,
                 DefaultEntryOptions = address.DefaultPolicy.Fold(new FusionCacheEntryOptions(), Entry),
             },
             logger: loggers.CreateLogger<FusionCache>());
-        _connection = address.Distributed
-            .Map(static held => ConfigurationOptions
-                .Parse(held.Configuration)
-                .Apply(static options => (options.AbortOnConnectFail, options.BacklogPolicy) = (false, BacklogPolicy.FailFast)))
-            .Map(options => new Microsoft.VisualStudio.Threading.AsyncLazy<ValkeyConnection>(
-                () => ValkeyConnection.Open(options, address.Telemetry).RunAsync(CancellationToken.None).AsTask(),
-                joinableTaskFactory: null));
-        _ = _connection
-            .Map(static Func<Task<IConnectionMultiplexer>> (held) => async () => (await held.GetValueAsync(CancellationToken.None).ConfigureAwait(false)).Multiplexer)
-            .Map(multiplexer => _cache
-                .SetupDistributedCache(
-                    new RedisCache(new RedisCacheOptions { ConnectionMultiplexerFactory = multiplexer }),
-                    new FusionCacheSystemTextJsonSerializer(new JsonSerializerOptions(address.JsonOptions.IfNone(static () => StoreCodec.JsonOptions())) {
-                        TypeInfoResolverChain = { new DefaultJsonTypeInfoResolver() },
-                    }))
-                .SetupBackplane(new RedisBackplane(new RedisBackplaneOptions { ConnectionMultiplexerFactory = multiplexer }, loggers.CreateLogger<RedisBackplane>()))
-                .SetupDistributedLocker(new RedisDistributedLocker(
-                    new RedisDistributedLockerOptions { ConnectionMultiplexerFactory = multiplexer },
-                    loggers.CreateLogger<RedisDistributedLocker>())));
+        _connections = toHashMap((address.Distributed.Map(static held => held.Configuration).ToSeq() + address.Backplane.ToSeq()).Distinct().Map(configuration => (
+            configuration,
+            new Microsoft.VisualStudio.Threading.AsyncLazy<ValkeyConnection>(
+                () => ValkeyConnection
+                    .Open(
+                        ConfigurationOptions.Parse(configuration).Apply(static options => (options.AbortOnConnectFail, options.BacklogPolicy) = (false, BacklogPolicy.FailFast)),
+                        address.Telemetry)
+                    .RunAsync(CancellationToken.None)
+                    .AsTask(),
+                joinableTaskFactory: null))));
+        _ = address.Distributed.Iter(held => _cache
+            .SetupDistributedCache(
+                new RedisCache(new RedisCacheOptions { ConnectionMultiplexerFactory = Connected(held.Configuration) }),
+                new FusionCacheSystemTextJsonSerializer(new JsonSerializerOptions(address.JsonOptions.IfNone(static () => StoreCodec.JsonOptions())) {
+                    TypeInfoResolverChain = { new DefaultJsonTypeInfoResolver() },
+                }))
+            .SetupDistributedLocker(new RedisDistributedLocker(
+                new RedisDistributedLockerOptions { ConnectionMultiplexerFactory = Connected(held.Configuration) },
+                loggers.CreateLogger<RedisDistributedLocker>())));
+        _ = address.Backplane.Iter(configuration => _cache.SetupBackplane(new RedisBackplane(
+            new RedisBackplaneOptions { ConnectionMultiplexerFactory = Connected(configuration) },
+            loggers.CreateLogger<RedisBackplane>())));
     }
 
     internal IFusionCache Cache => _cache;
 
     public async ValueTask DisposeAsync() {
         _cache.Dispose();
-        await _connection.Match(Some: static held => held.DisposeValueAsync(), None: static () => Task.CompletedTask).ConfigureAwait(false);
+        await Task.WhenAll(toSeq(_connections.Values).Map(static held => held.DisposeValueAsync())).ConfigureAwait(false);
     }
+
+    private Func<Task<IConnectionMultiplexer>> Connected(string configuration)
+        => async () => (await _connections[configuration].GetValueAsync(CancellationToken.None).ConfigureAwait(false)).Multiplexer;
 
     internal static FusionCacheEntryOptions Entry(FusionCacheEntryOptions defaults, CacheEntryPolicy policy)
         => policy.SoftTimeout.Fold(

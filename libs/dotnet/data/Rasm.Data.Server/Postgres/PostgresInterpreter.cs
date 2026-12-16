@@ -1,7 +1,9 @@
+using System.Collections.Generic;
 using System.Data;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Text.Json;
 using JasperFx.Events;
 using JasperFx.Events.Daemon;
 using JasperFx.Events.Projections;
@@ -16,6 +18,9 @@ using Marten.Exceptions;
 using Marten.Services;
 using NodaTime;
 using Npgsql;
+using Npgsql.Replication;
+using Npgsql.Replication.PgOutput;
+using Npgsql.Replication.PgOutput.Messages;
 using NpgsqlTypes;
 using Pgvector;
 using Rasm.Data.Documents;
@@ -26,11 +31,18 @@ using Weasel.Postgresql;
 
 namespace Rasm.Data.Server.Postgres;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-file sealed class SearchReader<TRow> : EntityReader<Option<Seq<SchemaSpec<TRow>>>> where TRow : class {
-    public override Option<Seq<SchemaSpec<TRow>>> Read<T>(Seq<SchemaSpec<T>> specs, Seq<Retirement<T>> retirements) => specs is Seq<SchemaSpec<TRow>> held ? Some(held) : None;
+internal readonly record struct TextTag(string Value) {
+    internal const string Suffix = "text_tag";
+    internal const char Separator = '\u001F';
+
+    internal Option<(string Kind, string Value)> Pair => Value.Split(Separator, 2) is [var kind, var value] ? Some((kind, value)) : None;
+
+    internal static TextTag Of((string Kind, string Value) tag) => new($"{tag.Kind}{Separator}{tag.Value}");
 }
+
+// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sources, Option<(DataConnection Db, Scope Scope)> ambient) : SqlInterpreter(now, sources, ambient) {
 
@@ -257,18 +269,34 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                 limit,
                 RowId,
                 search.Lexical.Map(static side => side.Column),
-                (query, depth) => Worded(search.Lexical, query, search.Predicate, depth),
+                (lexemes, depth) => Worded(search.Lexical, lexemes, search.Predicate, depth),
                 (embedding, depth) => Nearest(search.Vectors, embedding, search.Predicate, depth)));
 
     protected override Fin<IO<IO<Unit>>> RebuildIndex<TRow>()
         => from indexed in Indexed<TRow>()
-           let names = indexed.Lexical.Map(static side => side.Index) + indexed.Vectors.Map(spec => PostgresSources.Qualified(Mapping.GetEntityDescriptor(typeof(TRow)), spec.Name))
+           let entity = Mapping.GetEntityDescriptor(typeof(TRow))
+           let names = indexed.Lexical.Map(static side => (Name: side.Index, Lists: Option<string>.None))
+               + indexed.Vectors.Map(spec => (
+                   Name: PostgresSources.Qualified(entity, spec.Name),
+                   Lists: spec.Kind is VectorIndexKind.IvfFlat ? Some(PostgresSchema.Lists(Clause.Regclass(PostgresSources.Qualified(entity, entity.TableName)))) : None))
            from stated in Fault.Unless(!names.IsEmpty, DataReason.Unsupported, (Row: typeof(TRow), Operation: nameof(RebuildIndex)))
-           from plan in Locked((db, _) => names.MapM(name => IO.liftAsync(env => db.ExecuteAsync($"REINDEX INDEX CONCURRENTLY {name}", env.Token))).Map(static _ => unit))
+           from plan in Locked((DataConnection db, Instant _) => names
+               .MapM(index => Rebuilt(db, index.Name, index.Lists))
+               .Map(static _ => unit))
            select plan;
 
+    private static IO<int> Rebuilt(DataConnection db, string name, Option<string> lists)
+        => from fitted in lists
+               .Traverse(stated => IO.liftAsync(env => db.ExecuteAsync<long>($"SELECT {stated}", env.Token)))
+               .As()
+           from sized in fitted
+               .Traverse(count => IO.liftAsync(env => db.ExecuteAsync(string.Create(CultureInfo.InvariantCulture, $"ALTER INDEX {name} SET (lists = {count})"), env.Token)))
+               .As()
+           from rebuilt in IO.liftAsync(env => db.ExecuteAsync($"REINDEX INDEX CONCURRENTLY {name}", env.Token))
+           select rebuilt;
+
     private Fin<(Seq<(ColumnDescriptor Column, double Weight, string Index, string Config)> Lexical, Seq<SchemaSpec<TRow>.Vector> Vectors)> Indexed<TRow>() where TRow : class
-        => from specs in Sources.Schema.Entities(new SearchReader<TRow>()).Somes().Head.ToFin(Fault.Of(DataReason.Unsupported, typeof(TRow)))
+        => from specs in Sources.Schema.Specs<TRow>().ToFin(Fault.Of(DataReason.Unsupported, typeof(TRow)))
            let entity = Mapping.GetEntityDescriptor(typeof(TRow))
            select (
                specs.Choose(static spec => spec is SchemaSpec<TRow>.Bm25 held ? Some(held) : None).Head.ToSeq().Bind(spec => spec.Columns.Choose(side => Optional(entity[side.Column.MemberName])
@@ -276,19 +304,19 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                specs.Choose(static spec => spec is SchemaSpec<TRow>.Vector held ? Some(held) : None));
 
     private static Fin<Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>>> Worded<TRow>(Seq<(ColumnDescriptor Column, double Weight, string Index, string Config)> sides,
-        SearchQuery query, Option<Expression<Func<TRow, bool>>> predicate, int depth) where TRow : class
+        Seq<(string Text, bool IsPhrase, bool IsExcluded)> lexemes, Option<Expression<Func<TRow, bool>>> predicate, int depth) where TRow : class
         => Fault.Unless(!sides.IsEmpty, DataReason.Unsupported, (Row: typeof(TRow), Mode: nameof(SearchMode.Lexical)))
-            .Map(_ => string.Join(' ', query.Terms.Choose(Operand)))
+            .Map(_ => string.Join(' ', lexemes.Filter(static lexeme => !lexeme.IsExcluded).Map(static lexeme => lexeme.Text)))
             .Map(Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>> (text) => db =>
                 from tuned in Tuned(db, ("default_text_search_config", sides[0].Config))
                 let ranked = sides
-                    .Map(side => query.Terms
-                        .Fold(Kept(db, predicate), (rows, term) => term switch {
-                            SearchTerm.Phrase { Text: var phrase } => rows.Where(row => SearchSql.Holds(Sql.Property<string>(row, side.Column.MemberName), side.Config, phrase)),
-                            SearchTerm.Negated { Inner: var inner } => Operand(inner).Fold(rows, (kept, excluded) => sides.Fold(
-                                kept,
-                                (clean, other) => clean.Where(row => SearchSql.Lacks(Sql.Property<string>(row, other.Column.MemberName), other.Config, excluded)))),
-                            SearchTerm.Word or SearchTerm.Field or SearchTerm.Flag => rows,
+                    .Map(side => lexemes
+                        .Fold(Kept(db, predicate), (rows, lexeme) => lexeme switch {
+                            { IsExcluded: true, Text: var excluded } => sides.Fold(
+                                rows,
+                                (clean, other) => clean.Where(row => SearchSql.Lacks(Sql.Property<string>(row, other.Column.MemberName), other.Config, excluded))),
+                            { IsPhrase: true, Text: var phrase } => rows.Where(row => SearchSql.Holds(Sql.Property<string>(row, side.Column.MemberName), side.Config, phrase)),
+                            _ => rows,
                         })
                         .OrderBy(row => SearchSql.Distance(Sql.Property<string>(row, side.Column.MemberName), text, side.Index))
                         .Take(depth)
@@ -303,13 +331,6 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                 from found in IO.liftAsync(env => ranked.ToArrayAsync(env.Token))
                 select toSeq(found).Map(static hit => (hit.Row, hit.Score)));
 
-    private static Option<string> Operand(SearchTerm term)
-        => term switch {
-            SearchTerm.Word { Text: var word } => Some(word),
-            SearchTerm.Phrase { Text: var phrase } => Some(phrase),
-            SearchTerm.Negated or SearchTerm.Field or SearchTerm.Flag => None,
-        };
-
     private Fin<Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>>> Nearest<TRow>(Seq<SchemaSpec<TRow>.Vector> specs, ReadOnlyMemory<float> embedding,
         Option<Expression<Func<TRow, bool>>> predicate, int depth) where TRow : class
         => from spec in specs
@@ -317,8 +338,8 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                .ToFin(Fault.Of(DataReason.Unsupported, (Row: typeof(TRow), Mode: nameof(SearchMode.Vector))))
            from sized in Fault.Unless(spec.Dimensions == embedding.Length, DataReason.Invalid, (Row: typeof(TRow), spec.Dimensions, embedding.Length))
            from present in (!new Filter<TRow>.IsNull(spec.Column)).Predicate(Mapping)
-           from held in PostgresSources.Columns(Mapping.GetEntityDescriptor(typeof(TRow)), [spec.Column])
-           let column = held[0]
+           let entity = Mapping.GetEntityDescriptor(typeof(TRow))
+           from column in entity.Described(spec.Column.MemberName)
            let query = new DataParameter { Value = new Vector(embedding), DataType = DataType.Udt, DbType = "vector" }
            let exact = $"({{0}} {PostgresSchema.Operators(spec.Metric).Exact} {{1}})"
            let masked = $"{PostgresSchema.Masked(spec, "{0}")} {(spec.Quantization is VectorQuantization.Bit ? "<~>" : PostgresSchema.Operators(spec.Metric).Exact)} {PostgresSchema.Masked(spec, "{1}")}"
@@ -328,6 +349,12 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                    ("hnsw.ef_search", int.Clamp(depth, 40, 1000).ToString(CultureInfo.InvariantCulture)),
                    ("hnsw.iterative_scan", "relaxed_order"),
                    ("ivfflat.iterative_scan", "relaxed_order"))
+               from probed in when(spec.Kind is VectorIndexKind.IvfFlat, IO.liftAsync(env => db.ExecuteAsync(
+                   $"SELECT set_config('ivfflat.probes', {PostgresSchema.Probes(
+                       Clause.Regclass(PostgresSources.Qualified(entity, spec.Name)),
+                       Clause.Regclass(PostgresSources.Qualified(entity, entity.TableName)),
+                       depth)}::text, true)",
+                   env.Token)).Map(static _ => unit))
                from found in IO.liftAsync(env => s_probed
                    .MakeGenericMethod(typeof(TRow), column.MemberType)
                    .CreateDelegate<Func<IQueryable<TRow>, (string Member, string Masked, string Exact), DataParameter, int, IQueryable<Nearness>>>()(
@@ -415,19 +442,8 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             (DataReason.Unsupported, [PostgresErrorCodes.FeatureNotSupported]))
         .Bind(static row => row.States.Map(state => (state, row.Reason))));
 
-    protected override Error Faulted(Error error)
-        => error.Is(Errors.TimedOut)
-            ? Fault.Of(DataReason.Unavailable, typeof(PostgresAddress), inner: error)
-            : error.Exception
-                .Bind(Classified)
-                .Map<Error>(found => Fault.Of(found.Reason, found.Thrown is PostgresException server ? (server.TableName, server.ConstraintName) : found.Thrown.GetType(), inner: error))
-                .IfNone(error);
-
-    private static Option<(Exception Thrown, DataReason Reason)> Classified(Exception thrown)
-        => Reason(thrown).Map(reason => (Thrown: thrown, Reason: reason)) || Optional(thrown.InnerException).Bind(Classified);
-
-    private static Option<DataReason> Reason(Exception thrown)
-        => thrown switch {
+    protected override Option<(DataReason Reason, object Subject)> Classified(Exception thrown)
+        => (thrown switch {
             PostgresException { SqlState: var state } when s_states.ContainsKey(state) => s_states.Find(state),
             NpgsqlException { IsTransient: true } => DataReason.Unavailable,
             PostgresException => DataReason.Invalid,
@@ -436,9 +452,134 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             EventDeserializationFailureException or UnknownEventTypeException => DataReason.Unreadable,
             NonExistentStreamException => DataReason.NotFound,
             SchemaMigrationException => DataReason.SchemaBlocked,
-            LinqToDB.Common.LinqToDBConvertException => DataReason.Corrupt,
-            LinqToDBException => DataReason.Invalid,
-            _ => None,
+            _ => Option<DataReason>.None,
+        }).Map(reason => (reason, thrown is PostgresException server ? (object)(server.TableName, server.ConstraintName) : thrown.GetType()));
+}
+
+internal sealed class PostgresListener : IAsyncDisposable {
+    private readonly CancellationTokenSource _stop = new();
+    private readonly Action<ChangeNotice> _raise = static _ => { };
+    private readonly LanguageExt.Event<ChangeNotice> _notices;
+    private readonly IO<ChangeNotice> _missed;
+    private readonly Microsoft.VisualStudio.Threading.AsyncLazy<Unit> _listening;
+
+    internal PostgresListener(NpgsqlDataSource direct, string channel, IO<Instant> now) {
+        _notices = new LanguageExt.Event<ChangeNotice>(ref _raise);
+        _missed = now.Map(static at => NoticePayload.Decoded("", "", at));
+        _listening = new Microsoft.VisualStudio.Threading.AsyncLazy<Unit>(
+            () => (from connection in useAsync(IO.liftVAsync(env => direct.OpenConnectionAsync(env.Token)))
+                   from heard in IO.lift(() => connection.Notification += (_, notice) => _raise(Read(notice.Payload, now.Run())))
+                   from command in useAsync(IO.lift(() => new NpgsqlCommand($"LISTEN {PostgresSources.Quote(channel)}", connection)))
+                   from listened in IO.liftAsync(env => command.ExecuteNonQueryAsync(env.Token))
+                   from missed in _missed.Bind(notice => IO.lift(() => _raise(notice)))
+                   from waited in IO.liftAsync(env => connection.WaitAsync(env.Token).ToUnit()).Repeat(Schedule.Forever)
+                   select unit)
+                .Bracket()
+                .RetryWhile(Reconnecting, static error => !error.Is(Errors.Cancelled))
+                .RunAsync(_stop.Token)
+                .AsTask(),
+            joinableTaskFactory: null);
+    }
+
+    public async ValueTask DisposeAsync() {
+        await _stop.CancelAsync().ConfigureAwait(false);
+        await _listening.DisposeValueAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        _notices.Dispose();
+        _stop.Dispose();
+    }
+
+    internal static Schedule Reconnecting { get; } = Schedule.exponential(TimeSpan.FromMilliseconds(100)) | Schedule.maxDelay(TimeSpan.FromSeconds(30));
+
+    internal static string Written(string scope, string body) => $"{JsonSerializer.Serialize(scope)}\n{body}";
+
+    internal Source<ChangeNotice> Heard(string channel, Option<string> prefix)
+        => new Source<ChangeNotice>(SourceT
+                .liftIO<IO, Source<ChangeNotice>>(
+                    from notices in _notices.Subscribe()
+                    from started in IO.lift(() => ignore(_listening.GetValueAsync(_stop.Token)))
+                    from missed in _missed
+                    select Source.pure(missed) + notices)
+                .Bind(static notices => notices.runSource))
+            .Filter(notice => (notice.Channel.Length is 0 || string.Equals(notice.Channel, channel, StringComparison.Ordinal)) && NoticePayload.Passes(notice, prefix))
+            .Map(notice => notice with { Channel = channel });
+
+    internal static ChangeNotice Read(string payload, Instant at)
+        => payload.Split('\n', 2) is [var scope, var body] && JsonSerializer.Deserialize<string>(scope) is { } channel
+            ? NoticePayload.Decoded(channel, body, at)
+            : NoticePayload.Decoded("", "", at);
+}
+
+internal sealed class PostgresFeed : IAsyncDisposable {
+    private readonly LogicalReplicationConnection _connection = new() { WalReceiverStatusInterval = TimeSpan.FromSeconds(1) };
+    private readonly string _channel;
+    private readonly string _slot;
+    private readonly StoreTimeProvider _time;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly Lazy<IAsyncEnumerator<PgOutputReplicationMessage>> _messages;
+    private readonly Atom<Task<bool>> _arriving = Atom(Task.FromResult(result: true));
+    private readonly Atom<Instant> _committed = Atom(Instant.MinValue);
+
+    private PostgresFeed(string connection, string channel, string slot, IO<Instant> now) {
+        (_connection.ConnectionString, _channel, _slot, _time) = (connection, channel, slot, new StoreTimeProvider(now));
+        _messages = new Lazy<IAsyncEnumerator<PgOutputReplicationMessage>>(() => _connection
+            .StartReplication(new PgOutputReplicationSlot(slot), new PgOutputReplicationOptions(channel, PgOutputProtocolVersion.V4, messages: true), _stop.Token)
+            .GetAsyncEnumerator(_stop.Token));
+    }
+
+    internal static IO<Atom<Option<PostgresFeed>>> Held { get; } = use(static () => Atom(Option<PostgresFeed>.None), Closed);
+
+    internal static IO<Option<ChangeNotice>> Next(Atom<Option<PostgresFeed>> open, IO<Unit> prepared, string connection, string channel, string slot, IO<Instant> now)
+        => (from held in IO.lift(() => open.Value)
+            from feed in held.Match(
+                Some: IO.pure,
+                None: () =>
+                    from ready in prepared
+                    from made in IO.lift(() => new PostgresFeed(connection, channel, slot, now))
+                    from kept in open.SwapIO(_ => Some(made))
+                    from started in IO.liftAsync(env => made._connection.Open(env.Token).ToUnit())
+                    select made)
+            from message in feed.Arrived
+            from notice in feed.Read(message)
+            select notice)
+            .IfFail(error => Closed(open).Bind(_ => IO.fail<Option<ChangeNotice>>(error)))
+            .RetryWhile(PostgresListener.Reconnecting, static error => error.Is(Errors.Closed) || error.Exception.Exists(static thrown => thrown
+                is NpgsqlException { IsTransient: true } and not PostgresException { SqlState: PostgresErrorCodes.ConfigurationLimitExceeded or PostgresErrorCodes.ObjectNotInPrerequisiteState }));
+
+    public async ValueTask DisposeAsync() {
+        await _stop.CancelAsync().ConfigureAwait(false);
+        await ((Task)_arriving.Value).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        await _connection.DisposeAsync().ConfigureAwait(false);
+        _stop.Dispose();
+    }
+
+    private static IO<Unit> Closed(Atom<Option<PostgresFeed>> open)
+        => IO.lift(() => open.Value)
+            .Bind(held => open.SwapIO(static _ => None).Bind(_ => held.Traverse(static feed => IO.liftVAsync(() => feed.DisposeAsync().ToUnit())).As()))
+            .Map(static _ => unit);
+
+    private IO<PgOutputReplicationMessage> Arrived
+        => from arriving in _arriving.SwapIO(_ => _messages.Value.MoveNextAsync().AsTask())
+           from waited in IO.lift(fun(() => _connection.SetReplicationStatus(_connection.LastReceivedLsn)))
+               .Bind(_ => IO.liftAsync(env => arriving.WaitAsync(_connection.WalReceiverStatusInterval, _time, env.Token).ToUnit()).IfFail(static _ => IO.pure(unit)))
+               .RepeatUntil(_ => arriving.IsCompleted)
+           from arrived in IO.liftAsync(() => arriving)
+               .MapFail(static error => error.HasException<NpgsqlException>() && !error.HasException<PostgresException>() ? Errors.Closed : error)
+           from streaming in guard(arrived, Errors.Closed)
+           select _messages.Value.Current;
+
+    private IO<Option<ChangeNotice>> Read(PgOutputReplicationMessage message)
+        => message switch {
+            BeginMessage { TransactionCommitTimestamp: var at } => _committed.SwapIO(_ => Instant.FromDateTimeUtc(at)).Map(static _ => Option<ChangeNotice>.None),
+            LogicalDecodingMessage { Prefix: var prefix, Data: var data } when string.Equals(prefix, _channel, StringComparison.Ordinal) || string.Equals(prefix, _slot, StringComparison.Ordinal) =>
+                use(() => new StreamReader(data, leaveOpen: true))
+                    .Bind(static reader => IO.liftAsync(env => reader.ReadToEndAsync(env.Token)))
+                    .Bracket()
+                    .Map(payload => Some(PostgresListener.Read(payload, _committed.Value))),
+            CommitMessage { TransactionEndLsn: var end } => IO
+                .lift(fun(() => _connection.SetReplicationStatus(end)))
+                .Bind(_ => IO.liftAsync(env => _connection.SendStatusUpdate(env.Token).ToUnit()))
+                .Map(static _ => Option<ChangeNotice>.None),
+            _ => IO.pure(Option<ChangeNotice>.None),
         };
 }
 

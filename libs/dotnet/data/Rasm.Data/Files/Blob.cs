@@ -124,10 +124,9 @@ public static class Blob {
             headers.IfNone(static () => new BlobHeaders()),
             when));
 
-    public static Op<bool> Delete(string key, Option<Precondition> when = default) => new Planned<bool>(when.IsNone, (target, _) => target.DeleteBlob(key, when));
+    public static Op<bool> Delete(string key, Option<Precondition> when = default) => Precondition.Deleting(when, target => target.DeleteBlob(key, when));
 
-    public static Op<Seq<BlobMeta>> List(Option<string> prefix = default, Option<int> limit = default)
-        => new Planned<Seq<BlobMeta>>(Idempotent: true, (target, _) => target.ListBlobs(prefix, limit));
+    public static Op<Seq<BlobMeta>> List(Option<Page> page = default) => Page.Listed(page, static (target, stated) => target.ListBlobs(stated));
 
     public static Op<Uri> Presign(string key, PresignMethod method, NodaTime.Duration expiry)
         => new Planned<Uri>(Idempotent: true, (target, _) => target.PresignBlob(key, method, expiry));
@@ -137,6 +136,6 @@ public static class StagedSet {
     public static Op<StageManifest> Prepare(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries)
         => new Planned<StageManifest>(Idempotent: true, (target, _) => target.PrepareStage(stageId, prefix, entries));
 
-    public static Op<Seq<StageManifest>> Recover(string prefix, Option<Precondition> when = default)
-        => new Planned<Seq<StageManifest>>(Idempotent: true, (target, _) => target.RecoverStages(prefix, when));
+    public static Op<Seq<StageManifest>> Recover(string prefix, Option<Precondition> when = default, Option<NodaTime.Duration> staleAfter = default)
+        => new Planned<Seq<StageManifest>>(Idempotent: true, (target, _) => target.RecoverStages(prefix, when, staleAfter));
 }

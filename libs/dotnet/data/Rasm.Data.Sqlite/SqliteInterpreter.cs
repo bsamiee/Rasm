@@ -109,18 +109,13 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
                 select held).Bracket())
             .Bracket();
 
+    protected override Option<(DataReason Reason, object Subject)> Classified(Exception thrown)
+        => Optional(thrown as SqliteException)
+            .Bind(static sqlite => s_reasons.Find(sqlite.SqliteExtendedErrorCode) || s_reasons.Find(sqlite.SqliteErrorCode))
+            .Map(static reason => (reason, (object)typeof(SqliteInterpreter)));
+
     protected override Error Faulted(Error error)
-        => error.Exception.Exists(static thrown => thrown is SqliteException { SqliteErrorCode: raw.SQLITE_INTERRUPT })
-            ? Errors.Cancelled
-            : error.Exception
-                .Bind(static thrown => thrown switch {
-                    SqliteException sqlite => s_reasons.Find(sqlite.SqliteExtendedErrorCode) || s_reasons.Find(sqlite.SqliteErrorCode),
-                    LinqToDB.Common.LinqToDBConvertException => DataReason.Corrupt,
-                    LinqToDBException => DataReason.Invalid,
-                    _ => Option<DataReason>.None,
-                })
-                .Map<Error>(reason => Fault.Of(reason, typeof(SqliteInterpreter), inner: error))
-                .IfNone(error);
+        => error.Exception.Exists(static thrown => thrown is SqliteException { SqliteErrorCode: raw.SQLITE_INTERRUPT }) ? Errors.Cancelled : base.Faulted(error);
 
     // --- [SCHEMA]
 
@@ -156,7 +151,7 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
                 limit,
                 search.table.RowId,
                 search.table.Lexical.ToSeq().Bind(static index => index.Columns.Map(static entry => entry.Column)),
-                (query, depth) => SqliteSearch.Worded(search.table, query, search.predicate, depth),
+                (lexemes, depth) => SqliteSearch.Worded(search.table, lexemes, search.predicate, depth),
                 (embedding, depth) => SqliteSearch.Embedded(search.table, embedding, search.predicate, depth)));
 
     protected override Fin<IO<IO<Unit>>> RebuildIndex<TRow>()

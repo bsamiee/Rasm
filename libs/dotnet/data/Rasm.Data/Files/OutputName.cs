@@ -48,7 +48,8 @@ public closed record OutputVersioning {
     public sealed record Next : OutputVersioning;
 }
 
-[ComplexValueObject(SkipFactoryMethods = true, DefaultStringComparison = StringComparison.Ordinal)]
+[ComplexValueObject(DefaultStringComparison = StringComparison.Ordinal)]
+[ValidationError<Fault<DataReason>>]
 public sealed partial class OutputConvention {
     public static OutputConvention Default { get; } = new('_', "v", 3, 4);
 
@@ -61,7 +62,11 @@ public sealed partial class OutputConvention {
     public int SequenceDigits { get; }
 
     public static Fin<OutputConvention> From(char separator, string versionMark, int versionDigits, int sequenceDigits)
-        => (Fault.Unless(separator is not FileExtension.Mark && !char.IsAsciiDigit(separator) && !NamePart.s_reserved.Contains(separator), DataReason.Invalid,
+        => TryCreate(separator, versionMark, versionDigits, sequenceDigits, out OutputConvention? convention, out Fault<DataReason>? fault) ? convention : fault;
+
+    static partial void ValidateFactoryArguments(ref Fault<DataReason>? validationError, ref char separator, ref string versionMark, ref int versionDigits, ref int sequenceDigits)
+        => validationError = Fault.Rejection(
+            (Fault.Unless(separator is not FileExtension.Mark && !char.IsAsciiDigit(separator) && !NamePart.s_reserved.Contains(separator), DataReason.Invalid,
                     (Member: nameof(Separator), Value: separator)),
                 Fault.Unless(!versionMark.AsSpan().ContainsAny(NamePart.s_reserved) && versionMark is not [.., >= '0' and <= '9'], DataReason.Invalid,
                     (Member: nameof(VersionMark), Value: versionMark)),
@@ -69,8 +74,9 @@ public sealed partial class OutputConvention {
                     (Member: nameof(VersionDigits), Value: versionDigits)),
                 Fault.Unless(sequenceDigits > 0 && sequenceDigits <= SequenceNumber.MaxValue.To().ToString(CultureInfo.InvariantCulture).Length, DataReason.Invalid,
                     (Member: nameof(SequenceDigits), Value: sequenceDigits)))
-            .Apply((_, _, _, _) => new OutputConvention(separator, versionMark, versionDigits, sequenceDigits))
-            .As();
+                .Apply(static (_, _, _, _) => unit)
+                .As(),
+            DataReason.Invalid);
 
     internal string Composed(NamePart stem, OutputName name, Option<OutputVersion> version)
         => string.Concat([

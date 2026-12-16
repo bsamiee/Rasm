@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using LinqToDB;
 using LinqToDB.Data;
 using LinqToDB.Mapping;
+using LinqToDB.SqlQuery;
 using NodaTime;
 using NodaTime.Text;
 using Rasm.Data.Records;
@@ -87,9 +88,7 @@ internal static class SqliteStorage {
 
     private static (Type Member, StrictType Type, Func<MappingSchema, MappingSchema> Registered) Stored<TValue, TBound, TRead>(StrictType type, Func<TValue, TBound> bind, Func<TRead, TValue> read)
         where TValue : notnull
-        => (typeof(TValue), type, schema => fun(() => schema.AddScalarType(typeof(TValue), type.Kind))().Return(() => schema
-            .SetConverter(read)
-            .SetConverter<TValue, DataParameter>(value => new DataParameter(name: null, bind(value), type.Kind))));
+        => (typeof(TValue), type, schema => schema.Stored(new SqlDataType(type.Kind, typeof(TValue)), bind, read));
 
     // --- [STATEMENTS]
 

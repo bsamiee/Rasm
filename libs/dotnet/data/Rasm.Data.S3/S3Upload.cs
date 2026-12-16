@@ -18,7 +18,7 @@ internal closed record UploadBody(long Length) {
     internal static UploadBody Of(ReadOnlyMemory<byte> data) => new Local(data.Length, offset => use(() => data[(int)offset..].AsStream()));
 }
 
-internal sealed record S3Upload(S3Interpreter Store, string Key, UploadBody Body, BlobHeaders Headers, HashMap<DigestKind, ContentDigest> Digests, WriteCondition When) {
+internal sealed record S3Upload(S3Interpreter Store, string Key, UploadBody Body, BlobHeaders Headers, HashMap<DigestKind, ContentDigest> Digests, Option<Precondition> When) {
 
     // --- [PARTS]
 
@@ -48,7 +48,7 @@ internal sealed record S3Upload(S3Interpreter Store, string Key, UploadBody Body
             .Iter((name, value) => metadata(request).Add(name, value))
             .Return(request);
 
-    private IO<Revision> Whole()
+    internal IO<Revision> Whole()
         => (Body switch {
             UploadBody.Local { Open: var open } => open(0)
                 .Bind(content => Store.Send(Key, (s3, token) => s3.PutObjectAsync(Stamped(new PutObjectRequest {
@@ -150,7 +150,7 @@ internal sealed record S3Upload(S3Interpreter Store, string Key, UploadBody Body
     // --- [NAMED]
 
     internal IO<Revision> Sent()
-        => unless(When is { IfMatch: null, IfNoneMatch: null }, Store.Tested(Key, When).Map(static _ => unit))
+        => when(When.IsSome, Store.Enforced(Key).Bind(_ => Store.Tested(Key, When)).Map(static _ => unit))
             .As()
             .Bind(_ => Single
                 ? Whole()
@@ -211,7 +211,7 @@ internal sealed record S3Upload(S3Interpreter Store, string Key, UploadBody Body
 
     internal static Fin<IO<WriteOutcome<FileReceipt>>> Write(S3Interpreter store, BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when)
         => (target switch {
-            BlobTarget.Named { Key: var key } => (S3Interpreter.Key(key), WriteCondition.From(when))
+            BlobTarget.Named { Key: var key } => (S3Interpreter.Key(key), when.Stated)
                 .Apply(Func<UploadBody, BlobHeaders, HashMap<DigestKind, ContentDigest>, IO<WriteOutcome<FileReceipt>>> (valid, condition) => (body, effective, digests)
                     => new S3Upload(store, valid, body, effective, digests, condition).Named())
                 .As(),
@@ -220,7 +220,7 @@ internal sealed record S3Upload(S3Interpreter Store, string Key, UploadBody Body
                     Fault.Unless(when.IsNone, DataReason.Invalid, (Target: target, When: when)))
                 .Apply(Func<UploadBody, BlobHeaders, HashMap<DigestKind, ContentDigest>, IO<WriteOutcome<FileReceipt>>> (root, _) => (body, effective, digests) => IO
                     .lift(S3Interpreter.Key($"{root.TrimEnd('/')}/{digests[kind].Hex}"))
-                    .Bind(key => new S3Upload(store, key, body, effective, digests, WriteCondition.Absent).Shared(digests[kind])))
+                    .Bind(key => new S3Upload(store, key, body, effective, digests, WriteConditions.Absent).Shared(digests[kind])))
                 .As(),
         },
                 source switch {
@@ -253,7 +253,7 @@ internal sealed record S3Upload(S3Interpreter Store, string Key, UploadBody Body
                     (true, _) => IO.pure(unit),
                     (false, { Deduplicated: true }) => IO.fail<Unit>(Fault.Of(DataReason.Corrupt, path)),
                     (false, { Value: var receipt }) => store
-                        .Delete(receipt.Key, receipt.Revision.Map(WriteCondition.Matching).IfNone(WriteCondition.Unconditional))
+                        .Delete(receipt.Key, receipt.Revision.Map(Precondition (held) => new Precondition.Matching(held)))
                         .MapFail(refused => Fault.Of(DataReason.Corrupt, path) + refused)
                         .Bind(_ => IO.fail<Unit>(Fault.Of(DataReason.Corrupt, path))),
                 }

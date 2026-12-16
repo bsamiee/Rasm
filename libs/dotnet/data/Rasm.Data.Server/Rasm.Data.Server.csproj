@@ -17,6 +17,10 @@
         <PackageReference Include="LanguageExt.Streaming" />
     </ItemGroup>
 
+    <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="Thinktecture.Runtime.Extensions" />
+    </ItemGroup>
+
     <ItemGroup Label="Time">
         <PackageReference Include="NodaTime" />
     </ItemGroup>

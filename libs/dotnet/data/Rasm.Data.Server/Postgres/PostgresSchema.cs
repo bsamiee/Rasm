@@ -41,6 +41,8 @@ internal sealed record Clause(DbObjectName Identifier, string Query) : ISchemaOb
 
     internal static string Literal(string value) => $"'{SchemaUtils.EscapeLiteral(value)}'";
 
+    internal static string Regclass(string qualified) => $"to_regclass({Literal(qualified)})";
+
     internal static string Listed(Seq<string> values) => $"ARRAY[{string.Join(", ", values.Map(Literal))}]::text[]";
 
     public void ConfigureQueryCommand(Weasel.Core.DbCommandBuilder builder) => builder.Append($"{Query};");
@@ -183,7 +185,7 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
         _ = columns.Iter(row => table.AddColumn(new TableColumn(renamed.Find(row.Column.ColumnName).IfNone(row.Column.ColumnName), row.Type, preserveCase: true) {
             AllowNulls = row.Column.CanBeNull,
         }));
-        Seq<string> keys = PostgresSources.Keys(entity).Map(key => renamed.Find(key.ColumnName).IfNone(key.ColumnName));
+        Seq<string> keys = entity.PrimaryKey.Map(key => renamed.Find(key.ColumnName).IfNone(key.ColumnName));
         _ = keys.Iter(key => table.ModifyColumn(key).AsPrimaryKey());
         table.SetPrimaryKeyOrder(keys);
         _ = parts.Iter(part => part.Shape(table));
@@ -271,8 +273,8 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
             }),
             SchemaSpec<T>.Notices { Channel: var channel, Of: var watched } => (
                     channel.Match(static name => Clause.Literal(name), by => Column(by).Map(static column => $"changed.{Quoted(column)}")),
-                    PostgresSources.Columns(entity, watched),
-                    PostgresSources.Keys(entity).Last.ToFin(Fault.Of(DataReason.Invalid, (entity.TableName, Spec: spec.Name))))
+                    watched.Traverse(Column).As(),
+                    entity.PrimaryKey.Last.ToFin(Fault.Of(DataReason.Invalid, (entity.TableName, Spec: spec.Name))))
                 .Apply((raised, held, key) => Seq(new Part { Clauses = Raised($"SELECT {raised}::text, changed.{Quoted(key)}::text FROM changed", held) }))
                 .As(),
             SchemaSpec<T>.Partitioned { Column: var member, Period: var period, Ahead: var ahead, Keep: var keep } =>
@@ -303,7 +305,8 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
                         $"{kind switch {
                             VectorIndexKind.Hnsw => "hnsw",
                             VectorIndexKind.IvfFlat => "ivfflat",
-                        }} ({PostgresSchema.Masked(vector, Quoted(held[0]))} {operators})") with {
+                        }} ({PostgresSchema.Masked(vector, Quoted(held[0]))} {operators})",
+                        lists: kind is VectorIndexKind.IvfFlat ? Some(PostgresSchema.Lists(Oid)) : None) with {
                     Extensions = ["vector"],
                 }))
                 .As(),
@@ -313,7 +316,7 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
                 from spanned in period.Traverse(pair => Column(pair.From)).As()
                 let other = sources.Mapping.GetEntityDescriptor(target)
                 from linked in (columns.Map(static pair => pair.To) + period.Map(static pair => pair.To).ToSeq())
-                    .Traverse(member => Optional(other[member]).ToFin(Fault.Of(DataReason.Invalid, (Key: name, Column: member))))
+                    .Traverse(other.Described)
                     .As()
                 from allowed in Fault.Unless(period.IsNone || action is DeleteAction.NoAction, DataReason.Invalid, (Key: name, Period: period, OnDelete: action))
                 let indexed = specs.Exists(declared => declared is SchemaSpec<T>.Index { Kind: IndexKind.BTree or IndexKind.Unique or IndexKind.UniqueNullsNotDistinct, Where.IsNone: true, Columns: var leading }
@@ -409,7 +412,7 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
             .Cons(retirements.Choose(static retirement => retirement is Retirement<T>.RenamedTable { From: var from } ? Some(from) : None))
             .Map(Located))})";
 
-    private string Located(string table) => $"to_regclass({Clause.Literal($"{PostgresSources.Quote(_name.Schema)}.{PostgresSources.Quote(table)}")})";
+    private string Located(string table) => Clause.Regclass(PostgresSources.Qualified(entity, table));
 
     private static string Quoted(ColumnDescriptor column) => PostgresSources.Quote(column.ColumnName);
 
@@ -465,21 +468,25 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
     private Clause Constrained(string name, string rule, params Seq<string> actions)
         => Commented(Recorded.Constraint, name, rule, $"DROP CONSTRAINT IF EXISTS {PostgresSources.Quote(name)}".Cons(actions).Map(action => $"ALTER TABLE {_name} {action}"));
 
-    private Part Indexed(string name, string shape, bool unique = false) {
+    private Part Indexed(string name, string shape, bool unique = false, Option<string> lists = default) {
+        const string Fitting = "$lists";
         (PostgresqlObjectName next, string concurrently) = (Sibling(PostgresSources.Bounded($"{name}_next")), _partitioned ? "" : "CONCURRENTLY ");
         string kind = unique ? "UNIQUE INDEX" : "INDEX";
+        Clause declared = Commented(
+            Recorded.Index,
+            name,
+            $"{kind} USING {shape}",
+            [
+                $"DROP INDEX {concurrently}IF EXISTS {next}",
+                $"CREATE {kind} {concurrently}{PostgresSources.Quote(next.Name)} ON {_name} USING {shape}{lists.Map(static _ => $" WITH (lists = {Fitting})").IfNone("")}",
+                $"DROP INDEX {concurrently}IF EXISTS {Sibling(name)}",
+                $"ALTER INDEX {next} RENAME TO {PostgresSources.Quote(name)}",
+            ],
+            $"EXISTS (SELECT 1 FROM pg_partition_tree({Oid}) JOIN pg_class ON oid = relid WHERE parentrelid IS NOT NULL AND relpages > 0)");
         return new Part {
-            Clauses = [Commented(
-                Recorded.Index,
-                name,
-                $"{kind} USING {shape}",
-                [
-                    $"DROP INDEX {concurrently}IF EXISTS {next}",
-                    $"CREATE {kind} {concurrently}{PostgresSources.Quote(next.Name)} ON {_name} USING {shape}",
-                    $"DROP INDEX {concurrently}IF EXISTS {Sibling(name)}",
-                    $"ALTER INDEX {next} RENAME TO {PostgresSources.Quote(name)}",
-                ],
-                $"EXISTS (SELECT 1 FROM pg_partition_tree({Oid}) JOIN pg_class ON oid = relid WHERE parentrelid IS NOT NULL AND relpages > 0)")],
+            Clauses = [lists.Fold(declared, static (clause, fitting) => clause with {
+                Query = clause.Query.Replace(Fitting, $"' || {fitting}::text || '", StringComparison.Ordinal),
+            })],
         };
     }
 
@@ -488,7 +495,7 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
                 (Event: "insert", Tables: "NEW TABLE AS changed", Rows: rows),
                 (Event: "update", Tables: "OLD TABLE AS former NEW TABLE AS changed", Rows: watched.IsEmpty
                     ? rows
-                    : $"{rows} WHERE NOT EXISTS (SELECT 1 FROM former WHERE {string.Join(" AND ", PostgresSources.Keys(entity).Map(static key => $"former.{Quoted(key)} = changed.{Quoted(key)}")
+                    : $"{rows} WHERE NOT EXISTS (SELECT 1 FROM former WHERE {string.Join(" AND ", entity.PrimaryKey.Map(static key => $"former.{Quoted(key)} = changed.{Quoted(key)}")
                         + watched.Map(static column => $"former.{Quoted(column)} IS NOT DISTINCT FROM changed.{Quoted(column)}"))})"),
                 (Event: "delete", Tables: "OLD TABLE AS changed", Rows: rows))
             .Map(row => (
@@ -508,11 +515,11 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
     private static string Names(Seq<ColumnDescriptor> columns, Seq<ColumnDescriptor> descending = default)
         => string.Join(", ", columns.Map(column => descending.Exists(reversed => ReferenceEquals(reversed, column)) ? $"{Quoted(column)} DESC" : Quoted(column)));
 
-    private Fin<ColumnDescriptor> Column(ColumnRef<T> column) => PostgresSources.Columns(entity, Seq(column)).Map(static held => held[0]);
+    private Fin<ColumnDescriptor> Column(ColumnRef<T> column) => entity.Described(column.MemberName);
 
     private Fin<Seq<ColumnDescriptor>> Indexable(Seq<ColumnRef<T>> columns)
         => Fault.Unless(!columns.Exists(column => _virtual.Contains(column.MemberName)), DataReason.Unsupported, (entity.TableName, Virtual: _virtual))
-            .Bind(_ => PostgresSources.Columns(entity, columns));
+            .Bind(_ => columns.Traverse(Column).As());
 
     private Fin<string> Typed(ColumnDescriptor column)
         => (specs.Choose(spec => spec is SchemaSpec<T>.Vector { Column.MemberName: var member, Dimensions: var dimensions } && string.Equals(member, column.MemberName, StringComparison.Ordinal)
@@ -546,6 +553,20 @@ internal static class PostgresSchema {
             VectorMetric.L2 => ("l2", "<->"),
             VectorMetric.InnerProduct => ("ip", "<#>"),
         };
+
+    internal static string Lists(string table)
+        => $"COALESCE((SELECT greatest(1, least(32768, CASE WHEN held <= 1000000 THEN held / 1000 ELSE sqrt(held) END))::bigint FROM ({Rows(table)}) AS stored(held)), 1)";
+
+    internal static string Probes(string index, string table, int depth)
+        => string.Create(CultureInfo.InvariantCulture, $"""
+            (SELECT ceil(least(lists, greatest(sqrt(lists), {depth} * lists / greatest(held, 1))))::bigint
+            FROM (SELECT {Trained(index)}::float8, held FROM ({Rows(table)}) AS stored(held)) AS trained(lists, held))
+            """);
+
+    private static string Trained(string index)
+        => $"COALESCE((SELECT option_value::bigint FROM pg_class, pg_options_to_table(reloptions) WHERE oid = {index} AND option_name = 'lists'), 100)";
+
+    private static string Rows(string table) => $"SELECT greatest(reltuples, pg_stat_get_live_tuples(oid), 0)::float8 FROM pg_class WHERE oid = {table}";
 
     internal static string Masked<TRow>(SchemaSpec<TRow>.Vector spec, string operand) where TRow : class
         => spec.Quantization switch {
@@ -602,7 +623,7 @@ internal static class PostgresSchema {
                     .Map(name => name.Split('.', 2) is [var schema, var table]
                         ? new PostgresqlObjectName(schema, table, SchemaUtils.IdentifierUsage.General)
                         : new PostgresqlObjectName(sources.Address.DatabaseSchema, name, SchemaUtils.IdentifierUsage.General))
-                    .Map(static name => Clause.Unless(name, $"to_regclass({Clause.Literal(name.ToString())}) IS NULL", [$"DROP TABLE {name}"])),
+                    .Map(static name => Clause.Unless(name, $"{Clause.Regclass(name.ToString())} IS NULL", [$"DROP TABLE {name}"])),
             ];
             return from before in tables.MapM(table => IO
                        .liftAsync(env => SchemaMigration.DetermineAsync(connection, s_migrator, env.Token, [.. table.Retired]))
@@ -801,6 +822,13 @@ internal static class PostgresSchema {
                             AND (wide.indclass::oid[])[0:narrow.indnatts - 1] = (narrow.indclass::oid[])[0:narrow.indnatts - 1]
                             AND (wide.indcollation::oid[])[0:narrow.indnatts - 1] = (narrow.indcollation::oid[])[0:narrow.indnatts - 1]
                         GROUP BY narrow.indexrelid, held.relkind
+                        """,
+                        $"""
+                        SELECT indexrelid::regclass::text, format('trained for %s lists, and %s fit its rows', held.lists, fit.lists),
+                            format('ALTER INDEX %1$s SET (lists = %2$s); REINDEX INDEX CONCURRENTLY %1$s', indexrelid::regclass, fit.lists)
+                        FROM pg_index JOIN pg_class ON oid = indexrelid JOIN pg_am ON pg_am.oid = relam,
+                            LATERAL (SELECT {Trained("indexrelid")} AS lists) AS held, LATERAL (SELECT {Lists("indrelid")} AS lists) AS fit
+                        WHERE indrelid IN ({kept}) AND amname = 'ivfflat' AND fit.lists NOT BETWEEN held.lists / 2 AND held.lists * 2
                         """,
                         """
                         SELECT datname, format('text was sorted by collation version %s and is now sorted by %s', datcollversion, pg_database_collation_actual_version(oid)),

@@ -82,18 +82,18 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     protected internal virtual Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when) => Refused();
 
-    protected internal virtual Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Option<string> prefix, Option<int> limit) => Refused();
+    protected internal virtual Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page) => Refused();
 
     // --- [VALUES]
 
-    protected internal virtual Fin<IO<IO<Option<EncodedBytes>>>> GetValue(string keyspace, string key) => Refused();
+    protected internal virtual Fin<IO<IO<Option<(EncodedBytes Value, Revision Revision)>>>> GetValue(string keyspace, string key) => Refused();
 
-    protected internal virtual Fin<IO<IO<Unit>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
+    protected internal virtual Fin<IO<IO<Revision>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
         => Refused();
 
     protected internal virtual Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when) => Refused();
 
-    protected internal virtual Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Option<string> prefix, Option<int> limit) => Refused();
+    protected internal virtual Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Page page) => Refused();
 
     // --- [ROWS]
 
@@ -152,7 +152,7 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
     internal virtual Fin<IO<IO<T>>> Connected<T>(SqlAccess access, Option<IsolationLevel> isolation, Option<Scope> scope, Func<DataConnection, IO<T>> body)
         => Connection(scope).Map(open => (scope.IsSome ? open.Bind(body) : useAsync(open).Bind(body).Bracket()).Staged());
 
-    internal virtual IO<long> Written<TRow>(DataConnection db, WriteMode mode, Seq<TRow> rows) where TRow : class
+    protected internal virtual IO<long> Written<TRow>(DataConnection db, WriteMode mode, Seq<TRow> rows) where TRow : class
         => (mode, db.DataProvider.SqlProviderFlags.IsUpsertWithMergeLoweringSupported) switch {
             (WriteMode.Insert or WriteMode.BulkCopy, _) => Statement(typeof(TRow), token => db.BulkCopyAsync(
                     new BulkCopyOptions { BulkCopyType = mode is WriteMode.Insert ? BulkCopyType.MultipleRows : BulkCopyType.ProviderSpecific },
@@ -204,7 +204,7 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     protected internal virtual Fin<IO<IO<bool>>> DeleteBlob(string key, Option<Precondition> when) => Refused();
 
-    protected internal virtual Fin<IO<IO<Seq<BlobMeta>>>> ListBlobs(Option<string> prefix, Option<int> limit) => Refused();
+    protected internal virtual Fin<IO<IO<Seq<BlobMeta>>>> ListBlobs(Page page) => Refused();
 
     protected internal virtual Fin<IO<IO<Uri>>> PresignBlob(string key, PresignMethod method, NodaTime.Duration expiry) => Refused();
 
@@ -218,7 +218,7 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     protected internal virtual Fin<IO<IO<Unit>>> DiscardStage(Guid stageId, string prefix) => Refused();
 
-    protected internal virtual Fin<IO<IO<Seq<StageManifest>>>> RecoverStages(string prefix, Option<Precondition> when) => Refused();
+    protected internal virtual Fin<IO<IO<Seq<StageManifest>>>> RecoverStages(string prefix, Option<Precondition> when, Option<NodaTime.Duration> staleAfter) => Refused();
 
     // --- [SEARCH]
 

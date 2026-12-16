@@ -23,7 +23,7 @@ namespace Rasm.Data.Remote;
 [UnionTag<Noticed>(6)]
 [UnionTag<Closed>(7)]
 internal closed record RemoteFrame {
-    internal const int Protocol = 3;
+    internal const int Protocol = 4;
 
     internal static MessagePackSerializerOptions Options { get; } = StoreCodec.MessagePackOptions().WithFraming();
 
@@ -226,12 +226,12 @@ internal static class RemoteHooks {
     internal static RemoteHook<(string Collection, string Key, EncodedBytes Content, Option<int> Version, Option<Precondition> When), Revision> PutDocument { get; } =
         new(nameof(StoreInterpreter.PutDocument));
     internal static RemoteHook<(string Collection, string Key, Option<Precondition> When), bool> DeleteDocument { get; } = new(nameof(StoreInterpreter.DeleteDocument));
-    internal static RemoteHook<(string Collection, Option<string> Prefix, Option<int> Limit), Seq<Stored<Unit>>> ListDocuments { get; } = new(nameof(StoreInterpreter.ListDocuments));
-    internal static RemoteHook<(string Keyspace, string Key), Option<EncodedBytes>> GetValue { get; } = new(nameof(StoreInterpreter.GetValue));
-    internal static RemoteHook<(string Keyspace, string Key, EncodedBytes Value, Option<Precondition> When, Option<NodaTime.Duration> Expiry), Unit> SetValue { get; } =
+    internal static RemoteHook<(string Collection, Page Page), Seq<Stored<Unit>>> ListDocuments { get; } = new(nameof(StoreInterpreter.ListDocuments));
+    internal static RemoteHook<(string Keyspace, string Key), Option<(EncodedBytes Value, Revision Revision)>> GetValue { get; } = new(nameof(StoreInterpreter.GetValue));
+    internal static RemoteHook<(string Keyspace, string Key, EncodedBytes Value, Option<Precondition> When, Option<NodaTime.Duration> Expiry), Revision> SetValue { get; } =
         new(nameof(StoreInterpreter.SetValue));
     internal static RemoteHook<(string Keyspace, string Key, Option<Precondition> When), bool> RemoveValue { get; } = new(nameof(StoreInterpreter.RemoveValue));
-    internal static RemoteHook<(string Keyspace, Option<string> Prefix, Option<int> Limit), Seq<string>> ScanValues { get; } = new(nameof(StoreInterpreter.ScanValues));
+    internal static RemoteHook<(string Keyspace, Page Page), Seq<string>> ScanValues { get; } = new(nameof(StoreInterpreter.ScanValues));
     internal static RemoteHook<(WriteMode Mode, Seq<EncodedBytes> Rows), long> WriteRows { get; } = new(nameof(StoreInterpreter.WriteRows));
     internal static RemoteHook<SchemaMode, Seq<SchemaStep>> Reconcile { get; } = new(nameof(StoreInterpreter.Reconcile));
     internal static RemoteHook<(MaintenanceMode Mode, Retention Retention), Seq<MaintenanceStep>> Maintain { get; } = new(nameof(StoreInterpreter.Maintain));
@@ -251,14 +251,15 @@ internal static class RemoteHooks {
     internal static RemoteHook<(BlobTarget Target, Option<ReadOnlyMemory<byte>> Data, Option<string> Stored, BlobHeaders Headers, Option<Precondition> When), WriteOutcome<FileReceipt>>
         WriteBlob { get; } = new(nameof(StoreInterpreter.WriteBlob));
     internal static RemoteHook<(string Key, Option<Precondition> When), bool> DeleteBlob { get; } = new(nameof(StoreInterpreter.DeleteBlob));
-    internal static RemoteHook<(Option<string> Prefix, Option<int> Limit), Seq<BlobMeta>> ListBlobs { get; } = new(nameof(StoreInterpreter.ListBlobs));
+    internal static RemoteHook<Page, Seq<BlobMeta>> ListBlobs { get; } = new(nameof(StoreInterpreter.ListBlobs));
     internal static RemoteHook<(string Key, PresignMethod Method, NodaTime.Duration Expiry), Uri> PresignBlob { get; } = new(nameof(StoreInterpreter.PresignBlob));
     internal static RemoteHook<(Guid StageId, string Prefix, Seq<(string RelativeName, string DestinationKey)> Entries), StageManifest> PrepareStage { get; } =
         new(nameof(StoreInterpreter.PrepareStage));
     internal static RemoteHook<(Guid StageId, string Prefix, DigestKind Digest), StageManifest> SealStage { get; } = new(nameof(StoreInterpreter.SealStage));
     internal static RemoteHook<(Guid StageId, string Prefix, Option<Precondition> When), StageManifest> CommitStage { get; } = new(nameof(StoreInterpreter.CommitStage));
     internal static RemoteHook<(Guid StageId, string Prefix), Unit> DiscardStage { get; } = new(nameof(StoreInterpreter.DiscardStage));
-    internal static RemoteHook<(string Prefix, Option<Precondition> When), Seq<StageManifest>> RecoverStages { get; } = new(nameof(StoreInterpreter.RecoverStages));
+    internal static RemoteHook<(string Prefix, Option<Precondition> When, Option<NodaTime.Duration> StaleAfter), Seq<StageManifest>> RecoverStages { get; } =
+        new(nameof(StoreInterpreter.RecoverStages));
     internal static RemoteHook<Unit, Unit> RebuildIndex { get; } = new(nameof(StoreInterpreter.RebuildIndex));
     internal static RemoteHook<(string Region, string Key), Unit> EvictKey { get; } = new(nameof(StoreInterpreter.EvictKey));
     internal static RemoteHook<(string Region, string Tag), Unit> EvictTag { get; } = new(nameof(StoreInterpreter.EvictTag));
@@ -269,11 +270,11 @@ internal static class RemoteHooks {
         GetDocument.Served(static (target, arguments, _) => target.GetDocument(arguments.Collection, arguments.Key)),
         PutDocument.Served(static (target, arguments, _) => target.PutDocument(arguments.Collection, arguments.Key, arguments.Content, arguments.Version, arguments.When)),
         DeleteDocument.Served(static (target, arguments, _) => target.DeleteDocument(arguments.Collection, arguments.Key, arguments.When)),
-        ListDocuments.Served(static (target, arguments, _) => target.ListDocuments(arguments.Collection, arguments.Prefix, arguments.Limit)),
+        ListDocuments.Served(static (target, arguments, _) => target.ListDocuments(arguments.Collection, arguments.Page)),
         GetValue.Served(static (target, arguments, _) => target.GetValue(arguments.Keyspace, arguments.Key)),
         SetValue.Served(static (target, arguments, _) => target.SetValue(arguments.Keyspace, arguments.Key, arguments.Value, arguments.When, arguments.Expiry)),
         RemoveValue.Served(static (target, arguments, _) => target.RemoveValue(arguments.Keyspace, arguments.Key, arguments.When)),
-        ScanValues.Served(static (target, arguments, _) => target.ScanValues(arguments.Keyspace, arguments.Prefix, arguments.Limit)),
+        ScanValues.Served(static (target, arguments, _) => target.ScanValues(arguments.Keyspace, arguments.Page)),
         Reconcile.Served(static (target, mode, _) => target.Reconcile(mode)),
         Maintain.Served(static (target, arguments, _) => target.Maintain(arguments.Mode, arguments.Retention)),
         Enqueue.Served(static (target, arguments, _) => target.Enqueue(
@@ -288,13 +289,13 @@ internal static class RemoteHooks {
             .ToFin(Fault.Of(DataReason.Unsupported, (Hook: WriteBlob.Name, Source: typeof(BlobSource.Writer))))
             .Bind(source => target.WriteBlob(arguments.Target, source, arguments.Headers, arguments.When))),
         DeleteBlob.Served(static (target, arguments, _) => target.DeleteBlob(arguments.Key, arguments.When)),
-        ListBlobs.Served(static (target, arguments, _) => target.ListBlobs(arguments.Prefix, arguments.Limit)),
+        ListBlobs.Served(static (target, page, _) => target.ListBlobs(page)),
         PresignBlob.Served(static (target, arguments, _) => target.PresignBlob(arguments.Key, arguments.Method, arguments.Expiry)),
         PrepareStage.Served(static (target, arguments, _) => target.PrepareStage(arguments.StageId, arguments.Prefix, arguments.Entries)),
         SealStage.Served(static (target, arguments, _) => target.SealStage(arguments.StageId, arguments.Prefix, arguments.Digest)),
         CommitStage.Served(static (target, arguments, _) => target.CommitStage(arguments.StageId, arguments.Prefix, arguments.When)),
         DiscardStage.Served(static (target, arguments, _) => target.DiscardStage(arguments.StageId, arguments.Prefix)),
-        RecoverStages.Served(static (target, arguments, _) => target.RecoverStages(arguments.Prefix, arguments.When)),
+        RecoverStages.Served(static (target, arguments, _) => target.RecoverStages(arguments.Prefix, arguments.When, arguments.StaleAfter)),
         EvictKey.Served(static (target, arguments, _) => target.EvictKey(arguments.Region, arguments.Key)),
         EvictTag.Served(static (target, arguments, _) => target.EvictTag(arguments.Region, arguments.Tag)),
         Publish.Served(static (target, arguments, _) => target.Publish(arguments.Channel, arguments.Message))));

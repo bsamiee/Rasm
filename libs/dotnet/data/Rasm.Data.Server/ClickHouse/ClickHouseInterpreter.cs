@@ -3,6 +3,7 @@ using ClickHouse.Driver.ADO;
 using ClickHouse.Driver.Copy;
 using ClickHouse.Driver.Tcp;
 using LinqToDB;
+using LinqToDB.Async;
 using LinqToDB.Data;
 using LinqToDB.Interceptors;
 using LinqToDB.Mapping;
@@ -94,14 +95,45 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
                         new PendingRows<TRow>(rows)))
                     .Map(_ => IO.pure((long)rows.Count)),
                 None: () => Ran(database.Rows, new PendingRows<TRow>(rows).Copied)),
-            WriteMode.Update or WriteMode.Upsert or WriteMode.Delete or WriteMode.Merge => Fault.Of(DataReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Mode: mode)),
+            WriteMode.Update or WriteMode.Upsert or WriteMode.Delete or WriteMode.Merge => Unbatched<TRow>(mode).Bind(_ => base.WriteRows(mode, rows, scope)),
         };
 
-    protected override Fin<IO<IO<long>>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope)
-        => Fault.Of(DataReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Hook: nameof(UpdateRows)));
+    protected override IO<long> Written<TRow>(DataConnection db, WriteMode mode, Seq<TRow> rows) {
+        const int Matched = 1_000;
+        Seq<ColumnDescriptor> keys = Mapping.GetEntityDescriptor(typeof(TRow)).PrimaryKey;
+        Func<TRow, Seq<object?>> key = row => keys.Map(column => column.GetProviderValue(row)).Strict();
+        return toSeq(rows.Rev().DistinctBy(key).Reverse().Chunk(Matched))
+            .MapM(chunk =>
+                from stored in IO.pure(chunk.AsEnumerable()).Map(keyed => db.GetTable<TRow>().Where(row => keyed.Contains(row)))
+                from found in IO.liftAsync(env => stored.ToArrayAsync(env.Token))
+                from removed in when(found is not [], IO.liftAsync(env => stored.DeleteAsync(env.Token)).Map(static _ => unit)).As()
+                let held = toHashSet(toSeq(found).Map(key))
+                let kept = toSeq(chunk).Filter(row => mode switch {
+                    WriteMode.Delete => false,
+                    WriteMode.Update => held.Contains(key(row)),
+                    WriteMode.Insert or WriteMode.BulkCopy or WriteMode.Upsert or WriteMode.Merge => true,
+                }).Strict()
+                from copied in unless(kept.IsEmpty, new PendingRows<TRow>(kept).Copied(db).Map(static _ => unit)).As()
+                select mode is WriteMode.Delete ? found.LongLength : kept.Count)
+            .MapFail(static error => Faulted(typeof(TRow), error))
+            .Map(static counts => counts.Sum(static count => count));
+    }
 
-    protected override Fin<IO<IO<long>>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope)
-        => Fault.Of(DataReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Hook: nameof(DeleteRows)));
+    protected override Fin<IO<IO<long>>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope)
+        => Mutated(where, nameof(UpdateRows), () => base.UpdateRows(where, updates, scope));
+
+    protected override Fin<IO<IO<long>>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope) => Mutated(where, nameof(DeleteRows), () => base.DeleteRows(where, scope));
+
+    private Fin<IO<IO<long>>> Mutated<TRow>(Filter<TRow> where, string hook, Func<Fin<IO<IO<long>>>> mutation) where TRow : class
+        => Unbatched<TRow>(hook).Bind(_ => (where.Predicate(Mapping), mutation())
+            .Apply((predicate, mutating) =>
+                from matched in Ran(database.Rows, rows => IO.liftAsync(env => rows.GetTable<TRow>().LongCountAsync(predicate, env.Token)))
+                from mutated in mutating
+                select matched)
+            .As());
+
+    private Fin<Unit> Unbatched<TRow>(object change)
+        => Fault.Unless(batch.IsNone, DataReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Change: change));
 
     protected override Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode)
         => Ran(database.Session, session =>

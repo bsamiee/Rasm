@@ -54,7 +54,9 @@ public sealed class Upsert<TRow>(DataConnection db, params Seq<string> members) 
             .Map(column => $"{Quoted(column.ColumnName)} = EXCLUDED.{Quoted(column.ColumnName)}"))}";
 
     private Seq<ColumnDescriptor> Keys
-        => toSeq(_entity.Columns).Filter(column => members.IsEmpty ? column.IsPrimaryKey : members.Exists(member => string.Equals(member, column.MemberName, StringComparison.Ordinal))).Strict();
+        => members.IsEmpty
+            ? _entity.PrimaryKey
+            : toSeq(_entity.Columns).Filter(column => members.Exists(member => string.Equals(member, column.MemberName, StringComparison.Ordinal))).Strict();
 
     public string Quoted(string column) => _names.ConvertInline(column, ConvertType.NameToQueryField);
 
@@ -96,7 +98,21 @@ public abstract class SqlInterpreter(IO<Instant> now, IAsyncDisposable resources
 
     protected abstract StoreInterpreter Joined(IO<Instant> now, DataConnection db, Scope scope);
 
-    protected abstract Error Faulted(Error error);
+    protected abstract Option<(DataReason Reason, object Subject)> Classified(Exception thrown);
+
+    protected virtual Error Faulted(Error error)
+        => error.Is(Errors.TimedOut)
+            ? Fault.Of(DataReason.Unavailable, GetType(), inner: error)
+            : error.Exception.Bind(Found).Map<Error>(found => Fault.Of(found.Reason, found.Subject, inner: error)).IfNone(error);
+
+    private Option<(DataReason Reason, object Subject)> Found(Exception thrown)
+        => Classified(thrown)
+            || thrown switch {
+                LinqToDB.Common.LinqToDBConvertException => Some((Reason: DataReason.Corrupt, Subject: (object)thrown.GetType())),
+                LinqToDBException => Some((Reason: DataReason.Invalid, Subject: (object)thrown.GetType())),
+                _ => Option<(DataReason Reason, object Subject)>.None,
+            }
+            || Optional(thrown.InnerException).Bind(Found);
 
     protected virtual IQueryable<TRow> Unlocked<TRow>(IQueryable<TRow> rows) where TRow : class => rows;
 
@@ -193,30 +209,30 @@ public abstract class SqlInterpreter(IO<Instant> now, IAsyncDisposable resources
             static (row, content) => new Stored<EncodedBytes>(row.Key, content, Revision.Of(row.Revision), row.UpdatedAt, content.Bytes.Length, Optional(row.SchemaVersion)));
 
     protected internal override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
-        => Put<Stored<EncodedBytes>, Revision>(collection, key, content, version, None, when, Revision.Of);
+        => Put<Stored<EncodedBytes>>(collection, key, content, version, None, when, static _ => 1);
 
     protected internal override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when) => Drop<Stored<EncodedBytes>>(collection, key, when);
 
-    protected internal override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Option<string> prefix, Option<int> limit)
+    protected internal override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page)
         => Session(SqlAccess.Read, (db, at) => IO
-            .liftAsync(env => Paged<Stored<EncodedBytes>>(db, collection, at, prefix, limit)
+            .liftAsync(env => Paged<Stored<EncodedBytes>>(db, collection, at, page)
                 .Select(static row => new { row.Key, row.Revision, row.UpdatedAt, row.SchemaVersion, ByteCount = SqlFunctions.ByteCount(row.Json, row.Bytes) })
                 .ToArrayAsync(env.Token))
             .Map(static rows => toSeq(rows).Map(static row => new Stored<Unit>(row.Key, unit, Revision.Of(row.Revision), row.UpdatedAt, row.ByteCount, Optional(row.SchemaVersion)))));
 
     // --- [VALUES]
 
-    protected internal override Fin<IO<IO<Option<EncodedBytes>>>> GetValue(string keyspace, string key)
-        => Got<EncodedBytes, EncodedBytes>(keyspace, key, static (_, content) => content);
+    protected internal override Fin<IO<IO<Option<(EncodedBytes Value, Revision Revision)>>>> GetValue(string keyspace, string key)
+        => Got<EncodedBytes, (EncodedBytes Value, Revision Revision)>(keyspace, key, static (row, content) => (content, Revision.Of(row.Revision)));
 
-    protected internal override Fin<IO<IO<Unit>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
-        => Put<EncodedBytes, Unit>(keyspace, key, value, None, expiry, when, static _ => unit);
+    protected internal override Fin<IO<IO<Revision>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
+        => Put<EncodedBytes>(keyspace, key, value, None, expiry, when, static at => at.ToUnixTimeTicks());
 
     protected internal override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when) => Drop<EncodedBytes>(keyspace, key, when);
 
-    protected internal override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Option<string> prefix, Option<int> limit)
+    protected internal override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Page page)
         => Session(SqlAccess.Read, (db, at) => IO
-            .liftAsync(env => Paged<EncodedBytes>(db, keyspace, at, prefix, limit).Select(static row => row.Key).ToArrayAsync(env.Token))
+            .liftAsync(env => Paged<EncodedBytes>(db, keyspace, at, page).Select(static row => row.Key).ToArrayAsync(env.Token))
             .Map(static keys => toSeq(keys)));
 
     // --- [CELLS]
@@ -226,7 +242,8 @@ public abstract class SqlInterpreter(IO<Instant> now, IAsyncDisposable resources
             .liftAsync(env => Cells<TCell>(db, scope, at).FirstOrDefaultAsync(row => row.Key == key, env.Token))
             .Map(found => Optional(found).Map(row => read(row, row.Content))));
 
-    private Fin<IO<IO<T>>> Put<TCell, T>(string scope, string key, EncodedBytes content, Option<int> version, Option<NodaTime.Duration> expiry, Option<Precondition> when, Func<long, T> written)
+    private Fin<IO<IO<Revision>>> Put<TCell>(string scope, string key, EncodedBytes content, Option<int> version, Option<NodaTime.Duration> expiry, Option<Precondition> when,
+        Func<Instant, long> first)
         => (Pinned(when, (scope, key)), Textual(content, (scope, key)))
             .Apply(static (pinned, json) => (pinned, json))
             .As()
@@ -234,7 +251,7 @@ public abstract class SqlInterpreter(IO<Instant> now, IAsyncDisposable resources
                 from revisions in Stored(db, new CellRow<TCell>(
                     scope,
                     key,
-                    Revision: 1,
+                    first(at),
                     version.ToNullable(),
                     content.Kind,
                     stated.json.ValueUnsafe(),
@@ -242,7 +259,7 @@ public abstract class SqlInterpreter(IO<Instant> now, IAsyncDisposable resources
                     at,
                     expiry.Map(span => at + span).ToNullable()), when, stated.pinned)
                 from revision in revisions.Head.Match(Some: IO.pure, None: () => Unmet<TCell, long>(db, scope, key, at, when))
-                select written(revision)));
+                select Revision.Of(revision)));
 
     private static IO<Seq<long>> Stored<TCell>(DataConnection db, CellRow<TCell> row, Option<Precondition> when, Option<long> pinned)
         => when.ForAll(static stated => stated is Precondition.Absent)
@@ -272,9 +289,7 @@ public abstract class SqlInterpreter(IO<Instant> now, IAsyncDisposable resources
     }
 
     private Fin<IO<IO<bool>>> Drop<TCell>(string scope, string key, Option<Precondition> when)
-        => (Fault.Unless(!when.Exists(static stated => stated is Precondition.Absent), DataReason.Invalid, (Scope: scope, Key: key, When: when)), Pinned(when, (scope, key)))
-            .Apply(static (_, pinned) => pinned)
-            .As()
+        => Pinned(when, (scope, key))
             .Bind(pinned => Session(SqlAccess.Write, (db, at) => IO
                 .liftAsync(env => Cells<TCell>(db, scope, at, pinned).Where(row => row.Key == key).DeleteAsync(env.Token))
                 .Bind(count => count is 0 && when.IsSome ? Unmet<TCell, bool>(db, scope, key, at, when) : IO.pure(count > 0))));
@@ -310,10 +325,12 @@ public abstract class SqlInterpreter(IO<Instant> now, IAsyncDisposable resources
             db.GetTable<CellRow<TCell>>().TagQuery(operation).Where(row => row.Scope == scope && (row.ExpiresAt == null || row.ExpiresAt > at)),
             static (rows, revision) => rows.Where(row => row.Revision == revision));
 
-    private static IQueryable<CellRow<TCell>> Paged<TCell>(DataConnection db, string scope, Instant at, Option<string> prefix, Option<int> limit, [CallerMemberName] string operation = "")
-        => limit.Fold(
-            prefix
-                .Fold(Cells<TCell>(db, scope, at, operation: operation), static (rows, stated) => rows.Where(row => SqlFunctions.Prefixed(row.Key, stated)))
+    private static IQueryable<CellRow<TCell>> Paged<TCell>(DataConnection db, string scope, Instant at, Page page, [CallerMemberName] string operation = "")
+        => page.Limit.Fold(
+            page.After
+                .Fold(
+                    page.Prefix.Fold(Cells<TCell>(db, scope, at, operation: operation), static (rows, prefix) => rows.Where(row => SqlFunctions.Prefixed(row.Key, prefix))),
+                    static (rows, after) => rows.Where(row => string.CompareOrdinal(row.Key, after) > 0))
                 .OrderBy(static row => row.Key)
                 .AsQueryable(),
             static (rows, count) => rows.Take(count));
@@ -322,7 +339,7 @@ public abstract class SqlInterpreter(IO<Instant> now, IAsyncDisposable resources
 
     // --- [ROWS]
 
-    internal override IO<long> Written<TRow>(DataConnection db, WriteMode mode, Seq<TRow> rows)
+    protected internal override IO<long> Written<TRow>(DataConnection db, WriteMode mode, Seq<TRow> rows)
         => mode is WriteMode.Upsert ? Upserted(db, new Upsert<TRow>(db), rows) : base.Written(db, mode, rows);
 
     private static IO<long> Upserted<TRow>(DataConnection db, Upsert<TRow> upsert, Seq<TRow> rows) where TRow : class
@@ -439,7 +456,11 @@ public abstract class SqlInterpreter(IO<Instant> now, IAsyncDisposable resources
                 row.Owner,
                 Optional(row.HeartbeatAt),
                 row.Attempts,
-                row.MaxAttempts))));
+                row.MaxAttempts,
+                row.Priority,
+                row.VisibleAt,
+                row.UpdatedAt,
+                Optional(row.Detail)))));
 
     // --- [WORK]
 
@@ -479,9 +500,9 @@ public abstract class SqlInterpreter(IO<Instant> now, IAsyncDisposable resources
                 .Set(static row => row.Checkpoint, state.Bytes.ToArray())
                 .Set(static row => row.CheckpointCodec, state.Kind),
             LeaseAction.Finish { Outcome: WorkOutcome.Complete } => Moved(held, WorkStatus.Completed, at),
-            LeaseAction.Finish { Outcome: WorkOutcome.Retry { Delay: var delay, Detail: var detail } } => detail.Fold(
-                Moved(held, WorkStatus.Ready, at).Set(static row => row.VisibleAt, at + delay),
-                static (rows, text) => rows.Set(static row => row.Detail, text)),
+            LeaseAction.Finish { Outcome: WorkOutcome.Retry { Delay: var delay, Detail: var detail } } => Moved(held, WorkStatus.Ready, at)
+                .Set(static row => row.VisibleAt, at + delay)
+                .Set(static row => row.Detail, detail.ValueUnsafe()),
             LeaseAction.Finish { Outcome: WorkOutcome.DeadLetter { Detail: var detail } } => Moved(held, WorkStatus.DeadLettered, at).Set(static row => row.Detail, detail),
             LeaseAction.Finish { Outcome: WorkOutcome.Cancel } => Moved(held, WorkStatus.Cancelled, at),
         };
@@ -544,11 +565,11 @@ public abstract class SqlInterpreter(IO<Instant> now, IAsyncDisposable resources
     // --- [SEARCH]
 
     protected Fin<IO<IO<Seq<Hit<TRow>>>>> Searched<TRow, TId>(SearchMode mode, int limit, string rowId, Seq<ColumnDescriptor> fields,
-        Func<SearchQuery, int, Fin<Func<DataConnection, IO<Seq<(TId Row, double Score)>>>>> lexical,
+        Func<Seq<(string Text, bool IsPhrase, bool IsExcluded)>, int, Fin<Func<DataConnection, IO<Seq<(TId Row, double Score)>>>>> lexical,
         Func<ReadOnlyMemory<float>, int, Fin<Func<DataConnection, IO<Seq<(TId Row, double Score)>>>>> nearest) where TRow : class where TId : notnull {
         int depth = int.CreateSaturating(limit * 4L);
         Func<DataConnection, IO<Seq<(TId Row, double Score)>>> unasked = static _ => IO.pure(Seq<(TId Row, double Score)>());
-        return (mode.Words.Traverse(query => lexical(query, depth)).As(), mode.Nearest.Traverse(embedding => nearest(embedding, depth)).As())
+        return (mode.Words.Traverse(query => lexical(query.Lexemes, depth)).As(), mode.Nearest.Traverse(embedding => nearest(embedding, depth)).As())
             .Apply((worded, embedded) => (Worded: worded.IfNone(unasked), Embedded: embedded.IfNone(unasked)))
             .As()
             .Bind(sides => Session(

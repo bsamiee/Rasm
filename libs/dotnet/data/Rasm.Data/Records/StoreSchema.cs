@@ -1,6 +1,8 @@
 using System.Linq.Expressions;
 using System.Reflection;
+using LinqToDB.Data;
 using LinqToDB.Mapping;
+using LinqToDB.SqlQuery;
 using MessagePack;
 using NodaTime;
 
@@ -177,6 +179,8 @@ public sealed class StoreSchema {
 
     public Seq<TResult> Entities<TResult>(EntityReader<TResult> reader) => _entries.Map(entry => entry.Accept(reader));
 
+    public Option<Seq<SchemaSpec<T>>> Specs<T>() where T : class => _entries.Choose(static entry => entry is Entry<T> held ? Some(held.Specs) : None).Head;
+
     public static Op<Seq<SchemaStep>> Reconcile(SchemaMode mode)
         => new Planned<Seq<SchemaStep>>(Idempotent: true, (target, scope) => Fault.Unless(scope.IsNone, DataReason.Unsupported, (Mode: mode, Scope: scope)).Bind(_ => target.Reconcile(mode)));
 
@@ -252,6 +256,21 @@ public sealed class StoreSchema {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class StoreMapping {
+    extension(EntityDescriptor entity) {
+        public Seq<ColumnDescriptor> PrimaryKey => toSeq(entity.Columns.Where(static column => column.IsPrimaryKey).OrderBy(static column => column.PrimaryKeyOrder)).Strict();
+
+        public Fin<ColumnDescriptor> Described(string member) => Optional(entity[member]).ToFin(Fault.Of(DataReason.Invalid, (Row: entity.ObjectType, Column: member)));
+    }
+
+    extension(MappingSchema mapping) {
+        public MappingSchema Stored<TValue, TBound, TRead>(SqlDataType type, Func<TValue, TBound> bind, Func<TRead, TValue> read)
+            => fun(() => mapping.AddScalarType(typeof(TValue), type))().Return(() => mapping
+                .SetConverter(read)
+                .SetConverter<TValue, DataParameter>(value => new DataParameter(name: null, bind(value), type.Type.DataType)));
+    }
+}
 
 public static class SchemaSpec {
     public static SchemaSpec<T> ForeignKey<T, TTarget>(string name, Seq<(ColumnRef<T> From, ColumnRef<TTarget> To)> columns, DeleteAction onDelete = DeleteAction.Restrict,

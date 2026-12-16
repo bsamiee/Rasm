@@ -13,30 +13,93 @@ namespace Rasm.Data.Server.Caching;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum KeyFamily {
-    Value,
-    Document,
-    Entry,
-    Tag,
+[SmartEnum<string>]
+internal sealed partial class KeyFamily {
+    public static readonly KeyFamily Value = new("kv");
+    public static readonly KeyFamily Document = new("doc");
+    public static readonly KeyFamily Entry = new("cache");
+    public static readonly KeyFamily Tag = new("tag");
+
+    internal string Of(string space, string key) => string.Join(':', Key, Uri.EscapeDataString(space), key);
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+internal closed record Cell(KeyFamily Family, string Space, string Key) {
+    internal const string RevisionField = "revision";
+
+    internal static readonly RedisValue[] s_stamp = [RevisionField, "at", "bytes", "version"];
+    private static readonly RedisValue[] s_document = [.. s_stamp, "codec", "content"];
+
+    internal string Stored => Family.Of(Space, Key);
+
+    internal sealed record Value(string Space, string Key) : Cell(KeyFamily.Value, Space, Key);
+
+    internal sealed record Document(string Space, string Key) : Cell(KeyFamily.Document, Space, Key);
+
+    internal Task<RedisValue[]> Fetched(IDatabaseAsync through)
+        => this switch {
+            Value => through.StringGetAsync(Stored).Map(static held => (RedisValue[])[held]),
+            Document => through.HashGetAsync(Stored, s_document),
+        };
+
+    internal Task<bool> Sent(IDatabaseAsync through, Option<(RedisValue[] Fields, Expiration Expiry)> content, When native)
+        => content.Match(
+            Some: put => this switch {
+                Value => through.StringSetAsync(Stored, put.Fields[0], put.Expiry, native),
+                Document => through
+                    .HashFieldSetAndSetExpiryAsync(Stored, [.. s_document.Zip(put.Fields, static (name, value) => new HashEntry(name, value))], when: native)
+                    .Map(static wrote => (bool)wrote),
+            },
+            None: () => through.KeyDeleteAsync(Stored));
+
+    internal Condition Unchanged(RedisValue[] held)
+        => held[0].IsNull
+            ? Condition.KeyNotExists(Stored)
+            : this switch {
+                Value => Condition.StringEqual(Stored, held[0]),
+                Document => Condition.HashEqual(Stored, RevisionField, held[0]),
+            };
+
+    internal Fin<Option<Revision>> Revised(RedisValue[] held)
+        => this switch {
+            Value => Unsealed(held[0]).Map(static found => found.Map(static row => row.Revision)),
+            Document => Optional((string?)held[0]).Traverse(Revision.From).As(),
+        };
+
+    // --- [CONTENT]
+
+    private const byte Mark = (byte)':';
+
+    internal static RedisValue Sealed(Revision revision, EncodedBytes content)
+        => (byte[])[.. Encoding.UTF8.GetBytes(content.Kind.Key), Mark, .. Encoding.UTF8.GetBytes(revision.To()), Mark, .. content.Bytes.Span];
+
+    internal static Fin<Option<(EncodedBytes Value, Revision Revision)>> Unsealed(RedisValue held)
+        => (ReadOnlyMemory<byte>)held switch {
+            _ when held.IsNull => Option<(EncodedBytes Value, Revision Revision)>.None,
+            var bytes when bytes.Span.IndexOf(Mark) is >= 0 and var named
+                && bytes.Span[(named + 1)..].IndexOf(Mark) is > 0 and var stamped
+                && CodecKind.TryGet(Encoding.UTF8.GetString(bytes.Span[..named]), out CodecKind? kind)
+                => Revision
+                    .From(Encoding.UTF8.GetString(bytes.Span.Slice(named + 1, stamped)))
+                    .Map(revision => Some((new EncodedBytes(kind, bytes[(named + stamped + 2)..]), revision))),
+            var bytes => Fault.Of(DataReason.Corrupt, (Stored: typeof(EncodedBytes), bytes.Length)),
+        };
+}
 
 internal closed record CommandScope(IDatabaseAsync Target) {
     internal sealed record Direct(IDatabase Database) : CommandScope(Database);
 
     internal sealed record Batch(IBatch Pending) : CommandScope(Pending);
 
-    internal sealed record Transaction(ITransaction Pending, Atom<Seq<(ConditionResult Held, Error Unmet)>> Guards, Atom<bool> Sent) : CommandScope(Pending);
+    internal sealed record Transaction(ITransaction Pending) : CommandScope(Pending) {
+        internal Atom<HashMap<Cell, RedisValue[]>> Cells { get; } = Atom(HashMap<Cell, RedisValue[]>());
 
-    internal Fin<Unit> Answerable
-        => this switch {
-            Transaction { Sent.Value: false } => Fault.Of(DataReason.Unsupported, (Engine: typeof(ValkeyInterpreter), Read: typeof(ITransaction))),
-            Direct or Batch or Transaction => unit,
-        };
+        internal Atom<Seq<(ConditionResult Held, Error Moved)>> Guards { get; } = Atom(Seq<(ConditionResult Held, Error Moved)>());
+
+        internal Atom<Seq<Task>> Queued { get; } = Atom(Seq<Task>());
+    }
 }
-
-internal sealed record WriteGuard(RedisKey Stored, When Native, params Seq<(Condition Rule, DataReason Unmet)> Conditions);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -54,8 +117,8 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
 
     private static IO<TResult> Sent<TResult>(Func<Task<TResult>> command) => IO.liftAsync(command).MapFail(Faulted);
 
-    private IO<IO<TResult>> Staged<TStaged, TResult>(IO<Task<TStaged>> stage, Func<TStaged, IO<TResult>> read)
-        => stage.MapFail(Faulted).Map(staged => IO.lift(Fin<Unit> () => commands.Answerable).Bind(_ => IO.liftAsync(env => staged.WaitAsync(env.Token))).Bind(read).MapFail(Faulted));
+    private static IO<IO<TResult>> Staged<TStaged, TResult>(IO<Task<TStaged>> stage, Func<TStaged, IO<TResult>> read)
+        => stage.MapFail(Faulted).Map(staged => IO.liftAsync(env => staged.WaitAsync(env.Token)).Bind(read).MapFail(Faulted));
 
     // --- [SCOPES]
 
@@ -79,125 +142,163 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
     private ValkeyInterpreter Within(CommandScope scope) => new(Now, address, connection, database, scope);
 
     private IO<TResult> Transacted<TResult>(Func<ValkeyInterpreter, Fin<IO<IO<TResult>>>> plan)
-        => from open in IO.lift(() => new CommandScope.Transaction(database.CreateTransaction(), Atom(Seq<(ConditionResult Held, Error Unmet)>()), Atom(value: false)))
+        => from open in IO.lift(() => new CommandScope.Transaction(database.CreateTransaction()))
            from read in IO.lift(() => plan(Within(open))).Flatten()
-           from sending in open.Sent.SwapIO(static _ => true)
            from committed in Sent(() => open.Pending.ExecuteAsync())
-           from value in committed
-               ? read
-               : read
-                   .Bind(static _ => IO.fail<TResult>(Errors.Cancelled))
-                   .MapFail(error => error.Is(Errors.Cancelled)
-                       ? open.Guards.Value.Find(static guard => !guard.Held.WasSatisfied).Map(static guard => guard.Unmet).IfNone(() => Fault.Of(DataReason.Conflict, typeof(ITransaction)))
-                       : error)
+           let guards = open.Guards.Value
+           from settled in Sent(() => Task.WhenAll(open.Queued.Value).ToUnit())
+               .Bind(done => committed ? IO.pure(done) : IO.fail<Unit>(Errors.Cancelled))
+               .MapFail(error => error.Is(Errors.Cancelled)
+                   ? (guards.Find(static guard => !guard.Held.WasSatisfied) || (guards.Count is 1 ? guards.Head : None))
+                       .Map(static guard => guard.Moved)
+                       .IfNone(static () => Fault.Of(DataReason.Contended, typeof(ITransaction)))
+                   : error)
+           from value in read
            select value;
 
-    // --- [WRITES]
+    private IO<RedisValue[]> Held(CommandScope.Transaction open, Cell cell, DataReason moved)
+        => IO.lift(() => open.Cells.Value.Find(cell)).Bind(seen => seen.Match(
+            Some: static held => IO.pure(held),
+            None: () => from held in Sent(() => cell.Fetched(database))
+                        from guard in IO.lift(() => open.Pending.AddCondition(cell.Unchanged(held)))
+                        from guarded in open.Guards.SwapIO(guards => guards.Add((guard, Fault.Of(moved, (cell.Space, cell.Key)))))
+                        from kept in open.Cells.SwapIO(cells => cells.AddOrUpdate(cell, held))
+                        select held));
 
-    private Fin<IO<IO<TResult>>> Written<TResult>(KeyFamily family, string space, string key, ChangeKind kind, Option<Precondition> when,
-        Func<IDatabaseAsync, RedisKey, When, IO<Task<(bool Wrote, TResult Answer)>>> write)
-        => (Serving<ValkeyMode.DurableKeyValue>(), Guarded(family, Key(family, space, key), kind, when))
-            .Apply((_, guard) => (commands, guard) switch {
-                (CommandScope.Transaction open, _) => Staged(
-                    from held in IO.lift(() => guard.Conditions
-                        .Map(row => (Held: open.Pending.AddCondition(row.Rule), Unmet: (Error)Fault.Of(row.Unmet, (Space: space, Key: key))))
-                        .Strict())
-                    from guards in open.Guards.SwapIO(rows => rows + held)
-                    from sent in write(open.Target, guard.Stored, When.Always)
-                    from noticed in Noticed(open.Target, space, key, kind)
-                    select sent,
-                    static held => IO.pure(held.Answer)),
-                (CommandScope.Direct, { Native: When.Always, Conditions.IsEmpty: false })
-                    => Transacted(own => own.Written(family, space, key, kind, when, write)).Map(static answer => IO.pure(answer)),
-                (CommandScope.Direct or CommandScope.Batch, _) => Staged(
-                    write(commands.Target, guard.Stored, guard.Native),
-                    held => from met in guard.Conditions.Filter(_ => !held.Wrote).Traverse(row => IO.fail<Unit>(Fault.Of(row.Unmet, (Space: space, Key: key)))).As()
-                            from noticed in iff(held.Wrote, Noticed(database, space, key, kind), IO.pure(unit))
-                            select held.Answer),
-            })
+    // --- [CELLS]
+
+    private Fin<IO<IO<TResult>>> Read<TResult>(Cell cell, Func<RedisValue[], Fin<TResult>> read)
+        => Serving<ValkeyMode.DurableKeyValue>().Map(_ => commands switch {
+            CommandScope.Transaction open => Held(open, cell, DataReason.Contended).Bind(held => IO.lift(read(held))).Map(static answer => IO.pure(answer)),
+            CommandScope.Direct or CommandScope.Batch => Staged(IO.lift(() => cell.Fetched(commands.Target)), held => IO.lift(read(held))),
+        });
+
+    private Fin<IO<IO<Revision>>> Put(Cell cell, EncodedBytes content, Option<int> version, Expiration expiry, Option<Precondition> when, Func<Revision, long, RedisValue[]> fields)
+        => Writable(when).Map(_ =>
+            from at in Now
+            let revision = Stamped(at, content, version)
+            from read in Written(cell, Some((Fields: fields(revision, at.ToUnixTimeTicks()), Expiry: expiry)), when)
+            select read.Map(_ => revision));
+
+    private Fin<Unit> Writable(Option<Precondition> when)
+        => (Serving<ValkeyMode.DurableKeyValue>(),
+                Fault.Unless(
+                    when.ForAll(stated => (stated, commands) is not ((Precondition.AtVersion, _) or (Precondition.Matching, CommandScope.Batch))),
+                    DataReason.Unsupported,
+                    (Engine: typeof(ValkeyInterpreter), When: when)))
+            .Apply(static (_, _) => unit)
             .As();
 
-    private Fin<WriteGuard> Guarded(KeyFamily family, RedisKey stored, ChangeKind kind, Option<Precondition> when)
-        => when
-            .Map(Fin<WriteGuard> (stated) => (stated, family, kind, commands) switch {
-                (Precondition.Absent, _, ChangeKind.Upserted, _) => new WriteGuard(stored, When.NotExists, (Condition.KeyNotExists(stored), DataReason.Taken)),
-                (Precondition.Absent, _, _, _) => Fault.Of(DataReason.Invalid, (Change: kind, When: stated)),
-                (Precondition.Exists, _, _, _) => new WriteGuard(stored, When.Exists, (Condition.KeyExists(stored), DataReason.NotFound)),
-                (Precondition.Matching { Revision: var revision }, KeyFamily.Document, _, CommandScope.Direct or CommandScope.Transaction) => new WriteGuard(
-                    stored,
-                    When.Always,
-                    (Condition.KeyExists(stored), DataReason.NotFound),
-                    (Condition.HashEqual(stored, RevisionField, revision.To()), DataReason.Conflict)),
-                (Precondition.Matching or Precondition.AtVersion, _, _, _) => Fault.Of(DataReason.Unsupported, (Engine: typeof(ValkeyInterpreter), Family: family, When: stated)),
-            })
-            .IfNone(new WriteGuard(stored, When.Always));
+    private IO<IO<bool>> Written(Cell cell, Option<(RedisValue[] Fields, Expiration Expiry)> content, Option<Precondition> when)
+        => (commands, when.Exists(static stated => stated is Precondition.Matching)) switch {
+            (CommandScope.Transaction open, _) => Queued(open, cell, content, when).Map(static wrote => IO.pure(wrote)),
+            (CommandScope.Direct, true) => Transacted(own => Fin.Succ(own.Written(cell, content, when))).Map(static wrote => IO.pure(wrote)),
+            (CommandScope.Direct or CommandScope.Batch, _) => Staged(
+                IO.lift(() => cell.Sent(commands.Target, content, when.Map(static stated => stated is Precondition.Absent ? When.NotExists : When.Exists).IfNone(When.Always))),
+                wrote => from met in when
+                             .Filter(_ => !wrote)
+                             .Traverse(stated => IO.fail<Unit>(Fault.Of(stated is Precondition.Absent ? DataReason.Taken : DataReason.NotFound, (cell.Space, cell.Key))))
+                             .As()
+                         from noticed in iff(wrote, Noticed(database, cell, content.IsSome ? ChangeKind.Upserted : ChangeKind.Deleted), IO.pure(unit))
+                         select wrote),
+        };
 
-    private Fin<IO<IO<bool>>> Deleted(KeyFamily family, string space, string key, Option<Precondition> when)
-        => Written(family, space, key, ChangeKind.Deleted, when, static (through, stored, _) => IO.lift(() => through.KeyDeleteAsync(stored).Map(static gone => (gone, gone))));
+    private IO<bool> Queued(CommandScope.Transaction open, Cell cell, Option<(RedisValue[] Fields, Expiration Expiry)> content, Option<Precondition> when)
+        => from held in when.IsNone && content.IsSome
+               ? IO.pure<RedisValue[]>([RedisValue.Null])
+               : Held(open, cell, when.Map(static stated => stated switch {
+                   Precondition.Absent => DataReason.Taken,
+                   Precondition.Matching => DataReason.Conflict,
+                   Precondition.Exists or Precondition.AtVersion => DataReason.Contended,
+               }).IfNone(DataReason.Contended))
+           from met in IO.lift(when.Traverse(stated => cell.Revised(held).Bind(revision => stated.Met(revision, (cell.Space, cell.Key)))).As())
+           let wrote = content.IsSome || !held[0].IsNull
+           from sent in IO.lift(() => cell.Sent(open.Pending, content, When.Always))
+           from queued in open.Queued.SwapIO(tasks => tasks.Add(sent))
+           from kept in open.Cells.SwapIO(cells => cells.AddOrUpdate(cell, content.Map(static put => put.Fields).IfNone([RedisValue.Null])))
+           from noticed in iff(wrote, Noticed(open.Pending, cell, content.IsSome ? ChangeKind.Upserted : ChangeKind.Deleted), IO.pure(unit))
+           select wrote;
 
-    private static IO<Unit> Noticed(IDatabaseAsync through, string channel, string key, ChangeKind kind)
-        => IO.lift(() => ignore(through.PublishAsync(RedisChannel.Literal(channel), NoticePayload.Encoded(key, kind), CommandFlags.FireAndForget)));
+    private static IO<Unit> Noticed(IDatabaseAsync through, Cell cell, ChangeKind kind)
+        => IO.lift(() => ignore(through.PublishAsync(RedisChannel.Literal(cell.Space), NoticePayload.Encoded(cell.Key, kind), CommandFlags.FireAndForget)));
+
+    private static Revision Stamped(Instant at, EncodedBytes content, Option<int> version)
+        => Revision.Create(ContentKeys
+            .Of(content.Kind.Key, hash => hash.Integer(at.ToUnixTimeTicks()).Integer(version.IfNone(-1)).Bytes(content.Bytes.Span))
+            .ToString("x32", CultureInfo.InvariantCulture));
+
+    [GeneratedRegex(@"[*?\[\]\\]")]
+    private static partial Regex Glob { get; }
+
+    private IO<Seq<string>> Scanned(Func<string, Cell> cell, Page page) {
+        string root = address.KeyPrefix + cell("").Stored;
+        return from found in toSeq(connection.Multiplexer.GetServers())
+                   .Filter(static server => !server.IsReplica)
+                   .Traverse(server => IO.liftVAsync(env => server
+                       .KeysAsync(pattern: $"{Glob.Replace(page.Prefix.Fold(root, string.Concat), @"\$0")}*")
+                       .ToArrayAsync(env.Token)))
+                   .As()
+               from cells in IO.lift(() => commands is CommandScope.Transaction open ? open.Cells.Value : HashMap<Cell, RedisValue[]>())
+               select page.Over(
+                   (found.Bind(static keys => toSeq(keys)).Map(held => held.ToString()[root.Length..])
+                           + toSeq(cells.Keys).Filter(own => own == cell(own.Key)).Map(static own => own.Key))
+                       .Distinct()
+                       .Filter(key => cells.Find(cell(key)).ForAll(static held => !held[0].IsNull)),
+                   identity);
+    }
 
     // --- [VALUES]
 
-    protected override Fin<IO<IO<Option<EncodedBytes>>>> GetValue(string keyspace, string key)
-        => Serving<ValkeyMode.DurableKeyValue>().Map(_ => Staged(
-            IO.lift(() => commands.Target.StringGetAsync(Key(KeyFamily.Value, keyspace, key))),
-            static held => IO.lift(Unsealed(held))));
+    protected override Fin<IO<IO<Option<(EncodedBytes Value, Revision Revision)>>>> GetValue(string keyspace, string key)
+        => Read(new Cell.Value(keyspace, key), static held => Cell.Unsealed(held[0]));
 
-    protected override Fin<IO<IO<Unit>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
-        => Written(KeyFamily.Value, keyspace, key, ChangeKind.Upserted, when, (through, stored, native) => IO.lift(() => through
-            .StringSetAsync(stored, Sealed(value), expiry.Map(static span => new Expiration(span.ToTimeSpan())).IfNone(Expiration.Default), native)
-            .Map(static wrote => (wrote, unit))));
+    protected override Fin<IO<IO<Revision>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
+        => Put(
+            new Cell.Value(keyspace, key),
+            value,
+            None,
+            expiry.Map(static span => new Expiration(span.ToTimeSpan())).IfNone(Expiration.Default),
+            when,
+            (revision, _) => [Cell.Sealed(revision, value)]);
 
-    protected override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when) => Deleted(KeyFamily.Value, keyspace, key, when);
+    protected override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when)
+        => Writable(when).Map(_ => Written(new Cell.Value(keyspace, key), None, when));
 
-    protected override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Option<string> prefix, Option<int> limit)
-        => Serving<ValkeyMode.DurableKeyValue>().Map(_ => Scanned(KeyFamily.Value, keyspace, prefix, limit).MapFail(Faulted).Map(static keys => IO.pure(keys)));
+    protected override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Page page)
+        => Serving<ValkeyMode.DurableKeyValue>().Map(_ => Scanned(key => new Cell.Value(keyspace, key), page).MapFail(Faulted).Map(static keys => IO.pure(keys)));
 
     // --- [DOCUMENTS]
 
-    private const string RevisionField = "revision";
-
-    private static readonly RedisValue[] s_stamp = [RevisionField, "at", "bytes", "version"];
-    private static readonly RedisValue[] s_document = [.. s_stamp, "codec", "content"];
-
     protected override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key)
-        => Serving<ValkeyMode.DurableKeyValue>().Map(_ => Staged(
-            IO.lift(() => commands.Target.HashGetAsync(Key(KeyFamily.Document, collection, key), s_document)),
-            fields => IO.lift(Opened<EncodedBytes>(
-                key,
-                fields,
-                fields is [.., var codec, var content] && (string?)codec is { } name && CodecKind.TryGet(name, out CodecKind? kind)
-                    ? new EncodedBytes(kind, content)
-                    : Fault.Of(DataReason.Corrupt, (Collection: collection, Key: key))))));
+        => Read(new Cell.Document(collection, key), fields => Opened<EncodedBytes>(
+            key,
+            fields,
+            fields is [.., var codec, var content] && (string?)codec is { } name && CodecKind.TryGet(name, out CodecKind? kind)
+                ? new EncodedBytes(kind, content)
+                : Fault.Of(DataReason.Corrupt, (Collection: collection, Key: key))));
 
     protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
-        => Written(KeyFamily.Document, collection, key, ChangeKind.Upserted, when, (through, stored, native) =>
-            from at in Now
-            let ticks = at.ToUnixTimeTicks()
-            let revision = Revision.Create(ContentKeys
-                .Of(content.Kind.Key, hash => hash.Integer(ticks).Integer(version.IfNone(-1)).Bytes(content.Bytes.Span))
-                .ToString("x32", CultureInfo.InvariantCulture))
-            from sent in IO.lift(() => through.HashFieldSetAndSetExpiryAsync(
-                stored,
-                [
-                    .. s_document.Zip(
-                        [revision.To(), ticks, content.Bytes.Length, version.Map(static held => (RedisValue)held).IfNone(RedisValue.EmptyString), content.Kind.Key, content.Bytes],
-                        static (name, value) => new HashEntry(name, value)),
-                ],
-                when: native))
-            select sent.Map(wrote => ((bool)wrote, revision)));
+        => Put(
+            new Cell.Document(collection, key),
+            content,
+            version,
+            Expiration.Default,
+            when,
+            (revision, ticks) => [
+                revision.To(), ticks, content.Bytes.Length, version.Map(static held => (RedisValue)held).IfNone(RedisValue.EmptyString), content.Kind.Key, content.Bytes,
+            ]);
 
-    protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when) => Deleted(KeyFamily.Document, collection, key, when);
+    protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when)
+        => Writable(when).Map(_ => Written(new Cell.Document(collection, key), None, when));
 
-    protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Option<string> prefix, Option<int> limit)
+    protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page)
         => Serving<ValkeyMode.DurableKeyValue>().Map(_ => (
-                from keys in Scanned(KeyFamily.Document, collection, prefix, limit)
-                from found in keys
-                    .Traverse(key => IO.liftAsync(() => database.HashGetAsync(Key(KeyFamily.Document, collection, key), s_stamp)).Bind(fields => IO.lift(Opened(key, fields, Fin.Succ(unit)))))
-                    .As()
-                select found.Somes())
+                from keys in Scanned(key => new Cell.Document(collection, key), page)
+                from found in commands is CommandScope.Transaction open
+                    ? keys.MapM(key => Held(open, new Cell.Document(collection, key), DataReason.Contended))
+                    : keys.Traverse(key => IO.liftAsync(() => database.HashGetAsync(KeyFamily.Document.Of(collection, key), Cell.s_stamp))).As()
+                from listed in IO.lift(keys.Zip(found).Traverse(static row => Opened(row.First, row.Second, Fin.Succ(unit))).As())
+                select listed.Somes())
             .MapFail(Faulted)
             .Map(static listed => IO.pure(listed)));
 
@@ -238,45 +339,53 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
 
     protected override Fin<IO<IO<Unit>>> EvictKey(string region, string key)
         => Serving<ValkeyMode.Cache>().Map(_ => Staged(
-            IO.lift(() => commands.Target.KeyDeleteAsync(Key(KeyFamily.Entry, region, key))),
+            IO.lift(() => commands.Target.KeyDeleteAsync(KeyFamily.Entry.Of(region, key))),
             static _ => IO.pure(unit)));
 
     protected override Fin<IO<IO<Unit>>> EvictTag(string region, string tag)
         => Serving<ValkeyMode.Cache>().Map(_ => Staged(
-            IO.liftVAsync(env => database.HashScanNoValuesAsync(Key(KeyFamily.Tag, region, tag)).ToArrayAsync(env.Token))
+            IO.liftVAsync(env => database.HashScanNoValuesAsync(KeyFamily.Tag.Of(region, tag)).ToArrayAsync(env.Token))
                 .Map(members => Task.WhenAll(members.SelectMany(member => Seq(
-                    commands.Target.KeyDeleteAsync(Key(KeyFamily.Entry, region, member.ToString())),
-                    commands.Target.HashDeleteAsync(Key(KeyFamily.Tag, region, tag), member))))),
+                    commands.Target.KeyDeleteAsync(KeyFamily.Entry.Of(region, member.ToString())),
+                    commands.Target.HashDeleteAsync(KeyFamily.Tag.Of(region, tag), member))))),
             static _ => IO.pure(unit)));
 
     private readonly Atom<HashMap<string, Microsoft.VisualStudio.Threading.AsyncLazy<RedisValue>>> _misses = Atom(HashMap<string, Microsoft.VisualStudio.Threading.AsyncLazy<RedisValue>>());
 
     private IO<TValue> Cached<TValue>(string region, string key, Func<IO<TValue>> factory, StoreCodec<TValue> codec, Option<TimeSpan> duration, Seq<string> tags)
-        => Sent(() => database.StringGetAsync(Key(KeyFamily.Entry, region, key))).Bind(held => Unsealed(held).ToOption().Flatten().Bind(found => codec.Decode(found).ToOption()).Match(
-            Some: static found => IO.pure(found),
-            None: () => Filled(
-                    Key(KeyFamily.Entry, region, key),
+        => Sent(() => database.StringGetAsync(KeyFamily.Entry.Of(region, key))).Bind((RedisValue held) => Decoded(held, codec, (region, key)).Match(
+            Succ: static found => IO.pure(found),
+            Fail: _ => Filled(
+                    KeyFamily.Entry.Of(region, key),
                     from made in factory()
                     from encoded in IO.lift(codec.Encode(made))
+                    from at in Now
+                    let fresh = Cell.Sealed(Stamped(at, encoded, None), encoded)
                     from tagged in Sent(() => Task.WhenAll(tags.Map(tag => database.HashFieldSetAndSetExpiryAsync(
-                        Key(KeyFamily.Tag, region, tag),
+                        KeyFamily.Tag.Of(region, tag),
                         key,
                         RedisValue.EmptyString,
                         duration.ToNullable()))))
                     from present in Sent(() => database.StringSetAndGetAsync(
-                        Key(KeyFamily.Entry, region, key),
-                        Sealed(encoded),
+                        KeyFamily.Entry.Of(region, key),
+                        fresh,
                         duration.ToNullable(),
                         when: held.IsNull ? When.NotExists : When.Always))
-                    select held.IsNull && !present.IsNull ? present : Sealed(encoded))
-                .Bind(IO<TValue> (RedisValue filled) => IO.lift(Unsealed(filled).Bind(Fin<TValue> (Option<EncodedBytes> found) => found.ToFin(Fault.Of(DataReason.Corrupt, (Region: region, Key: key))).Bind(codec.Decode))))));
+                    select held.IsNull && !present.IsNull ? present : fresh)
+                .Bind(filled => IO.lift(Decoded(filled, codec, (region, key))))));
+
+    private static Fin<TValue> Decoded<TValue>(RedisValue held, StoreCodec<TValue> codec, (string Region, string Key) entry)
+        => from found in Cell.Unsealed(held)
+           from row in found.ToFin(Fault.Of(DataReason.Corrupt, entry))
+           from value in codec.Decode(row.Value)
+           select value;
 
     private IO<RedisValue> Filled(string entry, IO<RedisValue> fill)
-        => IO.lift(env => _misses.Swap(held => held.ContainsKey(entry)
+        => IO.lift((EnvIO env) => _misses.Swap((HashMap<string, Microsoft.VisualStudio.Threading.AsyncLazy<RedisValue>> held) => held.ContainsKey(entry)
                 ? held
                 : held.Add(entry, new Microsoft.VisualStudio.Threading.AsyncLazy<RedisValue>(() => fill.RunAsync(env).AsTask(), joinableTaskFactory: null)))[entry])
-            .Bind(pending => IO.liftAsync(env => pending.GetValueAsync(env.Token))
-                .Ensuring(IO.lift(() => _misses.Swap(held => held.Find(entry).Exists(current => ReferenceEquals(current, pending)) ? held.Remove(entry) : held))));
+            .Bind(pending => IO.liftAsync((EnvIO env) => pending.GetValueAsync(env.Token))
+                .Ensuring(IO.lift(() => _misses.Swap((HashMap<string, Microsoft.VisualStudio.Threading.AsyncLazy<RedisValue>> held) => held.Find(entry).Exists(current => ReferenceEquals(current, pending)) ? held.Remove(entry) : held))));
 
     // --- [NOTICES]
 
@@ -300,55 +409,13 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
             .Filter(notice => NoticePayload.Passes(notice, prefix))));
 
     protected override Fin<IO<IO<Option<long>>>> Publish(string channel, string message)
-        => Staged(
-            IO.lift(() => commands.Target.PublishAsync(RedisChannel.Literal(channel), message)),
-            static count => IO.pure(Some(count)));
-
-    // --- [KEYS]
-
-    [GeneratedRegex(@"[*?\[\]\\]")]
-    private static partial Regex Glob { get; }
-
-    private static string Key(KeyFamily family, string space, string key)
-        => string.Join(
-            ':',
-            family switch {
-                KeyFamily.Value => "kv",
-                KeyFamily.Document => "doc",
-                KeyFamily.Entry => "cache",
-                KeyFamily.Tag => "tag",
-            },
-            Uri.EscapeDataString(space),
-            key);
-
-    private IO<Seq<string>> Scanned(KeyFamily family, string space, Option<string> prefix, Option<int> limit) {
-        string root = address.KeyPrefix + Key(family, space, "");
-        return toSeq(connection.Multiplexer.GetServers())
-            .Filter(static server => !server.IsReplica)
-            .Traverse(server => IO.liftVAsync(env => server
-                .KeysAsync(pattern: $"{Glob.Replace(prefix.Fold(root, string.Concat), @"\$0")}*")
-                .ToArrayAsync(env.Token)))
-            .As()
-            .Map(found => toSeq(found
-                .Bind(static keys => toSeq(keys))
-                .Map(held => held.ToString()[root.Length..])
-                .Distinct()
-                .Order(StringComparer.Ordinal)
-                .Take(limit.IfNone(int.MaxValue))));
-    }
-
-    // --- [CONTENT]
-
-    private const byte Mark = (byte)':';
-
-    private static RedisValue Sealed(EncodedBytes content) => (byte[])[.. Encoding.UTF8.GetBytes(content.Kind.Key), Mark, .. content.Bytes.Span];
-
-    private static Fin<Option<EncodedBytes>> Unsealed(RedisValue held)
-        => (ReadOnlyMemory<byte>)held switch {
-            _ when held.IsNull => Option<EncodedBytes>.None,
-            var bytes when bytes.Span.IndexOf(Mark) is >= 0 and var mark && CodecKind.TryGet(Encoding.UTF8.GetString(bytes.Span[..mark]), out CodecKind? kind)
-                => Some(new EncodedBytes(kind, bytes[(mark + 1)..])),
-            var bytes => Fault.Of(DataReason.Corrupt, (Stored: typeof(EncodedBytes), bytes.Length)),
+        => commands switch {
+            CommandScope.Transaction open => IO.lift(() => open.Pending.PublishAsync(RedisChannel.Literal(channel), message))
+                .Bind(sent => open.Queued.SwapIO(tasks => tasks.Add(sent)))
+                .Map(static _ => IO.pure(Option<long>.None)),
+            CommandScope.Direct or CommandScope.Batch => Staged(
+                IO.lift(() => commands.Target.PublishAsync(RedisChannel.Literal(channel), message)),
+                static count => IO.pure(Some(count))),
         };
 
     // --- [FAULTS]

@@ -200,7 +200,7 @@ internal static class ClickHouseTypes {
         => schema => fun(() => schema.AddScalarType(type.SystemType, new SqlDataType(type)))().Return(() => schema);
 
     private static Func<MappingSchema, MappingSchema> Stored<TValue, TBound, TRead>(DataType kind, string name, Func<TValue, TBound> bind, Func<TRead, TValue> read)
-        => schema => Scalar(new DbDataType(typeof(TValue), kind, name))(schema).SetConverter(read).SetConverter<TValue, DataParameter>(value => new DataParameter(name: null, bind(value), kind));
+        => schema => schema.Stored(new SqlDataType(new DbDataType(typeof(TValue), kind, name)), bind, read);
 }
 
 internal static class ClickHouseSchema {

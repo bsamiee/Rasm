@@ -123,15 +123,13 @@ public sealed partial record SearchQuery(string Input, Seq<string> Scopes, Seq<S
            from _ in guard<Error>(!parts.Lefts.IsEmpty || !parts.Rights.IsEmpty, () => Fault.Of(DataReason.Invalid, input))
            select new SearchQuery(input, parts.Lefts.Distinct(), parts.Rights);
 
+    internal Seq<(string Text, bool IsPhrase, bool IsExcluded)> Lexemes => Terms.Bind(Lexed);
+
     public Seq<System.Range> Highlight(string text) {
         Seq<(string Text, int Start, int End)> tokens = Tokens(text);
-        return Terms
-            .Choose(static term => term switch {
-                SearchTerm.Word { Text: var word } => Some(word),
-                SearchTerm.Phrase { Text: var phrase } => Some(phrase),
-                SearchTerm.Field or SearchTerm.Flag or SearchTerm.Negated => Option<string>.None,
-            })
-            .Map(static needle => Tokens(needle).Map(static token => token.Text))
+        return Lexemes
+            .Filter(static lexeme => !lexeme.IsExcluded)
+            .Map(static lexeme => Tokens(lexeme.Text).Map(static token => token.Text))
             .Filter(static needle => !needle.IsEmpty)
             .Bind(needle => toSeq(Enumerable.Range(0, int.Max(0, tokens.Count - needle.Count + 1)))
                 .Filter(at => needle.Map((token, offset) => tokens[at + offset].Text.StartsWith(token, StringComparison.Ordinal)).ForAll(static matched => matched))
@@ -150,6 +148,14 @@ public sealed partial record SearchQuery(string Input, Seq<string> Scopes, Seq<S
                parts.Rights.Exists(static term => term is SearchTerm.Word or SearchTerm.Phrase),
                () => Fault.Of(DataReason.Invalid, (Row: typeof(T), Query: Input)))
            select (Text: this with { Terms = parts.Rights }, Where: parts.Lefts);
+
+    private static Seq<(string Text, bool IsPhrase, bool IsExcluded)> Lexed(SearchTerm term)
+        => term switch {
+            SearchTerm.Word { Text: var word } => [(word, false, false)],
+            SearchTerm.Phrase { Text: var phrase } => [(phrase, true, false)],
+            SearchTerm.Negated { Inner: var inner } => Lexed(inner).Map(static held => held with { IsExcluded = !held.IsExcluded }),
+            SearchTerm.Field or SearchTerm.Flag => [],
+        };
 
     private static Parser<SearchTerm> Spanned<TValue>(Parser<TValue> parser, Func<TValue, System.Range, SearchTerm> term)
         => Prim.attempt(
