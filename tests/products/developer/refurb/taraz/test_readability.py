@@ -426,9 +426,12 @@ REPAIRS = frozendict(
 
 
 def test_only_relays_copies_cells_sentinels_discards_races_and_reexports_report(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
-    """Reports each relay, renaming import, and renaming `type` statement, each renamed copy of a definition, a conditional module cell, an `object()` sentinel, a discarded iteration, `Option`, or `Result`, an existence test before a read of the same path, and an imported `__all__` name.
+    """Reports each definition that relays, renames, or copies another, and each value nothing reads.
 
-    Ownership, deferred types, domains, shared instantiations, snapshots, copies differing in an operation, type, default, or capture, local and instance state, copies of held collections, returned iterations and results, a `Nothing`-typed call, a test whose read is deferred or redirected, and a declared export pass.
+    Reported are relays, renaming imports, and renaming `type` statements, each renamed copy of a definition, a conditional module cell, an `object()` sentinel, a discarded iteration, `Option`, or `Result`, an existence test before a read of the same path, and an imported `__all__` name.
+
+    Ownership, deferred types, domains, shared instantiations, snapshots, copies differing in an operation, type, default, or capture,
+    local and instance state, copies of held collections, returned iterations and results, a `Nothing`-typed call, a test whose read is deferred or redirected, and a declared export pass.
     """
     assert unmatched[case] == ((), ())
 

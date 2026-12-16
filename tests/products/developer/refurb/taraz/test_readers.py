@@ -278,7 +278,8 @@ def test_a_name_reports_by_the_readers_the_build_graph_gives_it(unmatched: froze
     """A name reports by the readers the build graph gives it, each message naming its kind.
 
     A function forwarding its parameters that one unit reads once reports with its callee and the unit to call it from, whatever the nesting of its read, and one read twice in its unit, one two units read, and a stage or per-element decision doing more than forward pass.
-    A public member of a private class reads as a private member, and an override, a member a subclass redeclares, a member of a protocol a parameter names where a call passes its class, a member of a class passed to an untyped callee, and a member of a host subclass or of a class with an unresolved base pass.
+    A public member of a private class reads as a private member.
+    An override, a member a subclass redeclares, a member of a protocol a parameter names where a call passes its class, a member of a class passed to an untyped callee, and a member of a host subclass or of a class with an unresolved base pass.
     An unread private function reports for deletion.
     A private name another module imports or reads through a module alias reports there, a private module's export no other file reads reports at its `__all__`, and an export read under an import alias or a public module's export passes.
     """

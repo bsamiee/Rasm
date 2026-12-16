@@ -678,7 +678,7 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 "tests/libs/python/runtime/telemetry/test_process.py" = ["banned-api"]                                                               # Cases log through third-party stdlib loggers and read the logger class the scope restores
 "tests/support/python/blender_host/bootstrap.py"      = ["import-outside-top-level", "import-private-name", "private-member-access"] # Test-env site-packages join sys.path before pytest loads, and UI timer mode drives pytest's Config lifecycle hooks
 "tests/support/python/blender_host/plugin.py"         = ["pytest-fixture-autouse"]                                                   # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown
-"tests/support/python/testing/telemetry.py"           = ["banned-api"]                                                               # The fixture restores third-party process logging and structlog configuration
+"tests/support/python/testing/telemetry.py"           = ["banned-api", "pytest-fixture-autouse"]                                     # The fixture surrounds every test and restores third-party process logging and structlog configuration
 
 # --- [LIBRARIES]
 
