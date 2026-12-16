@@ -1,4 +1,7 @@
+using Darkroom.Looks;
 using Darkroom.Queue;
+using NodaTime;
+using NodaTime.Text;
 using Rasm.Data.Files;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Commands;
@@ -17,8 +20,20 @@ namespace Darkroom.Output;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[SmartEnum<string>]
+internal sealed partial class NameField {
+    public static readonly NameField View = new(nameof(View), static (view, _, _) => Some(view));
+    public static readonly NameField Look = new(nameof(Look), static (_, look, _) => look);
+    public static readonly NameField Date = new(nameof(Date), static (_, _, date) => Some(LocalDatePattern.Iso.Format(date)));
+
+    [UseDelegateFromConstructor]
+    public partial Option<string> Text(string view, Option<string> look, LocalDate date);
+}
+
 internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Folder, Stem Stem, bool Overwrite) {
     public static OutputCapture Default { get; } = new([new OutputTarget.Png()], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
+
+    public Seq<NameField> Naming { get; init; } = [NameField.View];
 
     public FileOutput Output => new(Folder, Stem, Overwrite switch { true => FileWriteMode.Overwrite, false => FileWriteMode.CreateNew }) { Version = new OutputVersioning.Next() };
 
@@ -32,18 +47,26 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
 
     public Func<TakeFrame, IO<IterableNE<StagedFile>>> Files(EffectChain stack) => frame => Staged(FramePrint.Of(frame), stack);
 
-    public IO<Seq<(QueuedRender Print, Fin<Seq<FilePath>> Written)>> Delivered(RhinoDoc doc, EffectChain stack, Seq<QueuedRender> prints)
-        => prints.MapM(print => Delivered(doc, stack, print)
-            .Map(written => (Print: print, Written: Fin.Succ(written)))
-            .Catch(static _ => true, error => IO.pure((Print: print, Written: Fin.Fail<Seq<FilePath>>(error)))));
+    public IO<Func<string, Fin<FileOutput>>> Scoped(RhinoDoc doc, EffectChain stack)
+        => from look in Naming.Exists(static field => field == NameField.Look) switch {
+               true => LookLibrary.Of(doc).Read.Map(found => found.Head.Bind(library => library.Matching(stack)).Map(static held => held.Name)),
+               false => IO.pure(Option<string>.None),
+           }
+           from today in IO.lift(static () => DarkroomPlugIn.Clock.GetLocalNow().DateTime.ToLocalDateTime().Date)
+           select (Func<string, Fin<FileOutput>>)(view => Naming.Choose(field => field.Text(view, look, today)).Traverse(static text => NamePart.From(text)).As().Map(scope => Output with { Scope = scope }));
 
-    private IO<Seq<FilePath>> Delivered(RhinoDoc doc, EffectChain stack, QueuedRender print)
-        => (from found in KeptFrames.Find(doc, print.Id)
-            from frame in use(IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, print.Label))))
+    public IO<Seq<(QueuedRender Print, Fin<Seq<FilePath>> Written)>> Delivered(RhinoDoc doc, EffectChain stack, Seq<QueuedRender> prints)
+        => Scoped(doc, stack).Bind(named => prints.MapM(print => IO.lift(named(print.Label))
+            .Bind(output => toSeq(Range(0, print.Frames)).MapM(moment => Printed(doc, stack, output, print, moment)))
+            .Map(written => (Print: print, Written: Fin.Succ(written.Flatten())))
+            .Catch(static _ => true, error => IO.pure((Print: print, Written: Fin.Fail<Seq<FilePath>>(error))))));
+
+    private IO<Seq<FilePath>> Printed(RhinoDoc doc, EffectChain stack, FileOutput output, QueuedRender print, int moment)
+        => (from found in KeptFrames.Find(doc, print.Id, moment, KeptSize.Print)
+            from frame in use(IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, (print.Label, moment)))))
             from kept in IO.lift(frame.Print)
             from staged in Staged(kept, stack)
-            from scope in IO.lift(NamePart.From(print.Label))
-            from written in RenderFrame.Published(doc, Output with { Scope = [scope] }, toSeq(staged))
+            from written in RenderFrame.Published(doc, output, toSeq(staged).Map(file => file with { Parts = print.Series.Map(_ => NamePart.Ordinal(moment + 1)).ToSeq() + file.Parts }))
             select written.Map(static row => row.Path)).Bracket();
 
     private IO<IterableNE<StagedFile>> Staged(FramePrint print, EffectChain stack)
@@ -81,6 +104,7 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
             OutputTarget.Dng => Lifted<OutputTarget.Dng>(),
             OutputTarget.Layered => Lifted<OutputTarget.Layered>(),
             OutputTarget.Jpeg => Lifted<OutputTarget.Jpeg>(),
+            OutputTarget.GainMap => Lifted<OutputTarget.GainMap>(),
             OutputTarget.Bmp => Lifted<OutputTarget.Bmp>(),
             OutputTarget.Targa => Lifted<OutputTarget.Targa>(),
         }),
@@ -91,6 +115,14 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
             Name = "Add",
         },
         new Offer<OutputEdit, int>(static edit => toSeq(Range(1, edit.Capture.Targets.Count)), static (edit, index) => edit with { Current = index - 1 }) { Name = "Target" },
+        new Offer<OutputEdit, NameField>(static _ => toSeq(NameField.Items), static (edit, field) => edit with {
+            Capture = edit.Capture with {
+                Naming = edit.Capture.Naming.Exists(held => held == field) switch {
+                    true => edit.Capture.Naming.Filter(held => held != field),
+                    false => edit.Capture.Naming.Add(field),
+                },
+            },
+        }) { Name = "Name" },
         new Offer<OutputEdit, OutputTarget>(static _ => OutputTarget.Offered,
             static (edit, kind) => edit.Target.ToFin(Fault.Of(DarkroomReason.Missing, edit.Current)).Bind(target => edit.Edited(target.Retyped(kind)))) { Name = "Format" },
         new Update<OutputEdit>(static edit => edit.Target.ToFin(Fault.Of(DarkroomReason.Missing, edit.Current)).Map(_ => new OutputEdit(

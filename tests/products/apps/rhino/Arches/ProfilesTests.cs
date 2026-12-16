@@ -1,5 +1,4 @@
 using System.Numerics;
-using Arches.Masonry;
 using Arches.Profiles;
 using Rasm.Geometry;
 using Rhino;
@@ -39,11 +38,11 @@ public sealed class ProfilesTests {
             (ArchType.Depressed, 0.3),
             (ArchType.Tudor, 0.4)),
             static row => {
-                ArchLine.Struck line = Assert.IsType<ArchLine.Struck>(ArchShape.First(row.Type).Profile.Line(row.Rise).ThrowIfFail());
-                Assert.InRange(Complex.Abs(line.Line.Start - Strokes.Springing), 0d, RhinoMath.ZeroTolerance);
-                Assert.InRange(Complex.Abs(line.Line.End - new Complex(0d, row.Rise)), 0d, RhinoMath.ZeroTolerance);
-                Assert.All(line.Line.Arcs.Zip(line.Line.Arcs.Tail), static pair => Assert.InRange(Complex.Abs(pair.First.End - pair.Second.Start), 0d, RhinoMath.ZeroTolerance));
-                Assert.All(line.Line.Arcs, arc =>
+                ProfileLine.Struck line = Assert.IsType<ProfileLine.Struck>(ArchShape.First(row.Type).Risen(row.Rise).Profile.Line);
+                Assert.InRange(Complex.Abs(line.Half.Start - Strokes.Foot), 0d, RhinoMath.ZeroTolerance);
+                Assert.InRange(Complex.Abs(line.Half.End - new Complex(0d, row.Rise)), 0d, RhinoMath.ZeroTolerance);
+                Assert.All(line.Half.Arcs.Zip(line.Half.Arcs.Tail), static pair => Assert.InRange(Complex.Abs(pair.First.End - pair.Second.Start), 0d, RhinoMath.ZeroTolerance));
+                Assert.All(line.Half.Arcs, arc =>
                     Assert.True(double.IsFinite(arc.Circle.Radius) && arc.Circle.Radius > 0d && double.Abs(arc.Sweep) > RhinoMath.ZeroTolerance, $"{row.Type.Key}: {arc}"));
             });
 
@@ -58,30 +57,18 @@ public sealed class ProfilesTests {
             (ArchType.Multifoil, 9, ArchCrown.Pointed),
             (ArchType.Multifoil, 17, ArchCrown.Rounded)),
             static row => {
-                ArchShape shape = ArchShape.Validated(row.Type, row.Crown, row.Lobes).ThrowIfFail();
-                ArchLine.Struck line = Assert.IsType<ArchLine.Struck>(shape.Profile.Line(shape.Profile.RiseRatios.Mid).ThrowIfFail());
-                Assert.Equal((row.Lobes + 1) / 2, line.Line.Arcs.Count);
-                CircularArc enclosure = Assert.Single(line.Enclosure.Arcs);
-                Assert.InRange(Complex.Abs(enclosure.Start - Strokes.Springing), 0d, RhinoMath.ZeroTolerance);
-                Assert.All(line.Line.Arcs.Zip(line.Line.Arcs.Tail), static pair => Assert.InRange(Complex.Abs(pair.First.End - pair.Second.Start), 0d, RhinoMath.ZeroTolerance));
-                Assert.NotEqual(enclosure.Center, line.Line.Arcs[0].Center);
+                ArchProfile profile = ArchShape.Create(row.Type, row.Crown, row.Lobes, 0d).Profile;
+                ProfileLine.Struck line = Assert.IsType<ProfileLine.Struck>(profile.Line);
+                Assert.Equal((row.Lobes + 1) / 2, line.Half.Arcs.Count);
+                CircularArc enclosure = Assert.Single(profile.Arcs);
+                Assert.InRange(Complex.Abs(enclosure.Start - Strokes.Foot), 0d, RhinoMath.ZeroTolerance);
+                Assert.All(line.Half.Arcs.Zip(line.Half.Arcs.Tail), static pair => Assert.InRange(Complex.Abs(pair.First.End - pair.Second.Start), 0d, RhinoMath.ZeroTolerance));
+                Assert.NotEqual(enclosure.Center, line.Half.Arcs[0].Center);
             });
 
     [Fact]
-    public void UnsupportedCrownAndLobeCountHaveDistinctFailures() {
-        Assert.Equal(ArchReason.CrownOutside, ArchShape.Validated(ArchType.Semicircular, ArchCrown.Pointed, 1).RequireFailure().Single<Fault<ArchReason>>().Reason);
-        Assert.Equal(ArchReason.LobesOutside, ArchShape.Validated(ArchType.Multifoil, ArchCrown.Rounded, 8).RequireFailure().Single<Fault<ArchReason>>().Reason);
-    }
-
-    // --- [RINGS]
-
-    [Theory]
-    [InlineData(0.5)]
-    [InlineData(0.501)]
-    public void ConcaveEnclosureAtOrBeyondItsRadiusFailsAsRingThick(double ring) {
-        ArcChain concave = ArcChain.Validated([new CircularArc(new(-0.5, 0.5), new(-0.5, 0d), double.Pi / 2d)], RhinoMath.ZeroTolerance).ThrowIfFail();
-        Assert.Equal(
-            ArchReason.RingThick,
-            new ArchLine.Struck(concave, concave).Fits(1d, ArchBody.Validated(ring, 1d, 1, None).ThrowIfFail()).RequireFailure().Single<Fault<ArchReason>>().Reason);
+    public void CrownsAndLobesATypeLacksFallBackToItsOwn() {
+        Assert.Equal((ArchCrown.Rounded, 1), ArchShape.Create(ArchType.Semicircular, ArchCrown.Pointed, 5, 0.5) switch { var shape => (shape.Crown, shape.Lobes) });
+        Assert.Equal((ArchCrown.Pointed, 2), ArchShape.Create(ArchType.Multifoil, ArchCrown.Pointed, 1, 0d) switch { var shape => (shape.Crown, shape.Lobes) });
     }
 }

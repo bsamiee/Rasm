@@ -1,7 +1,7 @@
 using Arches.Masonry;
 using Arches.Profiles;
+using Arches.Widgets;
 using Rasm.RhinoCommon.Documents.Attachments;
-using Rasm.RhinoCommon.Documents.Units;
 using Rhino;
 using Rhino.Collections;
 using Xunit;
@@ -12,17 +12,16 @@ namespace Arches.Tests;
 
 public sealed class ArchTests {
 
-    // --- [VALIDATION]
+    // --- [STONES]
 
     [Theory]
     [InlineData(1, 1)]
     [InlineData(4, 5)]
     [InlineData(5, 5)]
-    public void KeyedBodiesRetainSignedDepthAndHaveAnOddStoneCount(int requested, int expected) {
-        ArchBody body = ArchBody.Validated(1d, -2d, requested, Some(Keystone.Validated(1.5, 0.3).ThrowIfFail())).ThrowIfFail();
-        Assert.Equal(expected, body.Voussoirs);
-        Assert.Equal(-2d, body.Depth);
-        Assert.Equal((1d, Some(1.3)), (body.Ring, body.CrownRing));
+    public void KeyedRingsHaveAnOddStoneCount(int requested, int expected) {
+        ArchRing ring = new(1d, 2d) { Count = requested, Keystone = true, KeyProjection = 0.3 };
+        Assert.Equal(expected, ring.Count);
+        Assert.Equal(0.3, ring.KeyProjection, RhinoMath.ZeroTolerance);
     }
 
     // --- [RISE]
@@ -40,37 +39,34 @@ public sealed class ArchTests {
 
     [Theory]
     [InlineData(0d)]
-    [InlineData(5d)]
-    [InlineData(-5d)]
     [InlineData(5.001)]
-    public void ExplicitRisenRejectsValuesOutsideTheToleranceInset(double requested)
-        => Assert.Equal(ArchReason.RiseOutside, Segmental(3d).Risen(s_tolerance, requested).RequireFailure().Single<Fault<ArchReason>>().Reason);
+    [InlineData(-5.001)]
+    public void TypedRisesPastALimitAreRefusedWithItsReason(double requested)
+        => Assert.Equal(
+            requested is 0d ? ArchReason.Sunk : ArchReason.HalfCirclePassed,
+            ArchParts.Rise.Written(new ArchState(Segmental(3d), [], 1d), requested).RequireFailure().Single<Fault<ArchReason>>().Reason);
 
     [Theory]
-    [InlineData(0.001)]
-    [InlineData(4.999)]
+    [InlineData(0.1)]
+    [InlineData(5d)]
     [InlineData(-4.999)]
-    public void ExplicitRisenAcceptsTheToleranceInsetBoundaries(double requested) => Assert.Equal(requested, Segmental(3d).Risen(s_tolerance, requested).ThrowIfFail().Rise);
+    public void TypedRisesUpToALimitAreTaken(double requested)
+        => Assert.Equal(requested, ArchParts.Rise.Written(new ArchState(Segmental(3d), [], 1d), requested).ThrowIfFail().Rise, RhinoMath.ZeroTolerance);
 
     // --- [PERSISTENCE]
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void CodecRoundTripRetainsShapePlacementSignedDimensionsAndOptionalKeystone(bool keyed) {
+    public void CodecRoundTripRetainsShapePlacementAndStones(bool keyed) {
         Arch arch = new(
-            ArchShape.Validated(ArchType.Multifoil, ArchCrown.Pointed, 11).ThrowIfFail(),
-            ArchSpan.Validated(new(2d, 4d, 6d), new(2d, 14d, 6d), Vector3d.ZAxis).ThrowIfFail(),
-            -8d,
-            ArchForm.Body,
-            ArchBody.Validated(0.8, -3d, 5, keyed ? Some(Keystone.Validated(1.4, 0.2).ThrowIfFail()) : None).ThrowIfFail());
+            ArchShape.Create(ArchType.Multifoil, ArchCrown.Pointed, 11, 0d),
+            ArchSpan.Validated(new(2d, 4d, 6d), new(2d, 14d, 6d), Vector3d.ZAxis).ThrowIfFail()) {
+            Stilt = 0.4, Ring = new ArchRing(0.8, 3d) { Count = 5, Keystone = keyed, LeftJamb = 0.1 }, Row = new ArchRow(3) { Pier = Some(2d) }, Wall = Some(new ArchWall(1d, 3d)),
+        };
         ArchivableDictionary encoded = Arch.Definition.Codec.ToDictionary(arch).ThrowIfFail();
         StoredRecord<Arch>.Decoded read = Assert.IsType<StoredRecord<Arch>.Decoded>(Arch.Definition.Codec.FromDictionary(encoded).ThrowIfFail());
-        Assert.Equal(arch.Shape, read.Value.Shape);
-        Assert.Equal(arch.Span, read.Value.Span);
-        Assert.Equal(arch.Rise, read.Value.Rise);
-        Assert.Equal(arch.Form, read.Value.Form);
-        Assert.Equal(arch.Body, read.Value.Body);
+        Assert.Equal(arch, read.Value);
     }
 
     // --- [TRANSFORMS]
@@ -82,22 +78,23 @@ public sealed class ArchTests {
         Assert.Equal(new Point3d(-10d, 0d, 0d), scaled.Span.Start);
         Assert.Equal(new Point3d(10d, 0d, 0d), scaled.Span.End);
         Assert.Equal(9d, scaled.Rise, RhinoMath.ZeroTolerance);
-        Assert.Equal(3d, scaled.Body.Ring, RhinoMath.ZeroTolerance);
-        Assert.Equal(-8d, scaled.Body.Depth, RhinoMath.ZeroTolerance);
-        Assert.Equal(arch.Body.Voussoirs, scaled.Body.Voussoirs);
-        Keystone key = scaled.Body.Keystone.IfNone(static () => throw new InvalidOperationException("Transformed body lost its keystone"));
-        Assert.Equal(1.4, key.Width, RhinoMath.ZeroTolerance);
-        Assert.Equal(0.6, key.Projection, RhinoMath.ZeroTolerance);
+        ArchRing ring = Ring(scaled);
+        Assert.Equal(3d, ring.Crown, RhinoMath.ZeroTolerance);
+        Assert.Equal(8d, ring.Depth, RhinoMath.ZeroTolerance);
+        Assert.Equal(Ring(arch).Count, ring.Count);
+        Assert.Equal(1.4, ring.KeyWidth, RhinoMath.ZeroTolerance);
+        Assert.Equal(0.6, ring.KeyProjection, RhinoMath.ZeroTolerance);
     }
 
     [Fact]
-    public void MirrorAcrossTheSpanPlaneReversesExtrusionWithoutReversingRise() {
+    public void MirrorAcrossTheSpanPlaneMovesTheFrontFaceWithoutReversingRise() {
         Arch arch = Segmental(-3d);
         Arch mirrored = Arch.Definition.Transformed(arch, Transform.Mirror(Point3d.Origin, Vector3d.ZAxis)).ThrowIfFail();
-        Assert.Equal(arch.Span, mirrored.Span);
+        Assert.Equal(new Point3d(-5d, 0d, 2d), mirrored.Span.Start);
+        Assert.Equal(new Point3d(5d, 0d, 2d), mirrored.Span.End);
         Assert.Equal(-3d, mirrored.Rise, RhinoMath.ZeroTolerance);
-        Assert.Equal(2d, mirrored.Body.Depth, RhinoMath.ZeroTolerance);
-        Assert.Equal((arch.Body.Ring, arch.Body.CrownRing), (mirrored.Body.Ring, mirrored.Body.CrownRing));
+        Assert.Equal(Ring(arch).Depth, Ring(mirrored).Depth, RhinoMath.ZeroTolerance);
+        Assert.Equal((Ring(arch).Crown, Ring(arch).KeyProjection), (Ring(mirrored).Crown, Ring(mirrored).KeyProjection));
     }
 
     [Fact]
@@ -108,9 +105,10 @@ public sealed class ArchTests {
 
     // --- [FIXTURES]
 
-    private static readonly Tolerances s_tolerance = Tolerances.Validated(0.001, 0.01, double.DegreesToRadians(1d)).ThrowIfFail();
+    private static ArchRing Ring(Arch arch) => arch.Ring.IfNone(static () => throw new InvalidOperationException("Arch lost its stones"));
 
     private static Arch Segmental(double rise)
-        => new(ArchShape.First(ArchType.Segmental), ArchSpan.Validated(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis).ThrowIfFail(), rise,
-            ArchForm.Body, ArchBody.Validated(1d, -2d, 5, Some(Keystone.Validated(1.4, 0.2).ThrowIfFail())).ThrowIfFail());
+        => new(ArchShape.First(ArchType.Segmental).Risen(rise / 10d), ArchSpan.Validated(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis).ThrowIfFail()) {
+            Ring = new ArchRing(1d, 2d) { Count = 5, KeyWidth = 1.4, KeyProjection = 0.2 },
+        };
 }

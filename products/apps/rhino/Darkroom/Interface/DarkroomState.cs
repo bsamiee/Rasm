@@ -1,8 +1,10 @@
+using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
 using Darkroom.Looks;
 using Darkroom.Queue;
 using Rasm.Data.Files;
+using Rasm.Data.Records;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
@@ -56,15 +58,21 @@ internal closed record CompareSide {
 }
 
 internal closed record TestStrip {
-    internal sealed record Values(Guid Effect) : TestStrip;
+    internal sealed record Values(Guid Effect) : TestStrip {
+        [Range(2, 24)] public int Count { get; init; } = 5;
+        public Fraction Span { get; init; } = Fraction.MaxValue;
+
+        public Values Refined(float factor) => this with { Span = Fraction.Clamped((float)Span * factor) };
+
+        public Seq<Effect> Steps(Effect effect) => effect.Kind.Main.Map(main => main.Open(new Narrowed(main, effect, this))).IfNone(() => effect.Kind.Around(effect, Count));
+    }
+
     internal sealed record Looks : TestStrip;
     internal sealed record Family(EffectFamily Of) : TestStrip;
 }
 
 [SmartEnum]
 internal sealed partial class FrameRatio {
-    private static readonly UnitRect s_whole = new(UnitPoint.Start, new UnitPoint(Fraction.MaxValue, Fraction.MaxValue));
-
     public static readonly FrameRatio Whole = new(None);
     public static readonly FrameRatio ThreeTwo = new(Factor.Validated(3f / 2f).ToOption());
     public static readonly FrameRatio SixteenNine = new(Factor.Validated(16f / 9f).ToOption());
@@ -73,7 +81,7 @@ internal sealed partial class FrameRatio {
 
     public Option<Factor> Aspect { get; }
 
-    public UnitRect Area(Size view)
+    public Option<UnitRect> Area(Size view)
         => Aspect.Filter(_ => view is { Width: > 0, Height: > 0 })
             .Map(wide => (float)wide * view.Height / view.Width)
             .Map(static across => across switch {
@@ -82,8 +90,12 @@ internal sealed partial class FrameRatio {
             })
             .Map(static share => new UnitRect(
                 new UnitPoint(Fraction.Clamped((1f - share.X) / 2f), Fraction.Clamped((1f - share.Y) / 2f)),
-                new UnitPoint(Fraction.Clamped((1f + share.X) / 2f), Fraction.Clamped((1f + share.Y) / 2f))))
-            .IfNone(s_whole);
+                new UnitPoint(Fraction.Clamped((1f + share.X) / 2f), Fraction.Clamped((1f + share.Y) / 2f))));
+}
+
+internal closed record WallState {
+    internal sealed record Open : WallState;
+    internal sealed record Closed(Option<WorkId> Seen) : WallState;
 }
 
 [SmartEnum]
@@ -107,11 +119,12 @@ internal sealed record DarkroomView {
     public Option<UnitRect> Region { get; init; }
     public bool Browser { get; init; }
     public bool Checks { get; init; }
-    public bool Wall { get; init; }
+    public WallState Wall { get; init; } = new WallState.Closed(None);
     public HashSet<Guid> Marked { get; init; }
     public ScopeKind Scope { get; init; } = ScopeKind.Histogram;
     public Option<Guid> Effect { get; init; }
     public Option<Guid> Entry { get; init; }
+    public int Moment { get; init; }
 
     public Option<TTool> Held<TTool>() where TTool : PictureTool => Tool.Bind(static tool => tool is TTool held ? Some(held) : None);
 }
@@ -140,9 +153,18 @@ internal sealed record DarkroomState(RhinoDoc Document, EffectChain Stack, LookL
         };
 
     public Option<SunWindow> Sun {
-        get => Chosen.Bind(static entry => entry.Sun);
-        init => Queue = Chosen.Match(Some: entry => Queue.Replaced(entry with { Sun = value }), None: Queue);
+        get => Chosen.Bind(static entry => entry.Series).Bind(static series => series.Sun);
+        init => Queue = Chosen.Match(Some: entry => Queue.Replaced(entry with { Series = entry.Series.Map(series => value.Fold(series, static (held, window) => held.Sunned(window))) }), None: Queue);
     }
+
+    public bool Walled
+        => (View.Wall, Run.Work.Filter(static item => item.Status is WorkStatus.Completed)) switch {
+            (WallState.Open, _) => !Run.Kept.IsEmpty,
+            (WallState.Closed { Seen: var seen }, { IsSome: true } done) => done.Map(static item => item.Id) != seen,
+            (WallState.Closed, _) => false,
+        };
+
+    public DarkroomState Shut => this with { View = View with { Wall = new WallState.Closed(Run.Work.Map(static item => item.Id)) } };
 
     // --- [EDITS]
 
@@ -150,8 +172,9 @@ internal sealed record DarkroomState(RhinoDoc Document, EffectChain Stack, LookL
         => this with {
             View = View with {
                 Tool = tool,
-                Region = (View with { Tool = tool }).Held<PictureTool.Frame>()
-                    .Map(frame => frame.Ratio.Area(Picture.Frame.Map(static graded => graded.Camera.Pixels).IfNone(Size.Empty))) || View.Region,
+                Region = (View with { Tool = tool }).Held<PictureTool.Frame>().Match(
+                    Some: frame => frame.Ratio.Area(Picture.Frame.Map(static graded => graded.Camera.Pixels).IfNone(Size.Empty)),
+                    None: () => View.Region),
             },
         };
 
@@ -222,6 +245,21 @@ internal sealed record DarkroomState(RhinoDoc Document, EffectChain Stack, LookL
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+file sealed record Narrowed(Property<Effect> Main, Effect Effect, TestStrip.Values Strip) : IShapeReader<Seq<Effect>> {
+    public Seq<Effect> Read<T>() where T : notnull => Spread((Property<Effect, T>)Main);
+
+    private Seq<Effect> Spread<T>(Property<Effect, T> main) where T : notnull
+        => main.Read(Effect).Bind(static value => Domain.Number(value))
+            .Bind(center => main.Domain(Effect) switch {
+                Domain<T>.Measured { Scale: { Low.At: > double.NegativeInfinity and var low, High.At: < double.PositiveInfinity and var high } scale } => Some<Domain<T>>(new Domain<T>.Measured(
+                    scale.Within(double.Max(low, center - (high - low) * (float)Strip.Span / 2d), double.Min(high, center + (high - low) * (float)Strip.Span / 2d)))),
+                Domain<T>.Measured or Domain<T>.Any or Domain<T>.Offered or Domain<T>.Text or Domain<T>.File => None,
+            })
+            .Map(domain => main with { Domain = _ => domain })
+            .IfNone(main)
+            .Across(Effect, Strip.Count);
+}
 
 file sealed record FileSetting(FilePath File, FileExtension Extension) : EffectReader<Option<Effect>> {
     public override Option<Effect> Read<T>(Effect<T> effect)

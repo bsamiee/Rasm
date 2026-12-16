@@ -266,7 +266,7 @@ public static partial class Scene {
                     doc.AnimationProperties = animation;
                 }
 
-                Require(doc.SaveAs(scene), $"Rhino refused to save {scene}");
+                Require(doc.WriteFile(scene, new Rhino.FileIO.FileWriteOptions { UpdateDocumentPath = true, SuppressDialogBoxes = true }), $"Rhino refused to save {scene}");
                 RhinoApp.Idle += Send;
             } catch (Exception error) when (HostFailure(error)) {
                 Published(error.ToString());

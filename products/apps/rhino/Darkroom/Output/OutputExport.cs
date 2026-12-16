@@ -76,11 +76,16 @@ internal closed record OutputExport {
         => this switch {
             Lut { Table: var table } => Filed(doc,
                 from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
-                from run in DarkroomEffect.Definition.Run(None, stack)
+                from run in DarkroomEffect.Definition.Run(Some(doc), stack)
                 from extent in Framed(doc)
                 from context in run.Context(extent)
                 from graph in stack.Graph(new PixelPass.Frame(), context, run.Files)
                 from baked in table.Baked(graph)
+                from noted in graph.Omitted switch {
+                    [] => IO.pure(unit),
+                    var omitted => IO.lift(fun(() => RhinoApp.WriteLine(LocalText.Of(
+                        "The LUT leaves out {0}", string.Join(", ", omitted.Map(static effect => effect.Kind.Name).Distinct())).Local))).OnMainThread,
+                }
                 from metadata in OutputTarget.Metadata(doc)
                 from plugIn in IO.lift(static () => Session.PlugIn)
                 from encode in IO.lift(table.Format.Encode(baked, plugIn.Name, metadata))

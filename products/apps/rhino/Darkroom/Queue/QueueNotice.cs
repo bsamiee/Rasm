@@ -23,13 +23,13 @@ internal closed record QueueNotice {
 
     internal sealed record Estimate(QueueEstimate Reading) : QueueNotice;
 
-    internal sealed record Complete(long Frames, NodaTime.Duration Elapsed) : QueueNotice;
+    internal sealed record Complete(long Frames, NodaTime.Duration Elapsed, Seq<(string Entry, string Reason)> Skipped) : QueueNotice;
 
     internal sealed record Stopped(long Frames) : QueueNotice;
 
     internal sealed record Failed(Error Reason) : QueueNotice;
 
-    internal sealed record RetriesExhausted(int Retries) : QueueNotice;
+    internal sealed record RetriesExhausted(int Retries, string Reason) : QueueNotice;
 
     // --- [FACE]
 
@@ -43,17 +43,20 @@ internal closed record QueueNotice {
         => this switch {
             Started { Entries: var entries, Frames: var frames } => LocalText.Of("{0} frames across {1} entries", frames, entries).Local,
             Estimate { Reading: var reading } => reading.Description(zone),
-            Complete { Frames: var frames, Elapsed: var elapsed } => LocalText.Of("{0} frames in {1:-H:mm:ss}", frames, elapsed).Local,
+            Complete { Frames: var frames, Elapsed: var elapsed, Skipped.IsEmpty: true } => LocalText.Of("{0} frames in {1:-H:mm:ss}", frames, elapsed).Local,
+            Complete { Frames: var frames, Elapsed: var elapsed, Skipped: var skipped } => LocalText.Of("{0} frames in {1:-H:mm:ss}, skipped {2}", frames, elapsed,
+                string.Join("; ", skipped.Map(static row => LocalText.Of("{0}: {1}", row.Entry, row.Reason).Local))).Local,
             Stopped { Frames: var frames } => LocalText.Of("{0} frames rendered", frames).Local,
             Failed { Reason: var reason } => reason.Message,
-            RetriesExhausted { Retries: var retries } => LocalText.Of("Crashed after {0} restarts", retries).Local,
+            RetriesExhausted { Retries: var retries, Reason: var reason } => LocalText.Of("Crashed after {0} restarts: {1}", retries, reason).Local,
         };
 
     private (NtfyPriority Priority, string Tag, string Title) Row
         => this switch {
             Started => (NtfyPriority.Default, "racehorse", "{0} render queue started"),
             Estimate => (NtfyPriority.Default, "hourglass", "{0} render queue estimate"),
-            Complete => (NtfyPriority.Default, "white_check_mark", "{0} render queue finished"),
+            Complete { Skipped.IsEmpty: true } => (NtfyPriority.Default, "white_check_mark", "{0} render queue finished"),
+            Complete => (NtfyPriority.High, "warning", "{0} render queue finished with skipped views"),
             Stopped => (NtfyPriority.High, "warning", "{0} render queue stopped"),
             Failed => (NtfyPriority.Max, "x", "{0} render queue failed"),
             RetriesExhausted => (NtfyPriority.Max, "x", "{0} render queue gave up"),
@@ -62,6 +65,7 @@ internal closed record QueueNotice {
 
 internal sealed record NoticeSettings(Uri Server, Option<string> Topic) {
     public bool Here { get; init; } = true;
+    public NodaTime.Duration Wait { get; init; } = NodaTime.Duration.FromSeconds(10);
 
     public static NoticeSettings Default { get; } = new(new Uri(Defaults.ServerUri), None);
 }
@@ -70,7 +74,6 @@ internal sealed record NoticeSettings(Uri Server, Option<string> Topic) {
 
 internal static partial class NoticeSender {
     private static readonly HttpClient s_client = new();
-    private static readonly TimeSpan s_wait = TimeSpan.FromSeconds(10);
 
     // --- [DELIVERY]
 
@@ -78,7 +81,7 @@ internal static partial class NoticeSender {
         => (from description in IO.lift(() => notice.Description(BclDateTimeZone.FromTimeZoneInfo(DarkroomPlugIn.Clock.LocalTimeZone)))
             from logged in IO.lift(() => Session.Logger.Iter(logger => Noticed(logger, notice.Title, description)))
             from shown in when(settings.Here, Posted(notice, description, action)).As()
-            from sent in settings.Topic.Traverse(topic => Sent(settings.Server, topic, notice, description)).As()
+            from sent in settings.Topic.Traverse(topic => Sent(settings, topic, notice, description)).As()
             select unit)
             | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.lift(() => Session.Failed(error)));
 
@@ -98,9 +101,9 @@ internal static partial class NoticeSender {
                 new Notice.Toast(doc, new ViewportSet.One(new ViewportTarget.Active()), description).Show().Map(static _ => unit)).As()).As()
             select unit).OnMainThread;
 
-    private static IO<Unit> Sent(Uri server, string topic, QueueNotice notice, string description)
-        => (from absolute in IO.lift(Fault.Unless(server.IsAbsoluteUri, DarkroomReason.Address, server))
-            from sent in IO.liftAsync(environment => NotificatorFactory.CreateNotificator(s_client, new NtfyCatorOptions { Uri = server.AbsoluteUri })
+    private static IO<Unit> Sent(NoticeSettings settings, string topic, QueueNotice notice, string description)
+        => (from absolute in IO.lift(Fault.Unless(settings.Server.IsAbsoluteUri, DarkroomReason.Address, settings.Server))
+            from sent in IO.liftAsync(environment => NotificatorFactory.CreateNotificator(s_client, new NtfyCatorOptions { Uri = settings.Server.AbsoluteUri })
                 .NotifyTopic(topic)
                 .WithTitle(notice.Title)
                 .WithBody(description)
@@ -109,12 +112,12 @@ internal static partial class NoticeSender {
                 .SendAsync(environment.Token)
                 .ToUnit())
             select unit)
-            .Timeout(s_wait)
+            .Timeout(settings.Wait.ToTimeSpan())
             | @catch(static error => error.HasException<NtfyException>(), error => IO.fail<Unit>(error.Exception
                 .Bind(static thrown => Optional((thrown as NtfyException)?.StatusCode))
                 .Match(
-                    Some: status => (Error)Fault.Of(DarkroomReason.Refused, (server, status), inner: error),
-                    None: () => Fault.Of(DarkroomReason.Request, server, inner: error))));
+                    Some: status => (Error)Fault.Of(DarkroomReason.Refused, (settings.Server, status), inner: error),
+                    None: () => Fault.Of(DarkroomReason.Request, settings.Server, inner: error))));
 
     // --- [LOGS]
 

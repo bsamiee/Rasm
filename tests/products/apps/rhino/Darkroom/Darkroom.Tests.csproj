@@ -2,22 +2,18 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Host-free tests of Darkroom output and queue contracts</Description>
+        <Description>Tests of the Darkroom Rhino plug-in</Description>
     </PropertyGroup>
 
-    <PropertyGroup Label="Platform References">
-        <RhinoRuntimeAssetsOnly>true</RhinoRuntimeAssetsOnly>
-        <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
-        <IsTestProject Condition="!$([MSBuild]::IsOSPlatform(`OSX`))">false</IsTestProject>
-        <IsTestingPlatformApplication Condition="!$([MSBuild]::IsOSPlatform(`OSX`))">false</IsTestingPlatformApplication>
+    <PropertyGroup Label="Target Framework">
+        <TargetFrameworks>$(RepoTargetFramework)</TargetFrameworks> <!-- Darkroom loads into Rhino for Mac alone -->
     </PropertyGroup>
-
-    <Import Project="$(RepositoryRoot)tests/support/dotnet/RhinoHost/RhinoHost.props" />
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Functional Programming">
-        <PackageReference Include="LanguageExt.Core" />
+    <ItemGroup Label="Rhino Plug-In">
+        <ProjectReference Include="$(RepositoryRoot)products/apps/rhino/Darkroom/Darkroom.csproj" ReferenceOutputAssembly="false" OutputItemType="RhinoPlugIn" Private="false" ResolvePlugInBody="true" />
+        <SupportedPlatform Remove="Windows" />
     </ItemGroup>
 
     <ItemGroup Label="Time">
@@ -25,17 +21,11 @@
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="$(RepositoryRoot)products/apps/rhino/Darkroom/Darkroom.csproj" ReferenceOutputAssembly="false" ResolvePlugInBody="true" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="$(RepositoryRoot)tests/support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
-    </ItemGroup>
-
-    <ItemGroup Label="Host">
-        <SupportedPlatform Remove="@(SupportedPlatform)" />
-        <SupportedPlatform Include="macOS" />
     </ItemGroup>
 </Project>

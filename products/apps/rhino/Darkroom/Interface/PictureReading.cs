@@ -76,7 +76,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         => scope.Scoped(Working)
             .Bind(kind => Found<MeasuredValue.Counts>(new Measurement.Scope(kind)).ToFin(Fault.Of(UIReason.Missing, kind)))
             .Bind(static counts => counts.Planes
-                .Map(static (plane, index) => Figured(plane).Map(figure => new Series(s_planes.At(index).IfNone(nameof(Scope)), figure)))
+                .Map(static (plane, index) => Figured(plane).Map(figure => new Rasm.UI.Plotting.Series(s_planes.At(index).IfNone(nameof(Scope)), figure)))
                 .Traverse(static series => series)
                 .As())
             .Match(Succ: static series => (View)new Chart(series), Fail: static error => new View.Text(error.Message) { Role = TypeRole.Note });
@@ -119,13 +119,13 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             let stops = shown.Held<PictureTool.Stops>()
             let formation = LegendChoice.Formation(stack)
             from wanted in shown.Entry.Match(
-                Some: entry => IO.pure(Some<object>(entry)),
+                Some: entry => KeptFrames.Written(entry, shown.Moment, KeptSize.Picture).Map(written => Some<object>((entry, shown.Moment, written))),
                 None: static () => RenderSession.Latest(new Renderer.Current()).Map(static found => found.Map(static session => (object)session.Id)))
             from kept in held.ValueIO
             from frame in kept.Filter(prior => wanted.Exists(key => key.Equals(prior.Key))).Match(
                 Some: static prior => IO.pure(Some(prior.Frame)),
                 None: () =>
-                    from opened in Opened(doc, run, shown.Entry, arrived)
+                    from opened in Opened(doc, run, shown, arrived)
                     from released in kept.Traverse(static prior => Released(prior.Following, prior.Frame)).As()
                     from swapped in held.SwapIO(_ => (wanted, opened).Apply(static (key, graded) => (Key: key, graded.Frame, graded.Following)).As())
                     select opened.Map(static graded => graded.Frame))
@@ -146,9 +146,9 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 Viewports.ProjectionChanged.In(doc).Signal.Feed));
     }
 
-    private static IO<Option<(GradedFrame Frame, Option<ForkIO<Unit>> Following)>> Opened(RhinoDoc doc, StackRun run, Option<Guid> entry, Conduit<Unit, Unit> arrived)
-        => entry.Match(
-            Some: chosen => KeptFrames.Find(doc, chosen).Map(static found => found.Map(static graded => (Frame: graded, Following: Option<ForkIO<Unit>>.None))),
+    private static IO<Option<(GradedFrame Frame, Option<ForkIO<Unit>> Following)>> Opened(RhinoDoc doc, StackRun run, DarkroomView shown, Conduit<Unit, Unit> arrived)
+        => shown.Entry.Match(
+            Some: chosen => KeptFrames.Find(doc, chosen, shown.Moment, KeptSize.Picture).Map(static found => found.Map(static graded => (Frame: graded, Following: Option<ForkIO<Unit>>.None))),
             None: () => RenderSession.Latest(new Renderer.Current()).Bind(found => found.Traverse(session =>
                 from camera in new CameraSource.Rendered().Read(doc)
                 from graded in GradedFrame.Open(run, session, camera)

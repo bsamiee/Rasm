@@ -1,10 +1,11 @@
 using Darkroom.Queue;
-using Rasm.Data.Records;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.UI;
 using Rasm.UI.Controls;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Properties;
+using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
@@ -32,14 +33,26 @@ internal static class DarkroomPanes {
             Tile(nameof(PictureTool.Compare), new PictureTool.Compare(new FrameKey.Line(new UnitLine(new UnitPoint(Fraction.Half, Fraction.MinValue), new UnitPoint(Fraction.Half, Fraction.MaxValue))), new CompareSide.Plain())),
             Tile(nameof(PictureTool.Stops), new PictureTool.Stops()),
             Tile(nameof(PictureTool.Frame), new PictureTool.Frame(FrameRatio.Whole))),
-        new(Row.Run<DarkroomState>("Bare", static room => DarkroomPanel.Interface.Show(room.Document).Bind(static shown => shown.Session.Show(static state => state with { Hidden = true }))))) {
+        new(
+            Row.Change("Print", static (DarkroomState room) => room.Walled switch {
+                true => room.Shut,
+                false => room with { View = room.View with { Wall = new WallState.Open() } },
+            }) with { Shown = static room => !room.Run.Kept.IsEmpty },
+            Row.Run<DarkroomState>("Bare", static room => DarkroomPanel.Interface.Show(room.Document).Bind(static shown => shown.Session.Show(static state => state with { Hidden = true }))))) {
         Arrangement = new Arrangement.Icons(),
         Tier = Tier.Strip,
     };
 
     public static Pane<DarkroomState> Pill { get; } = new("Pill", new Place.Beside(Some<Key>(new Key.Named(nameof(Tiles)))), [
         .. Group.Derived<PictureTool>().Map(static group => group.Under<DarkroomState>(static room => room.View.Tool, static (room, tool) => room.Tooled(Some(tool)))),
-        new Group<DarkroomState>(Row.Change("Done", static (DarkroomState room) => room.Tooled(None)))]) {
+        new Group<DarkroomState>(
+            Row.Change("Finer", static (DarkroomState room) => Refined(room, 0.5f)),
+            Row.Change("Wider", static (DarkroomState room) => Refined(room, 2f))) {
+            Shown = static room => room.View.Held<PictureTool.Strip>().Exists(static strip => strip.Bands is TestStrip.Values),
+        },
+        new Group<DarkroomState>(
+            Row.Change("Clear region", static (DarkroomState room) => room with { View = room.View with { Region = None } }) with { Shown = static room => room.View.Region.IsSome },
+            Row.Change("Done", static (DarkroomState room) => room.Tooled(None)))]) {
         Arrangement = new Arrangement.Line(),
         Tier = Tier.Strip,
         Shown = static room => room.View.Tool.IsSome,
@@ -68,7 +81,13 @@ internal static class DarkroomPanes {
         Tier = Tier.Strip,
     };
 
-    public static Pane<DarkroomState> Views { get; } = new("Views", new Place.Floating(UnitPoint.Bottom) { Movable = true }, new Group<DarkroomState>(QueueRows.Entries)) {
+    public static Pane<DarkroomState> Views { get; } = new("Views", new Place.Floating(UnitPoint.Bottom) { Movable = true }, new Group<DarkroomState>(
+        QueueRows.Entries,
+        new Field<DarkroomState, int>(Property.Of(static (DarkroomState room) => room.View.Moment) with {
+            Domain = static room => new Domain<int>.Measured(Scale.Count.Within(0d, room.Chosen.Map(static entry => entry.Frames - 1).IfNone(0))),
+        }) with {
+            Shown = static room => room.Chosen.Exists(static entry => entry.Series.IsSome),
+        })) {
         Tools = ["Views"],
         Arrangement = new Arrangement.Frames { Height = s_frame },
         Tier = Tier.Strip,
@@ -115,20 +134,23 @@ internal static class DarkroomPanes {
     };
 
     public static Pane<DarkroomState> Wall { get; } = new("Wall", new Place.Floating(UnitPoint.Center) { Region = Region.Active },
-        new Group<DarkroomState>(Row.Choose("Mark", static (DarkroomState room) => room.Queue.Entries,
-            static (room, entry) => room with {
-                View = room.View with {
-                    Entry = Some(entry.Id),
-                    Marked = room.View.Marked.Contains(entry.Id) ? room.View.Marked.Remove(entry.Id) : room.View.Marked.Add(entry.Id),
+        new Group<DarkroomState>(
+            Row.Choose("Mark", static (DarkroomState room) => room.Queue.Entries.Filter(entry => room.Run.Kept.Exists(id => id == entry.Id)),
+                static (room, entry) => room with {
+                    View = room.View with {
+                        Entry = Some(entry.Id),
+                        Marked = room.View.Marked.Contains(entry.Id) ? room.View.Marked.Remove(entry.Id) : room.View.Marked.Add(entry.Id),
+                    },
+                }) with {
+                Arrangement = new Arrangement.Gallery(),
+                Face = static (room, entry) => new Item<QueuedRender>(entry.Label) {
+                    Note = room.View.Marked.Contains(entry.Id) ? Some(nameof(DarkroomView.Marked)) : None,
+                    Picture = Some<ItemPicture>(new ItemPicture.Live((room.Stack, entry, room.Run.Kept), size => RenderPicture.Of(room, entry, size))),
                 },
-            }) with {
-            Arrangement = new Arrangement.Gallery(),
-            Face = static (room, entry) => new Item<QueuedRender>(entry.Label) {
-                Note = room.View.Marked.Contains(entry.Id) ? Some(nameof(DarkroomView.Marked)) : None,
-                Picture = Some<ItemPicture>(new ItemPicture.Live((room.Stack, entry), size => RenderPicture.Of(room, entry, size))),
             },
-        }, OutputRows.Marked)) {
-        Shown = static room => room.View.Wall && room.Run.Work.Exists(static item => item.Status is WorkStatus.Completed),
+            OutputRows.Marked,
+            Row.Change("Done", static (DarkroomState room) => room.Shut))) {
+        Shown = static room => room.Walled,
         Tier = Tier.Card,
     };
 
@@ -138,6 +160,14 @@ internal static class DarkroomPanes {
         => Row.Change(name, (DarkroomState room) => room.Tooled(room.View.Held<TTool>().IsSome switch {
             true => None,
             false => Some<PictureTool>(first),
+        }));
+
+    private static DarkroomState Refined(DarkroomState room, float factor)
+        => room.Tooled(room.View.Held<PictureTool.Strip>().Map(PictureTool (strip) => strip with {
+            Bands = strip.Bands switch {
+                TestStrip.Values values => values.Refined(factor),
+                TestStrip.Looks or TestStrip.Family => strip.Bands,
+            },
         }));
 
     private static Option<UnitRect> Lensed(Spot spot, int width, int height)

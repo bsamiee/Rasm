@@ -52,7 +52,7 @@ internal static class DarkroomModel {
             + Framed(room)
             + Marked(room.Value.Run.Findings, room.Value.View.Checks)
             + room.Value.Sun.Bind(_ => Sited(room.Document).ToOption())
-                .Map(site => (Widget)new Manipulator.SunPath(
+                .Map(site => Manipulators.SunPath(
                     room.Under<SunWindow>(static state => state.Sun, static (state, window) => state with { Sun = Some(window) }).Of(static window => window),
                     site,
                     new Sphere(room.Document.Objects.BoundingBoxVisible.Center, room.Document.Objects.BoundingBoxVisible.Diagonal.Length / 2d)))
@@ -73,8 +73,8 @@ internal static class DarkroomModel {
     private static Widget Ranged(WidgetState<DarkroomState> room, CameraView camera)
         => (Widget)Handles.Along(
             Keyed<FrameKey.Distance>(room)
-                .Of(Property.Of(static (FrameKey.Distance distance) => distance.Within.Meters.ToDouble(), static (distance, meters) => distance with { Within = UnitsNet.Length.FromMeters(meters) })),
-            Metered(camera));
+                .Of(static distance => distance.Within),
+            Sighted(camera));
 
     private static WidgetState<TKey> Keyed<TKey>(WidgetState<DarkroomState> room) where TKey : FrameKey
         => room.Under<TKey>(
@@ -85,8 +85,8 @@ internal static class DarkroomModel {
 
     private static Widget Banded(WidgetState<DarkroomState> room, GradedFrame frame, TestStrip bands) {
         Seq<(string Name, EffectChain Stack)> listed = (bands switch {
-            TestStrip.Values { Effect: var id } => room.Value.Stack.Find(id)
-                .Map(effect => effect.Kind.Around(effect, 5).Map(step => (step.Kind.Name, Stack: room.Value.Stack.Applied(new EffectEdit.Replace(step)))))
+            TestStrip.Values values => room.Value.Stack.Find(values.Effect)
+                .Map(effect => values.Steps(effect).Map(step => (step.Kind.Name, Stack: room.Value.Stack.Applied(new EffectEdit.Replace(step)))))
                 .IfNone(Seq<(string Name, Fin<EffectChain> Stack)>()),
             TestStrip.Looks => room.Value.Looks.Looks.Map(look => (look.Name, Stack: look.On(room.Value.Stack))),
             TestStrip.Family { Of: var family } => EffectCatalog.Standard.Kinds.Filter(kind => kind.Family == family)
@@ -130,7 +130,7 @@ internal static class DarkroomModel {
                         .Map(area => Outlined(held.Camera.Sheet, Shared(area, held.Camera.Pixels))),
                     false => [],
                 })
-                + new Widget(Outlined(held.Camera.Sheet, held.Tool.Ratio.Area(held.Camera.Pixels))))
+                + new Widget(held.Tool.Ratio.Area(held.Camera.Pixels).Map(area => Outlined(held.Camera.Sheet, area)).ToSeq()))
             .IfNone(Widget.Empty);
 
     private static Widget Fogged(WidgetState<DarkroomState> room, CameraView camera)
@@ -141,8 +141,8 @@ internal static class DarkroomModel {
                         (state, depth) => state.Stack.Find(id).ToFin(Fault.Of(DarkroomReason.Missing, id))
                             .Bind(effect => effect is Effect<Fog> fog ? state.Stack.Applied(new EffectEdit.Replace(fog with { State = depth })) : Fault.Of(DarkroomReason.Missing, id))
                             .Map(stack => state with { Stack = stack }))
-                    .Of(Property.Of(static (Fog.Depth depth) => depth.Start.Meters.ToDouble(), static (depth, meters) => depth with { Start = UnitsNet.Length.FromMeters(meters) })),
-                Metered(camera)))
+                    .Of(static depth => depth.Start),
+                Sighted(camera)))
             .IfNone(Widget.Empty);
 
     private static Widget Marked(RenderFindings findings, bool shown)
@@ -155,8 +155,7 @@ internal static class DarkroomModel {
             false => Widget.Empty,
         };
 
-    private static Ray3d Metered(CameraView camera)
-        => new(camera.Pose.Frame.Origin, (camera.Pose.Target - camera.Pose.Frame.Origin) / camera.Pose.Frame.Origin.DistanceTo(camera.Pose.Target) * LengthUnit.Scale(in LengthUnit.Meters, camera.Unit));
+    private static Ray3d Sighted(CameraView camera) => new(camera.Pose.Frame.Origin, camera.Pose.Target - camera.Pose.Frame.Origin);
 
     private static Fin<SunSite> Sited(RhinoDoc doc) {
         using Sun sun = doc.Lights.Sun;

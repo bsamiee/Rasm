@@ -27,7 +27,11 @@ internal static class DarkroomInterface {
             DarkroomPanes.Legend, DarkroomPanes.Reading, DarkroomPanes.Loupe, DarkroomPanes.Wall],
         Commands = [
             Row.Of(static (DarkroomState room) => room.View.Plain) with { Keys = Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None }) },
-            Row.Of(static (DarkroomState room) => room.View.Loupe) with { Keys = Some<Shortcut>(new Shortcut.Held('z') { Modifiers = KeyModifiers.Option }) }],
+            Row.Of(static (DarkroomState room) => room.View.Loupe) with { Keys = Some<Shortcut>(new Shortcut.Held('z') { Modifiers = KeyModifiers.Option }) },
+            Row.Change("Close wall", static (DarkroomState room) => room.Shut) with {
+                Keys = Some<Shortcut>(new Shortcut.Pressed(ConsoleKey.Escape) { Modifiers = KeyModifiers.None }),
+                Shown = static room => room.Walled,
+            }],
         Hide = Some<Shortcut>(new Shortcut.Pressed('/')),
         Search = Some<Shortcut>(new Shortcut.Pressed('k') { Modifiers = KeyModifiers.Primary | KeyModifiers.Option }),
         Dropped = Some<Func<DarkroomState, Seq<FileSystemInfo>, Fin<IO<Unit>>>>(static (room, files) => files.Traverse(static file => FilePath.From(file.FullName)).As().Bind(paths => room.Taking(paths))),

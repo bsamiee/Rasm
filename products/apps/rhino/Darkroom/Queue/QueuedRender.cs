@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 using Darkroom.Output;
+using NodaTime;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -9,6 +10,7 @@ using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
@@ -22,9 +24,35 @@ namespace Darkroom.Queue;
 
 internal sealed record Clay([property: Range(0f, 1f)] float Albedo = 0.8f, [property: Range(0f, 1f)] float Roughness = 0.5f) {
     public static Guid Provider { get; } = new(0x1E61FAC0, 0xCB0C, 0x4245, 0xA2, 0x99, 0x03, 0x46, 0x4E, 0x5F, 0x6E, 0xDC);
+
+    public MaterialOverride Material => MaterialOverride.Clay(Provider, Albedo, Roughness);
 }
 
-internal sealed record QueuedRender(Guid Id, RenderView View) : IDomains<QueuedRender> {
+internal sealed record Series(AnimationSequence Sequence, [property: Range(1d, 240d)] double Rate = 24d) {
+    public int Count
+        => Sequence.Kind switch {
+            AnimationKind.Sun { Window.Frames.Count: var count } => count,
+            AnimationKind.Turntable or AnimationKind.CameraAndTarget or AnimationKind.Flythrough => Sequence.Frames,
+        };
+
+    public Option<SunWindow> Sun
+        => Sequence.Kind switch {
+            AnimationKind.Sun { Window: var window } => Some(window),
+            AnimationKind.Turntable or AnimationKind.CameraAndTarget or AnimationKind.Flythrough => None,
+        };
+
+    public Series Sunned(SunWindow window)
+        => this with {
+            Sequence = Sequence with {
+                Kind = Sequence.Kind switch {
+                    AnimationKind.Sun sun => sun with { Window = window },
+                    AnimationKind.Turntable or AnimationKind.CameraAndTarget or AnimationKind.Flythrough => Sequence.Kind,
+                },
+            },
+        };
+}
+
+internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : IDomains<QueuedRender> {
     public static Seq<DomainRule<QueuedRender>> Domains { get; } = [DomainRule.Of(static (QueuedRender entry) => entry.Overscan, static _ => Scale.Percent)];
 
     public bool Active { get; init; } = true;
@@ -32,7 +60,21 @@ internal sealed record QueuedRender(Guid Id, RenderView View) : IDomains<QueuedR
     public RenderRegion Region { get; init; } = new RenderRegion.Full();
     public double Overscan { get; init; }
     public Option<Clay> Clay { get; init; }
-    public Option<SunWindow> Sun { get; init; }
+    public Option<Series> Series { get; init; }
+
+    public int Frames => Series.Map(static series => series.Count).IfNone(1);
+
+    public RenderJob Job
+        => new() {
+            View = Some(View),
+            Size = Some(Size),
+            Start = Region switch {
+                RenderRegion.Full => new RenderStart.Full(),
+                RenderRegion.Action or RenderRegion.Title or RenderRegion.Share or RenderRegion.Pixels => new RenderStart.Region(View.Target, Region),
+            },
+            Overscan = Overscan,
+            Material = Clay.Map(static clay => clay.Material),
+        };
 
     public string Label
         => View switch {
@@ -56,6 +98,8 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
     ];
 
     [JsonIgnore] public Seq<RenderView> Offered { get; init; }
+    public int Priority { get; init; }
+    public Option<LocalTime> Starts { get; init; }
 
     public static RenderQueue Empty { get; } = new([], OutputCapture.Default);
 
@@ -77,6 +121,13 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
            from named in s_named.MapM(row => NamedStates.Read(doc, [row.Table]).Map(entries => entries.Map(entry => row.View(entry.Name))))
            from viewports in IO.lift(() => Conversions.Rows(doc.Views.GetViewList(ViewTypeFilter.Model)).Map(static RenderView (view) => new RenderView.Specific(view.ActiveViewport.Name)).Strict())
            select held.IfNone(Empty) with { Offered = [new RenderView.Active(), .. viewports, .. named.Flatten()] };
+
+    public static IO<Unit> Animated(RhinoDoc doc, QueuedRender draft)
+        => from found in AnimationSequence.Read(doc)
+           from sequence in IO.lift(found.ToFin(Fault.Of(DarkroomReason.NoAnimation, doc.Name)))
+           let entry = draft with { Id = Guid.CreateVersion7(), View = new RenderView.Specific(sequence.ViewportName), Series = Some(new Series(sequence)) }
+           from added in Of(doc).Write(new Commit<RenderQueue>($"{nameof(Animated)} {entry.Label}", queue => queue.Added(entry)))
+           select unit;
 
     // --- [EDITS]
 

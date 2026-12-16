@@ -9,7 +9,9 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
+using Rasm.Imaging.Tone;
 using Rasm.Metal;
+using Rasm.Metal.Frames;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Frames;
@@ -38,10 +40,15 @@ internal sealed partial class LayerReader {
 }
 
 internal closed record OutputTarget {
-    internal sealed record Png(bool Alpha = false) : OutputTarget;
+    internal sealed record Png(bool Alpha = false) : OutputTarget, IDomains<Png> {
+        public static Seq<OutputDepth> Depths { get; } = [OutputDepth.UInt8, OutputDepth.UInt16];
+        public static Seq<DomainRule<Png>> Domains { get; } = [DomainRule.Of(static (Png target) => target.Depth, static _ => Depths)];
+
+        public OutputDepth Depth { get; init; } = OutputDepth.UInt8;
+    }
 
     internal sealed record Tiff(OutputDepth Depth, bool Alpha = false) : OutputTarget, IDomains<Tiff> {
-        public static Seq<OutputDepth> Depths { get; } = [OutputDepth.UInt8, OutputDepth.Float16, OutputDepth.Float32];
+        public static Seq<OutputDepth> Depths { get; } = [OutputDepth.UInt8, OutputDepth.UInt16, OutputDepth.Float16, OutputDepth.Float32];
         public static Seq<DomainRule<Tiff>> Domains { get; } = [DomainRule.Of(static (Tiff target) => target.Depth, static _ => Depths)];
     }
 
@@ -63,11 +70,15 @@ internal closed record OutputTarget {
     internal sealed record Jpeg(int Quality = 95) : OutputTarget, IDomains<Jpeg> {
         public static Seq<DomainRule<Jpeg>> Domains { get; } = [DomainRule.Of(static (Jpeg target) => target.Quality, static _ => RasterCodec.Jpeg.Qualities)];
     }
+    internal sealed record GainMap(GainMapContainer Container, int Quality = 90) : OutputTarget, IDomains<GainMap> {
+        public static Seq<DomainRule<GainMap>> Domains { get; } = [DomainRule.Of(static (GainMap target) => target.Quality, static _ => RasterCodec.Jpeg.Qualities)];
+    }
+
     internal sealed record Bmp(bool Alpha = false) : OutputTarget;
     internal sealed record Targa(bool Alpha = false, bool RunLength = false) : OutputTarget;
 
     public static Seq<OutputTarget> Offered { get; } =
-        [new Png(), new Tiff(OutputDepth.UInt8), new Exr(OutputDepth.Float16), new Dng(), new Layered(OutputDepth.UInt8), new Jpeg(), new Bmp(), new Targa()];
+        [new Png(), new Tiff(OutputDepth.UInt8), new Exr(OutputDepth.Float16), new Dng(), new Layered(OutputDepth.UInt8), new Jpeg(), new GainMap(GainMapContainer.Heic), new Bmp(), new Targa()];
 
     public FileExtension Extension
         => FileExtension.Create(this switch {
@@ -76,32 +87,33 @@ internal closed record OutputTarget {
             Exr => ".exr",
             Dng => ".dng",
             Jpeg => ".jpg",
+            GainMap { Container.Extension: var extension } => extension,
             Bmp => ".bmp",
             Targa => ".tga",
         });
 
     private (Option<OutputDepth> Depth, Option<bool> Alpha) Settings
         => this switch {
-            Png { Alpha: var alpha } => (None, alpha),
+            Png { Depth: var depth, Alpha: var alpha } => (depth, alpha),
             Tiff { Depth: var depth, Alpha: var alpha } => (depth, alpha),
             Exr { Depth: var depth, Alpha: var alpha } => (depth, alpha),
             Layered { Depth: var depth } => (depth, None),
             Bmp { Alpha: var alpha } => (None, alpha),
             Targa { Alpha: var alpha } => (None, alpha),
-            Dng or Jpeg => (None, None),
+            Dng or Jpeg or GainMap => (None, None),
         };
 
     // --- [EDITS]
 
     public OutputTarget Retyped(OutputTarget kind)
         => (kind, Settings) switch {
-            (Png png, var (_, alpha)) => png with { Alpha = alpha.IfNone(png.Alpha) },
+            (Png png, var (depth, alpha)) => png with { Depth = Kept(Png.Depths, depth), Alpha = alpha.IfNone(png.Alpha) },
             (Tiff tiff, var (depth, alpha)) => tiff with { Depth = Kept(Tiff.Depths, depth), Alpha = alpha.IfNone(tiff.Alpha) },
             (Exr exr, var (depth, alpha)) => exr with { Depth = Kept(ImageFile.Exr.Depths, depth), Alpha = alpha.IfNone(exr.Alpha) },
             (Layered layered, var (depth, _)) => layered with { Depth = Kept(ImageFile.Document.Depths, depth) },
             (Bmp bmp, var (_, alpha)) => bmp with { Alpha = alpha.IfNone(bmp.Alpha) },
             (Targa targa, var (_, alpha)) => targa with { Alpha = alpha.IfNone(targa.Alpha) },
-            (Dng or Jpeg, _) => kind,
+            (Dng or Jpeg or GainMap, _) => kind,
         };
 
     private static OutputDepth Kept(Seq<OutputDepth> offered, Option<OutputDepth> depth) => depth.Filter(held => offered.Exists(item => item == held)).IfNone(() => offered[0]);
@@ -112,8 +124,10 @@ internal closed record OutputTarget {
 
     private FrameSave.Encoded Saved(FramePrint print, EffectChain stack)
         => this switch {
-            Png { Alpha: var alpha } => Encoded(print,
-                Rendered(print, stack, OutputDepth.UInt8).Map(ImageFile (rendered) => new ImageFile.Raster(rendered.Frame, alpha, new RasterCodec.Png(Wide: false)))),
+            Png { Depth: var depth, Alpha: var alpha } => Encoded(print,
+                from fitted in Fitted(Png.Depths, depth)
+                from rendered in Rendered(print, stack, depth)
+                select (ImageFile)new ImageFile.Raster(rendered.Frame, alpha, new RasterCodec.Png(Wide: depth == OutputDepth.UInt16))),
             Tiff { Depth: var depth, Alpha: var alpha } => Encoded(print,
                 from fitted in Fitted(Tiff.Depths, depth)
                 from rendered in Rendered(print, stack, depth)
@@ -148,20 +162,26 @@ internal closed record OutputTarget {
                     .MapM(channel => toSeq(channel)
                         .MapM(matte => Shown(matte.Pixels, rendered.Frame.Content.Encoding, rendered.Run.Working)
                             .Map(DocumentLayer (shown) => new DocumentLayer.Raster(matte.Owner, shown, BlendingMode.Normal, 1f, Visible: true)))
-                        .Map(DocumentLayer (owners) => new DocumentLayer.Folder(channel.Key, None, 1f, Visible: true, Open: false, owners)))
+                        .Map(DocumentLayer (owners) => new DocumentLayer.Folder(channel.Key, None, 1f, Visible: false, Open: false, owners)))
+                from steps in depth.Levels.Map(_ => Stepped(print, stack, depth)).IfNone(() => IO.pure(Seq<DocumentLayer>()))
                 let planes = depth.Levels.Map(static _ => Seq<DocumentLayer>()).IfNone(() => layers
                     .Choose(static layer => layer.Name
                         .Filter(static name => !name.Contains('.', StringComparison.Ordinal))
                         .Map(DocumentLayer (name) => new DocumentLayer.Raster(name, layer.Pixels, BlendingMode.Normal, 1f, Visible: false))))
                 from document in ImageFile.Document.From(
                     depth,
-                    [new DocumentLayer.Raster(nameof(Rhino.Render.RenderWindow.StandardChannels.RGBA), rendered.Frame, BlendingMode.Normal, 1f, Visible: true), .. planes, .. folders],
+                    [.. steps, new DocumentLayer.Raster(nameof(Rhino.Render.RenderWindow.StandardChannels.RGBA), rendered.Frame, BlendingMode.Normal, 1f, Visible: true), .. planes, .. folders],
                     static (pass, extent) => PassEncoder.Rendered(pass, extent))
                 select (ImageFile)document),
             Jpeg { Quality: var quality } => Encoded(print,
                 from rendered in Rendered(print, stack, OutputDepth.UInt8)
                 from codec in IO.lift(RasterCodec.Jpeg.Validated(quality, JpegColor.Ratio420))
                 select (ImageFile)new ImageFile.Raster(rendered.Frame, Alpha: false, codec)),
+            GainMap { Container: var container, Quality: var quality } => new(Extension, (_, stream) =>
+                from rendered in Rendered(print, stack, OutputDepth.UInt16, DisplayDevice.Rec2100PqHdr)
+                from metadata in Metadata(print.Document)
+                from written in new GainMapImage(rendered.Frame, container, quality).Write(metadata, stream)
+                select written),
             Bmp { Alpha: var alpha } => Encoded(print,
                 Rendered(print, stack, OutputDepth.UInt8).Map(ImageFile (rendered) => new ImageFile.Raster(rendered.Frame, alpha, new RasterCodec.Bmp()))),
             Targa { Alpha: var alpha, RunLength: var runLength } => Encoded(print,
@@ -187,12 +207,25 @@ internal closed record OutputTarget {
     private static IO<Unit> Fitted(Seq<OutputDepth> offered, OutputDepth depth)
         => IO.lift(() => Fault.Unless(offered.Exists(item => item == depth), DarkroomReason.ColorDepth, depth));
 
-    private static IO<(StackRun Run, PixelFrame Frame)> Rendered(FramePrint print, EffectChain stack, OutputDepth depth)
+    private static IO<(StackRun Run, PixelFrame Frame)> Rendered(FramePrint print, EffectChain stack, OutputDepth depth, Option<DisplayDevice> display = default)
         => from run in DarkroomEffect.Definition.Run(Some(print.Document), depth.Levels.Map(_ => stack).IfNone(EffectChain.Empty))
-           let framed = run with { Time = print.Time, Camera = print.Camera, Depth = depth, Rendering = true }
+           let framed = run with { Time = print.Time, Camera = print.Camera, Depth = depth, Rendering = true, Display = display.IfNone(run.Display) }
            from pixels in print.Frame.Rendered(framed)
            from cropped in IO.lift(print.Window.Match(Some: window => Cropped(pixels, window), None: () => pixels))
            select (framed, cropped);
+
+    private static IO<Seq<DocumentLayer>> Stepped(FramePrint print, EffectChain stack, OutputDepth depth)
+        => stack.Effects
+            .Map(static (effect, index) => (Effect: effect, Index: index))
+            .Filter(static row => row.Effect.On)
+            .Init
+            .MapM(row => IO.lift(EffectChain.Validated(stack.Effects.Take(row.Index + 1), stack.Unread))
+                .Bind(cut => Rendered(print, cut, depth))
+                .Map(DocumentLayer (rendered) => new DocumentLayer.Raster(row.Effect.Kind.Name, rendered.Frame, BlendingMode.Normal, 1f, Visible: true)))
+            .Map(static steps => steps switch {
+                { IsEmpty: true } => Seq<DocumentLayer>(),
+                _ => Seq<DocumentLayer>(new DocumentLayer.Folder("Steps", None, 1f, Visible: false, Open: true, steps)),
+            });
 
     private static Fin<PixelFrame> Cropped(PixelFrame pixels, Rectangle window)
         => PixelExtent.Validated(window.Width, window.Height).Map(size => new PixelFrame(window.Location, size, pixels.Extent, pixels.Content,

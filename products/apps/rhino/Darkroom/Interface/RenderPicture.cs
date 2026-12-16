@@ -7,10 +7,10 @@ using Darkroom.Queue;
 using Metal;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.RhinoCommon.Widgets;
 using Rhino.Display;
 using SkiaSharp;
 
@@ -23,7 +23,7 @@ internal static class RenderPicture {
 
     // --- [VIEWPORT]
 
-    public static Func<Size, IO<PictureTexture>> Shown(DarkroomState room, GradedFrame frame, PictureKind kind)
+    public static Func<Size, IO<TextureLease>> Shown(DarkroomState room, GradedFrame frame, PictureKind kind)
         => size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent => kind switch {
             PictureKind.Graded => Pictured(frame, room.Stack, extent),
             PictureKind.Plain => Pictured(frame, EffectChain.Empty, extent),
@@ -46,7 +46,7 @@ internal static class RenderPicture {
             select image).Bracket();
 
     public static IO<SKImage> Of(DarkroomState room, QueuedRender entry, SKSizeI size)
-        => KeptFrames.Find(room.Document, entry.Id).Bind(found => found.Match(
+        => KeptFrames.Find(room.Document, entry.Id, room.View.Entry.Filter(id => id == entry.Id).Map(_ => room.View.Moment).IfNone(0), KeptSize.Picture).Bind(found => found.Match(
                 Some: kept => from frame in use(() => kept)
                               from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
                               from texture in use(Pictured(frame, room.Stack, extent))
@@ -71,7 +71,7 @@ internal static class RenderPicture {
 
     internal static IO<SKImage> Read(IMTLTexture texture, SKSizeI size) => IO.lift(() => Copied(texture, size));
 
-    private static IO<PictureTexture> Pictured(GradedFrame frame, EffectChain stack, PixelExtent extent) => frame.Run(stack, extent, []).Map(static ran => ran.Picture);
+    private static IO<TextureLease> Pictured(GradedFrame frame, EffectChain stack, PixelExtent extent) => frame.Run(stack, extent, []).Map(static ran => ran.Picture);
 
     // --- [PIXELS]
 

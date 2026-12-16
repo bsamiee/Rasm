@@ -13,7 +13,7 @@ namespace Darkroom.Queue;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class QueueCommands {
-    private static readonly Seq<Key> s_placed = [new Key.Named(nameof(QueuedRender.Id)), new Key.Named(nameof(QueuedRender.View))];
+    private static readonly Seq<Key> s_placed = [new Key.Named(nameof(QueuedRender.Id)), new Key.Named(nameof(QueuedRender.View)), new Key.Named(nameof(QueuedRender.Series))];
 
     public static CommandDefinition Queue { get; } = new("DarkroomQueue", new CommandInput.Document(static run => Queued(run.Document)));
 
@@ -64,7 +64,7 @@ internal static class QueueCommands {
             Row.Choose<Menu, QueuedRender>("Remove", static menu => menu.Queue.Entries, static (menu, entry) => menu with { Queue = menu.Queue.Removed(entry.Id) }) with { Face = Entry },
             Row.Choose<Menu, QueuedRender>("Switch", static menu => menu.Queue.Entries,
                 static (menu, entry) => menu with { Queue = menu.Queue.Replaced(entry with { Active = !entry.Active }) }) with { Face = Entry },
-            Row.Run<Menu>("SunStudy", menu => SunStudy(doc, menu.Draft)),
+            Row.Run<Menu>("Animation", menu => RenderQueue.Animated(doc, menu.Draft)),
             Row.Choose<Menu, QueueTarget>(nameof(RunAct.Start), static menu => Targets(menu.Queue), static (menu, target) => menu with { Act = Some<RunAct>(new RunAct.Start(target)) }) with {
                 Face = static (_, target) => new Item<QueueTarget>(target switch {
                     QueueTarget.Here => nameof(QueueTarget.Here),
@@ -86,13 +86,6 @@ internal static class QueueCommands {
         ];
 
     private static Item<QueuedRender> Entry(Menu menu, QueuedRender entry) => new(entry.Label) { Note = Conversions.Present(!entry.Active, "(off)") };
-
-    private static IO<Unit> SunStudy(RhinoDoc doc, QueuedRender draft)
-        => (from properties in use(() => doc.AnimationProperties)
-            from window in IO.lift(SunWindow.Read(properties).Bind(found => found.ToFin(Fault.Of(DarkroomReason.SunStudy, doc.Name))))
-            let entry = draft with { Id = Guid.CreateVersion7(), View = new RenderView.Active(), Sun = Some(window) }
-            from added in RenderQueue.Of(doc).Write(new Commit<RenderQueue>($"SunStudy {entry.Label}", queue => queue.Added(entry)))
-            select unit).Bracket();
 
     private static IO<Unit> Shown(RenderQueue queue)
         => IO.lift(() => queue.Entries.ToIterable().Iter((entry, index) => RhinoApp.WriteLine(entry.Active switch {

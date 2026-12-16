@@ -28,7 +28,7 @@ public sealed class ToolbarsTests(Fixtures fixtures) {
             row.Element("script")?.Value is { } script && script.EndsWith($"_{nameof(ArchShape.Type)}=_{ArchType.Semicircular.Key}", StringComparison.Ordinal));
         Plane drawing = Plane.WorldXY;
         Line span = new(drawing.Origin, drawing.PointAt(10d, 0d));
-        string invocation = string.Create(CultureInfo.InvariantCulture, $"{Assert.IsType<XElement>(macro.Element("script")).Value} {span.From} {span.To} _Enter");
+        string invocation = string.Create(CultureInfo.InvariantCulture, $"{Assert.IsType<XElement>(macro.Element("script")).Value} _Plane=_CPlane {span.From} {span.To}");
         Guid icon = Guid.Parse(Assert.IsType<XAttribute>(macro.Attribute("bitmap_id")).Value);
         ToolbarContainer expected = Assert.Single(ArchesPlugIn.Definition.Toolbars.Map(static declared => declared.Containers).IfNone([]));
         XElement dock = Assert.Single(document.Descendants("dock_bar_info"));

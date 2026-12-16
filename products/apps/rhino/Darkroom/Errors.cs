@@ -11,9 +11,8 @@ internal sealed partial class DarkroomReason : IFaultReason {
     public static readonly DarkroomReason Address = new("not an absolute URI");
     public static readonly DarkroomReason ProcessId = new("not a process id");
     public static readonly DarkroomReason NoActiveEntries = new("render queue has no entry turned on");
-    public static readonly DarkroomReason Unqueued = new("numbers no render queue entry");
     public static readonly DarkroomReason Unplanned = new("entry cannot be planned");
-    public static readonly DarkroomReason SunStudy = new("document has no sun study");
+    public static readonly DarkroomReason NoAnimation = new("document has no animation");
     public static readonly DarkroomReason Running = new("process already runs the render queue");
     public static readonly DarkroomReason Edited = new("untitled document has unsaved edits");
     public static readonly DarkroomReason Unattended = new("linked block update style stops unattended renders");

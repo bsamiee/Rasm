@@ -17,34 +17,62 @@ internal sealed partial class PickKind {
     private static readonly Seq<HueCurveKind> s_periodic = toSeq(HueCurveKind.Items).Filter(static kind => kind.Periodic);
 
     public static readonly PickKind White = new(
+        places: false,
         static kind => kind is EffectKind<WhiteBalance>,
-        static (effect, light, working) => effect switch {
-            Effect<WhiteBalance> held => WhiteBalance.Neutral(light, working).Map(state => (Effect)(held with { State = state })),
+        static (effect, sample, working) => effect switch {
+            Effect<WhiteBalance> held => WhiteBalance.Neutral(Linear(sample), working).Map(state => (Effect)(held with { State = state })),
             _ => Fault.Of(DarkroomReason.Missing, effect.Kind.Id),
         });
 
     public static readonly PickKind Hue = new(
+        places: false,
         static kind => kind is EffectKind<SelectiveColor> or EffectKind<HueIsolation> or EffectKind<HueCurveGrade>,
-        static (effect, light, _) => effect switch {
-            Effect<SelectiveColor> held => held.State.Range.Around(light).Map(range => (Effect)(held with { State = held.State with { Range = range } })),
-            Effect<HueIsolation> held => held.State.Range.Around(light).Map(range => (Effect)(held with { State = held.State with { Range = range } })),
-            Effect<HueCurveGrade> held => s_band.Around(light)
+        static (effect, sample, _) => effect switch {
+            Effect<SelectiveColor> held => held.State.Range.Around(Linear(sample)).Map(range => (Effect)(held with { State = held.State with { Range = range } })),
+            Effect<HueIsolation> held => held.State.Range.Around(Linear(sample)).Map(range => (Effect)(held with { State = held.State with { Range = range } })),
+            Effect<HueCurveGrade> held => s_band.Around(Linear(sample))
                 .Bind(around => s_periodic.FoldM(held.State, (state, curve) => state.Pinned(curve, around)).As())
                 .Map(state => (Effect)(held with { State = state })),
             _ => Fault.Of(DarkroomReason.Missing, effect.Kind.Id),
         });
 
     public static readonly PickKind Exposure = new(
+        places: false,
         static kind => kind is EffectKind<SceneExposure>,
-        static (effect, light, working) => effect switch {
-            Effect<SceneExposure> held => SceneExposure.Metered(light, working).Map(state => (Effect)(held with { State = state })),
+        static (effect, sample, working) => effect switch {
+            Effect<SceneExposure> held => SceneExposure.Metered(Linear(sample), working).Map(state => (Effect)(held with { State = state })),
             _ => Fault.Of(DarkroomReason.Missing, effect.Kind.Id),
         });
+
+    public static readonly PickKind Object = new(
+        places: true,
+        static kind => kind.Mixes,
+        static (effect, sample, _) => sample.Object.ToFin(Fault.Of(DarkroomReason.Missing, nameof(FrameSample.Object)))
+            .Map(id => Owning(effect, id, static source => source is CoverageSource.Objects { Ids: var ids } ? Some(ids) : None, static ids => new CoverageSource.Objects(ids))));
+
+    public static readonly PickKind Material = new(
+        places: true,
+        static kind => kind.Mixes,
+        static (effect, sample, _) => sample.Material.ToFin(Fault.Of(DarkroomReason.Missing, nameof(FrameSample.Material)))
+            .Map(id => Owning(effect, id, static source => source is CoverageSource.Materials { Ids: var ids } ? Some(ids) : None, static ids => new CoverageSource.Materials(ids))));
+
+    public bool Places { get; }
 
     public Func<EffectKind, bool> Fits { get; }
 
     [UseDelegateFromConstructor]
-    public partial Fin<Effect> Picked(Effect effect, Vector3 light, Gamut working);
+    public partial Fin<Effect> Picked(Effect effect, FrameSample sample, Gamut working);
+
+    private static Vector3 Linear(FrameSample sample) => new((float)sample.Color.RgbLinear.R, (float)sample.Color.RgbLinear.G, (float)sample.Color.RgbLinear.B);
+
+    private static Effect Owning(Effect effect, Guid id, Func<CoverageSource, Option<Seq<Guid>>> held, Func<Seq<Guid>, CoverageSource> made) {
+        Seq<CoverageLayer> layers = effect.Where.Layers;
+        return effect with {
+            Where = new Coverage(layers.Exists(layer => held(layer.Source).IsSome)
+                ? layers.Map(layer => held(layer.Source).Map(ids => layer with { Source = made(ids.Add(id).Distinct()) }).IfNone(layer))
+                : layers.Add(new CoverageLayer(made([id])))),
+        };
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -63,23 +91,21 @@ internal static class PicturePicks {
         })),
     ];
 
-    public static Seq<Command<Effect>> Of(DarkroomState room, Effect effect)
-        => toSeq(PickKind.Items).Filter(pick => pick.Fits(effect.Kind)).Map(pick => (Command<Effect>)Row.Change<Effect>(
-            pick.Map(white: "Pick white", hue: "Pick hue", exposure: "Pick exposure"),
+    public static Seq<Command<Effect>> Of(DarkroomState room, Seq<PickKind> picks)
+        => picks.Map(pick => (Command<Effect>)Row.Change<Effect>(
+            pick.Map(white: "Pick white", hue: "Pick hue", exposure: "Pick exposure", @object: "Pick object", material: "Pick material"),
             held => room.Picture.At(room.View.Held<PictureTool.Light>().Map(static light => light.At).IfNone(UnitPoint.Center))
                 .ToFin(Fault.Of(DarkroomReason.Missing, nameof(PictureReading.Frame)))
-                .Bind(sample => pick.Picked(held, Linear(sample), room.Picture.Working))));
+                .Bind(sample => pick.Picked(held, sample, room.Picture.Working))));
 
     public static Fin<DarkroomState> Moved(DarkroomState room, UnitPoint at)
         => room.View.Held<PictureTool.Light>()
             .ToFin(Fault.Of(DarkroomReason.Missing, nameof(PictureTool.Light)))
             .Bind(light => light.Picking.Bind(pick => room.Effect.Filter(effect => pick.Fits(effect.Kind)).Map(effect => (Pick: pick, Effect: effect)))
-                .Traverse(held => room.Picture.At(at).ToFin(Fault.Of(DarkroomReason.Missing, at)).Bind(sample => held.Pick.Picked(held.Effect, Linear(sample), room.Picture.Working)))
+                .Traverse(held => room.Picture.At(at).ToFin(Fault.Of(DarkroomReason.Missing, at)).Bind(sample => held.Pick.Picked(held.Effect, sample, room.Picture.Working)))
                 .As()
                 .Bind(picked => picked.Match(Some: effect => room.Stack.Applied(new EffectEdit.Replace(effect)), None: () => room.Stack))
                 .Map(stack => room.Tooled(Some<PictureTool>(light with { At = at })) with { Stack = stack }));
-
-    private static Vector3 Linear(FrameSample sample) => new((float)sample.Color.RgbLinear.R, (float)sample.Color.RgbLinear.G, (float)sample.Color.RgbLinear.B);
 
     private static Seq<EffectKind> Kinds<T>() where T : class, IEffect<T> => toSeq(EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>()).Map(static EffectKind (kind) => kind);
 

@@ -1,9 +1,8 @@
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
-using Rasm.Geometry;
-using Rasm.RhinoCommon.Modeling.Curves;
-using Rasm.UI.Editing.Properties;
-using Rhino;
+using MathNet.Numerics;
+using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Interfaces;
 
 namespace Arches.Profiles;
 
@@ -13,16 +12,25 @@ namespace Arches.Profiles;
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 internal sealed partial class ArchFamily {
-    public static readonly ArchFamily Circular = new(nameof(Circular));
-    public static readonly ArchFamily Horseshoe = new(nameof(Horseshoe));
-    public static readonly ArchFamily Gothic = new(nameof(Gothic));
-    public static readonly ArchFamily Ogee = new(nameof(Ogee));
+    public static readonly ArchFamily Circular = new(nameof(Circular), 0, "semicircular or segmental") { Joined = true };
+    public static readonly ArchFamily Horseshoe = new(nameof(Horseshoe), 0, "round, pointed, or lobed");
+    public static readonly ArchFamily Gothic = new(nameof(Gothic), 1, "equilateral, lancet, or drop") { Joined = true };
+    public static readonly ArchFamily Ogee = new(nameof(Ogee), 1, "three-centered, four-centered, reverse, or tented");
     [Display(Name = "Three-Centered")]
-    public static readonly ArchFamily ThreeCentered = new(nameof(ThreeCentered));
+    public static readonly ArchFamily ThreeCentered = new(nameof(ThreeCentered), 2, "basket handle, depressed, or pseudo-elliptical");
     [Display(Name = "Four-Centered")]
-    public static readonly ArchFamily FourCentered = new(nameof(FourCentered));
-    public static readonly ArchFamily Multifoil = new(nameof(Multifoil));
-    public static readonly ArchFamily Conic = new(nameof(Conic));
+    public static readonly ArchFamily FourCentered = new(nameof(FourCentered), 2, "Tudor, Persian, or keel");
+    public static readonly ArchFamily Multifoil = new(nameof(Multifoil), 3, "trefoil, quatrefoil, cinquefoil, or any number of lobes");
+    public static readonly ArchFamily Catenary = new(nameof(Catenary), 3, "catenary, parabolic, or elliptical");
+    public static readonly ArchFamily Flat = new(nameof(Flat), 3, "flat or cambered jack") { Joined = true };
+
+    public int Group { get; }
+    public string Forms { get; }
+    public bool Joined { get; private init; }
+
+    public string Title => Item.Named(unit, this).Name;
+
+    public Seq<ArchType> Types => toSeq(ArchType.Items).Filter(type => type.Family == this).Strict();
 }
 
 [SmartEnum<string>]
@@ -36,8 +44,6 @@ internal sealed partial class ArchCrown {
     public double Sweep { get; }
 }
 
-internal sealed record ArchProfile(Interval RiseRatios, Func<double, Fin<ArchLine>> Line);
-
 [SmartEnum<string>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
@@ -45,133 +51,279 @@ internal sealed partial class ArchType {
 
     // --- [PROPORTIONS]
 
-    private static readonly double s_equilateralRise = double.Sqrt(3d) / 2d;
-    private static readonly double s_ogeeRise = (1d + double.Sqrt(2d)) / 2d;
-    private static readonly ArchProfile s_persian = Fixed(Strokes.Haunched(new(0.5 - double.Sqrt(0.5), 0d), new(0.5, -double.Sqrt(0.5))));
-    private static readonly IterableNE<ArchCrown> s_eitherCrown = IterableNE.create(ArchCrown.Rounded, ArchCrown.Pointed);
+    private static readonly double s_equilateral = double.Sqrt(3d) / 2d;
+    private static readonly Complex s_persian = new(0.5, -double.Sqrt(0.5));
+    private static readonly double s_persianRise = ArchProfile.Of(Strokes.Haunched(0.5 - double.Sqrt(0.5), s_persian)).Rise;
+    private static readonly double s_square = double.Sqrt(double.Pow(double.Sqrt(0.5) + 0.25, 2d) - 0.0625) - 0.5;
+    private static readonly Limit s_flattest = Limit.Of(0.01, ArchReason.Sunk);
+    private static readonly double s_steepest = (1d + double.Sqrt(2d)) / 2d;
+    private static readonly Option<(Limit Low, Limit High)> s_ogee = Between(Limit.Of(0.5, ArchReason.HaunchSinks), Limit.Of(s_steepest, ArchReason.HaunchStraightens));
+    private static readonly Seq<ArchCrown> s_eitherCrown = [ArchCrown.Rounded, ArchCrown.Pointed];
+    private static readonly Landmark s_fourth = new(0.25, "Quarter of the span");
+    private static readonly Landmark s_third = new(1d / 3d, "Third of the span");
+    private static readonly Landmark s_half = new(0.5, "Half the span");
+    private static readonly Landmark s_whole = new(1d, "High as the span");
+    private static readonly Seq<Landmark> s_returns = [new(Returned(1d / 3d), "Returns a third of its radius"), new(Returned(0.5), "Returns half its radius"), s_whole];
+    private static readonly Seq<Landmark> s_haunches = [new(0.5, "Haunch turns 90°"), new(s_equilateral, "Haunch turns 60°"), new(s_steepest, "Haunch turns 45°")];
 
-    // --- [TYPES]
+    private static Option<(Limit Low, Limit High)> Between(Limit low, Limit high) => (low, high);
 
-    public static readonly ArchType Semicircular = new(nameof(Semicircular), ArchFamily.Circular, "Semicircular arch: half circle on the span", ArchCrown.Rounded,
-        Fixed(Strokes.Centered(0d, 0.5)));
-    public static readonly ArchType Segmental = new(nameof(Segmental), ArchFamily.Circular, "Segmental arch: circle segment rising less than half the span", ArchCrown.Rounded,
-        Rising(0d, 0.5, static rise => Strokes.Centered(0d, rise)));
-    public static readonly ArchType Horseshoe = new(nameof(Horseshoe), ArchFamily.Horseshoe, "Horseshoe arch: circle arc reaching wider than the span", ArchCrown.Rounded,
-        Rising(0.5, double.PositiveInfinity, static rise => Strokes.Centered(0d, rise)));
-    public static readonly ArchType PointedHorseshoe = new(nameof(PointedHorseshoe), ArchFamily.Horseshoe,
-        "Pointed horseshoe arch: two arcs reaching wider than the span and meeting in a point", ArchCrown.Pointed,
-        Rising(double.Sqrt(5d / 12d), double.PositiveInfinity, static rise => Strokes.Centered(1d / 6d, rise)));
-    public static readonly ArchType Equilateral = new(nameof(Equilateral), ArchFamily.Gothic, "Equilateral arch: two arcs with radius equal to the span", ArchCrown.Pointed,
-        Fixed(Strokes.Gothic(s_equilateralRise)));
-    public static readonly ArchType Lancet = new(nameof(Lancet), ArchFamily.Gothic, "Lancet arch: pointed arch with radius longer than the span", ArchCrown.Pointed,
-        Rising(s_equilateralRise, double.PositiveInfinity, Strokes.Gothic));
-    public static readonly ArchType Drop = new(nameof(Drop), ArchFamily.Gothic, "Drop arch: pointed arch with radius shorter than the span", ArchCrown.Pointed,
-        Rising(0.5, s_equilateralRise, Strokes.Gothic));
+    private static double Segment(double degrees) => double.Tan(double.DegreesToRadians(degrees) / 4d) / 2d;
+
+    private static double Returned(double share) => (1d + share) / (2d * double.Sqrt(1d - share * share));
+
+    private static double PointedReturned(double share) => 2d / 3d / double.Sqrt(1d - share * share) switch { var radius => share * radius + double.Sqrt(radius * radius - 1d / 36d) };
+
+    private static double Pointed(double radius) => double.Sqrt(radius - 0.25);
+
+    // --- [CIRCULAR]
+
+    public static readonly ArchType Semicircular = new(nameof(Semicircular), ArchFamily.Circular, "Half circle on the span", static (_, _, _) => ArchProfile.Of(Strokes.Centered(0d, 0.5))) {
+        Rises = Between(0.5, 0.5),
+        Start = 0.5,
+        Landmarks = [new(0.5, "Half circle")],
+    };
+    public static readonly ArchType Segmental = new(nameof(Segmental), ArchFamily.Circular, "Circle segment rising less than half the span", static (_, _, rise) => ArchProfile.Of(Strokes.Centered(0d, rise))) {
+        Rises = Between(s_flattest, Limit.Of(0.5, ArchReason.HalfCirclePassed)),
+        Start = Segment(120d),
+        Landmarks = [new(Segment(60d), "Sixth of a circle"), new(Segment(90d), "Quarter circle"), new(Segment(120d), "Third of a circle")],
+        Construction = static profile => [SettingOut.Opening(profile.Arcs[0])],
+    };
+
+    // --- [HORSESHOE]
+
+    public static readonly ArchType Horseshoe = new(nameof(Horseshoe), ArchFamily.Horseshoe, "Circle arc reaching wider than the span", static (_, _, rise) => ArchProfile.Of(Strokes.Centered(0d, rise))) {
+        Rises = Between(Limit.Of(0.5, ArchReason.HalfCircleMissed), double.PositiveInfinity),
+        Start = Returned(1d / 3d),
+        Landmarks = s_returns,
+        Construction = static profile => SettingOut.Rest(profile.Arcs[0].Circle),
+    };
+    [Display(Name = "Pointed Horseshoe")]
+    public static readonly ArchType PointedHorseshoe = new(nameof(PointedHorseshoe), ArchFamily.Horseshoe, "Two arcs reaching wider than the span and meeting in a point",
+        static (_, _, rise) => ArchProfile.Of(Strokes.Centered(1d / 6d, rise))) {
+        Rises = Between(Limit.Of(double.Sqrt(5d / 12d), ArchReason.NothingReturns), double.PositiveInfinity),
+        Start = PointedReturned(1d / 3d),
+        Landmarks = [new(PointedReturned(1d / 3d), "Returns a third of its radius"), s_whole, new(PointedReturned(0.5), "Returns half its radius")],
+        Construction = static profile => SettingOut.Returning(profile.Arcs[0].Circle),
+    };
+    [Display(Name = "Lobed Horseshoe")]
+    public static readonly ArchType LobedHorseshoe = new(nameof(LobedHorseshoe), ArchFamily.Horseshoe, "Horseshoe cut by lobes on one circle",
+        static (_, lobes, rise) => Strokes.Foils(ArchCrown.Rounded, lobes, static centers => centers[^1], double.Atan((rise * rise - 0.25) / rise))) {
+        Rises = Between(Limit.Of(0.5, ArchReason.LobeUnfooted), double.PositiveInfinity),
+        Start = Returned(1d / 3d),
+        Landmarks = s_returns,
+        Lobes = 9,
+        Construction = static profile => SettingOut.Wheel(profile, double.Tau) + SettingOut.Returned(profile.Arcs[0].Circle),
+    };
+
+    // --- [GOTHIC]
+
+    public static readonly ArchType Equilateral = new(nameof(Equilateral), ArchFamily.Gothic, "Two arcs with radius equal to the span", static (_, _, _) => ArchProfile.Of(Strokes.Gothic(s_equilateral))) {
+        Rises = Between(s_equilateral, s_equilateral),
+        Start = s_equilateral,
+        Landmarks = [new(s_equilateral, "Equilateral")],
+    };
+    public static readonly ArchType Lancet = new(nameof(Lancet), ArchFamily.Gothic, "Pointed arch with radius longer than the span", static (_, _, rise) => ArchProfile.Of(Strokes.Gothic(rise))) {
+        Rises = Between(s_equilateral, double.PositiveInfinity),
+        Start = Pointed(5d / 4d),
+        Landmarks = [s_whole],
+        Construction = static profile => SettingOut.Offset(profile.Arcs[0].Center, "Outside"),
+    };
+    public static readonly ArchType Drop = new(nameof(Drop), ArchFamily.Gothic, "Pointed arch with radius shorter than the span", static (_, _, rise) => ArchProfile.Of(Strokes.Gothic(rise))) {
+        Rises = Between(Limit.Of(0.5, ArchReason.HalfCircleMissed), s_equilateral),
+        Start = Pointed(4d / 5d),
+        Landmarks = [new(Pointed(2d / 3d), "Pointed third"), new(Pointed(4d / 5d), "Pointed fifth")],
+        Construction = static profile => SettingOut.Offset(profile.Arcs[0].Center, "Inside"),
+    };
+
+    // --- [OGEE]
+
     [Display(Name = "Three-Centered Ogee")]
-    public static readonly ArchType ThreeCenteredOgee = new(nameof(ThreeCenteredOgee), ArchFamily.Ogee,
-        "Three-centered ogee arch: semicircle haunches reversing into concave arcs meeting in a point", ArchCrown.Pointed,
-        Rising(0.5, s_ogeeRise, static rise => Strokes.Ogee(rise, 1d / 2d)));
-    public static readonly ArchType ReverseOgee = new(nameof(ReverseOgee), ArchFamily.Ogee,
-        "Reverse ogee arch: concave then convex arcs meeting in a rounded crown at a chosen rise below half the span", ArchCrown.Rounded,
-        Rising(0d, 0.5, static rise => [
-            new ArcTurn.To(new(-0.5, rise / 4d + 1d / (16d * rise)), new(-0.25, rise / 2d)),
-            new ArcTurn.To(new(0d, 3d * rise / 4d - 1d / (16d * rise)), new(0d, rise))]));
-    public static readonly ArchType Tented = new(nameof(Tented), ArchFamily.Ogee, "Tented arch: four concave arcs rising to a point", ArchCrown.Pointed, Fixed([
-        new ArcTurn.To(new(-0.75, s_equilateralRise / 2d), new(-0.25, s_equilateralRise / 2d)),
-        new ArcTurn.To(new(-0.5, s_equilateralRise), new(0d, s_equilateralRise))]));
+    public static readonly ArchType ThreeCenteredOgee = new(nameof(ThreeCenteredOgee), ArchFamily.Ogee, "Half circle haunches turning over into hollow arcs that meet in a point",
+        static (_, _, rise) => ArchProfile.Of(Strokes.Ogee(rise, 1d / 2d))) {
+        Rises = s_ogee, Start = s_equilateral, Landmarks = s_haunches, Construction = SettingOut.TurnedOver,
+    };
     [Display(Name = "Four-Centered Ogee")]
-    public static readonly ArchType FourCenteredOgee = new(nameof(FourCenteredOgee), ArchFamily.Ogee,
-        "Four-centered ogee arch: haunch arcs of a third of the span reversing into concave arcs meeting in a point", ArchCrown.Pointed,
-        Rising(0.5, s_ogeeRise, static rise => Strokes.Ogee(rise, 1d / 3d)));
-    public static readonly ArchType BasketHandle = new(nameof(BasketHandle), ArchFamily.ThreeCentered, "Basket-handle arch: three 60° arcs rising about a third of the span",
-        ArchCrown.Rounded,
-        Fixed(Strokes.Haunched(new(-0.25, 0d), new(0d, -s_equilateralRise / 2d))));
-    public static readonly ArchType Depressed = new(nameof(Depressed), ArchFamily.ThreeCentered, "Depressed three-centered arch: three arcs at a chosen rise below half the span",
-        ArchCrown.Rounded, Rising(0d, 0.5, Strokes.ThreeCentered));
-    public static readonly ArchType Tudor = new(nameof(Tudor), ArchFamily.FourCentered,
-        "Tudor arch: four arcs, quarter-span haunches turning into a flat pointed crown at a chosen rise up to the Persian rise", ArchCrown.Pointed,
-        Rising(0.25, s_persian.RiseRatios.T1, Strokes.FourCentered));
-    public static readonly ArchType Persian = new(nameof(Persian), ArchFamily.FourCentered,
-        "Persian arch: four arcs, haunches turning 45° into a pointed crown rising just under half the span",
-        ArchCrown.Pointed, s_persian);
-    public static readonly ArchType Keel = new(nameof(Keel), ArchFamily.FourCentered, "Keel arch: flared springing and convex arcs meeting in a point", ArchCrown.Pointed, Fixed([
-        new ArcTurn.To(new(-0.5, 0.25), new(-0.25, 0.25)),
-        new ArcTurn.To(new(0.25, 0.25), Strokes.Apex(new(0.25, 0.25), 0.5))]));
-    public static readonly ArchType Cinquefoil = new(nameof(Cinquefoil), ArchFamily.Multifoil, s_eitherCrown, IterableNE.create(5), "Cinquefoil arch: five lobes",
-        static shape => Foiled(Strokes.Foils(shape.Crown, shape.Lobes, shape.Crown.Map<Func<Seq<Complex>, Complex>>(
-            rounded: static guide => guide[^1],
-            pointed: static guide => -Complex.Conjugate(guide[^2])))));
-    public static readonly ArchType Trefoil = new(nameof(Trefoil), ArchFamily.Multifoil, s_eitherCrown, IterableNE.create(3), "Trefoil arch: three lobes",
-        static shape => Foiled(Strokes.QuarterFoils(shape.Crown)));
-    public static readonly ArchType Multifoil = new(nameof(Multifoil), ArchFamily.Multifoil, s_eitherCrown, IterableNE.create(7, 9, 11, 13, 15, 17),
-        "Multifoil arch: odd lobe count centering a lobe at the crown", static shape => Foiled(Strokes.Foils(shape.Crown, shape.Lobes, static guide => guide[^1])));
-    public static readonly ArchType Parabolic = new(nameof(Parabolic), ArchFamily.Conic, "Parabolic arch: parabola at a chosen rise", ArchCrown.Rounded,
-        new ArchProfile(new Interval(0d, double.PositiveInfinity), static rise => new ArchLine.Conic((conditions, frame, span) =>
-            new CurveFit.Parabola(ParabolaPoint.Vertex).Run(conditions, [
-                frame.PointAt(Strokes.Springing.Real * span, 0d),
-                frame.PointAt(0d, rise * span),
-                frame.PointAt(-Strokes.Springing.Real * span, 0d)]))));
-    public static readonly ArchType Elliptical = new(nameof(Elliptical), ArchFamily.Conic, "Elliptical arch: half ellipse at a chosen rise", ArchCrown.Rounded,
-        new ArchProfile(new Interval(0d, double.PositiveInfinity), static rise => new ArchLine.Conic((conditions, frame, span) =>
-            new CurveForm.Elliptic(span / 2d, rise * span) { Angles = new Interval(0d, double.Pi) }.Run(conditions, new(frame.Origin, -frame.XAxis, frame.YAxis)))));
+    public static readonly ArchType FourCenteredOgee = new(nameof(FourCenteredOgee), ArchFamily.Ogee, "Haunches of a third of the span turning over into hollow arcs that meet in a point",
+        static (_, _, rise) => ArchProfile.Of(Strokes.Ogee(rise, 1d / 3d))) {
+        Rises = s_ogee, Start = s_equilateral, Landmarks = s_haunches, Construction = SettingOut.TurnedOver,
+    };
+    [Display(Name = "Reverse Ogee")]
+    public static readonly ArchType ReverseOgee = new(nameof(ReverseOgee), ArchFamily.Ogee, "Hollow haunches turning over into a rounded crown", static (_, _, rise) => ArchProfile.Of(Strokes.ReverseOgee(rise))) {
+        Rises = Between(s_flattest, Limit.Of(0.5, ArchReason.HaunchFolds)),
+        Start = 1d / 3d,
+        Landmarks = [s_fourth, s_third, new(0.5, "Two quarter circles")],
+        Construction = static profile => [
+            new Mark.Trace(Strokes.Foot, new(0d, profile.Rise)) { Dash = MarkDash.Drawn },
+            new Mark.Point(new(-0.25, profile.Rise / 2d)) { Tone = 1, Caption = "Turns halfway" },
+        ],
+    };
+    public static readonly ArchType Tented = new(nameof(Tented), ArchFamily.Ogee, "Four hollow arcs rising to a point", static (_, _, _) => ArchProfile.Of([
+        new ArcTurn.To(new(-0.75, s_equilateral / 2d), new(-0.25, s_equilateral / 2d)), new ArcTurn.To(new(-0.5, s_equilateral), new(0d, s_equilateral))])) {
+        Construction = static profile => [
+            new Mark.Trace(Strokes.Foot, new(0d, profile.Rise)) { Dash = MarkDash.Drawn },
+            new Mark.Trace(new(-0.5, profile.Rise), new(0.5, profile.Rise)) { Dash = MarkDash.RunOn, Whole = true },
+            new Mark.Trace(new(-0.5, profile.Rise), new(-0.75, profile.Rise / 2d)) { Dash = MarkDash.RunOn },
+            new Mark.Point(new(-0.25, profile.Rise / 2d)) { Caption = "Halfway up the triangle" },
+        ],
+    };
 
-    private ArchType(string key, ArchFamily family, string help, ArchCrown crown, ArchProfile profile)
-        : this(key, family, IterableNE.create(crown), IterableNE.create(1), help, _ => profile) { }
+    // --- [THREE_CENTERED]
 
+    [Display(Name = "Basket Handle")]
+    public static readonly ArchType BasketHandle = new(nameof(BasketHandle), ArchFamily.ThreeCentered, "Three arcs of 60° rising about a third of the span",
+        static (_, _, _) => ArchProfile.Of(Strokes.Haunched(Strokes.Foot / 2d, new(0d, -s_equilateral / 2d)))) {
+        Construction = static profile => [
+            new Mark.Trace(-0.25, 0.25) { Dash = MarkDash.Drawn, Whole = true },
+            SettingOut.Opening(profile.Arcs[1]) with { Tone = 1 },
+            new Mark.Angle(-0.25, double.Pi * 2d / 3d, double.Pi) { Tone = 0 },
+        ],
+    };
+    public static readonly ArchType Depressed = new(nameof(Depressed), ArchFamily.ThreeCentered, "Three arcs at a chosen rise below half the span", static (_, _, rise) => ArchProfile.Of(
+        rise.AlmostEqualRelative(0.5, 1e-9) ? Strokes.Centered(0d, 0.5) : Strokes.ThreeCentered(rise))) {
+        Rises = Between(s_flattest, Limit.Of(0.5, ArchReason.HalfEllipse)), Start = 1d / 3d, Landmarks = [s_fourth, s_third], Construction = SettingOut.LaidOff,
+    };
+    [Display(Name = "Pseudo-Elliptical")]
+    public static readonly ArchType PseudoElliptical = new(nameof(PseudoElliptical), ArchFamily.ThreeCentered, "Five arcs of three radii beside an ellipse", static (_, _, rise) => ArchProfile.Of(Strokes.FiveCentered(rise))) {
+        Rises = Between(s_flattest, Limit.Of(0.5, ArchReason.HalfEllipse)),
+        Start = 1d / 3d,
+        Landmarks = [s_fourth, s_third],
+        Construction = static profile => [
+            new Mark.Trace(toSeq(Generate.LinearSpaced(61, 0d, 1d)).Map(t => new Complex(double.CosPi(t) / 2d, profile.Rise * double.SinPi(t))).Strict()) { Dash = MarkDash.RunOn, Whole = true },
+        ],
+    };
+
+    // --- [FOUR_CENTERED]
+
+    public static readonly ArchType Tudor = new(nameof(Tudor), ArchFamily.FourCentered, "Quarter-span haunches turning into a flat pointed crown", static (_, _, rise) => ArchProfile.Of(Strokes.FourCentered(rise))) {
+        Rises = Between(Limit.Of(0.25, ArchReason.CrownLevel), Limit.Of(s_persianRise, ArchReason.PersianPassed)),
+        Start = s_square,
+        Landmarks = [new(s_square, "Centers on a square"), new(s_persianRise, "Persian")],
+        Construction = static profile => [
+            new Mark.Trace(Strokes.Foot, -Strokes.Foot) { Dash = MarkDash.Drawn, Whole = true },
+            new Mark.Trace(0.25, profile.Arcs[^1].Center) { Dash = MarkDash.Drawn },
+            new Mark.Trace(-Complex.Conjugate(profile.Arcs[^1].Center), profile.Arcs[^1].Center) { Dash = MarkDash.Drawn, Whole = true },
+        ],
+    };
+    public static readonly ArchType Persian = new(nameof(Persian), ArchFamily.FourCentered, "Haunches turning 45° into a pointed crown just under half the span",
+        static (_, _, _) => ArchProfile.Of(Strokes.Haunched(0.5 - double.Sqrt(0.5), s_persian))) {
+        Construction = static _ => [
+            new Mark.Trace(SettingOut.Arc(new(0.5, double.Sqrt(0.5)), -double.Pi / 2d, -double.Pi)) { Dash = MarkDash.RunOn },
+            new Mark.Measure(0.5, s_persian) { Caption = "Half the diagonal of the span" },
+            new Mark.Angle(0.5 - double.Sqrt(0.5), double.Pi * 3d / 4d, double.Pi) { Tone = 0 },
+        ],
+    };
+    public static readonly ArchType Keel = new(nameof(Keel), ArchFamily.FourCentered, "Equilateral arch on the middle half, lifted on hollow quarter circles", static (_, _, _) => ArchProfile.Of([
+        new ArcTurn.To(new(-0.5, 0.25), new(-0.25, 0.25)), new ArcTurn.To(new(0.25, 0.25), Strokes.Apex(new(0.25, 0.25), 0.5))])) {
+        Construction = static _ => [
+            new Mark.Trace(new(-0.25, 0.25), new(0.25, 0.25)) { Dash = MarkDash.Drawn, Whole = true, Tone = 1, Caption = "Equilateral" },
+            new Mark.Trace(Strokes.Foot, new(-0.5, 0.25)) { Dash = MarkDash.RunOn },
+        ],
+    };
+
+    // --- [MULTIFOIL]
+
+    public static readonly ArchType Trefoil = new(nameof(Trefoil), ArchFamily.Multifoil, "Three lobes a quarter of the span apart", static (crown, _, _) => Strokes.QuarterFoils(crown)) {
+        Crowns = s_eitherCrown,
+        Construction = static _ => [
+            new Mark.Trace(Strokes.Foot, -Strokes.Foot) { Dash = MarkDash.Drawn, Whole = true },
+            new Mark.Trace(new(-0.25, 0.25), new(0.25, 0.25)) { Dash = MarkDash.Drawn, Whole = true },
+        ],
+    };
+    public static readonly ArchType Quatrefoil = new(nameof(Quatrefoil), ArchFamily.Multifoil, "Four lobes with a cusp at the crown", static (crown, _, _) => Strokes.Foils(crown, 4, static centers => centers[^1])) {
+        Crowns = s_eitherCrown, Construction = static profile => SettingOut.Wheel(profile, double.Pi),
+    };
+    public static readonly ArchType Cinquefoil = new(nameof(Cinquefoil), ArchFamily.Multifoil, "Five lobes on one circle",
+        static (crown, _, _) => Strokes.Foils(crown, 5, centers => crown == ArchCrown.Pointed ? -Complex.Conjugate(centers[^2]) : centers[^1])) {
+        Crowns = s_eitherCrown, Construction = static profile => SettingOut.Wheel(profile, double.Pi),
+    };
+    public static readonly ArchType Multifoil = new(nameof(Multifoil), ArchFamily.Multifoil, "Any number of lobes on one circle", static (crown, lobes, _) => Strokes.Foils(crown, lobes, static centers => centers[^1])) {
+        Crowns = s_eitherCrown, Lobes = 7, Construction = static profile => SettingOut.Wheel(profile, double.Pi),
+    };
+
+    // --- [CATENARY]
+
+    public static readonly ArchType Catenary = new(nameof(Catenary), ArchFamily.Catenary, "Hanging chain turned over", static (_, _, rise) => Strokes.Catenary(rise)) {
+        Rises = Between(s_flattest, double.PositiveInfinity), Start = 0.5, Landmarks = [new(Strokes.LightestChain, "Least force at the foot"), s_half, s_whole], Construction = SettingOut.Chain,
+    };
+    public static readonly ArchType Parabolic = new(nameof(Parabolic), ArchFamily.Catenary, "Parabola through both springings", static (_, _, rise) => Strokes.Parabola(rise)) {
+        Rises = Between(s_flattest, double.PositiveInfinity), Start = 0.5, Landmarks = [new(0.25, "Focus on the springing line"), s_half, s_whole], Construction = SettingOut.Strings,
+    };
+    public static readonly ArchType Elliptical = new(nameof(Elliptical), ArchFamily.Catenary, "Half ellipse on the span", static (_, _, rise) => Strokes.Ellipse(rise)) {
+        Rises = Between(s_flattest, double.PositiveInfinity), Start = 1d / 3d, Landmarks = [s_fourth, s_third, new(0.5, "Half circle"), s_whole], Construction = SettingOut.Pins,
+    };
+
+    // --- [FLAT]
+
+    public static readonly ArchType Flat = new(nameof(Flat), ArchFamily.Flat, "Level arch with every joint aimed at one point below", static (_, _, _) => Strokes.Level) {
+        Rises = Between(Limit.Of(0d, ArchReason.StonesHang), 0d), Landmarks = [new(0d, "Level")],
+    };
+    [Display(Name = "Cambered Jack")]
+    public static readonly ArchType CamberedJack = new(nameof(CamberedJack), ArchFamily.Flat, "Flat arch with a slight camber", static (_, _, rise) => rise > 0d ? ArchProfile.Of(Strokes.Centered(0d, rise)) : Strokes.Level) {
+        Rises = Between(0d, Limit.Of(1d / 12d, ArchReason.CamberPassed)), Start = 1d / 96d, Landmarks = [new(1d / 96d, "Usual camber")],
+    };
+
+    // --- [ROWS]
+
+    public string Title => Item.Named(unit, this).Name;
     public ArchFamily Family { get; }
-    public IterableNE<ArchCrown> Crowns { get; }
-    public IterableNE<int> Lobes { get; }
     public string Help { get; }
+    public Option<(Limit Low, Limit High)> Rises { get; private init; }
+    public double Start { get; private init; }
+    public Seq<Landmark> Landmarks { get; private init; }
+    public Seq<ArchCrown> Crowns { get; private init; } = [ArchCrown.Rounded];
+    public Option<int> Lobes { get; private init; }
+    public Func<ArchProfile, Seq<Mark>> Construction { get; private init; } = static _ => [];
 
     [UseDelegateFromConstructor]
-    public partial ArchProfile Profile(ArchShape shape);
+    public partial ArchProfile Struck(ArchCrown crown, int lobes, double rise);
 
-    // --- [PROFILES]
+    // --- [RISE]
 
-    private static ArchProfile Fixed(Seq<ArcTurn> line, Option<Seq<ArcTurn>> enclosure = default)
-        => (Chained(line), Chained(enclosure.IfNone(line)))
-            .Apply(static (inner, outer) => new ArchLine.Struck(inner, outer))
-            .As()
-            .Map(static struck => new ArchProfile(new Interval(struck.Line.End.Imaginary, struck.Line.End.Imaginary), _ => struck))
-            .ThrowIfFail();
+    public bool Chosen => Rises.Exists(static ends => ends.Low.At < ends.High.At);
 
-    private static ArchProfile Foiled((Seq<ArcTurn> Line, Seq<ArcTurn> Enclosure) foils) => Fixed(foils.Line, foils.Enclosure);
+    private Seq<ArchType> Reached => Family.Joined ? toSeq(Family.Types.OrderBy(static type => type.Rises.Map(static ends => ends.Low.At + ends.High.At).IfNone(0d))) : [this];
 
-    private static ArchProfile Rising(double least, double most, Func<double, Seq<ArcTurn>> turns)
-        => new(new Interval(least, most), rise => Chained(turns(rise))
-            .Map(static ArchLine (chain) => new ArchLine.Struck(chain, chain))
-            .MapFail(inner => Fault.Of(ArchReason.RiseOutside, rise, inner: inner)));
+    public Option<Scale> Reach => Reaching(Reached);
 
-    private static Fin<ArcChain> Chained(Seq<ArcTurn> turns) => ArcChain.About(Strokes.Springing, turns, RhinoMath.ZeroTolerance);
+    public Option<Scale> Own => Reaching([this]);
+
+    private static Option<Scale> Reaching(Seq<ArchType> types)
+        => (types.Head.Bind(static type => type.Rises), types.Last.Bind(static type => type.Rises)).Apply((first, last) => Scale.Length.Within(first.Low, last.High) with {
+            Landmarks = types.Bind(static type => type.Landmarks).Strict(), Signed = true,
+        }).As().Filter(static scale => scale.Low.At < scale.High.At);
+
+    public ArchType At(double rise)
+        => (Reached.Find(type => type.Rises.Exists(ends => ends.Low.At.Equals(ends.High.At) && rise.AlmostEqual(ends.Low.At, 1e-9)))
+                || Reached.Find(type => type.Rises.Exists(ends => rise >= ends.Low.At && rise <= ends.High.At)))
+            .IfNone(this);
 }
 
 [ComplexValueObject]
 [ValidationError<Fault<ArchReason>>]
-internal sealed partial class ArchShape : IDomains<ArchShape> {
-    public static Seq<DomainRule<ArchShape>> Domains { get; } = [
-        DomainRule.Of(static (ArchShape shape) => shape.Crown, static shape => toSeq(shape.Type.Crowns)),
-        DomainRule.Of(static (ArchShape shape) => shape.Lobes, static shape => toSeq(shape.Type.Lobes)),
-    ];
-
+internal sealed partial class ArchShape {
     public ArchType Type { get; }
     public ArchCrown Crown { get; }
     public int Lobes { get; }
+    public double Rise { get; }
 
     [IgnoreMember]
-    public ArchProfile Profile => field ??= Type.Profile(this);
+    public ArchProfile Profile => field ??= Type.Struck(Crown, Lobes, double.Abs(Rise));
 
-    public ArchShape Following(ArchType type)
-        => new(type, toSeq(type.Crowns).Find(crown => crown == Crown).IfNone(type.Crowns.Head), toSeq(type.Lobes).Find(lobes => lobes == Lobes).IfNone(type.Lobes.Head));
+    public static ArchShape First(ArchType type) => Create(type, type.Crowns[0], type.Lobes.IfNone(1), type.Start);
 
-    public static ArchShape First(ArchType type) => new(type, type.Crowns.Head, type.Lobes.Head);
+    public ArchShape Taking(ArchType type)
+        => Create(type, Crown, type.Lobes.Exists(_ => Lobes > 1) ? Lobes : type.Lobes.IfNone(1),
+            double.CopySign(type.Rises.Exists(ends => double.Abs(Rise) >= ends.Low.At && double.Abs(Rise) <= ends.High.At) ? double.Abs(Rise) : type.Start, Rise));
 
-    public static Fin<ArchShape> Validated(ArchType type, ArchCrown crown, int lobes)
-        => TryCreate(type, crown, lobes, out ArchShape? shape, out Fault<ArchReason>? fault) ? shape : fault;
+    public ArchShape Risen(double rise) => Create(Type.At(double.Abs(rise)), Crown, Lobes, rise);
 
-    static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref ArchType type, ref ArchCrown crown, ref int lobes)
-        => validationError = (Enumerable.Contains(type.Crowns, crown), Enumerable.Contains(type.Lobes, lobes)) switch {
-            (false, _) => Fault.Of(ArchReason.CrownOutside, (type, crown)),
-            (_, false) => Fault.Of(ArchReason.LobesOutside, (type, lobes)),
-            _ => null,
-        };
+    public ArchShape Crowned(ArchCrown crown) => Create(Type, crown, Lobes, Rise);
+
+    public ArchShape Lobed(int lobes) => Create(Type, Crown, lobes, Rise);
+
+    static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref ArchType type, ref ArchCrown crown, ref int lobes, ref double rise) {
+        (ArchType struck, ArchCrown topped, int cut, double size) = (type, type.Crowns.Find(crown.Equals).IfNone(type.Crowns[0]), type.Lobes.IsSome ? int.Max(lobes, 2) : 1, double.Abs(rise));
+        (crown, lobes, rise) = (topped, cut, double.CopySign(struck.Rises.Map(ends => double.Clamp(size, ends.Low, ends.High)).IfNone(() => struck.Struck(topped, cut, 0d).Rise), rise));
+    }
 }

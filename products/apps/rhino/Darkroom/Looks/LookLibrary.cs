@@ -3,6 +3,7 @@ using System.Text.Json.Serialization.Metadata;
 using NodaTime;
 using Rasm.Data;
 using Rasm.Data.Documents;
+using Rasm.Data.Files;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -35,7 +36,7 @@ internal closed record Look(Guid Id, string Name, LookPlace Place) {
         => this switch {
             Stack { Effects: var effects } => EffectChain.Validated(effects.Effects.Map(effect => Matching(stack, effect).Map(held => Kept(effect, held)).IfNone(effect)), effects.Unread),
             Single { Effect: var effect } => Matching(stack, effect).Match(
-                Some: held => stack.Applied(new EffectEdit.Replace(Kept(effect, held) with { Id = held.Id, On = held.On, Mix = held.Mix })),
+                Some: held => stack.Applied(new EffectEdit.Replace(Kept(effect, held).Replacing(held))),
                 None: () => stack.Applied(new EffectEdit.Insert(effect, stack.Effects.TakeWhile(held => held.Kind.Stage <= effect.Kind.Stage).Count))),
         };
 
@@ -69,16 +70,24 @@ internal sealed record LookLibrary {
 
     private static IO<Instant> Now => IO.lift(static () => DarkroomPlugIn.Clock.GetCurrentInstant());
 
-    private static IO<PresetTier.Stored> Library => IO.lift(static () => Session.PlugIn.Map(static plugIn => PresetTier.Folder(new SettingsLocation.User(plugIn), nameof(Looks))));
+    private static IO<PresetTier.Stored> Library
+        => DarkroomSettings.Stored.Read.Bind(static settings => settings.Looks.Match(
+            Some: static folder => IO.pure(new PresetTier.Stored(new FolderAddress(folder), nameof(Looks))),
+            None: static () => IO.lift(static () => Session.PlugIn.Map(static plugIn => PresetTier.Folder(new SettingsLocation.User(plugIn), nameof(Looks))))));
+
+    private static HostEvent<Unit> Noticed
+        => new(nameof(LookLibrary), deliver => Library
+            .Bind(tier => useAsync(tier.Address.Open(Now)).Bind(store => store.Run(ChangeNotice.Watch(tier.Collection))))
+            .Bind(notices => HostEvent.Of(notices).Signal.Subscribe(deliver)));
 
     // --- [STATE]
 
     public static StateSource<LookLibrary> Of(RhinoDoc doc)
         => new(
             Read: Read(doc).Map(static library => Seq(library)),
-            Changed: (DocumentEvents.PropertiesChanged.In(doc).Signal + new HostEvent<Unit>(nameof(LookLibrary), deliver => Library
-                .Bind(tier => useAsync(tier.Address.Open(Now)).Bind(store => store.Run(ChangeNotice.Watch(tier.Collection))))
-                .Bind(notices => HostEvent.Of(notices).Signal.Subscribe(deliver)))).Feed,
+            Changed: (DocumentEvents.PropertiesChanged.In(doc).Signal
+                + Noticed
+                + new HostEvent<Unit>(nameof(DarkroomSettings), deliver => HostEvent.Of(DarkroomSettings.Stored.State.Changed).Within(_ => IO.lift(fun(() => deliver(unit))).Bind(_ => Noticed.Subscribe(deliver))))).Feed,
             Write: commit =>
                 from current in Read(doc)
                 from next in IO.lift(commit.Change(current).Bind(changed => Validated(changed.Looks)))
@@ -134,6 +143,8 @@ internal sealed record LookLibrary {
             .Map(_ => looks.Choose(look => Some(look).Filter(held => held.Id != id) || change(look)));
 
     // --- [READS]
+
+    public Option<Look> Matching(EffectChain stack) => Looks.Find(look => look is Look.Stack && look.On(stack).ToOption() == Some(stack));
 
     public Seq<Look.Single> Fitting(EffectKind kind)
         => Looks.Choose(look => look switch {

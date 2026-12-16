@@ -1,5 +1,6 @@
 using Darkroom.Queue;
 using Rasm.RhinoCommon.Render.Sessions;
+using Rasm.RhinoCommon.Render.Settings;
 using Rasm.UI;
 using Rasm.UI.Controls;
 using Rasm.UI.Editing;
@@ -22,22 +23,30 @@ internal static class QueueRows {
         Selected = Some<Field<DarkroomState>>(Row.Of(static (DarkroomState room) => room.View.Entry)),
         Added = Some<Command<DarkroomState>>(Row.Choose("Add view", static (DarkroomState room) => room.Queue.Offered, static (room, view) => room with { Queue = room.Queue.Added(QueuedRender.Of(view)) })),
         Face = static (room, entry) => new Item<QueuedRender>(entry.Label) {
-            Picture = Some<ItemPicture>(new ItemPicture.Live((room.Stack, entry, room.Run.Of(entry.Id)), size => RenderPicture.Of(room, entry, size))),
+            Picture = Some<ItemPicture>(new ItemPicture.Live((room.Stack, entry, room.Run.Of(entry.Id), room.View.Moment, room.Run.Kept), size => RenderPicture.Of(room, entry, size))),
             On = Some(Row.Of(static (QueuedRender held) => held.Active)),
             Progress = room.Run.Of(entry.Id),
-            Note = room.Run.Missing(entry.Id),
-            Actions = [Row.Run<QueuedRender>("Render again", held => QueueRun.Act(room.Document, new RunAct.Again(held.Id)))],
+            Note = room.Run.Missing(entry.Id) || room.Run.Skipped(entry.Id),
+            Actions = [Row.Run<QueuedRender>("Render again", held => QueueRun.Act(room.Document, new RunAct.Now(held)))],
         },
     };
 
     // --- [GROUPS]
 
     public static Seq<Group<DarkroomState>> Groups { get; } = [
-        new(Entries, Row.Change("Add region", static (DarkroomState room) => room with { Queue = room.Queue.Added(room.Now) }) with { Shown = static room => room.View.Region.IsSome }),
+        new(
+            Entries,
+            Row.Run<DarkroomState>("Add animation", static room => RenderQueue.Animated(room.Document, QueuedRender.Of(new RenderView.Active()))),
+            Row.Change("Add region", static (DarkroomState room) => room with { Queue = room.Queue.Added(room.Now) }) with { Shown = static room => room.View.Region.IsSome },
+            Row.Change("Clear region", static (DarkroomState room) => room with { View = room.View with { Region = None } }) with { Shown = static room => room.View.Region.IsSome }),
         .. Group.Derived<QueuedRender>().Map(static group => group.Under<DarkroomState>(static room => room.Chosen, static (room, entry) => room with { Queue = room.Queue.Replaced(entry) })),
-        new(Row.Of(static (DarkroomState room) => room.Run.Estimate)),
+        new(
+            Row.Of(static (DarkroomState room) => room.Run.Estimate),
+            new Display<DarkroomState>(static (room, _) => room.Run.Summary(QueueRun.Zone).Map(static View (text) => new View.Text(text) { Role = TypeRole.Note })) { Name = "Status" }),
         new(Row.Show<DarkroomState>("Night", Night)) { Shown = static room => room.Run.Estimate.IsSome },
         new(
+            Row.Of(static (DarkroomState room) => room.Queue.Priority),
+            Row.Of(static (DarkroomState room) => room.Queue.Starts),
             Row.Run<DarkroomState>("Start", static room => QueueRun.Act(room.Document, new RunAct.Start(new QueueTarget.Here()))) with { Emphasis = Emphasis.Primary },
             Row.Run<DarkroomState>("Hand over", static room => HandedOver(room)),
             Row.Run<DarkroomState>("Resume", static room => QueueRun.Act(room.Document, new RunAct.Resume())) with { Shown = static room => room.Run.Interrupted },

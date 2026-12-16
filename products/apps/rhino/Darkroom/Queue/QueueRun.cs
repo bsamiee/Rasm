@@ -14,7 +14,12 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.PlugIns;
+using Darkroom.Looks;
+using Rasm.Imaging.Effects;
+using Rasm.RhinoCommon.Render.Effects;
+using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.UI;
 using Rasm.Telemetry;
 using Rasm.Traversals;
@@ -31,7 +36,7 @@ internal sealed record QueueHeartbeat(NodaTime.Duration Interval, [property: Ran
 
 internal sealed record QueueSettings : IDomains<QueueSettings> {
     public static Seq<DomainRule<QueueSettings>> Domains { get; } = [
-        DomainRule.Of(static (QueueSettings settings) => settings.After, static _ => Seq<MachinePower>(new MachinePower.Sleep(), new MachinePower.ShutDown(TimeSpan.FromSeconds(60)))),
+        DomainRule.Of(static (QueueSettings settings) => settings.After, static _ => Seq<MachinePower>(new MachinePower.Sleep(), new MachinePower.ShutDown(NodaTime.Duration.FromMinutes(1)))),
     ];
 
     [Range(0, int.MaxValue)] public int Retries { get; init; } = 3;
@@ -43,14 +48,13 @@ internal sealed record QueueSettings : IDomains<QueueSettings> {
     public NoticeSettings Notices { get; init; } = NoticeSettings.Default;
     public long DiskReserve { get; init; } = 256L << 20;
     [Range(1, int.MaxValue)] public int KeptSide { get; init; } = 1920;
+    public TakeFailure Failure { get; init; } = new TakeFailure.Skip { Retries = 1 };
 }
 
 internal closed record RunAct {
     internal sealed record Now(QueuedRender Entry) : RunAct;
 
     internal sealed record Start(QueueTarget Target) : RunAct;
-
-    internal sealed record Again(Guid Entry) : RunAct;
 
     internal sealed record Resume : RunAct;
 
@@ -73,6 +77,8 @@ internal static partial class QueueRun {
     private static IO<QueueSettings> Settings => DarkroomSettings.Stored.Read.Map(static settings => settings.Queue);
 
     private static IO<Instant> Clock => IO.lift(static () => DarkroomPlugIn.Clock.GetCurrentInstant());
+
+    internal static DateTimeZone Zone => BclDateTimeZone.FromTimeZoneInfo(DarkroomPlugIn.Clock.LocalTimeZone);
 
     // --- [READS]
 
@@ -104,9 +110,11 @@ internal static partial class QueueRun {
            let work = items.Filter(item => string.Equals(item.Partition, partition, StringComparison.Ordinal)).Last || items.Find(static item => item.Status is WorkStatus.Leased)
            from now in Clock
            from alive in work.Traverse(item => Alive(item, settings, now)).As()
+           from kept in KeptFrames.Held(queue.Entries.Map(static entry => entry.Id))
            select new RunReading(work, alive.IfNone(noneValue: false), work.Bind(item => item.Checkpoint.Map(progress => QueueEstimate.Of(item.Data, progress, now, sampled: false))), planned.Findings) {
                Planned = job.Entries.Map(static entry => entry.Id),
                Names = planned.Names,
+               Kept = kept,
            };
 
     private static IO<bool> Alive(WorkItem<QueueJob, QueueProgress> item, QueueSettings settings, Instant now)
@@ -121,14 +129,13 @@ internal static partial class QueueRun {
     public static IO<Unit> Act(RhinoDoc doc, RunAct act)
         => act switch {
             RunAct.Start { Target: var target } => RenderQueue.Read(doc).Bind(queue => Started(doc, queue, target)),
-            RunAct.Now { Entry: var entry } => RenderQueue.Read(doc).Bind(queue => Started(doc, queue with { Entries = [entry with { Active = true }] }, new QueueTarget.Here())),
-            RunAct.Again { Entry: var id } => RenderQueue.Read(doc).Bind(queue => IO.lift(queue.Entries.Find(entry => entry.Id == id).ToFin(Fault.Of(DarkroomReason.Unqueued, id)))
-                .Bind(entry => Started(doc, queue with { Entries = [entry with { Active = true }] }, new QueueTarget.Here()))),
+            RunAct.Now { Entry: var entry } => Previewed(doc, entry),
             RunAct.Resume => Resumed(doc),
             RunAct.Stop =>
                 from settings in Settings
                 from live in Live(settings)
-                from released in live.MapM(item => Release(settings, item.Id, new ReleaseAction.Cancel()))
+                from waiting in Stored(settings, static store => store.Run(Work.Inspect(Renders, QueueJob.Codec, QueueProgress.Codec, Some(new WorkFilter(Status: Some(WorkStatus.Ready))))))
+                from released in (live + waiting).MapM(item => Release(settings, item.Id, new ReleaseAction.Cancel()))
                 from cancelled in After(None)
                 select unit,
         };
@@ -149,11 +156,31 @@ internal static partial class QueueRun {
            }
            select unit;
 
+    private static IO<Unit> Previewed(RhinoDoc doc, QueuedRender entry)
+        => from settings in Settings
+           from queue in RenderQueue.Read(doc)
+           let job = entry.Job with { Closes = false }
+           from findings in RenderFindings.Of(new RenderPlan(doc, [job], []), Some(RenderCheck.Standard(settings.DiskReserve)))
+           from accepted in IO.lift(findings.Accepted)
+           from started in IO.lift(() => ignore(Session.StartAsync(job
+               .Run(doc, session => when(queue.Entries.Exists(held => held.Id == entry.Id), Kept(doc, entry, session, settings)).As())
+               .OnMainThread)))
+           select unit;
+
+    private static IO<Unit> Kept(RhinoDoc doc, QueuedRender entry, RenderSession session, QueueSettings settings)
+        => (from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
+            from run in DarkroomEffect.Definition.Run(Some(doc), stack)
+            from camera in new CameraSource.Rendered(Some(entry.View)).Read(doc)
+            from graded in use(GradedFrame.Open(run, session, camera))
+            from kept in KeptFrames.Keep(entry.Id, 0, graded, settings.KeptSide)
+            select kept).Bracket();
+
     private static IO<Unit> HandedOver(RhinoDoc doc, QueueJob job, QueueTarget.OtherRhino other, QueueSettings settings)
         => from saved in when(other.Quits, QueueChecks.Saved).As()
            from packed in job.Packed(doc, other.Folder, other.Stem)
            from partition in IO.lift(packed.Job.Partition)
-           from queued in Stored(settings, store => store.Run(Enqueued(packed.Job, partition, settings)))
+           from now in Clock
+           from queued in Stored(settings, store => store.Run(Enqueued(packed.Job, partition, settings, now)))
            from keys in IO.lift((Variable(JobVariable), Variable(ParentVariable)).Apply(static (job, parent) => (Job: job, Parent: parent)).As())
            from opened in RhinoProcess.Open(new RhinoStart {
                Script = Some(Macro.Of(QueueCommands.RenderJob)),
@@ -191,16 +218,28 @@ internal static partial class QueueRun {
     private static IO<Unit> Leasing(RhinoDoc doc, QueueJob job, QueueSettings settings)
         => Stored(settings, store =>
             from partition in IO.lift(job.Partition)
-            from queued in store.Run(Enqueued(job, partition, settings))
+            from now in Clock
+            from queued in store.Run(Enqueued(job, partition, settings, now))
             from worker in WorkerId.Current
             from leased in Monad.recur<IO, Unit, Unit>(unit, _ => store
                     .Run(Work.Lease(Renders, worker, settings.Heartbeat.Silence, QueueJob.Codec, QueueProgress.Codec, partition: Some(partition)))
-                    .Bind(found => found.IsEmpty switch {
-                        true => IO.pure(Next.Done<Unit, Unit>(unit)),
+                    .Bind(IO<Next<Unit, Unit>> (Seq<Lease<QueueJob, QueueProgress>> found) => found.IsEmpty switch {
+                        true => Due(store, partition).Bind(IO<Next<Unit, Unit>> (Option<NodaTime.Duration> due) => due.Match(
+                            Some: wait => IO.yieldFor(NodaTime.Duration.Min(wait, settings.Heartbeat.Interval).ToTimeSpan()).Map(static _ => Next.Loop<Unit, Unit>(unit)),
+                            None: static () => IO.pure(Next.Done<Unit, Unit>(unit)))),
                         false => found.MapM(lease => Leased(doc, store, lease, settings)).Map(static _ => Next.Loop<Unit, Unit>(unit)),
                     }))
                 .As()
             select unit);
+
+    private static IO<Option<NodaTime.Duration>> Due(Store store, string partition)
+        => from items in store.Run(Work.Inspect(Renders, QueueJob.Codec, QueueProgress.Codec, Some(new WorkFilter(Status: Some(WorkStatus.Ready)))))
+           from now in Clock
+           select items
+               .Filter(item => string.Equals(item.Partition, partition, StringComparison.Ordinal))
+               .Map(static item => item.VisibleAt)
+               .Min<Seq, Instant>()
+               .Map(visible => NodaTime.Duration.Max(visible - now, NodaTime.Duration.Zero));
 
     private static IO<Unit> Leased(RhinoDoc doc, Store store, Lease<QueueJob, QueueProgress> lease, QueueSettings settings)
         => from started in Clock
@@ -220,8 +259,7 @@ internal static partial class QueueRun {
                        from items in store.Run(Work.Inspect(Renders, QueueJob.Codec, QueueProgress.Codec, Some(new WorkFilter(Id: Some(lease.Id)))))
                        from told in when(
                            items.Exists(static item => item.Status is WorkStatus.DeadLettered),
-                           NoticeSender.Notify(settings.Notices, new QueueNotice.RetriesExhausted(settings.Retries))).As()
-                       from waited in IO.yieldFor(settings.Delay.ToTimeSpan())
+                           NoticeSender.Notify(settings.Notices, new QueueNotice.RetriesExhausted(settings.Retries, error.Message))).As()
                        select unit,
                },
                None: () => Succeeded(doc, store, lease, settings, held))
@@ -248,12 +286,13 @@ internal static partial class QueueRun {
     private static Func<BatchEvent, IO<Unit>> Reported(Store store, Lease<QueueJob, QueueProgress> lease, Atom<QueueProgress> held)
         => happened => happened switch {
             BatchEvent.Rendering => IO.pure(unit),
+            BatchEvent.Skipped { Take: var take, Reason: var reason } => IO.lift(() => Session.Logger.Iter(logger => Skipped(logger, take, reason.Message))),
             BatchEvent.Saved { Take: var take, Moment: var moment, Timing: var timing } =>
                 from usage in ProcessUsage.Current
                 from progress in held.SwapIO(was => was with { Peak = long.Max(was.Peak, usage.Peak) })
                 from now in Clock
                 from logged in IO.lift(() => Session.Logger.Filter(static logger => logger.IsEnabled(LogLevel.Information)).Iter(logger => Rendered(logger, take, moment.Number.Map(static number => number.To()).ToNullable(),
-                    timing.Setup, timing.Render, timing.Save, progress.Peak, QueueEstimate.Of(lease.Data, progress, now, sampled: false).Description(BclDateTimeZone.FromTimeZoneInfo(DarkroomPlugIn.Clock.LocalTimeZone)))))
+                    timing.Setup, timing.Render, timing.Save, progress.Peak, QueueEstimate.Of(lease.Data, progress, now, sampled: false).Description(Zone))))
                 select unit,
             BatchEvent.Progressed { Progress: var batch } =>
                 from progress in held.SwapIO(was => was with { Batch = batch })
@@ -277,7 +316,8 @@ internal static partial class QueueRun {
            from now in Clock
            from told in NoticeSender.Notify(
                settings.Notices,
-               new QueueNotice.Complete(progress.Batch.Completed, now - progress.Started),
+               new QueueNotice.Complete(progress.Batch.Completed, now - progress.Started,
+                   lease.Data.Entries.Zip(progress.Batch.Takes).Choose(static row => row.Second.Skipped.Map(reason => (Entry: row.First.Label, Reason: reason)))),
                settings.After.Map(_ => (Caption: LocalText.Of("Cancel").Local, Run: Act(doc, new RunAct.Stop()))))
            from after in settings.After.Traverse(static power => power.Run.Fork().Bind(static fork => After(Some(fork)))).As()
            select unit;
@@ -348,8 +388,14 @@ internal static partial class QueueRun {
         => IO.lift(static () => Session.PlugIn.Bind(static plugIn => FilePath.From(Path.Join(Directory.CreateDirectory(plugIn.SettingsDirectory).FullName, "queue.db"))))
             .Bind(path => new SqliteAddress(Path: Some(path), BusyTimeout: Some(settings.Heartbeat.Interval / 2)).Use(Clock, body));
 
-    private static Op<WriteOutcome<WorkId>> Enqueued(QueueJob job, string partition, QueueSettings settings)
-        => Work.Enqueue(Renders, partition, job, QueueJob.Codec, settings.Retries + 1, dedupe: Some(new Dedupe(partition)));
+    private static Op<WriteOutcome<WorkId>> Enqueued(QueueJob job, string partition, QueueSettings settings, Instant now)
+        => Work.Enqueue(Renders, partition, job, QueueJob.Codec, settings.Retries + 1, job.Priority, Waited(job.Starts, now), Some(new Dedupe(partition)));
+
+    private static Option<NodaTime.Duration> Waited(Option<LocalTime> at, Instant now)
+        => at.Bind(time => Seq(0, 1)
+            .Map(days => Zone.AtLeniently(now.InZone(Zone).Date.PlusDays(days).At(time)).ToInstant())
+            .Find(start => start > now)
+            .Map(start => start - now));
 
     private static IO<Unit> After(Option<ForkIO<Unit>> next)
         => s_after.Exchange(_ => next).Bind(static prior => prior.Traverse(static fork => fork.Cancel).As()).Map(static _ => unit);
@@ -372,6 +418,9 @@ internal static partial class QueueRun {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "render queue caution: {Caution}")]
     private static partial void Cautioned(ILogger logger, string caution);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "render queue take {Take} skipped: {Reason}")]
+    private static partial void Skipped(ILogger logger, int take, string reason);
 
     [LoggerMessage(LogLevel.Information, "render queue take {Take} frame {Frame}: setup {Setup}, render {Render}, save {Save}, peak footprint {Peak} bytes, {Estimate}")]
     private static partial void Rendered(ILogger logger, int take, int? frame, NodaTime.Duration setup, NodaTime.Duration render, NodaTime.Duration save, long peak, string estimate);

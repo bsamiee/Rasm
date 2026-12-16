@@ -1,8 +1,9 @@
-using Arches.Interaction;
+using Arches.Commands;
 using Arches.Masonry;
 using Arches.Profiles;
+using Arches.Widgets;
+using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
-using Rasm.UI.Interfaces;
 using Rhino;
 using Xunit;
 
@@ -12,71 +13,68 @@ namespace Arches.Tests;
 
 public sealed class InterfaceTests {
 
-    // --- [ROWS]
+    // --- [PARTS]
 
     [Fact]
-    public void CrownAndLobeRowsShowOnlyWhenThereIsAChoice()
+    public void CrownAndLobePartsShowOnlyWhenThereIsAChoice()
         => Assert.All(Seq<(ArchType Type, bool Crown, bool Lobes)>(
             (ArchType.Semicircular, false, false),
             (ArchType.Trefoil, true, false),
             (ArchType.Multifoil, true, true)),
             static row => {
-                Arch arch = State(row.Type, ArchForm.Profile, keyed: false);
-                Assert.Equal(row.Crown, Shown(arch, nameof(ArchShape.Crown)));
-                Assert.Equal(row.Lobes, Shown(arch, nameof(ArchShape.Lobes)));
-                Assert.False(Shown(arch, nameof(ArchBody.Ring)));
+                ArchState state = State(row.Type, None);
+                Assert.Equal(row.Crown, Offered(state, nameof(ArchState.Crown)));
+                Assert.Equal(row.Lobes, Offered(state, nameof(ArchState.Lobes)));
+                Assert.False(Offered(state, nameof(ArchRing.Foot)));
             });
 
     [Theory]
     [InlineData(false, 1d)]
     [InlineData(true, 2d)]
-    public void StoneCountStepAndKeystoneRowsTrackWhetherTheBodyIsKeyed(bool keyed, double step) {
-        Arch arch = State(ArchType.Semicircular, ArchForm.Body, keyed);
-        Domain<int>.Measured count = Assert.IsType<Domain<int>.Measured>(Property.Of(static (Arch held) => held.Body.Voussoirs).Domain(arch));
+    public void StoneCountStepAndKeystonePartTrackWhetherTheRingIsKeyed(bool keyed, double step) {
+        ArchState state = State(ArchType.Semicircular, new ArchRing(1d, 2d) { Count = 5, Keystone = keyed });
+        Domain<int>.Measured count = Assert.IsType<Domain<int>.Measured>(ArchParts.Count.Domain(state));
         Assert.Equal(step, count.Scale.Step);
-        Assert.Equal(keyed, Shown(arch, nameof(Keystone.Width)));
-        Assert.Equal(keyed, Shown(arch, nameof(Keystone.Projection)));
+        Assert.Equal(keyed, Offered(state, nameof(ArchRing.KeyWidth)));
     }
 
     // --- [EDITS]
 
     [Fact]
-    public void KeystoneWritesCoerceStoneCountToOddAndPreserveRingAndDepth() {
-        Arch arch = State(ArchType.Semicircular, ArchForm.Body, keyed: false) with { Body = ArchBody.Validated(1d, -2d, 4, None).ThrowIfFail() };
-        Property<Arch, Option<Keystone>> keystone = Property.Of(static (Arch held) => held.Body.Keystone);
-        Arch keyed = keystone.Write.ToFin(Fault.Of(ArchReason.KeystoneOutside, keystone.Key)).Bind(write => write(arch, Keystone.Default)).ThrowIfFail();
-        Assert.Equal(5, keyed.Body.Voussoirs);
-        Assert.Equal((1d, -2d), (keyed.Body.Ring, keyed.Body.Depth));
-        Keystone key = keyed.Body.Keystone.IfNone(static () => throw new InvalidOperationException("Keystone write did not create one"));
-        Assert.Equal((1d, 0d), (key.Width, key.Projection));
-        Assert.True(keystone.Write.ToFin(Fault.Of(ArchReason.KeystoneOutside, keystone.Key)).Bind(write => write(keyed, None)).ThrowIfFail().Body.Keystone.IsNone);
+    public void KeystoneWritesMakeTheStoneCountOddAndPreserveRingAndDepth() {
+        ArchState keyed = ArchParts.Keystone.Written(State(ArchType.Semicircular, new ArchRing(1d, 2d) { Count = 4 }), value: true).ThrowIfFail();
+        Assert.Equal(5, keyed.Stone.Count);
+        Assert.Equal((1d, 2d), (keyed.Ring, keyed.Depth));
+        Assert.False(ArchParts.Keystone.Written(keyed, value: false).ThrowIfFail().Stone.Keystone);
     }
 
     // --- [PLACING]
 
     [Theory]
-    [InlineData(false, false, 2d, 6d, 1d)]
-    [InlineData(false, true, 2d, 6d, -1d)]
-    [InlineData(true, false, -2d, 6d, 1d)]
-    [InlineData(true, true, -2d, 6d, -1d)]
-    public void BaselineUsesThePickedStartOrMirroredMidpointAndFlipReversesTheNormal(bool bothSides, bool flip, double start, double end, double normal) {
-        Placing stage = new(ArchShape.First(ArchType.Semicircular), new ArchProportions()) { BothSides = bothSides, Flip = flip, From = (new Point3d(2d, 3d, 4d), Vector3d.ZAxis) };
-        Arch arch = stage.Spanned(new(6d, 3d, 4d)).ThrowIfFail();
+    [InlineData(false, false, 2d, 4d, 6d, 1d)]
+    [InlineData(false, true, 2d, 4d, 6d, -1d)]
+    [InlineData(true, false, -2d, 8d, 6d, 1d)]
+    [InlineData(true, true, -2d, 8d, 6d, -1d)]
+    public void SpansStandOnThePickedStartOrAroundThePickedMiddleAndFlipTurnsThemOver(bool bothSides, bool flip, double start, double span, double end, double side) {
+        Placing stage = Placing.First(ArchFamily.Circular) with {
+            BothSides = bothSides, Flip = flip, Plane = ArchPlane.CPlane, Ground = Some(new ArchGround(new(2d, 3d, 4d), Plane.WorldXY, -Vector3d.ZAxis)),
+        };
+        Arch arch = (bothSides ? ArchParts.BothFeet : ArchParts.Span).Written(stage.Begun.ThrowIfFail(), span).ThrowIfFail().Arch;
         Assert.Equal(new Point3d(start, 3d, 4d), arch.Span.Start);
         Assert.Equal(new Point3d(end, 3d, 4d), arch.Span.End);
-        Assert.Equal(new Vector3d(0d, 0d, normal), arch.Span.Normal);
-        Assert.Equal((end - start) / 2d, arch.Rise, RhinoMath.ZeroTolerance);
+        Assert.Equal(Vector3d.ZAxis, arch.Span.Normal);
+        Assert.Equal(side * span / 2d, arch.Rise, RhinoMath.ZeroTolerance);
     }
 
     // --- [FIXTURES]
 
-    private static bool Shown(Arch arch, string name)
-        => ArchInterface.Definition.Tools.Bind(static tool => tool.Groups).Exists(group => group.Shown(arch) && group.Rows.Exists(row => row switch {
-            Field<Arch> field => string.Equals(field.Property.Name, name, StringComparison.Ordinal) && row.Shown(arch),
-            Command<Arch> or Display<Arch> or Group<Arch> => false,
-        }));
+    private static bool Offered(ArchState state, string name)
+        => ArchParts.All.Exists(part => part.Offered(state) && part.Value.Key switch {
+            Key.Named { Name: var held } => string.Equals(held, name, StringComparison.Ordinal),
+            Key.Path { Segments: [.., Key.Named { Name: var held }] } => string.Equals(held, name, StringComparison.Ordinal),
+            Key.Path or Key.Ordinal or Key.Handle => false,
+        });
 
-    private static Arch State(ArchType type, ArchForm form, bool keyed)
-        => new(ArchShape.First(type), ArchSpan.Validated(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis).ThrowIfFail(), 5d, form,
-            ArchBody.Validated(1d, 2d, 5, keyed ? Some(Keystone.Validated(1d, 0d).ThrowIfFail()) : None).ThrowIfFail());
+    private static ArchState State(ArchType type, Option<ArchRing> ring)
+        => new(new Arch(ArchShape.First(type), ArchSpan.Validated(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis).ThrowIfFail()) { Ring = ring }, [], 1d);
 }

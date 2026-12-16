@@ -17,6 +17,10 @@ internal static class OutputRows {
                 Body = Group.Derived<OutputTarget>().Map(static group => group with { Arrangement = new Arrangement.Line() }),
             },
         }),
+        new(Row.Each(static (DarkroomState room) => room.Queue.Output.Naming) with {
+            Added = Some<Command<DarkroomState>>(Row.Choose("Add name part", static (DarkroomState room) => toSeq(NameField.Items).Filter(field => !room.Queue.Output.Naming.Exists(held => held == field)),
+                static (room, field) => room with { Queue = room.Queue with { Output = room.Queue.Output with { Naming = room.Queue.Output.Naming.Add(field) } } })),
+        }),
         new(
             Row.Of(static (DarkroomState room) => room.Queue.Output.Folder),
             Row.Of(static (DarkroomState room) => room.Queue.Output.Stem),
