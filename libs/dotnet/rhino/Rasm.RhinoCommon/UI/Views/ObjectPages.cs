@@ -19,7 +19,7 @@ public closed record PageSubject {
         public Option<PropertyPageType> PageType { get; init; }
     }
 
-    public sealed record Viewport(HashSet<ViewportType> ViewportTypes) : PageSubject;
+    public sealed record Viewport(Seq<ViewportType> ViewportTypes) : PageSubject;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -85,7 +85,7 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
     public override bool ShouldDisplay(ObjectPropertiesPageEventArgs e)
         => Session.Run(IO.lift(() => _page.Subject switch {
             PageSubject.Objects => base.ShouldDisplay(e),
-            PageSubject.Viewport { ViewportTypes: var types } => Optional(e.Viewport).Exists(port => types.Contains(port.ViewportType)),
+            PageSubject.Viewport { ViewportTypes: var types } => Optional(e.Viewport).Exists(port => types.Exists(held => held == port.ViewportType)),
         }).Bind(subject => iff(subject, RowRule.Applies(_page.Visible, Scope(Optional(e.Document))), IO.pure(value: false)).As()))
             .IfFail(alternative: false);
 

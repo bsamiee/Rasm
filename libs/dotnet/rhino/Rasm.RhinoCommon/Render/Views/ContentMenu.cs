@@ -29,7 +29,7 @@ public sealed record ContentScope(RenderContentKind Kinds) {
 }
 
 public sealed record ContentMenuRow(string Caption, IconResource Icon, ContentScope Scope, Func<Seq<RenderContent>, IO<Unit>> Run) {
-    public HashSet<RenderContentMenu.Context> Contexts { get; init; }
+    public Seq<RenderContentMenu.Context> Contexts { get; init; }
     public RenderContentMenu.SeparatorStyle Separator { get; init; }
     public bool TopLevel { get; init; }
 
@@ -47,5 +47,5 @@ public sealed record ContentMenuRow(string Caption, IconResource Icon, ContentSc
             .Map(static _ => unit);
 
     private bool Enabled(RenderContentCollection? collection, RenderContentMenu.Context context)
-        => (Contexts.IsEmpty || Contexts.Contains(context)) && Conversions.Rows(collection) is { IsEmpty: false } selected && selected.ForAll(Scope.Covers);
+        => (Contexts.IsEmpty || Contexts.Exists(held => held == context)) && Conversions.Rows(collection) is { IsEmpty: false } selected && selected.ForAll(Scope.Covers);
 }

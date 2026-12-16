@@ -1,9 +1,11 @@
-using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using Rasm.Data.Files;
 using Rasm.Telemetry;
+using SuperLinq;
 
 namespace Rasm.Rhino.Rui;
 
@@ -15,8 +17,8 @@ internal static class Program {
 
     public static int Main(string[] args)
         => args is [var project, var plugIn, var rui, var references]
-            ? Reported(project, Try.lift(() => new PlugInContext(File.ReadLines(references)).Run(plugIn, rui)).Run()
-                .IfFail(error => [(RuiReason.UnloadableCode, $"{Path.GetFileName(plugIn)} {RuiReason.UnloadableMessage}: {error.Message.ReplaceLineEndings(": ")}")]))
+            ? Reported(project, Try.lift(() => new PlugInContext(toSeq(File.ReadLines(references)).Strict()).Run(plugIn, rui)).Run()
+                .IfFail(error => [(RuiReason.UnloadableCode, $"{Path.GetFileName(plugIn)} {RuiReason.UnloadableMessage}: {Described(error)}")]))
             : Reported(AppDomain.CurrentDomain.FriendlyName, [(RuiReason.ArgumentsCode, RuiReason.ArgumentsMessage)]);
 
     private static int Reported(string origin, (string Code, string Message)[] found)
@@ -34,13 +36,32 @@ internal static class Program {
                 Succ: static _ => [],
                 Fail: static error => [.. error.AsIterable().Map(static leaf => (
                     leaf.Filter<Fault<RuiReason>>().Head is Fault<RuiReason> fault ? fault.Reason.IfNone(RuiReason.Failed).Key : RuiReason.Failed.Key,
-                    leaf.Messages().ReplaceLineEndings(": ")))]);
+                    Described(leaf)))]);
+
+    // --- [DIAGNOSTICS]
+
+    private static readonly Option<string> s_repository = Repository(typeof(Program).Assembly);
+
+    private static string Described(Error error) => string.Join(": ", Seq(error.Messages().ReplaceLineEndings(": ")) + Origin(error).ToSeq());
+
+    private static Option<string> Origin(Error error)
+        => from thrown in toSeq(SuperEnumerable.TraverseDepthFirst(error, static held => held.Inner.ToSeq())).Choose(static held => held.Exception).Last
+           let frame = toSeq(new StackTrace(thrown, fNeedFileInfo: true).GetFrames())
+               .Choose(static frame => Optional(frame.GetMethod()).Map(method => (Frame: frame, Method: method)))
+               .Find(static held => Repository(held.Method.Module.Assembly).Exists(url => s_repository.Exists(own => string.Equals(own, url, StringComparison.Ordinal))))
+           select string.Join(" at ", Seq(thrown.GetType().FullName ?? thrown.GetType().Name) + frame.Map(static held => string.Join(" in ",
+               Seq($"{held.Method.DeclaringType}.{held.Method.Name}")
+               + Optional(held.Frame.GetFileName()).Map(file => string.Create(CultureInfo.InvariantCulture, $"{file}:line {held.Frame.GetFileLineNumber()}")).ToSeq())).ToSeq());
+
+    private static Option<string> Repository(Assembly assembly)
+        => toSeq(assembly.GetCustomAttributes<AssemblyMetadataAttribute>()).Find(static held => held.Key is "RepositoryUrl").Bind(static held => Optional(held.Value));
 
     // --- [LOADING]
 
-    private sealed class PlugInContext(IEnumerable<string> references) : AssemblyLoadContext(nameof(PlugInContext)) {
+    private sealed class PlugInContext(Seq<string> references) : AssemblyLoadContext(nameof(PlugInContext)) {
         private static readonly FrozenSet<string> s_shared =
-            Directory.EnumerateFiles(RuntimeEnvironment.GetRuntimeDirectory(), "*.dll").Select(Path.GetFileNameWithoutExtension).OfType<string>().ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+            $"{AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")}".Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                .Select(Path.GetFileNameWithoutExtension).OfType<string>().ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
         private static readonly Func<string, string, (string Code, string Message)[]> s_run = Program.Run;
 
@@ -50,10 +71,16 @@ internal static class Program {
                 .ToFrozenDictionary(static held => held.Name, static held => held.Path, StringComparer.OrdinalIgnoreCase);
 
         public (string Code, string Message)[] Run(string plugIn, string rui)
-            => LoadFromAssemblyPath(s_run.Method.Module.Assembly.Location).ManifestModule.ResolveMethod(s_run.Method.MetadataToken) switch {
-                MethodInfo run => run.CreateDelegate<Func<string, string, (string Code, string Message)[]>>()(plugIn, rui),
-                _ => [(RuiReason.UnloadableCode, $"{s_run.Method.Name} {RuiReason.UnloadableMessage}")],
-            };
+            => use(IO.lift(() => Default.Resolving += Answered), _ => IO.lift(() => Default.Resolving -= Answered))
+                .Map(_ => LoadFromAssemblyPath(s_run.Method.Module.Assembly.Location).ManifestModule.ResolveMethod(s_run.Method.MetadataToken) switch {
+                    MethodInfo run => run.CreateDelegate<Func<string, string, (string Code, string Message)[]>>()(plugIn, rui),
+                    _ => [(RuiReason.UnloadableCode, $"{s_run.Method.Name} {RuiReason.UnloadableMessage}")],
+                })
+                .Bracket()
+                .Run();
+
+        private Assembly? Answered(AssemblyLoadContext _, AssemblyName assemblyName)
+            => assemblyName.Name is { } name && _located.ContainsKey(name) ? LoadFromAssemblyName(assemblyName) : null;
 
         protected override Assembly? Load(AssemblyName assemblyName)
             => assemblyName.Name is { } name && !s_shared.Contains(name) && _located.TryGetValue(name, out string? path)
@@ -62,5 +89,13 @@ internal static class Program {
                     _ => LoadFromAssemblyPath(path),
                 }
                 : null;
+
+        protected override nint LoadUnmanagedDll(string unmanagedDllName)
+            => references
+                .Filter(path => Path.GetFileNameWithoutExtension(path) is var stem
+                    && (string.Equals(stem, unmanagedDllName, StringComparison.OrdinalIgnoreCase) || string.Equals(stem, $"lib{unmanagedDllName}", StringComparison.OrdinalIgnoreCase)))
+                .Choose(static path => NativeLibrary.TryLoad(path, out nint handle) ? Some(handle) : None)
+                .Head
+                .IfNone(0);
     }
 }

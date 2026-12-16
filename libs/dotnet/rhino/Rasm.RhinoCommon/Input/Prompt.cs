@@ -214,7 +214,7 @@ public static class PromptOptions {
         Property<TState, TValue> property, TState state, Func<GetBaseClass, RhinoDoc, LocalizeStringPair, IO<PromptOption<T>>> add)
         where TState : notnull where TValue : notnull
         => (getter, doc) =>
-            from name in IO.lift(Named(ScriptValue.Word(property)))
+            from name in IO.lift(Named(ScriptValue.OptionName(property)))
             from option in add(getter, doc, name)
             from varied in IO.lift(() => getter.SetOptionVaries(option.Index, property.Read(state).IsNone))
             select option;
@@ -285,6 +285,7 @@ public static class PromptOptions {
     internal static Fin<LocalizeStringPair> Worded<TValue>(TValue value) where TValue : notnull
         => Valued(ScriptValue.Of(value) switch {
             ScriptValue.Named { Value: var word } => word,
+            ScriptValue.Case { Type: var type } => type.Name,
             ScriptValue.Quoted or ScriptValue.Number => Item.Named(unit, value).Name,
         });
 

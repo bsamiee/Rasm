@@ -119,7 +119,7 @@ file sealed record Facet<TState>(string Word, Func<Option<TState>, ScriptValue, 
         public Option<Facet<TState>> Read<T>() where T : notnull
             => from typed in Conversions.Cast<Property<TState, T>>(Property).ToOption()
                where typed.Write.IsSome
-               let word = ScriptValue.Word(typed)
+               let word = ScriptValue.OptionName(typed)
                select new Facet<TState>(
                    word,
                    (start, value) => start.Map(typed.Domain).IfNone(() => StateShape.Of<T>() switch {
@@ -129,7 +129,7 @@ file sealed record Facet<TState>(string Word, Func<Option<TState>, ScriptValue, 
                        Domain<T>.Offered { Items: var items } => Fault.Unless(items.Exists(item => ScriptValue.Of(item) == value), RhinoReason.Invalid, (word, value)),
                        Domain<T>.Measured { Scale: var scale } => value switch {
                            ScriptValue.Number { Value: var number } => Fault.Unless(number >= scale.Low && number <= scale.High, RhinoReason.Invalid, (word, value)),
-                           ScriptValue.Named or ScriptValue.Quoted => Fault.Of(RhinoReason.Invalid, (word, value)),
+                           ScriptValue.Named or ScriptValue.Quoted or ScriptValue.Case => Fault.Of(RhinoReason.Invalid, (word, value)),
                        },
                        Domain<T>.Any or Domain<T>.Text or Domain<T>.File => unit,
                    });

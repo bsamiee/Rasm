@@ -25,7 +25,7 @@
     </Target>
 
     <Target Name="WriteRhinoToolbars" AfterTargets="CoreCompile" DependsOnTargets="SelectRhinoToolbarOutput" Condition="'$(TargetExt)' == '.rhp' and '$(DesignTimeBuild)' != 'true'" Inputs="@(IntermediateAssembly);@(ReferencePath);@(ReferenceCopyLocalPaths);@(RhinoToolbarWriter);@(RhinoToolbarWriter->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json');$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath)" Outputs="$(_RhinoToolbarOutput)">
-        <WriteLinesToFile File="$(_RhinoToolbarReferences)" Lines="@(ReferenceCopyLocalPaths->WithMetadataValue('Extension', '.dll')->'%(FullPath)');@(ReferencePath->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(_RhinoToolbarReferences)" Lines="@(ReferenceCopyLocalPaths->WithMetadataValue('Extension', '.dll')->'%(FullPath)');@(ReferencePath->'%(FullPath)');@(ReferenceCopyLocalPaths->WithMetadataValue('AssetType', 'native')->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <ItemGroup>
             <_RhinoToolbarRuntime Include="@(ReferenceCopyLocalPaths->WithMetadataValue('Filename', 'LanguageExt.Core')->WithMetadataValue('Extension', '.dll'))" />
             <_RhinoToolbarRuntime Include="@(ReferencePath->WithMetadataValue('Filename', 'LanguageExt.Core'))" Condition="'@(_RhinoToolbarRuntime)' == ''" />

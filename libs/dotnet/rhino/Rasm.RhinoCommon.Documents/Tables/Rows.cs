@@ -39,10 +39,11 @@ public closed record ComponentRef<T> where T : ModelComponent {
 
 public static class ComponentRef {
     public static IEqualityComparer<string> Names<T>() where T : ModelComponent {
-        bool ignoresCase = ModelComponent.ModelComponentTypeIgnoresCase(ManifestTable.GetModelComponentTypeFromGenericType<T>());
+        Lazy<bool> ignoresCase = new(static () => ModelComponent.ModelComponentTypeIgnoresCase(ManifestTable.GetModelComponentTypeFromGenericType<T>()));
         return EqualityComparer<string>.Create(
-            (left, right) => string.Equals(left, right, StringComparison.Ordinal) || new NameHash(left, Guid.Empty, ignoresCase) == new NameHash(right, Guid.Empty, ignoresCase),
-            name => new NameHash(name, Guid.Empty, ignoresCase).GetHashCode());
+            (left, right) => string.Equals(left, right, StringComparison.Ordinal)
+                || new NameHash(left, Guid.Empty, ignoresCase.Value) == new NameHash(right, Guid.Empty, ignoresCase.Value),
+            name => new NameHash(name, Guid.Empty, ignoresCase.Value).GetHashCode());
     }
 }
 

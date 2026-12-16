@@ -20,7 +20,9 @@ public sealed record ModelFormat {
 
     internal static FileExtension Extension { get; } = FileExtension.Create(".3dm");
 
-    public static ModelFormat Default { get; } = Read();
+    private static readonly Lazy<ModelFormat> s_default = new(Read);
+
+    public static ModelFormat Default => s_default.Value;
 
     public Option<int> Version { get; init; }
 

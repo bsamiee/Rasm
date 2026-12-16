@@ -1,11 +1,11 @@
 using System.Collections.Generic;
 using System.Globalization;
+using System.Reflection;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
-using Rasm.UI.Interfaces;
 using Rhino;
 using Rhino.Input;
 using Rhino.Input.Custom;
@@ -35,6 +35,7 @@ public closed record ScriptValue {
             Named { Value: var word } => $"_{word}",
             Quoted { Value: var text } => Products.Quoted($"{text}"),
             Number { Value: var number } => number.ToString(CultureInfo.InvariantCulture),
+            Case { Type: var type } => $"_{type.Name}",
         };
 
     public static Fin<LocalizeStringPair> Word(string english, Option<string> local = default)
@@ -42,20 +43,20 @@ public closed record ScriptValue {
             .Filter(static pair => CommandLineOption.IsValidOptionName(pair.English) && CommandLineOption.IsValidOptionName(pair.Local))
             .ToFin(Fault.Of(RhinoReason.Invalid, english));
 
-    internal static string Word<TState>(Property<TState> property) where TState : notnull {
-        string segment = property.Key switch {
+    internal static string OptionName<TState>(Property<TState> property) where TState : notnull
+        => property.Key switch {
             Key.Path { Segments: [.., Key.Named { Name: var name }] } => name,
             Key.Path { Segments: [.., var last] } => last.Identifier,
             Key.Named { Name: var name } => name,
             Key.Ordinal or Key.Handle or Key.Path => property.Key.Identifier,
         };
-        return Word(segment, property.Name).Map(static pair => pair.English).IfFail(segment);
-    }
 
     public static ScriptValue Of<T>(T value) where T : notnull
         => ((value, StateShape.Of<T>()) switch {
             (bool flag, StateShape.Value) => Some(flag ? On : Off),
-            (_, StateShape.Choice or StateShape.Cases) => Word(Item.Named(unit, value).Name).ToOption().Map(static ScriptValue (pair) => new Named(pair.English)),
+            (_, StateShape.Choice) => toSeq(typeof(T).GetFields(BindingFlags.Public | BindingFlags.Static)).Find(field => Equals(field.GetValue(null), value))
+                .Map(static ScriptValue (field) => new Named(field.Name)),
+            (_, StateShape.Cases) => Some<ScriptValue>(new Case(value.GetType())),
             (_, StateShape.Value { Dimension: var dimension }) when dimension.Exists(static held => held is Rasm.UI.Editing.Quantities.Dimension.Number)
                 => Domain.Number(value).Map(static ScriptValue (number) => new Number(number)),
             (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Maybe) => Option<ScriptValue>.None,
@@ -66,6 +67,8 @@ public closed record ScriptValue {
     public sealed record Quoted(string Value) : ScriptValue;
 
     public sealed record Number(double Value) : ScriptValue;
+
+    public sealed record Case(Type Type) : ScriptValue;
 }
 
 public closed record MacroStep {
@@ -77,7 +80,8 @@ public closed record MacroStep {
             Enter => $"_{nameof(Enter)}",
         };
 
-    public static Assign Of<TState, T>(Property<TState, T> property, T value) where TState : notnull where T : notnull => new(ScriptValue.Word(property), ScriptValue.Of(value));
+    public static Assign Of<TState, T>(Property<TState, T> property, T value) where TState : notnull where T : notnull
+        => new(ScriptValue.OptionName(property), ScriptValue.Of(value));
 
     public sealed record Assign(string Option, ScriptValue Value) : MacroStep;
 

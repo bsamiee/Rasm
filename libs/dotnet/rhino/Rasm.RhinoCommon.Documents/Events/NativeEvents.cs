@@ -61,8 +61,8 @@ public sealed record EventFamily<TEvent>(string Label, Func<TEvent, Option<uint>
             EventRow<TEvent>.Hosted kept when kept.Serves(typeof(TCase)) => Some(kept),
             EventRow<TEvent>.Watched or EventRow<TEvent>.Hosted => Option<EventRow<TEvent>.Hosted>.None,
         }).Strict();
-        Set<Type> native = toSet(watched.Map(static row => row.Case));
-        bool uncovered = !(native - toSet(hosted.Map(static row => row.Case))).IsEmpty;
+        HashSet<Type> native = toHashSet(watched.Map(static row => row.Case));
+        bool uncovered = !(native - toHashSet(hosted.Map(static row => row.Case))).IsEmpty;
         ulong kinds = watched.Fold(0UL, static (mask, row) => mask | (1UL << (int)row.Kind));
         return new(Label, (headless, deliver) =>
                 from available in IO.lift(static () => Native.Available)

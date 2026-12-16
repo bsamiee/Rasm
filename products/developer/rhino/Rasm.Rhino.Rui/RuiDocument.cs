@@ -80,7 +80,7 @@ internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Tar
 
     private static readonly Seq<string> s_ignored = ["mac", "win", "linux"];
 
-    private static readonly XmlWriterSettings s_settings = new() { Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), OmitXmlDeclaration = true, Indent = true };
+    private static readonly XmlWriterSettings s_settings = new() { Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), OmitXmlDeclaration = true, Indent = true, Async = true };
 
     private static readonly Seq<(Type Contract, Func<object?, Option<PlugInDefinition>> Read)> s_definitions = [
         Defining<PlugInDefinition>(static definition => definition),
@@ -97,7 +97,7 @@ internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Tar
            from document in IO.lift(loaded.Definition.Bind(static definition => definition.Toolbars.Map(declared => (Declared: declared, definition.Commands)))
                .Traverse(held => Of(loaded.PlugIn, held.Declared, held.Commands)).As())
            from written in document
-               .Map(held => FilePublication.Write(rui, stream => use(() => XmlWriter.Create(stream, s_settings)).Bind(writer => IO.lift(() => held.Save(writer))).Bracket()))
+               .Map(held => FilePublication.Write(rui, stream => use(() => XmlWriter.Create(stream, s_settings)).Bind(writer => IO.liftAsync(env => held.SaveAsync(writer, env.Token).ToUnit())).Bracket()))
                .IfNone(() => IO.lift(() => File.Delete(rui.To())).Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(unit)))
            select written;
 

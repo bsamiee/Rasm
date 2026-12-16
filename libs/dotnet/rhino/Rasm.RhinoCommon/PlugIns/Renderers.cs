@@ -31,7 +31,7 @@ public sealed record SaveType(FileExtension Extension, string Description, Func<
 public sealed record RendererDefinition {
     public required PlugInDefinition PlugIn { get; init; }
     public required RenderEngine Engine { get; init; }
-    public LanguageExt.HashSet<RenderPlugIn.RenderFeature> Features { get; init; }
+    public Seq<RenderPlugIn.RenderFeature> Features { get; init; }
     public Seq<SaveType> SaveTypes { get; init; }
     public Seq<HostView.Tab> Tabs { get; init; }
     public Seq<HostView.Pane> Panes { get; init; }
@@ -74,7 +74,7 @@ public sealed class RenderBody {
         => Session.Run(EnginePipeline.Start(doc, _definition.Engine, start, mode, preview).Map(static _ => unit).ToResult(), $"{nameof(RenderPlugIn)}.{nameof(Render)}")
             .IfFail(Result.Failure);
 
-    public bool SupportsFeature(RenderPlugIn.RenderFeature feature) => feature is RenderPlugIn.RenderFeature.RenderBlowup || _definition.Features.Contains(feature);
+    public bool SupportsFeature(RenderPlugIn.RenderFeature feature) => feature is RenderPlugIn.RenderFeature.RenderBlowup || _definition.Features.Exists(held => held == feature);
 
     public void OnSetCurrent(bool current) => ignore(Session.Run(current ? _definition.Engine.Entered : _definition.Engine.Left));
 

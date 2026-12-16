@@ -159,7 +159,7 @@ public static class EditStage {
 
     // --- [STAGES]
 
-    private static readonly SerializationOptions s_archive = new();
+    private static readonly Lazy<SerializationOptions> s_archive = new(static () => new());
 
     public static EditStage<T> InPlace<T>() where T : class => new(Copy: IO.pure, Unchanged: ReferenceEquals, Commit: static (_, staged) => IO.pure(staged));
 
@@ -178,7 +178,7 @@ public static class EditStage {
     public static Func<T, T, bool> Archived<T>(Func<T, T> copy) where T : CommonObject
         => (live, staged) => {
             using T untouched = copy(live);
-            return untouched.ToJSON(s_archive) is { } archived && string.Equals(archived, staged.ToJSON(s_archive), StringComparison.Ordinal);
+            return untouched.ToJSON(s_archive.Value) is { } archived && string.Equals(archived, staged.ToJSON(s_archive.Value), StringComparison.Ordinal);
         };
 
     public static bool Held<T>(T live, Seq<Step<T>> steps) where T : class => steps.ForAll(step => step.Holds.Exists(holds => holds(live)));

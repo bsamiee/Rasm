@@ -40,6 +40,8 @@ internal sealed record SettingAccess<T>(
 }
 
 public closed record SettingsRoot {
+    public sealed record ApplicationNode : SettingsRoot;
+
     public sealed record PlugInNode(Guid Id) : SettingsRoot;
 
     public sealed record CommandNode(Command Command) : SettingsRoot;
@@ -50,6 +52,7 @@ public closed record SettingsRoot {
 
     internal Fin<PersistentSettings> Settings
         => this switch {
+            ApplicationNode => PersistentSettings.FromPlugInId(RhinoApp.CurrentRhinoId),
             PlugInNode { Id: var id } => Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Invalid, this)).Map(PersistentSettings.FromPlugInId),
             CommandNode { Command: var command } => Conversions.Required(command.Settings, subject: this),
             WindowPositionNode => Owner.ToFin(Fault.Of(RhinoReason.Missing, this)).Bind(plugIn => Conversions.Required(plugIn.WindowPositionSettings, subject: this)),
@@ -58,6 +61,7 @@ public closed record SettingsRoot {
 
     internal Option<PlugIn> Owner
         => this switch {
+            ApplicationNode => Optional(PlugIn.Find(RhinoApp.CurrentRhinoId)),
             PlugInNode { Id: var id } => Optional(PlugIn.Find(id)),
             WindowPositionNode { Id: var id } => Optional(PlugIn.Find(id)),
             CommandNode { Command: var command } => Optional(command.PlugIn),
@@ -71,7 +75,7 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
 
     internal const char ScopeSeparator = '/';
 
-    public static SettingsNode Application => new(new SettingsRoot.PlugInNode(RhinoApp.CurrentRhinoId));
+    public static SettingsNode Application { get; } = new(new SettingsRoot.ApplicationNode());
 
     public static Fin<SettingsNode> Current => Session.PlugIn.Map(static plugIn => new SettingsNode(new SettingsRoot.PlugInNode(plugIn.Id)));
 
@@ -79,7 +83,7 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
 
     public string Scope => string.Join(ScopeSeparator, Path);
 
-    internal bool OwnedByRhino => Root == Application.Root;
+    internal bool OwnedByRhino => Root is SettingsRoot.ApplicationNode;
 
     public SettingsNode Child(string key) => this with { Path = Path.Add(key) };
 
@@ -130,7 +134,7 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
     public HostEvent<Unit> Saved
         => Root switch {
             SettingsRoot.SkinNode => HostEvent.Of(s_skinWrites).Signal,
-            SettingsRoot.PlugInNode or SettingsRoot.CommandNode or SettingsRoot.WindowPositionNode => Saves.Signal,
+            SettingsRoot.ApplicationNode or SettingsRoot.PlugInNode or SettingsRoot.CommandNode or SettingsRoot.WindowPositionNode => Saves.Signal,
         };
 
     public HostEvent<PersistentSettingsSavedEventArgs> SavedByAnotherRhino => Saves.Choose(static args => Conversions.Present(!args.SavedByThisRhino, args));
@@ -139,7 +143,7 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
         => (Root, OwnedByRhino) switch {
             (_, true) => s_rhinoSaves,
             (SettingsRoot.SkinNode, false) => HostEvent.Empty<PersistentSettingsSavedEventArgs>(),
-            (SettingsRoot.PlugInNode or SettingsRoot.CommandNode or SettingsRoot.WindowPositionNode, false) => new(
+            (SettingsRoot.ApplicationNode or SettingsRoot.PlugInNode or SettingsRoot.CommandNode or SettingsRoot.WindowPositionNode, false) => new(
                 $"{Root}.{nameof(PlugIn.SettingsSaved)}",
                 deliver => IO.lift(() => Root.Owner).Bind(found => found.Match(
                     Some: plugIn => HostEvent.Of<PersistentSettingsSavedEventArgs>(handler => plugIn.SettingsSaved += handler, handler => plugIn.SettingsSaved -= handler).Subscribe(deliver),
