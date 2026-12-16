@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
@@ -13,23 +14,23 @@ internal static class ShellReader {
 
     internal const string Entry = "PlugInEntry";
 
-    internal static SymbolDisplayFormat Shown { get; } = SymbolDisplayFormat.MinimallyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+    internal static readonly SymbolDisplayFormat s_shown = SymbolDisplayFormat.MinimallyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
-    internal static SymbolDisplayFormat Qualified { get; } = SymbolDisplayFormat.FullyQualifiedFormat
+    internal static readonly SymbolDisplayFormat s_qualified = SymbolDisplayFormat.FullyQualifiedFormat
         .WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted)
         .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
-    internal static SymbolDisplayFormat Signature { get; } = Shown
+    internal static readonly SymbolDisplayFormat s_signature = s_shown
         .WithKindOptions(SymbolDisplayKindOptions.None)
         .WithMemberOptions(SymbolDisplayMemberOptions.IncludeType | SymbolDisplayMemberOptions.IncludeParameters | SymbolDisplayMemberOptions.IncludeRef)
         .WithParameterOptions(SymbolDisplayParameterOptions.IncludeType | SymbolDisplayParameterOptions.IncludeName | SymbolDisplayParameterOptions.IncludeParamsRefOut);
 
-    internal static SymbolDisplayFormat QualifiedSignature { get; } = Qualified
+    internal static readonly SymbolDisplayFormat s_qualifiedSignature = s_qualified
         .WithKindOptions(SymbolDisplayKindOptions.None)
         .WithMemberOptions(SymbolDisplayMemberOptions.IncludeType | SymbolDisplayMemberOptions.IncludeParameters | SymbolDisplayMemberOptions.IncludeRef)
         .WithParameterOptions(SymbolDisplayParameterOptions.IncludeType | SymbolDisplayParameterOptions.IncludeName | SymbolDisplayParameterOptions.IncludeParamsRefOut);
 
-    internal static SymbolDisplayFormat Called { get; } = Shown
+    internal static readonly SymbolDisplayFormat s_called = s_shown
         .WithKindOptions(SymbolDisplayKindOptions.None)
         .WithMemberOptions(SymbolDisplayMemberOptions.IncludeParameters)
         .WithParameterOptions(SymbolDisplayParameterOptions.IncludeName);
@@ -49,7 +50,13 @@ internal static class ShellReader {
                             _ => new ShellSpec(row, Exposed: null, ""),
                         },
                     }),
+            ]),
+            new([
+                .. (global.TryGetValue("build_property.PlugInRegistrationTypes", out string? owners) ? owners.Split(['|'], StringSplitOptions.RemoveEmptyEntries) : [])
+                    .Select(static row => row.Trim()),
             ]));
+
+    internal static bool Shell(Compilation compilation, ShellOptions options) => options.Body.Length > 0 && compilation.GetTypeByMetadataName(Entry) is not null;
 
     // --- [CLASSES]
 
@@ -65,7 +72,8 @@ internal static class ShellReader {
 
     // --- [BINDS]
 
-    internal static (EquatableArray<BindSpec> Binds, EquatableArray<Finding> Findings) Binds(Compilation compilation, ImmutableArray<ShellSpec> shells) {
+    internal static (EquatableArray<BindSpec> Binds, EquatableArray<Finding> Findings) Binds(Compilation compilation, ImmutableArray<ShellSpec> shells, ImmutableArray<string> owners) {
+        ImmutableArray<ITypeSymbol> elements = [.. Operations(compilation, owners).Select(static operation => operation.ReturnType).Distinct<ITypeSymbol>(SymbolEqualityComparer.Default)];
         ImmutableArray<(ShellSpec Shell, ImmutableArray<INamedTypeSymbol> Types)> resolved = [
             .. shells.Select(shell => (shell, DocumentationCommentId.GetSymbolsForDeclarationId(shell.Type, compilation).OfType<INamedTypeSymbol>().ToImmutableArray())),
         ];
@@ -76,36 +84,37 @@ internal static class ShellReader {
                where method is { TypeParameters.Length: 1, Parameters.Length: > 0 }
                select (method, row.Shell),
         ];
-        Func<ISymbol, SymbolDisplayFormat, string> name = Namer(compilation, raw.SelectMany(row => Read(compilation, row.Method)), [Entry]);
+        Func<ISymbol, SymbolDisplayFormat, string> name = Namer(compilation, raw.SelectMany(row => Read(compilation, row.Method, elements)), [Entry]);
         return (
-            new([.. raw.Select(row => Bind(compilation, row.Method, row.Shell, name))]),
+            new([.. raw.Select(row => Bind(compilation, row.Method, row.Shell, elements, name))]),
             new([.. resolved.Where(static row => row.Types.IsEmpty).Select(static row => Finding.Of("SHELL001", row.Shell.Type))]));
     }
 
-    private static BindSpec Bind(Compilation compilation, IMethodSymbol method, ShellSpec shell, Func<ISymbol, SymbolDisplayFormat, string> name) {
+    private static BindSpec Bind(Compilation compilation, IMethodSymbol method, ShellSpec shell, ImmutableArray<ITypeSymbol> elements, Func<ISymbol, SymbolDisplayFormat, string> name) {
         ILookup<string, ISymbol> hosted = Hosted(method.Parameters[0].Type);
         (string Type, string Value)? projected = Project(compilation, method.ReturnType, method.ContainingAssembly, "members", name);
-        ImmutableArray<(string Parameters, string Argument)> passed = [
-            .. method.Parameters.Select((parameter, index) => (index, Record(parameter.Type)) switch {
-                ( > 0, { } constructor) => (
+        ImmutableArray<(string? Parameters, string Argument)> passed = [
+            .. method.Parameters.Select((string? Parameters, string Argument) (parameter, index) => (index, Element(parameter.Type, elements), Record(parameter.Type)) switch {
+                ( > 0, { } element, _) => (null, $"[.. global::{Registered}.{element.Name}]"),
+                ( > 0, null, { } constructor) => (
                     string.Join(", ", constructor.Parameters.Select(member => Mirrored(member.Type, method.ContainingAssembly)
-                        ? $"{name(Referenced(compilation, "System.Delegate"), Shown)} {member.Name}"
-                        : name(member, Signature))),
-                    $"new {name(parameter.Type, Shown)}({string.Join(", ", constructor.Parameters.Select(member => Mirrored(member.Type, method.ContainingAssembly)
-                        ? $"{member.Name}.Method.CreateDelegate<{name(member.Type, Shown)}>({member.Name}.Target)"
+                        ? $"{name(Referenced(compilation, "System.Delegate"), s_shown)} {member.Name}"
+                        : name(member, s_signature))),
+                    $"new {name(parameter.Type, s_shown)}({string.Join(", ", constructor.Parameters.Select(member => Mirrored(member.Type, method.ContainingAssembly)
+                        ? $"{member.Name}.Method.CreateDelegate<{name(member.Type, s_shown)}>({member.Name}.Target)"
                         : member.Name))})"),
-                _ => (name(parameter, Signature), parameter.Name),
+                _ => (name(parameter, s_signature), parameter.Name),
             }),
         ];
         ImmutableArray<string> namespaces = [
-            .. Read(compilation, method)
+            .. Read(compilation, method, elements)
                 .SelectMany(Spaces)
                 .Where(static space => !space.IsGlobalNamespace)
                 .Select(static space => space.ToDisplayString())
                 .Distinct(StringComparer.Ordinal),
         ];
         ImmutableArray<Finding> findings = [
-            .. method.Parameters.Skip(1).SelectMany(parameter => Record(parameter.Type) is { } constructor ? constructor.Parameters : [parameter])
+            .. method.Parameters.Skip(1).Where(parameter => Element(parameter.Type, elements) is null).SelectMany(parameter => Record(parameter.Type) is { } constructor ? constructor.Parameters : [parameter])
                 .Where(parameter => Hosted(hosted, parameter.Name).IsEmpty)
                 .Select(parameter => Finding.Of("SHELL002", method.Name, parameter.Name, method.Parameters[0].Type.Name)),
             .. (shell.Exposed is null ? Leaves(method.ReturnType, method.ContainingAssembly) : [])
@@ -113,14 +122,14 @@ internal static class ShellReader {
                 .Select(member => Finding.Of("SHELL003", method.Name, member, method.Parameters[0].Type.Name)),
         ];
         return new BindSpec(
-            name(method.ContainingType, Shown),
+            name(method.ContainingType, s_shown),
             method.Name,
             shell.Exposed,
             shell.Suffix,
-            name(method.ReturnType, Shown),
+            name(method.ReturnType, s_shown),
             projected?.Type,
             projected?.Value,
-            string.Join(", ", passed.Select(static row => row.Parameters)),
+            string.Join(", ", passed.Select(static row => row.Parameters).OfType<string>()),
             string.Join(", ", passed.Select(static row => row.Argument)),
             new([.. method.TypeParameters[0].ConstraintTypes.Select(static constraint => constraint.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))]),
             new(namespaces),
@@ -141,12 +150,92 @@ internal static class ShellReader {
     private static bool Mirrored(ITypeSymbol type, IAssemblySymbol owner)
         => type is INamedTypeSymbol { TypeKind: TypeKind.Delegate } && SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, owner);
 
-    private static IEnumerable<ITypeSymbol> Read(Compilation compilation, IMethodSymbol method)
-        => method.Parameters.SelectMany(parameter => Record(parameter.Type) is { } constructor
+    private static IEnumerable<ITypeSymbol> Read(Compilation compilation, IMethodSymbol method, ImmutableArray<ITypeSymbol> elements)
+        => method.Parameters.Where(parameter => Element(parameter.Type, elements) is null).SelectMany(parameter => Record(parameter.Type) is { } constructor
                 ? constructor.Parameters.Select(static member => member.Type).Append(parameter.Type).Append(Referenced(compilation, "System.Delegate"))
                 : [parameter.Type])
             .Concat(Contracts(method.ReturnType, method.ContainingAssembly))
             .Append(method.ContainingType);
+
+    // --- [REGISTRATIONS]
+
+    internal const string Registered = "Registered";
+
+    internal static ImmutableArray<IMethodSymbol> Operations(Compilation compilation, ImmutableArray<string> owners)
+        => [
+            .. owners
+                .SelectMany(owner => DocumentationCommentId.GetSymbolsForDeclarationId(owner, compilation).OfType<INamedTypeSymbol>())
+                .SelectMany(static owner => owner.GetMembers().OfType<IMethodSymbol>())
+                .Where(static method => method is { MethodKind: MethodKind.Ordinary, IsStatic: true, DeclaredAccessibility: Accessibility.Public, TypeParameters.Length: 1, Parameters.IsEmpty: true, ReturnsVoid: false }),
+        ];
+
+    internal static (EquatableArray<RowSet> Rows, EquatableArray<Finding> Findings) Rows(Compilation compilation, ImmutableArray<string> owners) {
+        ImmutableArray<IMethodSymbol> operations = Operations(compilation, owners);
+        ImmutableArray<(INamedTypeSymbol Type, ImmutableArray<IMethodSymbol> Operations)> matched = [
+            .. Declared(compilation.Assembly.GlobalNamespace)
+                .Where(static type => type is { IsAbstract: false, IsStatic: false, IsImplicitlyDeclared: false, TypeKind: TypeKind.Class or TypeKind.Struct } && !Open(type))
+                .Select(type => (type, Specific(compilation, type, [.. operations.Where(operation => Satisfies(compilation, operation.TypeParameters[0], type))])))
+                .Where(static row => !row.Item2.IsEmpty),
+        ];
+        return (
+            new([
+                .. operations.GroupBy<IMethodSymbol, ITypeSymbol>(static operation => operation.ReturnType, SymbolEqualityComparer.Default).Select(group => new RowSet(
+                    group.Key.Name,
+                    group.Key.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                    new([
+                        .. matched.Where(row => Reachable(compilation, row.Type))
+                            .SelectMany(row => row.Operations.Where(operation => group.Contains(operation, SymbolEqualityComparer.Default)).Select(operation =>
+                                $"{operation.ContainingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}.{operation.Name}<{row.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}>()"))
+                            .OrderBy(static call => call, StringComparer.Ordinal),
+                    ]))),
+            ]),
+            new([
+                .. owners.Where(owner => DocumentationCommentId.GetSymbolsForDeclarationId(owner, compilation).IsEmpty).Select(static owner => Finding.Of("SHELL001", owner)),
+                .. matched.Where(row => !Reachable(compilation, row.Type)).Select(static row => Finding.Of("SHELL005", row.Type.ToDisplayString()) with { At = Place.Of(row.Type.Locations[0]) }),
+            ]));
+    }
+
+    private static IEnumerable<INamedTypeSymbol> Declared(INamespaceOrTypeSymbol scope)
+        => scope.GetMembers().SelectMany(static member => member switch {
+            INamespaceSymbol space => Declared(space),
+            INamedTypeSymbol type => Declared(type).Prepend(type),
+            _ => [],
+        });
+
+    private static bool Reachable(Compilation compilation, INamedTypeSymbol type) => !type.IsFileLocal && compilation.IsSymbolAccessibleWithin(type, compilation.Assembly);
+
+    private static bool Open(INamedTypeSymbol type) => type.IsGenericType || type.ContainingType is { } outer && Open(outer);
+
+    internal static bool Satisfies(Compilation compilation, ITypeParameterSymbol parameter, INamedTypeSymbol type)
+        => (!parameter.HasReferenceTypeConstraint || type.IsReferenceType)
+           && (!parameter.HasValueTypeConstraint || type.IsValueType)
+           && (!parameter.HasUnmanagedTypeConstraint || type.IsUnmanagedType)
+           && (!parameter.HasConstructorConstraint || type.IsValueType || type.InstanceConstructors.Any(static constructor => constructor is { Parameters.IsEmpty: true, DeclaredAccessibility: Accessibility.Public }))
+           && parameter.ConstraintTypes.All(constraint => Fits(compilation, type, Substituted(compilation, constraint, parameter, type)));
+
+    private static ImmutableArray<IMethodSymbol> Specific(Compilation compilation, INamedTypeSymbol type, ImmutableArray<IMethodSymbol> matched)
+        => [.. matched.Where(held => !matched.Any(other => Implies(compilation, type, other, held) && !Implies(compilation, type, held, other)))];
+
+    private static bool Implies(Compilation compilation, INamedTypeSymbol type, IMethodSymbol narrow, IMethodSymbol wide)
+        => wide.TypeParameters[0].ConstraintTypes.All(wanted => narrow.TypeParameters[0].ConstraintTypes.Any(held => Fits(
+            compilation,
+            Substituted(compilation, held, narrow.TypeParameters[0], type),
+            Substituted(compilation, wanted, wide.TypeParameters[0], type))));
+
+    private static bool Fits(Compilation compilation, ITypeSymbol supplied, ITypeSymbol wanted)
+        => compilation.ClassifyConversion(supplied, wanted) is { IsIdentity: true } or { IsImplicit: true, IsReference: true } or { IsImplicit: true, IsBoxing: true };
+
+    private static ITypeSymbol Substituted(Compilation compilation, ITypeSymbol type, ITypeParameterSymbol parameter, ITypeSymbol argument)
+        => type switch {
+            ITypeParameterSymbol held when SymbolEqualityComparer.Default.Equals(held, parameter) => argument,
+            INamedTypeSymbol { IsGenericType: true } named => named.OriginalDefinition.Construct([.. named.TypeArguments.Select(held => Substituted(compilation, held, parameter, argument))]),
+            IArrayTypeSymbol array => compilation.CreateArrayTypeSymbol(Substituted(compilation, array.ElementType, parameter, argument), array.Rank),
+            _ => type,
+        };
+
+    private static ITypeSymbol? Element(ITypeSymbol type, ImmutableArray<ITypeSymbol> elements)
+        => elements.FirstOrDefault(element => (type is INamedTypeSymbol named ? type.AllInterfaces.Add(named) : type.AllInterfaces)
+            .Any(face => face is { OriginalDefinition.SpecialType: SpecialType.System_Collections_Generic_IEnumerable_T } && SymbolEqualityComparer.Default.Equals(face.TypeArguments[0], element)));
 
     // --- [HOSTS]
 
@@ -197,14 +286,14 @@ internal static class ShellReader {
                 .. tuple.TupleElements.Select(element => (element, Source: $"{value}.{element.Name}"))
                     .Select(row => (row.element, row.Source, Shape: Project(compilation, row.element.Type, owner, row.Source, name))).ToArray() switch {
                         var projected when projected.Any(static row => row.Shape is not null) => projected.Select(row =>
-                            (row.element.Name, row.Shape?.Type ?? name(row.element.Type, Shown), row.Shape?.Value ?? row.Source)),
+                            (row.element.Name, row.Shape?.Type ?? name(row.element.Type, s_shown), row.Shape?.Value ?? row.Source)),
                         _ => [],
                     },
             ],
             _ => [.. Callbacks(type, owner).Select(member => (
                 member.Name,
-                member is IMethodSymbol method ? name(Delegated(compilation, [.. method.Parameters.Select(static parameter => parameter.Type), method.ReturnType]), Shown) : name(((IPropertySymbol)member).Type, Shown),
-                $"{(member.IsStatic ? name(type, Shown) : value)}.{member.Name}"))],
+                member is IMethodSymbol method ? name(Delegated(compilation, [.. method.Parameters.Select(static parameter => parameter.Type), method.ReturnType]), s_shown) : name(((IPropertySymbol)member).Type, s_shown),
+                $"{(member.IsStatic ? name(type, s_shown) : value)}.{member.Name}"))],
         };
         return members.Length > 1
             ? ($"({string.Join(", ", members.Select(static item => $"{item.Type} {item.Name}"))})", $"({string.Join(", ", members.Select(static item => item.Value))})")
@@ -240,9 +329,9 @@ internal static class ShellReader {
                     && (type.ContainingType is not null || declaredNames.Contains(type.Name) || spaces.Sum(space => space.GetTypeMembers(type.Name).Length) > 1))
                 .Select(static type => type.Name),
             StringComparer.Ordinal);
-        return (symbol, format) => ReferenceEquals(format, Called) || ambiguous.Count is 0 || !UsesAmbiguous(symbol, ambiguous)
+        return (symbol, format) => ReferenceEquals(format, s_called) || ambiguous.Count is 0 || !UsesAmbiguous(symbol, ambiguous)
             ? symbol.ToDisplayString(format)
-            : symbol.ToDisplayString(ReferenceEquals(format, Signature) ? QualifiedSignature : Qualified);
+            : symbol.ToDisplayString(ReferenceEquals(format, s_signature) ? s_qualifiedSignature : s_qualified);
     }
 
     internal static IEnumerable<INamespaceSymbol> Spaces(ITypeSymbol type)

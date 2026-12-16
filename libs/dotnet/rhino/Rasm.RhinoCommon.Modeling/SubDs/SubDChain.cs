@@ -58,7 +58,6 @@ public sealed record SubDChain(Seq<(uint Edge, bool Reversed)> Edges, bool Close
         => new(toSeq(chain.Edges).Map(static edge => (Edge: edge.Id, Reversed: edge.ComponentDirection)).Strict(), chain.IsClosedLoop);
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record ChainSeed {
     public sealed record Sorted(Seq<uint> Edges) : ChainSeed;
 
@@ -67,7 +66,6 @@ public closed record ChainSeed {
     public sealed record Boundary(uint Edge) : ChainSeed;
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SubDStrip {
     public sealed record Single(Seq<uint> Edges, double Offset) : SubDStrip;
 

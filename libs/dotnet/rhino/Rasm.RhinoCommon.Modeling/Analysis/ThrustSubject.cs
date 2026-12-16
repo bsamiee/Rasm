@@ -18,11 +18,10 @@ public sealed record ThrustSection(Plane Frame, MasonryRing Ring) {
     public Vector3d VectorAt(System.Numerics.Complex force) => Frame.XAxis * force.Real + Frame.YAxis * force.Imaginary;
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record ThrustSubject {
     public sealed record Ring(Curve Intrados, Curve Extrados, [property: Range(1, int.MaxValue)] int Blocks) : ThrustSubject;
 
-    public sealed record Solids(Seq<Brep> Blocks) : ThrustSubject;
+    public sealed record Solids([property: MinLength(2)] Seq<Brep> Blocks) : ThrustSubject;
 
     [Range(0d, double.MaxValue)]
     public required double Density { get; init; }
@@ -62,13 +61,21 @@ public closed record ThrustSubject {
         => Products.OnGeometry(solids.Blocks.Map(static GeometryBase (block) => block),
             from report in Products.Acquired(MassProperties.Volume.Run(conditions, solids.Blocks.Map(static block => new MassSubject(block))))
             let masses = report.Parts.Map(static parts => (parts[0].Volume, parts[0].Centroid)).Strict()
-            from frame in IO.lift(Fault.Unless(masses.Count >= 2, RhinoReason.Mismatched, masses.Count).Bind(_ => Upright(masses[0].Centroid, masses[^1].Centroid - masses[0].Centroid)))
+            from frame in IO.lift(Upright(masses[0].Centroid, masses[^1].Centroid - masses[0].Centroid))
             from outlines in Products.Acquired(Products.Transfer(solids.Blocks.Map((block, index) => Outline(conditions, frame, block, index))))
             from shared in Products.Each(outlines.Zip(outlines.Tail).Map((pair, index) => new CurveCrossing.WithCurve(pair.Second).Run(conditions, pair.First)
                 .Bind(found => IO.lift(Shared(found, index + 1)))))
             from first in Springing(conditions, outlines[0], shared[0], 0)
             from last in Springing(conditions, outlines[^1], shared[^1], outlines.Count - 1)
-            from section in IO.lift(Sectioned(conditions, frame, Oriented(first.Cons(shared).Add(last).Map(ends => (Planar(frame, ends.First), Planar(frame, ends.Second)))), masses))
+            let ends = first.Cons(shared).Add(last).Map(end => new Joint(Planar(frame, end.First), Planar(frame, end.Second))).Strict()
+            let chained = ends.Tail.Scan(ends[0], static (previous, end) =>
+                    System.Numerics.Complex.Abs(end.Intrados - previous.Intrados) <= System.Numerics.Complex.Abs(end.Extrados - previous.Intrados) ? end : new Joint(end.Extrados, end.Intrados))
+                .Strict()
+            from section in IO.lift(Sectioned(conditions, frame,
+                Reach(chained.Map(static joint => joint.Intrados)) <= Reach(chained.Map(static joint => joint.Extrados))
+                    ? chained
+                    : chained.Map(static joint => new Joint(joint.Extrados, joint.Intrados)).Strict(),
+                masses))
             select section);
 
     private Fin<ThrustSection> Sectioned(Conditions conditions, Plane frame, Seq<Joint> joints, Seq<(double Measure, Point3d Centroid)> masses)
@@ -76,7 +83,7 @@ public closed record ThrustSubject {
            from placed in Loads.Traverse(load => Conversions.Within(load.Block, masses.Count)).As()
            from ring in MasonryRing.Validated(joints, weights.Map((weight, block) => weight.Cons(Loads
                        .Filter(load => load.Block == block)
-                       .Map(load => new Load(Planar(frame, load.At), new System.Numerics.Complex(load.Force * frame.XAxis, load.Force * frame.YAxis))))),
+                       .Map(load => new Load(Planar(frame, load.At), Planar(frame, load.Force))))),
                    conditions.Tolerances.Absolute)
            select new ThrustSection(frame, ring);
 
@@ -98,15 +105,15 @@ public closed record ThrustSubject {
            select outline;
 
     private static Fin<(Point3d First, Point3d Second)> Shared(CurveEvents found, int index)
-        => Optional(found.Events
+        => found.Events
                 .Bind(static crossing => crossing switch {
                     CurveEvent.Overlap overlap => Seq(overlap.OnCurve.Start, overlap.OnCurve.End),
                     CurveEvent.Touch => [],
                 })
-                .Strict() is var ends && !ends.IsEmpty
-                ? ends.Bind(first => ends.Map(second => (First: first, Second: second))).MaxBy(static pair => pair.First.DistanceTo(pair.Second))
-                : default((Point3d First, Point3d Second)?))
-            .ToFin(Fault.Of(RhinoReason.Missing, found.Events.Count, index));
+                .Strict() switch {
+            { IsEmpty: false } ends => ends.Bind(first => ends.Map(second => (First: first, Second: second))).MaxBy(static pair => pair.First.DistanceTo(pair.Second)),
+            _ => Fault.Of(RhinoReason.Missing, found.Events.Count, index),
+        };
 
     private static IO<(Point3d First, Point3d Second)> Springing(Conditions conditions, Curve outline, (Point3d First, Point3d Second) joint, int index)
         => from segments in Products.Acquired(Products.Many(outline.DuplicateSegments))
@@ -118,14 +125,6 @@ public closed record ThrustSubject {
                .ToFin(Fault.Of(RhinoReason.Missing, segments.Count, index)))
            select (face.PointAtStart, face.PointAtEnd);
 
-    private static Seq<Joint> Oriented(Seq<(System.Numerics.Complex First, System.Numerics.Complex Second)> ends) {
-        Seq<Joint> chained = ends.Tail.Fold(Seq(new Joint(ends[0].First, ends[0].Second)), static (held, end) =>
-            held.Add(System.Numerics.Complex.Abs(end.First - held[^1].Intrados) <= System.Numerics.Complex.Abs(end.Second - held[^1].Intrados) ? new Joint(end.First, end.Second) : new Joint(end.Second, end.First)));
-        return Reach(chained.Map(static joint => joint.Intrados)) <= Reach(chained.Map(static joint => joint.Extrados))
-            ? chained
-            : chained.Map(static joint => new Joint(joint.Extrados, joint.Intrados)).Strict();
-    }
-
     private static double Reach(Seq<System.Numerics.Complex> points) => points.Zip(points.Tail).Sum(static pair => System.Numerics.Complex.Abs(pair.Second - pair.First));
 
     private static Fin<Plane> Upright(Point3d origin, Vector3d horizontal)
@@ -134,5 +133,7 @@ public closed record ThrustSubject {
             _ => Fault.Of(RhinoReason.Mismatched, horizontal),
         };
 
-    private static System.Numerics.Complex Planar(Plane frame, Point3d point) => new((point - frame.Origin) * frame.XAxis, (point - frame.Origin) * frame.YAxis);
+    private static System.Numerics.Complex Planar(Plane frame, Point3d point) => Planar(frame, point - frame.Origin);
+
+    private static System.Numerics.Complex Planar(Plane frame, Vector3d vector) => new(vector * frame.XAxis, vector * frame.YAxis);
 }

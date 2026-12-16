@@ -29,7 +29,7 @@ public sealed record LayerStateMask(RestoreLayerProperties Properties, bool Mode
 
     private static readonly Seq<MaskKey> s_keys = [
         MaskKey.Of(nameof(RestoreLayerProperties), static mask => (uint)mask.Properties, static (mask, held) => mask with { Properties = (RestoreLayerProperties)held },
-            static (settings, key) => Conversions.Present(settings.TryGetUnsignedInteger(key, out uint held), held)),
+            static (settings, key) => Conversions.Present(settings.TryGetUnsignedInteger(key, out uint held), held), static (settings, key, held) => settings.SetUnsignedInteger(key, held)),
         MaskKey.Flag("ModelPropertiesChecked", static mask => mask.ModelProperties, static (mask, held) => mask with { ModelProperties = held }),
         MaskKey.Flag("ViewportPropertiesChecked", static mask => mask.ViewportProperties, static (mask, held) => mask with { ViewportProperties = held }),
     ];
@@ -42,22 +42,37 @@ public sealed record LayerStateMask(RestoreLayerProperties Properties, bool Mode
     public static IO<LayerStateMask> Read(RhinoDoc doc)
         => from panel in Panel
            from settings in Settings(panel)
-           from read in IO.lift(() => s_keys.Fold(Default, (mask, key) => key.Read(mask, Conversions.Present(doc.Strings.GetValue(panel.ToString(), key.Name)), settings)))
+           from read in IO.lift(() => s_keys.Fold(Default, (mask, key) => key.Read(mask, Conversions.Present(doc.Strings.GetValue(panel.ToString(), key.Name)), settings))).OnMainThread
            select read;
 
     public IO<Unit> Write(RhinoDoc doc) => Panel.Bind(panel => IO.lift(() => s_keys.Iter(key => doc.Strings.SetString(panel.ToString(), key.Name, key.Text(this))))).OnMainThread;
+
+    public IO<Unit> WriteDefaults()
+        => from panel in Panel
+           from settings in IO.lift(() => PersistentSettings.FromPlugInId(panel).AddChild(nameof(LayerStates)))
+           from stored in IO.lift(() => s_keys.Iter(key => key.Store(this, settings)))
+           select stored;
 }
 
-internal sealed record MaskKey(string Name, Func<LayerStateMask, Option<string>, Option<PersistentSettings>, LayerStateMask> Read, Func<LayerStateMask, string> Text) {
+internal sealed record MaskKey(
+    string Name,
+    Func<LayerStateMask, Option<string>, Option<PersistentSettings>, LayerStateMask> Read,
+    Func<LayerStateMask, string> Text,
+    Action<LayerStateMask, PersistentSettings> Store) {
     public static MaskKey Flag(string name, Func<LayerStateMask, bool> get, Func<LayerStateMask, bool, LayerStateMask> put)
-        => Of(name, get, put, static (settings, key) => Conversions.Present(settings.TryGetBool(key, out bool held), held));
+        => Of(name, get, put, static (settings, key) => Conversions.Present(settings.TryGetBool(key, out bool held), held), static (settings, key, held) => settings.SetBool(key, held));
 
     public static MaskKey Of<T>(
-        string name, Func<LayerStateMask, T> get, Func<LayerStateMask, T, LayerStateMask> put, Func<PersistentSettings, string, Option<T>> load) where T : IParsable<T>
-        => new(name, (mask, text, settings) =>
-            (text.Bind(static held => T.TryParse(held, CultureInfo.InvariantCulture, out T? parsed) ? Some(parsed) : Option<T>.None)
-                || settings.Bind(held => load(held, name)))
-            .Map(held => put(mask, held)).IfNone(mask), mask => string.Create(CultureInfo.InvariantCulture, $"{get(mask)}"));
+        string name, Func<LayerStateMask, T> get, Func<LayerStateMask, T, LayerStateMask> put, Func<PersistentSettings, string, Option<T>> load, Action<PersistentSettings, string, T> store)
+        where T : IParsable<T>
+        => new(
+            name,
+            (mask, text, settings) => (text.Bind(static held => T.TryParse(held, CultureInfo.InvariantCulture, out T? parsed) ? Some(parsed) : Option<T>.None)
+                    || settings.Bind(held => load(held, name)))
+                .Map(held => put(mask, held))
+                .IfNone(mask),
+            mask => string.Create(CultureInfo.InvariantCulture, $"{get(mask)}"),
+            (mask, settings) => store(settings, name, get(mask)));
 }
 
 public sealed record LayerState(StateName Name) : NamedState(LayerStates.Table, Name) {

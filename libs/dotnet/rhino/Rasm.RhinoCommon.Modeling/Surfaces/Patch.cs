@@ -30,7 +30,6 @@ public sealed record NetworkCrossing(Seq<Curve> V) {
     public (NetworkContinuity Start, NetworkContinuity End) VEnds { get; init; } = (NetworkContinuity.Position, NetworkContinuity.Position);
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record BlendCenter {
     public sealed record Automatic : BlendCenter;
 
@@ -39,7 +38,6 @@ public closed record BlendCenter {
     public sealed record Oriented(Point3d Point, Vector3d Normal) : BlendCenter;
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Patch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
 
     // --- [CASES]

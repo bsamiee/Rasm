@@ -24,16 +24,20 @@ public sealed record CurvePick(Curve Curve, double Parameter) {
 
 [SmartEnum]
 public sealed partial class CornerTrim {
-    public static readonly CornerTrim Joined = new(static (conditions, ending, line, starting) =>
-        new CurveCombination.Joined().Run(conditions, Seq(ending, line, starting)).Bind(static joined => joined.Only).Map(static only => Seq(only)));
-    public static readonly CornerTrim Trimmed = new(static (_, ending, line, starting) => Products.Many(() => Seq(ending, line, starting).Map(static piece => piece.DuplicateCurve())));
-    public static readonly CornerTrim Kept = new(static (_, _, line, _) => Products.Many(() => Seq(line.DuplicateCurve())));
+    public static readonly CornerTrim Joined = new(join: true, trim: true, finished: static (conditions, ending, corner, starting) =>
+        new CurveCombination.Joined().Run(conditions, Seq(ending, corner, starting)).Bind(static joined => joined.Only).Map(static only => Seq(only)));
+    public static readonly CornerTrim Trimmed = new(join: false, trim: true, finished: static (_, ending, corner, starting) =>
+        Products.Many(() => Seq(ending, corner, starting).Map(static piece => piece.DuplicateCurve())));
+    public static readonly CornerTrim Kept = new(join: false, trim: false, finished: static (_, _, corner, _) => Products.Many(() => Seq(corner.DuplicateCurve())));
+
+    internal bool Join { get; }
+
+    internal bool Trim { get; }
 
     [UseDelegateFromConstructor]
-    internal partial IO<Seq<Curve>> Finished(Conditions conditions, Curve ending, Curve line, Curve starting);
+    internal partial IO<Seq<Curve>> Finished(Conditions conditions, Curve ending, Curve corner, Curve starting);
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CurveJoint : IOperation<(CurvePick First, CurvePick Second), Shapes<Curve>> {
 
     // --- [CASES]
@@ -49,9 +53,7 @@ public closed record CurveJoint : IOperation<(CurvePick First, CurvePick Second)
     }
 
     public sealed record Fillet(double Radius) : CurveJoint {
-        public bool Join { get; init; }
-
-        public bool Trim { get; init; } = true;
+        public CornerTrim Trim { get; init; } = CornerTrim.Trimmed;
 
         public bool ArcExtension { get; init; } = true;
     }
@@ -84,8 +86,8 @@ public closed record CurveJoint : IOperation<(CurvePick First, CurvePick Second)
                     subject.Second.Curve, subject.Second.Parameter, subject.Second.End is CurveEnd.End, second)])),
             Match { Continuity: var continuity, OtherEnd: var preserve, Average: var average } => Products.Many(() => Curve.CreateMatchCurve(
                 subject.First.Curve, subject.First.End is CurveEnd.Start, continuity, subject.Second.Curve, subject.Second.End is CurveEnd.End, preserve, average)),
-            Fillet { Radius: var radius, Join: var join, Trim: var trim, ArcExtension: var extension } => Products.Many(() => Curve.CreateFilletCurves(
-                subject.First.Curve, subject.First.Point, subject.Second.Curve, subject.Second.Point, radius, join, trim, extension, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
+            Fillet { Radius: var radius, Trim: var trim, ArcExtension: var extension } => Products.Many(() => Curve.CreateFilletCurves(
+                subject.First.Curve, subject.First.Point, subject.Second.Curve, subject.Second.Point, radius, trim.Join, trim.Trim, extension, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
             Chamfer { First: var first, Second: var second, Trim: var trim } =>
                 (from trimmed in Products.Acquired(Products.Many(() => Curve.CreateFilletCurves(
                      subject.First.Curve, subject.First.Point, subject.Second.Curve, subject.Second.Point, 0d, @join: false, trim: true, arcExtension: true, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)))

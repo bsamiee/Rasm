@@ -17,7 +17,6 @@ public enum WriteState {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SaveDestination {
     public sealed record Document(FilePath Path) : SaveDestination;
 

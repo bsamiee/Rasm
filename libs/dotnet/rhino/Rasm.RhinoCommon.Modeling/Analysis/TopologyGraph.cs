@@ -37,7 +37,6 @@ public sealed partial class Adjacency {
     public static readonly Adjacency Dual = new();
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record TopologySource {
     public sealed record OfBrep(Brep Brep) : TopologySource;
     public sealed record OfMesh(Mesh Mesh) : TopologySource;
@@ -81,7 +80,7 @@ public closed record TopologySource {
                     Through(face => Some(subd.Faces.Find((uint)face).ControlNetCenterPoint), edge => subd.Edges.Find((uint)edge).ControlNetLine.PointAt(0.5)))))),
             OfCurves { Curves: var curves } => Products.OnGeometry(curves.Map(static GeometryBase (curve) => curve),
                 IO.lift(() => curves.Bind(static curve => Seq(curve.PointAtStart, curve.PointAtEnd)).Strict())
-                    .Bind(ends => Search.Neighbours(ends, ends, new Proximity.Radius(conditions.Tolerances.Absolute)))
+                    .Bind(ends => Search.Neighbors(ends, ends, new Proximity.Radius(conditions.Tolerances.Absolute)))
                     .Map(near => Network(curves, near, adjacency))),
         };
 

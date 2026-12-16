@@ -21,7 +21,7 @@ public static class Fonts {
 
     public static IO<MissingFontReading> Missing(RhinoDoc doc)
         => iff(
-                Native.Available,
+                IO.lift(static () => Native.Available),
                 Counted(doc),
                 from objects in ObjectTarget.All.Every(ObjectType.Annotation | ObjectType.TextDot).In(doc)
                 from styles in IO.lift(() => Conversions.Rows(doc.DimStyles).Filter(static style => !style.IsDeleted).Map(static style => style.Font).Strict())
@@ -41,15 +41,9 @@ public static class Fonts {
             .OnMainThread;
 
     private static unsafe IO<MissingFontReading> Counted(RhinoDoc doc)
-        => from count in atomIO(0u)
-           from names in IO.lift(() => Native.Rows<rasm_rhino_text, string>(doc.RuntimeSerialNumber, Native.Text, rows => {
-               uint missing = 0u;
-               rasm_rhino_status status = DocumentNative.rasm_rhino_missing_fonts_read(doc.RuntimeSerialNumber, &missing, *rows);
-               uint read = missing;
-               _ = count.Swap(_ => read);
-               return status;
-           }))
-           select new MissingFontReading(Some(count.Value), names);
+        => IO.lift(() => Native.Rows<uint, rasm_rhino_text, string>(
+                doc.RuntimeSerialNumber, Native.Text, (missing, rows) => DocumentNative.rasm_rhino_missing_fonts_read(doc.RuntimeSerialNumber, missing, rows))
+            .Map(static read => new MissingFontReading(Some(read.Value), read.Rows)));
 
     // --- [MESHES]
 

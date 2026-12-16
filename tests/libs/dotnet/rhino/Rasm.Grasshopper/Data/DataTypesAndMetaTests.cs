@@ -91,10 +91,10 @@ public sealed class DataTypesAndMetaTests {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-file sealed class SequenceType : IDefined<TypeDefinition> {
+internal sealed class SequenceType : IDefined<TypeDefinition> {
     public static TypeDefinition Definition { get; } = new TypeDefinition<SequenceNumber>(new(0x127db764, 0xce60, 0x40a9, 0xb3, 0xb7, 0xb4, 0xc7, 0x01, 0x28, 0x26, 0xe3));
 }
 
-file sealed class VersionType : IDefined<TypeDefinition> {
+internal sealed class VersionType : IDefined<TypeDefinition> {
     public static TypeDefinition Definition { get; } = new TypeDefinition<OutputVersion>(new(0x042e9735, 0xba86, 0x4335, 0xb1, 0xb8, 0x67, 0x3e, 0xae, 0x3b, 0x4d, 0x8e));
 }

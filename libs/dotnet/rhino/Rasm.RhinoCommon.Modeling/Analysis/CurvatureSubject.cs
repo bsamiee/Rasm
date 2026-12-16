@@ -10,7 +10,6 @@ namespace Rasm.RhinoCommon.Modeling.Analysis;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CurvatureSubject {
     public sealed record OnSurface(Surface Surface, Seq<Point2d> At) : CurvatureSubject;
     public sealed record OnSubD(SubD SubD, Seq<SubDComponentParameter> At) : CurvatureSubject {

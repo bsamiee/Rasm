@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Numerics;
-using System.Reflection;
 using Eto.Forms;
 using Grasshopper2;
 using Grasshopper2.Data;
@@ -47,19 +46,19 @@ public sealed partial class Metric {
 }
 
 public abstract record TypeDefinition(Guid Id) {
-    private protected static readonly AtomHashMap<Type, (TypeDefinition Definition, Type Host)> s_entries = AtomHashMap<Type, (TypeDefinition Definition, Type Host)>();
+    private protected static readonly AtomHashMap<Type, (TypeDefinition Definition, Func<Nomen, Access, AbstractParameter> Parameter)> s_entries =
+        AtomHashMap<Type, (TypeDefinition Definition, Func<Nomen, Access, AbstractParameter> Parameter)>();
 
     internal abstract Type Item { get; }
 
-    internal abstract IO<Type> Registered(Type marker);
+    internal abstract IO<Type> Registered<TMarker>() where TMarker : IDefined<TypeDefinition>;
 
     internal Fin<AbstractParameter> Constructed(Nomen nomen, Access access)
-        => from entry in s_entries.Find(Item).ToFin(Fault.Of(RhinoReason.Missing, Item))
-           from made in Try.lift(() => Activator.CreateInstance(entry.Host, nomen, access)).Run()
-           from parameter in Conversions.Cast<AbstractParameter>(made, entry.Host)
-           select parameter;
+        => s_entries.Find(Item).ToFin(Fault.Of(RhinoReason.Missing, Item)).Bind(entry => Try.lift(() => entry.Parameter(nomen, access)).Run());
 
     internal static Option<TypeDefinition> Declared(Type item) => s_entries.Find(item).Map(static entry => entry.Definition);
+
+    public static Option<Func<Parameter<T>, Control>> Slider<T>() where T : notnull, IMinMaxValue<T> => DerivedDefaults<T>.Ranged(T.MinValue, T.MaxValue);
 }
 
 public sealed record TypeDefinition<T>(Guid Id) : TypeDefinition(Id) where T : notnull {
@@ -79,28 +78,26 @@ public sealed record TypeDefinition<T>(Guid Id) : TypeDefinition(Id) where T : n
     public Option<Func<Pear<T>, IO<Option<Pear<T>>>>> Pick { get; init; }
     public Seq<Conversion> Conversions { get; init; }
     public Seq<Preset<T>> Presets { get; init; } = DerivedDefaults<T>.Presets;
-    public Option<Func<Parameter<T>, Control>> Control { get; init; } = DerivedDefaults<T>.Control;
+    public Option<Func<Parameter<T>, Control>> Control { get; init; }
     public Option<Type> Algebra { get; init; }
     public Func<ParameterDefinition<T>, ParameterDefinition<T>> Parameter { get; init; } = static parameter => parameter;
 
     internal override Type Item => typeof(T);
 
-    internal override IO<Type> Registered(Type marker)
-        => from keyed in IO.lift(Fault.Unless(DerivedDefaults<T>.Keyed.IsNone || DerivedDefaults<T>.KeyAssistant.IsSome, RhinoReason.Missing, marker))
+    internal override IO<Type> Registered<TMarker>()
+        => from keyed in IO.lift(Fault.Unless(DerivedDefaults<T>.Keyed.IsNone || DerivedDefaults<T>.KeyAssistant.IsSome, RhinoReason.Missing, typeof(TMarker)))
            from named in IO.lift(() => Name.Match(
                Some: static name => fun(() => Naming.AddName(typeof(T), name.Singular, name.Plural, name.Article))(),
                None: static () => fun(() => Naming.AddName(typeof(T)))()))
-           from assisted in IO.lift(() => Fault.Unless(TypeAssistantServer.Register(new DeclaredAssistant<T>(this)), RhinoReason.Declined, marker))
-           from curved in Curve.Traverse(curve => IO.lift(() => Fault.Unless(TypeAssistantServer.Register(new DeclaredCurveAssistant<T>(curve)), RhinoReason.Declined, marker))).As()
-           from surfaced in Surface.Traverse(surface => IO.lift(() => Fault.Unless(TypeAssistantServer.Register(new DeclaredSurfaceAssistant<T>(surface)), RhinoReason.Declined, marker))).As()
+           from assisted in IO.lift(() => Fault.Unless(TypeAssistantServer.Register(new DeclaredAssistant<T>(this)), RhinoReason.Declined, typeof(TMarker)))
+           from curved in Curve.Traverse(curve => IO.lift(() => Fault.Unless(TypeAssistantServer.Register(new DeclaredCurveAssistant<T>(curve)), RhinoReason.Declined, typeof(TMarker)))).As()
+           from surfaced in Surface.Traverse(surface => IO.lift(() => Fault.Unless(TypeAssistantServer.Register(new DeclaredSurfaceAssistant<T>(surface)), RhinoReason.Declined, typeof(TMarker)))).As()
            from converted in (DerivedConversions.Of<T>() + Conversions).Traverse(static conversion => conversion.Registered).As()
-               .MapFail(inner => Fault.Of(RhinoReason.Declined, marker, inner: inner))
+               .MapFail(inner => Fault.Of(RhinoReason.Declined, typeof(TMarker), inner: inner))
            from arithmetic in Algebra.Traverse(repository => IO.lift(() => Fault.Unless(repository.IsAssignableTo(typeof(ArithmeticRepository)), RhinoReason.Mismatched, repository)
-               .Bind(_ => Fault.Unless(Arithmetic.AddRepository(repository) > 0, RhinoReason.Declined, marker)))).As()
-           from host in IO.lift(Try.lift(() => typeof(TypeParameter<,>).MakeGenericType(marker, typeof(T))).Run()
-               .MapFail(inner => Fault.Of(RhinoReason.Mismatched, marker, inner: inner))
-               .Bind(new ParameterDefinition<T>(Id).Host))
-           from entered in IO.lift(() => s_entries.AddOrUpdate(typeof(T), (this, host)))
+               .Bind(_ => Fault.Unless(Arithmetic.AddRepository(repository) > 0, RhinoReason.Declined, typeof(TMarker))))).As()
+           from host in IO.lift(new ParameterDefinition<T>(Id).Host<TypeParameter<TMarker, T>>())
+           from entered in IO.lift(() => s_entries.AddOrUpdate(typeof(T), (this, static (nomen, access) => new ParameterHost<TypeParameter<TMarker, T>, T>(nomen, access))))
            select host;
 }
 
@@ -116,6 +113,13 @@ public sealed record TextForm<T>(Func<T, string> Format, Func<string, string, Op
 }
 
 public static class TextForm {
+    public static TextForm<T> Parsed<T>() where T : notnull, ISpanParsable<T>, IFormattable
+        => new(
+            static value => value.ToString(format: null, CultureInfo.InvariantCulture),
+            static (_, text, _) => T.TryParse(text.AsSpan().Trim(), CultureInfo.InvariantCulture, out T? parsed) && parsed is { } held
+                ? held
+                : Refused(RhinoReason.Unreadable, text, 0, text.Length));
+
     internal static Error Refused(RhinoReason reason, string text, int start, int after, Option<Error> inner = default)
         => Fault.Of(reason, (Text: text, Start: start, After: after), inner: inner);
 }
@@ -149,8 +153,8 @@ internal static class DerivedDefaults<T> where T : notnull {
             .Bind(key => Keyed.Bind(keyed => keyed.Key(pear.Item).ToOption()).Map(held => Garden.IPear(held, pear.Meta)).Map(held => (key.DescribePrimary(held), key.DescribeSecondary(held))))
             .IfNone(() => s_shape switch {
                 StateShape.Record => (Naming.Format<T>(casing: Prose.GrammarCasing.Upper), Listed(s_shape, pear.Item)),
-                StateShape.Cases => (Named(pear.Item), Listed(StateShape.Of(pear.Item.GetType()), pear.Item)),
-                StateShape.Value or StateShape.Choice or StateShape.Sequence or StateShape.Maybe => (Named(pear.Item), Naming.Format<T>()),
+                StateShape.Cases cases => (Named(pear.Item), cases.Unmarshal(pear.Item).Map(row => Listed(StateShape.Of(row.Payload.GetType()), row.Payload)).IfNone(() => Worded(pear.Item))),
+                StateShape.Value or StateShape.Choice or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => (Named(pear.Item), Naming.Format<T>()),
             });
 
     // --- [TEXT]
@@ -170,18 +174,12 @@ internal static class DerivedDefaults<T> where T : notnull {
                     (_, text, _) => items.Find(item => string.Equals(item.Name, text.Trim(), StringComparison.OrdinalIgnoreCase))
                         .Bind(static item => item.Item is T value ? Some(value) : None)
                         .ToFin(TextForm.Refused(RhinoReason.Unreadable, text, 0, text.Length)))),
-                StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => None,
-            }
-            || Implemented(typeof(ISpanParsable<>))
-                .Filter(static _ => typeof(T).IsAssignableTo(typeof(IFormattable)))
-                .Bind(static _ => ((Func<Option<TextForm<int>>>)Parsed<int>).Method.GetGenericMethodDefinition().MakeGenericMethod(typeof(T)).Invoke(null, parameters: null) switch {
-                    Option<TextForm<T>> form => form,
-                    _ => None,
-                });
+                StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => None,
+            };
 
     internal static Option<Func<T, T, int>> Sort
         => typeof(T).IsAssignableTo(typeof(IComparable<T>))
-            ? Some<Func<T, T, int>>(System.Collections.Generic.Comparer<T>.Default.Compare)
+            ? Some(new Func<T, T, int>(static (left, right) => System.Collections.Generic.Comparer<T>.Default.Compare(left, right)))
             : Keyed.Map(static keyed => new Func<T, T, int>((left, right) => KeyAssistant.Bind(key => (from first in keyed.Key(left) from second in keyed.Key(right) select key.Sort(first, second)).ToOption()).IfNone(0)));
 
     // --- [VALUES]
@@ -189,24 +187,22 @@ internal static class DerivedDefaults<T> where T : notnull {
     internal static Seq<Preset<T>> Presets
         => s_shape switch {
             StateShape.Choice { Items: var items } => items.Choose(static item => item.Item is T value ? Some(new Preset<T>(item.Name, value)) : None),
-            StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => [],
+            StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => [],
         };
 
     internal static T Copied(T value) => value is GeometryBase geometry && geometry.Duplicate() is T copy ? copy : s_copies.Fold(value, static (held, next) => next(held));
 
     // --- [CONTROLS]
 
-    internal static Option<Func<Parameter<T>, Control>> Control
-        => from contract in Implemented(typeof(IMinMaxValue<>))
-           let ends = typeof(T).GetInterfaceMap(contract)
-           from low in Bound(ends, nameof(IMinMaxValue<>.MinValue))
-           from high in Bound(ends, nameof(IMinMaxValue<>.MaxValue))
+    internal static Option<Func<Parameter<T>, Control>> Ranged(T lowest, T highest)
+        => from low in Domain.Number(lowest)
+           from high in Domain.Number(highest)
            let standard = UiNumber.Standard(decimal.CreateSaturating(low), decimal.CreateSaturating(high))
            let limits = Type.GetTypeCode(Keyed.Map(static keyed => keyed.KeyType).IfNone(typeof(T))) is >= TypeCode.SByte and <= TypeCode.UInt64 ? standard.WithDecimals(0) : standard
            select new Func<Parameter<T>, Control>(parameter => Slider(parameter, limits));
 
     private static SliderControl Slider(Parameter<T> parameter, UiNumber limits) {
-        Guid gesture = Guid.NewGuid();
+        Atom<Guid> gesture = Atom(Guid.NewGuid());
         SliderControl slider = new(limits);
         slider.Values.Assign(toSeq(parameter.PersistentData.NonNullItems).Choose(static value => Domain.Number(value)).Map(static number => decimal.CreateSaturating(number)) switch {
             { IsEmpty: true } => Seq(limits.Value),
@@ -216,8 +212,9 @@ internal static class DerivedDefaults<T> where T : notnull {
             from picked in IO.lift(() => toSeq(slider.Values.AllValues)
                 .Traverse(number => Domain.Numbered<T>(None, (double)number).IfNone(() => Fault.Of(RhinoReason.OutOfRange, number)))
                 .As())
-            from set in when(!picked.IsEmpty, IO.lift(() => Set(parameter, gesture, picked))).As()
+            from set in when(!picked.IsEmpty, IO.lift(() => Set(parameter, gesture.Value, picked))).As()
             select unit));
+        slider.MouseUp += (_, _) => ignore(gesture.Swap(static _ => Guid.NewGuid()));
         return slider;
     }
 
@@ -232,15 +229,6 @@ internal static class DerivedDefaults<T> where T : notnull {
 
     // --- [SHAPES]
 
-    private static Option<Type> Implemented(Type definition)
-        => toSeq(typeof(T).GetInterfaces()).Find(held => held.IsConstructedGenericType && held.GetGenericTypeDefinition() == definition && held.GenericTypeArguments[0] == typeof(T));
-
-    private static Option<double> Bound(InterfaceMapping ends, string end)
-        => Optional(ends.InterfaceType.GetProperty(end)?.GetMethod)
-            .Bind(read => toSeq(ends.InterfaceMethods).Zip(toSeq(ends.TargetMethods)).Find(pair => pair.First == read))
-            .Bind(static pair => Optional(pair.Second.Invoke(null, parameters: null)))
-            .Bind(static held => held is T value ? Domain.Number(value) : None);
-
     private static string Named(T value) => s_shape.Named(value).IfNone(() => Worded(value));
 
     private static string Worded(object value)
@@ -250,15 +238,8 @@ internal static class DerivedDefaults<T> where T : notnull {
     private static string Listed(StateShape shape, object owner)
         => shape switch {
             StateShape.Record { Members: var members } => string.Join(", ", members.Choose(member => ShapeArchive.Held(member, owner).Map(value => $"{member.Name} {Worded(value)}"))),
-            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => Worded(owner),
+            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => Worded(owner),
         };
-
-    private static Option<TextForm<TValue>> Parsed<TValue>() where TValue : notnull, ISpanParsable<TValue>, IFormattable
-        => new TextForm<TValue>(
-            static value => value.ToString(format: null, CultureInfo.InvariantCulture),
-            static (_, text, _) => TValue.TryParse(text.AsSpan().Trim(), CultureInfo.InvariantCulture, out TValue? parsed) && parsed is { } held
-                ? held
-                : TextForm.Refused(RhinoReason.Unreadable, text, 0, text.Length));
 
     private sealed record Duplicating(Property<T> Leaf) : IShapeReader<Option<Func<T, T>>> {
         public Option<Func<T, T>> Read<TMember>() where TMember : notnull

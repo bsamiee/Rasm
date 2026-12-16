@@ -16,7 +16,6 @@ namespace Rasm.RhinoCommon.Documents.Blocks;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record LinkedModel {
     public sealed record Opened(uint Document) : LinkedModel;
 
@@ -35,7 +34,6 @@ public sealed partial class PathStyle {
     internal static PathStyle Of(InstanceDefinitionGeometry definition) => Conversions.Present(definition.SourceArchiveRelativePath).IsSome ? Relative : Absolute;
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record LinkRepair {
     public sealed record Find : LinkRepair;
 
@@ -146,10 +144,10 @@ public static class Links {
     // --- [LAYERS]
 
     public static unsafe IO<Seq<LinkedLayer>> Layers(RhinoDoc doc, Guid definition, Seq<Guid> nested = default)
-        => IO.lift(() => Native.Rows<rasm_rhino_linked_layer, LinkedLayer>(definition, static row => new LinkedLayer(row.id, Look(row.authored), Look(row.current)), rows => {
-            fixed (Guid* ids = nested.AsSpan())
-                return DocumentNative.rasm_rhino_linked_layers_read(doc.RuntimeSerialNumber, definition, ids, (nuint)nested.Count, *rows);
-        })).OnMainThread;
+        => IO.lift(() => Native.Pinned<Guid, Fin<Seq<LinkedLayer>>>(nested.ToArray(), ids => Native.Rows<rasm_rhino_linked_layer, LinkedLayer>(
+                definition, static row => new LinkedLayer(row.id, Look(row.authored), Look(row.current)), rows => DocumentNative.rasm_rhino_linked_layers_read(
+                    doc.RuntimeSerialNumber, definition, ids, (nuint)nested.Count, *rows))))
+            .OnMainThread;
 
     private static LayerLook Look(rasm_rhino_layer_look row) => new(Native.Argb(row.color), row.visible, row.linetype_index);
 

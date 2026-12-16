@@ -41,7 +41,6 @@ public sealed record WalledMeshes(params Seq<Mesh> Values) : Shapes<Mesh>(Values
     public Seq<ComponentIndex> Moved { get; init; }
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record MeshExtraction {
     public sealed record NonManifoldEdges(bool Selective) : MeshExtraction;
 
@@ -50,7 +49,6 @@ public closed record MeshExtraction {
     public sealed record Faces(Seq<int> Indices) : MeshExtraction;
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record MeshCut : IOperation<Mesh, MeshPieces> {
     public sealed record ByMeshes(Seq<Mesh> Cutters) : MeshCut { public MeshCutting Cutting { get; init; } = new(); }
 
@@ -110,7 +108,6 @@ public closed record MeshCut : IOperation<Mesh, MeshPieces> {
     private static Mesh[] Divided(Mesh[] pieces) => pieces is [var only] ? fun(only.Dispose)().Return<Mesh[]>([]) : pieces;
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record MeshThickening : IOperation<Mesh, WalledMeshes> {
     public sealed record Offset(double Distance) : MeshThickening {
         public bool Solid { get; init; }

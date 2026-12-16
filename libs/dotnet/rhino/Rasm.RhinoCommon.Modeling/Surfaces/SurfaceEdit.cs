@@ -14,7 +14,6 @@ namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SurfaceEdit : GeometryEdit<Surface> {
 
     // --- [CASES]
@@ -166,7 +165,6 @@ public sealed record DividedSurface(params Seq<Surface> Values) : Shapes<Surface
     public override Seq<GeometryBase> Geometry => [.. Values, .. Upper, .. Edges, .. OnSurface.ToSeq(), .. Cut.ToSeq()];
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SurfaceDivision : IOperation<Surface, DividedSurface> {
 
     // --- [CASES]

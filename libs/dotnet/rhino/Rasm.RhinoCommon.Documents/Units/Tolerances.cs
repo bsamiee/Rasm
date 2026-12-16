@@ -18,7 +18,7 @@ public sealed partial class Tolerances {
         => Fault.Unless((absolute, relative, angle) is ( > 0d and < double.PositiveInfinity, > 0d and < 1d, > 0d and <= double.Pi), RhinoReason.OutOfRange, (absolute, relative, angle))
             .Map(_ => new Tolerances(absolute, relative, angle));
 
-    public static IO<Tolerances> Read(RhinoDoc doc, Option<Space> space = default) => IO.lift(() => space.IfNone(Space.Model).Read(doc).Tolerances);
+    public static IO<Tolerances> Read(RhinoDoc doc, Option<Space> space = default) => DocumentUnits.Read(doc, space).Map(static units => units.Tolerances);
 
     public bool Matches(Plane left, Plane right)
         => (left.Origin - right.Origin).SquareLength <= Absolute * Absolute

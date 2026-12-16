@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Reflection;
 using Grasshopper2.Types.Conversion;
 using Grasshopper2.Types.ConversionMethods;
 using Rasm.Grasshopper.Data;
@@ -23,6 +22,8 @@ public sealed record Conversion<TSource, TTarget>(Merit Merit, Func<TSource, Fin
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class MeritConversions<TSource, TTarget> where TSource : notnull where TTarget : notnull {
+    private delegate void Converting(TSource source, out TTarget target);
+
     private static readonly Atom<Option<Func<TSource, Fin<TTarget>>>> s_convert = Atom(Option<Func<TSource, Fin<TTarget>>>.None);
 
     // --- [MERITS]
@@ -48,9 +49,15 @@ internal static class MeritConversions<TSource, TTarget> where TSource : notnull
     // --- [REGISTRATION]
 
     internal static Fin<Unit> Registered(Merit merit, Func<TSource, Fin<TTarget>> convert)
-        => from method in toSeq(typeof(MeritConversions<TSource, TTarget>).GetMethods(BindingFlags.Public | BindingFlags.Static))
-               .Find(held => held.GetCustomAttribute<MeritAttribute>() is { } stated && stated.Merit == merit)
-               .ToFin(Fault.Of(RhinoReason.Unsupported, merit))
+        => from method in (merit switch {
+                   Merit.Direct => Some<Converting>(Direct),
+                   Merit.Fair => Some<Converting>(Fair),
+                   Merit.Plausible => Some<Converting>(Plausible),
+                   Merit.Strange => Some<Converting>(Strange),
+                   Merit.Weird => Some<Converting>(Weird),
+                   Merit.Zilch => Some<Converting>(Zilch),
+                   _ => Option<Converting>.None,
+               }).Map(static held => held.Method).ToFin(Fault.Of(RhinoReason.Unsupported, merit))
            from stored in Fin.Succ(s_convert.Swap(_ => Some(convert)))
            from added in Fault.Unless(ConversionServer.TryAddConversion(method), RhinoReason.Declined, (Source: typeof(TSource), Target: typeof(TTarget)))
            select added;
@@ -69,11 +76,11 @@ internal static class DerivedConversions {
         return keyed.Map(static held => StateShape.Of(held.KeyType).Read(new Keys<T>(held))).IfNone([])
             + StateShape.Of<T>() switch {
                 StateShape.Choice { Items: var items } => Chosen<T>(items, keyed.Map(static held => held.KeyType)),
-                StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => [],
+                StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => [],
             };
     }
 
-    private static Seq<Conversion> Chosen<T>(Seq<(string Name, object Item)> items, Option<Type> key) where T : notnull
+    private static Seq<Conversion> Chosen<T>(Seq<(string Name, string Identifier, object Item)> items, Option<Type> key) where T : notnull
         => Seq<(Type Carrier, Conversion Inbound, Conversion Outbound)>(
                 (typeof(string),
                     new Conversion<string, T>(Merit.Direct, name => items
@@ -96,37 +103,35 @@ internal static class DerivedConversions {
             => Seq<Conversion>(
                     new Conversion<TKey, T>(Merit.Direct, key => Keyed.FromKey(key).Bind(static made => Conversions.Cast<T>(made, typeof(T)))),
                     new Conversion<T, TKey>(Merit.Direct, value => Keyed.Key(value).Bind(static key => Conversions.Cast<TKey>(key, typeof(TKey)))))
-                + toSeq(typeof(TKey).GetInterfaces())
-                    .Find(static held => held.IsConstructedGenericType && held.GetGenericTypeDefinition() == typeof(INumber<>))
-                    .Bind(_ => Optional(typeof(NumberKeys<,>).MakeGenericType(typeof(T), typeof(TKey)).GetProperty(nameof(NumberKeys<,>.Rows), BindingFlags.NonPublic | BindingFlags.Static)))
-                    .Bind(static rows => rows.GetValue(null) is Func<KeyForm, Seq<Conversion>> made ? Some(made) : None)
-                    .Map(rows => rows(Keyed))
-                    .IfNone([]);
+                + (Domain.Numbered<TKey>(None, 0d).IsSome ? NumberKeys<T, TKey>.Rows(Keyed) : []);
     }
 }
 
-internal static class NumberKeys<T, TKey> where T : notnull where TKey : INumber<TKey> {
-    private static readonly bool s_integral = typeof(TKey).GetInterfaces().Any(static held => held.IsConstructedGenericType && held.GetGenericTypeDefinition() == typeof(IBinaryInteger<>));
+internal static class NumberKeys<T, TKey> where T : notnull where TKey : notnull {
+    private static readonly bool s_integral = Type.GetTypeCode(typeof(TKey)) is >= TypeCode.SByte and <= TypeCode.UInt64;
 
-    internal static Func<KeyForm, Seq<Conversion>> Rows { get; } = static keyed
+    internal static Seq<Conversion> Rows(KeyForm keyed)
         => Seq<(Type Number, Conversion Inbound, Conversion Outbound)>(
                 (typeof(double),
                     new Conversion<double, T>(Merit.Direct, number => Keyed(keyed, s_integral ? double.Round(number, MidpointRounding.AwayFromZero) : number)),
-                    new Conversion<T, double>(Merit.Direct, value => Key(keyed, value).Bind(static key => Try.lift(() => double.CreateChecked(key)).Run()))),
+                    new Conversion<T, double>(Merit.Direct, value => Number(keyed, value))),
                 (typeof(int),
                     new Conversion<int, T>(Merit.Direct, number => Keyed(keyed, number)),
-                    new Conversion<T, int>(Merit.Direct, value => Key(keyed, value).Bind(static key => Try.lift(() => {
-                        IntegerConversions.Convert(double.CreateChecked(key), out int whole);
+                    new Conversion<T, int>(Merit.Direct, value => Number(keyed, value).Bind(static number => Try.lift(() => {
+                        IntegerConversions.Convert(number, out int whole);
                         return whole;
                     }).Run()))),
                 (typeof(BigInteger),
-                    new Conversion<BigInteger, T>(Merit.Direct, number => Keyed(keyed, number)),
-                    new Conversion<T, BigInteger>(Merit.Direct, value => Key(keyed, value).Bind(static key => Try.lift(() => BigInteger.CreateChecked(key)).Run()))))
+                    new Conversion<BigInteger, T>(Merit.Direct, number => Keyed(keyed, (double)number)),
+                    new Conversion<T, BigInteger>(Merit.Direct, value => Number(keyed, value).Bind(static number => Try.lift(() => new BigInteger(number)).Run()))))
             .Filter(static row => row.Number != typeof(TKey))
             .Bind(static row => Seq(row.Inbound, row.Outbound));
 
-    private static Fin<T> Keyed<TNumber>(KeyForm keyed, TNumber number) where TNumber : INumberBase<TNumber>
-        => Try.lift(() => TKey.CreateChecked(number)).Run().Bind(key => keyed.FromKey(key)).Bind(static made => Conversions.Cast<T>(made, typeof(T)));
+    private static Fin<T> Keyed(KeyForm keyed, double number)
+        => Domain.Numbered<TKey>(None, number).ToFin(Fault.Of(RhinoReason.Unsupported, typeof(TKey))).Bind(static made => made)
+            .Bind(key => keyed.FromKey(key))
+            .Bind(static made => Conversions.Cast<T>(made, typeof(T)));
 
-    private static Fin<TKey> Key(KeyForm keyed, T value) => keyed.Key(value).Bind(static key => Conversions.Cast<TKey>(key, typeof(TKey)));
+    private static Fin<double> Number(KeyForm keyed, T value)
+        => keyed.Key(value).Bind(static key => Conversions.Cast<TKey>(key, typeof(TKey))).Bind(static key => Domain.Number(key).ToFin(Fault.Of(RhinoReason.Unsupported, typeof(TKey))));
 }

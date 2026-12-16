@@ -12,7 +12,6 @@ public sealed record SilhouetteShapes(params Seq<Curve> Values) : Shapes<Curve>(
     public Seq<(SilhouetteType Kind, ComponentIndex Component)> Kinds { get; init; }
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SilhouetteCurves : IOperation<GeometryBase, SilhouetteShapes> {
     public sealed record Seen(SilhouetteEye Eye, SilhouetteType Kinds) : SilhouetteCurves {
         public Seq<Plane> Clips { get; init; }

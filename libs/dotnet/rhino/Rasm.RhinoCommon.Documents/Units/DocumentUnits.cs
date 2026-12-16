@@ -63,7 +63,7 @@ public sealed partial class DocumentUnits {
     public string Format(UnitsNet.Length length, bool appendUnit) => Localization.FormatNumber(Quantities.As(length, Length), Length, Display, Precision, appendUnit);
 
     private static IO<Unit> Assigned(RhinoDoc doc, Space space, DocumentUnits value)
-        => unless(IO.lift(() => space.Read(doc).Length == value.Length), Products.Accepted(() => doc.AdjustLengthUnits(space == Space.Model, value.Length, scale: false))).As()
+        => unless(Read(doc, space).Map(held => held.Length == value.Length), Products.Accepted(() => doc.AdjustLengthUnits(space == Space.Model, value.Length, scale: false))).As()
             >> IO.lift(() => space.Write(doc, value));
 }
 
@@ -81,13 +81,13 @@ public sealed partial class Space {
         static (doc, value) => (doc.PageAbsoluteTolerance, doc.PageRelativeTolerance, doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision) =
             (value.Tolerances.Absolute, value.Tolerances.Relative, value.Tolerances.Angle, value.Display, value.Precision));
 
-    private static DocumentUnits Held(LengthUnit units, double absolute, double relative, double angle, DistanceDisplayMode display, int precision)
-        => Tolerances.Validated(absolute, relative, angle).Bind(tolerances => DocumentUnits.Validated(units, tolerances, display, precision)).ThrowIfFail();
+    private static Fin<DocumentUnits> Held(LengthUnit units, double absolute, double relative, double angle, DistanceDisplayMode display, int precision)
+        => Tolerances.Validated(absolute, relative, angle).Bind(tolerances => DocumentUnits.Validated(units, tolerances, display, precision));
 
     public string Name { get; }
 
     [UseDelegateFromConstructor]
-    public partial DocumentUnits Read(RhinoDoc doc);
+    public partial Fin<DocumentUnits> Read(RhinoDoc doc);
 
     [UseDelegateFromConstructor]
     public partial void Write(RhinoDoc doc, DocumentUnits value);

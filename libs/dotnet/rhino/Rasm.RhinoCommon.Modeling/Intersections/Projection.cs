@@ -87,7 +87,6 @@ public sealed record ProjectedCurves(params Seq<Curve> Values) : Shapes<Curve>(V
     public Seq<int> Targets { get; init; }
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Projection : IOperation<Seq<Curve>, ProjectedCurves> {
     public sealed record OnMeshes(Seq<Mesh> Meshes, Vector3d Direction) : Projection {
         public bool Loose { get; init; }

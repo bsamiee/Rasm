@@ -65,7 +65,6 @@ public sealed partial class SnapshotClientField {
     internal Func<Guid, bool, rasm_rhino_snapshot_client_state> State { get; }
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SnapshotThumbnail {
     public sealed record Pixels(int Width, int Height, ReadOnlyMemory<uint> Argb) : SnapshotThumbnail;
 
@@ -75,7 +74,6 @@ public closed record SnapshotThumbnail {
 public sealed record SnapshotFacts(
     SnapshotName Name, int Order, Seq<SnapshotClient> Clients, HashMap<EqStringOrdinalIgnoreCase, string, string> Text, Func<int, int, IO<SnapshotThumbnail>> Thumbnail);
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SnapshotEdit {
     public sealed record Text(SnapshotText Key, Option<SnapshotText> Value) : SnapshotEdit;
 
@@ -235,7 +233,7 @@ public sealed unsafe class Snapshots : NamedTable {
                  select changed).Uninterrupted,
             SnapshotEdit.ClientData { Id: var id, Data: var data } => IO.lift(() => Native.Pinned(data, bytes => Applied(
                 doc, name, rasm_rhino_snapshot_change_kind.client_data,
-                new rasm_rhino_snapshot_change_data { client_data = new rasm_rhino_snapshot_client_data { client = id, data = (byte*)bytes, length = (nuint)data.Length } }))),
+                new rasm_rhino_snapshot_change_data { client_data = new rasm_rhino_snapshot_client_data { client = id, data = bytes, length = (nuint)data.Length } }))),
             SnapshotEdit.Order => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (Edit: edit, Source: typeof(RhinoDoc)))),
         };
 
@@ -299,12 +297,12 @@ public sealed unsafe class Snapshots : NamedTable {
 
     private static Fin<Unit> Texted(RhinoDoc doc, SnapshotName name, Seq<(string Key, Option<string> Value)> texts, bool replaces)
         => Sent(texts, [], pairs => Native.Pinned<rasm_rhino_text_pair, Fin<Unit>>(pairs, held => Applied(doc, name, rasm_rhino_snapshot_change_kind.texts, new rasm_rhino_snapshot_change_data {
-            texts = new rasm_rhino_snapshot_texts { pairs = (rasm_rhino_text_pair*)held, count = (nuint)pairs.Length, replaces = replaces },
+            texts = new rasm_rhino_snapshot_texts { pairs = held, count = (nuint)pairs.Length, replaces = replaces },
         })));
 
     private static Fin<Unit> Selected(Option<Seq<Guid>> clients, Func<rasm_rhino_snapshot_restore, Fin<Unit>> apply)
         => Native.Pinned<Guid, Fin<Unit>>(clients.IfNone([]).ToArray(), held => apply(new rasm_rhino_snapshot_restore {
-            clients = (Guid*)held, count = (nuint)clients.Map(static selected => selected.Count).IfNone(0), selected_clients = clients.IsSome,
+            clients = held, count = (nuint)clients.Map(static selected => selected.Count).IfNone(0), selected_clients = clients.IsSome,
         }));
 
     private static Fin<Seq<T>> Requested<TRow, T>(RhinoDoc doc, SnapshotName name, rasm_rhino_snapshot_read_kind kind, Func<TRow, T> read, Guid client = default, int width = 0, int height = 0)
@@ -342,7 +340,6 @@ internal sealed class SnapshotInterpreter(IO<Instant> now, RhinoDoc doc, Snapsho
     protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
         => Fault.Unless(when.IsNone, DataReason.Unsupported, (Address: name, Precondition: when)).Bind(_ =>
                         from client in Addressed(collection, key)
-                        from revision in Revision.From(ContentDigest.Compute(DigestKind.Xxh128, content.Bytes.Span).Hex)
                         select (from at in Now
                                 from edited in Snapshots.Edit(doc, name, new SnapshotEdit.ClientData(client, (byte[])[
                                     .. LittleEndian(version.IfNone(-1)),
@@ -350,15 +347,13 @@ internal sealed class SnapshotInterpreter(IO<Instant> now, RhinoDoc doc, Snapsho
                                     (byte)CodecKind.Items.Index().First(row => row.Item == content.Kind).Index,
                                     .. content.Bytes.Span,
                                 ]))
-                                select revision).Map(static written => IO.pure(written)));
+                                select Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, content.Bytes.Span))).Map(static written => IO.pure(written)));
 
-    protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Option<string> prefix, Option<int> limit)
+    protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page)
         => parseGuid(collection).ToFin(Fault.Of(DataReason.Invalid, (Address: name, Collection: collection))).Map(client =>
             (from facts in Snapshots.Read(doc)
              from listed in iff(
-                     facts.Exists(fact => fact.Name == name && fact.Clients.Exists(held => held.Id == client))
-                         && prefix.ForAll(start => ((string)name).StartsWith(start, StringComparison.Ordinal))
-                         && limit.ForAll(static count => count > 0),
+                     facts.Exists(fact => fact.Name == name && fact.Clients.Exists(held => held.Id == client)) && !page.Over(Seq((string)name), identity).IsEmpty,
                      Chunk(client),
                      IO.pure(Option<Stored<EncodedBytes>>.None))
                  .As()
@@ -381,11 +376,10 @@ internal sealed class SnapshotInterpreter(IO<Instant> now, RhinoDoc doc, Snapsho
                 let schema = BinaryPrimitives.ReadInt32LittleEndian(bytes.Span)
                 let content = bytes[HeaderLength..]
                 from kind in toSeq(CodecKind.Items).At(bytes.Span[HeaderLength - 1]).ToFin(Fault.Of(DataReason.Unreadable, (Address: name, Client: client, Codec: bytes.Span[HeaderLength - 1])))
-                from revision in Revision.From(ContentDigest.Compute(DigestKind.Xxh128, content.Span).Hex)
                 select new Stored<EncodedBytes>(
                     name,
                     new EncodedBytes(kind, content),
-                    revision,
+                    Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, content.Span)),
                     Instant.FromUnixTimeTicks(BinaryPrimitives.ReadInt64LittleEndian(bytes.Span[sizeof(int)..])),
                     content.Length,
                     Conversions.Present(schema >= 0, schema))).As()));

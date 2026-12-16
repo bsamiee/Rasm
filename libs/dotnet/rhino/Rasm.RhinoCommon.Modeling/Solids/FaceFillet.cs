@@ -22,7 +22,6 @@ public sealed partial class ArcDegree {
     internal partial bool Arcs(SurfaceFilletBase engine, int railDegree, bool extend, List<Brep> fillets);
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record FilletSection {
     public sealed record Chamfer : FilletSection;
 
@@ -69,7 +68,6 @@ public closed record FilletSection {
         };
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record RailSpans {
     public sealed record Free(int Beziers) : RailSpans;
 
@@ -85,7 +83,6 @@ public closed record RailSpans {
         };
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record FilletContact {
     public sealed record Faces((BrepFace Face, Point2d At) First, (BrepFace Face, Point2d At) Second, [property: Range(0d, double.MaxValue, MinimumIsExclusive = true)] double Radius)
         : FilletContact {

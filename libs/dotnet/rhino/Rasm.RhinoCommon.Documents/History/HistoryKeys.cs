@@ -93,7 +93,11 @@ public static unsafe class HistoryKey {
     // --- [ARRAYS]
 
     public static HistoryKey<Seq<Transform>> Transforms { get; }
-        = Many<Transform, Transform>(rasm_rhino_history_value_kind.transforms, static (id, _, record, values) => IO.lift(() => Pinned(record, id, values)).OnMainThread, static row => row);
+        = Many<Transform, Transform>(
+            rasm_rhino_history_value_kind.transforms,
+            static (id, _, record, values) => IO.lift(() => Native.Pinned<Transform, Fin<Unit>>(
+                values.ToArray(), held => Written(record, id, rasm_rhino_history_value_kind.transforms, held, values.Count))).OnMainThread,
+            static row => row);
 
     public static HistoryKey<Seq<bool>> Bools { get; }
         = Many<bool, bool>(rasm_rhino_history_value_kind.bools, static (id, _, record, values) => Products.Accepted(() => record.SetBools(id, values)), static row => row);
@@ -181,56 +185,41 @@ public static unsafe class HistoryKey {
             .Bind(pointers => Products.Each(pointers, (pointer, index) => Conversions.Required(Interop.CreateFromNativePointer(pointer), index, subject: slot))))
             .OnMainThread;
 
-    private static Fin<Unit> Pinned(HistoryRecord record, int slot, Seq<Transform> values) {
-        fixed (Transform* held = values.ToArray())
-            return Written(record, slot, rasm_rhino_history_value_kind.transforms, held, values.Count);
-    }
+    private static Fin<Unit> Pinned(HistoryRecord record, int slot, Seq<GeometryBase> values)
+        => Native.Pinned<nint, Fin<Unit>>(
+            values.Map(Interop.NativeGeometryConstPointer).ToArray(), held => Written(record, slot, rasm_rhino_history_value_kind.geometries, held, values.Count, values));
 
-    private static Fin<Unit> Pinned(HistoryRecord record, int slot, Seq<GeometryBase> values) {
-        fixed (nint* held = values.Map(Interop.NativeGeometryConstPointer).ToArray())
-            return Written(record, slot, rasm_rhino_history_value_kind.geometries, held, values.Count, values);
-    }
+    private static Fin<Unit> Chained(HistoryRecord record, int slot, RhinoDoc doc, Seq<PolyEdge> edges)
+        => Native.Pinned<rasm_rhino_curve_proxy, Fin<Unit>>(
+            edges.Bind(static edge => edge.Segments).Map(segment => new rasm_rhino_curve_proxy {
+                curve = new rasm_rhino_object_component { @object = new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = segment.Object }, component = segment.Component },
+                real_curve = segment.RealCurve,
+                sub_curve = segment.SubCurve,
+                proxy = segment.Proxy,
+                segment_edge = segment.SegmentEdge,
+                segment_trim = segment.SegmentTrim,
+                reversed = segment.Reversed,
+            }).ToArray(),
+            segments => Native.Pinned<double, Fin<Unit>>(edges.Bind(static edge => edge.Parameters).ToArray(), parameters => Native.Pinned<rasm_rhino_poly_edge, Fin<Unit>>(
+                edges.Zip(
+                    edges.Scan((Segment: 0, Parameter: 0), static (at, edge) => (at.Segment + edge.Segments.Count, at.Parameter + edge.Parameters.Count)),
+                    (edge, at) => new rasm_rhino_poly_edge {
+                        segments = segments + at.Segment,
+                        parameters = parameters + at.Parameter,
+                        segment_count = (nuint)edge.Segments.Count,
+                        parameter_count = (nuint)edge.Parameters.Count,
+                        evaluation_mode = edge.EvaluationMode,
+                    }).ToArray(),
+                rows => Written(record, slot, rasm_rhino_history_value_kind.poly_edges, rows, edges.Count))));
 
-    private static Fin<Unit> Chained(HistoryRecord record, int slot, RhinoDoc doc, Seq<PolyEdge> edges) {
-        rasm_rhino_curve_proxy[] segments = [.. edges.Bind(static edge => edge.Segments).Map(segment => new rasm_rhino_curve_proxy {
-            curve = new rasm_rhino_object_component { @object = new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = segment.Object }, component = segment.Component },
-            real_curve = segment.RealCurve,
-            sub_curve = segment.SubCurve,
-            proxy = segment.Proxy,
-            segment_edge = segment.SegmentEdge,
-            segment_trim = segment.SegmentTrim,
-            reversed = segment.Reversed,
-        })];
-        double[] parameters = [.. edges.Bind(static edge => edge.Parameters)];
-        fixed (rasm_rhino_curve_proxy* segment = segments)
-        fixed (double* parameter = parameters) {
-            (nint segmentBase, nint parameterBase) = ((nint)segment, (nint)parameter);
-            rasm_rhino_poly_edge[] rows = [.. edges.Zip(edges.Scan((Segment: 0, Parameter: 0), static (at, edge) => (at.Segment + edge.Segments.Count, at.Parameter + edge.Parameters.Count)),
-                (edge, at) => new rasm_rhino_poly_edge {
-                    segments = (rasm_rhino_curve_proxy*)segmentBase + at.Segment,
-                    parameters = (double*)parameterBase + at.Parameter,
-                    segment_count = (nuint)edge.Segments.Count,
-                    parameter_count = (nuint)edge.Parameters.Count,
-                    evaluation_mode = edge.EvaluationMode,
-                })];
-            fixed (rasm_rhino_poly_edge* row = rows)
-                return Written(record, slot, rasm_rhino_history_value_kind.poly_edges, row, rows.Length);
-        }
-    }
-
-    private static Fin<Unit> Chained(HistoryRecord record, int slot, RhinoDoc doc, Seq<SubDChain> chains) {
-        int[] edges = [.. chains.Bind(static chain => chain.Edges)];
-        fixed (int* edge = edges) {
-            nint start = (nint)edge;
-            rasm_rhino_subd_edge_chain[] rows = [.. chains.Zip(chains.Scan(0, static (at, chain) => at + chain.Edges.Count), (chain, at) => new rasm_rhino_subd_edge_chain {
+    private static Fin<Unit> Chained(HistoryRecord record, int slot, RhinoDoc doc, Seq<SubDChain> chains)
+        => Native.Pinned<int, Fin<Unit>>(chains.Bind(static chain => chain.Edges).ToArray(), edges => Native.Pinned<rasm_rhino_subd_edge_chain, Fin<Unit>>(
+            chains.Zip(chains.Scan(0, static (at, chain) => at + chain.Edges.Count), (chain, at) => new rasm_rhino_subd_edge_chain {
                 subd = new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = chain.SubD },
-                edges = (int*)start + at,
+                edges = edges + at,
                 count = (nuint)chain.Edges.Count,
-            })];
-            fixed (rasm_rhino_subd_edge_chain* row = rows)
-                return Written(record, slot, rasm_rhino_history_value_kind.subd_edge_chains, row, rows.Length);
-        }
-    }
+            }).ToArray(),
+            rows => Written(record, slot, rasm_rhino_history_value_kind.subd_edge_chains, rows, chains.Count)));
 
     private static Fin<Unit> Written(HistoryRecord record, int slot, rasm_rhino_history_value_kind kind, void* values, int count, params ReadOnlySpan<object?> held)
         => Native.Value<byte>((kind, slot), _ => DocumentNative.rasm_rhino_history_values_write((void*)record.Handle, kind, slot, values, (nuint)count), [record, .. held])

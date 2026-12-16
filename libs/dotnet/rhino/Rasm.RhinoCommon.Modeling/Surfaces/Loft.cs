@@ -18,7 +18,6 @@ public sealed record LoftSection {
     public bool Reversed { get; init; }
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record LoftEnd {
 
     // --- [CASES]
@@ -73,7 +72,6 @@ public closed record LoftEnd {
         };
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record DevelopableRulings {
     public sealed record Density(int Count) : DevelopableRulings {
         public bool ReverseFirst { get; init; }
@@ -85,7 +83,6 @@ public closed record DevelopableRulings {
     }
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
 
     // --- [CASES]

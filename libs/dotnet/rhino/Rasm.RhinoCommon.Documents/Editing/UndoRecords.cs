@@ -7,7 +7,6 @@ namespace Rasm.RhinoCommon.Documents.Editing;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record UndoPurge {
     public sealed record All(bool DeletedObjects) : UndoPurge;
 

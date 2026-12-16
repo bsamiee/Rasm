@@ -40,6 +40,8 @@ internal static class DisplayWatch {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal abstract class WidgetInstances {
+    internal static bool Driven(AbstractParameter parameter) => parameter.Inputs.Count > 0 || !parameter.Modifiers.IsEmpty || parameter.ExpressionEnabled;
+
     public abstract BoundingBox Bounds { get; }
 
     public abstract bool Animates { get; }
@@ -71,8 +73,6 @@ internal sealed class WidgetInstances<TState>(IDocumentObject owner, int display
 
     private HashMap<WidgetAddress, TState> States => _shown.Value.Map(static slot => slot.Value.Cell.Value.State);
 
-    private static bool Driven(AbstractParameter parameter) => parameter.Inputs.Count > 0 || !parameter.Modifiers.IsEmpty || parameter.ExpressionEnabled;
-
     private IO<Unit> Bumped => IO.lift(() => _version.Swap(static version => unchecked(version + 1u))).Map(static _ => unit);
 
     // --- [DISPLAY]
@@ -82,7 +82,9 @@ internal sealed class WidgetInstances<TState>(IDocumentObject owner, int display
 
     public override bool Animates => !_shown.Value.IsEmpty && links.Exists(static link => !Driven(link.Parameter));
 
-    public StateSource<TState> State => new(IO.lift(() => Cells.Map(static cell => cell.Value.State)), HostEvent.Of(_version).Signal.Feed, commit => Committed(Cells, commit));
+    public StateSource<TState> State => new(IO.lift(() => Cells.Map(static cell => cell.Value.State)), HostEvent.Of(_version).Signal.Feed, commit => Committed(Cells, commit)) { Locked = Locked };
+
+    private IO<HashSet<Key>> Locked => IO.lift(() => toHashSet(links.Filter(static link => Driven(link.Parameter)).Map(static link => link.Link.Key)));
 
     // --- [SOLUTION]
 
@@ -131,10 +133,9 @@ internal sealed class WidgetInstances<TState>(IDocumentObject owner, int display
     private IO<(Ref<Instance<TState>> Cell, ShownWidget Widget)> Shown(Instance<TState> row)
         => from cell in IO.lift(() => Ref(row))
            from shown in widget.Widget.Show(new WidgetSource<TState>.State(
-               new StateSource<TState>(IO.lift(() => Seq(cell.Value.State)), HostEvent.Of(cell).Signal.Feed, commit => Committed(Seq(cell), commit)),
+               new StateSource<TState>(IO.lift(() => Seq(cell.Value.State)), HostEvent.Of(cell).Signal.Feed, commit => Committed(Seq(cell), commit)) { Locked = Locked },
                new Residence.Overlay { Owner = Some(owner.InstanceId) }) {
                Presence = IO.lift(() => cell.Value.Presence),
-               Locked = IO.lift(() => toHashSet(links.Filter(static link => Driven(link.Parameter)).Map(static link => link.Link.Key))),
                Follows = true,
                Drafted = Some<Func<Option<TState>, IO<Unit>>>(draft => Drafted(cell, draft)),
            })

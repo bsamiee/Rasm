@@ -57,7 +57,7 @@ public closed record SideEdit {
     public sealed record Create(Side Side, int At) : SideEdit;
 }
 
-public sealed record Applied(Seq<IDocumentObject> Placed, Option<Grasshopper2.Undo.Node> Node) {
+public sealed record Applied(Seq<IDocumentObject> Placed, Option<Node> Node) {
     internal Option<History> History { get; init; }
     internal bool Owned { get; init; }
 
@@ -71,10 +71,27 @@ public sealed record Applied(Seq<IDocumentObject> Placed, Option<Grasshopper2.Un
             .IfNone(IO.pure(value: false));
 }
 
-public closed record DocumentEdit {
-    public sealed record Place(ObjectSource Source, PointF At) : DocumentEdit;
+public closed record DropPoint {
+    public sealed record Given(PointF Point) : DropPoint;
 
-    public sealed record Merge(GrasshopperSource Source, PointF At) : DocumentEdit;
+    public sealed record Cursor : DropPoint;
+
+    public static implicit operator DropPoint(PointF point) => new Given(point);
+
+    internal IO<PointF> On(Document document)
+        => this switch {
+            Given { Point: var point } => IO.pure(point),
+            Cursor => IO.lift(() => Optional(Editor.Instance?.Canvas)
+                .Filter(canvas => ReferenceEquals(canvas.Document, document))
+                .ToFin(Fault.Of(RhinoReason.Unavailable, (nameof(Cursor), document.Identity)))
+                .Map(static canvas => canvas.Map(Eto.Forms.Mouse.Position, Grasshopper2.UI.Flex.CoordinateSystem.Screen, Grasshopper2.UI.Flex.CoordinateSystem.Content))),
+        };
+}
+
+public closed record DocumentEdit {
+    public sealed record Place(ObjectSource Source, DropPoint At) : DocumentEdit;
+
+    public sealed record Merge(GrasshopperSource Source, DropPoint At) : DocumentEdit;
 
     public sealed record Change(ObjectQuery Objects, ObjectChange To) : DocumentEdit;
 
@@ -83,7 +100,7 @@ public closed record DocumentEdit {
     public sealed record Sides(Component Component, SideEdit Edit) : DocumentEdit;
 
     public sealed record Assign(IParameter Parameter, ITree Data) : DocumentEdit {
-        public Guid Gesture { get; init; }
+        public Guid Gesture { get; init; } = Guid.NewGuid();
     }
 
     public sealed record Arrange(ObjectQuery Objects, params Seq<ObjectPlacement> Placements) : DocumentEdit;
@@ -120,8 +137,8 @@ public closed record DocumentEdit {
 
     private IO<Unit> Performed(Document document, ActionList actions)
         => this switch {
-            Place { Source: var source, At: var at } => Placed(document, source, at, actions),
-            Merge { Source: var source, At: var at } => Merged(document, source, at, actions),
+            Place { Source: var source, At: var at } => at.On(document).Bind(point => Placed(document, source, point, actions)),
+            Merge { Source: var source, At: var at } => at.On(document).Bind(point => Merged(document, source, point, actions)),
             Change { Objects: var objects, To: var to } => to.Applied(document, objects.Find(document), actions),
             Wire { Edit: var wire } => Wired(document, wire, actions),
             Sides { Component: var component, Edit: var edit } => Sided(component, edit, actions),
@@ -324,18 +341,18 @@ public closed record DocumentEdit {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DocumentHistory {
-    public static IO<Seq<(Grasshopper2.Undo.Node Node, Grasshopper2.Undo.Action Action)>> Actions(History history)
+    public static IO<Seq<(Node Node, Grasshopper2.Undo.Action Action)>> Actions(History history)
         => IO.lift(() => (toSeq(history.CentralUndoSequence) + toSeq(history.CentralRedoSequence))
             .Bind(static node => LanguageExt.Seq.repeat(node, node.Record.Count))
             .Zip(toSeq(history.UndoActions) + toSeq(history.RedoActions), static (node, action) => (Node: node, Action: action))
             .Strict());
 
-    public static IO<Unit> Restore(History history, Grasshopper2.Undo.Node node)
+    public static IO<Unit> Restore(History history, Node node)
         => iff(
             IO.lift(() => node.IsRoot || node.Record.State is Grasshopper2.Undo.State.Undo),
             IO.lift(() => history.Undo(node)),
             IO.lift(() => history.Redo(node))).As();
 
-    public static IO<Unit> Withdraw(History history, Grasshopper2.Undo.Node node)
+    public static IO<Unit> Withdraw(History history, Node node)
         => IO.lift(() => history.Root.IsDescendantNode(node)).Bind(held => when(held, IO.lift(() => history.Remove(node))).As());
 }

@@ -12,7 +12,6 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CurveReach {
     public sealed record Length(double Value) : CurveReach;
 
@@ -25,7 +24,6 @@ public closed record CurveReach {
     public sealed record FaceEdge(BrepFace Face) : CurveReach;
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record KnotChange {
     public sealed record Degree(int Value) : KnotChange;
 
@@ -84,7 +82,6 @@ public sealed record CurveFitLimits(int Degree, int Points) {
     public bool Optimize { get; init; }
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CurveEdit : GeometryEdit<Curve> {
 
     // --- [CASES]

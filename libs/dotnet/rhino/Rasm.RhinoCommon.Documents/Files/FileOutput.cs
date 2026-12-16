@@ -9,7 +9,6 @@ namespace Rasm.RhinoCommon.Documents.Files;
 
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
 [ValidationError<Fault<DataReason>>]
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed partial record OutputFolder : IConvertible<string> {
     private const string DocumentMark = "//";
 
@@ -48,7 +47,6 @@ public closed partial record OutputFolder : IConvertible<string> {
 
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
 [ValidationError<Fault<DataReason>>]
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed partial record Stem : IConvertible<string> {
     public sealed record DocumentName : Stem;
 

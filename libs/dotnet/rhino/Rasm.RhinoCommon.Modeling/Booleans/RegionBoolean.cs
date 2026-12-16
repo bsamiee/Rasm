@@ -10,7 +10,6 @@ public sealed record RegionShapes(params Seq<Curve> Values) : Shapes<Curve>(Valu
     public Seq<(Seq<int> Boundary, Seq<int> Points)> Regions { get; init; }
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record RegionBoolean : IOperation<Operands<Curve>, RegionShapes> {
     public sealed record Combined(SetOperation Operation) : RegionBoolean;
 

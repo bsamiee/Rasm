@@ -91,12 +91,12 @@ public sealed class Solving {
 
     public bool Changed<TOwner, TMember>(Expression<Func<TOwner, TMember>> member)
         => Ports.Inputs
-            .Filter(port => PortSet.Matches(port.Key, PortSet.Keyed(member)))
+            .Filter(port => port.Reaches(typeof(TOwner), PortSet.Chain(member.Body)))
             .Exists(port => Located(port, Side.Input).Exists(Access.HasInputChanged));
 
     internal Fin<Conditions> Conditions
         => from tolerances in Tolerance
-           select new Conditions(tolerances) { Progress = Some<IProgress<double>>(Progress) };
+           select new Conditions(tolerances) { Progress = Some(Progress) };
 
     internal Fin<Tolerances> Tolerance
         => (Access.GetTolerance(out double absolute, out double relative), Access.GetTolerance(out Angle angle)) switch {

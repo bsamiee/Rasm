@@ -29,7 +29,6 @@ public sealed partial class CageDirection {
             .Apply((_, _, _) => new CageDirection(order, pointCount, knots)).As();
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record LocalizerShape {
     public sealed record Control : LocalizerShape;
 
@@ -61,7 +60,6 @@ public sealed record CageLocalizer(
         }) with { support_distance = SupportDistance, falloff_distance = FalloffDistance };
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CageControl {
     public sealed record Volume(CageDefinition Definition) : CageControl;
 

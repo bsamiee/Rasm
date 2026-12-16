@@ -22,7 +22,6 @@ public sealed partial class CurveMeasure {
     internal partial Fin<double> Resolve(Curve curve, double value);
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CurveAddress {
     public sealed record Along(CurveMeasure Measure, double Value) : CurveAddress;
 

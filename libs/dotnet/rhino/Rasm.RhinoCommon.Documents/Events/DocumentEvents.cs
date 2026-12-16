@@ -18,7 +18,6 @@ public enum RenderMeshChange {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record ObjectEvent {
     public sealed record MeshUpdated(RhinoObject Owner, MeshType Mesh) : ObjectEvent;
 

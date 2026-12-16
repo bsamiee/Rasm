@@ -97,7 +97,7 @@ public static class Search {
 
     // --- [POINTS]
 
-    public static IO<Seq<Seq<int>>> Neighbours(SearchPoints points, Seq<Point3d> queries, Proximity proximity)
+    public static IO<Seq<Seq<int>>> Neighbors(SearchPoints points, Seq<Point3d> queries, Proximity proximity)
         => IO.lift(() => (points, proximity) switch {
                 (Seq<Point3d> held, Proximity.Nearest { Count: var count }) => RTree.Point3dKNeighbors(held, queries, count),
                 (Seq<Point3d> held, Proximity.Radius { Distance: var distance }) => RTree.Point3dClosestPoints(held, queries, distance),

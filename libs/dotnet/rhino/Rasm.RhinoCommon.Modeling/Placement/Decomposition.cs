@@ -5,7 +5,6 @@ namespace Rasm.RhinoCommon.Modeling.Placement;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Decomposition {
     public sealed record Rigid(Vector3d Translation, Transform Rotation) : Decomposition;
 

@@ -12,9 +12,8 @@ namespace Rasm.RhinoCommon.Modeling.Clouds;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CloudEdit : GeometryEdit<PointCloud> {
-    public sealed record Normals(int Neighbours) : CloudEdit;
+    public sealed record Normals(int Neighbors) : CloudEdit;
 
     public sealed record Subsample(int Points) : CloudEdit;
 
@@ -27,7 +26,7 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
     public override Step<PointCloud> Stepped(Conditions conditions)
         => this switch {
             Normals normals => Step.Write<PointCloud>(cloud =>
-                from estimated in Estimated(cloud, normals.Neighbours)
+                from estimated in Estimated(cloud, normals.Neighbors)
                 from written in IO.lift(() => estimated.ForEach((normal, index) => cloud[index].Normal = normal))
                 select unit),
             Subsample subsample => Step.Then<PointCloud>(cloud =>
@@ -41,10 +40,10 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
 
     // --- [NORMALS]
 
-    private static IO<Seq<Vector3d>> Estimated(PointCloud cloud, int neighbours)
+    private static IO<Seq<Vector3d>> Estimated(PointCloud cloud, int neighbors)
         => from token in cancelToken
            let locations = cloud.GetPoints()
-           from near in Search.Neighbours(cloud, toSeq(locations), new Proximity.Nearest(neighbours))
+           from near in Search.Neighbors(cloud, toSeq(locations), new Proximity.Nearest(neighbors))
            from fitted in IO.lift(() => Products.Each(
                toSeq(near.AsParallel().AsOrdered().WithCancellation(token).Select(indices => (Result: Plane.FitPlaneToPoints(indices.Select(index => locations[index]), out Plane plane), Normal: plane.ZAxis)).ToArray()),
                static (fit, at) => Fault.Unless(fit.Result is PlaneFitResult.Success, RhinoReason.Declined, fit.Result, at).Map(_ => fit.Normal)))

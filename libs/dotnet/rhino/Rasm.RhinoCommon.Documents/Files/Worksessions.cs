@@ -8,7 +8,6 @@ namespace Rasm.RhinoCommon.Documents.Files;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record WorksessionChange {
     public sealed record Attach(Seq<FilePath> Paths) : WorksessionChange;
 

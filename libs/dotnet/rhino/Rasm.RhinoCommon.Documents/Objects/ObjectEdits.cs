@@ -30,7 +30,6 @@ public sealed record ObjectModes {
         => Ignores || (found.IsNormal && Optional(doc.Layers.FindIndex(found.Attributes.LayerIndex)).Exists(static layer => layer.IsVisible && !layer.IsLocked));
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record PlaneCut {
     public sealed record Curves : PlaneCut;
 

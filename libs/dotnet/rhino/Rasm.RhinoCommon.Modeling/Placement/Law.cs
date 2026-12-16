@@ -5,7 +5,6 @@ namespace Rasm.RhinoCommon.Modeling.Placement;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Law {
     public sealed record Constant(double Value) : Law;
 

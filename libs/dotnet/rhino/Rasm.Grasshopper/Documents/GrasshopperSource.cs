@@ -94,7 +94,7 @@ public closed record GrasshopperSource {
                     : Fault.Of(RhinoReason.Missing, kind)),
             Migrated { Xml: var xml } =>
                 from host in IO.lift(() => Conversions.Required(Grasshopper1.Instance, subject: nameof(Migrated)))
-                from migrated in Products.Many<IDocumentObject>(() => host.CreateAndMigrate(xml, PointF.Empty))
+                from migrated in Products.Many(() => host.CreateAndMigrate(xml, PointF.Empty))
                 from document in IO.lift(static () => Document.NewInactiveDocument())
                 from added in IO.lift(() => Fault.Unless(migrated.ForAll(document.Objects.Add), RhinoReason.Declined, nameof(Migrated)))
                     | @catch(error => IO.lift(document.Close) >> IO.fail<Unit>(error))
@@ -111,14 +111,20 @@ public closed record GrasshopperSource {
         => required.Bind(static requirements => PluginRestore.Restore(requirements, fleeting: true)).Map(static _ => unit);
 
     private static IO<Unit> Relocated(Document document, SessionEntry entry)
-        => IO.lift(() => {
-            document.File.Path = entry.Kind switch {
-                SessionEntryKind.Named => entry.OriginalPath,
-                SessionEntryKind.Unnamed => null,
-            };
-            document.File.FileOverwriteWarning = null;
-            document.Modify();
-        })
+        => (from placed in IO.lift(() => {
+                document.File.Path = entry.Kind switch {
+                    SessionEntryKind.Named => entry.OriginalPath,
+                    SessionEntryKind.Unnamed => null,
+                };
+                document.File.FileOverwriteWarning = null;
+                document.Modify();
+            })
+            from continued in entry.Kind switch {
+                SessionEntryKind.Named => unitIO,
+                SessionEntryKind.Unnamed => IO.lift(() => Conversions.Required(document.File.AutoSaveFilePath, subject: entry.Identity))
+                    .Bind(path => IO.lift(() => System.IO.File.Move(entry.AutoSavePath, path, overwrite: true))),
+            }
+            select unit)
         | @catch(error => IO.lift(document.Close) >> IO.fail<Unit>(error));
 
     private static IO<(Document Document, bool Held)> Opened(string path, Opening opening)

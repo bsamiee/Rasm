@@ -48,13 +48,11 @@ public sealed record Batch<TShapes>(Seq<(int Source, TShapes Made)> Made, Seq<(i
     }
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Finding {
     public sealed record Deviation(double Distance) : Finding {
         public Option<Line> Between { get; init; }
     }
 
-    [TypeShape(InferClosedTypePolymorphism = true)]
     public closed record Smoothness : Finding {
         public sealed record EdgeMet(Continuity Kind) : Smoothness;
 

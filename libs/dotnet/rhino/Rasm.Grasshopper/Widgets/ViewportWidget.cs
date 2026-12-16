@@ -74,7 +74,7 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
             let item = int.Min(at.Item, twig.LeafCount - 1)
             where !twig.NullAt(item)
             select twig.ItemAt(item))
-            .Match(Some: value => Assigned(state, value), None: () => state);
+            .Match(Some: value => Property.Written(state, value), None: () => state);
 
     internal override bool Same(TState left, TState right) => Property.Read(left) == Property.Read(right);
 
@@ -92,9 +92,7 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
     internal override Fin<TState> Joined(TState state, Seq<double> components)
         => Property.Read(state).ToFin(Fault.Of(RhinoReason.Missing, Property.Key))
             .Bind(value => BoundComponents.With(value, components))
-            .Bind(value => Assigned(state, value));
-
-    private Fin<TState> Assigned(TState state, T value) => Property.Write.ToFin(Fault.Of(RhinoReason.Unsupported, Property.Key)).Bind(write => write(state, value));
+            .Bind(value => Property.Written(state, value));
 
     internal static Tree<T> Written(Tree<T> prior, HashMap<WidgetAddress, T> values) {
         int count = int.Max(prior.PathCount, 1 + values.Keys.Fold(-1, static (most, at) => int.Max(most, at.Twig)));

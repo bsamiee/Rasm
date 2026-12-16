@@ -24,7 +24,6 @@ public sealed partial class QuadSplit {
     public static readonly QuadSplit MaximumNormalAngle = new(6);
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record FaceCollapse {
     public sealed record Length(double Edge) : FaceCollapse { public bool Longer { get; init; } }
 
@@ -35,14 +34,12 @@ public closed record FaceCollapse {
     public sealed record Face(int Index) : FaceCollapse;
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Refinement {
     public sealed record CatmullClark : Refinement;
 
     public sealed record Loop(LoopFormula Formula) : Refinement;
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record FacePatch {
     public sealed record VertexEdge(ComponentIndex Vertex, int Edge) : FacePatch;
 
@@ -63,7 +60,6 @@ public closed record FacePatch {
     }
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record MeshEdit : GeometryEdit<Mesh> {
 
     // --- [SEAMS]

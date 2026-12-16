@@ -40,6 +40,16 @@ public abstract record Port {
     public MetaData SoftMeta { get; init; } = MetaData.Empty;
     public Seq<Name> Formerly { get; init; }
 
+    internal Seq<(Type Owner, string Member)> Path { get; init; }
+    internal Seq<(Name Chooser, int Index)> Cases { get; init; }
+
+    internal Seq<Guid> Pins
+        => Placement switch {
+            Placement.Pinned { Pin: var pin } => [pin],
+            Placement.Panel => [],
+            Placement.Wired or Placement.Optional or Placement.Repeated or Placement.Viewport => Wire.Pins,
+        };
+
     internal abstract Option<object> Fallback { get; }
 
     internal abstract object Checked(IDataAccess access, object value);
@@ -49,6 +59,12 @@ public abstract record Port {
     internal abstract Fin<object> Viewed(Solving at, object value);
 
     internal abstract Option<BarItem> Row(IDocumentObject owner);
+
+    internal bool Reaches(Type owner, Seq<string> chain)
+        => (Path.Count - chain.Count) is >= 0 and var start
+            && !chain.IsEmpty
+            && owner.IsAssignableFrom(Path[start].Owner)
+            && Path.Skip(start).Map(static step => step.Member).SequenceEqual(chain, StringComparer.Ordinal);
 }
 
 public sealed record Port<T> : Port where T : notnull {
@@ -58,7 +74,13 @@ public sealed record Port<T> : Port where T : notnull {
     internal override Option<object> Fallback => Default.Map(static value => (object)value);
 
     internal override object Checked(IDataAccess access, object value)
-        => value is Pear<T> pear ? Garden.Pear(Rules.Fold(pear.Item, (held, rule) => rule.Applied(access, held, Nomen.Name)), pear.Meta) : value;
+        => (value, Rules.IsEmpty) switch {
+            (_, true) => value,
+            (Pear<T> pear, false) => Garden.Pear(Rules.Fold(pear.Item, (held, rule) => rule.Applied(access, held, Nomen.Name)), pear.Meta),
+            (Twig<T> twig, false) => Garden.TwigFromPears(twig.Pears.Select(pear => pear is null ? null : (Pear<T>)Checked(access, pear))),
+            (Tree<T> tree, false) => Garden.TreeFromTwigs(tree.Paths, tree.AllTwigs.Select(twig => (Twig<T>)Checked(access, twig))),
+            _ => value,
+        };
 
     internal override Option<Fin<object>> Placed(Solving at)
         => Placement switch {

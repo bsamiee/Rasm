@@ -6,6 +6,8 @@ using Grasshopper2.Types.Assistant;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
@@ -51,36 +53,32 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
             File3dm file => file.AllGroups.AddGroup(),
         };
 
-    internal Fin<Guid> Write(BakeKey key, GeometryBase shape, ObjectAttributes styled, Option<Guid> prior)
+    internal IO<Guid> Write(BakeKey key, GeometryBase shape, ObjectAttributes styled, Option<Guid> prior)
         => this switch {
-            RhinoDoc document => prior
-                .Filter(held => document.Objects.Replace(held, shape, ignoreModes: true))
-                .Match(
-                    Some: held => Fault.Unless(document.Objects.ModifyAttributes(held, styled, quiet: true), RhinoReason.Declined, key).Map(_ => held),
-                    None: () =>
-                        from written in Conversions.Present(document.Objects.Add(shape, styled)).ToFin(Fault.Of(RhinoReason.Declined, key))
-                        from replaced in prior.Traverse(Deleted).As()
-                        select written)
-                .Bind(written => Conversions.Required(document.Objects.FindId(written), subject: key).Map(found => {
-                    key.AssignToObject(found);
-                    return written;
-                })),
-            File3dm file => Conversions.Present(file.Objects.Add(shape, styled)).ToFin(Fault.Of(RhinoReason.Declined, key)).Bind(written => (
+            RhinoDoc document =>
+                from written in prior.Match(
+                    Some: held => ObjectEdits.Replace(document, held, shape, ObjectModes.Ignored)
+                        .Bind(replaced => IO.lift(() => Fault.Unless(document.Objects.ModifyAttributes(replaced, styled, quiet: true), RhinoReason.Declined, key).Map(_ => replaced))),
+                    None: () => ObjectEdits.Add(document, [new GeometryPair(shape, Some(styled))]).Bind(added => IO.lift(added.Head.ToFin(Fault.Of(RhinoReason.Declined, key)))))
+                from found in IO.lift(() => Conversions.Required(document.Objects.FindId(written), subject: key))
+                from keyed in IO.lift(fun(() => key.AssignToObject(found)))
+                select written,
+            File3dm file => IO.lift(() => Conversions.Present(file.Objects.Add(shape, styled)).ToFin(Fault.Of(RhinoReason.Declined, key)).Bind(Fin<Guid> (Guid written) => (
                     from found in Conversions.Required(file.Objects.FindId(written), subject: key)
                     from keyed in Try.lift(fun(() => key.AssignToObject(found))).Run()
                     from replaced in Fault.Unless(prior.ForAll(file.Objects.Delete), RhinoReason.Declined, key)
                     select written)
-                .MapFail(error => file.Objects.Delete(written) ? error : Error.Many(error, Fault.Of(RhinoReason.Declined, written)))),
+                .MapFail(Error (Error error) => file.Objects.Delete(written) ? error : Error.Many(error, Fault.Of(RhinoReason.Declined, written))))),
         };
 
-    internal Fin<Unit> Deleted(Guid id)
+    internal IO<Unit> Deleted(Seq<Guid> ids)
         => this switch {
-            RhinoDoc document => Optional(document.Objects.FindId(id))
-                .ToFin(Fault.Of(RhinoReason.Declined, id))
-                .Bind(held => Fault.Unless(document.Objects.Delete(held, quiet: true, ignoreModes: true), RhinoReason.Declined, id)),
-            File3dm file => Optional(file.Objects.FindId(id))
-                .ToFin(Fault.Of(RhinoReason.Declined, id))
-                .Bind(held => Fault.Unless(file.Objects.Delete(held.Id), RhinoReason.Declined, id)),
+            RhinoDoc document => ObjectEdits.Remove(document, new ObjectTarget.Ids(ids), Prune.Delete, Some(ObjectModes.Ignored)).Map(static _ => unit),
+            File3dm file => IO.lift(() => ids.Traverse(id => Optional(file.Objects.FindId(id))
+                    .ToFin(Fault.Of(RhinoReason.Declined, id))
+                    .Bind(held => Fault.Unless(file.Objects.Delete(held.Id), RhinoReason.Declined, id)))
+                .As()
+                .Map(static _ => unit)),
         };
 
     internal Fin<Unit> Severed(Guid id)
@@ -152,7 +150,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
             let fates = Fates(earlier, toHashSet(entries.Bind(static entry => entry.Parts.Map(static part => part.Slot))))
             from written in entries.MapM(entry => Placed(target, context, entry, fates))
             let stale = toSeq(fates.Values).Bind(static fate => fate.Stale).Strict()
-            from deleted in IO.lift(() => stale.Traverse(target.Deleted).As())
+            from deleted in target.Deleted(stale)
             let touched = earlier.Filter(static row => row.State is not BakeDataState.Valid).Map(static row => row.Id)
             from severed in when(Edited is StashOverwriteMode.Sever,
                 IO.lift(() => touched.Traverse(target.Severed).As()).Map(static _ => unit)).As()
@@ -180,7 +178,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
         };
 
     private IO<Guid> Written(BakeTarget target, Entry entry, ((int Twig, int Item, int Part) Slot, GeometryBase Shape) part, ObjectAttributes styled, Option<Guid> prior)
-        => entry.Owned(part.Shape).Bind(shape => IO.lift(() => target.Write(new BakeKey(Process, Conversions.Unset(Source), part.Slot.Twig, part.Slot.Item, part.Slot.Part), shape, styled, prior)));
+        => entry.Owned(part.Shape).Bind(shape => target.Write(new BakeKey(Process, Conversions.Unset(Source), part.Slot.Twig, part.Slot.Item, part.Slot.Part), shape, styled, prior));
 
     private sealed record Entry(IPear Pear, Seq<((int Twig, int Item, int Part) Slot, GeometryBase Shape)> Parts) {
         internal IO<GeometryBase> Owned(GeometryBase shape)

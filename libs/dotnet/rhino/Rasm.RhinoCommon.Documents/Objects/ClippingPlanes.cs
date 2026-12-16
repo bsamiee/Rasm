@@ -10,7 +10,6 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record ClipParticipation {
     public sealed record Everything : ClipParticipation;
 

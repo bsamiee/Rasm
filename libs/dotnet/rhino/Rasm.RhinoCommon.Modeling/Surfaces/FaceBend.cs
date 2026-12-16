@@ -6,7 +6,6 @@ namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record FaceBendConstraint {
 
     // --- [CASES]

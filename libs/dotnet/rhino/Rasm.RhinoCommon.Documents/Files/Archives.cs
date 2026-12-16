@@ -19,7 +19,6 @@ namespace Rasm.RhinoCommon.Documents.Files;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record ArchiveSource {
     public sealed record Located(FilePath Path) : ArchiveSource {
         public Option<(File3dm.TableTypeFilter Tables, File3dm.ObjectTypeFilter Objects)> Filter { get; init; }
@@ -123,21 +122,21 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
             (_, true) =>
                 from section in KeyName.Validated(collection)
                 from node in Try.lift(() => JsonNode.Parse(content.Bytes.Span)).Run().MapFail(error => Fault.Of(DataReason.Unreadable, (_path, Collection: collection, Key: key), inner: error))
-                from revision in Revision.From(ContentDigest.Compute(DigestKind.Xxh128, Canonical(node)).Hex)
                 select (from at in Now
                         from written in Written(Some(section), HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((key, Some(new JsonObject([
                             .. version.Map(static schema => KeyValuePair.Create<string, JsonNode?>(SchemaKey, schema)).ToSeq(),
                             KeyValuePair.Create<string, JsonNode?>(AtKey, at.ToUnixTimeTicks()),
                             KeyValuePair.Create<string, JsonNode?>(ContentKey, node),
                         ]).ToJsonString()))))
-                        select IO.pure(revision)),
+                        select IO.pure(Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, Canonical(node))))),
         };
 
     protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when) => RemoveValue(collection, key, when);
 
-    protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Option<string> prefix, Option<int> limit)
+    protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page)
         => KeyName.Validated(collection).Map(section => UserText.Read(_model, Some(section))
-            .Bind(held => IO.lift(Listed(held, prefix, limit)
+            .Bind(held => IO.lift(page
+                .Over(held.AsEnumerable<(string Key, string Value)>(), static row => row.Key, StringComparison.OrdinalIgnoreCase)
                 .Traverse(row => Opened(row.Key, row.Value)
                     .Map(static stored => new Stored<Unit>(stored.Key, unit, stored.Revision, stored.UpdatedAt, stored.ByteCount, stored.SchemaVersion)))
                 .As()))
@@ -155,11 +154,6 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
     protected override IO<Unit> Written(Option<KeyName> place, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
         => base.Written(place, edits).Bind(_ => IO.lift(() => ignore(_changed.Swap(static _ => true))));
 
-    private static Seq<(string Key, string Value)> Listed(HashMap<EqStringOrdinalIgnoreCase, string, string> held, Option<string> prefix, Option<int> limit)
-        => limit.Fold(
-            toSeq(held.AsEnumerable<(string Key, string Value)>().Where(row => prefix.ForAll(start => row.Key.StartsWith(start, StringComparison.OrdinalIgnoreCase))).OrderBy(static row => row.Key, StringComparer.Ordinal)),
-            static (rows, count) => rows.Take(count));
-
     private static byte[] Canonical(JsonNode? content) => Encoding.UTF8.GetBytes(content?.ToJsonString() ?? "null");
 
     private Fin<Stored<EncodedBytes>> Opened(string key, string text)
@@ -171,8 +165,13 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
                .Run()
                .Bind(found => found.ToFin(Error.New(text)))
                .MapFail(error => Fault.Of(DataReason.Unreadable, (_path, Key: key), inner: error))
-           from revision in Revision.From(ContentDigest.Compute(DigestKind.Xxh128, envelope.Content).Hex)
-           select new Stored<EncodedBytes>(key, new EncodedBytes(CodecKind.Json, envelope.Content), revision, envelope.At, envelope.Content.Length, envelope.Schema);
+           select new Stored<EncodedBytes>(
+               key,
+               new EncodedBytes(CodecKind.Json, envelope.Content),
+               Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, envelope.Content)),
+               envelope.At,
+               envelope.Content.Length,
+               envelope.Schema);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

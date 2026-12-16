@@ -44,7 +44,8 @@ public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<C
     private IO<Unit> Opened(Canvas canvas)
         => from control in Products.Acquired(IO.lift(() => new InterfaceControl(Clock)))
            from host in Products.Acquired(IO.lift(() => new CanvasPaneHost(control.Host, canvas, Targets)))
-           from store in Products.Acquired(Store.Open(State(canvas)))
+           from appearance in host.Appearance
+           from store in Products.Acquired(Store.Open(State(canvas), appearance.Format))
            from layout in Layout
            from session in Products.Acquired(InterfaceSession.Open(host, store, layout, Interface, Clock))
            select unit;
@@ -145,13 +146,13 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Func<Docume
         => docked switch {
             PaneHost.AppKit appKit when OperatingSystem.IsMacOS() => Covering(appKit.Host, canvas),
             PaneHost.Raster raster => Optional(Editor.Instance)
-                .Map(editor => raster.Host.Cover(editor, HashMap((s_region, canvas.RectangleToScreen(new RectangleF(canvas.Size))))))
+                .Map(editor => raster.Host.Cover(editor, HashMap<Key, (Eto.Forms.Window Owner, RectangleF Frame)>((s_region, (editor, canvas.RectangleToScreen(new RectangleF(canvas.Size)))))))
                 .IfNone(unitIO),
             PaneHost.AppKit => unitIO,
         };
 
     [SupportedOSPlatform("macos")]
-    private static IO<Unit> Covering(AppKitPaneHost host, Canvas canvas) => host.Cover(HashMap((s_region, (NSView)canvas.ControlObject)));
+    private static IO<Unit> Covering(AppKitPaneHost host, Canvas canvas) => host.Cover(None, HashMap((s_region, (NSView)canvas.ControlObject)));
 
     // --- [CHANGES]
 

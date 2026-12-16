@@ -24,7 +24,6 @@ public sealed record EndTangents {
     public Option<Vector3d> End { get; init; }
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CatenaryShape {
     public sealed record Through(Point3d Point) : CatenaryShape;
 
@@ -35,7 +34,6 @@ public closed record CatenaryShape {
     public sealed record Apex(Point3d Point) : CatenaryShape;
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CurveRebuild {
     public sealed record AsIs : CurveRebuild;
 
@@ -51,7 +49,6 @@ public closed record CurveRebuild {
         };
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CurveFit : IOperation<Seq<Point3d>, Shapes<Curve>> {
 
     // --- [CASES]

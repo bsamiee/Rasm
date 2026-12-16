@@ -20,11 +20,14 @@ public enum WindowClose { Keep, Close }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record DocumentSource {
     public sealed record Live(RhinoDoc Document) : DocumentSource;
 
     public sealed record Active : DocumentSource;
+
+    public sealed record Modeless : DocumentSource;
+
+    public sealed record Target : DocumentSource;
 
     public sealed record Keyed(uint Serial) : DocumentSource;
 
@@ -50,6 +53,8 @@ public closed record DocumentSource {
         => (this switch {
             Live live => IO.pure(live.Document),
             Active => IO.lift(static () => Conversions.Required(RhinoDoc.ActiveDoc)),
+            Modeless => Current(static documents => documents.modeless),
+            Target => Current(static documents => documents.target),
             Keyed keyed => IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(keyed.Serial), subject: keyed.Serial)),
             Window { Path.Extension: var extension } window when extension.Exists(static held => string.Equals(held.To(), s_worksession.To(), StringComparison.OrdinalIgnoreCase)) =>
                 Closing(window, IO.lift(() => Conversions.Required(Worksession.Open(window.Path))).Map(static doc => (Document: doc, Reused: false))),
@@ -63,6 +68,13 @@ public closed record DocumentSource {
                 from added in ObjectEdits.Add(doc, holding.Members)
                 select doc,
         }).OnMainThread.Bind(body).Bracket();
+
+    private static unsafe IO<RhinoDoc> Current(Func<rasm_rhino_documents, uint> serial)
+        => IO.lift(() => OperatingSystem.IsMacOS()
+            ? Native.Value<rasm_rhino_documents>(typeof(DocumentSource), static documents => DocumentNative.rasm_rhino_documents_read(documents))
+                .Map(serial)
+                .Bind(static held => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(held), subject: held))
+            : Conversions.Required(RhinoDoc.ActiveDoc));
 
     private static IO<RhinoDoc> Owned(IO<RhinoDoc> open) => use(open, static held => IO.lift(held.Dispose).OnMainThread).Uninterrupted;
 

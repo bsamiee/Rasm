@@ -28,7 +28,6 @@ public sealed record FlatShapes(params Seq<GeometryBase> Values) : Shapes<Geomet
         => [.. Values, .. Marks.Map(static mark => mark.Mark), .. Meshes.ToSeq().Bind(static meshes => Seq<GeometryBase>(meshes.Flat, meshes.Source))];
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SquishSprings {
     public sealed record Preset(SquishDeformation Deformation, bool PreserveBoundary) : SquishSprings;
 
@@ -70,7 +69,6 @@ public sealed record Squishing {
            select parameters;
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
     public sealed record Unrolled : Flattening {
         public Option<double> Explode { get; init; }

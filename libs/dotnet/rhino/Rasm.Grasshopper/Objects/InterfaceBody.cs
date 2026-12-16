@@ -1,6 +1,7 @@
 using System.Numerics;
 using Eto.Drawing;
 using Eto.Forms;
+using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.UI;
@@ -10,6 +11,7 @@ using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Ports;
 using Rasm.Grasshopper.Styling;
+using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -29,65 +31,127 @@ namespace Rasm.Grasshopper.Objects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal interface IStateHost<TState> where TState : notnull {
-    public StateSource<TState> State { get; }
+internal interface IStateHost {
+    public Fin<StateSource<TState>> State<TState>() where TState : notnull;
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record Solved<TInput, TOutput>(TInput Input, Option<TOutput> Output) where TInput : notnull where TOutput : notnull;
+public sealed record Solved<TInput, TOutput>(TInput Input, Option<TOutput> Output) where TInput : notnull where TOutput : notnull {
+    public Progress Progress { get; init; } = new Progress.Done();
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class InterfaceBody {
+    private static readonly Key s_input = new Key.Named(nameof(Solved<,>.Input));
+    private static readonly Seq<Key> s_results = [new Key.Named(nameof(Solved<,>.Output)), new Key.Named(nameof(Solved<,>.Progress))];
+
     public static Body Of<TInput, TOutput>(TimeProvider clock, params Seq<Group<Solved<TInput, TOutput>>> groups) where TInput : notnull where TOutput : notnull
         => new(new BodyPart.Painted(owner => Faced(clock, owner, Conversions.Cast<IDeclaredHost>(owner, owner.InstanceId).Map(host => Solving<TInput, TOutput>(host, owner)), groups)));
 
     public static Body Of<TState>(TimeProvider clock, params Seq<Group<TState>> groups) where TState : notnull
-        => new(new BodyPart.Painted(owner => Faced(clock, owner, Conversions.Cast<IStateHost<TState>>(owner, owner.InstanceId).Map(static host => host.State), groups)));
+        => new(new BodyPart.Painted(owner => Faced(clock, owner, Held<TState>(owner), groups)));
 
     private static BodyFace Faced<TState>(TimeProvider clock, IDocumentObject owner, Fin<StateSource<TState>> source, Seq<Group<TState>> groups) where TState : notnull
         => Session.Run((
                 from host in use(static () => new BodyPaneHost())
                 from state in IO.lift(source)
-                from store in Store.Open(state)
+                from appearance in host.Appearance
+                from store in Store.Open(state, appearance.Format)
                 from opened in InterfaceSession.Open(
                     host, store, StateSource.Held(new SessionLayout(new Key.Named(owner.Nomen.Name))), new Interface<TState>(new Tool<TState>(owner.Nomen.Name, groups)), clock)
-                select new BodyFace(static () => BodyPaneHost.Minimum, static () => BodyPaneHost.Maximum, scope => host.Painted(opened.Picture, scope)) {
+                select new BodyFace(static () => BodyPaneHost.Minimum, static () => BodyPaneHost.Maximum, scope => host.Painted((scale, behind) => opened.Picture(None, scale, behind), scope)) {
                     Responder = Some<IResponsive>(host),
                     Released = IO.lift(opened.Dispose).Bind(_ => IO.lift(host.Dispose)),
                 }).BracketFail())
             .IfFail(error => new BodyFace(static () => BodyPaneHost.Minimum, static () => BodyPaneHost.Maximum, _ => Session.Failed(error)));
 
-    private static StateSource<Solved<TInput, TOutput>> Solving<TInput, TOutput>(IDeclaredHost host, IDocumentObject owner) where TInput : notnull where TOutput : notnull
+    // --- [SOURCES]
+
+    private static Fin<StateSource<TState>> Held<TState>(IDocumentObject owner) where TState : notnull
+        => owner switch {
+            IStateHost host => host.State<TState>(),
+            IParameter<TState> parameter => Persisted(parameter),
+            _ => Fault.Of(RhinoReason.Mismatched, (owner.Nomen.Name, typeof(TState))),
+        };
+
+    private static StateSource<T> Persisted<T>(IParameter<T> parameter) where T : notnull
         => new(
-            IO.lift(() => Shaped<TInput>(host.Ports.Inputs, owner, static parameter => parameter.PersistentDataWeak)
-                .Map(input => Seq(new Solved<TInput, TOutput>(input, host.Solved.Bind(_ => Shaped<TOutput>(host.Ports.Outputs, owner, static parameter => parameter.State.Data.Tree()).ToOption()))))),
-            (HostEvent.Of<ObjectEventArgs>(handler => owner.Expired += handler, handler => owner.Expired -= handler).Signal
-                + HostEvent.Of<ObjectEventArgs>(handler => owner.DisplayChanged += handler, handler => owner.DisplayChanged -= handler).Signal).Feed,
-            commit => from document in IO.lift(Conversions.Required(owner.Document, subject: owner.InstanceId))
-                      from prior in IO.lift(() => Shaped<TInput>(host.Ports.Inputs, owner, static parameter => parameter.PersistentDataWeak))
-                      from next in IO.lift(() => commit.Change(new Solved<TInput, TOutput>(prior, None)))
-                      from applied in DocumentEdit.Apply(document, (commit.Name, owner.Nomen.Name), Assigned(host.Ports.Inputs, owner, prior, next.Input))
+            IO.lift(() => toSeq(parameter.PersistentData.NonNullItems)),
+            Changes(parameter),
+            commit => from document in IO.lift(Conversions.Required(parameter.Document, subject: parameter.InstanceId))
+                      from data in IO.lift(() => Try.lift(() => parameter.PersistentData.ConvertItems(item => commit.Change(item).ThrowIfFail())).Run())
+                      from applied in DocumentEdit.Apply(document, (commit.Name, parameter.Nomen.Name), new DocumentEdit.Assign(parameter, data))
                       select unit);
 
-    private static Fin<T> Shaped<T>(Seq<Port> ports, IDocumentObject owner, Func<AbstractParameter, Grasshopper2.Data.ITree> tree) where T : notnull
-        => StateShape.Of<T>().Built(member => Located(ports, owner, member.Key).Bind(parameter => Optional(tree(parameter))).Bind(static held => toSeq(held.AllItems).Head))
-            .Bind(made => Conversions.Cast<T>(made, typeof(T)));
+    private static StateSource<Solved<TInput, TOutput>> Solving<TInput, TOutput>(IDeclaredHost host, IDocumentObject owner) where TInput : notnull where TOutput : notnull {
+        Atom<(Option<TInput> Input, Option<TOutput> Output)> kept = Atom((Input: Option<TInput>.None, Output: Option<TOutput>.None));
+        IO<Seq<Solved<TInput, TOutput>>> read =
+            from input in IO.lift(() => Shaped<TInput>(host.Ports.Inputs, owner, Fed).ToOption())
+            from output in IO.lift(() => Shaped<TOutput>(host.Ports.Outputs, owner, static parameter => Optional(parameter.State?.Data?.Tree())).ToOption())
+            from progress in IO.lift(() => Progressed(owner.State))
+            from held in kept.SwapIO(prior => (input || prior.Input, progress is Progress.Done ? output : output || prior.Output))
+            select held.Input.Map(shown => new Solved<TInput, TOutput>(shown, held.Output) { Progress = progress }).ToSeq();
+        return new(
+            read,
+            Changes(owner),
+            commit => from document in IO.lift(Conversions.Required(owner.Document, subject: owner.InstanceId))
+                      from shown in read
+                      from prior in IO.lift(shown.Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(TInput))))
+                      from next in IO.lift(commit.Change(prior))
+                      from applied in DocumentEdit.Apply(document, (commit.Name, owner.Nomen.Name), Assigned(host.Ports.Inputs, owner, prior.Input, next.Input))
+                      select unit) {
+            Locked = IO.lift(() => Locked<TInput>(host.Ports.Inputs, owner)),
+        };
+    }
+
+    private static Source<Unit> Changes(IDocumentObject owner)
+        => Optional(owner.Document)
+            .Map(static document => HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionStopped += handler, handler => document.Solution.SolutionStopped -= handler).Signal)
+            .Fold(
+                HostEvent.Of<ObjectEventArgs>(handler => owner.Expired += handler, handler => owner.Expired -= handler).Signal
+                    + HostEvent.Of<ObjectEventArgs>(handler => owner.DisplayChanged += handler, handler => owner.DisplayChanged -= handler).Signal,
+                static (signals, stopped) => signals + stopped)
+            .Feed;
+
+    // --- [PORTS]
+
+    private static Option<ITree> Fed(AbstractParameter parameter)
+        => (WidgetInstances.Driven(parameter) ? Optional(parameter.State?.Data?.Tree()) : None) || Optional(parameter.PersistentDataWeak);
+
+    private static Progress Progressed(ObjectSolutionState state)
+        => state.Phase switch {
+            Grasshopper2.Doc.Phase.Completed => new Progress.Done(),
+            Grasshopper2.Doc.Phase.Computing => new Progress.Running(None),
+            Grasshopper2.Doc.Phase.Expired or Grasshopper2.Doc.Phase.Irrelevant => new Progress.Waiting(),
+            Grasshopper2.Doc.Phase.Cancelled => new Progress.Failed(Errors.Cancelled),
+            Grasshopper2.Doc.Phase.Faulted => new Progress.Failed(Error.New(state.FaultException)),
+        };
+
+    private static HashSet<Key> Locked<TInput>(Seq<Port> inputs, IDocumentObject owner) where TInput : notnull
+        => toHashSet(s_results + StateShape.Of<TInput>() switch {
+            StateShape.Record { Members: var members } => members.Filter(member => Located(inputs, owner, member).Exists(WidgetInstances.Driven)).Map(member => member.Key.Under(s_input)),
+            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => [],
+        });
+
+    private static Fin<T> Shaped<T>(Seq<Port> ports, IDocumentObject owner, Func<AbstractParameter, Option<ITree>> tree) where T : notnull
+        => StateShape.Of<T>().Built<T>(member => Located(ports, owner, member).Bind(tree).Bind(static held => toSeq(held.AllItems).Head));
 
     private static Seq<DocumentEdit> Assigned<TInput>(Seq<Port> ports, IDocumentObject owner, TInput prior, TInput next) where TInput : notnull
         => StateShape.Of<TInput>() switch {
             StateShape.Record { Members: var members } => members
-                .Choose(member => from parameter in Located(ports, owner, member.Key)
-                                  from value in member.Read(next)
-                                  where !Equals(member.Read(prior), Some(value))
-                                  select (DocumentEdit)new DocumentEdit.Assign(parameter, Grasshopper2.Data.Garden.ITreeFromList(new[] { value })))
+                .Choose(member => from parameter in Located(ports, owner, member)
+                                  where !WidgetInstances.Driven(parameter)
+                                  from value in member.Held(next)
+                                  where !Equals(member.Held(prior), Some(value))
+                                  select (DocumentEdit)new DocumentEdit.Assign(parameter, Garden.ITreeFromList(new[] { value })))
                 .Strict(),
-            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => [],
+            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => [],
         };
 
-    private static Option<AbstractParameter> Located(Seq<Port> ports, IDocumentObject owner, Key key)
-        => from port in ports.Find(port => PortSet.Matches(port.Key, key.Identifier))
+    private static Option<AbstractParameter> Located(Seq<Port> ports, IDocumentObject owner, StateMember member)
+        => from port in ports.Find(port => port.Reaches(member.Owner, [member.Key.Identifier]))
            from component in Optional(owner as Grasshopper2.Components.Component)
            from found in Wire.Found(component, Grasshopper2.Components.Side.Input, port.Key) || Wire.Found(component, Grasshopper2.Components.Side.Output, port.Key)
            from parameter in Optional(found.Parameter as AbstractParameter)
@@ -192,7 +256,7 @@ public static class InterfaceBody {
         public override void MouseLeave() => _ = Answered(new InputEvent.Hover(None));
 
         public override Response MouseWheel(ResponseMouseArgs e)
-            => Answered(new InputEvent.Scroll(EditPhase.Step, Local(e.ContentLocation), new Vector2(-e.Delta.Width, -e.Delta.Height)) { Modifiers = RasterPaneHost.Modifiers(e.Modifiers) });
+            => Answered(new InputEvent.Scroll(EditPhase.Step, Local(e.ContentLocation), new Vector2(-e.Delta.Width, -e.Delta.Height)) { Modifiers = RasterPaneHost.Modifiers(e.Modifiers), IsDirectionInvertedFromDevice = RasterPaneHost.IsDirectionInvertedFromDevice });
 
         public override Response Rotation(ResponseRotationArgs e) => Answered(new InputEvent.Rotate(EditPhase.Step, Local(e.ContentLocation), float.DegreesToRadians(e.Rotation)));
 

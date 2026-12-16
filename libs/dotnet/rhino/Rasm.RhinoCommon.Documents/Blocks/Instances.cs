@@ -12,7 +12,6 @@ namespace Rasm.RhinoCommon.Documents.Blocks;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record PieceVisibility {
     public sealed record Shown : PieceVisibility;
 

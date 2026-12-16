@@ -14,7 +14,6 @@ public enum BrepCurveSet { Edges = 0, Trims = 1, Both = 2 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record EdgeReplacement {
     public sealed record Line : EdgeReplacement;
 
@@ -30,7 +29,6 @@ public closed record EdgeReplacement {
         };
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record BrepEdit : GeometryEdit<Brep> {
 
     // --- [FACES]

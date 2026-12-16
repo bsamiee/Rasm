@@ -16,7 +16,6 @@ public sealed partial class RailUse {
     public static readonly RailUse Segmented = new();
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Taper {
     public sealed record FromBase(double Angle) : Taper {
         public ExtrudeCornerType Corners { get; init; } = ExtrudeCornerType.Sharp;
@@ -26,7 +25,6 @@ public closed record Taper {
     public sealed record FromPlane(double Angle, Plane Reference) : Taper;
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record RailSolve {
     public sealed record Adjusted : RailSolve {
         public bool AutoAdjust { get; init; } = true;
@@ -57,7 +55,6 @@ public sealed record SweepEnds {
         };
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record ProfilePlacing {
 
     // --- [CASES]
@@ -86,7 +83,6 @@ public closed record ProfilePlacing {
         };
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
 
     // --- [CASES]

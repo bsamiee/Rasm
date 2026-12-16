@@ -6,7 +6,6 @@ using Grasshopper2.UI;
 using Grasshopper2.UI.Icon;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Objects;
-using Rasm.RhinoCommon.Documents;
 
 namespace Rasm.Grasshopper.Parameters;
 
@@ -23,8 +22,7 @@ public sealed record ParameterDefinition<T>(Guid Id) : ObjectDefinition(Id) wher
     public Option<Action<Tree<T>, DisplayBag, CancellationToken>> Display { get; init; }
     public Func<Bake, Option<Bake>> Bakes { get; init; } = static bake => Some(bake);
 
-    internal override Fin<Type> Host(Type marker)
-        => Try.lift(() => typeof(ParameterHost<,>).MakeGenericType(marker, typeof(T))).Run().MapFail(inner => Fault.Of(RhinoReason.Mismatched, marker, inner: inner));
+    internal override Fin<Type> Host<TMarker>() => typeof(ParameterHost<TMarker, T>);
 }
 
 public sealed record Picking<T>(IO<Option<T>> One) where T : notnull {
@@ -39,6 +37,5 @@ public sealed record Grip<T>(Func<T, BoundingBox> Bounds, Func<T, DragRay, Optio
 }
 
 public sealed record PinDefinition<T>(Guid Id, T Fallback) : ObjectDefinition(Id) where T : notnull {
-    internal override Fin<Type> Host(Type marker)
-        => Try.lift(() => typeof(PinHost<,>).MakeGenericType(marker, typeof(T))).Run().MapFail(inner => Fault.Of(RhinoReason.Mismatched, marker, inner: inner));
+    internal override Fin<Type> Host<TMarker>() => typeof(PinHost<TMarker, T>);
 }

@@ -36,11 +36,11 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
     // --- [CONSTRUCTION]
 
-    public ParameterHost() : base(s_definition.Nomen.IfNone(static () => new Nomen(Naming.Format<T>(casing: Prose.GrammarCasing.Upper), "")), s_definition.Access) { }
+    public ParameterHost() : base(s_definition.Nomen.IfNone(static () => new Nomen(Naming.Format<T>(casing: Prose.GrammarCasing.Upper), "")), s_definition.Access) => s_definition.Attach(this);
 
-    public ParameterHost(Nomen nomen, Access access) : base(nomen, access) { }
+    public ParameterHost(Nomen nomen, Access access) : base(nomen, access) => s_definition.Attach(this);
 
-    public ParameterHost(GrasshopperIO.IReader reader) : base(reader) { }
+    public ParameterHost(GrasshopperIO.IReader reader) : base(reader) => s_definition.Attach(this);
 
     // --- [IDENTITY]
 
@@ -49,6 +49,8 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
     protected override IIcon IconInternal => s_definition.Icon.IfNone(() => Optional(TypeAssistant).Map(static assistant => assistant.Icon).IfNone(() => base.IconInternal));
 
     private static Option<TypeDefinition<T>> Declared => TypeDefinition.Declared(typeof(T)).Bind(static held => held is TypeDefinition<T> typed ? Some(typed) : None);
+
+    protected override IAttributes CreateAttributes() => s_definition.Bodied(base.CreateAttributes);
 
     // --- [VALUES]
 
@@ -95,6 +97,11 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
     private static ITree? Listed(Option<Seq<T>> picked)
         => picked.Filter(static items => !items.IsEmpty).Match(Some: static items => (ITree?)Garden.TreeFromList(items), None: static () => null);
+
+    public override void AppendToInputPanel(InputPanel panel) {
+        base.AppendToInputPanel(panel);
+        _ = s_definition.Panelled(this, panel, []);
+    }
 
     // --- [MODIFIERS]
 
@@ -183,10 +190,15 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
 
     // --- [CONSTRUCTION]
 
-    public PinHost() : base(s_definition.Nomen.IfNone(static () => new Nomen(Naming.Format<T>(casing: Prose.GrammarCasing.Upper), "")))
-        => LoadNewPersistentData(s_definition.Fallback);
+    public PinHost() : base(s_definition.Nomen.IfNone(static () => new Nomen(Naming.Format<T>(casing: Prose.GrammarCasing.Upper), ""))) {
+        LoadNewPersistentData(s_definition.Fallback);
+        _ = s_definition.Attach(this);
+    }
 
-    public PinHost(GrasshopperIO.IReader reader) : base(reader) => LoadNewPersistentData(s_storage.Read(reader, nameof(Value)).IfFail(s_definition.Fallback));
+    public PinHost(GrasshopperIO.IReader reader) : base(reader) {
+        LoadNewPersistentData(s_storage.Read(reader, nameof(Value)).IfFail(s_definition.Fallback));
+        _ = s_definition.Attach(this);
+    }
 
     // --- [IDENTITY]
 
@@ -198,9 +210,12 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
 
     public T Value => toSeq(PersistentData.NonNullItems).Head.IfNone(s_definition.Fallback);
 
+    protected override IAttributes CreateAttributes() => s_definition.Bodied(base.CreateAttributes);
+
     public override void AppendToInputPanel(InputPanel panel) {
         base.AppendToInputPanel(panel);
         s_type.Bind(static type => type.Control).Iter(control => panel.Add(control(this)));
+        _ = s_definition.Panelled(this, panel, []);
     }
 
     public override void Store(GrasshopperIO.IWriter writer) {

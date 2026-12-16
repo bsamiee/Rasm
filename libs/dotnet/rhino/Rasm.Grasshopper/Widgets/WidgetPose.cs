@@ -4,6 +4,7 @@ using Grasshopper2.Animation;
 using Grasshopper2.Eto.Drawing;
 using Grasshopper2.Extensions;
 using GrasshopperIO;
+using GrasshopperIO.DataBase;
 using Rasm.Traversals;
 using Rasm.UI.Editing.Quantities;
 
@@ -15,7 +16,7 @@ internal readonly record struct KnobAt(int Display, WidgetAddress At, int Positi
 
 internal sealed record Knob(KnobAt At, string Caption, double Value, Option<Scale> Scale) {
     internal Option<(double Low, double High)> Ends
-        => Scale.Map(static scale => (scale.Low, scale.High)).Filter(static ends => double.IsFinite(ends.Low) && double.IsFinite(ends.High));
+        => Scale.Map(static scale => (Low: scale.Low.At, High: scale.High.At)).Filter(static ends => double.IsFinite(ends.Low) && double.IsFinite(ends.High));
 
     internal long Steps(double start, double end)
         => Scale.Filter(static scale => scale.Step is > 0d and < double.PositiveInfinity).Filter(_ => Ends.IsSome)
@@ -29,6 +30,14 @@ internal sealed record WidgetPose(HashMap<KnobAt, double> Values, string Text) :
     // --- [STORAGE]
 
     public WidgetPose(IReader reader) : this(Restored(reader), reader.String(nameof(Text))) { }
+
+    internal static Option<WidgetPose> Held(IObjectState state)
+        => state switch {
+            WidgetPose own => Some(own),
+            var foreign when GrasshopperIO.IO.TryGetIoId(foreign.GetType(), out Guid id) && GrasshopperIO.IO.TryGetIoId(typeof(WidgetPose), out Guid kept) && id == kept
+                => Try.lift(() => new WidgetPose(((IReader)Node.Create(nameof(WidgetPose), foreign)).FindReader(nameof(WidgetPose)))).Run().ToOption(),
+            _ => None,
+        };
 
     public void Store(IWriter writer) {
         Seq<(KnobAt Key, double Value)> pairs = toSeq(Values.AsIterable());

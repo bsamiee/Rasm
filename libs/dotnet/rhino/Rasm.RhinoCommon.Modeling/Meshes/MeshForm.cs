@@ -1,13 +1,13 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Solids;
 using Rhino.ApplicationSettings;
 
 namespace Rasm.RhinoCommon.Modeling.Meshes;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record MeshForm : IOperation<Plane, Shapes<Mesh>> {
     public sealed record Grid(Interval Width, Interval Height, int X, int Y) : MeshForm;
 
@@ -50,7 +50,6 @@ public closed record MeshForm : IOperation<Plane, Shapes<Mesh>> {
             .Map(static mesh => new Shapes<Mesh>(mesh));
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Tessellation : IOperation<GeometryBase, Shapes<Mesh>> {
     public sealed record Meshed : Tessellation { public Option<MeshingParameters> Meshing { get; init; } }
 
@@ -76,7 +75,7 @@ public closed record Tessellation : IOperation<GeometryBase, Shapes<Mesh>> {
                 _ => IO.fail<Seq<Mesh>>(Fault.Of(RhinoReason.Mismatched, source.ObjectType)),
             }),
             (Curvature curvature, Brep brep) => Analyzed(curvature, brep),
-            (Curvature curvature, _) => Products.Acquired(Products.Of(() => Brep.TryConvertBrep(source))).Bind(brep => Analyzed(curvature, brep)).Bracket(),
+            (Curvature curvature, _) => Products.Acquired(new BrepConversion().Run(conditions, source).Bind(static converted => converted.Only)).Bind(brep => Analyzed(curvature, brep)).Bracket(),
             (Density density, SubD subd) => Products.Of(() => Mesh.CreateFromSubD(subd, density.Level)).Map(static mesh => Seq(mesh)),
             (ControlNet { TextureCoordinates: true }, SubD subd) => Products.Of(() => Mesh.CreateFromSubDControlNetWithTextureCoordinates(subd)).Map(static mesh => Seq(mesh)),
             (ControlNet, SubD subd) => Products.Of(() => Mesh.CreateFromSubDControlNet(subd)).Map(static mesh => Seq(mesh)),
@@ -90,7 +89,6 @@ public closed record Tessellation : IOperation<GeometryBase, Shapes<Mesh>> {
             .Bracket();
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record MeshPatch : IOperation<Seq<Curve>, Shapes<Mesh>> {
     public sealed record Polygon : MeshPatch;
 

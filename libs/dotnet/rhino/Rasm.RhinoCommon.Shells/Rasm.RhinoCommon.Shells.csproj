@@ -11,8 +11,4 @@
     <PropertyGroup Label="Rhino Host">
         <RhinoHost>false</RhinoHost> <!-- Loads into the compiler, never into Rhino -->
     </PropertyGroup>
-
-    <PropertyGroup Label="Analyzer Release Tracking">
-        <NoWarn>$(NoWarn);RS2008</NoWarn>
-    </PropertyGroup>
 </Project>

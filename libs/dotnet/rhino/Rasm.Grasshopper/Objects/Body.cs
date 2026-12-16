@@ -140,7 +140,7 @@ internal sealed class BodyAttributes : IAttributes, IResponsive, IResizableAttri
 
     public BodyAttributes(IAttributes inner, Body body) {
         (_inner, _faces) = (inner, body.Faced(inner.Owner));
-        Responder = Conversions.Cast<IResponsive>(inner, inner.Owner.InstanceId).Map(static held => held.Responder).ThrowIfFail();
+        Responder = Optional(inner as IResponsive).Map(static held => held.Responder).IfNone(static () => new ResponseHooks());
         _ = body.Respond(this, Responder, _faces, () => Box);
         _ = Optional(inner.Owner as DocumentObject).Iter(owner => Body.Released(owner, _faces));
     }

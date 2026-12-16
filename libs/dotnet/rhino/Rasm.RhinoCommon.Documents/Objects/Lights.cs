@@ -31,7 +31,6 @@ public sealed partial class ColorFilter {
             .Map(_ => new ColorFilter(red, green, blue));
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record LightShape {
     public sealed record PointLight(Point3d Location, double Radius, bool CameraRelative) : LightShape;
 

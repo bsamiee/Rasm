@@ -25,7 +25,6 @@ namespace Rasm.RhinoCommon.Documents.Attachments;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record StoredRecord<T> {
     public sealed record Decoded(T Value) : StoredRecord<T>;
 
@@ -88,7 +87,6 @@ public sealed record DictionaryOwner(IO<ArchivableDictionary> Read, Func<Func<Ar
     public IO<Unit> Replace(ArchivableDictionary source) => Edit(target => ignore(target.ReplaceContentsWith(source.Clone())));
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record AttachmentAddress : StoreAddress {
     public sealed record Entries(CommonObject Owner, string Name) : AttachmentAddress;
 
@@ -121,45 +119,44 @@ internal sealed class DictionaryInterpreter(IO<Instant> now, DictionaryOwner own
     // --- [DOCUMENTS]
 
     protected override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key)
-        => owner.Read.Bind(root => IO.lift(() => Found(root, name).Bind(bucket => Found(bucket, collection)).Bind(bucket => Found(bucket, key))
+        => owner.Read.Bind(root => IO.lift(() => Bucket(root, collection).Bind(bucket => Found(bucket, key))
                 .Traverse(entry => Entry(key, entry))
                 .As()))
             .OnMainThread
             .Map(static found => IO.pure(found));
 
     protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
-        => Fault.Unless(when.IsNone, DataReason.Unsupported, (Name: name, Precondition: when)).Bind(_ => Revision.From(ContentDigest.Compute(DigestKind.Xxh128, content.Bytes.Span).Hex).Map(revision =>
-                (from at in Now
-                 from written in owner.Edit(root => Made(root, name).Bind(held => Made(held, collection)).Bind(bucket => new ArchivableDictionary() is var fresh
-                         && fresh.Set(content.Kind.Key, content.Bytes.ToArray())
-                         && fresh.Set(AtKey, at.ToUnixTimeTicks())
-                         && version.ForAll(schema => fresh.Set(SchemaKey, schema))
-                         && bucket.Set(key, fresh)
-                         ? Fin.Succ(unit)
-                         : Fault.Of(DataReason.AccessDenied, (Name: name, Collection: collection, Key: key))))
-                 select revision)
-                .OnMainThread
-                .Map(static written => IO.pure(written))));
+        => (from at in Now
+            from written in owner.Edit(root =>
+                from met in Met(when, root, collection, key)
+                from held in Made(root, name)
+                from bucket in Made(held, collection)
+                from stored in Fault.Unless(
+                    new ArchivableDictionary() is var fresh
+                        && fresh.Set(content.Kind.Key, content.Bytes.ToArray())
+                        && fresh.Set(AtKey, at.ToUnixTimeTicks())
+                        && version.ForAll(schema => fresh.Set(SchemaKey, schema))
+                        && bucket.Set(key, fresh),
+                    DataReason.AccessDenied,
+                    (Name: name, Collection: collection, Key: key))
+                select stored)
+            select Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, content.Bytes.Span)))
+            .OnMainThread
+            .Map(static written => IO.pure(written));
 
     protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when)
-        => Fault.Unless(when.IsNone, DataReason.Unsupported, (Name: name, Precondition: when)).Map(_ =>
-                (from root in owner.Read
-                 let removed = Found(root, name).Bind(bucket => Found(bucket, collection)).Exists(bucket => bucket.ContainsKey(key))
-                 from edited in iff(
-                         removed,
-                         owner.Edit(target => ignore(Found(target, name).Bind(bucket => Found(bucket, collection)).Map(bucket => bucket.Remove(key)))),
-                         IO.pure(unit))
-                     .As()
-                 select removed)
-                .OnMainThread
-                .Map(static removed => IO.pure(removed)));
+        => (from root in owner.Read
+            from met in IO.lift(() => Met(when, root, collection, key))
+            let removed = Bucket(root, collection).Exists(bucket => bucket.ContainsKey(key))
+            from edited in iff(removed, owner.Edit(target => ignore(Bucket(target, collection).Map(bucket => bucket.Remove(key)))), IO.pure(unit)).As()
+            select removed)
+            .OnMainThread
+            .Map(static removed => IO.pure(removed));
 
-    protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Option<string> prefix, Option<int> limit)
-        => owner.Read.Bind(root => IO.lift(() => Found(root, name).Bind(bucket => Found(bucket, collection))
-                .Map(bucket => limit
-                    .Fold(
-                        toSeq(bucket.Keys.Where(key => prefix.ForAll(start => key.StartsWith(start, StringComparison.Ordinal))).Order(StringComparer.Ordinal)),
-                        static (rows, count) => rows.Take(count))
+    protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page)
+        => owner.Read.Bind(root => IO.lift(() => Bucket(root, collection)
+                .Map(bucket => page
+                    .Over(bucket.Keys, identity)
                     .Traverse(key => Found(bucket, key).ToFin(Fault.Of(DataReason.NotFound, (Name: name, Collection: collection, Key: key)))
                         .Bind(entry => Entry(key, entry))
                         .Map(static stored => new Stored<Unit>(stored.Key, unit, stored.Revision, stored.UpdatedAt, stored.ByteCount, stored.SchemaVersion)))
@@ -169,6 +166,18 @@ internal sealed class DictionaryInterpreter(IO<Instant> now, DictionaryOwner own
             .Map(static rows => IO.pure(rows));
 
     // --- [ENTRIES]
+
+    private Fin<Unit> Met(Option<Precondition> when, ArchivableDictionary root, string collection, string key)
+        => when
+            .Traverse(stated => Bucket(root, collection)
+                .Bind(bucket => Found(bucket, key))
+                .Traverse(entry => Entry(key, entry))
+                .As()
+                .Bind(held => stated.Met(held.Map(static stored => stored.Revision), (Name: name, Collection: collection, Key: key))))
+            .As()
+            .Map(static _ => unit);
+
+    private Option<ArchivableDictionary> Bucket(ArchivableDictionary root, string collection) => Found(root, name).Bind(held => Found(held, collection));
 
     private static Option<ArchivableDictionary> Found(ArchivableDictionary parent, string name)
         => parent.TryGetDictionary(name, out ArchivableDictionary child) ? Some(child) : None;
@@ -181,26 +190,33 @@ internal sealed class DictionaryInterpreter(IO<Instant> now, DictionaryOwner own
            from at in entry.TryGetValue(AtKey, out object stamp) && stamp is long ticks
                ? Fin.Succ(Instant.FromUnixTimeTicks(ticks))
                : Fault.Of(DataReason.Unreadable, (Entry: entry.Name, Key: AtKey))
-           from revision in Revision.From(ContentDigest.Compute(DigestKind.Xxh128, content.Bytes.Span).Hex)
-           select new Stored<EncodedBytes>(key, content, revision, at, content.Bytes.Length, entry.TryGetInteger(SchemaKey, out int schema) ? Some(schema) : None);
+           select new Stored<EncodedBytes>(
+               key,
+               content,
+               Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, content.Bytes.Span)),
+               at,
+               content.Bytes.Length,
+               entry.TryGetInteger(SchemaKey, out int schema) ? Some(schema) : None);
 }
 
 internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyName> section) : StoreInterpreter(now) {
 
     // --- [VALUES]
 
-    protected override Fin<IO<IO<Option<EncodedBytes>>>> GetValue(string keyspace, string key)
+    protected override Fin<IO<IO<Option<(EncodedBytes Value, Revision Revision)>>>> GetValue(string keyspace, string key)
         => Placed(keyspace, key).Map(place => UserText.Read(owner, place.Section)
-            .Map(held => held.Find(place.Entry).Map(static text => new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text))))
+            .Map(held => held.Find(place.Entry).Map(static text => Encoding.UTF8.GetBytes(text)).Map(static bytes => (
+                Value: new EncodedBytes(CodecKind.Json, bytes),
+                Revision: Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, bytes)))))
             .Map(static found => IO.pure(found)));
 
-    protected override Fin<IO<IO<Unit>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
+    protected override Fin<IO<IO<Revision>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
         => (when, expiry, value.Kind == CodecKind.Json) switch {
             ( { IsSome: true }, _, _) or (_, { IsSome: true }, _) or (_, _, false)
                 => Fault.Of(DataReason.Unsupported, (owner, Keyspace: keyspace, Key: key, When: when, Expiry: expiry, Content: value.Kind)),
             (_, _, true) => Placed(keyspace, key).Map(place =>
                 Written(place.Section, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((place.Entry, Some(Encoding.UTF8.GetString(value.Bytes.Span)))))
-                    .Map(static written => IO.pure(written))),
+                    .Map(_ => IO.pure(Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, value.Bytes.Span))))),
         };
 
     protected override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when)
@@ -214,25 +230,24 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
                     select held.ContainsKey(place.Entry))
                 .Map(static removed => IO.pure(removed))));
 
-    protected override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Option<string> prefix, Option<int> limit)
+    protected override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Page page)
         => Placed(keyspace, "").Map(place => UserText.Read(owner, place.Section)
-            .Map(held => limit.Fold(
-                toSeq(held.Keys
+            .Map(held => page.Over(
+                held.Keys
                     .AsEnumerable()
                     .Where(entry => entry.StartsWith(place.Entry, StringComparison.OrdinalIgnoreCase))
-                    .Select(entry => entry[place.Entry.Length..])
-                    .Where(entry => prefix.ForAll(start => entry.StartsWith(start, StringComparison.OrdinalIgnoreCase)))
-                    .Order(StringComparer.Ordinal)),
-                static (rows, count) => rows.Take(count)))
+                    .Select(entry => entry[place.Entry.Length..]),
+                identity,
+                StringComparison.OrdinalIgnoreCase))
             .Map(static entries => IO.pure(entries)));
 
     // --- [NOTICES]
 
     protected override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix)
-        => owner switch {
-            RhinoDoc doc => Noticed(channel, prefix, DocumentEvents.UserTextChanged.In(doc).Feed
+        => Placed(channel, "").Map(static place => place.Section.Map(static name => $"{name}{KeyName.Separator}").IfNone("") + place.Entry).Bind(root => owner switch {
+            RhinoDoc doc => Noticed(channel, root, prefix, DocumentEvents.UserTextChanged.In(doc).Feed
                 .Map(static args => Seq((args.Key, Optional(args.Document.Strings.GetValue(args.Key)).IsSome ? ChangeKind.Upserted : ChangeKind.Deleted)))),
-            RhinoObject held => Noticed(channel, prefix, DocumentEvents.AttributesChanged.In(held.Document).Feed
+            RhinoObject held => Noticed(channel, root, prefix, DocumentEvents.AttributesChanged.In(held.Document).Feed
                 .Filter(args => args.RhinoObject.Id == held.Id)
                 .Map(static args => (Before: UserText.Of(args.OldAttributes.GetUserStrings()), After: UserText.Of(args.NewAttributes.GetUserStrings())))
                 .Map(static change => (toSeq(change.Before.Keys) + toSeq(change.After.Keys))
@@ -241,13 +256,13 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
                     .Map(key => (key, change.After.ContainsKey(key) ? ChangeKind.Upserted : ChangeKind.Deleted)))),
             File3dm or ObjectAttributes or GeometryBase or RhinoViewport or Layer or Group or PageViewGroup or DimensionStyle or HatchPattern or Linetype or Material
                 => Fault.Of(DataReason.Unsupported, (owner, Channel: channel)),
-        };
+        });
 
-    private Fin<IO<IO<Source<ChangeNotice>>>> Noticed(string channel, Option<string> prefix, Source<Seq<(string Key, ChangeKind Kind)>> changes)
+    private Fin<IO<IO<Source<ChangeNotice>>>> Noticed(string channel, string root, Option<string> prefix, Source<Seq<(string Key, ChangeKind Kind)>> changes)
         => IO.pure(IO.pure(changes.Bind(rows => MonadIO.liftIO<Source, Instant>(Now)
             .Bind(at => Source.lift(rows
-                .Filter(row => prefix.ForAll(start => row.Key.StartsWith(start, StringComparison.OrdinalIgnoreCase)))
-                .Map(row => new ChangeNotice(channel, row.Key, row.Kind, None, at)))))));
+                .Filter(row => row.Key.StartsWith(root + prefix.IfNone(""), StringComparison.OrdinalIgnoreCase))
+                .Map(row => new ChangeNotice(channel, row.Key[root.Length..], row.Kind, None, at)))))));
 
     // --- [WRITES]
 
@@ -314,10 +329,14 @@ public static class ArchivableDictionaries {
         internal Option<EncodedBytes> Encoded
             => toSeq(CodecKind.Items).Choose(kind => dictionary.TryGetBytes(kind.Key, out byte[] bytes) ? Some(new EncodedBytes(kind, bytes)) : None).Head;
 
-        public Fin<Option<T>> Find<T>(string key) where T : notnull => dictionary.TryGetValue(key, out object held) ? Conversions.Cast<T>(held, key).Map(Some) : Option<T>.None;
+        public Fin<Option<T>> Find<T>(string key) where T : notnull
+            => (dictionary.TryGetValue(key, out object held), held, typeof(T).IsEnum) switch {
+                (false, _, _) => Fin.Succ(Option<T>.None),
+                (true, string text, true) when Enum.TryParse(typeof(T), text, ignoreCase: true, out object? parsed) => Conversions.Cast<T>(parsed, key).Map(Some),
+                (true, _, _) => Conversions.Cast<T>(held, key).Map(Some),
+            };
 
-        public Fin<T> Required<T>(string key) where T : notnull
-            => dictionary.TryGetValue(key, out object held) ? Conversions.Cast<T>(held, key) : Fault.Of(RhinoReason.Missing, key);
+        public Fin<T> Required<T>(string key) where T : notnull => dictionary.Find<T>(key).Bind(found => found.ToFin(Fault.Of(RhinoReason.Missing, key)));
 
         public Fin<Unit> Put<T>(string key, T value) where T : notnull
             => (value switch {
@@ -369,6 +388,7 @@ public static class ArchivableDictionaries {
                 IEnumerable<string> held => Some(dictionary.Set(key, held)),
                 IEnumerable<ObjRef> held => Some(dictionary.Set(key, held)),
                 IEnumerable<GeometryBase> held => Some(dictionary.Set(key, held)),
+                Enum held => Some(dictionary.Set(key, held.ToString())),
                 _ => Option<bool>.None,
             }).ToFin(Fault.Of(RhinoReason.Mismatched, (key, typeof(T)))).Bind(set => Fault.Unless(set, RhinoReason.Declined, key));
     }

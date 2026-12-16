@@ -12,7 +12,7 @@ namespace Rasm.RhinoCommon.Modeling.Intersections;
 public closed record CloudSection {
     public sealed record Points : CloudSection;
 
-    public sealed record Joined : CloudSection;
+    public sealed record Connected : CloudSection;
 
     public sealed record Fitted(double Slab, double Spacing) : CloudSection {
         public bool Open { get; init; }
@@ -30,7 +30,7 @@ public closed record SectionSubject {
 
     public sealed record Shape(GeometryBase Geometry) : SectionSubject;
     public sealed record Cloud(PointCloud Geometry) : SectionSubject {
-        public CloudSection Form { get; init; } = new CloudSection.Joined();
+        public CloudSection Form { get; init; } = new CloudSection.Connected();
     }
     public sealed record Instance(InstanceReferenceGeometry Geometry, RhinoDoc Document) : SectionSubject {
         public bool HiddenObjects { get; init; }

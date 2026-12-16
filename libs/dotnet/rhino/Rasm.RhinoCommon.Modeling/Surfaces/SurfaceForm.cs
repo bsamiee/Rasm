@@ -35,7 +35,6 @@ public sealed partial class HermiteGrid {
         => values.Count >= 2 && values.ForAll(double.IsFinite) && values.Zip(values.Tail).ForAll(static pair => pair.First < pair.Second);
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public readonly union Coverage(BoundingBox, Seq<Point3d>);
 
 public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {

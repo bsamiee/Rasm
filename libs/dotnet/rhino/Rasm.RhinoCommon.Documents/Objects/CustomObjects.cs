@@ -36,16 +36,17 @@ public sealed record CustomObjectDefinition<T>(
 
     public Fin<T> State(RhinoObject owner) => Stored(owner).ToFin(Fault.Of(RhinoReason.Missing, Codec.Name)).Bind(Decoded);
 
-    public StateSource<T> Selected(RhinoDoc doc)
+    public StateSource<T> Selected(RhinoDoc doc, Option<Guid> first = default)
         => new(
-            Owners(doc).Bind(owners => IO.lift(() => owners.Map(static owner => owner.Stored).Traverse(Decoded).As())),
+            Owners(doc, first).Bind(owners => IO.lift(() => owners.Map(static owner => owner.Stored).Traverse(Decoded).As())),
             (DocumentEvents.SelectionChanged.In(doc).Signal + DocumentEvents.ObjectReplaced.In(doc).Signal).PerTurn.Signal.Feed,
             commit => Commits.Commit(
-                    doc, commit.Name, Owners(doc).Bind(owners => owners.MapM(held => Edit(doc, held.Owner, commit.Change))), Some<Redraw>(new Redraw.AllViews(Deferred: true)))
+                    doc, commit.Name, Owners(doc, first).Bind(owners => owners.MapM(held => Edit(doc, held.Owner, commit.Change))), Some<Redraw>(new Redraw.AllViews(Deferred: true)))
                 .Map(static _ => unit));
 
-    private IO<Seq<(RhinoObject Owner, ArchivableDictionary Stored)>> Owners(RhinoDoc doc)
-        => new ObjectTarget.Selected(Grips: true).In(doc).Map(found => found.Choose(owner => Stored(owner).Map(stored => (owner, stored))).Strict());
+    private IO<Seq<(RhinoObject Owner, ArchivableDictionary Stored)>> Owners(RhinoDoc doc, Option<Guid> first)
+        => new ObjectTarget.Selected(Grips: true).In(doc).Map(found => toSeq(found.Choose(owner => Stored(owner).Map(stored => (Owner: owner, Stored: stored)))
+            .OrderByDescending(held => first == Some(held.Owner.Id))).Strict());
 
     private Option<ArchivableDictionary> Stored(RhinoObject owner)
         => Conversions.Present(owner.Geometry.AttachedDictionary.TryGetDictionary(Codec.Name, out ArchivableDictionary held), held);

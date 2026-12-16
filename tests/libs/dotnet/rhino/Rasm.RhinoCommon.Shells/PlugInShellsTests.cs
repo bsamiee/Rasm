@@ -171,6 +171,106 @@ public sealed class PlugInShellsTests {
         Assert.Contains(generatedExposed.GetMembers().OfType<IPropertySymbol>(), static property => property.Name is "Attach" && property.IsStatic);
     }
 
+    // --- [REGISTRATIONS]
+
+    private const string RegistrationContracts = """
+        #nullable enable
+        using System;
+        using System.Collections.Generic;
+
+        namespace PlugInHost {
+            public abstract class EffectBase { }
+
+            public abstract class StackBase<TSelf> : EffectBase where TSelf : StackBase<TSelf>, new() { }
+
+            public sealed record Row(Type Type);
+
+            public static class Rows {
+                public static Row Effect<T>() where T : EffectBase => new(typeof(T));
+
+                public static Row Stack<T>() where T : StackBase<T>, new() => new(typeof(T));
+            }
+
+            public static class RowShell {
+                public static Action Bind<TDefinition>(PlugInBase host, IEnumerable<Row> registered) where TDefinition : IDefined<Spec> => () => _ = host.Name;
+            }
+        }
+        """;
+
+    private const string RegisteredBody = """
+        #nullable enable
+        using PlugInHost;
+
+        namespace Sample {
+            public sealed class Marker : IDefined<Spec> {
+                public static Spec Definition => new("Marker");
+            }
+
+            internal sealed class Plain : EffectBase { }
+
+            internal sealed class Stacked : StackBase<Stacked> { }
+
+            public abstract class Unfinished : EffectBase { }
+
+            public sealed class Generic<T> : EffectBase { }
+        }
+        """;
+
+    private static readonly Map<string, string> s_rowOptions = Map(
+        ("build_property.PlugInBody", "lib/Sample.dll"),
+        ("build_property.PlugInShellTypes", "T:PlugInHost.RowShell"),
+        ("build_property.PlugInRegistrationTypes", "T:PlugInHost.Rows"));
+
+    [Fact]
+    public void WritesOneRowPerConcreteClassAtItsMostSpecificOperationAndHandsTheRowsToEachBind() {
+        GeneratorRun body = CSharpGeneratorVerifier.Run(
+            new PlugInShells(),
+            [("/Contracts.cs", SharedContracts), ("/Rows.cs", RegistrationContracts), ("/Body.cs", RegisteredBody)],
+            s_rowOptions,
+            assemblyName: "Sample.Body",
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Empty(body.Diagnostics);
+        Assert.Equal(["Marker.g.cs", "Registered.g.cs"], [.. body.Sources.Select(static source => source.HintName).Order(StringComparer.Ordinal)]);
+        Assert.Contains(
+            "    public static global::System.Collections.Immutable.ImmutableArray<global::PlugInHost.Row> Row => [global::PlugInHost.Rows.Effect<global::Sample.Plain>(), global::PlugInHost.Rows.Stack<global::Sample.Stacked>()];",
+            body.SourceText("Registered.g.cs").IfNone(static () => throw new InvalidOperationException("Missing Registered.g.cs")),
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "    public static Action Marker(PlugInBase host) => RowShell.Bind<Marker>(host, [.. global::Registered.Row]);",
+            body.SourceText("Marker.g.cs").IfNone(static () => throw new InvalidOperationException("Missing Marker.g.cs")),
+            StringComparison.Ordinal);
+
+        GeneratorRun shell = CSharpGeneratorVerifier.Run(
+            new PlugInShells(),
+            [("/ShellAnchor.cs", "internal static class Anchor { }")],
+            s_rowOptions,
+            extraReferences: [body.Output.ToMetadataReference()],
+            assemblyName: "Sample.Shell",
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Empty(shell.Diagnostics);
+        Assert.Equal(["PlugInEntry.g.cs"], [.. shell.Sources.Select(static source => source.HintName)]);
+    }
+
+    [Fact]
+    public void RefusesAClassThatMeetsARowButThatGeneratedCodeCannotName() {
+        GeneratorRun body = CSharpGeneratorVerifier.Run(
+            new PlugInShells(),
+            [("/Contracts.cs", SharedContracts), ("/Rows.cs", RegistrationContracts), ("/Hidden.cs", """
+                using PlugInHost;
+
+                namespace Sample {
+                    file sealed class Hidden : EffectBase { }
+                }
+                """)],
+            Map(("build_property.PlugInRegistrationTypes", "T:PlugInHost.Rows")),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(["SHELL005"], [.. body.Diagnostics.Select(static diagnostic => diagnostic.Id)]);
+        Assert.Contains("ImmutableArray<global::PlugInHost.Row> Row => [];", body.SourceText("Registered.g.cs").IfNone(""), StringComparison.Ordinal);
+    }
+
     // --- [INCREMENTAL]
 
     [Fact]

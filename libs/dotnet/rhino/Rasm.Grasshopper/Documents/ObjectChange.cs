@@ -45,6 +45,7 @@ public closed record ObjectChange {
 
     public sealed record Stored(string Key, Action<KeyedValues> Write) : ObjectChange {
         public Effects Response { get; init; } = Effects.ExpireSolution;
+        public Guid Gesture { get; init; } = Guid.NewGuid();
     }
 
     public sealed record Set(LambdaExpression Property, object? Value) : ObjectChange {
@@ -107,7 +108,7 @@ public closed record ObjectChange {
                 (IPinCushion, IPin pin, false) when pin.PinningTarget == member.InstanceId => ignore(Pins.Unpin(pin, actions)),
                 _ => Fault.Of(RhinoReason.Mismatched, (member.Nomen.Name, id)),
             }),
-            Stored { Key: var key, Write: var write } stored => Each(objects, member => Recorded(actions, () => write(member.CustomValues), new CustomValueAction(member, key, stored.Response))),
+            Stored { Key: var key, Write: var write } stored => Each(objects, member => Recorded(actions, () => write(member.CustomValues), new GestureAction(new CustomValueAction(member, key, stored.Response), stored.Gesture))),
             Set { Property: { Body: MemberExpression { Member: PropertyInfo property } } lambda, Value: var value } set => Each(objects, member =>
                 lambda.Parameters is [{ Type: var owner }] && owner.IsInstanceOfType(member)
                     ? Recorded(actions, () => property.SetValue(member, value), new PropertyAction(member, property.Name, set.Response, autoExtend: true))
@@ -118,4 +119,33 @@ public closed record ObjectChange {
     private static IO<Unit> Each(Seq<IDocumentObject> objects, Func<IDocumentObject, Fin<Unit>> step) => IO.lift(() => objects.MapM(step)).Map(static _ => unit);
 
     private static Fin<Unit> Recorded(ActionList actions, System.Action change, params Seq<Grasshopper2.Undo.Action> undo) => undo.Iter(actions.Add).Return(fun(change)());
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+[GrasshopperIO.IoId("4f0c5d63-9b1e-4f43-8d0e-2a7c6b5e91d4")]
+internal sealed class GestureAction : ObjectAction {
+    internal GestureAction(ObjectAction inner, Guid gesture) : base(inner.Id, inner.Response) => (Inner, Gesture) = (inner, gesture);
+
+    public GestureAction(GrasshopperIO.IReader reader) : base(reader) => (Inner, Gesture) = (reader.Storable<ObjectAction>(nameof(Inner)), reader.Guid128(nameof(Gesture)));
+
+    private ObjectAction Inner { get; }
+
+    private Guid Gesture { get; }
+
+    public override void Store(GrasshopperIO.IWriter writer) {
+        base.Store(writer);
+        writer.Guid128(nameof(Gesture), Gesture);
+        writer.Storable(nameof(Inner), Inner);
+    }
+
+    public override bool Extends(Grasshopper2.Undo.Action action) => action is GestureAction { Gesture: var gesture, Inner: var inner } && gesture == Gesture && Inner.Extends(inner);
+
+    protected override void PrepareUndoInternal(Document doc, IDocumentObject obj) => _ = Inner.PrepareUndo(doc);
+
+    protected override void PerformUndoInternal(Document doc, IDocumentObject obj) => _ = Inner.PerformUndo(doc);
+
+    protected override void PrepareRedoInternal(Document doc, IDocumentObject obj) => _ = Inner.PrepareRedo(doc);
+
+    protected override void PerformRedoInternal(Document doc, IDocumentObject obj) => _ = Inner.PerformRedo(doc);
 }

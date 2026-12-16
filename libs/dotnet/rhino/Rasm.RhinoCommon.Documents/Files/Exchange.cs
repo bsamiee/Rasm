@@ -22,7 +22,6 @@ public enum OnFailure { Continue, Stop }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record WriteTarget {
     public sealed record Copy(FilePath Path) : WriteTarget;
 
@@ -62,7 +61,6 @@ public sealed record FileConversion(DocumentSource Source, params Seq<Conversion
     public Func<RhinoDoc, IO<Unit>> Prepare { get; init; } = static _ => IO.pure(unit);
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record ConversionProgress(int Index, int Count, FileConversion Item) {
     public sealed record Started(int Index, int Count, FileConversion Item) : ConversionProgress(Index, Count, Item);
 

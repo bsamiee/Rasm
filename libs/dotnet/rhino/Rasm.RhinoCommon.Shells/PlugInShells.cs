@@ -22,7 +22,9 @@ internal readonly struct EquatableArray<T>(ImmutableArray<T> items) : IEquatable
 
 internal readonly record struct ShellSpec(string Type, string? Exposed, string Suffix);
 
-internal readonly record struct ShellOptions(string Body, EquatableArray<ShellSpec> Shells);
+internal readonly record struct ShellOptions(string Body, EquatableArray<ShellSpec> Shells, EquatableArray<string> Registrations);
+
+internal readonly record struct RowSet(string Name, string Element, EquatableArray<string> Calls);
 
 internal readonly record struct Place(string Path, TextSpan Span, LinePositionSpan Lines) {
     public static Place Of(Location location) => new(location.SourceTree?.FilePath ?? "", location.SourceSpan, location.GetLineSpan().Span);
@@ -56,10 +58,11 @@ public sealed class PlugInShells : IIncrementalGenerator {
     // --- [DESCRIPTORS]
 
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> s_rules = new[] {
-        Rule("SHELL001", "Shell row names no type", "PlugInShellTypes row '{0}' names no type"),
+        Rule("SHELL001", "Generator row names no type", "PlugInShellTypes or PlugInRegistrationTypes row '{0}' names no type"),
         Rule("SHELL002", "Bind parameter names no host member", "{0} parameter {1} names no member of host {2}"),
         Rule("SHELL003", "Body member matches no overridable host member", "{0} member {1} matches no overridable member of host {2}"),
         Rule("SHELL004", "Binds give one definition one class name", "{0} receives class name {1} from more than one bind"),
+        Rule("SHELL005", "Registered class is unreachable", "{0} meets a registration row but generated code cannot name it; make it internal or public and not file-local"),
     }.ToImmutableDictionary(static rule => rule.Id, StringComparer.Ordinal);
 
     private static DiagnosticDescriptor Rule(string id, string title, string message)
@@ -72,7 +75,11 @@ public sealed class PlugInShells : IIncrementalGenerator {
 
         IncrementalValueProvider<(EquatableArray<BindSpec> Binds, EquatableArray<Finding> Findings)> bound = context.CompilationProvider
             .Combine(options)
-            .Select(static (held, _) => held.Right.Body.Length > 0 ? ShellReader.Binds(held.Left, held.Right.Shells.Items) : default);
+            .Select(static (held, _) => held.Right.Body.Length > 0 ? ShellReader.Binds(held.Left, held.Right.Shells.Items, held.Right.Registrations.Items) : default);
+
+        IncrementalValueProvider<(EquatableArray<RowSet> Rows, EquatableArray<Finding> Findings)> registered = context.CompilationProvider
+            .Combine(options)
+            .Select(static (held, _) => held.Right.Registrations.IsEmpty || ShellReader.Shell(held.Left, held.Right) ? default : ShellReader.Rows(held.Left, held.Right.Registrations.Items));
 
         IncrementalValuesProvider<ClassSpec> classes = context.SyntaxProvider.CreateSyntaxProvider(
                 static (node, _) => node is ClassDeclarationSyntax { BaseList: not null, Parent: BaseNamespaceDeclarationSyntax or CompilationUnitSyntax },
@@ -85,6 +92,8 @@ public sealed class PlugInShells : IIncrementalGenerator {
         context.RegisterSourceOutput(
             classes.Combine(bound).Select(static (entered, _) => ShellWriter.Entering(entered.Left, entered.Right.Binds.Items)),
             static (output, written) => Emitted(output, written));
+
+        context.RegisterSourceOutput(registered.Select(static (rows, _) => ShellWriter.Registered(rows.Rows, rows.Findings)), static (output, written) => Emitted(output, written));
 
         context.RegisterSourceOutput(
             context.CompilationProvider.Combine(options).Select(static (held, _) => held.Right.Body.Length > 0 ? ShellWriter.Shells(held.Left, held.Right) : default),

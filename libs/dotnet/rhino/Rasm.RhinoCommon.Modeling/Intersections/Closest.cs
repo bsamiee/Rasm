@@ -15,7 +15,6 @@ public sealed record ClosestPair(ClosestPoint OnSubject, ClosestPoint OnOther, d
     public Option<int> Candidate { get; init; }
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Closest {
     public Option<double> Within { get; init; }
 
@@ -111,7 +110,6 @@ public closed record Closest {
             None: static () => 0d);
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Interior {
     public sealed record Solid : Interior {
         private Solid(Brep brep) => (Brep, Extent) = (brep, brep.GetBoundingBox(accurate: false));

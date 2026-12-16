@@ -33,15 +33,14 @@ public sealed record Tagged<T, TMeta>(T Value, TMeta Meta) where T : notnull whe
             Key.Named => Some((Member: member, Field: new MetaField<object>(member.Name))),
             Key.Ordinal or Key.Handle or Key.Path => None,
         }).Strict(),
-        StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => [],
+        StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => [],
     };
 
     private MetaData Kept { get; init; } = MetaData.Empty;
 
     internal static Fin<Tagged<T, TMeta>> Of(Pear<T> pear)
-        => from built in StateShape.Of<TMeta>().Built(member => s_fields.Find(field => field.Member.Key == member.Key).Bind(field => field.Field.Read(pear.Meta)))
-           from meta in Conversions.Cast<TMeta>(built, typeof(TMeta))
-           select new Tagged<T, TMeta>(pear.Item, meta) { Kept = pear.Meta ?? MetaData.Empty };
+        => StateShape.Of<TMeta>().Built<TMeta>(member => s_fields.Find(field => field.Member.Key == member.Key).Bind(field => field.Field.Read(pear.Meta)))
+            .Map(meta => new Tagged<T, TMeta>(pear.Item, meta) { Kept = pear.Meta ?? MetaData.Empty });
 
     public Fin<Pear<T>> ToPear()
         => s_fields

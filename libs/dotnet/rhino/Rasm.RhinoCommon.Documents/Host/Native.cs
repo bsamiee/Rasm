@@ -7,7 +7,6 @@ using System.Runtime.Versioning;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Win32.SafeHandles;
-using Rhino.FileIO;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Host;
@@ -15,6 +14,8 @@ namespace Rasm.RhinoCommon.Documents.Host;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public delegate rasm_rhino_status NativeEntry<T>(T* value) where T : unmanaged;
+
+public delegate rasm_rhino_status RowsEntry<TValue>(TValue* value, rasm_rhino_rows rows) where TValue : unmanaged;
 
 public delegate rasm_rhino_status SessionEntry<T>(rasm_rhino_session* session, T* value) where T : unmanaged;
 
@@ -112,15 +113,10 @@ public static unsafe class Native {
 
     public static T Sent<T>(Option<string> text, Func<rasm_rhino_text, T> call) => text.Match(Some: held => Sent(held, call), None: () => call(default));
 
-    public static T Sent<TValue, T>(Option<TValue> value, SentEntry<TValue, T> call) where TValue : unmanaged {
-        TValue held = value.IfNone(default(TValue));
-        return call(value.IsSome ? &held : null);
-    }
+    public static T Sent<TValue, T>(Option<TValue> value, SentEntry<TValue, T> call) where TValue : unmanaged
+        => value.Match(Some: held => Pinned(new[] { held }, call), None: () => call(null));
 
-    public static T Sent<T>(string text, Func<rasm_rhino_text, T> call) {
-        fixed (char* units = text)
-            return call(new() { units = (ushort*)units, count = (nuint)text.Length });
-    }
+    public static T Sent<T>(string text, Func<rasm_rhino_text, T> call) => Pinned(text.AsMemory(), units => call(new() { units = (ushort*)units, count = (nuint)text.Length }));
 
     public static T Cancelable<T>(Func<rasm_rhino_cancellation, T> call, CancellationToken cancellation) {
         using GCHandle<object> pinned = new(cancellation);
@@ -130,21 +126,19 @@ public static unsafe class Native {
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static bool Requested(void* context) => GCHandle<object>.FromIntPtr((nint)context).Target is CancellationToken { IsCancellationRequested: true };
 
-    public static T Pinned<TItem, T>(ReadOnlyMemory<TItem> items, Func<nint, T> call) where TItem : unmanaged {
+    public static T Pinned<TItem, T>(ReadOnlyMemory<TItem> items, SentEntry<TItem, T> call) where TItem : unmanaged {
         using MemoryHandle held = items.Pin();
-        return call((nint)held.Pointer);
+        return call((TItem*)held.Pointer);
     }
 
     // --- [ARCHIVES]
 
-    private static readonly SerializationOptions s_archive = new();
-
     public static Fin<T> Archived<TObject, T>(Option<TObject> value, Func<rasm_rhino_archive, T> call) where TObject : CommonObject
         => value.Match(
-            Some: held => Optional(held.ToJSON(s_archive))
+            Some: held => Optional(held.ToJSON(options: null))
                 .Bind(static json => Optional(JsonSerializer.Deserialize(json, HostArchives.Default.HostArchive)))
                 .ToFin(Fault.Of(RhinoReason.Unreadable, held.GetType()))
-                .Map(archive => Pinned<byte, T>(archive.Data, data => call(new() { data = (byte*)data, count = (nuint)archive.Data.Length, version = archive.Version, opennurbs = archive.OpenNurbs }))),
+                .Map(archive => Pinned<byte, T>(archive.Data, data => call(new() { data = data, count = (nuint)archive.Data.Length, version = archive.Version, opennurbs = archive.OpenNurbs }))),
             None: () => call(default));
 
     public static Fin<T> Unarchived<T>(rasm_rhino_archive archive) where T : CommonObject
@@ -182,12 +176,16 @@ public static unsafe class Native {
     public static Fin<T> Geometry<T>(object subject, NativeEntry<nint> entry, params ReadOnlySpan<object?> held) where T : GeometryBase
         => Called(subject, entry, default, held).Bind(made => Products.Checked<T>(Interop.CreateFromNativePointer(made), subject));
 
-    public static Fin<Seq<T>> Rows<TRow, T>(object subject, Func<TRow, T> read, NativeEntry<rasm_rhino_rows> entry, params ReadOnlySpan<object?> held) where TRow : unmanaged {
+    public static Fin<Seq<T>> Rows<TRow, T>(object subject, Func<TRow, T> read, NativeEntry<rasm_rhino_rows> entry, params ReadOnlySpan<object?> held) where TRow : unmanaged
+        => Rows<byte, TRow, T>(subject, read, (_, rows) => entry(&rows), held).Map(static found => found.Rows);
+
+    public static Fin<(TValue Value, Seq<T> Rows)> Rows<TValue, TRow, T>(object subject, Func<TRow, T> read, RowsEntry<TValue> entry, params ReadOnlySpan<object?> held)
+        where TValue : unmanaged where TRow : unmanaged {
         Atom<Fin<Seq<T>>> result = Atom<Fin<Seq<T>>>(Fault.Of(RhinoReason.Missing, subject));
         using GCHandle<Action<nint, nuint>> retained = new((rows, count) =>
             result.Swap(_ => Try.lift(() => toSeq(new ReadOnlySpan<TRow>((void*)rows, checked((int)count)).ToArray()).Map(read).Strict()).Run()));
-        return Called(subject, entry, new rasm_rhino_rows { context = (void*)GCHandle<Action<nint, nuint>>.ToIntPtr(retained), receive = &Delivered }, held)
-            .Bind(_ => result.Value);
+        rasm_rhino_rows receiver = new() { context = (void*)GCHandle<Action<nint, nuint>>.ToIntPtr(retained), receive = &Delivered };
+        return Called<TValue>(subject, value => entry(value, receiver), default, held).Bind(value => result.Value.Map(rows => (value, rows)));
     }
 
     public static IO<T> Call<T>(object subject, SessionEntry<T> entry) where T : unmanaged

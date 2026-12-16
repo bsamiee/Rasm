@@ -1,9 +1,10 @@
 using Eto.Forms;
 using Grasshopper2.Extensions;
+using Grasshopper2.Framework;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
-using Rasm.RhinoCommon.Commands;
+using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
@@ -42,14 +43,10 @@ public closed record EditorExtension {
         }).Map(static _ => unit);
 
     public static IO<Unit> Opened(Func<Editor, IO<Unit>> attach)
-        => IO.lift(static () => Optional(Editor.Instance)).Bind(present => present.Match(
-            Some: attach,
-            None: () =>
-                from scope in IO.env
-                from armed in IO.lift(static () => Atom(value: true))
-                from revealed in ActiveCommands.Changed.Choose(static _ => Optional(Editor.Instance)).Within(editor =>
-                    when(IO.lift(() => armed.Value), IO.lift(() => armed.Swap(static _ => false)).Bind(_ => attach(editor).Scoped(Some(scope)))).As())
-                select unit));
+        => from ready in Readiness.Reached(LoadState.Editor)
+           from editor in IO.lift(static () => Conversions.Required(Editor.Instance, subject: nameof(Editor)))
+           from attached in attach(editor)
+           select unit;
 
     // --- [PLACES]
 

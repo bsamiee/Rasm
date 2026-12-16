@@ -219,9 +219,9 @@ public closed record CanvasExtension {
         => from actions in IO.lift(() => canvas.AllowedActions)
            let allowed = Optional(actions.MakeWireFilter)
            let guarded = Optional(actions.DeleteWireFilter)
-           from made in Products.Changed<Func<(IParameter source, IParameter target), bool>>(() => actions.MakeWireFilter, value => actions.MakeWireFilter = value,
+           from made in Products.Changed(() => actions.MakeWireFilter, value => actions.MakeWireFilter = value,
                wire => allowed.ForAll(prior => prior(wire)) && Session.Run(IO.lift(() => make(wire.source, wire.target))).IfFail(alternative: false))
-           from kept in Products.Changed<Func<(IParameter source, IParameter target), bool>>(() => actions.DeleteWireFilter, value => actions.DeleteWireFilter = value,
+           from kept in Products.Changed(() => actions.DeleteWireFilter, value => actions.DeleteWireFilter = value,
                wire => guarded.Exists(prior => prior(wire)) || Session.Run(IO.lift(() => protect(wire.source, wire.target))).IfFail(alternative: true))
            from fixedWires in Restricted(canvas, toHashSet(Seq(CanvasAllowance.ModifyWire, CanvasAllowance.WireMenu)))
            select unit;

@@ -70,8 +70,8 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
         => Answered(definition.Pick.Bind(pick => Session.Run(pick(existing)).ToOption().Bind(static picked => picked)), existing, out pear);
 
     public override LinkResult Link(Pear<T> existing, out IPear relinked, RhinoDoc document) {
-        (LinkResult result, IPear value) = definition.Link.Match<(LinkResult, IPear)>(
-            Some: link => link(existing, document).Match<(LinkResult, IPear)>(
+        (LinkResult result, IPear value) = definition.Link.Match(
+            Some: link => link(existing, document).Match(
                 Succ: found => found.Match<(LinkResult, IPear)>(Some: static held => (LinkResult.Relinked, held), None: () => (LinkResult.Unchanged, existing)),
                 Fail: _ => (LinkResult.Failed, existing)),
             None: () => (base.Link(existing, out IPear fallback, document), fallback));

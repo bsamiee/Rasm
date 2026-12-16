@@ -30,7 +30,6 @@ public sealed partial class MeshModifier {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record DecalEdit {
     public sealed record Add(DecalCreateParams Value) : DecalEdit;
 

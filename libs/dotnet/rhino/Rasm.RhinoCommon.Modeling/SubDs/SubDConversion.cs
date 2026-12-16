@@ -8,7 +8,6 @@ namespace Rasm.RhinoCommon.Modeling.SubDs;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SubDConversion : IOperation<Seq<GeometryBase>, Shapes<SubD>> {
     public sealed record OfMeshes(SubDCreation Settings) : SubDConversion;
 

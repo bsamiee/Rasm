@@ -4,6 +4,7 @@ using Grasshopper2.Eto.Drawing;
 using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.Skinning;
+using Grasshopper2.Undo;
 using GrasshopperIO;
 using Rasm.Grasshopper.Objects;
 using Rasm.RhinoCommon.Documents.Host;
@@ -15,20 +16,24 @@ namespace Rasm.Grasshopper.Canvases;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record CanvasObjectDefinition<TState>(Guid Id, TState Initial, Func<CanvasObjectScope<TState>, Body> Content) : ObjectDefinition(Id) where TState : notnull {
-    internal override Fin<Type> Host(Type marker) => typeof(CanvasObjectHost<,>).MakeGenericType(marker, typeof(TState));
+    internal override Fin<Type> Host<TMarker>() => typeof(CanvasObjectHost<TMarker, TState>);
 }
 
-public sealed record CanvasObjectScope<TState>(IDocumentObject Owner, Preference<TState> State) where TState : notnull;
+public sealed record CanvasObjectScope<TState>(IDocumentObject Owner, Preference<TState> State) where TState : notnull {
+    internal static Name Key { get; } = new(nameof(IStateHost.State));
+
+    public IO<Unit> Update(VerbNoun name, Func<TState, TState> change, Guid gesture)
+        => State.Read.Bind(held => ObjectValue.Written(Owner, Key, change(held), name, gesture));
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomIoId, IStateHost<TState>
+public sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomIoId, IStateHost
     where TMarker : IDefined<ObjectDefinition> where TState : notnull {
 
     // --- [STATE]
 
     private static readonly CanvasObjectDefinition<TState> s_definition = (CanvasObjectDefinition<TState>)TMarker.Definition;
-    private static readonly Name s_key = new(nameof(IStateHost<>.State));
 
     public CanvasObjectHost() : base(s_definition.Named(typeof(TMarker))) => s_definition.Attach(this);
 
@@ -36,9 +41,9 @@ public sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomI
 
     public Guid CustomIoId => s_definition.Id;
 
-    StateSource<TState> IStateHost<TState>.State => Stored.State;
+    Fin<StateSource<T>> IStateHost.State<T>() => Conversions.Cast<StateSource<T>>(Stored.State, typeof(T));
 
-    private Preference<TState> Stored => ObjectValue.Of(this, s_key, s_definition.Initial, Nomen);
+    private Preference<TState> Stored => ObjectValue.Of(this, CanvasObjectScope<TState>.Key, s_definition.Initial, Nomen);
 
     // --- [HOST]
 

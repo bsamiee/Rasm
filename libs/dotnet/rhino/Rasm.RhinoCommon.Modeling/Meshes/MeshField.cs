@@ -123,7 +123,6 @@ public sealed record MeshField {
     }
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record MeshManifold {
     public static IO<MeshManifold> Of(Mesh mesh)
         => IO.lift(MeshManifold () => (Manifold: mesh.IsManifold(topologicalTest: true, out bool isOriented, out bool hasBoundary), Boundary: hasBoundary, Oriented: isOriented) switch {
@@ -142,7 +141,6 @@ public closed record MeshManifold {
     public sealed record Solid(bool Outward) : MeshManifold;
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record MeshSelection {
     public sealed record FaceLoop(int Face, Seq<int> Chosen) : MeshSelection;
 

@@ -4,26 +4,8 @@ using Rasm.RhinoCommon.Documents.Units;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-[SmartEnum]
-public sealed partial class PointFit {
-    public static readonly PointFit Planar = new(static points => Plane.FitPlaneToPoints(points, out Plane plane, out double deviation) switch {
-        PlaneFitResult.Success => ((RecognizedSurface)new RecognizedSurface.Planar(plane), deviation),
-        var refused => Fault.Of(RhinoReason.Declined, (refused, points.Count)),
-    });
-    public static readonly PointFit Spherical = new(static points => Sphere.FitSphereToPoints(points) switch {
-        { IsValid: true } sphere => ((RecognizedSurface)new RecognizedSurface.Spherical(sphere), points.Map(point => point.DistanceTo(sphere.ClosestPoint(point))).Max(0d)),
-        _ => Fault.Of(RhinoReason.Declined, points.Count),
-    });
-
-    [UseDelegateFromConstructor]
-    public partial Fin<(RecognizedSurface Shape, double Deviation)> Fitted(Seq<Point3d> points);
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record RecognizedSurface {
 
     // --- [CASES]
@@ -67,4 +49,19 @@ public closed record RecognizedSurface {
             Toroidal { Value: var torus } => Products.Of<Surface>(() => revolved ? torus.ToRevSurface() : torus.ToNurbsSurface()),
             Planar or Extruded => Option<IO<Surface>>.None,
         };
+}
+
+[SmartEnum]
+public sealed partial class PointFit {
+    public static readonly PointFit Planar = new(static points => Plane.FitPlaneToPoints(points, out Plane plane, out double deviation) switch {
+        PlaneFitResult.Success => ((RecognizedSurface)new RecognizedSurface.Planar(plane), deviation),
+        var refused => Fault.Of(RhinoReason.Declined, (refused, points.Count)),
+    });
+    public static readonly PointFit Spherical = new(static points => Sphere.FitSphereToPoints(points) switch {
+        { IsValid: true } sphere => ((RecognizedSurface)new RecognizedSurface.Spherical(sphere), points.Map(point => point.DistanceTo(sphere.ClosestPoint(point))).Max(0d)),
+        _ => Fault.Of(RhinoReason.Declined, points.Count),
+    });
+
+    [UseDelegateFromConstructor]
+    public partial Fin<(RecognizedSurface Shape, double Deviation)> Fitted(Seq<Point3d> points);
 }

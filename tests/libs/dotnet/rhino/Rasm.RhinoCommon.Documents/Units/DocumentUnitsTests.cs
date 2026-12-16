@@ -18,16 +18,17 @@ public sealed class DocumentUnitsTests {
     public Task CommittedUnitsAndTolerancesReadBackAsWritten()
         => s_settings.Select(s_spaces).SampleAsync(static async (written, space) =>
             Assert.Equal(written, await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-                Commits.Commit(doc, nameof(DocumentUnits), written.Write(doc, space), new Redraw.Silent()) >> IO.lift(() => space.Read(doc))))));
+                Commits.Commit(doc, nameof(DocumentUnits), written.Write(doc, space), new Redraw.Silent()) >> DocumentUnits.Read(doc, space)))));
 
     [Fact]
     public Task UndoOfAUnitsWriteRestoresThePriorSettings()
         => s_settings.Select(s_spaces).SampleAsync(static async (written, space) => {
             (DocumentUnits prior, DocumentUnits restored, (bool Valid, string Log) audit) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-                from before in IO.lift(() => space.Read(doc))
+                from before in DocumentUnits.Read(doc, space)
                 from committed in Commits.Commit(doc, nameof(DocumentUnits), written.Write(doc, space), new Redraw.Silent())
                 from undone in Products.Accepted(doc.Undo)
-                select (before, space.Read(doc), RhinoHost.Audit(doc))));
+                from after in DocumentUnits.Read(doc, space)
+                select (before, after, RhinoHost.Audit(doc))));
             Assert.Equal(prior, restored);
             Assert.True(audit.Valid, audit.Log);
         });

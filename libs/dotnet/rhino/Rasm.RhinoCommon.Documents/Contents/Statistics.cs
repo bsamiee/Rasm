@@ -6,6 +6,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rhino;
 using Rhino.DocObjects;
+using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.Contents;
 
@@ -88,6 +89,13 @@ public sealed record DocumentStatistics {
                 FileVersion = facts.Version,
                 Template = facts.Template,
             }).OnMainThread;
+
+    // --- [MAINTENANCE]
+
+    public static IO<PurgeStatistics> Purge(RhinoDoc doc, PurgeFilter filter = PurgeFilter.All) => IO.lift(() => doc.Purge(filter, quiet: true)).OnMainThread;
+
+    public static IO<(bool Sound, string Report)> Audit(RhinoDoc doc, bool repair = false)
+        => use(static () => new TextLog()).Bind(log => IO.lift(() => (Sound: doc.Audit(log, repair), Report: log.ToString()))).Bracket().OnMainThread;
 
     private static HashMap<TKey, int> Counted<TRow, TKey>(Seq<KeyValuePair<TRow, (int Count, ulong Memory)>> groups, Func<TRow, TKey> key) where TKey : notnull
         => LanguageExt.HashMap.createRange(groups.AggregateBy(held => key(held.Key), 0, static (total, held) => total + held.Value.Count));

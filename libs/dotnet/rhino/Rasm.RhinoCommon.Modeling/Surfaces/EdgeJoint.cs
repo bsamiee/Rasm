@@ -32,7 +32,6 @@ public sealed record EdgePick(BrepEdge Edge) {
         => (first.Side, second.Side).Apply(static (one, two) => (First: one, Second: two)).As();
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record EdgeJoint : IOperation<(EdgePick First, EdgePick Second), Shapes<Brep>> {
 
     // --- [CASES]

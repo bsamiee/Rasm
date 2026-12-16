@@ -2,13 +2,13 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record EdgeFilter {
     public sealed record All : EdgeFilter;
 
@@ -20,24 +20,24 @@ public closed record EdgeFilter {
 }
 
 public sealed record EdgeCurves(EdgeFilter Filter) : IOperation<GeometryBase, Shapes<Curve>> {
-    public bool Join { get; init; }
+    public Option<CurveCombination.Joined> Join { get; init; }
 
     public IO<Shapes<Curve>> Run(Conditions conditions, GeometryBase geometry)
         => Products.OnGeometry([geometry],
-            (from edges in Edges(geometry)
+            (from edges in Edges(conditions, geometry)
              from curves in Products.Transfer(edges.Map(static edge => Products.Of(edge.Curve)))
              let pieces = new Shapes<Curve>(curves) { Sources = edges.Map(static edge => Seq(edge.Index)).Strict() }
-             from made in iff(Join, Joined(conditions, pieces), IO.pure(pieces)).As()
+             from made in Join.Match(Some: joined => Joined(conditions, joined, pieces), None: () => IO.pure(pieces))
              select made).Bracket());
 
     // --- [EDGES]
 
-    private IO<Seq<(int Index, Func<Curve?> Curve)>> Edges(GeometryBase geometry)
+    private IO<Seq<(int Index, Func<Curve?> Curve)>> Edges(Conditions conditions, GeometryBase geometry)
         => geometry switch {
             Brep brep => IO.lift(() => Brepped(brep)),
             Mesh mesh => IO.lift(() => Meshed(mesh)),
             SubD subd => IO.lift(() => Subdivided(subd)),
-            var other => Products.Acquired(Products.Of(() => Brep.TryConvertBrep(other))).Bind(brep => IO.lift(() => Brepped(brep))),
+            var other => Products.Acquired(new BrepConversion().Run(conditions, other).Bind(static converted => converted.Only)).Bind(brep => IO.lift(() => Brepped(brep))),
         };
 
     private Fin<Seq<(int Index, Func<Curve?> Curve)>> Brepped(Brep brep)
@@ -79,8 +79,8 @@ public sealed record EdgeCurves(EdgeFilter Filter) : IOperation<GeometryBase, Sh
 
     // --- [JOINS]
 
-    private static IO<Shapes<Curve>> Joined(Conditions conditions, Shapes<Curve> pieces)
-        => new CurveCombination.Joined().Run(conditions, pieces.Values)
+    private static IO<Shapes<Curve>> Joined(Conditions conditions, CurveCombination.Joined join, Shapes<Curve> pieces)
+        => join.Run(conditions, pieces.Values)
             .Map(joined => joined with { Sources = joined.Sources.Map(inputs => inputs.Bind(input => pieces.Sources[input])).Strict() })
             .Ensuring(IO.lift(pieces.Dispose));
 }

@@ -26,7 +26,6 @@ public sealed partial class PointGrid {
         };
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SurfaceFit : IOperation<PointGrid, Shapes<Surface>> {
 
     // --- [CASES]

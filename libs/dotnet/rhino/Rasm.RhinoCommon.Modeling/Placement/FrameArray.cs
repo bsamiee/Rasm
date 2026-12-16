@@ -11,7 +11,6 @@ namespace Rasm.RhinoCommon.Modeling.Placement;
 
 public sealed record Station(double Parameter, double Normalized, Plane Frame);
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record FrameArray {
     public sealed record Through(Seq<Plane> At) : FrameArray;
 

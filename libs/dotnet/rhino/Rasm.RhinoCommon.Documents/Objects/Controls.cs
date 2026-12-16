@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.DocObjects;
@@ -40,7 +39,6 @@ public sealed partial class GripSet {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record ControlPlace {
     public sealed record Control : ControlPlace;
 
@@ -76,28 +74,22 @@ public static unsafe class Controls {
 
     public static IO<Option<CaptiveSet>> Of(RhinoDoc doc, Guid id) => IO.lift(() => Captives(doc, id)).OnMainThread;
 
-    private static Fin<Option<CaptiveSet>> Captives(RhinoDoc doc, Guid id) {
-        StrongBox<Guid> control = new();
-        return Native.Rows<Guid, Guid>(id, static captive => captive, rows => {
-            fixed (Guid* found = &control.Value)
-                return DocumentNative.rasm_rhino_captives_read(new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = id }, found, *rows);
-        })
-            .Map(captives => new CaptiveSet(control.Value, captives))
+    private static Fin<Option<CaptiveSet>> Captives(RhinoDoc doc, Guid id)
+        => Native.Rows<Guid, Guid, Guid>(
+                id, static captive => captive, (control, rows) => DocumentNative.rasm_rhino_captives_read(new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = id }, control, rows))
+            .Map(static read => new CaptiveSet(read.Value, read.Rows))
             .Found;
-    }
 
     public static IO<Seq<Guid>> Edit(RhinoDoc doc, CaptiveEdit edit)
-        => IO.lift(() => Native.Rows<Guid, Guid>(edit, static changed => changed, rows => {
-            fixed (Guid* captives = edit.Objects.ToArray()) {
-                rasm_rhino_captive_change change = new() {
-                    control = new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = edit.Control },
-                    captives = captives,
-                    count = (nuint)edit.Objects.Count,
-                    kind = edit.Change.Kind,
-                };
-                return DocumentNative.rasm_rhino_captive_change_apply(&change, *rows);
-            }
-        })).OnMainThread;
+        => IO.lift(() => Native.Pinned<Guid, Fin<Seq<Guid>>>(edit.Objects.ToArray(), captives => Native.Rows<Guid, Guid>(edit, static changed => changed, rows => {
+            rasm_rhino_captive_change change = new() {
+                control = new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = edit.Control },
+                captives = captives,
+                count = (nuint)edit.Objects.Count,
+                kind = edit.Change.Kind,
+            };
+            return DocumentNative.rasm_rhino_captive_change_apply(&change, *rows);
+        }))).OnMainThread;
 }
 
 public static unsafe class Grips {
@@ -105,10 +97,9 @@ public static unsafe class Grips {
     // --- [GRIPS]
 
     public static IO<Seq<Guid>> Commit(RhinoDoc doc, ObjectTarget owners, GripCommit commit)
-        => owners.In(doc).Bind(found => IO.lift(() => Native.Rows<Guid, Guid>(commit, static id => id, rows => {
-            fixed (Guid* objects = found.Map(static owner => owner.Id).ToArray())
-                return DocumentNative.rasm_rhino_grips_commit(doc.RuntimeSerialNumber, objects, (nuint)found.Count, commit.AsCopies, commit.Regroups, *rows);
-        }))).OnMainThread;
+        => owners.In(doc).Bind(found => IO.lift(() => Native.Pinned<Guid, Fin<Seq<Guid>>>(found.Map(static owner => owner.Id).ToArray(), objects => Native.Rows<Guid, Guid>(
+                commit, static id => id, rows => DocumentNative.rasm_rhino_grips_commit(doc.RuntimeSerialNumber, objects, (nuint)found.Count, commit.AsCopies, commit.Regroups, *rows)))))
+            .OnMainThread;
 
     public static IO<Seq<Guid>> Show(RhinoDoc doc, ObjectTarget owners, GripSet set)
         => owners.In(doc).Bind(found => IO.lift(() => found
@@ -119,19 +110,17 @@ public static unsafe class Grips {
             .Strict())).OnMainThread;
 
     public static IO<Unit> Drag(RhinoDoc doc, Guid owner, Seq<int> grips, GripMotion motion)
-        => IO.lift(() => Native.Value<byte>((owner, motion), _ => {
-            fixed (int* indices = grips.ToArray()) {
-                rasm_rhino_grip_drag drag = new() {
-                    owner = new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = owner },
-                    grips = indices,
-                    count = (nuint)grips.Count,
-                    pointer = motion.Pointer,
-                    delta = motion.By,
-                    viewport = motion.Viewport,
-                };
-                return DocumentNative.rasm_rhino_grips_drag(&drag);
-            }
-        })).OnMainThread.Map(static _ => unit);
+        => IO.lift(() => Native.Pinned<int, Fin<byte>>(grips.ToArray(), indices => Native.Value<byte>((owner, motion), _ => {
+            rasm_rhino_grip_drag drag = new() {
+                owner = new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = owner },
+                grips = indices,
+                count = (nuint)grips.Count,
+                pointer = motion.Pointer,
+                delta = motion.By,
+                viewport = motion.Viewport,
+            };
+            return DocumentNative.rasm_rhino_grips_drag(&drag);
+        }))).OnMainThread.Map(static _ => unit);
 
     public static IO<Option<int>> OfCage(RhinoDoc doc, Guid owner, (int I, int J, int K) at)
         => IO.lift(() => Native.Value<int>((owner, at), grip => DocumentNative.rasm_rhino_cage_grip_read(

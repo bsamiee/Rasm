@@ -8,7 +8,6 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record RecognizedCurve {
     public sealed record Linear(Line Value) : RecognizedCurve;
 
@@ -52,7 +51,6 @@ public closed record RecognizedCurve {
         };
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CurveSymmetry {
     public sealed record Reflection(Plane Mirror) : CurveSymmetry;
 

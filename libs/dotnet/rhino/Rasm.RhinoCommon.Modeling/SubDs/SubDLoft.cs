@@ -9,7 +9,6 @@ namespace Rasm.RhinoCommon.Modeling.SubDs;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SubDLoft : IOperation<Seq<Curve>, Shapes<SubD>> {
     public bool Closed { get; init; }
 

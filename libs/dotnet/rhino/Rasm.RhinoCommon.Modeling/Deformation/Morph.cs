@@ -14,7 +14,6 @@ namespace Rasm.RhinoCommon.Modeling.Deformation;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record BendExtent {
     public sealed record ThroughPoint : BendExtent;
 
@@ -23,21 +22,18 @@ public closed record BendExtent {
     public sealed record Angle(double Radians) : BendExtent;
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record StretchReach {
     public sealed record Length(double Value) : StretchReach;
 
     public sealed record Point(Point3d At) : StretchReach;
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record MorphCage {
     public sealed record Meshes(Mesh Base, Mesh Target) : MorphCage;
 
     public sealed record Control(MorphControl Value) : MorphCage;
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Morph {
     public sealed record Bend(Line Axis, Point3d Through) : Morph {
         public BendExtent Extent { get; init; } = new BendExtent.ThroughPoint();

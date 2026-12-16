@@ -19,6 +19,8 @@ public abstract record Wire {
     internal const string KeyName = "Port.Key";
     private const char Repeat = '#';
 
+    internal Seq<Guid> Pins { get; init; }
+
     internal abstract Type Item { get; }
 
     internal abstract Fin<AbstractParameter> Parameter(Port port);
@@ -56,6 +58,7 @@ public sealed record Wire<T> : Wire where T : notnull {
 
     public Wire<TValue> Map<TValue>(Func<Solving, T, Fin<TValue>> read, Func<Solving, TValue, Fin<T>> write) where TValue : notnull
         => new() {
+            Pins = Pins,
             Carrier = Some<Wire>(this),
             Decode = (at, held) => Decode(at, held).Bind(value => read(at, value)),
             Encode = (at, value) => write(at, value).Bind(written => Encode(at, written)),

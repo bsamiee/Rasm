@@ -33,7 +33,6 @@ public sealed record RaisedEvent(
     public static Option<RhinoObject> Found(uint serial) => Optional(RhinoObject.FromRuntimeSerialNumber(serial));
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record EventRow<TEvent>(Type Case) where TEvent : class {
     public sealed record Watched(Type Case, rasm_rhino_event_kind Kind, Func<RaisedEvent, Option<TEvent>> Read) : EventRow<TEvent>(Case);
 
@@ -83,7 +82,6 @@ public sealed record EventFamily<TEvent>(string Label, Func<TEvent, Option<uint>
     }
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record ApplicationEvent {
     public sealed record LazyTimer : ApplicationEvent;
 

@@ -1,3 +1,5 @@
+using System.Runtime.Loader;
+using Grasshopper2.Animation;
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
 using Grasshopper2.Doc;
@@ -6,6 +8,7 @@ using Grasshopper2.Parameters.Special;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
+using GrasshopperIO.DataBase;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Documents;
@@ -82,6 +85,21 @@ public sealed class WidgetsAndThemeTests {
             Assert.Equal([3d, 11d, 13d], tree.AllItems);
             Assert.Equal(Some("beam"), label.Read(tree.Twigs[0][1].Meta));
         }));
+
+    // --- [SHARED_TYPES]
+
+    [Fact]
+    public async Task PoseRegistersFromASecondLoadContextAndAnArchiveWrittenByEitherReadsInBoth() {
+        WidgetPose pose = new(toHashMap(Seq((new KnobAt(0, new WidgetAddress(1, 2), 3, 4), 0.5d))), "probe");
+        (Fin<Type> own, Fin<Type> other, Option<WidgetPose> crossed) = await RhinoHost.RunAsync(IO.lift(() => {
+            Type foreign = Assert.IsType<Type>(new AssemblyLoadContext(nameof(WidgetPose)).LoadFromAssemblyPath(typeof(WidgetPose).Assembly.Location).GetType(typeof(WidgetPose).FullName!), exactMatch: false);
+            object moved = Assert.IsType<object>(Activator.CreateInstance(foreign, ((GrasshopperIO.IReader)Node.Create(nameof(WidgetPose), pose)).FindReader(nameof(WidgetPose))), exactMatch: false);
+            return (PluginShell.Shared(typeof(WidgetPose)), PluginShell.Shared(foreign), WidgetPose.Held(Assert.IsType<IObjectState>(moved, exactMatch: false)));
+        }).OnMainThread);
+        Assert.Equal(typeof(WidgetPose), own.ThrowIfFail());
+        Assert.NotEqual(typeof(WidgetPose), other.ThrowIfFail());
+        Assert.Equal(Some(pose), crossed);
+    }
 
     // --- [PREFERENCES]
 

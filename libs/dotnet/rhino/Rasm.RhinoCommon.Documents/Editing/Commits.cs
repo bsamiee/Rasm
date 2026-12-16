@@ -7,7 +7,6 @@ namespace Rasm.RhinoCommon.Documents.Editing;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Redraw {
     public sealed record AllViews(bool Deferred = false) : Redraw;
 

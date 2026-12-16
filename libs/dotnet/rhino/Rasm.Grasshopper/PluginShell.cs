@@ -1,5 +1,5 @@
 using System.Reflection;
-using System.Runtime.CompilerServices;
+using Grasshopper2.Doc;
 using Grasshopper2.Doc.Migration;
 using Grasshopper2.Framework;
 using Grasshopper2.UI.Icon;
@@ -19,10 +19,30 @@ namespace Rasm.Grasshopper;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record PluginMembers(Action HarvestCustomTypes, Action OnLoaded, IIcon Icon, ImmutableArray<Assembly> SatelliteAssemblies) {
+public sealed record PluginMembers(Action OnLoaded, IIcon Icon, Func<Assembly[]> SatelliteAssemblies) {
     public string? LicenceDescription { get; init; }
     public string? LicenceAgreement { get; init; }
     public string? DocumentationFolder { get; init; }
+}
+
+public closed record Hosted {
+    public sealed record Plugin(Type Marker, Func<GrasshopperDefinition> Definition) : Hosted;
+
+    public sealed record Data(Type Marker, IO<(Type Host, Guid Id)> Registered) : Hosted;
+
+    public sealed record Object(Type Marker, Func<Fin<(ObjectDefinition Definition, Type Host)>> Host) : Hosted;
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class Hosting {
+    public static Hosted Plugin<TMarker>() where TMarker : IDefined<GrasshopperDefinition> => new Hosted.Plugin(typeof(TMarker), static () => TMarker.Definition);
+
+    public static Hosted Data<TMarker>() where TMarker : IDefined<TypeDefinition>
+        => new Hosted.Data(typeof(TMarker), IO.lift(static () => TMarker.Definition).Bind(static definition => definition.Registered<TMarker>().Map(host => (host, definition.Id))));
+
+    public static Hosted Object<TMarker>() where TMarker : IDefined<ObjectDefinition>
+        => new Hosted.Object(typeof(TMarker), static () => Try.lift(static () => TMarker.Definition).Run().Bind(static definition => definition.Host<TMarker>().Map(host => (definition, host))));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -31,26 +51,33 @@ public static class PluginShell {
 
     // --- [KINDS]
 
-    public static PluginMembers Plugin<TDefinition>(Plugin host) where TDefinition : IDefined<PlugInDefinition> => Members(host, typeof(TDefinition).Assembly);
+    public static PluginMembers Plugin<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<PlugInDefinition>
+        => Members(host, typeof(TDefinition).Assembly, hosted);
 
-    public static PluginMembers Import<TDefinition>(Plugin host) where TDefinition : IDefined<FileDefinition<FileReadOptions>> => Members(host, typeof(TDefinition).Assembly);
+    public static PluginMembers Import<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<FileDefinition<FileReadOptions>>
+        => Members(host, typeof(TDefinition).Assembly, hosted);
 
-    public static PluginMembers Export<TDefinition>(Plugin host) where TDefinition : IDefined<FileDefinition<FileWriteOptions>> => Members(host, typeof(TDefinition).Assembly);
+    public static PluginMembers Export<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<FileDefinition<FileWriteOptions>>
+        => Members(host, typeof(TDefinition).Assembly, hosted);
 
-    public static PluginMembers Render<TDefinition>(Plugin host) where TDefinition : IDefined<RendererDefinition> => Members(host, typeof(TDefinition).Assembly);
+    public static PluginMembers Render<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<RendererDefinition>
+        => Members(host, typeof(TDefinition).Assembly, hosted);
 
-    private static PluginMembers Members(Plugin host, Assembly body) {
-        Fin<GrasshopperDefinition> declared = Markers<GrasshopperDefinition>(Registrations.Types(body)) switch {
+    private static PluginMembers Members(Plugin host, Assembly body, Seq<Hosted> hosted) {
+        Fin<GrasshopperDefinition> declared = hosted.Choose(static row => row switch {
+                Hosted.Plugin plugin => Some(plugin),
+                Hosted.Data or Hosted.Object => Option<Hosted.Plugin>.None,
+            }) switch {
             [] => new GrasshopperDefinition(),
-            [var marker] => Definition<GrasshopperDefinition>(marker),
-            var markers => Fault.Of(RhinoReason.Taken, markers),
+            [var plugin] => Try.lift(plugin.Definition).Run(),
+            var plugins => Fault.Of(RhinoReason.Taken, plugins.Map(static plugin => plugin.Marker)),
         };
         GrasshopperDefinition definition = declared.IfFail(static _ => new GrasshopperDefinition());
+        HostedAssembly harvested = new(body, () => Session.Run(Harvested(body, declared, hosted)).IfFail(static error => Session.Failed(error).Return(Seq<Type>())));
         return new(
-            () => ignore(Session.Run(Harvested(host, body, declared)).IfFail(error => Session.Failed(error))),
-            () => ignore(Session.StartAsync(Opened(definition).Scoped())),
+            () => ignore(Session.StartAsync((Owned(host, harvested) >> Opened(definition)).Scoped())),
             definition.Icon.IfNone(() => Optional(AbstractIcon.FromResource(IconResource.Mark, body)).IfNone(() => StandardIcons.LetterDisc(host.Name))),
-            [body]) {
+            () => [body, harvested]) {
             LicenceDescription = definition.Licence.Map(static licence => licence.Description).ValueUnsafe(),
             LicenceAgreement = definition.Licence.Map(static licence => licence.Agreement).ValueUnsafe(),
             DocumentationFolder = definition.Documentation.ValueUnsafe(),
@@ -59,44 +86,59 @@ public static class PluginShell {
 
     // --- [LOADING]
 
-    private static IO<Unit> Harvested(Plugin host, Assembly body, Fin<GrasshopperDefinition> declared)
+    private static IO<Seq<Type>> Harvested(Assembly body, Fin<GrasshopperDefinition> declared, Seq<Hosted> hosted)
         => from id in IO.lift(Conversions.Identified(body))
            from loaded in InstalledPlugIns.Load(new PlugInReference.Keyed(id), new LoadOptions())
            from reported in IO.lift(() => declared.Match(Succ: static _ => unit, Fail: static error => Session.Failed(error)))
-           from registered in IO.lift(() => Registered(body, Some(host)).Iter(static row => ignore(row.Match(Succ: static _ => unit, Fail: static error => Session.Failed(error)))))
-           select unit;
+           let rows = Registered(hosted)
+           from refused in IO.lift(() => rows.Iter(static row => ignore(row.Match(Succ: static _ => unit, Fail: static error => Session.Failed(error)))))
+           select rows.Choose(static row => row.ToOption()).Filter(static type => type.IsAssignableTo(typeof(IDocumentObject))).Distinct();
+
+    private static IO<Unit> Owned(Plugin host, HostedAssembly harvested)
+        => IO.lift(() => toSeq(harvested.GetExportedTypes()).Filter(type => !host.OwnsObject(type)).Iter(static type => Session.Failed(Fault.Of(RhinoReason.Declined, type))));
 
     private static IO<Unit> Opened(GrasshopperDefinition definition)
         => from loaded in definition.Loaded
            from themes in definition.Themes.MapM(static theme => theme.Install)
-           from ready in Readiness.Reached(LoadState.Editor)
            from attached in EditorExtension.Opened(editor => EditorExtension.Attach(editor, definition.Editor).Bind(_ => CanvasExtension.Attach(editor.Canvas, definition.Canvas)))
            select unit;
 
     // --- [REGISTRATION]
 
-    internal static Seq<Fin<Type>> Registered(Assembly body, Option<Plugin> owner) {
-        Seq<Type> types = Registrations.Types(body);
-        Seq<Fin<Type>> declared = Markers<TypeDefinition>(types)
-            .Map(marker => Refused(marker, Definition<TypeDefinition>(marker).Bind(definition => definition.Registered(marker).RunSafe().Bind(host => Stored(host, Some(definition.Id), owner)))))
+    internal static Seq<Fin<Type>> Registered(Seq<Hosted> hosted) {
+        Seq<(Type Marker, Fin<(ObjectDefinition Definition, Type Host)> Hosted)> objects = hosted
+            .Choose(static row => row switch {
+                Hosted.Object held => Some((held.Marker, Hosted: held.Host().Bind(static made => Stored(made.Host, Some(made.Definition.Id)).Map(host => (made.Definition, host))))),
+                Hosted.Plugin or Hosted.Data => None,
+            })
             .Strict();
-        Seq<(Type Marker, Fin<(ObjectDefinition Definition, Type Host)> Hosted)> objects = Markers<ObjectDefinition>(types)
-            .Map(marker => (marker, Definition<ObjectDefinition>(marker).Bind(definition => definition.Host(marker).Bind(host => Stored(host, Some(definition.Id), owner)).Map(host => (definition, host)))))
+        return (Seq(Shared(typeof(WidgetPose)), Shared(typeof(GestureAction)))
+                + hosted.Choose(static row => row switch {
+                    Hosted.Data held => Some(Refused(held.Marker, held.Registered.RunSafe().Bind(static made => Stored(made.Host, Some(made.Id))))),
+                    Hosted.Plugin or Hosted.Object => Option<Fin<Type>>.None,
+                })
+                + objects.Map(static row => Refused(row.Marker, row.Hosted.Map(static made => made.Host)))
+                + objects.Choose(static row => row.Hosted.ToOption().Map(made => Refused(row.Marker, Formed(made.Definition, made.Host)))))
             .Strict();
-        Seq<Fin<Type>> rows = (Seq(Stored(typeof(WidgetPose), None, None))
-                + declared
-                + objects.Map(static row => Refused(row.Marker, row.Hosted.Map(static hosted => hosted.Host)))
-                + objects.Choose(static row => row.Hosted.ToOption().Map(hosted => Refused(row.Marker, Formed(hosted.Definition, hosted.Host)))))
-            .Strict();
-        return owner.Map(plugin => Objects(plugin) = [.. Objects(plugin) ?? [], .. (declared + objects.Map(static row => row.Hosted.Map(static hosted => hosted.Host))).Choose(static row => row.ToOption())]).Map(_ => rows).IfNone(rows);
     }
 
-    private static Fin<Type> Stored(Type host, Option<Guid> declared, Option<Plugin> owner)
+    internal static Fin<Type> Shared(Type host)
+        => from id in Identified(host, None)
+           from restorable in Fault.Unless(
+               GrasshopperIO.IO.RegisterRestorableType(host, id) || GrasshopperIO.IO.ResolveType(id) is { } held && GrasshopperIO.IO.TryGetIoId(held, out Guid kept) && kept == id,
+               RhinoReason.Taken,
+               (host, id))
+           select host;
+
+    private static Fin<Type> Stored(Type host, Option<Guid> declared)
+        => from id in Identified(host, declared)
+           from restorable in Fault.Unless(GrasshopperIO.IO.RegisterRestorableType(host, id) || GrasshopperIO.IO.ResolveType(id) == host, RhinoReason.Taken, (host, id))
+           select host;
+
+    private static Fin<Guid> Identified(Type host, Option<Guid> declared)
         => from storable in Fault.Unless(GrasshopperIO.IO.ValidateIStorable(host, out string reason), RhinoReason.Invalid, (host, reason))
            from id in GrasshopperIO.IO.TryGetIoId(host, out Guid stored) && declared.ForAll(wanted => wanted == stored) ? Fin.Succ(stored) : Fault.Of(RhinoReason.Mismatched, (host, declared))
-           from restorable in Fault.Unless(GrasshopperIO.IO.RegisterRestorableType(host, id) || GrasshopperIO.IO.ResolveType(id) == host, RhinoReason.Taken, (host, id))
-           from proxied in Fault.Unless(owner.ForAll(plugin => ObjectProxies.RegisterObject(host, plugin)), RhinoReason.Declined, host)
-           select host;
+           select id;
 
     private static Fin<Type> Formed(ObjectDefinition definition, Type host)
         => (from former in definition.Formerly
@@ -113,20 +155,14 @@ public static class PluginShell {
             .Map(_ => host);
 
     private static Fin<Type> Refused(Type marker, Fin<Type> registered) => registered.MapFail(error => Fault.Of(RhinoReason.Declined, marker, inner: error));
+}
 
-    // --- [DEFINITIONS]
+// --- [SERVICES] ------------------------------------------------------------------------
 
-    private static Seq<Type> Markers<TDefinition>(Seq<Type> types) where TDefinition : notnull
-        => types.Filter(static type => type is { IsAbstract: false, ContainsGenericParameters: false } && type.IsAssignableTo(typeof(IDefined<TDefinition>))).Strict();
+internal sealed class HostedAssembly(Assembly body, Func<Seq<Type>> harvest) : Assembly {
+    private readonly Lazy<Type[]> _types = new(() => [.. harvest()]);
 
-    private static Fin<TDefinition> Definition<TDefinition>(Type marker) where TDefinition : notnull
-        => from declared in Conversions.Required(typeof(PluginShell).GetMethod(nameof(Declared), BindingFlags.NonPublic | BindingFlags.Static), subject: marker)
-           from held in Try.lift(() => declared.MakeGenericMethod(marker, typeof(TDefinition)).Invoke(obj: null, BindingFlags.DoNotWrapExceptions, binder: null, parameters: null, culture: null)).Run()
-           from definition in Conversions.Cast<TDefinition>(held, marker)
-           select definition;
+    public override string? FullName => body.FullName;
 
-    private static TDefinition Declared<TMarker, TDefinition>() where TMarker : IDefined<TDefinition> => TMarker.Definition;
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_objects")]
-    private static extern ref Type[]? Objects(Plugin host);
+    public override Type[] GetExportedTypes() => _types.Value;
 }

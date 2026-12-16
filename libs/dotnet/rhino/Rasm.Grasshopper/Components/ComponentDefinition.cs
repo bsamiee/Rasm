@@ -31,13 +31,13 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
         }
     }
 
-    internal override Fin<Type> Host(Type marker)
+    internal override Fin<Type> Host<TMarker>()
         => Ports(PortSet.Of(Solve)) switch {
-            { Unresolved.IsEmpty: false } ports => Fault.Of(RhinoReason.Missing, marker, inner: Error.Many(ports.Unresolved)),
-            var ports when ports.Inputs.Exists(static port => port.Placement is Placement.Repeated) && ports.Inputs.Exists(static port => port.Placement is Placement.Optional)
-                => Fault.Of(RhinoReason.Unsupported, (marker, typeof(Placement.Repeated), typeof(Placement.Optional))),
-            var ports when ports.Inputs.Exists(static port => port.Placement is Placement.Repeated) => typeof(VariableHost<>).MakeGenericType(marker),
-            _ => typeof(ModularHost<>).MakeGenericType(marker),
+            { Unresolved.IsEmpty: false } ports => Fault.Of(RhinoReason.Missing, typeof(TMarker), inner: Error.Many(ports.Unresolved)),
+            var ports when ports.Inputs.Exists(static port => port.Placement is Placement.Repeated) && ports.Inputs.Exists(static port => port.Placement is Placement.Optional { Hidden: true })
+                => Fault.Of(RhinoReason.Unsupported, (typeof(TMarker), typeof(Placement.Repeated), typeof(Placement.Optional))),
+            var ports when ports.Inputs.Exists(static port => port.Placement is Placement.Repeated) => typeof(VariableHost<TMarker>),
+            _ => typeof(ModularHost<TMarker>),
         };
 }
 

@@ -8,14 +8,12 @@ namespace Rasm.RhinoCommon.Modeling.Intersections;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CurveEventOther {
     public sealed record OnCurve(Interval Domain) : CurveEventOther;
     public sealed record OnSurface(Interval U, Interval V) : CurveEventOther;
     public sealed record OnMesh(int Face) : CurveEventOther;
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CurveEvent {
     public Point3d Point
         => this switch {
@@ -42,7 +40,6 @@ public sealed record CurveEvents(Seq<CurveEvent> Events) {
             .ToFin(Fault.Of(RhinoReason.Missing, (to, within)));
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CurveCrossing {
     public sealed record WithCurve(Curve Other) : CurveCrossing;
     public sealed record WithSelf : CurveCrossing;

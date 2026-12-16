@@ -6,6 +6,7 @@ using Grasshopper2.Doc.Migration;
 using Grasshopper2.Types;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Icon;
+using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Toolbar;
 using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -25,12 +26,12 @@ public abstract record ObjectDefinition(Guid Id) {
     public Func<IDocumentObject, Seq<BarItem>> Rows { get; init; } = static _ => [];
     public Func<IDocumentObject, IO<Unit>> Attached { get; init; } = static _ => IO.pure(unit);
 
-    internal abstract Fin<Type> Host(Type marker);
+    internal abstract Fin<Type> Host<TMarker>() where TMarker : IDefined<ObjectDefinition>;
 
     internal virtual (int Inputs, int Outputs) Sides => (1, 1);
 
     internal Nomen Named(Type marker)
-        => Nomen.IfNone(() => new Grasshopper2.UI.Nomen(
+        => Nomen.IfNone(() => new Nomen(
                 StateShape.Worded(marker.Name),
                 Optional(marker.GetCustomAttribute<DescriptionAttribute>()).Map(static held => held.Description).ValueUnsafe(),
                 section: Optional(marker.Namespace).Bind(static space => toSeq(space.Split('.')).Last).ValueUnsafe()))
@@ -38,6 +39,10 @@ public abstract record ObjectDefinition(Guid Id) {
                 { Chapter.Length: > 0 } named => named,
                 var named => Optional(marker.Assembly.GetCustomAttribute<AssemblyTitleAttribute>()).Map(title => named.WithChapter(title.Title)).IfNone(named),
             };
+
+    internal IAttributes Bodied(Func<IAttributes> inner) => Body.Map(body => (IAttributes)new BodyAttributes(inner(), body)).IfNone(inner);
+
+    internal Unit Panelled(IDocumentObject owner, InputPanel panel, Seq<BarItem> rows) => (rows + Rows(owner)).Iter(row => panel.AddBar(drawCategoryLabels: false, row));
 
     internal IIcon Iconed(Type marker, Func<IIcon> fallback) => Icon.IfNone(() => Optional(AbstractIcon.FromResource($"{marker.Name}.ghicon", marker.Assembly)).IfNone(fallback));
 
@@ -76,13 +81,16 @@ public static class ObjectValue {
                 var tuple when typeof(T).IsEnum => tuple.Get(Element, StringComparison.Ordinal, out int number) ? (T)Enum.ToObject(typeof(T), number) : fallback,
                 var tuple => tuple.Get(Element, StringComparison.Ordinal, out T stored) ? stored : fallback,
             }),
-            value => Optional(owner.Document).Match(
-                Some: document => DocumentEdit.Apply(document, ("Set", nomen.Name),
-                    new DocumentEdit.Change(new ObjectQuery.Ids(owner.InstanceId), new ObjectChange.Stored(key.ToString(), values => Stored(values, key, value)))).Map(static _ => unit),
-                None: () => IO.lift(() => Stored(owner.CustomValues, key, value))),
+            value => Written(owner, key, value, ("Set", nomen.Name), Guid.NewGuid()),
             Some(HostEvent.Of<KeyValueEventArgs>(handler => owner.CustomValues.ValueChanged += handler, handler => owner.CustomValues.ValueChanged -= handler)
                 .Combine(HostEvent.Of<KeyValueEventArgs>(handler => owner.CustomValues.ValueDeleted += handler, handler => owner.CustomValues.ValueDeleted -= handler))
                 .Choose(args => Conversions.Present(StringComparer.OrdinalIgnoreCase.Equals(args.Key, key.ToString()), unit))));
+
+    internal static IO<Unit> Written<T>(IDocumentObject owner, GrasshopperIO.Name key, T value, Grasshopper2.Undo.VerbNoun name, Guid gesture) where T : notnull
+        => Optional(owner.Document).Match(
+            Some: document => DocumentEdit.Apply(document, name,
+                new DocumentEdit.Change(new ObjectQuery.Ids(owner.InstanceId), new ObjectChange.Stored(key.ToString(), values => Stored(values, key, value)) { Gesture = gesture })).Map(static _ => unit),
+            None: () => IO.lift(() => Stored(owner.CustomValues, key, value)));
 
     private static Unit Stored<T>(KeyedValues values, GrasshopperIO.Name key, T value) where T : notnull {
         values.Set(key.ToString(), new NTuple((Element, typeof(T).IsEnum ? Grasshopper2.Data.Garden.IPear(Convert.ToInt32(value, CultureInfo.InvariantCulture)) : Grasshopper2.Data.Garden.Pear(value))));

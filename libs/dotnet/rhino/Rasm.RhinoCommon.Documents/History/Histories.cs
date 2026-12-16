@@ -171,4 +171,12 @@ public static unsafe class Histories {
 
     public static IO<Unit> Replay(RhinoDoc doc)
         => IO.lift(() => Native.Value<byte>(doc.RuntimeSerialNumber, _ => DocumentNative.rasm_rhino_history_replay(doc.RuntimeSerialNumber))).OnMainThread.Map(static _ => unit);
+
+    // --- [PURGES]
+
+    public static IO<(int Purged, Option<int> Hidden)> Purge(RhinoDoc doc, Option<ObjectTarget> objects = default)
+        => objects.Match(
+                Some: target => target.In(doc).Bind(found => IO.lift(() => (Purged: doc.PurgeObjectHistory(found), Hidden: Option<int>.None))),
+                None: () => IO.lift(() => (Purged: doc.PurgeObjectHistory(out int hidden), Hidden: Some(hidden))))
+            .OnMainThread;
 }

@@ -16,7 +16,6 @@ public enum SubDSymmetryCoordinates { Object, World }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SubDEdit : GeometryEdit<SubD> {
 
     // --- [FACES]
@@ -159,7 +158,9 @@ public closed record SubDEdit : GeometryEdit<SubD> {
                 },
             }),
             Weld { Kept: var kept, Dropped: var dropped } weld => IO.lift(Apart(kept, dropped))
-                .Bind(_ => Natively(staged, rasm_rhino_subd_edit_kind.weld, Joined(kept, weld.EdgeTag, weld.Location))),
+                .Bind(_ => Natively(staged, rasm_rhino_subd_edit_kind.weld, new() {
+                    join = new() { first_count = (nuint)kept.Edges.Count, weld_location = weld.Location, edge_tag = (byte)weld.EdgeTag },
+                })),
             Separate => Natively(staged, rasm_rhino_subd_edit_kind.separate, default),
             Merge merge => Natively(staged, rasm_rhino_subd_edit_kind.merge, new() {
                 merge = new() {
@@ -263,9 +264,6 @@ public closed record SubDEdit : GeometryEdit<SubD> {
             }, staged)))
             .Map(added => (Value: staged, Added: added));
 
-    private static rasm_rhino_subd_edit_parameters Joined(SubDChain first, SubDEdgeTag tag, double location = default)
-        => new() { join = new() { first_count = (nuint)first.Edges.Count, weld_location = location, edge_tag = (byte)tag } };
-
     private static Fin<Unit> Apart(SubDChain first, SubDChain second)
         => Fault.Unless(!first.Edges.Exists(row => second.Edges.Exists(other => other.Edge == row.Edge)), RhinoReason.Repeated, (First: first, Second: second));
 
@@ -298,7 +296,6 @@ public closed record SubDEdit : GeometryEdit<SubD> {
         };
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SubDSymmetry {
     public SubDSymmetryCoordinates Coordinates { get; init; }
 

@@ -8,7 +8,6 @@ namespace Rasm.RhinoCommon.Modeling.Placement;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Spacing {
     public Option<Interval> Within { get; init; }
 

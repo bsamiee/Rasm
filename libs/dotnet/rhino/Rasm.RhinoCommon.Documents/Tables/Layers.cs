@@ -32,7 +32,6 @@ public sealed record PlotWeight {
     public double ToHost() => _millimeters;
 }
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record LinetypeRef {
     public sealed record Continuous : LinetypeRef;
 

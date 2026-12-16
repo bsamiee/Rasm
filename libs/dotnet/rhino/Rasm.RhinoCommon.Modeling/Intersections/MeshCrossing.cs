@@ -10,7 +10,6 @@ namespace Rasm.RhinoCommon.Modeling.Intersections;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Sets<T> {
     public sealed record Within(Seq<T> Items) : Sets<T>;
     public sealed record Between(Seq<T> First, Seq<T> Second) : Sets<T>;
