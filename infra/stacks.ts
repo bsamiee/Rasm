@@ -90,13 +90,12 @@ const stacks = Command.make(
             { concurrency: 'unbounded' },
         );
         const localDomain = `${name}.localhost`;
-        const googleProject = `${name}-release`;
         const { stackName, program } = yield* Option.match(appConfig, {
             onNone: () =>
                 isDeploy
                     ? Effect.map(
                           Effect.promise(() => import('#/cloud')),
-                          ({ createCloudResources }) => ({ stackName: name, program: createCloudResources({ description, owner: repository.url[1], name: repository.url[3], googleProject }) }),
+                          ({ createCloudResources }) => ({ stackName: name, program: createCloudResources({ description, owner: repository.url[1], name: repository.url[3], googleProject: `${name}-release` }) }),
                       )
                     : Effect.map(
                           Effect.promise(() => import('#/docker-host')),
@@ -108,7 +107,7 @@ const stacks = Command.make(
                 return yield* isDeploy ? Effect.map(isHeadMerged, (isMerged) => hosting.cloudflareStack(isMerged ? 'production' : 'preview')) : hosting.containerStack(localDomain);
             }),
         });
-        const envVars = yield* isDeploy ? Effect.map(decodeDeployTokens(secrets), ({ DOPPLER_IAC_TOKEN }) => ({ ...secrets, DOPPLER_TOKEN: DOPPLER_IAC_TOKEN, GOOGLE_PROJECT: googleProject })) : localBackend;
+        const envVars = yield* isDeploy ? Effect.map(decodeDeployTokens(secrets), ({ DOPPLER_IAC_TOKEN }) => ({ ...secrets, DOPPLER_TOKEN: DOPPLER_IAC_TOKEN })) : localBackend;
         const services = yield* Effect.context<Effect.Services<typeof program>>().pipe(Effect.provide(ConfigProvider.layerAdd(ConfigProvider.fromUnknown(secrets), { asPrimary: true })));
         const openFailed = StackError.from({ _tag: 'Failed', operation, step: 'open' }, stackName);
         const workspace = yield* Effect.tryPromise({ try: () => automation.LocalWorkspace.create({ workDir: import.meta.dirname, envVars, program: () => Effect.runPromiseWith(services)<Record.ReadonlyRecord<string, unknown>, Effect.Error<typeof program>>(program) }), catch: openFailed });

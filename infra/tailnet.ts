@@ -3,7 +3,7 @@ import { workspaceRoot } from '@nx/devkit';
 import { dynamic, interpolate, jsonStringify } from '@pulumi/pulumi';
 import type { Input } from '@pulumi/pulumi';
 import { Acl, DeviceKey, DnsConfiguration, getDevices, getUsersOutput, Service, TailnetSettings, Webhook } from '@pulumi/tailscale';
-import { Array, Cause, Effect, Order, pipe, Record, Struct } from 'effect';
+import { Array, Cause, Effect, pipe, Record, Struct } from 'effect';
 import type { Inventory } from '#/inventory';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -43,7 +43,6 @@ class ServiceApproval extends dynamic.Resource {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const configureTailnet = Effect.fnUntraced(function* ({ serverTags, tangPort, tailnetServices, repository, webhookUrl }: Pick<Inventory, 'serverTags' | 'tangPort' | 'tailnetServices'> & Readonly<Record<'repository' | 'webhookUrl', string>>) {
-    const serverTagSet = new Set(serverTags);
     const reachers = ['autogroup:member', ...serverTags];
     const { devices = [] } = yield* Effect.tryPromise({ try: () => getDevices({ filters: [{ name: 'tags', values: [...serverTags] }] }), catch: (cause) => new Cause.UnknownError(cause, 'Tailnet devices are unreadable') });
     const nodeIds = Record.fromIterableWith(devices, ({ name, nodeId }) => [name, nodeId]);
@@ -56,12 +55,7 @@ const configureTailnet = Effect.fnUntraced(function* ({ serverTags, tangPort, ta
                 {
                     tagOwners: Record.fromIterableWith(serverTags, (tag) => [tag, []]),
                     autoApprovers: { exitNode: serverTags, services: Record.fromIterableWith(services, ({ svc }) => [svc, serverTags]) },
-                    grants: [
-                        { src: ['autogroup:member'], dst: ['*'], ip: ['*'] },
-                        { src: serverTags, dst: ['*'], ip: ['*'] },
-                        ...Array.match(services, { onEmpty: () => [], onNonEmpty: (declared) => [{ src: reachers, dst: declared.map(Struct.get('svc')), ip: ['*'] }] }),
-                        { src: reachers, dst: serverTags, app: { 'tailscale.com/cap/relay': [] } },
-                    ],
+                    grants: [{ src: reachers, dst: ['*'], ip: ['*'] }, ...Array.match(services, { onEmpty: () => [], onNonEmpty: (declared) => [{ src: reachers, dst: declared.map(Struct.get('svc')), ip: ['*'] }] }), { src: reachers, dst: serverTags, app: { 'tailscale.com/cap/relay': [] } }],
                     ssh: [{ action: 'accept', src: reachers, dst: serverTags, users: ['autogroup:nonroot', 'root'] }],
                     nodeAttrs: [{ target: ['autogroup:member'], attr: ['funnel'] }],
                     tests: ownerLogins.apply((logins) => [
@@ -76,11 +70,7 @@ const configureTailnet = Effect.fnUntraced(function* ({ serverTags, tangPort, ta
         }),
         settings: new TailnetSettings('tailnet', { devicesApprovalOn: false, devicesAutoUpdatesOn: true, httpsEnabled: true, usersApprovalOn: false, aclsExternallyManagedOn: true, aclsExternalLink: `https://github.com/${repository}/blob/HEAD/${relative(workspaceRoot, import.meta.filename)}` }),
         dns: new DnsConfiguration('tailnet', {}, { retainOnDelete: true, aliases: [{ type: 'tailscale:index/dnsPreferences:DnsPreferences' }] }),
-        deviceKeys: Array.sortWith(
-            devices.filter(({ tags, isExternal }) => !isExternal && tags.some((tag) => serverTagSet.has(tag))),
-            Struct.get('name'),
-            Order.String,
-        ).map(({ name, nodeId }) => new DeviceKey(name, { deviceId: nodeId, keyExpiryDisabled: true })),
+        deviceKeys: devices.filter(({ isExternal }) => !isExternal).map(({ name, nodeId }) => new DeviceKey(name, { deviceId: nodeId, keyExpiryDisabled: true })),
         webhook: new Webhook('tailnet', { endpointUrl: webhookUrl, subscriptions: ['categoryTailnetManagement', 'categoryDeviceMisconfigurations'] }),
         services: services.map(({ name, svc, ports, deviceIds }) =>
             pipe(new Service(name, { name: svc, ports: ports.map(([protocol, port]) => `${protocol}${port}`), tags: [...serverTags] }), (service) => ({ service, approvals: deviceIds.map((deviceId) => new ServiceApproval(`${name}-${deviceId}`, { service: service.name, deviceId })) })),

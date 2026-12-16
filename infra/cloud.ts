@@ -43,7 +43,7 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
         ),
     );
     const { zoneId, dnsToken } = configureZone(inventory);
-    const { webhook } = yield* configureTailnet({ serverTags: inventory.serverTags, tangPort: inventory.tangPort, tailnetServices: inventory.tailnetServices, repository: `${owner}/${name}`, webhookUrl: yield* Hosting.findWebhookUrl(secretReferences.TAILSCALE_WEBHOOK_SECRET.item, inventory.domain) });
+    const { webhook } = yield* configureTailnet({ ...inventory, repository: `${owner}/${name}`, webhookUrl: yield* Hosting.findWebhookUrl(secretReferences.TAILSCALE_WEBHOOK_SECRET.item, inventory.domain) });
     const buildCaches = createBuildCaches({ ...inventory, zoneId });
 
     // --- [REPOSITORIES]
