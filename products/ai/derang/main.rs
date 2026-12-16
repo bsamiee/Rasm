@@ -1,15 +1,4 @@
-#![feature(
-    default_field_values,
-    deref_patterns,
-    error_reporter,
-    integer_casts,
-    iter_order_by,
-    lock_value_accessors,
-    nonpoison_mutex,
-    sync_nonpoison,
-    try_blocks_heterogeneous,
-    type_changing_struct_update
-)]
+#![feature(default_field_values, deref_patterns, error_reporter, integer_casts, iter_order_by, lock_value_accessors, nonpoison_mutex, sync_nonpoison, type_changing_struct_update)]
 
 use core::fmt;
 use core::net::SocketAddr;
@@ -215,11 +204,8 @@ fn main() -> ExitCode {
         async |rasm_cli::Invocation { args: Arguments { folder }, .. }, mut signals| {
             let instructions = "program takes the index shown by read threads and defaults to the program that stopped; thread defaults to its stopped thread";
             let settings = Settings { instructions: Some(instructions.to_owned()), always_load: true, .. };
-            let served = try bikeshed Result<(), StdioError> {
-                let hub = Hub::routed(rasm_mcp::implementation!(), settings, async |routers| Derang::build(&routers, folder.clone())).await?;
-                hub.stdio(signals.next().map(drop)).await?;
-            };
-            served.map_err(NEVec::new)
+            let hub = Hub::routed(rasm_mcp::implementation!(), settings, async |routers| Derang::build(&routers, folder)).await.map_err(StdioError::from).map_err(NEVec::new)?;
+            hub.stdio(signals.next().map(drop)).await.map_err(NEVec::new)
         },
     )
 }

@@ -6,6 +6,7 @@ use core::net::{Ipv4Addr, SocketAddr};
 use core::num::NonZero;
 use core::pin::pin;
 use core::time::Duration;
+use core::{iter, mem};
 use std::error::Report;
 use std::io;
 use std::path::PathBuf;
@@ -15,7 +16,7 @@ use std::sync::{Arc, Weak, nonpoison::Mutex};
 #[cfg(target_os = "macos")]
 use block2::RcBlock;
 use camino::{Utf8Path, Utf8PathBuf};
-use futures::future::OptionFuture;
+use futures::future::{self, OptionFuture};
 use futures::stream::FusedStream as _;
 use futures::{SinkExt as _, Stream, StreamExt as _, TryStreamExt as _, stream};
 use itertools::{Either, Itertools as _};
@@ -38,7 +39,8 @@ use tokio_stream::wrappers::IntervalStream;
 use tokio_tungstenite::tungstenite::{self, Message, Utf8Bytes};
 use tokio_tungstenite::{WebSocketStream, accept_async, client_async};
 use tokio_util::sync::CancellationToken;
-use tokio_util::task::TaskTracker;
+
+use crate::dap::decoded;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -57,6 +59,7 @@ pub(crate) enum Entry {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const RELAY: i32 = i32::MAX;
+const DISABLE: i32 = RELAY - 1;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -179,11 +182,11 @@ enum Run {
     Debugged,
 }
 
-#[derive(Debug, Default)]
-struct Connecting {
-    confirmed: bool,
-    selected: Option<u64>,
-    connected: Vec<String>,
+#[derive(Debug)]
+struct Effects {
+    debugger: Vec<Message> = Vec::new(),
+    host: Vec<Message> = Vec::new(),
+    reload: bool = false,
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -198,6 +201,8 @@ pub(crate) enum UxpError {
     Unanswered { limit: Duration, source: time::error::Elapsed },
     #[error("UXP Developer Tools closed the connection")]
     Closed,
+    #[error("UXP session abandoned by its caller")]
+    Abandoned,
     #[error("{action} refused: {error}")]
     Refused { action: &'static str, error: String },
     #[cfg(target_os = "macos")]
@@ -234,66 +239,70 @@ impl DeveloperTools {
 
     async fn connect(&self, #[cfg(target_os = "macos")] owned: &mut Option<Arc<Retained<NSRunningApplication>>>) -> Result<(TcpStream, Boot), UxpError> {
         const PORT: u16 = 14_001;
-        #[cfg(target_os = "macos")]
-        const BUNDLE: &str = "com.adobe.uxp.devtools.app";
         let written = match OptionFuture::from(self.preferences.as_ref().map(fs_err::tokio::read_to_string)).await.transpose() {
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             read => read?,
         };
-        let stated = written.zip(self.preferences.as_ref()).map(|(text, path)| decode::<Preferences>(&path.display().to_string(), &text)).transpose()?;
-        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, stated.and_then(|held| held.port).unwrap_or(PORT)));
+        let preferences = written.zip(self.preferences.as_ref()).map(|(text, path)| decode::<Preferences>(&path.display().to_string(), &text)).transpose()?;
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, preferences.and_then(|held| held.port).unwrap_or(PORT)));
         cfg_select! {
             target_os = "macos" => {
                 let mut launched = self.launched.lock().await;
                 *owned = launched.upgrade();
-                match TcpStream::connect(address).await {
-                    Ok(stream) => Ok((stream, owned.as_ref().map_or(Boot::Running, |_| Boot::Started))),
-                    Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {
-                        let starting = {
-                            let bundle = NSString::from_str(BUNDLE);
-                            NSRunningApplication::runningApplicationsWithBundleIdentifier(&bundle)
-                                .is_empty()
-                                .then(|| try bikeshed Result<_, UxpError> {
-                                    let workspace = NSWorkspace::sharedWorkspace();
-                                    let url = workspace.URLForApplicationWithBundleIdentifier(&bundle).ok_or(UxpError::Uninstalled)?;
-                                    let options = NSWorkspaceOpenConfiguration::configuration();
-                                    options.setActivates(false);
-                                    options.setCreatesNewApplicationInstance(true);
-                                    let (notify, opened) = oneshot::channel();
-                                    let notify = Mutex::new(Some(notify));
-                                    #[expect(unsafe_code, reason = "NSWorkspace completion passes unowned Objective-C pointers")]
-                                    let completed = RcBlock::new(move |application: *mut NSRunningApplication, failure: *mut NSError| {
-                                        let retained = unsafe { Retained::retain(application) }.map(|app| {
-                                            DropGuard::new(app, |app: Retained<NSRunningApplication>| {
-                                                app.terminate();
-                                            })
-                                        });
-                                        let result = retained.ok_or_else(|| UxpError::Unstarted { source: unsafe { Retained::retain(failure) } });
-                                        drop(notify.replace(None).map(|notify| notify.send(result)));
-                                    });
-                                    workspace.openApplicationAtURL_configuration_completionHandler(&url, &options, Some(&completed));
-                                    opened
-                                })
-                                .transpose()?
-                        };
-                        OptionFuture::from(starting.map(async |opened| opened.await.map_err(|oneshot::error::RecvError { .. }| UxpError::Closed)?.map(DropGuard::dismiss)))
-                            .await
-                            .transpose()?
-                            .map(Arc::new)
-                            .into_iter()
-                            .for_each(|app| {
-                                *launched = Arc::downgrade(&app);
-                                *owned = Some(app);
-                            });
-                        let attempts = IntervalStream::new(time::interval(Duration::from_millis(100))).then(|_| TcpStream::connect(address));
-                        let settled = |attempt: &io::Result<TcpStream>| ready(!matches!(attempt, Err(refused) if refused.kind() == io::ErrorKind::ConnectionRefused));
-                        let connected = pin!(attempts.filter(settled)).next().await.ok_or(UxpError::Closed)?;
-                        Ok((connected?, Boot::Started))
-                    }
-                    Err(error) => Err(error.into()),
+                let first = TcpStream::connect(address).await;
+                let refused = first.as_ref().err().is_some_and(|error| error.kind() == io::ErrorKind::ConnectionRefused);
+                let opening = refused.then(Self::start).transpose()?.flatten();
+                let started = OptionFuture::from(opening).await.transpose().map_err(|oneshot::error::RecvError { .. }| UxpError::Closed)?.transpose()?;
+                let app = started.map(DropGuard::dismiss).map(Arc::new);
+                app.iter().for_each(|app| *launched = Arc::downgrade(app));
+                *owned = app.or_else(|| owned.take());
+                let attempts = IntervalStream::new(time::interval(Duration::from_millis(100))).then(|_| TcpStream::connect(address));
+                let mut listening = pin!(attempts.filter(|attempt| ready(!matches!(attempt, Err(error) if error.kind() == io::ErrorKind::ConnectionRefused))));
+                match (first, OptionFuture::from(refused.then(|| listening.next())).await) {
+                    (Ok(stream), _) => Ok((stream, if owned.is_some() { Boot::Started } else { Boot::Running })),
+                    (Err(_), Some(Some(retried))) => Ok((retried?, Boot::Started)),
+                    (Err(_), Some(None)) => Err(UxpError::Closed),
+                    (Err(error), None) => Err(error.into()),
                 }
             }
             _ => Ok((TcpStream::connect(address).await?, Boot::Running)),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn start() -> Result<Option<oneshot::Receiver<Result<DropGuard<Retained<NSRunningApplication>, fn(Retained<NSRunningApplication>)>, UxpError>>>, UxpError> {
+        const BUNDLE: &str = "com.adobe.uxp.devtools.app";
+        let bundle = NSString::from_str(BUNDLE);
+        let workspace = NSWorkspace::sharedWorkspace();
+        let absent = NSRunningApplication::runningApplicationsWithBundleIdentifier(&bundle).is_empty();
+        let url = absent.then(|| workspace.URLForApplicationWithBundleIdentifier(&bundle).ok_or(UxpError::Uninstalled)).transpose()?;
+        let options = NSWorkspaceOpenConfiguration::configuration();
+        options.setActivates(false);
+        options.setCreatesNewApplicationInstance(true);
+        let (notify, opened) = oneshot::channel();
+        let notify = Mutex::new(Some(notify));
+        #[expect(unsafe_code, reason = "NSWorkspace completion passes unowned Objective-C pointers")]
+        let completed = RcBlock::new(move |application: *mut NSRunningApplication, failure: *mut NSError| {
+            let (application, failure) = unsafe { (Retained::retain(application), Retained::retain(failure)) };
+            let quit: fn(Retained<NSRunningApplication>) = |app| _ = app.terminate();
+            let started = application.map(|app| DropGuard::new(app, quit)).ok_or(UxpError::Unstarted { source: failure });
+            drop(notify.replace(None).map(|notify| notify.send(started)));
+        });
+        url.iter().for_each(|url| workspace.openApplicationAtURL_configuration_completionHandler(url, &options, Some(&completed)));
+        Ok(url.map(|_| opened))
+    }
+
+    #[cfg(target_os = "macos")]
+    async fn release(&self, owned: Option<Arc<Retained<NSRunningApplication>>>) {
+        let _exclusive = OptionFuture::from(owned.is_some().then(|| self.launched.lock())).await;
+        let app = owned.and_then(Arc::into_inner);
+        let pid = app.as_ref().and_then(|app| u32::try_from(app.processIdentifier()).ok()).and_then(NonZero::new);
+        match (app.map(|app| (app.terminate(), app)), pid) {
+            (Some((true, _)), Some(pid)) => answered(async { Ok(rasm_process::exited(pid).await?) }).await.unwrap_or_else(report),
+            (Some((_, app)), _) if !app.isTerminated() => {
+                tracing::warn!("UXP Developer Tools refused to quit")
+            }
+            (Some(_) | None, _) => (),
         }
     }
 }
@@ -305,35 +314,32 @@ struct Service {
 }
 
 impl Service {
-    async fn connect(stream: TcpStream, mut wanted: Vec<String>, boot: Boot) -> Result<Self, UxpError> {
+    async fn connect(stream: TcpStream, wanted: &[String], boot: Boot) -> Result<Self, UxpError> {
         let address = stream.peer_addr()?;
         let (mut socket, _) = client_async(format!("ws://{address}/socket/cli"), stream).await?;
-        let mut held = Connecting::default();
-        let client = {
-            let announcements = frames(&mut socket).map_ok(Some).chain(stream::iter([Ok(None)])).try_filter_map(|frame| {
-                ready(match frame {
-                    Some(Frame::DidAddRuntimeClient { id, app }) if wanted.contains(&app.app_id) =>
-                        if held.confirmed {
-                            Ok(Some(id))
-                        } else {
-                            held.selected.get_or_insert(id);
-                            Ok(None)
-                        },
-                    Some(Frame::DidAddRuntimeClient { app, .. }) => {
-                        held.connected.push(app.app_id);
-                        Ok(None)
-                    }
-                    Some(Frame::DidCompleteConnection) if held.selected.is_some() => Ok(held.selected),
-                    Some(Frame::DidCompleteConnection) if boot == Boot::Started => {
-                        held.confirmed = true;
-                        Ok(None)
-                    }
-                    Some(Frame::Reply { .. } | Frame::Other) => Ok(None),
-                    Some(Frame::DidCompleteConnection) | None => Err(UxpError::Host { wanted: core::mem::take(&mut wanted), connected: core::mem::take(&mut held.connected) }),
-                })
-            });
-            pin!(announcements).try_next().await?.ok_or(UxpError::Closed)?
-        };
+        let announced = frames(&mut socket).map_ok(Some).chain(stream::iter([Ok(None)]));
+        let chosen = announced.scan((false, None, Vec::new()), |(confirmed, selected, connected), frame| {
+            ready(Some(match frame {
+                Ok(Some(Frame::DidAddRuntimeClient { id, app })) if *confirmed && wanted.contains(&app.app_id) => Ok(Some(id)),
+                Ok(Some(Frame::DidAddRuntimeClient { id, app })) if wanted.contains(&app.app_id) => {
+                    *selected = selected.or(Some(id));
+                    Ok(None)
+                }
+                Ok(Some(Frame::DidAddRuntimeClient { app, .. })) => {
+                    connected.push(app.app_id);
+                    Ok(None)
+                }
+                Ok(Some(Frame::DidCompleteConnection)) if selected.is_some() => Ok(*selected),
+                Ok(Some(Frame::DidCompleteConnection)) if boot == Boot::Started => {
+                    *confirmed = true;
+                    Ok(None)
+                }
+                Ok(Some(Frame::Reply { .. } | Frame::Other)) => Ok(None),
+                Ok(Some(Frame::DidCompleteConnection) | None) => Err(UxpError::Host { wanted: wanted.to_vec(), connected: mem::take(connected) }),
+                Err(error) => Err(error),
+            }))
+        });
+        let client = chosen.try_filter_map(|client| ready(Ok(client))).try_next().await?.ok_or(UxpError::Closed)?;
         Ok(Self { socket, client, requests: 0 })
     }
 
@@ -342,13 +348,16 @@ impl Service {
         self.requests = self.requests.strict_add(1);
         let asked = self.requests;
         self.socket.send(text(&json!({ "command": "proxy", "clientId": self.client, "requestId": asked, "message": Plugin { action, fields } }))).await?;
-        let replies = frames(&mut self.socket).try_filter_map(|frame| {
-            ready(Ok(match frame {
-                Frame::Reply { request_id, error, answer } if request_id == asked => Some((error, answer)),
-                Frame::DidAddRuntimeClient { .. } | Frame::DidCompleteConnection | Frame::Reply { .. } | Frame::Other => None,
-            }))
-        });
-        let (error, answer) = pin!(replies).try_next().await?.ok_or(UxpError::Closed)?;
+        let replied = frames(&mut self.socket)
+            .try_filter_map(|frame| {
+                ready(Ok(match frame {
+                    Frame::Reply { request_id, error, answer } if request_id == asked => Some((error, answer)),
+                    Frame::DidAddRuntimeClient { .. } | Frame::DidCompleteConnection | Frame::Reply { .. } | Frame::Other => None,
+                }))
+            })
+            .try_next()
+            .await?;
+        let (error, answer) = replied.ok_or(UxpError::Closed)?;
         error.is_empty().ok_or_else(|| UxpError::Refused { action, error })?;
         serde_path_to_error::deserialize(Value::Object(answer)).map_err(|source| UxpError::Decoded { subject: action.to_owned(), source })
     }
@@ -357,6 +366,8 @@ impl Service {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn text(message: &Value) -> Message { Message::text(message.to_string()) }
+
+fn command(method: &str, params: &Value) -> Message { text(&json!({ "id": RELAY, "method": method, "params": params })) }
 
 async fn answered<T>(waiting: impl Future<Output = Result<T, UxpError>>) -> Result<T, UxpError> {
     const ANSWERED: Duration = Duration::from_secs(20);
@@ -369,11 +380,7 @@ fn report(error: UxpError) {
 
 fn decode<T>(subject: &str, text: &str) -> Result<T, UxpError>
 where T: DeserializeOwned {
-    let mut input = serde_json::Deserializer::from_str(text);
-    let mut track = serde_path_to_error::Track::new();
-    T::deserialize(serde_path_to_error::Deserializer::new(&mut input, &mut track))
-        .and_then(|value| input.end().map(|()| value))
-        .map_err(|source| UxpError::Decoded { subject: subject.to_owned(), source: serde_path_to_error::Error::new(track.path(), source) })
+    decoded(text.as_bytes()).map_err(|source| UxpError::Decoded { subject: subject.to_owned(), source })
 }
 
 fn texts(socket: impl Stream<Item = Result<Message, tungstenite::Error>> + Unpin) -> impl Stream<Item = Result<Utf8Bytes, UxpError>> + Unpin {
@@ -387,199 +394,150 @@ fn texts(socket: impl Stream<Item = Result<Message, tungstenite::Error>> + Unpin
 
 fn frames(socket: &mut WebSocketStream<TcpStream>) -> impl Stream<Item = Result<Frame, UxpError>> + Unpin { texts(socket).and_then(|text| ready(decode("UXP Developer Tools frame", &text))) }
 
+fn inspected(socket: impl Stream<Item = Result<Message, tungstenite::Error>> + Unpin) -> impl Stream<Item = Result<(Utf8Bytes, Inspected), UxpError>> + Unpin {
+    texts(socket).and_then(|raw| ready(decode("DevTools protocol message", &raw).map(|inspected| (raw, inspected))))
+}
+
 pub(crate) fn script_host(target: &Utf8Path) -> Entry {
     let app = [("idjs", "ID"), ("psjs", "PS")].into_iter().find_map(|(extension, app)| (target.extension() == Some(extension)).then_some(app));
     let script = app.zip(target.parent()).zip(target.file_name()).map(|((app, folder), name)| Entry::Script { app, folder: folder.to_owned(), name: name.to_owned() });
     script.unwrap_or(Entry::Plugin)
 }
 
-pub(crate) async fn attach(target: &Utf8Path, tracker: &TaskTracker, spawned: &TaskTracker, tools: &DeveloperTools) -> Result<SocketAddr, UxpError> {
-    let request = |method: &str, params: &Value| text(&json!({ "id": RELAY, "method": method, "params": params }));
-    let entry = script_host(target);
-    let (action, wanted, fields) = match &entry {
-        Entry::Script { app, folder, name } => ("runScript", vec![(*app).to_owned()], json!({ "params": { "provider": { "type": "disk", "path": folder }, "fileName": name, "userArgs": [] } })),
-        Entry::Plugin => {
-            let path = target.join("manifest.json");
-            let Manifest { host } = decode(path.as_str(), &fs_err::tokio::read_to_string(&path).await?)?;
-            ("load", host.into_iter().map(|host| host.app).collect(), json!({ "params": { "provider": { "type": "disk", "path": target } }, "breakOnStart": false }))
-        }
-    };
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-    let served = listener.local_addr()?;
-    let (notify, pending) = oneshot::channel();
-    let tools = tools.clone();
-    drop(tracker.spawn(spawned.track_future(async move {
-        let mut opened = Some(notify);
-        #[cfg(target_os = "macos")]
-        let mut owned = None;
-        let run = async {
-            let (mut service, session) = answered(async {
+pub(crate) async fn attach(target: Utf8PathBuf, tools: DeveloperTools, opened: oneshot::Sender<Result<SocketAddr, UxpError>>) {
+    let entry = script_host(&target);
+    let reload = CancellationToken::new();
+    #[cfg(target_os = "macos")]
+    let mut owned = None;
+    let (mut loaded, mut debugged, mut waiting) = (None, None, Some(opened));
+    let drain = async |socket: &mut WebSocketStream<TcpStream>| frames(socket).try_for_each(|_| ready(Ok(()))).await;
+    let resume = || command("Debugger.resume", &json!({}));
+    let answer = |id: Option<i32>| text(&json!({ "id": id, "result": {} }));
+    let finished = || stream::iter([Ok(None)]);
+    let run = async {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let (enable, release) = (command("Debugger.enable", &json!({})), command("Runtime.runIfWaitingForDebugger", &json!({})));
+        let (action, wanted, fields, start, reloads) = match &entry {
+            Entry::Script { app, folder, name } =>
+                ("runScript", vec![(*app).to_owned()], json!({ "params": { "provider": { "type": "disk", "path": folder }, "fileName": name, "userArgs": [] } }), vec![enable, release], false),
+            Entry::Plugin => {
+                let path = target.join("manifest.json");
+                let Manifest { host } = decode(path.as_str(), &fs_err::tokio::read_to_string(&path).await?)?;
+                let instrumented = command("Debugger.setInstrumentationBreakpoint", &json!({ "instrumentation": "beforeScriptWithSourceMapExecution" }));
+                let fields = json!({ "params": { "provider": { "type": "disk", "path": target } }, "breakOnStart": false });
+                ("load", host.into_iter().map(|host| host.app).collect(), fields, vec![release, enable, instrumented], true)
+            }
+        };
+        let (service, session) = loaded.insert(
+            answered(async {
                 let (stream, boot) = cfg_select! {
                     target_os = "macos" => tools.connect(&mut owned).await?,
                     _ => tools.connect().await?,
                 };
-                let mut service = Service::connect(stream, wanted, boot).await?;
+                let mut service = Service::connect(stream, &wanted, boot).await?;
                 let Loaded { plugin_session_id } = service.request(action, fields).await?;
                 Ok((service, plugin_session_id))
             })
-            .await?;
-            let (running, session) = match answered(async {
+            .await?,
+        );
+        let runtime = debugged.insert(
+            answered(async {
                 let Debugged { wsdebug_url } = service.request("debug", json!({ "pluginSessionId": session })).await?;
                 let stream = TcpStream::connect(service.socket.get_ref().peer_addr()?).await?;
-                client_async(wsdebug_url.replacen("ws=", "ws://", 1), stream).await.map(|(host, _)| host).map_err(UxpError::from)
+                Ok(client_async(wsdebug_url.replacen("ws=", "ws://", 1), stream).await?.0)
             })
-            .await
-            {
-                Err(error) => (Err(error), session),
-                Ok(mut runtime_socket) => {
-                    let reload = CancellationToken::new();
-                    let (running, session) = {
-                        let (enable, release) = (request("Debugger.enable", &json!({})), request("Runtime.runIfWaitingForDebugger", &json!({})));
-                        let instrumented = request("Debugger.setInstrumentationBreakpoint", &json!({ "instrumentation": "beforeScriptWithSourceMapExecution" }));
-                        let (start, reloading) = match entry {
-                            Entry::Plugin => (vec![release, enable, instrumented], Some(&reload)),
-                            Entry::Script { .. } => (vec![enable, release], None),
-                        };
-                        match answered(async { Ok(runtime_socket.send_all(&mut stream::iter(start).map(Ok)).await?) }).await {
-                            Ok(()) if opened.take().is_some_and(|ready| ready.send(Ok(())).is_ok()) => {
-                                let mut relaying = pin!(async {
-                                    let debugger_socket = answered(async {
-                                        let (stream, _) = listener.accept().await?;
-                                        Ok(accept_async(stream).await?)
-                                    })
-                                    .await?;
-                                    let ((host_sink, host_source), (debugger_sink, debugger_source)) = ((&mut runtime_socket).split::<Message>(), debugger_socket.split::<Message>());
-                                    let ended = || stream::iter([Ok(None)]);
-                                    let heard = stream::select(
-                                        texts(host_source).map_ok(|message| Some(Either::Left(message))).chain(ended()),
-                                        texts(debugger_source).map_ok(|message| Some(Either::Right(message))).chain(ended()),
-                                    );
-                                    let heard = tokio_stream::StreamExt::map_while(heard, Result::transpose);
-                                    let held = Run::Held { events: Vec::new(), entered: false };
-                                    heard
-                                        .try_fold((held, host_sink, debugger_sink), async |(run, mut host, mut debugger), incoming| {
-                                            let decoded = incoming.map(|raw| decode::<Inspected>("DevTools protocol message", &raw).map(|inspected| (raw, inspected))).factor_err()?;
-                                            let run = match decoded {
-                                                Either::Left((message, inspected)) => {
-                                                    let paused_on_entry = matches!(inspected, Inspected { method: Method::Paused, params: Params { reason: Reason::Instrumentation }, .. });
-                                                    match (run, inspected) {
-                                                        (Run::Held { events, entered }, Inspected { id: Some(RELAY), .. }) => Run::Held { events, entered: entered || paused_on_entry },
-                                                        (run @ (Run::Replaced | Run::Debugged), Inspected { id: Some(RELAY), .. })
-                                                        | (run @ Run::Replaced, Inspected { method: Method::Resumed, .. }) => run,
-                                                        (Run::Held { mut events, entered }, Inspected { method: Method::ScriptParsed | Method::Paused | Method::Resumed, .. }) => {
-                                                            events.push(message);
-                                                            Run::Held { events, entered: entered || paused_on_entry }
-                                                        }
-                                                        (Run::Replaced, Inspected { method: Method::Paused, .. }) => {
-                                                            host.send(request("Debugger.resume", &json!({}))).await?;
-                                                            Run::Replaced
-                                                        }
-                                                        (Run::Replaced, Inspected { method: Method::ExecutionContextDestroyed, .. }) => Run::Debugged,
-                                                        (run @ (Run::Held { .. } | Run::Replaced | Run::Debugged), Inspected { .. }) => {
-                                                            debugger.send(Message::Text(message)).await?;
-                                                            run
-                                                        }
-                                                    }
-                                                }
-                                                Either::Right((_, Inspected { id, method: Method::RunIfWaitingForDebugger, .. })) => {
-                                                    debugger.send(text(&json!({ "id": id, "result": {} }))).await?;
-                                                    match (run, reloading) {
-                                                        (Run::Held { entered: false, .. }, Some(restart)) => {
-                                                            host.send(request("Debugger.resume", &json!({}))).await?;
-                                                            restart.cancel();
-                                                            Run::Replaced
-                                                        }
-                                                        (Run::Held { events, .. }, _) => {
-                                                            debugger.send_all(&mut stream::iter(events).map(|event| Ok(Message::Text(event)))).await?;
-                                                            Run::Debugged
-                                                        }
-                                                        (Run::Replaced | Run::Debugged, _) => Run::Debugged,
-                                                    }
-                                                }
-                                                Either::Right((message, Inspected { .. })) => {
-                                                    host.send(Message::Text(message)).await?;
-                                                    run
-                                                }
-                                            };
-                                            Ok((run, host, debugger))
-                                        })
-                                        .await
-                                        .map(drop)
-                                });
-                                let drain = async |socket: &mut WebSocketStream<TcpStream>| frames(socket).try_for_each(|_| ready(Ok(()))).await;
-                                match tokio::select! {
-                                    ended = &mut relaying => Either::Left(ended),
-                                    drained = reload.run_until_cancelled(drain(&mut service.socket)) => Either::Right(drained),
-                                } {
-                                    Either::Left(ended) | Either::Right(Some(ended)) => (ended, session),
-                                    Either::Right(None) => {
-                                        let (loaded, ended) = {
-                                            let mut loading = pin!(answered(service.request::<Loaded>("reload", json!({ "pluginSessionId": session }))));
-                                            tokio::select! {
-                                                loaded = &mut loading => (loaded, None),
-                                                ended = &mut relaying => (loading.await, Some(ended)),
-                                            }
-                                        };
-                                        match (loaded, ended) {
-                                            (Ok(Loaded { plugin_session_id }), Some(disconnected)) => (disconnected, plugin_session_id),
-                                            (Ok(Loaded { plugin_session_id }), None) => (
-                                                tokio::select! {
-                                                    disconnected = &mut relaying => disconnected,
-                                                    closed = drain(&mut service.socket) => closed,
-                                                },
-                                                plugin_session_id,
-                                            ),
-                                            (Err(error), ended) => (ended.and_then(Result::err).map_or(Err(error), Err), session),
-                                        }
-                                    }
-                                }
-                            }
-                            ended => (ended, session),
-                        }
-                    };
-                    OptionFuture::from((!runtime_socket.is_terminated()).then(|| {
-                        answered(async move {
-                            const DISABLE: i32 = RELAY - 1;
-                            runtime_socket.send(text(&json!({ "id": DISABLE, "method": "Debugger.disable" }))).await?;
-                            let answers = texts(&mut runtime_socket)
-                                .try_filter_map(|message| ready(decode::<Inspected>("DevTools protocol message", &message).map(|answer| (answer.id == Some(DISABLE)).then_some(answer))));
-                            let answer = pin!(answers).try_next().await?.ok_or(UxpError::Closed)?;
-                            answer.error.map_or(Ok(()), |error| Err(UxpError::Disable { message: error.message }))?;
-                            Ok(runtime_socket.close(None).await?)
-                        })
-                    }))
-                    .await
-                    .transpose()
-                    .map_or_else(report, drop);
-                    (running, session)
+            .await?,
+        );
+        answered(async { Ok(runtime.send_all(&mut stream::iter(start).map(Ok)).await?) }).await?;
+        let served = listener.local_addr()?;
+        waiting.take().is_some_and(|sender| sender.send(Ok(served)).is_ok()).ok_or(UxpError::Abandoned)?;
+        let attached = tokio::select! {
+            accepted = answered(async { Ok(accept_async(listener.accept().await?.0).await?) }) => accepted,
+            drained = drain(&mut service.socket) => drained.and(Err(UxpError::Closed)),
+        }?;
+        let ((to_host, from_host), (to_debugger, from_debugger)) = (runtime.split::<Message>(), attached.split::<Message>());
+        let heard = stream::select(
+            inspected(from_host).map_ok(|message| Some(Either::Left(message))).chain(finished()),
+            inspected(from_debugger).map_ok(|message| Some(Either::Right(message))).chain(finished()),
+        );
+        let held = (Run::Held { events: Vec::new(), entered: false }, to_host, to_debugger);
+        let mut relaying = pin!(tokio_stream::StreamExt::map_while(heard, Result::transpose).try_fold(held, |(run, mut host, mut debugger), event| {
+            let (next, effects) = match (run, event) {
+                (run @ (Run::Held { .. } | Run::Replaced | Run::Debugged), Either::Left((_, Inspected { id: Some(RELAY), .. })))
+                | (run @ Run::Replaced, Either::Left((_, Inspected { method: Method::Resumed, .. }))) => (run, Effects { .. }),
+                (
+                    Run::Held { mut events, entered },
+                    Either::Left((message, Inspected { method: method @ (Method::ScriptParsed | Method::Paused | Method::Resumed), params: Params { reason }, .. })),
+                ) => {
+                    events.push(message);
+                    (Run::Held { events, entered: entered || matches!((method, reason), (Method::Paused, Reason::Instrumentation)) }, Effects { .. })
                 }
+                (Run::Replaced, Either::Left((_, Inspected { method: Method::Paused, .. }))) => (Run::Replaced, Effects { host: vec![resume()], .. }),
+                (Run::Replaced, Either::Left((_, Inspected { method: Method::ExecutionContextDestroyed, .. }))) => (Run::Debugged, Effects { .. }),
+                (run @ Run::Held { .. }, Either::Left((message, Inspected { method: Method::RunIfWaitingForDebugger | Method::ExecutionContextDestroyed | Method::Other, .. })))
+                | (run @ Run::Replaced, Either::Left((message, Inspected { method: Method::RunIfWaitingForDebugger | Method::ScriptParsed | Method::Other, .. })))
+                | (
+                    run @ Run::Debugged,
+                    Either::Left((
+                        message,
+                        Inspected { method: Method::RunIfWaitingForDebugger | Method::ExecutionContextDestroyed | Method::ScriptParsed | Method::Paused | Method::Resumed | Method::Other, .. },
+                    )),
+                ) => (run, Effects { debugger: vec![Message::Text(message)], .. }),
+                (Run::Held { entered: false, .. }, Either::Right((_, Inspected { id, method: Method::RunIfWaitingForDebugger, .. }))) if reloads =>
+                    (Run::Replaced, Effects { debugger: vec![answer(id)], host: vec![resume()], reload: true }),
+                (Run::Held { events, .. }, Either::Right((_, Inspected { id, method: Method::RunIfWaitingForDebugger, .. }))) =>
+                    (Run::Debugged, Effects { debugger: iter::chain([answer(id)], events.into_iter().map(Message::Text)).collect(), .. }),
+                (Run::Replaced | Run::Debugged, Either::Right((_, Inspected { id, method: Method::RunIfWaitingForDebugger, .. }))) => (Run::Debugged, Effects { debugger: vec![answer(id)], .. }),
+                (
+                    run @ (Run::Held { .. } | Run::Replaced | Run::Debugged),
+                    Either::Right((message, Inspected { method: Method::ExecutionContextDestroyed | Method::ScriptParsed | Method::Paused | Method::Resumed | Method::Other, .. })),
+                ) => (run, Effects { host: vec![Message::Text(message)], .. }),
             };
-            match entry {
-                Entry::Plugin => answered(service.request::<IgnoredAny>("unload", json!({ "pluginSessionId": session }))).await.map_or_else(report, drop),
-                Entry::Script { .. } => (),
+            let cancelled = effects.reload.then_some(&reload);
+            async move {
+                let (debugger_sent, host_sent) = future::join(debugger.send_all(&mut stream::iter(effects.debugger).map(Ok)), host.send_all(&mut stream::iter(effects.host).map(Ok))).await;
+                let sent = debugger_sent.and(host_sent).map_err(UxpError::from);
+                sent.as_ref().ok().and(cancelled).into_iter().for_each(CancellationToken::cancel);
+                sent.and(Ok((next, host, debugger)))
             }
-            running
+        }));
+        let interrupted = tokio::select! {
+            ended = &mut relaying => Some(ended.map(drop)),
+            drained = reload.run_until_cancelled(drain(&mut service.socket)) => drained,
+        };
+        let reloading = interrupted.is_none().then(|| future::select(Box::pin(answered(service.request::<Loaded>("reload", json!({ "pluginSessionId": session })))), relaying.as_mut()));
+        let (replaced, ended) = match OptionFuture::from(reloading).await {
+            None => (None, interrupted),
+            Some(future::Either::Left((replaced, _))) => (Some(replaced), None),
+            Some(future::Either::Right((ended, loading))) => (Some(loading.await), Some(ended.map(drop))),
+        };
+        match (replaced.transpose().map(|replaced| replaced.map(|Loaded { plugin_session_id }| *session = plugin_session_id)), ended) {
+            (Ok(_), Some(ended)) => ended,
+            (Ok(_), None) => tokio::select! {
+                disconnected = &mut relaying => disconnected.map(drop),
+                closed = drain(&mut service.socket) => closed,
+            },
+            (Err(error), ended) => ended.and_then(Result::err).map_or(Err(error), Err),
         }
-        .await;
-        #[cfg(target_os = "macos")]
-        {
-            let _exclusive = OptionFuture::from(owned.is_some().then(|| tools.launched.lock())).await;
-            let app = owned.and_then(Arc::into_inner);
-            let pid = app.as_ref().and_then(|app| u32::try_from(app.processIdentifier()).ok()).and_then(NonZero::new);
-            match (app.map(|app| (app.terminate(), app)), pid) {
-                (Some((true, _)), Some(pid)) => answered(async { Ok(rasm_process::exited(pid).await?) }).await.unwrap_or_else(report),
-                (Some((_, app)), _) if !app.isTerminated() => {
-                    tracing::warn!("UXP Developer Tools refused to quit")
-                }
-                (Some(_) | None, _) => {}
-            }
-        }
-        match (run, opened) {
-            (Err(error), Some(ready)) => ready.send(Err(error)).err().and_then(Result::err).into_iter().for_each(report),
-            (Err(error), None) => report(error),
-            (Ok(()), _) => (),
-        }
-    })));
-    pending.await.map_err(|oneshot::error::RecvError { .. }| UxpError::Closed)??;
-    Ok(served)
+    }
+    .await;
+    let disabled = OptionFuture::from(debugged.as_mut().filter(|runtime| !runtime.is_terminated()).map(|runtime| {
+        answered(async move {
+            runtime.send(text(&json!({ "id": DISABLE, "method": "Debugger.disable" }))).await?;
+            let (_, disabling) = inspected(&mut *runtime).try_filter(|(_, reply)| ready(reply.id == Some(DISABLE))).try_next().await?.ok_or(UxpError::Closed)?;
+            disabling.error.map_or(Ok(()), |error| Err(UxpError::Disable { message: error.message }))?;
+            Ok(runtime.close(None).await?)
+        })
+    }))
+    .await;
+    let unloading = loaded.as_mut().filter(|_| entry == Entry::Plugin);
+    let unloaded = OptionFuture::from(unloading.map(|(service, session)| answered(service.request::<IgnoredAny>("unload", json!({ "pluginSessionId": session }))))).await;
+    iter::chain(disabled, unloaded.map(|outcome| outcome.map(drop))).filter_map(Result::err).for_each(report);
+    #[cfg(target_os = "macos")]
+    tools.release(owned).await;
+    match (run, waiting) {
+        (Err(error), Some(sender)) => sender.send(Err(error)).err().and_then(Result::err).into_iter().for_each(report),
+        (Err(error), None) => report(error),
+        (Ok(()), _) => (),
+    }
 }
