@@ -9,7 +9,7 @@ namespace Rasm.UI.Editing.Properties;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public abstract record Property<TState>(Key Key, string Name) where TState : notnull {
-    internal static Seq<Property<TState>> Leaves { get; } = Property.Leaves<TState>(StateShape.Of<TState>(), []);
+    internal static Seq<Property<TState>> Leaves { get; } = Property.Leaves<TState>(StateShape.Of<TState>(), [], []);
 
     public Option<string> Help { get; init; }
 
@@ -137,13 +137,13 @@ public static class Property {
 
     internal static Key Keyed(LambdaExpression member) => Keyed(Chain(member.Body));
 
-    internal static Seq<Property<TState>> Leaves<TState>(StateShape shape, Seq<MemberInfo> chain) where TState : notnull
+    internal static Seq<Property<TState>> Leaves<TState>(StateShape shape, Seq<MemberInfo> chain, HashSet<Type> opened) where TState : notnull
         => shape switch {
-            StateShape.Record { Members: var members } => members.Bind(member => member.Info.ToSeq().Bind(info => member.Shape switch {
-                StateShape.Record => Leaves<TState>(member.Shape, chain.Add(info)),
+            StateShape.Record { Members: var members } when !opened.Contains(shape.Type) => members.Bind(member => member.Info.ToSeq().Bind(info => member.Shape switch {
+                StateShape.Record => Leaves<TState>(member.Shape, chain.Add(info), opened.TryAdd(shape.Type)),
                 StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => [member.Shape.Read(new Leaf<TState>(chain.Add(info)))],
             })),
-            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => [],
+            StateShape.Record or StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => [],
         };
 
     // --- [CHAINS]

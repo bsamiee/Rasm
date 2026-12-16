@@ -25,6 +25,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
     public Option<Key> Labels { get; init; }
     public Arrangement Arrangement { get; init; } = new Arrangement.Form();
     public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
+    internal HashSet<Type> Within { get; init; } = [typeof(TState)];
 
     // --- [DRAWING]
 
@@ -112,7 +113,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
         CultureInfo culture = context.Format.Culture;
         Key key = field.Property.Key;
         string name = field.Name.IfNone(field.Property.Name);
-        View read = field.Read(new FormReader<TState>(State) { Layout = Layout, Relaid = Relaid, Pictures = Pictures });
+        View read = field.Read(new FormReader<TState>(State) { Layout = Layout, Relaid = Relaid, Pictures = Pictures, Within = Within });
         View control = read is Form<TState> nested ? nested with { Filter = Filter, Labels = shared } : read;
         View held = Quieted(control with {
             Behavior = control.Behavior with {
@@ -171,6 +172,7 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
     public Option<SessionLayout> Layout { get; init; }
     public Func<Func<SessionLayout, SessionLayout>, IO<Unit>> Relaid { get; init; } = static _ => IO.pure(unit);
     public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
+    public HashSet<Type> Within { get; init; }
 
     // --- [FIELDS]
 
@@ -243,19 +245,34 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
             StateShape.Choice => new Choice<T>(new Chosen<T>.One(bound)) { Form = form, Arrangement = field.Arrangement, Face = face, Query = Query(bound.Key), Pictures = Pictures },
             StateShape.Sequence { Element: StateShape.Choice item } when typeof(T).IsGenericType && typeof(T).GetGenericTypeDefinition() == typeof(HashSet<>)
                 => item.Read(new Many<T>(bound, form, field.Arrangement, Query(bound.Key), Pictures)),
-            StateShape.Record or StateShape.Cases or StateShape.Maybe or StateShape.Sequence => Nested(field, form.Exists(static held => held == ControlForm.Summary)),
-            StateShape.Value => new Reading<T>(bound),
+            StateShape.Maybe maybe => maybe.Inner.Read(new Present<T>(bound, form.IfNone(ControlForm.Lever), maybe.Instance)),
+            StateShape.Record or StateShape.Cases or StateShape.Sequence when !Within.Contains(typeof(T)) && Group<T>.s_opened.Value is { IsEmpty: false } opened
+                => Nested(field, opened, form.Exists(static held => held == ControlForm.Summary)),
+            StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence => new Reading<T>(bound),
         };
 
-    private Form<TState> Nested<T>(Field<TState, T> field, bool summary) where T : notnull {
-        Seq<Group<TState>> groups = Group.Derived<T>().Map(group => group.Under(
+    private Form<TState> Nested<T>(Field<TState, T> field, Seq<Group<T>> opened, bool summary) where T : notnull {
+        Seq<Group<TState>> groups = opened.Map(group => group.Under(
             field.Member.Read,
             field.Member.Write.IfNone(() => (_, _) => Fault.Of(UIReason.Derived, field.Member.Key)))).Strict();
         return new Form<TState>(State, summary ? [new Group<TState>(groups.Map(static group => (Row<TState>)group)) { Name = field.Member.Name, Help = field.Member.Help, Folded = true }] : groups) {
             Layout = Layout.IfNone(() => new SessionLayout(field.Member.Key)),
             Relaid = Relaid,
             Pictures = Pictures,
+            Within = Within.TryAdd(typeof(T)),
         };
+    }
+
+    private sealed record Present<T>(Bound<T> Value, ControlForm Control, Option<object> Instance) : IShapeReader<View> where T : notnull {
+        public View Read<TInner>() where TInner : notnull
+            => (Value, Instance.Bind(static seed => seed is TInner made ? Some(Some(made)) : None)) switch {
+                (Bound<Option<TInner>> held, var seed) => new Toggle(Form.Focused(held, held.Key, held.Name, static value => Some(value.IsSome), (value, on) => (on, value.IsSome) switch {
+                    (false, _) => Option<TInner>.None,
+                    (true, true) => value,
+                    (true, false) => seed.ToFin(Fault.Of(UIReason.Missing, typeof(TInner))),
+                })) { Form = Control },
+                _ => new Reading<T>(Value),
+            };
     }
 
     private sealed record Many<T>(Bound<T> Values, Option<ControlForm> Form, Option<Arrangement> Arrangement, Option<Bound<string>> Query, Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures)

@@ -198,6 +198,11 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
 
     private static readonly ParameterExpression s_state = Expression.Parameter(typeof(TState));
     internal static readonly Lazy<Seq<Group<TState>>> s_shaped = new(static () => Grouped(StateShape.Of<TState>()));
+    internal static readonly Lazy<Seq<Group<TState>>> s_opened = new(static () => StateShape.Of<TState>() switch {
+        StateShape.Record => s_shaped.Value,
+        (StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Maybe) and var shape
+            => Seq(new Group<TState>(Expanded(shape, []))).Filter(static group => !group.Rows.IsEmpty),
+    });
 
     // --- [STATE]
 

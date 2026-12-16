@@ -63,7 +63,8 @@ public closed partial record StateShape {
 
     private static StateShape Shaped(Type type)
         => type switch {
-            { IsGenericType: true } held when held.GetGenericTypeDefinition() == typeof(Option<>) => new Maybe(Of(held.GetGenericArguments()[0])) { Type = type },
+            { IsGenericType: true } held when held.GetGenericTypeDefinition() == typeof(Option<>)
+                => new Maybe(Of(held.GetGenericArguments()[0])) { Type = type, Instance = Instanced(held.GetGenericArguments()[0]) },
             { } items when Enumerated(items) => Chosen(items),
             { } quantity when quantity.IsAssignableTo(typeof(UnitsNet.IQuantity))
                 => new Value(new Dimension.Physical(UnitsNet.UnitsNetSetup.Default.Quantities.GetQuantityInfo(quantity).BaseUnitInfo.Value)) { Type = type },
@@ -74,7 +75,7 @@ public closed partial record StateShape {
 
     private static StateShape Kinded(Type type, ITypeShape? shape)
         => shape switch {
-            IOptionalTypeShape { ElementType.Type: var element } => new Maybe(Of(element)) { Type = type },
+            IOptionalTypeShape { ElementType.Type: var element } => new Maybe(Of(element)) { Type = type, Instance = Instanced(element) },
             IEnumTypeShape => Chosen(type),
             IEnumerableTypeShape { ElementType.Type: var element } => new Sequence(Of(element)) { Type = type },
             IDictionaryTypeShape { ValueType.Type: var element } => new Sequence(Of(element)) { Type = type },
@@ -334,7 +335,9 @@ public closed partial record StateShape {
 
     public sealed record Sequence(StateShape Element) : StateShape;
 
-    public sealed record Maybe(StateShape Inner) : StateShape;
+    public sealed record Maybe(StateShape Inner) : StateShape {
+        public Option<object> Instance { get; internal init; }
+    }
 }
 
 public sealed record StateMember(Key Key, string Name, StateShape Shape) {

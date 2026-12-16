@@ -53,7 +53,7 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     public Option<WidgetPart> Group { get; init; }
     public Option<(Scalar Count, ScalarPoint Offset, Scalar Rotation)> Repeat { get; init; }
     public bool Enabled { get; init; } = true;
-    internal WidgetPart Origin { get => field ?? this; init; }
+    internal object Identity { get; } = new();
 
     public Scalar In(WidgetStyleState state) => new Scalar.State(this).Is((int)state.Lowered);
 

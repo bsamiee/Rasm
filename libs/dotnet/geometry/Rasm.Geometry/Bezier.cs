@@ -40,9 +40,13 @@ public sealed record HermiteSpline {
             }).As();
 }
 
-[ValueObject<double>(SkipFactoryMethods = true)]
+[ValueObject<double>]
+[ValidationError<Fault<GeometryReason>>]
 public sealed partial class ConicRho {
-    public static Fin<ConicRho> Validated(double value) => Fault.Unless(value is > 0d and < 1d, GeometryReason.Range, value).Map(_ => new ConicRho(value));
+    public static Fin<ConicRho> Validated(double value) => TryCreate(value, out ConicRho? rho, out Fault<GeometryReason>? fault) ? rho : fault;
+
+    static partial void ValidateFactoryArguments(ref Fault<GeometryReason>? validationError, ref double value)
+        => validationError = value is > 0d and < 1d ? null : Fault.Of(GeometryReason.Range, value);
 }
 
 public sealed record RationalQuadratic {

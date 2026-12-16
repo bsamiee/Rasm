@@ -9,7 +9,8 @@ namespace Rasm.Drafting;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[ValueObject<QuantityValue>(SkipFactoryMethods = true, SkipToString = true, SkipIFormattable = true)]
+[ValueObject<QuantityValue>(SkipToString = true, SkipIFormattable = true, SkipIParsable = true)]
+[ValidationError<Fault<DraftingReason>>]
 public sealed partial class DrawingScale {
     public (BigInteger Paper, BigInteger Model) Terms {
         get {
@@ -20,8 +21,7 @@ public sealed partial class DrawingScale {
     public UnitsNet.Length ToModel(UnitsNet.Length paper) => paper / _value;
     public UnitsNet.Length ToPaper(UnitsNet.Length model) => model * _value;
 
-    public static Fin<DrawingScale> Validated(QuantityValue ratio)
-        => Fault.Unless(QuantityValue.IsFinite(ratio) && ratio > QuantityValue.Zero, DraftingReason.ScaleRatio, ratio).Map(_ => new DrawingScale(ratio));
+    public static Fin<DrawingScale> Validated(QuantityValue ratio) => TryCreate(ratio, out DrawingScale? scale, out Fault<DraftingReason>? fault) ? scale : fault;
 
     public static Fin<DrawingScale> Parse(string text)
         => text.Split(':') is [var paper, var model]
@@ -35,6 +35,9 @@ public sealed partial class DrawingScale {
         (BigInteger paper, BigInteger model) = Terms;
         return string.Create(CultureInfo.InvariantCulture, $"{paper}:{model}");
     }
+
+    static partial void ValidateFactoryArguments(ref Fault<DraftingReason>? validationError, ref QuantityValue value)
+        => validationError = QuantityValue.IsFinite(value) && value > QuantityValue.Zero ? null : Fault.Of(DraftingReason.ScaleRatio, value);
 }
 
 public sealed partial record ScaleSeries {

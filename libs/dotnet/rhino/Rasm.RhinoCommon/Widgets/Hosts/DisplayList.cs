@@ -181,7 +181,7 @@ internal sealed unsafe class DisplayList : IDisposable {
     private readonly OrderedDictionary<Key, (Bound Bound, uint First, BoundComponents Codec)> _bounds = [];
     private readonly Dictionary<StateEdit, uint> _edits = [with(ReferenceEqualityComparer.Instance)];
     private readonly List<(WidgetPart Part, uint Style, uint Readout, uint Label, uint Candidate)> _laid = [];
-    private readonly Dictionary<WidgetPart, uint> _indices = [with(ReferenceEqualityComparer.Instance)];
+    private readonly Dictionary<object, uint> _indices = [with(ReferenceEqualityComparer.Instance)];
     private readonly OrderedDictionary<(WidgetStyleSheet Sheet, WidgetStyle Own, WidgetRole Role, Option<uint> Series), WidgetStyle> _requests = [];
     private readonly OrderedDictionary<CommonObject, (nint Pointer, Option<uint> Crc)> _crossings = [with(ReferenceEqualityComparer.Instance)];
     private readonly Dictionary<string, rasm_rhino_range> _strings = [with(StringComparer.Ordinal)];
@@ -273,7 +273,7 @@ internal sealed unsafe class DisplayList : IDisposable {
 
     private uint Emitted(uint _, uint __, rasm_rhino_operation_kind operation) => _operations.Add(new rasm_rhino_operation { kind = operation });
 
-    private uint Index(WidgetPart part) => _indices.TryGetValue(part, out uint at) ? at : Settled(Fin.Fail<uint>(Fault.Of(RhinoReason.Missing, typeof(WidgetPart))));
+    private uint Index(WidgetPart part) => _indices.TryGetValue(part.Identity, out uint at) ? at : Settled(Fin.Fail<uint>(Fault.Of(RhinoReason.Missing, typeof(WidgetPart))));
 
     // --- [LAYING]
 
@@ -281,8 +281,7 @@ internal sealed unsafe class DisplayList : IDisposable {
         => widget.Parts.Filter(static part => !part.Primitives.Exists(static primitive => primitive is CameraPicture)).Iter(part => {
             uint at = (uint)_laid.Count;
             uint style = Requested(sheet, part.Role, part.Series, Gripped(part));
-            _indices.TryAdd(part, at);
-            _indices.TryAdd(part.Origin, at);
+            _indices.TryAdd(part.Identity, at);
             _laid.Add((
                 part,
                 style,

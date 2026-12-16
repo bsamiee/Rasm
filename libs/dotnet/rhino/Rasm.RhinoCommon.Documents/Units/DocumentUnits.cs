@@ -10,12 +10,12 @@ namespace Rasm.RhinoCommon.Documents.Units;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[ValueObject<UnitsNet.Length>(SkipFactoryMethods = true, KeyMemberName = nameof(UnitsNet.Length), KeyMemberAccessModifier = AccessModifier.Public, KeyMemberKind = MemberKind.Property)]
+[ValueObject<UnitsNet.Length>(KeyMemberName = nameof(UnitsNet.Length), KeyMemberAccessModifier = AccessModifier.Public, KeyMemberKind = MemberKind.Property)]
+[ValidationError<Fault<RhinoReason>>]
 public sealed partial class Resolution {
     internal const int FinestPrecision = 8;
 
-    public static Fin<Resolution> Validated(UnitsNet.Length length)
-        => Fault.Unless(QuantityValue.IsFinite(length.Value) && QuantityValue.IsPositive(length.Value), RhinoReason.OutOfRange, length).Map(_ => new Resolution(length));
+    public static Fin<Resolution> Validated(UnitsNet.Length length) => TryCreate(length, out Resolution? resolution, out Fault<RhinoReason>? fault) ? resolution : fault;
 
     public static Resolution Of(DistanceDisplayMode display, int precision, LengthUnit spaceUnit)
         => new(display switch {
@@ -28,6 +28,9 @@ public sealed partial class Resolution {
 
     public int Precision(DistanceDisplayMode display, LengthUnit spaceUnit)
         => Enumerable.Range(0, FinestPrecision).TakeWhile(digits => Of(display, digits, spaceUnit).Length > Length).Count();
+
+    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref UnitsNet.Length length)
+        => validationError = QuantityValue.IsFinite(length.Value) && QuantityValue.IsPositive(length.Value) ? null : Fault.Of(RhinoReason.OutOfRange, length);
 }
 
 [ComplexValueObject(SkipFactoryMethods = true, SkipToString = true)]

@@ -49,8 +49,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private Widget Shown => _current.Value.Widget;
 
     private ScalarScope Scope
-        => ScalarScope.Resting((part, state) => (state == WidgetStyleState.Hover && _hovered.Value.Exists(held => ReferenceEquals(held.Origin, part.Origin)))
-                || (state == WidgetStyleState.Pressed && _pressed.Value.Exists(held => ReferenceEquals(held.Origin, part.Origin)))
+        => ScalarScope.Resting((part, state) => (state == WidgetStyleState.Hover && _hovered.Value.Exists(held => ReferenceEquals(held.Identity, part.Identity)))
+                || (state == WidgetStyleState.Pressed && _pressed.Value.Exists(held => ReferenceEquals(held.Identity, part.Identity)))
                 || (state == WidgetStyleState.Disabled && !part.Enabled),
             KeyModifiers.None,
             ModelAidSettings.MousePickboxRadius);

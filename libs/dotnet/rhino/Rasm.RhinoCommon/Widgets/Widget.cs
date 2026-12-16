@@ -39,7 +39,7 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
 
     public Widget Styled(WidgetStyleSheet sheet) => this with { StyleSheet = StyleSheet.Combine(sheet) };
 
-    public Widget Under(params Seq<Motion> motions) => this with { Parts = Parts.Map(part => part with { Motions = motions + part.Motions, Origin = part.Origin }).Strict() };
+    public Widget Under(params Seq<Motion> motions) => this with { Parts = Parts.Map(part => part with { Motions = motions + part.Motions }).Strict() };
 
     internal Seq<WidgetStyle> Styles => Parts.Map(part => WidgetStyleSheet.Base.Combine(StyleSheet)[part.Role, part.Series].Combine(part.Style));
 
