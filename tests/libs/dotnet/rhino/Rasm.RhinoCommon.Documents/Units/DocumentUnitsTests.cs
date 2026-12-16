@@ -42,7 +42,7 @@ public sealed class DocumentUnitsTests {
                 let id = doc.Objects.AddPoint(point)
                 from adjusted in IO.lift(DocumentUnits.Validated(target.Unit, held.Tolerances, held.Display, held.Precision))
                     .Bind(next => Commits.Commit(doc, nameof(DocumentUnits), next.Write(doc, scale: false), new Redraw.Silent()))
-                select (doc.ModelUnits, ((Point)doc.Objects.FindId(id).Geometry).Location)));
+                select (doc.ModelUnits, Assert.IsType<Rhino.DocObjects.PointObject>(doc.Objects.FindId(id)).PointGeometry.Location)));
             Assert.Equal(target.Unit, units);
             Assert.Equal(point, placed);
         });
@@ -57,7 +57,7 @@ public sealed class DocumentUnitsTests {
                 let id = doc.Objects.AddPoint(point)
                 from adjusted in IO.lift(DocumentUnits.Validated(target.Unit, held.Tolerances, held.Display, held.Precision))
                     .Bind(next => Commits.Commit(doc, nameof(DocumentUnits), next.Write(doc, scale: true), new Redraw.Silent()))
-                select (doc.ModelUnits, ((Point)doc.Objects.FindId(id).Geometry).Location)));
+                select (doc.ModelUnits, Assert.IsType<Rhino.DocObjects.PointObject>(doc.Objects.FindId(id)).PointGeometry.Location)));
             double scale = RhinoMath.UnitScale(origin.System, target.System);
             Point3d expected = new(point.X * scale, point.Y * scale, point.Z * scale);
             Assert.Equal(target.Unit, units);

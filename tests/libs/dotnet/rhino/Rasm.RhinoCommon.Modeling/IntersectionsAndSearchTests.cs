@@ -1,4 +1,5 @@
 using CsCheck;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rhino.Geometry.Intersect;
 using Xunit;
@@ -76,7 +77,7 @@ public sealed class IntersectionsAndSearchTests {
         using Mesh horizontal = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(-4, 4), new Interval(-2, 2), 1, 1);
         using Mesh vertical = Mesh.CreateFromPlane(new Plane(new Point3d(1, 0, 0), Vector3d.YAxis, Vector3d.ZAxis), new Interval(-5, 5), new Interval(-3, 3), 1, 1);
         using MeshCrossingShapes crossed = await RhinoHost.RunAsync(new MeshCrossing().Run(ModelGrid.Model, new Sets<Mesh>.Between([horizontal], [vertical])));
-        Polyline line = Assert.Single(crossed.Values).ToPolyline();
+        Polyline line = Assert.IsType<Polyline>(Assert.Single(crossed.Values).ToPolyline());
         Assert.Empty(crossed.Overlaps);
         Assert.True(crossed.OverlapMesh.IsNone);
         BoundingBox bounds = line.BoundingBox;
@@ -191,9 +192,9 @@ public sealed class IntersectionsAndSearchTests {
                 new BoundingBox(2 * size, 0, 0, 3 * size, size, size),
             ];
             Seq<Seq<int>> hits = await RhinoHost.RunAsync(Search.Within(boxes, [
-                (SearchRegion)new BoundingBox(-size, -size, -size, 2.5 * size, 2.5 * size, size),
-                (SearchRegion)new Sphere(Point3d.Origin, 2.5 * size),
-                (SearchRegion)new BoundingBox(-5 * size, -5 * size, -5 * size, -4 * size, -4 * size, -4 * size),
+                new BoundingBox(-size, -size, -size, 2.5 * size, 2.5 * size, size),
+                new Sphere(Point3d.Origin, 2.5 * size),
+                new BoundingBox(-5 * size, -5 * size, -5 * size, -4 * size, -4 * size, -4 * size),
             ]));
             Assert.Collection(hits,
                 static row => Assert.Equal(Seq(0, 1, 2), row.Order()),
@@ -207,9 +208,9 @@ public sealed class IntersectionsAndSearchTests {
         Seq<BoundingBox> boxes = toSeq(Enumerable.Range(0, Count).Select(static index => new BoundingBox(index * 2d, 0d, 0d, index * 2d + 1d, 1d, 1d)));
         const double Last = 2d * (Count - 1);
         Seq<Seq<int>> hits = await RhinoHost.RunAsync(Search.Within(boxes, [
-            (SearchRegion)new Sphere(new Point3d(Last + 0.5d, 0.5d, 0.5d), 0.25d),
-            (SearchRegion)new BoundingBox(-0.5d, -0.5d, -0.5d, 0.5d, 0.5d, 0.5d),
-            (SearchRegion)new Sphere(new Point3d(Last + 2d, 0.5d, 0.5d), 0.25d),
+            new Sphere(new Point3d(Last + 0.5d, 0.5d, 0.5d), 0.25d),
+            new BoundingBox(-0.5d, -0.5d, -0.5d, 0.5d, 0.5d, 0.5d),
+            new Sphere(new Point3d(Last + 2d, 0.5d, 0.5d), 0.25d),
         ]));
         Assert.Collection(hits, static row => Assert.Equal(Seq(Count - 1), row), static row => Assert.Equal(Seq(0), row), static row => Assert.Empty(row));
     }
@@ -217,8 +218,8 @@ public sealed class IntersectionsAndSearchTests {
     [Fact]
     public async Task EmptyTreeStillProducesOneResultPerQuery() {
         Seq<Seq<int>> hits = await RhinoHost.RunAsync(Search.Within([], [
-            (SearchRegion)new BoundingBox(0, 0, 0, 5, 5, 5),
-            (SearchRegion)new Sphere(Point3d.Origin, 3),
+            new BoundingBox(0, 0, 0, 5, 5, 5),
+            new Sphere(Point3d.Origin, 3),
         ]));
         Assert.Collection(hits, static row => Assert.Empty(row), static row => Assert.Empty(row));
     }

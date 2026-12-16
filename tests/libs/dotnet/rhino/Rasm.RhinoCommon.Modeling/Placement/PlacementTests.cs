@@ -23,7 +23,9 @@ public sealed class PlacementTests {
         Assert.All(keys.OrderBy(static key => key.At).Zip(keys.OrderBy(static key => key.At).Skip(1)), pair => {
             double[] values = [.. Enumerable.Range(0, 101).Select(step => sign * law.At(double.Lerp(pair.First.At, pair.Second.At, step / 100d)))];
             Assert.All(values, value => Assert.InRange(value, sign * pair.First.Value - RhinoMath.SqrtEpsilon, sign * pair.Second.Value + RhinoMath.SqrtEpsilon));
-            Assert.All(values.Zip(values.Skip(1)), static adjacent => Assert.True(adjacent.Second >= adjacent.First - RhinoMath.SqrtEpsilon, string.Create(CultureInfo.InvariantCulture, $"non-monotone values {adjacent.First} and {adjacent.Second}")));
+            Assert.All(values.Zip(values.Skip(1)), static adjacent => Assert.True(
+                adjacent.Second >= adjacent.First - RhinoMath.SqrtEpsilon,
+                string.Create(CultureInfo.InvariantCulture, $"non-monotone values {adjacent.First} and {adjacent.Second}")));
         });
     }
 
@@ -82,7 +84,10 @@ public sealed class PlacementTests {
     [InlineData(3, double.NaN)]
     [InlineData(3, double.PositiveInfinity)]
     public void PolarCountOrSweepOutsideItsDomainIsOutOfRange(int count, double sweep)
-        => Assert.Equal(RhinoReason.OutOfRange, new FrameArray.Polar(Plane.WorldXY, new Line(Point3d.Origin, new Point3d(0, 0, 1)), count, sweep).Stations(ModelGrid.Model).RequireFailure().Single<Fault<RhinoReason>>().Reason);
+        => Assert.Equal(
+            RhinoReason.OutOfRange,
+            new FrameArray.Polar(Plane.WorldXY, new Line(Point3d.Origin, new Point3d(0, 0, 1)), count, sweep).Stations(ModelGrid.Model)
+                .RequireFailure().Single<Fault<RhinoReason>>().Reason);
 
     [Fact]
     public void LinearStationsTranslateWithoutRotatingAndNormalizeTheirIndices() {
@@ -102,7 +107,9 @@ public sealed class PlacementTests {
         using LineCurve rail = new(new Point3d(3, -8, 7), new Point3d(23, -8, 7)) { Domain = new Interval(7, 17) };
         Seq<Station> stations = new FrameArray.Along(new Rail(rail), new Spacing.Parameters([17d, 9d, 7d, 9d, 14d])).Stations(ModelGrid.Model).ThrowIfFail();
         Assert.Equal(Seq(7d, 9d, 14d, 17d), stations.Map(static station => station.Parameter));
-        Assert.All(stations.AsEnumerable().Zip(Seq(new Point3d(3, -8, 7), new Point3d(7, -8, 7), new Point3d(17, -8, 7), new Point3d(23, -8, 7))), static pair => Assert.InRange(pair.First.Frame.Origin.DistanceTo(pair.Second), 0d, ModelGrid.Model.Absolute));
+        Assert.All(
+            stations.AsEnumerable().Zip(Seq(new Point3d(3, -8, 7), new Point3d(7, -8, 7), new Point3d(17, -8, 7), new Point3d(23, -8, 7))),
+            static pair => Assert.InRange(pair.First.Frame.Origin.DistanceTo(pair.Second), 0d, ModelGrid.Model.Absolute));
         Assert.All(stations.AsEnumerable().Zip(Seq(0d, 0.2, 0.7, 1d)), static pair => Assert.Equal(pair.Second, pair.First.Normalized, RhinoMath.SqrtEpsilon));
         Assert.All(stations, static station => Assert.InRange((station.Frame.ZAxis - Vector3d.XAxis).Length, 0d, RhinoMath.SqrtEpsilon));
     }
@@ -112,7 +119,8 @@ public sealed class PlacementTests {
     [InlineData(17.001)]
     public void ParameterOutsideTheCurveDomainIsRejectedAtItsIndex(double outside) {
         using LineCurve rail = new(Point3d.Origin, new Point3d(20, 0, 0)) { Domain = new Interval(7, 17) };
-        Fault<RhinoReason> fault = new FrameArray.Along(new Rail(rail), new Spacing.Parameters([7d, outside, 17d])).Stations(ModelGrid.Model).RequireFailure().Single<Fault<RhinoReason>>();
+        Fault<RhinoReason> fault = new FrameArray.Along(new Rail(rail), new Spacing.Parameters([7d, outside, 17d])).Stations(ModelGrid.Model)
+            .RequireFailure().Single<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)), (fault.Reason, fault.Index));
     }
 

@@ -9,7 +9,7 @@ namespace Rasm.RhinoCommon.Documents.Benchmarks.Attachments;
 
 [BenchmarkCategory("Persistence")]
 public class DictionaryCodecBenchmarks {
-    private static readonly DictionaryCodec<HashMap<Guid, Guid>> s_codec = DictionaryCodec<HashMap<Guid, Guid>>.Json("rasm.bench.assignments", version: 1);
+    private static readonly DictionaryCodec<HashMap<Guid, Guid>> s_codec = DictionaryCodec.Json<HashMap<Guid, Guid>>("rasm.bench.assignments", version: 1);
     private HashMap<Guid, Guid> _assignments = [];
     private ArchivableDictionary? _stored;
 
@@ -33,6 +33,5 @@ public class DictionaryCodecBenchmarks {
     public StoredRecord<HashMap<Guid, Guid>> FromDictionary() => s_codec.FromDictionary(ProceduralFixtures.Required(_stored)).ThrowIfFail();
 
     [GlobalCleanup]
-    public void Verify()
-        => DigestValidator.Require("codec", FromDictionary() is StoredRecord<HashMap<Guid, Guid>>.Decoded { Value: var decoded } && decoded == _assignments);
+    public void Verify() => DigestValidator.Require("codec", FromDictionary() is StoredRecord<HashMap<Guid, Guid>>.Decoded { Value: var decoded } && decoded == _assignments);
 }

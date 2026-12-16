@@ -28,7 +28,7 @@ public sealed class ArchiveGraphsTests {
         model.AllLayers.Add(child);
         Layer storedChild = model.AllLayers.Single(static row => row.Name is "Child");
         int groupIndex = model.AllGroups.AddGroup();
-        Group group = model.AllGroups.FindIndex(groupIndex);
+        Group group = Assert.IsType<Group>(model.AllGroups.FindIndex(groupIndex));
         using HatchPattern pattern = new(HatchPattern.Defaults.Solid) { Name = "Fill" };
         model.AllHatchPatterns.Add(pattern);
         HatchPattern storedPattern = Assert.Single(model.AllHatchPatterns);
@@ -56,7 +56,7 @@ public sealed class ArchiveGraphsTests {
         Guid measured = model.Objects.AddLinearDimension(dimension, byLayer);
         using Point mark = new(new Point3d(2, 3, 4));
         int blockIndex = model.AllInstanceDefinitions.Add("Block", "description", Point3d.Origin, mark, byLayer);
-        InstanceDefinitionGeometry definition = model.AllInstanceDefinitions.FindIndex(blockIndex);
+        InstanceDefinitionGeometry definition = Assert.IsType<InstanceDefinitionGeometry>(model.AllInstanceDefinitions.FindIndex(blockIndex));
         Guid member = Assert.Single(definition.GetObjectIds());
         Guid placed = model.Objects.AddInstanceObject(blockIndex, Transform.Translation(4d, 5d, 6d), byLayer);
         Assert.DoesNotContain(Guid.Empty, new[] { point, inherited, filled, measured, member, placed });

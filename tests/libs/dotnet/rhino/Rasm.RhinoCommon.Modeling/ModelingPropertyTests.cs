@@ -1,5 +1,12 @@
 using CsCheck;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Modeling.Booleans;
+using Rasm.RhinoCommon.Modeling.Clouds;
 using Rasm.RhinoCommon.Modeling.Curves;
+using Rasm.RhinoCommon.Modeling.Deformation;
+using Rasm.RhinoCommon.Modeling.Intersections;
+using Rasm.RhinoCommon.Modeling.Meshes;
+using Rasm.RhinoCommon.Modeling.Planar;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rhino;
 using Xunit;
@@ -17,8 +24,10 @@ public sealed class ModelingPropertyTests {
         using Curve line = new LineCurve(Point3d.Origin, new Point3d(8d, 0d, 0d));
         using Brep sheet = Sheet(new Interval(0d, 8d), new Interval(0d, 6d));
         using Brep solid = new Box(new BoundingBox(0, 0, 0, 8, 6, 4)).ToBrep();
-        using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 8, 6, 4), 2, 2, 2);
-        using SubD subd = SubD.CreateFromMesh(mesh);
+        using Mesh? created = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 8, 6, 4), 2, 2, 2);
+        Mesh mesh = Assert.IsType<Mesh>(created);
+        using SubD? converted = SubD.CreateFromMesh(mesh);
+        SubD subd = Assert.IsType<SubD>(converted);
         using PointCloud cloud = new([Point3d.Origin, new Point3d(1d, 2d, 3d)]);
         using TextDot dot = new("a", Point3d.Origin);
         using PolyCurve straight = new();
@@ -29,24 +38,27 @@ public sealed class ModelingPropertyTests {
         Seq<(string Name, IO<Unit> Operation)> operations =
             (from subject in Seq<GeometryBase>(line, sheet.Faces[0], sheet.Surfaces[0], solid, mesh, subd, cloud)
              from limit in Seq(0d, -0d, -1d, double.NaN)
-             select Operation($"{subject.ObjectType} within {limit}", IO.lift(Proximity.Nearest(subject, new Point3d(1d, 2d, 9d), Some(limit)))))
-            + Seq(double.NaN, double.PositiveInfinity).Map(level => Operation($"level {level}", Sections.Levels(MeshField.Validated(mesh, toSeq(mesh.Vertices.Select(static at => (double)at.Z))).ThrowIfFail(), [level])))
+             select Operation($"{subject.ObjectType} within {limit}", new Closest.ToPoint(new Point3d(1d, 2d, 9d)) { Within = Some(limit) }.Run(subject)))
+            + Seq(double.NaN, double.PositiveInfinity).Map(level => Operation($"level {level}",
+                MeshField.Validated(mesh, MeshVertexSpace.Vertex, toSeq(mesh.Vertices.Select(static at => (double)at.Z))).ThrowIfFail().Levels(ModelGrid.Model, mesh, [level])))
             + Seq(Point3d.Unset, new Point3d(double.NaN, 0d, 0d)).Bind(lost => {
-                MorphKind kind = new MorphKind.Point(_ => lost);
+                Morph morph = new Morph.Function(_ => lost);
                 return Seq(
-                    Operation($"point moved to {lost}", Morphs.MorphPoint(ModelGrid.Model, [Point3d.Origin], kind)),
-                    Operation($"plane moved to {lost}", Morphs.Morph(ModelGrid.Model, [Plane.WorldXY], kind, quickPreview: false)),
-                    Operation($"curve moved to {lost}", Morphs.Morph(ModelGrid.Model, [line], kind, preserveStructure: false, quickPreview: false)));
+                    Operation($"point moved to {lost}", morph.Points(ModelGrid.Model, [Point3d.Origin])),
+                    Operation($"plane moved to {lost}", morph.Planes(ModelGrid.Model, [Plane.WorldXY])),
+                    Operation($"curve moved to {lost}", new Deformed<Curve>(morph).Run(ModelGrid.Model, line)));
             })
             + Seq(
-                Operation($"evolute of a straight span", IO.lift(ParametricCurve.Evolute.Validated(ModelGrid.Model, straight))),
-                Operation($"distance to a text dot", ScalarFields.Distance(dot)),
-                Operation($"cells of equal sites", Planar.Voronoi(ModelGrid.Model, new Rectangle3d(Plane.WorldXY, 10d, 6d), [new(2, 3, 0), new(7, 1, 0), new(2, 3, 0)])),
-                Operation($"one joined pair of two", SolidEdits.JoinEdges(ModelGrid.Model, [
+                Operation($"evolute of a straight span", new CurveEdit.Evolute().Run(ModelGrid.Model, straight)),
+                Operation($"distance to a text dot", GeometryFields.Distance(dot)),
+                Operation($"cells of equal sites", new PlanarBoundary.Cells(new Interval(0d, 10d), new Interval(0d, 6d))
+                    .Run(ModelGrid.Model, new PlanarSubject(Plane.WorldXY) { Points = [new(2, 3, 0), new(7, 1, 0), new(2, 3, 0)] })),
+                Operation($"one joined pair of two", new BrepEdit.JoinEdges([
                     (EdgeAt(pieces, new Point3d(8d, 3d, 0d), skip: 0), EdgeAt(pieces, new Point3d(8d, 3d, 0d), skip: 1)),
                     (EdgeAt(pieces, new Point3d(0d, 3d, 0d), skip: 0), EdgeAt(pieces, new Point3d(16d, 3d, 0d), skip: 0)),
-                ]).Run(pieces)));
-        Seq<(string Name, Fin<Unit> Answer)> answers = await Products.Each(operations.Map(static operation => IO.liftAsync(async _ => (operation.Name, Answer: await RhinoHost.RunSafeAsync(operation.Operation)))))
+                ]).Run(ModelGrid.Model, pieces)));
+        Seq<(string Name, Fin<Unit> Answer)> answers = await Products.Each(operations.Map(static operation =>
+                IO.liftAsync(async _ => (operation.Name, Answer: await RhinoHost.RunSafeAsync(operation.Operation)))))
             .RunAsync(TestContext.Current.CancellationToken);
         Assert.Empty(answers.Filter(static answer => answer.Answer.IsSucc).Map(static answer => answer.Name));
     }
@@ -64,28 +76,30 @@ public sealed class ModelingPropertyTests {
             double planar = Math.Max(Math.Abs(local.X) - 8d, Math.Abs(local.Y) - 6d);
             double spatial = Math.Max(planar, Math.Abs(local.Z) - 4d);
             double tolerance = Math.Max(RhinoMath.ZeroTolerance, 0.01 * Math.Abs(offset));
-            Assert.Equal(spatial, Interior.Solid.Validated(solid).ThrowIfFail().Distance(ModelGrid.Model, placement.PointAt(local.X, local.Y, local.Z)), tolerance);
-            Assert.Equal(spatial, Interior.Closed.Validated(mesh).ThrowIfFail().Distance(ModelGrid.Model, local), tolerance);
-            Assert.Equal(planar, Interior.Planar.Validated(outline, placement).ThrowIfFail().Distance(ModelGrid.Model, placement.PointAt(local.X, local.Y)), tolerance);
+            Assert.Equal(spatial, Interior.Solid.Validated(solid).ThrowIfFail().Distance(ModelGrid.Model, placement.PointAt(local.X, local.Y, local.Z)).ThrowIfFail(), tolerance);
+            Assert.Equal(spatial, Interior.Closed.Validated(mesh).ThrowIfFail().Distance(ModelGrid.Model, local).ThrowIfFail(), tolerance);
+            Assert.Equal(planar, Interior.Planar.Validated(outline, placement).ThrowIfFail()
+                .Distance(ModelGrid.Model, placement.PointAt(local.X, local.Y)).ThrowIfFail(), tolerance);
         });
 
     [Fact]
     public Task EachUnionedRegionNamesExactlyTheOperandsItCovers()
         => s_placement.Select(Gen.Int[2, 4]).SampleAsync(static async (placement, count) => {
             Transform place = Transform.PlaneToPlane(Plane.WorldXY, placement);
-            Seq<Interval> spans = toSeq(Enumerable.Range(0, 2 * count)).Map(static index => new Interval(index % 2 * 100 + index / 2 * 3, index % 2 * 100 + index / 2 * 3 + 4)).Strict();
+            Seq<Interval> spans = toSeq(Enumerable.Range(0, 2 * count))
+                .Map(static index => new Interval(index % 2 * 100 + index / 2 * 3, index % 2 * 100 + index / 2 * 3 + 4))
+                .Strict();
             Seq<Brep> sheets = spans.Map(static span => Sheet(span, new Interval(0d, 5d))).Strict();
             Seq<Brep> boxes = spans.Map(static span => new Box(Plane.WorldXY, span, new Interval(0d, 5d), new Interval(0d, 2d)).ToBrep()).Strict();
             try {
                 Assert.All(sheets + boxes, operand => Assert.True(operand.Transform(place)));
-                Seq<Grouped<Brep, int>> flat = await RhinoHost.RunAsync(Booleans.Planar(ModelGrid.Model, new Boolean<Brep>(SetOperation.Union, sheets.Take(count), sheets.Skip(count)), placement));
-                Seq<Grouped<Brep, int>> solid = await RhinoHost.RunAsync(Booleans.Solid(ModelGrid.Model, new Boolean<Brep>(SetOperation.Union, boxes.Take(count), boxes.Skip(count)), manifoldOnly: true));
-                Assert.All(Seq(flat, solid), regions => {
-                    regions.Iter(static region => region.Value.Dispose());
-                    Assert.Equal(
-                        Seq(toSeq(Enumerable.Range(0, count)).Map(static step => 2 * step), toSeq(Enumerable.Range(0, count)).Map(static step => 2 * step + 1)),
-                        toSeq(regions.Map(static region => toSeq(region.From.Order())).OrderBy(static owners => owners[0])));
-                });
+                using Shapes<Brep> flat = await RhinoHost.RunAsync(
+                    new SolidBoolean(SetOperation.Union) { Planar = placement }.Run(ModelGrid.Model, new Operands<Brep>(sheets.Take(count), sheets.Skip(count))));
+                using Shapes<Brep> solid = await RhinoHost.RunAsync(
+                    new SolidBoolean(SetOperation.Union).Run(ModelGrid.Model, new Operands<Brep>(boxes.Take(count), boxes.Skip(count))));
+                Assert.All(Seq(flat, solid), regions => Assert.Equal(
+                    Seq(toSeq(Enumerable.Range(0, count)).Map(static step => 2 * step), toSeq(Enumerable.Range(0, count)).Map(static step => 2 * step + 1)),
+                    toSeq(regions.Sources.Map(static owners => toSeq(owners.Order())).OrderBy(static owners => owners[0]))));
             } finally {
                 (sheets + boxes).Iter(static operand => operand.Dispose());
             }
@@ -103,7 +117,7 @@ public sealed class ModelingPropertyTests {
             })];
             using PointCloud cloud = new();
             cloud.AddRange(scan);
-            using PointCloud oriented = await RhinoHost.RunAsync(Points.Normals(cloud, 12));
+            using PointCloud oriented = await RhinoHost.RunAsync(new CloudEdit.Normals(12).Run(ModelGrid.Model, cloud).Bind(static made => made.Only));
             Assert.All(oriented, item => Assert.True(item.Normal * (item.Location - placement.Origin) > 0d));
         }, iter: 10);
 

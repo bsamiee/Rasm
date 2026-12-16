@@ -42,12 +42,12 @@ public class SearchBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         _elements = toSeq(DeterministicFixtures.CreateBoundingBoxes(Case.Elements, spread: 400d, minSize: 0.3d, maxSize: 12d, seed: 318u));
-        _regions = toSeq(new DeterministicLcg(320u).Generate(Queries, (rng, _) => {
+        _regions = toSeq(new DeterministicLcg(320u).Generate<SearchRegion>(Queries, (rng, _) => {
             (Point3d center, DeterministicLcg s1) = rng.NextPoint(400d);
             (double reach, DeterministicLcg s2) = s1.NextRange(5d, 25d);
             return (Case.Regime switch {
-                SearchRegime.Box => (SearchRegion)new BoundingBox(center - new Vector3d(reach, reach, reach), center + new Vector3d(reach, reach, reach)),
-                SearchRegime.Sphere => (SearchRegion)new Sphere(center, reach),
+                SearchRegime.Box => new BoundingBox(center - new Vector3d(reach, reach, reach), center + new Vector3d(reach, reach, reach)),
+                SearchRegime.Sphere => new Sphere(center, reach),
             }, s2);
         }).Items);
         Seq<Seq<int>> found = Within();

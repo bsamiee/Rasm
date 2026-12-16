@@ -133,6 +133,17 @@
           "Microsoft.Win32.SystemEvents": "10.0.15"
         }
       },
+      "Thinktecture.Runtime.Extensions": {
+        "type": "Direct",
+        "requested": "[11.0.0-beta02, )",
+        "resolved": "11.0.0-beta02",
+        "contentHash": "F7c3yYBqQerQ+dsS4Z2uGFpzBaZBbOGQF9kVaI/nRMwefytN74vdDgome7a2pTd4YsB7lElVkElnwjXUlg2Q9g==",
+        "dependencies": {
+          "Thinktecture.Runtime.Extensions.Analyzers": "11.0.0-beta02",
+          "Thinktecture.Runtime.Extensions.Refactorings": "11.0.0-beta02",
+          "Thinktecture.Runtime.Extensions.SourceGenerator": "11.0.0-beta02"
+        }
+      },
       "Azure.Core": {
         "type": "Transitive",
         "resolved": "1.53.0",
@@ -1293,17 +1304,6 @@
         "requested": "[11.0.1, )",
         "resolved": "11.0.1",
         "contentHash": "+gV7Rrx2fQXRfCxeXqMTOaaWOpvRy6E/6iy2tnNiY3bjoptXHEZMP+PP/+xVdBi8uERH31u4nJk0lhKOh75yyA=="
-      },
-      "Thinktecture.Runtime.Extensions": {
-        "type": "CentralTransitive",
-        "requested": "[11.0.0-beta02, )",
-        "resolved": "11.0.0-beta02",
-        "contentHash": "F7c3yYBqQerQ+dsS4Z2uGFpzBaZBbOGQF9kVaI/nRMwefytN74vdDgome7a2pTd4YsB7lElVkElnwjXUlg2Q9g==",
-        "dependencies": {
-          "Thinktecture.Runtime.Extensions.Analyzers": "11.0.0-beta02",
-          "Thinktecture.Runtime.Extensions.Refactorings": "11.0.0-beta02",
-          "Thinktecture.Runtime.Extensions.SourceGenerator": "11.0.0-beta02"
-        }
       },
       "Thinktecture.Runtime.Extensions.Json": {
         "type": "CentralTransitive",
@@ -1510,6 +1510,17 @@
           "Microsoft.Win32.SystemEvents": "10.0.15"
         }
       },
+      "Thinktecture.Runtime.Extensions": {
+        "type": "Direct",
+        "requested": "[11.0.0-beta02, )",
+        "resolved": "11.0.0-beta02",
+        "contentHash": "F7c3yYBqQerQ+dsS4Z2uGFpzBaZBbOGQF9kVaI/nRMwefytN74vdDgome7a2pTd4YsB7lElVkElnwjXUlg2Q9g==",
+        "dependencies": {
+          "Thinktecture.Runtime.Extensions.Analyzers": "11.0.0-beta02",
+          "Thinktecture.Runtime.Extensions.Refactorings": "11.0.0-beta02",
+          "Thinktecture.Runtime.Extensions.SourceGenerator": "11.0.0-beta02"
+        }
+      },
       "Azure.Core": {
         "type": "Transitive",
         "resolved": "1.53.0",
@@ -2670,17 +2681,6 @@
         "requested": "[11.0.1, )",
         "resolved": "11.0.1",
         "contentHash": "+gV7Rrx2fQXRfCxeXqMTOaaWOpvRy6E/6iy2tnNiY3bjoptXHEZMP+PP/+xVdBi8uERH31u4nJk0lhKOh75yyA=="
-      },
-      "Thinktecture.Runtime.Extensions": {
-        "type": "CentralTransitive",
-        "requested": "[11.0.0-beta02, )",
-        "resolved": "11.0.0-beta02",
-        "contentHash": "F7c3yYBqQerQ+dsS4Z2uGFpzBaZBbOGQF9kVaI/nRMwefytN74vdDgome7a2pTd4YsB7lElVkElnwjXUlg2Q9g==",
-        "dependencies": {
-          "Thinktecture.Runtime.Extensions.Analyzers": "11.0.0-beta02",
-          "Thinktecture.Runtime.Extensions.Refactorings": "11.0.0-beta02",
-          "Thinktecture.Runtime.Extensions.SourceGenerator": "11.0.0-beta02"
-        }
       },
       "Thinktecture.Runtime.Extensions.Json": {
         "type": "CentralTransitive",

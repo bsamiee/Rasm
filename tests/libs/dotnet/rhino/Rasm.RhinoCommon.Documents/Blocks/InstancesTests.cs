@@ -104,7 +104,7 @@ public sealed class InstancesTests(Fixtures fixtures) {
             from placed in Instances.Place(doc, definition.Id, [reflection])
             let instance = Assert.IsType<InstanceObject>(doc.Objects.FindId(Assert.Single(placed)))
             from exploded in Instances.Explode(doc, new ObjectTarget.Ids([instance.Id]), nested: true, deleteInstances: false)
-            let solid = Assert.IsType<Brep>(doc.Objects.FindId(Assert.Single(exploded)).Geometry)
+            let solid = Assert.IsType<Brep>(Assert.IsType<RhinoObject>(doc.Objects.FindId(Assert.Single(exploded)), exactMatch: false).Geometry)
             select (solid.SolidOrientation, solid.GetBoundingBox(accurate: true), solid.GetVolume())));
 
         Assert.Equal(BrepSolidOrientation.Outward, orientation);
@@ -122,7 +122,7 @@ public sealed class InstancesTests(Fixtures fixtures) {
             from placed in Instances.Place(doc, definition.Id, [scale])
             let instance = Assert.IsType<InstanceObject>(doc.Objects.FindId(Assert.Single(placed)))
             from exploded in Instances.Explode(doc, new ObjectTarget.Ids([instance.Id]), nested: true, deleteInstances: false)
-            let outline = Assert.IsType<Curve>(doc.Objects.FindId(Assert.Single(exploded)).Geometry, exactMatch: false)
+            let outline = Assert.IsType<Curve>(Assert.IsType<RhinoObject>(doc.Objects.FindId(Assert.Single(exploded)), exactMatch: false).Geometry, exactMatch: false)
             select outline.GetBoundingBox(accurate: true)));
 
         Assert.Equal(0d, bounds.Min.DistanceTo(new Point3d(-9d, -6d, 0d)), RhinoMath.SqrtEpsilon);

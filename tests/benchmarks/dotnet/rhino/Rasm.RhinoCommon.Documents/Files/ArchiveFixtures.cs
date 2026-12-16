@@ -32,7 +32,7 @@ internal static class ArchiveFixtures {
         });
         Seq<int> materials = toSeq(archive.AllMaterials.Select(static material => material.Index)).Strict();
         toSeq(Range(0, Storeys)).Iter(storey => {
-            Guid level = archive.AllLayers.FindIndex(archive.AllLayers.AddLayer(string.Create(CultureInfo.InvariantCulture, $"Level {storey:D2}"), Color.SlateGray)).Id;
+            Guid level = ProceduralFixtures.Required(archive.AllLayers.FindIndex(archive.AllLayers.AddLayer(string.Create(CultureInfo.InvariantCulture, $"Level {storey:D2}"), Color.SlateGray))).Id;
             s_systems.AsIterable().Iter((system, index) => {
                 using Layer layer = new() { Name = system, ParentLayerId = level, RenderMaterialIndex = materials[index] };
                 archive.AllLayers.Add(layer);

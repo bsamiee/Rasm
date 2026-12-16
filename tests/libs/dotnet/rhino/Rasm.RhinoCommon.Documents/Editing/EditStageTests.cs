@@ -122,8 +122,8 @@ public sealed class EditStageTests {
     [InlineData(ComponentIndexType.ExtrusionPath, -1, 1)]
     public void CappedCircularExtrusionHasOneProfileAndTwoCaps(ComponentIndexType kind, int first, int last) {
         using Curve profile = new Circle(Plane.WorldXY, 2).ToNurbsCurve();
-        using Extrusion extrusion = Extrusion.Create(profile, 5d, cap: true);
-        Assert.NotNull(extrusion);
+        using Extrusion? created = Extrusion.Create(profile, 5d, cap: true);
+        Extrusion extrusion = Assert.IsType<Extrusion>(created);
         Assert.True(extrusion.IsCappedAtBottom && extrusion.IsCappedAtTop);
         AssertComponentBounds(extrusion, kind, first, last);
     }
@@ -131,8 +131,8 @@ public sealed class EditStageTests {
     [Fact]
     public void OpenExtrusionHasNoCapComponents() {
         using Curve profile = new Circle(Plane.WorldXY, 2).ToNurbsCurve();
-        using Extrusion extrusion = Extrusion.Create(profile, 5d, cap: false);
-        Assert.NotNull(extrusion);
+        using Extrusion? created = Extrusion.Create(profile, 5d, cap: false);
+        Extrusion extrusion = Assert.IsType<Extrusion>(created);
         Assert.False(extrusion.IsCappedAtBottom || extrusion.IsCappedAtTop);
         Assert.Equal(
             new[] { (Some(RhinoReason.OutOfRange), Some(0)), (Some(RhinoReason.OutOfRange), Some(1)) },
@@ -145,8 +145,8 @@ public sealed class EditStageTests {
     [InlineData(ComponentIndexType.SubdFace)]
     public void SubDComponentsUseTheirNativePositiveIdsNotZeroBasedOffsets(ComponentIndexType kind) {
         using Mesh mesh = TriangulatedQuad();
-        using SubD subd = SubD.CreateFromMesh(mesh);
-        Assert.NotNull(subd);
+        using SubD? created = SubD.CreateFromMesh(mesh);
+        SubD subd = Assert.IsType<SubD>(created);
         Seq<int> ids = kind switch {
             ComponentIndexType.SubdVertex => toSeq(subd.Vertices.Select(static vertex => checked((int)vertex.Id))),
             ComponentIndexType.SubdEdge => toSeq(subd.Edges.Select(static edge => checked((int)edge.Id))),

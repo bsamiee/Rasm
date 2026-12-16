@@ -29,8 +29,7 @@ internal sealed class RhinoFaults {
 
     internal bool Pending => !_faults.IsEmpty || UnreadLog is not null;
 
-    private FileInfo? UnreadLog
-        => _alerts is { } alerts && new FileInfo(alerts) is { Exists: true } log && log.Length > Interlocked.Read(ref _seen) ? log : null;
+    private FileInfo? UnreadLog => _alerts is { } alerts && new FileInfo(alerts) is { Exists: true } log && log.Length > Interlocked.Read(ref _seen) ? log : null;
 
     internal void Reported(string source, Exception exception)
         => ImmutableInterlocked.Update(ref _faults, static (held, raised) => held.Add(raised), new InvalidOperationException(source, exception));
@@ -41,19 +40,16 @@ internal sealed class RhinoFaults {
             .Bind(_ => IO.lift(() => Check(phase)));
 
     internal Unit Check(string phase)
-        => (toSeq(ImmutableInterlocked.InterlockedExchange(ref _faults, [])) + Refused()) switch {
-            { IsEmpty: true } => unit,
-            var raised => throw new AggregateException($"Rhino reported faults {phase}", raised),
-        };
-
-    private Seq<Exception> Refused()
-        => Optional(UnreadLog).Map(log => {
+        => (toSeq(ImmutableInterlocked.InterlockedExchange(ref _faults, [])) + Optional(UnreadLog).Map(log => {
             using StreamReader reader = new(log.Open(FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
             reader.BaseStream.Position = Interlocked.Read(ref _seen);
             string records = reader.ReadToEnd();
             _ = Interlocked.Exchange(ref _seen, reader.BaseStream.Position);
             return toSeq(records.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Map(static alert => (Exception)new InvalidOperationException(alert));
-        }).IfNone([]);
+        }).IfNone([])) switch {
+            { IsEmpty: true } => unit,
+            var raised => throw new AggregateException($"Rhino reported faults {phase}", raised),
+        };
 }
 
 internal sealed class RhinoStartup {
@@ -134,15 +130,12 @@ internal static partial class RhinoProcess {
     internal static IO<T> Finished<T>(IO<T> work, string phase, Action<string> write)
         => (from ran in work.Try().runFin.As()
             from faults in RhinoFaults.Current.Checked(phase, write).Try().runFin.As()
-            from stopped in Stopped.Try().runFin.As()
+            from stopped in IO.liftVAsync(static environment => {
+                _ = s_shutdownRequested.TrySetResult();
+                return new ValueTask(s_stopped.Task.WaitAsync(environment.Token)).ToUnit();
+            }).Try().runFin.As()
             select (ran, faults, stopped).Apply(static (value, _, _) => value).As())
         .Bind(static outcome => IO.lift(outcome));
-
-    private static IO<Unit> Stopped
-        => IO.liftVAsync(static environment => {
-            _ = s_shutdownRequested.TrySetResult();
-            return new ValueTask(s_stopped.Task.WaitAsync(environment.Token)).ToUnit();
-        });
 
     // --- [DOCUMENTS]
 

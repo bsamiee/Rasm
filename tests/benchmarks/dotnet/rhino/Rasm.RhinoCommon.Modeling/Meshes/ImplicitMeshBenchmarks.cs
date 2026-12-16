@@ -39,7 +39,7 @@ public class ImplicitMeshBenchmarks {
 
     [Benchmark]
     public (int Vertices, int Faces) Isosurface() {
-        using Shapes<Mesh> made = RhinoBenchHost.Run(new ImplicitMesh(Case.Resolution) { RootSteps = 4, Within = Some(s_domain) }.Run(ModelingFixtures.Tolerances, Case.Field));
+        using Shapes<Mesh> made = RhinoBenchHost.Run(new ImplicitMesh(Case.Resolution) { Within = Some(s_domain) }.Run(ModelingFixtures.Tolerances, Case.Field));
         return (made.Values[0].Vertices.Count, made.Values[0].Faces.Count);
     }
 

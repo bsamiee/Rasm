@@ -22,8 +22,10 @@ public sealed class DecompositionTests {
 
     [Fact]
     public void ProjectiveTransformFailsAsUnsupported()
-        => Gen.Int[0, 2].Select(Gen.OneOf(Gen.Double[0.01, 1d], Gen.Const(double.NaN), Gen.Const(double.PositiveInfinity), Gen.Const(double.Epsilon))).Sample(static (column, weight) =>
-            Assert.Equal(RhinoReason.Unsupported, Decomposition.Of(new Transform(1d) { [3, column] = weight }, RhinoMath.ZeroTolerance).RequireFailure().Single<Fault<RhinoReason>>().Reason));
+        => Gen.Int[0, 2].Select(Gen.OneOf(Gen.Double[0.01, 1d], Gen.Const(double.NaN), Gen.Const(double.PositiveInfinity), Gen.Const(double.Epsilon)))
+            .Sample(static (column, weight) => Assert.Equal(
+                RhinoReason.Unsupported,
+                Decomposition.Of(new Transform(1d) { [3, column] = weight }, RhinoMath.ZeroTolerance).RequireFailure().Single<Fault<RhinoReason>>().Reason));
 
     // --- [INTERPOLATION]
 
@@ -32,8 +34,8 @@ public sealed class DecompositionTests {
         => s_classified.Select(s_classified).Sample(static (start, end) => {
             Decomposition first = Decomposition.Of(start.Xform, RhinoMath.ZeroTolerance).ThrowIfFail();
             Decomposition last = Decomposition.Of(end.Xform, RhinoMath.ZeroTolerance).ThrowIfFail();
-            Assert.InRange(Deviation(first.Toward(last).Bind(at => at(0d)).ThrowIfFail(), start.Xform), 0d, RhinoMath.SqrtEpsilon);
-            Assert.InRange(Deviation(first.Toward(last).Bind(at => at(1d)).ThrowIfFail(), end.Xform), 0d, RhinoMath.SqrtEpsilon);
+            Assert.InRange(Deviation(first.Toward(last).Bind(static at => at(0d)).ThrowIfFail(), start.Xform), 0d, RhinoMath.SqrtEpsilon);
+            Assert.InRange(Deviation(first.Toward(last).Bind(static at => at(1d)).ThrowIfFail(), end.Xform), 0d, RhinoMath.SqrtEpsilon);
         });
 
     [Fact]
@@ -41,9 +43,9 @@ public sealed class DecompositionTests {
         => s_mirror.Select(s_mirror).Sample(static (start, end) => {
             Decomposition first = Decomposition.Of(start, RhinoMath.ZeroTolerance).ThrowIfFail();
             Decomposition last = Decomposition.Of(end, RhinoMath.ZeroTolerance).ThrowIfFail();
-            Assert.InRange(Deviation(first.Toward(last).Bind(at => at(0d)).ThrowIfFail(), start), 0d, RhinoMath.SqrtEpsilon);
-            Assert.InRange(Deviation(first.Toward(last).Bind(at => at(1d)).ThrowIfFail(), end), 0d, RhinoMath.SqrtEpsilon);
-            Assert.InRange(first.Toward(last).Bind(at => at(0.5)).ThrowIfFail().Determinant, double.NegativeInfinity, 0d);
+            Assert.InRange(Deviation(first.Toward(last).Bind(static at => at(0d)).ThrowIfFail(), start), 0d, RhinoMath.SqrtEpsilon);
+            Assert.InRange(Deviation(first.Toward(last).Bind(static at => at(1d)).ThrowIfFail(), end), 0d, RhinoMath.SqrtEpsilon);
+            Assert.InRange(first.Toward(last).Bind(static at => at(0.5)).ThrowIfFail().Determinant, double.NegativeInfinity, 0d);
         });
 
     [Fact]
@@ -60,7 +62,7 @@ public sealed class DecompositionTests {
     [Fact]
     public void HalfwayTowardsAHalfTurnIsAQuarterTurnAboutTheSameAxis() {
         Transform quarter = Decomposition.Of(Transform.Identity, RhinoMath.ZeroTolerance).ThrowIfFail()
-            .Toward(Decomposition.Of(Transform.Rotation(Math.PI, Vector3d.ZAxis, Point3d.Origin), RhinoMath.ZeroTolerance).ThrowIfFail()).Bind(at => at(0.5)).ThrowIfFail();
+            .Toward(Decomposition.Of(Transform.Rotation(Math.PI, Vector3d.ZAxis, Point3d.Origin), RhinoMath.ZeroTolerance).ThrowIfFail()).Bind(static at => at(0.5)).ThrowIfFail();
         Assert.Equal(0d, quarter.M00, RhinoMath.SqrtEpsilon);
         Assert.Equal(1d, Math.Abs(quarter.M10), RhinoMath.SqrtEpsilon);
         Assert.Equal(1d, quarter.M22, RhinoMath.SqrtEpsilon);
@@ -90,14 +92,27 @@ public sealed class DecompositionTests {
         => Gen.OneOf(
                 Gen.Double[-10d, -1e-6],
                 Gen.Double[1d + 1e-6, 10d],
-                Gen.OneOf(Gen.Const(double.NaN), Gen.Const(double.PositiveInfinity), Gen.Const(double.NegativeInfinity), Gen.Const(double.BitDecrement(0d)), Gen.Const(double.BitIncrement(1d))))
+                Gen.OneOf(
+                    Gen.Const(double.NaN),
+                    Gen.Const(double.PositiveInfinity),
+                    Gen.Const(double.NegativeInfinity),
+                    Gen.Const(double.BitDecrement(0d)),
+                    Gen.Const(double.BitIncrement(1d))))
             .Sample(static t =>
-                Assert.Equal(RhinoReason.OutOfRange, Decomposition.Of(Transform.Identity, RhinoMath.ZeroTolerance).ThrowIfFail().Toward(Decomposition.Of(Transform.Identity, RhinoMath.ZeroTolerance).ThrowIfFail()).Bind(at => at(t)).RequireFailure().Single<Fault<RhinoReason>>().Reason));
+                Assert.Equal(
+                    RhinoReason.OutOfRange,
+                    Decomposition.Of(Transform.Identity, RhinoMath.ZeroTolerance).ThrowIfFail()
+                        .Toward(Decomposition.Of(Transform.Identity, RhinoMath.ZeroTolerance).ThrowIfFail())
+                        .Bind(at => at(t)).RequireFailure().Single<Fault<RhinoReason>>().Reason));
 
     [Fact]
     public void InterpolatingAMirrorTowardsARotationFailsAsMismatched()
         => s_mirror.Select(s_classified).Sample(static (mirror, rotated) =>
-            Assert.Equal(RhinoReason.Mismatched, Decomposition.Of(mirror, RhinoMath.ZeroTolerance).ThrowIfFail().Toward(Decomposition.Of(rotated.Xform, RhinoMath.ZeroTolerance).ThrowIfFail()).Bind(at => at(0.5)).RequireFailure().Single<Fault<RhinoReason>>().Reason));
+            Assert.Equal(
+                RhinoReason.Mismatched,
+                Decomposition.Of(mirror, RhinoMath.ZeroTolerance).ThrowIfFail()
+                    .Toward(Decomposition.Of(rotated.Xform, RhinoMath.ZeroTolerance).ThrowIfFail())
+                    .Bind(static at => at(0.5)).RequireFailure().Single<Fault<RhinoReason>>().Reason));
 
     // --- [GENERATORS]
 
@@ -114,9 +129,11 @@ public sealed class DecompositionTests {
 
     private static readonly Gen<(Transform Xform, Type Kind)> s_classified = Gen.OneOf(
         ModelGrid.Offset.Select(s_rotation, static (offset, turn) => (Transform.Translation(offset) * turn, typeof(Decomposition.Rigid))),
-        ModelGrid.Offset.Select(s_rotation, s_factor.Where(static factor => Math.Abs(factor - 1d) > 0.01), static (offset, turn, factor) => (Transform.Translation(offset) * turn * Transform.Scale(Point3d.Origin, factor), typeof(Decomposition.Similarity))),
+        ModelGrid.Offset.Select(s_rotation, s_factor.Where(static factor => Math.Abs(factor - 1d) > 0.01), static (offset, turn, factor) =>
+            (Transform.Translation(offset) * turn * Transform.Scale(Point3d.Origin, factor), typeof(Decomposition.Similarity))),
         ModelGrid.Offset.Select(s_rotation, s_stretch, static (offset, turn, stretch) => (Transform.Translation(offset) * turn * stretch, typeof(Decomposition.Affine))),
-        ModelGrid.Offset.Select(s_rotation, s_stretch, s_rotation, static (offset, turn, stretch, frame) => (Transform.Translation(offset) * turn * stretch * frame, typeof(Decomposition.Affine))));
+        ModelGrid.Offset.Select(s_rotation, s_stretch, s_rotation, static (offset, turn, stretch, frame) =>
+            (Transform.Translation(offset) * turn * stretch * frame, typeof(Decomposition.Affine))));
 
     private static readonly Gen<Transform> s_mirror =
         ModelGrid.Point.Select(ModelGrid.Offset.Where(static normal => normal.Length > 1d), static (origin, normal) => Transform.Mirror(new Plane(origin, normal)));

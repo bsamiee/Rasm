@@ -2,7 +2,10 @@ using System.Globalization;
 using CsCheck;
 using MathNet.Numerics.LinearAlgebra;
 using Rasm.Geometry;
-using Rasm.RhinoCommon.Modeling.Curves;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Modeling.Analysis;
+using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rhino;
 using Xunit;
@@ -40,9 +43,8 @@ public sealed class SurfacesTests {
     [InlineData(5)]
     [InlineData(7)]
     public void HermiteGridRequiresExactlyOneStationPerParameterPair(int count) {
-        AscendingParameters u = AscendingParameters.Validated([-1d, 2d]).ThrowIfFail();
-        AscendingParameters v = AscendingParameters.Validated([0d, 1d, 4d]).ThrowIfFail();
-        Assert.False(HermiteGrid.TryCreate(u, v, toSeq(Enumerable.Repeat((Point3d.Origin, Vector3d.XAxis, Vector3d.YAxis, Vector3d.Zero), count)), out _, out Fault<RhinoReason>? fault));
+        Assert.False(HermiteGrid.TryCreate(
+            [-1d, 2d], [0d, 1d, 4d], toSeq(Enumerable.Repeat((Point3d.Origin, Vector3d.XAxis, Vector3d.YAxis, Vector3d.Zero), count)), out _, out Fault<RhinoReason>? fault));
         Assert.Equal(RhinoReason.OutOfRange, Assert.IsType<Fault<RhinoReason>>(fault).Reason);
     }
 
@@ -58,8 +60,7 @@ public sealed class SurfacesTests {
     [InlineData(2, 1, 21d)]
     [InlineData(1, 2, 12d)]
     [InlineData(0, 3, 3d)]
-    public void JetFindsEachMixedPartialAtItsTriangularIndex(int du, int dv, double expected)
-        => Assert.Equal(Some(new Vector3d(expected, 0d, 0d)), IndexedJet().Partial(du, dv));
+    public void JetFindsEachMixedPartialAtItsTriangularIndex(int du, int dv, double expected) => Assert.Equal(Some(new Vector3d(expected, 0d, 0d)), IndexedJet().Partial(du, dv));
 
     [Theory]
     [InlineData(0, 0)]
@@ -68,19 +69,24 @@ public sealed class SurfacesTests {
     [InlineData(3, 1)]
     [InlineData(0, 4)]
     [InlineData(int.MaxValue, int.MaxValue)]
-    public void JetHasNoDerivativeOfZeroNegativeOrUnsampledOrder(int du, int dv)
-        => Assert.True(IndexedJet().Partial(du, dv).IsNone);
+    public void JetHasNoDerivativeOfZeroNegativeOrUnsampledOrder(int du, int dv) => Assert.True(IndexedJet().Partial(du, dv).IsNone);
 
     [Fact]
     public async Task HermiteSurfaceReproducesTheQuadraticPointTangentsAndMixedPartialsBetweenStations() {
-        AscendingParameters u = AscendingParameters.Validated([-1d, 2d]).ThrowIfFail();
-        AscendingParameters v = AscendingParameters.Validated([-2d, 0d, 3d]).ThrowIfFail();
-        Seq<(Point3d Point, Vector3d UTangent, Vector3d VTangent, Vector3d Twist)> stations =
-            (from x in u.Values from y in v.Values select (Point: Quadratic(x, y), UTangent: new Vector3d(1d, 0d, 4d * x + 3d * y), VTangent: new Vector3d(0d, 1d, 3d * x + 10d * y), Twist: new Vector3d(0d, 0d, 3d))).Strict();
-        Assert.True(HermiteGrid.TryCreate(u, v, stations, out HermiteGrid? grid, out _));
-        using NurbsSurface surface = await RhinoHost.RunAsync(SurfaceConstruction.Hermite(Assert.IsType<HermiteGrid>(grid)));
+        Seq<double> u = [-1d, 2d];
+        Seq<double> v = [-2d, 0d, 3d];
+        Seq<(Point3d Point, Vector3d UTangent, Vector3d VTangent, Vector3d Twist)> stations = (
+            from x in u
+            from y in v
+            select (
+                Point: new Point3d(x, y, 2d * x * x + 3d * x * y + 5d * y * y),
+                UTangent: new Vector3d(1d, 0d, 4d * x + 3d * y),
+                VTangent: new Vector3d(0d, 1d, 3d * x + 10d * y),
+                Twist: new Vector3d(0d, 0d, 3d))).Strict();
+        HermiteGrid grid = HermiteGrid.Validated(u, v, stations).ThrowIfFail();
+        using Surface surface = await RhinoHost.RunAsync(new SurfaceForm.Hermite(grid).Run(ModelGrid.Model, Plane.WorldXY).Bind(static made => made.Only));
         Assert.True(surface.IsValidWithLog(out string log), log);
-        SurfaceJet jet = await RhinoHost.RunAsync(SurfaceEvaluation.Jet(surface, new Point2d(0.5, 1.25), 3));
+        SurfacePoint jet = surface.At(new Point2d(0.5, 1.25), 3).ThrowIfFail();
         Assert.InRange(jet.Point.DistanceTo(new Point3d(0.5, 1.25, 10.1875)), 0d, ModelGrid.Model.Absolute);
         AssertPartial(jet, 1, 0, new Vector3d(1d, 0d, 5.75));
         AssertPartial(jet, 0, 1, new Vector3d(0d, 1d, 14d));
@@ -97,9 +103,9 @@ public sealed class SurfacesTests {
     [InlineData(1.001, 1d)]
     [InlineData(0.5, -0.001)]
     [InlineData(0.5, 2.001)]
-    public async Task JetRejectsCoordinatesOutsideEitherIndependentDomain(double u, double v) {
+    public void JetRejectsCoordinatesOutsideEitherIndependentDomain(double u, double v) {
         using PlaneSurface plane = new(Plane.WorldXY, new Interval(0d, 1d), new Interval(0d, 2d));
-        Assert.Equal(RhinoReason.OutOfRange, (await SurfaceEvaluation.Jet(plane, new Point2d(u, v), 1).RequireFailureAsync()).Single<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.OutOfRange, plane.At(new Point2d(u, v), 1).RequireFailure().Single<Fault<RhinoReason>>().Reason);
     }
 
     // --- [ISOCURVES]
@@ -108,8 +114,8 @@ public sealed class SurfacesTests {
     public async Task IsoCurvesVaryOnlyTheOtherParameterInAnAsymmetricPlane() {
         Plane frame = new(new Point3d(2d, 3d, 4d), Vector3d.YAxis, Vector3d.ZAxis);
         using PlaneSurface plane = new(frame, new Interval(-3d, 5d), new Interval(-2d, 7d));
-        using Curve constantU = Assert.Single(await RhinoHost.RunAsync(SurfaceEvaluation.IsoCurves(plane, SurfaceDirection.U, 2d)));
-        using Curve constantV = Assert.Single(await RhinoHost.RunAsync(SurfaceEvaluation.IsoCurves(plane, SurfaceDirection.V, -1d)));
+        using Curve constantU = await RhinoHost.RunAsync(new FaceCurve.IsoCurves(SurfaceDirection.U, [2d]).Run(ModelGrid.Model, plane).Bind(static made => made.Only));
+        using Curve constantV = await RhinoHost.RunAsync(new FaceCurve.IsoCurves(SurfaceDirection.V, [-1d]).Run(ModelGrid.Model, plane).Bind(static made => made.Only));
         Assert.Equal(9d, constantU.GetLength(), ModelGrid.Model.Absolute);
         Assert.Equal(8d, constantV.GetLength(), ModelGrid.Model.Absolute);
         Assert.InRange(constantU.PointAtStart.DistanceTo(frame.PointAt(2d, -2d)), 0d, ModelGrid.Model.Absolute);
@@ -123,13 +129,14 @@ public sealed class SurfacesTests {
     [Fact]
     public async Task TrimmedFaceSamplingKeepsInteriorCurvatureAndRejectsExteriorStationsWithoutShiftingIndices() {
         using ArcCurve boundary = new(new Circle(4d));
-        using Brep disk = Brep.CreateTrimmedPlane(Plane.WorldXY, boundary);
-        BrepFace face = disk.Faces[0];
+        using Brep? trimmed = Brep.CreateTrimmedPlane(Plane.WorldXY, boundary);
+        BrepFace face = Assert.IsType<Brep>(trimmed).Faces[0];
         Assert.True(face.ClosestPoint(Point3d.Origin, out double u, out double v));
         Assert.True(face.ClosestPoint(new Point3d(3.5, 3.5, 0d), out double outsideU, out double outsideV));
         Assert.Equal(PointFaceRelation.Interior, face.IsPointOnFace(u, v, ModelGrid.Model.Absolute));
         Assert.Equal(PointFaceRelation.Exterior, face.IsPointOnFace(outsideU, outsideV, ModelGrid.Model.Absolute));
-        Seq<Option<SurfaceCurvature>> sampled = await RhinoHost.RunAsync(new CurvatureSource.OnSurface(face, [new Point2d(u, v), new Point2d(outsideU, outsideV)]).Sample(ModelGrid.Model));
+        Seq<Option<SurfaceCurvature>> sampled =
+            await RhinoHost.RunAsync(new CurvatureSubject.OnSurface(face, [new Point2d(u, v), new Point2d(outsideU, outsideV)]).Run(ModelGrid.Model));
         Assert.Equal(2, sampled.Count);
         Assert.True(sampled[0].IsSome);
         sampled[0].IfSome(static held => {
@@ -143,12 +150,13 @@ public sealed class SurfacesTests {
     [Fact]
     public async Task UntrimmedSphereSamplingRetainsASingularStationAsNone() {
         const double Radius = 4d;
-        using RevSurface sphere = new Sphere(new Point3d(3d, -5d, 2d), Radius).ToRevSurface();
+        using RevSurface? revolved = new Sphere(new Point3d(3d, -5d, 2d), Radius).ToRevSurface();
+        RevSurface sphere = Assert.IsType<RevSurface>(revolved);
         Point2d equator = new(sphere.Domain(0).Mid, sphere.Domain(1).Mid);
         Point2d pole = new(sphere.Domain(0).Mid, sphere.Domain(1).T0);
         Assert.False(sphere.IsAtSingularity(equator.X, equator.Y, exact: false));
         Assert.True(sphere.IsAtSingularity(pole.X, pole.Y, exact: false));
-        Seq<Option<SurfaceCurvature>> sampled = await RhinoHost.RunAsync(new CurvatureSource.OnSurface(sphere, [pole, equator]).Sample(ModelGrid.Model));
+        Seq<Option<SurfaceCurvature>> sampled = await RhinoHost.RunAsync(new CurvatureSubject.OnSurface(sphere, [pole, equator]).Run(ModelGrid.Model));
         Assert.Collection(sampled, static singular => Assert.True(singular.IsNone), static regular => {
             using SurfaceCurvature curvature = Assert.Single(regular.ToSeq());
             Assert.Equal(1d / (Radius * Radius), curvature.Gaussian, RhinoMath.SqrtEpsilon);
@@ -162,7 +170,7 @@ public sealed class SurfacesTests {
         using Mesh mesh = Mesh.CreateFromSphere(new Sphere(Point3d.Origin, Radius), 48, 48);
         Assert.False(mesh.HasPrincipalCurvatures);
         Assert.Equal(1, mesh.SolidOrientation());
-        Seq<Option<SurfaceCurvature>> sampled = await RhinoHost.RunAsync(new CurvatureSource.OnMesh(mesh).Sample(ModelGrid.Model));
+        Seq<Option<SurfaceCurvature>> sampled = await RhinoHost.RunAsync(new CurvatureSubject.OnMesh(mesh).Run(ModelGrid.Model));
         try {
             Assert.True(mesh.ComputeCurvatureApproximation((int)CurvatureStyle.MeanCurvature, out double[] approximatedMeans));
             Assert.Equal(mesh.Vertices.Count, sampled.Count);
@@ -185,12 +193,13 @@ public sealed class SurfacesTests {
 
     [Fact]
     public async Task ExplodedUnrollKeepsAreaAndFollowingPointsWithoutAnActiveDocument() {
-        Assert.True(await RhinoHost.RunAsync(IO.lift(static () => RhinoDoc.ActiveDoc is null).OnUiThread()));
+        Assert.True(await RhinoHost.RunAsync(IO.lift(static () => RhinoDoc.ActiveDoc is null).OnMainThread));
         using PlaneSurface plane = new(Plane.WorldXY, new Interval(0d, 8d), new Interval(0d, 5d));
-        UnrollResult unfolded = await RhinoHost.RunAsync(Flattening.Unroll(ModelGrid.Model, plane, Some(0d), [], [new Point3d(2d, 3d, 0d)], []));
-        using Brep panel = Assert.Single(unfolded.Flat);
-        Assert.Equal(40d, panel.GetArea(), ModelGrid.Model.Absolute);
-        Assert.Single(unfolded.Points);
+        using Point following = new(new Point3d(2d, 3d, 0d));
+        using FlatShapes unfolded =
+            await RhinoHost.RunAsync(new Flattening.Unrolled { Explode = Some(0d) }.Run(ModelGrid.Model, new FlatteningSubject(plane) { Marks = [following] }));
+        Assert.Equal(40d, Assert.IsType<Brep>(Assert.Single(unfolded.Values)).GetArea(), ModelGrid.Model.Absolute);
+        Assert.IsType<Point>(Assert.Single(unfolded.Marks).Mark);
     }
 
     // --- [LOWERINGS]
@@ -200,15 +209,18 @@ public sealed class SurfacesTests {
         => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Offset, ModelGrid.Turn).SampleAsync(static async (waist, axial, offset, turn) => {
             Transform frameTransform = Transform.Translation(offset) * Transform.Rotation(turn.Angle, turn.Axis, Point3d.Origin);
             Plane frame = new(frameTransform * Point3d.Origin, frameTransform * Vector3d.XAxis, frameTransform * Vector3d.YAxis);
-            using RevSurface surface = await RhinoHost.RunAsync(SurfaceConstruction.Hyperboloid(frame, waist, axial, new Interval(-2d, 3d)));
+            using Surface surface =
+                await RhinoHost.RunAsync(new SurfaceForm.Hyperboloid(waist, axial, new Interval(-2d, 3d)).Run(ModelGrid.Model, frame).Bind(static made => made.Only));
             Assert.True(surface.IsValidWithLog(out string log), log);
-            Assert.All(from u in Seq(0d, 0.3, 0.8, 1d) from v in Seq(0d, 0.25, 0.4, 1d) select surface.PointAt(surface.Domain(0).ParameterAt(u), surface.Domain(1).ParameterAt(v)), point => {
-                Vector3d local = point - frame.Origin;
-                double z = local * frame.ZAxis;
-                Vector3d radial = local - z * frame.ZAxis;
-                Assert.Equal(1d, radial.SquareLength / (waist * waist) - z * z / (axial * axial), RhinoMath.SqrtEpsilon);
-                Assert.InRange(z, -2d * axial - ModelGrid.Model.Absolute, 3d * axial + ModelGrid.Model.Absolute);
-            });
+            Assert.All(
+                from u in Seq(0d, 0.3, 0.8, 1d) from v in Seq(0d, 0.25, 0.4, 1d) select surface.PointAt(surface.Domain(0).ParameterAt(u), surface.Domain(1).ParameterAt(v)),
+                point => {
+                    Vector3d local = point - frame.Origin;
+                    double z = local * frame.ZAxis;
+                    Vector3d radial = local - z * frame.ZAxis;
+                    Assert.Equal(1d, radial.SquareLength / (waist * waist) - z * z / (axial * axial), RhinoMath.SqrtEpsilon);
+                    Assert.InRange(z, -2d * axial - ModelGrid.Model.Absolute, 3d * axial + ModelGrid.Model.Absolute);
+                });
         });
 
     [Fact]
@@ -217,9 +229,11 @@ public sealed class SurfacesTests {
         Matrix<double> y = Matrix<double>.Build.DenseOfRowArrays([0d, 3d], [0d, 0d], [0d, 0d]);
         Matrix<double> z = Matrix<double>.Build.DenseOfRowArrays([0d, 1d], [0d, 0d], [1d, 0d]);
         Matrix<double> w = Matrix<double>.Build.DenseOfRowArrays([1d, 0.1], [0.25, 0d], [0d, 0d]);
-        PolynomialPatch patch = new(HomogeneousGrid.Validated(x, y, z, w).ThrowIfFail(), ParameterSpan.Validated(-1d, 2d).ThrowIfFail(), ParameterSpan.Validated(1d, 5d).ThrowIfFail());
+        PolynomialPatch patch = new(
+            HomogeneousGrid.Validated(x, y, z, w).ThrowIfFail(), ParameterSpan.Validated(-1d, 2d).ThrowIfFail(), ParameterSpan.Validated(1d, 5d).ThrowIfFail());
         Plane frame = new(new Point3d(3d, 7d, -2d), Vector3d.YAxis, Vector3d.ZAxis);
-        using NurbsSurface surface = await RhinoHost.RunAsync(patch.ToNurbs(frame));
+        using Surface lowered = await RhinoHost.RunAsync(new SurfaceForm.Polynomial(patch).Run(ModelGrid.Model, frame).Bind(static made => made.Only));
+        NurbsSurface surface = Assert.IsType<NurbsSurface>(lowered);
         Assert.True(surface.IsValidWithLog(out string log), log);
         Assert.True(surface.IsRational);
         Assert.Equal(new Interval(-1d, 2d), surface.Domain(0));
@@ -235,10 +249,15 @@ public sealed class SurfacesTests {
 
     // --- [GEOMETRY]
 
-    private static SurfaceJet IndexedJet() => new(Point3d.Origin, Vector3d.ZAxis, [[new(10d, 0d, 0d), new(1d, 0d, 0d)], [new(20d, 0d, 0d), new(11d, 0d, 0d), new(2d, 0d, 0d)], [new(30d, 0d, 0d), new(21d, 0d, 0d), new(12d, 0d, 0d), new(3d, 0d, 0d)]]);
+    private static SurfacePoint IndexedJet()
+        => new(Point2d.Origin, Point3d.Origin, Vector3d.ZAxis, [
+            [new(10d, 0d, 0d), new(1d, 0d, 0d)],
+            [new(20d, 0d, 0d), new(11d, 0d, 0d), new(2d, 0d, 0d)],
+            [new(30d, 0d, 0d), new(21d, 0d, 0d), new(12d, 0d, 0d), new(3d, 0d, 0d)],
+        ]);
 
-    private static Point3d Quadratic(double u, double v) => new(u, v, 2d * u * u + 3d * u * v + 5d * v * v);
-
-    private static void AssertPartial(SurfaceJet jet, int du, int dv, Vector3d expected)
-        => jet.Partial(du, dv).Match(Some: actual => Assert.InRange((actual - expected).Length, 0d, RhinoMath.SqrtEpsilon), None: () => Assert.Fail(string.Create(CultureInfo.InvariantCulture, $"missing partial ({du}, {dv})")));
+    private static void AssertPartial(SurfacePoint jet, int du, int dv, Vector3d expected)
+        => jet.Partial(du, dv).Match(
+            Some: actual => Assert.InRange((actual - expected).Length, 0d, RhinoMath.SqrtEpsilon),
+            None: () => Assert.Fail(string.Create(CultureInfo.InvariantCulture, $"missing partial ({du}, {dv})")));
 }

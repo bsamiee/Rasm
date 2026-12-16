@@ -29,9 +29,9 @@ public sealed class AttributesTests {
                 from modified in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([setup.Target, setup.Other]), row => row.Id == setup.Target
                     ? [AttributeSteps.Text(HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(("name", Some("after")), ("retired", Option<string>.None)))]
                     : [])
-                let updated = doc.Objects.FindId(setup.Target).Attributes
+                let updated = Assert.IsType<PointObject>(doc.Objects.FindId(setup.Target)).Attributes
                 select (modified, setup.Target, updated.GetUserString("name"), updated.GetUserString("retired"), updated.GetUserString("kept"),
-                    doc.Objects.FindId(setup.Other).Attributes.GetUserString("name"), RhinoHost.Audit(doc))));
+                    Assert.IsType<PointObject>(doc.Objects.FindId(setup.Other)).Attributes.GetUserString("name"), RhinoHost.Audit(doc))));
 
         Assert.Equal(target, Assert.Single(changed));
         Assert.Equal("after", name);
@@ -53,7 +53,7 @@ public sealed class AttributesTests {
                     Step.Of<ObjectAttributes>(static staged => staged.SetUserString("name", "mutated")),
                     Step.Of<ObjectAttributes>(static _ => false),
                 ]).Scoped(Some(environment))))
-            select (result, doc.Objects.FindId(id).Attributes.GetUserString("name"), RhinoHost.Audit(doc))));
+            select (result, Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.GetUserString("name"), RhinoHost.Audit(doc))));
 
         Expect.FailedReason(refused, RhinoReason.Declined);
         Assert.Equal("original", kept);
@@ -71,11 +71,11 @@ public sealed class AttributesTests {
                 attributes.AddHideInDetailOverride(removed);
                 attributes.AddHideInDetailOverride(retained);
                 Guid target = doc.Objects.AddPoint(Point3d.Origin, attributes);
-                Assert.Equal(toHashSet(Seq(removed, retained)), toHashSet(doc.Objects.FindId(target).Attributes.GetHideInDetailOverrides()));
+                Assert.Equal(toHashSet(Seq(removed, retained)), toHashSet(Assert.IsType<PointObject>(doc.Objects.FindId(target)).Attributes.GetHideInDetailOverrides()));
                 return target;
             })
             from modified in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([setup]), _ => [AttributeSteps.HiddenInDetails([retained, added, retained])])
-            select toSeq(doc.Objects.FindId(setup).Attributes.GetHideInDetailOverrides()).Strict()));
+            select toSeq(Assert.IsType<PointObject>(doc.Objects.FindId(setup)).Attributes.GetHideInDetailOverrides()).Strict()));
 
         Assert.Equal(toHashSet(Seq(retained, added)), toHashSet(actual));
     }
@@ -83,14 +83,12 @@ public sealed class AttributesTests {
     // --- [CUSTOM_STATE]
 
     [Fact]
-    public async Task DefinitionReadsKnownRecordVersion()
-        => Assert.Equal(79, (await DefinitionStateAsync(2)).ThrowIfFail());
+    public async Task DefinitionReadsKnownRecordVersion() => Assert.Equal(79, (await DefinitionStateAsync(2)).ThrowIfFail());
 
     [Theory]
     [InlineData(1)]
     [InlineData(3)]
-    public async Task DefinitionRefusesUnknownRecordVersions(int version)
-        => Expect.FailedReason(await DefinitionStateAsync(version), RhinoReason.Unreadable);
+    public async Task DefinitionRefusesUnknownRecordVersions(int version) => Expect.FailedReason(await DefinitionStateAsync(version), RhinoReason.Unreadable);
 
     private static Task<Fin<int>> DefinitionStateAsync(int version) {
         DictionaryCodec<int> codec = new("ObjectState", 2, static _ => new ArchivableDictionary(), static stored => stored.Required<int>("state"));

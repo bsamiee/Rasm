@@ -1,3 +1,4 @@
+using System.Globalization;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
@@ -74,26 +75,27 @@ public sealed class ReadModelTests {
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task SharedReadModelCoalescesMarksRefreshesWhileAnyWatcherRemainsAndDefersWhileHidden() {
         Atom<Option<Action<uint>>> emit = Atom(Option<Action<uint>>.None);
-        Atom<int> value = Atom(3);
+        const string Key = "Value";
         Atom<int> reads = Atom(0);
         HostEvent<uint> marks = new("Test marks", deliver => IO.lift(() => emit.Swap(_ => Some(deliver))).Map(unit));
-        ReadModel<int> model = new(marks, _ => IO.lift(() => {
+        ReadModel<int> model = new(marks, doc => IO.lift(() => {
             reads.Swap(static count => count + 1);
-            return value.Value;
+            return int.Parse(doc.Strings.GetValue(Key), NumberStyles.Integer, CultureInfo.InvariantCulture);
         }));
         (int Initial, int Shared, int Refreshed, int Hidden, int Reopened, int ReadCount, bool Same) result =
             await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
+                from seeded in IO.lift(() => doc.Strings.SetString(Key, "3"))
                 from first in Products.Owned(model.In(doc))
                 from second in Products.Owned(model.In(doc))
                 let initial = first.Value.Value
                 let shared = reads.Value
                 from dropped in first.Release
-                from changed in IO.lift(() => value.Swap(static _ => 17))
+                from changed in IO.lift(() => doc.Strings.SetString(Key, "17"))
                 from post in IO.lift(emit.Value.ToFin(Error.New("The marks source has no subscriber.")))
                 from coalesced in Marked(post, doc.RuntimeSerialNumber, 3)
                 let refreshed = second.Value.Value
                 from hidden in second.Release
-                from newer in IO.lift(() => value.Swap(static _ => 29))
+                from newer in IO.lift(() => doc.Strings.SetString(Key, "29"))
                 from deferred in Marked(post, doc.RuntimeSerialNumber, 2)
                 let hiddenRead = second.Value.Value
                 from reopened in model.In(doc)

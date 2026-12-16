@@ -91,6 +91,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino Benchmark Host" Condition="'$(RhinoInProcess)' == 'true' and '$(IsTestApplication)' != 'true'">
+        <PackageReference Include="Thinktecture.Runtime.Extensions" /> <!-- DisplayBenchHarness declares a smart enum, and the generator reaches a project only through a direct reference -->
         <Compile Include="$(MSBuildThisFileDirectory)RhinoBenchHost.cs" Link="Host/RhinoBenchHost.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)DisplayBenchHarness.cs" Link="Host/DisplayBenchHarness.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)DeterministicFixtures.cs" Link="Host/DeterministicFixtures.cs" />

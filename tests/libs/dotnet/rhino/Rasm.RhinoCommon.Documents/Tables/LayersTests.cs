@@ -30,7 +30,7 @@ public sealed class LayersTests {
                 from first in Layers.Table.Reconcile(doc, specs)
                 from second in Layers.Table.Reconcile(doc, specs)
                 from linked in nested.MapM(edge => (Layers.Table.Find(doc, new ComponentRef<Layer>.ByName(edge.Child)), Layers.Table.Find(doc, new ComponentRef<Layer>.ByName(edge.Parent))).Apply(static (child, parent) => (child.ParentLayerId, parent.Id)).As())
-                select (first.Created.Map(row => doc.Layers.FindId(row.Id).FullPath).Strict(), second, linked, RhinoHost.Audit(doc))));
+                select (first.Created.Map(row => Assert.IsType<Layer>(doc.Layers.FindId(row.Id)).FullPath).Strict(), second, linked, RhinoHost.Audit(doc))));
             Assert.Equal(ancestry.Order(StringComparer.OrdinalIgnoreCase), created.Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
             Assert.All(created.Map(static (path, at) => (path, at)), each =>
                 Assert.All(created.Take(each.at), earlier => Assert.False(earlier.StartsWith(each.path + ModelComponent.NamePathSeparator, StringComparison.OrdinalIgnoreCase))));
@@ -124,7 +124,7 @@ public sealed class LayersTests {
             from child in Layers.Table.Find(doc, new ComponentRef<Layer>.ByName($"K{ModelComponent.NamePathSeparator}C"))
             select (
                 target.Id,
-                doc.Layers[doc.Objects.FindId(point).Attributes.LayerIndex].Id,
+                doc.Layers[Assert.IsType<PointObject>(doc.Objects.FindId(point)).Attributes.LayerIndex].Id,
                 child.ParentLayerId,
                 doc.Layers.FindName("S") is null,
                 toSeq(doc.GetUndoRecords()).Map(static entry => entry.SerialNumber).Filter(serial => !before.Exists(held => held == serial)).Strict(),
@@ -149,7 +149,7 @@ public sealed class LayersTests {
             from checkedState in IO.lift(() => {
                 Assert.Equal(RhinoReason.Declined, fault.Reason);
                 Assert.Equal((source.Id, source.Id, 0, 0),
-                    (doc.Layers[doc.Objects.FindId(point).Attributes.LayerIndex].Id, child.ParentLayerId, doc.Objects.FindByLayer(target).Length, target.GetChildren()?.Length ?? 0));
+                    (doc.Layers[Assert.IsType<PointObject>(doc.Objects.FindId(point)).Attributes.LayerIndex].Id, child.ParentLayerId, Assert.IsType<RhinoObject[]>(doc.Objects.FindByLayer(target)).Length, target.GetChildren()?.Length ?? 0));
             })
             select unit));
 
@@ -166,7 +166,7 @@ public sealed class LayersTests {
             from child in Layers.Table.Find(doc, new ComponentRef<Layer>.ByName("S::C"))
             from verified in IO.lift(() => {
                 Assert.Equal(RhinoReason.Invalid, fault.Reason);
-                Assert.Equal((source.Id, source.Id), (doc.Layers[doc.Objects.FindId(point).Attributes.LayerIndex].Id, child.ParentLayerId));
+                Assert.Equal((source.Id, source.Id), (doc.Layers[Assert.IsType<PointObject>(doc.Objects.FindId(point)).Attributes.LayerIndex].Id, child.ParentLayerId));
                 Assert.Equal(records, doc.GetUndoRecords().Select(static record => record.SerialNumber));
                 (bool valid, string log) = RhinoHost.Audit(doc);
                 Assert.True(valid, log);

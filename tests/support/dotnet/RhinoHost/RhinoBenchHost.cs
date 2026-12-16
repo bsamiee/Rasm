@@ -38,8 +38,7 @@ public static class RhinoBenchHost {
 
     public static RhinoDoc OpenDocument() => Run(RhinoProcess.Opened.OnMainThread);
 
-    public static RhinoDoc OpenHeadlessDocument()
-        => Run(IO.lift(static () => Conversions.Required(RhinoDoc.CreateHeadless(file3dmTemplatePath: null))).OnMainThread);
+    public static RhinoDoc OpenHeadlessDocument() => Run(IO.lift(static () => Conversions.Required(RhinoDoc.CreateHeadless(file3dmTemplatePath: null))).OnMainThread);
 
     public static Unit CloseDocument(RhinoDoc doc) => Run(RhinoProcess.Closed(doc).OnMainThread);
 
@@ -49,8 +48,7 @@ public static class RhinoBenchHost {
             .Bracket()
             .OnMainThread);
 
-    public static T WithHeadlessDocument<T>(Func<RhinoDoc, T> body)
-        => Run(new DocumentSource.Headless().Use(doc => IO.lift(() => body(doc)).OnMainThread));
+    public static T WithHeadlessDocument<T>(Func<RhinoDoc, T> body) => Run(new DocumentSource.Headless().Use(doc => IO.lift(() => body(doc)).OnMainThread));
 
     // --- [CHECKS]
 

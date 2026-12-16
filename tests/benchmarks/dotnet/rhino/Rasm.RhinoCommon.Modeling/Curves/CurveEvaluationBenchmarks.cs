@@ -23,10 +23,10 @@ public class CurveEvaluationBenchmarks {
     }
 
     [Benchmark]
-    public CurveJet Jet() => CurveEvaluation.Jet(ProceduralFixtures.Required(_curve), s_address, 3, CurveEvaluationSide.Default).ThrowIfFail();
+    public CurvePoint At() => ProceduralFixtures.Required(_curve).At(s_address, order: 3).ThrowIfFail();
 
     [Benchmark]
-    public double LengthAt() => CurveEvaluation.LengthAt(ProceduralFixtures.Required(_curve), s_address).ThrowIfFail();
+    public double LengthAt() => ProceduralFixtures.Required(_curve).LengthAt(s_address).ThrowIfFail();
 
     [Benchmark(OperationsPerInvoke = Stations)]
     public double Parameters() {
@@ -44,8 +44,8 @@ public class CurveEvaluationBenchmarks {
     }
 
     private void Validate() {
-        CurveJet evaluated = Jet();
-        DigestValidator.Require(nameof(Jet), evaluated.At.Point.IsValid && evaluated.Derivatives.Count is 3 && evaluated.Tangent.IsUnitVector);
+        CurvePoint evaluated = At();
+        DigestValidator.Require(nameof(At), evaluated.Point.IsValid && evaluated.Derivatives.Count is 3 && evaluated.Tangent.IsUnitVector);
         DigestValidator.Require(nameof(Parameters), double.IsFinite(Parameters()));
         DigestValidator.Require(nameof(LengthAt), Math.Abs(LengthAt() / ProceduralFixtures.Required(_curve).GetLength() - 0.635) < 1e-6);
     }

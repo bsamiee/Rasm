@@ -61,12 +61,12 @@ public class SweepBenchmarks {
     }
 
     private static (Seq<Curve> Owned, IO<Shapes<Brep>> Sweep) Handrail(int stations) {
-        Curve rail = Curve.CreateInterpolatedCurve(
+        Seq<Curve> rail = Seq(1.5d).Map(static turns => Curve.CreateInterpolatedCurve(
             from step in Enumerable.Range(0, 25)
-            let spin = double.SinCos(step * double.Tau * 1.5d / 24d)
-            select new Point3d(3d * spin.Cos, 3d * spin.Sin, step * 4.2d / 24d + 0.9d), degree: 3);
-        return (Seq(rail), new Pipe(new Law.Function(static t => 0.025d + 0.005d * double.Sin(t * double.Tau * 4d))) { Spacing = new Spacing.Count(stations) }
-            .Run(ModelingFixtures.Tolerances, rail));
+            let spin = double.SinCos(step * double.Tau * turns / 24d)
+            select new Point3d(3d * spin.Cos, 3d * spin.Sin, step * 4.2d / 24d + 0.9d), degree: 3)).Strict();
+        return (rail, new Pipe(new Law.Function(static t => 0.025d + 0.005d * double.Sin(t * double.Tau * 4d))) { Spacing = new Spacing.Count(stations) }
+            .Run(ModelingFixtures.Tolerances, rail[0]));
     }
 
     private static (Seq<Curve> Owned, IO<Shapes<Brep>> Sweep) Canopy(int sections) {

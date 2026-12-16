@@ -66,10 +66,11 @@ public sealed class MeshTests {
     [Fact]
     public Task CubePolesAreTranslatedDualOctahedronWithReciprocalRadius()
         => ModelGrid.Size.Select(ModelGrid.Point, Gen.Bool).SampleAsync(static async (radius, centre, split) => {
-            using HullMesh whole = await CubeHull(radius, centre);
+            using HullMesh whole = await CubeHullAsync(radius, centre);
             using HullMesh cube = split
-                ? await RhinoHost.RunAsync(HullMesh.Validated(whole.Points, whole.Facets.Bind(static facet => Seq(Seq(facet[0], facet[1], facet[2]), Seq(facet[0], facet[2], facet[3])))))
-                : await CubeHull(radius, centre);
+                ? await RhinoHost.RunAsync(HullMesh.Validated(
+                    whole.Points, whole.Facets.Bind(static facet => Seq(Seq(facet[0], facet[1], facet[2]), Seq(facet[0], facet[2], facet[3])))))
+                : await CubeHullAsync(radius, centre);
             Seq<Point3d> poles = cube.Poles(ModelGrid.Model, centre).ThrowIfFail();
             Point3d[] expected = [
                 centre - Vector3d.XAxis / radius, centre + Vector3d.XAxis / radius,
@@ -87,7 +88,7 @@ public sealed class MeshTests {
     [InlineData(1d)]
     public async Task PolarPlaneDistanceAtOrBelowToleranceIsRefused(double factor) {
         double tolerance = ModelGrid.Model.Absolute;
-        using HullMesh cube = await CubeHull(4d * tolerance, new Point3d(-4d * tolerance, 0, 0));
+        using HullMesh cube = await CubeHullAsync(4d * tolerance, new Point3d(-4d * tolerance, 0, 0));
         Point3d centre = new(-factor * tolerance, 0, 0);
         Fault<RhinoReason> fault = cube.Poles(ModelGrid.Model, centre).RequireFailure().Single<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)), (fault.Reason, fault.Index));
@@ -96,7 +97,7 @@ public sealed class MeshTests {
     [Fact]
     public async Task PolarPlaneDistanceAboveTolerancePermitsTheReciprocal() {
         double tolerance = ModelGrid.Model.Absolute;
-        using HullMesh cube = await CubeHull(4d * tolerance, new Point3d(-4d * tolerance, 0, 0));
+        using HullMesh cube = await CubeHullAsync(4d * tolerance, new Point3d(-4d * tolerance, 0, 0));
         Point3d centre = new(-2d * tolerance, 0, 0);
         Seq<Point3d> poles = cube.Poles(ModelGrid.Model, centre).ThrowIfFail();
         Point3d expected = centre + Vector3d.XAxis / (2d * tolerance);
@@ -106,7 +107,7 @@ public sealed class MeshTests {
     [Fact]
     public async Task PolarHullOfTranslatedCubeIsTheReciprocalOctahedron() {
         Point3d centre = new(3, 4, 5);
-        using HullMesh cube = await CubeHull(2d, centre);
+        using HullMesh cube = await CubeHullAsync(2d, centre);
         using HullMesh hull = await RhinoHost.RunAsync(cube.Polar(ModelGrid.Model, new ConvexHull { Quick = true }, centre));
         Mesh dual = hull.Mesh;
         Assert.True(dual.IsValidWithLog(out string log), log);
@@ -156,7 +157,7 @@ public sealed class MeshTests {
     public async Task FacePatchRefusesComponentsThatAreNotVertices(ComponentIndexType kind, int index) {
         using Mesh sheet = Sheet();
         FacePatch patch = new FacePatch.ThreeVertices(new(ComponentIndexType.MeshVertex, 0), new(kind, index), new(ComponentIndexType.MeshVertex, 3));
-        Fault<RhinoReason> fault = (await new MeshEdit.Patch(patch).Step(ModelGrid.Model).Run(sheet).RequireFailureAsync()).Single<Fault<RhinoReason>>();
+        Fault<RhinoReason> fault = (await new MeshEdit.Patch(patch).Stepped(ModelGrid.Model).Run(sheet).RequireFailureAsync()).Single<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.Mismatched), Some(1)), (fault.Reason, fault.Index));
     }
 
@@ -166,7 +167,7 @@ public sealed class MeshTests {
     public async Task FacePatchRefusesAnOutOfRangeVertex(int index) {
         using Mesh sheet = Sheet();
         FacePatch patch = new FacePatch.ThreeVertices(new(ComponentIndexType.MeshVertex, 0), new(ComponentIndexType.MeshVertex, 2), new(ComponentIndexType.MeshVertex, index));
-        Fault<RhinoReason> fault = (await new MeshEdit.Patch(patch).Step(ModelGrid.Model).Run(sheet).RequireFailureAsync()).Single<Fault<RhinoReason>>();
+        Fault<RhinoReason> fault = (await new MeshEdit.Patch(patch).Stepped(ModelGrid.Model).Run(sheet).RequireFailureAsync()).Single<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(2)), (fault.Reason, fault.Index));
     }
 
@@ -174,7 +175,7 @@ public sealed class MeshTests {
     public async Task ThreeVertexPatchClosesTheOneMissingTetrahedralFace() {
         using Mesh open = WithFaces([new(0, 0, 0), new(4, 0, 0), new(0, 3, 0), new(0, 0, 2)], [new(0, 2, 1), new(0, 1, 3), new(2, 0, 3)]);
         FacePatch patch = new FacePatch.ThreeVertices(new(ComponentIndexType.MeshVertex, 1), new(ComponentIndexType.MeshVertex, 2), new(ComponentIndexType.MeshVertex, 3));
-        using Mesh closed = await RhinoHost.RunAsync(EditStage.Geometry<Mesh>().Apply(open, [new MeshEdit.Patch(patch).Step(ModelGrid.Model)]));
+        using Mesh closed = await RhinoHost.RunAsync(EditStage.Geometry<Mesh>().Apply(open, [new MeshEdit.Patch(patch).Stepped(ModelGrid.Model)]));
         Assert.True(closed.IsValidWithLog(out string log), log);
         Assert.True(closed.IsClosed);
         Assert.Equal(4, closed.Faces.Count);
@@ -233,8 +234,8 @@ public sealed class MeshTests {
         Assert.Equal(2, pieces.Values.Count);
         Assert.Equal([0d, 10d], pieces.Values.Map(static mesh => mesh.GetBoundingBox(accurate: true).Min.X).Order());
         Assert.Equal([3d, 12d], pieces.Values.Map(static mesh => {
-            using AreaMassProperties area = AreaMassProperties.Compute(mesh);
-            return area.Area;
+            using AreaMassProperties? area = AreaMassProperties.Compute(mesh);
+            return Assert.IsType<AreaMassProperties>(area).Area;
         }).Order());
     }
 
@@ -248,8 +249,8 @@ public sealed class MeshTests {
         Assert.True(remeshed.IsValidWithLog(out string log), log);
         Assert.Equal(remeshed.Faces.Count, remeshed.Faces.QuadCount);
         Assert.Equal(2, remeshed.TopologyVertices.Count - remeshed.TopologyEdges.Count + remeshed.Faces.Count);
-        using AreaMassProperties area = AreaMassProperties.Compute(remeshed);
-        Assert.Equal(18d, area.Area, 0.125d * (14d + 10d));
+        using AreaMassProperties? area = AreaMassProperties.Compute(remeshed);
+        Assert.Equal(18d, Assert.IsType<AreaMassProperties>(area).Area, 0.125d * (14d + 10d));
         Assert.InRange(remeshed.GetBoundingBox(accurate: true).Min.X, -0.5d, 0.5d);
         Assert.InRange(remeshed.GetBoundingBox(accurate: true).Max.X, 12.5d, 13.5d);
         Assert.Equal(0d, remeshed.GetBoundingBox(accurate: true).Min.Z);
@@ -278,12 +279,13 @@ public sealed class MeshTests {
     [Fact]
     public async Task CatmullClarkRefinesAQuadIntoFourQuadsWithoutMovingItsFixedBoundary() {
         using Mesh sheet = Sheet();
-        using Shapes<Mesh> made = await RhinoHost.RunAsync(new MeshEdit.Refine(new Refinement.CatmullClark(), 1) { NakedEdges = CreaseEdges.NakedFixed }.Run(ModelGrid.Model, sheet));
+        using Shapes<Mesh> made = await RhinoHost.RunAsync(new MeshEdit.Refine(new Refinement.CatmullClark(), 1) { NakedEdges = CreaseEdges.NakedFixed }
+            .Run(ModelGrid.Model, sheet));
         Mesh refined = made.Values[0];
         Assert.True(refined.IsValidWithLog(out string log), log);
         Assert.Equal((4, 4, 9), (refined.Faces.Count, refined.Faces.QuadCount, refined.TopologyVertices.Count));
-        using AreaMassProperties area = AreaMassProperties.Compute(refined);
-        Assert.Equal(12d, area.Area, 14d * ModelGrid.Model.Absolute);
+        using AreaMassProperties? area = AreaMassProperties.Compute(refined);
+        Assert.Equal(12d, Assert.IsType<AreaMassProperties>(area).Area, 14d * ModelGrid.Model.Absolute);
         Assert.Equal(1, refined.TopologyVertices.Count - refined.TopologyEdges.Count + refined.Faces.Count);
         Assert.Single(sheet.Faces);
     }
@@ -291,12 +293,13 @@ public sealed class MeshTests {
     [Fact]
     public async Task LoopRefinementOfTriangleCreatesFourTrianglesWithoutMovingItsFixedBoundary() {
         using Mesh triangle = WithFaces([new(0, 0, 0), new(4, 0, 0), new(0, 3, 0)], [new(0, 1, 2)]);
-        using Shapes<Mesh> made = await RhinoHost.RunAsync(new MeshEdit.Refine(new Refinement.Loop(LoopFormula.Loop), 1) { NakedEdges = CreaseEdges.NakedFixed }.Run(ModelGrid.Model, triangle));
+        using Shapes<Mesh> made = await RhinoHost.RunAsync(new MeshEdit.Refine(new Refinement.Loop(LoopFormula.Loop), 1) { NakedEdges = CreaseEdges.NakedFixed }
+            .Run(ModelGrid.Model, triangle));
         Mesh refined = made.Values[0];
         Assert.True(refined.IsValidWithLog(out string log), log);
         Assert.Equal((4, 4, 6), (refined.Faces.Count, refined.Faces.TriangleCount, refined.TopologyVertices.Count));
-        using AreaMassProperties area = AreaMassProperties.Compute(refined);
-        Assert.Equal(6d, area.Area, 12d * ModelGrid.Model.Absolute);
+        using AreaMassProperties? area = AreaMassProperties.Compute(refined);
+        Assert.Equal(6d, Assert.IsType<AreaMassProperties>(area).Area, 12d * ModelGrid.Model.Absolute);
         Assert.Equal(1, refined.TopologyVertices.Count - refined.TopologyEdges.Count + refined.Faces.Count);
         Assert.Single(triangle.Faces);
     }
@@ -342,7 +345,7 @@ public sealed class MeshTests {
         && (first * Vector3d.YAxis - second * Vector3d.YAxis).Length <= RhinoMath.SqrtEpsilon
         && (first * Vector3d.ZAxis - second * Vector3d.ZAxis).Length <= RhinoMath.SqrtEpsilon;
 
-    private static Task<HullMesh> CubeHull(double radius, Point3d centre)
+    private static Task<HullMesh> CubeHullAsync(double radius, Point3d centre)
         => RhinoHost.RunAsync(HullMesh.Validated(
             Seq(
                 new Point3d(-radius, -radius, -radius), new Point3d(radius, -radius, -radius),

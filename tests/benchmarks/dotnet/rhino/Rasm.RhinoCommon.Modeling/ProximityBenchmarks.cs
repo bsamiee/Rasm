@@ -20,10 +20,11 @@ public enum ProximityRegime {
 public sealed record ProximityCase(string Name, int Divisions, ProximityRegime Regime) {
     public const double Gap = 3d;
 
-    public Option<double> Limit => Regime switch {
-        ProximityRegime.Open => None,
-        ProximityRegime.Bounded => Some(Gap),
-    };
+    public Option<double> Limit
+        => Regime switch {
+            ProximityRegime.Open => None,
+            ProximityRegime.Bounded => Some(Gap),
+        };
 
     public override string ToString() => Name;
 }

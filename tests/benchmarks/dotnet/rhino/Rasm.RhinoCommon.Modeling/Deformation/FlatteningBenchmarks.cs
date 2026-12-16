@@ -79,7 +79,7 @@ public class FlatteningBenchmarks {
         double length = curves.Sum(static mark => mark.Mark is Curve curve ? curve.GetLength() : 0d);
         double run = Folds * double.Hypot(Panel, Panel * 0.4d);
         DigestValidator.Require(nameof(FlatShapes.Values), double.Abs(area - run * Storeys * ModelingFixtures.Storey) <= area * 1e-6d && double.Abs(length - run * (Storeys - 1)) <= length * 1e-6d);
-        DigestValidator.Require(nameof(FlatShapes.Marks), held.Marks.Count(static mark => mark.Mark is Point) == Folds && curves.ForAll(static mark => mark.Source.IsSome));
+        DigestValidator.Require(nameof(FlatShapes.Marks), held.Marks.Filter(static mark => mark.Mark is Point).Count == Folds && curves.ForAll(static mark => mark.Source.IsSome));
         return DigestValidator.HashSpan([area, length, held.Values.Count]);
     }
 }
